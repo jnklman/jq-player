@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, TestSuppor
 use jq_backend::backend::Request;
 use jq_backend::session::LearnTarget;
 use jq_show::{
-    Chord, Cue, CueId, CueKind, DevampMode, ExitLoop, LoopLevel, MidiTrigger, PageId, SecondTrigger, Trigger,
+    Chord, Cue, CueId, CueKind, ExitLoop, ExitMode, LoopLevel, MidiTrigger, PageId, SecondTrigger, Trigger,
     Triggered,
 };
 
@@ -43,7 +43,7 @@ fn second_triggers() -> [SecondTrigger; 7] {
 
 /// The exit a newly chosen "Exit loop" starts with.
 fn default_exit() -> ExitLoop {
-    ExitLoop { mode: DevampMode::LoopEnd, level: LoopLevel::Innermost, stop: false }
+    ExitLoop { mode: ExitMode::LoopEnd, level: LoopLevel::Innermost, stop: false }
 }
 
 /// A second trigger as its choice in the select: an exit with its defaults, whatever its settings.
@@ -342,7 +342,7 @@ mod tests {
 
     #[test]
     fn an_exit_is_one_choice_whatever_its_settings() {
-        let exit = ExitLoop { mode: DevampMode::Immediate, level: LoopLevel::All, stop: true };
+        let exit = ExitLoop { mode: ExitMode::Immediate, level: LoopLevel::All, stop: true };
         assert_eq!(
             choice_of(&SecondTrigger::ExitLoop { exit }),
             SecondTrigger::ExitLoop { exit: default_exit() }

@@ -111,8 +111,7 @@ pub fn check_timing(s: &SoundCue, file_secs: f64) -> Vec<TimingIssue> {
         issues.push(TimingIssue::EndFadeTooLong);
     }
     let file_range = end - s.start;
-    if s.vamps.is_empty() && s.loop_mode.repeats() != Some(0) && -s.loop_delay > file_range / 2.0 + TOLERANCE
-    {
+    if s.vamps.is_empty() && s.loop_mode.repeats() != Some(0) && -s.loop_gap > file_range / 2.0 + TOLERANCE {
         issues.push(TimingIssue::LoopOverlapCut);
     }
     issues
@@ -215,11 +214,11 @@ mod tests {
     #[test]
     fn a_loop_overlap_beyond_half_the_range_is_reported() {
         use crate::model::Repeat;
-        let mut s = SoundCue { loop_mode: Repeat::Times(3), loop_delay: -2.0, ..cue(0.0, Some(4.0)) };
+        let mut s = SoundCue { loop_mode: Repeat::Times(3), loop_gap: -2.0, ..cue(0.0, Some(4.0)) };
         assert!(check_timing(&s, 10.0).is_empty());
-        s.loop_delay = -2.5;
+        s.loop_gap = -2.5;
         assert_eq!(check_timing(&s, 10.0), [TimingIssue::LoopOverlapCut]);
-        // Without a loop, the delay does nothing.
+        // Without a loop, the gap does nothing.
         s.loop_mode = Repeat::Off;
         assert!(check_timing(&s, 10.0).is_empty());
     }

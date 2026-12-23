@@ -100,8 +100,8 @@ pub struct LoopPass {
     pub pass: u32,
 }
 
-/// How a loop is left (devamp). It applies to the first loop that is not
-/// released yet; a second devamp releases the next one.
+/// How a loop is left (exit loop). It applies to the first loop that is not
+/// released yet; a second exit releases the next one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoopExit {
     /// Finish the current pass, then play on past the loop end.

@@ -21,12 +21,12 @@ use jq_media::loudness::Loudness;
 use jq_midi::MidiIn;
 use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck, real_path};
 use jq_show::{
-    Advance, AdvanceAt, ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, ControlKind, Cue, CueId,
-    CueKind, DeviceTemplateRef, Editor, GoToCue, GroupCue, LevelChanges, LevelLimits, MAX_COUNTDOWN, MidiCue,
-    MidiMessage, NetDevice, Numbering, OscCue, OscMessage, OthersEffect, Output, PageId, ParamValue,
-    PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SceneCue, SecondTrigger, Show, ShowError,
-    ShowFile, ShowPreset, SoundCue, StartStopAction, Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue,
-    check_timing, check_values, new_numbers, number_inside, with_inner,
+    ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, ControlKind, Cue, CueId, CueKind,
+    DeviceTemplateRef, Editor, Follow, FollowWhen, GoToCue, GroupCue, LevelChanges, LevelLimits,
+    MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice, Numbering, OscCue, OscMessage, OthersEffect, Output,
+    PageId, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SceneCue, SecondTrigger,
+    Show, ShowError, ShowFile, ShowPreset, SoundCue, StartStopAction, Stopwatch, Targets, TimingIssue,
+    ValueIssue, WaitCue, check_timing, check_values, new_numbers, number_inside, with_inner,
 };
 
 use crate::backend::{CloseCheck, Reply, Request};
@@ -591,7 +591,7 @@ pub struct CueInfo {
     /// what the file needs now (it changed, or the target did).
     pub normalize_stale: bool,
     /// A go-to cue's target was deleted or is no longer at the top level;
-    /// a devamp cue waits for the loop exit of a cue no longer in its target.
+    /// an exit-loop cue waits for the loop exit of a cue no longer in its target.
     pub target_missing: bool,
     /// Repeat can never apply: the cue ignores a GO while running, and never
     /// ends by itself.
@@ -2783,7 +2783,7 @@ impl Session {
                 let mut kind_value = CueKind::control(kind, targets);
                 match &mut kind_value {
                     CueKind::Volume(v) => v.duration = Some(3.0),
-                    CueKind::Stopwatch(w) => w.watch = show.stopwatches.first().map(|w| w.id.clone()),
+                    CueKind::Stopwatch(w) => w.stopwatch = show.stopwatches.first().map(|w| w.id.clone()),
                     _ => {}
                 }
                 let mut cue = Cue::new(kind_value);
@@ -3037,7 +3037,7 @@ impl Session {
             }
             EditOp::AddWait { index, group } => {
                 let mut cue = titled(CueKind::Wait(WaitCue { duration: 5.0 }), t!("session.title.wait"));
-                cue.advance = Advance::new(AdvanceAt::End);
+                cue.follow = Follow::new(FollowWhen::End);
                 self.place(group, index, vec![cue])?;
             }
             EditOp::AddScene { index } => {
@@ -3364,7 +3364,7 @@ impl Session {
             let item_versions =
                 items.iter().map(|item| self.media.get(&item.file).map_or(0, |m| m.version)).collect();
             let gaps = p.gap.max(0.0) * p.items.len().saturating_sub(1) as f64;
-            let duration = total.filter(|_| !p.repeat).map(|t| t + gaps);
+            let duration = total.filter(|_| !p.looping).map(|t| t + gaps);
             let missing_items = items
                 .iter()
                 .map(|SoundCue { file: f, .. }| {
@@ -3400,16 +3400,16 @@ impl Session {
         let file_duration = file.and_then(|f| f.duration);
         let cue_length = file_duration.map(|d| s.cue_length(d));
         let duration = cue_length.and_then(|d| {
-            // Real time at the cue's rate; the delay between passes is cue time too.
+            // Real time at the cue's rate; the gap between passes is cue time too.
             let file_range = (s.end.unwrap_or(d).min(d) - s.start).max(0.0);
             let rate = s.speed.factors().0;
             let range = file_range / rate;
             match s.loop_mode {
-                // Vamps last until devamped.
+                // Vamps last until left.
                 _ if !s.vamps.is_empty() => None,
                 Repeat::Off => Some(range),
                 Repeat::Times(n) => {
-                    Some(range + (file_range + s.pass_delay(file_range)) / rate * (n.max(1) - 1) as f64)
+                    Some(range + (file_range + s.pass_gap(file_range)) / rate * (n.max(1) - 1) as f64)
                 }
                 Repeat::Forever => None,
             }
@@ -5235,17 +5235,17 @@ mod tests {
     #[test]
     fn scene_markers_stay_in_the_main_list_and_drop_what_plays() {
         let mut marker = Cue::new(CueKind::Scene(SceneCue {}));
-        marker.advance = Advance::new(AdvanceAt::Start);
+        marker.follow = Follow::new(FollowWhen::Start);
         marker.pre_wait = 2.0;
         marker.hotkey = Some(Chord::new("KeyA", "a"));
-        marker.passes = Repeat::Forever;
+        marker.repeat = Repeat::Forever;
         let group = Cue::new(CueKind::Group(GroupCue { cues: vec![marker.clone()], ..GroupCue::default() }));
         let show = Show { cues: vec![marker.clone()], ..Show::default() };
         let mut cue = marker.clone();
         check_scene(&show, &mut cue).unwrap();
         assert_eq!(
-            (cue.advance, cue.pre_wait, cue.hotkey, cue.passes),
-            (Advance::default(), 0.0, None, Repeat::Off)
+            (cue.follow, cue.pre_wait, cue.hotkey, cue.repeat),
+            (Follow::default(), 0.0, None, Repeat::Off)
         );
         let show = Show { cues: vec![group], ..Show::default() };
         assert_eq!(check_scene(&show, &mut marker.clone()), Err(AppError::SceneMainOnly.into()));
@@ -5391,11 +5391,11 @@ mod tests {
         assert!(!target_missing(&show, &go_to(group_id)));
         assert!(target_missing(&show, &go_to(inner_id)) && target_missing(&show, &go_to(gone)));
 
-        let mut devamp = Cue::new(CueKind::control(ControlKind::ExitLoop, Targets::Cues(vec![group_id])));
-        devamp.advance = Advance::new(AdvanceAt::LoopExit { of: Some(inner_id) });
-        assert!(!target_missing(&show, &devamp));
-        devamp.advance.at = AdvanceAt::LoopExit { of: Some(gone) };
-        assert!(target_missing(&show, &devamp));
+        let mut exit = Cue::new(CueKind::control(ControlKind::ExitLoop, Targets::Cues(vec![group_id])));
+        exit.follow = Follow::new(FollowWhen::LoopExit { of: Some(inner_id) });
+        assert!(!target_missing(&show, &exit));
+        exit.follow.when = FollowWhen::LoopExit { of: Some(gone) };
+        assert!(target_missing(&show, &exit));
     }
 
     #[test]
@@ -5409,7 +5409,7 @@ mod tests {
         let mut watch = Cue::new(CueKind::control(ControlKind::Stopwatch, Targets::Cues(vec![])));
         assert!(!target_missing(&show, &watch), "none chosen yet is no missing one");
         if let CueKind::Stopwatch(w) = &mut watch.kind {
-            w.watch = Some("w".into());
+            w.stopwatch = Some("w".into());
         }
         assert!(target_missing(&show, &watch));
         show.stopwatches.push(Stopwatch { id: "w".into(), name: "Vorstellung".into(), countdown: None });
@@ -5515,7 +5515,7 @@ mod tests {
         let stopwatch = |watch: Option<&str>| {
             let mut c = control(ControlKind::Stopwatch, Targets::Cues(vec![]));
             if let CueKind::Stopwatch(w) = &mut c.kind {
-                w.watch = watch.map(Into::into);
+                w.stopwatch = watch.map(Into::into);
             }
             c
         };
@@ -5647,7 +5647,7 @@ mod tests {
     fn repeat_is_blocked_for_endless_cues_that_ignore_a_go() {
         let mut cue =
             Cue::new(CueKind::Sound(SoundCue { loop_mode: Repeat::Forever, ..SoundCue::new("a.wav") }));
-        cue.passes = Repeat::Times(2);
+        cue.repeat = Repeat::Times(2);
         assert!(repeat_blocked(&cue));
         cue.second_trigger = SecondTrigger::Restart;
         assert!(!repeat_blocked(&cue));
@@ -5923,7 +5923,7 @@ mod tests {
         assert_eq!(numbers(cues), ["", "1", "1.5", "2", "3"], "scene markers get no number");
         assert_eq!(numbers(group_cues(&session, group)), ["3.1", "3.2"]);
         let wait = session.editor.show().cue(first).unwrap();
-        assert_eq!((wait.title.as_str(), wait.advance.at), ("Wait", AdvanceAt::End));
+        assert_eq!((wait.title.as_str(), wait.follow.when), ("Wait", FollowWhen::End));
 
         // A control cue on one target is named after it.
         edit(
@@ -5949,7 +5949,7 @@ mod tests {
         )
         .unwrap();
         let stopwatch = session.editor.show().cues.last().unwrap();
-        assert!(matches!(&stopwatch.kind, CueKind::Stopwatch(w) if w.watch.as_deref() == Some("w")));
+        assert!(matches!(&stopwatch.kind, CueKind::Stopwatch(w) if w.stopwatch.as_deref() == Some("w")));
         assert_eq!(stopwatch.title, control_title(ControlKind::Stopwatch), "no single target");
 
         // Each addition is one undo step; the runner follows.

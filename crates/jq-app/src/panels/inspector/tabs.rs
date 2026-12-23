@@ -184,7 +184,7 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
                 notices.push(at(t!("inspector.notice.goto_target"), InspectorTab::Main, "target"))
             }
             CueKind::Stopwatch(_) => {
-                notices.push(at(t!("inspector.notice.stopwatch_deleted"), InspectorTab::Main, "watch"))
+                notices.push(at(t!("inspector.notice.stopwatch_deleted"), InspectorTab::Main, "stopwatch"))
             }
             CueKind::ExitLoop(_) => {
                 notices.push(at(t!("inspector.notice.exit_not_target"), InspectorTab::Flow, "next"))

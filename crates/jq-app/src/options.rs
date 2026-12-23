@@ -1,7 +1,7 @@
 //! Selection lists used more than once.
 
 use jq_show::{
-    Cue, CueKind, DevampMode, GroupMode, LoopLevel, OthersAction, PauseAction, Repeat, Show, Shuffle,
+    Cue, CueKind, ExitMode, GroupMode, LoopLevel, OthersAction, PauseAction, Repeat, Show, Shuffle,
     VolumeAction,
 };
 
@@ -25,7 +25,7 @@ pub fn group_mode_choices() -> Vec<Choice<GroupMode>> {
 /// What a fade cue does.
 pub fn volume_action_choices() -> Vec<Choice<VolumeAction>> {
     vec![
-        Choice::new(VolumeAction::FadeStop, t!("options.volume_action.fade_stop")),
+        Choice::new(VolumeAction::FadeOut, t!("options.volume_action.fade_out")),
         Choice::new(VolumeAction::FadeTo, t!("options.volume_action.fade_to")),
         Choice::new(VolumeAction::FadeBy, t!("options.volume_action.fade_by")),
     ]
@@ -46,11 +46,11 @@ pub fn pause_action_choices() -> Vec<Choice<PauseAction>> {
 }
 
 /// When a loop is left.
-pub fn devamp_mode_choices() -> Vec<Choice<DevampMode>> {
+pub fn exit_mode_choices() -> Vec<Choice<ExitMode>> {
     vec![
-        Choice::new(DevampMode::LoopEnd, t!("options.devamp.loop_end")),
-        Choice::new(DevampMode::NextMark, t!("options.devamp.next_mark")),
-        Choice::new(DevampMode::Immediate, t!("options.devamp.immediate")),
+        Choice::new(ExitMode::LoopEnd, t!("options.exit_mode.loop_end")),
+        Choice::new(ExitMode::NextMark, t!("options.exit_mode.next_mark")),
+        Choice::new(ExitMode::Immediate, t!("options.exit_mode.immediate")),
     ]
 }
 
@@ -108,7 +108,7 @@ pub fn shuffle_choices() -> Vec<Choice<Shuffle>> {
 
 /// What a starting cue does to the others.
 pub fn others_choices() -> Vec<Choice<OthersAction>> {
-    [OthersAction::None, OthersAction::FadeStop, OthersAction::Duck]
+    [OthersAction::None, OthersAction::FadeOut, OthersAction::Duck]
         .into_iter()
         .map(|effect| Choice::new(effect, others_label(effect)))
         .collect()

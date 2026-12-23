@@ -85,7 +85,7 @@ export function panLabel(pan: number): string {
 }
 
 function positionInfo(to: PositionTo): string {
-  switch (to.to) {
+  switch (to.kind) {
     case 'absolute':
       return t('position.info_absolute', { time: fmtTime(to.secs) });
     case 'relative':
@@ -131,9 +131,9 @@ export function controlStatus(
   targetMissing: boolean,
 ): { text: string; info?: string; bad?: boolean } {
   if (cue.type === 'stopwatch') {
-    const watch = show.stopwatches.find((w) => w.id === cue.watch);
+    const watch = show.stopwatches.find((w) => w.id === cue.stopwatch);
     const action = t(`stopwatch_action.${cue.action}`);
-    if (!cue.watch) return { text: t('status.no_stopwatch'), bad: true };
+    if (!cue.stopwatch) return { text: t('status.no_stopwatch'), bad: true };
     return watch ? { text: watch.name, info: action } : { text: t('status.stopwatch_missing'), bad: true };
   }
   const target = targetsText(cue.targets, previous, all, show);
@@ -147,7 +147,7 @@ export function controlStatus(
       case 'pause':
         return t(`pause_action.${cue.action}`);
       case 'volume':
-        if (cue.action === 'fade_stop') {
+        if (cue.action === 'fade_out') {
           return cue.duration != null
             ? t('control.fade_out_in', { time: fmtSecs(cue.duration) })
             : t('control.target_fade');

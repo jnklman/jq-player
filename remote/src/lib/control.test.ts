@@ -62,8 +62,8 @@ describe('controlStatus', () => {
     expect(status(control('x', 'pause', { action: 'toggle' })).info).toBe('Toggle');
     expect(status(control('x', 'volume')).info).toBe('to −10.0 dB in 3.0 s');
     expect(status(control('x', 'volume', { duration: null })).info).toBe('to −10.0 dB');
-    expect(status(control('x', 'volume', { action: 'fade_stop' })).info).toBe('out in 3.0 s');
-    expect(status(control('x', 'volume', { action: 'fade_stop', duration: null })).info).toBe('target fade');
+    expect(status(control('x', 'volume', { action: 'fade_out' })).info).toBe('out in 3.0 s');
+    expect(status(control('x', 'volume', { action: 'fade_out', duration: null })).info).toBe('target fade');
     expect(status(control('x', 'pan', { pan: -1, duration: 2 })).info).toBe('L 100 % in 2.0 s');
     expect(status(control('x', 'pan')).info).toBe('Center');
     expect(status(control('x', 'rate', { rate: 80, transpose: 2, duration: 1 })).info).toBe('80 %, +2 st in 1.0 s');
@@ -76,11 +76,11 @@ describe('controlStatus', () => {
     const slower = { rate: -5, transpose: 1, relative: true };
     expect(status(control('x', 'rate', slower)).info).toBe('by −5 %, +1 st');
     expect(status(control('x', 'position')).info).toBe('to 0.0 s');
-    expect(status(control('x', 'position', { to: { to: 'relative', secs: -5 } })).info).toBe('−5.0 s');
-    expect(status(control('x', 'position', { to: { to: 'relative', secs: 5 } })).info).toBe('+5.0 s');
-    expect(status(control('x', 'position', { to: { to: 'mark', index: 2 } })).info).toBe('mark 2');
-    expect(status(control('x', 'position', { to: { to: 'next_mark' } })).info).toBe('next mark');
-    expect(status(control('x', 'position', { to: { to: 'previous_mark' } })).info).toBe('previous mark');
+    expect(status(control('x', 'position', { to: { kind: 'relative', secs: -5 } })).info).toBe('−5.0 s');
+    expect(status(control('x', 'position', { to: { kind: 'relative', secs: 5 } })).info).toBe('+5.0 s');
+    expect(status(control('x', 'position', { to: { kind: 'mark', index: 2 } })).info).toBe('mark 2');
+    expect(status(control('x', 'position', { to: { kind: 'next_mark' } })).info).toBe('next mark');
+    expect(status(control('x', 'position', { to: { kind: 'previous_mark' } })).info).toBe('previous mark');
     expect(status(control('x', 'exit_loop', { level: 'all' })).info).toBe('Loop end, all');
     expect(status(control('x', 'exit_loop', { mode: 'immediate' })).info).toBe('immediately');
     expect(status(control('x', 'reset')).info).toBe('at once');
@@ -89,11 +89,11 @@ describe('controlStatus', () => {
 
   it('names the stopwatch of a stopwatch cue', () => {
     expect(status(control('x', 'stopwatch'))).toMatchObject({ text: 'no stopwatch', bad: true });
-    expect(status(control('x', 'stopwatch', { watch: 'w1', action: 'reset' }))).toEqual({
+    expect(status(control('x', 'stopwatch', { stopwatch: 'w1', action: 'reset' }))).toEqual({
       text: 'Interval',
       info: 'Reset',
     });
-    expect(status(control('x', 'stopwatch', { watch: 'gone' }))).toMatchObject({
+    expect(status(control('x', 'stopwatch', { stopwatch: 'gone' }))).toMatchObject({
       text: 'Stopwatch missing',
       bad: true,
     });

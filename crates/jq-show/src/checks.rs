@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 use crate::model::{
-    AdvanceAt, Cue, CueKind, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show, TRANSPOSE_MAX,
+    Cue, CueKind, FollowWhen, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show, TRANSPOSE_MAX,
 };
 
 /// A time field a hand-edited show file can hold a negative value in.
@@ -53,8 +53,8 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
         }
     };
     negative(cue.pre_wait, TimeField::PreWait);
-    if let AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } | AdvanceAt::AfterEnd { secs } =
-        cue.advance.at
+    if let FollowWhen::After { secs } | FollowWhen::BeforeEnd { secs } | FollowWhen::AfterEnd { secs } =
+        cue.follow.when
     {
         negative(secs, TimeField::FollowTime);
     }
@@ -295,7 +295,7 @@ mod tests {
             [negative(TimeField::Crossfade)]
         );
         let mut wait = Cue::new(CueKind::Wait(WaitCue { duration: -1.0 }));
-        wait.advance = crate::model::Advance::new(AdvanceAt::After { secs: -2.0 });
+        wait.follow = crate::model::Follow::new(FollowWhen::After { secs: -2.0 });
         assert_eq!(check_values(&wait, &show), [negative(TimeField::FollowTime), negative(TimeField::Wait)]);
     }
 

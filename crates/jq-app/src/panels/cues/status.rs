@@ -4,10 +4,10 @@
 use jq_show::{Cue, CueId, CueKind, GroupMode, Repeat};
 
 use crate::control::control_status;
-use crate::cue::{advance_badge, loop_label, loops, pass_label, speed_summary};
+use crate::cue::{follow_badge, loop_label, loops, pass_label, speed_summary};
 use crate::format::{db, midi_message, near_end, running, secs, time};
 use crate::i18n::t;
-use crate::model::{FadeOut, Follow, Progress, RunState, ShowModel};
+use crate::model::{FadeOut, Following, Progress, RunState, ShowModel};
 use crate::problems::{problem_text, timing_text};
 
 /// The status column of a cue.
@@ -101,7 +101,7 @@ pub fn cue_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
 }
 
 /// The status of a cue a chain starts next: as at rest, with the time until then.
-fn queued_status(resting: Status, follow: &Follow) -> Status {
+fn queued_status(resting: Status, follow: &Following) -> Status {
     let info = match follow.remaining {
         Some(remaining) => t!("status.follows_in", time = time(Some(remaining))),
         None => t!("status.follows"),
@@ -254,7 +254,7 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
             if importing {
                 return Status::text(t!("status.copying")).info(Some(titles));
             }
-            let text = if playlist.repeat { "∞".to_owned() } else { length(duration, probing) };
+            let text = if playlist.looping { "∞".to_owned() } else { length(duration, probing) };
             Status::text(text).info(Some(titles))
         }
         CueKind::Midi(midi) => match midi.messages.as_slice() {
@@ -337,7 +337,7 @@ pub fn cue_warnings(show: &ShowModel, cue: &Cue) -> Vec<String> {
 
 /// The label of the chain arrow from `cue` to `next`, if it starts that one by itself.
 pub fn chain_arrow(cue: &Cue, next: Option<&Cue>) -> Option<String> {
-    (cue.advance.start_next && next.is_some()).then(|| advance_badge(cue.effective_advance()))
+    (cue.follow.active && next.is_some()).then(|| follow_badge(cue.effective_follow()))
 }
 
 /// Whether `next` waits to be started by `cue`: the chain arrow between them is lit.
@@ -350,7 +350,7 @@ pub fn chain_waiting(state: &RunState, cue: Option<CueId>, next: Option<CueId>) 
 
 /// Repeat: passes so far on the playhead cue ("2/3"), else how many ("×3").
 pub fn repeat_badge(cue: &Cue, state: &RunState) -> Option<String> {
-    let count = match cue.passes {
+    let count = match cue.repeat {
         Repeat::Off => return None,
         Repeat::Times(times) if times <= 1 => return None,
         Repeat::Times(times) => times.to_string(),
@@ -366,7 +366,7 @@ pub fn repeat_badge(cue: &Cue, state: &RunState) -> Option<String> {
 mod tests {
     use std::collections::HashMap;
 
-    use jq_show::{Advance, AdvanceAt, SoundCue, WaitCue};
+    use jq_show::{Follow, FollowWhen, SoundCue, WaitCue};
 
     use super::*;
     use crate::model::{Active, CueInfo, Fading, RepeatState, View};
@@ -456,7 +456,7 @@ mod tests {
         assert!(out.fading_out && out.warn && !out.vamp);
         assert_eq!(cue_status(&show, &state, &group, true).info, Some(t!("status.fading_out")));
         // A group in which something plays on, or is still to come, does not end.
-        state.following = vec![Follow { cue: other.id, after: music.id, ..Follow::default() }];
+        state.following = vec![Following { cue: other.id, after: music.id, ..Following::default() }];
         assert!(!cue_status(&show, &state, &group, true).fading_out);
         state.following.clear();
         state.active.push(Active { cue: other.id, ..Active::default() });
@@ -477,7 +477,7 @@ mod tests {
         let show = model(vec![next.clone()], info);
         let mut state = RunState::default();
         assert!(!is_queued(&next, &state) && !is_running(&group, &state));
-        state.following = vec![Follow { cue: next.id, remaining: Some(4.0), ..Follow::default() }];
+        state.following = vec![Following { cue: next.id, remaining: Some(4.0), ..Following::default() }];
         let status = |state: &RunState| cue_status(&show, state, &next, is_running(&next, state));
         assert!(is_queued(&next, &state) && !row_running(&next, &state));
         assert!(is_running(&group, &state), "its chain goes on");
@@ -499,8 +499,8 @@ mod tests {
     #[test]
     fn warnings_arrows_and_repeat() {
         let mut music = sound("a.wav");
-        music.advance = Advance::new(AdvanceAt::Start);
-        music.passes = Repeat::Times(3);
+        music.follow = Follow::new(FollowWhen::Start);
+        music.repeat = Repeat::Times(3);
         let next = sound("b.wav");
         let info = HashMap::from([(
             music.id,
@@ -515,12 +515,12 @@ mod tests {
         let warnings = cue_warnings(&show, &music);
         assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert_eq!(warnings[0], t!("status.file_missing"));
-        assert_eq!(chain_arrow(&music, Some(&next)), Some(t!("advance.badge_start")));
+        assert_eq!(chain_arrow(&music, Some(&next)), Some(t!("follow.badge_start")));
         assert_eq!(chain_arrow(&music, None), None);
         assert_eq!(chain_arrow(&next, Some(&music)), None);
         let mut state = RunState::default();
         assert!(!chain_waiting(&state, Some(music.id), Some(next.id)));
-        state.following.push(Follow { cue: next.id, after: music.id, ..Follow::default() });
+        state.following.push(Following { cue: next.id, after: music.id, ..Following::default() });
         assert!(chain_waiting(&state, Some(music.id), Some(next.id)));
         assert_eq!(repeat_badge(&music, &state), Some("×3".to_owned()));
         state.playhead = Some(music.id);

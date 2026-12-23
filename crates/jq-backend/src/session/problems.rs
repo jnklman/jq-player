@@ -101,18 +101,18 @@ pub(super) fn target_missing(show: &Show, cue: &Cue) -> bool {
     {
         return true;
     }
-    match (&cue.kind, cue.advance.at) {
+    match (&cue.kind, cue.follow.when) {
         (CueKind::GoTo(g), _) => g.target.is_some_and(|t| show.index_of(t).is_none()),
         (CueKind::Stopwatch(w), _) => {
-            w.watch.as_ref().is_some_and(|id| !show.stopwatches.iter().any(|s| &s.id == id))
+            w.stopwatch.as_ref().is_some_and(|id| !show.stopwatches.iter().any(|s| &s.id == id))
         }
-        (CueKind::ExitLoop(d), AdvanceAt::LoopExit { of: Some(of) }) => {
+        (CueKind::ExitLoop(d), FollowWhen::LoopExit { of: Some(of) }) => {
             // Any running cue may be the one.
             if matches!(d.targets, Targets::All(_) | Targets::Output { .. }) {
                 return false;
             }
             let mut targets = chosen_targets(show, cue).into_iter().filter_map(|t| show.cue(t));
-            cue.advance.start_next && !targets.any(|t| t.id == of || t.descendants().contains(&of))
+            cue.follow.active && !targets.any(|t| t.id == of || t.descendants().contains(&of))
         }
         _ => false,
     }
@@ -125,7 +125,7 @@ pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
     let mut problems = Vec::new();
     let starts = matches!(&cue.kind, CueKind::StartStop(c) if c.action == StartStopAction::Start);
     match &cue.kind {
-        CueKind::Stopwatch(w) => match &w.watch {
+        CueKind::Stopwatch(w) => match &w.stopwatch {
             None => problems.push(CueProblem::NoStopwatch),
             Some(id) if !show.stopwatches.iter().any(|s| &s.id == id) => {
                 problems.push(CueProblem::StopwatchDeleted);
@@ -302,5 +302,5 @@ pub(super) fn trigger_problems(show: &Show, settings: &LocalSettings, cue: &Cue)
 /// Repeat can never apply: a GO while the cue runs is ignored, and it never
 /// ends by itself.
 pub(super) fn repeat_blocked(cue: &Cue) -> bool {
-    cue.passes != Repeat::Off && cue.second_trigger == SecondTrigger::Ignore && !cue.ends_by_itself()
+    cue.repeat != Repeat::Off && cue.second_trigger == SecondTrigger::Ignore && !cue.ends_by_itself()
 }

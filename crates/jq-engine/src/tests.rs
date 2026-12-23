@@ -546,20 +546,20 @@ fn several_vamps_are_left_one_after_the_other() {
 }
 
 #[test]
-fn devamp_ahead_releases_the_next_vamp_too() {
+fn exit_ahead_releases_the_next_vamp_too() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(ramp_buffer(10));
     p.loops = [vamp(1, 3), vamp(5, 7)].into();
     let id = ctl.play(p).unwrap();
     assert_eq!(played_frames(&mut mix, 3), [0, 1, 2]);
-    // Two devamps while still in vamp 1: both vamps are played through once.
+    // Two exits while still in vamp 1: both vamps are played through once.
     ctl.exit_loop(id, LoopExit::AtLoopEnd, false, false).unwrap();
     ctl.exit_loop(id, LoopExit::Immediate { crossfade_frames: 0 }, false, false).unwrap();
     assert_eq!(played_frames(&mut mix, 8), [3, 4, 5, 6, 7, 8, 9, 0]);
 }
 
 #[test]
-fn devamp_before_reaching_the_vamp_plays_it_once() {
+fn exit_before_reaching_the_vamp_plays_it_once() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(ramp_buffer(8));
     p.loops = [vamp(4, 6)].into();
@@ -571,7 +571,7 @@ fn devamp_before_reaching_the_vamp_plays_it_once() {
 }
 
 #[test]
-fn devamp_at_next_mark_jumps_to_loop_end() {
+fn exit_at_next_mark_jumps_to_loop_end() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(ramp_buffer(14));
     p.loops = [vamp(2, 10)].into();
@@ -584,7 +584,7 @@ fn devamp_at_next_mark_jumps_to_loop_end() {
 }
 
 #[test]
-fn devamp_at_next_mark_without_mark_waits_for_loop_end() {
+fn exit_at_next_mark_without_mark_waits_for_loop_end() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(ramp_buffer(8));
     p.loops = [vamp(2, 5)].into();
@@ -1327,7 +1327,7 @@ fn near_end_waits_for_the_last_pass_of_a_loop() {
 }
 
 #[test]
-fn near_end_waits_for_the_devamp() {
+fn near_end_waits_for_the_exit() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(ramp_buffer(20));
     p.loops = [vamp(12, 18)].into();
@@ -2716,7 +2716,7 @@ fn positions_report_the_silence_left_before_the_next_pass() {
 }
 
 #[test]
-fn a_devamp_in_the_gap_plays_on_past_the_loop_end() {
+fn an_exit_in_the_gap_plays_on_past_the_loop_end() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(ramp_buffer(10));
     p.loops = [delayed(2, 5, None, 4)].into();
@@ -2728,7 +2728,7 @@ fn a_devamp_in_the_gap_plays_on_past_the_loop_end() {
 }
 
 #[test]
-fn a_devamp_in_the_gap_goes_on_from_the_fading_pass_end() {
+fn an_exit_in_the_gap_goes_on_from_the_fading_pass_end() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(constant_buffer(40, 0.5));
     p.loops = [delayed(2, 10, None, 20)].into();

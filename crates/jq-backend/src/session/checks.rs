@@ -141,8 +141,8 @@ pub(super) fn check_scene(show: &Show, cue: &mut Cue) -> Result<(), Error> {
         return Err(AppError::SceneMainOnly.into());
     }
     let blank = Cue::new(CueKind::Scene(SceneCue {}));
-    cue.advance = blank.advance;
-    cue.passes = blank.passes;
+    cue.follow = blank.follow;
+    cue.repeat = blank.repeat;
     cue.pre_wait = blank.pre_wait;
     cue.hotkey = None;
     cue.midi_trigger = None;

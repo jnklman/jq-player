@@ -23,7 +23,7 @@ impl Order {
         let per_pass = match list.shuffle {
             Shuffle::Off => return None,
             Shuffle::PerStart => false,
-            Shuffle::PerPass => list.repeat,
+            Shuffle::PerPass => list.looping,
         };
         let mut order = Self { count: list.items.len(), per_pass, files: Vec::new() };
         order.add_pass(rng);
@@ -33,7 +33,7 @@ impl Order {
     /// Drawn for `list` as it is now (an edit of its files or shuffle setting
     /// makes it stale).
     pub fn fits(&self, list: &PlaylistCue) -> bool {
-        let per_pass = list.shuffle == Shuffle::PerPass && list.repeat;
+        let per_pass = list.shuffle == Shuffle::PerPass && list.looping;
         !list.shuffle.is_off() && self.count == list.items.len() && self.per_pass == per_pass
     }
 
@@ -87,8 +87,8 @@ pub(crate) fn step_file(order: Option<&Order>, step: usize, count: usize) -> Opt
 mod tests {
     use super::*;
 
-    fn list(count: usize, shuffle: Shuffle, repeat: bool) -> PlaylistCue {
-        PlaylistCue { shuffle, repeat, ..PlaylistCue::new((0..count).map(|i| format!("{i}.wav")).collect()) }
+    fn list(count: usize, shuffle: Shuffle, looping: bool) -> PlaylistCue {
+        PlaylistCue { shuffle, looping, ..PlaylistCue::new((0..count).map(|i| format!("{i}.wav")).collect()) }
     }
 
     fn pass(order: &Order, pass: usize, count: usize) -> Vec<usize> {

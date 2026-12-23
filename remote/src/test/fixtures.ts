@@ -24,7 +24,7 @@ const base = (id: CueId) => ({
   script_ref: '',
   notes: '',
   color: null,
-  advance: { start_next: false, at: { at: 'end' as const } },
+  follow: { active: false, when: { at: 'end' as const } },
 });
 
 export function sound(id: CueId, extra: Partial<SoundCue> = {}): SoundCue {
@@ -51,7 +51,7 @@ export function playlist(id: CueId, items: number, extra: Partial<PlaylistCue> =
     type: 'playlist',
     items,
     fade_in: 0,
-    repeat: false,
+    loop: false,
     rate: 100,
     transpose: 0,
     ...extra,
@@ -82,10 +82,10 @@ export function control(id: CueId, kind: ControlKind, extra: object = {}): Cue {
     volume: { targets: 'previous', action: 'fade_to', volume_db: -10, duration: 3 },
     pan: { targets: 'previous', pan: 0, relative: false, duration: 0 },
     rate: { targets: 'previous', rate: 100, transpose: null, relative: false, duration: 0 },
-    position: { targets: 'previous', to: { to: 'absolute', secs: 0 } },
+    position: { targets: 'previous', to: { kind: 'absolute', secs: 0 } },
     exit_loop: { targets: 'previous', mode: 'loop_end', level: 'innermost' },
     reset: { targets: 'previous', duration: 0 },
-    stopwatch: { watch: null, action: 'start' },
+    stopwatch: { stopwatch: null, action: 'start' },
   };
   return { ...base(id), type: kind, ...fields[kind], ...extra } as Cue;
 }

@@ -381,7 +381,7 @@ fn row(label: impl std::fmt::Display) -> ElementId {
 #[gpui_kit::test]
 fn a_fade_picks_its_cues_and_shows_its_effect(cx: &mut TestAppContext) {
     let music = sound("1", "Rain", "main");
-    let fade = cue_of("2", serde_json::json!({ "type": "volume", "targets": [], "action": "fade_stop" }));
+    let fade = cue_of("2", serde_json::json!({ "type": "volume", "targets": [], "action": "fade_out" }));
     let (music_id, fade_id) = (music.id, fade.id);
     let (window, store, rx) = harness(vec![music, fade], |_| {}, cx);
     select(&store, &[fade_id], cx);
@@ -406,7 +406,8 @@ fn a_fade_picks_its_cues_and_shows_its_effect(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_stopwatch_cue_links_to_the_stopwatches(cx: &mut TestAppContext) {
-    let watch = cue_of("1", serde_json::json!({ "type": "stopwatch", "watch": "gone", "action": "start" }));
+    let watch =
+        cue_of("1", serde_json::json!({ "type": "stopwatch", "stopwatch": "gone", "action": "start" }));
     let id = watch.id;
     let (window, store, _rx) = harness(vec![watch], |_| {}, cx);
     select(&store, &[id], cx);
@@ -420,8 +421,8 @@ fn a_stopwatch_cue_links_to_the_stopwatches(cx: &mut TestAppContext) {
     });
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find(row("watch")).is_some());
-        assert!(window.try_find("select-watch-action").is_some());
+        assert!(window.try_find(row("stopwatch")).is_some());
+        assert!(window.try_find("select-stopwatch-action").is_some());
         // No target cues for a stopwatch cue.
         assert!(window.try_find("select-targets").is_none());
         window.click("open-stopwatches", cx);
@@ -713,7 +714,7 @@ fn a_sound_cue_shows_its_file_range_vamps_and_marks(cx: &mut TestAppContext) {
         assert!(window.try_find(row(t!("sound_main.vamps"))).is_some());
         assert!(window.try_find(("vamp-remove", 0usize)).is_some());
         // With vamps the loop does not apply.
-        assert!(window.try_find(row(t!("sound_main.loop_delay"))).is_none());
+        assert!(window.try_find(row(t!("sound_main.loop_gap"))).is_none());
         assert!(window.try_find("select-others").is_some(), "other cues on start");
         window.click("vamp-add", cx);
     })
@@ -1058,7 +1059,7 @@ fn the_sound_tab_sets_the_level_on_the_fader_and_normalizes(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn the_flow_tab_starts_the_next_cue_at_a_point(cx: &mut TestAppContext) {
     let mut first = wait("1");
-    first.advance = jq_show::Advance::new(jq_show::AdvanceAt::After { secs: 3.0 });
+    first.follow = jq_show::Follow::new(jq_show::FollowWhen::After { secs: 3.0 });
     let second = wait("2");
     let (first_id, second_id) = (first.id, second.id);
     let (window, store, rx) = harness(vec![first, second], |_| {}, cx);
@@ -1070,18 +1071,18 @@ fn the_flow_tab_starts_the_next_cue_at_a_point(cx: &mut TestAppContext) {
         assert!(window.try_find(row(t!("check.field.pre_wait"))).is_some());
         assert!(window.try_find(row("repeat")).is_some(), "a top-level cue repeats");
         // Off: no point to choose.
-        assert!(window.try_find("select-advance").is_none());
+        assert!(window.try_find("select-follow").is_none());
         window.click("switch-row-next", cx);
     })
     .unwrap();
     let sent = updated(&rx);
     let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
-    assert!(cue.advance.start_next);
+    assert!(cue.follow.active);
     select(&store, &[first_id], cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         window.render_frame(cx);
-        assert!(window.try_find("select-advance").is_some());
+        assert!(window.try_find("select-follow").is_some());
         assert!(window.try_find("select-exit-of").is_none());
     })
     .unwrap();
@@ -1494,7 +1495,7 @@ fn the_fields_follow_the_language(cx: &mut TestAppContext) {
             "volume" => control["action"] = "fade_to".into(),
             "start_stop" => control["action"] = "start".into(),
             "pan" => control["pan"] = 0.5.into(),
-            "position" => control["to"] = serde_json::json!({ "to": "absolute", "secs": 1.0 }),
+            "position" => control["to"] = serde_json::json!({ "kind": "absolute", "secs": 1.0 }),
             _ => {}
         }
         cues.push(cue_of("7", control));

@@ -3,7 +3,7 @@
 
 use jq_core::CueName;
 use jq_show::{
-    AdvanceAt, Cue, CueKind, ItemOverrides, OthersAction, PlaylistItem, Repeat, SecondTrigger, Speed,
+    Cue, CueKind, FollowWhen, ItemOverrides, OthersAction, PlaylistItem, Repeat, SecondTrigger, Speed,
     StartStopAction,
 };
 
@@ -110,7 +110,7 @@ pub fn type_color(kind: &CueKind) -> u32 {
 pub fn others_label(effect: OthersAction) -> String {
     match effect {
         OthersAction::None => t!("others.none"),
-        OthersAction::FadeStop => t!("others.fade_stop"),
+        OthersAction::FadeOut => t!("others.fade_out"),
         OthersAction::Duck => t!("others.duck"),
     }
 }
@@ -209,9 +209,9 @@ pub fn loops(cue: &Cue) -> bool {
     matches!(&cue.kind, CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == Repeat::Forever)
 }
 
-/// The kind of an advance point, without its seconds or loop exit.
+/// The kind of a follow point, without its seconds or loop exit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AdvanceKind {
+pub enum FollowKind {
     Start,
     After,
     AfterFadeIn,
@@ -222,38 +222,38 @@ pub enum AdvanceKind {
     LoopExit,
 }
 
-impl AdvanceKind {
-    pub fn of(at: AdvanceAt) -> Self {
+impl FollowKind {
+    pub fn of(at: FollowWhen) -> Self {
         match at {
-            AdvanceAt::Start => Self::Start,
-            AdvanceAt::After { .. } => Self::After,
-            AdvanceAt::AfterFadeIn => Self::AfterFadeIn,
-            AdvanceAt::End => Self::End,
-            AdvanceAt::BeforeFadeOut => Self::BeforeFadeOut,
-            AdvanceAt::BeforeEnd { .. } => Self::BeforeEnd,
-            AdvanceAt::AfterEnd { .. } => Self::AfterEnd,
-            AdvanceAt::LoopExit { .. } => Self::LoopExit,
+            FollowWhen::Start => Self::Start,
+            FollowWhen::After { .. } => Self::After,
+            FollowWhen::AfterFadeIn => Self::AfterFadeIn,
+            FollowWhen::End => Self::End,
+            FollowWhen::BeforeFadeOut => Self::BeforeFadeOut,
+            FollowWhen::BeforeEnd { .. } => Self::BeforeEnd,
+            FollowWhen::AfterEnd { .. } => Self::AfterEnd,
+            FollowWhen::LoopExit { .. } => Self::LoopExit,
         }
     }
 
     /// How the inspector's list names it.
     pub fn label(self) -> String {
         match self {
-            Self::Start => t!("advance.start"),
-            Self::After => t!("advance.after"),
-            Self::AfterFadeIn => t!("advance.after_fade_in"),
-            Self::End => t!("advance.end"),
-            Self::BeforeFadeOut => t!("advance.before_fade_out"),
-            Self::BeforeEnd => t!("advance.before_end"),
-            Self::AfterEnd => t!("advance.after_end"),
-            Self::LoopExit => t!("advance.loop_exit"),
+            Self::Start => t!("follow.start"),
+            Self::After => t!("follow.after"),
+            Self::AfterFadeIn => t!("follow.after_fade_in"),
+            Self::End => t!("follow.end"),
+            Self::BeforeFadeOut => t!("follow.before_fade_out"),
+            Self::BeforeEnd => t!("follow.before_end"),
+            Self::AfterEnd => t!("follow.after_end"),
+            Self::LoopExit => t!("follow.loop_exit"),
         }
     }
 }
 
 /// The points a cue type offers, in the order of the inspector's list.
-pub fn advance_points(cue: &Cue) -> Vec<AdvanceKind> {
-    use AdvanceKind::*;
+pub fn follow_points(cue: &Cue) -> Vec<FollowKind> {
+    use FollowKind::*;
     match &cue.kind {
         CueKind::Sound(_) => vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd],
         CueKind::Playlist(_) => vec![Start, After, AfterFadeIn, BeforeEnd, End, AfterEnd],
@@ -268,28 +268,28 @@ pub fn advance_points(cue: &Cue) -> Vec<AdvanceKind> {
 
 /// The point the inspector shows as chosen: the stored one, or how the cue's type reads it where it does not offer
 /// that (a new cue's "end", for one that is over as soon as it fires).
-pub fn shown_point(cue: &Cue) -> AdvanceAt {
-    let at = cue.advance.at;
-    if advance_points(cue).contains(&AdvanceKind::of(at)) { at } else { cue.effective_advance() }
+pub fn shown_point(cue: &Cue) -> FollowWhen {
+    let at = cue.follow.when;
+    if follow_points(cue).contains(&FollowKind::of(at)) { at } else { cue.effective_follow() }
 }
 
 /// A point of `kind`, keeping the seconds of `from` where both have some.
-pub fn advance_at(kind: AdvanceKind, from: AdvanceAt) -> AdvanceAt {
+pub fn follow_when(kind: FollowKind, from: FollowWhen) -> FollowWhen {
     let secs = match from {
-        AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } | AdvanceAt::AfterEnd { secs } => {
+        FollowWhen::After { secs } | FollowWhen::BeforeEnd { secs } | FollowWhen::AfterEnd { secs } => {
             Some(secs)
         }
         _ => None,
     };
     match kind {
-        AdvanceKind::Start => AdvanceAt::Start,
-        AdvanceKind::After => AdvanceAt::After { secs: secs.unwrap_or(5.0) },
-        AdvanceKind::AfterFadeIn => AdvanceAt::AfterFadeIn,
-        AdvanceKind::End => AdvanceAt::End,
-        AdvanceKind::BeforeFadeOut => AdvanceAt::BeforeFadeOut,
-        AdvanceKind::BeforeEnd => AdvanceAt::BeforeEnd { secs: secs.unwrap_or(2.0) },
-        AdvanceKind::AfterEnd => AdvanceAt::AfterEnd { secs: secs.unwrap_or(2.0) },
-        AdvanceKind::LoopExit => AdvanceAt::LoopExit { of: None },
+        FollowKind::Start => FollowWhen::Start,
+        FollowKind::After => FollowWhen::After { secs: secs.unwrap_or(5.0) },
+        FollowKind::AfterFadeIn => FollowWhen::AfterFadeIn,
+        FollowKind::End => FollowWhen::End,
+        FollowKind::BeforeFadeOut => FollowWhen::BeforeFadeOut,
+        FollowKind::BeforeEnd => FollowWhen::BeforeEnd { secs: secs.unwrap_or(2.0) },
+        FollowKind::AfterEnd => FollowWhen::AfterEnd { secs: secs.unwrap_or(2.0) },
+        FollowKind::LoopExit => FollowWhen::LoopExit { of: None },
     }
 }
 
@@ -314,18 +314,18 @@ fn short_secs(value: f64) -> String {
 
 /// The short label on a chain arrow: "Start", "+5 s", "Fade-in", "End", "Fade-out", "Vamp", and on two lines, as
 /// it would reach over the playhead mark on one, "End" over "−2 s" or "+2 s".
-pub fn advance_badge(at: AdvanceAt) -> String {
+pub fn follow_badge(at: FollowWhen) -> String {
     match at {
-        AdvanceAt::Start => t!("advance.badge_start"),
-        AdvanceAt::After { secs } => format!("+{}", short_secs(secs)),
-        AdvanceAt::AfterFadeIn => t!("advance.badge_fade_in"),
-        AdvanceAt::End => t!("advance.badge_end"),
-        AdvanceAt::BeforeFadeOut => t!("advance.badge_fade_out"),
-        AdvanceAt::BeforeEnd { secs } => {
-            format!("{}\n\u{2212}{}", t!("advance.badge_end"), short_secs(secs))
+        FollowWhen::Start => t!("follow.badge_start"),
+        FollowWhen::After { secs } => format!("+{}", short_secs(secs)),
+        FollowWhen::AfterFadeIn => t!("follow.badge_fade_in"),
+        FollowWhen::End => t!("follow.badge_end"),
+        FollowWhen::BeforeFadeOut => t!("follow.badge_fade_out"),
+        FollowWhen::BeforeEnd { secs } => {
+            format!("{}\n\u{2212}{}", t!("follow.badge_end"), short_secs(secs))
         }
-        AdvanceAt::AfterEnd { secs } => format!("{}\n+{}", t!("advance.badge_end"), short_secs(secs)),
-        AdvanceAt::LoopExit { .. } => t!("advance.badge_vamp"),
+        FollowWhen::AfterEnd { secs } => format!("{}\n+{}", t!("follow.badge_end"), short_secs(secs)),
+        FollowWhen::LoopExit { .. } => t!("follow.badge_vamp"),
     }
 }
 
@@ -370,7 +370,7 @@ pub fn speed_summary(speed: &Speed) -> String {
 
 #[cfg(test)]
 mod tests {
-    use jq_show::{Advance, SoundCue, Vamp, WaitCue};
+    use jq_show::{Follow, SoundCue, Vamp, WaitCue};
 
     use super::*;
 
@@ -381,36 +381,36 @@ mod tests {
     #[test]
     fn chain_labels_follow_the_type() {
         let mut wait = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
-        wait.advance = Advance::new(AdvanceAt::After { secs: 2.54 });
-        assert_eq!(advance_badge(wait.effective_advance()).replace(',', "."), "+2.5 s");
-        wait.advance = Advance::new(AdvanceAt::AfterFadeIn);
-        assert_eq!(wait.effective_advance(), AdvanceAt::Start, "no fade-in");
-        wait.advance = Advance::new(AdvanceAt::BeforeFadeOut);
-        assert_eq!(wait.effective_advance(), AdvanceAt::End);
+        wait.follow = Follow::new(FollowWhen::After { secs: 2.54 });
+        assert_eq!(follow_badge(wait.effective_follow()).replace(',', "."), "+2.5 s");
+        wait.follow = Follow::new(FollowWhen::AfterFadeIn);
+        assert_eq!(wait.effective_follow(), FollowWhen::Start, "no fade-in");
+        wait.follow = Follow::new(FollowWhen::BeforeFadeOut);
+        assert_eq!(wait.effective_follow(), FollowWhen::End);
         let mut music = sound();
-        music.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.0 });
+        music.follow = Follow::new(FollowWhen::BeforeEnd { secs: 2.0 });
         assert_eq!(
-            advance_badge(music.effective_advance()),
-            format!("{}\n\u{2212}2 s", t!("advance.badge_end"))
+            follow_badge(music.effective_follow()),
+            format!("{}\n\u{2212}2 s", t!("follow.badge_end"))
         );
         // The points at the fades, with the fades there and without.
-        let badge = |at: AdvanceAt, fade_in: f64, end_fade: bool| {
+        let badge = |at: FollowWhen, fade_in: f64, end_fade: bool| {
             let mut faded = SoundCue::new("a.wav");
             (faded.fade_in, faded.fade_out, faded.end_fade) = (fade_in, 3.0, end_fade);
             let mut cue = Cue::new(CueKind::Sound(faded));
-            cue.advance = Advance::new(at);
-            advance_badge(cue.effective_advance())
+            cue.follow = Follow::new(at);
+            follow_badge(cue.effective_follow())
         };
-        assert_eq!(badge(AdvanceAt::AfterFadeIn, 2.0, false), t!("advance.badge_fade_in"));
-        assert_eq!(badge(AdvanceAt::AfterFadeIn, 0.0, false), t!("advance.badge_start"));
-        assert_eq!(badge(AdvanceAt::BeforeFadeOut, 0.0, true), t!("advance.badge_fade_out"));
-        assert_eq!(badge(AdvanceAt::BeforeFadeOut, 0.0, false), t!("advance.badge_end"));
-        let after = AdvanceAt::AfterEnd { secs: 2.0 };
-        music.advance = Advance::new(after);
-        assert!(advance_badge(music.effective_advance()).ends_with("\n+2 s"));
+        assert_eq!(badge(FollowWhen::AfterFadeIn, 2.0, false), t!("follow.badge_fade_in"));
+        assert_eq!(badge(FollowWhen::AfterFadeIn, 0.0, false), t!("follow.badge_start"));
+        assert_eq!(badge(FollowWhen::BeforeFadeOut, 0.0, true), t!("follow.badge_fade_out"));
+        assert_eq!(badge(FollowWhen::BeforeFadeOut, 0.0, false), t!("follow.badge_end"));
+        let after = FollowWhen::AfterEnd { secs: 2.0 };
+        music.follow = Follow::new(after);
+        assert!(follow_badge(music.effective_follow()).ends_with("\n+2 s"));
         let mut midi = Cue::new(CueKind::Midi(jq_show::MidiCue { messages: Vec::new() }));
-        midi.advance = Advance::new(after);
-        assert_eq!(midi.effective_advance(), AdvanceAt::After { secs: 2.0 }, "over as it starts");
+        midi.follow = Follow::new(after);
+        assert_eq!(midi.effective_follow(), FollowWhen::After { secs: 2.0 }, "over as it starts");
     }
 
     /// Whatever is stored, the inspector's list has an entry for it.
@@ -418,12 +418,12 @@ mod tests {
     fn every_type_shows_a_point_it_offers() {
         use jq_show::ControlKind;
         let points = [
-            AdvanceAt::default(),
-            AdvanceAt::AfterFadeIn,
-            AdvanceAt::BeforeFadeOut,
-            AdvanceAt::BeforeEnd { secs: 2.0 },
-            AdvanceAt::AfterEnd { secs: 2.0 },
-            AdvanceAt::LoopExit { of: None },
+            FollowWhen::default(),
+            FollowWhen::AfterFadeIn,
+            FollowWhen::BeforeFadeOut,
+            FollowWhen::BeforeEnd { secs: 2.0 },
+            FollowWhen::AfterEnd { secs: 2.0 },
+            FollowWhen::LoopExit { of: None },
         ];
         let mut cues = vec![
             sound(),
@@ -436,14 +436,14 @@ mod tests {
         );
         for cue in &mut cues {
             for at in points {
-                cue.advance = Advance::new(at);
-                let shown = AdvanceKind::of(shown_point(cue));
-                assert!(advance_points(cue).contains(&shown), "{}: {at:?}", cue.kind.type_name());
+                cue.follow = Follow::new(at);
+                let shown = FollowKind::of(shown_point(cue));
+                assert!(follow_points(cue).contains(&shown), "{}: {at:?}", cue.kind.type_name());
             }
         }
         let rate = &mut cues[3];
-        rate.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.0 });
-        assert_eq!(rate.effective_advance(), rate.advance.at, "it takes its time, as a volume cue");
+        rate.follow = Follow::new(FollowWhen::BeforeEnd { secs: 2.0 });
+        assert_eq!(rate.effective_follow(), rate.follow.when, "it takes its time, as a volume cue");
     }
 
     #[test]
@@ -463,16 +463,16 @@ mod tests {
     }
 
     #[test]
-    fn advance_points_keep_their_seconds() {
-        assert_eq!(advance_points(&sound()).len(), 7);
+    fn follow_points_keep_their_seconds() {
+        assert_eq!(follow_points(&sound()).len(), 7);
         assert_eq!(
-            advance_at(AdvanceKind::After, AdvanceAt::BeforeEnd { secs: 3.0 }),
-            AdvanceAt::After { secs: 3.0 }
+            follow_when(FollowKind::After, FollowWhen::BeforeEnd { secs: 3.0 }),
+            FollowWhen::After { secs: 3.0 }
         );
-        assert_eq!(advance_at(AdvanceKind::BeforeEnd, AdvanceAt::End), AdvanceAt::BeforeEnd { secs: 2.0 });
-        assert_eq!(advance_at(AdvanceKind::After, AdvanceAt::Start), AdvanceAt::After { secs: 5.0 });
-        assert_eq!(advance_at(AdvanceKind::LoopExit, AdvanceAt::Start), AdvanceAt::LoopExit { of: None });
-        assert_eq!(AdvanceKind::of(AdvanceAt::BeforeEnd { secs: 1.0 }), AdvanceKind::BeforeEnd);
+        assert_eq!(follow_when(FollowKind::BeforeEnd, FollowWhen::End), FollowWhen::BeforeEnd { secs: 2.0 });
+        assert_eq!(follow_when(FollowKind::After, FollowWhen::Start), FollowWhen::After { secs: 5.0 });
+        assert_eq!(follow_when(FollowKind::LoopExit, FollowWhen::Start), FollowWhen::LoopExit { of: None });
+        assert_eq!(FollowKind::of(FollowWhen::BeforeEnd { secs: 1.0 }), FollowKind::BeforeEnd);
         let mut music = sound();
         assert!(loop_cues(Some(&music)).is_empty());
         if let CueKind::Sound(sound) = &mut music.kind {

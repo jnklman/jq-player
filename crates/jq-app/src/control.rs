@@ -1,7 +1,7 @@
 //! How control cues are named: what a control cue acts on and does ("→ 3 Musik", "to −10,0 dB in 3,0 s").
 
 use jq_show::{
-    AllKeyword, ControlKind, Cue, CueKind, DevampMode, LoopLevel, PauseAction, PositionTo, PreviousKeyword,
+    AllKeyword, ControlKind, Cue, CueKind, ExitMode, LoopLevel, PauseAction, PositionTo, PreviousKeyword,
     Show, StartStopAction, StopwatchAction, Targets, VolumeAction,
 };
 
@@ -179,7 +179,7 @@ pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Opti
                 StopwatchAction::Reset => t!("stopwatch_action.reset"),
                 StopwatchAction::Restart => t!("stopwatch_action.restart"),
             };
-            let Some(watch) = &stopwatch.watch else {
+            let Some(watch) = &stopwatch.stopwatch else {
                 return Some(ControlStatus { text: t!("status.no_stopwatch"), info: None, bad: true });
             };
             let found = show.view.show.stopwatches.iter().find(|other| &other.id == watch);
@@ -205,8 +205,8 @@ pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Opti
         }
         CueKind::Volume(control) => {
             let info = match (control.action, control.duration) {
-                (VolumeAction::FadeStop, Some(duration)) => t!("control.fade_out_in", time = secs(duration)),
-                (VolumeAction::FadeStop, None) => t!("control.target_fade"),
+                (VolumeAction::FadeOut, Some(duration)) => t!("control.fade_out_in", time = secs(duration)),
+                (VolumeAction::FadeOut, None) => t!("control.target_fade"),
                 (VolumeAction::FadeTo, Some(duration)) => {
                     t!("control.to_level_in", level = db(control.volume_db), time = secs(duration))
                 }
@@ -242,9 +242,9 @@ pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Opti
         CueKind::Position(control) => (&control.targets, Some(position_info(control.to))),
         CueKind::ExitLoop(control) => {
             let mode = match control.exit.mode {
-                DevampMode::LoopEnd => t!("exit.loop_end"),
-                DevampMode::NextMark => t!("exit.next_mark"),
-                DevampMode::Immediate => t!("exit.immediate"),
+                ExitMode::LoopEnd => t!("exit.loop_end"),
+                ExitMode::NextMark => t!("exit.next_mark"),
+                ExitMode::Immediate => t!("exit.immediate"),
             };
             let all =
                 if control.exit.level == LoopLevel::All { t!("control.exit_all") } else { String::new() };

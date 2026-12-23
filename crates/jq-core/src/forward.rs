@@ -780,7 +780,7 @@ impl VirtualVoice {
         if let Some(l) = regions.get_mut(h.loops.current) {
             l.repeats = repeats;
         }
-        // Loops a devamp released and the voice has not left yet: released again on the real one, from the first it
+        // Loops an exit released and the voice has not left yet: released again on the real one, from the first it
         // holds (the one it is in, unless that has no repeats left: that one is released by itself).
         let held_from = h.loops.current + usize::from(repeats == Some(0) && h.loops.current < loops.len());
         let exits = h.loops.exit_released.saturating_sub(held_from);
@@ -848,7 +848,7 @@ pub(crate) struct Handover {
     /// The rest of a move of rate and pitch: targets, frames, and its curve.
     pub speed: Option<(f32, f32, u32, Curve)>,
     pub speed_held: bool,
-    /// Loops a devamp released that it is still in or before, to release again in this order.
+    /// Loops an exit released that it is still in or before, to release again in this order.
     pub exits: Vec<LoopExit>,
     pub stop_on_exit: bool,
     /// The loop and pass it is in, as the engine would report it.
@@ -1088,10 +1088,10 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1), "a day in a vamp takes no time");
     }
 
-    /// A counted loop out of repeats is released by itself: a devamp then releases the next loop, and only that one
+    /// A counted loop out of repeats is released by itself: an exit then releases the next loop, and only that one
     /// is released again on the real engine.
     #[test]
-    fn a_devamp_after_the_last_pass_is_handed_over_once() {
+    fn an_exit_after_the_last_pass_is_handed_over_once() {
         let mut p = params(1000);
         p.loops = Arc::from([
             LoopRegion { start: 0, end: 100, repeats: Some(1), delay: 0 },

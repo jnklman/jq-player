@@ -18,7 +18,7 @@ use crate::curve::Way;
 use crate::i18n::t;
 use crate::input::clamp;
 use crate::options::{
-    devamp_mode_choices, exit_level_choices, group_mode_choices, pause_action_choices, relative_choices,
+    exit_level_choices, exit_mode_choices, group_mode_choices, pause_action_choices, relative_choices,
     volume_action_choices,
 };
 use crate::theme::space;
@@ -219,7 +219,7 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                     rows,
                     "mode",
                     t!("exitloop.exit"),
-                    devamp_mode_choices(),
+                    exit_mode_choices(),
                     lift(mode),
                     setter.write(|cue, mode| {
                         if let CueKind::ExitLoop(control) = &mut cue.kind {
@@ -374,7 +374,7 @@ fn volume_rows(
         window,
         cx,
     ));
-    let stops = |cue: &Cue| volume(cue).is_some_and(|control| control.action == VolumeAction::FadeStop);
+    let stops = |cue: &Cue| volume(cue).is_some_and(|control| control.action == VolumeAction::FadeOut);
     let curve = CurveField {
         id: "curve-effect",
         // Fades to a level may go up as well.
@@ -775,7 +775,7 @@ pub fn exit_loop_fields(
     let change = on_change.clone();
     let mode = select(
         format!("select-{key}-mode"),
-        devamp_mode_choices(),
+        exit_mode_choices(),
         &exit.mode,
         rows.locked,
         label.clone(),

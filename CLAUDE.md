@@ -8,7 +8,7 @@
   no I/O, no `println!`, no panics from indexing errors. Communication only through the
   `rtrb` queues; buffers are handed back via `Event::Finished` and freed in the control thread.
 - The engine knows no cues, only voices. Cue logic belongs in a separate layer above it.
-- Engine behaviour (loops, fades, devamp) is tested sample-accurately in `crates/jq-engine/src/tests.rs`;
+- Engine behaviour (loops, fades, leaving loops) is tested sample-accurately in `crates/jq-engine/src/tests.rs`;
   new engine features need a test there.
 - **Localisation (German/English):** No text is hard-coded. Backend: `t!("key", name = value)`
   from `crates/jq-i18n`, texts in `crates/jq-i18n/locales/{en,de}.txt` (`key = text`, plurals via `key.one`/`key.other`

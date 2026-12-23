@@ -197,8 +197,8 @@ impl BoardButton {
             }
         }
         unnumbered(&mut cue);
-        cue.passes = Default::default();
-        cue.advance = Default::default();
+        cue.repeat = Default::default();
+        cue.follow = Default::default();
         Self { id: ButtonId::new(), cell, content: ButtonContent::Cue(Box::new(cue)) }
     }
 
@@ -659,10 +659,10 @@ mod tests {
     #[test]
     fn a_buttons_cue_drops_what_only_the_list_has() {
         let mut cue = sound("a.wav");
-        (cue.number, cue.advance.start_next) = ("12".into(), true);
+        (cue.number, cue.follow.active) = ("12".into(), true);
         let button = BoardButton::own(Cell::new(0, 0), cue);
         let cue = button.own_cue().unwrap();
-        assert!(cue.number.is_empty() && !cue.advance.start_next);
+        assert!(cue.number.is_empty() && !cue.follow.active);
     }
 
     #[test]

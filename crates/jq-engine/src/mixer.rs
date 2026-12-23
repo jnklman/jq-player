@@ -17,7 +17,7 @@ use crate::voice::{Context, LoopExit, LoopPass, LoopRegion, Voice, VoiceId, Voic
 static NEXT_VOICE: AtomicU64 = AtomicU64::new(1);
 
 /// Room after a loop end that stays loaded too, for the crossfade tail and
-/// a devamp jump.
+/// an exit jump.
 const PIN_MARGIN: Duration = Duration::from_millis(500);
 
 /// The frames of a loop a streamed buffer must keep loaded: where playback

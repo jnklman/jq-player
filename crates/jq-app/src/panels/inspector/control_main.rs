@@ -64,7 +64,14 @@ pub fn control_main(
     };
     match &cue.kind {
         CueKind::Stopwatch(stopwatch) => {
-            vec![stopwatch_group(rows, store, stopwatch.watch.clone(), stopwatch.action, target_missing, cx)]
+            vec![stopwatch_group(
+                rows,
+                store,
+                stopwatch.stopwatch.clone(),
+                stopwatch.action,
+                target_missing,
+                cx,
+            )]
         }
         _ => {
             let Some(kind) = cue.kind.control_kind() else {
@@ -103,26 +110,26 @@ fn stopwatch_group(
     let choices = with_missing(choices, watch.as_ref(), t!("control_main.deleted"));
     let label: SharedString = t!("stopwatches.watch").into();
     let watch_select = select(
-        "select-watch",
+        "select-stopwatch",
         choices,
         &watch.unwrap_or_default(),
         rows.locked,
         label.clone(),
         rows.setter.write(|cue, watch: &String| {
             if let CueKind::Stopwatch(stopwatch) = &mut cue.kind {
-                stopwatch.watch = (!watch.is_empty()).then(|| watch.clone());
+                stopwatch.stopwatch = (!watch.is_empty()).then(|| watch.clone());
             }
         }),
     );
     let actions = vec![
-        Choice::new(StopwatchAction::Start, t!("control_main.watch_start")),
-        Choice::new(StopwatchAction::Stop, t!("control_main.watch_stop")),
-        Choice::new(StopwatchAction::Reset, t!("control_main.watch_reset")),
-        Choice::new(StopwatchAction::Restart, t!("control_main.watch_restart")),
+        Choice::new(StopwatchAction::Start, t!("control_main.stopwatch_start")),
+        Choice::new(StopwatchAction::Stop, t!("control_main.stopwatch_stop")),
+        Choice::new(StopwatchAction::Reset, t!("control_main.stopwatch_reset")),
+        Choice::new(StopwatchAction::Restart, t!("control_main.stopwatch_restart")),
     ];
     let action_label: SharedString = t!("field.action").into();
     let action_select = select(
-        "select-watch-action",
+        "select-stopwatch-action",
         actions,
         &action,
         rows.locked,
@@ -141,11 +148,11 @@ fn stopwatch_group(
         .aside(open)
         .row(
             FieldRow::new(label)
-                .field("watch")
+                .field("stopwatch")
                 .child(watch_select)
-                .children(target_missing.then(|| warning(t!("control_main.watch_deleted")))),
+                .children(target_missing.then(|| warning(t!("control_main.stopwatch_deleted")))),
         )
-        .row(FieldRow::new(action_label).child(action_select).child(hint(t!("control_main.watch_hint"))))
+        .row(FieldRow::new(action_label).child(action_select).child(hint(t!("control_main.stopwatch_hint"))))
 }
 
 /// What a control cue acts on: the way it picks, then the chosen cues or the output.

@@ -236,7 +236,7 @@ impl Context<'_> {
     pub fn chain_past(&self, before: Option<usize>, after: Option<usize>) -> Option<bool> {
         let before = &self.cues()[before?];
         let after = &self.cues()[after?];
-        before.advance.start_next.then(|| chain_waiting(self.state, Some(before.id), Some(after.id)))
+        before.follow.active.then(|| chain_waiting(self.state, Some(before.id), Some(after.id)))
     }
 
     /// The chain from row `from` to row `to` (the next cue in its list, past scene markers), if it has one.
@@ -1437,7 +1437,7 @@ mod tests {
     fn a_queued_cue_is_marked_and_not_dimmed() {
         let cues: Vec<Cue> =
             (0..3).map(|_| Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 }))).collect();
-        let follow = crate::model::Follow { cue: cues[1].id, after: cues[0].id, ..Default::default() };
+        let follow = crate::model::Following { cue: cues[1].id, after: cues[0].id, ..Default::default() };
         let mut view = crate::model::View::default();
         view.show.cues = cues;
         let show = ShowModel::new(view);
@@ -1463,14 +1463,14 @@ mod tests {
     fn an_open_groups_cues_are_rows_of_their_own() {
         let wait = || {
             let mut cue = Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));
-            cue.advance.start_next = true;
+            cue.follow.active = true;
             cue
         };
         let group =
             Cue::new(CueKind::Group(jq_show::GroupCue { cues: vec![wait(), wait()], ..Default::default() }));
         let id = group.id;
         let mut group = group;
-        group.advance.start_next = true;
+        group.follow.active = true;
         let mut view = crate::model::View::default();
         view.show.cues = vec![wait(), group, wait()];
         let show = ShowModel::new(view);

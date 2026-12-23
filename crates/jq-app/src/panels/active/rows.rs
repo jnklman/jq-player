@@ -16,7 +16,7 @@ use crate::control::pan_label;
 use crate::cue::{cue_label, loop_label, pass_label, rate_label, transpose_label, vamp_spans};
 use crate::format;
 use crate::i18n::t;
-use crate::model::{Active, FadeOut, Follow, Gap, RunState, ShowModel, Waiting};
+use crate::model::{Active, FadeOut, Following, Gap, RunState, ShowModel, Waiting};
 use crate::panels::board::page_name;
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
@@ -494,7 +494,7 @@ impl Rows<'_> {
     }
 
     /// A cue a chain starts next, dimmed, with the time until then; its button breaks the chain off here.
-    pub fn follow(&self, follow: &Follow) -> Stateful<Div> {
+    pub fn follow(&self, follow: &Following) -> Stateful<Div> {
         let (number, title) = self.names(follow.cue);
         let after = self.cue(follow.after).map(cue_label);
         let tint = if follow.paused { color::PAUSE_SOFT } else { color::MUTED_FOREGROUND };

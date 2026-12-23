@@ -7,7 +7,7 @@ import { fmtNumber, i18n } from './i18n/index.svelte';
 import { isRunning, ui } from './store.svelte';
 
 const wait = (id: string, extra: object = {}) =>
-  ({ id, type: 'wait', duration: 5, advance: { start_next: false, at: { at: 'end' } }, ...extra }) as unknown as Cue;
+  ({ id, type: 'wait', duration: 5, follow: { active: false, when: { at: 'end' } }, ...extra }) as unknown as Cue;
 const group = (id: string, cues: Cue[]) => ({ id, type: 'group', mode: 'all', cues }) as unknown as Cue;
 const view = (cues: Cue[]) => ({ show: { cues, devices: [] }, cue_info: {}, settings: {} }) as unknown as ShowView;
 const runtime = (state: Partial<RuntimeState>) =>

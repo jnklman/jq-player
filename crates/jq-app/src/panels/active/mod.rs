@@ -95,7 +95,7 @@ mod tests {
     use jq_show::{Cue, CueId, CueKind, Show};
 
     use super::*;
-    use crate::model::{Active, FadeOut, Follow, ShowModel, View, Waiting};
+    use crate::model::{Active, FadeOut, Following, ShowModel, View, Waiting};
 
     fn show(numbers: &[&str]) -> ShowModel {
         let cues = numbers
@@ -184,7 +184,7 @@ mod tests {
             }];
             store.state.waiting = vec![Waiting { cue: two, remaining: 2.0, paused: false, root: one }];
             store.state.following =
-                vec![Follow { cue: three, after: one, root: one, paused: false, remaining: Some(4.0) }];
+                vec![Following { cue: three, after: one, root: one, paused: false, remaining: Some(4.0) }];
             cx.notify();
         });
         cx.update_window(window.into(), |_, window, cx| {

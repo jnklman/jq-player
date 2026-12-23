@@ -130,8 +130,8 @@ fn fade(number: &str, targets: Targets, action: VolumeAction, duration: Option<f
 }
 
 /// The next cue starts at `at`.
-fn with_advance(mut c: Cue, at: AdvanceAt) -> Cue {
-    c.advance = Advance::new(at);
+fn with_follow(mut c: Cue, at: FollowWhen) -> Cue {
+    c.follow = Follow::new(at);
     c
 }
 
@@ -163,7 +163,7 @@ fn cues_layer_instead_of_replacing_each_other() {
 #[test]
 fn auto_continue_starts_next_cue_together() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len500.wav"), AdvanceAt::Start),
+        with_follow(sound("1", "len500.wav"), FollowWhen::Start),
         sound("2", "len500.wav"),
         sound("3", "len500.wav"),
     ]);
@@ -176,7 +176,7 @@ fn auto_continue_starts_next_cue_together() {
 #[test]
 fn auto_follow_starts_next_cue_after_end() {
     let mut rig =
-        Rig::new(vec![with_advance(sound("1", "len100.wav"), AdvanceAt::End), sound("2", "len500.wav")]);
+        Rig::new(vec![with_follow(sound("1", "len100.wav"), FollowWhen::End), sound("2", "len500.wav")]);
     rig.act(Action::Go);
     assert_eq!(rig.playhead(), None);
     rig.run(50);
@@ -187,13 +187,13 @@ fn auto_follow_starts_next_cue_after_end() {
 
 #[test]
 fn the_next_cue_starts_some_time_after_the_end() {
-    let after = AdvanceAt::AfterEnd { secs: 0.2 };
+    let after = FollowWhen::AfterEnd { secs: 0.2 };
     let first = || sound("a", "len100.wav");
     let wait = || Cue::new(CueKind::Wait(WaitCue { duration: 0.1 }));
     let list = playlist("1", &["len50.wav", "len50.wav"], 0.0, false);
     for cue in [first(), wait(), list, group_of("1", GroupMode::All, vec![first(), wait()])] {
         let kind = cue.kind.type_name();
-        let mut rig = Rig::new(vec![with_advance(cue, after), sound("2", "len500.wav")]);
+        let mut rig = Rig::new(vec![with_follow(cue, after), sound("2", "len500.wav")]);
         rig.act(Action::Go);
         rig.run(80);
         let left = rig.runner.state(rig.now()).following[0].remaining.unwrap();
@@ -209,7 +209,7 @@ fn the_next_cue_starts_some_time_after_the_end() {
 #[test]
 fn a_wait_after_the_end_is_held_and_cancelled_with_its_cue() {
     let cues = || {
-        let first = with_advance(sound("1", "len100.wav"), AdvanceAt::AfterEnd { secs: 0.2 });
+        let first = with_follow(sound("1", "len100.wav"), FollowWhen::AfterEnd { secs: 0.2 });
         vec![first, sound("2", "len500.wav")]
     };
     let mut rig = Rig::new(cues());
@@ -242,7 +242,7 @@ fn a_wait_after_the_end_is_held_and_cancelled_with_its_cue() {
 fn after_the_end_of_an_instant_cue_counts_from_its_start() {
     let stop = stop_cue("1", Targets::All(AllKeyword::All));
     let next = sound("2", "len500.wav");
-    let mut rig = Rig::new(vec![with_advance(stop, AdvanceAt::AfterEnd { secs: 0.2 }), next]);
+    let mut rig = Rig::new(vec![with_follow(stop, FollowWhen::AfterEnd { secs: 0.2 }), next]);
     rig.act(Action::Go);
     rig.run(150);
     assert!(rig.active().is_empty());
@@ -267,7 +267,7 @@ fn pre_wait_delays_start() {
 fn fade_cue_fades_and_stops_target() {
     let target = sound("1", "len5000.wav");
     let other = sound("2", "len5000.wav");
-    let f = fade("3", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(0.1));
+    let f = fade("3", Targets::Cues(vec![target.id]), VolumeAction::FadeOut, Some(0.1));
     let mut rig = Rig::new(vec![target, other, f]);
     rig.act(Action::Go);
     rig.act(Action::Go);
@@ -281,7 +281,7 @@ fn fade_cue_fades_and_stops_target() {
 fn linked_fade_cues_each_fade_their_predecessor() {
     let link = Some(jq_show::LinkId::new());
     let previous =
-        || fade("", Targets::Previous(PreviousKeyword::Previous), VolumeAction::FadeStop, Some(0.05));
+        || fade("", Targets::Previous(PreviousKeyword::Previous), VolumeAction::FadeOut, Some(0.05));
     let (mut f1, mut f2) = (previous(), previous());
     (f1.number, f2.number, f1.link, f2.link) = ("2".into(), "4".into(), link, link);
     let mut rig = Rig::new(vec![
@@ -330,7 +330,7 @@ fn fade_cue_uses_target_fade_time_and_fade_to_keeps_running() {
 #[test]
 fn fade_cue_without_running_target_succeeds_and_follows() {
     let mut rig = Rig::new(vec![
-        with_advance(stop_cue("1", Targets::Output { output: "main".into() }), AdvanceAt::End),
+        with_follow(stop_cue("1", Targets::Output { output: "main".into() }), FollowWhen::End),
         sound("2", "len500.wav"),
     ]);
     let second = rig.runner.show().cues[1].id;
@@ -346,7 +346,7 @@ fn stop_all_cancels_pre_wait_and_follow() {
     let mut waiting = sound("2", "len500.wav");
     waiting.pre_wait = 0.1;
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len300.wav"), AdvanceAt::End),
+        with_follow(sound("1", "len300.wav"), FollowWhen::End),
         sound("x", "len500.wav"),
         waiting,
     ]);
@@ -398,7 +398,7 @@ fn fade_all_and_fade_cue_over_a_time_given() {
 fn oops_fades_out_what_the_last_go_started_and_puts_the_playhead_back() {
     let mut rig = Rig::new(vec![
         sound("1", "len5000.wav"),
-        with_advance(sound("2", "len5000.wav"), AdvanceAt::Start),
+        with_follow(sound("2", "len5000.wav"), FollowWhen::Start),
         sound("3", "len5000.wav"),
         sound("4", "len5000.wav"),
     ]);
@@ -423,7 +423,7 @@ fn oops_fades_out_what_the_last_go_started_and_puts_the_playhead_back() {
 fn reset_show_stops_everything_and_starts_over() {
     let mut rig = Rig::new(vec![
         sound("1", "len5000.wav"),
-        with_advance(sound("2", "len100.wav"), AdvanceAt::End),
+        with_follow(sound("2", "len100.wav"), FollowWhen::End),
         sound("3", "len5000.wav"),
     ]);
     let mut show = rig.runner.show().clone();
@@ -450,7 +450,7 @@ fn reset_show_stops_everything_and_starts_over() {
 fn go_and_oops_again_while_an_oops_fades() {
     let mut rig = Rig::new(vec![
         sound("1", "len5000.wav"),
-        with_advance(sound("2", "len5000.wav"), AdvanceAt::Start),
+        with_follow(sound("2", "len5000.wav"), FollowWhen::Start),
         sound("3", "len5000.wav"),
         sound("4", "len5000.wav"),
     ]);
@@ -495,7 +495,7 @@ fn a_second_oops_while_it_fades_stops_at_once() {
 #[test]
 fn oops_breaks_off_what_the_go_would_still_start() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len100.wav"), AdvanceAt::End),
+        with_follow(sound("1", "len100.wav"), FollowWhen::End),
         sound("2", "len5000.wav"),
         sound("3", "len5000.wav"),
     ]);
@@ -632,7 +632,7 @@ fn stop_cue_stops_only_that_cue() {
 #[test]
 fn broken_cue_reports_error_and_keeps_chain() {
     let mut rig =
-        Rig::new(vec![with_advance(sound("1", "missing.wav"), AdvanceAt::End), sound("2", "len500.wav")]);
+        Rig::new(vec![with_follow(sound("1", "missing.wav"), FollowWhen::End), sound("2", "len500.wav")]);
     let second = rig.runner.show().cues[1].id;
     rig.wait_armed(second);
     rig.act(Action::Go);
@@ -746,12 +746,12 @@ fn loop_times_reports_remaining_over_all_passes() {
 }
 
 #[test]
-fn a_loop_delay_counts_between_the_passes() {
+fn a_loop_gap_counts_between_the_passes() {
     // 0.5 s of silence after each pass, or the next pass 0.25 s early.
     for (delay, total) in [(0.5, 2.5), (-0.25, 1.75)] {
         let mut c = counted("1", 2);
         if let CueKind::Sound(s) = &mut c.kind {
-            s.loop_delay = delay;
+            s.loop_gap = delay;
         }
         let mut rig = Rig::new(vec![c]);
         rig.act(Action::Go);
@@ -769,7 +769,7 @@ fn a_loop_delay_counts_between_the_passes() {
 fn the_silence_between_passes_counts_down() {
     let mut c = counted("1", 2);
     if let CueKind::Sound(s) = &mut c.kind {
-        s.loop_delay = 0.5;
+        s.loop_gap = 0.5;
     }
     let mut rig = Rig::new(vec![c]);
     rig.act(Action::Go);
@@ -876,7 +876,7 @@ fn fade_cue_reports_progress_until_done() {
 #[test]
 fn stop_all_ends_fade_progress() {
     let target = sound("1", "len5000.wav");
-    let f = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(1.0));
+    let f = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeOut, Some(1.0));
     let mut rig = Rig::new(vec![target, f]);
     rig.act(Action::Go);
     rig.run(50);
@@ -941,8 +941,8 @@ fn fading_cue_is_not_triggered_twice() {
 #[test]
 fn blocked_cue_keeps_auto_continue_chain() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len100.wav"), AdvanceAt::Start),
-        with_advance(sound("2", "len500.wav"), AdvanceAt::Start),
+        with_follow(sound("1", "len100.wav"), FollowWhen::Start),
+        with_follow(sound("2", "len500.wav"), FollowWhen::Start),
         sound("3", "len100.wav"),
     ]);
     let second = rig.runner.show().cues[1].id;
@@ -987,7 +987,7 @@ fn volume_edit_keeps_fade_out_running() {
     if let CueKind::Sound(s) = &mut target.kind {
         s.volume_db = -6.0;
     }
-    let f = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(0.2));
+    let f = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeOut, Some(0.2));
     let mut rig = Rig::new(vec![target, f]);
     rig.act(Action::Go);
     rig.run(50);
@@ -1264,7 +1264,7 @@ fn stop_cue(number: &str, targets: Targets) -> Cue {
     control(number, CueKind::StartStop(StartStopCue::new(targets, StartStopAction::Stop)))
 }
 
-fn devamp(number: &str, target: CueId, mode: DevampMode) -> Cue {
+fn exit_loop(number: &str, target: CueId, mode: ExitMode) -> Cue {
     let mut c = Cue::new(CueKind::ExitLoop(ExitLoopCue {
         targets: Targets::Cues(vec![target]),
         exit: ExitLoop { mode, ..Default::default() },
@@ -1278,15 +1278,15 @@ fn remaining(rig: &Rig) -> Option<f64> {
 }
 
 #[test]
-fn devamp_cue_releases_vamps_one_after_the_other() {
+fn exit_loop_cue_releases_vamps_one_after_the_other() {
     let song = vamped("1", "len500.wav", &[(0.1, 0.2), (0.3, 0.4)], &[]);
     let id = song.id;
     let mut rig =
-        Rig::new(vec![song, devamp("2", id, DevampMode::LoopEnd), devamp("3", id, DevampMode::LoopEnd)]);
+        Rig::new(vec![song, exit_loop("2", id, ExitMode::LoopEnd), exit_loop("3", id, ExitMode::LoopEnd)]);
     rig.wait_armed(id);
     rig.act(Action::Go);
     rig.run(1000);
-    assert_eq!(rig.active(), ["1"], "vamps until devamped");
+    assert_eq!(rig.active(), ["1"], "vamps until left");
     assert!(rig.runner.state(rig.now()).active[0].looping);
     assert_eq!(remaining(&rig), None);
 
@@ -1305,12 +1305,12 @@ fn devamp_cue_releases_vamps_one_after_the_other() {
 }
 
 #[test]
-fn devamp_immediate_and_at_mark_leave_early() {
-    for (mode, max_ms) in [(DevampMode::Immediate, 120), (DevampMode::NextMark, 220)] {
+fn exit_loop_immediate_and_at_mark_leave_early() {
+    for (mode, max_ms) in [(ExitMode::Immediate, 120), (ExitMode::NextMark, 220)] {
         // Vamp 0.1–0.4 s, marks every 0.1 s; the rest after the vamp is 0.1 s.
         let song = vamped("1", "len500.wav", &[(0.1, 0.4)], &[0.1, 0.2, 0.3]);
         let id = song.id;
-        let mut rig = Rig::new(vec![song, devamp("2", id, mode)]);
+        let mut rig = Rig::new(vec![song, exit_loop("2", id, mode)]);
         rig.act(Action::Go);
         rig.run(150);
         rig.act(Action::Go);
@@ -1320,12 +1320,12 @@ fn devamp_immediate_and_at_mark_leave_early() {
 }
 
 #[test]
-fn devamp_without_running_target_succeeds_and_follows() {
+fn exit_loop_without_running_target_succeeds_and_follows() {
     let song = vamped("1", "len500.wav", &[(0.1, 0.2)], &[]);
     let id = song.id;
     let mut rig = Rig::new(vec![
         song,
-        with_advance(devamp("2", id, DevampMode::LoopEnd), AdvanceAt::End),
+        with_follow(exit_loop("2", id, ExitMode::LoopEnd), FollowWhen::End),
         sound("3", "len300.wav"),
     ]);
     rig.act(Action::SetPlayhead(rig.runner.show().cues[1].id));
@@ -1337,13 +1337,13 @@ fn devamp_without_running_target_succeeds_and_follows() {
 }
 
 #[test]
-fn endless_loop_can_be_devamped() {
+fn endless_loop_can_be_left() {
     let mut song = sound("1", "len200.wav");
     if let CueKind::Sound(s) = &mut song.kind {
         s.loop_mode = Repeat::Forever;
     }
     let id = song.id;
-    let mut rig = Rig::new(vec![song, devamp("2", id, DevampMode::LoopEnd)]);
+    let mut rig = Rig::new(vec![song, exit_loop("2", id, ExitMode::LoopEnd)]);
     rig.act(Action::Go);
     rig.run(1000);
     assert_eq!(rig.active(), ["1"]);
@@ -1365,7 +1365,7 @@ fn counted(number: &str, times: u32) -> Cue {
 fn exit_loop_ends_a_counted_loop_after_the_pass_it_is_on() {
     let song = counted("1", 5);
     let id = song.id;
-    let mut rig = Rig::new(vec![song, devamp("2", id, DevampMode::LoopEnd)]);
+    let mut rig = Rig::new(vec![song, exit_loop("2", id, ExitMode::LoopEnd)]);
     rig.act(Action::Go);
     rig.run(1300);
     let a = active_state(&rig, "1").unwrap();
@@ -1386,7 +1386,7 @@ fn exit_loop_ends_a_counted_loop_after_the_pass_it_is_on() {
 #[test]
 fn a_counted_loop_left_early_follows_at_its_new_end() {
     // Auto-follow at the end.
-    let song = with_advance(counted("1", 5), AdvanceAt::End);
+    let song = with_follow(counted("1", 5), FollowWhen::End);
     let id = song.id;
     let mut rig = Rig::new(vec![song, sound("2", "len500.wav")]);
     rig.act(Action::Go);
@@ -1402,7 +1402,7 @@ fn a_counted_loop_left_early_follows_at_its_new_end() {
     assert_eq!(rig.active(), ["2"]);
 
     // Before the end: the near end comes on the pass that is now the last.
-    let song = with_advance(counted("1", 5), AdvanceAt::BeforeEnd { secs: 0.2 });
+    let song = with_follow(counted("1", 5), FollowWhen::BeforeEnd { secs: 0.2 });
     let id = song.id;
     let mut rig = Rig::new(vec![song, sound("2", "len500.wav")]);
     rig.act(Action::Go);
@@ -1423,14 +1423,14 @@ fn the_loop_exit_of_a_counted_loop_waits_for_the_end_of_its_pass() {
     let id = song.id;
     let mut rig = Rig::new(vec![
         song,
-        with_loop_exit(devamp("2", id, DevampMode::LoopEnd), None),
+        with_loop_exit(exit_loop("2", id, ExitMode::LoopEnd), None),
         sound("3", "len500.wav"),
     ]);
     rig.act(Action::Go);
     rig.run(1300);
     rig.act(Action::Go);
     rig.run(650);
-    assert_eq!(rig.active(), ["1"], "not at the devamp");
+    assert_eq!(rig.active(), ["1"], "not at the exit");
     rig.run(100);
     assert_eq!(rig.active(), ["3"], "at the end of the pass, when the cue ends");
 }
@@ -1441,7 +1441,7 @@ fn exit_loop_on_the_last_pass_of_a_counted_loop_leaves_nothing() {
     let id = song.id;
     let mut rig = Rig::new(vec![
         song,
-        with_loop_exit(devamp("2", id, DevampMode::Immediate), None),
+        with_loop_exit(exit_loop("2", id, ExitMode::Immediate), None),
         sound("3", "len2000.wav"),
     ]);
     rig.act(Action::Go);
@@ -1496,7 +1496,7 @@ fn wait(number: &str, duration: f64) -> Cue {
 
 #[test]
 fn wait_cue_delays_the_next_cue_and_shows_progress() {
-    let mut rig = Rig::new(vec![with_advance(wait("1", 0.2), AdvanceAt::End), sound("2", "len300.wav")]);
+    let mut rig = Rig::new(vec![with_follow(wait("1", 0.2), FollowWhen::End), sound("2", "len300.wav")]);
     rig.act(Action::Go);
     rig.run(100);
     assert!(rig.active().is_empty());
@@ -1512,11 +1512,11 @@ fn wait_cue_delays_the_next_cue_and_shows_progress() {
 fn exclusive_mode_fades_earlier_cues_but_layers_its_own_chain() {
     let mut rig = Rig::new(vec![
         sound("1", "len2000.wav"),
-        with_advance(sound("2", "len2000.wav"), AdvanceAt::Start),
+        with_follow(sound("2", "len2000.wav"), FollowWhen::Start),
         sound("3", "len2000.wav"),
     ]);
     let mut show = rig.runner.show().clone();
-    show.others = OthersEffect { effect: OthersAction::FadeStop, fade: 0.1, ..Default::default() };
+    show.others = OthersEffect { effect: OthersAction::FadeOut, fade: 0.1, ..Default::default() };
     rig.runner.set_show(show);
     rig.act(Action::Go);
     rig.run(50);
@@ -1552,7 +1552,7 @@ fn jumps_move_within_the_running_cue() {
 }
 
 #[test]
-fn jump_over_a_vamp_counts_as_devamped() {
+fn jump_over_a_vamp_counts_as_left() {
     let song = vamped("1", "len3000.wav", &[(0.2, 0.4)], &[]);
     let id = song.id;
     let mut rig = Rig::new(vec![song]);
@@ -1908,7 +1908,7 @@ fn osc_cue(number: &str, device: Option<&str>, addresses: &[&str]) -> Cue {
 #[test]
 fn osc_cue_sends_to_its_device_and_continues() {
     let mut rig = Rig::new(vec![
-        with_advance(osc_cue("1", Some("lx"), &["/pb/1/go", "/pb/2/go"]), AdvanceAt::Start),
+        with_follow(osc_cue("1", Some("lx"), &["/pb/1/go", "/pb/2/go"]), FollowWhen::Start),
         sound("2", "len300.wav"),
     ]);
     let mut show = rig.runner.show().clone();
@@ -1933,7 +1933,7 @@ fn osc_cue_sends_to_its_device_and_continues() {
 #[test]
 fn broken_osc_cue_reports_and_keeps_the_chain() {
     let mut rig = Rig::new(vec![
-        with_advance(osc_cue("1", Some("weg"), &["/go"]), AdvanceAt::End),
+        with_follow(osc_cue("1", Some("weg"), &["/go"]), FollowWhen::End),
         sound("2", "len300.wav"),
     ]);
     rig.runner.set_osc_out(Box::new(OscRecorder::default()));
@@ -1969,7 +1969,7 @@ fn midi_cue_sends_its_messages_and_continues() {
         ],
     }));
     cue.number = "1".into();
-    let mut rig = Rig::new(vec![with_advance(cue, AdvanceAt::Start), sound("2", "len300.wav")]);
+    let mut rig = Rig::new(vec![with_follow(cue, FollowWhen::Start), sound("2", "len300.wav")]);
     let recorder = MidiRecorder::default();
     rig.runner.set_midi_out(Some(Box::new(recorder.clone())));
     rig.act(Action::Go);
@@ -1984,7 +1984,7 @@ fn midi_cue_without_output_reports_and_continues() {
     let mut cue =
         Cue::new(CueKind::Midi(MidiCue { messages: vec![MidiMessage::NoteOff { channel: 0, note: 1 }] }));
     cue.number = "1".into();
-    let mut rig = Rig::new(vec![with_advance(cue, AdvanceAt::Start), sound("2", "len300.wav")]);
+    let mut rig = Rig::new(vec![with_follow(cue, FollowWhen::Start), sound("2", "len300.wav")]);
     rig.act(Action::Go);
     rig.run(20);
     assert_eq!(rig.active(), ["2"]);
@@ -1997,10 +1997,10 @@ fn midi_cue_without_output_reports_and_continues() {
     );
 }
 
-fn playlist(number: &str, files: &[&str], gap: f64, repeat: bool) -> Cue {
+fn playlist(number: &str, files: &[&str], gap: f64, looping: bool) -> Cue {
     let mut c = Cue::new(CueKind::Playlist(PlaylistCue {
         gap,
-        repeat,
+        looping,
         ..PlaylistCue::new(files.iter().map(|f| (*f).into()).collect())
     }));
     c.number = number.into();
@@ -2014,7 +2014,7 @@ fn item(rig: &Rig) -> Option<(usize, usize)> {
 #[test]
 fn playlist_plays_its_items_in_turn_then_follows() {
     let mut rig = Rig::new(vec![
-        with_advance(playlist("1", &["len200.wav", "len300.wav"], 0.0, false), AdvanceAt::End),
+        with_follow(playlist("1", &["len200.wav", "len300.wav"], 0.0, false), FollowWhen::End),
         sound("2", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -2315,7 +2315,7 @@ fn a_broken_last_playlist_item_keeps_the_chain() {
     // Without a gap (at once) and with one (by its timer).
     for gap in [0.0, 0.05] {
         let mut rig = Rig::new(vec![
-            with_advance(playlist("1", &["len100.wav", "missing.wav"], gap, false), AdvanceAt::End),
+            with_follow(playlist("1", &["len100.wav", "missing.wav"], gap, false), FollowWhen::End),
             sound("2", "len500.wav"),
         ]);
         rig.act(Action::Go);
@@ -2326,12 +2326,12 @@ fn a_broken_last_playlist_item_keeps_the_chain() {
     }
 }
 
-fn shuffled(shuffle: Shuffle, repeat: bool) -> Cue {
+fn shuffled(shuffle: Shuffle, looping: bool) -> Cue {
     let mut list = playlist(
         "1",
         &["len50.wav", "len51.wav", "len52.wav", "len53.wav", "len54.wav", "len55.wav"],
         0.0,
-        repeat,
+        looping,
     );
     if let CueKind::Playlist(p) = &mut list.kind {
         p.shuffle = shuffle;
@@ -2395,7 +2395,7 @@ fn shuffled_playlist_reshuffles_every_pass() {
 #[test]
 fn shuffled_playlist_without_repeat_ends_after_one_pass() {
     let mut rig = Rig::new(vec![
-        with_advance(shuffled(Shuffle::PerPass, false), AdvanceAt::End),
+        with_follow(shuffled(Shuffle::PerPass, false), FollowWhen::End),
         sound("2", "len500.wav"),
     ]);
     rig.runner.seed_shuffle(3);
@@ -2507,7 +2507,7 @@ fn group_starts_all_its_cues_on_one_go() {
             GroupMode::All,
             vec![
                 // Continue settings do not apply inside an all-at-once group.
-                with_advance(sound("1a", "len300.wav"), AdvanceAt::Start),
+                with_follow(sound("1a", "len300.wav"), FollowWhen::Start),
                 sound("1b", "len300.wav"),
             ],
         ),
@@ -2525,13 +2525,13 @@ fn group_starts_all_its_cues_on_one_go() {
 #[test]
 fn sequence_group_chains_its_cues_and_follows_when_done() {
     let mut rig = Rig::new(vec![
-        with_advance(
+        with_follow(
             group_of(
                 "1",
                 GroupMode::Sequence,
-                vec![with_advance(sound("1a", "len200.wav"), AdvanceAt::End), sound("1b", "len200.wav")],
+                vec![with_follow(sound("1a", "len200.wav"), FollowWhen::End), sound("1b", "len200.wav")],
             ),
-            AdvanceAt::End,
+            FollowWhen::End,
         ),
         sound("2", "len300.wav"),
     ]);
@@ -2545,20 +2545,20 @@ fn sequence_group_chains_its_cues_and_follows_when_done() {
 }
 
 #[test]
-fn fade_stop_on_a_group_ends_its_cues_not_started_yet() {
+fn fade_out_on_a_group_ends_its_cues_not_started_yet() {
     let mut waiting = sound("2b", "len2000.wav");
     waiting.pre_wait = 0.5;
     let sequence = group_of(
         "1",
         GroupMode::Sequence,
-        vec![with_advance(sound("1a", "len300.wav"), AdvanceAt::End), sound("1b", "len2000.wav")],
+        vec![with_follow(sound("1a", "len300.wav"), FollowWhen::End), sound("1b", "len2000.wav")],
     );
     let all = group_of("2", GroupMode::All, vec![sound("2a", "len2000.wav"), waiting]);
     let targets = Targets::Cues(vec![sequence.id, all.id]);
     let mut rig = Rig::new(vec![
-        with_advance(sequence, AdvanceAt::Start),
+        with_follow(sequence, FollowWhen::Start),
         all,
-        fade("3", targets, VolumeAction::FadeStop, Some(0.1)),
+        fade("3", targets, VolumeAction::FadeOut, Some(0.1)),
     ]);
     rig.act(Action::Go);
     rig.run(100);
@@ -2585,7 +2585,7 @@ fn stopping_or_fading_a_group_reaches_its_cues() {
     assert!(rig.active().is_empty());
 
     let mut rig =
-        Rig::new(vec![group, fade("2", Targets::Cues(vec![id]), VolumeAction::FadeStop, Some(0.05))]);
+        Rig::new(vec![group, fade("2", Targets::Cues(vec![id]), VolumeAction::FadeOut, Some(0.05))]);
     rig.act(Action::Go);
     rig.run(20);
     rig.act(Action::Go);
@@ -2660,7 +2660,7 @@ fn not_armed_warnings(rig: &mut Rig) -> Vec<Notice> {
 #[test]
 fn whole_auto_follow_chain_is_armed() {
     let cues: Vec<Cue> = (1..=4)
-        .map(|i| with_advance(sound(&i.to_string(), &format!("len{}.wav", 200 + i)), AdvanceAt::End))
+        .map(|i| with_follow(sound(&i.to_string(), &format!("len{}.wav", 200 + i)), FollowWhen::End))
         .collect();
     let fourth = cues[3].id;
     let mut rig = Rig::new(cues);
@@ -2759,13 +2759,13 @@ fn position_cues_to_come_keep_their_fixed_targets_loaded() {
 #[test]
 fn cue_after_a_following_group_is_armed() {
     let mut rig = Rig::new(vec![
-        with_advance(
+        with_follow(
             group_of(
                 "1",
                 GroupMode::Sequence,
-                vec![with_advance(sound("1a", "len200.wav"), AdvanceAt::End), sound("1b", "len201.wav")],
+                vec![with_follow(sound("1a", "len200.wav"), FollowWhen::End), sound("1b", "len201.wav")],
             ),
-            AdvanceAt::End,
+            FollowWhen::End,
         ),
         sound("2", "len300.wav"),
     ]);
@@ -2782,10 +2782,10 @@ fn cue_after_a_following_group_is_armed() {
 fn absurd_times_neither_panic_nor_hang() {
     let mut early = sound("1", "len100.wav");
     early.pre_wait = -5.0;
-    let mut late = with_advance(wait("2", 1e300), AdvanceAt::Start);
+    let mut late = with_follow(wait("2", 1e300), FollowWhen::Start);
     late.pre_wait = f64::MAX;
     let mut rig = Rig::new(vec![
-        with_advance(early, AdvanceAt::Start),
+        with_follow(early, FollowWhen::Start),
         late,
         fade("3", Targets::All(AllKeyword::All), VolumeAction::FadeTo, Some(1e300)),
         wait("4", 1e300),
@@ -2895,10 +2895,10 @@ fn go_on_a_paused_cue_resumes_it() {
 /// The GO that resumes a paused cue resumes what its GO started with it: the follow cues of its chain.
 #[test]
 fn go_on_a_paused_cue_resumes_its_chain() {
-    let mut post = with_advance(sound("2", "len1000.wav"), AdvanceAt::After { secs: 0.3 });
+    let mut post = with_follow(sound("2", "len1000.wav"), FollowWhen::After { secs: 0.3 });
     post.pre_wait = 0.0;
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len1000.wav"), AdvanceAt::Start),
+        with_follow(sound("1", "len1000.wav"), FollowWhen::Start),
         post,
         sound("3", "len1000.wav"),
         sound("4", "len1000.wav"),
@@ -2960,7 +2960,7 @@ fn pause_holds_a_wait_in_a_sequence_and_a_playlist_gap() {
         group_of(
             "G",
             GroupMode::Sequence,
-            vec![with_advance(wait("w", 0.2), AdvanceAt::End), sound("a", "len500.wav")],
+            vec![with_follow(wait("w", 0.2), FollowWhen::End), sound("a", "len500.wav")],
         ),
         playlist("P", &["len100.wav", "len100.wav"], 0.1, false),
     ]);
@@ -2982,7 +2982,7 @@ fn pause_holds_a_wait_in_a_sequence_and_a_playlist_gap() {
 #[test]
 fn auto_follow_waits_for_the_resume() {
     let mut rig =
-        Rig::new(vec![with_advance(sound("1", "len300.wav"), AdvanceAt::End), sound("2", "len300.wav")]);
+        Rig::new(vec![with_follow(sound("1", "len300.wav"), FollowWhen::End), sound("2", "len300.wav")]);
     rig.act(Action::Go);
     rig.run(100);
     rig.act(Action::TogglePauseAll);
@@ -3035,7 +3035,7 @@ fn fade_cue_on_a_paused_cue_applies_at_once() {
     if let CueKind::Volume(f) = &mut to.kind {
         f.volume_db = Some(-6.0);
     }
-    let stop = fade("3", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(2.0));
+    let stop = fade("3", Targets::Cues(vec![target.id]), VolumeAction::FadeOut, Some(2.0));
     let mut rig = Rig::new(vec![target, to, stop]);
     rig.act(Action::Go);
     rig.run(50);
@@ -3222,7 +3222,7 @@ fn a_go_on_a_cue_fading_out_starts_it_again() {
 
     // A repeat cue fading out: the GO starts it anew, as a pass.
     let mut c = with_second(sound("1", "len5000.wav"), SecondTrigger::FadeOut);
-    c.passes = Repeat::Times(3);
+    c.repeat = Repeat::Times(3);
     if let CueKind::Sound(s) = &mut c.kind {
         s.fade_out = 0.5;
     }
@@ -3241,7 +3241,7 @@ fn a_go_on_a_cue_fading_out_starts_it_again() {
 #[test]
 fn second_trigger_restart_starts_over_without_the_old_follow() {
     let mut rig = Rig::new(vec![
-        with_advance(with_second(sound("1", "len300.wav"), SecondTrigger::Restart), AdvanceAt::End),
+        with_follow(with_second(sound("1", "len300.wav"), SecondTrigger::Restart), FollowWhen::End),
         sound("2", "len300.wav"),
     ]);
     let id = id_of(&rig, "1");
@@ -3259,7 +3259,7 @@ fn second_trigger_restart_starts_over_without_the_old_follow() {
 #[test]
 fn second_trigger_by_go_on_the_playhead_and_not_by_auto_continue() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("0", "len100.wav"), AdvanceAt::Start),
+        with_follow(sound("0", "len100.wav"), FollowWhen::Start),
         with_second(sound("1", "len1000.wav"), SecondTrigger::Stop),
         sound("2", "len1000.wav"),
     ]);
@@ -3278,10 +3278,10 @@ fn second_trigger_by_go_on_the_playhead_and_not_by_auto_continue() {
 }
 
 #[test]
-fn devamp_cue_can_leave_all_vamps_at_once() {
+fn exit_loop_cue_can_leave_all_vamps_at_once() {
     let song = vamped("1", "len3000.wav", &[(0.1, 0.3), (0.5, 0.7)], &[]);
     let id = song.id;
-    let mut d = devamp("2", id, DevampMode::LoopEnd);
+    let mut d = exit_loop("2", id, ExitMode::LoopEnd);
     if let CueKind::ExitLoop(d) = &mut d.kind {
         d.exit.level = LoopLevel::All;
     }
@@ -3312,7 +3312,7 @@ fn a_cue_of_its_own_overrides_the_shows_exclusive_mode() {
         sound("3", "len2000.wav"),
     ]);
     let mut show = rig.runner.show().clone();
-    show.others = effect(OthersAction::FadeStop, 0.1);
+    show.others = effect(OthersAction::FadeOut, 0.1);
     rig.runner.set_show(show);
     rig.act(Action::Go);
     rig.run(50);
@@ -3328,7 +3328,7 @@ fn a_cue_of_its_own_overrides_the_shows_exclusive_mode() {
 fn exclusive_cue_acts_when_it_starts_and_on_its_output_only() {
     let mut late = with_others(
         sound("3", "len2000.wav"),
-        OthersEffect { scope: OthersScope::Output, ..effect(OthersAction::FadeStop, 0.1) },
+        OthersEffect { scope: OthersScope::Output, ..effect(OthersAction::FadeOut, 0.1) },
     );
     late.pre_wait = 0.3;
     let mut aux = sound("2", "len2000.wav");
@@ -3454,7 +3454,7 @@ fn a_fade_to_on_a_ducked_cue_keeps_the_duck() {
 #[test]
 fn pausing_a_fade_cue_holds_its_fade() {
     let target = sound("1", "len5000.wav");
-    let out = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(0.4));
+    let out = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeOut, Some(0.4));
     let mut rig = Rig::new(vec![target, out]);
     rig.act(Action::Go);
     rig.run(50);
@@ -3500,10 +3500,10 @@ fn a_fade_out_to_a_stop_shows_when_it_ends_the_cue() {
             let target = forever();
             let mut second = match exclusive {
                 true => sound("2", "len5000.wav"),
-                false => fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(0.4)),
+                false => fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeOut, Some(0.4)),
             };
             if exclusive {
-                second.others = Some(effect(OthersAction::FadeStop, 0.4));
+                second.others = Some(effect(OthersAction::FadeOut, 0.4));
             }
             let mut rig = Rig::new(vec![target, second]);
             let mut settings = rig.runner.settings().clone();
@@ -3526,7 +3526,7 @@ fn a_fade_out_to_a_stop_shows_when_it_ends_the_cue() {
 #[test]
 fn the_time_left_of_a_fade_out_stands_while_paused_and_ends_with_the_file() {
     let target = sound("1", "len1000.wav");
-    let out = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(0.5));
+    let out = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeOut, Some(0.5));
     let mut rig = Rig::new(vec![target, out]);
     rig.act(Action::Go);
     rig.run(50);
@@ -3589,7 +3589,7 @@ fn keeping_a_cue_breaks_its_fade_out_off_and_brings_its_level_back() {
     ];
     for start in started {
         let target = sound("1", "len5000.wav");
-        let out = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(0.4));
+        let out = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeOut, Some(0.4));
         let mut rig = Rig::new(vec![target, out]);
         let mut settings = rig.runner.settings().clone();
         (settings.fade_all, settings.panic_fade) = (0.4, 0.4);
@@ -3664,9 +3664,9 @@ fn a_cue_kept_from_an_exclusive_one_fades_out_for_the_next() {
     // By the fade button, or by stopping a volume cue that took the fade over.
     for by_volume_cue in [false, true] {
         let first = sound("1", "len5000.wav");
-        let out = fade("3", Targets::Cues(vec![first.id]), VolumeAction::FadeStop, Some(0.4));
+        let out = fade("3", Targets::Cues(vec![first.id]), VolumeAction::FadeOut, Some(0.4));
         let exclusive =
-            |number| with_others(sound(number, "len5000.wav"), effect(OthersAction::FadeStop, 0.4));
+            |number| with_others(sound(number, "len5000.wav"), effect(OthersAction::FadeOut, 0.4));
         let mut rig = Rig::new(vec![first, exclusive("2"), out, exclusive("4")]);
         rig.act(Action::Go);
         rig.run(50);
@@ -3688,7 +3688,7 @@ fn a_cue_kept_from_an_exclusive_one_fades_out_for_the_next() {
     }
 }
 
-// M3: advance points, loop exits, go-to cues, Repeat and the chain display.
+// M3: follow points, loop exits, go-to cues, Repeat and the chain display.
 
 fn with_sound(mut c: Cue, f: impl FnOnce(&mut SoundCue)) -> Cue {
     if let CueKind::Sound(s) = &mut c.kind {
@@ -3703,8 +3703,8 @@ fn go_to(number: &str, target: Option<CueId>, start: bool) -> Cue {
     c
 }
 
-fn with_passes(mut c: Cue, passes: Repeat, second: SecondTrigger) -> Cue {
-    c.passes = passes;
+fn with_repeat(mut c: Cue, repeat: Repeat, second: SecondTrigger) -> Cue {
+    c.repeat = repeat;
     c.second_trigger = second;
     c
 }
@@ -3716,7 +3716,7 @@ fn loaded(rig: &Rig, file: &str) -> usize {
 #[test]
 fn post_wait_starts_the_next_cue_after_its_time_even_past_the_end() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len100.wav"), AdvanceAt::After { secs: 0.3 }),
+        with_follow(sound("1", "len100.wav"), FollowWhen::After { secs: 0.3 }),
         sound("2", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -3730,7 +3730,7 @@ fn post_wait_starts_the_next_cue_after_its_time_even_past_the_end() {
 #[test]
 fn post_wait_stands_still_while_its_cue_is_paused() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len5000.wav"), AdvanceAt::After { secs: 0.5 }),
+        with_follow(sound("1", "len5000.wav"), FollowWhen::After { secs: 0.5 }),
         sound("2", "len500.wav"),
     ]);
     let first = id_of(&rig, "1");
@@ -3750,7 +3750,7 @@ fn post_wait_stands_still_while_its_cue_is_paused() {
 fn stopping_a_cue_ends_its_post_wait() {
     for stop in [Action::StopCue, Action::FadeCue] {
         let mut rig = Rig::new(vec![
-            with_advance(sound("1", "len2000.wav"), AdvanceAt::After { secs: 0.3 }),
+            with_follow(sound("1", "len2000.wav"), FollowWhen::After { secs: 0.3 }),
             sound("2", "len500.wav"),
         ]);
         rig.act(Action::Go);
@@ -3764,7 +3764,7 @@ fn stopping_a_cue_ends_its_post_wait() {
 #[test]
 fn after_the_fade_in_waits_for_it_and_its_pause() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len2000.wav"), AdvanceAt::AfterFadeIn),
+        with_follow(sound("1", "len2000.wav"), FollowWhen::AfterFadeIn),
         sound("2", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -3772,7 +3772,7 @@ fn after_the_fade_in_waits_for_it_and_its_pause() {
     assert_eq!(sorted(rig.active()), ["1", "2"], "without a fade-in at once");
 
     let mut rig = Rig::new(vec![
-        with_advance(with_sound(sound("1", "len2000.wav"), |s| s.fade_in = 0.2), AdvanceAt::AfterFadeIn),
+        with_follow(with_sound(sound("1", "len2000.wav"), |s| s.fade_in = 0.2), FollowWhen::AfterFadeIn),
         sound("2", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -3788,7 +3788,7 @@ fn after_the_fade_in_waits_for_it_and_its_pause() {
 
 #[test]
 fn every_point_works_with_a_playlist_a_group_and_a_wait_cue() {
-    let points = [AdvanceAt::Start, AdvanceAt::After { secs: 0.1 }, AdvanceAt::End];
+    let points = [FollowWhen::Start, FollowWhen::After { secs: 0.1 }, FollowWhen::End];
     // Playlist and group both last 400 ms, the wait 400 ms.
     let cues = || {
         [
@@ -3799,7 +3799,7 @@ fn every_point_works_with_a_playlist_a_group_and_a_wait_cue() {
     };
     for (point, at_ms) in points.into_iter().zip([0, 100, 400]) {
         for first in cues() {
-            let mut rig = Rig::new(vec![with_advance(first, point), sound("2", "len1000.wav")]);
+            let mut rig = Rig::new(vec![with_follow(first, point), sound("2", "len1000.wav")]);
             let next = id_of(&rig, "2");
             rig.act(Action::Go);
             let started = |rig: &Rig| rig.runner.state(rig.now()).active.iter().any(|a| a.cue == next);
@@ -3816,8 +3816,8 @@ fn every_point_works_with_a_playlist_a_group_and_a_wait_cue() {
 #[test]
 fn the_playhead_skips_the_whole_chain_before_it_starts() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len200.wav"), AdvanceAt::Start),
-        with_advance(sound("2", "len200.wav"), AdvanceAt::After { secs: 0.1 }),
+        with_follow(sound("1", "len200.wav"), FollowWhen::Start),
+        with_follow(sound("2", "len200.wav"), FollowWhen::After { secs: 0.1 }),
         sound("3", "len200.wav"),
         sound("4", "len200.wav"),
     ]);
@@ -3833,8 +3833,8 @@ fn a_sequence_group_chains_by_mixed_points() {
         "1",
         GroupMode::Sequence,
         vec![
-            with_advance(sound("1a", "len1000.wav"), AdvanceAt::After { secs: 0.2 }),
-            with_advance(sound("1b", "len300.wav"), AdvanceAt::BeforeEnd { secs: 0.1 }),
+            with_follow(sound("1a", "len1000.wav"), FollowWhen::After { secs: 0.2 }),
+            with_follow(sound("1b", "len300.wav"), FollowWhen::BeforeEnd { secs: 0.1 }),
             sound("1c", "len300.wav"),
         ],
     )]);
@@ -3850,9 +3850,9 @@ fn a_sequence_group_chains_by_mixed_points() {
 #[test]
 fn pause_all_holds_a_chain_of_three_points() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len300.wav"), AdvanceAt::End),
-        with_advance(sound("2", "len1000.wav"), AdvanceAt::After { secs: 0.2 }),
-        with_advance(sound("3", "len500.wav"), AdvanceAt::BeforeEnd { secs: 0.1 }),
+        with_follow(sound("1", "len300.wav"), FollowWhen::End),
+        with_follow(sound("2", "len1000.wav"), FollowWhen::After { secs: 0.2 }),
+        with_follow(sound("3", "len500.wav"), FollowWhen::BeforeEnd { secs: 0.1 }),
         sound("4", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -3877,7 +3877,7 @@ fn pause_all_holds_a_chain_of_three_points() {
 #[test]
 fn before_the_end_starts_the_next_cue_ahead_of_it() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len1000.wav"), AdvanceAt::BeforeEnd { secs: 0.2 }),
+        with_follow(sound("1", "len1000.wav"), FollowWhen::BeforeEnd { secs: 0.2 }),
         sound("2", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -3890,7 +3890,7 @@ fn before_the_end_starts_the_next_cue_ahead_of_it() {
 #[test]
 fn before_the_fade_out_starts_with_the_end_fade() {
     let song = with_sound(sound("1", "len1000.wav"), |s| (s.end_fade, s.fade_out) = (true, 0.3));
-    let mut rig = Rig::new(vec![with_advance(song, AdvanceAt::BeforeFadeOut), sound("2", "len500.wav")]);
+    let mut rig = Rig::new(vec![with_follow(song, FollowWhen::BeforeFadeOut), sound("2", "len500.wav")]);
     rig.act(Action::Go);
     rig.run(680);
     assert_eq!(rig.active(), ["1"]);
@@ -3899,7 +3899,7 @@ fn before_the_fade_out_starts_with_the_end_fade() {
 
     // Without an end fade it means the end.
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len300.wav"), AdvanceAt::BeforeFadeOut),
+        with_follow(sound("1", "len300.wav"), FollowWhen::BeforeFadeOut),
         sound("2", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -3912,9 +3912,9 @@ fn before_the_fade_out_starts_with_the_end_fade() {
 #[test]
 fn a_playlist_starts_before_the_end_of_its_last_item_only() {
     let mut rig = Rig::new(vec![
-        with_advance(
+        with_follow(
             playlist("1", &["len300.wav", "len300.wav"], 0.0, false),
-            AdvanceAt::BeforeEnd { secs: 0.1 },
+            FollowWhen::BeforeEnd { secs: 0.1 },
         ),
         sound("2", "len500.wav"),
     ]);
@@ -3928,7 +3928,7 @@ fn a_playlist_starts_before_the_end_of_its_last_item_only() {
 #[test]
 fn stop_prevents_the_start_before_the_end() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len1000.wav"), AdvanceAt::BeforeEnd { secs: 0.2 }),
+        with_follow(sound("1", "len1000.wav"), FollowWhen::BeforeEnd { secs: 0.2 }),
         sound("2", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -3941,7 +3941,7 @@ fn stop_prevents_the_start_before_the_end() {
 #[test]
 fn a_wait_cue_starts_before_its_end_and_holds_while_paused() {
     let mut rig = Rig::new(vec![
-        with_advance(wait("1", 0.5), AdvanceAt::BeforeEnd { secs: 0.2 }),
+        with_follow(wait("1", 0.5), FollowWhen::BeforeEnd { secs: 0.2 }),
         sound("2", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -3958,7 +3958,7 @@ fn a_wait_cue_starts_before_its_end_and_holds_while_paused() {
 #[test]
 fn a_jump_past_the_point_while_paused_starts_on_resume() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len3000.wav"), AdvanceAt::BeforeEnd { secs: 0.5 }),
+        with_follow(sound("1", "len3000.wav"), FollowWhen::BeforeEnd { secs: 0.5 }),
         sound("2", "len500.wav"),
     ]);
     rig.runner.set_settings(LocalSettings { go_lockout: 0.0, jump_end: 0.2, ..LocalSettings::default() });
@@ -3976,7 +3976,7 @@ fn a_jump_past_the_point_while_paused_starts_on_resume() {
 }
 
 fn with_loop_exit(mut c: Cue, of: Option<CueId>) -> Cue {
-    c.advance = Advance::new(AdvanceAt::LoopExit { of });
+    c.follow = Follow::new(FollowWhen::LoopExit { of });
     c
 }
 
@@ -3986,7 +3986,7 @@ fn the_loop_exit_starts_the_next_cue_when_the_vamp_is_left() {
     let id = song.id;
     let mut rig = Rig::new(vec![
         song,
-        with_loop_exit(devamp("2", id, DevampMode::LoopEnd), None),
+        with_loop_exit(exit_loop("2", id, ExitMode::LoopEnd), None),
         sound("3", "len500.wav"),
         sound("4", "len500.wav"),
     ]);
@@ -3995,7 +3995,7 @@ fn the_loop_exit_starts_the_next_cue_when_the_vamp_is_left() {
     rig.act(Action::Go);
     assert_eq!(rig.playhead().as_deref(), Some("4"));
     rig.run(200);
-    assert_eq!(rig.active(), ["1"], "not at the devamp");
+    assert_eq!(rig.active(), ["1"], "not at the exit");
     rig.run(70);
     assert_eq!(sorted(rig.active()), ["1", "3"], "at the end of the vamp's pass");
     let notices = rig.runner.take_notices();
@@ -4008,7 +4008,7 @@ fn the_loop_exit_without_a_running_target_goes_on_at_once() {
     let id = song.id;
     let mut rig = Rig::new(vec![
         song,
-        with_loop_exit(devamp("2", id, DevampMode::LoopEnd), None),
+        with_loop_exit(exit_loop("2", id, ExitMode::LoopEnd), None),
         sound("3", "len500.wav"),
     ]);
     rig.act(Action::SetPlayhead(id_of(&rig, "2")));
@@ -4031,12 +4031,12 @@ fn the_loop_exit_waits_for_the_chosen_cue_or_the_first() {
         );
         let target = group.id;
         let mut rig =
-            Rig::new(vec![group, devamp("2", target, DevampMode::LoopEnd), sound("3", "len500.wav")]);
-        let devamp_cue = id_of(&rig, "2");
+            Rig::new(vec![group, exit_loop("2", target, ExitMode::LoopEnd), sound("3", "len500.wav")]);
+        let exit_cue = id_of(&rig, "2");
         let of = of.map(|number| id_of(&rig, number));
         let mut show = rig.runner.show().clone();
-        if let Some(c) = show.cue_mut(devamp_cue) {
-            c.advance = Advance::new(AdvanceAt::LoopExit { of });
+        if let Some(c) = show.cue_mut(exit_cue) {
+            c.follow = Follow::new(FollowWhen::LoopExit { of });
         }
         rig.runner.set_show(show);
         let next = id_of(&rig, "3");
@@ -4055,7 +4055,7 @@ fn the_loop_exit_waits_for_the_chosen_cue_or_the_first() {
 fn a_loop_exit_with_stop_ends_the_cue_there() {
     let mut song = vamped("1", "len1000.wav", &[(0.1, 0.3)], &[]);
     song.second_trigger = SecondTrigger::ExitLoop {
-        exit: ExitLoop { mode: DevampMode::LoopEnd, stop: true, ..Default::default() },
+        exit: ExitLoop { mode: ExitMode::LoopEnd, stop: true, ..Default::default() },
     };
     let id = song.id;
     let mut rig = Rig::new(vec![song]);
@@ -4086,7 +4086,7 @@ fn a_go_to_cue_starts_its_target_and_skips_the_targets_chain() {
     let mut rig = Rig::new(vec![
         go_to("1", None, true),
         sound("2", "len300.wav"),
-        with_advance(sound("3", "len300.wav"), AdvanceAt::Start),
+        with_follow(sound("3", "len300.wav"), FollowWhen::Start),
         sound("4", "len300.wav"),
         sound("5", "len300.wav"),
     ]);
@@ -4102,7 +4102,7 @@ fn a_go_to_cue_starts_its_target_and_skips_the_targets_chain() {
 #[test]
 fn a_go_to_cue_late_in_a_chain_overrides_the_playhead() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len100.wav"), AdvanceAt::End),
+        with_follow(sound("1", "len100.wav"), FollowWhen::End),
         go_to("2", None, false),
         sound("3", "len300.wav"),
     ]);
@@ -4128,7 +4128,7 @@ fn a_go_to_cue_starts_a_group_whole() {
 #[test]
 fn a_missing_go_to_target_is_reported_and_keeps_the_chain() {
     let mut rig = Rig::new(vec![
-        with_advance(go_to("1", Some(CueId::new()), true), AdvanceAt::Start),
+        with_follow(go_to("1", Some(CueId::new()), true), FollowWhen::Start),
         sound("2", "len300.wav"),
     ]);
     rig.act(Action::Go);
@@ -4158,13 +4158,13 @@ fn a_missing_go_to_target_is_reported_and_keeps_the_chain() {
 #[test]
 fn an_exclusive_go_to_target_spares_the_cues_of_the_same_go() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len2000.wav"), AdvanceAt::Start),
+        with_follow(sound("1", "len2000.wav"), FollowWhen::Start),
         go_to("2", None, true),
         sound("3", "len2000.wav"),
         sound("4", "len2000.wav"),
     ]);
     let mut show = rig.runner.show().clone();
-    show.others = OthersEffect { effect: OthersAction::FadeStop, fade: 0.1, ..Default::default() };
+    show.others = OthersEffect { effect: OthersAction::FadeOut, fade: 0.1, ..Default::default() };
     show.cues[1].kind = CueKind::GoTo(GoToCue { target: Some(show.cues[3].id), start: true });
     rig.runner.set_show(show);
     rig.act(Action::Go);
@@ -4192,8 +4192,8 @@ fn a_go_to_loop_over_a_zero_timer_is_broken_off() {
     // the timers, not by recursion: it must still end, and GO go on working.
     let instant_fade = fade("1", Targets::Cues(Vec::new()), VolumeAction::FadeTo, Some(0.0));
     for first in [
-        with_advance(wait("1", 0.0), AdvanceAt::After { secs: 0.0 }),
-        with_advance(instant_fade, AdvanceAt::End),
+        with_follow(wait("1", 0.0), FollowWhen::After { secs: 0.0 }),
+        with_follow(instant_fade, FollowWhen::End),
     ] {
         let mut rig = Rig::new(vec![first, go_to("2", None, true), sound("3", "len300.wav")]);
         let mut show = rig.runner.show().clone();
@@ -4222,7 +4222,7 @@ fn repeat_state(rig: &Rig) -> Option<RepeatState> {
 #[test]
 fn repeat_holds_the_playhead_for_its_passes() {
     let mut rig = Rig::new(vec![
-        with_passes(sound("1", "len100.wav"), Repeat::Times(3), SecondTrigger::Ignore),
+        with_repeat(sound("1", "len100.wav"), Repeat::Times(3), SecondTrigger::Ignore),
         sound("2", "len100.wav"),
     ]);
     for done in 1..3 {
@@ -4239,7 +4239,7 @@ fn repeat_holds_the_playhead_for_its_passes() {
 #[test]
 fn repeat_forever_stays_until_the_playhead_moves_and_a_move_resets_it() {
     let mut rig = Rig::new(vec![
-        with_passes(sound("1", "len100.wav"), Repeat::Forever, SecondTrigger::Ignore),
+        with_repeat(sound("1", "len100.wav"), Repeat::Forever, SecondTrigger::Ignore),
         sound("2", "len100.wav"),
     ]);
     for _ in 0..5 {
@@ -4256,7 +4256,7 @@ fn repeat_forever_stays_until_the_playhead_moves_and_a_move_resets_it() {
 #[test]
 fn a_restarting_repeat_cue_counts_each_go() {
     let mut rig =
-        Rig::new(vec![with_passes(sound("1", "len500.wav"), Repeat::Times(3), SecondTrigger::Restart)]);
+        Rig::new(vec![with_repeat(sound("1", "len500.wav"), Repeat::Times(3), SecondTrigger::Restart)]);
     rig.act(Action::Go);
     rig.run(100);
     rig.act(Action::Go);
@@ -4268,7 +4268,7 @@ fn a_restarting_repeat_cue_counts_each_go() {
 #[test]
 fn an_ignored_go_is_no_pass() {
     let mut rig = Rig::new(vec![
-        with_passes(sound("1", "len500.wav"), Repeat::Times(2), SecondTrigger::Ignore),
+        with_repeat(sound("1", "len500.wav"), Repeat::Times(2), SecondTrigger::Ignore),
         sound("2", "len100.wav"),
     ]);
     rig.act(Action::Go);
@@ -4282,7 +4282,7 @@ fn an_ignored_go_is_no_pass() {
 
 #[test]
 fn a_second_trigger_on_a_repeat_cue_is_no_pass() {
-    let mut cue = with_passes(sound("1", "len20000.wav"), Repeat::Times(2), SecondTrigger::FadeOut);
+    let mut cue = with_repeat(sound("1", "len20000.wav"), Repeat::Times(2), SecondTrigger::FadeOut);
     if let CueKind::Sound(s) = &mut cue.kind {
         s.fade_out = 0.2;
     }
@@ -4303,9 +4303,9 @@ fn a_second_trigger_on_a_repeat_cue_is_no_pass() {
 #[test]
 fn a_repeat_cue_starts_its_chain_on_every_pass() {
     let mut rig = Rig::new(vec![
-        with_advance(
-            with_passes(sound("1", "len100.wav"), Repeat::Times(2), SecondTrigger::Ignore),
-            AdvanceAt::End,
+        with_follow(
+            with_repeat(sound("1", "len100.wav"), Repeat::Times(2), SecondTrigger::Ignore),
+            FollowWhen::End,
         ),
         sound("2", "len100.wav"),
         sound("3", "len100.wav"),
@@ -4327,7 +4327,7 @@ fn following(rig: &Rig) -> Vec<FollowState> {
 #[test]
 fn following_shows_a_post_wait_running_down_and_paused() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len5000.wav"), AdvanceAt::After { secs: 1.0 }),
+        with_follow(sound("1", "len5000.wav"), FollowWhen::After { secs: 1.0 }),
         sound("2", "len500.wav"),
     ]);
     let (first, second) = (id_of(&rig, "1"), id_of(&rig, "2"));
@@ -4346,8 +4346,8 @@ fn following_shows_a_post_wait_running_down_and_paused() {
 fn following_at_the_end_shows_the_rest_of_the_cue_before() {
     let mut rig = Rig::new(vec![
         sound("0", "len3000.wav"),
-        with_advance(sound("1", "len1000.wav"), AdvanceAt::Start),
-        with_advance(sound("2", "len1000.wav"), AdvanceAt::End),
+        with_follow(sound("1", "len1000.wav"), FollowWhen::Start),
+        with_follow(sound("2", "len1000.wav"), FollowWhen::End),
         sound("3", "len500.wav"),
     ]);
     rig.act(Action::SetPlayhead(id_of(&rig, "1")));
@@ -4363,7 +4363,7 @@ fn following_at_the_end_shows_the_rest_of_the_cue_before() {
 #[test]
 fn following_is_unknown_at_an_open_vamp_and_empty_after_stop_all() {
     let mut rig = Rig::new(vec![
-        with_advance(vamped("1", "len1000.wav", &[(0.1, 0.4)], &[]), AdvanceAt::End),
+        with_follow(vamped("1", "len1000.wav", &[(0.1, 0.4)], &[]), FollowWhen::End),
         sound("2", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -4376,9 +4376,9 @@ fn following_is_unknown_at_an_open_vamp_and_empty_after_stop_all() {
 #[test]
 fn a_chain_with_the_start_is_armed_whole() {
     let cues = (1..=6)
-        .map(|i| with_advance(sound(&i.to_string(), &format!("len{}.wav", 300 + i)), AdvanceAt::Start));
+        .map(|i| with_follow(sound(&i.to_string(), &format!("len{}.wav", 300 + i)), FollowWhen::Start));
     let mut cues: Vec<Cue> = cues.collect();
-    cues[5].advance = Advance::default();
+    cues[5].follow = Follow::default();
     let mut rig = Rig::new(cues);
     rig.wait_armed(id_of(&rig, "6"));
     // Each once, and in the order they start.
@@ -4392,7 +4392,7 @@ fn a_chain_with_the_start_is_armed_whole() {
 #[test]
 fn the_cue_before_the_end_stays_armed_while_its_predecessor_runs_and_pauses() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len3000.wav"), AdvanceAt::BeforeEnd { secs: 0.5 }),
+        with_follow(sound("1", "len3000.wav"), FollowWhen::BeforeEnd { secs: 0.5 }),
         sound("2", "len311.wav"),
         sound("3", "len312.wav"),
         sound("4", "len313.wav"),
@@ -4436,7 +4436,7 @@ fn the_cue_at_the_loop_exit_stays_armed_until_it_starts() {
     let id = song.id;
     let mut rig = Rig::new(vec![
         song,
-        with_loop_exit(devamp("2", id, DevampMode::LoopEnd), None),
+        with_loop_exit(exit_loop("2", id, ExitMode::LoopEnd), None),
         sound("3", "len331.wav"),
         sound("4", "len332.wav"),
         sound("5", "len333.wav"),
@@ -4456,7 +4456,7 @@ fn the_cue_at_the_loop_exit_stays_armed_until_it_starts() {
 #[test]
 fn a_repeat_cue_is_not_loaded_again() {
     let mut rig =
-        Rig::new(vec![with_passes(sound("1", "len341.wav"), Repeat::Times(3), SecondTrigger::Ignore)]);
+        Rig::new(vec![with_repeat(sound("1", "len341.wav"), Repeat::Times(3), SecondTrigger::Ignore)]);
     rig.wait_armed(id_of(&rig, "1"));
     rig.act(Action::Go);
     rig.run(400);
@@ -4470,7 +4470,7 @@ fn a_repeat_cue_is_not_loaded_again() {
 fn a_pre_wait_knows_the_chain_it_belongs_to() {
     let mut next = sound("2", "len500.wav");
     next.pre_wait = 0.5;
-    let mut rig = Rig::new(vec![with_advance(sound("1", "len1000.wav"), AdvanceAt::Start), next]);
+    let mut rig = Rig::new(vec![with_follow(sound("1", "len1000.wav"), FollowWhen::Start), next]);
     rig.act(Action::Go);
     rig.run(100);
     let waiting = rig.runner.state(rig.now()).waiting;
@@ -4489,7 +4489,7 @@ fn a_group_keeps_its_later_cues_armed_while_it_starts() {
     let sequence = group_of(
         "6.3.2",
         GroupMode::Sequence,
-        vec![with_advance(wait("6.3.2.1", 0.5), AdvanceAt::End), inner],
+        vec![with_follow(wait("6.3.2.1", 0.5), FollowWhen::End), inner],
     );
     let outer = group_of("6.3", GroupMode::All, vec![sound("6.3.1", "len20000.wav"), sequence]);
     let id = outer.id;
@@ -4506,7 +4506,7 @@ fn a_group_keeps_its_later_cues_armed_while_it_starts() {
 #[test]
 fn an_empty_playlist_goes_on_to_its_follow_cue() {
     let mut rig = Rig::new(vec![
-        with_advance(playlist("1", &[], 0.0, false), AdvanceAt::End),
+        with_follow(playlist("1", &[], 0.0, false), FollowWhen::End),
         sound("2", "len300.wav"),
     ]);
     rig.act(Action::Go);
@@ -4656,7 +4656,7 @@ fn paused(rig: &Rig) -> Vec<bool> {
 
 #[test]
 fn start_cue_starts_its_target_with_pre_wait_and_chain_without_the_playhead() {
-    let mut first = with_advance(sound("1", "len5000.wav"), AdvanceAt::Start);
+    let mut first = with_follow(sound("1", "len5000.wav"), FollowWhen::Start);
     first.pre_wait = 0.1;
     let id = first.id;
     let mut rig =
@@ -4732,7 +4732,7 @@ fn a_start_cue_chooses_how_its_target_fades_in_where_it_starts_it() {
 
 #[test]
 fn a_sound_started_from_a_position_counts_its_time_left_from_there() {
-    let target = with_advance(sound("1", "len5000.wav"), AdvanceAt::BeforeEnd { secs: 0.5 });
+    let target = with_follow(sound("1", "len5000.wav"), FollowWhen::BeforeEnd { secs: 0.5 });
     let id = target.id;
     let mut rig =
         Rig::new(vec![target, sound("2", "len5000.wav"), start_cue("3", Targets::Cues(vec![id]), Some(4.0))]);
@@ -4780,7 +4780,7 @@ fn consecutive_control_cues_target_the_previous_sound() {
 
 #[test]
 fn stop_cue_ends_its_targets_post_wait() {
-    let first = with_advance(sound("1", "len5000.wav"), AdvanceAt::After { secs: 0.3 });
+    let first = with_follow(sound("1", "len5000.wav"), FollowWhen::After { secs: 0.3 });
     let id = first.id;
     let mut rig = Rig::new(vec![first, sound("2", "len500.wav"), stop_cue("3", Targets::Cues(vec![id]))]);
     rig.act(Action::Go);
@@ -4798,7 +4798,7 @@ fn stop_cue_on_an_output_stops_only_that_output() {
         s.output = "b".into();
     }
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len5000.wav"), AdvanceAt::Start),
+        with_follow(sound("1", "len5000.wav"), FollowWhen::Start),
         other,
         stop_cue("3", Targets::Output { output: "main".into() }),
     ]);
@@ -4843,7 +4843,7 @@ fn pan_cue_moves_over_its_time_and_follows_at_the_end() {
     let id = target.id;
     let mut rig = Rig::new(vec![
         target,
-        with_advance(pan_cue("2", Targets::Cues(vec![id]), -1.0, 0.2), AdvanceAt::End),
+        with_follow(pan_cue("2", Targets::Cues(vec![id]), -1.0, 0.2), FollowWhen::End),
         sound("3", "len5000.wav"),
     ]);
     rig.act(Action::Go);
@@ -4866,8 +4866,8 @@ fn control_cues_without_playing_targets_end_at_once() {
     let reset = ResetCue { targets: Targets::Cues(vec![id]), duration: 2.0 };
     let mut rig = Rig::new(vec![
         target,
-        with_advance(pan_cue("2", Targets::Cues(vec![id]), -1.0, 2.0), AdvanceAt::End),
-        with_advance(rate_cue("3", Targets::Cues(vec![id]), Some(120.0), None, 2.0), AdvanceAt::End),
+        with_follow(pan_cue("2", Targets::Cues(vec![id]), -1.0, 2.0), FollowWhen::End),
+        with_follow(rate_cue("3", Targets::Cues(vec![id]), Some(120.0), None, 2.0), FollowWhen::End),
         control("4", CueKind::Reset(reset)),
     ]);
     rig.act(Action::SetPlayhead(cue_id(&rig, "2")));
@@ -4889,9 +4889,9 @@ fn control_cues_on_paused_targets_end_at_once() {
     let reset = ResetCue { targets: Targets::Cues(vec![id]), duration: 2.0 };
     let mut rig = Rig::new(vec![
         target,
-        with_advance(pan_cue("2", Targets::Cues(vec![id]), -1.0, 2.0), AdvanceAt::End),
-        with_advance(rate_cue("3", Targets::Cues(vec![id]), Some(120.0), None, 2.0), AdvanceAt::End),
-        with_advance(control("4", CueKind::Reset(reset)), AdvanceAt::End),
+        with_follow(pan_cue("2", Targets::Cues(vec![id]), -1.0, 2.0), FollowWhen::End),
+        with_follow(rate_cue("3", Targets::Cues(vec![id]), Some(120.0), None, 2.0), FollowWhen::End),
+        with_follow(control("4", CueKind::Reset(reset)), FollowWhen::End),
         volume,
     ]);
     rig.act(Action::Go);
@@ -5080,7 +5080,7 @@ fn a_jump_back_before_a_vamp_left_holds_it_again() {
     let id = song.id;
     let mut rig = Rig::new(vec![
         song,
-        devamp("2", id, DevampMode::Immediate),
+        exit_loop("2", id, ExitMode::Immediate),
         position_cue("3", id, PositionTo::Absolute { secs: 0.2 }),
     ]);
     rig.act(Action::Go);
@@ -5122,13 +5122,13 @@ fn stopwatches_run_by_cue_and_command_regardless_of_stop_all() {
     let mut rig = Rig::new(vec![
         control(
             "1",
-            CueKind::Stopwatch(StopwatchCue { watch: Some("w".into()), action: StopwatchAction::Start }),
+            CueKind::Stopwatch(StopwatchCue { stopwatch: Some("w".into()), action: StopwatchAction::Start }),
         ),
         control(
             "2",
-            CueKind::Stopwatch(StopwatchCue { watch: Some("w".into()), action: StopwatchAction::Stop }),
+            CueKind::Stopwatch(StopwatchCue { stopwatch: Some("w".into()), action: StopwatchAction::Stop }),
         ),
-        control("3", CueKind::Stopwatch(StopwatchCue { watch: None, action: StopwatchAction::Start })),
+        control("3", CueKind::Stopwatch(StopwatchCue { stopwatch: None, action: StopwatchAction::Start })),
     ]);
     let mut show = rig.runner.show().clone();
     show.stopwatches.push(Stopwatch { id: "w".into(), name: "Vorstellung".into(), countdown: None });
@@ -5364,9 +5364,9 @@ fn remaining_time_is_real_time_at_the_rate() {
 
 #[test]
 fn before_end_counts_real_time_at_the_rate() {
-    let first = with_advance(
+    let first = with_follow(
         with_speed(sound("1", "len4000.wav"), 50.0, false, 0.0),
-        AdvanceAt::BeforeEnd { secs: 2.0 },
+        FollowWhen::BeforeEnd { secs: 2.0 },
     );
     let mut rig = Rig::new(vec![first, sound("2", "len200.wav")]);
     rig.act(Action::Go);
@@ -5428,7 +5428,7 @@ fn rate_cue_on_a_varispeed_cue_moves_the_pitch_along() {
 fn rate_cue_follows_after_its_duration() {
     let song = sound("1", "len10000.wav");
     let id = song.id;
-    let cue = with_advance(rate_cue("2", Targets::Cues(vec![id]), Some(80.0), None, 2.0), AdvanceAt::End);
+    let cue = with_follow(rate_cue("2", Targets::Cues(vec![id]), Some(80.0), None, 2.0), FollowWhen::End);
     let mut rig = Rig::new(vec![song, cue, sound("3", "len200.wav")]);
     rig.act(Action::Go);
     rig.act(Action::Go);
@@ -5594,8 +5594,8 @@ fn running_roots_are_the_cues_in_no_group_that_run() {
 #[test]
 fn cancel_follow_breaks_off_the_chain_and_the_cue_plays_on() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len1000.wav"), AdvanceAt::After { secs: 0.5 }),
-        with_advance(sound("2", "len1000.wav"), AdvanceAt::End),
+        with_follow(sound("1", "len1000.wav"), FollowWhen::After { secs: 0.5 }),
+        with_follow(sound("2", "len1000.wav"), FollowWhen::End),
         sound("3", "len500.wav"),
     ]);
     rig.act(Action::Go);
@@ -5694,7 +5694,7 @@ fn the_playhead_passes_over_disarmed_cues() {
 #[test]
 fn a_disarmed_cue_started_by_hand_does_nothing() {
     let start = CueKind::StartStop(StartStopCue::new(Targets::Cues(vec![]), StartStopAction::Start));
-    let out = disarmed(with_advance(sound("1", "len200.wav"), AdvanceAt::Start));
+    let out = disarmed(with_follow(sound("1", "len200.wav"), FollowWhen::Start));
     let mut starts = Cue::new(start);
     if let CueKind::StartStop(c) = &mut starts.kind {
         c.targets = Targets::Cues(vec![out.id]);
@@ -5713,16 +5713,16 @@ fn a_disarmed_cue_started_by_hand_does_nothing() {
 
 #[test]
 fn a_chain_runs_on_past_a_disarmed_cue_with_its_waits() {
-    let mut waits = disarmed(with_advance(sound("2", "len5000.wav"), AdvanceAt::After { secs: 0.2 }));
+    let mut waits = disarmed(with_follow(sound("2", "len5000.wav"), FollowWhen::After { secs: 0.2 }));
     waits.pre_wait = 0.1;
     let cues = vec![
-        with_advance(sound("1", "len1000.wav"), AdvanceAt::Start),
+        with_follow(sound("1", "len1000.wav"), FollowWhen::Start),
         waits,
-        with_advance(sound("3", "len1000.wav"), AdvanceAt::Start),
+        with_follow(sound("3", "len1000.wav"), FollowWhen::Start),
         // Its end is now.
-        disarmed(with_advance(sound("4", "len5000.wav"), AdvanceAt::End)),
+        disarmed(with_follow(sound("4", "len5000.wav"), FollowWhen::End)),
         sound("5", "len1000.wav"),
-        with_advance(sound("6", "len1000.wav"), AdvanceAt::Start),
+        with_follow(sound("6", "len1000.wav"), FollowWhen::Start),
         // A chain ends at a disarmed cue that starts nothing.
         disarmed(sound("7", "len1000.wav")),
         sound("8", "len1000.wav"),
@@ -5820,9 +5820,9 @@ fn go_to_a_cue_moves_the_playhead_and_goes_unless_locked_out() {
 #[test]
 fn chains_run_on_past_scene_markers() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len500.wav"), AdvanceAt::Start),
+        with_follow(sound("1", "len500.wav"), FollowWhen::Start),
         scene("Akt 2"),
-        with_advance(sound("2", "len100.wav"), AdvanceAt::End),
+        with_follow(sound("2", "len100.wav"), FollowWhen::End),
         scene("Szene 2"),
         sound("3", "len500.wav"),
         sound("4", "len500.wav"),
@@ -5857,7 +5857,7 @@ fn a_go_to_on_a_scene_marker_goes_to_the_cue_after_it() {
 
 #[test]
 fn a_placeholder_plays_nothing_and_keeps_the_chain() {
-    let mut placeholder = with_advance(sound("1", ""), AdvanceAt::End);
+    let mut placeholder = with_follow(sound("1", ""), FollowWhen::End);
     placeholder.title = "Gewitter".into();
     let mut rig = Rig::new(vec![placeholder, sound("2", "len500.wav")]);
     let (first, second) = (rig.runner.show().cues[0].id, rig.runner.show().cues[1].id);
@@ -5878,7 +5878,7 @@ fn a_placeholder_plays_nothing_and_keeps_the_chain() {
 fn a_countdown_counts_down_into_overtime() {
     let mut rig = Rig::new(vec![control(
         "1",
-        CueKind::Stopwatch(StopwatchCue { watch: Some("p".into()), action: StopwatchAction::Restart }),
+        CueKind::Stopwatch(StopwatchCue { stopwatch: Some("p".into()), action: StopwatchAction::Restart }),
     )]);
     let mut show = rig.runner.show().clone();
     show.stopwatches.push(Stopwatch { id: "p".into(), name: "Pause".into(), countdown: Some(2.0) });
@@ -6105,7 +6105,7 @@ fn a_start_past_the_end_of_the_file_fails_the_start_cue_only() {
 
 #[test]
 fn a_long_chain_of_instant_cues_does_not_overflow_the_stack() {
-    let cues = (0..2000).map(|i| with_advance(osc_cue(&i.to_string(), None, &["/a"]), AdvanceAt::Start));
+    let cues = (0..2000).map(|i| with_follow(osc_cue(&i.to_string(), None, &["/a"]), FollowWhen::Start));
     let mut rig = Rig::new(cues.chain([sound("last", "len500.wav")]).collect());
     rig.act(Action::Go);
     rig.run(20);
@@ -6131,14 +6131,14 @@ fn start_cues_branching_into_a_loop_are_broken_off_at_once() {
 #[test]
 fn a_group_whose_cues_are_stopped_for_another_starts_no_next_cue() {
     let stops = [
-        with_others(sound("3", "len5000.wav"), effect(OthersAction::FadeStop, 0.1)),
+        with_others(sound("3", "len5000.wav"), effect(OthersAction::FadeOut, 0.1)),
         stop_cue("3", Targets::Output { output: "main".into() }),
-        fade("3", Targets::All(AllKeyword::All), VolumeAction::FadeStop, Some(0.1)),
+        fade("3", Targets::All(AllKeyword::All), VolumeAction::FadeOut, Some(0.1)),
     ];
     for stop in stops {
-        let group = with_advance(
+        let group = with_follow(
             group_of("1", GroupMode::Sequence, vec![sound("a", "len5000.wav"), sound("b", "len5000.wav")]),
-            AdvanceAt::End,
+            FollowWhen::End,
         );
         let mut rig = Rig::new(vec![group, sound("2", "len5000.wav"), stop]);
         rig.act(Action::Go);
@@ -6154,7 +6154,7 @@ fn a_group_whose_cues_are_stopped_for_another_starts_no_next_cue() {
 fn a_group_goes_on_where_only_one_of_its_outputs_is_stopped() {
     let other = with_sound(sound("b", "len400.wav"), |s| s.output = "b".into());
     let group =
-        with_advance(group_of("1", GroupMode::All, vec![sound("a", "len5000.wav"), other]), AdvanceAt::End);
+        with_follow(group_of("1", GroupMode::All, vec![sound("a", "len5000.wav"), other]), FollowWhen::End);
     let stop = stop_cue("3", Targets::Output { output: "main".into() });
     let mut rig = Rig::new(vec![group, sound("2", "len5000.wav"), stop]);
     rig.act(Action::Go);
@@ -6168,9 +6168,9 @@ fn a_group_goes_on_where_only_one_of_its_outputs_is_stopped() {
 
 #[test]
 fn a_group_is_not_over_while_a_post_wait_in_it_runs() {
-    let a = with_advance(sound("a", "len200.wav"), AdvanceAt::After { secs: 0.5 });
+    let a = with_follow(sound("a", "len200.wav"), FollowWhen::After { secs: 0.5 });
     let group =
-        with_advance(group_of("1", GroupMode::Sequence, vec![a, sound("b", "len200.wav")]), AdvanceAt::End);
+        with_follow(group_of("1", GroupMode::Sequence, vec![a, sound("b", "len200.wav")]), FollowWhen::End);
     let id = group.id;
     let mut rig = Rig::new(vec![group, sound("2", "len5000.wav")]);
     rig.act(Action::Go);
@@ -6188,7 +6188,7 @@ fn a_group_is_not_over_while_a_post_wait_in_it_runs() {
 #[test]
 fn deleting_a_running_group_starts_nothing() {
     let group =
-        with_advance(group_of("1", GroupMode::Sequence, vec![sound("a", "len500.wav")]), AdvanceAt::End);
+        with_follow(group_of("1", GroupMode::Sequence, vec![sound("a", "len500.wav")]), FollowWhen::End);
     let mut rig = Rig::new(vec![group, sound("2", "len5000.wav")]);
     rig.act(Action::Go);
     rig.run(100);
@@ -6204,7 +6204,7 @@ fn deleting_a_running_group_starts_nothing() {
 #[test]
 fn stopping_a_wait_cue_ends_it() {
     for stop in [Action::StopCue, Action::FadeCue] {
-        let waiting = with_advance(wait("a", 5.0), AdvanceAt::End);
+        let waiting = with_follow(wait("a", 5.0), FollowWhen::End);
         let group = group_of("1", GroupMode::Sequence, vec![waiting, sound("b", "len500.wav")]);
         for target in [group.id, group_cues(&group)[0].id] {
             let mut rig = Rig::new(vec![group.clone()]);
@@ -6226,7 +6226,7 @@ fn stopping_a_wait_cue_ends_it() {
 fn a_cue_fading_out_for_an_exclusive_one_can_be_started_again() {
     let mut rig = Rig::new(vec![
         sound("1", "len5000.wav"),
-        with_others(sound("2", "len5000.wav"), effect(OthersAction::FadeStop, 0.5)),
+        with_others(sound("2", "len5000.wav"), effect(OthersAction::FadeOut, 0.5)),
     ]);
     let one = id_of(&rig, "1");
     rig.act(Action::Go);
@@ -6262,9 +6262,9 @@ fn a_playlist_item_without_a_free_voice_keeps_the_chain() {
     show.stopwatches.push(Stopwatch { id: "w".into(), name: "W".into(), countdown: None });
     let watch = control(
         "2",
-        CueKind::Stopwatch(StopwatchCue { watch: Some("w".into()), action: StopwatchAction::Start }),
+        CueKind::Stopwatch(StopwatchCue { stopwatch: Some("w".into()), action: StopwatchAction::Start }),
     );
-    let list = with_advance(playlist("1", &["len5000.wav", "len5000.wav"], 0.0, false), AdvanceAt::End);
+    let list = with_follow(playlist("1", &["len5000.wav", "len5000.wav"], 0.0, false), FollowWhen::End);
     show.cues = vec![sound("0", "len5000.wav"), list, watch];
     let mut rig = Rig::with_voices(Vec::new(), 1);
     rig.runner.set_show(show);
@@ -6300,10 +6300,10 @@ fn stopping_the_only_running_cue_of_a_group_starts_no_next_cue() {
     let stops: [Stop; 2] = [Action::StopCue, Action::FadeCue];
     for (mode, stop) in [GroupMode::All, GroupMode::Sequence].into_iter().flat_map(|m| stops.map(|s| (m, s)))
     {
-        for at in [AdvanceAt::End, AdvanceAt::After { secs: 0.3 }] {
-            let inner = with_advance(group_of("g", mode, vec![sound("a", "len5000.wav")]), AdvanceAt::End);
+        for at in [FollowWhen::End, FollowWhen::After { secs: 0.3 }] {
+            let inner = with_follow(group_of("g", mode, vec![sound("a", "len5000.wav")]), FollowWhen::End);
             let outer =
-                with_advance(group_of("1", GroupMode::Sequence, vec![inner, sound("b", "len5000.wav")]), at);
+                with_follow(group_of("1", GroupMode::Sequence, vec![inner, sound("b", "len5000.wav")]), at);
             let mut rig = Rig::new(vec![outer, sound("2", "len5000.wav")]);
             rig.runner.set_settings(LocalSettings { fade_all: 0.1, ..rig.runner.settings().clone() });
             rig.act(Action::Go);
@@ -6325,12 +6325,12 @@ fn a_stop_cue_a_gap_or_a_wait_in_a_group_ends_its_chain_too() {
     ] {
         let stops = [
             stop_cue("3", Targets::Cues(vec![inside.id])),
-            fade("3", Targets::Cues(vec![inside.id]), VolumeAction::FadeStop, Some(0.1)),
+            fade("3", Targets::Cues(vec![inside.id]), VolumeAction::FadeOut, Some(0.1)),
         ];
         for stop in stops {
             let group = group_of("1", GroupMode::All, vec![inside.clone()]);
             let mut rig =
-                Rig::new(vec![with_advance(group, AdvanceAt::End), sound("2", "len5000.wav"), stop]);
+                Rig::new(vec![with_follow(group, FollowWhen::End), sound("2", "len5000.wav"), stop]);
             rig.act(Action::Go);
             rig.run(runs);
             rig.act(Action::Go);
@@ -6343,7 +6343,7 @@ fn a_stop_cue_a_gap_or_a_wait_in_a_group_ends_its_chain_too() {
 #[test]
 fn a_group_goes_on_after_a_stop_while_something_in_it_still_runs_by_itself() {
     let group = group_of("1", GroupMode::All, vec![sound("a", "len5000.wav"), sound("b", "len400.wav")]);
-    let mut rig = Rig::new(vec![with_advance(group, AdvanceAt::End), sound("2", "len5000.wav")]);
+    let mut rig = Rig::new(vec![with_follow(group, FollowWhen::End), sound("2", "len5000.wav")]);
     rig.act(Action::Go);
     rig.run(100);
     rig.act(Action::StopCue(id_of(&rig, "a")));
@@ -6355,11 +6355,11 @@ fn a_group_goes_on_after_a_stop_while_something_in_it_still_runs_by_itself() {
 
 #[test]
 fn a_group_that_stops_its_own_cue_goes_on_as_built() {
-    let music = with_advance(sound("a", "len5000.wav"), AdvanceAt::After { secs: 0.1 });
+    let music = with_follow(sound("a", "len5000.wav"), FollowWhen::After { secs: 0.1 });
     let targets = || Targets::Cues(vec![music.id]);
-    for last in [stop_cue("b", targets()), fade("b", targets(), VolumeAction::FadeStop, Some(0.1))] {
+    for last in [stop_cue("b", targets()), fade("b", targets(), VolumeAction::FadeOut, Some(0.1))] {
         let group = group_of("1", GroupMode::Sequence, vec![music.clone(), last]);
-        let mut rig = Rig::new(vec![with_advance(group, AdvanceAt::End), sound("2", "len5000.wav")]);
+        let mut rig = Rig::new(vec![with_follow(group, FollowWhen::End), sound("2", "len5000.wav")]);
         rig.act(Action::Go);
         rig.run(400);
         assert_eq!(rig.active(), ["2"]);
@@ -6368,13 +6368,13 @@ fn a_group_that_stops_its_own_cue_goes_on_as_built() {
 
 #[test]
 fn stopping_a_cue_a_fade_in_the_group_moves_ends_the_chain() {
-    let a = with_advance(sound("a", "len5000.wav"), AdvanceAt::Start);
+    let a = with_follow(sound("a", "len5000.wav"), FollowWhen::Start);
     let mut down = fade("b", Targets::Cues(vec![a.id]), VolumeAction::FadeTo, Some(3.0));
     if let CueKind::Volume(v) = &mut down.kind {
         v.volume_db = Some(-20.0);
     }
     let group = group_of("1", GroupMode::Sequence, vec![a, down]);
-    let mut rig = Rig::new(vec![with_advance(group, AdvanceAt::End), sound("2", "len5000.wav")]);
+    let mut rig = Rig::new(vec![with_follow(group, FollowWhen::End), sound("2", "len5000.wav")]);
     rig.act(Action::Go);
     rig.run(100);
     rig.act(Action::StopCue(id_of(&rig, "a")));
@@ -6386,7 +6386,7 @@ fn stopping_a_cue_a_fade_in_the_group_moves_ends_the_chain() {
 /// after `ms` of its time.
 fn stopped_after(cue: impl Fn(CueId) -> Cue, ms: u64) -> Rig {
     let target = sound("1", "len9000.wav");
-    let cue = with_advance(cue(target.id), AdvanceAt::End);
+    let cue = with_follow(cue(target.id), FollowWhen::End);
     let id = cue.id;
     let mut rig = Rig::new(vec![target, cue, sound("3", "len9000.wav")]);
     rig.act(Action::Go);
@@ -6424,7 +6424,7 @@ fn stopping_a_volume_cue_holds_the_level() {
 
 #[test]
 fn stopping_a_fade_out_keeps_the_cue_running_where_it_is() {
-    let out = |target| fade("2", Targets::Cues(vec![target]), VolumeAction::FadeStop, Some(0.4));
+    let out = |target| fade("2", Targets::Cues(vec![target]), VolumeAction::FadeOut, Some(0.4));
     let mut rig = stopped_after(out, 200);
     rig.run(20);
     let held = level_of(&rig, "1");
@@ -6496,7 +6496,7 @@ fn moves_taken_over_by_newer_cues_end_and_keep_what_follows() {
     let reset = control("reset", CueKind::Reset(ResetCue { targets: hit(), duration: 0.3 }));
     let mut rig = Rig::new(vec![
         target.clone(),
-        with_advance(level("down", 1.0), AdvanceAt::End),
+        with_follow(level("down", 1.0), FollowWhen::End),
         sound("next", "len9000.wav"),
         pan_cue("pan", hit(), -1.0, 1.0),
         rate_cue("rate", hit(), Some(120.0), None, 1.0),
@@ -6520,7 +6520,7 @@ fn moves_taken_over_by_newer_cues_end_and_keep_what_follows() {
 
 #[test]
 fn a_fade_goes_on_while_it_still_moves_something() {
-    let (a, b) = (with_advance(sound("a", "len9000.wav"), AdvanceAt::Start), sound("b", "len9000.wav"));
+    let (a, b) = (with_follow(sound("a", "len9000.wav"), FollowWhen::Start), sound("b", "len9000.wav"));
     let a_id = a.id;
     let down = fade("down", Targets::All(AllKeyword::All), VolumeAction::FadeTo, Some(1.0));
     let down_id = down.id;
@@ -6581,12 +6581,12 @@ fn the_waits_of_a_long_chain_do_not_drift() {
     // cue's own time and as a pre-wait.
     let mut cues = Vec::new();
     for i in 0..10 {
-        cues.push(with_advance(wait(&i.to_string(), 0.015), AdvanceAt::End));
+        cues.push(with_follow(wait(&i.to_string(), 0.015), FollowWhen::End));
         let inside = group_of("g", GroupMode::All, vec![wait("w", 0.015)]);
-        cues.push(with_advance(inside, AdvanceAt::End));
+        cues.push(with_follow(inside, FollowWhen::End));
         let mut late = osc_cue("o", None, &["/a"]);
         late.pre_wait = 0.015;
-        cues.push(with_advance(late, AdvanceAt::After { secs: 0.015 }));
+        cues.push(with_follow(late, FollowWhen::After { secs: 0.015 }));
     }
     cues.push(sound("last", "len500.wav"));
     let mut rig = Rig::new(cues);
@@ -6600,7 +6600,7 @@ fn the_waits_of_a_long_chain_do_not_drift() {
 
 #[test]
 fn after_a_long_stall_a_chain_counts_from_now() {
-    let step = |number: &str| with_advance(wait(number, 0.1), AdvanceAt::End);
+    let step = |number: &str| with_follow(wait(number, 0.1), FollowWhen::End);
     let mut rig = Rig::new(vec![step("1"), step("2"), step("3"), sound("4", "len500.wav")]);
     rig.act(Action::Go);
     rig.run(50);
@@ -6718,7 +6718,7 @@ fn a_button_plays_beside_the_list_and_restarts() {
 fn a_board_sound_leaves_others_alone_unless_it_says_so() {
     let (mut rig, first, _) = with_board(1);
     let mut show = rig.runner.show().clone();
-    show.others = OthersEffect { effect: OthersAction::FadeStop, fade: 0.0, ..OthersEffect::default() };
+    show.others = OthersEffect { effect: OthersAction::FadeOut, fade: 0.0, ..OthersEffect::default() };
     show.cues[0] = sound("1", "len5000.wav");
     rig.runner.set_show(show.clone());
     rig.act(Action::Go);
@@ -6740,7 +6740,7 @@ fn a_board_sound_exclusive_on_the_board_replaces_another_and_leaves_the_list() {
     let mut show = rig.runner.show().clone();
     show.cues[0] = sound("1", "len5000.wav");
     let listed = show.cues[0].id;
-    let board_only = OthersEffect { scope: OthersScope::Board, ..effect(OthersAction::FadeStop, 0.0) };
+    let board_only = OthersEffect { scope: OthersScope::Board, ..effect(OthersAction::FadeOut, 0.0) };
     show.cue_mut(first[1]).unwrap().others = Some(board_only);
     rig.runner.set_show(show);
     rig.act(Action::Go);
@@ -7005,7 +7005,7 @@ fn a_board_button_starts_its_cue_at_its_time() {
 #[test]
 fn a_load_follows_the_chain() {
     let mut rig = Rig::new(vec![
-        with_advance(sound("1", "len500.wav"), AdvanceAt::End),
+        with_follow(sound("1", "len500.wav"), FollowWhen::End),
         sound("2", "len2000.wav"),
         sound("3", "len2000.wav"),
     ]);
@@ -7104,7 +7104,7 @@ fn a_load_finds_a_playlists_item() {
 /// A pan move a load lands in the middle of goes on from there once the GO plays the load on, not at once.
 #[test]
 fn a_load_goes_on_with_a_move_it_landed_in() {
-    let target = with_advance(sound("1", "len5000.wav"), AdvanceAt::Start);
+    let target = with_follow(sound("1", "len5000.wav"), FollowWhen::Start);
     let id = target.id;
     let mut rig =
         Rig::new(vec![target, pan_cue("2", Targets::Cues(vec![id]), -1.0, 2.0), sound("3", "len5000.wav")]);
@@ -7125,7 +7125,7 @@ fn a_load_goes_on_with_a_move_it_landed_in() {
 #[test]
 fn a_load_that_would_start_a_running_cue_is_refused() {
     let mut rig =
-        Rig::new(vec![with_advance(sound("1", "len2000.wav"), AdvanceAt::Start), sound("2", "len5000.wav")]);
+        Rig::new(vec![with_follow(sound("1", "len2000.wav"), FollowWhen::Start), sound("2", "len5000.wav")]);
     know_lengths(&mut rig, &["len2000.wav", "len5000.wav"]);
     rig.act(Action::StartCue(id_of(&rig, "2")));
     rig.run(50);
@@ -7178,7 +7178,7 @@ fn oops_takes_back_a_load_played_on() {
 #[test]
 fn a_load_goes_on_past_a_cue_with_nothing_to_play() {
     let mut rig =
-        Rig::new(vec![with_advance(sound("1", "len0.wav"), AdvanceAt::End), sound("2", "len5000.wav")]);
+        Rig::new(vec![with_follow(sound("1", "len0.wav"), FollowWhen::End), sound("2", "len5000.wav")]);
     know_lengths(&mut rig, &["len0.wav", "len5000.wav"]);
     load_at(&mut rig, "1", 1.0, false);
     let a = active_state(&rig, "2").expect("followed");
@@ -7191,7 +7191,7 @@ fn a_load_goes_on_past_a_cue_with_nothing_to_play() {
 fn a_start_at_a_time_acts_on_the_cues_that_run_already() {
     let rig_with = |fade: f64| {
         let mut exclusive = sound("2", "len5000.wav");
-        exclusive.others = Some(OthersEffect { effect: OthersAction::FadeStop, fade, ..Default::default() });
+        exclusive.others = Some(OthersEffect { effect: OthersAction::FadeOut, fade, ..Default::default() });
         let mut rig = Rig::new(vec![sound("1", "len20000.wav"), exclusive]);
         know_lengths(&mut rig, &["len20000.wav", "len5000.wav"]);
         rig.act(Action::Go);
@@ -7223,7 +7223,7 @@ fn a_start_at_a_time_acts_on_the_cues_that_run_already() {
 #[test]
 fn a_start_at_a_time_goes_on_with_a_fade_of_a_cue_that_ran_already() {
     let target = sound("1", "len20000.wav");
-    let f = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(2.0));
+    let f = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeOut, Some(2.0));
     let mut rig = Rig::new(vec![target, f]);
     know_lengths(&mut rig, &["len20000.wav"]);
     rig.act(Action::Go);
@@ -7238,7 +7238,7 @@ fn a_start_at_a_time_goes_on_with_a_fade_of_a_cue_that_ran_already() {
 /// A cue a pause cue on the way paused stays paused after a start at a time, where it was paused.
 #[test]
 fn a_start_at_a_time_keeps_what_was_paused_on_the_way_paused() {
-    let first = with_advance(sound("1", "len5000.wav"), AdvanceAt::After { secs: 0.5 });
+    let first = with_follow(sound("1", "len5000.wav"), FollowWhen::After { secs: 0.5 });
     let pause = pause_cue("2", Targets::Cues(vec![first.id]), PauseAction::Pause);
     let mut rig = Rig::new(vec![first, pause]);
     know_lengths(&mut rig, &["len5000.wav"]);
@@ -7255,9 +7255,9 @@ fn stopwatches_on_the_way_of_a_load_start_with_its_go() {
     let rig_with = || {
         let watch = control(
             "1",
-            CueKind::Stopwatch(StopwatchCue { watch: Some("w".into()), action: StopwatchAction::Start }),
+            CueKind::Stopwatch(StopwatchCue { stopwatch: Some("w".into()), action: StopwatchAction::Start }),
         );
-        let mut rig = Rig::new(vec![with_advance(watch, AdvanceAt::Start), sound("2", "len20000.wav")]);
+        let mut rig = Rig::new(vec![with_follow(watch, FollowWhen::Start), sound("2", "len20000.wav")]);
         know_lengths(&mut rig, &["len20000.wav"]);
         let mut show = rig.runner.show().clone();
         show.stopwatches.push(Stopwatch { id: "w".into(), name: "Show".into(), countdown: None });
@@ -7404,7 +7404,7 @@ fn arrangement() -> Vec<Part> {
 
 #[test]
 fn a_cue_with_parts_plays_its_arrangement() {
-    let first = with_advance(arranged("1", "len2000.wav", arrangement()), AdvanceAt::End);
+    let first = with_follow(arranged("1", "len2000.wav", arrangement()), FollowWhen::End);
     let mut rig = Rig::new(vec![first, sound("2", "len500.wav")]);
     rig.act(Action::Go);
     rig.run(50);
@@ -7418,7 +7418,7 @@ fn a_cue_with_parts_plays_its_arrangement() {
     assert_eq!(rig.active(), ["2"], "the next one follows the arrangement's end");
 
     // "Before the end" counts from the arrangement's end too.
-    let first = with_advance(arranged("1", "len2000.wav", arrangement()), AdvanceAt::BeforeEnd { secs: 0.3 });
+    let first = with_follow(arranged("1", "len2000.wav", arrangement()), FollowWhen::BeforeEnd { secs: 0.3 });
     let mut rig = Rig::new(vec![first, sound("2", "len500.wav")]);
     rig.act(Action::Go);
     rig.run(950);

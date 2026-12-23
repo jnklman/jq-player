@@ -152,7 +152,7 @@ describe('a resting cue', () => {
     expect(cueStatus(wait('w', { duration: 2.5 }))).toEqual({ text: '2.5 s' });
     expect(cueStatus(g)).toMatchObject({ text: '2 cues', info: 'in sequence' });
     expect(cueStatus(list)).toEqual({ text: '1:00', info: '2 items · 90 %' });
-    expect(cueStatus({ ...list, repeat: true }).text).toBe('∞');
+    expect(cueStatus({ ...list, loop: true }).text).toBe('∞');
 
     showing([list], { p: { missing: true } });
     expect(cueStatus(list)).toEqual({ text: 'File missing', bad: true });

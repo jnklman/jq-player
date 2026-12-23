@@ -414,7 +414,7 @@ impl Show {
         })
     }
 
-    /// The cue that `advance` starts after `id`: its next sibling, past
+    /// The cue that `follow` starts after `id`: its next sibling, past
     /// scene markers. Children of a group that starts all at once do not chain.
     pub fn next_after(&self, id: CueId) -> Option<CueId> {
         if let Some(group) = self.parent(id)
@@ -761,11 +761,10 @@ pub struct Cue {
     pub disarmed: bool,
     /// Whether and when the next cue starts by itself.
     #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub advance: Advance,
+    pub follow: Follow,
     /// GOs the playhead stays on this cue for (Repeat; top level only).
-    /// Not `repeat`, which a playlist has already.
     #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub passes: Repeat,
+    pub repeat: Repeat,
     /// Seconds between GO and the actual start.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub pre_wait: f64,
@@ -905,7 +904,7 @@ impl Cue {
     /// References of this cue and everything inside it to the ids in `map`
     /// point at the ids they map to.
     pub(crate) fn remap_references(&mut self, map: &HashMap<CueId, CueId>) {
-        if let AdvanceAt::LoopExit { of: Some(of) } = &mut self.advance.at {
+        if let FollowWhen::LoopExit { of: Some(of) } = &mut self.follow.when {
             *of = *map.get(of).unwrap_or(of);
         }
         if let Some(Targets::Cues(t)) = self.kind.targets_mut() {
@@ -923,7 +922,7 @@ impl Cue {
     pub fn ends_by_itself(&self) -> bool {
         match &self.kind {
             CueKind::Sound(s) => s.vamps.is_empty() && s.loop_mode != Repeat::Forever,
-            CueKind::Playlist(p) => !p.repeat,
+            CueKind::Playlist(p) => !p.looping,
             CueKind::Group(g) => g.cues.iter().all(Cue::ends_by_itself),
             _ => true,
         }
@@ -964,27 +963,27 @@ impl Cue {
         matches!(self.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
     }
 
-    /// What `advance.at` means for the cue's type: a point it does not have is read as the nearest one it has, so a
+    /// What `follow.when` means for the cue's type: a point it does not have is read as the nearest one it has, so a
     /// show edited by hand breaks no chain.
-    pub fn effective_advance(&self) -> AdvanceAt {
-        let at = self.advance.at;
+    pub fn effective_follow(&self) -> FollowWhen {
+        let at = self.follow.when;
         let instant = self.kind.is_instant();
         match (at, &self.kind) {
-            (AdvanceAt::Start | AdvanceAt::After { .. }, _) => at,
-            (AdvanceAt::AfterFadeIn, CueKind::Sound(SoundCue { fade_in, .. }))
-            | (AdvanceAt::AfterFadeIn, CueKind::Playlist(PlaylistCue { fade_in, .. }))
+            (FollowWhen::Start | FollowWhen::After { .. }, _) => at,
+            (FollowWhen::AfterFadeIn, CueKind::Sound(SoundCue { fade_in, .. }))
+            | (FollowWhen::AfterFadeIn, CueKind::Playlist(PlaylistCue { fade_in, .. }))
                 if *fade_in > 0.0 =>
             {
                 at
             }
-            (AdvanceAt::AfterFadeIn, _) => AdvanceAt::Start,
-            (AdvanceAt::LoopExit { .. }, CueKind::ExitLoop(_)) => at,
-            (AdvanceAt::AfterEnd { secs }, _) if instant => AdvanceAt::After { secs },
-            (AdvanceAt::AfterEnd { .. }, _) => at,
-            _ if instant => AdvanceAt::Start,
-            (AdvanceAt::BeforeFadeOut, CueKind::Sound(s)) if s.end_fade && s.fade_out > 0.0 => at,
+            (FollowWhen::AfterFadeIn, _) => FollowWhen::Start,
+            (FollowWhen::LoopExit { .. }, CueKind::ExitLoop(_)) => at,
+            (FollowWhen::AfterEnd { secs }, _) if instant => FollowWhen::After { secs },
+            (FollowWhen::AfterEnd { .. }, _) => at,
+            _ if instant => FollowWhen::Start,
+            (FollowWhen::BeforeFadeOut, CueKind::Sound(s)) if s.end_fade && s.fade_out > 0.0 => at,
             (
-                AdvanceAt::BeforeEnd { .. },
+                FollowWhen::BeforeEnd { .. },
                 CueKind::Sound(_)
                 | CueKind::Playlist(_)
                 | CueKind::Wait(_)
@@ -993,7 +992,7 @@ impl Cue {
                 | CueKind::Rate(_)
                 | CueKind::Reset(_),
             ) => at,
-            _ => AdvanceAt::End,
+            _ => FollowWhen::End,
         }
     }
 
@@ -1003,7 +1002,7 @@ impl Cue {
     }
 
     /// Takes the part of `from` that linked cues share. Number, title,
-    /// script reference, notes, color, flag, being disarmed, hotkey, MIDI trigger, advance, passes,
+    /// script reference, notes, color, flag, being disarmed, hotkey, MIDI trigger, follow, repeat,
     /// second trigger (with its release), being kept loaded and the effect on others belong to
     /// the instance (its place in the list); the rest is shared.
     pub fn copy_shared(&mut self, from: &Cue) {
@@ -1017,8 +1016,8 @@ impl Cue {
             color: _,
             flag: _,
             disarmed: _,
-            advance: _,
-            passes: _,
+            follow: _,
+            repeat: _,
             pre_wait,
             hotkey: _,
             midi_trigger: _,
@@ -1050,8 +1049,8 @@ impl Cue {
             color: None,
             flag: None,
             disarmed: false,
-            advance: Advance::default(),
-            passes: Repeat::Off,
+            follow: Follow::default(),
+            repeat: Repeat::Off,
             pre_wait: 0.0,
             hotkey: None,
             midi_trigger: None,
@@ -1082,7 +1081,7 @@ pub enum SecondTrigger {
     FadeOut,
     /// Stops the cue and starts it again from the top.
     Restart,
-    /// Leaves its loop, like a devamp cue on it.
+    /// Leaves its loop, like an exit-loop cue on it.
     ExitLoop {
         exit: ExitLoop,
     },
@@ -1136,7 +1135,7 @@ pub enum OthersAction {
     #[default]
     None,
     /// Exclusive: others fade out and stop.
-    FadeStop,
+    FadeOut,
     /// Others are lowered by `duck_db` while this cue runs, then come back.
     Duck,
 }
@@ -1168,15 +1167,15 @@ pub enum OthersScope {
 /// Whether the next cue starts by itself, and when.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Advance {
-    pub start_next: bool,
-    /// Kept without `start_next`, but without effect.
-    pub at: AdvanceAt,
+pub struct Follow {
+    pub active: bool,
+    /// Kept without `active`, but without effect.
+    pub when: FollowWhen,
 }
 
-impl Advance {
-    pub fn new(at: AdvanceAt) -> Self {
-        Self { start_next: true, at }
+impl Follow {
+    pub fn new(when: FollowWhen) -> Self {
+        Self { active: true, when }
     }
 }
 
@@ -1184,7 +1183,7 @@ impl Advance {
 /// are not refused but read as the nearest that does (see the runner).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "at", rename_all = "snake_case")]
-pub enum AdvanceAt {
+pub enum FollowWhen {
     /// Together with this cue.
     Start,
     /// Seconds after this cue started (post-wait).
@@ -1200,7 +1199,7 @@ pub enum AdvanceAt {
     BeforeEnd { secs: f64 },
     /// Seconds after this cue has ended.
     AfterEnd { secs: f64 },
-    /// When the devamp cue's target actually leaves its loop: the first
+    /// When the exit-loop cue's target actually leaves its loop: the first
     /// target to do so (`None`) or this sound cue inside the target.
     LoopExit {
         #[serde(default, skip_serializing_if = "omit_in_file")]
@@ -1383,7 +1382,7 @@ impl CueKind {
             ControlKind::Pause => CueKind::Pause(PauseCue { targets, action: PauseAction::Pause }),
             ControlKind::Volume => CueKind::Volume(VolumeCue {
                 targets,
-                action: VolumeAction::FadeStop,
+                action: VolumeAction::FadeOut,
                 volume_db: None,
                 duration: None,
                 curve: FadeCurve::default(),
@@ -1411,7 +1410,7 @@ impl CueKind {
             ControlKind::ExitLoop => CueKind::ExitLoop(ExitLoopCue { targets, exit: ExitLoop::default() }),
             ControlKind::Reset => CueKind::Reset(ResetCue { targets, duration: 0.0 }),
             ControlKind::Stopwatch => {
-                CueKind::Stopwatch(StopwatchCue { watch: None, action: StopwatchAction::Start })
+                CueKind::Stopwatch(StopwatchCue { stopwatch: None, action: StopwatchAction::Start })
             }
         }
     }
@@ -1540,11 +1539,11 @@ pub struct SoundCue {
     /// each pass, or, negative, the next pass starts this long before the
     /// current one ends and both overlap (by at most half the range).
     #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub loop_delay: f64,
-    /// Regions repeated until a devamp cue releases them, in cue time, in order.
+    pub loop_gap: f64,
+    /// Regions repeated until an exit-loop cue releases them, in cue time, in order.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub vamps: Vec<Vamp>,
-    /// Points in cue time (seconds) where a devamp "at next mark" may leave
+    /// Points in cue time (seconds) where an exit "at next mark" may leave
     /// a vamp, e.g. bar starts.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub marks: Vec<f64>,
@@ -1581,9 +1580,9 @@ impl SoundCue {
     }
 
     /// Seconds (file time) each jump back of the loop over a range of
-    /// `range` seconds adds: the delay, an overlap of at most half the range.
-    pub fn pass_delay(&self, range: f64) -> f64 {
-        if self.loop_delay.is_finite() { self.loop_delay.max(-range / 2.0) } else { 0.0 }
+    /// `range` seconds adds: the gap, an overlap of at most half the range.
+    pub fn pass_gap(&self, range: f64) -> f64 {
+        if self.loop_gap.is_finite() { self.loop_gap.max(-range / 2.0) } else { 0.0 }
     }
 
     pub fn new(file: impl Into<String>) -> Self {
@@ -1596,7 +1595,7 @@ impl SoundCue {
             start: 0.0,
             end: None,
             loop_mode: Repeat::Off,
-            loop_delay: 0.0,
+            loop_gap: 0.0,
             vamps: Vec::new(),
             marks: Vec::new(),
             parts: Vec::new(),
@@ -1684,7 +1683,7 @@ pub enum VolumeAction {
     FadeTo,
     /// By so many dB from the level each target has, within the show's limits.
     FadeBy,
-    FadeStop,
+    FadeOut,
 }
 
 /// Leaves the current loop or vamp of running cues; with several vamps,
@@ -1833,7 +1832,7 @@ fn default_crossfade_ms() -> f64 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "to", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PositionTo {
     /// Seconds in cue time (the file's without parts), like marks.
     Absolute {
@@ -1878,7 +1877,7 @@ pub struct Stopwatch {
 pub struct StopwatchCue {
     /// [`Stopwatch::id`]; `None` = not set yet.
     #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub watch: Option<String>,
+    pub stopwatch: Option<String>,
     pub action: StopwatchAction,
 }
 
@@ -1895,11 +1894,11 @@ pub enum StopwatchAction {
     Restart,
 }
 
-/// How a loop is left: by a devamp cue or a second trigger.
+/// How a loop is left: by an exit-loop cue or a second trigger.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExitLoop {
-    pub mode: DevampMode,
+    pub mode: ExitMode,
     pub level: LoopLevel,
     /// The cue ends at the exit instead of playing on past the loop.
     pub stop: bool,
@@ -1917,7 +1916,7 @@ pub enum LoopLevel {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DevampMode {
+pub enum ExitMode {
     /// Finish the current pass, then play on (musically clean).
     #[default]
     LoopEnd,
@@ -2211,8 +2210,8 @@ pub struct PlaylistCue {
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub gap: f64,
     /// Start over after the last item.
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub repeat: bool,
+    #[serde(default, rename = "loop", skip_serializing_if = "omit_in_file")]
+    pub looping: bool,
     /// Play the items in a random order instead of the list's.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub shuffle: Shuffle,
@@ -2306,7 +2305,7 @@ impl PlaylistCue {
             fade_in: 0.0,
             fade_out: 0.0,
             gap: 0.0,
-            repeat: false,
+            looping: false,
             shuffle: Shuffle::Off,
             curves: FadeCurves::default(),
             speed: Speed::default(),
@@ -2377,10 +2376,10 @@ pub struct GroupCue {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupMode {
-    /// All cues start together; their advance settings do not apply.
+    /// All cues start together; their follow settings do not apply.
     #[default]
     All,
-    /// The first cue starts; the others follow by their advance settings.
+    /// The first cue starts; the others follow by their follow settings.
     Sequence,
 }
 
@@ -2470,7 +2469,7 @@ mod tests {
         cue.cap_changed_levels(None, 6.0);
         assert!(cue.kind.is_step() && cue.levels().is_empty());
         assert!(matches!(&cue.kind, CueKind::Volume(v) if v.volume_db == Some(9.0)));
-        volume.set_action(VolumeAction::FadeStop);
+        volume.set_action(VolumeAction::FadeOut);
         assert_eq!((volume.volume_db, volume.duration), (None, Some(2.0)));
 
         let CueKind::Rate(mut rate) = CueKind::control(ControlKind::Rate, previous()) else { panic!() };
@@ -2661,21 +2660,21 @@ mod tests {
 
     #[test]
     fn a_point_the_type_does_not_have_is_read_as_the_nearest() {
-        let at = |mut cue: Cue, at: AdvanceAt| {
-            cue.advance.at = at;
-            cue.effective_advance()
+        let at = |mut cue: Cue, at: FollowWhen| {
+            cue.follow.when = at;
+            cue.effective_follow()
         };
         let fading = |fade_out: f64| {
             let sound = SoundCue { fade_out, end_fade: true, ..SoundCue::new("a.wav") };
             Cue::new(CueKind::Sound(sound))
         };
-        assert_eq!(at(fading(2.0), AdvanceAt::BeforeFadeOut), AdvanceAt::BeforeFadeOut);
-        assert_eq!(at(fading(0.0), AdvanceAt::BeforeFadeOut), AdvanceAt::End);
-        assert_eq!(at(wait(), AdvanceAt::AfterFadeIn), AdvanceAt::Start);
-        assert_eq!(at(wait(), AdvanceAt::LoopExit { of: None }), AdvanceAt::End);
+        assert_eq!(at(fading(2.0), FollowWhen::BeforeFadeOut), FollowWhen::BeforeFadeOut);
+        assert_eq!(at(fading(0.0), FollowWhen::BeforeFadeOut), FollowWhen::End);
+        assert_eq!(at(wait(), FollowWhen::AfterFadeIn), FollowWhen::Start);
+        assert_eq!(at(wait(), FollowWhen::LoopExit { of: None }), FollowWhen::End);
         let pause = Cue::new(CueKind::control(ControlKind::Pause, Targets::Cues(Vec::new())));
-        assert_eq!(at(pause.clone(), AdvanceAt::End), AdvanceAt::Start);
-        assert_eq!(at(pause, AdvanceAt::AfterEnd { secs: 2.0 }), AdvanceAt::After { secs: 2.0 });
+        assert_eq!(at(pause.clone(), FollowWhen::End), FollowWhen::Start);
+        assert_eq!(at(pause, FollowWhen::AfterEnd { secs: 2.0 }), FollowWhen::After { secs: 2.0 });
     }
 
     fn volume_of(show: &Show, id: CueId) -> f64 {
@@ -2800,11 +2799,11 @@ mod tests {
     fn a_renewed_copy_keeps_its_inner_references() {
         let inner = sound(0.0);
         let outside = CueId::new();
-        let mut devamp =
+        let mut exit =
             Cue::new(CueKind::control(ControlKind::ExitLoop, Targets::Cues(vec![inner.id, outside])));
-        devamp.advance = Advance::new(AdvanceAt::LoopExit { of: Some(inner.id) });
+        exit.follow = Follow::new(FollowWhen::LoopExit { of: Some(inner.id) });
         let goto = Cue::new(CueKind::GoTo(GoToCue { target: Some(inner.id), start: false }));
-        let mut copy = group(GroupMode::Sequence, vec![inner.clone(), devamp.clone(), goto.clone()]);
+        let mut copy = group(GroupMode::Sequence, vec![inner.clone(), exit.clone(), goto.clone()]);
         copy.link = Some(LinkId::new());
         let original = copy.clone();
         copy.renew_ids();
@@ -2813,9 +2812,9 @@ mod tests {
         assert_eq!(copy.link, None, "a copy is not an instance");
         let CueKind::Group(g) = &copy.kind else { panic!() };
         let new_inner = g.cues[0].id;
-        assert!(![inner.id, devamp.id, goto.id].contains(&new_inner));
+        assert!(![inner.id, exit.id, goto.id].contains(&new_inner));
         assert_eq!(g.cues[1].kind.targets(), Some(&Targets::Cues(vec![new_inner, outside])), "outside stays");
-        assert_eq!(g.cues[1].advance.at, AdvanceAt::LoopExit { of: Some(new_inner) });
+        assert_eq!(g.cues[1].follow.when, FollowWhen::LoopExit { of: Some(new_inner) });
         assert!(matches!(g.cues[2].kind, CueKind::GoTo(GoToCue { target: Some(t), .. }) if t == new_inner));
     }
 
@@ -2885,7 +2884,7 @@ mod tests {
         assert!(with(|s| s.loop_mode = Repeat::Times(3)).ends_by_itself());
         assert!(!with(|s| s.loop_mode = Repeat::Forever).ends_by_itself());
         assert!(!with(|s| s.vamps = vec![Vamp { start: 1.0, end: 2.0 }]).ends_by_itself());
-        let list = |repeat| Cue::new(CueKind::Playlist(PlaylistCue { repeat, ..PlaylistCue::new(vec![]) }));
+        let list = |looping| Cue::new(CueKind::Playlist(PlaylistCue { looping, ..PlaylistCue::new(vec![]) }));
         assert!(list(false).ends_by_itself());
         assert!(!list(true).ends_by_itself());
         assert!(wait().ends_by_itself());

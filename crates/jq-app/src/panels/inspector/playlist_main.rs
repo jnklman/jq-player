@@ -1,4 +1,4 @@
-//! The first tab of playlist cues: the items, the gap, repeat and shuffle, the fades. With several playlists all but
+//! The first tab of playlist cues: the items, the gap, loop and shuffle, the fades. With several playlists all but
 //! the items. Each item opens its waveform, where the parts of its file it plays are arranged.
 
 use gpui_kit::prelude::*;
@@ -68,15 +68,15 @@ pub fn playlist_main(
         window,
         cx,
     );
-    let repeat = switch_row(
+    let looping = switch_row(
         rows,
-        "repeat",
+        "loop",
         t!("playlist.at_end"),
         t!("playlist.restart"),
-        edit.value(|cue| playlist(cue).is_some_and(|list| list.repeat)),
+        edit.value(|cue| playlist(cue).is_some_and(|list| list.looping)),
         rows.setter.write(|cue, on: &bool| {
             if let CueKind::Playlist(list) = &mut cue.kind {
-                list.repeat = *on;
+                list.looping = *on;
             }
         }),
         window,
@@ -98,7 +98,7 @@ pub fn playlist_main(
             }
         }),
     );
-    groups.push(FieldGroup::new(t!("inspector.tab.playback")).row(gap).row(repeat).row(shuffle));
+    groups.push(FieldGroup::new(t!("inspector.tab.playback")).row(gap).row(looping).row(shuffle));
     groups.push(FieldGroup::new(t!("playlist.fades")).rows(fade_rows(
         edit,
         rows,

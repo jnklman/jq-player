@@ -1,7 +1,7 @@
 //! The fixtures were written by the serializers of released programs: `format-1` to `format-5` by 0.10.0's, which writes
 //! the lowest version that holds a show, `format-6` by a development build's after it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::*;
 use crate::model::show_file_json;
@@ -113,7 +113,7 @@ fn the_curves_of_released_formats_sound_as_they_did() {
     }
 }
 
-/// Whatever is no curve is in the converted file as it was in the old one.
+/// Whatever is no curve is in the converted file as it was in the old one, but for the new names.
 #[test]
 fn nothing_else_changes() {
     fn without_curves(value: &mut Value) {
@@ -128,6 +128,7 @@ fn nothing_else_changes() {
             _ => {}
         }
     }
+    let mut renamed = BTreeMap::new();
     for (version, _) in OLD {
         let show = opened(version);
         let written = show_file_json(&show);
@@ -136,9 +137,147 @@ fn nothing_else_changes() {
         new["version"] = version.into();
         without_curves(&mut old);
         without_curves(&mut new);
+        // The new file with the old names again, told apart by where they are: every cue's own way back.
+        old_effect(&mut new, &mut renamed);
+        every_cue(new.as_object_mut().unwrap(), &mut |cue| old_names(cue, &mut renamed));
         assert_eq!(new, old, "format {version}");
         assert_eq!(serde_json::from_slice::<Show>(&written).unwrap().cues, show.cues, "and reads back");
     }
+    let all =
+        ["action", "active", "effect", "follow", "kind", "loop", "loop_gap", "repeat", "stopwatch", "when"];
+    assert_eq!(renamed.keys().copied().collect::<Vec<_>>(), all, "the fixtures have every one: {renamed:?}");
+}
+
+/// Puts the names of the old formats back into a cue of the present one and those in it, counting them by the new name.
+/// Written out here, not with the conversion's own functions.
+fn old_names(cue: &mut Value, renamed: &mut BTreeMap<&'static str, usize>) {
+    old_effect(cue, renamed);
+    let kind = cue["type"].as_str().unwrap().to_owned();
+    let fields = cue.as_object_mut().unwrap();
+    let mut back = |fields: &mut Map<String, Value>, new: &'static str, old: &str| {
+        assert!(
+            !fields.contains_key(old) || (old, kind.as_str()) == ("to", "position"),
+            "{old} in {fields:?}"
+        );
+        if let Some(value) = fields.remove(new) {
+            fields.insert(old.into(), value);
+            *renamed.entry(new).or_insert(0) += 1;
+        }
+    };
+    back(fields, "repeat", "passes");
+    back(fields, "follow", "advance");
+    if let Some(advance) = fields.get_mut("advance") {
+        back(advance.as_object_mut().unwrap(), "active", "start_next");
+        back(advance.as_object_mut().unwrap(), "when", "at");
+    }
+    match kind.as_str() {
+        "playlist" => back(fields, "loop", "repeat"),
+        "sound" => back(fields, "loop_gap", "loop_delay"),
+        "position" => back(fields["to"].as_object_mut().unwrap(), "kind", "to"),
+        "stopwatch" => back(fields, "stopwatch", "watch"),
+        "volume" if fields["action"] == "fade_out" => {
+            fields.insert("action".into(), "fade_stop".into());
+            *renamed.entry("action").or_insert(0) += 1;
+        }
+        "group" => {
+            for inner in fields["cues"].as_array_mut().unwrap() {
+                old_names(inner, renamed);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn old_effect(of: &mut Value, renamed: &mut BTreeMap<&'static str, usize>) {
+    if let Some(effect) = of.get_mut("others").and_then(|others| others.get_mut("effect"))
+        && *effect == "fade_out"
+    {
+        *effect = "fade_stop".into();
+        *renamed.entry("effect").or_insert(0) += 1;
+    }
+}
+
+/// A playlist has all the names that move on to another field; a sound cue's own `loop` is not among them.
+#[test]
+fn names_move_on_by_the_type_of_the_cue() {
+    let converted = |mut old: Value| {
+        cue(&mut old, &as_it_is);
+        old
+    };
+    let list = json!({ "type": "playlist", "repeat": true, "passes": 3 });
+    assert_eq!(converted(list), json!({ "type": "playlist", "loop": true, "repeat": 3 }));
+    let list = json!({ "type": "playlist", "repeat": true });
+    assert_eq!(converted(list), json!({ "type": "playlist", "loop": true }), "not the cue's repeat");
+    let list = json!({ "type": "playlist", "passes": "forever" });
+    assert_eq!(converted(list), json!({ "type": "playlist", "repeat": "forever" }), "nor the list's loop");
+    let sound = json!({ "type": "sound", "loop": "forever", "loop_delay": -0.5, "passes": 2 });
+    assert_eq!(
+        converted(sound),
+        json!({ "type": "sound", "loop": "forever", "loop_gap": -0.5, "repeat": 2 })
+    );
+    // A second trigger and the parts of a file have names that stay.
+    let kept = json!({
+        "type": "sound", "second_trigger": { "action": "fade_out" }, "parts": [{ "from": 1.0, "to": 2.0 }],
+    });
+    assert_eq!(converted(kept.clone()), kept);
+}
+
+/// What is in no fixture: groups and buttons of the soundboard, and a point kept while it is not in use.
+#[test]
+fn names_change_wherever_a_cue_is() {
+    let old = json!({
+        "type": "group", "passes": 2, "others": { "effect": "fade_stop" }, "cues": [
+            { "type": "playlist", "repeat": true, "advance": { "start_next": false, "at": { "at": "after", "secs": 2.0 } } },
+            { "type": "stopwatch", "watch": "w", "action": "start" },
+            { "type": "volume", "action": "fade_stop" },
+            { "type": "position", "to": { "to": "mark", "index": 2 } },
+        ],
+    });
+    let new = json!({
+        "type": "group", "repeat": 2, "others": { "effect": "fade_out" }, "cues": [
+            { "type": "playlist", "loop": true, "follow": { "active": false, "when": { "at": "after", "secs": 2.0 } } },
+            { "type": "stopwatch", "stopwatch": "w", "action": "start" },
+            { "type": "volume", "action": "fade_out" },
+            { "type": "position", "to": { "kind": "mark", "index": 2 } },
+        ],
+    });
+    let file = |cue: &Value, effect: &str| {
+        json!({
+            "others": { "effect": effect }, "cues": [cue], "soundboard": [{ "buttons": [{ "cue": cue }] }],
+        })
+    };
+    let mut converted = file(&old, "fade_stop");
+    show(&mut converted);
+    assert_eq!(converted, file(&new, "fade_out"));
+}
+
+/// A field the old programs did not know was ignored; under a name that means something now it must not come to life.
+#[test]
+fn a_new_name_in_an_old_file_means_nothing() {
+    let mut sound = json!({ "type": "sound", "repeat": true, "follow": { "active": true }, "loop_gap": 2.0 });
+    cue(&mut sound, &as_it_is);
+    assert_eq!(sound, json!({ "type": "sound" }));
+    let mut list = json!({ "type": "playlist", "repeat": false, "loop": true, "passes": 2 });
+    cue(&mut list, &as_it_is);
+    assert_eq!(list, json!({ "type": "playlist", "loop": false, "repeat": 2 }));
+}
+
+/// Placeholders stay under a field's new name; one that gives a renamed value by default is filled in.
+#[test]
+fn a_presets_placeholders_keep_their_place() {
+    let filled = |text: &str| text.replace("{action}", "fade_stop").replace("{other}", "fade_to");
+    let mut group = json!({ "type": "group", "passes": "{times}", "cues": [
+        { "type": "volume", "action": "{action}", "advance": { "start_next": true, "at": { "at": "after", "secs": "{t}" } } },
+        { "type": "volume", "action": "{other}" },
+        { "type": "sound", "loop_delay": "{gap}" },
+    ] });
+    cue(&mut group, &filled);
+    let expected = json!({ "type": "group", "repeat": "{times}", "cues": [
+        { "type": "volume", "action": "fade_out", "follow": { "active": true, "when": { "at": "after", "secs": "{t}" } } },
+        { "type": "volume", "action": "{other}" },
+        { "type": "sound", "loop_gap": "{gap}" },
+    ] });
+    assert_eq!(group, expected);
 }
 
 #[test]

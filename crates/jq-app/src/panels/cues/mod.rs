@@ -2223,7 +2223,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_portal_opens_onto_a_scene_marker(cx: &mut TestAppContext) {
         let (mut cues, _, _) = with_group(&["Rain"]);
-        cues[1].advance.start_next = true;
+        cues[1].follow.active = true;
         cues.insert(2, scene("Act"));
         let (_store, window, _rx) = editing(cues, cx);
         cx.update_window(window.into(), |_, window, cx| {
@@ -2244,7 +2244,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_portal_moves_to_the_cue_a_dragged_marker_leaves(cx: &mut TestAppContext) {
         let (mut cues, _, _) = with_group(&["Rain"]);
-        cues[1].advance.start_next = true;
+        cues[1].follow.active = true;
         cues.insert(2, scene("Act"));
         let (_store, window, _rx) = editing(cues, cx);
         cx.update_window(window.into(), |_, window, cx| {
@@ -2275,7 +2275,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_dragged_open_groups_chain_is_drawn_as_closed(cx: &mut TestAppContext) {
         let (mut cues, _, _) = with_group(&["Rain"]);
-        cues[1].advance.start_next = true;
+        cues[1].follow.active = true;
         let (_store, window, _rx) = editing(cues, cx);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -2768,9 +2768,9 @@ mod tests {
     #[gpui_kit::test]
     fn a_chain_arrow_goes_with_the_row_it_starts_from(cx: &mut TestAppContext) {
         let mut cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
-        cues[0].advance.start_next = true;
+        cues[0].follow.active = true;
         // Also with a label of two lines.
-        cues[0].advance.at = jq_show::AdvanceAt::AfterEnd { secs: 2.0 };
+        cues[0].follow.when = jq_show::FollowWhen::AfterEnd { secs: 2.0 };
         // The row pressed, and the row whose top the arrow's label is on while it is dragged one row down.
         for (pressed, below) in [(0usize, 2usize), (1, 2)] {
             let (_store, window, _rx) = editing(cues.clone(), cx);
@@ -2812,8 +2812,8 @@ mod tests {
     #[gpui_kit::test]
     fn a_dragged_scene_marker_carries_the_chain_where_it_is_shown(cx: &mut TestAppContext) {
         let mut cues = vec![cue("1", "One"), scene("Act"), cue("2", "Two"), cue("3", "Three")];
-        cues[0].advance.start_next = true;
-        cues[2].advance.start_next = true;
+        cues[0].follow.active = true;
+        cues[2].follow.active = true;
         let (_store, window, _rx) = editing(cues, cx);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);

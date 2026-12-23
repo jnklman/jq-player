@@ -15,7 +15,7 @@ fn cues() -> Vec<jq_show::Cue> {
     let id = "00000000-0000-0000-0000-000000000001";
     let kinds = json!([
         { "type": "sound", "file": "secret/rain.wav", "output": "main", "normalize_db": 1.0, "start": 1.0, "end": 9.0,
-          "loop": "forever", "loop_delay": 1.0, "vamps": [{ "start": 2.0, "end": 3.0 }], "marks": [4.0],
+          "loop": "forever", "loop_gap": 1.0, "vamps": [{ "start": 2.0, "end": 3.0 }], "marks": [4.0],
           "rate": 80.0, "transpose": 2.0, "preserve_pitch": false,
           "parts": [{ "from": 0.0, "to": 4.0, "times": 2, "gain_db": -3.0, "fade": 1.0, "fade_before": 0.5 },
                        { "silence": 1.0 }] },
@@ -36,17 +36,17 @@ fn cues() -> Vec<jq_show::Cue> {
         { "type": "volume", "targets": "previous", "action": "fade_to", "volume_db": -6.0, "duration": 1.0 },
         { "type": "pan", "targets": { "output": "main" }, "pan": 0.5, "duration": 1.0 },
         { "type": "rate", "targets": "all", "rate": 90.0, "transpose": 1.0, "duration": 1.0 },
-        { "type": "position", "targets": "all", "to": { "to": "mark", "index": 1 } },
+        { "type": "position", "targets": "all", "to": { "kind": "mark", "index": 1 } },
         { "type": "exit_loop", "targets": "all" },
         { "type": "reset", "targets": "all", "duration": 1.0 },
-        { "type": "stopwatch", "watch": "w", "action": "start" },
+        { "type": "stopwatch", "stopwatch": "w", "action": "start" },
     ]);
     let cue = |fields: &Value| {
         let mut cue = fields.clone();
         cue["id"] = json!(CueId::new());
         cue["hotkey"] = json!({ "code": "F1" });
         cue["midi_trigger"] = json!({ "kind": "note", "channel": 0, "note": 1 });
-        cue["advance"] = json!({ "start_next": true, "at": { "at": "after", "secs": 1.0 } });
+        cue["follow"] = json!({ "active": true, "when": { "at": "after", "secs": 1.0 } });
         serde_json::from_value(cue).unwrap()
     };
     kinds.as_array().unwrap().iter().map(cue).collect()
@@ -167,8 +167,8 @@ fn take_common_fields(view: &mut Value) {
         for field in ["id", "number", "title", "script_ref", "notes", "color"] {
             assert!(cue.remove(field).is_some(), "{field}");
         }
-        let advance = cue.remove("advance").unwrap();
-        assert_eq!(advance, json!({ "start_next": true, "at": { "at": "after", "secs": 1.0 } }));
+        let follow = cue.remove("follow").unwrap();
+        assert_eq!(follow, json!({ "active": true, "when": { "at": "after", "secs": 1.0 } }));
     }
 }
 
@@ -197,7 +197,7 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[sound].vamps[].end view.show.cues[sound].fade_in view.show.cues[sound].fade_out
         view.show.cues[sound].end_fade view.show.cues[sound].rate view.show.cues[sound].transpose
         view.show.cues[playlist].type view.show.cues[playlist].items view.show.cues[playlist].fade_in
-        view.show.cues[playlist].repeat view.show.cues[playlist].rate view.show.cues[playlist].transpose
+        view.show.cues[playlist].loop view.show.cues[playlist].rate view.show.cues[playlist].transpose
         view.show.cues[group].type view.show.cues[group].mode view.show.cues[group].cues
         view.show.cues[wait].type view.show.cues[wait].duration
         view.show.cues[osc].type view.show.cues[osc].device view.show.cues[osc].address
@@ -224,12 +224,12 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[pan].relative view.show.cues[pan].duration
         view.show.cues[rate].type view.show.cues[rate].targets view.show.cues[rate].rate
         view.show.cues[rate].transpose view.show.cues[rate].relative view.show.cues[rate].duration
-        view.show.cues[position].type view.show.cues[position].targets view.show.cues[position].to.to
-        view.show.cues[position].to.index
+        view.show.cues[position].type view.show.cues[position].targets view.show.cues[position].to[mark].kind
+        view.show.cues[position].to[mark].index
         view.show.cues[exit_loop].type view.show.cues[exit_loop].targets view.show.cues[exit_loop].mode
         view.show.cues[exit_loop].level
         view.show.cues[reset].type view.show.cues[reset].targets view.show.cues[reset].duration
-        view.show.cues[stopwatch].type view.show.cues[stopwatch].watch view.show.cues[stopwatch].action",
+        view.show.cues[stopwatch].type view.show.cues[stopwatch].stopwatch view.show.cues[stopwatch].action",
     );
 }
 

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use jq_core::keys::KeyBinding;
 use jq_core::{EscapeMode, FollowState, LocalSettings, PassState, StopwatchState, WaitingState};
 use jq_show::{
-    Advance, BoardAction, BoardButton, ButtonContent, ButtonId, Cell, CueId, CueKind, DevampMode, GroupMode,
+    BoardAction, BoardButton, ButtonContent, ButtonId, Cell, CueId, CueKind, ExitMode, Follow, GroupMode,
     LevelLimits, LoopLevel, MscCommand, Output, PageId, PauseAction, PositionTo, Repeat, StartStopAction,
     Stopwatch, StopwatchAction, Targets, Vamp, VolumeAction,
 };
@@ -141,7 +141,7 @@ struct Cue<'a> {
     script_ref: &'a str,
     notes: &'a str,
     color: Option<&'a str>,
-    advance: &'a Advance,
+    follow: &'a Follow,
     #[serde(flatten)]
     kind: Kind<'a>,
 }
@@ -167,7 +167,8 @@ enum Kind<'a> {
         /// How many.
         items: usize,
         fade_in: f64,
-        repeat: bool,
+        #[serde(rename = "loop")]
+        looping: bool,
         rate: f64,
         transpose: f64,
     },
@@ -226,7 +227,7 @@ enum Kind<'a> {
     },
     ExitLoop {
         targets: &'a Targets,
-        mode: DevampMode,
+        mode: ExitMode,
         level: LoopLevel,
     },
     Reset {
@@ -234,7 +235,7 @@ enum Kind<'a> {
         duration: f64,
     },
     Stopwatch {
-        watch: Option<&'a str>,
+        stopwatch: Option<&'a str>,
         action: StopwatchAction,
     },
 }
@@ -367,7 +368,7 @@ impl<'a> Cue<'a> {
             script_ref: &cue.script_ref,
             notes: &cue.notes,
             color: cue.color.as_deref(),
-            advance: &cue.advance,
+            follow: &cue.follow,
             kind: Kind::of(&cue.kind),
         }
     }
@@ -391,7 +392,7 @@ impl<'a> Kind<'a> {
             CueKind::Playlist(list) => Self::Playlist {
                 items: list.items.len(),
                 fade_in: list.fade_in,
-                repeat: list.repeat,
+                looping: list.looping,
                 rate: list.speed.rate,
                 transpose: list.speed.transpose,
             },
@@ -434,7 +435,9 @@ impl<'a> Kind<'a> {
                 Self::ExitLoop { targets: &cue.targets, mode: cue.exit.mode, level: cue.exit.level }
             }
             CueKind::Reset(cue) => Self::Reset { targets: &cue.targets, duration: cue.duration },
-            CueKind::Stopwatch(cue) => Self::Stopwatch { watch: cue.watch.as_deref(), action: cue.action },
+            CueKind::Stopwatch(cue) => {
+                Self::Stopwatch { stopwatch: cue.stopwatch.as_deref(), action: cue.action }
+            }
         }
     }
 }

@@ -3,8 +3,8 @@
 //! item of a playlist has of its own). How a value is typed is in `value.rs`.
 
 use jq_show::{
-    Advance, AdvanceAt, AllKeyword, ControlKind, Cue, CueId, CueKind, CurveRef, DevampMode, ExitLoop,
-    FadeCurve, FadeCurves, FadeDomain, FadeShape, GroupMode, LevelLimits, LoopLevel, Material, MidiMessage,
+    AllKeyword, ControlKind, Cue, CueId, CueKind, CurveRef, ExitLoop, ExitMode, FadeCurve, FadeCurves,
+    FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LoopLevel, Material, MidiMessage,
     MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope, Part, PauseAction, PlaylistCue,
     PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB,
     SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction, StopwatchAction, TRANSPOSE_MAX,
@@ -422,7 +422,7 @@ const SECOND: Words<SecondTrigger> = &[
     ("next-item", SecondTrigger::NextItem),
 ];
 const OTHERS: Words<OthersAction> =
-    &[("none", OthersAction::None), ("fade", OthersAction::FadeStop), ("duck", OthersAction::Duck)];
+    &[("none", OthersAction::None), ("fade", OthersAction::FadeOut), ("duck", OthersAction::Duck)];
 const SCOPES: Words<OthersScope> =
     &[("all", OthersScope::All), ("output", OthersScope::Output), ("board", OthersScope::Board)];
 /// What a fade is even in.
@@ -440,7 +440,7 @@ const PLAYLIST_LOOPS: Words<bool> = &[("forever", true), ("off", false)];
 const SHUFFLES: Words<Shuffle> =
     &[("off", Shuffle::Off), ("start", Shuffle::PerStart), ("pass", Shuffle::PerPass)];
 const FADES: Words<VolumeAction> = &[
-    ("fade-out", VolumeAction::FadeStop),
+    ("fade-out", VolumeAction::FadeOut),
     ("fade-to", VolumeAction::FadeTo),
     ("fade-by", VolumeAction::FadeBy),
 ];
@@ -457,8 +457,8 @@ const WATCHES: Words<StopwatchAction> = &[
 ];
 /// What a go-to does: whether it starts its target too, or only moves the playhead.
 const GO_TOS: Words<bool> = &[("move", false), ("go", true)];
-const EXITS: Words<DevampMode> =
-    &[("loop-end", DevampMode::LoopEnd), ("mark", DevampMode::NextMark), ("now", DevampMode::Immediate)];
+const EXITS: Words<ExitMode> =
+    &[("loop-end", ExitMode::LoopEnd), ("mark", ExitMode::NextMark), ("now", ExitMode::Immediate)];
 const LEVELS: Words<LoopLevel> = &[("innermost", LoopLevel::Innermost), ("all", LoopLevel::All)];
 const START_FADES: Words<StartFade> = &[("here", StartFade::Here), ("file", StartFade::File)];
 const MODES: Words<GroupMode> = &[("all", GroupMode::All), ("sequence", GroupMode::Sequence)];
@@ -974,49 +974,49 @@ fn follows_at(kind: &CueKind, given: &Given) -> bool {
     }
 }
 
-fn follow(advance: &mut Advance, kind: &CueKind, to: Option<&Given>) -> Option<Given> {
+fn follow(follow: &mut Follow, kind: &CueKind, to: Option<&Given>) -> Option<Given> {
     match to {
         None => {}
-        Some(Given::Word("off")) => advance.start_next = false,
+        Some(Given::Word("off")) => follow.active = false,
         // When it was last; at the start where this cue cannot then.
         Some(Given::Word("on")) => {
-            if !follows_at(kind, &follow_at(advance.at)) {
-                advance.at = AdvanceAt::Start;
+            if !follows_at(kind, &follow_at(follow.when)) {
+                follow.when = FollowWhen::Start;
             }
-            advance.start_next = true;
+            follow.active = true;
         }
         Some(to) => {
             if !follows_at(kind, to) {
                 return None;
             }
-            *advance = Advance::new(match (to, advance.at) {
-                (Given::Word("fade-in"), _) => AdvanceAt::AfterFadeIn,
-                (Given::Word("fade-out"), _) => AdvanceAt::BeforeFadeOut,
+            *follow = Follow::new(match (to, follow.when) {
+                (Given::Word("fade-in"), _) => FollowWhen::AfterFadeIn,
+                (Given::Word("fade-out"), _) => FollowWhen::BeforeFadeOut,
                 // Keeps the cue whose loop it waits for.
-                (Given::Word("loop-exit"), at @ AdvanceAt::LoopExit { .. }) => at,
-                (Given::Word("loop-exit"), _) => AdvanceAt::LoopExit { of: None },
-                (Given::By("start", secs), _) if *secs > 0.0 => AdvanceAt::After { secs: *secs },
-                (Given::Word("start") | Given::By("start", _), _) => AdvanceAt::Start,
-                (Given::By("end", secs), _) if *secs < 0.0 => AdvanceAt::BeforeEnd { secs: -secs },
-                (Given::By("end", secs), _) if *secs > 0.0 => AdvanceAt::AfterEnd { secs: *secs },
-                _ => AdvanceAt::End,
+                (Given::Word("loop-exit"), at @ FollowWhen::LoopExit { .. }) => at,
+                (Given::Word("loop-exit"), _) => FollowWhen::LoopExit { of: None },
+                (Given::By("start", secs), _) if *secs > 0.0 => FollowWhen::After { secs: *secs },
+                (Given::Word("start") | Given::By("start", _), _) => FollowWhen::Start,
+                (Given::By("end", secs), _) if *secs < 0.0 => FollowWhen::BeforeEnd { secs: -secs },
+                (Given::By("end", secs), _) if *secs > 0.0 => FollowWhen::AfterEnd { secs: *secs },
+                _ => FollowWhen::End,
             });
         }
     }
-    Some(if advance.start_next { follow_at(advance.at) } else { Given::Word("off") })
+    Some(if follow.active { follow_at(follow.when) } else { Given::Word("off") })
 }
 
 /// When the next cue starts, as it is typed.
-fn follow_at(at: AdvanceAt) -> Given {
+fn follow_at(at: FollowWhen) -> Given {
     match at {
-        AdvanceAt::Start => Given::Word("start"),
-        AdvanceAt::After { secs } => Given::By("start", secs),
-        AdvanceAt::AfterFadeIn => Given::Word("fade-in"),
-        AdvanceAt::End => Given::Word("end"),
-        AdvanceAt::BeforeFadeOut => Given::Word("fade-out"),
-        AdvanceAt::BeforeEnd { secs } => Given::By("end", -secs),
-        AdvanceAt::AfterEnd { secs } => Given::By("end", secs),
-        AdvanceAt::LoopExit { .. } => Given::Word("loop-exit"),
+        FollowWhen::Start => Given::Word("start"),
+        FollowWhen::After { secs } => Given::By("start", secs),
+        FollowWhen::AfterFadeIn => Given::Word("fade-in"),
+        FollowWhen::End => Given::Word("end"),
+        FollowWhen::BeforeFadeOut => Given::Word("fade-out"),
+        FollowWhen::BeforeEnd { secs } => Given::By("end", -secs),
+        FollowWhen::AfterEnd { secs } => Given::By("end", secs),
+        FollowWhen::LoopExit { .. } => Given::Word("loop-exit"),
     }
 }
 
@@ -1411,10 +1411,10 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
             Some(given)
         }
         F::PreWait => time(&mut cue.pre_wait, to),
-        F::Follow => follow(&mut cue.advance, &cue.kind, to),
+        F::Follow => follow(&mut cue.follow, &cue.kind, to),
         F::Repeat => {
-            let (passes, given) = times(cue.passes.passes(), to)?;
-            cue.passes = Repeat::of_passes(passes);
+            let (passes, given) = times(cue.repeat.passes(), to)?;
+            cue.repeat = Repeat::of_passes(passes);
             Some(given)
         }
         F::Hotkey => {
@@ -1485,7 +1485,7 @@ fn of_sound(
             sound.loop_mode = Repeat::of_passes(passes);
             Some(given)
         }
-        Field::LoopGap => amount(&mut sound.loop_delay, (-MAX_SECS, MAX_SECS), 1.0, to),
+        Field::LoopGap => amount(&mut sound.loop_gap, (-MAX_SECS, MAX_SECS), 1.0, to),
         Field::Vamps => {
             let vamps = |ranges: &[(f64, f64)]| -> Vec<Vamp> {
                 ranges.iter().map(|&(start, end)| Vamp { start, end }).collect()
@@ -1580,7 +1580,7 @@ fn of_playlist(field: Field, playlist: &mut PlaylistCue, show: &Show, to: Option
         Field::FadeIn => time(&mut playlist.fade_in, to),
         Field::FadeOut => time(&mut playlist.fade_out, to),
         Field::Output => output(&mut playlist.output, show, to),
-        Field::Loop => choice(&mut playlist.repeat, PLAYLIST_LOOPS, to),
+        Field::Loop => choice(&mut playlist.looping, PLAYLIST_LOOPS, to),
         Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => {
             fade_curves(&mut playlist.curves, field, to)
         }
@@ -1722,7 +1722,7 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
         (F::Duration, CueKind::Wait(c)) => time(&mut c.duration, to),
         (F::Jump, CueKind::Position(c)) => jump(&mut c.to, to),
         (F::Crossfade, CueKind::Position(c)) => ranged(&mut c.crossfade_ms, field, to),
-        (F::Stopwatch, CueKind::Stopwatch(c)) => named(&mut c.watch, stopwatches(show), to),
+        (F::Stopwatch, CueKind::Stopwatch(c)) => named(&mut c.stopwatch, stopwatches(show), to),
         (F::Device, CueKind::Osc(c)) => named(&mut c.device, devices(show), to),
         (F::Messages, CueKind::Osc(c)) => sent(&mut c.messages, to, osc_message, osc_text),
         (F::Messages, CueKind::Midi(c)) => sent(&mut c.messages, to, midi_message, midi_text),

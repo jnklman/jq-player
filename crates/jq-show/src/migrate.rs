@@ -16,6 +16,12 @@
 //! - The shape `slow_bottom` was slow near the quieter level, whichever way the fade went. Now it is the ease that is
 //!   the same for the way the fade goes. Where that is not known (a volume cue to a level) it is the one of a fade
 //!   down: the only thing a conversion changes, for such a cue that fades up.
+//! - A cue's `follow: { active, when: { at } }` was `advance: { start_next, at: { at } }`, and its `repeat` was `passes`,
+//!   as a playlist had a `repeat` of its own: that is its `loop` now.
+//! - A sound cue's `loop_gap` was `loop_delay`.
+//! - Where a position cue goes had its kind under `to`, inside a field `to`; now it is `kind`.
+//! - The volume action and the effect on others `fade_out` were `fade_stop`.
+//! - A stopwatch cue's `stopwatch` was `watch`.
 
 use serde_json::{Map, Value, json};
 
@@ -28,11 +34,12 @@ pub(crate) fn show(show: &mut Value) {
 
 /// Converts a cue and, if it is a group, the cues in it. `filled` gives a string of the cue as it reads with the
 /// defaults of its parameters: a preset's cue may hold placeholders. One that stands for a whole curve is replaced by
-/// the curve it is by default, as a curve is no string any more.
+/// the curve it is by default, as a curve is no string any more, and one that gives a renamed value by that value.
 pub fn cue(cue: &mut Value, filled: &dyn Fn(&str) -> String) {
     let Some(fields) = cue.as_object_mut() else { return };
     others(fields, filled);
     curves(fields, filled);
+    names(fields, filled);
     if let Some(Value::Array(inner)) = fields.get_mut("cues") {
         inner.iter_mut().for_each(|inner| self::cue(inner, filled));
     }
@@ -62,9 +69,57 @@ fn every_cue(show: &mut Map<String, Value>, change: &mut dyn FnMut(&mut Value)) 
 
 /// The effect on the other cues, of a cue or the show.
 fn others(fields: &mut Map<String, Value>, filled: &dyn Fn(&str) -> String) {
-    if let Some(curve) = fields.get_mut("others").and_then(|others| others.get_mut("curve")) {
+    let Some(others) = fields.get_mut("others") else { return };
+    if let Some(curve) = others.get_mut("curve") {
         // The others go down; the way back from a duck is the same backwards.
         convert_curve(curve, Way::Level { up: false }, filled);
+    }
+    if let Some(effect) = others.get_mut("effect") {
+        fade_out(effect, filled);
+    }
+}
+
+/// The fields and values of a cue that only have another name now. A cue's fields and its type's are in one object, so
+/// a name is free only once the field that had it is renamed.
+fn names(fields: &mut Map<String, Value>, filled: &dyn Fn(&str) -> String) {
+    match fields.get("type").and_then(Value::as_str) {
+        // Before `passes` takes the name.
+        Some("playlist") => rename(fields, "repeat", "loop"),
+        Some("sound") => rename(fields, "loop_delay", "loop_gap"),
+        Some("position") => {
+            if let Some(Value::Object(to)) = fields.get_mut("to") {
+                rename(to, "to", "kind");
+            }
+        }
+        Some("stopwatch") => rename(fields, "watch", "stopwatch"),
+        Some("volume") => {
+            if let Some(action) = fields.get_mut("action") {
+                fade_out(action, filled);
+            }
+        }
+        _ => {}
+    }
+    rename(fields, "passes", "repeat");
+    rename(fields, "advance", "follow");
+    if let Some(Value::Object(follow)) = fields.get_mut("follow") {
+        rename(follow, "start_next", "active");
+        rename(follow, "at", "when");
+    }
+}
+
+/// Gives the field `old` the name `new`. A field that already has it meant nothing to the programs that wrote these
+/// files, so it goes, also without the old one: it would mean something now.
+fn rename(fields: &mut Map<String, Value>, old: &str, new: &str) {
+    fields.remove(new);
+    if let Some(value) = fields.remove(old) {
+        fields.insert(new.into(), value);
+    }
+}
+
+/// The value `fade_stop`, now `fade_out`.
+fn fade_out(value: &mut Value, filled: &dyn Fn(&str) -> String) {
+    if value.as_str().is_some_and(|text| filled(text) == "fade_stop") {
+        *value = "fade_out".into();
     }
 }
 

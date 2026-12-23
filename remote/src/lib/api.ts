@@ -13,10 +13,10 @@ export type CueId = string;
 export type PageId = string;
 export type ButtonId = string;
 
-/** Whether the next cue (its next sibling) starts by itself, and when. `at` is kept without `start_next`. */
-export interface Advance {
-  start_next: boolean;
-  at: AdvanceAt;
+/** Whether the next cue (its next sibling) starts by itself, and when. `when` is kept while not `active`. */
+export interface Follow {
+  active: boolean;
+  when: FollowWhen;
 }
 
 /**
@@ -37,7 +37,7 @@ export interface Advance {
  *   the sound cue `of` inside the target (offer sound cues with vamps or an endless loop). Nothing running to
  *   leave = at once.
  */
-export type AdvanceAt =
+export type FollowWhen =
   | { at: 'start' }
   | { at: 'after'; secs: number }
   | { at: 'after_fade_in' }
@@ -47,7 +47,7 @@ export type AdvanceAt =
   | { at: 'after_end'; secs: number }
   | { at: 'loop_exit'; of: CueId | null };
 
-/** Passes through start–end: 0 (and 1) = off, n ≥ 2 = n passes, "forever" = until stopped or devamped. */
+/** Passes through start–end: 0 (and 1) = off, n ≥ 2 = n passes, "forever" = until stopped or left by an exit. */
 export type LoopMode = number | 'forever';
 
 interface CueBase {
@@ -57,12 +57,12 @@ interface CueBase {
   script_ref: string;
   notes: string;
   color: string | null;
-  advance: Advance;
+  follow: Follow;
 }
 
 /** How a loop is left (loop exit cue, second trigger). innermost: the next loop/vamp not left yet; all: all at once. */
 export interface ExitLoop {
-  mode: DevampMode;
+  mode: ExitMode;
   level: 'innermost' | 'all';
 }
 
@@ -108,7 +108,7 @@ export type Targets = CueId[] | 'all' | 'previous' | { output: string };
 export type ControlKind =
   'start_stop' | 'pause' | 'volume' | 'pan' | 'rate' | 'position' | 'exit_loop' | 'reset' | 'stopwatch';
 
-export type VolumeAction = 'fade_to' | 'fade_by' | 'fade_stop';
+export type VolumeAction = 'fade_to' | 'fade_by' | 'fade_out';
 
 /** Fades its targets to a level, by a step, or out and stops them. */
 export interface VolumeFields {
@@ -169,11 +169,11 @@ export interface RateFields {
  * mark, previous goes to the one before). Clamped to start–end. A playlist takes only relative (in its item).
  */
 export type PositionTo =
-  | { to: 'absolute'; secs: number }
-  | { to: 'relative'; secs: number }
-  | { to: 'mark'; index: number }
-  | { to: 'next_mark' }
-  | { to: 'previous_mark' };
+  | { kind: 'absolute'; secs: number }
+  | { kind: 'relative'; secs: number }
+  | { kind: 'mark'; index: number }
+  | { kind: 'next_mark' }
+  | { kind: 'previous_mark' };
 
 /** Jumps within running targets; a paused one stays paused, one not running is left alone. A jump back before a
  * vamp left already holds there again. */
@@ -207,12 +207,12 @@ export type StopwatchAction = 'start' | 'stop' | 'reset' | 'restart';
 export interface StopwatchFields {
   type: 'stopwatch';
   /** Id of a show stopwatch; null = not set. */
-  watch: string | null;
+  stopwatch: string | null;
   action: StopwatchAction;
 }
 
 /** loop_end: finish the pass; next_mark: at the next mark; immediate: 50 ms crossfade now. */
-export type DevampMode = 'loop_end' | 'next_mark' | 'immediate';
+export type ExitMode = 'loop_end' | 'next_mark' | 'immediate';
 
 export interface OscFields {
   type: 'osc';
@@ -244,14 +244,15 @@ export interface PlaylistFields extends SpeedFields {
   /** How many. */
   items: number;
   fade_in: number;
-  repeat: boolean;
+  /** Starts over after the last item. */
+  loop: boolean;
 }
 
-/** all: every cue starts on the group's GO (their advance settings do not apply);
- * sequence: the first starts, the others follow by their advance settings. */
+/** all: every cue starts on the group's GO (their follow settings do not apply);
+ * sequence: the first starts, the others follow by their follow settings. */
 export type GroupMode = 'all' | 'sequence';
 
-/** Cues that run as one. Its advance "end" waits until all are done. */
+/** Cues that run as one. Its follow point "end" waits until all are done. */
 export interface GroupFields {
   type: 'group';
   mode: GroupMode;
@@ -277,7 +278,7 @@ export interface SceneFields {
 
 export interface WaitFields {
   type: 'wait';
-  /** Seconds; with advance "end" the next cue starts afterwards. */
+  /** Seconds; with the follow point "end" the next cue starts afterwards. */
   duration: number;
 }
 
@@ -819,10 +820,10 @@ export interface ActiveState {
   item: ItemState | null;
   /** A playlist item another one follows (and not already fading out to it, unless paused): `next_item` goes on. */
   has_next: boolean;
-  /** Pass (from 1) through the loop or vamp playback is in; `count` null = until devamped or stopped; `vamp`: its
+  /** Pass (from 1) through the loop or vamp playback is in; `count` null = until left or stopped; `vamp`: its
    * number (from 1), null for a loop over the whole range. Null between vamps and without loops. */
   pass: PassState | null;
-  /** In the silence between two passes of a loop with a delay (`loop_delay` > 0): `progress` stands at 1 then, and
+  /** In the silence between two passes of a loop with a delay (`loop_gap` > 0): `progress` stands at 1 then, and
    * `pass` is still the pass before. Null otherwise. */
   loop_gap: LoopGapState | null;
   /** Held by a pause; elapsed and remaining stand still. */
@@ -875,7 +876,7 @@ export interface FadingState {
 /** A cue waiting to start by a chain; only the next one of each chain. */
 export interface FollowState {
   cue: CueId;
-  /** Starts once this cue reaches its advance point. */
+  /** Starts once this cue reaches its follow point. */
   after: CueId;
   /** First cue of the chain (the one its GO started); list the row under it. */
   root: CueId;
@@ -978,7 +979,7 @@ export type Action =
   | { action: 'exit_loop_cue'; cue: CueId }
   /** The cue's hotkey or MIDI control was released: fires its second trigger if it has `release_trigger`. */
   | { action: 'release_cue'; cue: CueId }
-  /** Breaks off what a running cue (a group: anything in it) would still start by its advance; it plays on. */
+  /** Breaks off what a running cue (a group: anything in it) would still start by its follow points; it plays on. */
   | { action: 'cancel_follow'; cue: CueId }
   /** Moves a running cue's level, pan or rate by the host's settings `volume_step` / `pan_step` / `rate_step`. */
   | { action: 'volume_up'; cue: CueId }

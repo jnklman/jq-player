@@ -1,10 +1,10 @@
 // What the cue list shows of a cue besides its fields: the status column
 // (running time, countdowns, duration, target) and chain arrows.
 
-import { advanceBadge, effectiveAt } from './advance';
 import type { Cue } from './api';
 import { controlStatus, isControl } from './control';
 import { isPlaceholder, loopLabel, passLabel } from './cue';
+import { effectiveWhen, followBadge } from './follow';
 import { fmtRunning, fmtSecs, fmtTime, nearEnd } from './format';
 import { t } from './i18n/index.svelte';
 import { midiSummary } from './midi';
@@ -163,7 +163,7 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
       const titles = `${t('status.items', { count: cue.items })}${speed ? ` · ${speed}` : ''}`;
       if (info?.importing) return { text: t('status.copying'), info: titles };
       const length = info?.duration != null ? fmtTime(info.duration) : info?.probing ? '…' : '—';
-      return { text: cue.repeat ? '∞' : length, info: titles };
+      return { text: cue.loop ? '∞' : length, info: titles };
     }
     case 'midi': {
       const count = cue.messages.length;
@@ -194,8 +194,8 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
 
 /** The label of the chain arrow from `cue` to `next`, if it starts that one by itself; null without an arrow. */
 export function chainArrow(cue: Cue, next: Cue | undefined): string | null {
-  if (!cue.advance.start_next || !next) return null;
-  return advanceBadge(effectiveAt(cue));
+  if (!cue.follow.active || !next) return null;
+  return followBadge(effectiveWhen(cue));
 }
 
 /** True while the cue plays, fades or sits in a playlist gap (a group: anything in it). Unlike `isRunning`, a

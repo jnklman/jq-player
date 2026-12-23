@@ -537,18 +537,18 @@ mod tests {
               "volume_db": -6, "fade_in": 0, "fade_out": 5, "loop": 0 },
             { "id": "9a2e0000-0000-4000-8000-000000000000", "number": "2", "title": "Einlass aus",
               "type": "volume", "targets": ["4f1c0000-0000-4000-8000-000000000000"],
-              "action": "fade_stop", "duration": 5 }
+              "action": "fade_out", "duration": 5 }
           ]
         }"#;
         let show: Show = serde_json::from_str(json).unwrap();
-        assert_eq!(show.cues[0].advance, Advance::default(), "the old continue field is dropped");
+        assert_eq!(show.cues[0].follow, Follow::default(), "the old continue field is dropped");
         let CueKind::Sound(s) = &show.cues[0].kind else { panic!() };
         assert_eq!((s.volume_db, s.fade_out, s.loop_mode), (-6.0, 5.0, Repeat::Off));
         assert_eq!(s.normalize_db, None);
         assert_eq!((show.level_limits, show.loudness_target), (LevelLimits::default(), -20.0));
         let CueKind::Volume(f) = &show.cues[1].kind else { panic!() };
         assert_eq!(f.targets, Targets::Cues(vec![show.cues[0].id]));
-        assert_eq!((f.action, f.duration), (VolumeAction::FadeStop, Some(5.0)));
+        assert_eq!((f.action, f.duration), (VolumeAction::FadeOut, Some(5.0)));
     }
 
     /// A show with a cue of every kind and most variants of their settings.
@@ -559,8 +559,8 @@ mod tests {
         sound.end = Some(108.5);
         sound.curves = FadeCurves::both(FadeCurve::DECIBEL_S);
         let mut cue = Cue::new(CueKind::Sound(sound));
-        cue.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.5 });
-        cue.passes = Repeat::Times(3);
+        cue.follow = Follow::new(FollowWhen::BeforeEnd { secs: 2.5 });
+        cue.repeat = Repeat::Times(3);
         cue.pre_wait = 1.5;
         cue.color = Some("#5b4a8a".into());
         cue.hotkey = Some(Chord::new("Numpad1", "1").ctrl());
@@ -586,7 +586,7 @@ mod tests {
         }
         show.cues.push(Cue::new(CueKind::Sound(SoundCue {
             loop_mode: Repeat::Times(3),
-            loop_delay: -0.75,
+            loop_gap: -0.75,
             vamps: vec![Vamp { start: 12.0, end: 24.5 }],
             marks: vec![12.0, 18.25],
             normalize_db: Some(-4.5),
@@ -597,7 +597,7 @@ mod tests {
             ],
             ..SoundCue::new("x.wav")
         })));
-        show.others = OthersEffect { effect: OthersAction::FadeStop, fade: 2.5, ..Default::default() };
+        show.others = OthersEffect { effect: OthersAction::FadeOut, fade: 2.5, ..Default::default() };
         show.show_mode_locked = true;
         show.level_limits = LevelLimits { max_db: 0.0, min_db: -50.0 };
         show.loudness_target = -16.0;
@@ -618,7 +618,7 @@ mod tests {
         })));
         show.cues.push(Cue::new(CueKind::Playlist(PlaylistCue {
             gap: 2.0,
-            repeat: true,
+            looping: true,
             items: vec![
                 PlaylistItem::new("einlass/a.mp3"),
                 PlaylistItem {
@@ -661,10 +661,10 @@ mod tests {
         show.cues.push(Cue::new(CueKind::Wait(WaitCue { duration: 4.0 })));
         show.cues.push(Cue::new(CueKind::ExitLoop(ExitLoopCue {
             targets: Targets::Cues(vec![show.cues[0].id]),
-            exit: ExitLoop { mode: DevampMode::NextMark, level: LoopLevel::All, stop: true },
+            exit: ExitLoop { mode: ExitMode::NextMark, level: LoopLevel::All, stop: true },
         })));
-        let devamp = show.cues.len() - 1;
-        show.cues[devamp].advance = Advance::new(AdvanceAt::LoopExit { of: Some(show.cues[0].id) });
+        let exit = show.cues.len() - 1;
+        show.cues[exit].follow = Follow::new(FollowWhen::LoopExit { of: Some(show.cues[0].id) });
         show.cues.push(Cue::new(CueKind::GoTo(GoToCue { target: Some(show.cues[1].id), start: true })));
         let first = Targets::Cues(vec![show.cues[0].id]);
         show.cues.push(Cue::new(CueKind::StartStop(StartStopCue {
@@ -711,10 +711,10 @@ mod tests {
         show.cues.push(Cue::new(CueKind::Scene(SceneCue {})));
         show.cues.push(Cue::new(CueKind::Sound(SoundCue::placeholder())));
         show.cues.push(Cue::new(CueKind::Stopwatch(StopwatchCue {
-            watch: Some("show".into()),
+            stopwatch: Some("show".into()),
             action: StopwatchAction::Restart,
         })));
-        show.cues[1].passes = Repeat::Forever;
+        show.cues[1].repeat = Repeat::Forever;
         show.cues[0].second_trigger = SecondTrigger::ExitLoop { exit: ExitLoop::default() };
         let library = uuid::Uuid::new_v4();
         let mut points = FadeShape::SCurve.points(true);
@@ -776,11 +776,11 @@ mod tests {
         assert!(json.contains(r#""type": "goto""#), "{json}");
         assert!(json.contains(r#""type": "scene""#), "{json}");
         assert!(json.contains(r#""countdown": 900.0"#), "{json}");
-        assert!(json.contains(r#""passes": "forever""#), "{json}");
+        assert!(json.contains(r#""repeat": "forever""#), "{json}");
         let compact = json.replace([' ', '\n'], "");
         assert!(compact.contains(r#""fade_in_curve":{"domain":"decibel","shape":"s_curve"}"#), "{json}");
         assert!(
-            compact.contains(r#""advance":{"start_next":true,"at":{"at":"before_end","secs":2.5}}"#),
+            compact.contains(r#""follow":{"active":true,"when":{"at":"before_end","secs":2.5}}"#),
             "{json}"
         );
         assert!(json.contains(r#""kind": "program_change""#), "{json}");
@@ -820,7 +820,7 @@ mod tests {
         show.outputs.clear();
         show.loudness_target = -23.0;
         show.others.duck_db = 0.0;
-        show.cues[0].advance.at = AdvanceAt::Start;
+        show.cues[0].follow.when = FollowWhen::Start;
         let CueKind::Sound(cue) = &mut show.cues[0].kind else { unreachable!() };
         cue.output = String::new();
         cue.speed.rate = 100.0;
@@ -1084,9 +1084,7 @@ mod tests {
     /// Every field of a show file, by where it is; those of every cue under `scene`.
     const FIELDS: &str = "
 action: action color hotkey label load_at midi_trigger open_page
-advance: at start_next
 args: float int string
-at: at of secs
 buttons: action column cue id link row
 curve: domain points preset shape
 devices: host id name port template
@@ -1094,6 +1092,7 @@ exit: level mode stop
 exit_loop: level mode stop targets
 fade_in_curve: domain points preset shape
 fade_out_curve: domain shape
+follow: active when
 goto: start target
 group: cues mode
 hotkey: alt code ctrl label shift
@@ -1110,25 +1109,26 @@ outputs: id name
 pan: curve duration pan relative targets
 parts: fade fade_before from gain_db silence times to
 pause: action targets
-playlist: fade_in fade_in_curve fade_out fade_out_curve gap items output pan preserve_pitch rate repeat shuffle transpose volume_db
+playlist: fade_in fade_in_curve fade_out fade_out_curve gap items loop output pan preserve_pitch rate shuffle transpose volume_db
 points: after before corner x y
 position: crossfade_ms targets to
 preset: library name preset
 rate: curve duration rate relative targets transpose
 reset: duration targets
-scene: advance color disarmed flag hotkey id keep_loaded midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
+scene: color disarmed flag follow hotkey id keep_loaded midi_trigger notes number others pre_wait preset release_trigger repeat script_ref second_trigger title type
 second_trigger: action exit
 show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked soundboard stopwatches version
-sound: end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_delay marks normalize_db output pan parts start vamps volume_db
+sound: end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db output pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
-stopwatch: action watch
+stopwatch: action stopwatch
 stopwatches: countdown id name
 targets: output
-to: index secs to
+to: index kind secs
 vamps: end start
 volume: action curve duration targets volume_db
 wait: duration
+when: at of secs
 ";
 
     /// If this fails because of a new field, programs already out would lose

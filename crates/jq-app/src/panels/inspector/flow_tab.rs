@@ -2,14 +2,14 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
-use jq_show::{AdvanceAt, Cue, CueId, CueKind, Repeat, SecondTrigger};
+use jq_show::{Cue, CueId, CueKind, FollowWhen, Repeat, SecondTrigger};
 
 use super::edit::{CueEdit, Patch, Shared, patch};
 use super::rows::{
     FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, switch_row, warning,
 };
 use crate::cue::picker_name;
-use crate::cue::{AdvanceKind, advance_at, advance_points, loop_cues, shown_point};
+use crate::cue::{FollowKind, follow_points, follow_when, loop_cues, shown_point};
 use crate::i18n::t;
 use crate::model::{CueInfo, ShowModel};
 use crate::options::repeat_options;
@@ -17,15 +17,15 @@ use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{Choice, NumberSpec, hint, select_or, with_missing};
 
-/// Changes the advance point of every edited cue with `at`.
-fn set_at(at: impl Fn(&Cue) -> AdvanceAt + 'static) -> Patch {
-    patch(move |cue| cue.advance.at = at(cue))
+/// Changes the follow point of every edited cue with `at`.
+fn set_at(at: impl Fn(&Cue) -> FollowWhen + 'static) -> Patch {
+    patch(move |cue| cue.follow.when = at(cue))
 }
 
-/// The seconds of an advance point that has some.
-fn secs_of(at: AdvanceAt) -> Option<f64> {
+/// The seconds of a follow point that has some.
+fn secs_of(at: FollowWhen) -> Option<f64> {
     match at {
-        AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } | AdvanceAt::AfterEnd { secs } => {
+        FollowWhen::After { secs } | FollowWhen::BeforeEnd { secs } | FollowWhen::AfterEnd { secs } => {
             Some(secs)
         }
         _ => None,
@@ -107,15 +107,15 @@ fn then_group(
     cx: &mut App,
 ) -> FieldGroup {
     let cues = edit.cues();
-    let start_next = edit.value(|cue| cue.advance.start_next);
-    let on = start_next == Shared::Same(true);
+    let active = edit.value(|cue| cue.follow.active);
+    let on = active == Shared::Same(true);
     let follow = switch_row(
         rows,
         "next",
         t!("flow.follow_cue"),
-        t!("flow.start_next"),
-        start_next,
-        rows.setter.write(|cue, start_next: &bool| cue.advance.start_next = *start_next),
+        t!("flow.follow_active"),
+        active,
+        rows.setter.write(|cue, active: &bool| cue.follow.active = *active),
         window,
         cx,
     )
@@ -127,15 +127,15 @@ fn then_group(
     }
 
     // The points every cue offers, in the first one's order.
-    let points: Vec<AdvanceKind> = cues.first().map(advance_points).unwrap_or_default();
-    let points: Vec<AdvanceKind> =
-        points.into_iter().filter(|kind| cues.iter().all(|cue| advance_points(cue).contains(kind))).collect();
-    let kind = edit.value(|cue| AdvanceKind::of(shown_point(cue))).shown();
+    let points: Vec<FollowKind> = cues.first().map(follow_points).unwrap_or_default();
+    let points: Vec<FollowKind> =
+        points.into_iter().filter(|kind| cues.iter().all(|cue| follow_points(cue).contains(kind))).collect();
+    let kind = edit.value(|cue| FollowKind::of(shown_point(cue))).shown();
     let secs = edit.value(|cue| secs_of(shown_point(cue))).shown().flatten();
     let label: SharedString = t!("flow.point").into();
     let choices = points.iter().map(|&point| Choice::new(point, point.label())).collect();
     let point = select_or(
-        "select-advance",
+        "select-follow",
         choices,
         kind.as_ref(),
         t!("field.mixed").into(),
@@ -143,21 +143,21 @@ fn then_group(
         label.clone(),
         {
             let setter = rows.setter.clone();
-            move |next: AdvanceKind, _: &mut Window, cx: &mut App| {
-                setter.set(set_at(move |cue| advance_at(next, cue.advance.at)), false, cx)
+            move |next: FollowKind, _: &mut Window, cx: &mut App| {
+                setter.set(set_at(move |cue| follow_when(next, cue.follow.when)), false, cx)
             }
         },
     );
     // The name of the seconds' field and, where the choice does not say it, what they count from.
     let timed = match kind {
-        Some(AdvanceKind::After) => Some((t!("flow.secs_after_start"), Some(t!("flow.after_start")))),
-        Some(AdvanceKind::BeforeEnd) => Some((t!("flow.secs_before_end"), None)),
-        Some(AdvanceKind::AfterEnd) => Some((t!("flow.secs_after_end"), None)),
+        Some(FollowKind::After) => Some((t!("flow.secs_after_start"), Some(t!("flow.after_start")))),
+        Some(FollowKind::BeforeEnd) => Some((t!("flow.secs_before_end"), None)),
+        Some(FollowKind::AfterEnd) => Some((t!("flow.secs_after_end"), None)),
         _ => None,
     };
     let (name, explain) = timed.unzip();
     let seconds = name.map(|name| {
-        let field = number_field("advance-secs", name.into(), window, cx);
+        let field = number_field("follow-secs", name.into(), window, cx);
         let spec =
             NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: secs.is_none() };
         let placeholder: SharedString =
@@ -167,10 +167,10 @@ fn then_group(
             field.on_change(move |value, _, cx| {
                 if let Some(secs) = value {
                     setter.set(
-                        set_at(move |cue| match cue.advance.at {
-                            AdvanceAt::After { .. } => AdvanceAt::After { secs },
-                            AdvanceAt::BeforeEnd { .. } => AdvanceAt::BeforeEnd { secs },
-                            AdvanceAt::AfterEnd { .. } => AdvanceAt::AfterEnd { secs },
+                        set_at(move |cue| match cue.follow.when {
+                            FollowWhen::After { .. } => FollowWhen::After { secs },
+                            FollowWhen::BeforeEnd { .. } => FollowWhen::BeforeEnd { secs },
+                            FollowWhen::AfterEnd { .. } => FollowWhen::AfterEnd { secs },
                             at => at,
                         }),
                         false,
@@ -192,15 +192,15 @@ fn then_group(
         .children(seconds);
     let explain = explain.flatten().map(hint);
     // A point the cue type reads otherwise (after the fade-in without one).
-    let read_as = edit.single().filter(|cue| cue.advance.start_next).and_then(|cue| {
-        let effective = AdvanceKind::of(cue.effective_advance());
-        (effective != AdvanceKind::of(shown_point(cue)))
+    let read_as = edit.single().filter(|cue| cue.follow.active).and_then(|cue| {
+        let effective = FollowKind::of(cue.effective_follow());
+        (effective != FollowKind::of(shown_point(cue)))
             .then(|| hint(t!("flow.read_as", point = effective.label())))
     });
     let point_row = FieldRow::new(label).own(true).sub().child(line).children(explain).children(read_as);
     let mut group = group.row(point_row);
 
-    if let Some(AdvanceAt::LoopExit { of }) = edit.single().map(|cue| cue.advance.at) {
+    if let Some(FollowWhen::LoopExit { of }) = edit.single().map(|cue| cue.follow.when) {
         let label: SharedString = t!("flow.exit_of").into();
         let mut choices = vec![Choice::new(None, t!("flow.first_exit"))];
         choices.extend(exits.into_iter().map(|(id, name)| Choice::new(Some(id), name)));
@@ -212,7 +212,7 @@ fn then_group(
             SharedString::default(),
             rows.locked,
             label.clone(),
-            rows.setter.write(|cue, of: &Option<CueId>| cue.advance.at = AdvanceAt::LoopExit { of: *of }),
+            rows.setter.write(|cue, of: &Option<CueId>| cue.follow.when = FollowWhen::LoopExit { of: *of }),
         );
         let gone = info.is_some_and(|info| info.target_missing).then(|| warning(t!("flow.exit_gone")));
         group = group.row(FieldRow::new(label).sub().child(select).children(gone));
@@ -231,14 +231,14 @@ fn repeat_row(
     let row = count_row(
         rows,
         edit,
-        "passes",
+        "repeat",
         t!("flow.repeat"),
         repeat_options(),
         t!("flow.repeat_unit"),
         false,
         None,
-        |cue| cue.passes,
-        |cue, passes| cue.passes = passes,
+        |cue| cue.repeat,
+        |cue, repeat| cue.repeat = repeat,
         window,
         cx,
     )
@@ -249,6 +249,6 @@ fn repeat_row(
     }
     let ignored = edit
         .single()
-        .is_some_and(|cue| cue.passes != Repeat::Off && cue.second_trigger == SecondTrigger::Ignore);
+        .is_some_and(|cue| cue.repeat != Repeat::Off && cue.second_trigger == SecondTrigger::Ignore);
     if ignored { row.child(hint(t!("flow.repeat_ignored"))) } else { row }
 }

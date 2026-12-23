@@ -402,6 +402,7 @@ impl SettingsFile {
         };
         let raw: Value = serde_json::from_str(&text).map_err(|e| error(&e))?;
         let mut readable = raw.clone();
+        rename_effect(&mut readable, STORED_FADE_OUT, FADE_OUT);
         readable_part(&mut readable, &|value| Stored::deserialize(value).is_ok());
         let Stored { mut general, shows, startup_pending } =
             Stored::deserialize(&readable).map_err(|e| error(&e))?;
@@ -434,6 +435,7 @@ impl SettingsFile {
         if self.startup_pending {
             map.insert("startup_pending".into(), true.into());
         }
+        rename_effect(&mut json, FADE_OUT, STORED_FADE_OUT);
         json
     }
 
@@ -442,6 +444,21 @@ impl SettingsFile {
         write_over(&mut json, &self.read_as, &self.to_value());
         let text = serde_json::to_vec_pretty(&json).expect("settings serialize");
         jq_show::write_with_folder(path, &text)
+    }
+}
+
+/// [`jq_show::OthersAction::FadeOut`] as a show file has it, and the older name the settings keep for it, which
+/// installed programs read.
+const FADE_OUT: &str = "fade_out";
+const STORED_FADE_OUT: &str = "fade_stop";
+
+/// Renames the effect on the other cues in the settings of the last new show: the only value of the settings a show
+/// file has under another name.
+fn rename_effect(settings: &mut Value, from: &str, to: &str) {
+    if let Some(effect) = settings.pointer_mut("/new_show/show/others/effect")
+        && *effect == from
+    {
+        *effect = to.into();
     }
 }
 
@@ -702,6 +719,31 @@ mod tests {
         assert_eq!(saved["remote"]["colour"], "red", "a field this version does not know stays");
         assert_eq!(saved["future"], file["future"]);
         assert_eq!(LocalSettings::load(&path, "a").unwrap(), changed);
+    }
+
+    /// The effect on others keeps the name earlier programs gave it, read and written.
+    #[test]
+    fn the_last_new_shows_effect_keeps_its_stored_name() {
+        let path = tempdir("effect").join("settings.json");
+        let effect = |path: &Path| -> serde_json::Value {
+            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            saved["new_show"]["show"]["others"]["effect"].clone()
+        };
+        std::fs::write(&path, r#"{ "new_show": { "show": { "others": { "effect": "fade_stop" } } } }"#)
+            .unwrap();
+        let mut s = LocalSettings::load(&path, "a").unwrap();
+        assert_eq!(s.new_show.show.others.effect, jq_show::OthersAction::FadeOut);
+        s.end_warning = 5.0;
+        s.save(&path, "a").unwrap();
+        assert_eq!(effect(&path), "fade_stop");
+
+        s.new_show.show.others.effect = jq_show::OthersAction::Duck;
+        s.save(&path, "a").unwrap();
+        assert_eq!(effect(&path), "duck");
+        s.new_show.show.others.effect = jq_show::OthersAction::FadeOut;
+        s.save(&path, "a").unwrap();
+        assert_eq!(effect(&path), "fade_stop");
+        assert_eq!(LocalSettings::load(&path, "a").unwrap(), s);
     }
 
     #[test]

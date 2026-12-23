@@ -1,4 +1,4 @@
-//! Which loop of a voice playback is in or comes to next, how often it still repeats, and which were released (devamp).
+//! Which loop of a voice playback is in or comes to next, how often it still repeats, and which it was told to leave.
 //! It knows no read position and makes no jump: what reads the file ([`crate::Mixer`]'s voices, or a fast-forward that
 //! only works out where a voice would be) asks it and tells it what happened. Nothing here allocates.
 
@@ -11,11 +11,11 @@ pub struct LoopState {
     pub end: usize,
     /// Index of the first loop not yet passed.
     pub current: usize,
-    /// Loops with an index below this are released (devamped).
+    /// Loops with an index below this are released.
     pub released: usize,
     /// Repeats left in the current loop; `None` = until released.
     pub loops_left: Option<u32>,
-    /// Pending devamp at a mark: jump to the current loop's end here, with this crossfade.
+    /// Pending exit at a mark: jump to the current loop's end here, with this crossfade.
     pub jump_at: Option<(usize, u32)>,
     /// Loops with an index below this were released by [`LoopState::exit_loop`]
     /// (not by running out of repeats); leaving one is reported.

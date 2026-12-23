@@ -12,8 +12,8 @@ use jq_engine::{
 };
 use jq_i18n::Detail;
 use jq_show::{
-    AdvanceAt, BoardAction, BoardButton, ButtonContent, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
-    FadeDomain, FadeShape, GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope, PageId, PauseAction,
+    BoardAction, BoardButton, ButtonContent, Cue, CueId, CueKind, ExitLoop, ExitMode, FadeCurve, FadeDomain,
+    FadeShape, FollowWhen, GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope, PageId, PauseAction,
     PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartFade,
     StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction, VolumeCue,
 };
@@ -36,8 +36,8 @@ const LOOP_CROSSFADE: Duration = Duration::from_millis(5);
 /// Longest a streamed cue waits for the part it starts with before it plays
 /// (silence where that part is missing).
 const START_WAIT: Duration = Duration::from_secs(2);
-/// Crossfade of a devamp "immediate" from the current position to the exit.
-const DEVAMP_CROSSFADE: Duration = Duration::from_millis(50);
+/// Crossfade of an exit "immediate" from the current position to the exit.
+const EXIT_CROSSFADE: Duration = Duration::from_millis(50);
 /// Crossfade of rehearsal jumps within a running cue.
 const JUMP_CROSSFADE: Duration = Duration::from_millis(20);
 /// How fast a cue comes back to its level when its fade-out is broken off.
@@ -339,7 +339,7 @@ pub enum Action {
     /// second trigger if it had [`jq_show::Cue::release_trigger`] at that start, whatever was changed meanwhile.
     ReleaseCue(CueId),
     /// Breaks off what one running cue (a group: anything in it) would
-    /// still start by its advance: post-waits, auto-follows, cues at its
+    /// still start by its follow setting: post-waits, auto-follows, cues at its
     /// end or before it, loop exits. The cue itself plays on.
     CancelFollow(CueId),
     /// Moves one cue's level, pan or rate by the step from the settings.
@@ -623,7 +623,7 @@ pub struct ActiveState {
     pub has_next: bool,
     /// Pass through the loop or vamp playback is in.
     pub pass: Option<PassState>,
-    /// In the silence between two passes of a loop with a delay.
+    /// In the silence between two passes of a loop with a gap.
     pub loop_gap: Option<LoopGapState>,
     pub paused: bool,
     /// Waits for its file's start to be read; plays once it is (at most
@@ -673,7 +673,7 @@ impl Default for ActiveState {
 pub struct PassState {
     /// From 1.
     pub pass: u32,
-    /// Passes in all; `None` = until devamped or stopped.
+    /// Passes in all; `None` = until left or stopped.
     pub count: Option<u32>,
     /// The vamp (from 1) for a cue with vamps; `None` for its loop.
     pub vamp: Option<usize>,
@@ -778,12 +778,12 @@ struct Active {
     end_frame: usize,
     loop_mode: Repeat,
     loops: Vec<LoopRegion>,
-    /// Loops that repeat until devamped (vamps, or an endless loop). A
+    /// Loops that repeat until left (vamps, or an endless loop). A
     /// counted loop is not one: it can be left early only while it has
     /// passes left (see [`Active::counted_left`]).
     open_loops: usize,
-    /// Devamps sent to this voice so far.
-    devamped: usize,
+    /// Loops this voice was told to leave so far.
+    exits: usize,
     /// The counted loop over the range was left early: it ends after the
     /// pass it is on, which is now its last.
     cut_short: bool,
@@ -804,7 +804,7 @@ struct Active {
     follow: Option<Next>,
     /// Cue to fire at the engine's `NearEnd`, and the lead in seconds.
     near_end: Option<(CueId, f64)>,
-    /// Cues to fire when the voice leaves a loop a devamp cue released.
+    /// Cues to fire when the voice leaves a loop an exit-loop cue released.
     on_exit: Vec<OnExit>,
     /// Playlist item this voice plays.
     item: Option<Item>,
@@ -951,12 +951,12 @@ impl Item {
     }
 }
 
-/// A devamp cue's next cue, waiting for its target to leave the loop.
+/// An exit-loop cue's next cue, waiting for its target to leave the loop.
 #[derive(Clone, Copy, Debug)]
 struct OnExit {
-    devamp: CueId,
+    exit: CueId,
     next: CueId,
-    /// Waits for the last loop (devamp of all loops).
+    /// Waits for the last loop (an exit from all loops).
     all: bool,
     go: u64,
 }
@@ -1008,7 +1008,7 @@ enum TimerKind {
     /// Pre-wait elapsed: fire the cue (`direct`: see [`Runner::trigger`];
     /// `from`: see [`Runner::trigger_from`]).
     Fire { direct: bool, from: Option<StartFrom> },
-    /// The owner reached its advance point: trigger the cue.
+    /// The owner reached its follow point: trigger the cue.
     Follow,
     /// The gap after a playlist item is over: start step `step` (see
     /// [`Item::step`]).
@@ -1981,7 +1981,7 @@ impl Runner {
     fn watches_of(&self, fired: &[(CueId, Instant)]) -> Vec<(String, StopwatchAction, Instant)> {
         (fired.iter())
             .filter_map(|&(id, at)| match &self.show.cue(id)?.kind {
-                CueKind::Stopwatch(w) => Some((w.watch.clone()?, w.action, at)),
+                CueKind::Stopwatch(w) => Some((w.stopwatch.clone()?, w.action, at)),
                 _ => None,
             })
             .collect()
@@ -2096,7 +2096,7 @@ impl Runner {
             && self.group_follows.is_empty()
             && self.ducks.iter().all(|d| d.by == cue);
         let voices = self.forward.as_deref()?.voice_count();
-        (p.repeat && only && voices == self.active.len()).then_some(RepeatMark {
+        (p.looping && only && voices == self.active.len()).then_some(RepeatMark {
             cue,
             step: item.step,
             count: item.count,
@@ -2643,11 +2643,11 @@ impl Runner {
         }
     }
 
-    /// Starts a devamp cue's next cue once one of its targets left the
+    /// Starts an exit-loop cue's next cue once one of its targets left the
     /// loop; the other targets no longer wait for it.
     fn fire_on_exit(&mut self, e: OnExit, now: Instant) {
         for a in &mut self.active {
-            a.on_exit.retain(|o| o.devamp != e.devamp || o.go != e.go);
+            a.on_exit.retain(|o| o.exit != e.exit || o.go != e.go);
         }
         self.trigger(e.next, now, false, e.go);
     }
@@ -2734,14 +2734,14 @@ impl Runner {
         let speed = (a.rate_now as f64).max(0.01);
         let range_frames = a.end_frame.saturating_sub(a.start_frame).max(1);
         let range = range_frames as f64 / rate / speed;
-        // A pass and the delay before the next one (the loop over the range).
+        // A pass and the gap before the next one (the loop over the range).
         let shift = a.loops.first().map_or(0, |l| l.shift(self.engine.frames(LOOP_CROSSFADE)));
         let period_frames = (range_frames as i64 + shift).max(1) as usize;
         let period = period_frames as f64 / rate / speed;
-        let remaining = if a.devamped < a.open_loops {
+        let remaining = if a.exits < a.open_loops {
             None
         } else if a.open_loops > 0 {
-            // Devamped: the rest of the file from the current position.
+            // Told to leave: the rest of the file from the current position.
             Some(a.end_frame.saturating_sub(a.frame) as f64 / rate / speed)
         } else if a.speed_moved || a.cut_short {
             // The rate changed on the way, or a counted loop was left early
@@ -2800,7 +2800,7 @@ impl Runner {
             out.extend(
                 a.on_exit
                     .iter()
-                    .map(|e| FollowState { root: self.root(e.go, e.devamp), ..state(e.next, None) }),
+                    .map(|e| FollowState { root: self.root(e.go, e.exit), ..state(e.next, None) }),
             );
         }
         for &GroupFollow { group, next, go, .. } in &self.group_follows {
@@ -2969,7 +2969,7 @@ impl Runner {
             any_paused: self.active.iter().any(|a| a.paused_at.is_some())
                 || self.timers.iter().any(|t| t.paused.is_some())
                 || self.fading.iter().any(|f| f.paused_at.is_some()),
-            repeat: self.playhead.and_then(|i| match self.show.cues[i].passes {
+            repeat: self.playhead.and_then(|i| match self.show.cues[i].repeat {
                 Repeat::Off => None,
                 Repeat::Times(n) => Some(RepeatState { done: self.repeat_done, count: Some(n) }),
                 Repeat::Forever => Some(RepeatState { done: self.repeat_done, count: None }),
@@ -3014,7 +3014,7 @@ impl Runner {
         self.panic_until = None;
         let Some(i) = self.playhead else { return };
         let cue = &self.show.cues[i];
-        let (id, passes, restarts) = (cue.id, cue.passes, cue.second_trigger == SecondTrigger::Restart);
+        let (id, passes, restarts) = (cue.id, cue.repeat, cue.second_trigger == SecondTrigger::Restart);
         // A GO that plays a load on is the GO an oops takes back.
         let load = self.loaded.filter(|&(go, cue)| cue == id && !self.go_plays(go));
         if passes != Repeat::Off {
@@ -3056,7 +3056,7 @@ impl Runner {
         let Some(index) = self.show.playable_from(index) else { return };
         // A chain runs on past scene markers, and past disarmed cues as they go on themselves.
         let mut last = index;
-        while self.show.cues[last].advance.start_next
+        while self.show.cues[last].follow.active
             && let Some(next) = (last + 1..self.show.cues.len()).find(|&i| !self.show.cues[i].is_scene())
         {
             last = next;
@@ -3132,8 +3132,8 @@ impl Runner {
             self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
             // Like a broken cue, a blocked one must not break the chain; at
             // later points the running instance carries it on.
-            return match self.advance_of(cue) {
-                Some((next, AdvanceAt::Start)) => Some(next),
+            return match self.follow_of(cue) {
+                Some((next, FollowWhen::Start)) => Some(next),
                 _ => None,
             };
         }
@@ -3158,9 +3158,9 @@ impl Runner {
     /// itself would have taken is left out.
     fn pass_disarmed(&mut self, id: CueId, now: Instant, go: u64) -> Option<CueId> {
         let cue = self.show.cue(id)?;
-        let (next, at) = self.advance_of(cue)?;
+        let (next, at) = self.follow_of(cue)?;
         let wait = match at {
-            AdvanceAt::After { secs } | AdvanceAt::AfterEnd { secs } => secs,
+            FollowWhen::After { secs } | FollowWhen::AfterEnd { secs } => secs,
             _ => 0.0,
         };
         let wait = secs(cue.pre_wait) + secs(wait);
@@ -3180,8 +3180,8 @@ impl Runner {
     }
 
     /// The cue `cue` starts by itself, and when (see [`effective_at`]).
-    fn advance_of(&self, cue: &Cue) -> Option<(CueId, AdvanceAt)> {
-        if !cue.advance.start_next {
+    fn follow_of(&self, cue: &Cue) -> Option<(CueId, FollowWhen)> {
+        if !cue.follow.active {
             return None;
         }
         Some((self.show.next_after(cue.id)?, effective_at(cue)))
@@ -3244,11 +3244,11 @@ impl Runner {
         if self.forward.is_some() {
             self.fired.push((id, now));
         }
-        let advance = self.advance_of(&cue);
+        let follow = self.follow_of(&cue);
         // The point the next cue waits for, if the cue's own mechanics measure it.
-        let (end_next, near_end) = match advance {
-            Some((next, AdvanceAt::BeforeEnd { secs })) => (None, Some((next, secs.clamp(0.0, MAX_SECS)))),
-            _ => (at_end(advance), None),
+        let (end_next, near_end) = match follow {
+            Some((next, FollowWhen::BeforeEnd { secs })) => (None, Some((next, secs.clamp(0.0, MAX_SECS)))),
+            _ => (at_end(follow), None),
         };
         // The cue is over at once (or broke): what waits for its end starts now.
         let mut ended = false;
@@ -3363,7 +3363,7 @@ impl Runner {
             // A fast-forward leaves the stopwatches alone until it is over (see `Runner::load_at`).
             CueKind::Stopwatch(_) if self.forward.is_some() => ended = true,
             CueKind::Stopwatch(w) => {
-                match &w.watch {
+                match &w.stopwatch {
                     None => self.notices.push(Notice::NoStopwatchChosen { cue: CueName::of(&cue) }),
                     Some(watch) if !self.show.stopwatches.iter().any(|s| &s.id == watch) => {
                         self.notices.push(Notice::StopwatchMissing { cue: CueName::of(&cue) });
@@ -3376,11 +3376,11 @@ impl Runner {
                 let hit = self.hit(id, &d.targets);
                 let ids = self.hit_cues(&hit);
                 let voices = self.exit_loops(&ids, d.exit);
-                match advance {
-                    Some((next, AdvanceAt::LoopExit { of })) => {
+                match follow {
+                    Some((next, FollowWhen::LoopExit { of })) => {
                         // A cue no longer in the target counts as any target.
                         let of = of.filter(|of| ids.contains(of));
-                        let exit = OnExit { devamp: id, next, all: d.exit.level == LoopLevel::All, go };
+                        let exit = OnExit { exit: id, next, all: d.exit.level == LoopLevel::All, go };
                         let mut waiting = false;
                         for a in self.active.iter_mut().filter(|a| voices.contains(&a.voice)) {
                             if of.is_none_or(|of| a.cue == of) {
@@ -3427,7 +3427,7 @@ impl Runner {
             CueKind::Scene(_) => ended = true,
         }
 
-        self.schedule_advance(&cue, advance, ended, now, go)
+        self.schedule_follow(&cue, follow, ended, now, go)
     }
 
     /// How long a pan, rate or reset cue of `duration` seconds runs: not at
@@ -3458,25 +3458,25 @@ impl Runner {
     /// timer for the points measured from its start; `ended`: the cue is
     /// already over, so the points at its end are now too. The rest is up to
     /// the cue's own mechanics (see [`Runner::fire`]).
-    fn schedule_advance(
+    fn schedule_follow(
         &mut self,
         cue: &Cue,
-        advance: Option<(CueId, AdvanceAt)>,
+        follow: Option<(CueId, FollowWhen)>,
         ended: bool,
         now: Instant,
         go: u64,
     ) -> Option<CueId> {
-        let (next, at) = advance?;
+        let (next, at) = follow?;
         let delay = match at {
-            AdvanceAt::Start => None,
-            AdvanceAt::After { secs: after } => Some(after),
-            AdvanceAt::AfterFadeIn => Some(match &cue.kind {
+            FollowWhen::Start => None,
+            FollowWhen::After { secs: after } => Some(after),
+            FollowWhen::AfterFadeIn => Some(match &cue.kind {
                 CueKind::Sound(s) => s.fade_in,
                 CueKind::Playlist(p) => p.fade_in,
                 _ => 0.0,
             }),
-            AdvanceAt::LoopExit { .. } => return None,
-            AdvanceAt::AfterEnd { secs: after } if ended => Some(after).filter(|after| *after > 0.0),
+            FollowWhen::LoopExit { .. } => return None,
+            FollowWhen::AfterEnd { secs: after } if ended => Some(after).filter(|after| *after > 0.0),
             _ if ended => None,
             _ => return None,
         };
@@ -3569,7 +3569,7 @@ impl Runner {
         };
         match effect.effect {
             OthersAction::None => {}
-            OthersAction::FadeStop => {
+            OthersAction::FadeOut => {
                 let fade = secs(effect.fade);
                 let (voices, mut cues): (Vec<VoiceId>, Vec<CueId>) = self
                     .active
@@ -3741,7 +3741,7 @@ impl Runner {
             loop_mode: s.loop_mode,
             loops: kept_loops,
             open_loops,
-            devamped: passed,
+            exits: passed,
             cut_short: false,
             started,
             loading,
@@ -3789,7 +3789,7 @@ impl Runner {
     /// first when repeating; past the last item the playlist is done.
     fn next_item(&mut self, id: CueId, step: usize, carry: Carry, now: Instant, go: u64) {
         let Some(CueKind::Playlist(p)) = self.show.cue(id).map(|c| &c.kind) else { return };
-        if step >= p.items.len() && !p.repeat {
+        if step >= p.items.len() && !p.looping {
             return;
         }
         if p.gap > 0.0 {
@@ -3899,10 +3899,10 @@ impl Runner {
     /// The playlist ended before its last item: that one would have carried
     /// the next cue waiting for the end, so it starts (or its wait) here.
     fn playlist_over(&mut self, id: CueId, now: Instant, go: u64) {
-        let advance = self.show.cue(id).and_then(|cue| self.advance_of(cue));
-        if let Some((next, AdvanceAt::BeforeEnd { .. })) = advance {
+        let follow = self.show.cue(id).and_then(|cue| self.follow_of(cue));
+        if let Some((next, FollowWhen::BeforeEnd { .. })) = follow {
             self.trigger(next, now, false, go);
-        } else if let Some(next) = at_end(advance) {
+        } else if let Some(next) = at_end(follow) {
             self.start_next(id, next, now, now, go);
         }
     }
@@ -3925,7 +3925,7 @@ impl Runner {
         if let Some(order) = self.orders.get_mut(&id) {
             order.reach(from + 2 * count, &mut self.rng);
         }
-        let tries = if p.repeat { count } else { count.saturating_sub(from) };
+        let tries = if p.looping { count } else { count.saturating_sub(from) };
         for step in from..from + tries {
             let Some(file) = step_file(self.orders.get(&id), step, count) else { break };
             let Some(mut item) = p.item(file) else { continue };
@@ -3940,10 +3940,10 @@ impl Runner {
                 speed.rate = Some((item.speed.rate + by).clamp(RATE_MIN, RATE_MAX));
             }
             // The points at the end wait for the playlist's last item.
-            let last = step + 1 == count && !p.repeat;
-            let advance = self.advance_of(&cue).filter(|_| last);
-            let near_end = match advance {
-                Some((next, AdvanceAt::BeforeEnd { secs })) => Some((next, secs.clamp(0.0, MAX_SECS))),
+            let last = step + 1 == count && !p.looping;
+            let follow = self.follow_of(&cue).filter(|_| last);
+            let near_end = match follow {
+                Some((next, FollowWhen::BeforeEnd { secs })) => Some((next, secs.clamp(0.0, MAX_SECS))),
                 _ => None,
             };
             let lead = near_end.map(|(_, lead)| lead);
@@ -3957,7 +3957,7 @@ impl Runner {
                         (a.pan_offset, a.rate_offset) =
                             (carry.pan.is_none() && pan_set.is_some(), carry.rate_by.is_some());
                         a.near_end = near_end;
-                        if let Some(next) = at_end(advance) {
+                        if let Some(next) = at_end(follow) {
                             a.follow = Some(next);
                         }
                     }
@@ -4282,7 +4282,7 @@ impl Runner {
         late: Duration,
     ) -> (Duration, Vec<(VoiceId, Held)>) {
         let mut longest = Duration::ZERO;
-        let stop = f.action == VolumeAction::FadeStop;
+        let stop = f.action == VolumeAction::FadeOut;
         let stopped = if stop { self.still_going(hit) } else { Vec::new() };
         // Before the voices are marked as stopping: it ends the moves of the
         // hit cues, also those to a stop.
@@ -4343,7 +4343,7 @@ impl Runner {
                     }
                     self.send(|e| e.ramp(voice, gain, d, c, false));
                 }
-                VolumeAction::FadeStop => {
+                VolumeAction::FadeOut => {
                     if let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) {
                         a.fade_to_stop(d, now);
                     }
@@ -4534,7 +4534,7 @@ impl Runner {
         self.seek_voices(&seeks, now, crossfade);
     }
 
-    /// Moves voices to frames; vamps jumped over count as devamped, and a
+    /// Moves voices to frames; vamps jumped over count as left, and a
     /// jump back before vamps left already holds there again (as does a
     /// counted loop left early).
     fn seek_voices(&mut self, seeks: &[(VoiceId, usize)], now: Instant, crossfade: u32) {
@@ -4554,7 +4554,7 @@ impl Runner {
             }
             let back = target < a.frame;
             let passed = a.loops.iter().filter(|l| l.repeats.is_none() && l.end <= target).count();
-            a.devamped = if back { passed } else { a.devamped.max(passed) };
+            a.exits = if back { passed } else { a.exits.max(passed) };
             // A counted loop left early holds again for the passes it had
             // left (the engine keeps its pass).
             a.cut_short &= !back;
@@ -4867,26 +4867,26 @@ impl Runner {
     /// cues `ids`: the next vamp not yet released, an endless loop, or a
     /// counted loop with passes left (it ends after the pass it is on; on
     /// its last pass there is nothing to leave). None running counts as
-    /// success. Devamp cues and second triggers share it. Returns the
+    /// success. Exit-loop cues and second triggers share it. Returns the
     /// voices that leave a loop.
     fn exit_loops(&mut self, ids: &[CueId], exit: ExitLoop) -> Vec<VoiceId> {
         let (all, stop) = (exit.level == LoopLevel::All, exit.stop);
         let exit = match exit.mode {
-            DevampMode::LoopEnd => LoopExit::AtLoopEnd,
-            DevampMode::NextMark => {
+            ExitMode::LoopEnd => LoopExit::AtLoopEnd,
+            ExitMode::NextMark => {
                 LoopExit::AtNextMark { crossfade_frames: self.engine.frames(LOOP_CROSSFADE) }
             }
-            DevampMode::Immediate => {
-                LoopExit::Immediate { crossfade_frames: self.engine.frames(DEVAMP_CROSSFADE) }
+            ExitMode::Immediate => {
+                LoopExit::Immediate { crossfade_frames: self.engine.frames(EXIT_CROSSFADE) }
             }
         };
         let voices: Vec<VoiceId> = self
             .active
             .iter_mut()
-            .filter(|a| ids.contains(&a.cue) && (a.devamped < a.open_loops || a.counted_left()))
+            .filter(|a| ids.contains(&a.cue) && (a.exits < a.open_loops || a.counted_left()))
             .map(|a| {
-                if a.devamped < a.open_loops {
-                    a.devamped = if all { a.open_loops } else { a.devamped + 1 };
+                if a.exits < a.open_loops {
+                    a.exits = if all { a.open_loops } else { a.exits + 1 };
                 } else {
                     a.cut_short = true;
                 }
@@ -5414,10 +5414,10 @@ fn position_target(show: &Show, a: &Active, to: PositionTo, rate: f64) -> Option
 }
 
 /// The cue's vamps in frames (sorted, inside start–end, overlaps dropped),
-/// or else its loop over the whole range, with its delay between passes.
+/// or else its loop over the whole range, with its gap between passes.
 fn loop_regions(s: &SoundCue, start: usize, end: usize, frames: impl Fn(f64) -> usize) -> Vec<LoopRegion> {
     if s.vamps.is_empty() {
-        let delay = match s.loop_delay {
+        let delay = match s.loop_gap {
             d if d < 0.0 => -(frames(-d) as i64),
             d if d > 0.0 => frames(d) as i64,
             _ => 0,
@@ -5467,7 +5467,7 @@ fn ahead(show: &Show, id: Option<CueId>, list: bool) -> Vec<CueId> {
         let top_level = |target: Option<CueId>| target.filter(|t| show.index_of(*t).is_some());
         let (to, together) = match &cue.kind {
             CueKind::GoTo(g) if (g.start || list) && !cue.disarmed => (top_level(g.target), g.start),
-            _ if cue.advance.start_next => (show.next_after(id), effective_at(cue) == AdvanceAt::Start),
+            _ if cue.follow.active => (show.next_after(id), effective_at(cue) == FollowWhen::Start),
             _ if list => (show.index_of(id).and_then(|i| show.cues.get(i + 1)).map(|c| c.id), false),
             _ => (None, false),
         };
@@ -5482,10 +5482,10 @@ fn ahead(show: &Show, id: Option<CueId>, list: bool) -> Vec<CueId> {
     out
 }
 
-/// [`Cue::effective_advance`] as playback times it: before the fade-out is as long before the end as that takes.
-fn effective_at(cue: &Cue) -> AdvanceAt {
-    match (cue.effective_advance(), &cue.kind) {
-        (AdvanceAt::BeforeFadeOut, CueKind::Sound(sound)) => AdvanceAt::BeforeEnd { secs: sound.fade_out },
+/// [`Cue::effective_follow`] as playback times it: before the fade-out is as long before the end as that takes.
+fn effective_at(cue: &Cue) -> FollowWhen {
+    match (cue.effective_follow(), &cue.kind) {
+        (FollowWhen::BeforeFadeOut, CueKind::Sound(sound)) => FollowWhen::BeforeEnd { secs: sound.fade_out },
         (at, _) => at,
     }
 }
@@ -5569,12 +5569,12 @@ fn item_offset_pan(p: &jq_show::PlaylistCue, file: usize) -> (f64, f64) {
     (item.normalize_db.unwrap_or(0.0) + o.gain_db, o.pan.unwrap_or(p.pan))
 }
 
-/// The next cue of `advance` if it waits for the end: to start then, or
+/// The next cue of `follow` if it waits for the end: to start then, or
 /// some time later.
-fn at_end(advance: Option<(CueId, AdvanceAt)>) -> Option<Next> {
-    match advance? {
-        (cue, AdvanceAt::End) => Some(Next { cue, wait: Duration::ZERO }),
-        (cue, AdvanceAt::AfterEnd { secs: wait }) => Some(Next { cue, wait: secs(wait) }),
+fn at_end(follow: Option<(CueId, FollowWhen)>) -> Option<Next> {
+    match follow? {
+        (cue, FollowWhen::End) => Some(Next { cue, wait: Duration::ZERO }),
+        (cue, FollowWhen::AfterEnd { secs: wait }) => Some(Next { cue, wait: secs(wait) }),
         _ => None,
     }
 }

@@ -7,7 +7,7 @@ use std::time::Instant;
 use jq_backend::backend::{RuntimeState, ShowEvent};
 pub use jq_backend::session::{CueInfo, ImportState as Import, PresetState, ShowView as View};
 pub use jq_core::{
-    ActiveState as Active, FadeOut, FadingState as Fading, FollowState as Follow, GapState as Gap,
+    ActiveState as Active, FadeOut, FadingState as Fading, FollowState as Following, GapState as Gap,
     KeepAliveState as KeepAlive, PassState as Pass, PreviewState as Preview, RepeatState,
     StopwatchState as WatchState, WaitingState as Waiting,
 };
@@ -153,7 +153,7 @@ pub struct RunState {
     pub any_paused: bool,
     pub stopwatches: Vec<WatchState>,
     /// Cues waiting to be started by a chain.
-    pub following: Vec<Follow>,
+    pub following: Vec<Following>,
     pub repeat: Option<RepeatState>,
     pub imports: Vec<Import>,
     /// A search for missing files is under way.
@@ -250,7 +250,7 @@ impl RunState {
     }
 
     /// The chain the cue waits for to be started by.
-    pub fn following(&self, cue: CueId) -> Option<&Follow> {
+    pub fn following(&self, cue: CueId) -> Option<&Following> {
         self.following.iter().find(|follow| follow.cue == cue)
     }
 

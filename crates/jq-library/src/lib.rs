@@ -11,7 +11,7 @@ pub mod template;
 
 use std::collections::{BTreeMap, HashSet};
 
-use jq_show::{AdvanceAt, Cue, CueId, CueKind, ParamValue, PresetRef, Targets};
+use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -462,7 +462,7 @@ fn check_cue(lib: &Library, cue: &Cue, own: &HashSet<CueId>) -> Result<(), CuePr
         return Err(CueProblem::Trigger);
     }
     let inside = |id: &CueId| own.contains(id);
-    if let AdvanceAt::LoopExit { of: Some(of) } = &cue.advance.at
+    if let FollowWhen::LoopExit { of: Some(of) } = &cue.follow.when
         && !inside(of)
     {
         return Err(CueProblem::OutsideTarget);

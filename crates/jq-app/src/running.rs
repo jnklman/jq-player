@@ -4,7 +4,7 @@
 use jq_show::CueId;
 
 use crate::i18n::t;
-use crate::model::{Active, Follow, Gap, RunState, Waiting};
+use crate::model::{Active, Following, Gap, RunState, Waiting};
 
 /// A running cue (or playlist gap) with what its chain does next.
 pub struct Group<'a, T> {
@@ -12,7 +12,7 @@ pub struct Group<'a, T> {
     /// Cues of its chain in their pre-wait.
     pub pre_waits: Vec<&'a Waiting>,
     /// Cues of its chain still to start.
-    pub following: Vec<&'a Follow>,
+    pub following: Vec<&'a Following>,
 }
 
 pub struct RunningList<'a> {
@@ -21,7 +21,7 @@ pub struct RunningList<'a> {
     /// Pre-waits of no running chain (their own GO started them).
     pub pre_waits: Vec<&'a Waiting>,
     /// Waiting cues of no running chain.
-    pub following: Vec<&'a Follow>,
+    pub following: Vec<&'a Following>,
 }
 
 impl RunningList<'_> {
@@ -40,7 +40,7 @@ pub fn running_list(state: &RunState) -> RunningList<'_> {
     let running = |id: CueId| {
         state.active.iter().any(|active| active.cue == id) || state.gaps.iter().any(|gap| gap.cue == id)
     };
-    let anchor = |follow: &Follow| {
+    let anchor = |follow: &Following| {
         if running(follow.root) {
             Some(follow.root)
         } else if running(follow.after) {
@@ -110,7 +110,7 @@ mod tests {
         let [a, b, p, a2, own, orphan, gone, f1, f2, f3, f4, x, nothing] =
             std::array::from_fn(|_| CueId::new());
         let waiting = |cue, root| Waiting { cue, remaining: 1.0, paused: false, root };
-        let follow = |cue, after, root| Follow { cue, after, root, paused: false, remaining: Some(1.0) };
+        let follow = |cue, after, root| Following { cue, after, root, paused: false, remaining: Some(1.0) };
         let state = RunState {
             active: vec![Active { cue: a, ..Active::default() }, Active { cue: b, ..Active::default() }],
             gaps: vec![Gap {

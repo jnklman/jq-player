@@ -294,22 +294,22 @@ fn loop_group(
     group =
         group.row(count.children((vamps && single.is_some()).then(|| hint(t!("sound_main.vamps_no_loop")))));
     if looping {
-        let delay =
-            NumberRow { unit: Some("s".into()), ..NumberRow::new("loop_delay", t!("sound_main.loop_delay")) };
-        let value = edit.value(|cue| sound(cue).map(|sound| sound.loop_delay));
+        let gap =
+            NumberRow { unit: Some("s".into()), ..NumberRow::new("loop_gap", t!("sound_main.loop_gap")) };
+        let value = edit.value(|cue| sound(cue).map(|sound| sound.loop_gap));
         let row = number_row(
             rows,
-            delay,
+            gap,
             value,
             |cue, secs| {
                 if let (CueKind::Sound(sound), Some(secs)) = (&mut cue.kind, secs) {
-                    sound.loop_delay = secs;
+                    sound.loop_gap = secs;
                 }
             },
             window,
             cx,
         );
-        group = group.row(row.child(hint(t!("sound_main.loop_delay_hint"))));
+        group = group.row(row.child(hint(t!("sound_main.loop_gap_hint"))));
     }
     let Some(sound) = single else {
         return group;

@@ -6,7 +6,7 @@ use jq_i18n::t;
 use crate::board::ButtonContent;
 use crate::error::ShowError;
 use crate::model::{
-    Advance, AdvanceAt, Cue, CueId, CueKind, GroupCue, GroupMode, LinkId, SecondTrigger, Show, Targets,
+    Cue, CueId, CueKind, Follow, FollowWhen, GroupCue, GroupMode, LinkId, SecondTrigger, Show, Targets,
 };
 use crate::number::{new_numbers, number_inside};
 
@@ -225,7 +225,7 @@ impl Editor {
     }
 
     /// Deletes cues (also inside groups, with what they contain); control
-    /// cues and the loop exits advances wait for lose references to them. A
+    /// cues and the loop exits cues wait for to follow lose references to them. A
     /// go-to cue and a button that starts the cue keep their target, which then
     /// counts as missing; the button a deleted cue belongs to goes with it.
     pub fn delete(&mut self, ids: &[CueId]) {
@@ -233,7 +233,7 @@ impl Editor {
         gone.extend(ids.iter().filter_map(|id| self.show.cue(*id)).flat_map(Cue::descendants));
         fn clean<'a>(cues: impl IntoIterator<Item = &'a mut Cue>, gone: &[CueId]) {
             for c in cues {
-                if let AdvanceAt::LoopExit { of } = &mut c.advance.at
+                if let FollowWhen::LoopExit { of } = &mut c.follow.when
                     && of.is_some_and(|id| gone.contains(&id))
                 {
                     *of = None;
@@ -398,7 +398,7 @@ impl Editor {
     }
 
     /// Dissolves groups: each one's cues take its place in its list, and it
-    /// plays as before as far as possible. The group's advance and pre-wait
+    /// plays as before as far as possible. The group's follow setting and pre-wait
     /// go to its cues (an all-at-once group's cues chain at their start; the
     /// pre-waits stay exact while they don't decrease), its hotkey, MIDI
     /// trigger, passes and second trigger to the first one (main list only). Control cues
@@ -485,10 +485,10 @@ impl Editor {
                 std::mem::take(list).into_iter().partition(|c| ids.contains(&c.id));
             *list = rest;
             if let Some(last) = cues.last() {
-                group.advance = last.advance;
+                group.follow = last.follow;
             }
             if let Some(first) = cues.first() {
-                group.passes = first.passes;
+                group.repeat = first.repeat;
                 group.hotkey = first.hotkey.clone();
                 group.midi_trigger = first.midi_trigger;
             }
@@ -501,7 +501,7 @@ impl Editor {
             for c in &mut cues {
                 c.hotkey = None;
                 c.midi_trigger = None;
-                c.passes = Default::default();
+                c.repeat = Default::default();
             }
             let first = cues.first().map(|c| c.id);
             let CueKind::Group(g) = &mut group.kind else { return };
@@ -597,7 +597,7 @@ fn ungroup(show: &mut Show, id: CueId) -> Vec<CueId> {
             for c in &mut cues {
                 c.pre_wait = (group.pre_wait + c.pre_wait - fired).max(0.0);
                 fired += c.pre_wait;
-                c.advance = Advance::new(AdvanceAt::Start);
+                c.follow = Follow::new(FollowWhen::Start);
             }
         }
         GroupMode::Sequence => {
@@ -607,10 +607,10 @@ fn ungroup(show: &mut Show, id: CueId) -> Vec<CueId> {
         }
     }
     if let Some(last) = cues.last_mut() {
-        last.advance = group.advance;
+        last.follow = group.follow;
     }
     if main_list && let Some(first) = cues.first_mut() {
-        first.passes = group.passes;
+        first.repeat = group.repeat;
         first.hotkey = group.hotkey;
         first.midi_trigger = group.midi_trigger;
         // Without one of the group's, the cue's own counts again.
@@ -665,7 +665,7 @@ mod tests {
     use super::*;
     use crate::curve::FadeCurve;
     use crate::model::{
-        Advance, ControlKind, DevampMode, ExitLoop, ExitLoopCue, GoToCue, GroupCue, GroupMode, LinkId,
+        ControlKind, ExitLoop, ExitLoopCue, ExitMode, Follow, GoToCue, GroupCue, GroupMode, LinkId,
         LoopLevel, Numbering, PlaylistCue, PreviousKeyword, SoundCue, VolumeAction, VolumeCue,
     };
 
@@ -868,7 +868,7 @@ mod tests {
             2,
             Cue::new(CueKind::Volume(VolumeCue {
                 targets: Targets::Cues(vec![a, b]),
-                action: VolumeAction::FadeStop,
+                action: VolumeAction::FadeOut,
                 volume_db: None,
                 duration: None,
                 curve: FadeCurve::LINEAR,
@@ -878,7 +878,7 @@ mod tests {
             3,
             Cue::new(CueKind::ExitLoop(ExitLoopCue {
                 targets: Targets::Cues(vec![a]),
-                exit: ExitLoop { mode: DevampMode::Immediate, ..Default::default() },
+                exit: ExitLoop { mode: ExitMode::Immediate, ..Default::default() },
             })),
         );
         e.insert(4, Cue::new(CueKind::control(ControlKind::Pan, Targets::Cues(vec![b, a]))));
@@ -896,15 +896,15 @@ mod tests {
     fn delete_keeps_go_to_targets_and_clears_loop_exits() {
         let mut e = Editor::new(Show::default());
         let a = e.insert(0, sound("a"));
-        let mut devamp = Cue::new(CueKind::ExitLoop(ExitLoopCue {
+        let mut exit = Cue::new(CueKind::ExitLoop(ExitLoopCue {
             targets: Targets::Cues(vec![a]),
             exit: ExitLoop::default(),
         }));
-        devamp.advance = Advance::new(AdvanceAt::LoopExit { of: Some(a) });
-        e.insert(1, devamp);
+        exit.follow = Follow::new(FollowWhen::LoopExit { of: Some(a) });
+        e.insert(1, exit);
         e.insert(2, Cue::new(CueKind::GoTo(GoToCue { target: Some(a), start: false })));
         e.delete(&[a]);
-        assert_eq!(e.show().cues[0].advance.at, AdvanceAt::LoopExit { of: None });
+        assert_eq!(e.show().cues[0].follow.when, FollowWhen::LoopExit { of: None });
         let CueKind::GoTo(g) = &e.show().cues[1].kind else { panic!() };
         assert_eq!(g.target, Some(a), "a missing target, not none");
     }
@@ -1027,7 +1027,7 @@ mod tests {
         e.insert(0, sound("a"));
         let mut seq = group(GroupMode::Sequence);
         seq.pre_wait = 1.0;
-        seq.advance = Advance::new(AdvanceAt::After { secs: 2.0 });
+        seq.follow = Follow::new(FollowWhen::After { secs: 2.0 });
         seq.hotkey = Some(crate::Chord::new("KeyG", "g"));
         let g = e.insert(1, seq);
         let b = e.insert_into(g, None, with_pre_wait(sound("b"), 0.5)).unwrap();
@@ -1042,7 +1042,7 @@ mod tests {
         assert_eq!(titles(&e), ["a", "b", "c", "", "d", "", ""]);
         let cue = |id| e.show().cue(id).unwrap();
         assert_eq!((cue(b).pre_wait, cue(c).pre_wait), (1.5, 0.0), "the group's pre-wait comes first");
-        assert_eq!(cue(c).advance, Advance::new(AdvanceAt::After { secs: 2.0 }), "the last continues");
+        assert_eq!(cue(c).follow, Follow::new(FollowWhen::After { secs: 2.0 }), "the last continues");
         assert_eq!(cue(b).hotkey.as_ref().map(|k| k.code.as_str()), Some("KeyG"));
         assert_eq!(cue(fade).kind.targets(), Some(&Targets::Cues(vec![b, c])), "no target twice");
         assert_eq!(cue(after).kind.targets(), Some(&Targets::Cues(vec![b, c])), "not only the last");
@@ -1070,9 +1070,9 @@ mod tests {
         assert_eq!(e.ungroup(&[g, inner]), [a, b, c]);
         assert_eq!(titles(&e), ["a", "b", "c", "d"]);
         let cue = |id| e.show().cue(id).unwrap();
-        let start = Advance::new(AdvanceAt::Start);
-        assert_eq!([a, b].map(|id| cue(id).advance), [start, start]);
-        assert_eq!(cue(c).advance, Advance::default(), "the group's");
+        let start = Follow::new(FollowWhen::Start);
+        assert_eq!([a, b].map(|id| cue(id).follow), [start, start]);
+        assert_eq!(cue(c).follow, Follow::default(), "the group's");
         // From GO: a at 1 s, b at 3 s, c as soon as possible after b.
         assert_eq!([a, b, c].map(|id| cue(id).pre_wait), [1.0, 2.0, 0.0]);
         assert!(e.undo());
@@ -1091,7 +1091,7 @@ mod tests {
         first.hotkey = Some(crate::Chord::new("KeyB", "b"));
         let mut last = e.show().cue(d).unwrap().clone();
         last.hotkey = Some(crate::Chord::new("KeyD", "d"));
-        last.advance = Advance::new(AdvanceAt::After { secs: 2.0 });
+        last.follow = Follow::new(FollowWhen::After { secs: 2.0 });
         e.update_all(vec![first, last]);
         let previous =
             || Cue::new(CueKind::control(ControlKind::Volume, Targets::Previous(PreviousKeyword::Previous)));
@@ -1105,7 +1105,7 @@ mod tests {
         let CueKind::Group(group) = &cue(g).kind else { panic!() };
         assert_eq!(group.mode, GroupMode::Sequence);
         assert_eq!(cue(g).number, "1.5", "between a and b");
-        assert_eq!(cue(g).advance, Advance::new(AdvanceAt::After { secs: 2.0 }), "continues like the last");
+        assert_eq!(cue(g).follow, Follow::new(FollowWhen::After { secs: 2.0 }), "continues like the last");
         assert_eq!(cue(g).hotkey.as_ref().map(|k| k.code.as_str()), Some("KeyB"));
         assert_eq!((cue(b).hotkey.as_ref(), cue(d).hotkey.as_ref()), (None, None));
         assert_eq!(
@@ -1134,12 +1134,12 @@ mod tests {
         e.ungroup(&[g]);
         assert_eq!(titles(&e), ["a", "b", "", "d", "c", ""]);
         assert_eq!(e.show().cue(b).unwrap().hotkey.as_ref().map(|k| k.code.as_str()), Some("KeyB"));
-        assert_eq!(e.show().cue(d).unwrap().advance, Advance::new(AdvanceAt::After { secs: 2.0 }));
+        assert_eq!(e.show().cue(d).unwrap().follow, Follow::new(FollowWhen::After { secs: 2.0 }));
     }
 
     #[test]
     fn a_group_takes_the_first_cues_second_trigger_and_gives_it_back() {
-        let exit = ExitLoop { mode: DevampMode::Immediate, level: LoopLevel::All, stop: true };
+        let exit = ExitLoop { mode: ExitMode::Immediate, level: LoopLevel::All, stop: true };
         for second in [
             SecondTrigger::Ignore,
             SecondTrigger::Stop,
@@ -1328,19 +1328,19 @@ mod tests {
         let mut e = Editor::new(Show::default());
         let g = e.insert(0, group(GroupMode::Sequence));
         let a = e.insert_into(g, None, sound("a")).unwrap();
-        let mut devamp = Cue::new(CueKind::ExitLoop(ExitLoopCue {
+        let mut exit = Cue::new(CueKind::ExitLoop(ExitLoopCue {
             targets: Targets::Cues(vec![a]),
-            exit: ExitLoop { mode: DevampMode::LoopEnd, ..Default::default() },
+            exit: ExitLoop { mode: ExitMode::LoopEnd, ..Default::default() },
         }));
-        devamp.advance = Advance::new(AdvanceAt::LoopExit { of: Some(a) });
-        e.insert_into(g, None, devamp).unwrap();
+        exit.follow = Follow::new(FollowWhen::LoopExit { of: Some(a) });
+        e.insert_into(g, None, exit).unwrap();
         let copy = e.duplicate(g, false).unwrap();
         let Some(CueKind::Group(c)) = e.show().cue(copy).map(|c| &c.kind) else { panic!() };
-        let (new_a, devamp) = (c.cues[0].id, &c.cues[1]);
+        let (new_a, exit) = (c.cues[0].id, &c.cues[1]);
         assert_ne!(new_a, a);
-        let CueKind::ExitLoop(d) = &devamp.kind else { panic!() };
+        let CueKind::ExitLoop(d) = &exit.kind else { panic!() };
         assert_eq!(d.targets, Targets::Cues(vec![new_a]), "points at the copy's sound, not the original");
-        assert_eq!(devamp.advance.at, AdvanceAt::LoopExit { of: Some(new_a) });
+        assert_eq!(exit.follow.when, FollowWhen::LoopExit { of: Some(new_a) });
         assert_eq!(e.show().cue(a).map(|c| c.title.as_str()), Some("a"), "original untouched");
         // Deleting the group removes what is inside.
         e.delete(&[copy]);

@@ -189,10 +189,10 @@ mod tests {
         let own = others_after(&cue, OthersChoice::Own(OthersAction::Duck), &show).unwrap();
         assert_eq!((own.effect, own.duck_db), (OthersAction::Duck, -6.0));
         cue.others = Some(OthersEffect { duck_db: -20.0, ..own });
-        let changed = others_after(&cue, OthersChoice::Own(OthersAction::FadeStop), &show).unwrap();
+        let changed = others_after(&cue, OthersChoice::Own(OthersAction::FadeOut), &show).unwrap();
         assert_eq!(
             (changed.effect, changed.duck_db),
-            (OthersAction::FadeStop, -20.0),
+            (OthersAction::FadeOut, -20.0),
             "keeps its own settings"
         );
         assert_eq!(others_after(&cue, OthersChoice::Show, &show), None);
