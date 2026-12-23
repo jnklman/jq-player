@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Cue, CueKind, LevelLimits, SILENCE_DB, Show, omit_in_file};
+use crate::model::{Cue, CueKind, LevelLimits, SILENCE_DB, Show, VolumeAction, omit_in_file};
 
 /// Most busses a show can have. The engine has as many (checked in `jq-core`, which knows both).
 pub const MAX_BUSSES: usize = 64;
@@ -31,7 +31,8 @@ impl Bus {
     }
 }
 
-/// How loud a sound or playlist cue goes to a bus.
+/// How loud a sound or playlist cue goes to a bus; of a volume cue, what it fades that to or by
+/// ([`crate::VolumeCue::sends`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BusSend {
     /// The bus's id.
@@ -68,17 +69,31 @@ pub(crate) fn default_sends() -> Vec<BusSend> {
     vec![BusSend::new(Bus::MAIN)]
 }
 
-/// Brings sends to what a cue has: at least one, and one for each bus, the first of several for it.
-fn mend(sends: &mut Vec<BusSend>) {
+/// Leaves one send for each bus, the first of several for it.
+fn one_for_each_bus(sends: &mut Vec<BusSend>) {
     let mut seen = std::collections::HashSet::new();
     sends.retain(|send| seen.insert(send.bus.clone()));
+}
+
+/// Brings sends to what a cue has: at least one, and one for each bus.
+fn mend(sends: &mut Vec<BusSend>) {
+    one_for_each_bus(sends);
     if sends.is_empty() {
         *sends = default_sends();
     }
 }
 
+/// Brings the levels of `sends` into `range`, but for sends that are among `before`.
+fn cap(sends: &mut [BusSend], before: Option<&[BusSend]>, range: RangeInclusive<f64>) {
+    let before = before.unwrap_or_default();
+    for send in sends.iter_mut().filter(|send| !before.contains(send)) {
+        send.level_db = send.level_db.clamp(*range.start(), *range.end());
+    }
+}
+
 impl CueKind {
-    /// The busses a sound or playlist cue goes to; `None` for one that makes no sound itself, a group too.
+    /// The busses a sound or playlist cue goes to; `None` for one that makes no sound itself, a group too, and a volume
+    /// cue, which only fades how loud others go there ([`crate::VolumeCue::faded_sends`]).
     pub fn busses(&self) -> Option<&[BusSend]> {
         match self {
             CueKind::Sound(sound) => Some(&sound.busses),
@@ -99,33 +114,45 @@ impl CueKind {
 
 impl Cue {
     /// Repairs the sends that a file edited by hand can have, of a group's cues too: none at all, which is as if they
-    /// were missing, or several for one bus, of which the first counts.
+    /// were missing, or several for one bus, of which the first counts. A volume cue may fade none.
     pub fn mend_busses(&mut self) {
         if let Some(sends) = self.kind.busses_mut() {
             mend(sends);
         }
-        if let CueKind::Group(group) = &mut self.kind {
-            group.cues.iter_mut().for_each(Cue::mend_busses);
+        match &mut self.kind {
+            CueKind::Volume(volume) => one_for_each_bus(&mut volume.sends),
+            CueKind::Group(group) => group.cues.iter_mut().for_each(Cue::mend_busses),
+            _ => {}
         }
     }
 
-    /// Brings sends out of [`BusSend::RANGE`] into it, those that differ from `before` (the cue as it was; `None` =
-    /// all).
+    /// Brings sends out of [`BusSend::RANGE`] into it, and those a volume cue fades into
+    /// [`crate::VolumeCue::send_range`], those that differ from `before` (the cue as it was; `None` = all). The same
+    /// number as a step and as a level differs.
     pub(crate) fn cap_changed_sends(&mut self, before: Option<&Cue>) {
         let old = before.map(|before| crate::model::with_inner([before])).unwrap_or_default();
         self.cap_sends(&old);
     }
 
     fn cap_sends(&mut self, old: &[&Cue]) {
-        let before =
-            old.iter().find(|cue| cue.id == self.id).and_then(|cue| cue.kind.busses()).unwrap_or(&[]);
-        for send in self.kind.busses_mut().into_iter().flatten() {
-            if !before.contains(send) {
-                send.level_db = send.level_db.clamp(SILENCE_DB, BusSend::MAX_DB);
-            }
+        let before = old.iter().find(|cue| cue.id == self.id).map(|cue| &cue.kind);
+        if let Some(sends) = self.kind.busses_mut() {
+            cap(sends, before.and_then(CueKind::busses), BusSend::RANGE);
         }
-        if let CueKind::Group(group) = &mut self.kind {
-            group.cues.iter_mut().for_each(|cue| cue.cap_sends(old));
+        match &mut self.kind {
+            CueKind::Volume(volume) => {
+                let is_step = volume.action == VolumeAction::FadeBy;
+                let before = match before {
+                    Some(kind @ CueKind::Volume(before)) if kind.is_step() == is_step => {
+                        Some(&before.sends[..])
+                    }
+                    _ => None,
+                };
+                let range = volume.send_range();
+                cap(&mut volume.sends, before, range);
+            }
+            CueKind::Group(group) => group.cues.iter_mut().for_each(|cue| cue.cap_sends(old)),
+            _ => {}
         }
     }
 }
@@ -182,7 +209,7 @@ impl Show {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{GroupCue, PlaylistCue, SoundCue};
+    use crate::model::{AllKeyword, ControlKind, GroupCue, PlaylistCue, SoundCue, Targets, VolumeCue};
 
     fn send(bus: &str, level_db: f64) -> BusSend {
         BusSend { bus: bus.into(), level_db }
@@ -190,6 +217,27 @@ mod tests {
 
     fn sound(busses: Vec<BusSend>) -> Cue {
         Cue::new(CueKind::Sound(SoundCue { busses, ..SoundCue::new("a.wav") }))
+    }
+
+    fn volume(action: VolumeAction, sends: Vec<BusSend>) -> Cue {
+        let mut cue = Cue::new(CueKind::control(ControlKind::Volume, Targets::All(AllKeyword::All)));
+        let fade = faded(&mut cue);
+        (fade.action, fade.sends) = (action, sends);
+        cue
+    }
+
+    fn faded(cue: &mut Cue) -> &mut VolumeCue {
+        let CueKind::Volume(volume) = &mut cue.kind else { panic!() };
+        volume
+    }
+
+    fn grouped(cue: Cue) -> Cue {
+        Cue::new(CueKind::Group(GroupCue { cues: vec![cue], ..GroupCue::default() }))
+    }
+
+    fn inner(group: &mut Cue) -> &mut Cue {
+        let CueKind::Group(group) = &mut group.kind else { panic!() };
+        &mut group.cues[0]
     }
 
     #[test]
@@ -219,6 +267,43 @@ mod tests {
         assert_eq!(group.cues[0].kind.busses().unwrap(), [send("foyer", -3.0), send("main", 1.0)]);
         assert_eq!(group.cues[1].kind.busses().unwrap(), default_sends());
         assert_eq!(cue.kind.busses(), None);
+    }
+
+    #[test]
+    fn a_volume_cue_fades_each_bus_once_and_may_fade_none() {
+        let twice = vec![send("foyer", -3.0), send("main", 1.0), send("foyer", 2.0)];
+        for (sends, mended) in [(twice, vec![send("foyer", -3.0), send("main", 1.0)]), (vec![], vec![])] {
+            let mut group = grouped(volume(VolumeAction::FadeTo, sends));
+            group.mend_busses();
+            assert_eq!(faded(inner(&mut group)).sends, mended);
+            assert_eq!(inner(&mut group).kind.busses(), None, "it makes no sound there");
+        }
+    }
+
+    #[test]
+    fn only_changed_sends_of_a_volume_cue_are_brought_into_their_range() {
+        let limits = LevelLimits::default();
+        let step = VolumeCue::STEP_DB;
+        for (action, range) in [(VolumeAction::FadeTo, BusSend::RANGE), (VolumeAction::FadeBy, -step..=step)]
+        {
+            let (min, max) = range.into_inner();
+            let mut before = grouped(volume(action, vec![send("main", 200.0)]));
+            let mut group = before.clone();
+            group.cap_changed_levels(Some(&before), limits);
+            assert_eq!(group, before, "read from the file, untouched");
+            faded(inner(&mut group)).sends.extend([send("foyer", 200.0), send("x", -200.0), send("y", 3.0)]);
+            group.cap_changed_levels(Some(&before), limits);
+            let expected = [send("main", 200.0), send("foyer", max), send("x", min), send("y", 3.0)];
+            assert_eq!(faded(inner(&mut group)).sends, expected);
+            inner(&mut before).cap_changed_levels(None, limits);
+            assert_eq!(faded(inner(&mut before)).sends, [send("main", max)]);
+        }
+        // A step that is taken for a level is another value.
+        let before = volume(VolumeAction::FadeBy, vec![send("main", 20.0)]);
+        let mut cue = before.clone();
+        faded(&mut cue).action = VolumeAction::FadeTo;
+        cue.cap_changed_levels(Some(&before), limits);
+        assert_eq!(faded(&mut cue).sends, [send("main", BusSend::MAX_DB)]);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use jq_show::{
     MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope, Part, PauseAction,
     PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat,
     SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction, StopwatchAction,
-    TRANSPOSE_MAX, Targets, Vamp, VolumeAction, sends_to,
+    TRANSPOSE_MAX, Targets, Vamp, VolumeAction, VolumeCue, sends_to,
 };
 use rosc::OscType;
 
@@ -1800,7 +1800,7 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
         // A cue that goes by a step: `by` is that step, a value makes it one that goes there.
         (F::Volume, CueKind::Volume(c)) if by_step(c.action == VolumeAction::FadeBy, to) => {
             let mut step = c.volume_db.unwrap_or(0.0);
-            let given = own_step(&mut step, (-STEP_DB, STEP_DB), 1.0, to)?;
+            let given = own_step(&mut step, (-VolumeCue::STEP_DB, VolumeCue::STEP_DB), 1.0, to)?;
             c.volume_db = Some(step);
             Some(given)
         }
@@ -1882,9 +1882,6 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
         _ => None,
     }
 }
-
-/// The largest step of a volume cue, dB: more than from silence to the loudest there is.
-const STEP_DB: f64 = 124.0;
 
 /// Whether a cue that goes by a step (`relative`) keeps doing so: unless it is given a value.
 fn by_step(relative: bool, to: Option<&Given>) -> bool {

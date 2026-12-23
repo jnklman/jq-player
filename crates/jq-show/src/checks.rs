@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::bus::{BusSend, MAX_BUSSES};
 use crate::model::{
     Cue, CueKind, FollowWhen, LevelLimits, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show,
-    TRANSPOSE_MAX,
+    TRANSPOSE_MAX, VolumeAction, VolumeCue,
 };
 
 /// A time field a hand-edited show file can hold a negative value in.
@@ -48,6 +48,14 @@ pub enum ValueIssue {
     /// How loud the cue goes to `bus` (its name) will be limited to
     /// `min`–`max` dB.
     SendRange { bus: String, min: f64, max: f64 },
+    /// A volume cue fades the send to a bus the show does not have: nothing
+    /// changes there.
+    FadeBusUnknown { bus: String },
+    /// The step by which a volume cue changes the send to `bus` (its name)
+    /// will be limited to ±`max` dB.
+    SendStepRange { bus: String, max: f64 },
+    /// A volume cue that fades neither its targets' level nor a send.
+    FadesNothing,
     /// The level of `bus` (its name), which the cue goes to, will be limited
     /// to `min`–`max` dB.
     BusRange { bus: String, min: f64, max: f64 },
@@ -118,6 +126,7 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
         }
         CueKind::Volume(f) => {
             negative(f.duration.unwrap_or(0.0), TimeField::FadeDuration);
+            fade_issues(f, show, &mut issues);
             None
         }
         CueKind::Pan(p) => {
@@ -162,13 +171,10 @@ fn bus_issues(send: &BusSend, show: &Show, issues: &mut Vec<ValueIssue>) {
     let bus = show.bus(&send.bus);
     if bus.is_none() {
         issues.push(ValueIssue::BusUnknown { bus: send.bus.clone() });
-    } else if show.busses.len() >= MAX_BUSSES && !show.mixed_busses().iter().any(|(id, _)| *id == send.bus) {
-        let bus = show.bus_name(&send.bus).to_owned();
-        issues.push(ValueIssue::BusBeyondLimit { bus, max: MAX_BUSSES });
     }
+    issues.extend(beyond_limit(send, show));
     if !BusSend::RANGE.contains(&send.level_db) {
-        let (min, max) = BusSend::RANGE.into_inner();
-        issues.push(ValueIssue::SendRange { bus: show.bus_name(&send.bus).to_owned(), min, max });
+        issues.push(send_range(send, show));
     }
     // Like a cue's volume: above the maximum it is capped, below the minimum it is silent without being set to that.
     let limits = show.level_limits.of_busses();
@@ -176,6 +182,42 @@ fn bus_issues(send: &BusSend, show: &Show, issues: &mut Vec<ValueIssue>) {
         let LevelLimits { min_db: min, max_db: max } = limits;
         issues.push(ValueIssue::BusRange { bus: bus.name.clone(), min, max });
     }
+}
+
+/// What is wrong with the sends a volume cue fades.
+fn fade_issues(fade: &VolumeCue, show: &Show, issues: &mut Vec<ValueIssue>) {
+    let sends = fade.faded_sends();
+    if sends.is_empty() && fade.can_fade_sends() && !fade.fades_level() {
+        issues.push(ValueIssue::FadesNothing);
+    }
+    for send in sends {
+        if show.bus(&send.bus).is_none() {
+            issues.push(ValueIssue::FadeBusUnknown { bus: send.bus.clone() });
+        }
+        issues.extend(beyond_limit(send, show));
+        if !fade.send_range().contains(&send.level_db) {
+            issues.push(match fade.action {
+                VolumeAction::FadeBy => {
+                    let bus = show.bus_name(&send.bus).to_owned();
+                    ValueIssue::SendStepRange { bus, max: VolumeCue::STEP_DB }
+                }
+                VolumeAction::FadeTo | VolumeAction::FadeOut => send_range(send, show),
+            });
+        }
+    }
+}
+
+/// Whether the send's bus is one the show has but cannot mix any more.
+fn beyond_limit(send: &BusSend, show: &Show) -> Option<ValueIssue> {
+    let beyond = show.busses.len() >= MAX_BUSSES
+        && show.bus(&send.bus).is_some()
+        && !show.mixed_busses().iter().any(|(id, _)| *id == send.bus);
+    beyond.then(|| ValueIssue::BusBeyondLimit { bus: show.bus_name(&send.bus).to_owned(), max: MAX_BUSSES })
+}
+
+fn send_range(send: &BusSend, show: &Show) -> ValueIssue {
+    let (min, max) = BusSend::RANGE.into_inner();
+    ValueIssue::SendRange { bus: show.bus_name(&send.bus).to_owned(), min, max }
 }
 
 fn speed_issues(rate: f64, transpose: f64, item: Option<usize>, issues: &mut Vec<ValueIssue>) {
@@ -302,6 +344,51 @@ mod tests {
         assert!(check(&show, main()).is_empty());
     }
 
+    fn volume(action: VolumeAction, keep_level: bool, sends: Vec<BusSend>) -> VolumeCue {
+        use crate::model::{AllKeyword, ControlKind, Targets};
+        let kind = CueKind::control(ControlKind::Volume, Targets::All(AllKeyword::All));
+        let CueKind::Volume(volume) = kind else { panic!() };
+        VolumeCue { action, keep_level, sends, ..volume }
+    }
+
+    #[test]
+    fn hand_edited_sends_of_a_volume_cue_are_reported() {
+        use crate::bus::Bus;
+        use crate::model::{SILENCE_DB, Targets};
+        use VolumeAction::{FadeBy, FadeOut, FadeTo};
+        let send = |bus: &str, level_db| BusSend { bus: bus.into(), level_db };
+        let mut show = Show::default();
+        // Its own level is no matter of the fade.
+        show.busses.push(Bus { level_db: 30.0, ..Bus::new("foyer", "Foyer") });
+        let check = |volume: VolumeCue| check_values(&Cue::new(CueKind::Volume(volume)), &show);
+        let range = SendRange { bus: "Foyer".into(), min: SILENCE_DB, max: BusSend::MAX_DB };
+        let step = SendStepRange { bus: "Foyer".into(), max: VolumeCue::STEP_DB };
+        let unknown = || FadeBusUnknown { bus: "a".into() };
+
+        assert!(check(volume(FadeTo, true, vec![send("main", 12.0), send("foyer", SILENCE_DB)])).is_empty());
+        assert_eq!(
+            check(volume(FadeTo, false, vec![send("foyer", 12.5), send("a", 0.0)])),
+            [range, unknown()]
+        );
+        assert!(check(volume(FadeBy, true, vec![send("foyer", 20.0)])).is_empty(), "a step");
+        assert_eq!(
+            check(volume(FadeBy, true, vec![send("a", 0.0), send("foyer", -125.0)])),
+            [unknown(), step]
+        );
+
+        for action in [FadeTo, FadeBy] {
+            assert_eq!(check(volume(action, true, vec![])), [FadesNothing]);
+            assert!(check(volume(action, false, vec![])).is_empty());
+        }
+        // Where it fades none, whatever is left over.
+        let left = || vec![send("a", 50.0)];
+        assert!(check(volume(FadeOut, true, left())).is_empty());
+        let targets = Targets::BusFader { bus_fader: "main".into() };
+        for sends in [left(), vec![]] {
+            assert!(check(VolumeCue { targets: targets.clone(), ..volume(FadeTo, true, sends) }).is_empty());
+        }
+    }
+
     #[test]
     fn busses_beyond_the_limit_are_reported() {
         use crate::bus::Bus;
@@ -312,8 +399,10 @@ mod tests {
             check_values(&Cue::new(CueKind::Sound(sound)), &show)
         };
         assert!(check(format!("b{}", MAX_BUSSES - 1)).is_empty());
-        let bus = format!("Bus {MAX_BUSSES}");
-        assert_eq!(check(format!("b{MAX_BUSSES}")), [BusBeyondLimit { bus, max: MAX_BUSSES }]);
+        let beyond = BusBeyondLimit { bus: format!("Bus {MAX_BUSSES}"), max: MAX_BUSSES };
+        assert_eq!(check(format!("b{MAX_BUSSES}")), std::slice::from_ref(&beyond));
+        let fade = volume(VolumeAction::FadeTo, true, vec![BusSend::new(format!("b{MAX_BUSSES}"))]);
+        assert_eq!(check_values(&Cue::new(CueKind::Volume(fade)), &show), [beyond]);
     }
 
     #[test]

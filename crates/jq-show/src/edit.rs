@@ -886,6 +886,8 @@ mod tests {
                 volume_db: None,
                 duration: None,
                 curve: FadeCurve::LINEAR,
+                sends: Vec::new(),
+                keep_level: false,
             })),
         );
         e.insert(

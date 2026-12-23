@@ -102,13 +102,15 @@ pub fn target_mode(targets: &Targets) -> TargetMode {
 const BUS_FADE: f64 = 3.0;
 
 /// Lets a control cue pick its targets in another way: it starts with no cues yet, or the bus it had, else the first
-/// ("main" without one). A fade of a bus gets a time: a bus has none of its own that would stand in.
+/// ("main" without one). A fade of a bus gets a time: a bus has none of its own that would stand in; and it has no
+/// sends to fade.
 pub fn pick_by(kind: &mut CueKind, mode: TargetMode, first_bus: Option<&str>) {
     let Some(targets) = kind.targets_mut() else { return };
     let bus = targets.bus().or(first_bus).unwrap_or(Bus::MAIN).to_owned();
     *targets = targets_for(mode, bus);
     if let (TargetMode::BusFader, CueKind::Volume(control)) = (mode, kind) {
         control.duration.get_or_insert(BUS_FADE);
+        control.settle_sends();
     }
 }
 
@@ -501,6 +503,23 @@ mod tests {
         assert_eq!((status.text, status.bad), (t!("target.bus_fader", bus = name), false));
         pick_by(&mut one.kind, TargetMode::Bus, None);
         assert_eq!(control_target(&show, &one).unwrap(), format!("→ {name}"));
+    }
+
+    #[test]
+    fn a_fade_of_a_bus_drops_the_sends() {
+        let mut fade = fade(serde_json::json!("all")).kind;
+        if let CueKind::Volume(control) = &mut fade {
+            control.set_action(VolumeAction::FadeTo);
+            (control.sends, control.keep_level) = (vec![jq_show::BusSend::new("foyer")], true);
+        }
+        let left = |kind: &CueKind| match kind {
+            CueKind::Volume(control) => (control.sends.len(), control.keep_level),
+            _ => panic!(),
+        };
+        pick_by(&mut fade, TargetMode::Bus, Some("main"));
+        assert_eq!(left(&fade), (1, true));
+        pick_by(&mut fade, TargetMode::BusFader, Some("main"));
+        assert_eq!(left(&fade), (0, false));
     }
 
     #[test]

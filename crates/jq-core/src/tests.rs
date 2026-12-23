@@ -141,6 +141,8 @@ fn fade(number: &str, targets: Targets, action: VolumeAction, duration: Option<f
         volume_db: None,
         duration,
         curve: FadeCurve::LINEAR,
+        sends: Vec::new(),
+        keep_level: false,
     }));
     c.number = number.into();
     c

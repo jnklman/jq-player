@@ -58,7 +58,7 @@ pub(super) fn check_others(others: &OthersEffect) -> Result<(), Error> {
 
 /// Bus ids must be unique and not empty, names given, levels within their
 /// limits. The main bus (the default of new cues) stays, and a bus that a
-/// cue still goes to or acts on cannot go. What a show file edited by hand
+/// cue still goes to, fades sends to or acts on cannot go. What a show file edited by hand
 /// has beyond the limits (too many busses, a level) stays as it is until it
 /// is changed.
 pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
@@ -81,7 +81,11 @@ pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
     for cue in show.all() {
         // For its cues or its fader.
         let target = cue.kind.targets().and_then(Targets::bus);
-        let sends = cue.kind.busses().unwrap_or_default().iter().map(|send| send.bus.as_str());
+        let sends = match &cue.kind {
+            CueKind::Volume(volume) => volume.faded_sends(),
+            kind => kind.busses().unwrap_or_default(),
+        };
+        let sends = sends.iter().map(|send| send.bus.as_str());
         if let Some(id) = sends.chain(target).find(|id| !ids.contains(id)) {
             let bus = show.bus_name(id).to_owned();
             return Err(AppError::BusInUse { bus, cue: CueName::of(cue) }.into());

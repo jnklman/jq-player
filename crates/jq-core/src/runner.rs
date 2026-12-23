@@ -2753,6 +2753,8 @@ impl Runner {
                     volume_db: Some(db),
                     duration: Some(fade),
                     curve: FadeCurve::default(),
+                    sends: Vec::new(),
+                    keep_level: false,
                 };
                 self.apply_volume(&self.cue_hit(cue), &f, None, now, Duration::ZERO);
             }

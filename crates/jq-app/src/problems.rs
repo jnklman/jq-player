@@ -71,6 +71,9 @@ fn value_issue_text(issue: &ValueIssue) -> String {
         V::BusUnknown { bus } => t!("value.bus_unknown", bus = bus),
         V::BusBeyondLimit { bus, max } => t!("value.bus_beyond_limit", bus = bus, max = max),
         V::SendRange { bus, max, .. } => t!("value.send_range", bus = bus, max = max),
+        V::FadeBusUnknown { bus } => t!("value.fade_bus_unknown", bus = bus),
+        V::SendStepRange { bus, max } => t!("value.send_step_range", bus = bus, max = max),
+        V::FadesNothing => t!("value.fades_nothing"),
         V::BusRange { bus, min, max } => t!("value.bus_range", bus = bus, min = min, max = max),
         V::NextItemOnlyPlaylist => t!("value.next_item_only_playlist"),
     }
@@ -138,6 +141,9 @@ mod tests {
         assert!(negative.contains(&t!("check.field.pre_wait")), "{negative}");
         let pan = problem_text(&Problem::Value(ValueIssue::PanRange { item: Some(2) }));
         assert!(pan.contains('2'), "{pan}");
+        let step = ValueIssue::SendStepRange { bus: "Foyer".into(), max: 124.0 };
+        let step = problem_text(&Problem::Value(step));
+        assert!(step.contains("Foyer") && step.contains("124"), "{step}");
         let gone = problem_text(&Problem::Cue(CueProblem::TargetsDeleted { gone: 1, total: 3 }));
         assert!(gone.contains('3'), "{gone}");
         let (key, action) = (Chord::new("KeyF", "f"), ControlAction::FadeAll);

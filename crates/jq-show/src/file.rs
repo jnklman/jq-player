@@ -586,8 +586,19 @@ mod tests {
                 volume_db: Some(-12.0),
                 duration: None,
                 curve: FadeCurve::LINEAR,
+                sends: Vec::new(),
+                keep_level: false,
             })));
         }
+        show.cues.push(Cue::new(CueKind::Volume(VolumeCue {
+            targets: Targets::All(AllKeyword::All),
+            action: VolumeAction::FadeBy,
+            volume_db: None,
+            duration: Some(2.0),
+            curve: FadeCurve::LINEAR,
+            sends: vec![BusSend::new("foyer"), BusSend { bus: "main".into(), level_db: -6.0 }],
+            keep_level: true,
+        })));
         show.busses[0].level_db = -3.0;
         show.busses.push(Bus::new("foyer", "Foyer"));
         show.cues.push(Cue::new(CueKind::Sound(SoundCue {
@@ -862,6 +873,20 @@ mod tests {
                 &serde_json::json!([{ "bus": "foyer" }, { "bus": "main", "level_db": -120.0 }])
             )
         );
+
+        // What a volume cue fades only where it says more than the level.
+        let mut volume = CueKind::control(ControlKind::Volume, Targets::All(AllKeyword::All));
+        show.cues = vec![Cue::new(volume.clone())];
+        let CueKind::Volume(fade) = &mut volume else { unreachable!() };
+        fade.set_action(VolumeAction::FadeTo);
+        (fade.sends, fade.keep_level) = (vec![BusSend::new("foyer")], true);
+        show.cues.push(Cue::new(volume));
+        let file: serde_json::Value = serde_json::from_slice(&show_file_json(&show)).unwrap();
+        assert_eq!(keys(&file["cues"][0]), ["action", "id", "targets", "type"]);
+        assert_eq!(keys(&file["cues"][1]), ["action", "id", "keep_level", "sends", "targets", "type"]);
+        assert_eq!(file["cues"][1]["sends"], serde_json::json!([{ "bus": "foyer" }]));
+        let read = Show { version: VERSION, ..serde_json::from_value(file).unwrap() };
+        assert_eq!(read, show);
     }
 
     #[test]
@@ -918,6 +943,8 @@ mod tests {
             volume_db: Some(-55.0),
             duration: None,
             curve: FadeCurve::LINEAR,
+            sends: Vec::new(),
+            keep_level: false,
         }));
         let cues = vec![
             sound_at(4.0),
@@ -1170,6 +1197,7 @@ rate: curve duration rate relative targets transpose
 reset: duration targets
 scene: color disarmed flag follow hotkey id keep_loaded midi_trigger notes number others pre_wait preset release_trigger repeat script_ref second_trigger title type
 second_trigger: action exit
+sends: bus level_db
 show: busses cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others show_mode_locked soundboard stopwatches version
 sound: busses end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
@@ -1179,7 +1207,7 @@ stopwatches: countdown id name
 targets: bus bus_fader
 to: index kind secs
 vamps: end start
-volume: action curve duration targets volume_db
+volume: action curve duration keep_level sends targets volume_db
 wait: duration
 when: at of secs
 ";

@@ -413,6 +413,8 @@ mod tests {
                 volume_db: None,
                 duration: None,
                 curve: Default::default(),
+                sends: Vec::new(),
+                keep_level: false,
             }),
         );
         let wait = cue("2", "Wait", CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));

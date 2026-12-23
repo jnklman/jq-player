@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -157,8 +158,12 @@ impl Cue {
         match &mut self.kind {
             CueKind::Sound(s) => vec![(id, LevelOf::Cue, &mut s.volume_db)],
             CueKind::Playlist(p) => vec![(id, LevelOf::Cue, &mut p.volume_db)],
-            // A step is no level.
-            CueKind::Volume(f) if f.action == VolumeAction::FadeBy => Vec::new(),
+            // A step is no level, and one the cue does not fade to sets nothing.
+            CueKind::Volume(f)
+                if f.action == VolumeAction::FadeBy || !(f.fades_level() || f.fades_bus().is_some()) =>
+            {
+                Vec::new()
+            }
             CueKind::Volume(f) => {
                 let of = if f.fades_bus().is_some() { LevelOf::Bus } else { LevelOf::Cue };
                 f.volume_db.as_mut().map(|db| (id, of, db)).into_iter().collect()
@@ -172,8 +177,9 @@ impl Cue {
     /// [`LevelLimits::of_busses`] where a bus is faded) to it, those that
     /// differ from `before` (the cue as it was; `None` = all) in the level or
     /// what it is of: a volume read from a show file stays as it is (it plays
-    /// at the maximum) until it is changed. The same goes for its sends and
-    /// their range ([`BusSend::RANGE`]).
+    /// at the maximum) until it is changed. The same goes for its sends, or
+    /// those it fades, and their range ([`BusSend::RANGE`],
+    /// [`VolumeCue::send_range`]).
     pub fn cap_changed_levels(&mut self, before: Option<&Cue>, limits: LevelLimits) {
         let mut before_ = before.cloned();
         let old: HashMap<CueId, (LevelOf, f64)> =
@@ -1433,6 +1439,8 @@ impl CueKind {
                 volume_db: None,
                 duration: None,
                 curve: FadeCurve::default(),
+                sends: Vec::new(),
+                keep_level: false,
             }),
             ControlKind::Pan => CueKind::Pan(PanCue {
                 targets,
@@ -1530,10 +1538,14 @@ impl CueKind {
     }
 
     /// Replaces the fader of a bus as target by the cues on that bus where the cue cannot move a fader: only a volume
-    /// cue does, to a level or by a step ([`VolumeCue::fades_bus`]).
+    /// cue does, to a level or by a step ([`VolumeCue::fades_bus`]). One that does, or that fades out, fades no sends
+    /// ([`VolumeCue::settle_sends`]).
     pub(crate) fn settle_bus_fader(&mut self) {
-        if matches!(self, CueKind::Volume(volume) if volume.action != VolumeAction::FadeOut) {
-            return;
+        if let CueKind::Volume(volume) = self {
+            volume.settle_sends();
+            if volume.action != VolumeAction::FadeOut {
+                return;
+            }
         }
         if let Some(targets) = self.targets_mut()
             && let Targets::BusFader { bus_fader } = targets
@@ -1689,7 +1701,9 @@ pub struct Vamp {
 }
 
 /// Fades its targets to a level, by a step, or out and stops them; or the
-/// fader of a bus ([`Targets::BusFader`]) to a level or by a step.
+/// fader of a bus ([`Targets::BusFader`]) to a level or by a step. To a level
+/// or by a step it can also fade how loud its targets go to single busses,
+/// together with their own level or instead of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeCue {
     pub targets: Targets,
@@ -1704,16 +1718,32 @@ pub struct VolumeCue {
     pub duration: Option<f64>,
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub curve: FadeCurve,
+    /// The sends of its targets it fades, one for each bus: to this level for [`VolumeAction::FadeTo`], by this step
+    /// for [`VolumeAction::FadeBy`]. A target that does not go to a bus gets no send to it. What it fades is
+    /// [`VolumeCue::faded_sends`].
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub sends: Vec<BusSend>,
+    /// Leaves the targets' own level as it is, to fade only sends; `volume_db` says nothing then. Whether it fades
+    /// that level is [`VolumeCue::fades_level`].
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub keep_level: bool,
 }
 
 impl VolumeCue {
+    /// The largest step, dB, up or down: from the lowest minimum a show can have to the highest maximum
+    /// ([`LevelLimits::RANGE`]).
+    pub const STEP_DB: f64 = 124.0;
+
     /// Changes what it does. A level is no step, so neither is taken for the other; a step is done at once unless it
-    /// has a time, so that it can be repeated quickly. A bus's fader cannot be faded out and stopped: the cues on the
-    /// bus take its place then.
+    /// has a time, so that it can be repeated quickly. The sends start again like the level: at silence, or a step of
+    /// 0 dB. A bus's fader cannot be faded out and stopped: the cues on the bus take its place then. Fading out is of
+    /// the whole cue, so no sends are left.
     pub fn set_action(&mut self, action: VolumeAction) {
         let by = |action| action == VolumeAction::FadeBy;
         if by(action) != by(self.action) {
             self.volume_db = by(action).then_some(0.0);
+            let start = if by(action) { 0.0 } else { SILENCE_DB };
+            self.sends.iter_mut().for_each(|send| send.level_db = start);
             if by(action) {
                 self.duration = self.duration.or(Some(0.0));
             }
@@ -1723,6 +1753,40 @@ impl VolumeCue {
             && action == VolumeAction::FadeOut
         {
             self.targets = Targets::Bus { bus: std::mem::take(bus_fader) };
+        }
+        self.settle_sends();
+    }
+
+    /// Whether it can fade sends: to a level or by a step, and of cues, not the fader of a bus.
+    pub fn can_fade_sends(&self) -> bool {
+        self.action != VolumeAction::FadeOut && self.fades_bus().is_none()
+    }
+
+    /// Drops the sends and `keep_level` where it cannot fade sends ([`VolumeCue::can_fade_sends`]). To be called when
+    /// it gets the fader of a bus as target.
+    pub fn settle_sends(&mut self) {
+        if !self.can_fade_sends() {
+            self.sends.clear();
+            self.keep_level = false;
+        }
+    }
+
+    /// The sends of its targets that it fades, each to its level or by it as a step; none where it fades out or moves
+    /// the fader of a bus.
+    pub fn faded_sends(&self) -> &[BusSend] {
+        if self.can_fade_sends() { &self.sends } else { &[] }
+    }
+
+    /// Whether it fades its targets' own level, also out; not where it fades only sends or the fader of a bus.
+    pub fn fades_level(&self) -> bool {
+        self.fades_bus().is_none() && !(self.keep_level && self.can_fade_sends())
+    }
+
+    /// What the levels of its sends can be: [`BusSend::RANGE`], or a step up to [`VolumeCue::STEP_DB`] either way.
+    pub fn send_range(&self) -> RangeInclusive<f64> {
+        match self.action {
+            VolumeAction::FadeBy => -Self::STEP_DB..=Self::STEP_DB,
+            VolumeAction::FadeTo | VolumeAction::FadeOut => BusSend::RANGE,
         }
     }
 
@@ -2601,7 +2665,15 @@ mod tests {
             volume_db: Some(-6.0),
             duration: Some(4.0),
             curve: FadeCurve::LINEAR,
+            sends: vec![BusSend::new("foyer")],
+            keep_level: true,
         });
+        // Its sends are its own.
+        let back = volume.convert(ControlKind::Pan).unwrap().convert(ControlKind::Volume).unwrap();
+        for converted in [back, volume.convert(ControlKind::Volume).unwrap()] {
+            let CueKind::Volume(v) = converted else { panic!() };
+            assert_eq!((v.sends, v.keep_level, v.duration), (vec![], false, Some(4.0)));
+        }
         let Some(CueKind::Pan(p)) = volume.convert(ControlKind::Pan) else { panic!() };
         assert_eq!((p.targets, p.duration, p.curve), (Targets::Cues(vec![id]), 4.0, FadeCurve::LINEAR));
         let Some(CueKind::Reset(r)) = CueKind::Pan(PanCue {
@@ -2623,7 +2695,78 @@ mod tests {
 
     fn bus_fade(bus: &str, action: VolumeAction, volume_db: Option<f64>) -> VolumeCue {
         let targets = Targets::BusFader { bus_fader: bus.into() };
-        VolumeCue { targets, action, volume_db, duration: Some(3.0), curve: FadeCurve::default() }
+        VolumeCue {
+            targets,
+            action,
+            volume_db,
+            duration: Some(3.0),
+            curve: FadeCurve::default(),
+            sends: Vec::new(),
+            keep_level: false,
+        }
+    }
+
+    /// Fades only the send to the foyer.
+    fn send_fade(action: VolumeAction, level_db: f64) -> VolumeCue {
+        let sends = vec![BusSend { bus: "foyer".into(), level_db }];
+        let targets = Targets::All(AllKeyword::All);
+        VolumeCue { targets, sends, keep_level: true, ..bus_fade("", action, None) }
+    }
+
+    #[test]
+    fn the_sends_a_volume_cue_fades_start_again_with_its_level() {
+        let mut volume = send_fade(VolumeAction::FadeTo, -6.0);
+        let foyer = |level_db| [BusSend { bus: "foyer".into(), level_db }];
+        volume.set_action(VolumeAction::FadeTo);
+        assert_eq!((volume.faded_sends(), volume.fades_level()), (&foyer(-6.0)[..], false));
+        volume.set_action(VolumeAction::FadeBy);
+        assert_eq!((volume.faded_sends(), volume.fades_level()), (&foyer(0.0)[..], false));
+        volume.sends[0].level_db = 3.0;
+        volume.set_action(VolumeAction::FadeBy);
+        assert_eq!(volume.faded_sends(), foyer(3.0), "the same again changes nothing");
+        volume.set_action(VolumeAction::FadeTo);
+        assert_eq!((volume.faded_sends(), volume.fades_level()), (&foyer(SILENCE_DB)[..], false));
+        volume.set_action(VolumeAction::FadeOut);
+        assert_eq!((&volume.sends[..], volume.keep_level, volume.fades_level()), (&[][..], false, true));
+    }
+
+    #[test]
+    fn a_cue_that_fades_out_or_a_bus_has_no_sends() {
+        let out = send_fade(VolumeAction::FadeOut, -6.0);
+        let fader = Targets::BusFader { bus_fader: "main".into() };
+        let fader = VolumeCue { targets: fader, ..send_fade(VolumeAction::FadeTo, -6.0) };
+        assert!(out.faded_sends().is_empty() && out.fades_level());
+        assert!(fader.faded_sends().is_empty() && !fader.fades_level());
+
+        // What a file edited by hand has left over goes, in a group too.
+        let kept = send_fade(VolumeAction::FadeBy, -6.0);
+        let cue = |volume: &VolumeCue| Cue::new(CueKind::Volume(volume.clone()));
+        let inner = vec![cue(&out), cue(&fader), cue(&kept)];
+        let group = Cue::new(CueKind::Group(GroupCue { cues: inner, ..GroupCue::default() }));
+        let mut show = Show { cues: vec![cue(&fader), group], ..Show::default() };
+        show.settle_targets();
+        let volumes = show.all().into_iter().filter_map(|cue| match &cue.kind {
+            CueKind::Volume(volume) => Some(volume.clone()),
+            _ => None,
+        });
+        let none = |volume: VolumeCue| VolumeCue { sends: vec![], keep_level: false, ..volume };
+        let expected = [none(fader.clone()), none(out), none(fader), kept];
+        assert_eq!(volumes.collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn a_level_that_is_not_faded_is_none() {
+        let mut volume = send_fade(VolumeAction::FadeTo, 0.0);
+        volume.volume_db = Some(20.0);
+        let mut cue = Cue::new(CueKind::Volume(volume));
+        let before = cue.clone();
+        cue.cap_changed_levels(None, LevelLimits::default());
+        assert!(cue == before && cue.levels().is_empty());
+        // Once it is, it has to be in the limits.
+        let CueKind::Volume(volume) = &mut cue.kind else { unreachable!() };
+        volume.keep_level = false;
+        cue.cap_changed_levels(Some(&before), LevelLimits::default());
+        assert_eq!(cue.levels(), [(cue.id, 6.0)]);
     }
 
     #[test]

@@ -5850,6 +5850,21 @@ mod tests {
                 Err(AppError::BusInUse { bus: "Monitor".into(), cue: number("4") }.into())
             );
         }
+        // Or fades how loud others go to it, in a group too.
+        let all = Targets::All(jq_show::AllKeyword::All);
+        let mut fade = Cue::new(CueKind::control(ControlKind::Volume, all));
+        fade.number = "5".into();
+        let CueKind::Volume(volume) = &mut fade.kind else { unreachable!() };
+        volume.set_action(jq_show::VolumeAction::FadeTo);
+        volume.sends = vec![BusSend::new("mon")];
+        let group = Cue::new(CueKind::Group(GroupCue { cues: vec![fade.clone()], ..GroupCue::default() }));
+        for cue in [fade, group] {
+            let fading = Show { cues: vec![cue], ..show.clone() };
+            assert_eq!(
+                check_busses(&fading, &[bus("main", "Main")]),
+                Err(AppError::BusInUse { bus: "Monitor".into(), cue: number("5") }.into())
+            );
+        }
         assert!(check_busses(&show, &[bus("mon", "Monitor")]).is_err(), "main stays");
         assert!(check_busses(&show, &[bus("main", "A"), bus("main", "B")]).is_err(), "unique");
         assert!(check_busses(&show, &[bus("main", " ")]).is_err(), "named");
