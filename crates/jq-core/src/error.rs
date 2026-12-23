@@ -163,6 +163,8 @@ pub enum AppError {
         max: f64,
     },
     OthersDuck,
+    /// A value of a [`jq_show::DuckKey`] outside its range.
+    OthersKey,
     HotkeyMainOnly,
     // The soundboard
     /// Scenes and waits do nothing on a button.

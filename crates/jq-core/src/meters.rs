@@ -1,5 +1,7 @@
-//! The peaks of the busses and of the device's channels on their way from the engine to the frontend, by the bus and not
-//! by the engine's slot, which can go from one bus to another.
+//! The peaks of the busses, of the device's channels and of what cues duck by, on their way from the engine to the
+//! frontend, by the bus or cue and not by the engine's slot, which can go from one to another.
+
+use jq_show::CueId;
 
 /// What is metered.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -8,15 +10,20 @@ pub enum MeterOf {
     Bus(String),
     /// A channel of the audio device (from 1), as it goes out: behind the matrix, with the preview on it.
     Channel(usize),
+    /// A running cue that ducks the others only while it sounds: the level compared with its threshold
+    /// ([`jq_show::DuckKey`]), behind the low cut.
+    Key(CueId),
 }
 
-/// The loudest sample of each side (linear, 1 = full scale, can be above) since the last one; a channel has the same
-/// for both. What falls silent, or is gone, sends 0 once; while nothing comes the meter stays as it is.
+/// The loudest sample of each side (linear, 1 = full scale, can be above) since the last one; a channel and a key have the
+/// same for both. What falls silent, or is gone, sends 0 once; while nothing comes the meter stays as it is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LevelMeter {
     pub of: MeterOf,
     pub left: f32,
     pub right: f32,
+    /// Of a key: the cue lowers the others now, also while it is silent within the hold.
+    pub down: bool,
 }
 
 struct Meter {
@@ -27,12 +34,15 @@ struct Meter {
     silent: bool,
     /// What was taken last was a signal, so its end has to follow.
     shown: bool,
+    /// See [`LevelMeter::down`]; and as it was when taken last.
+    down: bool,
+    shown_down: bool,
 }
 
 impl Meter {
     /// Nothing more to say.
     fn is_over(&self) -> bool {
-        self.peak.is_none() && !self.shown
+        self.peak.is_none() && !self.shown && !self.down && !self.shown_down
     }
 }
 
@@ -42,19 +52,35 @@ impl Meter {
 pub struct Meters(Vec<Meter>);
 
 impl Meters {
-    /// A report of the engine. What is not taken yet keeps the louder of both; a signal's end is told after its peak.
+    /// A report of the engine of a bus or channel (see [`Meters::add_meter`]).
     pub fn add(&mut self, of: &MeterOf, [left, right]: [f32; 2]) {
+        self.add_meter(&LevelMeter { of: of.clone(), left, right, down: false });
+    }
+
+    /// A report. What is not taken yet keeps the louder of both; a signal's end is told after its peak.
+    pub fn add_meter(&mut self, LevelMeter { of, left, right, down }: &LevelMeter) {
+        let (left, right, down) = (*left, *right, *down);
         let known = self.0.iter().position(|meter| meter.of == *of);
         let sounds = left > 0.0 || right > 0.0;
         let meter = match known {
             Some(i) => &mut self.0[i],
-            None if !sounds => return,
+            None if !sounds && !down => return,
             None => {
-                self.0.push(Meter { of: of.clone(), peak: None, silent: false, shown: false });
+                self.0.push(Meter {
+                    of: of.clone(),
+                    peak: None,
+                    silent: false,
+                    shown: false,
+                    down: false,
+                    shown_down: false,
+                });
                 self.0.last_mut().expect("just added")
             }
         };
-        meter.silent = !sounds;
+        meter.down = down;
+        // Told once: a key stays down in silence for its hold.
+        let news = meter.peak.is_some() || meter.shown || meter.down != meter.shown_down;
+        meter.silent = !sounds && (meter.silent || news);
         if sounds {
             let [l, r] = meter.peak.unwrap_or_default();
             meter.peak = Some([l.max(left), r.max(right)]);
@@ -64,7 +90,7 @@ impl Meters {
     /// What `keep` refuses is gone: its meters go to 0.
     pub fn retain(&mut self, keep: impl Fn(&MeterOf) -> bool) {
         for meter in self.0.iter_mut().filter(|meter| !keep(&meter.of)) {
-            (meter.peak, meter.silent) = (None, true);
+            (meter.peak, meter.silent, meter.down) = (None, true, false);
         }
         self.0.retain(|meter| !meter.is_over());
     }
@@ -94,7 +120,8 @@ impl Meters {
                 }
                 None => continue,
             };
-            taken.push(LevelMeter { of: meter.of.clone(), left: peak[0], right: peak[1] });
+            meter.shown_down = meter.down;
+            taken.push(LevelMeter { of: meter.of.clone(), left: peak[0], right: peak[1], down: meter.down });
         }
         self.0.retain(|meter| !meter.is_over());
         taken
@@ -136,6 +163,28 @@ mod tests {
         meters.add(&a_bus("b"), [0.0, 0.7]);
         assert_eq!(taken(&mut meters), [of("b", 0.0, 0.7)]);
         assert!(!meters.is_due());
+    }
+
+    #[test]
+    fn a_key_stays_up_in_silence_while_it_is_down() {
+        let mut meters = Meters::default();
+        let key = MeterOf::Key(CueId::new());
+        let mut told = |peak: f32, down: bool| {
+            meters.add_meter(&LevelMeter { of: key.clone(), left: peak, right: peak, down });
+            let taken = meters.take().into_iter().map(|m| (m.left, m.down)).collect::<Vec<_>>();
+            (taken, meters.is_up())
+        };
+        assert_eq!(told(0.0, false), (vec![], false));
+        assert_eq!(told(0.5, false), (vec![(0.5, false)], true));
+        assert_eq!(told(0.5, true), (vec![(0.5, true)], true));
+        assert_eq!(told(0.0, true), (vec![(0.0, true)], true));
+        assert_eq!(told(0.0, true), (vec![], true), "told already");
+        assert_eq!(told(0.0, false), (vec![(0.0, false)], false));
+        // Gone while it is down.
+        assert_eq!(told(0.0, true).0, [(0.0, true)]);
+        meters.retain(|_| false);
+        assert_eq!(meters.take().iter().map(|m| (m.left, m.down)).collect::<Vec<_>>(), [(0.0, false)]);
+        assert!(!meters.is_up());
     }
 
     #[test]

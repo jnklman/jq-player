@@ -748,6 +748,7 @@ mod tests {
             effect: OthersAction::Duck,
             scope: OthersScope::Bus,
             curve: Some(drawn.clone()),
+            key: Some(DuckKey::default()),
             ..Default::default()
         });
         let curves = FadeCurves { fade_in: drawn, fade_out: FadeCurve::LINEAR };
@@ -1183,6 +1184,7 @@ goto: start target
 group: cues mode
 hotkey: alt code ctrl label shift
 items: fade_in file gain_db normalize_db parts
+key: attack hold hysteresis_db low_cut release threshold_db
 level_limits: max_db min_db
 link: color cue hotkey label midi_trigger
 load_at: cue secs start
@@ -1190,7 +1192,7 @@ messages: address args channel command cue device kind list program
 midi: messages
 midi_trigger: channel kind program
 osc: device messages
-others: curve duck_db effect fade scope
+others: curve duck_db effect fade key scope
 pan: curve duration pan relative targets
 parts: fade fade_before from gain_db silence times to
 pause: action targets

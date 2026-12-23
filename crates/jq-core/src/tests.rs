@@ -8,6 +8,7 @@ use jq_show::*;
 use crate::*;
 
 mod busses;
+mod ducking;
 
 const RATE: u32 = 1000;
 
@@ -35,6 +36,12 @@ impl MediaLoader for FakeLoader {
             return Err("nicht gefunden".into());
         }
         assert!(!name.starts_with("panic"), "a decoder bug");
+        if name.starts_with("speech") {
+            // A second of sound, one of silence, and so on for ten.
+            let samples =
+                (0..10 * RATE as usize).flat_map(|i| [if i / 1000 % 2 == 0 { 0.5 } else { 0.0 }; 2]);
+            return Ok(AudioBuffer::from_interleaved_stereo(rate, samples.collect()));
+        }
         if name.starts_with("stream") {
             // Two chunks, only the first loaded (no reader thread).
             let data = Arc::new(jq_engine::stream::StreamData::new(2 * jq_engine::stream::CHUNK_FRAMES));
@@ -3457,11 +3464,13 @@ fn ducking_lowers_the_others_strongest_wins_and_comes_back() {
     rig.run(100);
     assert!((level_of(&rig, "1") + 12.0).abs() < 0.1, "strongest wins");
     assert!((level_of(&rig, "2") + 12.0).abs() < 0.1, "2 runs, so 3 ducks it too");
+    assert!(level_of(&rig, "3").abs() < 0.1, "but not the other way round");
     rig.act(Action::Go);
     rig.run(100);
-    assert!(level_of(&rig, "4").abs() < 0.1, "a cue started later is not ducked");
+    assert!((level_of(&rig, "4") + 12.0).abs() < 0.1, "a cue started later is ducked as well");
     rig.run(300);
     assert!((level_of(&rig, "1") + 6.0).abs() < 0.1, "3 ended: back to 2's duck");
+    assert!((level_of(&rig, "4") + 6.0).abs() < 0.1);
     rig.run(700);
     assert!(level_of(&rig, "1").abs() < 0.1, "all ducks ended");
 }

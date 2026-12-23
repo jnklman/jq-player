@@ -1137,6 +1137,17 @@ fn duck_lowers_on_top_of_fades_and_trim() {
 }
 
 #[test]
+fn a_voice_starts_at_its_duck() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(1000, 1.0));
+    p.duck = 0.25;
+    let id = ctl.play(p).unwrap();
+    assert!(all_close(&left(&mut mix, 10), |_| 0.25));
+    ctl.set_duck(id, 1.0, Duration::ZERO, Curve::LINEAR).unwrap();
+    assert!(all_close(&left(&mut mix, 10), |_| 1.0));
+}
+
+#[test]
 fn duck_in_db_s_curve_eases_into_its_level() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(1000, 1.0))).unwrap();

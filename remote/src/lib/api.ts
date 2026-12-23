@@ -626,6 +626,7 @@ export type CommandError =
   | { kind: 'goto_top_level' }
   | { kind: 'others_fade'; max: number }
   | { kind: 'others_duck' }
+  | { kind: 'others_key' }
   | { kind: 'hotkey_main_only' }
   // The soundboard
   | { kind: 'not_on_board' }

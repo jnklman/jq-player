@@ -13,14 +13,15 @@ use jq_engine::{
 use jq_i18n::Detail;
 use jq_show::{
     BoardAction, BoardButton, BusSend, ButtonContent, Cue, CueId, CueKind, ExitLoop, ExitMode, FadeCurve,
-    FadeDomain, FadeShape, FollowWhen, GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope, PageId,
+    FadeDomain, FadeShape, FollowWhen, GoToCue, GroupMode, LoopLevel, OthersAction, OthersEffect, PageId,
     PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed,
     StartFade, StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
-    VolumeCue, sends_to, share_bus,
+    VolumeCue, sends_to,
 };
 use serde::Serialize;
 
 use crate::busses::{LiveSend, Slots, send_gain};
+use crate::ducks::{Duck, Ducked, Ducks, Lowering, Reach, Way as DuckWay};
 use crate::faders::{self, BusLog, Done, Faders, Step};
 use crate::forward::{VirtualEngine, Voices};
 use crate::loader::{BufferCache, Hold, MediaLoader};
@@ -78,6 +79,9 @@ const CATCH_UP_TIMERS: usize = 64;
 /// Longest the busses wait for the voices a show reset stops before they go back to their saved levels: a muted one
 /// opened earlier would let the end of a cue through.
 const RESET_WAIT: Duration = Duration::from_millis(100);
+/// Commands the engine's queue keeps room for when the ducks of many voices change at once, so that the cues started
+/// meanwhile play; the rest of the voices is told by the next tick.
+const ROOM_KEPT: usize = 512;
 /// GOs whose first cue is remembered for [`FollowState::root`].
 const ROOTS_KEPT: usize = 64;
 
@@ -111,7 +115,7 @@ impl Aside {
             timers: std::mem::take(&mut r.timers),
             fading: std::mem::take(&mut r.fading),
             group_follows: std::mem::take(&mut r.group_follows),
-            ducks: std::mem::take(&mut r.ducks),
+            ducks: r.ducks.set_aside(),
             faders: std::mem::take(&mut r.faders),
             orders: std::mem::take(&mut r.orders),
             notices: std::mem::take(&mut r.notices),
@@ -124,15 +128,9 @@ impl Aside {
 
     /// Back as it was.
     fn put_back(self, r: &mut Runner) {
-        (r.active, r.timers, r.fading, r.group_follows, r.ducks, r.orders, r.notices) = (
-            self.active,
-            self.timers,
-            self.fading,
-            self.group_follows,
-            self.ducks,
-            self.orders,
-            self.notices,
-        );
+        (r.active, r.timers, r.fading, r.group_follows, r.orders, r.notices) =
+            (self.active, self.timers, self.fading, self.group_follows, self.orders, self.notices);
+        r.ducks.put_back(self.ducks);
         r.faders = self.faders;
         (r.playhead, r.last_list_go, r.repeat_done, r.endless) =
             (self.playhead, self.last_list_go, self.repeat_done, self.endless);
@@ -164,15 +162,15 @@ impl Aside {
         for f in &mut self.group_follows {
             f.last += by;
         }
+        self.ducks.iter_mut().for_each(|duck| duck.shift(by));
     }
 
-    /// Added to what runs; the playhead where the fast-forward left it (a go-to cue may have moved it).
+    /// Added to what runs (the ducks were before, see [`Runner::hand_over`]); the playhead where the fast-forward left it (a go-to cue may have moved it).
     fn join(self, r: &mut Runner) {
         r.active.extend(self.active);
         r.timers.extend(self.timers);
         r.fading.extend(self.fading);
         r.group_follows.extend(self.group_follows);
-        r.ducks.extend(self.ducks);
         r.orders.extend(self.orders);
         r.playhead = self.playhead;
         r.repeat_done = 0;
@@ -240,7 +238,6 @@ impl RepeatSkip {
 /// [`Runner::hand_over`]): target and output frames (rate also pitch), and the curve.
 #[derive(Clone, Copy, Debug)]
 enum PendingMove {
-    Duck(f32, u32, Curve),
     Pan(f32, u32, Curve),
     Speed(f32, f32, u32, Curve),
 }
@@ -248,7 +245,6 @@ enum PendingMove {
 impl PendingMove {
     fn send(self, voice: VoiceId, engine: &mut Controller) {
         let _ = match self {
-            Self::Duck(to, frames, curve) => engine.set_duck(voice, to, frames_to(frames, engine), curve),
             Self::Pan(to, frames, curve) => engine.pan_to(voice, to, frames_to(frames, engine), curve),
             Self::Speed(rate, pitch, frames, curve) => {
                 engine.speed_to(voice, rate, pitch, frames_to(frames, engine), curve)
@@ -965,6 +961,8 @@ struct Active {
     /// Fading out as one of the others of an exclusive cue, which the next
     /// one leaves alone.
     excluded: bool,
+    /// What the engine was told of how others duck it, and it them.
+    ducked: Ducked,
 }
 
 /// Time left of a fade-out to a stop, or of the move of a send; it stands
@@ -1063,6 +1061,11 @@ impl Active {
             (!d.is_zero() && self.paused_at.is_none()).then_some(FadeLeft { left: d, since: Some(now) });
     }
 
+    /// Told to end at once: only the short blend of that is still heard.
+    fn is_cut_off(&self) -> bool {
+        self.stopping && self.fade_left.is_none() && !self.continues
+    }
+
     /// The fade-out to a stop is broken off: the voice plays on.
     fn keep(&mut self) {
         (self.stopping, self.fade_left, self.excluded) = (false, None, false);
@@ -1144,18 +1147,6 @@ pub(crate) fn curve_from(curve: &FadeCurve, min_db: f64) -> Curve {
         FadeDomain::Decibel => Curve::decibel(floor, shape),
         FadeDomain::Fader => Curve::fader(floor, shape),
     }
-}
-
-/// Another cue lowered by a starting one (ducking), while that one runs.
-struct Duck {
-    by: CueId,
-    gain: f32,
-    /// Seconds of the duck and of its return.
-    fade: f64,
-    /// Of its return.
-    back: Curve,
-    /// Cues running when it started; they drop out once they end.
-    targets: Vec<CueId>,
 }
 
 /// Where a start cue starts a sound cue instead of its start position, and
@@ -1313,7 +1304,7 @@ pub struct Runner {
     midi_out: Option<Box<dyn MidiSink>>,
     /// Groups with auto-follow, until nothing in the group runs.
     group_follows: Vec<GroupFollow>,
-    ducks: Vec<Duck>,
+    ducks: Ducks,
     /// Last GO number handed out (see [`Active::go`]).
     last_go_id: u64,
     /// Files still being copied into the media folder; not loaded until done.
@@ -1428,7 +1419,7 @@ impl Runner {
             osc_out: None,
             midi_out: None,
             group_follows: Vec::new(),
-            ducks: Vec::new(),
+            ducks: Ducks::default(),
             last_go_id: 0,
             importing: HashSet::new(),
             last_go: None,
@@ -1470,6 +1461,7 @@ impl Runner {
     /// Replaces the show after an edit; the playhead stays on its cue.
     pub fn set_show(&mut self, show: Show) {
         let current = self.playhead_cue();
+        let ducked = self.ducking_cues();
         self.faders.follow_edit(&self.show, &show);
         self.show = show;
         let watches = &self.show.stopwatches;
@@ -1488,6 +1480,7 @@ impl Runner {
         self.arm();
         self.sync_busses();
         self.apply_live_edits();
+        self.follow_duck_edits(&ducked);
     }
 
     /// Brings the engine's busses and matrix in line with the show and the settings; only what changed is sent (see
@@ -1500,16 +1493,22 @@ impl Runner {
         let (show, faders, settings) = (&self.show, &self.faders, &self.settings);
         let synced = self.slots.sync(show, faders, settings, &mut self.engine, self.now, in_use);
         self.faders.changed = false;
-        let slots = &self.slots;
-        self.meters.retain(|of| match of {
-            MeterOf::Bus(bus) => slots.has(bus),
-            MeterOf::Channel(_) => true,
-        });
+        self.end_gone_meters();
         if let Err(e) = synced
             && !known
         {
             self.notices.push(Notice::EngineFailed { error: e.detail() });
         }
+    }
+
+    /// The meters of what is gone go to 0.
+    fn end_gone_meters(&mut self) {
+        let (slots, ducks) = (&self.slots, &self.ducks);
+        self.meters.retain(|of| match of {
+            MeterOf::Bus(bus) => slots.has(bus),
+            MeterOf::Channel(_) => true,
+            MeterOf::Key(cue) => ducks.listens_to(*cue),
+        });
     }
 
     /// Tells the engine of faders and mutes moved since the last tick, before something else is done: a cue started
@@ -1694,7 +1693,7 @@ impl Runner {
         self.meters.is_due()
     }
 
-    /// The peaks of the busses and channels since the last call, the loudest of each. Of one that fell silent meanwhile the next
+    /// The peaks of the busses, channels and keys since the last call, the loudest of each. Of one that fell silent meanwhile the next
     /// call gives the 0.
     pub fn take_meters(&mut self) -> Vec<LevelMeter> {
         self.meters.take()
@@ -1963,18 +1962,20 @@ impl Runner {
     /// cue as given here. Cues linked with it follow as well. Returns false
     /// if there is no such cue.
     pub fn live_edit(&mut self, mut cue: Cue) -> bool {
+        let ducked = self.ducking_cues();
         let Some(c) = self.show.cue_mut(cue.id) else { return false };
         cue.link = c.link;
         let id = cue.id;
         *c = cue;
         self.show.spread_link(id);
         self.apply_live_edits();
+        self.follow_duck_edits(&ducked);
         true
     }
 
     /// Lets running sound and playlist cues follow edits to their volume,
-    /// normalization, pan, speed and busses, so levels can be set while listening. Other fields
-    /// apply on the next GO.
+    /// normalization, pan, speed and busses, so levels can be set while listening (ducking as well, see
+    /// [`Runner::follow_duck_edits`]). Other fields apply on the next GO.
     fn apply_live_edits(&mut self) {
         let mut trims = Vec::new();
         let mut pans = Vec::new();
@@ -2300,18 +2301,15 @@ impl Runner {
         self.flush_busses();
         match action {
             Action::Go => self.go(now),
-            Action::StopAll => {
-                self.cancel_all();
-                self.send(|e| e.stop_all());
-            }
+            Action::StopAll => self.stop_all(),
             Action::FadeAll => self.fade_all(self.settings.fade_all, now),
             Action::Panic => {
-                self.cancel_all();
                 let fade = secs(self.settings.panic_fade);
                 if fade.is_zero() || self.panic_until.is_some_and(|until| now < until) {
                     self.panic_until = None;
-                    self.send(|e| e.stop_all());
+                    self.stop_all();
                 } else {
+                    self.cancel_all();
                     self.panic_until = Some(now + fade);
                     self.active.iter_mut().for_each(|a| a.fade_to_stop(fade, now));
                     let c = self.curve(&self.settings.panic_curve);
@@ -2320,8 +2318,7 @@ impl Runner {
             }
             Action::Oops => self.oops(now),
             Action::ResetShow => {
-                self.cancel_all();
-                self.send(|e| e.stop_all());
+                self.stop_all();
                 (self.panic_until, self.last_list_go, self.oops_until) = (None, None, None);
                 self.oops_faded.clear();
                 self.stopwatches.clear();
@@ -2633,6 +2630,11 @@ impl Runner {
     /// running (`played`), after what runs already.
     fn hand_over(&mut self, virtual_engine: VirtualEngine, mut played: Aside, start: bool) {
         let mut voices = HashMap::new();
+        // Before the voices, which feed the ducks and obey them, those of what runs already too, from the first frame.
+        for duck in std::mem::take(&mut played.ducks) {
+            let way = self.ducks.join(duck, !start, self.now);
+            self.sync_ducks(way);
+        }
         for h in virtual_engine.hand_over() {
             let Ok((file, _)) = self.cache.get_now(&h.file) else { continue };
             let mut p = h.params;
@@ -2642,15 +2644,15 @@ impl Runner {
             p.wait_frames = self.engine.frames(START_WAIT) as usize;
             let loading = !ready_at(&p.buffer, p.start);
             let (frame, paused) = (p.start, p.paused);
+            let of = played.active.iter().find(|a| a.voice == h.id);
+            let ducked =
+                of.map_or(Ducked::default(), |a| self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked));
+            (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
             let Ok(voice) = self.engine.play(p) else { continue };
             let engine = &mut self.engine;
             let _ = engine.set_envelope(voice, h.envelope, h.stop);
             let _ = engine.hold_fade(voice, h.envelope_held);
             let _ = engine.set_trim(voice, h.trim);
-            let (duck, duck_to, duck_curve) = h.duck;
-            if duck < 1.0 || duck_to.is_some() {
-                let _ = engine.set_duck(voice, duck, Duration::ZERO, duck_curve);
-            }
             let _ = engine.hold_pan(voice, h.pan_held);
             let _ = engine.hold_speed(voice, h.speed_held);
             // On their own ways, a paused voice's too: the engine knows where they go, as the runner does, so an edit
@@ -2663,10 +2665,8 @@ impl Runner {
                 let _ = engine.exit_loop(voice, *exit, false, h.stop_on_exit);
             }
             // The rest of its other moves; a paused voice would take them at once, so it gets them when it is resumed.
-            let moves = (duck_to.map(|(to, frames)| PendingMove::Duck(to, frames, duck_curve)))
-                .into_iter()
-                .chain(h.pan.map(|((pan, frames), curve)| PendingMove::Pan(pan, frames, curve)))
-                .chain(
+            let moves =
+                (h.pan.map(|((pan, frames), curve)| PendingMove::Pan(pan, frames, curve))).into_iter().chain(
                     h.speed
                         .map(|(rate, pitch, frames, curve)| PendingMove::Speed(rate, pitch, frames, curve)),
                 );
@@ -2677,6 +2677,7 @@ impl Runner {
             }
             if let Some(a) = played.active.iter_mut().find(|a| a.voice == h.id) {
                 (a.voice, a.frame, a.loading, a.pass, a.frame_at) = (voice, frame, loading, h.pass, None);
+                a.ducked = ducked;
             }
             voices.insert(h.id, voice);
         }
@@ -2706,12 +2707,11 @@ impl Runner {
         self.pending_moves = kept;
         for (voice, m) in due {
             let ramp = match m {
-                PendingMove::Duck(..) => None,
-                PendingMove::Pan(..) => Some(Held::Pan),
-                PendingMove::Speed(..) => Some(Held::Speed),
+                PendingMove::Pan(..) => Held::Pan,
+                PendingMove::Speed(..) => Held::Speed,
             };
             let moves = self.fading.iter().flat_map(|f| &f.moves);
-            if ramp.is_none_or(|ramp| moves.filter(|m| m.voice == voice && m.ramp == ramp).any(|m| !m.over)) {
+            if moves.filter(|m| m.voice == voice && m.ramp == ramp).any(|m| !m.over) {
                 m.send(voice, &mut self.engine);
             }
         }
@@ -2744,19 +2744,20 @@ impl Runner {
     }
 
     /// A start at a time: what the cues a fast-forward fired (`fired`, with when) do to the cues that ran already
-    /// (their effect on the others; volume, pan, rate and reset cues, stops, pauses, jumps and loop exits on them),
-    /// done to these now as far as it would have come by now: a fade over by now is done at once, one part-way takes
-    /// the rest of its time. As part of the GO `go`; the chains of the cues on the way are the fast-forward's.
+    /// (fading out the others; volume, pan, rate and reset cues, stops, pauses, jumps and loop exits on them), done to
+    /// these now as far as it would have come by now: a fade over by now is done at once, one part-way takes the rest
+    /// of its time. As part of the GO `go`; the chains of the cues on the way are the fast-forward's, as are the ducks,
+    /// of which [`Runner::hand_over`] brings those that last.
     fn replay_on_live(&mut self, fired: &[(CueId, Instant)], go: u64, now: Instant) {
         for &(id, at) in fired {
             let Some(cue) = self.show.cue(id).cloned() else { continue };
             let late = now.saturating_duration_since(at);
             let left = |d: f64| (d - late.as_secs_f64()).max(0.0);
-            let top = self.show.index_of(id).is_some();
-            if let Some(mut effect) = cue.others.clone().or_else(|| top.then(|| self.show.exclusive.effect()))
-            {
+            if let Some(mut effect) = self.effect_on_others(&cue) {
                 effect.fade = left(effect.fade);
-                self.affect_others(&Cue { others: Some(effect), ..cue.clone() }, now, go);
+                if effect.effect == OthersAction::FadeOut {
+                    self.fade_others(&cue, &effect, now, go);
+                }
             }
             match &cue.kind {
                 // See `play_bus_log`.
@@ -2880,6 +2881,7 @@ impl Runner {
         self.timers.retain(|t| t.go != go);
         self.end_fadings(|f| f.go == go);
         self.group_follows.retain(|f| f.go != go);
+        self.end_ducks();
     }
 
     /// Takes out the running cues that move something or wait; the busses and sends they fade stay where they are.
@@ -3085,9 +3087,10 @@ impl Runner {
                 }
             }
         }
-        // The busses first: what plays on finds them where they should be.
+        // The busses first: what plays on finds them where they should be. So do those a load ducks from now on.
         if !pause {
             self.release_held_effects(now);
+            self.release_held_ducks();
         }
         self.hold_busses();
         for &v in &voices {
@@ -3206,9 +3209,7 @@ impl Runner {
         for v in voices {
             self.send(|e| e.stop(v));
         }
-        let (ended, kept) = std::mem::take(&mut self.ducks).into_iter().partition(|d| ids.contains(&d.by));
-        self.ducks = kept;
-        self.unduck(ended);
+        self.end_ducks_of(|duck| ids.contains(&duck.by));
     }
 
     /// Processes engine events and due timers. Call regularly (every few ms).
@@ -3288,8 +3289,13 @@ impl Runner {
                     self.meters.add(&MeterOf::Channel(channel + 1), [peak; 2]);
                 }
                 Event::BusFrozen { slot, gain } => self.bus_frozen(slot, gain),
-                // (Nothing takes a duck slot into use yet.)
-                Event::DuckLevel { .. } | Event::DuckFree { .. } => {}
+                Event::DuckLevel { slot, level, down } => {
+                    if let Some(cue) = self.ducks.cue_of(slot) {
+                        let of = MeterOf::Key(cue);
+                        self.meters.add_meter(&LevelMeter { of, left: level, right: level, down });
+                    }
+                }
+                Event::DuckFree { slot } => self.duck_slot_free(slot),
                 Event::NoStretcher(v) => {
                     if let Some(cue) =
                         self.active.iter().find(|a| a.voice == v).and_then(|a| self.show.cue(a.cue))
@@ -3411,6 +3417,9 @@ impl Runner {
             self.start_next(f.group, f.next, caught_up_to(f.last, now), now, f.go);
         }
         self.end_ducks();
+        if self.ducks.behind {
+            self.sync_ducks(DuckWay::SMOOTH);
+        }
         if !self.pending_moves.is_empty() {
             let active = &self.active;
             self.pending_moves.retain(|(v, _)| active.iter().any(|a| a.voice == *v));
@@ -3462,42 +3471,171 @@ impl Runner {
         self.trigger(e.next, now, false, e.go);
     }
 
-    /// Ducks whose cue no longer runs end; cues that ended leave them.
+    /// Ducks whose cue no longer runs end.
     fn end_ducks(&mut self) {
         if self.ducks.is_empty() {
             return;
         }
-        let mut ended = Vec::new();
-        for mut d in std::mem::take(&mut self.ducks) {
-            d.targets.retain(|c| self.is_running(*c));
-            if self.is_running_tree(d.by) && !d.targets.is_empty() {
-                self.ducks.push(d);
-            } else {
-                ended.push(d);
-            }
-        }
-        self.unduck(ended);
+        let (active, timers, fading, follows) =
+            (&self.active, &self.timers, &self.fading, &self.group_follows);
+        let over: Vec<CueId> = (self.ducks.iter())
+            .filter(|duck| !still_ducks(duck.by, duck.tree(), active, timers, fading, follows))
+            .map(|duck| duck.by)
+            .collect();
+        self.end_ducks_of(|duck| over.contains(&duck.by));
     }
 
-    /// Brings the targets of ended ducks back over each duck's fade, to
-    /// what the remaining ducks still ask for.
-    fn unduck(&mut self, ended: Vec<Duck>) {
-        for d in ended {
-            let voices: Vec<(VoiceId, f32)> = self
-                .active
-                .iter()
-                .filter(|a| d.targets.contains(&a.cue))
-                .map(|a| (a.voice, self.duck_gain(a.cue)))
-                .collect();
-            for (v, gain) in voices {
-                self.send(|e| e.set_duck(v, gain, secs(d.fade), d.back));
+    /// Ends the ducks of cues just cut off, so what the same chain starts next is not ducked by them any more. Not one
+    /// whose cue is only starting: what it plays is still to come, or what cuts something off (`by`) is inside it.
+    fn end_cut_ducks(&mut self, by: Option<CueId>) {
+        if self.ducks.is_empty() {
+            return;
+        }
+        let (active, timers, fading, follows) =
+            (&self.active, &self.timers, &self.fading, &self.group_follows);
+        let cut = |duck: &&Duck| {
+            let tree = duck.tree();
+            by.is_none_or(|by| !tree.contains(&by))
+                && active.iter().any(|a| tree.contains(&a.cue))
+                && !still_ducks(duck.by, tree, active, timers, fading, follows)
+        };
+        let over: Vec<CueId> = self.ducks.iter().filter(cut).map(|duck| duck.by).collect();
+        self.end_ducks_of(|duck| over.contains(&duck.by));
+    }
+
+    /// Ends these ducks; what they lowered comes back over each one's time, to what the remaining ones ask for.
+    fn end_ducks_of(&mut self, which: impl Fn(&Duck) -> bool) {
+        let ended: Vec<CueId> = self.ducks.iter().filter(|duck| which(duck)).map(|duck| duck.by).collect();
+        if ended.is_empty() {
+            return;
+        }
+        for by in ended {
+            if let Some(way) = self.ducks.end(by) {
+                self.sync_ducks(way);
             }
+        }
+        self.end_gone_meters();
+    }
+
+    /// Brings the engine in line with the ducks there are; only what differs from what it was told is sent. A voice
+    /// whose own duck changes moves by `way`.
+    fn sync_ducks(&mut self, way: DuckWay) {
+        // Nothing in a fast-forward ducks anything else in it.
+        if self.forward.is_some() {
+            return;
+        }
+        let known = std::mem::take(&mut self.ducks.behind);
+        let mut failed = self.ducks.slots.tell(&mut self.engine).err();
+        let mut waits = false;
+        for a in &mut self.active {
+            let wanted = self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked);
+            if wanted != a.ducked && self.engine.room() < ROOM_KEPT {
+                waits = true;
+                break;
+            }
+            if wanted.gain != a.ducked.gain {
+                match self.engine.set_duck(a.voice, wanted.gain, way.time, way.curve) {
+                    Ok(()) => a.ducked.gain = wanted.gain,
+                    Err(e) => failed = Some(e),
+                }
+            }
+            if (wanted.feeds, wanted.obeys) != (a.ducked.feeds, a.ducked.obeys) {
+                match self.engine.set_duck_links(a.voice, wanted.feeds, wanted.obeys) {
+                    Ok(()) => a.ducked = Ducked { gain: a.ducked.gain, ..wanted },
+                    Err(e) => failed = Some(e),
+                }
+            }
+        }
+        // Told once; [`Runner::tick`] tries again.
+        self.ducks.behind = waits || failed.is_some();
+        if let Some(e) = failed.filter(|_| !known) {
+            self.notices.push(Notice::EngineFailed { error: e.detail() });
         }
     }
 
-    /// The strongest lowering on cue `id` (linear; 1 = none).
-    fn duck_gain(&self, id: CueId) -> f32 {
-        self.ducks.iter().filter(|d| d.targets.contains(&id)).map(|d| d.gain).fold(1.0, f32::min)
+    /// The engine has a duck slot free again.
+    fn duck_slot_free(&mut self, slot: usize) {
+        // (It has already taken it out of the voices' links.)
+        for a in &mut self.active {
+            a.ducked.feeds &= !(1 << slot);
+            a.ducked.obeys &= !(1 << slot);
+        }
+        if let Some(way) = self.ducks.free(slot) {
+            self.sync_ducks(way);
+        }
+    }
+
+    /// How a cue with this effect ducks the others, if it does.
+    fn lowering(&self, effect: &OthersEffect) -> Option<Lowering> {
+        Lowering::of(effect, |curve| self.curve(curve), |time| self.engine.frames(time))
+    }
+
+    /// The cues of the show that duck the others.
+    fn ducking_cues(&self) -> HashSet<CueId> {
+        let ducks = |cue: &&Cue| {
+            cue.others.as_ref().is_some_and(|others| others.effect == OthersAction::Duck)
+                && !cue.media_files().is_empty()
+        };
+        self.show.all().into_iter().filter(ducks).map(|cue| cue.id).collect()
+    }
+
+    /// The ducks of the running cues follow edits, so threshold, reduction and times can be set by ear: one switched on
+    /// (`before`: the cues that ducked before the edit) begins, one switched off ends. That of a deleted cue goes on.
+    fn follow_duck_edits(&mut self, before: &HashSet<CueId>) {
+        let after = self.ducking_cues();
+        let running: Vec<CueId> = self.ducks.iter().map(|duck| duck.by).collect();
+        let (show, gone) = (&self.show, |id| !after.contains(&id));
+        let off: Vec<CueId> =
+            running.iter().copied().filter(|id| gone(*id) && show.cue(*id).is_some()).collect();
+        self.end_ducks_of(|duck| off.contains(&duck.by));
+        let now = self.now;
+        for id in after {
+            let Some(cue) = self.show.cue(id) else { continue };
+            let Some(effect) = &cue.others else { continue };
+            let Some(lowers) = self.lowering(effect) else { continue };
+            let reach = Reach::of(&self.show, cue, effect.scope);
+            if running.contains(&id) {
+                if let Some(way) = self.ducks.change(reach, lowers) {
+                    self.sync_ducks(way);
+                }
+            } else if !before.contains(&id)
+                && let Some(go) = self.go_running(id, reach.tree())
+            {
+                let held = self.loaded.is_some_and(|(loaded, _)| loaded == go) && !self.go_plays(go);
+                let way = self.ducks.start(reach, lowers, go, held, now, true);
+                self.sync_ducks(way);
+            }
+        }
+        if !running.is_empty() {
+            // Those keys that are gone, and what other busses, scopes and reductions make of the rest.
+            self.end_gone_meters();
+            self.sync_ducks(DuckWay::SMOOTH);
+        }
+    }
+
+    /// The last GO that started something of the running cue `id`, with `tree` inside it; none if it does not run or
+    /// waits to start.
+    fn go_running(&self, id: CueId, tree: &HashSet<CueId>) -> Option<u64> {
+        let waits = |t: &Timer| t.cue == id && matches!(t.kind, TimerKind::Fire { .. });
+        if self.timers.iter().any(waits)
+            || !still_ducks(id, tree, &self.active, &self.timers, &self.fading, &self.group_follows)
+        {
+            return None;
+        }
+        (self.active.iter().filter(|a| tree.contains(&a.cue)).map(|a| a.go))
+            .chain(self.timers.iter().filter(|t| tree.contains(&t.cue)).map(|t| t.go))
+            .chain(self.fading.iter().filter(|f| tree.contains(&f.cue)).map(|f| f.go))
+            .chain(self.group_follows.iter().filter(|f| f.group == id).map(|f| f.go))
+            .max()
+    }
+
+    /// What a load holds ducks the others once it plays (whatever played it on).
+    fn release_held_ducks(&mut self) {
+        let held: HashSet<u64> = self.ducks.iter().filter(|duck| duck.held).map(|duck| duck.go).collect();
+        let playing: HashSet<u64> = held.into_iter().filter(|go| self.go_plays(*go)).collect();
+        while let Some(way) = self.ducks.release_held(|go| playing.contains(&go)) {
+            self.sync_ducks(way);
+        }
     }
 
     /// Seconds a voice has played (pauses left out).
@@ -4364,97 +4502,58 @@ impl Runner {
         self.goto_depth -= 1;
     }
 
-    /// Applies a starting cue's effect on the others: the cues running from
-    /// another GO, outside its own tree (sharing a bus with it or the soundboard only, if so set).
-    /// The show's setting stands in only for top-level cues; a group's
-    /// cues act on the others by a setting of their own.
-    fn affect_others(&mut self, cue: &Cue, now: Instant, go: u64) {
+    /// What cue `cue` does to the others when it starts. The show's setting stands in only for top-level cues; a
+    /// group's cues act on the others by a setting of their own.
+    fn effect_on_others(&self, cue: &Cue) -> Option<OthersEffect> {
         let top = self.show.index_of(cue.id).is_some();
-        let Some(effect) = cue.others.clone().or_else(|| top.then(|| self.show.exclusive.effect())) else {
-            return;
-        };
-        if effect.effect == OthersAction::None || cue.media_files().is_empty() {
-            return;
+        let effect = cue.others.clone().or_else(|| top.then(|| self.show.exclusive.effect()))?;
+        (effect.effect != OthersAction::None && !cue.media_files().is_empty()).then_some(effect)
+    }
+
+    /// Applies a starting cue's effect on the others: the cues of another GO, outside its own tree (sharing a bus with
+    /// it or the soundboard only, if so set).
+    fn affect_others(&mut self, cue: &Cue, now: Instant, go: u64) {
+        let Some(effect) = self.effect_on_others(cue) else { return };
+        let Some(lowers) = self.lowering(&effect) else { return self.fade_others(cue, &effect, now, go) };
+        let reach = Reach::of(&self.show, cue, effect.scope);
+        let way = self.ducks.start(reach, lowers, go, false, now, self.forward.is_none());
+        self.sync_ducks(way);
+    }
+
+    /// Fades out and stops the others that run, over the effect's time.
+    fn fade_others(&mut self, cue: &Cue, effect: &OthersEffect, now: Instant, go: u64) {
+        let reach = Reach::of(&self.show, cue, effect.scope);
+        let hit =
+            |others: &[BusSend], other_go: u64, other: CueId| other_go != go && reach.hits(other, others);
+        let fade = secs(effect.fade);
+        let (voices, mut cues): (Vec<VoiceId>, Vec<CueId>) = self
+            .active
+            .iter_mut()
+            .filter(|a| !a.excluded && hit(&a.busses, a.go, a.cue))
+            .map(|a| {
+                a.excluded = true;
+                a.fade_to_stop(fade, now);
+                (cancel_follow(a), a.cue)
+            })
+            .unzip();
+        // Their chains end with them, post-waits included.
+        self.timers.retain(|t| t.kind != TimerKind::Follow || !cues.contains(&t.owner));
+        // Playlists waiting in a gap stop as well.
+        let show = &self.show;
+        self.timers.retain(|t| {
+            let stops = gap_busses(show, t).is_some_and(|busses| hit(&busses, t.go, t.cue));
+            if stops {
+                cues.push(t.cue);
+            }
+            !stops
+        });
+        self.end_group_chains(&cues, Some(cue.id));
+        let c = self.curve(&effect.curve());
+        for v in voices {
+            self.take_over(v, Held::Gain);
+            self.send(|e| e.fade_out(v, fade, c));
         }
-        let own = self.with_descendants(cue.id);
-        let busses: Vec<BusSend> = (own.iter())
-            .filter_map(|id| self.show.cue(*id)?.kind.busses())
-            .flat_map(|sends| self.show.heard_sends(sends))
-            .collect();
-        let board: HashSet<CueId> = match effect.scope {
-            OthersScope::Board => {
-                self.show.board_cues().flat_map(|cue| self.with_descendants(cue.id)).collect()
-            }
-            OthersScope::All | OthersScope::Bus => HashSet::new(),
-        };
-        let hit = |others: &[BusSend], other_go: u64, other: CueId| {
-            other_go != go
-                && !own.contains(&other)
-                && match effect.scope {
-                    OthersScope::All => true,
-                    OthersScope::Bus => share_bus(&busses, others),
-                    OthersScope::Board => board.contains(&other),
-                }
-        };
-        match effect.effect {
-            OthersAction::None => {}
-            OthersAction::FadeOut => {
-                let fade = secs(effect.fade);
-                let (voices, mut cues): (Vec<VoiceId>, Vec<CueId>) = self
-                    .active
-                    .iter_mut()
-                    .filter(|a| !a.excluded && hit(&a.busses, a.go, a.cue))
-                    .map(|a| {
-                        a.excluded = true;
-                        a.fade_to_stop(fade, now);
-                        (cancel_follow(a), a.cue)
-                    })
-                    .unzip();
-                // Their chains end with them, post-waits included.
-                self.timers.retain(|t| t.kind != TimerKind::Follow || !cues.contains(&t.owner));
-                // Playlists waiting in a gap stop as well.
-                let show = &self.show;
-                self.timers.retain(|t| {
-                    let stops = gap_busses(show, t).is_some_and(|busses| hit(&busses, t.go, t.cue));
-                    if stops {
-                        cues.push(t.cue);
-                    }
-                    !stops
-                });
-                self.end_group_chains(&cues, Some(cue.id));
-                let c = self.curve(&effect.curve());
-                for v in voices {
-                    self.take_over(v, Held::Gain);
-                    self.send(|e| e.fade_out(v, fade, c));
-                }
-            }
-            OthersAction::Duck => {
-                let mut targets: Vec<CueId> =
-                    self.active.iter().filter(|a| hit(&a.busses, a.go, a.cue)).map(|a| a.cue).collect();
-                targets.sort_unstable();
-                targets.dedup();
-                if targets.is_empty() {
-                    return;
-                }
-                self.ducks.push(Duck {
-                    by: cue.id,
-                    gain: db_to_gain(effect.duck_db.min(0.0) as f32),
-                    fade: effect.fade,
-                    back: self.curve(&effect.curve().reversed()),
-                    targets,
-                });
-                let voices: Vec<(VoiceId, f32)> = self
-                    .active
-                    .iter()
-                    .map(|a| (a.voice, self.duck_gain(a.cue)))
-                    .filter(|(_, g)| *g < 1.0)
-                    .collect();
-                let c = self.curve(&effect.curve());
-                for (v, gain) in voices {
-                    self.send(|e| e.set_duck(v, gain, secs(effect.fade), c));
-                }
-            }
-        }
+        self.end_cut_ducks(Some(cue.id));
     }
 
     /// Plays a sound cue (or playlist item) as part of GO `go`, at `volume`
@@ -4539,6 +4638,9 @@ impl Runner {
         (p.rate, p.pitch) = (rate_factor as f32, pitch_factor as f32);
         p.paused = paused.is_some();
         let loading = !ready_at(&p.buffer, play_from);
+        // Ducked from its first frame on by what runs already.
+        let ducked = self.ducks.wanted(id, go, &busses, Ducked::default());
+        (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
 
         // A fast-forward's voice starts when its time has got to, from where it plays (see `Event::Started`).
         let mut started = None;
@@ -4552,11 +4654,6 @@ impl Runner {
             }
             None => self.engine.play(p).map_err(|e| e.detail())?,
         };
-        // The next item of a ducked playlist starts ducked.
-        let duck = self.duck_gain(id);
-        if duck < 1.0 {
-            self.send(|e| e.set_duck(voice, duck, Duration::ZERO, Curve::LINEAR));
-        }
         self.active.push(Active {
             cue: id,
             voice,
@@ -4610,6 +4707,7 @@ impl Runner {
             go,
             paused_at: paused,
             excluded: false,
+            ducked,
         });
         Ok(())
     }
@@ -5008,8 +5106,7 @@ impl Runner {
     /// would still start; all: like STOP ALL. `by`: the cue that does it.
     fn stop_hit(&mut self, hit: &Hit, by: Option<CueId>) {
         if let Hit::All = hit {
-            self.cancel_all();
-            self.send(|e| e.stop_all());
+            self.stop_all();
             return;
         }
         let stopped = self.still_going(hit);
@@ -5029,6 +5126,7 @@ impl Runner {
             self.take_over(v, Held::Gain);
             self.send(|e| e.stop(v));
         }
+        self.end_cut_ducks(by);
     }
 
     /// Starts the chosen cues as part of GO `go` (a sound cue from `from`,
@@ -5187,6 +5285,7 @@ impl Runner {
                 }
             }
         }
+        self.end_cut_ducks(by);
         (longest, moved)
     }
 
@@ -5859,6 +5958,13 @@ impl Runner {
         self.turn_page(pages[to].id, now);
     }
 
+    /// Ends everything at once, with what it would still start.
+    fn stop_all(&mut self) {
+        self.cancel_all();
+        self.send(|e| e.stop_all());
+        self.end_ducks_of(|_| true);
+    }
+
     /// Clears pending pre-waits and auto-follows (STOP/FADE ALL). Busses stay where the cues that fade them have
     /// brought them.
     fn cancel_all(&mut self) {
@@ -6473,6 +6579,23 @@ fn item_offset_pan(p: &jq_show::PlaylistCue, file: usize) -> (f64, f64) {
     (item.normalize_db.unwrap_or(0.0) + o.gain_db, o.pan.unwrap_or(p.pan))
 }
 
+/// The cue `by` with what is inside it (`tree`) still runs or has something to come. What was cut off no longer counts:
+/// a cue started right after a stop is not ducked by the last moment of what that ended.
+fn still_ducks(
+    by: CueId,
+    tree: &HashSet<CueId>,
+    active: &[Active],
+    timers: &[Timer],
+    fading: &[Fading],
+    follows: &[GroupFollow],
+) -> bool {
+    active.iter().any(|a| tree.contains(&a.cue) && !a.is_cut_off())
+        || fading.iter().any(|f| tree.contains(&f.cue))
+        || follows.iter().any(|f| f.group == by)
+        // (A follow timer that starts it again is none of this run.)
+        || timers.iter().any(|t| tree.contains(&t.cue) && (t.cue != by || t.kind != TimerKind::Follow))
+}
+
 /// The next cue of `follow` if it waits for the end: to start then, or
 /// some time later.
 fn at_end(follow: Option<(CueId, FollowWhen)>) -> Option<Next> {
@@ -6502,6 +6625,6 @@ fn caught_up_to(at: Instant, now: Instant) -> Instant {
 /// Seconds from the show or settings as a duration; negative and NaN are 0.
 // Not `clamp`: it keeps NaN, which `from_secs_f64` panics on.
 #[allow(clippy::manual_clamp)]
-fn secs(s: f64) -> Duration {
+pub(crate) fn secs(s: f64) -> Duration {
     Duration::from_secs_f64(s.max(0.0).min(MAX_SECS))
 }

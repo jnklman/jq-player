@@ -84,7 +84,7 @@ impl Mailbox {
     fn put_meters(&self, new: &[LevelMeter]) {
         let Ok(mut meters) = self.meters.lock() else { return };
         for meter in new {
-            meters.add(&meter.of, [meter.left, meter.right]);
+            meters.add_meter(meter);
         }
         let due = meters.is_due();
         drop(meters);
@@ -329,8 +329,12 @@ mod tests {
     fn meters_are_merged_and_their_end_is_told_after_the_peak() {
         let (mailbox, woken, meters_woken) = Mailbox::new();
         let sink = Sink(Arc::new(mailbox));
-        let meter =
-            |left: f32, right: f32| LevelMeter { of: jq_core::MeterOf::Bus("main".into()), left, right };
+        let meter = |left: f32, right: f32| LevelMeter {
+            of: jq_core::MeterOf::Bus("main".into()),
+            left,
+            right,
+            down: false,
+        };
         sink.meters(vec![meter(0.0, 0.0)]);
         assert!(meters_woken.try_recv().is_err(), "silent all along");
         sink.meters(vec![meter(0.5, 0.1)]);

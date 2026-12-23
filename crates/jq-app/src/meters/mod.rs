@@ -122,8 +122,10 @@ impl Side {
 pub struct Reading {
     /// Left and right; of a channel both are the same.
     pub sides: [Side; 2],
-    /// It reached full scale since the mark was last taken off.
+    /// It reached full scale since the mark was last taken off. (Not marked on a key, which nobody hears.)
     pub clipped: bool,
+    /// Of a key: the cue lowers the others now.
+    pub down: bool,
 }
 
 /// All meters; one at rest without a clip mark is not in it.
@@ -158,13 +160,14 @@ impl LevelMeters {
     pub fn receive(&mut self, meters: Vec<LevelMeter>, cx: &mut Context<Self>) {
         let (now, still) = (cx.background_executor().now(), cx.reduce_motion());
         let mut changed = false;
-        for LevelMeter { of, left, right } in meters {
+        for LevelMeter { of, left, right, down } in meters {
+            let clips = (left >= 1.0 || right >= 1.0) && !matches!(of, MeterOf::Key(_));
             let reading = self.readings.entry(of).or_default();
             for (side, peak) in reading.sides.iter_mut().zip([left, right]) {
                 changed |= side.take(peak, still, now);
             }
-            let clips = left >= 1.0 || right >= 1.0;
-            changed |= clips && !reading.clipped;
+            changed |= clips && !reading.clipped || down != reading.down;
+            reading.down = down;
             reading.clipped |= clips;
         }
         self.settle(changed, now, cx);
@@ -192,7 +195,9 @@ impl LevelMeters {
     /// After a change: forgets the meters at rest, waits for what ends next and has the meters drawn if any looks
     /// different.
     fn settle(&mut self, changed: bool, now: Instant, cx: &mut Context<Self>) {
-        self.readings.retain(|_, reading| reading.clipped || !reading.sides.iter().all(Side::is_empty));
+        self.readings.retain(|_, reading| {
+            reading.clipped || reading.down || !reading.sides.iter().all(Side::is_empty)
+        });
         let next = self.readings.values().flat_map(|reading| &reading.sides).filter_map(Side::ends).min();
         match next {
             None => self.timer = None,
@@ -244,7 +249,7 @@ mod tests {
     }
 
     fn meter(left: f32, right: f32) -> LevelMeter {
-        LevelMeter { of: main(), left, right }
+        LevelMeter { of: main(), left, right, down: false }
     }
 
     /// The meters and how often they had themselves drawn.
@@ -272,6 +277,25 @@ mod tests {
         assert_eq!((share(0.0), share(0.0001), share(100.0)), (0.0, 0.0, 1.0));
         assert!((share(1.0) - 60.0 / 66.0).abs() < 1e-6);
         assert!((share(0.1) - 40.0 / 66.0).abs() < 1e-6);
+    }
+
+    /// A key is read as the show thread tells it: down also in silence, and never clipped.
+    #[gpui_kit::test]
+    fn a_key_says_whether_it_is_down(cx: &mut TestAppContext) {
+        let (meters, drawn, _observed) = rig(cx);
+        let key = MeterOf::Key(jq_show::CueId::new());
+        let mut told = |peak: f32, down: bool| {
+            let meter = LevelMeter { of: key.clone(), left: peak, right: peak, down };
+            meters.update(cx, |meters, cx| meters.receive(vec![meter], cx));
+            cx.executor().advance_clock(Duration::from_secs(10));
+            cx.run_until_parked();
+            let reading = meters.read_with(cx, |meters, _| meters.reading(&key));
+            (reading.down, reading.clipped, reading == Reading::default())
+        };
+        assert_eq!(told(1.5, true), (true, false, false));
+        assert_eq!(told(0.0, true), (true, false, false));
+        assert_eq!(told(0.0, false), (false, false, true));
+        assert!(drawn.get() >= 2);
     }
 
     /// Up at once, a moment there, then down steadily, without anything drawn for it; at the bottom it rests.

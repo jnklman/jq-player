@@ -825,6 +825,11 @@ impl Controller {
         self.send(Command::Seek { id, frame, crossfade_frames, rearm: true })
     }
 
+    /// How many commands the queue has room for: what can wait leaves some for what cannot.
+    pub fn room(&self) -> usize {
+        self.commands.slots()
+    }
+
     /// Drains all pending events, and sends a matrix that had to wait (see
     /// [`Controller::set_matrix`]).
     pub fn poll_events(&mut self) -> impl Iterator<Item = Event> + '_ {

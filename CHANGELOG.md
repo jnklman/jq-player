@@ -29,6 +29,9 @@ different in the app, not how the code changed). The Release workflow turns
 - Ducking is now set on each cue only. The show has "Exclusive mode" (show menu) in place of its choice of what other
   running cues do when a cue starts: a show that faded them out has it on, one whose default was ducking opens with it
   off.
+- A ducking cue now lowers the others for as long as it runs, also those that start later: they begin at the lowered
+  level. Only what the same GO starts is left alone. Of two cues that would duck each other only one gives way: the one
+  that started first.
 - "All running cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the
   place of the same choices by output. They reach every cue that shares any bus.
 - In the command line `output` is now `bus` (`cue 1 set bus "Main"`, `targets bus "Main"`, `others-scope bus`), and
@@ -92,6 +95,9 @@ different in the app, not how the code changed). The Release workflow turns
 - Every fade has a curve editor: choose whether it moves evenly on the fader, in dB or in amplitude, then a ready-made
   shape (linear, S-curve, ease in, ease out) or draw your own with points, handles and by pulling the line. Fade-ins and
   fade-outs of sound cues can be listened to from there.
+- A cue can duck the others only while it sounds instead of for its whole run: they go down once its level reaches a
+  threshold and come back in its pauses, with an attack, hold and release time. Changes are heard at once while the cue
+  runs. Where such a cue and one that ducks all along would duck each other, the latter gives way.
 - The fade-in and the fade-out of a cue each have a curve of their own.
 - FADE ALL, panic, and the fade or ducking of the other cues when a cue starts have curves you can choose.
 - Curves can be stored as presets in your cue libraries and shared with them. A cue keeps its curve when the preset

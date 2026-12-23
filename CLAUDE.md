@@ -185,8 +185,8 @@
   draft, as are the crosspoints, stored only by "Apply"; what the draft has different is heard at once in place of the
   settings' (`SettingsDialog::hear` → `Request::HearMatrix`, `HearPreviewLevel`; in the `Runner`, never saved) until the
   dialog goes. Not a matrix for another device that is only chosen. Mixer and matrix share
-  the strip (`widgets/level_strip.rs`) and the meters (jq-app's `src/meters/`). Meters (`LevelMeter`: of a bus, or of a
-  channel of the device as it goes out, with previews that play there) travel apart from `State` (`EventSink::meters`, a mailbox of their own in `bridge.rs`), or every panel would be drawn again
+  the strip (`widgets/level_strip.rs`) and the meters (jq-app's `src/meters/`). Meters (`LevelMeter`: of a bus, of a
+  channel of the device as it goes out, with previews that play there, or of a key, what a cue ducks by) travel apart from `State` (`EventSink::meters`, a mailbox of their own in `bridge.rs`), or every panel would be drawn again
   at their rate; the web remote gets neither them nor the live levels.
 
 - **Ducking by level** (`crates/jq-engine/src/duck.rs`): 64 slots, each a detector and one gain. A voice carries two masks,
@@ -194,6 +194,14 @@
   `set_duck` among them). A slot acts exactly `BLOCK_FRAMES` after what it hears, so neither the order of the voices nor
   the callback's length matters. Set a slot before links to it (bits of slots not in use are dropped), and use one that
   was let go for something else only after its `Event::DuckFree`.
+  Who ducks whom is `crates/jq-core/src/ducks.rs`: a duck lasts as long as its cue runs and reaches every cue in its scope,
+  whenever that starts, but its own tree and its GO; of two that would duck each other one gives way (a key wins, else the
+  later). `Ducks::wanted` says what a voice needs, `Active::ducked` is what the engine was told, `Runner::sync_ducks`
+  sends the difference: call it (with how the voices move) after whatever may change them; a tick only looks for ducks
+  that are over. A duck without a key (`OthersEffect.key`, `DuckKey`) is the voice's own `set_duck`, one with a key has a
+  slot (all 64 taken: it lowers all along until one is free). A new voice gets all of it in its `VoiceParams`, so it is at
+  its level from the first frame. Edits reach running ducks (`follow_duck_edits`), a load ducks only once it plays
+  (`Duck::held`), and nothing in a fast-forward ducks anything else in it, as that is one GO.
 
 - **Fade curves** (`FadeCurve`, `crates/jq-show/src/curve.rs`): a domain (fader, dB, amplitude), a shape (a made one or
   points with handles) and optionally the library's curve it was taken from (`CurveRef`, only to name it and to offer an

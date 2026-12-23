@@ -145,6 +145,8 @@ function commandErrorText(e: CommandError): string {
       return t('error.others_fade', { max: e.max });
     case 'others_duck':
       return t('error.others_duck');
+    case 'others_key':
+      return t('error.others_key');
     case 'not_on_board':
       return t('error.not_on_board');
     case 'board_full':

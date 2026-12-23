@@ -6895,7 +6895,14 @@ mod tests {
         assert!(edit(&mut session, EditOp::SetExclusive { exclusive: fade }).is_err(), "no negative fade");
         let mut cue = session.editor.show().cues.last().unwrap().clone();
         cue.others = Some(jq_show::OthersEffect { duck_db: 5.0, ..Default::default() });
-        assert!(edit(&mut session, EditOp::UpdateCue { cue: Box::new(cue) }).is_err(), "ducking lowers");
+        let changed = EditOp::UpdateCue { cue: Box::new(cue.clone()) };
+        assert!(edit(&mut session, changed).is_err(), "ducking lowers");
+        for (threshold_db, fits) in [(3.0, false), (f64::NAN, false), (-30.0, true)] {
+            let key = Some(jq_show::DuckKey { threshold_db, ..Default::default() });
+            cue.others = Some(jq_show::OthersEffect { key, ..Default::default() });
+            let changed = EditOp::UpdateCue { cue: Box::new(cue.clone()) };
+            assert_eq!(edit(&mut session, changed).is_ok(), fits, "{threshold_db}");
+        }
         let on = Exclusive { on: true, ..Exclusive::default() };
         edit(&mut session, EditOp::SetExclusive { exclusive: on.clone() }).unwrap();
         assert_eq!(session.editor.show().exclusive, on);

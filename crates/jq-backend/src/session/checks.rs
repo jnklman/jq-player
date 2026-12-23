@@ -62,6 +62,10 @@ pub(super) fn check_others(others: &OthersEffect) -> Result<(), Error> {
     if !others.duck_db.is_finite() || !(-60.0..=0.0).contains(&others.duck_db) {
         return Err(AppError::OthersDuck.into());
     }
+    // (NaN is in no range.)
+    if others.key.is_some_and(|key| key.clamped() != key) {
+        return Err(AppError::OthersKey.into());
+    }
     Ok(())
 }
 

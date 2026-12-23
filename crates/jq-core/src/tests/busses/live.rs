@@ -397,7 +397,7 @@ fn meters(rig: &mut Rig) -> Vec<(String, f64, f64)> {
     let db = |s: f32| if s == 0.0 { OFF } else { (20.0 * f64::from(s / FILE).log10()).round() };
     let of_bus = |m: LevelMeter| match m.of {
         MeterOf::Bus(bus) => Some((bus, db(m.left), db(m.right))),
-        MeterOf::Channel(_) => None,
+        _ => None,
     };
     rig.runner.take_meters().into_iter().filter_map(of_bus).collect()
 }
@@ -414,7 +414,7 @@ fn channels_are_metered_as_they_go_out() {
         let db = |s: f32| if s == 0.0 { OFF } else { (20.0 * f64::from(s / FILE).log10()).round() };
         let of_channel = |m: LevelMeter| match m.of {
             MeterOf::Channel(channel) => Some((channel, db(m.left))),
-            MeterOf::Bus(_) => None,
+            _ => None,
         };
         rig.runner.take_meters().into_iter().filter_map(of_channel).collect()
     };

@@ -198,11 +198,12 @@ mod tests {
         assert_eq!(own.curve, None, "the show's curve is one of fading out");
         let out = others_after(&cue, OthersChoice::Own(OthersAction::FadeOut), &show).unwrap();
         assert_eq!((out.fade, out.curve), (3.0, curve));
-        cue.others = Some(OthersEffect { duck_db: -20.0, ..own });
+        let key = Some(jq_show::DuckKey::default());
+        cue.others = Some(OthersEffect { duck_db: -20.0, key, ..own });
         let changed = others_after(&cue, OthersChoice::Own(OthersAction::FadeOut), &show).unwrap();
         assert_eq!(
-            (changed.effect, changed.duck_db),
-            (OthersAction::FadeOut, -20.0),
+            (changed.effect, changed.duck_db, changed.key),
+            (OthersAction::FadeOut, -20.0, key),
             "keeps its own settings"
         );
         assert_eq!(others_after(&cue, OthersChoice::Show, &show), None);

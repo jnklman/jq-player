@@ -640,7 +640,7 @@ fn the_meters_wake_nothing_else(cx: &mut TestAppContext) {
         ]
     });
     let report = |left: f32, cx: &mut TestAppContext| {
-        let meter = LevelMeter { of: MeterOf::Bus("side".into()), left, right: 0.0 };
+        let meter = LevelMeter { of: MeterOf::Bus("side".into()), left, right: 0.0, down: false };
         meters.update(cx, |meters, cx| meters.receive(vec![meter], cx));
         cx.run_until_parked();
         told.take()
@@ -664,7 +664,10 @@ fn the_clip_mark_is_taken_off_by_a_click(cx: &mut TestAppContext) {
     let lit = |cx: &mut TestAppContext| rig.act(cx, |window, _| window.try_find("clip").is_some());
     assert!(!lit(cx));
     meters.update(cx, |meters, cx| {
-        meters.receive(vec![LevelMeter { of: MeterOf::Bus("main".into()), left: 1.2, right: 0.1 }], cx);
+        meters.receive(
+            vec![LevelMeter { of: MeterOf::Bus("main".into()), left: 1.2, right: 0.1, down: false }],
+            cx,
+        );
     });
     assert!(lit(cx));
     rig.act(cx, |window, cx| window.click("clip", cx));

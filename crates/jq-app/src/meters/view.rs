@@ -74,7 +74,7 @@ impl MeterView {
             .rounded(radius::XS)
             .accessibility_label(match self.of {
                 MeterOf::Bus(_) => t!("mixer.clip_name", bus = &self.name),
-                MeterOf::Channel(_) => t!("routing.clip_name", channel = &self.name),
+                MeterOf::Channel(_) | MeterOf::Key(_) => t!("routing.clip_name", channel = &self.name),
             })
             .with_tip(Tip::new(t!("mixer.clip")))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -126,7 +126,7 @@ impl Render for MeterView {
         // One wide bar for a channel.
         let (shown, width) = match self.of {
             MeterOf::Bus(_) => (2, BAR),
-            MeterOf::Channel(_) => (1, WIDTH),
+            MeterOf::Channel(_) | MeterOf::Key(_) => (1, WIDTH),
         };
         let sides = self.shown.sides;
         let bars = canvas(

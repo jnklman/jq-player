@@ -1660,6 +1660,7 @@ error.scene_main_only = Szenenmarker gibt es nur in der Hauptliste
 error.goto_top_level = Ein GoTo-Cue kann nur Cues der obersten Ebene anspringen
 error.others_fade = Fade-Zeit muss zwischen 0 und {max} s liegen
 error.others_duck = Absenkung muss zwischen −60 und 0 dB liegen
+error.others_key = Eine Schwelle oder Zeit des Absenkens liegt außerhalb ihres Bereichs
 problem.start_from_sound_only = „Start ab“ gilt nur für Sound-Cues – Cue {cue} startet von vorn
 problem.start_from_after_end = Start ab {time} liegt hinter dem Ende von Cue {cue} ({end}) – der Cue endet sofort
 problem.start_from_before_start = Start ab {time} liegt vor dem Startpunkt von Cue {cue} ({start}) – spielt ab dem Startpunkt

@@ -8,7 +8,8 @@
 //! ([`Handover`]) to start on the real engine where the virtual one is.
 //!
 //! Left out, as too short to matter for a rehearsal: the blends of a stop, a pause and a loop's crossfade, and the
-//! latency of a stretcher. A voice handed over in the silence between two passes starts the next pass at once.
+//! latency of a stretcher. Ducking is left to the handover: a cue ducks only those of other GOs, so nothing in a
+//! fast-forward, which is one GO, ducks anything else in it. A voice handed over in the silence between two passes starts the next pass at once.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -66,7 +67,6 @@ pub(crate) trait Voices {
     fn exit_loop(&mut self, id: VoiceId, exit: LoopExit, all: bool, stop: bool) -> Result<(), EngineError>;
     fn pause(&mut self, id: VoiceId) -> Result<(), EngineError>;
     fn resume(&mut self, id: VoiceId) -> Result<(), EngineError>;
-    fn set_duck(&mut self, id: VoiceId, gain: f32, d: Duration, curve: Curve) -> Result<(), EngineError>;
     fn seek(&mut self, id: VoiceId, frame: usize, crossfade_frames: u32) -> Result<(), EngineError>;
     fn seek_rearming(&mut self, id: VoiceId, frame: usize, crossfade_frames: u32) -> Result<(), EngineError>;
 }
@@ -146,9 +146,6 @@ impl Voices for Controller {
     }
     fn resume(&mut self, id: VoiceId) -> Result<(), EngineError> {
         Controller::resume(self, id)
-    }
-    fn set_duck(&mut self, id: VoiceId, gain: f32, d: Duration, curve: Curve) -> Result<(), EngineError> {
-        Controller::set_duck(self, id, gain, d, curve)
     }
     fn seek(&mut self, id: VoiceId, frame: usize, crossfade_frames: u32) -> Result<(), EngineError> {
         Controller::seek(self, id, frame, crossfade_frames)
@@ -444,18 +441,6 @@ impl Voices for VirtualEngine {
         self.with(id, |v, _| v.paused &= v.stopping, 0);
         Ok(())
     }
-    fn set_duck(&mut self, id: VoiceId, gain: f32, d: Duration, curve: Curve) -> Result<(), EngineError> {
-        let frames = self.frames(d);
-        self.with(
-            id,
-            |v, frames| {
-                v.duck.start(sane_gain(gain), frames, curve);
-                v.duck_curve = curve;
-            },
-            frames,
-        );
-        Ok(())
-    }
     fn seek(&mut self, id: VoiceId, frame: usize, _: u32) -> Result<(), EngineError> {
         self.with(id, |v, _| v.seek(frame, false), 0);
         self.collect();
@@ -504,8 +489,6 @@ struct VirtualVoice {
     /// The end fade began part-way, here (a loop released inside it).
     end_from: Option<f64>,
     trim: Ramp,
-    duck: Ramp,
-    duck_curve: Curve,
     pan: Ramp,
     pan_curve: Curve,
     pan_held: bool,
@@ -554,8 +537,6 @@ impl VirtualVoice {
             last_pass: None,
             end_from: params.end_fade_from.map(|from| from as f64),
             trim: Ramp::constant(1.0),
-            duck: Ramp::constant(1.0),
-            duck_curve: Curve::LINEAR,
             pan: Ramp::constant(sane_pan(params.pan)),
             pan_curve: Curve::LINEAR,
             pan_held: false,
@@ -680,7 +661,6 @@ impl VirtualVoice {
             for (ramp, held) in [
                 (&mut self.gain, self.envelope_held),
                 (&mut self.trim, false),
-                (&mut self.duck, false),
                 (&mut self.pan, self.pan_held),
                 (&mut self.rate, self.speed_held),
                 (&mut self.pitch, self.speed_held),
@@ -845,7 +825,7 @@ impl VirtualVoice {
         Event::Position {
             id: self.id,
             frame: (h.pos.round().max(0.0) as usize).min(h.loops.end),
-            gain: self.gain.value() * self.trim.value() * self.duck.value() * self.edge(),
+            gain: self.gain.value() * self.trim.value() * self.edge(),
             looping: h.loops.is_looping(loops, h.pos),
             pass: h.loops.loop_pass(loops, h.pos),
             gap: h.gap.map(|left| left.max(0.0).round() as usize),
@@ -914,7 +894,6 @@ impl VirtualVoice {
             stop: self.stop_after_ramp,
             envelope_held: self.envelope_held,
             trim: self.trim.target(),
-            duck: (self.duck.value(), moving(&self.duck), self.duck_curve),
             pan: moving(&self.pan).map(|m| (m, self.pan_curve)),
             pan_held: self.pan_held,
             speed: moving(&self.rate).map(|(rate, left)| (rate, self.pitch.target(), left, self.speed_curve)),
@@ -941,8 +920,6 @@ pub(crate) struct Handover {
     pub envelope_held: bool,
     /// Trim as it is set.
     pub trim: f32,
-    /// Duck as it is, the rest of its move (target, frames) and its curve.
-    pub duck: (f32, Option<(f32, u32)>, Curve),
     /// The rest of a pan move: target, frames, and its curve.
     pub pan: Option<((f32, u32), Curve)>,
     pub pan_held: bool,

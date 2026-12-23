@@ -98,6 +98,7 @@ fn app_error_text(error: &AppError) -> String {
         A::GotoTopLevel => t!("error.goto_top_level"),
         A::OthersFade { max } => t!("error.others_fade", max = number(*max, None)),
         A::OthersDuck => t!("error.others_duck"),
+        A::OthersKey => t!("error.others_key"),
         A::NotOnBoard => t!("error.not_on_board"),
         A::BoardFull { free, wanted } => t!("error.board_full", count = *wanted, free = free),
         A::ButtonNotFound => t!("error.button_not_found"),

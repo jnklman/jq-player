@@ -70,6 +70,7 @@ const errors: Data<CommandError> = {
   goto_top_level: {},
   others_fade: { max: 600 },
   others_duck: {},
+  others_key: {},
   hotkey_main_only: {},
   not_on_board: {},
   board_full: { free: 1, wanted: 3 },

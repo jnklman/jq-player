@@ -1662,6 +1662,7 @@ error.scene_main_only = Scene markers only exist in the main list
 error.goto_top_level = A go-to cue can only jump to top-level cues
 error.others_fade = The fade time must be between 0 and {max} s
 error.others_duck = The reduction must be between −60 and 0 dB
+error.others_key = A threshold or time of the ducking is out of its range
 problem.start_from_sound_only = “Start from” only applies to sound cues – cue {cue} starts from the beginning
 problem.start_from_after_end = Start from {time} is behind the end of cue {cue} ({end}) – the cue ends at once
 problem.start_from_before_start = Start from {time} is before the start point of cue {cue} ({start}) – plays from the start point

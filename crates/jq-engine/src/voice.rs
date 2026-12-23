@@ -143,6 +143,9 @@ pub struct VoiceParams {
     /// The live level correction it starts with (linear), moved by
     /// [`crate::Controller::set_trim`].
     pub trim: f32,
+    /// Its own duck from its first frame on (linear), moved by
+    /// [`crate::Controller::set_duck`].
+    pub duck: f32,
     /// Fade-in in output frames at `rate`, from file frame `fade_in_at` (the
     /// cue's start) on: heard as part of the file (see [`crate::Edges`]), so
     /// a start or seek inside it is heard at its level there.
@@ -207,6 +210,7 @@ impl VoiceParams {
             marks: Arc::from([]),
             gain: 1.0,
             trim: 1.0,
+            duck: 1.0,
             fade_in_frames: 0,
             fade_in_at: 0,
             fade_in_curve: Curve::LINEAR,
@@ -829,7 +833,7 @@ impl Voice {
             ready_last: false,
             gain,
             trim: Ramp::constant(sane_gain(p.trim)),
-            duck: Ramp::constant(1.0),
+            duck: Ramp::constant(sane_gain(p.duck)),
             links: DuckLinks::new(p.feeds, p.obeys),
             hold: Ramp::constant(if p.paused { 0.0 } else { 1.0 }),
             paused: p.paused,

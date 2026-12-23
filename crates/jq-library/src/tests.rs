@@ -284,6 +284,19 @@ fn outputs_of_older_presets_become_busses() {
     }
 }
 
+#[test]
+fn a_preset_brings_the_key_of_its_duck() {
+    let duck = json!({ "effect": "duck", "key": { "threshold_db": -25.0 } });
+    let preset = json!({
+        "id": "p", "revision": 1, "title": { "en": "P" },
+        "cue": { "type": "sound", "others": duck },
+    });
+    let lib = parse_json(library(json!([preset]))).unwrap();
+    let made = instantiate(&lib, &lib.presets[0], &params(&[]), "en").unwrap();
+    let key = jq_show::DuckKey { threshold_db: -25.0, ..Default::default() };
+    assert_eq!(made.others.unwrap().key, Some(key));
+}
+
 /// A preset made by hand may have a parameter for its curve; it cannot choose one any more, but the library stays.
 #[test]
 fn a_parameter_for_a_curve_becomes_its_default() {
