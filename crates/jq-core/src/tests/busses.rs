@@ -8,6 +8,7 @@ use super::*;
 
 mod fades;
 mod live;
+mod loads;
 mod sends;
 
 /// What every file of the [`FakeLoader`] plays, all the time.

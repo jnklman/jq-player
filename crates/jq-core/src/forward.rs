@@ -1,8 +1,8 @@
 //! The fast-forward of a load or start at a time: the runner plays a cue's first seconds without sound, as if its GO
 //! had been that long ago, on a virtual engine that knows only where its voices are. It follows the engine's read head
 //! (loops, vamps and their exits, gaps and overlaps between passes, marks, seeks) and what moves a voice's position or
-//! ends it (the rate and its moves, fades to a stop), and where its fade-in and end fade are (part of the file, see
-//! [`Edges`]), from one point where something happens to the
+//! ends it (the rate and its moves, fades to a stop), where its fade-in and end fade are (part of the file, see
+//! [`Edges`]) and how its sends to the busses move, from one point where something happens to the
 //! next instead of frame by frame. What it reports is what the engine reports at those points (a voice's end, its near
 //! end, a left loop, a frozen move), so the runner goes on as it would have. At the end each voice is handed over
 //! ([`Handover`]) to start on the real engine where the virtual one is.
@@ -14,8 +14,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use jq_engine::{
-    Controller, Curve, Edges, EngineError, Event, Held, LoopExit, LoopRegion, LoopState, PARAM_SMOOTHING,
-    Ramp, VoiceId, VoiceOut, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
+    Controller, Curve, Edges, EngineError, Event, Held, LoopExit, LoopRegion, LoopState, MAX_BUSSES,
+    PARAM_SMOOTHING, Ramp, VoiceId, VoiceOut, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
 };
 
 /// What the runner tells a playing voice, on the live engine or on the virtual one of a fast-forward.
@@ -344,21 +344,33 @@ impl Voices for VirtualEngine {
         self.with(id, |v, _| v.pan_held = held, 0);
         Ok(())
     }
-    /// The send is where it is going at once: its way there is not followed.
     fn send_to(
         &mut self,
         id: VoiceId,
         slot: usize,
         gain: f32,
-        _: Duration,
-        _: Curve,
+        d: Duration,
+        curve: Curve,
     ) -> Result<(), EngineError> {
-        if let Some(VoiceOut::Busses(sends)) = self.voice(id).map(|v| &mut v.params.out) {
-            *sends = sends.with(slot, gain);
-        }
+        let frames = self.frames(d);
+        self.with(
+            id,
+            |v, frames| {
+                if let Some(send) = v.send(slot) {
+                    send.gain.start(sane_gain(gain), frames, curve);
+                    send.held = false;
+                }
+            },
+            frames,
+        );
         Ok(())
     }
-    fn hold_send(&mut self, _: VoiceId, _: usize, _: bool) -> Result<(), EngineError> {
+    fn hold_send(&mut self, id: VoiceId, slot: usize, held: bool) -> Result<(), EngineError> {
+        // (One that was never moved has nothing to hold.)
+        let moved = |v: &mut VirtualVoice, _| {
+            v.sends.iter_mut().filter(|send| send.slot == slot).for_each(|send| send.held = held);
+        };
+        self.with(id, moved, 0);
         Ok(())
     }
     fn freeze(&mut self, id: VoiceId, ramp: Held) -> Result<(), EngineError> {
@@ -380,12 +392,13 @@ impl Voices for VirtualEngine {
                 v.speed_held = false;
                 true
             }
-            Held::Send(slot) => match &v.params.out {
-                VoiceOut::Busses(sends) => {
-                    send = sends.gain(slot);
+            Held::Send(slot) => match v.send(slot) {
+                Some(moved) => {
+                    send = moved.gain.value();
+                    (moved.gain, moved.held) = (Ramp::constant(send), false);
                     true
                 }
-                VoiceOut::Direct(_) => false,
+                None => false,
             },
         };
         if frozen {
@@ -465,6 +478,16 @@ impl VirtualEngine {
     }
 }
 
+/// The gain of a voice for the bus in `slot`, moved apart from its others.
+#[derive(Clone, Copy)]
+pub(crate) struct MovedSend {
+    pub slot: usize,
+    /// The way it goes, as far as it has come.
+    pub gain: Ramp,
+    /// It stands on that way (a paused volume cue).
+    pub held: bool,
+}
+
 /// A voice of the virtual engine: where its read head is, and what moves it.
 struct VirtualVoice {
     id: VoiceId,
@@ -490,6 +513,8 @@ struct VirtualVoice {
     pitch: Ramp,
     speed_curve: Curve,
     speed_held: bool,
+    /// The sends moved so far; the others are as in `params`.
+    sends: Vec<MovedSend>,
     paused: bool,
     stopping: bool,
     finished: bool,
@@ -502,7 +527,13 @@ struct VirtualVoice {
 impl Clone for VirtualVoice {
     /// Without what it has to report (passed on before it is copied to look ahead).
     fn clone(&self) -> Self {
-        Self { params: self.params.clone(), file: self.file.clone(), events: Vec::new(), ..*self }
+        Self {
+            params: self.params.clone(),
+            file: self.file.clone(),
+            sends: self.sends.clone(),
+            events: Vec::new(),
+            ..*self
+        }
     }
 }
 
@@ -532,6 +563,7 @@ impl VirtualVoice {
             pitch: Ramp::constant(sane_rate(params.pitch)),
             speed_curve: Curve::LINEAR,
             speed_held: false,
+            sends: Vec::new(),
             paused: params.paused,
             stopping: false,
             finished: false,
@@ -554,6 +586,20 @@ impl VirtualVoice {
         }
         self.gain.start(sane_gain(gain), frames, curve);
         (self.envelope_held, self.stop_after_ramp) = (false, stop);
+    }
+
+    /// The send to the bus in `slot`, to be moved; `None` where the engine has none.
+    fn send(&mut self, slot: usize) -> Option<&mut MovedSend> {
+        let VoiceOut::Busses(sends) = &self.params.out else { return None };
+        if slot >= MAX_BUSSES {
+            return None;
+        }
+        let known = self.sends.iter().position(|send| send.slot == slot);
+        let index = known.unwrap_or_else(|| {
+            self.sends.push(MovedSend { slot, gain: Ramp::constant(sends.gain(slot)), held: false });
+            self.sends.len() - 1
+        });
+        self.sends.get_mut(index)
     }
 
     /// Ends at once (the engine's short blend is left out).
@@ -642,6 +688,9 @@ impl VirtualVoice {
                 if !held {
                     ramp.skip(step);
                 }
+            }
+            for send in self.sends.iter_mut().filter(|send| !send.held) {
+                send.gain.skip(step);
             }
             played += step;
             self.settle();
@@ -841,6 +890,10 @@ impl VirtualVoice {
         params.pass = h.loops.pass;
         params.gain = self.gain.value();
         params.pan = self.pan.value();
+        if let VoiceOut::Busses(sends) = &mut params.out {
+            *sends = self.sends.iter().fold(*sends, |sends, send| sends.with(send.slot, send.gain.value()));
+        }
+        self.sends.retain(|send| !send.gain.is_done());
         // The fades over the same file frames at the rate of now.
         let rescale = |frames: u32| {
             (f64::from(frames) * f64::from(sane_rate(self.params.rate))
@@ -866,6 +919,7 @@ impl VirtualVoice {
             pan_held: self.pan_held,
             speed: moving(&self.rate).map(|(rate, left)| (rate, self.pitch.target(), left, self.speed_curve)),
             speed_held: self.speed_held,
+            sends: self.sends,
             exits: (0..exits).map(|i| if i == 0 { first_exit } else { LoopExit::AtLoopEnd }).collect(),
             stop_on_exit: h.loops.stop_on_exit,
             pass: h.loops.loop_pass(&loops, h.pos),
@@ -895,6 +949,8 @@ pub(crate) struct Handover {
     /// The rest of a move of rate and pitch: targets, frames, and its curve.
     pub speed: Option<(f32, f32, u32, Curve)>,
     pub speed_held: bool,
+    /// The sends still on their way (see [`Controller::set_send_ramp`]); `params` has where each is.
+    pub sends: Vec<MovedSend>,
     /// Loops an exit released that it is still in or before, to release again in this order.
     pub exits: Vec<LoopExit>,
     pub stop_on_exit: bool,

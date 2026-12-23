@@ -13,20 +13,20 @@ fn moves(number: &str, targets: Targets, action: VolumeAction, secs: Option<f64>
     cue
 }
 
-fn all() -> Targets {
+pub(super) fn all() -> Targets {
     Targets::All(AllKeyword::All)
 }
 
-fn to(number: &str, secs: f64, sends: &[BusSend]) -> Cue {
+pub(super) fn to(number: &str, secs: f64, sends: &[BusSend]) -> Cue {
     moves(number, all(), VolumeAction::FadeTo, Some(secs), sends)
 }
 
-fn by(number: &str, secs: f64, sends: &[BusSend]) -> Cue {
+pub(super) fn by(number: &str, secs: f64, sends: &[BusSend]) -> Cue {
     moves(number, all(), VolumeAction::FadeBy, Some(secs), sends)
 }
 
 /// Takes the foyer to silence.
-fn out(number: &str, secs: f64) -> Cue {
+pub(super) fn out(number: &str, secs: f64) -> Cue {
     to(number, secs, &[send("foyer", SILENCE_DB)])
 }
 
@@ -39,19 +39,19 @@ fn with_level(mut cue: Cue, db: f64) -> Cue {
 }
 
 /// The gains of the main bus and the foyer on the last frame of `ms` more.
-fn gains(rig: &mut Rig, ms: u64) -> [f32; 2] {
+pub(super) fn gains(rig: &mut Rig, ms: u64) -> [f32; 2] {
     let heard = rig.render(ms);
     let last = &heard[heard.len() - 4..];
     [last[0] / FILE, last[2] / FILE]
 }
 
-fn foyer(rig: &mut Rig, ms: u64) -> f32 {
+pub(super) fn foyer(rig: &mut Rig, ms: u64) -> f32 {
     gains(rig, ms)[1]
 }
 
 /// The runner knows the engine's sends: an edit that has nothing to do with them moves nothing.
 #[track_caller]
-fn stands_still(rig: &mut Rig) {
+pub(super) fn stands_still(rig: &mut Rig) {
     let stands = gains(rig, 30);
     edit_show(rig, |show| show.name.push('x'));
     for _ in 0..10 {

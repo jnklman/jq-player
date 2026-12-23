@@ -168,6 +168,14 @@ impl SendRamps {
         }
     }
 
+    /// Puts the send in `slot` where `ramp` is, to go on along that.
+    pub(crate) fn put(&mut self, slot: usize, ramp: Ramp) {
+        if let Some(send) = self.sends.get_mut(slot) {
+            *send = SendRamp { gain: ramp, held: false };
+            self.track(slot);
+        }
+    }
+
     /// Holds the send in `slot` where it is, or lets its move go on.
     pub(crate) fn hold(&mut self, slot: usize, held: bool) {
         if let Some(send) = self.sends.get_mut(slot) {

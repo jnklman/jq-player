@@ -204,6 +204,14 @@ pub enum Command {
         frames: u32,
         curve: Curve,
     },
+    /// Puts a voice's gain for one bus where `ramp` is (a move part-way
+    /// through goes on from there, on its own curve), also of a paused voice,
+    /// where it stands until that plays on.
+    SetSendRamp {
+        id: VoiceId,
+        slot: usize,
+        ramp: Ramp,
+    },
     /// Moves a bus's fader, also one that is held.
     SetBus {
         slot: usize,
@@ -638,6 +646,11 @@ impl Controller {
     ) -> Result<(), EngineError> {
         let frames = self.frames(d);
         self.send(Command::MoveSend { id, slot, gain, frames, curve })
+    }
+
+    /// See [`Command::SetSendRamp`].
+    pub fn set_send_ramp(&mut self, id: VoiceId, slot: usize, ramp: Ramp) -> Result<(), EngineError> {
+        self.send(Command::SetSendRamp { id, slot, ramp })
     }
 
     /// Holds the voice's running move of its send to the bus in `slot` (a
@@ -1101,6 +1114,11 @@ impl Mixer {
             Command::MoveSend { id, slot, gain, frames, curve } => {
                 if let Some(v) = self.voice(id) {
                     v.move_send(slot, gain, frames, curve);
+                }
+            }
+            Command::SetSendRamp { id, slot, ramp } => {
+                if let Some(v) = self.voice(id) {
+                    v.set_send_ramp(slot, ramp);
                 }
             }
             Command::SetBus { slot, gain, frames, curve } => self.busses.set_fader(slot, gain, frames, curve),

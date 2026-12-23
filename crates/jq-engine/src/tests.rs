@@ -3647,6 +3647,53 @@ fn a_send_moves_along_its_curve() {
     assert_eq!(up[40], [1.0, 0.25], "exactly there");
 }
 
+/// One handed over part-way goes on from there on its own curve, sample for sample as the whole move, on a paused voice
+/// once that plays on. It is on its way to its target meanwhile: the same gain set again changes nothing.
+#[test]
+fn a_send_part_way_through_a_move_goes_on_from_there() {
+    let play = |paused| {
+        let (mut ctl, mut mix) = setup(4);
+        ctl.set_matrix(pairs(2));
+        let mut p = sent(0.5, Sends::to(0, 1.0).with(1, 0.5));
+        p.paused = paused;
+        let id = ctl.play(p).unwrap();
+        heard::<2>(&mut mix, 1);
+        (ctl, mix, id)
+    };
+    for curve in [Curve::LINEAR, Curve::S, Curve::fader(-60.0, Shape::SlowTop)] {
+        let (mut ctl, mut mix, id) = play(false);
+        ctl.send_to(id, 0, 0.0, Duration::from_millis(100), curve).unwrap();
+        let whole = heard::<2>(&mut mix, 150);
+        let mut ramp = Ramp::constant(1.0);
+        ramp.start(0.0, 100, curve);
+        ramp.skip(40);
+
+        let (mut ctl, mut mix, id) = play(false);
+        ctl.set_send_ramp(id, 0, ramp).unwrap();
+        // (No such slot.)
+        ctl.set_send_ramp(id, crate::MAX_BUSSES, ramp).unwrap();
+        assert_eq!(heard::<2>(&mut mix, 110), whole[40..], "{curve:?}");
+
+        let (mut ctl, mut mix, id) = play(true);
+        ctl.set_send_ramp(id, 0, ramp).unwrap();
+        ctl.set_sends(id, Sends::to(0, 0.0).with(1, 0.25)).unwrap();
+        assert_eq!(heard::<2>(&mut mix, 50), [[0.0; 2]; 50]);
+        ctl.freeze(id, Held::Send(0)).unwrap();
+        heard::<2>(&mut mix, 1);
+        assert_eq!(frozen_sends(&mut ctl), [(0, ramp.value())], "still there");
+        ctl.set_send_ramp(id, 0, ramp).unwrap();
+        ctl.resume(id).unwrap();
+        // Behind the short blend of the resume.
+        let rest = heard::<2>(&mut mix, 110);
+        assert_eq!(
+            rest[30..].iter().map(|f| f[0]).collect::<Vec<_>>(),
+            whole[70..].iter().map(|f| f[0]).collect::<Vec<_>>(),
+            "{curve:?}"
+        );
+        assert_eq!(rest[109], [0.0, 0.125]);
+    }
+}
+
 #[test]
 fn two_sends_move_over_times_of_their_own() {
     let (mut ctl, mut mix) = setup(6);

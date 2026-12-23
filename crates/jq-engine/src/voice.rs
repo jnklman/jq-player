@@ -1093,6 +1093,13 @@ impl Voice {
         }
     }
 
+    /// The gain for the bus in `slot` from `ramp` on, as it is (see [`crate::Controller::set_send_ramp`]).
+    pub(crate) fn set_send_ramp(&mut self, slot: usize, ramp: Ramp) {
+        if let Out::Busses(ramps) = &mut self.out {
+            ramps.put(slot, ramp);
+        }
+    }
+
     pub(crate) fn set_pan(&mut self, pan: f32, frames: u32, curve: Curve) {
         self.pan.start(sane_pan(pan), self.now_if_paused(frames), plain_curve(curve));
         self.pan_held = false;

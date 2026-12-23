@@ -2653,10 +2653,16 @@ impl Runner {
             }
             let _ = engine.hold_pan(voice, h.pan_held);
             let _ = engine.hold_speed(voice, h.speed_held);
+            // On their own ways, a paused voice's too: the engine knows where they go, as the runner does, so an edit
+            // moves only the send it is about.
+            for send in &h.sends {
+                let _ = engine.set_send_ramp(voice, send.slot, send.gain);
+                let _ = engine.hold_send(voice, send.slot, send.held);
+            }
             for exit in &h.exits {
                 let _ = engine.exit_loop(voice, *exit, false, h.stop_on_exit);
             }
-            // The rest of its moves; a paused voice would take them at once, so it gets them when it is resumed.
+            // The rest of its other moves; a paused voice would take them at once, so it gets them when it is resumed.
             let moves = (duck_to.map(|(to, frames)| PendingMove::Duck(to, frames, duck_curve)))
                 .into_iter()
                 .chain(h.pan.map(|((pan, frames), curve)| PendingMove::Pan(pan, frames, curve)))
@@ -3341,7 +3347,8 @@ impl Runner {
             }
             self.start_preview_when_loaded();
             self.end_loop_preview(now);
-            // Nor are the engine's busses: the voices that use them are set aside in one.
+            // Nor are the engine's busses, and what it has still to be told of sends: the voices that use them are set
+            // aside in one.
             self.tend_busses();
         }
 
