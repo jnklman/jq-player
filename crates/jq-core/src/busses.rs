@@ -31,6 +31,21 @@ pub(crate) fn bus_named<'a>(show: &'a Show, name: &str) -> Option<&'a Bus> {
     named.or_else(|| show.bus(name))
 }
 
+/// The gain of a send at `level_db`. Whoever tells the engine one takes it from here, so equal levels are equal gains.
+pub(crate) fn send_gain(level_db: f64) -> f32 {
+    db_to_gain(level_db.clamp(SILENCE_DB, BusSend::MAX_DB) as f32)
+}
+
+/// Where a volume cue has set (or is moving) a running voice's send, in place of the cue's own level.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LiveSend {
+    /// The cue's own send it lies over; it goes once that is edited.
+    pub(crate) own: BusSend,
+    pub(crate) level_db: f64,
+    /// The gain of `level_db` as the engine has it.
+    pub(crate) gain: f32,
+}
+
 #[derive(Debug, PartialEq)]
 enum Use {
     Free,
@@ -243,8 +258,14 @@ impl Slots {
     }
 
     /// The slot of a bus of the show; `None` for one that is not mixed ([`Show::mixed_busses`]) or waits for a slot.
-    fn slot_of(&self, bus: &str) -> Option<usize> {
+    pub(crate) fn slot_of(&self, bus: &str) -> Option<usize> {
         self.slots.iter().position(|slot| matches!(&slot.used, Use::Bus(id) if id == bus))
+    }
+
+    /// [`Slots::slot_of`], or else the slot of a removed bus which a voice still uses.
+    pub(crate) fn last_slot_of(&self, bus: &str) -> Option<usize> {
+        let gone = || self.slots.iter().position(|slot| matches!(&slot.used, Use::Gone(id) if id == bus));
+        self.slot_of(bus).or_else(gone)
     }
 
     /// Whether the bus has a slot.
@@ -275,11 +296,6 @@ impl Slots {
     /// The gain a bus's fader has reached; `None` without a slot.
     pub(crate) fn gain(&self, bus: &str, now: Instant) -> Option<f32> {
         Some(self.slots[self.slot_of(bus)?].ramp_at(now, self.rate).value())
-    }
-
-    /// Whether a voice with these sends goes to the bus.
-    pub(crate) fn sends_to(&self, sends: &Sends, bus: &str) -> bool {
-        self.slot_of(bus).is_some_and(|slot| sends.gain(slot) > 0.0)
     }
 
     /// The engine ended the way of `slot` at `gain`. The bus and the move that ended it so, if that was the last.
@@ -313,13 +329,14 @@ impl Slots {
         }
     }
 
-    /// The gains of a voice that goes to `busses` ([`Show::heard_sends`]). One without a slot gets none: silent is
-    /// safer than heard in the wrong place.
-    pub(crate) fn sends(&self, show: &Show, busses: &[BusSend]) -> Sends {
+    /// The gains of a voice that goes to `busses` ([`Show::heard_sends`]), with those in `live` in place of the cue's
+    /// own. One without a slot gets none: silent is safer than heard in the wrong place.
+    pub(crate) fn sends(&self, show: &Show, busses: &[BusSend], live: &[LiveSend]) -> Sends {
         let max = db_to_gain(show.level_limits.max_db as f32);
         busses.iter().fold(Sends::NONE.with_max(max), |sends, send| match self.slot_of(&send.bus) {
             Some(slot) => {
-                sends.with(slot, db_to_gain(send.level_db.clamp(SILENCE_DB, BusSend::MAX_DB) as f32))
+                let live = live.iter().find(|live| live.own.bus == send.bus);
+                sends.with(slot, live.map_or_else(|| send_gain(send.level_db), |live| live.gain))
             }
             None => sends,
         })
@@ -344,7 +361,7 @@ impl Slots {
     }
 
     /// Whether [`Slots::sync`] has something to do although neither show nor settings changed. `in_use`: a voice goes
-    /// to this slot.
+    /// to this slot, or is still fading out of it.
     pub(crate) fn is_due(&self, engine: &Controller, now: Instant, in_use: impl Fn(usize) -> bool) -> bool {
         self.behind
             || self.slots.iter().any(|slot| slot.led_in(now))

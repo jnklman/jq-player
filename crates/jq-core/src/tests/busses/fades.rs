@@ -26,7 +26,7 @@ fn silent(number: &str, bus: &str, secs: f64) -> Cue {
 }
 
 /// Cue 1 plays on the main bus (channels 1/2) and the foyer (3/4), which `cues` fade.
-fn with(cues: Vec<Cue>) -> Rig {
+pub(super) fn with(cues: Vec<Cue>) -> Rig {
     let mut rig = idle(cues);
     start(&mut rig, "1");
     assert_eq!(heard(&mut rig, 50), [0.0, 0.0]);
@@ -34,7 +34,7 @@ fn with(cues: Vec<Cue>) -> Rig {
 }
 
 /// The same before cue 1 is started.
-fn idle(cues: Vec<Cue>) -> Rig {
+pub(super) fn idle(cues: Vec<Cue>) -> Rig {
     let first = on_busses("1", &[send("main", 0.0), send("foyer", 0.0)]);
     let show = show_of(std::iter::once(first).chain(cues).collect(), &[("main", 0.0), ("foyer", 0.0)]);
     let mut rig = rig_with(show, on_pairs(&[("foyer", 3)]), 4);
@@ -42,18 +42,18 @@ fn idle(cues: Vec<Cue>) -> Rig {
     rig
 }
 
-fn start(rig: &mut Rig, number: &str) {
+pub(super) fn start(rig: &mut Rig, number: &str) {
     let id = id_of(rig, number);
     rig.act(Action::StartCue(id));
 }
 
-fn with_cue(rig: &mut Rig, number: &str, action: impl Fn(CueId) -> Action) {
+pub(super) fn with_cue(rig: &mut Rig, number: &str, action: impl Fn(CueId) -> Action) {
     let id = id_of(rig, number);
     rig.act(action(id));
 }
 
 /// The gain of the foyer (or `channel`) on the last frame of `ms` more.
-fn gain_on(rig: &mut Rig, channel: usize, ms: u64) -> f32 {
+pub(super) fn gain_on(rig: &mut Rig, channel: usize, ms: u64) -> f32 {
     let heard = rig.render(ms);
     heard[heard.len() - 4 + channel] / FILE
 }
@@ -63,7 +63,7 @@ fn gain(rig: &mut Rig, ms: u64) -> f32 {
 }
 
 #[track_caller]
-fn near(got: f32, want: f32) {
+pub(super) fn near(got: f32, want: f32) {
     assert!((got - want).abs() < 0.012, "{got}, not {want}");
 }
 
@@ -72,21 +72,21 @@ fn hundredths(secs: f64) -> f64 {
 }
 
 /// The cues that fade, with the seconds they have left (to a hundredth) and whether they are paused.
-fn fading(rig: &Rig) -> Vec<(String, f64, bool)> {
+pub(super) fn fading(rig: &Rig) -> Vec<(String, f64, bool)> {
     let state = rig.runner.state(rig.now());
     let number = |id| rig.runner.show().cue(id).unwrap().number.clone();
     (state.fading.iter()).map(|f| (number(f.cue), hundredths(f.remaining), f.paused)).collect()
 }
 
-fn left(number: &str, secs: f64) -> Vec<(String, f64, bool)> {
+pub(super) fn left(number: &str, secs: f64) -> Vec<(String, f64, bool)> {
     vec![(number.into(), secs, false)]
 }
 
-fn paused(number: &str, secs: f64) -> Vec<(String, f64, bool)> {
+pub(super) fn paused(number: &str, secs: f64) -> Vec<(String, f64, bool)> {
     vec![(number.into(), secs, true)]
 }
 
-fn no_trouble(rig: &mut Rig) {
+pub(super) fn no_trouble(rig: &mut Rig) {
     let mut notices = rig.runner.take_notices();
     // (The loader's thread is not waited for.)
     notices.retain(|notice| !matches!(notice, Notice::NotPreloaded { .. }));

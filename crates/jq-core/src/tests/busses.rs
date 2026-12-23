@@ -8,6 +8,7 @@ use super::*;
 
 mod fades;
 mod live;
+mod sends;
 
 /// What every file of the [`FakeLoader`] plays, all the time.
 const FILE: f32 = 0.5;

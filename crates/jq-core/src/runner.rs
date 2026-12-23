@@ -20,7 +20,7 @@ use jq_show::{
 };
 use serde::Serialize;
 
-use crate::busses::Slots;
+use crate::busses::{LiveSend, Slots, send_gain};
 use crate::faders::{self, BusLog, Done, Faders, Step};
 use crate::forward::{VirtualEngine, Voices};
 use crate::loader::{BufferCache, Hold, MediaLoader};
@@ -46,6 +46,9 @@ const EXIT_CROSSFADE: Duration = Duration::from_millis(50);
 const JUMP_CROSSFADE: Duration = Duration::from_millis(20);
 /// How fast a cue comes back to its level when its fade-out is broken off.
 const KEEP_FADE: Duration = Duration::from_millis(500);
+/// How long the engine has to tell where it ended the move of a send before it is asked again (its answer is lost if
+/// nobody took its reports for long).
+const FREEZE_ANSWER: Duration = Duration::from_secs(1);
 /// A position cue to the previous mark within this many seconds after a
 /// mark goes to the one before it.
 const PREVIOUS_MARK_GRACE: f64 = 0.5;
@@ -143,6 +146,12 @@ impl Aside {
             }
             if let Some(left) = &mut a.fade_left {
                 left.since = left.since.map(|at| at + by);
+            }
+            for way in &mut a.send_ways {
+                match &mut way.way {
+                    Way::Moves(left) => left.since = left.since.map(|at| at + by),
+                    Way::Ends(asked) => *asked += by,
+                }
             }
         }
         for t in &mut self.timers {
@@ -823,7 +832,7 @@ impl BusMove {
     }
 }
 
-/// A voice's level, balance or speed moved by a running cue.
+/// A voice's level, balance, speed or one of its sends moved by a running cue.
 #[derive(Clone, Copy)]
 struct Move {
     voice: VoiceId,
@@ -855,8 +864,13 @@ struct Active {
     voice: VoiceId,
     /// Where it is heard ([`Show::heard_sends`]), as the cue says now, or said last if it is deleted.
     busses: Vec<BusSend>,
-    /// The same as the engine was told.
+    /// Sends a volume cue set, in place of those in `busses`; the next playlist item starts there. A send in a fade is
+    /// where that goes.
+    live_sends: Vec<LiveSend>,
+    /// Both together as the engine was told: of a send in a fade, where that goes.
     sends: Sends,
+    /// The sends that move by themselves, or did.
+    send_ways: Vec<SendWay>,
     fade_out: f64,
     start_frame: usize,
     end_frame: usize,
@@ -953,8 +967,8 @@ struct Active {
     excluded: bool,
 }
 
-/// Time left of a fade-out to a stop; it stands while the cue or the fade is
-/// paused.
+/// Time left of a fade-out to a stop, or of the move of a send; it stands
+/// while the cue or the fade is paused.
 #[derive(Clone, Copy, Debug)]
 struct FadeLeft {
     /// Left at `since`, or all along while the fade stands (`None`).
@@ -975,7 +989,72 @@ impl FadeLeft {
     }
 }
 
+/// How the send of a voice to the bus in `slot` comes to its gain.
+#[derive(Clone, Copy, Debug)]
+struct SendWay {
+    slot: usize,
+    way: Way,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    /// It moves for this long.
+    Moves(FadeLeft),
+    /// The engine was told (then) to end the move where it was; [`Event::Frozen`] tells where.
+    Ends(Instant),
+}
+
+/// What the engine is told of one send of a voice.
+#[derive(Clone, Copy, Debug)]
+enum SendTold {
+    /// Moves it to this gain, in the time its [`SendWay`] has left.
+    Move(f32, Curve),
+    Hold(bool),
+    Freeze,
+}
+
+/// What the engine's queue had no room for, sent by the next [`Runner::tick`] that finds some.
+struct LostSend {
+    voice: VoiceId,
+    slot: usize,
+    told: SendTold,
+}
+
 impl Active {
+    fn live_send(&self, bus: &str) -> Option<&LiveSend> {
+        self.live_sends.iter().find(|live| live.own.bus == bus)
+    }
+
+    fn set_live_send(&mut self, live: LiveSend) {
+        self.live_sends.retain(|other| other.own.bus != live.own.bus);
+        self.live_sends.push(live);
+    }
+
+    /// The time the move of the send to `slot` has left; none if it stands.
+    fn send_left(&self, slot: usize, now: Instant) -> Duration {
+        let left = self.send_ways.iter().find_map(|way| match way.way {
+            Way::Moves(left) if way.slot == slot => Some(left.at(now)),
+            _ => None,
+        });
+        left.unwrap_or_default()
+    }
+
+    /// The engine has still to tell where it ended the move of the send to `slot`.
+    fn send_ends(&self, slot: usize) -> bool {
+        self.send_ways.iter().any(|way| way.slot == slot && matches!(way.way, Way::Ends(_)))
+    }
+
+    /// `None`: the send stands.
+    fn set_send_way(&mut self, slot: usize, way: Option<Way>) {
+        self.send_ways.retain(|way| way.slot != slot);
+        self.send_ways.extend(way.map(|way| SendWay { slot, way }));
+    }
+
+    /// It is heard on the bus in `slot`, or may be: also on its way to silence there.
+    fn uses_slot(&self, slot: usize, now: Instant) -> bool {
+        self.sends.gain(slot) > 0.0 || self.send_ends(slot) || !self.send_left(slot, now).is_zero()
+    }
+
     /// The voice fades out to a stop over `d` from `now` on. A paused one
     /// ends at once.
     fn fade_to_stop(&mut self, d: Duration, now: Instant) {
@@ -1097,7 +1176,7 @@ impl StartFrom {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum TimerKind {
     /// Pre-wait elapsed: fire the cue (`direct`: see [`Runner::trigger`];
     /// `from`: see [`Runner::trigger_from`]).
@@ -1112,7 +1191,7 @@ enum TimerKind {
 /// What a playlist's next item takes over from the one before: what a cue (or a value sent) set, as that value; what
 /// relative steps moved, as that far from the item's own value. Its level is always the playlist's, below which each
 /// item keeps its own gain.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Carry {
     /// See [`Active::level`].
     level: Option<f64>,
@@ -1124,6 +1203,8 @@ struct Carry {
     speed: SpeedSet,
     /// Rate steps away from the item's own rate (see [`Active::rate_offset`]).
     rate_by: Option<f64>,
+    /// See [`Active::live_sends`].
+    sends: Vec<LiveSend>,
 }
 
 impl Active {
@@ -1138,7 +1219,8 @@ impl Active {
             rate => (rate, None),
         };
         let speed = SpeedSet { rate, ..self.speed_set };
-        Carry { level: self.level, pan, pan_by, speed, rate_by }
+        let sends = self.live_sends.clone();
+        Carry { level: self.level, pan, pan_by, speed, rate_by, sends }
     }
 }
 
@@ -1161,7 +1243,7 @@ impl SpeedSet {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Timer {
     at: Instant,
     cue: CueId,
@@ -1202,6 +1284,8 @@ pub struct Runner {
     now: Instant,
     /// A running voice's sends could not be sent (see [`Runner::apply_sends`]).
     sends_behind: bool,
+    /// What the engine has still to be told of single sends, in this order.
+    lost_sends: Vec<LostSend>,
     cache: BufferCache,
     /// Start frames of the armed files' coming cues, kept loaded in streams.
     starts: HashMap<PathBuf, Vec<usize>>,
@@ -1327,6 +1411,7 @@ impl Runner {
             busses_wait: None,
             now,
             sends_behind: false,
+            lost_sends: Vec::new(),
             cache: BufferCache::new(loader, rate),
             starts: HashMap::new(),
             preload: PreloadState::default(),
@@ -1410,8 +1495,8 @@ impl Runner {
     fn sync_busses(&mut self) {
         // Told once; [`Runner::tick`] tries again.
         let known = self.slots.is_behind();
-        let active = &self.active;
-        let in_use = |slot| active.iter().any(|a| a.sends.gain(slot) > 0.0);
+        let (active, now) = (&self.active, self.now);
+        let in_use = |slot| active.iter().any(|a| a.uses_slot(slot, now));
         let (show, faders, settings) = (&self.show, &self.faders, &self.settings);
         let synced = self.slots.sync(show, faders, settings, &mut self.engine, self.now, in_use);
         self.faders.changed = false;
@@ -1554,8 +1639,10 @@ impl Runner {
                 let rate = f64::from(self.engine.config().sample_rate.max(1));
                 let left = Duration::from_secs_f64(f64::from(played.ramp.left()) / rate);
                 // What plays on the bus already must not click; what the load starts is at its level at once.
-                let sounds = (self.active.iter())
-                    .any(|a| a.go != go && a.paused_at.is_none() && self.slots.sends_to(&a.sends, &id));
+                let sounds = self.slots.slot_of(&id).is_some_and(|slot| {
+                    let mut playing = self.active.iter().filter(|a| a.go != go && a.paused_at.is_none());
+                    playing.any(|a| a.uses_slot(slot, self.now))
+                });
                 let stands = fading.iter().any(|f| {
                     f.paused_at.is_some() && f.bus.as_ref().is_some_and(|b| b.loaded && b.bus == id)
                 });
@@ -1630,42 +1717,176 @@ impl Runner {
     }
 
     /// Lets the running cues go to their busses as the show has it now, at most at its maximum level. One that is
-    /// deleted goes on where it went. What there is no room for is sent by the next [`Runner::tick`].
+    /// deleted goes on where it went. A send whose level in the cue changed, or that is gone from it, takes the place of
+    /// what a volume cue made of it; the others stay as those have them. What there is no room for is sent by the next
+    /// [`Runner::tick`].
     fn apply_sends(&mut self) {
+        let mut changed = Vec::new();
+        for a in &mut self.active {
+            let Some(busses) = self.show.cue(a.cue).and_then(|cue| cue.kind.busses()) else { continue };
+            let heard = self.show.heard_sends(busses);
+            for old in a.busses.iter().filter(|old| !heard.contains(old)) {
+                let Some(slot) = self.slots.last_slot_of(&old.bus) else { continue };
+                let new = heard.iter().find(|new| new.bus == old.bus);
+                let new = new.filter(|new| self.slots.slot_of(&new.bus).is_some());
+                changed.push((a.voice, slot, new.map_or(0.0, |new| send_gain(new.level_db))));
+            }
+            a.live_sends.retain(|live| heard.contains(&live.own));
+            a.busses = heard;
+        }
+        // Each by itself, as a fade may be on its way to just this gain.
+        for (voice, slot, gain) in changed {
+            self.move_send(voice, slot, gain, PARAM_SMOOTHING, Curve::LINEAR);
+        }
+
         let mut failed = None;
+        let mut waits = false;
         let max = db_to_gain(self.show.level_limits.max_db as f32);
         for a in &mut self.active {
             let sends = match self.show.cue(a.cue).and_then(|cue| cue.kind.busses()) {
-                Some(busses) => {
-                    a.busses = self.show.heard_sends(busses);
-                    self.slots.sends(&self.show, &a.busses)
-                }
+                Some(_) => self.slots.sends(&self.show, &a.busses, &a.live_sends),
                 None => a.sends.with_max(max),
             };
-            if sends != a.sends {
-                match self.engine.set_sends(a.voice, sends) {
-                    Ok(()) => a.sends = sends,
-                    Err(e) => failed = Some(e),
+            if sends == a.sends {
+                continue;
+            }
+            // Not before what is still to be sent, nor while it is unknown where a send was ended: it would be moved on.
+            if !self.lost_sends.is_empty() || a.send_ways.iter().any(|way| matches!(way.way, Way::Ends(_))) {
+                waits = true;
+                continue;
+            }
+            match self.engine.set_sends(a.voice, sends) {
+                Ok(()) => {
+                    a.send_ways.retain(|way| sends.gain(way.slot) == a.sends.gain(way.slot));
+                    a.sends = sends;
                 }
+                Err(e) => failed = Some(e),
             }
         }
-        let known = std::mem::replace(&mut self.sends_behind, failed.is_some());
+        let known = std::mem::replace(&mut self.sends_behind, waits || failed.is_some());
         if let Some(e) = failed.filter(|_| !known) {
             self.notices.push(Notice::EngineFailed { error: e.detail() });
         }
     }
 
+    /// Moves one send of a voice to `gain` over `d` (smoothed at least; a paused voice's at once), in place of whatever
+    /// moves it now.
+    fn move_send(&mut self, voice: VoiceId, slot: usize, gain: f32, d: Duration, curve: Curve) {
+        self.take_over(voice, Held::Send(slot));
+        let now = self.clock();
+        let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) else { return };
+        a.sends = a.sends.with(slot, gain);
+        let left = FadeLeft { left: d.max(PARAM_SMOOTHING), since: Some(now) };
+        a.set_send_way(slot, a.paused_at.is_none().then_some(Way::Moves(left)));
+        self.tell_send(voice, slot, SendTold::Move(gain, curve));
+    }
+
+    /// Ends the move of a voice's send where it is, which the engine tells ([`Runner::send_frozen`]).
+    fn freeze_send(&mut self, voice: VoiceId, slot: usize) {
+        let now = self.clock();
+        let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) else { return };
+        a.set_send_way(slot, Some(Way::Ends(now)));
+        self.tell_send(voice, slot, SendTold::Freeze);
+    }
+
+    /// The engine ended the move of a voice's send at `gain`: that is its live level, unless it is the cue's own.
+    fn send_frozen(&mut self, voice: VoiceId, slot: usize, gain: f32) {
+        let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) else { return };
+        // Moved again meanwhile: that move's value counts.
+        if !a.send_ends(slot) {
+            return;
+        }
+        a.set_send_way(slot, None);
+        a.sends = a.sends.with(slot, gain);
+        let own = a.busses.iter().find(|send| self.slots.slot_of(&send.bus) == Some(slot));
+        let Some(own) = own.cloned() else { return };
+        let level_db = faders::level_of(gain);
+        a.live_sends.retain(|live| live.own.bus != own.bus);
+        if (level_db - own.level_db.clamp(SILENCE_DB, BusSend::MAX_DB)).abs() > 0.01 {
+            a.live_sends.push(LiveSend { own, level_db, gain });
+        }
+    }
+
+    /// The engine has told where all ended moves of sends stand.
+    #[cfg(test)]
+    pub(crate) fn sends_known(&self) -> bool {
+        self.active.iter().flat_map(|a| &a.send_ways).all(|way| matches!(way.way, Way::Moves(_)))
+    }
+
+    /// Tells the engine something of one send, after what it has still to be told.
+    fn tell_send(&mut self, voice: VoiceId, slot: usize, told: SendTold) {
+        let send = LostSend { voice, slot, told };
+        if self.lost_sends.is_empty() || self.forward.is_some() {
+            let Err(e) = self.try_send(&send) else { return };
+            self.notices.push(Notice::EngineFailed { error: e.detail() });
+        }
+        // Only the last move counts, or that it was ended, and after it whether it is held.
+        self.lost_sends.retain(|lost| {
+            let same = (lost.voice, lost.slot) == (voice, slot);
+            let stays =
+                matches!((told, lost.told), (SendTold::Hold(_), SendTold::Move(..) | SendTold::Freeze));
+            !same || stays
+        });
+        self.lost_sends.push(send);
+    }
+
+    fn try_send(&mut self, send: &LostSend) -> Result<(), jq_engine::EngineError> {
+        let (voice, slot) = (send.voice, send.slot);
+        let now = self.clock();
+        let voices: &mut dyn Voices = match self.forward.as_deref_mut() {
+            Some(virtual_engine) => virtual_engine,
+            None => &mut self.engine,
+        };
+        // (The engine knows no voice that has ended.)
+        let Some(a) = self.active.iter().find(|a| a.voice == voice) else { return Ok(()) };
+        match send.told {
+            SendTold::Move(gain, curve) => {
+                voices.send_to(voice, slot, gain, a.send_left(slot, now).max(PARAM_SMOOTHING), curve)
+            }
+            SendTold::Hold(held) => voices.hold_send(voice, slot, held),
+            SendTold::Freeze => voices.freeze(voice, Held::Send(slot)),
+        }
+    }
+
+    /// Tells the engine of single sends what it had no room for, and asks again where it does not answer.
+    fn tend_sends(&mut self) {
+        while !self.lost_sends.is_empty() {
+            let send = self.lost_sends.remove(0);
+            if self.try_send(&send).is_err() {
+                self.lost_sends.insert(0, send);
+                break;
+            }
+        }
+        let mut unanswered = Vec::new();
+        for a in &self.active {
+            unanswered.extend(a.send_ways.iter().filter_map(|way| match way.way {
+                Way::Ends(asked) if self.now.saturating_duration_since(asked) >= FREEZE_ANSWER => {
+                    Some((a.voice, way.slot))
+                }
+                _ => None,
+            }));
+        }
+        for (voice, slot) in unanswered {
+            self.freeze_send(voice, slot);
+        }
+    }
+
+    /// The time by which moves are counted: that of a fast-forward under way, or else of now.
+    fn clock(&self) -> Instant {
+        self.forward.as_deref().map_or(self.now, VirtualEngine::now)
+    }
+
     /// What the busses still need although nothing was changed: what the engine had no room for, and the slots of
     /// removed busses that no voice uses any more.
     fn tend_busses(&mut self) {
+        self.tend_sends();
         let active = &self.active;
         let waits = !active.is_empty() && self.busses_wait.is_some_and(|until| self.now < until);
         if !waits {
             self.busses_wait = None;
         }
-        let due =
-            self.slots.is_due(&self.engine, self.now, |slot| active.iter().any(|a| a.sends.gain(slot) > 0.0))
-                || (self.faders.changed && !waits);
+        let in_use = |slot| active.iter().any(|a| a.uses_slot(slot, self.now));
+        let due = self.slots.is_due(&self.engine, self.now, in_use) || (self.faders.changed && !waits);
         if due {
             self.sync_busses();
         }
@@ -1676,7 +1897,8 @@ impl Runner {
 
     /// Tells that `cue`, just started, reaches no channel of the device: its busses are routed to none that exists, or
     /// silent. Its own volume does not count, which may still be raised. Of several at once one is named. While a chain
-    /// of cues is started this waits for its end: one of them may fade the bus in.
+    /// of cues is started this waits for its end: one of them may fade the bus in, or the cue's send to it. A send in a
+    /// fade counts as heard: it is, or will be.
     fn tell_unheard(&mut self, id: CueId) {
         if self.firing > 0 {
             return self.maybe_unheard.push(id);
@@ -1684,7 +1906,9 @@ impl Runner {
         let channels = self.engine.config().channels;
         let Some(cue) = self.show.cue(id).map(CueName::of) else { return };
         let Some(a) = self.active.iter().rev().find(|a| a.cue == id) else { return };
-        if self.slots.reach(&a.sends, channels, self.now) {
+        let fading = a.send_ways.iter().filter(|way| a.send_left(way.slot, self.now) > PARAM_SMOOTHING);
+        let sends = fading.fold(a.sends, |sends, way| sends.with(way.slot, 1.0));
+        if self.slots.reach(&sends, channels, self.now) {
             return;
         }
         let told = self.notices.iter_mut().find_map(|notice| match notice {
@@ -2651,12 +2875,17 @@ impl Runner {
         self.group_follows.retain(|f| f.go != go);
     }
 
-    /// Takes out the running cues that move something or wait; the busses they fade stay where they are.
+    /// Takes out the running cues that move something or wait; the busses and sends they fade stay where they are.
     fn end_fadings(&mut self, which: impl Fn(&Fading) -> bool) -> Vec<Fading> {
         let (ended, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.fading).into_iter().partition(which);
         self.fading = kept;
         for bus in ended.iter().filter_map(|f| f.bus.as_ref()) {
             self.freeze_bus(bus);
+        }
+        for m in ended.iter().flat_map(|f| &f.moves).filter(|m| !m.over) {
+            if let Held::Send(slot) = m.ramp {
+                self.freeze_send(m.voice, slot);
+            }
         }
         ended
     }
@@ -2834,14 +3063,19 @@ impl Runner {
             }
             held.extend(f.moves.iter().filter(|m| !m.over).copied());
         }
-        // A fade to a stop stands with its voice, and with the cue that does it.
+        // A fade to a stop and the move of a send stand with their voice, and with the cue that does them.
         let fades = self.fading.iter().filter(|f| f.paused_at.is_some()).flat_map(|f| &f.moves);
-        let standing: Vec<VoiceId> =
-            fades.filter(|m| !m.over && m.ramp == Held::Gain).map(|m| m.voice).collect();
+        let standing: Vec<(VoiceId, Held)> = fades.filter(|m| !m.over).map(|m| (m.voice, m.ramp)).collect();
         for a in &mut self.active {
-            let held = a.paused_at.is_some() || standing.contains(&a.voice);
+            let (voice, paused) = (a.voice, a.paused_at.is_some());
+            let held = |ramp| paused || standing.contains(&(voice, ramp));
             if let Some(left) = &mut a.fade_left {
-                left.hold(held, now);
+                left.hold(held(Held::Gain), now);
+            }
+            for way in &mut a.send_ways {
+                if let Way::Moves(left) = &mut way.way {
+                    left.hold(held(Held::Send(way.slot)), now);
+                }
             }
         }
         // The busses first: what plays on finds them where they should be.
@@ -2857,6 +3091,10 @@ impl Runner {
         }
         // A paused volume or pan cue holds its move; the cues it moves play on.
         for Move { voice: v, ramp, .. } in held {
+            if let Held::Send(slot) = ramp {
+                self.tell_send(v, slot, SendTold::Hold(pause));
+                continue;
+            }
             self.send(|e| match ramp {
                 Held::Gain => e.hold_fade(v, pause),
                 Held::Pan => e.hold_pan(v, pause),
@@ -3030,6 +3268,7 @@ impl Runner {
                     }
                     self.preview_event(&event, now);
                 }
+                Event::Frozen { id, ramp: Held::Send(slot), send, .. } => self.send_frozen(id, slot, send),
                 Event::Frozen { id, ramp, envelope, pan, rate, pitch, .. } => {
                     self.frozen_at(id, ramp, envelope, pan, (rate, pitch));
                 }
@@ -3469,8 +3708,8 @@ impl Runner {
         let gaps = self
             .timers
             .iter()
-            .filter_map(|t| match (t.kind, self.show.cue(t.cue).map(|c| &c.kind)) {
-                (TimerKind::Item { step, .. }, Some(CueKind::Playlist(p))) => {
+            .filter_map(|t| match (&t.kind, self.show.cue(t.cue).map(|c| &c.kind)) {
+                (&TimerKind::Item { step, .. }, Some(CueKind::Playlist(p))) => {
                     let count = p.items.len();
                     Some(GapState {
                         cue: t.cue,
@@ -3857,6 +4096,7 @@ impl Runner {
                     &CueName::of(&cue),
                     None,
                     SpeedSet::default(),
+                    &[],
                     go,
                     lead,
                     from,
@@ -4209,7 +4449,8 @@ impl Runner {
 
     /// Plays a sound cue (or playlist item) as part of GO `go`, at `volume`
     /// and with `speed_set` (a rate cue's, for the next playlist item)
-    /// instead of its own if given, from `from` (seconds in cue time, within
+    /// instead of its own if given, with `live_sends` (a volume cue's, also
+    /// for that) in place of those of its sends that are still the same, from `from` (seconds in cue time, within
     /// start–end) instead of its start; the engine reports when `near_end`
     /// seconds (real time) are left.
     #[allow(clippy::too_many_arguments)]
@@ -4220,6 +4461,7 @@ impl Runner {
         name: &CueName,
         volume: Option<f64>,
         speed_set: SpeedSet,
+        live_sends: &[LiveSend],
         go: u64,
         near_end: Option<f64>,
         from: Option<StartFrom>,
@@ -4276,7 +4518,9 @@ impl Runner {
         p.pan = s.pan.clamp(-1.0, 1.0) as f32;
         p.loop_crossfade_frames = self.engine.frames(LOOP_CROSSFADE);
         let busses = self.show.heard_sends(&s.busses);
-        let sends = self.slots.sends(&self.show, &busses);
+        let live_sends: Vec<LiveSend> =
+            live_sends.iter().filter(|live| busses.contains(&live.own)).cloned().collect();
+        let sends = self.slots.sends(&self.show, &busses, &live_sends);
         p.out = VoiceOut::Busses(sends);
         p.notify_before_end = near_end.map(frames);
         p.wait_frames = self.engine.frames(START_WAIT) as usize;
@@ -4307,7 +4551,9 @@ impl Runner {
             cue: id,
             voice,
             busses,
+            live_sends,
             sends,
+            send_ways: Vec::new(),
             fade_out: s.fade_out,
             start_frame: start,
             end_frame: end,
@@ -4378,11 +4624,11 @@ impl Runner {
     /// the next item starts at once, paused at its start.
     fn skip_item(&mut self, id: CueId, now: Instant) {
         let gap = self.timers.iter().position(|t| t.cue == id && matches!(t.kind, TimerKind::Item { .. }));
-        if let Some(i) = gap
-            && let TimerKind::Item { step, carry } = self.timers[i].kind
-        {
+        if let Some(i) = gap {
             let t = self.timers.remove(i);
-            self.next_items_from(id, step, carry, t.go, t.paused.map(|_| now), now);
+            if let TimerKind::Item { step, carry } = t.kind {
+                self.next_items_from(id, step, carry, t.go, t.paused.map(|_| now), now);
+            }
             return;
         }
         let Some(i) = self.active.iter().position(|a| {
@@ -4515,8 +4761,8 @@ impl Runner {
                 _ => None,
             };
             let lead = near_end.map(|(_, lead)| lead);
-            match self.start_sound(id, &item, &CueName::of(&cue), carry.level, speed, go, lead, None, paused)
-            {
+            let (name, live) = (CueName::of(&cue), &carry.sends);
+            match self.start_sound(id, &item, &name, carry.level, speed, live, go, lead, None, paused) {
                 Ok(()) => {
                     if let Some(a) = self.active.last_mut() {
                         (a.item, a.continues) = (Some(Item { step, file, count }), !last);
@@ -4590,6 +4836,10 @@ impl Runner {
     fn end_moves(&mut self, ids: &[CueId]) {
         let ended = self.end_fadings(|f| ids.contains(&f.cue));
         for m in ended.into_iter().flat_map(|f| f.moves).filter(|m| !m.over) {
+            // Ended by `end_fadings`.
+            if matches!(m.ramp, Held::Send(_)) {
+                continue;
+            }
             let Some(a) = self.active.iter_mut().find(|a| a.voice == m.voice) else { continue };
             if m.ramp == Held::Gain {
                 a.keep();
@@ -4669,6 +4919,7 @@ impl Runner {
                     transpose: unless_own(12.0 * shift.max(0.01).log2(), own.transpose, 1e-3),
                 };
             }
+            // See `send_frozen`.
             Held::Send(_) => {}
         }
     }
@@ -4838,7 +5089,7 @@ impl Runner {
     }
 
     /// Applies a volume cue (a step is added to each target's current level,
-    /// between the show's limits) and returns how long it takes and the voices it fades.
+    /// between the show's limits) and returns how long it takes and what it fades of which voices.
     /// No running target counts as success. `by`: the cue that does it. `late`: it was due so long ago (see
     /// [`Runner::replay_on_live`]); its fades are shorter by that.
     fn apply_volume(
@@ -4887,13 +5138,20 @@ impl Runner {
             self.end_group_chains(&stopped, by);
         }
         let c = self.curve(&f.curve);
+        let mut moved = Vec::new();
         for (voice, own_fade, trim_db, normalize_db, current, paused) in targets {
-            self.take_over(voice, Held::Gain);
             let d = secs(f.duration.unwrap_or(own_fade)).saturating_sub(late);
+            let slots = self.fade_sends(voice, f, d, c);
             // The engine applies a fade to a paused voice at once.
-            if !paused {
+            if !paused && (f.fades_level() || !slots.is_empty()) {
                 longest = longest.max(d);
             }
+            moved.extend(slots.into_iter().map(|slot| (voice, Held::Send(slot))));
+            if !f.fades_level() {
+                continue;
+            }
+            self.take_over(voice, Held::Gain);
+            moved.push((voice, Held::Gain));
             match f.action {
                 VolumeAction::FadeTo | VolumeAction::FadeBy => {
                     let volume = if f.action == VolumeAction::FadeBy {
@@ -4919,7 +5177,37 @@ impl Runner {
                 }
             }
         }
-        (longest, voices.into_iter().map(|v| (v, Held::Gain)).collect())
+        (longest, moved)
+    }
+
+    /// Fades the sends volume cue `f` names over `d`, those voice `voice` goes to; a step of 0 leaves one as it is
+    /// going. Returns the slots of those that move.
+    fn fade_sends(&mut self, voice: VoiceId, f: &VolumeCue, d: Duration, curve: Curve) -> Vec<usize> {
+        let (least, most) = f.send_range().into_inner();
+        let min = self.show.level_limits.min_db;
+        let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) else { return Vec::new() };
+        let mut moves = Vec::new();
+        for send in f.faded_sends() {
+            // (A deleted cue may still go to a bus that is gone too.)
+            let own = a.busses.iter().find(|own| own.bus == send.bus && self.show.bus(&own.bus).is_some());
+            let Some(own) = own.cloned() else { continue };
+            let mut level_db = send.level_db.clamp(least, most);
+            if f.action == VolumeAction::FadeBy {
+                if level_db == 0.0 {
+                    continue;
+                }
+                let going = a.live_send(&own.bus).map_or(own.level_db, |live| live.level_db);
+                level_db = send_step(going, level_db, min);
+            }
+            let gain = send_gain(level_db);
+            // One without a slot is silent, and gets this gain with its slot.
+            moves.extend(self.slots.slot_of(&own.bus).map(|slot| (slot, gain)));
+            a.set_live_send(LiveSend { own, level_db, gain });
+        }
+        for &(slot, gain) in &moves {
+            self.move_send(voice, slot, gain, d, curve);
+        }
+        moves.into_iter().map(|(slot, _)| slot).collect()
     }
 
     /// Warns about chosen targets fading out to a stop, which the action leaves
@@ -5024,15 +5312,16 @@ impl Runner {
         moves.into_iter().map(|(v, ..)| v).collect()
     }
 
-    /// Brings the level and pan of the hit cues back to their cues' own
-    /// over `d`; cues fading out to a stop are left alone. Returns the
+    /// Brings the level and pan of the hit cues, and what was moved of their
+    /// speed and sends, back to their cues' own over `d`; cues fading out to a stop are left alone. Returns the
     /// voices it moves.
     fn apply_reset(&mut self, hit: &Hit, d: Duration) -> Vec<(VoiceId, Held)> {
         self.warn_stopping(hit, FadingIgnores::Reset);
         let show = &self.show;
-        /// Where a voice goes back to: gain, pan, and rate and pitch if a
-        /// rate cue moved them.
-        type Back = (VoiceId, f32, f32, Option<(f32, f32)>);
+        /// Where a voice goes back to: gain, pan, rate and pitch if a rate
+        /// cue moved them, and the sends (by slot) volume cues moved.
+        type Back = (VoiceId, f32, f32, Option<(f32, f32)>, Vec<(usize, f32)>);
+        let (slots, now) = (&self.slots, self.clock());
         let targets: Vec<Back> = self
             .active
             .iter_mut()
@@ -5048,13 +5337,23 @@ impl Runner {
                     let (rate, pitch) = a.speed.factors();
                     (rate as f32, pitch as f32)
                 });
-                (a.voice, gain, pan.clamp(-1.0, 1.0) as f32, speed)
+                let sends = (a.busses.iter())
+                    .filter_map(|own| Some((slots.slot_of(&own.bus)?, own)))
+                    .filter(|(slot, own)| {
+                        // Also one on its way back already.
+                        let moves = a.send_ends(*slot) || !a.send_left(*slot, now).is_zero();
+                        moves || a.live_send(&own.bus).is_some()
+                    })
+                    .map(|(slot, own)| (slot, send_gain(own.level_db)))
+                    .collect();
+                a.live_sends.clear();
+                (a.voice, gain, pan.clamp(-1.0, 1.0) as f32, speed, sends)
             })
             .collect();
         let d = d.max(PARAM_SMOOTHING);
         let c = self.smooth();
         let mut moved = Vec::new();
-        for (v, gain, pan, speed) in targets {
+        for (v, gain, pan, speed, sends) in targets {
             self.take_over(v, Held::Gain);
             self.take_over(v, Held::Pan);
             self.send(|e| e.ramp(v, gain, d, c, false));
@@ -5064,6 +5363,10 @@ impl Runner {
                 self.take_over(v, Held::Speed);
                 self.send(|e| e.speed_to(v, rate, pitch, d, Curve::S));
                 moved.push((v, Held::Speed));
+            }
+            for (slot, gain) in sends {
+                self.move_send(v, slot, gain, d, c);
+                moved.push((v, Held::Send(slot)));
             }
         }
         moved
@@ -6070,6 +6373,13 @@ fn effective_at(cue: &Cue) -> FollowWhen {
         (FollowWhen::BeforeFadeOut, CueKind::Sound(sound)) => FollowWhen::BeforeEnd { secs: sound.fade_out },
         (at, _) => at,
     }
+}
+
+/// Where a step takes a send that is going to `going`. From silence, a step up starts at the show's minimum `min`; one
+/// down to it or below is silence.
+fn send_step(going: f64, step: f64, min: f64) -> f64 {
+    let level = going.max(min) + step;
+    if level <= min { SILENCE_DB } else { level.min(BusSend::MAX_DB) }
 }
 
 /// The busses the playlist that waits in the gap `timer` times is heard on; `None` for any other timer.

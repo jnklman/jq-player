@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use jq_engine::{
     Controller, Curve, Edges, EngineError, Event, Held, LoopExit, LoopRegion, LoopState, PARAM_SMOOTHING,
-    Ramp, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
+    Ramp, VoiceId, VoiceOut, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
 };
 
 /// What the runner tells a playing voice, on the live engine or on the virtual one of a fast-forward.
@@ -50,6 +50,15 @@ pub(crate) trait Voices {
     fn hold_speed(&mut self, id: VoiceId, held: bool) -> Result<(), EngineError>;
     fn hold_fade(&mut self, id: VoiceId, held: bool) -> Result<(), EngineError>;
     fn hold_pan(&mut self, id: VoiceId, held: bool) -> Result<(), EngineError>;
+    fn send_to(
+        &mut self,
+        id: VoiceId,
+        slot: usize,
+        gain: f32,
+        d: Duration,
+        curve: Curve,
+    ) -> Result<(), EngineError>;
+    fn hold_send(&mut self, id: VoiceId, slot: usize, held: bool) -> Result<(), EngineError>;
     fn freeze(&mut self, id: VoiceId, ramp: Held) -> Result<(), EngineError>;
     fn stop(&mut self, id: VoiceId) -> Result<(), EngineError>;
     fn stop_all(&mut self) -> Result<(), EngineError>;
@@ -103,6 +112,19 @@ impl Voices for Controller {
     }
     fn hold_pan(&mut self, id: VoiceId, held: bool) -> Result<(), EngineError> {
         Controller::hold_pan(self, id, held)
+    }
+    fn send_to(
+        &mut self,
+        id: VoiceId,
+        slot: usize,
+        gain: f32,
+        d: Duration,
+        curve: Curve,
+    ) -> Result<(), EngineError> {
+        Controller::send_to(self, id, slot, gain, d, curve)
+    }
+    fn hold_send(&mut self, id: VoiceId, slot: usize, held: bool) -> Result<(), EngineError> {
+        Controller::hold_send(self, id, slot, held)
     }
     fn freeze(&mut self, id: VoiceId, ramp: Held) -> Result<(), EngineError> {
         Controller::freeze(self, id, ramp)
@@ -322,8 +344,26 @@ impl Voices for VirtualEngine {
         self.with(id, |v, _| v.pan_held = held, 0);
         Ok(())
     }
+    /// The send is where it is going at once: its way there is not followed.
+    fn send_to(
+        &mut self,
+        id: VoiceId,
+        slot: usize,
+        gain: f32,
+        _: Duration,
+        _: Curve,
+    ) -> Result<(), EngineError> {
+        if let Some(VoiceOut::Busses(sends)) = self.voice(id).map(|v| &mut v.params.out) {
+            *sends = sends.with(slot, gain);
+        }
+        Ok(())
+    }
+    fn hold_send(&mut self, _: VoiceId, _: usize, _: bool) -> Result<(), EngineError> {
+        Ok(())
+    }
     fn freeze(&mut self, id: VoiceId, ramp: Held) -> Result<(), EngineError> {
         let Some(v) = self.voice(id) else { return Ok(()) };
+        let mut send = 0.0;
         let frozen = match ramp {
             Held::Gain => {
                 v.gain = Ramp::constant(v.gain.value());
@@ -340,12 +380,18 @@ impl Voices for VirtualEngine {
                 v.speed_held = false;
                 true
             }
-            Held::Send(_) => false,
+            Held::Send(slot) => match &v.params.out {
+                VoiceOut::Busses(sends) => {
+                    send = sends.gain(slot);
+                    true
+                }
+                VoiceOut::Direct(_) => false,
+            },
         };
         if frozen {
             let (envelope, pan, rate, pitch) =
                 (v.gain.value(), v.pan.value(), v.rate.value(), v.pitch.value());
-            self.events.push(Event::Frozen { id, ramp, envelope, pan, rate, pitch, send: 0.0 });
+            self.events.push(Event::Frozen { id, ramp, envelope, pan, rate, pitch, send });
         }
         Ok(())
     }
