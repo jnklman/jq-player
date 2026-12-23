@@ -1,8 +1,8 @@
-//! The level meter of a bus: a bar for each side, filled from the bottom on a scale in dB ([`share_of`]) and coloured by
+//! A level meter: a bar for each side of a bus or one for a channel of the device, filled from the bottom on a scale in dB ([`share_of`]) and coloured by
 //! how near it is to full scale, over it the line of the loudest of the last second, above both the clip mark, a button
-//! while it is lit. It shows the bus as it goes out, behind its fader and mute.
+//! while it is lit. It shows what goes out: a bus behind its fader and mute, a channel behind the matrix.
 //!
-//! A view of its own, which alone observes [`BusMeters`] and has itself drawn only when its own bus looks different:
+//! A view of its own, which alone observes [`LevelMeters`] and has itself drawn only when it looks different:
 //! neither the store nor the panel around it hears of a report. The bars fall by the window's moving fill
 //! (`Window::paint_moving_fill`, our patch: `vendor/README.md`), which draws no view again.
 //!
@@ -14,7 +14,9 @@ use gpui_kit::{
     px, rgb, size,
 };
 
-use super::meters::{BusMeters, Reading, Side, share_of, shared_meters};
+use jq_core::MeterOf;
+
+use super::{LevelMeters, Reading, Side, share_of, shared_meters};
 use crate::i18n::t;
 use crate::theme::{color, radius, space};
 use crate::widgets::{Tip, TipExt, button};
@@ -29,33 +31,32 @@ const CLIP: f32 = 8.0;
 /// The height of the line of the loudest.
 const LINE: f32 = 2.0;
 /// The colours of the scale, each from its level (dBFS) up to the next.
-const ZONES: [(f32, u32); 3] =
-    [(super::meters::FLOOR_DB, color::GO), (-12.0, color::FADE), (0.0, color::STOP)];
+const ZONES: [(f32, u32); 3] = [(super::FLOOR_DB, color::GO), (-12.0, color::FADE), (0.0, color::STOP)];
 
 pub struct MeterView {
-    bus: String,
-    /// The bus's name, for the clip mark.
+    of: MeterOf,
+    /// The bus's name or the channel's number, for the clip mark.
     name: SharedString,
-    meters: Entity<BusMeters>,
+    meters: Entity<LevelMeters>,
     shown: Reading,
 }
 
 impl MeterView {
-    pub fn new(bus: String, name: SharedString, cx: &mut Context<Self>) -> Self {
+    pub fn new(of: MeterOf, name: SharedString, cx: &mut Context<Self>) -> Self {
         let meters = shared_meters(cx);
         cx.observe(&meters, |this, meters, cx| {
-            let reading = meters.read(cx).reading(&this.bus);
+            let reading = meters.read(cx).reading(&this.of);
             if this.shown != reading {
                 this.shown = reading;
                 cx.notify();
             }
         })
         .detach();
-        let shown = meters.read(cx).reading(&bus);
-        Self { bus, name, meters, shown }
+        let shown = meters.read(cx).reading(&of);
+        Self { of, name, meters, shown }
     }
 
-    /// The bus's name as of now; set when the panel is drawn.
+    /// Its name as of now; set when the panel is drawn.
     pub fn set_name(&mut self, name: &SharedString) {
         if self.name != *name {
             self.name = name.clone();
@@ -71,11 +72,14 @@ impl MeterView {
             .w(px(WIDTH))
             .h(px(CLIP))
             .rounded(radius::XS)
-            .accessibility_label(t!("mixer.clip_name", bus = &self.name))
+            .accessibility_label(match self.of {
+                MeterOf::Bus(_) => t!("mixer.clip_name", bus = &self.name),
+                MeterOf::Channel(_) => t!("routing.clip_name", channel = &self.name),
+            })
             .with_tip(Tip::new(t!("mixer.clip")))
             .on_click(cx.listener(|this, _, _, cx| {
-                let bus = this.bus.clone();
-                this.meters.update(cx, |meters, cx| meters.reset_clip(&bus, cx));
+                let of = this.of.clone();
+                this.meters.update(cx, |meters, cx| meters.reset_clip(&of, cx));
             }))
             .child(mark.bg(rgb(color::STOP_SOFT)))
             .into_any_element()
@@ -119,16 +123,21 @@ fn paint_side(bar: Bounds<Pixels>, side: &Side, window: &mut Window, now: std::t
 
 impl Render for MeterView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // One wide bar for a channel.
+        let (shown, width) = match self.of {
+            MeterOf::Bus(_) => (2, BAR),
+            MeterOf::Channel(_) => (1, WIDTH),
+        };
         let sides = self.shown.sides;
         let bars = canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
                 let now = cx.background_executor().now();
-                for (i, side) in sides.iter().enumerate() {
+                for (i, side) in sides.iter().take(shown).enumerate() {
                     let left = bounds.origin.x + px(i as f32 * (BAR + GAP));
                     let bar = Bounds {
                         origin: point(left, bounds.origin.y),
-                        size: size(px(BAR), bounds.size.height),
+                        size: size(px(width), bounds.size.height),
                     };
                     paint_side(bar, side, window, now);
                 }

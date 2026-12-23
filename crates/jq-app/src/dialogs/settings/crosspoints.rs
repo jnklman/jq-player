@@ -20,7 +20,7 @@ const MOST: usize = 512;
 
 /// The channels the matrix has a column for: as many as are set, else as the device offers, else as are used, at least
 /// two; then those beyond that a bus of the show plays on.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Columns {
     /// Channels 1 to this one.
     whole: usize,

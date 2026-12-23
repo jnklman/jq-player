@@ -392,14 +392,44 @@ fn a_reopened_device_goes_on_with_the_live_levels() {
     assert_eq!(heard(&mut new, 50), [0.0, 0.0]);
 }
 
-/// The meters taken, by bus: left and right in dB, rounded.
+/// The busses' meters taken: left and right in dB, rounded.
 fn meters(rig: &mut Rig) -> Vec<(String, f64, f64)> {
     let db = |s: f32| if s == 0.0 { OFF } else { (20.0 * f64::from(s / FILE).log10()).round() };
-    rig.runner.take_meters().into_iter().map(|m| (m.bus, db(m.left), db(m.right))).collect()
+    let of_bus = |m: LevelMeter| match m.of {
+        MeterOf::Bus(bus) => Some((bus, db(m.left), db(m.right))),
+        MeterOf::Channel(_) => None,
+    };
+    rig.runner.take_meters().into_iter().filter_map(of_bus).collect()
 }
 
 fn meter(bus: &str, db: f64) -> (String, f64, f64) {
     (bus.into(), db, db)
+}
+
+/// The device's channels are metered behind the matrix and its levels; a replaced engine takes theirs down.
+#[test]
+fn channels_are_metered_as_they_go_out() {
+    let mut rig = playing();
+    let channels = |rig: &mut Rig| -> Vec<(usize, f64)> {
+        let db = |s: f32| if s == 0.0 { OFF } else { (20.0 * f64::from(s / FILE).log10()).round() };
+        let of_channel = |m: LevelMeter| match m.of {
+            MeterOf::Channel(channel) => Some((channel, db(m.left))),
+            MeterOf::Bus(_) => None,
+        };
+        rig.runner.take_meters().into_iter().filter_map(of_channel).collect()
+    };
+    let mut settings = rig.runner.settings().clone();
+    settings.output_levels = OutputLevels { overall: -3.0, channels: [(2, -6.0)].into() };
+    rig.runner.set_settings(settings);
+    rig.run(50);
+    channels(&mut rig);
+    rig.run(20);
+    let now = channels(&mut rig);
+    assert_eq!(now[..2], [(1, -3.0), (2, -9.0)], "{now:?}");
+    let mut next = rig_with(rig.runner.show().clone(), LocalSettings::default(), 4);
+    rig.runner.carry_over(&mut next.runner);
+    let ended = channels(&mut next);
+    assert!(ended.len() == now.len() && ended.iter().all(|(_, db)| *db == OFF), "{ended:?}");
 }
 
 #[test]
@@ -456,6 +486,6 @@ fn a_removed_bus_and_a_replaced_engine_leave_no_meter_up() {
     next.act(Action::Go);
     next.run(50);
     meters(&mut next);
-    assert_eq!(next.runner.end_meters().len(), 2);
+    assert_eq!(next.runner.end_meters().len(), 4, "two busses, two channels");
     assert!(next.runner.end_meters().is_empty());
 }

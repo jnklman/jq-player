@@ -13,7 +13,8 @@ use jq_core::midi::{self, MidiDecoder};
 use jq_core::osc::{self, OscListener, SenderRange, UdpOut};
 use jq_core::{
     CueName, DeviceRole, FileLoader, KeepAlive, KeepAliveState, LocalSettings, MediaLock, MediaWatcher,
-    NewShowOptions, Notice, PeakCache, Prewarmer, Route, Runner, SaveAsOptions, SelectionMode, Snapshot,
+    NewShowOptions, Notice, OutputLevel, PeakCache, Prewarmer, Route, Runner, SaveAsOptions, SelectionMode,
+    Snapshot,
 };
 use jq_engine::Controller;
 use jq_i18n::{Detail, t};
@@ -1698,6 +1699,8 @@ impl Session {
         // Set by the backend on opening a show.
         settings.last_show = self.settings.last_show.clone();
         settings.device_names = self.settings.device_names.clone();
+        // Set by its own faders ([`Session::set_output_level`]), maybe since these settings were read.
+        settings.output_levels = self.settings.output_levels.clone();
         // Set as shows are created.
         settings.new_show = self.settings.new_show.clone();
         settings.save_as = self.settings.save_as;
@@ -1811,6 +1814,25 @@ impl Session {
             self.settings.layout = layout;
             self.save_settings();
         }
+    }
+
+    /// Moves a level of the matrix, heard at once also while cues run, and
+    /// stores it if `keep` (a fader still being dragged moves on).
+    pub fn set_output_level(&mut self, level: OutputLevel, db: f64, keep: bool) -> Result<(), Error> {
+        if level == OutputLevel::Channel(0) {
+            return Err(AppError::ChannelsFromOne.into());
+        }
+        if !(SILENCE_DB..=Route::MAX_DB).contains(&db) {
+            return Err(AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB }.into());
+        }
+        if self.settings.output_levels.get(level) != db {
+            self.settings.output_levels.set(level, db);
+            self.runner.set_settings(self.settings.clone());
+        }
+        if keep {
+            self.save_settings();
+        }
+        Ok(())
     }
 
     /// Stores the cue list's selection mode; like `set_audio_dir` it
@@ -4647,6 +4669,38 @@ mod tests {
         let settings = LocalSettings { preview_channel: Some(5), ..session.settings.clone() };
         assert!(session.set_settings(settings, &mut Vec::new()).is_err());
         assert_eq!(session.settings.preview_channel, Some(3));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn output_levels_are_heard_at_once_and_stored_when_kept() {
+        let dir = tempdir("output-levels");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let (overall, second) = (OutputLevel::Overall, OutputLevel::Channel(2));
+        let before = session.settings.clone();
+        let id = session.file.show.id.to_string();
+        let stored = || {
+            writer.flush_all();
+            LocalSettings::load(&dir.join("settings.json"), &id).unwrap().output_levels
+        };
+        session.set_output_level(overall, -6.0, true).unwrap();
+        session.set_output_level(second, -20.0, false).unwrap();
+        assert_eq!(session.runner.settings().output_levels, session.settings.output_levels);
+        assert_eq!((stored().get(overall), stored().get(second)), (-6.0, 0.0), "still dragged");
+        session.set_output_level(second, -20.0, true).unwrap();
+        assert_eq!(stored(), session.settings.output_levels);
+        // Settings read before do not take them back.
+        session.set_settings(LocalSettings { fade_all: 2.0, ..before }, &mut Vec::new()).unwrap();
+        assert_eq!((stored().get(overall), stored().get(second)), (-6.0, -20.0));
+        for db in [12.5, -121.0, f64::NAN] {
+            let refused = AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB };
+            assert_eq!(session.set_output_level(second, db, true), Err(refused.into()));
+        }
+        let none = OutputLevel::Channel(0);
+        assert_eq!(session.set_output_level(none, 0.0, true), Err(AppError::ChannelsFromOne.into()));
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

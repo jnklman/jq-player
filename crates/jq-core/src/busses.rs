@@ -21,7 +21,7 @@ use jq_engine::{
 use jq_show::{Bus, BusSend, SILENCE_DB, Show};
 
 use crate::faders::{Faders, Move};
-use crate::settings::{BusSide, LocalSettings, Route};
+use crate::settings::{BusSide, LocalSettings, OutputLevels, Route};
 
 /// The bus with this name, in any case, wherever a bus is named (OSC, commands): the first that has it, or else the one
 /// with it as its id, by which one that was renamed is still found.
@@ -406,7 +406,8 @@ impl Slots {
                 Use::Free | Use::Clearing => None,
             })
             .flat_map(|(slot, id)| {
-                settings.routes(id).iter().filter_map(move |route| crosspoint(slot, route))
+                let levels = &settings.output_levels;
+                settings.routes(id).iter().filter_map(move |route| crosspoint(slot, route, levels))
             })
             .collect();
         if points != self.points {
@@ -418,11 +419,12 @@ impl Slots {
     }
 }
 
-fn crosspoint(slot: usize, route: &Route) -> Option<Crosspoint> {
+/// `route` at the level it is heard at; the engine plays none louder than +24 dB.
+fn crosspoint(slot: usize, route: &Route, levels: &OutputLevels) -> Option<Crosspoint> {
     let side = match route.side {
         BusSide::Left => Side::Left,
         BusSide::Right => Side::Right,
     };
-    let gain = db_to_gain(route.db.clamp(SILENCE_DB, Route::MAX_DB) as f32);
+    let gain = db_to_gain(levels.heard(route) as f32);
     Some(Crosspoint { slot, side, channel: route.channel.checked_sub(1)?, gain })
 }

@@ -1,18 +1,26 @@
-//! The busses' peaks on their way from the engine to the frontend, by the bus and not by the engine's slot, which can
-//! go from one bus to another.
+//! The peaks of the busses and of the device's channels on their way from the engine to the frontend, by the bus and not
+//! by the engine's slot, which can go from one bus to another.
 
-/// The loudest sample of each side of a bus (linear, 1 = full scale, can be above) behind its fader and mute since the
-/// last one. A bus that falls silent, or is gone, sends 0 once; while nothing comes the meter stays as it is.
+/// What is metered.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum MeterOf {
+    /// A bus (its id), behind its fader and mute.
+    Bus(String),
+    /// A channel of the audio device (from 1), as it goes out: behind the matrix, with the preview on it.
+    Channel(usize),
+}
+
+/// The loudest sample of each side (linear, 1 = full scale, can be above) since the last one; a channel has the same
+/// for both. What falls silent, or is gone, sends 0 once; while nothing comes the meter stays as it is.
 #[derive(Clone, Debug, PartialEq)]
-pub struct BusMeter {
-    /// The bus's id.
-    pub bus: String,
+pub struct LevelMeter {
+    pub of: MeterOf,
     pub left: f32,
     pub right: f32,
 }
 
 struct Meter {
-    bus: String,
+    of: MeterOf,
     /// The loudest not taken yet.
     peak: Option<[f32; 2]>,
     /// Silent since then.
@@ -35,14 +43,14 @@ pub struct Meters(Vec<Meter>);
 
 impl Meters {
     /// A report of the engine. What is not taken yet keeps the louder of both; a signal's end is told after its peak.
-    pub fn add(&mut self, bus: &str, [left, right]: [f32; 2]) {
-        let known = self.0.iter().position(|meter| meter.bus == bus);
+    pub fn add(&mut self, of: &MeterOf, [left, right]: [f32; 2]) {
+        let known = self.0.iter().position(|meter| meter.of == *of);
         let sounds = left > 0.0 || right > 0.0;
         let meter = match known {
             Some(i) => &mut self.0[i],
             None if !sounds => return,
             None => {
-                self.0.push(Meter { bus: bus.to_owned(), peak: None, silent: false, shown: false });
+                self.0.push(Meter { of: of.clone(), peak: None, silent: false, shown: false });
                 self.0.last_mut().expect("just added")
             }
         };
@@ -53,9 +61,9 @@ impl Meters {
         }
     }
 
-    /// The busses that `keep` refuses are gone: their meters go to 0.
-    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
-        for meter in self.0.iter_mut().filter(|meter| !keep(&meter.bus)) {
+    /// What `keep` refuses is gone: its meters go to 0.
+    pub fn retain(&mut self, keep: impl Fn(&MeterOf) -> bool) {
+        for meter in self.0.iter_mut().filter(|meter| !keep(&meter.of)) {
             (meter.peak, meter.silent) = (None, true);
         }
         self.0.retain(|meter| !meter.is_over());
@@ -72,7 +80,7 @@ impl Meters {
     }
 
     /// What is new since the last call.
-    pub fn take(&mut self) -> Vec<BusMeter> {
+    pub fn take(&mut self) -> Vec<LevelMeter> {
         let mut taken = Vec::new();
         for meter in &mut self.0 {
             let peak = match meter.peak.take() {
@@ -86,7 +94,7 @@ impl Meters {
                 }
                 None => continue,
             };
-            taken.push(BusMeter { bus: meter.bus.clone(), left: peak[0], right: peak[1] });
+            taken.push(LevelMeter { of: meter.of.clone(), left: peak[0], right: peak[1] });
         }
         self.0.retain(|meter| !meter.is_over());
         taken
@@ -97,31 +105,35 @@ impl Meters {
 mod tests {
     use super::*;
 
-    fn taken(meters: &mut Meters) -> Vec<(String, f32, f32)> {
-        meters.take().into_iter().map(|m| (m.bus, m.left, m.right)).collect()
+    fn a_bus(id: &str) -> MeterOf {
+        MeterOf::Bus(id.to_owned())
     }
 
-    fn of(bus: &str, left: f32, right: f32) -> (String, f32, f32) {
-        (bus.to_owned(), left, right)
+    fn taken(meters: &mut Meters) -> Vec<(MeterOf, f32, f32)> {
+        meters.take().into_iter().map(|m| (m.of, m.left, m.right)).collect()
+    }
+
+    fn of(bus: &str, left: f32, right: f32) -> (MeterOf, f32, f32) {
+        (a_bus(bus), left, right)
     }
 
     #[test]
     fn peaks_are_merged_and_the_end_follows_them() {
         let mut meters = Meters::default();
-        meters.add("a", [0.0; 2]);
+        meters.add(&a_bus("a"), [0.0; 2]);
         assert!(!meters.is_due() && !meters.is_up(), "silent all along");
-        meters.add("a", [0.5, 0.1]);
-        meters.add("b", [0.2, 0.2]);
-        meters.add("a", [0.3, 0.4]);
-        meters.add("a", [0.0; 2]);
+        meters.add(&a_bus("a"), [0.5, 0.1]);
+        meters.add(&a_bus("b"), [0.2, 0.2]);
+        meters.add(&a_bus("a"), [0.3, 0.4]);
+        meters.add(&a_bus("a"), [0.0; 2]);
         assert_eq!(taken(&mut meters), [of("a", 0.5, 0.4), of("b", 0.2, 0.2)]);
         assert!(meters.is_due(), "the end of a");
         assert_eq!(taken(&mut meters), [of("a", 0.0, 0.0)]);
         assert!(!meters.is_due() && meters.is_up(), "b is still up");
         assert_eq!(taken(&mut meters), []);
         // An end taken back by a new signal before it was told.
-        meters.add("b", [0.0; 2]);
-        meters.add("b", [0.0, 0.7]);
+        meters.add(&a_bus("b"), [0.0; 2]);
+        meters.add(&a_bus("b"), [0.0, 0.7]);
         assert_eq!(taken(&mut meters), [of("b", 0.0, 0.7)]);
         assert!(!meters.is_due());
     }
@@ -129,11 +141,11 @@ mod tests {
     #[test]
     fn a_bus_that_is_gone_leaves_no_meter_up() {
         let mut meters = Meters::default();
-        meters.add("a", [0.5; 2]);
-        meters.add("b", [0.5; 2]);
-        meters.retain(|bus| bus != "b");
+        meters.add(&a_bus("a"), [0.5; 2]);
+        meters.add(&a_bus("b"), [0.5; 2]);
+        meters.retain(|of| *of != a_bus("b"));
         assert_eq!(taken(&mut meters), [of("a", 0.5, 0.5)], "b was never shown");
-        meters.add("a", [0.6; 2]);
+        meters.add(&a_bus("a"), [0.6; 2]);
         meters.retain(|_| false);
         assert_eq!(taken(&mut meters), [of("a", 0.0, 0.0)], "at once, not after its peak");
         assert!(!meters.is_up());

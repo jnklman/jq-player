@@ -16,7 +16,7 @@ use jq_backend::remote::{self, Hub};
 use jq_backend::startup;
 use jq_backend::writer::Writer;
 use jq_core::keys::ControlAction;
-use jq_core::{BusMeter, LocalSettings, Meters, NewShowOptions, Notice, PeakCache};
+use jq_core::{LevelMeter, LocalSettings, Meters, NewShowOptions, Notice, PeakCache};
 
 /// What arrived since the UI last looked.
 #[derive(Default)]
@@ -43,7 +43,7 @@ pub struct Inbox {
 pub struct Mailbox {
     inbox: Mutex<Inbox>,
     wake: async_channel::Sender<()>,
-    /// The busses' peaks, apart from the inbox: they wake only what draws the meters.
+    /// The peaks for the meters, apart from the inbox: they wake only what draws the meters.
     meters: Mutex<Meters>,
     wake_meters: async_channel::Sender<()>,
 }
@@ -69,8 +69,8 @@ impl Mailbox {
         let _ = self.wake.try_send(());
     }
 
-    /// The loudest of each bus since the last call. The end of a signal comes by itself after its peak: it wakes again.
-    pub fn take_meters(&self) -> Vec<BusMeter> {
+    /// The loudest of each meter since the last call. The end of a signal comes by itself after its peak: it wakes again.
+    pub fn take_meters(&self) -> Vec<LevelMeter> {
         let Ok(mut meters) = self.meters.lock() else { return Vec::new() };
         let taken = meters.take();
         let more = meters.is_due();
@@ -81,10 +81,10 @@ impl Mailbox {
         taken
     }
 
-    fn put_meters(&self, new: &[BusMeter]) {
+    fn put_meters(&self, new: &[LevelMeter]) {
         let Ok(mut meters) = self.meters.lock() else { return };
         for meter in new {
-            meters.add(&meter.bus, [meter.left, meter.right]);
+            meters.add(&meter.of, [meter.left, meter.right]);
         }
         let due = meters.is_due();
         drop(meters);
@@ -107,7 +107,7 @@ impl EventSink for Sink {
         self.0.put(|inbox| inbox.state = Some((owned, at)));
     }
 
-    fn meters(&self, meters: Vec<BusMeter>) {
+    fn meters(&self, meters: Vec<LevelMeter>) {
         self.0.put_meters(&meters);
     }
 
@@ -329,7 +329,8 @@ mod tests {
     fn meters_are_merged_and_their_end_is_told_after_the_peak() {
         let (mailbox, woken, meters_woken) = Mailbox::new();
         let sink = Sink(Arc::new(mailbox));
-        let meter = |left: f32, right: f32| BusMeter { bus: "main".into(), left, right };
+        let meter =
+            |left: f32, right: f32| LevelMeter { of: jq_core::MeterOf::Bus("main".into()), left, right };
         sink.meters(vec![meter(0.0, 0.0)]);
         assert!(meters_woken.try_recv().is_err(), "silent all along");
         sink.meters(vec![meter(0.5, 0.1)]);

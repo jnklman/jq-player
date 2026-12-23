@@ -1,4 +1,5 @@
-//! The routing tab: on which channels of the audio device the show's busses play, as a matrix (`matrix.rs`), and where
+//! The routing tab: on which channels of the audio device the show's busses play, as a matrix (`matrix.rs`) with the
+//! channels' faders under it (`outputs.rs`), and where
 //! the preview does. The preview's pair is given by its first channel, typed into the draft as it is typed; one the
 //! device lacks is named in red.
 
@@ -9,22 +10,26 @@ use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, 
 use super::SettingsDialog;
 use super::crosspoints::Columns;
 use super::matrix::{MatrixFields, matrix, missing_text};
+use super::outputs::OutputFaders;
 use super::search::{Badge, Panel};
 use super::tabs::{draft_select, live_input, show_live, with_hints};
 use crate::audio_setup::{AudioSetup, PreviewMode, positive_or_none, preview_overlaps};
 use crate::errors::detail_text;
 use crate::i18n::t;
+use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{Choice, stepping, text_input, with_missing};
 
-/// The routing tab's fields: the preview's first channel and what the matrix keeps.
+/// The routing tab's fields: the preview's first channel, what the matrix keeps, the faders under it.
 pub struct RoutingFields {
     pub(super) preview: Entity<InputState>,
     pub(super) matrix: MatrixFields,
+    pub(super) outputs: Entity<OutputFaders>,
 }
 
 impl RoutingFields {
     pub fn new(
+        store: Entity<Store>,
         subscriptions: &mut Vec<Subscription>,
         window: &mut Window,
         cx: &mut Context<SettingsDialog>,
@@ -41,7 +46,8 @@ impl RoutingFields {
             window,
             cx,
         );
-        Self { preview, matrix: MatrixFields::new(subscriptions, window, cx) }
+        let outputs = cx.new(|cx| OutputFaders::new(store, window, cx));
+        Self { preview, matrix: MatrixFields::new(subscriptions, window, cx), outputs }
     }
 }
 

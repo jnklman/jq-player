@@ -13,10 +13,8 @@
 //! mode it stays where it is heard. A level sent is shown until the state says it, or a moment has passed ([`SETTLE`]):
 //! states still on their way would pull the fader back.
 //!
-//! The meters are views of their own ([`meter`]), fed past the store ([`meters`]).
+//! The controls of a strip are a [`LevelStrip`]; its meter is a view of its own, fed past the store ([`crate::meters`]).
 
-mod meter;
-mod meters;
 #[cfg(test)]
 mod tests;
 
@@ -32,8 +30,8 @@ use gpui_kit::{
     TestSupportExt, Window, div, px, rgb,
 };
 use jq_backend::session::EditOp;
-use jq_core::Control;
-use jq_show::{Bus, SILENCE_DB};
+use jq_core::{Control, MeterOf};
+use jq_show::Bus;
 
 use super::PanelId;
 use super::frame::PanelFrame;
@@ -45,11 +43,9 @@ use crate::layout::Placement;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    FADER_WIDTH, Fader, FaderEvent, HoverBar, HoverBarExt, NumberField, NumberSpec, Tip, TipExt, filled,
-    icon, measured_size, new_step_run, outline, outline_icon, scroll_scope, set_step_run,
+    FaderEvent, HoverBar, HoverBarExt, LevelStrip, StripLevel, StripLook, Tip, TipExt, filled, icon,
+    measured_size, new_step_run, outline, outline_icon, scroll_scope, set_step_run,
 };
-use meter::MeterView;
-pub use meters::shared_meters;
 
 /// The width of a strip whose parts are stacked, and of one that has them beside the fader.
 const STACKED: f32 = 110.0;
@@ -62,14 +58,6 @@ const SPARE: usize = 2;
 const SETTLE: Duration = Duration::from_millis(500);
 /// The longest pause between two steps of the keys that are one undo step.
 const RUN_GAP: Duration = Duration::from_secs(1);
-
-/// The controls of a bus, kept while the show has it.
-struct Strip {
-    fader: Entity<Fader>,
-    number: Entity<NumberField>,
-    meter: Entity<MeterView>,
-    _moved: Subscription,
-}
 
 /// A fader being dragged.
 struct Drag {
@@ -87,7 +75,8 @@ struct Drag {
 
 pub struct Mixer {
     store: Entity<Store>,
-    strips: HashMap<String, Strip>,
+    /// The controls of the busses, kept while the show has them.
+    strips: HashMap<String, LevelStrip>,
     drag: Option<Drag>,
     /// The levels sent that the state does not say yet, each until when.
     sent: HashMap<String, (f64, Instant)>,
@@ -297,7 +286,7 @@ impl Mixer {
     }
 
     /// The controls of `bus`, as of now.
-    fn strip(&mut self, bus: &Bus, window: &mut Window, cx: &mut Context<Self>) -> &Strip {
+    fn strip(&mut self, bus: &Bus, window: &mut Window, cx: &mut Context<Self>) -> &LevelStrip {
         let limits = self
             .store
             .read(cx)
@@ -308,44 +297,21 @@ impl Mixer {
         let level = self.level(bus, cx);
         let home = if self.store.read(cx).editing() { 0.0 } else { bus.level_db };
         let name: SharedString = bus.name.clone().into();
-        let label: SharedString = t!("mixer.fader", bus = &bus.name).into();
-        let spec = NumberSpec {
-            min: Some(SILENCE_DB),
-            max: Some(limits.max_db),
-            step: 0.5,
-            integer: false,
-            optional: false,
-        };
+        let shown = StripLevel { name: t!("mixer.fader", bus = &bus.name).into(), limits, home, level };
         let id = bus.id.clone();
         let this = cx.weak_entity();
         let strip = self.strips.entry(bus.id.clone()).or_insert_with(|| {
-            let fader = cx.new(|cx| Fader::new(label.clone(), limits, cx));
-            let of = id.clone();
-            let moved =
-                cx.subscribe(&fader, move |this, _, event: &FaderEvent, cx| this.on_fader(&of, *event, cx));
-            let number = cx.new(|cx| {
-                let mut field = NumberField::new(label.clone(), spec, window, cx);
-                field.set_height(space(7.0));
-                field
-            });
-            let meter = cx.new(|cx| MeterView::new(id.clone(), name.clone(), cx));
-            Strip { fader, number, meter, _moved: moved }
+            let (of, meter) = (id.clone(), (MeterOf::Bus(id.clone()), name.clone()));
+            let moved = move |this: &mut Self, event, cx: &mut Context<Self>| this.on_fader(&of, event, cx);
+            LevelStrip::new(StripLook::Full, &shown, Some(meter), moved, window, cx)
         });
-        strip.fader.update(cx, |fader, cx| fader.show(label.clone(), limits, home, level, window, cx));
-        strip.meter.update(cx, |meter, _| meter.set_name(&name));
-        let silent = level <= SILENCE_DB;
-        strip.number.update(cx, |field, cx| {
-            field.set_name(label, cx);
-            // Silence is no number: the empty field says it, and a step starts at the bottom of the fader.
-            field.configure(spec, Some("dB".into()), "\u{2212}∞".into(), window, cx);
-            field.step_from(Some(limits.min_db));
-            field.on_change(move |level, _, cx| {
-                let Some(level) = level else { return };
-                let level = if level <= limits.min_db { SILENCE_DB } else { level };
-                let _ = this.update(cx, |this, cx| this.set(&id, level, None, cx));
-            });
-            field.show((!silent).then_some(level), false, window, cx);
-        });
+        if let Some(meter) = &strip.meter {
+            meter.update(cx, |meter, _| meter.set_name(&name));
+        }
+        let typed = move |level, cx: &mut gpui_kit::App| {
+            let _ = this.update(cx, |this, cx| this.set(&id, level, None, cx));
+        };
+        strip.show(shown, typed, window, cx);
         strip
     }
 
@@ -409,14 +375,8 @@ impl Mixer {
             .with_tip(Tip::new(bus.name.clone()));
         let strip = self.strip(bus, window, cx);
         let number = div().flex_none().w_full().child(strip.number.clone());
-        let controls = div()
-            .flex()
-            .flex_none()
-            .w(px(FADER_WIDTH + space(1.5).as_f32() + meter::WIDTH))
-            .gap(space(1.5))
-            // Muted, the fader still says where the bus would be heard.
-            .child(strip.fader.clone())
-            .child(strip.meter.clone());
+        // Muted, the fader still says where the bus would be heard.
+        let controls = strip.controls(cx);
         let frame = div()
             .id(("bus-strip", at))
             .role(Role::Group)
@@ -539,11 +499,7 @@ impl Render for Mixer {
         // What has the focus or is dragged stays drawn wherever the strips are scrolled, or it would lose it.
         drawn.extend(busses.iter().enumerate().filter_map(|(at, bus)| {
             let strip = self.strips.get(&bus.id)?;
-            let fader = strip.fader.read(cx);
-            let kept = fader.is_dragged()
-                || fader.focus.is_focused(window)
-                || strip.number.read(cx).has_focus(window, cx);
-            kept.then_some(at)
+            strip.is_held(window, cx).then_some(at)
         }));
         let strips: Vec<_> = if self.size.is_some() {
             drawn.into_iter().map(|at| self.draw(&busses[at], at, width, window, cx)).collect()

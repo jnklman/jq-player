@@ -867,6 +867,8 @@ pub struct NumberField {
     unit: Option<SharedString>,
     /// Without a unit, the value in the monospaced font at `text::XS` (a mark's time).
     mono: bool,
+    /// Without arrows ([`NumberField::set_narrow`]).
+    narrow: bool,
     placeholder: SharedString,
     /// Where a step from the empty field starts when its placeholder shows no number (see [`NumberField::step_from`]).
     origin: Option<f64>,
@@ -924,6 +926,7 @@ impl NumberField {
             hovered: false,
             unit: None,
             mono: false,
+            narrow: false,
             placeholder: SharedString::default(),
             origin: None,
             typing,
@@ -991,6 +994,12 @@ impl NumberField {
             self.mono = mono;
             cx.notify();
         }
+    }
+
+    /// For a narrow place: no arrows and no room for them, the number in the middle. The keys still step it.
+    pub fn set_narrow(&mut self, cx: &mut Context<Self>) {
+        self.narrow = true;
+        self.input.update(cx, |input, cx| input.set_text_align(TextAlign::Center, cx));
     }
 
     fn changed(&mut self, next: Option<f64>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1156,7 +1165,8 @@ impl Render for NumberField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.input.focus_handle(cx).is_focused(window);
         // With a unit the arrows take its place while the field has the focus; without, they show on hover too.
-        let shows_arrows = !self.disabled && (focused || (self.hovered && self.unit.is_none()));
+        let shows_arrows =
+            !self.disabled && !self.narrow && (focused || (self.hovered && self.unit.is_none()));
         if !shows_arrows {
             // Gone, the arrow would never hear that it was let go.
             self.release();
@@ -1223,7 +1233,14 @@ impl Render for NumberField {
                         }
                     })
                     .when(self.mono && self.unit.is_none(), |this| this.mono().text(text::XS))
-                    .suffix(suffix.children(unit).children(arrows)),
+                    .map(|this| {
+                        if self.narrow {
+                            // The element's own alignment wins over the input's.
+                            this.px(space(1.0)).text_center()
+                        } else {
+                            this.suffix(suffix.children(unit).children(arrows))
+                        }
+                    }),
             )
             .test_support()
     }

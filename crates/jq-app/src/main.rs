@@ -33,6 +33,7 @@ mod layout;
 mod library;
 mod main_window;
 mod media;
+mod meters;
 mod midi;
 mod model;
 mod no_focus;
@@ -140,7 +141,7 @@ impl Root {
         });
         update::check_at_startup(check_updates, store.clone(), cx);
         // The meters go past the store: what shows the show must not be drawn again for them.
-        let (meters, peaks) = (panels::mixer::shared_meters(cx), mailbox.clone());
+        let (meters, peaks) = (meters::shared_meters(cx), mailbox.clone());
         cx.spawn(async move |_, cx| {
             while wake_meters.recv().await.is_ok() {
                 let taken = peaks.take_meters();
@@ -204,7 +205,7 @@ impl Root {
                 }
                 StoreEvent::ShowReplaced => {
                     dialogs::show_replaced(&this.base.dialogs, window, cx);
-                    panels::mixer::shared_meters(cx).update(cx, |meters, cx| meters.clear(cx));
+                    meters::shared_meters(cx).update(cx, |meters, cx| meters.clear(cx));
                 }
                 _ => {}
             }),

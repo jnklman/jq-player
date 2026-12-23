@@ -1,5 +1,6 @@
 //! The routing matrix: a line for each side of every bus, a column for each channel of the audio device
-//! ([`Columns`]), a level where they cross. It is part of the settings draft.
+//! ([`Columns`]), a level where they cross. It is part of the settings draft. Under it lie the faders of the channels
+//! (`outputs.rs`).
 //!
 //! A click switches a crosspoint between off and 0 dB; the right button, Enter or typing a number opens a field for its
 //! level (empty: off; Enter and leaving it take what was typed, Esc closes it). Arrows, Home and End move between the
@@ -15,7 +16,9 @@
 //! cells, and has no controls in them. The matrix as a whole has the focus and names the crosspoint the keys act on as
 //! its active descendant: one drawn only in view could not keep the focus itself.
 
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::base::Toggle;
@@ -43,11 +46,11 @@ use crate::widgets::{
 
 /// The size of a crosspoint: a line's height and a column's width.
 const LINE: f32 = 28.0;
-const COLUMN: f32 = 48.0;
+pub(super) const COLUMN: f32 = 56.0;
 /// The height of the channel numbers.
 const HEAD: f32 = 32.0;
 /// The width of the bus names with the sides.
-const NAMES: f32 = 168.0;
+pub(super) const NAMES: f32 = 168.0;
 /// What the box is wider than names and columns: its border, and room for what the display's scale rounds that and the
 /// widths up to, or there would be a fraction of a pixel to scroll.
 const FRAME: f32 = 4.0;
@@ -76,6 +79,8 @@ pub struct MatrixFields {
     /// The strips of the channel numbers and of the bus names, moved along.
     head: ScrollHandle,
     names: ScrollHandle,
+    /// How far the faders were last scrolled along: farther, Tab has brought one into view, and the matrix follows.
+    outputs_at: Rc<Cell<Pixels>>,
     bar: HoverBar,
     pub(super) focus: FocusHandle,
     /// The line and the column the keys act on.
@@ -125,6 +130,7 @@ impl MatrixFields {
             scroll: ScrollHandle::new(),
             head: ScrollHandle::new(),
             names: ScrollHandle::new(),
+            outputs_at: Rc::default(),
             bar: HoverBar::default(),
             focus: cx.focus_handle(),
             cursor: (0, 0),
@@ -374,7 +380,12 @@ pub fn matrix(
             this.show_cursor();
         }
     }
+    let outputs = this.fields.routing.outputs.clone();
+    let outputs_scroll = outputs.read(cx).scroll.clone();
     let state = &this.fields.routing.matrix;
+    if outputs_scroll.offset().x != state.outputs_at.get() {
+        state.scroll.set_offset(point(outputs_scroll.offset().x, state.scroll.offset().y));
+    }
     let scrolled = state.scroll.offset();
     let height = lines as f32 * LINE;
     let shown_height = height.min(MOST_LINES * LINE);
@@ -383,6 +394,7 @@ pub fn matrix(
     let shown_columns = in_view(-scrolled.x, f32::from(WIDTH) - NAMES, COLUMN, count);
     let shown_busses = shown_lines.start / 2..shown_lines.end.div_ceil(2);
     let width = count as f32 * COLUMN;
+    outputs.update(cx, |outputs, _| outputs.set_columns(columns, shown_columns.clone()));
 
     let head = shown_columns.clone().map(|at| channel_head(columns, at));
     let head = div()
@@ -455,11 +467,14 @@ pub fn matrix(
 
     // Laid out after the wheel's glide has moved the scroll area and before the strips.
     let (scroll, head_scroll, names_scroll) = (state.scroll.clone(), state.head.clone(), state.names.clone());
+    let outputs_at = state.outputs_at.clone();
     let along = canvas(
         move |_, _, _| {
             let offset = scroll.offset();
             head_scroll.set_offset(point(offset.x, px(0.0)));
             names_scroll.set_offset(point(px(0.0), offset.y));
+            outputs_scroll.set_offset(point(offset.x, px(0.0)));
+            outputs_at.set(offset.x);
         },
         |_, _, _, _| {},
     )
@@ -503,6 +518,7 @@ pub fn matrix(
                 .child(head),
         )
         .child(div().flex().flex_none().h(px(shown_height)).child(names).child(area))
+        .child(div().flex_none().w_full().child(outputs))
         .hover_bar(|this: &mut SettingsDialog| &mut this.fields.routing.matrix.bar, cx);
 
     let missing = columns.missing();
@@ -524,6 +540,7 @@ pub fn matrix(
         .gap(space(2.5))
         .py(space(2.5))
         .child(hint(t!("routing.matrix_hint")))
+        .child(hint(t!("routing.outputs_hint")))
         .child(table)
         .children(missing)
         .children(unknown)

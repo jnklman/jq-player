@@ -4,12 +4,14 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, WindowHandle};
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
+use jq_core::OutputLevel;
 
 use super::super::SettingsTab;
+use super::super::outputs::OutputFaders;
 use super::*;
 use crate::model::{ShowModel, View};
 use crate::store::Store;
-use crate::widgets::DialogView;
+use crate::widgets::{DialogView, FaderEvent, LevelStrip};
 
 /// The settings at the matrix of `busses` on a device set to `channels`, routed as `settings` says.
 fn matrix_with(
@@ -347,6 +349,110 @@ fn unknown_channels(cx: &mut TestAppContext) {
     assert!(!there(window, cx, "matrix-channel-7") && !there(window, cx, "matrix-missing"));
 }
 
+type Moved = (OutputLevel, f64, bool);
+
+/// The levels of the outputs sent, and whether they are to be stored; answers them (before the app runs on, which would
+/// wait for it), as `refuse` says.
+fn moved(rx: &Receiver<Request>, refuse: bool) -> Vec<Moved> {
+    let moved = rx.try_iter().filter_map(|request| {
+        let Request::SetOutputLevel(of, db, reply) = request else { return None };
+        if let Some(reply) = &reply {
+            let refused = jq_backend::error::AppError::NoShow.into();
+            let _ = reply.send(if refuse { Err(refused) } else { Ok(1) });
+        }
+        Some((of, db, reply.is_some()))
+    });
+    moved.collect()
+}
+
+fn output_strip<T>(
+    window: Dialog,
+    cx: &mut TestAppContext,
+    of: OutputLevel,
+    act: impl FnOnce(&LevelStrip, &mut Window, &mut gpui_kit::App) -> T,
+) -> T {
+    let outputs = window.read_with(cx, |dialog, _| dialog.fields.routing.outputs.clone()).unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        outputs.update(cx, |outputs: &mut OutputFaders, cx| act(&outputs.strips[&of], window, cx))
+    })
+    .unwrap()
+}
+
+/// The faders under the matrix are heard and stored at once, without "Apply": while dragged only heard. The number
+/// says where the fader is; views from before do not pull it back, a refusal does.
+#[gpui_kit::test]
+fn the_outputs_have_faders(cx: &mut TestAppContext) {
+    let (window, rx) = matrix_with(cx, two_busses(), Some(4), |settings| {
+        settings.output_levels.set_channel(2, -6.0);
+    });
+    let (overall, second) = (OutputLevel::Overall, OutputLevel::Channel(2));
+    let number = |cx: &mut TestAppContext, of| {
+        output_strip(window, cx, of, |strip, _, cx| strip.number.read(cx).shown_text(cx).0.to_string())
+    };
+    let emit = |cx: &mut TestAppContext, of, event| {
+        output_strip(window, cx, of, |strip, _, cx| strip.fader.update(cx, |_, cx| cx.emit(event)));
+    };
+    assert_eq!((number(cx, second), number(cx, overall)), ("-6".into(), "0".into()));
+    emit(cx, second, FaderEvent::Dragged(-7.5));
+    emit(cx, second, FaderEvent::Dragged(-8.0));
+    emit(cx, second, FaderEvent::Dropped(-8.0));
+    assert_eq!(moved(&rx, false), [(second, -7.5, false), (second, -8.0, false), (second, -8.0, true)]);
+    draw(window, cx);
+    assert_eq!(number(cx, second), "-8", "though the view still says −6");
+    assert!(!window.update(cx, |dialog, _, cx| dialog.draft_state(cx).dirty).unwrap());
+
+    output_strip(window, cx, overall, |strip, window, cx| {
+        strip.number.update(cx, |field, cx| field.focus(window, cx));
+    });
+    draw(window, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.input("-3", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    assert_eq!(moved(&rx, true), [(overall, -3.0, true)]);
+    draw(window, cx);
+    draw(window, cx);
+    assert_eq!(number(cx, overall), "0", "refused");
+    // The bottom is silence. A drag whose end is not seen stays where it is heard.
+    emit(cx, overall, FaderEvent::Dragged(SILENCE_DB));
+    emit(cx, overall, FaderEvent::Aborted);
+    assert_eq!(moved(&rx, false), [(overall, SILENCE_DB, false), (overall, SILENCE_DB, true)]);
+    draw(window, cx);
+    assert_eq!(number(cx, overall), "");
+}
+
+/// A dialog that goes while a fader is dragged stores where it was.
+#[gpui_kit::test]
+fn a_drag_ended_by_the_dialog_is_stored(cx: &mut TestAppContext) {
+    let (window, rx) = matrix_with(cx, two_busses(), Some(4), |_| {});
+    let first = OutputLevel::Channel(1);
+    output_strip(window, cx, first, |strip, _, cx| {
+        strip.fader.update(cx, |_, cx| cx.emit(FaderEvent::Dragged(-20.0)));
+    });
+    moved(&rx, false);
+    cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
+    assert_eq!(moved(&rx, false), [(first, -20.0, true)]);
+    cx.run_until_parked();
+}
+
+/// Each channel's fader lies under its column and has a meter, the overall one has none.
+#[gpui_kit::test]
+fn a_channels_fader_lies_under_its_column(cx: &mut TestAppContext) {
+    let (window, _rx) = matrix_with(cx, two_busses(), Some(4), |_| {});
+    cx.update_window(window.into(), |_, window, _| {
+        for channel in 1..=4 {
+            let head = window.find(id(&format!("matrix-channel-{channel}"))).bounds();
+            let strip = window.within(id(&format!("matrix-output-{channel}")));
+            let (fader, meter) = (strip.find("fader").bounds(), strip.find("meter").bounds());
+            assert!(fader.left() >= head.left() && meter.right() <= head.right());
+            assert!(fader.right() < meter.left() && fader.size.height == meter.size.height);
+        }
+    })
+    .unwrap();
+    assert!(output_strip(window, cx, OutputLevel::Overall, |strip, _, _| strip.meter.is_none()));
+}
+
 /// 64 busses on 64 channels: only what is in view is drawn, and the keyboard brings the rest there, with its bus and
 /// its channel.
 #[gpui_kit::test]
@@ -378,6 +484,9 @@ fn many_busses_and_channels(cx: &mut TestAppContext) {
         let (cell, head) =
             (window.find(id("matrix-127-64")).bounds(), window.find(id("matrix-channel-64")).bounds());
         assert_eq!(cell.origin.x, head.origin.x, "the numbers go along");
+        let output = window.find(id("matrix-output-64")).bounds();
+        assert_eq!(cell.origin.x, output.origin.x, "the faders too");
+        assert!(window.try_find(id("matrix-output-1")).is_none());
         let name = window.find(id("matrix-bus-63")).bounds();
         assert!(name.top() < cell.top() && name.bottom() <= cell.bottom(), "and the names");
         let table = window.find("matrix").bounds();

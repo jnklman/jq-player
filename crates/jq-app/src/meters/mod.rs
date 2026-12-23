@@ -1,5 +1,6 @@
-//! What the busses' meters show ([`BusMeters`]): one for the program, whatever windows the mixer is drawn in. It is fed
-//! past the store (`bridge.rs`), so only the meters ([`super::meter`]) are told of it.
+//! What the meters of the busses and of the device's channels show ([`LevelMeters`]): one for the program, whatever
+//! windows they are drawn in. It is fed past the store (`bridge.rs`), so only the meters ([`MeterView`]) are told of
+//! it.
 //!
 //! A bar jumps up to a peak, stands for a moment ([`STAND`], longer than the pause between two reports) and falls
 //! steadily ([`FALL`]) until a louder one comes. The window moves it by itself while it falls ([`FillMotion`]), so
@@ -15,7 +16,11 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, FillMotion, Global, Task};
-use jq_core::BusMeter;
+use jq_core::{LevelMeter, MeterOf};
+
+mod view;
+
+pub use view::{MeterView, WIDTH as METER_WIDTH};
 
 /// The bottom and the top of a meter (dBFS): 0 dB with an over range above it.
 pub const FLOOR_DB: f32 = -60.0;
@@ -112,49 +117,49 @@ impl Side {
     }
 }
 
-/// What the meter of a bus shows.
+/// What a meter shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Reading {
-    /// Left and right.
+    /// Left and right; of a channel both are the same.
     pub sides: [Side; 2],
     /// It reached full scale since the mark was last taken off.
     pub clipped: bool,
 }
 
-/// The meters of all busses, by the bus's id; one at rest without a clip mark is not in it.
+/// All meters; one at rest without a clip mark is not in it.
 #[derive(Default)]
-pub struct BusMeters {
-    readings: HashMap<String, Reading>,
+pub struct LevelMeters {
+    readings: HashMap<MeterOf, Reading>,
     /// Waits for the next moment something ends.
     timer: Option<(Instant, Task<()>)>,
 }
 
-struct Shared(Entity<BusMeters>);
+struct Shared(Entity<LevelMeters>);
 
 impl Global for Shared {}
 
 /// The program's meters.
-pub fn shared_meters(cx: &mut App) -> Entity<BusMeters> {
+pub fn shared_meters(cx: &mut App) -> Entity<LevelMeters> {
     if let Some(shared) = cx.try_global::<Shared>() {
         return shared.0.clone();
     }
-    let meters = cx.new(|_| BusMeters::default());
+    let meters = cx.new(|_| LevelMeters::default());
     cx.set_global(Shared(meters.clone()));
     meters
 }
 
-impl BusMeters {
-    /// What the meter of `bus` shows.
-    pub fn reading(&self, bus: &str) -> Reading {
-        self.readings.get(bus).copied().unwrap_or_default()
+impl LevelMeters {
+    /// What the meter of `of` shows.
+    pub fn reading(&self, of: &MeterOf) -> Reading {
+        self.readings.get(of).copied().unwrap_or_default()
     }
 
     /// Takes the peaks the show thread reported.
-    pub fn receive(&mut self, meters: Vec<BusMeter>, cx: &mut Context<Self>) {
+    pub fn receive(&mut self, meters: Vec<LevelMeter>, cx: &mut Context<Self>) {
         let (now, still) = (cx.background_executor().now(), cx.reduce_motion());
         let mut changed = false;
-        for BusMeter { bus, left, right } in meters {
-            let reading = self.readings.entry(bus).or_default();
+        for LevelMeter { of, left, right } in meters {
+            let reading = self.readings.entry(of).or_default();
             for (side, peak) in reading.sides.iter_mut().zip([left, right]) {
                 changed |= side.take(peak, still, now);
             }
@@ -165,9 +170,9 @@ impl BusMeters {
         self.settle(changed, now, cx);
     }
 
-    /// Takes the clip mark of `bus` off.
-    pub fn reset_clip(&mut self, bus: &str, cx: &mut Context<Self>) {
-        let clipped = self.readings.get_mut(bus).is_some_and(|reading| std::mem::take(&mut reading.clipped));
+    /// Takes the clip mark of `of` off.
+    pub fn reset_clip(&mut self, of: &MeterOf, cx: &mut Context<Self>) {
+        let clipped = self.readings.get_mut(of).is_some_and(|reading| std::mem::take(&mut reading.clipped));
         self.settle(clipped, cx.background_executor().now(), cx);
     }
 
@@ -234,12 +239,16 @@ mod tests {
 
     const MS: Duration = Duration::from_millis(1);
 
-    fn meter(left: f32, right: f32) -> BusMeter {
-        BusMeter { bus: "main".into(), left, right }
+    fn main() -> MeterOf {
+        MeterOf::Bus("main".into())
+    }
+
+    fn meter(left: f32, right: f32) -> LevelMeter {
+        LevelMeter { of: main(), left, right }
     }
 
     /// The meters and how often they had themselves drawn.
-    fn rig(cx: &mut TestAppContext) -> (Entity<BusMeters>, Rc<Cell<usize>>, Subscription) {
+    fn rig(cx: &mut TestAppContext) -> (Entity<LevelMeters>, Rc<Cell<usize>>, Subscription) {
         cx.update(|cx| {
             let meters = shared_meters(cx);
             assert_eq!(meters, shared_meters(cx), "one for all windows");
@@ -250,11 +259,11 @@ mod tests {
         })
     }
 
-    fn left(meters: &Entity<BusMeters>, cx: &mut TestAppContext) -> f32 {
-        cx.update(|cx| meters.read(cx).reading("main").sides[0].at(cx.background_executor().now()))
+    fn left(meters: &Entity<LevelMeters>, cx: &mut TestAppContext) -> f32 {
+        cx.update(|cx| meters.read(cx).reading(&main()).sides[0].at(cx.background_executor().now()))
     }
 
-    fn send(meters: &Entity<BusMeters>, peaks: [f32; 2], cx: &mut TestAppContext) {
+    fn send(meters: &Entity<LevelMeters>, peaks: [f32; 2], cx: &mut TestAppContext) {
         meters.update(cx, |meters, cx| meters.receive(vec![meter(peaks[0], peaks[1])], cx));
     }
 
@@ -286,12 +295,12 @@ mod tests {
         cx.executor().advance_clock(HOLD - 600 * MS);
         cx.run_until_parked();
         assert_eq!(drawn.get(), 2);
-        assert!(meters.read_with(cx, |meters, _| meters.reading("main").sides[0].line().is_none()));
+        assert!(meters.read_with(cx, |meters, _| meters.reading(&main()).sides[0].line().is_none()));
         cx.executor().advance_clock(Duration::from_secs(5));
         cx.run_until_parked();
         assert_eq!(drawn.get(), 3);
         meters.read_with(cx, |meters, _| {
-            assert_eq!(meters.reading("main"), Reading::default());
+            assert_eq!(meters.reading(&main()), Reading::default());
             assert!(meters.readings.is_empty() && !meters.is_timing(), "at rest");
         });
         cx.executor().advance_clock(Duration::from_secs(60));
@@ -303,7 +312,7 @@ mod tests {
     fn the_line_keeps_the_loudest_for_a_second(cx: &mut TestAppContext) {
         let (meters, _, _observed) = rig(cx);
         let line = |cx: &mut TestAppContext| {
-            meters.read_with(cx, |meters, _| meters.reading("main").sides[1].line())
+            meters.read_with(cx, |meters, _| meters.reading(&main()).sides[1].line())
         };
         send(&meters, [0.0, 0.5], cx);
         cx.executor().advance_clock(700 * MS);
@@ -324,7 +333,7 @@ mod tests {
     fn full_scale_stays_marked(cx: &mut TestAppContext) {
         let (meters, drawn, _observed) = rig(cx);
         let clipped =
-            |cx: &mut TestAppContext| meters.read_with(cx, |meters, _| meters.reading("main").clipped);
+            |cx: &mut TestAppContext| meters.read_with(cx, |meters, _| meters.reading(&main()).clipped);
         send(&meters, [0.99, 0.99], cx);
         assert!(!clipped(cx));
         send(&meters, [0.2, 1.0], cx);
@@ -333,15 +342,15 @@ mod tests {
         cx.run_until_parked();
         assert!(clipped(cx));
         assert!(!meters.read_with(cx, |meters, _| meters.is_timing()), "a mark needs no clock");
-        meters.update(cx, |meters, cx| meters.reset_clip("main", cx));
+        meters.update(cx, |meters, cx| meters.reset_clip(&main(), cx));
         assert!(!clipped(cx));
         let before = drawn.get();
-        meters.update(cx, |meters, cx| meters.reset_clip("main", cx));
+        meters.update(cx, |meters, cx| meters.reset_clip(&main(), cx));
         assert_eq!(drawn.get(), before, "nothing to take off");
         send(&meters, [1.5, 0.0], cx);
         meters.update(cx, |meters, cx| meters.clear(cx));
         meters.read_with(cx, |meters, _| {
-            assert_eq!(meters.reading("main"), Reading::default());
+            assert_eq!(meters.reading(&main()), Reading::default());
             assert!(!meters.is_timing());
         });
     }
@@ -358,8 +367,8 @@ mod tests {
             let (shown, motion) = cx.update(|cx| {
                 let now = cx.background_executor().now();
                 (
-                    meters.read(cx).reading("main").sides[0].at(now),
-                    meters.read(cx).reading("main").sides[0].motion(now),
+                    meters.read(cx).reading(&main()).sides[0].at(now),
+                    meters.read(cx).reading(&main()).sides[0].motion(now),
                 )
             });
             assert_eq!((shown, motion.per_second), (share(peak), 0.0));

@@ -128,6 +128,35 @@ fn sends_bus_levels_and_crosspoints_add_up() {
     assert_eq!(levels(&mut rig, 50), [-3.0, -3.0, -14.0, 2.0, OFF, OFF]);
 }
 
+/// The levels of the channels and of the whole matrix lie over every crosspoint, also while a cue plays, and glide.
+#[test]
+fn channels_and_the_matrix_have_levels_of_their_own() {
+    let cues =
+        vec![on_busses("1", &[send("main", 0.0), send("foyer", 0.0)]), on_busses("2", &[send("main", 0.0)])];
+    let show = show_of(cues, &[("main", 0.0), ("foyer", 0.0)]);
+    let mut settings = on_pairs(&[("foyer", 3)]);
+    settings.output_levels.set_channel(2, -6.0);
+    let mut rig = rig_with(show, settings, 4);
+    rig.act(Action::Go);
+    assert_eq!(levels(&mut rig, 50), [0.0, -6.0, 0.0, 0.0]);
+    route(&mut rig, |settings| {
+        settings.output_levels.overall = -10.0;
+        settings.output_levels.set_channel(3, 4.0);
+        settings.output_levels.set_channel(4, SILENCE_DB);
+    });
+    let heard = rig.render(40);
+    let steps = heard.chunks(4).map(|frame| frame[0]).collect::<Vec<_>>();
+    assert!(steps.windows(2).all(|s| s[1] <= s[0] && s[0] - s[1] < 0.03), "{steps:?}");
+    assert_eq!(levels(&mut rig, 10), [-10.0, -16.0, -6.0, OFF]);
+    // All silent: a cue that starts then is not heard, and that is said.
+    route(&mut rig, |settings| settings.output_levels.overall = SILENCE_DB);
+    assert_eq!(levels(&mut rig, 50), [OFF; 4]);
+    assert!(unheard(&mut rig).is_empty());
+    rig.act(Action::Go);
+    rig.run(50);
+    assert_eq!(unheard(&mut rig), [("2".to_owned(), 0)]);
+}
+
 /// A send lifts a cue to the show's maximum at most, also when that is lowered while the cue runs.
 #[test]
 fn a_send_never_exceeds_the_shows_maximum() {

@@ -25,7 +25,7 @@ mod watch;
 pub use keepalive::{KeepAlive, KeepAliveState};
 pub use loader::{BufferCache, FileLoader, Hold, MediaLoader};
 pub use media_lock::MediaLock;
-pub use meters::{BusMeter, Meters};
+pub use meters::{LevelMeter, MeterOf, Meters};
 pub use notice::{CueName, DeviceRole, FadingIgnores, Level, LoadRefusal, Notice};
 pub use peaks::{PeakCache, Prewarmer};
 pub use preload::PreloadState;
@@ -36,8 +36,8 @@ pub use runner::{
 };
 pub use settings::{
     BusSide, DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,
-    PRELOAD_RANGE, RemoteSettings, Route, Routing, SaveAsOptions, SelectionMode, Startup, WatchMode,
-    WheelMode,
+    OutputLevel, OutputLevels, PRELOAD_RANGE, RemoteSettings, Route, Routing, SaveAsOptions, SelectionMode,
+    Startup, WatchMode, WheelMode,
 };
 pub use watch::{MediaWatcher, Snapshot, Stamps};
 

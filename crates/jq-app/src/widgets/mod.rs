@@ -11,6 +11,7 @@ mod focus_scroll;
 mod inline_icon;
 mod key_capture;
 mod layer;
+mod level_strip;
 mod mark_list;
 mod measure;
 mod menu;
@@ -44,7 +45,7 @@ pub use dialog::{
     dialog_body, dialog_body_filled, dialog_box, dialog_description, dialog_footer, dialog_header,
     dialog_header_with, fit_buttons,
 };
-pub use fader::{FADER, FADER_WIDTH, Fader, FaderEvent, fader_keeps};
+pub use fader::{FADER, Fader, FaderEvent, fader_keeps};
 pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, TextField, address_only, checkbox, checkbox_with,
     decibels_only, digits_only, field, folder_input, hint, new_step_run, select, select_or, set_step_run,
@@ -55,6 +56,7 @@ pub use inline_icon::text_with_icon;
 pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
 use layer::ring;
 pub use layer::{Layered, layered};
+pub use level_strip::{LevelStrip, StripLevel, StripLook};
 pub use mark_list::{mark_list, with_mark};
 pub use measure::{measured_size, measured_width};
 pub use menu::{

@@ -172,8 +172,13 @@
   commands) and volume cues set and which are never saved. Editing the saved level replaces the live one,
   `Action::ResetShow` takes back all, stops leave them. A fast-forward (`load_at`) moves no fader: it records what its
   cues do (`BusLog`) and that is done once the load plays. The matrix is `LocalSettings.routing`, per computer and
-  show, never in the show file (a bus without an entry plays on 1/2, one with an empty list nowhere). Meters travel
-  apart from `State` (`EventSink::meters`, a mailbox of their own in `bridge.rs`), or every panel would be drawn again
+  show, never in the show file (a bus without an entry plays on 1/2, one with an empty list nowhere). Over it lie the
+  levels of the device's channels and of the whole matrix (`LocalSettings.output_levels`, kept the same way), which
+  `Slots` works into the crosspoints' gains (`OutputLevels::heard`), so the engine knows nothing of them; previews don't
+  get them. Their faders are no part of the settings dialog's draft: `Request::SetOutputLevel` is heard at once and
+  stored when it asks for a reply (a drag's end), and `Session::set_settings` leaves them alone. Mixer and matrix share
+  the strip (`widgets/level_strip.rs`) and the meters (jq-app's `src/meters/`). Meters (`LevelMeter`: of a bus, or of a
+  channel of the device as it goes out, with previews that play there) travel apart from `State` (`EventSink::meters`, a mailbox of their own in `bridge.rs`), or every panel would be drawn again
   at their rate; the web remote gets neither them nor the live levels.
 
 - **Fade curves** (`FadeCurve`, `crates/jq-show/src/curve.rs`): a domain (fader, dB, amplitude), a shape (a made one or

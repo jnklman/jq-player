@@ -106,7 +106,8 @@ in English and German.
 - **Busses** of the show (up to 64, stereo), such as hall, monitor and foyer, each with a fader. A sound or playlist cue
   goes to one or several of them, each at a level of its own.
 - **Routing matrix**, kept per computer and show: the left and the right of each bus go to any channels of the audio
-  device, each at a level. A cue that reaches no channel the device has plays on silently, with a warning.
+  device, each at a level. Each channel has a fader and a meter, and an overall fader is for the whole matrix. A cue that
+  reaches no channel the device has plays on silently, with a warning.
 - A **preview output** on its own channels or device, past the busses.
 - Normalisation to a target loudness (EBU R128, true peak) and per-show level limits; the files
   stay unchanged.

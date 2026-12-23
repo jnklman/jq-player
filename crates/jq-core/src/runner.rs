@@ -24,7 +24,7 @@ use crate::busses::Slots;
 use crate::faders::{self, BusLog, Done, Faders, Step};
 use crate::forward::{VirtualEngine, Voices};
 use crate::loader::{BufferCache, Hold, MediaLoader};
-use crate::meters::{BusMeter, Meters};
+use crate::meters::{LevelMeter, MeterOf, Meters};
 use crate::midi::{self, MidiSink};
 use crate::notice::{CueName, FadingIgnores, LoadRefusal, Notice};
 use crate::order::{Order, step_file};
@@ -1194,7 +1194,7 @@ pub struct Runner {
     slots: Slots,
     /// What was done to them live.
     faders: Faders,
-    /// Their peaks, until they are taken.
+    /// Their peaks and those of the device's channels, until they are taken.
     meters: Meters,
     /// After a show reset the busses wait for the voices to end, until then at most (see [`RESET_WAIT`]).
     busses_wait: Option<Instant>,
@@ -1412,7 +1412,10 @@ impl Runner {
         let synced = self.slots.sync(show, faders, settings, &mut self.engine, self.now, in_use);
         self.faders.changed = false;
         let slots = &self.slots;
-        self.meters.retain(|bus| slots.has(bus));
+        self.meters.retain(|of| match of {
+            MeterOf::Bus(bus) => slots.has(bus),
+            MeterOf::Channel(_) => true,
+        });
         if let Err(e) = synced
             && !known
         {
@@ -1600,19 +1603,19 @@ impl Runner {
         self.meters.is_due()
     }
 
-    /// The peaks of the busses since the last call, the loudest of each. Of one that fell silent meanwhile the next
+    /// The peaks of the busses and channels since the last call, the loudest of each. Of one that fell silent meanwhile the next
     /// call gives the 0.
-    pub fn take_meters(&mut self) -> Vec<BusMeter> {
+    pub fn take_meters(&mut self) -> Vec<LevelMeter> {
         self.meters.take()
     }
 
-    /// Whether a bus's meter is up: more is to come from the engine, or to be taken.
+    /// Whether a meter is up: more is to come from the engine, or to be taken.
     pub fn is_metering(&self) -> bool {
         self.meters.is_up()
     }
 
     /// The runner ends: the meters still up go to 0.
-    pub fn end_meters(&mut self) -> Vec<BusMeter> {
+    pub fn end_meters(&mut self) -> Vec<LevelMeter> {
         self.meters.retain(|_| false);
         self.meters.take()
     }
@@ -1873,7 +1876,8 @@ impl Runner {
 
     pub fn set_settings(&mut self, settings: LocalSettings) {
         let replan = settings.preload_memory_mb != self.settings.preload_memory_mb;
-        let reroute = settings.routing != self.settings.routing;
+        let reroute = settings.routing != self.settings.routing
+            || settings.output_levels != self.settings.output_levels;
         self.settings = settings;
         if reroute {
             self.sync_busses();
@@ -2991,8 +2995,11 @@ impl Runner {
                 }
                 Event::BusPeak { slot, left, right } => {
                     if let Some(bus) = self.slots.metered(slot, left > 0.0 || right > 0.0) {
-                        self.meters.add(bus, [left, right]);
+                        self.meters.add(&MeterOf::Bus(bus.to_owned()), [left, right]);
                     }
+                }
+                Event::ChannelPeak { channel, peak } => {
+                    self.meters.add(&MeterOf::Channel(channel + 1), [peak; 2]);
                 }
                 Event::BusFrozen { slot, gain } => self.bus_frozen(slot, gain),
                 Event::NoStretcher(v) => {

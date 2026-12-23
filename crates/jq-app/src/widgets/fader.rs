@@ -1,4 +1,5 @@
-//! A bus's fader: vertical, in dB on the fader's taper ([`crate::fader`]) with a scale beside it, the bottom silence.
+//! A fader (of a bus, of an output): vertical, in dB on the fader's taper ([`crate::fader`]) with a scale beside it, the bottom silence.
+//! One beside others can go without the scale's numbers ([`Fader::plain`]).
 //!
 //! - The mouse takes the cap where it is pressed, and moves it from there: a press alone never changes a level that is
 //!   heard. A press beside the cap brings it to the pointer. A double click puts it to the level its owner names
@@ -41,8 +42,6 @@ const CAP: f32 = 24.0;
 const CAP_WIDTH: f32 = 22.0;
 /// The width of the scale's numbers.
 const SCALE: f32 = 20.0;
-/// The width of a fader with its scale.
-pub const FADER_WIDTH: f32 = SCALE + 4.0 + CAP_WIDTH;
 /// The levels the scale names, the most important first: one that would touch another is left out.
 const MARKS: [f64; 9] = [0.0, -10.0, 10.0, -20.0, -40.0, -5.0, 5.0, -30.0, -60.0];
 /// The height of a number of the scale.
@@ -78,6 +77,8 @@ struct Grab {
 }
 
 pub struct Fader {
+    /// It has the numbers of the scale beside it.
+    scaled: bool,
     state: Entity<SliderState>,
     limits: LevelLimits,
     /// Where a double click puts it.
@@ -96,6 +97,7 @@ impl Fader {
     pub fn new(name: SharedString, limits: LevelLimits, cx: &mut Context<Self>) -> Self {
         let (state, subscription) = Self::state(limits, cx);
         Self {
+            scaled: true,
             state,
             limits,
             home: 0.0,
@@ -105,6 +107,21 @@ impl Fader {
             travel: Rc::default(),
             _subscription: subscription,
         }
+    }
+
+    /// Without the numbers of the scale, only its lines.
+    pub fn plain(mut self) -> Self {
+        self.scaled = false;
+        self
+    }
+
+    /// The width of the scale's numbers with the gap after them.
+    fn numbers(&self) -> f32 {
+        if self.scaled { SCALE + 4.0 } else { 0.0 }
+    }
+
+    pub fn width(&self) -> f32 {
+        self.numbers() + CAP_WIDTH
     }
 
     fn state(limits: LevelLimits, cx: &mut Context<Self>) -> (Entity<SliderState>, Subscription) {
@@ -264,6 +281,7 @@ impl Render for Fader {
         let ring = focus_visible(&self.focus, window, cx);
         let dragged = self.grab.is_some();
         let half = px(CAP / 2.0);
+        let (numbers, width) = (self.numbers(), self.width());
         let (measured, entity) = (self.travel.clone(), cx.entity());
         // The way of the cap's middle; a drag follows the pointer anywhere in the window. Always listening: the button
         // may come up before the next frame.
@@ -299,12 +317,12 @@ impl Render for Fader {
                 .absolute()
                 .left_0()
                 .top(px(at - MARK / 2.0))
-                .w(px(SCALE + 4.0 + CAP_WIDTH))
+                .w(px(width))
                 .h(px(MARK))
                 .flex()
                 .items_center()
                 .gap(px(4.0))
-                .child(
+                .children(self.scaled.then(|| {
                     div()
                         .w(px(SCALE))
                         .flex_none()
@@ -313,19 +331,19 @@ impl Render for Fader {
                         .text_size(px(10.0))
                         .line_height(px(MARK))
                         .text_color(rgb(if db == 0.0 { color::FG_2 } else { color::DIM }))
-                        .child(mark_text(db, self.limits)),
-                )
+                        .child(mark_text(db, self.limits))
+                }))
                 .child(div().flex_1().h(px(1.0)).bg(rgb(if db == 0.0 {
                     color::DIM
                 } else {
                     color::LINE_STRONG
                 })))
         });
-        let slot = px(SCALE + 4.0 + CAP_WIDTH / 2.0 - 2.0);
+        let slot = px(numbers + CAP_WIDTH / 2.0 - 2.0);
         let cap = div()
             .id("fader-cap")
             .absolute()
-            .left(px(SCALE + 4.0))
+            .left(px(numbers))
             .top(relative(1.0 - position))
             .mt(-half)
             .w(px(CAP_WIDTH))
@@ -377,14 +395,14 @@ impl Render for Fader {
             .track_focus(&self.focus)
             .accessibility_label(self.name.clone())
             .relative()
-            .w(px(FADER_WIDTH))
+            .w(px(width))
             .h_full()
             .child(way);
         div()
             .id("fader")
             .key_context(FADER)
             .h_full()
-            .w(px(FADER_WIDTH))
+            .w(px(width))
             .touch_drag()
             // No focus: the keys stay the window's. Before the slider in it, which would take it. A field being typed
             // into, which loses none then, is done.

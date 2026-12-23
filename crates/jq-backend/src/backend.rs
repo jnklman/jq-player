@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use jq_core::command::{self, Command, Done};
 use jq_core::keys::ControlAction;
 use jq_core::{
-    Action, BusMeter, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode,
-    Startup, State,
+    Action, LevelMeter, LocalSettings, NewShowOptions, Notice, OutputLevel, PeakCache, SaveAsOptions,
+    SelectionMode, Startup, State,
 };
 use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction, Vamp};
 
@@ -82,7 +82,7 @@ pub trait EventSink: Send + 'static {
     /// The peaks of the busses, apart from the state: only of those with news, and no more often than the engine
     /// reports. One that comes to rest gets a 0 at last, so an implementation that passes on only the newest keeps the
     /// maximum of each bus and lets that 0 follow it.
-    fn meters(&self, meters: Vec<BusMeter>);
+    fn meters(&self, meters: Vec<LevelMeter>);
     /// A notice for the main window.
     fn notice(&self, notice: Notice);
     /// A MIDI control pressed for an action on the selected cue, which only the
@@ -201,6 +201,9 @@ pub enum Request {
     SetAudioDir(Option<PathBuf>, Reply),
     SetMediaDir(PathBuf, Reply),
     SetLayout(Option<serde_json::Value>, Reply),
+    /// Moves a level of the output matrix (dB). Without a reply it is that of a fader still being dragged: only heard,
+    /// neither stored nor shown.
+    SetOutputLevel(OutputLevel, f64, Option<Reply>),
     SetSelectionMode(SelectionMode, Reply),
     RescanMedia(Reply),
     /// Which cues new level limits would change; changes nothing.
@@ -709,6 +712,15 @@ fn handle<S: EventSink>(
                 Ok(())
             });
         }
+        Request::SetOutputLevel(level, db, None) => {
+            if let Some(s) = session.as_mut() {
+                let _ = s.set_output_level(level, db, false);
+            }
+        }
+        // The remote devices see nothing of it.
+        Request::SetOutputLevel(level, db, Some(reply)) => {
+            answer_to(out, session, reply, false, |s| s.set_output_level(level, db, true));
+        }
         Request::CheckLevelLimits(limits, reply) => {
             let result = match session.as_ref() {
                 Some(s) => s.check_level_limits(limits),
@@ -881,7 +893,7 @@ mod tests {
     struct TestSink {
         shows: Sender<ShowEvent>,
         states: Sender<RuntimeState>,
-        meters: Sender<(Instant, Vec<BusMeter>)>,
+        meters: Sender<(Instant, Vec<LevelMeter>)>,
     }
 
     impl EventSink for TestSink {
@@ -891,7 +903,7 @@ mod tests {
         fn state(&self, state: &RuntimeState) {
             let _ = self.states.send(state.clone());
         }
-        fn meters(&self, meters: Vec<BusMeter>) {
+        fn meters(&self, meters: Vec<LevelMeter>) {
             let _ = self.meters.send((Instant::now(), meters));
         }
         fn notice(&self, _: Notice) {}
@@ -907,7 +919,7 @@ mod tests {
         backend: Backend,
         shows: Receiver<ShowEvent>,
         states: Receiver<RuntimeState>,
-        meters: Receiver<(Instant, Vec<BusMeter>)>,
+        meters: Receiver<(Instant, Vec<LevelMeter>)>,
         hub: Hub,
         writer: Writer,
         recent: Arc<RecentShows>,
@@ -1099,8 +1111,7 @@ mod tests {
         let play = || running.backend.send(Request::Action(Action::StartCue(cue))).unwrap();
         let next = || {
             let (at, meters) = running.meters.recv_timeout(PATIENCE).unwrap();
-            assert_eq!(meters.len(), 1, "{meters:?}");
-            assert_eq!(meters[0].bus, jq_show::Bus::MAIN);
+            assert_eq!(meters[0].of, jq_core::MeterOf::Bus(jq_show::Bus::MAIN.into()), "{meters:?}");
             (at, meters[0].left)
         };
 

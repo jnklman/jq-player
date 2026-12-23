@@ -300,6 +300,14 @@ pub enum Event {
         left: f32,
         right: f32,
     },
+    /// The loudest sample (linear, 1 = full scale, can be above: before the
+    /// output is clipped) on a channel of the device, from 0, since its last
+    /// report: the busses through the matrix and the voices past them. Sent
+    /// as [`Event::BusPeak`].
+    ChannelPeak {
+        channel: usize,
+        peak: f32,
+    },
     /// The voice needed a stretcher (pitch apart from its rate) and none
     /// was free: it plays varispeed, its pitch following the rate.
     NoStretcher(VoiceId),
@@ -352,7 +360,8 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
     let (cmd_tx, cmd_rx) = RingBuffer::new(queue);
     // Beside the mixer's `reserve` (4 per voice and 16) it has room for many
     // reports of all voices and busses: with 64 of each 29, a second's worth.
-    let (evt_tx, evt_rx) = RingBuffer::new(queue * 4);
+    // So many of each channel beside them.
+    let (evt_tx, evt_rx) = RingBuffer::new(queue * 4 + config.channels * 29);
     // One matrix is on its way at a time, so the one before always has room.
     let (old_tx, old_rx) = RingBuffer::new(1);
     let report_every = (config.sample_rate / config.report_rate_hz.max(1)).max(1) as usize;
@@ -375,6 +384,7 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         // peaks, frozen values) never take that room.
         reserve: config.max_voices * 4 + 16,
         channels: config.channels,
+        channel_peaks: vec![ChannelPeak::default(); config.channels].into(),
         report_every,
         since_report: 0,
         stop_frames: (STOP_FADE.as_secs_f64() * config.sample_rate as f64).round() as u32,
@@ -739,6 +749,30 @@ impl Controller {
     }
 }
 
+/// The meter of a channel of the device.
+#[derive(Clone, Copy, Default)]
+struct ChannelPeak {
+    /// The loudest since the last report.
+    peak: f32,
+    /// The last report was of a signal, so one of silence has to follow it.
+    reported: bool,
+}
+
+impl ChannelPeak {
+    fn take<'a>(&mut self, samples: impl Iterator<Item = &'a f32>) {
+        // (A NaN is louder than nothing.)
+        self.peak = samples.map(|s| s.abs()).fold(self.peak, |peak, s| if s > peak { s } else { peak });
+    }
+
+    /// What to report; `None` if it was silence and that is known already.
+    fn report(&mut self) -> Option<f32> {
+        let peak = std::mem::take(&mut self.peak);
+        let due = peak > 0.0 || self.reported;
+        self.reported = peak > 0.0;
+        due.then_some(peak)
+    }
+}
+
 /// Realtime half: sums the voices into the busses, and those (and the voices
 /// that go past them) into the device buffer. Never allocates, locks or blocks.
 pub struct Mixer {
@@ -749,6 +783,8 @@ pub struct Mixer {
     /// and `LoopExited`: reports are only sent beyond them.
     reserve: usize,
     channels: usize,
+    /// By channel of the device.
+    channel_peaks: Box<[ChannelPeak]>,
     report_every: usize,
     since_report: usize,
     /// [`STOP_FADE`] in frames.
@@ -828,6 +864,9 @@ impl Mixer {
                 let _ = self.events.push(Event::NearEnd(v.id));
             }
         }
+        for (channel, peak) in self.channel_peaks.iter_mut().enumerate() {
+            peak.take(out.iter().skip(channel).step_by(channels));
+        }
         // NaN (a bad float file) would pass the clamp: silence instead.
         for s in out.iter_mut() {
             *s = if s.is_nan() { 0.0 } else { s.clamp(-1.0, 1.0) };
@@ -890,6 +929,12 @@ impl Mixer {
             let room = self.events.slots().saturating_sub(self.reserve);
             for (slot, [left, right]) in self.busses.take_peaks().take(room) {
                 let _ = self.events.push(Event::BusPeak { slot, left, right });
+            }
+            let room = self.events.slots().saturating_sub(self.reserve);
+            let due = self.channel_peaks.iter_mut().enumerate();
+            let due = due.filter_map(|(channel, peak)| peak.report().map(|peak| (channel, peak)));
+            for (channel, peak) in due.take(room) {
+                let _ = self.events.push(Event::ChannelPeak { channel, peak });
             }
         }
     }

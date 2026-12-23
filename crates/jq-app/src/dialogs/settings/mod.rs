@@ -12,6 +12,7 @@ mod key_rules;
 mod keys_tab;
 mod library_tab;
 pub mod matrix;
+mod outputs;
 mod ports;
 mod remote_tab;
 mod routing;
@@ -106,7 +107,7 @@ impl SettingsDialog {
                 }
             }),
         ];
-        let fields = Fields::new(&mut subscriptions, window, cx);
+        let fields = Fields::new(store.clone(), &mut subscriptions, window, cx);
         let mut dialog = Self {
             store,
             host,

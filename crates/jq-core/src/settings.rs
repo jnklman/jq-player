@@ -55,6 +55,76 @@ impl Route {
     }
 }
 
+/// What the matrix adds to the level of its crosspoints, dB, each up to
+/// [`Route::MAX_DB`]; [`SILENCE_DB`] is silence.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OutputLevels {
+    /// On every channel.
+    pub overall: f64,
+    /// Channel of the device (1-based) → on that one; those at 0 dB are left
+    /// out ([`OutputLevels::set_channel`]).
+    pub channels: BTreeMap<usize, f64>,
+}
+
+/// One of the [`OutputLevels`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OutputLevel {
+    Overall,
+    /// 1-based.
+    Channel(usize),
+}
+
+impl OutputLevels {
+    pub fn get(&self, level: OutputLevel) -> f64 {
+        match level {
+            OutputLevel::Overall => self.overall,
+            OutputLevel::Channel(channel) => self.channel(channel),
+        }
+    }
+
+    pub fn set(&mut self, level: OutputLevel, db: f64) {
+        match level {
+            OutputLevel::Overall => self.overall = db,
+            OutputLevel::Channel(channel) => self.set_channel(channel, db),
+        }
+    }
+
+    /// The level of a channel (1-based) alone.
+    pub fn channel(&self, channel: usize) -> f64 {
+        self.channels.get(&channel).copied().unwrap_or(0.0)
+    }
+
+    pub fn set_channel(&mut self, channel: usize, db: f64) {
+        if db == 0.0 {
+            self.channels.remove(&channel);
+        } else {
+            self.channels.insert(channel, db);
+        }
+    }
+
+    /// The level at which a crosspoint is heard, dB: its own and those of its
+    /// channel and of all. Silence of one is silence.
+    pub fn heard(&self, route: &Route) -> f64 {
+        let levels = [route.db, self.channel(route.channel), self.overall];
+        if levels.iter().any(|db| *db <= SILENCE_DB) { SILENCE_DB } else { levels.iter().sum() }
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Takes out what cannot be set, as [`ShowSettings::mend_routing`].
+    fn mend(&mut self) {
+        let sane = |db: f64| db.clamp(SILENCE_DB, Route::MAX_DB);
+        self.overall = sane(self.overall);
+        self.channels.retain(|channel, db| {
+            *db = sane(*db);
+            *channel >= 1 && *db != 0.0
+        });
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalSettings {
@@ -71,6 +141,9 @@ pub struct LocalSettings {
     pub channels: Option<u16>,
     /// Bus id → where it plays on the device ([`LocalSettings::routes`]).
     pub routing: Routing,
+    /// The levels of the matrix as a whole and of the device's channels. Set
+    /// by faders that are heard at once, apart from the other settings.
+    pub output_levels: OutputLevels,
     /// FADE ALL time in seconds.
     pub fade_all: f64,
     /// The curve of FADE ALL, and of fading out a single cue.
@@ -339,6 +412,7 @@ impl Default for LocalSettings {
             device: None,
             channels: None,
             routing: Routing::new(),
+            output_levels: OutputLevels::default(),
             fade_all: 5.0,
             fade_all_curve: FadeCurve::FADE_OUT,
             jump_back: 10.0,
@@ -400,6 +474,8 @@ struct ShowSettings {
     /// programs up to 0.10 have it. Only read, and kept for them as it is.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     outputs: BTreeMap<String, usize>,
+    #[serde(skip_serializing_if = "OutputLevels::is_default")]
+    output_levels: OutputLevels,
     osc_hosts: BTreeMap<String, String>,
 }
 
@@ -411,7 +487,7 @@ impl ShowSettings {
         })
     }
 
-    /// Takes out of the routing what cannot be set, or any change of the settings would be refused along with it.
+    /// Takes out of the matrix what cannot be set, or any change of the settings would be refused along with it.
     fn mend_routing(&mut self) {
         for routes in self.routing.iter_mut().flat_map(BTreeMap::values_mut) {
             routes.retain(|route| route.channel >= 1);
@@ -419,6 +495,7 @@ impl ShowSettings {
                 route.db = route.db.clamp(SILENCE_DB, Route::MAX_DB);
             }
         }
+        self.output_levels.mend();
     }
 }
 
@@ -495,6 +572,7 @@ impl SettingsFile {
         let map = json.as_object_mut().expect("settings are an object");
         // Only per show.
         map.remove("routing");
+        map.remove("output_levels");
         map.remove("osc_hosts");
         // Per session.
         map.remove("show_mode");
@@ -582,7 +660,12 @@ fn write_over(file: &mut Value, old: &Value, new: &Value) {
 impl SettingsFile {
     fn settings(self, show: &str) -> LocalSettings {
         let of_show = self.shows.get(show).cloned().unwrap_or_default();
-        LocalSettings { routing: of_show.routing(), osc_hosts: of_show.osc_hosts, ..self.general }
+        LocalSettings {
+            routing: of_show.routing(),
+            output_levels: of_show.output_levels,
+            osc_hosts: of_show.osc_hosts,
+            ..self.general
+        }
     }
 }
 
@@ -594,7 +677,7 @@ impl LocalSettings {
     }
 
     /// Saves to the machine's settings file: the general settings for all
-    /// shows, routing and OSC addresses for `show`. Other shows' entries are
+    /// shows, the matrix and OSC addresses for `show`. Other shows' entries are
     /// read again first, so another instance's changes are kept.
     pub fn save(&self, path: &Path, show: &str) -> Result<(), String> {
         // An unreadable file was reported (and ignored) on loading. Keep a copy
@@ -610,12 +693,13 @@ impl LocalSettings {
         if of_show.routing() != self.routing {
             of_show.routing = Some(self.routing.clone());
         }
+        of_show.output_levels = self.output_levels.clone();
         of_show.osc_hosts = self.osc_hosts.clone();
         file.general = self.clone();
         file.write(path)
     }
 
-    /// The general settings, without any show's routing and OSC addresses;
+    /// The general settings, without any show's matrix and OSC addresses;
     /// a missing file gives the defaults.
     pub fn load_general(path: &Path) -> Result<Self, String> {
         Ok(SettingsFile::read(path)?.unwrap_or_default().general)
@@ -996,6 +1080,48 @@ mod tests {
         a.set_pair("main", 5);
         a.save(&path, "a").unwrap();
         assert_eq!(LocalSettings::load(&path, "a").unwrap().pair_of("main"), Some(5));
+    }
+
+    /// The levels of the matrix are kept per show, not at all while at 0 dB, and read as far as they can be set.
+    #[test]
+    fn output_levels_are_per_show_and_mended() {
+        let path = tempdir("output-levels").join("settings.json");
+        let mut a = LocalSettings::default();
+        a.save(&path, "a").unwrap();
+        assert!(json_of(&path)["shows"]["a"].get("output_levels").is_none());
+        a.output_levels.overall = -6.0;
+        a.output_levels.set_channel(3, 2.5);
+        a.output_levels.set_channel(4, 1.0);
+        a.output_levels.set_channel(4, 0.0);
+        a.save(&path, "a").unwrap();
+        assert_eq!(LocalSettings::load(&path, "a").unwrap(), a);
+        assert_eq!(LocalSettings::load(&path, "b").unwrap().output_levels, OutputLevels::default());
+        let saved = json_of(&path);
+        assert!(saved.get("output_levels").is_none(), "only per show");
+        let levels = &saved["shows"]["a"]["output_levels"];
+        assert_eq!(*levels, serde_json::json!({ "overall": -6.0, "channels": { "3": 2.5 } }));
+
+        let file = serde_json::json!({ "shows": { "a": { "output_levels": {
+            "overall": 40.0,
+            "channels": { "0": 3.0, "1": -500.0, "2": 0.0, "3": "loud", "4": -3.0, "left": 1.0 },
+        } } } });
+        std::fs::write(&path, file.to_string()).unwrap();
+        let read = LocalSettings::load(&path, "a").unwrap().output_levels;
+        let channels = BTreeMap::from([(1, SILENCE_DB), (4, -3.0)]);
+        assert_eq!(read, OutputLevels { overall: Route::MAX_DB, channels });
+    }
+
+    #[test]
+    fn a_crosspoint_is_heard_with_the_levels_over_it() {
+        let mut levels = OutputLevels { overall: -3.0, ..OutputLevels::default() };
+        levels.set_channel(2, -4.0);
+        let heard =
+            |levels: &OutputLevels, channel, db| levels.heard(&Route { side: BusSide::Left, channel, db });
+        assert_eq!([heard(&levels, 1, 1.0), heard(&levels, 2, 1.0)], [-2.0, -6.0]);
+        assert_eq!(heard(&levels, 1, SILENCE_DB), SILENCE_DB);
+        levels.set_channel(2, SILENCE_DB);
+        levels.overall = Route::MAX_DB;
+        assert_eq!(heard(&levels, 2, Route::MAX_DB), SILENCE_DB, "silent, however loud the others are");
     }
 
     #[test]

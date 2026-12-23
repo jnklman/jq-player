@@ -11,9 +11,12 @@ use gpui_kit::{
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
 use jq_backend::error::{AppError, Error};
-use jq_core::{BusMeter, BusState};
+use jq_core::{BusState, LevelMeter};
+
+use jq_show::SILENCE_DB;
 
 use super::*;
+use crate::meters::shared_meters;
 use crate::model::{ShowModel, View};
 
 /// What the mixer sent.
@@ -614,8 +617,9 @@ fn a_low_panel_puts_the_parts_beside_the_fader(cx: &mut TestAppContext) {
 fn the_meters_wake_nothing_else(cx: &mut TestAppContext) {
     let rig = rig(&["main", "side"], true, cx);
     let (mixer, meters) = (rig.window.root(cx).unwrap(), cx.update(shared_meters));
-    let views =
-        rig.window.read_with(cx, |mixer, _| ["main", "side"].map(|id| mixer.strips[id].meter.clone()));
+    let views = rig
+        .window
+        .read_with(cx, |mixer, _| ["main", "side"].map(|id| mixer.strips[id].meter.clone().unwrap()));
     let [main, side] = views.unwrap();
     let told = Rc::new(RefCell::new(Vec::new()));
     let _subscriptions = cx.update(|cx| {
@@ -636,7 +640,7 @@ fn the_meters_wake_nothing_else(cx: &mut TestAppContext) {
         ]
     });
     let report = |left: f32, cx: &mut TestAppContext| {
-        let meter = BusMeter { bus: "side".into(), left, right: 0.0 };
+        let meter = LevelMeter { of: MeterOf::Bus("side".into()), left, right: 0.0 };
         meters.update(cx, |meters, cx| meters.receive(vec![meter], cx));
         cx.run_until_parked();
         told.take()
@@ -660,7 +664,7 @@ fn the_clip_mark_is_taken_off_by_a_click(cx: &mut TestAppContext) {
     let lit = |cx: &mut TestAppContext| rig.act(cx, |window, _| window.try_find("clip").is_some());
     assert!(!lit(cx));
     meters.update(cx, |meters, cx| {
-        meters.receive(vec![BusMeter { bus: "main".into(), left: 1.2, right: 0.1 }], cx);
+        meters.receive(vec![LevelMeter { of: MeterOf::Bus("main".into()), left: 1.2, right: 0.1 }], cx);
     });
     assert!(lit(cx));
     rig.act(cx, |window, cx| window.click("clip", cx));
