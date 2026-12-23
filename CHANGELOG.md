@@ -18,6 +18,20 @@ different in the app, not how the code changed). The Release workflow turns
   as unsaved, their file stays as it is until you save, and the first save keeps a copy of it beside the show
   (`Show.format-5.jqshow.bak`). If that copy cannot be made, nothing is saved. This is one way: 0.10 and older can open
   neither shows nor libraries saved by this version, only the kept copy, once its name no longer ends in `.bak`.
+- A show has busses instead of outputs (show menu › "Busses"), up to 64, in an order you choose. Existing shows keep their
+  routing: each output becomes a bus at 0 dB on the same channels.
+- Which channels of the audio device a bus plays on is set in a matrix (Settings › "Busses & preview") instead of one
+  channel pair: the left and the right of each bus go to any channels, each at a level of its own, also as mono on one
+  channel. As before, it is kept per computer and show.
+- "All cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the place of the
+  same choices by output. They reach every cue that shares any bus.
+- In the command line `output` is now `bus` (`cue 1 set bus "Main"`, `targets bus "Main"`, `others-scope bus`), and
+  `settings outputs open` is `settings busses open`. Lines noted down with the old words no longer work, but the corrected
+  line is offered.
+- A cue on channels the audio device does not have no longer fails: it plays on silently, and a warning names it. The same
+  warning comes for a cue whose busses are all muted or silent.
+- A cue on a bus that the show does not have plays on the main bus, no longer on channels 1/2.
+- "Reset" also brings all busses back to their saved levels and unmutes them.
 - The fade curve "slow at the bottom" is gone. Fades that have it get the ease in or ease out that sounds the same; only
   a volume cue with it that fades up to a level comes up a little differently.
 - Fading out a single running cue takes the time of FADE ALL, no longer the cue's own fade-out time. The trigger option
@@ -38,6 +52,17 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Bus" in the inspector).
+- A mixer panel with a strip for each bus: fader, level meter, mute and the way back to the saved level. In edit mode a
+  fader sets the level saved in the show; in show mode it only changes what is heard now, as muting always does. The
+  panel is hidden at first; it is switched on in the layout menu, and a key for it can be set in the settings.
+- Volume cues can fade the fader of a bus, to a level or by a step. The saved level stays as it is; a paused cue holds the
+  fader, and a stopped one leaves it where it is.
+- OSC addresses for the busses: `/bus/{name}/volume` (also by a step and over a time), `/bus/{name}/mute` and
+  `/bus/{name}/reset`.
+- Commands for the busses: `bus "Main" live volume -6 over 2`, `bus "Main" mute`, `bus "Main" reset` and
+  `bus "Main" set volume -3`; `cue 1 add bus "Foyer" at -6` and `remove bus` for the busses of a cue, and
+  `targets bus-fader "Main"` for a volume cue that fades one.
 - In the waveform dialog, dragging across the waveform selects a section: make it a vamp (V), a part of its own or
   silence, remove it (Del), let the cue start and end there, or play it and try its loop first.
 - The waveform dialog plays a whole part with "Play part", and has buttons for undo and redo and to zoom to what is

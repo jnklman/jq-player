@@ -22,7 +22,7 @@ mod realtime;
 
 /// Largest callback buffer the scratch space is sized for (frames).
 const MAX_CALLBACK_FRAMES: usize = 8192;
-/// Channels the engine runs with at least (outputs are stereo pairs).
+/// Channels the engine runs with at least (previews play on a stereo pair, and so does a bus unless routed otherwise).
 const MIN_ENGINE_CHANNELS: u16 = 2;
 /// Stream errors kept for display.
 const MAX_ERRORS: usize = 32;
@@ -104,7 +104,7 @@ pub struct OutputSpec {
     pub sample_rate: Option<u32>,
     /// Fixed callback buffer size in frames.
     pub buffer_frames: Option<u32>,
-    /// Channels the outputs use. With `channels` unset, the stream gets at
+    /// Channels the show's routing uses. With `channels` unset, the stream gets at
     /// least that many if the device takes them (the default is often 2).
     pub min_channels: u16,
 }
@@ -174,7 +174,7 @@ pub struct AudioOutput {
     _backend: Backend,
     info: OutputInfo,
     shared: Arc<Shared>,
-    /// Opened with a set channel count rather than one fitted to the outputs.
+    /// Opened with a set channel count rather than one fitted to the routing.
     fixed_channels: bool,
 }
 
@@ -533,7 +533,7 @@ impl AudioOutput {
         self.shared.lost.lock().ok()?.clone()
     }
 
-    /// True if the outputs now need more channels than the stream has and
+    /// True if the routing now needs more channels than the stream has and
     /// opening it again would provide them.
     pub fn needs_channels(&self, min_channels: u16) -> bool {
         !self.fixed_channels
@@ -1028,7 +1028,7 @@ fn capacity(host: &Host, device: &Device) -> Option<u16> {
 }
 
 /// Channels to open when none are set: the default, or enough for the
-/// outputs if the device takes that many. PipeWire maps any count onto the
+/// routing if the device takes that many. PipeWire maps any count onto the
 /// sink; elsewhere the smallest supported count that fits is used.
 fn stream_channels(host: &Host, device: &Device, default: u16, needed: u16, max: Option<u16>) -> u16 {
     if needed <= default || max.is_some_and(|max| needed > max) {

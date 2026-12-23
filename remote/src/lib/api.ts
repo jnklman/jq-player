@@ -118,7 +118,7 @@ export interface VolumeFields {
   action: VolumeAction;
   /** Target level for "fade_to", the step for "fade_by". */
   volume_db: number | null;
-  /** null = the target cue's own fade-out time. */
+  /** null = the target cue's own fade-out time; for the fader of a bus: at once. */
   duration: number | null;
 }
 
@@ -929,7 +929,8 @@ export type Action =
   /** Takes back the last GO: fades out what it started over the panic time and puts the playhead back on its cue; a
    * second one during that fade stops at once. */
   | { action: 'oops' }
-  /** Stops everything at once, puts the playhead on the first cue and resets the stopwatches (the show's edits stay). */
+  /** Stops everything at once, puts the playhead on the first cue, resets the stopwatches and brings the busses back to
+   * their saved levels, unmuted (the show's edits stay). */
   | { action: 'reset_show' }
   | { action: 'fade_all' }
   /** Fades out or stops what the soundboard's buttons play of their own. */

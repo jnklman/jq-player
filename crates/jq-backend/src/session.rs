@@ -1974,7 +1974,7 @@ impl Session {
     }
 
     /// Goes on as the show written to `file` from the show at `revision`.
-    /// This machine's settings for the old one (output channels, OSC
+    /// This machine's settings for the old one (routing, OSC
     /// addresses) are copied under its id. The old show stays as last saved;
     /// its autosave goes, its changes are in the new show or still unsaved
     /// there. If the show cannot go on there any more (a cue was started
@@ -2051,7 +2051,7 @@ impl Session {
         }
     }
 
-    /// Rejects a channel count the main device does not have, and output
+    /// Rejects a channel count the main device does not have, and bus
     /// and preview channels it does not have when the routing changes. A
     /// device picked under the routing set before may lack some of its
     /// channels: what plays there stays silent, `set_settings` warns. The

@@ -2614,7 +2614,7 @@ fn stopping_or_fading_a_group_reaches_its_cues() {
 }
 
 #[test]
-fn needed_channels_cover_outputs_and_main_preview() {
+fn needed_channels_cover_busses_and_main_preview() {
     let mut settings = LocalSettings::default();
     assert_eq!(settings.needed_channels(), 2);
     settings.set_pair("main", 3);
@@ -3345,7 +3345,7 @@ fn a_cue_of_its_own_overrides_the_shows_exclusive_mode() {
 }
 
 #[test]
-fn exclusive_cue_acts_when_it_starts_and_on_its_output_only() {
+fn exclusive_cue_acts_when_it_starts_and_on_its_bus_only() {
     let mut late = with_others(
         sound("3", "len2000.wav"),
         OthersEffect { scope: OthersScope::Bus, ..effect(OthersAction::FadeOut, 0.1) },
@@ -3363,7 +3363,7 @@ fn exclusive_cue_acts_when_it_starts_and_on_its_output_only() {
     rig.run(250);
     assert_eq!(sorted(rig.active()), ["1", "2"], "nothing before the pre-wait");
     rig.run(250);
-    assert_eq!(sorted(rig.active()), ["2", "3"], "cue 1 on the same output faded out");
+    assert_eq!(sorted(rig.active()), ["2", "3"], "cue 1 on the same bus faded out");
 }
 
 fn level_of(rig: &Rig, number: &str) -> f32 {
@@ -4813,7 +4813,7 @@ fn stop_cue_ends_its_targets_post_wait() {
 }
 
 #[test]
-fn stop_cue_on_an_output_stops_only_that_output() {
+fn stop_cue_on_a_bus_stops_only_that_bus() {
     let mut other = sound("2", "len5000.wav");
     if let CueKind::Sound(s) = &mut other.kind {
         s.busses = vec![BusSend::new("b")];
@@ -6229,7 +6229,7 @@ fn a_group_whose_cues_are_stopped_for_another_starts_no_next_cue() {
 }
 
 #[test]
-fn a_group_goes_on_where_only_one_of_its_outputs_is_stopped() {
+fn a_group_goes_on_where_only_one_of_its_busses_is_stopped() {
     let other = with_sound(sound("b", "len400.wav"), |s| s.busses = vec![BusSend::new("b")]);
     let group =
         with_follow(group_of("1", GroupMode::All, vec![sound("a", "len5000.wav"), other]), FollowWhen::End);

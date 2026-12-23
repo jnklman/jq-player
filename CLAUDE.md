@@ -158,6 +158,24 @@
   page is the program's, not the show's. In jq-app, `board.rs` has the selection and commands, `panels/board/` the panel
   and `panels/inspector/board.rs` the fields of links, empty cells and pages.
 
+- **Busses** (`Bus`, `BusSend`: `crates/jq-show/src/bus.rs`; the engine's part: `crates/jq-engine/src/bus.rs`): a
+  voice goes through its sends into one or more stereo busses, then fader and mute → meter → matrix → device; previews
+  go straight to their channels, past all of it (`VoiceOut::Direct`). Effects of a bus belong in `Strip::finish`, on
+  the sum before the fader: they run on the audio thread, so its rules hold (what they need is made beforehand and
+  handed over by the queue), and one with a tail keeps its strip `fed` until it is over. Their settings belong to
+  `Bus` in the show, which raises the file version by the rule above. There is no master bus; the main one
+  (`Bus::MAIN`) is only the one that always exists. "Same bus" and "the cues of a bus" mean any shared bus
+  (`share_bus`, `sends_to`). The engine knows slots, not ids: `Slots` (`crates/jq-core/src/busses.rs`) gives each bus
+  one and sends only what differs, so call `Runner::sync_busses` after whatever may change them. The saved level
+  (`Bus::level_db`) is written by edits only (`EditOp::SetBusses`, `SetBusLevel`); over it lie the live level and the
+  mute (`Faders`, `crates/jq-core/src/faders.rs`), which `Control::BusLevel`/`BusMute`/`BusReset` (mixer, OSC, `live`
+  commands) and volume cues set and which are never saved. Editing the saved level replaces the live one,
+  `Action::ResetShow` takes back all, stops leave them. A fast-forward (`load_at`) moves no fader: it records what its
+  cues do (`BusLog`) and that is done once the load plays. The matrix is `LocalSettings.routing`, per computer and
+  show, never in the show file (a bus without an entry plays on 1/2, one with an empty list nowhere). Meters travel
+  apart from `State` (`EventSink::meters`, a mailbox of their own in `bridge.rs`), or every panel would be drawn again
+  at their rate; the web remote gets neither them nor the live levels.
+
 - **Fade curves** (`FadeCurve`, `crates/jq-show/src/curve.rs`): a domain (fader, dB, amplitude), a shape (a made one or
   points with handles) and optionally the library's curve it was taken from (`CurveRef`, only to name it and to offer an
   update; playing uses the values). `FadeShape::at` is the one definition of a shape, which the engine's tables

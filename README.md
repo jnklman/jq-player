@@ -35,6 +35,8 @@ in English and German.
   of what a command does (see [Command line](#command-line)).
 - **Stopwatches and countdowns** of the show in the header and in a panel of their own, controlled
   by click, cue or OSC.
+- **Mixer** panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
+  show, in show mode it only changes what is heard now; one button brings a bus back to its saved level.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
   layouts for edit and show mode.
 - Keep-alive (no sleep or screen saver while a show is open), focus warning, autosave with crash
@@ -83,7 +85,7 @@ in English and German.
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file, like a sound cue. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
-| **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. |
+| **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. A volume cue can also fade the fader of a bus: only as it plays now, the saved level stays. Paused, it holds the fader; stopped, it leaves it where it is. |
 | **Position** | Jump within running cues: to a time, by a time, or to a mark. |
 | **Exit loop** | Release the vamp or loop of a running cue: at the loop end, the next mark or at once. A counted loop ("loop ×5") ends after the pass it is on. |
 | **GoTo** | Move the playhead to another cue, optionally starting it. |
@@ -101,8 +103,11 @@ in English and German.
 - Files: WAV (also RF64/BW64 and Wave64 above 4 GB, and WAV holding MP3/MP2), AIFF, CAF, FLAC,
   MP3, MP2, AAC/M4A, Ogg Vorbis, Opus (also 5.1), and the sound of MP4/MOV videos. Unsupported
   formats are refused when added, naming the format.
-- **Named outputs** of the show, mapped to channel pairs per computer; a **preview output** on its
-  own channels or device.
+- **Busses** of the show (up to 64, stereo), such as hall, monitor and foyer, each with a fader. A sound or playlist cue
+  goes to one or several of them, each at a level of its own.
+- **Routing matrix**, kept per computer and show: the left and the right of each bus go to any channels of the audio
+  device, each at a level. A cue that reaches no channel the device has plays on silently, with a warning.
+- A **preview output** on its own channels or device, past the busses.
 - Normalisation to a target loudness (EBU R128, true peak) and per-show level limits; the files
   stay unchanged.
 - Long files are streamed and upcoming cues preloaded. If the device fails, cues keep running
@@ -115,7 +120,7 @@ in English and German.
 A show is a folder (`<name>.jqshow` plus `media/`) with relative paths and can be copied to another
 computer. Imported files are copied into the media folder (or linked). Missing files and changes
 on disk are detected; "Relink", "Save as" (copy or link media) and "Clean up media folder" help keep
-it tidy. Machine-specific settings (audio device, channel mapping, keys, MIDI/OSC, language) live
+it tidy. Machine-specific settings (audio device, routing matrix, keys, MIDI/OSC, language) live
 in the app's config folder (`~/.config/jq-player/`, `%APPDATA%\jq-player\`), not in
 the show.
 
@@ -231,7 +236,7 @@ cues.
   | `/go`, `/stop` (also `/hardStop`), `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle` (also `/togglePause`) | Global transport |
   | `/fade/{s}`, `/cue/{no}/fade/{s}` | FADE ALL, or fade out one cue, over that many seconds |
   | `/oops` | Take back the last GO: fade out what it started, playhead back to its cue (again: stop at once) |
-  | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset; `edits` also undoes the changes since the show was last saved (one undo step) |
+  | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset, busses back to their saved levels and not muted; `edits` also undoes the changes since the show was last saved (one undo step) |
   | `/go/{no}`, `/cue/{no}/go` (or `/go` with `{no}` as a string) | Playhead to the cue, then GO |
   | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`, `/playbackPosition/…`) | Move or set the playhead; for a cue inside a group to the group |
   | `/playhead/nextscene`, `/playhead/previousscene` | Playhead to the next scene, or to the start of this one |
@@ -317,7 +322,7 @@ what is selected (section, part, vamp or mark), Ctrl+D duplicates the selected p
 
 | Crate | Contents |
 |---|---|
-| `crates/jq-engine` | Real-time mixer of voices (no cue logic): ramps, loops/vamps, varispeed and pitch shift, lock-free control. Sample-accurately tested. |
+| `crates/jq-engine` | Real-time mixer of voices (no cue logic): ramps, loops/vamps, varispeed and pitch shift, busses with faders, meters and the routing matrix, lock-free control. Sample-accurately tested. |
 | `crates/jq-stretch` | Wrapper around Signalsmith Stretch (C++) for time stretch and pitch shift. |
 | `crates/jq-media` | Decoding (symphonia, Opus via libopus), resampling, streaming readers, waveform peaks, loudness. |
 | `crates/jq-show` | Show model, show folders, media handling, editing with undo/redo. |
