@@ -72,6 +72,9 @@ impl EventSink for Sink {
         self.0.put(|inbox| inbox.state = Some((owned, at)));
     }
 
+    /// Nothing shows them yet.
+    fn meters(&self, _: Vec<jq_core::BusMeter>) {}
+
     fn notice(&self, notice: Notice) {
         self.0.put(|inbox| inbox.notices.push(notice));
     }

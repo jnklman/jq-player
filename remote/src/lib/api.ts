@@ -608,6 +608,7 @@ export type CommandError =
   | { kind: 'group_not_found' }
   | { kind: 'bus_id'; id: string }
   | { kind: 'bus_name' }
+  | { kind: 'bus_not_found' }
   | { kind: 'main_bus' }
   | { kind: 'too_many_busses'; max: number }
   | { kind: 'bus_level'; bus: string; min: number; max: number }

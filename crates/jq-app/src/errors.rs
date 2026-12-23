@@ -77,6 +77,7 @@ fn app_error_text(error: &AppError) -> String {
         A::GroupNotFound => t!("error.group_not_found"),
         A::BusId { id } => t!("error.bus_id", id = id),
         A::BusName => t!("error.bus_name"),
+        A::BusNotFound => t!("error.bus_not_found"),
         A::MainBus => t!("error.main_bus"),
         A::TooManyBusses { max } => t!("error.too_many_busses", max = max),
         A::BusLevel { bus, min, max } => {

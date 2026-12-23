@@ -58,6 +58,7 @@ const errors: Data<CommandError> = {
   group_not_found: {},
   bus_id: { id: 'o' },
   bus_name: {},
+  bus_not_found: {},
   main_bus: {},
   too_many_busses: { max: 64 },
   bus_level: { bus: 'Monitor', min: -120, max: 6 },

@@ -65,7 +65,6 @@ pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
     if busses.len() > MAX_BUSSES.max(show.busses.len()) {
         return Err(AppError::TooManyBusses { max: MAX_BUSSES }.into());
     }
-    let max = show.level_limits.of_busses().max_db;
     let mut ids = std::collections::HashSet::new();
     for bus in busses {
         if bus.id.trim().is_empty() || !ids.insert(bus.id.as_str()) {
@@ -74,11 +73,7 @@ pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
         if bus.name.trim().is_empty() {
             return Err(AppError::BusName.into());
         }
-        let kept = show.bus(&bus.id).is_some_and(|before| before.level_db == bus.level_db);
-        if !kept && !(SILENCE_DB..=max).contains(&bus.level_db) {
-            let bus = bus.name.clone();
-            return Err(AppError::BusLevel { bus, min: SILENCE_DB, max }.into());
-        }
+        check_bus_level(show, bus)?;
     }
     if !ids.contains(Bus::MAIN) {
         return Err(AppError::MainBus.into());
@@ -93,6 +88,17 @@ pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
             let bus = show.bus_name(id).to_owned();
             return Err(AppError::BusInUse { bus, cue: CueName::of(cue) }.into());
         }
+    }
+    Ok(())
+}
+
+/// A bus's level must be within the limits of busses, unless the show has it as it is.
+pub(super) fn check_bus_level(show: &Show, bus: &Bus) -> Result<(), Error> {
+    let max = show.level_limits.of_busses().max_db;
+    let kept = show.bus(&bus.id).is_some_and(|before| before.level_db == bus.level_db);
+    if !kept && !(SILENCE_DB..=max).contains(&bus.level_db) {
+        let bus = bus.name.clone();
+        return Err(AppError::BusLevel { bus, min: SILENCE_DB, max }.into());
     }
     Ok(())
 }

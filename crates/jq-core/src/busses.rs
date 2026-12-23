@@ -5,17 +5,22 @@
 //! differs, so it can be called whenever anything may have changed. What the engine's queue had no room for still
 //! differs and goes out with the next call.
 //!
+//! Each slot follows its fader's way with the engine's own [`Ramp`], so the level a fade has reached is known without
+//! asking the engine.
+//!
 //! A bus keeps its slot for as long as the show has it. The slot of a removed one goes on as it was while a voice uses
 //! it; it is free for another bus only once the engine has a matrix without it, so nothing of the old bus is heard
 //! where the new one plays, nor the other way round.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jq_engine::{
-    Controller, Crosspoint, Curve, EngineError, MAX_BUSSES, Matrix, PARAM_SMOOTHING, Sends, Side, db_to_gain,
+    Controller, Crosspoint, Curve, EngineError, MAX_BUSSES, Matrix, PARAM_SMOOTHING, Ramp, Sends, Side,
+    db_to_gain,
 };
 use jq_show::{BusSend, SILENCE_DB, Show};
 
+use crate::faders::{Faders, Move};
 use crate::settings::{BusSide, LocalSettings, Route};
 
 #[derive(Debug, PartialEq)]
@@ -33,8 +38,103 @@ struct Slot {
     used: Use,
     /// Where the engine's fader was sent.
     gain: f32,
+    /// The [`Move`] that sent it there, by its number.
+    moved_by: u64,
+    /// The way there as the engine goes it, as of `since`.
+    ramp: Ramp,
+    since: Instant,
+    /// That way is a fade, not only smoothing.
+    fades: bool,
     /// Whether the engine was told to mute it.
     muted: bool,
+    /// The engine's last report of it was of a signal.
+    sounds: bool,
+    /// The next report still has the sound of the bus before in it.
+    stale: bool,
+}
+
+impl Slot {
+    fn ramp_at(&self, now: Instant, rate: u32) -> Ramp {
+        let mut ramp = self.ramp;
+        let secs = now.saturating_duration_since(self.since).as_secs_f64();
+        ramp.skip((secs * f64::from(rate)).round() as u64);
+        ramp
+    }
+
+    /// The way of the fade it is in.
+    fn fade(&self, now: Instant, rate: u32) -> Option<Ramp> {
+        Some(self.ramp_at(now, rate)).filter(|ramp| self.fades && !ramp.is_done())
+    }
+
+    /// Tells the engine to move this slot's fader (`index`) to `gain`; `fades`: see [`Slot::fades`].
+    fn send(
+        &mut self,
+        engine: &mut Controller,
+        index: usize,
+        gain: f32,
+        (time, curve): (Duration, Curve),
+        fades: bool,
+        now: Instant,
+    ) -> Result<(), EngineError> {
+        engine.set_bus(index, gain, time, curve)?;
+        let mut ramp = self.ramp_at(now, engine.config().sample_rate);
+        ramp.start(gain, engine.frames(time), curve);
+        (self.gain, self.ramp, self.since, self.fades) = (gain, ramp, now, fades);
+        Ok(())
+    }
+
+    /// Brings the fader to `gain` the way of `last`, if it is not there or on that way already. `fresh`: nothing sounds
+    /// there yet. `max` is the loudest it may be.
+    #[allow(clippy::too_many_arguments)]
+    fn steer(
+        &mut self,
+        engine: &mut Controller,
+        index: usize,
+        gain: f32,
+        max: f32,
+        last: &Move,
+        fresh: bool,
+        now: Instant,
+    ) -> Result<(), EngineError> {
+        const JUMP: (Duration, Curve) = (Duration::ZERO, Curve::LINEAR);
+        const SMOOTH: (Duration, Curve) = (PARAM_SMOOTHING, Curve::LINEAR);
+        let rate = engine.config().sample_rate;
+        if fresh {
+            if self.gain != gain || !self.ramp_at(now, rate).is_done() {
+                self.send(engine, index, gain, JUMP, false, now)?;
+            }
+        } else if self.moved_by != last.id {
+            if let Some(from) = last.from {
+                self.send(engine, index, from, JUMP, false, now)?;
+            }
+            if self.gain != gain || self.fade(now, rate).is_some() {
+                self.send(engine, index, gain, last.time.unwrap_or(SMOOTH), last.time.is_some(), now)?;
+            }
+        } else {
+            // The show's limits or its saved level changed. A fade goes on to where it may, in the time it has left.
+            let fade = self.fade(now, rate).zip(last.time);
+            let too_loud = fade.is_some_and(|(ramp, _)| ramp.value() > max * 1.0001);
+            if self.gain == gain && !too_loud {
+                return Ok(());
+            }
+            match fade {
+                Some((ramp, (_, curve))) => {
+                    if too_loud {
+                        self.send(engine, index, max, JUMP, true, now)?;
+                    }
+                    self.send(engine, index, gain, (time_of(ramp.left(), rate), curve), true, now)?;
+                }
+                None => self.send(engine, index, gain, SMOOTH, false, now)?,
+            }
+        }
+        self.moved_by = last.id;
+        Ok(())
+    }
+}
+
+/// The time `frames` of the engine take.
+fn time_of(frames: u32, rate: u32) -> Duration {
+    Duration::from_secs_f64(f64::from(frames) / f64::from(rate.max(1)))
 }
 
 /// See the module's documentation.
@@ -44,18 +144,65 @@ pub(crate) struct Slots {
     points: Vec<Crosspoint>,
     /// The engine's queue had no room for something.
     behind: bool,
+    /// The engine's sample rate.
+    rate: u32,
 }
 
 impl Slots {
     /// Of a new engine: all at 0 dB and open, the matrix empty.
-    pub(crate) fn new() -> Self {
-        let slot = || Slot { used: Use::Free, gain: 1.0, muted: false };
-        Self { slots: (0..MAX_BUSSES).map(|_| slot()).collect(), points: Vec::new(), behind: false }
+    pub(crate) fn new(rate: u32, now: Instant) -> Self {
+        let slot = || Slot {
+            used: Use::Free,
+            gain: 1.0,
+            moved_by: 0,
+            ramp: Ramp::constant(1.0),
+            since: now,
+            fades: false,
+            muted: false,
+            sounds: false,
+            stale: false,
+        };
+        Self { slots: (0..MAX_BUSSES).map(|_| slot()).collect(), points: Vec::new(), behind: false, rate }
     }
 
     /// The slot of a bus of the show; `None` for one that is not mixed ([`Show::mixed_busses`]) or waits for a slot.
     fn slot_of(&self, bus: &str) -> Option<usize> {
         self.slots.iter().position(|slot| matches!(&slot.used, Use::Bus(id) if id == bus))
+    }
+
+    /// Whether the bus has a slot.
+    pub(crate) fn has(&self, bus: &str) -> bool {
+        self.slot_of(bus).is_some()
+    }
+
+    /// The gain a bus's fader has reached in the fade `last`, and the time that has left; `None` once it is over, or if
+    /// it is none. One not sent yet has its whole time to go.
+    pub(crate) fn fade(&self, bus: &str, last: &Move, now: Instant) -> Option<(f32, Duration)> {
+        let slot = &self.slots[self.slot_of(bus)?];
+        let (time, _) = last.time?;
+        if slot.moved_by != last.id {
+            return Some((slot.ramp_at(now, self.rate).value(), time));
+        }
+        slot.fade(now, self.rate).map(|ramp| (ramp.value(), time_of(ramp.left(), self.rate)))
+    }
+
+    /// Whether a bus's fade is under way.
+    pub(crate) fn is_fading(&self, now: Instant) -> bool {
+        self.slots.iter().any(|slot| slot.fade(now, self.rate).is_some())
+    }
+
+    /// The bus an engine's report of `slot` is about, `sounds`: of a signal. `None` for one the show no longer has, and
+    /// for the rest of what sounded there before the bus came.
+    pub(crate) fn metered(&mut self, slot: usize, sounds: bool) -> Option<&str> {
+        let slot = self.slots.get_mut(slot)?;
+        slot.sounds = sounds;
+        if std::mem::take(&mut slot.stale) {
+            return None;
+        }
+        match &slot.used {
+            Use::Bus(id) => Some(id),
+            _ => None,
+        }
     }
 
     /// The gains of a voice that goes to `busses` ([`Show::heard_sends`]). One without a slot gets none: silent is
@@ -71,13 +218,14 @@ impl Slots {
     }
 
     /// Whether a voice with these sends reaches any of the device's `channels`, whatever its own level.
-    pub(crate) fn reach(&self, sends: &Sends, channels: usize) -> bool {
+    /// A bus in a fade counts as heard: it is, or will be.
+    pub(crate) fn reach(&self, sends: &Sends, channels: usize, now: Instant) -> bool {
         self.points.iter().any(|point| {
             let slot = &self.slots[point.slot];
             point.gain > 0.0
                 && point.channel < channels
                 && sends.gain(point.slot) > 0.0
-                && slot.gain > 0.0
+                && (slot.gain > 0.0 || slot.fade(now, self.rate).is_some())
                 && !slot.muted
         })
     }
@@ -98,13 +246,15 @@ impl Slots {
             })
     }
 
-    /// Brings the engine in line with the show's busses and the settings' routing. The error is the first of what could
-    /// not be sent.
+    /// Brings the engine in line with the show's busses, their live state and the settings' routing. The error is the
+    /// first of what could not be sent.
     pub(crate) fn sync(
         &mut self,
         show: &Show,
+        faders: &Faders,
         settings: &LocalSettings,
         engine: &mut Controller,
+        now: Instant,
         in_use: impl Fn(usize) -> bool,
     ) -> Result<(), EngineError> {
         let busses = show.mixed_busses();
@@ -121,30 +271,25 @@ impl Slots {
         }
 
         let limits = show.level_limits.of_busses();
+        let max = db_to_gain(limits.max_db as f32);
         let mut result = Ok(());
-        for (id, level_db) in busses {
-            let (slot, smoothing) = match self.slot_of(id) {
-                Some(slot) => (slot, PARAM_SMOOTHING),
-                // Nothing sounds there yet.
+        for (id, saved) in busses {
+            let (slot, fresh) = match self.slot_of(id) {
+                Some(slot) => (slot, false),
                 None => match self.slots.iter().position(|slot| slot.used == Use::Free) {
                     Some(slot) => {
-                        self.slots[slot].used = Use::Bus(id.to_owned());
-                        (slot, Duration::ZERO)
+                        let taken = &mut self.slots[slot];
+                        (taken.used, taken.stale) = (Use::Bus(id.to_owned()), taken.sounds);
+                        (slot, true)
                     }
                     // It gets one as soon as that of a removed bus is free.
                     None => continue,
                 },
             };
-            // A bus's live level and mute take the place of the saved level here.
-            let gain = limits.level(level_db, 0.0).map_or(0.0, |db| db_to_gain(db as f32));
-            let muted = false;
+            let fader = faders.get(id);
+            let (gain, muted) = (fader.gain(saved, limits), fader.muted);
             let told = &mut self.slots[slot];
-            if told.gain != gain {
-                match engine.set_bus(slot, gain, smoothing, Curve::LINEAR) {
-                    Ok(()) => told.gain = gain,
-                    Err(e) => result = result.and(Err(e)),
-                }
-            }
+            result = result.and(told.steer(engine, slot, gain, max, &fader.last, fresh, now));
             if told.muted != muted {
                 match engine.mute_bus(slot, muted) {
                     Ok(()) => told.muted = muted,

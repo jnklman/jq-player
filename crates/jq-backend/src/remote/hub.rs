@@ -46,8 +46,24 @@ impl Default for Hub {
 }
 
 impl Hub {
-    /// The runtime state of `show` (up to 20 times a second).
+    /// The runtime state of `show` (up to 20 times a second); not sent again if nothing the devices get of it changed
+    /// (they get no levels of busses, say).
     pub fn state(&self, state: &RuntimeState, show: &jq_show::Show) {
+        if self.0.state.receiver_count() == 0 {
+            return self.state_anew(state, show);
+        }
+        let frame = frame(EVENT_STATE, &view::State::of(state, show));
+        self.0.state.send_if_modified(|last| {
+            let changed = *last != frame;
+            if changed {
+                *last = frame;
+            }
+            changed
+        });
+    }
+
+    /// The same, sent in any case: for a device that has just asked for the show.
+    pub fn state_anew(&self, state: &RuntimeState, show: &jq_show::Show) {
         feed(&self.0.state, || frame(EVENT_STATE, &view::State::of(state, show)));
     }
 
@@ -104,6 +120,29 @@ mod tests {
         let sender: watch::Sender<Frame> = watch::Sender::new(None);
         feed(&sender, || panic!("serialized without a listener"));
         assert!(sender.borrow().is_none());
+    }
+
+    /// Devices get no levels of busses, so one that moves sends them nothing.
+    #[test]
+    fn a_state_that_is_the_same_for_the_devices_is_not_sent_again() {
+        let hub = Hub::default();
+        let mut feeds = hub.subscribe();
+        let show = jq_show::Show::default();
+        let mut state = RuntimeState::default();
+        let mut sent = |state: &RuntimeState| {
+            hub.state(state, &show);
+            let sent = feeds.state.has_changed().unwrap();
+            feeds.state.mark_unchanged();
+            sent
+        };
+        assert!(sent(&state));
+        let bus = jq_core::BusState { id: "main".into(), level_db: -3.0, muted: true, differs: true };
+        state.run.busses.push(bus);
+        assert!(!sent(&state));
+        state.run.go_rejected = 1;
+        assert!(sent(&state));
+        hub.state_anew(&state, &show);
+        assert!(feeds.state.has_changed().unwrap(), "asked for");
     }
 
     #[test]

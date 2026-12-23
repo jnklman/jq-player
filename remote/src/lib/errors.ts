@@ -121,6 +121,8 @@ function commandErrorText(e: CommandError): string {
       return t('error.bus_id', { id: e.id });
     case 'bus_name':
       return t('error.bus_name');
+    case 'bus_not_found':
+      return t('error.bus_not_found');
     case 'main_bus':
       return t('error.main_bus');
     case 'too_many_busses':

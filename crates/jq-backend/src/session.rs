@@ -200,6 +200,12 @@ pub enum EditOp {
     SetBusses {
         busses: Vec<Bus>,
     },
+    /// Sets the saved level of the bus with this id, which takes the place of a live one. The moves of a dragged fader
+    /// are one undo step with [`Session::edit_in_run`].
+    SetBusLevel {
+        bus: String,
+        level_db: f64,
+    },
     AddWait {
         index: Option<usize>,
         /// Into this group instead of the main list.
@@ -704,6 +710,7 @@ struct LastRun {
     run: u64,
     op: std::mem::Discriminant<EditOp>,
     cues: Vec<CueId>,
+    bus: Option<String>,
     revision: u64,
 }
 
@@ -2007,6 +2014,8 @@ impl Session {
         self.editor.mark_saved(self.file.show.clone());
         // What was edited since gets an autosave next to the new file.
         self.autosaved = revision;
+        // It goes on as the same show, under its new id.
+        self.runner.set_show(self.editor.show().clone());
         self.media_dir_changed();
         self.refresh_media(false);
         self.remember_path();
@@ -2686,12 +2695,20 @@ impl Session {
             EditOp::SetFlags { flags } => flags.iter().map(|(id, _)| *id).collect(),
             _ => Vec::new(),
         };
+        let bus = match &op {
+            EditOp::SetBusLevel { bus, .. } => Some(bus.clone()),
+            _ => None,
+        };
         let before = self.editor.revision();
-        let mut this = LastRun { run, op: std::mem::discriminant(&op), cues, revision: before };
+        let mut this = LastRun { run, op: std::mem::discriminant(&op), cues, bus, revision: before };
         let joins = self.last_run.as_ref() == Some(&this);
         self.edit(op, notices)?;
         this.revision = self.editor.revision();
-        if joins && this.revision != before {
+        if this.revision == before {
+            // Nothing changed: no undo step the next one could join.
+            return Ok(());
+        }
+        if joins {
             self.editor.join_last();
         }
         self.last_run = Some(this);
@@ -2931,6 +2948,22 @@ impl Session {
             EditOp::SetBusses { busses } => {
                 check_busses(self.editor.show(), &busses)?;
                 self.editor.change(|s| s.busses = busses);
+            }
+            EditOp::SetBusLevel { bus: id, level_db } => {
+                let show = self.editor.show();
+                let bus = show.bus(&id).ok_or(AppError::BusNotFound)?;
+                if bus.level_db != level_db {
+                    check_bus_level(show, &Bus { level_db, ..bus.clone() })?;
+                    self.editor.change(|s| {
+                        if let Some(bus) = s.busses.iter_mut().find(|bus| bus.id == id) {
+                            bus.level_db = level_db;
+                        }
+                    });
+                    self.runner.set_show(self.editor.show().clone());
+                }
+                self.runner.follow_saved_level(&id);
+                // A fader being dragged: no file needs a look for it.
+                return Ok(());
             }
             EditOp::AddPlaylist { paths, index, import, group } => {
                 let files = self.store_all(&paths, &import, notices)?;
@@ -4362,6 +4395,7 @@ mod tests {
         save_as(&mut session, &writer, prepared).unwrap();
         let new = session.editor.show().id;
         assert_ne!(new, old);
+        assert_eq!(session.runner.show().id, new, "still the same show for a reopened device");
         assert_eq!(ShowFile::load(&dir.join("Copy.jqshow")).unwrap().show.id, new);
         assert_eq!(ShowFile::load(&dir.join("Show.jqshow")).unwrap().show.id, old);
         writer.flush_all();
@@ -5939,6 +5973,68 @@ mod tests {
         }
         assert_eq!(pre_wait(&session, first), 0.0, "the first run at once");
         assert_eq!(session.editor.show().cues.len(), 2);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_dragged_bus_fader_is_one_undo_step() {
+        let dir = tempdir("bus-level");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        edit(&mut session, EditOp::SetBusses { busses: vec![Bus::new("main", "Main"), Bus::new("b", "B")] })
+            .unwrap();
+        // Saved, and as it is heard.
+        let levels = |session: &Session| {
+            let state = session.runner.state(Instant::now()).busses;
+            let saved = session.editor.show().busses.iter().map(|bus| bus.level_db);
+            saved.zip(state).map(|(saved, bus)| (saved, bus.level_db)).collect::<Vec<_>>()
+        };
+        let live = |session: &mut Session, db: f64| {
+            let level = jq_core::Control::BusLevel { bus: "main".into(), db, fade: 0.0, relative: false };
+            session.control(level, Instant::now());
+        };
+        let to = |bus: &str, level_db: f64| EditOp::SetBusLevel { bus: bus.into(), level_db };
+        let drag = |session: &mut Session, bus: &str, run: u64, dbs: &[f64]| {
+            for &db in dbs {
+                session.edit_in_run(to(bus, db), run, &mut Vec::new()).unwrap();
+            }
+        };
+        live(&mut session, -30.0);
+        assert_eq!(levels(&session), [(0.0, -30.0), (0.0, 0.0)]);
+        // The first move is where it stands: no step, but it is heard there.
+        let revision = session.editor.revision();
+        drag(&mut session, "main", 1, &[0.0]);
+        assert_eq!((session.editor.revision(), levels(&session)[0]), (revision, (0.0, 0.0)));
+        drag(&mut session, "main", 1, &[-1.0, -2.0, -2.0, -3.0]);
+        drag(&mut session, "b", 1, &[-4.0, -5.0]);
+        drag(&mut session, "b", 2, &[-6.0]);
+        assert_eq!(levels(&session), [(-3.0, -3.0), (-6.0, -6.0)]);
+        live(&mut session, -30.0);
+        for want in [[-3.0, -5.0], [-3.0, 0.0], [0.0, 0.0]] {
+            edit(&mut session, EditOp::Undo).unwrap();
+            let saved: Vec<f64> = levels(&session).iter().map(|(saved, _)| *saved).collect();
+            assert_eq!(saved, want);
+        }
+        assert_eq!(levels(&session)[0], (0.0, 0.0), "the undo of its level replaced the live one");
+        assert_eq!(session.editor.show().busses.len(), 2, "the step before is still there");
+        edit(&mut session, EditOp::Redo).unwrap();
+        assert_eq!(levels(&session)[0], (-3.0, -3.0));
+
+        assert_eq!(edit(&mut session, to("gone", 0.0)), Err(AppError::BusNotFound.into()));
+        for db in [6.5, -121.0, f64::NAN, f64::INFINITY] {
+            let refused = AppError::BusLevel { bus: "Main".into(), min: SILENCE_DB, max: 6.0 };
+            assert_eq!(edit(&mut session, to("main", db)), Err(refused.into()), "{db}");
+        }
+        // Show mode takes no edit, but live moves.
+        session.settings.show_mode = true;
+        assert_eq!(edit(&mut session, to("main", -8.0)), Err(AppError::ShowModeLocked.into()));
+        let refused = session.edit_in_run(to("main", -8.0), 3, &mut Vec::new());
+        assert_eq!(refused, Err(AppError::ShowModeLocked.into()));
+        live(&mut session, -9.0);
+        assert_eq!(levels(&session)[0], (-3.0, -9.0));
+        assert!(!session.editor.show().busses.iter().any(|bus| bus.level_db == -9.0));
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use jq_core::command::{self, Command, Done};
 use jq_core::keys::ControlAction;
 use jq_core::{
-    Action, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode, Startup, State,
+    Action, BusMeter, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode,
+    Startup, State,
 };
 use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction, Vamp};
 
@@ -78,6 +79,10 @@ pub trait EventSink: Send + 'static {
     fn show(&self, event: ShowEvent);
     /// The runtime state: playhead, running cues, imports.
     fn state(&self, state: &RuntimeState);
+    /// The peaks of the busses, apart from the state: only of those with news, and no more often than the engine
+    /// reports. One that comes to rest gets a 0 at last, so an implementation that passes on only the newest keeps the
+    /// maximum of each bus and lets that 0 follow it.
+    fn meters(&self, meters: Vec<BusMeter>);
     /// A notice for the main window.
     fn notice(&self, notice: Notice);
     /// A MIDI control pressed for an action on the selected cue, which only the
@@ -291,6 +296,7 @@ fn run<S: EventSink>(
     // falls quiet (a fade reaching silence, the cue leaving the list) would
     // stand for up to `IDLE_POLL`.
     let mut state_pending = false;
+    let mut last_meters = Instant::now();
     let (mut media, mut autosave) = (Every::new(MEDIA_INTERVAL), Every::new(AUTOSAVE_INTERVAL));
     let mut internal_errors = Every::new(INTERNAL_ERROR_INTERVAL);
     // Requests waiting for a save to end, and since when.
@@ -298,7 +304,8 @@ fn run<S: EventSink>(
     loop {
         let wait = match session.as_ref() {
             Some(s) if !s.runner.is_quiet() => POLL,
-            Some(s) if s.runner.is_lively() => LIVELY_POLL,
+            // A meter still up waits for its end.
+            Some(s) if s.runner.is_lively() || s.runner.is_metering() => LIVELY_POLL,
             _ => IDLE_POLL,
         };
         let wait = match state_pending {
@@ -350,6 +357,11 @@ fn run<S: EventSink>(
             if let Some(s) = session.as_mut() {
                 let now = Instant::now();
                 s.runner.tick(now);
+                let since = now.saturating_duration_since(last_meters);
+                if s.runner.has_meters() && since >= s.runner.report_interval() {
+                    last_meters = now;
+                    out.sink.meters(s.runner.take_meters());
+                }
                 if autosave.due(now) {
                     s.autosave_tick(now);
                 }
@@ -486,6 +498,7 @@ fn handle<S: EventSink>(
             finish_saves(out, session, notices);
             // The UI asked before, as for another show (see [`replace`]).
             if let Some(mut closed) = session.take() {
+                end_meters(out, &mut closed);
                 closed.discard_autosave(None);
                 closed.forget_path();
             }
@@ -499,7 +512,9 @@ fn handle<S: EventSink>(
         Request::View(reply) => {
             // The UI asks on start (also after a reload), the state comes with it.
             if let Some(s) = session {
-                emit_state(out, s, &runtime_state(s, Instant::now()));
+                let state = runtime_state(s, Instant::now());
+                out.sink.state(&state);
+                out.services.hub.state_anew(&state, s.show());
             }
             // Numbered like the last `show` event: a window takes whichever of the two is newer.
             let _ = reply.send(Ok(show_event(revision(), session)));
@@ -525,10 +540,12 @@ fn handle<S: EventSink>(
             }
         }
         Request::Edit(op, reply) => {
-            answer(out, session, reply, |s| s.edit(*op, notices));
+            let devices = concerns_devices(&op);
+            answer_to(out, session, reply, devices, |s| s.edit(*op, notices));
         }
         Request::EditInRun(op, run, reply) => {
-            answer(out, session, reply, |s| s.edit_in_run(*op, run, notices));
+            let devices = concerns_devices(&op);
+            answer_to(out, session, reply, devices, |s| s.edit_in_run(*op, run, notices));
         }
         Request::LiveCue(cue) => {
             if let Some(s) = session.as_mut() {
@@ -721,8 +738,25 @@ fn answer<S: EventSink>(
     reply: Reply,
     change: impl FnOnce(&mut Session) -> Result<(), Error>,
 ) {
+    answer_to(out, session, reply, true, change);
+}
+
+/// [`answer`]; `devices`: see [`publish_to`].
+fn answer_to<S: EventSink>(
+    out: &Out<S>,
+    session: &mut Option<Session>,
+    reply: Reply,
+    devices: bool,
+    change: impl FnOnce(&mut Session) -> Result<(), Error>,
+) {
     let done = session.as_mut().ok_or_else(|| Error::from(AppError::NoShow)).and_then(change);
-    let _ = reply.send(done.map(|()| publish(out, session)));
+    let _ = reply.send(done.map(|()| publish_to(out, session, devices)));
+}
+
+/// Whether the remote devices see anything of an edit. They get no levels of busses, and a dragged fader is an edit
+/// with every move.
+fn concerns_devices(op: &EditOp) -> bool {
+    !matches!(op, EditOp::SetBusLevel { .. })
 }
 
 /// Shows what the saves done meanwhile changed and answers them.
@@ -749,7 +783,8 @@ fn replace<S: EventSink>(
     notices: &mut Vec<Notice>,
 ) {
     finish_saves(out, session, notices);
-    if let Some(old) = session.take() {
+    if let Some(mut old) = session.take() {
+        end_meters(out, &mut old);
         old.discard_autosave(None);
     }
     let services = &out.services;
@@ -765,6 +800,14 @@ fn replace<S: EventSink>(
     );
     opened.remember_path();
     *session = Some(opened);
+}
+
+/// No meter of a show that goes stays up.
+fn end_meters<S: EventSink>(out: &Out<S>, session: &mut Session) {
+    let meters = session.runner.end_meters();
+    if !meters.is_empty() {
+        out.sink.meters(meters);
+    }
 }
 
 /// The runtime state (playhead, running cues) as it is `now`.
@@ -802,6 +845,12 @@ fn show_event(revision: u64, session: &Option<Session>) -> ShowEvent {
 /// flashes disabled), while the new playhead is almost always in the old
 /// view too.
 fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> u64 {
+    publish_to(out, session, true)
+}
+
+/// [`publish`], to the remote devices only if the change concerns them (`devices`): the view they have stays right, only
+/// its number is an older one.
+fn publish_to<S: EventSink>(out: &Out<S>, session: &Option<Session>, devices: bool) -> u64 {
     if let Some(s) = session {
         emit_state(out, s, &runtime_state(s, Instant::now()));
         // Opened, created, saved as another or renamed.
@@ -810,7 +859,9 @@ fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> u64 {
     let next = revision() + 1;
     let event = show_event(next, session);
     REVISION.store(next, Ordering::Relaxed);
-    out.services.hub.show(&event);
+    if devices {
+        out.services.hub.show(&event);
+    }
     out.sink.show(event);
     next
 }
@@ -830,6 +881,7 @@ mod tests {
     struct TestSink {
         shows: Sender<ShowEvent>,
         states: Sender<RuntimeState>,
+        meters: Sender<(Instant, Vec<BusMeter>)>,
     }
 
     impl EventSink for TestSink {
@@ -838,6 +890,9 @@ mod tests {
         }
         fn state(&self, state: &RuntimeState) {
             let _ = self.states.send(state.clone());
+        }
+        fn meters(&self, meters: Vec<BusMeter>) {
+            let _ = self.meters.send((Instant::now(), meters));
         }
         fn notice(&self, _: Notice) {}
         fn control(&self, _: ControlAction) {}
@@ -852,6 +907,8 @@ mod tests {
         backend: Backend,
         shows: Receiver<ShowEvent>,
         states: Receiver<RuntimeState>,
+        meters: Receiver<(Instant, Vec<BusMeter>)>,
+        hub: Hub,
         writer: Writer,
         recent: Arc<RecentShows>,
         dir: PathBuf,
@@ -890,8 +947,10 @@ mod tests {
             recent: recent.clone(),
             hub: Hub::default(),
         };
+        let hub = services.hub.clone();
         let ((shows_tx, shows), (states_tx, states)) = (mpsc::channel(), mpsc::channel());
-        let sink = TestSink { shows: shows_tx, states: states_tx };
+        let (meters_tx, meters) = mpsc::channel();
+        let sink = TestSink { shows: shows_tx, states: states_tx, meters: meters_tx };
         let previews = Arc::new(remote::render::Previews::new(dir.join("previews")));
         let tx = spawn(sink, services, writes, move |backend| {
             let shared = remote::server::Shared {
@@ -906,7 +965,8 @@ mod tests {
             };
             Remote::new(shared, Arc::new(|_| {}))
         });
-        Running { backend: Backend::new(tx), shows, states, writer, recent, dir: dir.to_owned() }
+        let (backend, dir) = (Backend::new(tx), dir.to_owned());
+        Running { backend, shows, states, meters, hub, writer, recent, dir }
     }
 
     /// A folder of its own for a test, empty.
@@ -985,6 +1045,81 @@ mod tests {
         let writer = writer.clone();
         drop(running);
         writer.flush_all();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A bus moved live is in the program's state, and neither that nor an edit of its level sends the devices anything.
+    #[test]
+    fn a_moving_bus_is_none_of_the_devices_business() {
+        let dir = test_dir("bus-level");
+        let running = running(&dir);
+        running.with_waits(1);
+        let mut feeds = running.hub.subscribe();
+        // As a device that has just joined asks.
+        running.backend.ask_blocking(Request::View, PATIENCE).unwrap();
+        assert!(feeds.state.has_changed().unwrap());
+        feeds.state.mark_unchanged();
+        let main = || jq_show::Bus::MAIN.to_owned();
+        for db in 1..20 {
+            let db = -f64::from(db);
+            let level = jq_core::Control::BusLevel { bus: main(), db, fade: 0.0, relative: false };
+            running.backend.send(Request::Control(level)).unwrap();
+            while running.states.recv_timeout(PATIENCE).unwrap().run.busses[0].level_db != db {}
+        }
+        for (run, level_db) in [(1, -1.0), (1, -3.0), (2, -2.0)] {
+            let op = Box::new(EditOp::SetBusLevel { bus: main(), level_db });
+            running.backend.ask_blocking(|reply| Request::EditInRun(op, run, reply), PATIENCE).unwrap();
+        }
+        assert_eq!(running.shows.try_iter().last().unwrap().view.unwrap().show.busses[0].level_db, -2.0);
+        assert!(!feeds.state.has_changed().unwrap() && !feeds.show.has_changed().unwrap());
+        let wait = Box::new(EditOp::AddWait { index: None, group: None });
+        running.backend.ask_blocking(|reply| Request::Edit(wait, reply), PATIENCE).unwrap();
+        assert!(feeds.show.has_changed().unwrap());
+        assert!(running.meters.try_recv().is_err(), "nothing plays");
+        drop(running);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Meters come at the engine's pace at most, end at 0, and stay at rest; a show that is closed takes its down.
+    #[test]
+    fn meters_are_sent_in_their_time_and_come_to_rest() {
+        let dir = test_dir("meters");
+        let running = running(&dir);
+        running.with_waits(0);
+        // −90 dB: nobody hears the test on this machine's device.
+        let frames = remote::render::RATE as usize / 2;
+        let mut wav = remote::render::wav_header(frames).to_vec();
+        (0..frames * 2).for_each(|_| wav.extend_from_slice(&1i16.to_le_bytes()));
+        let file = dir.join("quiet.wav");
+        std::fs::write(&file, wav).unwrap();
+        let import = crate::session::Import { copy_outside: false, ..Default::default() };
+        let add = EditOp::AddSounds { paths: vec![file], index: None, import, group: None };
+        running.backend.ask_blocking(|reply| Request::Edit(Box::new(add), reply), PATIENCE).unwrap();
+        let cue = running.shows.try_iter().last().unwrap().view.unwrap().show.cues[0].id;
+        let play = || running.backend.send(Request::Action(Action::StartCue(cue))).unwrap();
+        let next = || {
+            let (at, meters) = running.meters.recv_timeout(PATIENCE).unwrap();
+            assert_eq!(meters.len(), 1, "{meters:?}");
+            assert_eq!(meters[0].bus, jq_show::Bus::MAIN);
+            (at, meters[0].left)
+        };
+
+        play();
+        let mut sent = vec![next()];
+        while sent.last().unwrap().1 > 0.0 {
+            sent.push(next());
+        }
+        assert!(sent.len() > 4, "{sent:?}");
+        let took = sent.last().unwrap().0 - sent[0].0;
+        assert!(took >= Duration::from_millis(33) * (sent.len() as u32 - 2), "{sent:?}");
+        assert!(running.meters.recv_timeout(Duration::from_millis(300)).is_err(), "at rest");
+
+        play();
+        assert!(next().1 > 0.0);
+        running.backend.ask_blocking(Request::CloseShow, PATIENCE).unwrap();
+        let last = running.meters.try_iter().last().unwrap().1;
+        assert_eq!((last[0].left, last[0].right), (0.0, 0.0));
+        drop(running);
         let _ = std::fs::remove_dir_all(dir);
     }
 

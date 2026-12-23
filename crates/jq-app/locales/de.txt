@@ -1582,6 +1582,7 @@ error.no_group_in_group = Gruppen lassen sich höchstens drei Ebenen tief versch
 error.group_not_found = Gruppe nicht gefunden
 error.bus_id = Output-ID „{id}“ fehlt oder ist doppelt
 error.bus_name = Jeder Output braucht einen Namen
+error.bus_not_found = Den Output gibt es nicht mehr
 error.main_bus = Der Haupt-Output lässt sich umbenennen, aber nicht entfernen
 error.too_many_busses = Eine Show kann höchstens {max} Outputs haben
 error.bus_level = Der Pegel von Output „{bus}“ muss zwischen {min} und {max} dB liegen

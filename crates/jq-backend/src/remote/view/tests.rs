@@ -112,6 +112,8 @@ fn full_state(show: &jq_show::Show) -> RuntimeState {
         gaps: vec![GapState::default()],
         following: vec![FollowState::default()],
         stopwatches: vec![StopwatchState::default()],
+        // Not for the devices.
+        busses: vec![jq_core::BusState::default()],
         ..jq_core::State::default()
     };
     // The second is for a cue that was deleted meanwhile.

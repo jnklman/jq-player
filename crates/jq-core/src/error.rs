@@ -132,6 +132,8 @@ pub enum AppError {
         id: String,
     },
     BusName,
+    /// The bus to change was removed meanwhile.
+    BusNotFound,
     /// The main bus stays.
     MainBus,
     /// A show has at most `max` busses.

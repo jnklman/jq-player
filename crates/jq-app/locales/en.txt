@@ -1584,6 +1584,7 @@ error.no_group_in_group = Groups nest three deep at most
 error.group_not_found = Group not found
 error.bus_id = Output ID “{id}” is missing or used twice
 error.bus_name = Every output needs a name
+error.bus_not_found = The output no longer exists
 error.main_bus = The main output can be renamed but not removed
 error.too_many_busses = A show can have at most {max} outputs
 error.bus_level = The level of output “{bus}” must be between {min} and {max} dB

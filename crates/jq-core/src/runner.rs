@@ -21,8 +21,10 @@ use jq_show::{
 use serde::Serialize;
 
 use crate::busses::Slots;
+use crate::faders::Faders;
 use crate::forward::{VirtualEngine, Voices};
 use crate::loader::{BufferCache, Hold, MediaLoader};
+use crate::meters::{BusMeter, Meters};
 use crate::midi::{self, MidiSink};
 use crate::notice::{CueName, FadingIgnores, LoadRefusal, Notice};
 use crate::order::{Order, step_file};
@@ -70,6 +72,9 @@ const CATCH_UP: Duration = Duration::from_millis(100);
 /// Timers of one tick counted from when they were due at most; after them
 /// from now, so a loop of tiny waits ends the tick.
 const CATCH_UP_TIMERS: usize = 64;
+/// Longest the busses wait for the voices a show reset stops before they go back to their saved levels: a muted one
+/// opened earlier would let the end of a cue through.
+const RESET_WAIT: Duration = Duration::from_millis(100);
 /// GOs whose first cue is remembered for [`FollowState::root`].
 const ROOTS_KEPT: usize = 64;
 
@@ -274,7 +279,8 @@ pub enum Action {
     /// that fade runs (or a panic time of 0) stops at once.
     Panic,
     /// Back to the top for a new run: stops everything at once (what was changed live goes with it), puts the
-    /// playhead on the first cue, resets the stopwatches and opens the soundboard's first page. The preview plays on.
+    /// playhead on the first cue, resets the stopwatches and the busses ([`Control::BusReset`]) and opens the
+    /// soundboard's first page. The preview plays on.
     ResetShow,
     /// Takes back the last GO: fades out over the panic time what it started (its chain too) and puts the playhead
     /// back on its cue; a second one while that fade runs (or a panic time of 0) stops it at once.
@@ -444,6 +450,24 @@ pub enum Control {
         watch: String,
         action: StopwatchAction,
     },
+    /// Moves a bus's fader (by the bus's id), live only: to `db`, or by `db` from where it stands or is going if
+    /// `relative`, within the limits of busses ([`jq_show::LevelLimits::of_busses`]); at once (smoothed) or over `fade`
+    /// seconds. Values that are no level (NaN, +∞) change nothing.
+    BusLevel {
+        bus: String,
+        db: f64,
+        fade: f64,
+        relative: bool,
+    },
+    /// Mutes a bus (by its id) or opens it again, live only; `None` toggles. Its fader stays, or goes on moving.
+    BusMute {
+        bus: String,
+        muted: Option<bool>,
+    },
+    /// A bus (by its id), or all, back to the saved level and unmuted.
+    BusReset {
+        bus: Option<String>,
+    },
 }
 
 /// Snapshot for the UI, sent up to 20 times a second. Bars move on between two by their `progress_per_sec`.
@@ -472,6 +496,19 @@ pub struct State {
     pub stopwatches: Vec<StopwatchState>,
     /// The soundboard's open page.
     pub page: Option<PageId>,
+    /// The show's busses, in its order. Their meters come apart from the state ([`Runner::take_meters`]).
+    pub busses: Vec<BusState>,
+}
+
+/// A bus as it is mixed now.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct BusState {
+    pub id: String,
+    /// Where its fader is, dB, also during a fade; [`SILENCE_DB`] for silence. Whatever the mute.
+    pub level_db: f64,
+    pub muted: bool,
+    /// That is not the saved level, or a fade is under way.
+    pub differs: bool,
 }
 
 /// In whole seconds, as shown: the state only changes (and goes out to the
@@ -982,6 +1019,16 @@ fn engine_shape(shape: &FadeShape) -> Shape {
     }
 }
 
+/// The engine curve of a show curve, with its floor at `min_db`.
+fn curve_from(curve: &FadeCurve, min_db: f64) -> Curve {
+    let (floor, shape) = (min_db as f32, engine_shape(&curve.shape));
+    match curve.domain {
+        FadeDomain::Amplitude => Curve::amplitude(shape),
+        FadeDomain::Decibel => Curve::decibel(floor, shape),
+        FadeDomain::Fader => Curve::fader(floor, shape),
+    }
+}
+
 /// Another cue lowered by a starting one (ducking), while that one runs.
 struct Duck {
     by: CueId,
@@ -1107,6 +1154,14 @@ pub struct Runner {
     engine: Controller,
     /// The show's busses in the engine.
     slots: Slots,
+    /// What was done to them live.
+    faders: Faders,
+    /// Their peaks, until they are taken.
+    meters: Meters,
+    /// After a show reset the busses wait for the voices to end, until then at most (see [`RESET_WAIT`]).
+    busses_wait: Option<Instant>,
+    /// The time of the last call that gave one, for those that do not; never that of a fast-forward.
+    now: Instant,
     /// A running voice's sends could not be sent (see [`Runner::apply_sends`]).
     sends_behind: bool,
     cache: BufferCache,
@@ -1212,13 +1267,18 @@ impl Runner {
         loader: Arc<dyn MediaLoader>,
     ) -> Self {
         let rate = engine.config().sample_rate;
+        let now = Instant::now();
         let mut runner = Self {
             playhead: show.playable_from(0),
             show,
             media_dir,
             settings,
             engine,
-            slots: Slots::new(),
+            slots: Slots::new(rate, now),
+            faders: Faders::default(),
+            meters: Meters::default(),
+            busses_wait: None,
+            now,
             sends_behind: false,
             cache: BufferCache::new(loader, rate),
             starts: HashMap::new(),
@@ -1275,6 +1335,7 @@ impl Runner {
     /// Replaces the show after an edit; the playhead stays on its cue.
     pub fn set_show(&mut self, show: Show) {
         let current = self.playhead_cue();
+        self.faders.follow_edit(&self.show, &show);
         self.show = show;
         let watches = &self.show.stopwatches;
         self.stopwatches.retain(|id, _| watches.iter().any(|w| &w.id == id));
@@ -1301,11 +1362,95 @@ impl Runner {
         let known = self.slots.is_behind();
         let active = &self.active;
         let in_use = |slot| active.iter().any(|a| a.sends.gain(slot) > 0.0);
-        if let Err(e) = self.slots.sync(&self.show, &self.settings, &mut self.engine, in_use)
+        let (show, faders, settings) = (&self.show, &self.faders, &self.settings);
+        let synced = self.slots.sync(show, faders, settings, &mut self.engine, self.now, in_use);
+        self.faders.changed = false;
+        let slots = &self.slots;
+        self.meters.retain(|bus| slots.has(bus));
+        if let Err(e) = synced
             && !known
         {
             self.notices.push(Notice::EngineFailed { error: e.detail() });
         }
+    }
+
+    /// Tells the engine of faders and mutes moved since the last tick, before something else is done: a cue started
+    /// after them finds them set.
+    fn flush_busses(&mut self) {
+        if self.faders.changed {
+            self.sync_busses();
+        }
+    }
+
+    /// [`Control::BusLevel`].
+    fn move_bus(&mut self, id: &str, db: f64, fade: f64, relative: bool) {
+        let Some(bus) = self.show.bus(id) else { return };
+        if db.is_nan() || db == f64::INFINITY || (relative && db.is_infinite()) {
+            return;
+        }
+        let limits = self.show.level_limits.of_busses();
+        let to = if relative {
+            // As for a cue: from silence a step up starts at the minimum.
+            let current = self.faders.get(id).level(bus.level_db, limits);
+            (current.max(limits.min_db) + db).max(limits.min_db)
+        } else {
+            db
+        };
+        let level = limits.level(to, 0.0).unwrap_or(SILENCE_DB);
+        let time = (fade.is_finite() && fade > 0.0).then(|| {
+            let curve = curve_from(&FadeCurve::default(), limits.min_db);
+            (secs(fade).max(PARAM_SMOOTHING), curve)
+        });
+        self.faders.set_level(id, Some(level), time);
+    }
+
+    /// The saved level of a bus was set, if only to what it was: it takes the place of a live one.
+    pub fn follow_saved_level(&mut self, bus: &str) {
+        self.faders.set_level(bus, None, None);
+    }
+
+    /// The show's busses as they are at `now`.
+    fn bus_states(&self, now: Instant) -> Vec<BusState> {
+        let limits = self.show.level_limits.of_busses();
+        let state = |bus: &jq_show::Bus| {
+            let fader = self.faders.get(&bus.id);
+            let level = fader.level(bus.level_db, limits);
+            let fade = self.slots.fade(&bus.id, &fader.last, now);
+            BusState {
+                id: bus.id.clone(),
+                level_db: fade.map_or(level, |(gain, _)| f64::from(gain_to_db(gain)).max(SILENCE_DB)),
+                muted: fader.muted,
+                differs: fade.is_some() || level != limits.level(bus.level_db, 0.0).unwrap_or(SILENCE_DB),
+            }
+        };
+        self.show.busses.iter().map(state).collect()
+    }
+
+    /// Whether [`Runner::take_meters`] has something new.
+    pub fn has_meters(&self) -> bool {
+        self.meters.is_due()
+    }
+
+    /// The peaks of the busses since the last call, the loudest of each. Of one that fell silent meanwhile the next
+    /// call gives the 0.
+    pub fn take_meters(&mut self) -> Vec<BusMeter> {
+        self.meters.take()
+    }
+
+    /// Whether a bus's meter is up: more is to come from the engine, or to be taken.
+    pub fn is_metering(&self) -> bool {
+        self.meters.is_up()
+    }
+
+    /// The runner ends: the meters still up go to 0.
+    pub fn end_meters(&mut self) -> Vec<BusMeter> {
+        self.meters.retain(|_| false);
+        self.meters.take()
+    }
+
+    /// The time between two reports of the engine: more often no meter changes.
+    pub fn report_interval(&self) -> Duration {
+        Duration::from_secs(1) / self.engine.config().report_rate_hz.max(1)
     }
 
     /// Lets the running cues go to their busses as the show has it now, at most at its maximum level. One that is
@@ -1338,7 +1483,12 @@ impl Runner {
     /// removed busses that no voice uses any more.
     fn tend_busses(&mut self) {
         let active = &self.active;
-        let due = self.slots.is_due(&self.engine, |slot| active.iter().any(|a| a.sends.gain(slot) > 0.0));
+        let waits = !active.is_empty() && self.busses_wait.is_some_and(|until| self.now < until);
+        if !waits {
+            self.busses_wait = None;
+        }
+        let due = self.slots.is_due(&self.engine, |slot| active.iter().any(|a| a.sends.gain(slot) > 0.0))
+            || (self.faders.changed && !waits);
         if due {
             self.sync_busses();
         }
@@ -1352,7 +1502,7 @@ impl Runner {
     fn tell_unheard(&mut self, cue: &CueName, id: CueId) {
         let channels = self.engine.config().channels;
         let Some(a) = self.active.iter().rev().find(|a| a.cue == id) else { return };
-        if self.slots.reach(&a.sends, channels) {
+        if self.slots.reach(&a.sends, channels, self.now) {
             return;
         }
         let told = self.notices.iter_mut().find_map(|notice| match notice {
@@ -1506,8 +1656,17 @@ impl Runner {
     /// keeps running), the GO count of Repeat, the GO lockout and the last
     /// panic, the orders drawn for shuffled playlists to come and the files
     /// being imported. Only while idle: running cues are not handed over.
-    /// The busses `next` has set up itself, from the show and the settings.
+    /// The busses `next` has set up itself, from the show and the settings; if it is the same show they get their live
+    /// levels and mutes, and a running fade goes on for the time it had left. Meters still up go to 0.
     pub fn carry_over(&mut self, next: &mut Runner) {
+        self.meters.retain(|_| false);
+        next.meters = std::mem::take(&mut self.meters);
+        if next.show.id == self.show.id {
+            self.faders.follow_edit(&self.show, &next.show);
+            let (slots, now) = (&self.slots, self.now);
+            next.faders = self.faders.carried(&next.show, |bus, last| slots.fade(bus, last, now));
+            next.sync_busses();
+        }
         next.stopwatches = std::mem::take(&mut self.stopwatches);
         next.stopwatches.retain(|id, _| next.show.stopwatches.iter().any(|w| &w.id == id));
         next.repeat_done = if next.playhead == self.playhead { self.repeat_done } else { 0 };
@@ -1548,9 +1707,11 @@ impl Runner {
 
     /// Whether the UI's state changes by itself although the show is quiet:
     /// a stopwatch runs, files are being loaded (armed), or a cue with a
-    /// duration (wait, or a fade with nothing playing to move) runs.
+    /// duration (wait, or a fade with nothing playing to move) or a bus's
+    /// fade runs.
     pub fn is_lively(&self) -> bool {
-        self.stopwatches.values().any(|w| w.since.is_some())
+        self.slots.is_fading(self.now)
+            || self.stopwatches.values().any(|w| w.since.is_some())
             || self.cache.is_loading()
             || self.fading.iter().any(|f| f.paused_at.is_none())
     }
@@ -1679,6 +1840,8 @@ impl Runner {
     }
 
     pub fn handle(&mut self, action: Action, now: Instant) {
+        self.now = now;
+        self.flush_busses();
         match action {
             Action::Go => self.go(now),
             Action::StopAll => {
@@ -1706,6 +1869,8 @@ impl Runner {
                 (self.panic_until, self.last_list_go, self.oops_until) = (None, None, None);
                 self.oops_faded.clear();
                 self.stopwatches.clear();
+                self.faders.reset(None);
+                self.busses_wait = Some(now + RESET_WAIT);
                 self.page = None;
                 self.set_playhead(0);
             }
@@ -2297,9 +2462,23 @@ impl Runner {
         self.send(|e| e.fade_all(d, c));
     }
 
-    /// Applies a remote control's value to a cue or a stopwatch.
+    /// Applies a remote control's value to a cue, a stopwatch or a bus. What is done to busses the engine is told by
+    /// the next [`Runner::tick`], or before anything else is done, so of many moves in a row it only gets the last.
     pub fn control(&mut self, control: Control, now: Instant) {
+        self.now = now;
+        if !matches!(control, Control::BusLevel { .. } | Control::BusMute { .. } | Control::BusReset { .. }) {
+            self.flush_busses();
+        }
         match control {
+            // One the show does not have (any more) is passed over, as an unknown stopwatch is.
+            Control::BusLevel { bus, db, fade, relative } => self.move_bus(&bus, db, fade, relative),
+            Control::BusMute { bus, muted } => {
+                if self.show.bus(&bus).is_some() {
+                    let muted = muted.unwrap_or_else(|| !self.faders.get(&bus).muted);
+                    self.faders.set_muted(&bus, muted);
+                }
+            }
+            Control::BusReset { bus } => self.faders.reset(bus.as_deref()),
             Control::FadeAll { time } => self.fade_all(time.max(0.0), now),
             Control::LoadAt { cue, secs } | Control::StartAt { cue, secs } => {
                 let start = matches!(control, Control::StartAt { .. });
@@ -2526,6 +2705,9 @@ impl Runner {
         // Left over if a call panicked halfway (the show thread goes on):
         // nothing would be armed any more.
         (self.firing, self.goto_depth) = (0, 0);
+        if self.forward.is_none() {
+            self.now = now;
+        }
         if self.cache.poll() {
             // A file that failed to load may move arming on to the next item.
             self.arm();
@@ -2584,7 +2766,13 @@ impl Runner {
                 Event::Frozen { id, ramp, envelope, pan, rate, pitch } => {
                     self.frozen_at(id, ramp, envelope, pan, (rate, pitch));
                 }
-                Event::BusFrozen { .. } | Event::BusPeak { .. } => {}
+                Event::BusPeak { slot, left, right } => {
+                    if let Some(bus) = self.slots.metered(slot, left > 0.0 || right > 0.0) {
+                        self.meters.add(bus, [left, right]);
+                    }
+                }
+                // Nothing freezes a fader yet.
+                Event::BusFrozen { .. } => {}
                 Event::NoStretcher(v) => {
                     if let Some(cue) =
                         self.active.iter().find(|a| a.voice == v).and_then(|a| self.show.cue(a.cue))
@@ -3080,6 +3268,7 @@ impl Runner {
             }),
             following: self.following(now),
             page: self.page(),
+            busses: self.bus_states(now),
             stopwatches: self
                 .show
                 .stopwatches
@@ -3965,12 +4154,7 @@ impl Runner {
 
     /// The engine curve of a show curve, with its floor at the show's minimum level, which is silence anyway.
     fn curve(&self, curve: &FadeCurve) -> Curve {
-        let (floor, shape) = (self.show.level_limits.min_db as f32, engine_shape(&curve.shape));
-        match curve.domain {
-            FadeDomain::Amplitude => Curve::amplitude(shape),
-            FadeDomain::Decibel => Curve::decibel(floor, shape),
-            FadeDomain::Fader => Curve::fader(floor, shape),
-        }
+        curve_from(curve, self.show.level_limits.min_db)
     }
 
     /// Smoothly in dB: what the operator sets back or keeps playing, which has no curve of its own.
