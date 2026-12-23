@@ -549,29 +549,73 @@ fn volume_cues_refuse_what_they_cannot_fade() {
     assert!(parsed.is_err(), "a bus has a level");
 }
 
-/// Of several cues each takes a send as what it has: a sound goes there, a volume cue fades to it or by it. Those that
-/// cannot have it are left out, and a group has no busses.
+/// With a sound or playlist among the cues `bus` is where these play, and volume cues are left out of it, as a range
+/// of the list has them; `volume` is for all. Without one it is what the volume cues fade, each to it or by it.
 #[test]
-fn sounds_and_volume_cues_take_sends_together() {
+fn busses_of_sounds_come_before_what_volume_cues_fade() {
     let mut show = with_fades();
+    done(&mut show, "cue fade + step set bus 'Foyer' at -6").unwrap();
     let id = |show: &Show, number: &str| numbered(show, number).id;
-    let foyer = |db: f64| vec![("o2".to_owned(), db)];
-    let plan = done(&mut show, "cue sound + fade + step + wait set bus 'Foyer' at -6").unwrap();
+    let volumes = |show: &Show| ["fade", "step"].map(|number| volume_cue(show, number).clone());
+    let left = |plan: &Plan, at: usize, show: &Show| {
+        ["fade", "step"].map(|number| plan.changes[at].skipped.contains(&id(show, number)))
+    };
+    let sends = |show: &Show, cue: &str| {
+        let sends = numbered(show, cue).kind.busses().unwrap().iter();
+        sends.map(|send| (send.bus.clone(), send.level_db)).collect::<Vec<_>>()
+    };
+    let (main, foyer) = (|db: f64| ("main".to_owned(), db), |db: f64| ("o2".to_owned(), db));
+    let before = volumes(&show);
+    for (line, are) in [
+        ("cue sound thru step set bus 'Main' at -1", vec![main(-1.0)]),
+        ("cue sound thru step add bus 'Foyer' at -3", vec![main(-1.0), foyer(-3.0)]),
+        ("cue sound thru step remove bus 'Foyer'", vec![main(-1.0)]),
+        ("cue fade + step + sound + list set bus 'Foyer'", vec![foyer(0.0)]),
+        // They take the rest of the line.
+        ("cue sound thru step set bus 'Main' and duration 3", vec![main(0.0)]),
+    ] {
+        let plan = done(&mut show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        assert_eq!(left(&plan, 0, &show), [true; 2], "{line}");
+        assert_eq!((sends(&show, "sound"), sends(&show, "list")), (are.clone(), are), "{line}");
+        let same = volumes(&show).into_iter().zip(&before).all(|(now, before)| now.sends == before.sends);
+        assert!(same, "{line}");
+    }
+    assert_eq!(volume_cue(&show, "fade").duration, Some(3.0));
+    let plan = done(&mut show, "cue sound + fade set bus 'Foyer' at -2 and volume -4").unwrap();
+    assert_eq!((plan.changes[0].setting.field, left(&plan, 0, &show)[0]), (Field::Volume, false));
+    assert!(left(&plan, 1, &show)[0] && plan.cues.contains(&id(&show, "fade")));
+    assert_eq!((sends(&show, "sound"), fades(&show, "fade")), (vec![foyer(-2.0)], (vec![foyer(-6.0)], true)));
+    assert_eq!(volume_cue(&show, "fade").volume_db, Some(-4.0));
+    // Why it is refused is about the sounds, whatever the volume cues could have.
+    let to_level = Problem::Bounds { field: Field::Bus, min: jq_show::SILENCE_DB, max: BusSend::MAX_DB };
+    for (line, problem) in [
+        ("cue step + sound set bus 'Foyer' at 20", to_level),
+        ("cue sound + fade set bus none", Problem::LastBus),
+        ("cue fade + sound remove bus 'Foyer'", Problem::LastBus),
+        ("cue list + fade remove bus 'Foyer'", Problem::NotAmong { field: Field::Bus }),
+    ] {
+        assert_eq!(with_scene().check(&show, line), Err(problem), "{line}");
+    }
+    let present = |line: &str| editing().with(&show, |scene| present(line, scene)).unwrap();
+    let both = present("cue fade + sound set bus");
+    assert_eq!((both.cues, both.now), (vec![id(&show, "sound")], present("cue sound set bus").now));
+    for (line, words) in [
+        ("cue sound + fade set bus ", &["\"Main\"", "\"Foyer\""][..]),
+        ("cue step + sound set bus 'Main' at ", &["-inf"]),
+        ("cue sound + fade set volume ", &["none", "by", "-inf"]),
+    ] {
+        assert_eq!(editing().next(&show, line), *words, "{line}");
+    }
+
+    let plan = done(&mut show, "cue fade + step + wait set bus 'Foyer' at -7").unwrap();
     assert_eq!(plan.changes[0].skipped, [id(&show, "wait")]);
     assert_eq!(plan.changes[0].to, Some(Given::Unset), "a step is no level");
-    assert_eq!(numbered(&show, "sound").kind.busses().unwrap()[0].level_db, -6.0);
-    assert_eq!((fades(&show, "fade"), fades(&show, "step")), ((foyer(-6.0), true), (foyer(-6.0), true)));
-    let plan = done(&mut show, "cue sound + fade + step set bus 'Foyer' at 20").unwrap();
-    assert_eq!((plan.cues, fades(&show, "step").0), (vec![id(&show, "step")], foyer(20.0)));
-    let plan = done(&mut show, "cue sound + fade set volume none").unwrap();
-    assert_eq!(plan.changes[0].skipped, [id(&show, "sound")]);
+    assert_eq!((fades(&show, "fade").0, fades(&show, "step").0), (vec![foyer(-7.0)], vec![foyer(-7.0)]));
+    let plan = done(&mut show, "cue fade + step set bus 'Foyer' at 20").unwrap();
+    assert_eq!((plan.cues, fades(&show, "step").0), (vec![id(&show, "step")], vec![foyer(20.0)]));
+    done(&mut show, "cue fade set volume none").unwrap();
     let plan = done(&mut show, "cue fade + step remove bus 'Foyer'").unwrap();
     assert_eq!(plan.changes[0].skipped, [id(&show, "fade")], "it has nothing else");
-    let plan = done(&mut show, "cue group + fade set bus 'Foyer' at -1").unwrap();
-    assert_eq!(
-        (plan.changes[0].skipped.clone(), fades(&show, "fade").0),
-        (vec![id(&show, "group")], foyer(-1.0))
-    );
 }
 
 /// `none`, `-inf` and `bus` are suggested where the cue can have them.

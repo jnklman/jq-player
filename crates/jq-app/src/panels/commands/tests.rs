@@ -426,6 +426,10 @@ fn lines_about_busses_are_worded(cx: &mut TestAppContext) {
             "Targets previous cue with sound → fader of bus “Foyer” · changes the show",
         ),
         ("cue 4 set bus none", "cue 4: Bus “Foyer” → none · changes the show"),
+        (
+            "cue 1 + 4 + 5 set bus 'foyer'",
+            "cue 1 “Rain”: Bus “Main” → “Foyer” · changes the show · without Bus: cues 4, 5",
+        ),
         ("cue 4 set volume none", "cue 4: Level −6.0\u{a0}dB → not faded · changes the show"),
         (
             "cue 5 add bus 'foyer' at -124",

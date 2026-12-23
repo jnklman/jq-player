@@ -46,7 +46,8 @@ pub enum Field {
     Transpose,
     PreservePitch,
     Normalized,
-    /// The busses it goes to, each at a level; of a volume cue, those it fades the level of its targets to.
+    /// The busses it goes to, each at a level; of a volume cue, those it fades the level of its targets to. Where a
+    /// line names cues of both kinds, it is for those that sound ([`Takers`]).
     Bus,
     /// Where its file begins to play, or (a start cue) its targets do.
     StartPoint,
@@ -610,6 +611,25 @@ pub struct Change {
     pub limited: Option<f64>,
 }
 
+/// Which of the cues a line names a property is for. Where a sound plays and what a volume cue fades are different
+/// things under one name ([`Field::Bus`]): with a sound or playlist cue among them it is for these only.
+#[derive(Clone, Copy)]
+pub(super) struct Takers {
+    /// A cue that goes to busses is among them.
+    sounds: bool,
+}
+
+impl Takers {
+    pub(super) fn among<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> Self {
+        Self { sounds: cues.into_iter().any(|cue| cue.kind.busses().is_some()) }
+    }
+
+    /// Whether `field` is for `cue`, if it has it.
+    pub(super) fn has(self, field: Field, cue: &Cue) -> bool {
+        field != Field::Bus || !self.sounds || cue.kind.busses().is_some()
+    }
+}
+
 /// On or off, as `toggle` makes several alike: off if all are on.
 fn toggled(now: &[Option<Given>]) -> Given {
     let mut now = now.iter().flatten().peekable();
@@ -636,6 +656,7 @@ fn in_order(settings: &[Setting]) -> Vec<Setting> {
 pub(super) fn settle(settings: &[Setting], cues: &[CueId], scene: &Scene) -> Result<Vec<Change>, Problem> {
     let show = scene.show;
     let mut states: Vec<Cue> = cues.iter().filter_map(|id| show.cue(*id)).cloned().collect();
+    let takers = Takers::among(&states);
     let mut changes = Vec::new();
     for setting in in_order(settings) {
         let mut setting = setting.resolved(scene)?;
@@ -657,7 +678,8 @@ pub(super) fn settle(settings: &[Setting], cues: &[CueId], scene: &Scene) -> Res
         let (mut from, mut to, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
         let mut limited: Option<f64> = None;
         for (cue, before) in states.iter_mut().zip(before) {
-            let Some(after) = setting.on(cue, show, scene.lengths) else {
+            let after = takers.has(field, cue).then(|| setting.on(cue, show, scene.lengths)).flatten();
+            let Some(after) = after else {
                 skipped.push(cue.id);
                 continue;
             };
@@ -700,10 +722,12 @@ fn can_fade_sends(cue: &Cue) -> bool {
     matches!(&cue.kind, CueKind::Volume(volume) if volume.can_fade_sends())
 }
 
-/// Why the busses of none of `cues`, some of which have busses, can be `to`.
+/// Why the busses of none of `cues`, some of which have busses, can be `to`; of those it is for ([`Takers`]).
 fn bus_refused(to: &Given, cues: &[Cue]) -> Problem {
     let field = Field::Bus;
-    let mut having = cues.iter().filter_map(|cue| Some((cue, SendRule::of(&cue.kind)?)));
+    let takers = Takers::among(cues);
+    let for_them = cues.iter().filter(|cue| takers.has(field, cue));
+    let mut having = for_them.filter_map(|cue| Some((cue, SendRule::of(&cue.kind)?)));
     let taken = match to {
         Given::Among { add: false, those } => Some(&**those),
         Given::Sends(_) | Given::Among { .. } => {
@@ -720,8 +744,8 @@ fn bus_refused(to: &Given, cues: &[Cue]) -> Problem {
     let mut last = having.map(|(cue, _)| cue).filter(|cue| taken.is_none_or(|those| on_any(cue, those)));
     match last.next() {
         None => Problem::NotAmong { field },
-        Some(cue) if !can_fade_sends(cue) || last.any(|cue| !can_fade_sends(cue)) => Problem::LastBus,
-        Some(_) => Problem::FadesNothing,
+        Some(cue) if can_fade_sends(cue) => Problem::FadesNothing,
+        Some(_) => Problem::LastBus,
     }
 }
 
@@ -772,10 +796,11 @@ pub(super) fn find_bus<'a>(show: &'a Show, typed: &str) -> Result<&'a Bus, Probl
 
 /// Those of `cues` that `settings` (as `settle` found them) change, as they are then.
 pub fn changed(settings: &[Setting], cues: &[CueId], show: &Show, lengths: Lengths) -> Vec<Cue> {
+    let takers = Takers::among(cues.iter().filter_map(|id| show.cue(*id)));
     let after = |id: &CueId| {
         let cue = show.cue(*id)?;
-        let after =
-            settings.iter().fold(cue.clone(), |cue, setting| setting.on(&cue, show, lengths).unwrap_or(cue));
+        let its = settings.iter().filter(|setting| takers.has(setting.field, cue));
+        let after = its.fold(cue.clone(), |cue, setting| setting.on(&cue, show, lengths).unwrap_or(cue));
         (after != *cue).then_some(after)
     };
     cues.iter().filter_map(after).collect()

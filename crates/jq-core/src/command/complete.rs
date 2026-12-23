@@ -7,7 +7,7 @@ use jq_show::{Cue, CueId, CueKind, GroupCue, Show};
 use super::grammar::{FORMS, Form, SYNTAX, TOPICS, squash};
 use super::parse::{Want, is_osc, several, tokens, walk};
 use super::pick::{Who, meant};
-use super::setting::{Field, Given, Kind, SendTo, Setting, Verb, curve_word, names, now};
+use super::setting::{Field, Given, Kind, SendTo, Setting, Takers, Verb, curve_word, names, now};
 use super::value::{parts_typed, sends_typed};
 use super::{Expect, Problem, Scene, parse, unavailable};
 use crate::busses::bus_named;
@@ -173,12 +173,13 @@ pub fn complete(line: &str, scene: &Scene) -> Completion {
                 completion.cues.clone_from(cues);
             }
             // As what stands before in the line leaves them.
+            let takers = Takers::among(&*kinds);
             let after = |cue: &Cue| {
                 let set = |cue: Cue, setting: &Setting| {
                     let setting = setting.resolved(scene).ok();
                     setting.and_then(|setting| setting.on(&cue, scene.show, scene.lengths)).unwrap_or(cue)
                 };
-                typed.settings.iter().fold(cue.clone(), set)
+                typed.settings.iter().filter(|setting| takers.has(setting.field, cue)).fold(cue.clone(), set)
             };
             // What an item can have does not depend on its playlist.
             if typed.items.is_none() {
@@ -288,8 +289,11 @@ impl Completion {
                     }
                     word => curve.unwrap_or(Given::Word(word)),
                 };
-                let fits =
-                    |cue: &Cue| Setting { field, to: to.clone() }.on(cue, show, scene.lengths).is_some();
+                let takers = Takers::among(cues);
+                let fits = |cue: &Cue| {
+                    let setting = Setting { field, to: to.clone() };
+                    takers.has(field, cue) && setting.on(cue, show, scene.lengths).is_some()
+                };
                 // Only the words of a list of them depend on the cue, and some others.
                 let depends = matches!(
                     field.kind(),

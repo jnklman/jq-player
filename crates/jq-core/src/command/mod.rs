@@ -995,7 +995,9 @@ pub fn present(line: &str, scene: &Scene) -> Option<Present> {
         let settings: Vec<Setting> = before.into_iter().map(|change| change.setting).collect();
         let after = changed(&settings, &present.cues, show, scene.lengths);
         let cue = |id: &CueId| after.iter().find(|cue| cue.id == *id).or_else(|| show.cue(*id));
-        present.cues.retain(|id| cue(id).is_some_and(|cue| now(field, cue, show).is_some()));
+        let takers = setting::Takers::among(present.cues.iter().filter_map(cue));
+        let has = |cue: &Cue| takers.has(field, cue) && now(field, cue, show).is_some();
+        present.cues.retain(|id| cue(id).is_some_and(has));
         present.now = setting::shared(present.cues.iter().map(|id| now(field, cue(id)?, show)));
         return present.now.is_some().then_some(present);
     };
