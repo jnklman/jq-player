@@ -313,6 +313,7 @@ mod tests {
         let targets = Targets::All(AllKeyword::All);
         let CueKind::Volume(mut fade) = CueKind::control(ControlKind::Volume, targets) else { panic!() };
         fade.set_action(VolumeAction::FadeTo);
+        fade.volume_db = None;
         let mut cue = Cue::new(CueKind::Volume(fade));
         let id = cue.id;
         let state = |cue: &Cue| volume(cue).map(|volume| (volume.keep_level, volume.volume_db)).unwrap();

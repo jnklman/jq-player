@@ -458,7 +458,7 @@ fn volume_cues_fade_sends() {
         ("cue step set volume by 3", &[("o2", 100.0), ("main", -124.0)], true),
         ("cue step add bus 'Main' at 3", &[("o2", 100.0), ("main", 3.0)], true),
         // A level is no step: they start again, unless the line says to which level.
-        ("cue step set action fade-to", &[("o2", silence), ("main", silence)], true),
+        ("cue step set action fade-to", &[("o2", 0.0), ("main", 0.0)], true),
         ("cue step set action fade-by and bus 'Foyer' at 20", &[("o2", 20.0)], true),
         ("cue step set bus 'Foyer' at -10 and volume -6", &[("o2", -10.0)], true),
         // Neither the fader of a bus nor fading out leaves any.

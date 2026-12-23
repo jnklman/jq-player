@@ -1735,18 +1735,20 @@ impl VolumeCue {
     pub const STEP_DB: f64 = 124.0;
 
     /// Changes what it does. A level is no step, so neither is taken for the other; a step is done at once unless it
-    /// has a time, so that it can be repeated quickly. The sends start again like the level: at silence, or a step of
-    /// 0 dB. A bus's fader cannot be faded out and stopped: the cues on the bus take its place then. Fading out is of
+    /// has a time, so that it can be repeated quickly. A fade to a level starts at 0 dB if there is none yet. The sends
+    /// start again like the level: at 0 dB, or a step of 0 dB. A bus's fader cannot be faded out and stopped: the cues on the bus take its place then. Fading out is of
     /// the whole cue, so no sends are left.
     pub fn set_action(&mut self, action: VolumeAction) {
         let by = |action| action == VolumeAction::FadeBy;
         if by(action) != by(self.action) {
             self.volume_db = by(action).then_some(0.0);
-            let start = if by(action) { 0.0 } else { SILENCE_DB };
-            self.sends.iter_mut().for_each(|send| send.level_db = start);
+            self.sends.iter_mut().for_each(|send| send.level_db = 0.0);
             if by(action) {
                 self.duration = self.duration.or(Some(0.0));
             }
+        }
+        if action == VolumeAction::FadeTo && self.action != action {
+            self.volume_db = self.volume_db.or(Some(0.0));
         }
         self.action = action;
         if let Targets::BusFader { bus_fader } = &mut self.targets
@@ -2629,7 +2631,7 @@ mod tests {
         let previous = || Targets::Previous(PreviousKeyword::Previous);
         let CueKind::Volume(mut volume) = CueKind::control(ControlKind::Volume, previous()) else { panic!() };
         volume.set_action(VolumeAction::FadeTo);
-        assert_eq!((volume.volume_db, volume.duration), (None, None));
+        assert_eq!((volume.volume_db, volume.duration), (Some(0.0), None));
         volume.volume_db = Some(-10.0);
         volume.set_action(VolumeAction::FadeBy);
         assert_eq!((volume.volume_db, volume.duration), (Some(0.0), Some(0.0)));
@@ -2714,6 +2716,20 @@ mod tests {
     }
 
     #[test]
+    fn a_fade_to_a_level_starts_at_0_db_unless_it_has_one() {
+        let mut volume = VolumeCue { volume_db: None, ..send_fade(VolumeAction::FadeOut, 0.0) };
+        volume.set_action(VolumeAction::FadeTo);
+        assert_eq!(volume.volume_db, Some(0.0));
+        volume.volume_db = Some(-12.0);
+        volume.set_action(VolumeAction::FadeOut);
+        volume.set_action(VolumeAction::FadeTo);
+        assert_eq!(volume.volume_db, Some(-12.0), "it keeps the one it had");
+        volume.volume_db = None;
+        volume.set_action(VolumeAction::FadeTo);
+        assert_eq!(volume.volume_db, None, "the same again leaves silence alone");
+    }
+
+    #[test]
     fn the_sends_a_volume_cue_fades_start_again_with_its_level() {
         let mut volume = send_fade(VolumeAction::FadeTo, -6.0);
         let foyer = |level_db| [BusSend { bus: "foyer".into(), level_db }];
@@ -2725,7 +2741,7 @@ mod tests {
         volume.set_action(VolumeAction::FadeBy);
         assert_eq!(volume.faded_sends(), foyer(3.0), "the same again changes nothing");
         volume.set_action(VolumeAction::FadeTo);
-        assert_eq!((volume.faded_sends(), volume.fades_level()), (&foyer(SILENCE_DB)[..], false));
+        assert_eq!((volume.faded_sends(), volume.fades_level()), (&foyer(0.0)[..], false));
         volume.set_action(VolumeAction::FadeOut);
         assert_eq!((&volume.sends[..], volume.keep_level, volume.fades_level()), (&[][..], false, true));
     }

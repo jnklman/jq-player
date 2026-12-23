@@ -883,7 +883,10 @@ mod tests {
         show.cues.push(Cue::new(volume));
         let file: serde_json::Value = serde_json::from_slice(&show_file_json(&show)).unwrap();
         assert_eq!(keys(&file["cues"][0]), ["action", "id", "targets", "type"]);
-        assert_eq!(keys(&file["cues"][1]), ["action", "id", "keep_level", "sends", "targets", "type"]);
+        assert_eq!(
+            keys(&file["cues"][1]),
+            ["action", "id", "keep_level", "sends", "targets", "type", "volume_db"]
+        );
         assert_eq!(file["cues"][1]["sends"], serde_json::json!([{ "bus": "foyer" }]));
         let read = Show { version: VERSION, ..serde_json::from_value(file).unwrap() };
         assert_eq!(read, show);
