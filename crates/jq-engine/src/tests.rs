@@ -251,7 +251,7 @@ fn stop_blends_out_quickly_instead_of_cutting() {
 fn routes_to_output_channel_pair() {
     let (mut ctl, mut mix) = setup(8);
     let mut p = VoiceParams::new(constant_buffer(1, 0.5));
-    p.output_channel = 2;
+    p.out = VoiceOut::Direct(2);
     ctl.play(p).unwrap();
     let mut out = vec![0.0; 8];
     mix.process(&mut out);
@@ -264,7 +264,7 @@ fn rejects_invalid_params() {
     let other_rate = Arc::new(AudioBuffer::from_interleaved_stereo(44_100, vec![0.0; 4]));
     assert!(matches!(ctl.play(VoiceParams::new(other_rate)), Err(EngineError::SampleRateMismatch { .. })));
     let mut p = VoiceParams::new(ramp_buffer(10));
-    p.output_channel = 1;
+    p.out = VoiceOut::Direct(1);
     assert!(matches!(ctl.play(p), Err(EngineError::OutputChannel { .. })));
     let mut p = VoiceParams::new(ramp_buffer(10));
     p.loops = [LoopRegion { start: 5, end: 5, repeats: None, delay: 0 }].into();
@@ -1725,7 +1725,7 @@ fn direct_playback_stays_bit_identical() {
     p.loop_crossfade_frames = 16;
     p.end_fade_frames = 300;
     p.pan = -0.3;
-    p.output_channel = 2;
+    p.out = VoiceOut::Direct(2);
     p.notify_before_end = Some(250);
     let id = ctl.play(p).unwrap();
     let mut out = Vec::new();
@@ -3400,4 +3400,474 @@ fn an_arrangement_of_a_stream_leads_its_reader() {
     let slot = data.claim_slot(99).unwrap();
     data.report_position(slot, 0);
     assert!(data.followed()[0].1.is_none(), "the route went with the slot");
+}
+
+// Busses, sends and the matrix. At 1 kHz, PARAM_SMOOTHING is 20 frames.
+
+/// A voice of `value` to `sends`.
+fn sent(value: f32, sends: Sends) -> VoiceParams {
+    let mut p = VoiceParams::new(constant_buffer(2000, value));
+    p.out = VoiceOut::Busses(sends);
+    p
+}
+
+fn point(slot: usize, side: Side, channel: usize, gain: f32) -> Crosspoint {
+    Crosspoint { slot, side, channel, gain }
+}
+
+/// Each bus on a pair of its own, in the order of their slots.
+fn pairs(busses: usize) -> Matrix {
+    Matrix::new((0..busses).flat_map(|slot| Matrix::pair(slot, slot * 2)))
+}
+
+/// The samples of `channel` over the next `frames`.
+fn channel(mixer: &mut Mixer, channel: usize, frames: usize) -> Vec<f32> {
+    let mut out = vec![0.0; frames * mixer.channels()];
+    mixer.process(&mut out);
+    out.chunks(mixer.channels()).map(|f| f[channel]).collect()
+}
+
+fn all_close(got: &[f32], want: impl Fn(usize) -> f32) -> bool {
+    got.iter().enumerate().all(|(i, &g)| close(g, want(i)))
+}
+
+#[test]
+fn a_voice_goes_to_each_bus_at_its_own_gain() {
+    let (mut ctl, mut mix) = setup(6);
+    ctl.set_matrix(pairs(3));
+    let sends = Sends::to(0, 1.0).with(1, 0.5).with(2, 2.0);
+    assert_eq!((sends.gain(1), sends.gain(5), sends.gain(MAX_BUSSES)), (0.5, 0.0, 0.0));
+    ctl.play(sent(0.25, sends)).unwrap();
+    ctl.play(sent(0.125, Sends::to(1, 1.0))).unwrap();
+    let mut out = vec![0.0; 3 * 6];
+    mix.process(&mut out);
+    for frame in out.chunks(6) {
+        assert_eq!(frame, [0.25, 0.25, 0.25, 0.25, 0.5, 0.5]);
+    }
+}
+
+#[test]
+fn nothing_is_heard_of_a_bus_before_there_is_a_matrix() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    ctl.play(sent(0.5, Sends::NONE)).unwrap();
+    assert!(left(&mut mix, 10).iter().all(|&s| s == 0.0));
+    assert_eq!(mix.active_voices(), 2, "they play all the same");
+}
+
+/// The scenes of voices with fades, loops, pan and other rates, to one bus at 0 dB on channels 1/2 and straight there.
+#[test]
+fn a_bus_at_0_db_is_bit_identical_to_going_straight_to_the_device() {
+    let render = |bus: bool| {
+        let (mut ctl, mut mix) = setup_hz(2);
+        ctl.set_matrix(Matrix::new(Matrix::pair(7, 0)));
+        let mut ids = Vec::new();
+        for (i, (rate, pitch)) in [(1.0, 1.0), (0.9, 0.9), (1.1, 1.0), (1.0, 1.0)].into_iter().enumerate() {
+            let mut p = VoiceParams::new(sine_buffer(200.0 + 170.0 * i as f32, 1.0));
+            p.out = if bus { VoiceOut::Busses(Sends::to(7, 1.0)) } else { VoiceOut::Direct(0) };
+            (p.rate, p.pitch) = (rate, pitch);
+            (p.gain, p.pan) = (0.3 + 0.1 * i as f32, i as f32 * 0.3 - 0.4);
+            p.loops = [LoopRegion { start: 9000, end: 15_000, repeats: Some(1), delay: -700 }].into();
+            p.loop_crossfade_frames = 240;
+            p.fade_in_frames = 3000;
+            (p.fade_in_curve, p.end_fade_curve) = (Curve::decibel(-60.0, Shape::S), Curve::S);
+            p.end_fade_frames = 4000;
+            ids.push(ctl.play(p).unwrap());
+        }
+        let mut out = Vec::new();
+        for (i, frames) in [500, 64, 3000, 7001, 12_000, 40_000, 20_000].into_iter().enumerate() {
+            let mut block = vec![0.0; frames * 2];
+            mix.process(&mut block);
+            out.extend(block);
+            let id = ids[i % ids.len()];
+            ctl.ramp(id, 0.2, Duration::from_millis(120), Curve::S, false).unwrap();
+            ctl.set_pan(id, 0.5).unwrap();
+        }
+        assert_eq!(mix.active_voices(), 0);
+        out
+    };
+    let (straight, bus) = (render(false), render(true));
+    assert!(straight.iter().any(|s| s.abs() > 0.3));
+    assert!(same(&straight, &bus));
+}
+
+#[test]
+fn a_direct_voice_goes_past_busses_and_matrix() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(Matrix::new([0, 1, 2, 3].map(|c| point(0, Side::Left, c, 2.0))));
+    ctl.set_bus(0, 0.1, Duration::ZERO, Curve::LINEAR).unwrap();
+    ctl.mute_bus(0, true).unwrap();
+    let mut p = VoiceParams::new(constant_buffer(100, 0.5));
+    p.out = VoiceOut::Direct(1);
+    let id = ctl.play(p).unwrap();
+    ctl.set_sends(id, Sends::to(0, 1.0)).unwrap();
+    let mut out = vec![0.0; 4 * 4];
+    mix.process(&mut out);
+    assert!(out.chunks(4).all(|f| f == [0.0, 0.5, 0.5, 0.0]), "{out:?}");
+}
+
+#[test]
+fn a_louder_send_stops_at_the_voices_maximum() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(pairs(2));
+    let mut p = sent(0.25, Sends::to(0, 2.0).with(1, 0.5).with_max(1.5));
+    p.gain = 0.5;
+    let id = ctl.play(p).unwrap();
+    // Up from 0.5 to 1.5: the send of ×2 counts in full up to a level of 0.75.
+    ctl.ramp(id, 1.5, Duration::from_millis(100), Curve::LINEAR, false).unwrap();
+    let mut out = vec![0.0; 120 * 4];
+    mix.process(&mut out);
+    for (i, frame) in out.chunks(4).enumerate() {
+        let level = (0.5 + 0.01 * i as f32).min(1.5);
+        assert!(close(frame[0], 0.25 * (level * 2.0).min(1.5)), "{i}: {frame:?}");
+        assert!(close(frame[2], 0.25 * level * 0.5), "the other bus is not held back: {i}: {frame:?}");
+    }
+    // The trim belongs to the level; a duck lowers what is held back by its full amount.
+    ctl.set_trim(id, 0.8).unwrap();
+    let trimmed = left(&mut mix, 30);
+    assert!(all_close(&trimmed, |_| 0.375), "1.2 × 2 is still above: {trimmed:?}");
+    ctl.set_duck(id, 0.5, Duration::from_millis(10), Curve::LINEAR).unwrap();
+    let ducked = left(&mut mix, 20);
+    assert!(all_close(&ducked, |i| 0.375 * (1.0 - 0.05 * i as f32).max(0.5)), "{ducked:?}");
+}
+
+#[test]
+fn the_maximum_holds_at_every_sample_while_level_send_and_maximum_move() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    let id = ctl.play(sent(1.0 / 32.0, Sends::to(0, 1.0).with_max(4.0))).unwrap();
+    let (mut heard, mut ceiling) = (Vec::new(), Vec::new());
+    for (gain, send, max) in [(4.0, 3.0, 4.0), (0.5, 16.0, 4.0), (16.0, 0.3, 4.0), (3.0, 2.0, 2.0)] {
+        ctl.ramp(id, gain, Duration::from_millis(33), Curve::S, false).unwrap();
+        ctl.set_trim(id, 2.0).unwrap();
+        ctl.set_sends(id, Sends::to(0, send).with_max(max)).unwrap();
+        let block = left(&mut mix, 50);
+        let before = ceiling.last().copied().unwrap_or(4.0);
+        ceiling.extend((0..50).map(|i| before + (max - before) * (i as f32 / 20.0).min(1.0)));
+        heard.extend(block);
+    }
+    for (i, (s, max)) in heard.iter().zip(&ceiling).enumerate() {
+        assert!(s * 32.0 <= max + 1e-5, "{i}: {} above {max}", s * 32.0);
+    }
+    assert!(close(heard[199] * 32.0, 2.0), "right at it: {}", heard[199] * 32.0);
+}
+
+#[test]
+fn changed_sends_move_smoothly_from_where_they_are() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(pairs(2));
+    let id = ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    channel(&mut mix, 0, 5);
+    ctl.set_sends(id, Sends::to(1, 1.0)).unwrap();
+    let mut out = vec![0.0; 10 * 4];
+    mix.process(&mut out);
+    for (i, f) in out.chunks(4).enumerate() {
+        let done = i as f32 / 20.0;
+        assert!(close(f[0], 0.5 * (1.0 - done)) && close(f[2], 0.5 * done), "{i}: {f:?}");
+    }
+    // Halfway, back again: from 0.5 each.
+    ctl.set_sends(id, Sends::to(0, 1.0)).unwrap();
+    let mut out = vec![0.0; 25 * 4];
+    mix.process(&mut out);
+    for (i, f) in out.chunks(4).enumerate() {
+        let done = (i as f32 / 20.0).min(1.0);
+        assert!(close(f[0], 0.25 + 0.25 * done) && close(f[2], 0.25 - 0.25 * done), "{i}: {f:?}");
+    }
+    assert_eq!(out[24 * 4..], [0.5, 0.5, 0.0, 0.0], "exactly there");
+    // On a paused voice at once.
+    ctl.pause(id).unwrap();
+    channel(&mut mix, 0, 20);
+    ctl.set_sends(id, Sends::to(1, 1.0)).unwrap();
+    ctl.resume(id).unwrap();
+    let mut out = vec![0.0; 12 * 4];
+    mix.process(&mut out);
+    assert!(out.chunks(4).all(|f| f[0] == 0.0));
+    assert_eq!(out[11 * 4 + 2], 0.5);
+}
+
+#[test]
+fn fader_moves_and_a_new_one_goes_on_from_there() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    ctl.set_bus(0, 0.0, Duration::from_millis(10), Curve::LINEAR).unwrap();
+    let down = left(&mut mix, 5);
+    assert!(all_close(&down, |i| 0.5 - 0.05 * i as f32), "{down:?}");
+    ctl.set_bus(0, 1.5, Duration::from_millis(4), Curve::LINEAR).unwrap();
+    let up = left(&mut mix, 6);
+    assert!(all_close(&up, |i| 0.25 + 0.125 * i.min(4) as f32), "{up:?}");
+    // Along a curve in dB, over blocks of any length.
+    ctl.set_bus(0, 0.015, Duration::from_millis(400), Curve::decibel(-60.0, Shape::Linear)).unwrap();
+    let fall = [left(&mut mix, 100), left(&mut mix, 301)].concat();
+    assert!(all_close(&fall, |i| 0.75 * 10f32.powf(-2.0 * i as f32 / 400.0)), "{fall:?}");
+}
+
+#[test]
+fn a_fader_moves_on_time_while_its_bus_is_silent() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    ctl.set_bus(0, 0.0, Duration::from_millis(1000), Curve::LINEAR).unwrap();
+    left(&mut mix, 500);
+    ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    assert!(close(left(&mut mix, 1)[0], 0.25));
+}
+
+#[test]
+fn a_mute_is_smooth_turns_around_and_leaves_the_fader_alone() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    ctl.play(sent(1.0, Sends::to(0, 1.0))).unwrap();
+    ctl.set_bus(0, 0.5, Duration::ZERO, Curve::LINEAR).unwrap();
+    left(&mut mix, 1);
+    ctl.mute_bus(0, true).unwrap();
+    let down = left(&mut mix, 10);
+    assert!(all_close(&down, |i| 0.5 - 0.025 * i as f32), "{down:?}");
+    ctl.mute_bus(0, false).unwrap();
+    let up = left(&mut mix, 25);
+    assert!(all_close(&up, |i| 0.25 + 0.0125 * i.min(20) as f32), "{up:?}");
+    ctl.mute_bus(0, true).unwrap();
+    ctl.set_bus(0, 1.0, Duration::from_millis(30), Curve::LINEAR).unwrap();
+    assert_eq!(left(&mut mix, 50)[20..], [0.0; 30]);
+    ctl.mute_bus(0, false).unwrap();
+    assert_eq!(left(&mut mix, 21)[20], 1.0, "the fader went on");
+}
+
+#[test]
+fn a_mute_and_a_matrix_set_before_the_first_voice_hold_from_its_first_sample() {
+    let (mut ctl, mut mix) = setup(4);
+    left(&mut mix, 10);
+    ctl.set_matrix(pairs(2));
+    ctl.mute_bus(1, true).unwrap();
+    ctl.play(sent(0.5, Sends::to(0, 1.0).with(1, 1.0))).unwrap();
+    let mut out = vec![0.0; 3 * 4];
+    mix.process(&mut out);
+    assert!(out.chunks(4).all(|f| f == [0.5, 0.5, 0.0, 0.0]), "{out:?}");
+}
+
+#[test]
+fn the_matrix_has_gains_and_sums_to_mono() {
+    let (mut ctl, mut mix) = setup(5);
+    let samples = [0.5, 0.25].repeat(100);
+    let mut p = VoiceParams::new(Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples)));
+    p.out = VoiceOut::Busses(Sends::to(0, 1.0));
+    ctl.set_matrix(Matrix::new([
+        point(0, Side::Left, 0, 0.5),
+        point(0, Side::Right, 0, 0.5),
+        point(0, Side::Right, 2, 1.0),
+        point(0, Side::Left, 3, 0.1),
+        // Twice: the last counts. Without a gain, of no bus or on no channel: nothing.
+        point(0, Side::Left, 3, 2.0),
+        point(0, Side::Left, 4, f32::NAN),
+        point(MAX_BUSSES, Side::Left, 4, 1.0),
+        point(0, Side::Left, 5, 1.0),
+        point(0, Side::Left, usize::MAX, 1.0),
+    ]));
+    ctl.play(p).unwrap();
+    let mut out = vec![0.0; 300 * 5];
+    mix.process(&mut out);
+    assert!(out.chunks(5).take(100).all(|f| f == [0.375, 0.0, 0.25, 1.0, 0.0]), "{:?}", &out[..5]);
+    assert!(out.chunks(5).skip(100).all(|f| f == [0.0; 5]));
+}
+
+#[test]
+fn a_new_matrix_crossfades_and_leaves_what_both_have_alone() {
+    let (mut ctl, mut mix) = setup(3);
+    let first = [point(0, Side::Left, 0, 0.7), point(0, Side::Left, 1, 1.0)];
+    ctl.set_matrix(Matrix::new(first));
+    ctl.play(sent(0.3, Sends::to(0, 1.0))).unwrap();
+    left(&mut mix, 3);
+    let _ = ctl.poll_events().count();
+    ctl.set_matrix(Matrix::new([first[0], point(0, Side::Left, 2, 0.5)]));
+    let mut out = vec![0.0; 30 * 3];
+    mix.process(&mut out);
+    for (i, f) in out.chunks(3).enumerate() {
+        let done = (i as f32 / 20.0).min(1.0);
+        assert_eq!(f[0], 0.3 * 0.7, "bit for bit");
+        assert!(close(f[1], 0.3 * (1.0 - done)) && close(f[2], 0.15 * done), "{i}: {f:?}");
+    }
+    assert_eq!(out[29 * 3 + 1..], [0.0, 0.3 * 0.5]);
+}
+
+/// A matrix waits for the crossfade before it; of those set meanwhile only the newest is taken.
+#[test]
+fn of_matrices_in_quick_succession_the_newest_wins() {
+    let (mut ctl, mut mix) = setup(4);
+    let on = |c: usize| Matrix::new([point(0, Side::Left, c, 1.0)]);
+    ctl.set_matrix(on(0));
+    ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    left(&mut mix, 1);
+    assert_eq!(ctl.poll_events().count(), 1, "`Started`: the matrix before is no event");
+    (1..4).for_each(|c| ctl.set_matrix(on(c)));
+    let mut out = vec![0.0; 10 * 4];
+    mix.process(&mut out);
+    let _ = ctl.poll_events().count();
+    // Halfway to channel 2, which goes on; no other is heard.
+    mix.process(&mut out);
+    for (i, f) in out.chunks(4).enumerate() {
+        let done = 0.5 + i as f32 / 20.0;
+        assert!(close(f[0], 0.5 * (1.0 - done)) && close(f[1], 0.5 * done), "{i}: {f:?}");
+        assert_eq!(f[2..], [0.0, 0.0]);
+    }
+    // Over: the next one goes at once and passes over channel 3, still waiting; the newest after it waits for a poll.
+    ctl.set_matrix(on(2));
+    ctl.set_matrix(on(0));
+    ctl.set_matrix(on(3));
+    for _ in 0..2 {
+        mix.process(&mut out);
+        assert!(out.chunks(4).all(|f| f[0] == 0.0 && f[3] == 0.0), "{out:?}");
+    }
+    mix.process(&mut out);
+    assert!(out.chunks(4).all(|f| f == [0.0, 0.0, 0.5, 0.0]), "{out:?}");
+    let _ = ctl.poll_events().count();
+    for _ in 0..2 {
+        mix.process(&mut out);
+        assert!(out.chunks(4).all(|f| f[0] == 0.0 && f[1] == 0.0), "{out:?}");
+    }
+    mix.process(&mut out);
+    assert!(out.chunks(4).all(|f| f == [0.0, 0.0, 0.0, 0.5]), "{out:?}");
+    // Back to the one in force while nothing is on its way: nothing to do.
+    let _ = ctl.poll_events().count();
+    ctl.set_matrix(on(3));
+    mix.process(&mut out);
+    assert!(out.chunks(4).all(|f| f == [0.0, 0.0, 0.0, 0.5]));
+}
+
+#[test]
+fn a_matrix_is_not_lost_to_full_queues() {
+    let (mut ctl, mut mix) = setup(4);
+    let on = |c: usize| Matrix::new([point(0, Side::Left, c, 1.0)]);
+    let id = ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    // No room for the command: sent by a later poll.
+    while ctl.stop(VoiceId(0)).is_ok() {}
+    ctl.set_matrix(on(0));
+    let mut out = vec![0.0; 30 * 4];
+    mix.process(&mut out);
+    let _ = ctl.poll_events().count();
+    mix.process(&mut out);
+    mix.process(&mut out);
+    assert!(out.chunks(4).all(|f| f == [0.5, 0.0, 0.0, 0.0]), "{out:?}");
+    let _ = ctl.poll_events().count();
+    // No room for events: rejected voices fill the queue while the matrix takes over, a frame per callback.
+    for _ in 1..64 {
+        ctl.play(sent(0.0, Sends::NONE)).unwrap();
+    }
+    ctl.set_matrix(on(1));
+    mix.process(&mut out[..4]);
+    let freed = (0..5).map(|_| {
+        for _ in 0..1000 {
+            ctl.play(sent(0.0, Sends::NONE)).unwrap();
+        }
+        counting::allocations(|| mix.process(&mut out[..4]))
+    });
+    assert_eq!(freed.sum::<usize>(), 0);
+    ctl.stop(id).unwrap();
+    let freed = counting::allocations(|| (0..3).for_each(|_| mix.process(&mut out)));
+    assert_eq!(freed, 0, "neither matrix nor voice freed there");
+    assert!(out.chunks(4).all(|f| f == [0.0, 0.5, 0.0, 0.0]), "it took over all the same: {out:?}");
+    ctl.set_matrix(on(2));
+    for _ in 0..6 {
+        let _ = ctl.poll_events().count();
+        mix.process(&mut out);
+    }
+    assert!(mix.active_voices() < 64 && finished(&mut ctl).is_empty(), "the stopped one ended");
+    ctl.stop_all().unwrap();
+    mix.process(&mut out);
+    ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    mix.process(&mut out);
+    assert_eq!(out[29 * 4..], [0.0, 0.0, 0.5, 0.0], "the newest matrix got through");
+}
+
+#[test]
+fn slots_out_of_range_are_ignored() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(Matrix::new(
+        [MAX_BUSSES - 1, MAX_BUSSES, usize::MAX].map(|s| point(s, Side::Left, 0, 1.0)),
+    ));
+    for slot in [MAX_BUSSES, usize::MAX] {
+        ctl.set_bus(slot, 0.0, Duration::ZERO, Curve::LINEAR).unwrap();
+        ctl.mute_bus(slot, true).unwrap();
+        assert_eq!(Sends::to(slot, 1.0), Sends::NONE);
+    }
+    ctl.play(sent(0.5, Sends::to(MAX_BUSSES - 1, 1.0))).unwrap();
+    assert_eq!(left(&mut mix, 3), [0.5; 3], "the last slot works");
+}
+
+#[test]
+fn bad_samples_of_a_voice_leave_its_bus_and_the_others_alone() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(pairs(2));
+    let mut samples = vec![0.0; 40];
+    (samples[4], samples[8], samples[12]) = (f32::NAN, f32::INFINITY, f32::NEG_INFINITY);
+    let mut bad = VoiceParams::new(Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples)));
+    bad.out = VoiceOut::Busses(Sends::to(0, 1.0));
+    let id = ctl.play(bad).unwrap();
+    ctl.play(sent(0.25, Sends::to(0, 1.0).with(1, 1.0))).unwrap();
+    // On its way to the other bus from a gain of 0: 0 × ∞ would be NaN.
+    ctl.set_sends(id, Sends::to(0, 1.0).with(1, 1e-9)).unwrap();
+    let mut out = vec![0.0; 20 * 4];
+    mix.process(&mut out);
+    for (i, f) in out.chunks(4).enumerate() {
+        let want = [(4, 1.0), (6, -1.0)].into_iter().find(|w| w.0 == i).map_or(0.25, |w| w.1);
+        assert_eq!(f[..2], [want, 0.25], "{i}");
+        assert!(close(f[2], 0.25) && f[3] == 0.25, "{i}: {f:?}");
+    }
+}
+
+/// Everything that moves, with voices at every rate, a pre-roll and events, in one long buffer and in one of the same
+/// length per callback: long buffers are rendered in blocks, which must not be heard.
+#[test]
+fn long_buffers_give_the_samples_of_short_ones() {
+    let render = |callback: usize| {
+        let (mut ctl, mut mix) = setup(6);
+        ctl.set_matrix(pairs(2));
+        let mut ids = Vec::new();
+        for rate in [1.0, 0.7] {
+            let mut p = VoiceParams::new(ramp_buffer(3000));
+            p.out = VoiceOut::Busses(Sends::to(0, 0.4).with(1, 0.2).with_max(0.3));
+            p.rate = rate;
+            p.pitch = rate;
+            p.loops = [LoopRegion { start: 100, end: 350, repeats: Some(2), delay: 30 }].into();
+            p.loop_crossfade_frames = 16;
+            p.end_fade_frames = 200;
+            p.gain = 0.3;
+            ids.push(ctl.play(p).unwrap());
+        }
+        mix.process(&mut [0.0; 6 * 6]);
+        ctl.set_bus(0, 0.2, Duration::from_millis(900), Curve::decibel(-60.0, Shape::S)).unwrap();
+        ctl.mute_bus(1, true).unwrap();
+        ctl.set_matrix(Matrix::new([point(0, Side::Left, 4, 0.8), point(1, Side::Right, 1, 1.0)]));
+        ctl.set_sends(ids[0], Sends::to(1, 1.0)).unwrap();
+        ctl.ramp(ids[1], 2.0, Duration::from_millis(700), Curve::S, false).unwrap();
+        ctl.fade_out(ids[0], Duration::from_millis(1111), Curve::LINEAR).unwrap();
+        let mut out = vec![0.0; 6 * 6000];
+        out.chunks_mut(callback * 6).for_each(|block| mix.process(block));
+        out
+    };
+    let whole = render(6000);
+    assert!(whole.iter().any(|s| s.abs() > 0.1));
+    for callback in [1, 7, 256, 257, 1000] {
+        assert!(same(&whole, &render(callback)), "{callback}");
+    }
+}
+
+#[test]
+fn busses_never_allocate_on_the_audio_thread() {
+    let (mut ctl, mut mix) = setup(8);
+    let mut out = vec![0.0; 700 * 8];
+    let mut total = 0;
+    let all = (0..MAX_BUSSES).fold(Sends::NONE, |s, slot| s.with(slot, 0.1));
+    let ids: Vec<_> = (0..8).map(|_| ctl.play(sent(0.1, all)).unwrap()).collect();
+    for round in 0..12 {
+        ctl.set_matrix(Matrix::new((0..MAX_BUSSES).flat_map(|b| Matrix::pair(b, (b + round) % 9))));
+        for slot in 0..MAX_BUSSES {
+            ctl.set_bus(slot, 0.1 * round as f32, Duration::from_millis(30), Curve::S).unwrap();
+            ctl.mute_bus(slot, round % 2 == 0).unwrap();
+        }
+        ctl.set_sends(ids[round % 8], Sends::to(round, 3.0).with_max(0.2)).unwrap();
+        for frames in [5, 700] {
+            total += counting::allocations(|| mix.process(&mut out[..frames * 8]));
+        }
+        let _ = ctl.poll_events().count();
+    }
+    assert_eq!(total, 0);
 }

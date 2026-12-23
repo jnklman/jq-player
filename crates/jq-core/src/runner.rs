@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use jq_engine::{
     AudioBuffer, Controller, Curve, END_BLEND, Event, Held, LoopExit, LoopPass, LoopRegion, PARAM_SMOOTHING,
-    Shape, VoiceId, VoiceParams, db_to_gain, gain_to_db,
+    Shape, VoiceId, VoiceOut, VoiceParams, db_to_gain, gain_to_db,
 };
 use jq_i18n::Detail;
 use jq_show::{
@@ -3705,7 +3705,7 @@ impl Runner {
         p.end_blend_frames = self.engine.frames(END_BLEND);
         p.pan = s.pan.clamp(-1.0, 1.0) as f32;
         p.loop_crossfade_frames = self.engine.frames(LOOP_CROSSFADE);
-        p.output_channel = self.settings.output_channel(&s.output);
+        p.out = VoiceOut::Direct(self.settings.output_channel(&s.output));
         p.notify_before_end = near_end.map(frames);
         p.wait_frames = self.engine.frames(START_WAIT) as usize;
         let speed = speed_set.over(s.speed);
@@ -5333,7 +5333,7 @@ impl PreviewSound {
         let mut params = VoiceParams::new(buffer);
         (params.start, params.end) = (start, Some(end));
         (params.gain, params.pan) = (self.gain, self.pan);
-        params.output_channel = output_channel;
+        params.out = VoiceOut::Direct(output_channel);
         params.end_blend_frames = frames(END_BLEND);
         (params.fade_in_curve, params.end_fade_curve) = (self.fade_in_curve, self.end_fade_curve);
         if fades_in {

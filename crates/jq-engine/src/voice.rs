@@ -3,6 +3,7 @@ use std::sync::Arc;
 use jq_stretch::CHANNELS;
 
 use crate::buffer::AudioBuffer;
+use crate::bus::{Frame, SendRamp, Sends, VoiceOut};
 use crate::edges::Edges;
 use crate::loops::LoopState;
 use crate::pool::{BLOCK, Heard, StretchUnit};
@@ -11,7 +12,7 @@ use crate::resample::Resampler;
 
 /// Upper bound for levels and the live trim (+24 dB), so a bad value cannot
 /// blast the PA.
-const MAX_GAIN: f32 = 16.0;
+pub(crate) const MAX_GAIN: f32 = 16.0;
 
 /// Range of rates and pitch factors the engine plays (the show allows less).
 pub(crate) const MIN_RATE: f32 = 0.25;
@@ -22,10 +23,12 @@ pub fn sane_gain(gain: f32) -> f32 {
     if gain.is_nan() { 0.0 } else { gain.clamp(0.0, MAX_GAIN) }
 }
 
-/// A sample the stretcher can take: it keeps what it was fed in its state, so
-/// a NaN or an overflow (a bad float file) would silence it for good. Far
+/// A sample the stretcher and the busses can take: a stretcher keeps what it
+/// was fed in its state, so a NaN or an overflow (a bad float file) would
+/// silence it for good, and in a bus it would spread to the other voices. Far
 /// above any real level.
-fn sane_sample(s: f32) -> f32 {
+#[inline]
+pub(crate) fn sane_sample(s: f32) -> f32 {
     if s.is_nan() { 0.0 } else { s.clamp(-1000.0, 1000.0) }
 }
 
@@ -153,8 +156,8 @@ pub struct VoiceParams {
     pub end_blend_frames: u32,
     /// Balance, -1 (left) … +1 (right).
     pub pan: f32,
-    /// First device channel of the stereo pair this voice is mixed into.
-    pub output_channel: usize,
+    /// The busses this voice goes to, or a stereo pair of the device.
+    pub out: VoiceOut,
     /// Sends [`crate::Event::NearEnd`] once this many output frames or fewer
     /// are left on the last pass (no loop ahead that still repeats), at the
     /// rate of the moment.
@@ -197,7 +200,7 @@ impl VoiceParams {
             end_fade_from: None,
             end_blend_frames: 0,
             pan: 0.0,
-            output_channel: 0,
+            out: VoiceOut::Direct(0),
             notify_before_end: None,
             wait_frames: 0,
             rate: 1.0,
@@ -655,6 +658,15 @@ struct Switch {
     history: bool,
 }
 
+/// Where a voice goes, as the mixer follows it.
+// Boxing the sends would free memory on the audio thread.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum Out {
+    Busses(SendRamp),
+    /// The first channel of a stereo pair of the device.
+    Direct(usize),
+}
+
 /// A move of rate and pitch.
 #[derive(Clone, Copy, Debug)]
 struct SpeedMove {
@@ -733,7 +745,11 @@ pub(crate) struct Voice {
     stop_after_ramp: bool,
     end_blend: u32,
     pan: Ramp,
-    out_ch: usize,
+    pub(crate) out: Out,
+    /// It plays in this callback (not waiting for a stream or the stretcher).
+    playing: bool,
+    /// Output frames played in this callback.
+    played: i64,
     finished: bool,
     notify_before_end: Option<usize>,
     near_end_sent: bool,
@@ -804,7 +820,12 @@ impl Voice {
             stop_after_ramp: false,
             end_blend: p.end_blend_frames,
             pan: Ramp::constant(sane_pan(p.pan)),
-            out_ch: p.output_channel,
+            out: match p.out {
+                VoiceOut::Busses(sends) => Out::Busses(SendRamp::new(sends)),
+                VoiceOut::Direct(channel) => Out::Direct(channel),
+            },
+            playing: false,
+            played: 0,
             finished: p.start >= end,
             notify_before_end: p.notify_before_end,
             near_end_sent: false,
@@ -1041,6 +1062,14 @@ impl Voice {
 
     pub(crate) fn set_trim(&mut self, gain: f32, frames: u32) {
         self.trim.start(sane_gain(gain), self.now_if_paused(frames), Curve::LINEAR);
+    }
+
+    /// Moves the gains for the busses; a voice straight to the device stays there.
+    pub(crate) fn set_sends(&mut self, sends: Sends, frames: u32) {
+        let frames = self.now_if_paused(frames);
+        if let Out::Busses(ramp) = &mut self.out {
+            ramp.start(sends, frames);
+        }
     }
 
     pub(crate) fn set_pan(&mut self, pan: f32, frames: u32, curve: Curve) {
@@ -1422,9 +1451,10 @@ impl Voice {
         (unit.output[i], unit.output[i + 1])
     }
 
-    /// Adds this voice into `out` (interleaved, `channels` per frame).
-    pub(crate) fn render(&mut self, out: &mut [f32], channels: usize, ctx: &Context) {
-        let frames = out.len() / channels.max(1);
+    /// What comes once per callback, before its blocks: `frames` is the length of the whole callback, so waiting and
+    /// pre-rolling do not depend on the blocks it is rendered in.
+    pub(crate) fn begin(&mut self, frames: usize, ctx: &Context) {
+        (self.playing, self.played) = (false, 0);
         self.feed.head.limit(self.buffer.frames());
         if let Some(sw) = self.switch.as_mut() {
             sw.feed.head.limit(self.buffer.frames());
@@ -1445,10 +1475,38 @@ impl Voice {
                 return;
             }
         }
-        match self.path {
-            Path::Direct if self.switch.is_none() => self.render_direct(out, channels),
-            _ => self.render_through(out, channels, ctx),
+        self.playing = true;
+    }
+
+    /// Renders the next block into `out`, the voice's level at each frame (see [`Voice::mix`]) into `levels`. Gives
+    /// how many frames it played, from the first on; what lies behind them in both is left as it was.
+    pub(crate) fn render(&mut self, out: &mut [Frame], levels: &mut [f32], ctx: &Context) -> usize {
+        if !self.playing {
+            return 0;
         }
+        let frames = match self.path {
+            Path::Direct if self.switch.is_none() => self.render_direct(out, levels),
+            _ => self.render_through(out, levels, ctx),
+        };
+        self.played += frames as i64;
+        frames
+    }
+
+    /// What comes once per callback of `frames`, after its blocks.
+    pub(crate) fn end(&mut self, frames: usize, ctx: &Context) {
+        if !self.playing {
+            return;
+        }
+        if self.path != Path::Stretched {
+            self.collect_exits(self.feed.head);
+        }
+        if let Some(sw) = self.switch.as_mut()
+            && sw.fade_left.is_none()
+        {
+            sw.behind += self.played;
+            self.prime(ctx.table, frames * ctx.prime_ratio as usize);
+        }
+        self.deliver_pending();
         self.report_position();
     }
 
@@ -1462,8 +1520,9 @@ impl Voice {
     /// Direct playback: per frame exactly what the engine did before rates
     /// existed (the bit-identical path), keeping the resampler's frames up
     /// to date for a later switch.
-    fn render_direct(&mut self, out: &mut [f32], channels: usize) {
-        for frame in out.chunks_exact_mut(channels) {
+    fn render_direct(&mut self, out: &mut [Frame], levels: &mut [f32]) -> usize {
+        let mut played = 0;
+        for (frame, level) in out.iter_mut().zip(levels) {
             if self.finished {
                 break;
             }
@@ -1484,17 +1543,17 @@ impl Voice {
             let pos = self.feed.head.pos;
             let (l, r) = self.feed.head.read(&self.buffer);
             self.feed.resampler.push((l, r), pos);
-            self.mix(frame, l * blend, r * blend);
+            (*frame, *level) = self.mix(l * blend, r * blend);
             self.clock += 1;
+            played += 1;
         }
-        self.collect_exits(self.feed.head);
+        played
     }
 
     /// Resampled or stretched playback, and the way over to the stretcher.
-    fn render_through(&mut self, out: &mut [f32], channels: usize, ctx: &Context) {
-        let frames = out.len() / channels.max(1);
+    fn render_through(&mut self, out: &mut [Frame], levels: &mut [f32], ctx: &Context) -> usize {
         let mut played = 0;
-        for frame in out.chunks_exact_mut(channels) {
+        for (frame, level) in out.iter_mut().zip(levels) {
             if self.finished {
                 break;
             }
@@ -1558,39 +1617,33 @@ impl Voice {
                     sw.fade_left = Some(left - 1);
                 }
             }
-            self.mix(frame, l * blend, r * blend);
+            (*frame, *level) = self.mix(l * blend, r * blend);
             self.clock += 1;
             played += 1;
             self.finish_switch();
         }
-        if self.path != Path::Stretched {
-            self.collect_exits(self.feed.head);
-        }
-        if let Some(sw) = self.switch.as_mut()
-            && sw.fade_left.is_none()
-        {
-            sw.behind += played;
-            let budget = frames * ctx.prime_ratio as usize;
-            self.prime(ctx.table, budget);
-        }
-        self.deliver_pending();
+        played
     }
 
-    /// The output stage: envelope, trim, duck, pause blend and pan, then
-    /// one frame added into `frame`.
+    /// The output stage: one frame at envelope, trim, duck, pause blend and
+    /// pan, and the voice's level the sends are limited by: envelope and trim
+    /// (and a duck that raises). What only lowers it is left out, so it lowers
+    /// a send held back at the maximum by its full amount.
     #[inline]
-    fn mix(&mut self, frame: &mut [f32], l: f32, r: f32) {
+    fn mix(&mut self, l: f32, r: f32) -> (Frame, f32) {
         if !self.speed_held {
             self.rate.tick();
             self.pitch.tick();
         }
         let envelope = if self.envelope_held { self.gain.value() } else { self.gain.tick() };
-        let g = envelope * self.trim.tick() * self.duck.tick() * self.hold.tick();
+        let level = envelope * self.trim.tick();
+        let duck = self.duck.tick();
+        let g = level * duck * self.hold.tick();
         let pan = if self.pan_held { self.pan.value() } else { self.pan.tick() };
-        frame[self.out_ch] += l * g * (1.0 - pan).clamp(0.0, 1.0);
-        frame[self.out_ch + 1] += r * g * (1.0 + pan).clamp(0.0, 1.0);
+        let frame = [l * g * (1.0 - pan).clamp(0.0, 1.0), r * g * (1.0 + pan).clamp(0.0, 1.0)];
         if (self.stop_after_ramp && self.gain.is_done()) || (self.stopping && self.hold.is_done()) {
             self.finished = true;
         }
+        (frame, level * duck.max(1.0))
     }
 }

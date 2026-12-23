@@ -1618,7 +1618,10 @@ fn a_preview_sounds_as_the_cue_in_the_show() {
     assert!((sound.pitch - 2f32.powf(3.0 / 12.0)).abs() < 1e-4, "{}", sound.pitch);
     let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(48_000, vec![0.0; 96_000 * 2]));
     let voice = sound.voice(buffer, 24_000, 72_000, 2, |d| (d.as_secs_f64() * 48_000.0) as u32);
-    assert_eq!((voice.start, voice.end, voice.output_channel, voice.rate), (24_000, Some(72_000), 2, 0.5));
+    assert_eq!(
+        (voice.start, voice.end, voice.out, voice.rate),
+        (24_000, Some(72_000), jq_engine::VoiceOut::Direct(2), 0.5)
+    );
     assert_eq!(voice.end_blend_frames, 480);
     assert!(rig.runner.preview_sound(other_id).is_err(), "not a sound cue");
 }

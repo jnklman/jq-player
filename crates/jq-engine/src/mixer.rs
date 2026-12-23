@@ -6,11 +6,12 @@ use jq_i18n::{Detail, RegionProblem};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::buffer::AudioBuffer;
+use crate::bus::{BLOCK_FRAMES, Busses, Frame, Matrix, Sends, VoiceOut};
 use crate::pool::StretchUnit;
 use crate::ramp::{Curve, Ramp};
 use crate::resample::kernel_table;
 use crate::stream::{NO_POSITION, StreamData};
-use crate::voice::{Context, LoopExit, LoopPass, LoopRegion, Voice, VoiceId, VoiceParams};
+use crate::voice::{Context, LoopExit, LoopPass, LoopRegion, Out, Voice, VoiceId, VoiceParams};
 
 /// Voice ids are unique across all engines (main and preview), so voices of
 /// two engines on one streamed buffer never take each other's position slot.
@@ -38,7 +39,8 @@ fn loop_pins(l: &LoopRegion, margin: usize, crossfade: u32) -> impl Iterator<Ite
     std::iter::once(first).chain(second)
 }
 
-/// How long live trim and pan changes take, so slider moves do not zipper.
+/// How long live changes of trim, pan and sends, a mute and a new matrix
+/// take, so they neither zipper nor click.
 pub const PARAM_SMOOTHING: Duration = Duration::from_millis(20);
 
 /// Blend of a pause and a resume, against clicks.
@@ -88,6 +90,9 @@ impl EngineConfig {
 }
 
 /// Control thread → audio thread.
+// Boxing what a voice starts with, or its sends, would free memory on the audio
+// thread.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum Command {
     Play {
@@ -182,6 +187,31 @@ pub enum Command {
         pitch: f32,
         frames: u32,
         curve: Curve,
+    },
+    /// Moves a voice's gains for the busses, all together.
+    SetSends {
+        id: VoiceId,
+        sends: Sends,
+        frames: u32,
+    },
+    /// Moves a bus's fader.
+    SetBus {
+        slot: usize,
+        gain: f32,
+        frames: u32,
+        curve: Curve,
+    },
+    /// Mutes a bus or opens it again, apart from its fader.
+    MuteBus {
+        slot: usize,
+        muted: bool,
+        frames: u32,
+    },
+    /// Crossfades to another matrix, which holds the gains it comes from. The
+    /// one before travels back to be freed on the control thread.
+    SetMatrix {
+        matrix: Box<Matrix>,
+        frames: u32,
     },
 }
 
@@ -281,12 +311,30 @@ impl EngineError {
 
 /// Creates the two halves of the engine: the [`Controller`] stays on the
 /// control thread, the [`Mixer`] moves into the audio callback.
+///
+/// Every bus begins with its fader at 0 dB and unmuted, the matrix empty: until
+/// [`Controller::set_matrix`] says where the busses go, only voices straight to
+/// the device ([`VoiceOut::Direct`]) are heard, and nothing comes out of a
+/// channel it was not meant for. As long as no bus sounds, a matrix and a mute
+/// take effect at once, so what is set up before the first voice holds from its
+/// first sample.
 pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
     let queue = 1024.max(config.max_voices * 4);
     let (cmd_tx, cmd_rx) = RingBuffer::new(queue);
     let (evt_tx, evt_rx) = RingBuffer::new(queue * 4);
+    // One matrix is on its way at a time, so the one before always has room.
+    let (old_tx, old_rx) = RingBuffer::new(1);
     let report_every = (config.sample_rate / config.report_rate_hz.max(1)).max(1) as usize;
-    let controller = Controller { commands: cmd_tx, events: evt_rx, config, claims: Vec::new() };
+    let controller = Controller {
+        commands: cmd_tx,
+        events: evt_rx,
+        config,
+        claims: Vec::new(),
+        matrix: Matrix::default(),
+        matrix_sent: false,
+        old_matrices: old_rx,
+        next_matrix: None,
+    };
     let mixer = Mixer {
         voices: Vec::with_capacity(config.max_voices),
         commands: cmd_rx,
@@ -303,6 +351,10 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         pool: (0..config.stretchers).map(|_| StretchUnit::new(config.sample_rate)).collect(),
         table: kernel_table(),
         prime_ratio: config.prime_ratio.max(1),
+        busses: Busses::new(),
+        old_matrices: old_tx,
+        frames: vec![[0.0; 2]; BLOCK_FRAMES].into(),
+        levels: vec![0.0; BLOCK_FRAMES].into(),
     };
     (controller, mixer)
 }
@@ -313,6 +365,13 @@ pub struct Controller {
     config: EngineConfig,
     /// Streams this engine's voices hold a position slot in, until they end.
     claims: Vec<(VoiceId, Arc<StreamData>)>,
+    /// The matrix sent last.
+    matrix: Matrix,
+    /// It is still taking over: the one before is not back yet.
+    matrix_sent: bool,
+    old_matrices: Consumer<Box<Matrix>>,
+    /// The newest matrix set since, sent once that is done.
+    next_matrix: Option<Matrix>,
 }
 
 impl Drop for Controller {
@@ -499,6 +558,63 @@ impl Controller {
         self.send(Command::SetDuck { id, gain, frames, curve })
     }
 
+    /// Moves a voice's gains for the busses, smoothed over [`PARAM_SMOOTHING`]
+    /// (a paused voice's at once). Without effect on a voice that goes straight
+    /// to the device.
+    pub fn set_sends(&mut self, id: VoiceId, sends: Sends) -> Result<(), EngineError> {
+        let frames = self.frames(PARAM_SMOOTHING);
+        self.send(Command::SetSends { id, sends, frames })
+    }
+
+    /// Moves the fader of the bus in `slot` to `gain` (linear) over `d`, from
+    /// where it is now. Zero jumps, which clicks on a bus that sounds: a live
+    /// change takes [`PARAM_SMOOTHING`]. A slot from [`crate::MAX_BUSSES`] on is
+    /// ignored.
+    pub fn set_bus(&mut self, slot: usize, gain: f32, d: Duration, curve: Curve) -> Result<(), EngineError> {
+        let frames = self.frames(d);
+        self.send(Command::SetBus { slot, gain, frames, curve })
+    }
+
+    /// Mutes the bus in `slot` or opens it again, smoothed over
+    /// [`PARAM_SMOOTHING`]; its fader stays as it is, or goes on moving. A slot
+    /// from [`crate::MAX_BUSSES`] on is ignored.
+    pub fn mute_bus(&mut self, slot: usize, muted: bool) -> Result<(), EngineError> {
+        let frames = self.frames(PARAM_SMOOTHING);
+        self.send(Command::MuteBus { slot, muted, frames })
+    }
+
+    /// Lays the busses onto the device's channels as `matrix` says, crossfading
+    /// over [`PARAM_SMOOTHING`]. Crosspoints it shares with the one before do
+    /// not change; those on channels the device lacks are silent.
+    ///
+    /// One matrix is on its way at a time. While it takes over, only the newest
+    /// one set since is kept here; the first [`Controller::poll_events`] after
+    /// the crossfade sends it (as one the command queue had no room for), so
+    /// this never fails and never holds up another command.
+    pub fn set_matrix(&mut self, matrix: Matrix) {
+        self.next_matrix = Some(matrix);
+        self.send_matrix();
+    }
+
+    /// Sends the matrix waiting, if none is on its way (any more).
+    fn send_matrix(&mut self) {
+        if self.old_matrices.pop().is_ok() {
+            self.matrix_sent = false;
+        }
+        if self.matrix_sent {
+            return;
+        }
+        let Some(matrix) = self.next_matrix.take().filter(|m| *m != self.matrix) else { return };
+        let taking_over = Box::new(matrix.taking_over(&self.matrix));
+        let frames = self.frames(PARAM_SMOOTHING);
+        if self.send(Command::SetMatrix { matrix: taking_over, frames }).is_ok() {
+            self.matrix = matrix;
+            self.matrix_sent = true;
+        } else {
+            self.next_matrix = Some(matrix);
+        }
+    }
+
     /// Moves a voice to `frame` (clamped to its end), crossfading. Heard as
     /// late as an immediate exit (see [`Controller::exit_loop`]) while the voice
     /// plays through a stretcher; on a paused voice at once.
@@ -517,8 +633,10 @@ impl Controller {
         self.send(Command::Seek { id, frame, crossfade_frames, rearm: true })
     }
 
-    /// Drains all pending events.
+    /// Drains all pending events, and sends a matrix that had to wait (see
+    /// [`Controller::set_matrix`]).
     pub fn poll_events(&mut self) -> impl Iterator<Item = Event> + '_ {
+        self.send_matrix();
         let (events, claims) = (&mut self.events, &mut self.claims);
         std::iter::from_fn(|| events.pop().ok()).inspect(|e| {
             // A voice that is gone no longer holds its stream's loops.
@@ -542,11 +660,10 @@ impl Controller {
         if buffer != engine {
             return Err(EngineError::SampleRateMismatch { buffer, engine });
         }
-        if p.output_channel + 1 >= self.config.channels {
-            return Err(EngineError::OutputChannel {
-                channel: p.output_channel,
-                channels: self.config.channels,
-            });
+        if let VoiceOut::Direct(channel) = p.out
+            && channel.saturating_add(1) >= self.config.channels
+        {
+            return Err(EngineError::OutputChannel { channel, channels: self.config.channels });
         }
         let end = p.end_frame();
         if p.start > end {
@@ -570,8 +687,8 @@ impl Controller {
     }
 }
 
-/// Realtime half: sums all voices into the device buffer. Never allocates,
-/// locks or blocks.
+/// Realtime half: sums the voices into the busses, and those (and the voices
+/// that go past them) into the device buffer. Never allocates, locks or blocks.
 pub struct Mixer {
     voices: Vec<Voice>,
     commands: Consumer<Command>,
@@ -591,6 +708,12 @@ pub struct Mixer {
     /// Kernel of the varispeed interpolation.
     table: Arc<[f32]>,
     prime_ratio: u32,
+    busses: Busses,
+    /// Matrices no longer in use, back to the control thread.
+    old_matrices: Producer<Box<Matrix>>,
+    /// A voice's block and its level at each frame, before it is mixed.
+    frames: Box<[Frame]>,
+    levels: Box<[f32]>,
 }
 
 impl Mixer {
@@ -612,8 +735,33 @@ impl Mixer {
         }
 
         let ctx = Context { table: &self.table, prime_ratio: self.prime_ratio };
+        let channels = self.channels.max(1);
+        let frames = out.len() / channels;
         for v in &mut self.voices {
-            v.render(out, self.channels, &ctx);
+            v.begin(frames, &ctx);
+        }
+        for block in out.chunks_mut(BLOCK_FRAMES * channels) {
+            let length = block.len() / channels;
+            self.busses.begin_block();
+            for v in &mut self.voices {
+                let played = v.render(&mut self.frames[..length], &mut self.levels[..length], &ctx);
+                let (frames, levels) = (&mut self.frames[..played], &self.levels[..played]);
+                match &mut v.out {
+                    Out::Busses(sends) => sends.add(&mut self.busses.strips, frames, levels),
+                    Out::Direct(channel) => {
+                        for (out, frame) in block.chunks_exact_mut(channels).zip(frames) {
+                            if let Some([l, r]) = out.get_mut(*channel..*channel + 2) {
+                                *l += frame[0];
+                                *r += frame[1];
+                            }
+                        }
+                    }
+                }
+            }
+            self.busses.finish_block(block, channels);
+        }
+        for v in &mut self.voices {
+            v.end(frames, &ctx);
             if v.take_no_stretcher() {
                 let _ = self.events.push(Event::NoStretcher(v.id));
             }
@@ -658,7 +806,13 @@ impl Mixer {
             }
         }
 
-        self.since_report += out.len() / self.channels.max(1);
+        if self.old_matrices.slots() > 0
+            && let Some(matrix) = self.busses.take_replaced()
+        {
+            let _ = self.old_matrices.push(matrix);
+        }
+
+        self.since_report += frames;
         // A control thread that has not polled for a while must not lose a
         // `Finished` (whose buffer would then be freed here) to positions.
         if self.since_report >= self.report_every && self.events.slots() > self.reserve + self.voices.len() {
@@ -791,6 +945,14 @@ impl Mixer {
                     v.set_speed(rate, pitch, frames, curve, &mut self.pool);
                 }
             }
+            Command::SetSends { id, sends, frames } => {
+                if let Some(v) = self.voice(id) {
+                    v.set_sends(sends, frames);
+                }
+            }
+            Command::SetBus { slot, gain, frames, curve } => self.busses.set_fader(slot, gain, frames, curve),
+            Command::MuteBus { slot, muted, frames } => self.busses.mute(slot, muted, frames),
+            Command::SetMatrix { matrix, frames } => self.busses.set_matrix(matrix, frames),
         }
     }
 
