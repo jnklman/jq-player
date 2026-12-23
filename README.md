@@ -85,7 +85,7 @@ in English and German.
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file, like a sound cue. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
-| **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. A volume cue can also fade the fader of a bus: only as it plays now, the saved level stays. Paused, it holds the fader; stopped, it leaves it where it is. |
+| **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. A volume cue can also fade how loud its targets go to single busses, with their own level or instead of it, or the fader of a bus: only as it plays now, what is saved stays. Paused, it holds the fade; stopped, it leaves things where they are. |
 | **Position** | Jump within running cues: to a time, by a time, or to a mark. |
 | **Exit loop** | Release the vamp or loop of a running cue: at the loop end, the next mark or at once. A counted loop ("loop ×5") ends after the pass it is on. |
 | **GoTo** | Move the playhead to another cue, optionally starting it. |
@@ -104,7 +104,8 @@ in English and German.
   MP3, MP2, AAC/M4A, Ogg Vorbis, Opus (also 5.1), and the sound of MP4/MOV videos. Unsupported
   formats are refused when added, naming the format.
 - **Busses** of the show (up to 64, stereo), such as hall, monitor and foyer, each with a fader. A sound or playlist cue
-  goes to one or several of them, each at a level of its own.
+  goes to one or several of them, each at a level of its own, which a volume cue can fade while it plays: from the hall
+  to the foyer, for example. It never brings a cue to a bus it does not go to.
 - **Routing matrix**, kept per computer and show: the left and the right of each bus go to any channels of the audio
   device, each at a level. Each channel has a fader and a meter, and an overall fader is for the whole matrix. A cue that
   reaches no channel the device has plays on silently, with a warning.
@@ -175,6 +176,7 @@ cues.
 | `cue 1 thru 3 armed off`, `armed`, `armed toggle` | Disarm cues, so the show passes over them, and arm them again |
 | `cue 1 add marks 12.5`, `cue 4 remove targets cue 6` | Add to or take out of `marks`, `vamps`, `bus`, `targets`, `messages` |
 | `cue 1 set bus "Main"`, `cue 1 add bus "Foyer" at -6`, `cue 1 remove bus "Foyer"` | Send cues to a bus instead of those they are on, to one more at a level, or no longer to one (a cue stays on at least one) |
+| `cue 5 set bus "Foyer" at -10`, `add bus "Main" at -inf`, `remove bus "Main"`, `set volume none` | Of a volume cue: the busses it fades its targets' level to; `volume none` leaves the targets' own level alone (it has to fade something) |
 | `bus "Main" set volume -3` | The saved level of a bus |
 | `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
 | `insert wait after cue 5`, `insert sound`, `insert library` | New cues |
@@ -200,7 +202,8 @@ cues.
 - Text and names are in quotes, double or single, also a single word. `none` empties a property. Units may be left out:
   `-6`, `-6dB`, `-6 dB`; `2`, `2 s`, `20ms`, `1:30`. Upper and lower case and hyphens don't matter.
 - Every switch takes `toggle`; for several cues it is off if all are on, otherwise on.
-- Of several cues each takes the properties it has; the line says which are left out of which.
+- Of several cues each takes the properties it has; the line says which are left out of which. With a sound or playlist
+  cue among them, `bus` is only for these, not for the volume cues.
 - The properties (where a cue has them):
   - every cue: `title`, `number`, `notes`, `script`, `color #336699`, `pre-wait`,
     `follow start|end|start by 2.5|end by -3|fade-in|fade-out|loop-exit|on|off`, `repeat`, `midi "note 1 60"` (also `cc`,
@@ -216,7 +219,8 @@ cues.
     `others`, `others-fade`, `others-curve`, `others-reduction`, `others-scope`
   - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|cue 5 + 6` (`bus`: the cues on it;
     `bus-fader`: its fader, only for volume cues that `fade-to` or `fade-by`), `action` (volume:
-    `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `duration`, `jump to 1:30`,
+    `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `bus "Foyer" at -10`
+    (volume cues that `fade-to` or `fade-by`; for `fade-by`, `at` is the step), `duration`, `jump to 1:30`,
     `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`; a start cue: `start-point` (where it starts its
     targets), `start-fade here|file` (they fade in there, or as their file has it), `start-fade-time` (`none`: their own)
   - others: `group-mode all|sequence`, `device "Desk"`, `messages "/light/go 1" + "/haze 0.5"`, for MIDI

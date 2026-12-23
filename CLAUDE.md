@@ -170,8 +170,13 @@
   (`Bus::level_db`) is written by edits only (`EditOp::SetBusses`, `SetBusLevel`); over it lie the live level and the
   mute (`Faders`, `crates/jq-core/src/faders.rs`), which `Control::BusLevel`/`BusMute`/`BusReset` (mixer, OSC, `live`
   commands) and volume cues set and which are never saved. Editing the saved level replaces the live one,
-  `Action::ResetShow` takes back all, stops leave them. A fast-forward (`load_at`) moves no fader: it records what its
-  cues do (`BusLog`) and that is done once the load plays. The matrix is `LocalSettings.routing`, per computer and
+  `Action::ResetShow` takes back all, stops leave them. A volume cue also fades single sends of its targets
+  (`VolumeCue::faded_sends`, `fades_level`: read these, not `sends` and `keep_level`), never adding one;
+  `CueKind::busses()` is where a cue sounds, so it has none for a volume cue. In the `Runner` a live send lies over the
+  cue's own (`Active::live_sends`, dropped when that send is edited), `Active::sends` is what the engine was told (of a
+  fade, where it goes), and a level becomes a gain only through `send_gain`, as equal gains are not sent again. In the
+  inspector they are `fade_levels.rs`, with the lines of `busses.rs`. A fast-forward (`load_at`) moves no fader: it
+  records what its cues do (`BusLog`) and that is done once the load plays. The matrix is `LocalSettings.routing`, per computer and
   show, never in the show file (a bus without an entry plays on 1/2, one with an empty list nowhere). Over it lie the
   levels of the device's channels and of the whole matrix (`LocalSettings.output_levels`, kept the same way), which
   `Slots` works into the crosspoints' gains (`OutputLevels::heard`), so the engine knows nothing of them; previews don't
@@ -205,8 +210,9 @@
   it; the flag and arming have verbs of their own (`flag`, `armed`) and are no properties of `set`. Toggling several cues makes them
   alike everywhere (keys, menus, OSC, commands): off if all are on, otherwise on. One line is one
   undo step, all or nothing. A cue's settings are `Field`s in `setting.rs`: `access` there is the one
-  reader and writer of each; a new setting of a cue gets a `Field`, a row in `FIELDS` and a name `command.field.{name}`,
-  a new kind of value its spelling in `value.rs`. `Command::check` says what a line does at the moment; the panel shows
+  reader and writer of each (`bus` is two things: where a cue sounds, and what a volume cue fades; `Takers` decides
+  between them in one line); a new setting of a cue gets a `Field`, a row in `FIELDS` and a name
+  `command.field.{name}`, a new kind of value its spelling in `value.rs`. `Command::check` says what a line does at the moment; the panel shows
   it, the show thread (`Session::command`) checks again and does it. What a wrong line was probably meant to be is
   `fix.rs`: only lines that parse, and only offered, never done. Its words are not translated, its problems are typed
   (`Problem`) and worded in the panel's `text.rs`.

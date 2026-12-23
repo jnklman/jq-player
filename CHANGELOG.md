@@ -54,6 +54,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A click on the waveform sets the cursor; parts are selected and moved by their blocks in the "Parts" lane.
 - The inspector of cues that act on others shows what the cue does first and what it acts on below, as the action decides
   which targets there are.
+- Long texts in the status column of the cue list go onto two lines instead of over the column's edge, also on the web
+  remote.
 
 ### Added
 
@@ -64,6 +66,9 @@ different in the app, not how the code changed). The Release workflow turns
   show (a double-click: 0 dB); in show mode it only changes what is heard now, as muting always does, and a
   double-click brings it back to the saved level. The panel is hidden at first; it is switched on in the
   layout menu, and a key for it can be set in the settings.
+- Volume cues can fade how loud their targets go to single busses ("+ Send" in the inspector), to a level or by a step,
+  together with the targets' own level or instead of it: a sound moves from the hall to the foyer, for example. A target
+  that does not go to a bus is left out there, and a reset cue brings the saved levels back.
 - Volume cues can fade the fader of a bus, to a level or by a step. The saved level stays as it is; a paused cue holds the
   fader, and a stopped one leaves it where it is.
 - OSC addresses for the busses: `/bus/{name}/volume` (also by a step and over a time), `/bus/{name}/mute` and
@@ -71,6 +76,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Commands for the busses: `bus "Main" live volume -6 over 2`, `bus "Main" mute`, `bus "Main" reset` and
   `bus "Main" set volume -3`; `cue 1 add bus "Foyer" at -6` and `remove bus` for the busses of a cue, and
   `targets bus-fader "Main"` for a volume cue that fades one.
+- Commands for the busses a volume cue fades its targets' level to: `cue 5 set bus "Foyer" at -10` (`at` is the step in a
+  cue that goes by one), `add bus`, `remove bus`, and `set volume none` to leave the targets' own level alone.
 - In the waveform dialog, dragging across the waveform selects a section: make it a vamp (V), a part of its own or
   silence, remove it (Del), let the cue start and end there, or play it and try its loop first.
 - The waveform dialog plays a whole part with "Play part", and has buttons for undo and redo and to zoom to what is
