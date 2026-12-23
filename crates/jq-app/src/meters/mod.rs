@@ -18,8 +18,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, FillMotion, Global, Task};
 use jq_core::{LevelMeter, MeterOf};
 
+mod key;
 mod view;
 
+pub use key::KeyMeter;
 pub use view::{MeterView, WIDTH as METER_WIDTH};
 
 /// The bottom and the top of a meter (dBFS): 0 dB with an over range above it.

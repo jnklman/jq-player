@@ -27,7 +27,9 @@ in English and German.
   MIDI trigger, and a second-trigger action while the cue runs (pause, stop, fade out, restart,
   exit loop, next item).
 - **Other running cues** on start: leave alone, fade out (exclusive) or duck, set per cue. The show's **Exclusive
-  mode** makes fading them out the default.
+  mode** makes fading them out the default. A ducker is static (for the cue's whole run) or level-controlled
+  (sidechain) with threshold, attack, hold, release, hysteresis and sidechain low cut; the inspector shows the sidechain
+  level against the threshold while the cue runs.
 - **Configurable keys:** up to two keys and a MIDI command per action (transport, playhead,
   selected cues, jumps, level/pan/rate steps); keys also for panels and views.
 - **Running cues** panel with elapsed/remaining time, level, loops and fades; rehearsal jumps
@@ -217,7 +219,9 @@ cues.
     `parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` (sound cues and playlist items; replaces the parts, at full level and with automatic fades;
     marks, vamps, start and end move with their material as in the waveform; `none` plays the file as it is, from
     where the cue began to where it ended), `gap`, `shuffle`, `second-trigger`, `release-trigger`, `keep-loaded`,
-    `others`, `others-fade`, `others-curve`, `others-reduction`, `others-scope`
+    `others`, `others-fade`, `others-curve`, `others-reduction`, `others-scope`, and for ducking `others-mode
+    static|level`, `others-threshold`, `others-attack`, `others-hold`, `others-release`, `others-hysteresis`,
+    `others-low-cut` (setting one of these makes a duck level-controlled)
   - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|cue 5 + 6` (`bus`: the cues on it;
     `bus-fader`: its fader, only for volume cues that `fade-to` or `fade-by`), `action` (volume:
     `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `bus "Foyer" at -10`

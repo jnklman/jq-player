@@ -10,8 +10,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Bounds, ContentMask, Context, Entity, Pixels, SharedString, TestSupportExt, Window, canvas, div, point,
-    px, rgb, size,
+    Bounds, ContentMask, Context, Entity, FillMotion, Pixels, SharedString, TestSupportExt, Window, canvas,
+    div, point, px, rgb, size,
 };
 
 use jq_core::MeterOf;
@@ -86,12 +86,19 @@ impl MeterView {
     }
 }
 
-/// The part of a bar from `from` up to `to`, shares of its height.
-fn part(bar: Bounds<Pixels>, from: f32, to: f32) -> Bounds<Pixels> {
-    let height = bar.size.height;
-    Bounds {
-        origin: point(bar.origin.x, bar.bottom() - height * to),
-        size: size(bar.size.width, height * (to - from)),
+/// The part of a bar from `from` to `to`, shares of the way it fills: up, or with `across` to the right.
+fn part(bar: Bounds<Pixels>, from: f32, to: f32, across: bool) -> Bounds<Pixels> {
+    let Bounds { origin, size: all } = bar;
+    if across {
+        Bounds {
+            origin: point(origin.x + all.width * from, origin.y),
+            size: size(all.width * (to - from), all.height),
+        }
+    } else {
+        Bounds {
+            origin: point(origin.x, bar.bottom() - all.height * to),
+            size: size(all.width, all.height * (to - from)),
+        }
     }
 }
 
@@ -103,19 +110,30 @@ fn zones() -> impl Iterator<Item = (f32, f32, u32)> {
     })
 }
 
-fn paint_side(bar: Bounds<Pixels>, side: &Side, window: &mut Window, now: std::time::Instant) {
-    let motion = side.motion(now);
+/// Paints a bar in the scale's colours, filled from the bottom or, with `across`, from the left.
+pub(super) fn paint_side(
+    bar: Bounds<Pixels>,
+    side: &Side,
+    across: bool,
+    window: &mut Window,
+    now: std::time::Instant,
+) {
+    let motion = FillMotion { upward: !across, ..side.motion(now) };
     let line = side.line();
     for (from, to, colour) in zones() {
-        window.with_content_mask(Some(ContentMask { bounds: part(bar, from, to) }), |window| {
+        window.with_content_mask(Some(ContentMask { bounds: part(bar, from, to, across) }), |window| {
             window.paint_quad(gpui_kit::fill(bar, crate::theme::alpha(colour, 0.14)));
             if motion.fraction > from {
                 window.paint_moving_fill(bar, px(0.0), rgb(colour), motion);
             }
         });
         if let Some(line) = line.filter(|line| *line > from && *line <= to) {
-            let mut at = part(bar, line, line);
-            at.size.height = px(LINE);
+            let mut at = part(bar, line, line, across);
+            if across {
+                at.size.width = px(LINE);
+            } else {
+                at.size.height = px(LINE);
+            }
             window.paint_quad(gpui_kit::fill(at, rgb(colour)));
         }
     }
@@ -139,7 +157,7 @@ impl Render for MeterView {
                         origin: point(left, bounds.origin.y),
                         size: size(px(width), bounds.size.height),
                     };
-                    paint_side(bar, side, window, now);
+                    paint_side(bar, side, false, window, now);
                 }
             },
         )

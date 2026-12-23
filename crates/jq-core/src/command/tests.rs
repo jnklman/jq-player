@@ -1,6 +1,6 @@
 use jq_show::{
-    Bus, BusSend, CurveRef, FadeCurve, FadeDomain, FadeShape, GoToCue, GroupCue, NetDevice, PlaylistCue,
-    PlaylistItem, SoundCue, StartStopAction, Stopwatch, Targets, WaitCue,
+    Bus, BusSend, CurveRef, DuckKey, FadeCurve, FadeDomain, FadeShape, GoToCue, GroupCue, NetDevice,
+    PlaylistCue, PlaylistItem, SoundCue, StartStopAction, Stopwatch, Targets, WaitCue,
 };
 
 use super::*;
@@ -913,6 +913,13 @@ const VALUES: &[&str] = &[
     "others-reduction -12",
     "others-scope bus",
     "others-curve db s-curve",
+    "others-mode level",
+    "others-threshold -30",
+    "others-attack 0.2",
+    "others-hold 1",
+    "others-release 2",
+    "others-hysteresis 6",
+    "others-low-cut off",
     "type pan",
     "targets cue 5 + 6",
     "action fade-to",
@@ -1651,6 +1658,15 @@ fn properties_are_set_and_read_back() {
         ("sound", "set others-fade by 0.5", F::OthersFade, number(show.exclusive.fade + 0.5)),
         ("sound", "set others-scope board", F::OthersScope, word("board")),
         ("sound", "set others default", F::Others, word("default")),
+        ("sound", "set others-mode level", F::OthersMode, word("level")),
+        ("sound", "set others-threshold by -5", F::OthersThreshold, number(-45.0)),
+        ("sound", "set others-hysteresis by 30", F::OthersHysteresis, number(24.0)),
+        ("sound", "set others-attack 200ms", F::OthersAttack, number(0.2)),
+        ("sound", "set others-hold 0:45", F::OthersHold, number(45.0)),
+        ("sound", "set others-release by 0.5", F::OthersRelease, number(1.5)),
+        ("sound", "set others-low-cut off", F::OthersLowCut, word("off")),
+        ("sound", "set others-mode static", F::OthersThreshold, Given::Unset),
+        ("sound", "set others default", F::Others, word("default")),
         ("sound", "set bus 'foyer'", F::Bus, Given::Sends(vec![send("o2", "Foyer", 0.0)])),
         ("list", "add bus 'foyer' at -6", F::Bus, sends(-6.0)),
         ("list", "remove bus 'Main'", F::Bus, Given::Sends(vec![send("o2", "Foyer", -6.0)])),
@@ -1779,6 +1795,25 @@ fn properties_are_set_and_read_back() {
             }
         }
     }
+}
+
+/// Level-controlled ducking: a setting of it makes a duck such a one, "static" takes all of them away.
+#[test]
+fn a_setting_of_a_level_controlled_duck_makes_it_one() {
+    let mut show = all_types();
+    let key = |show: &Show| numbered(show, "sound").others.as_ref().and_then(|others| others.key);
+    done(&mut show, "cue sound set others duck").unwrap();
+    assert_eq!(key(&show), None);
+    assert_eq!(now(Field::OthersAttack, numbered(&show, "sound"), &show), Some(Given::Unset));
+    assert!(done(&mut show, "cue sound set others-threshold by 3").is_err(), "no step from nothing");
+    done(&mut show, "cue sound set others-threshold -40").unwrap();
+    assert_eq!(key(&show), Some(DuckKey::default()), "also with what it has anyway");
+    done(&mut show, "cue sound set others-hold 2 and others-low-cut toggle").unwrap();
+    assert_eq!(key(&show), Some(DuckKey { hold: 2.0, low_cut: false, ..DuckKey::default() }));
+    done(&mut show, "cue sound set others-mode level").unwrap();
+    assert_eq!(key(&show).map(|key| key.hold), Some(2.0), "kept");
+    done(&mut show, "cue sound set others-mode static").unwrap();
+    assert_eq!(key(&show), None);
 }
 
 /// The fader of a bus is told apart from the cues on it, and has the limits of busses.

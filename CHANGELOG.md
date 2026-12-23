@@ -95,9 +95,11 @@ different in the app, not how the code changed). The Release workflow turns
 - Every fade has a curve editor: choose whether it moves evenly on the fader, in dB or in amplitude, then a ready-made
   shape (linear, S-curve, ease in, ease out) or draw your own with points, handles and by pulling the line. Fade-ins and
   fade-outs of sound cues can be listened to from there.
-- A cue can duck the others only while it sounds instead of for its whole run: they go down once its level reaches a
-  threshold and come back in its pauses, with an attack, hold and release time. Changes are heard at once while the cue
-  runs. Where such a cue and one that ducks all along would duck each other, the latter gives way.
+- Level-controlled ducking (inspector, "Mode"): instead of for the cue's whole run, the others are ducked only while
+  its level is above a threshold, with attack, hold, release, hysteresis and a sidechain low cut. A meter shows the
+  sidechain level against the threshold while the cue runs, and changes are heard at once. In the command line:
+  `others-mode level`, `others-threshold -35` and so on. Where a level-controlled and a static ducker would duck each
+  other, the static one gives way.
 - The fade-in and the fade-out of a cue each have a curve of their own.
 - FADE ALL, panic, and the fade or ducking of the other cues when a cue starts have curves you can choose.
 - Curves can be stored as presets in your cue libraries and shared with them. A cue keeps its curve when the preset

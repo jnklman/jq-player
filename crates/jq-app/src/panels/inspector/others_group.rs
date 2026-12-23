@@ -1,21 +1,31 @@
 //! What a cue with media does to the other running cues when it starts (exclusive, ducking), or the show's exclusive
-//! mode for that: the choice for every edited cue, and for one cue with an effect its fade, scope and (ducking) reduction.
+//! mode for that: the choice for every edited cue, and for one cue with an effect its fade, scope and (ducking) reduction
+//! and mode: static or level-controlled. The latter has settings of its own in place of the fade ([`DuckKey`]), with the
+//! threshold under a meter of the sidechain level ([`KeyMeter`]).
 
+use std::ops::RangeInclusive;
+
+use gpui_kit::base::ValueMapping;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, SharedString, Window, div};
-use jq_show::{Cue, CueId, Exclusive, OthersAction, OthersEffect, OthersScope};
+use gpui_kit::{App, ElementId, Entity, SharedString, Window, div, px};
+use jq_show::{Cue, CueId, DuckKey, Exclusive, OthersAction, OthersEffect, OthersScope};
 
 use super::curves::CurveField;
-use super::edit::{CueEdit, patch};
-use super::rows::{FieldGroup, FieldRow, Rows, number_field, toggle_row};
+use super::edit::{CueEdit, Shared, patch};
+use super::rows::{FieldGroup, FieldRow, Rows, number_field, switch_line, toggle_row};
 use crate::cue::others_label;
 use crate::curve::{others_way, set_others_curve};
+use crate::format::db;
 use crate::i18n::t;
+use crate::meters::{FLOOR_DB, KeyMeter, TOP_DB, share_of};
 use crate::model::ShowModel;
 use crate::options::others_choices;
 use crate::store::Store;
 use crate::theme::space;
-use crate::widgets::{Choice, NumberSpec, Toggle, select_or};
+use crate::widgets::{
+    Choice, NumberSpec, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, select_or,
+    toggle_group_with,
+};
 
 /// The choice of a cue: the show's default, or an effect of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,20 +119,22 @@ pub fn others_group(
             }
         }
     };
-    let fade_label: SharedString = t!("type.fade").into();
-    let fade = number_field("number-others-fade", fade_label.clone(), window, cx);
-    fade.update(cx, |field, cx| {
-        field.on_change(set(|others, fade| others.fade = fade));
-        let spec = NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: false };
-        field.configure(spec, Some("s".into()), SharedString::default(), window, cx);
-        field.show(Some(others.fade), rows.locked, window, cx);
-    });
+    // (With a key the attack and release take the fade's place.)
+    let key = others.key.filter(|_| others.effect == OthersAction::Duck);
     let curve = CurveField {
         id: "curve-others",
         way: others_way(&others),
         name: t!("curve.others"),
         default: others.default_curve(),
-        secs: |cue| cue.others.as_ref().map(|others| others.fade),
+        secs: |cue| {
+            let others = cue.others.as_ref()?;
+            Some(
+                others
+                    .key
+                    .filter(|_| others.effect == OthersAction::Duck)
+                    .map_or(others.fade, |key| key.attack),
+            )
+        },
         read: |cue| cue.others.as_ref().map(OthersEffect::curve),
         write: |cue, curve| {
             if let Some(others) = cue.others.as_mut() {
@@ -131,13 +143,22 @@ pub fn others_group(
         },
         mirror: None,
     };
-    group = group.row(
-        FieldRow::new(fade_label)
-            .sub()
-            .own(true)
-            .child(div().w(space(28.0)).child(fade))
-            .beside(curve.button(edit, rows, cx)),
-    );
+    let mut curve = Some(curve);
+    if key.is_none() {
+        let fade_label: SharedString = t!("type.fade").into();
+        let fade = number_field("number-others-fade", fade_label.clone(), window, cx);
+        fade.update(cx, |field, cx| {
+            field.on_change(set(|others, fade| others.fade = fade));
+            let spec = NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: false };
+            field.configure(spec, Some("s".into()), SharedString::default(), window, cx);
+            field.show(Some(others.fade), rows.locked, window, cx);
+        });
+        let row = FieldRow::new(fade_label).sub().own(true).child(div().w(space(28.0)).child(fade));
+        group = group.row(match curve.take() {
+            Some(curve) => row.beside(curve.button(edit, rows, cx)),
+            None => row,
+        });
+    }
     let scopes = vec![
         Toggle { value: OthersScope::All, label: t!("options.others_scope.all").into() },
         Toggle { value: OthersScope::Bus, label: t!("options.others_scope.bus").into() },
@@ -177,8 +198,183 @@ pub fn others_group(
             field.show(Some(others.duck_db), rows.locked, window, cx);
         });
         group = group.row(FieldRow::new(duck_label).sub().own(true).child(div().w(space(28.0)).child(duck)));
+        group = group.row(mode_row(others.key.is_some(), rows, window, cx));
+    }
+    if let (Some(key), Some(cue)) = (key, edit.single()) {
+        if let Some(curve) = curve.take() {
+            let button = curve.button(edit, rows, cx);
+            group =
+                group.row(FieldRow::new(t!("field.curve")).sub().own(true).child(div().flex().child(button)));
+        }
+        group = group.rows(key_rows(cue, key, rows, store, window, cx));
     }
     group
+}
+
+/// The choice between a static duck and a level-controlled one.
+fn mode_row(level: bool, rows: &Rows, window: &mut Window, cx: &mut App) -> FieldRow {
+    let label: SharedString = t!("others_group.mode").into();
+    let modes = vec![
+        Toggle { value: false, label: t!("others_group.mode_static").into() },
+        Toggle { value: true, label: t!("others_group.mode_level").into() },
+    ];
+    let setter = rows.setter.clone();
+    let look = ToggleLook { small: true, disabled: rows.locked };
+    let on_change = move |level: bool, _: &mut Window, cx: &mut App| {
+        setter.set(
+            patch(move |cue| {
+                if let Some(others) = cue.others.as_mut() {
+                    others.key = level.then(|| others.key.unwrap_or_default());
+                }
+            }),
+            false,
+            cx,
+        )
+    };
+    let toggles = toggle_group_with("toggle-others-mode", modes, Some(level), look, on_change, window, cx)
+        .aria_label(label.clone());
+    let tip: SharedString = t!("others_group.mode_tip").into();
+    let control = div().id("others-mode-tip").flex().child(toggles).with_tip(Tip::new(tip));
+    FieldRow::new(label).sub().own(true).child(control)
+}
+
+/// The settings of a level-controlled duck: the threshold with its meter, the times, and last what is rarely
+/// changed, the hysteresis and the low cut.
+fn key_rows(
+    cue: &Cue,
+    key: DuckKey,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FieldRow> {
+    let mut found = vec![threshold_row(cue, key, rows, store, window, cx)];
+    let times: [(&str, String, String, f64, WriteKey); 3] = [
+        ("attack", t!("others_group.attack"), t!("others_group.attack_tip"), key.attack, |key, secs| {
+            key.attack = secs
+        }),
+        ("hold", t!("others_group.hold"), t!("others_group.hold_tip"), key.hold, |key, secs| key.hold = secs),
+        ("release", t!("others_group.release"), t!("others_group.release_tip"), key.release, |key, secs| {
+            key.release = secs
+        }),
+    ];
+    for (name, label, tip, value, write) in times {
+        let spec = (DuckKey::TIME_RANGE, "s", 0.1);
+        found.push(key_row(name, label, tip, value, spec, write, rows, window, cx));
+    }
+    let hysteresis = (DuckKey::HYSTERESIS_RANGE, "dB", 1.0);
+    found.push(key_row(
+        "hysteresis",
+        t!("others_group.hysteresis"),
+        t!("others_group.hysteresis_tip"),
+        key.hysteresis_db,
+        hysteresis,
+        |key, db| key.hysteresis_db = db,
+        rows,
+        window,
+        cx,
+    ));
+    let setter = rows.setter.clone();
+    let label: SharedString = t!("others_group.sidechain_low_cut").into();
+    let low_cut = switch_line(
+        rows,
+        "others-low-cut",
+        label.clone(),
+        t!("others_group.sidechain_low_cut_slope"),
+        Shared::Same(key.low_cut),
+        move |on, _, cx| setter.set(patch(move |cue| with_key(cue, |key| key.low_cut = on)), false, cx),
+        window,
+        cx,
+    );
+    let tip: SharedString = t!("others_group.sidechain_low_cut_tip").into();
+    let low_cut = div().id("others-low-cut-tip").child(low_cut).with_tip(Tip::new(tip));
+    found.push(FieldRow::new(label).sub().own(true).child(low_cut));
+    found
+}
+
+/// How a number goes into the key.
+type WriteKey = fn(&mut DuckKey, f64);
+
+fn with_key(cue: &mut Cue, change: impl FnOnce(&mut DuckKey)) {
+    if let Some(key) = cue.others.as_mut().and_then(|others| others.key.as_mut()) {
+        change(key);
+    }
+}
+
+/// A number of the key, `name` telling it apart, with what it does as its tooltip.
+#[allow(clippy::too_many_arguments)]
+fn key_row(
+    name: &str,
+    label: String,
+    tip: String,
+    value: f64,
+    (range, unit, step): (RangeInclusive<f64>, &'static str, f64),
+    write: WriteKey,
+    rows: &Rows,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldRow {
+    let label: SharedString = label.into();
+    let field = number_field(&format!("number-others-{name}"), label.clone(), window, cx);
+    let setter = rows.setter.clone();
+    field.update(cx, |field, cx| {
+        field.on_change(move |value, _, cx| {
+            if let Some(value) = value {
+                setter.set(patch(move |cue| with_key(cue, |key| write(key, value))), false, cx)
+            }
+        });
+        let (min, max) = range.into_inner();
+        let spec = NumberSpec { min: Some(min), max: Some(max), step, integer: false, optional: false };
+        field.configure(spec, Some(unit.into()), SharedString::default(), window, cx);
+        field.show(Some(value), rows.locked, window, cx);
+    });
+    let id = ElementId::Name(format!("others-{name}-tip").into());
+    let control = div().id(id).flex().child(div().w(space(28.0)).child(field)).with_tip(Tip::new(tip));
+    FieldRow::new(label).sub().own(true).child(control)
+}
+
+/// The threshold: the cue's level on the meter with a mark at it, and under that the slider that moves it (also with a
+/// number), its thumb under the mark.
+fn threshold_row(
+    cue: &Cue,
+    key: DuckKey,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldRow {
+    let label: SharedString = t!("others_group.threshold").into();
+    let meter = window.use_keyed_state("others-key-meter", cx, |_, cx| cx.new(|cx| KeyMeter::new(store, cx)));
+    let meter = meter.read(cx).clone();
+    meter.update(cx, |meter, cx| meter.set(cue, key.threshold_db, cx));
+
+    let (min, max) = DuckKey::THRESHOLD_RANGE.into_inner();
+    let slider = window.use_keyed_state("others-threshold", cx, |window, cx| {
+        let spec = SliderSpec { min, max, step: 1.0, reset: Some(DuckKey::default().threshold_db) };
+        // The meter's scale, so the thumb stands under the mark.
+        let mapping = ValueMapping::custom(share_of, move |share| {
+            (FLOOR_DB + share * (TOP_DB - FLOOR_DB)).clamp(min as f32, max as f32)
+        });
+        let number =
+            NumberSpec { min: Some(min), max: Some(max), step: 1.0, integer: false, optional: false };
+        let mut field = SliderField::mapped(label.clone(), spec, Some(mapping), number, window, cx)
+            .remembered("others-threshold", cx);
+        field.number(number, Some("dBFS".into()), window, cx);
+        field.format(|value| format!("{}FS", db(Some(value))));
+        field
+    });
+    let setter = rows.setter.clone();
+    slider.update(cx, |slider, cx| {
+        slider.set_name(label.clone(), cx);
+        let write = |value: f64| patch(move |cue| with_key(cue, |key| key.threshold_db = value));
+        setter.slide(slider, |value| value, write, cx);
+        slider.show(key.threshold_db, key.threshold_db, rows.locked, window, cx);
+    });
+    // As wide as the slider's way: half a thumb inside it, and clear of the button beside it.
+    let meter = div().pl(px(6.0)).pr(px(6.0) + space(8.0)).child(meter);
+    let tip: SharedString = t!("others_group.threshold_tip").into();
+    let control = div().id("others-threshold-tip").child(slider).with_tip(Tip::new(tip));
+    FieldRow::new(label).sub().own(true).child(meter).child(control)
 }
 
 #[cfg(test)]

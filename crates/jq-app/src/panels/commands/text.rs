@@ -197,6 +197,8 @@ fn step_secs(secs: f64) -> String {
 /// A number `field` is, with its unit.
 fn value_text(field: Field, value: f64) -> String {
     unbroken(match field.kind() {
+        // A distance, not a level: without a sign.
+        _ if field == Field::OthersHysteresis => format!("{} dB", number(value, Some(1))),
         Kind::Decibels | Kind::Sends => db(Some(value).filter(|value| *value > SILENCE_DB)),
         Kind::Pan => pan_label(value / 100.0),
         Kind::Percent => rate_label(value),
@@ -210,6 +212,7 @@ fn value_text(field: Field, value: f64) -> String {
 fn step_text(field: Field, step: f64) -> String {
     let sign = if step < 0.0 { "\u{2212}" } else { "+" };
     match field.kind() {
+        _ if field == Field::OthersHysteresis => format!("{sign}{}", value_text(field, step.abs())),
         // However far down: no step is silence.
         Kind::Decibels | Kind::Sends if step < 0.0 => value_text(field, -step).replacen('+', sign, 1),
         Kind::Decibels | Kind::Sends | Kind::Semitones => value_text(field, step),
@@ -245,6 +248,8 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Others, "none") => others_label(jq_show::OthersAction::None),
         (F::Others, "fade") => others_label(jq_show::OthersAction::FadeOut),
         (F::Others, "duck") => others_label(jq_show::OthersAction::Duck),
+        (F::OthersMode, "static") => t!("others_group.mode_static"),
+        (F::OthersMode, "level") => t!("others_group.mode_level"),
         (F::OthersScope, "all") => t!("options.others_scope.all"),
         (F::OthersScope, "bus") => t!("options.others_scope.bus"),
         (F::OthersScope, "board") => t!("options.others_scope.board"),

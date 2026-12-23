@@ -5,11 +5,11 @@
 use std::ops::RangeInclusive;
 
 use jq_show::{
-    AllKeyword, Bus, BusSend, ControlKind, Cue, CueId, CueKind, CurveRef, ExitLoop, ExitMode, FadeCurve,
-    FadeCurves, FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LoopLevel, Material,
-    MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope, Part, PauseAction,
-    PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat,
-    SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction, StopwatchAction,
+    AllKeyword, Bus, BusSend, ControlKind, Cue, CueId, CueKind, CurveRef, DuckKey, ExitLoop, ExitMode,
+    FadeCurve, FadeCurves, FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LoopLevel,
+    Material, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope, Part,
+    PauseAction, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX,
+    Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction, StopwatchAction,
     TRANSPOSE_MAX, Targets, Vamp, VolumeAction, VolumeCue, sends_to,
 };
 use rosc::OscType;
@@ -79,6 +79,13 @@ pub enum Field {
     OthersReduction,
     OthersScope,
     OthersCurve,
+    OthersMode,
+    OthersThreshold,
+    OthersAttack,
+    OthersHold,
+    OthersRelease,
+    OthersHysteresis,
+    OthersLowCut,
     /// Of a control cue.
     Type,
     Targets,
@@ -204,6 +211,13 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::OthersReduction, "others-reduction", Kind::Decibels),
         (F::OthersScope, "others-scope", Kind::Words(&["all", "bus", "board"])),
         (F::OthersCurve, "others-curve", Kind::Curve),
+        (F::OthersMode, "others-mode", Kind::Words(&["static", "level"])),
+        (F::OthersThreshold, "others-threshold", Kind::Decibels),
+        (F::OthersAttack, "others-attack", Kind::Time),
+        (F::OthersHold, "others-hold", Kind::Time),
+        (F::OthersRelease, "others-release", Kind::Time),
+        (F::OthersHysteresis, "others-hysteresis", Kind::Decibels),
+        (F::OthersLowCut, "others-low-cut", Kind::Switch),
         (
             F::Type,
             "type",
@@ -299,6 +313,11 @@ impl Field {
             Self::Transpose => Some((-TRANSPOSE_MAX, TRANSPOSE_MAX)),
             Self::OthersFade => Some((0.0, 600.0)),
             Self::OthersReduction => Some((-60.0, 0.0)),
+            Self::OthersThreshold => Some(DuckKey::THRESHOLD_RANGE.into_inner()),
+            Self::OthersHysteresis => Some(DuckKey::HYSTERESIS_RANGE.into_inner()),
+            Self::OthersAttack | Self::OthersHold | Self::OthersRelease => {
+                Some(DuckKey::TIME_RANGE.into_inner())
+            }
             // As far as one is played.
             Self::Crossfade => Some((0.0, 10.0)),
             _ => None,
@@ -459,6 +478,7 @@ const SECOND: Words<SecondTrigger> = &[
 ];
 const OTHERS: Words<OthersAction> =
     &[("none", OthersAction::None), ("fade", OthersAction::FadeOut), ("duck", OthersAction::Duck)];
+const DUCK_MODES: Words<bool> = &[("static", false), ("level", true)];
 const SCOPES: Words<OthersScope> =
     &[("all", OthersScope::All), ("bus", OthersScope::Bus), ("board", OthersScope::Board)];
 /// What a fade is even in.
@@ -1507,10 +1527,40 @@ fn others(cue: &mut Cue, field: Field, show: &Show, to: Option<&Given>) -> Optio
             given
         }
         (Field::OthersReduction, to) => ranged(&mut others.duck_db, field, to),
-        (_, to) => choice(&mut others.scope, SCOPES, to),
+        (Field::OthersScope, to) => choice(&mut others.scope, SCOPES, to),
+        (Field::OthersMode, to) => {
+            let mut level = others.key.is_some();
+            let given = choice(&mut level, DUCK_MODES, to)?;
+            others.key = level.then(|| others.key.unwrap_or_default());
+            Some(given)
+        }
+        (_, to) => duck_key(&mut others.key, field, to),
     }?;
     if cue.others.is_some() || others != shows {
         cue.others = Some(others);
+    }
+    Some(given)
+}
+
+/// A setting of level-controlled ducking. A static duck (without a key) has none of them; setting one makes it
+/// level-controlled, with the defaults for the rest. No step starts where there is none.
+fn duck_key(slot: &mut Option<DuckKey>, field: Field, to: Option<&Given>) -> Option<Given> {
+    let mut key = match (to, *slot) {
+        (_, Some(key)) => key,
+        (None, None) => return Some(Given::Unset),
+        (Some(Given::Step(_)), None) => return None,
+        (Some(_), None) => DuckKey::default(),
+    };
+    let given = match field {
+        Field::OthersThreshold => ranged(&mut key.threshold_db, field, to),
+        Field::OthersAttack => ranged(&mut key.attack, field, to),
+        Field::OthersHold => ranged(&mut key.hold, field, to),
+        Field::OthersRelease => ranged(&mut key.release, field, to),
+        Field::OthersHysteresis => ranged(&mut key.hysteresis_db, field, to),
+        _ => choice(&mut key.low_cut, ON_OFF, to),
+    }?;
+    if to.is_some() {
+        *slot = Some(key);
     }
     Some(given)
 }
@@ -1560,7 +1610,14 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
         | F::OthersFade
         | F::OthersReduction
         | F::OthersScope
-        | F::OthersCurve => sounds(cue),
+        | F::OthersCurve
+        | F::OthersMode
+        | F::OthersThreshold
+        | F::OthersAttack
+        | F::OthersHold
+        | F::OthersRelease
+        | F::OthersHysteresis
+        | F::OthersLowCut => sounds(cue),
         _ => true,
     };
     if !has {
@@ -1623,9 +1680,18 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
         F::SecondTrigger => second_trigger(cue, to),
         F::ReleaseTrigger => choice(&mut cue.release_trigger, ON_OFF, to),
         F::KeepLoaded => choice(&mut cue.keep_loaded, ON_OFF, to),
-        F::Others | F::OthersFade | F::OthersReduction | F::OthersScope | F::OthersCurve => {
-            others(cue, field, show, to)
-        }
+        F::Others
+        | F::OthersFade
+        | F::OthersReduction
+        | F::OthersScope
+        | F::OthersCurve
+        | F::OthersMode
+        | F::OthersThreshold
+        | F::OthersAttack
+        | F::OthersHold
+        | F::OthersRelease
+        | F::OthersHysteresis
+        | F::OthersLowCut => others(cue, field, show, to),
         F::Targets => target(cue, on_board, show, to),
         F::Exit => choice(&mut exit_of(cue)?.mode, EXITS, to),
         F::ExitLevel => choice(&mut exit_of(cue)?.level, LEVELS, to),

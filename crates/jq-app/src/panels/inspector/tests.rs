@@ -1013,6 +1013,45 @@ fn a_cue_of_its_own_on_start_shows_its_settings(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// A level-controlled duck has settings of its own in place of the fade; the mode gives it a key or takes it away.
+#[gpui_kit::test]
+fn the_mode_of_a_duck_decides_which_settings_it_shows(cx: &mut TestAppContext) {
+    let mut shown = |key: Option<jq_show::DuckKey>, other: usize| {
+        let mut cue = sound("1", "Rain", "main");
+        let effect = jq_show::OthersAction::Duck;
+        cue.others = Some(jq_show::OthersEffect { effect, key, ..Default::default() });
+        let id = cue.id;
+        let (window, store, rx) = harness(vec![cue], |_| {}, cx);
+        select(&store, &[id], cx);
+        // Tall enough for all of the group.
+        cx.simulate_window_resize(window.into(), size(px(900.0), px(1600.0)));
+        let rows = cx
+            .update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let keyed = [
+                    t!("others_group.threshold"),
+                    t!("others_group.attack"),
+                    t!("others_group.hold"),
+                    t!("others_group.release"),
+                    t!("others_group.hysteresis"),
+                    t!("others_group.sidechain_low_cut"),
+                    t!("field.curve"),
+                ]
+                .map(|label| window.try_find(row(label)).is_some());
+                let rows = (keyed, window.try_find(row(t!("type.fade"))).is_some());
+                window.within("toggle-others-mode").click(("toggle", other), cx);
+                rows
+            })
+            .unwrap();
+        let sent = updated(&rx);
+        let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+        (rows, cue.others.as_ref().and_then(|others| others.key))
+    };
+    let default = Some(jq_show::DuckKey::default());
+    assert_eq!(shown(None, 1), (([false; 7], true), default));
+    assert_eq!(shown(default, 0), (([true; 7], false), None));
+}
+
 #[gpui_kit::test]
 fn the_sound_tab_sets_the_level_on_the_fader_and_normalizes(cx: &mut TestAppContext) {
     let cue = cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "rate": 90.0 }));
