@@ -52,6 +52,7 @@ pub struct MenuItem {
     disabled: bool,
     checked: Option<bool>,
     inset: bool,
+    item_look: bool,
     destructive: bool,
     keep_open: bool,
     on_click: Option<Handler>,
@@ -68,6 +69,7 @@ impl MenuItem {
             disabled: false,
             checked: None,
             inset: false,
+            item_look: false,
             destructive: false,
             keep_open: false,
             on_click: None,
@@ -113,6 +115,12 @@ impl MenuItem {
     /// Lined up with the labels of items with an icon.
     pub fn inset(mut self) -> Self {
         self.inset = true;
+        self
+    }
+
+    /// A submenu's trigger without an icon that looks like the items around it, not compact as the layout menu's.
+    pub fn item_look(mut self) -> Self {
+        self.item_look = true;
         self
     }
 
@@ -809,7 +817,8 @@ impl Menu {
     }
 
     /// A submenu's trigger and, while open, its entries beside it (the trigger: label, hint and caret spread over the
-    /// row; in a context menu, or with an icon, an item's look, so it lines up with the items around it). The entries
+    /// row; in a context menu, with an icon or by [`MenuItem::item_look`], an item's look, so it lines up with the items
+    /// around it). The entries
     /// open at the trigger's right, 3 px up, and at its left where the window has no room on the right (the layout menu
     /// at the window's right edge): beside the menu, never over it. Taller than the window, they scroll.
     fn sub_row(
@@ -901,6 +910,7 @@ impl Menu {
             )
         });
         let record = self.sub_triggers.clone();
+        let item_look = self.context || trigger.icon.is_some() || trigger.item_look;
         div()
             .id(("menu-sub-trigger", ix))
             .role(Role::MenuItem)
@@ -912,7 +922,7 @@ impl Menu {
             .items_center()
             .rounded(radius::MD)
             .map(|this| {
-                if self.context || trigger.icon.is_some() {
+                if item_look {
                     // The item's look.
                     this.gap(space(2.0))
                         .px(space(3.0))
@@ -962,7 +972,14 @@ impl Menu {
                     .clone()
                     .map(|hint| div().flex_none().ml_auto().text(text::XS).text_color(muted).child(hint)),
             )
-            .child(div().flex_none().ml_auto().flex().child(icon(Icon::CaretRight, px(16.0))))
+            .child(
+                div()
+                    .flex_none()
+                    // After a hint, right beside it.
+                    .when(!(item_look && trigger.hint.is_some()), |this| this.ml_auto())
+                    .flex()
+                    .child(icon(Icon::CaretRight, px(16.0))),
+            )
             .child(
                 canvas(
                     move |bounds, _, _| {

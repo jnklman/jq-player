@@ -217,6 +217,38 @@ fn a_level_is_typed(cx: &mut TestAppContext) {
     assert_eq!(left(cx), None);
 }
 
+/// Only Tab gives the matrix the keys, and with them the ring: neither a click nor a level typed into a field that the
+/// mouse opened.
+#[gpui_kit::test]
+fn the_mouse_gives_the_matrix_no_focus(cx: &mut TestAppContext) {
+    let (window, _rx) = matrix_with(cx, two_busses(), Some(4), |_| {});
+    let focused = |cx: &mut TestAppContext| {
+        window.update(cx, |dialog, window, _| dialog.fields.routing.matrix.focus.is_focused(window)).unwrap()
+    };
+    let open = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| window.right_click(id("matrix-0-1"), cx)).unwrap();
+        draw(window, cx);
+        assert!(editing(window, cx));
+    };
+    click(window, cx, "matrix-0-3");
+    assert!(!focused(cx), "clicked");
+    open(cx);
+    cx.update_window(window.into(), |_, window, cx| window.input("-4", cx)).unwrap();
+    press(window, cx, "enter");
+    assert!(!editing(window, cx) && !focused(cx), "typed");
+    assert!(levels(window, cx, "main").contains(&(LEFT, 1, -4.0)));
+    open(cx);
+    window.update(cx, |dialog, window, cx| dialog.escape(window, cx)).unwrap();
+    draw(window, cx);
+    assert!(!editing(window, cx) && !focused(cx), "closed");
+    // With the keys it is as it was before.
+    focus_matrix(window, cx);
+    press(window, cx, "enter");
+    assert!(editing(window, cx) && !focused(cx));
+    press(window, cx, "enter");
+    assert!(!editing(window, cx) && focused(cx));
+}
+
 /// "Apply" takes the level still in the field.
 #[gpui_kit::test]
 fn apply_takes_the_open_field(cx: &mut TestAppContext) {
@@ -243,16 +275,19 @@ fn apply_takes_the_open_field(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_menu_of_a_bus_routes_it(cx: &mut TestAppContext) {
     let (window, _rx) = matrix_with(cx, two_busses(), Some(4), |_| {});
-    let choose = |cx: &mut TestAppContext, item: &str| {
+    // Clicks an entry, or one of a submenu.
+    let choose = |cx: &mut TestAppContext, entry: usize, sub: Option<(usize, String)>| {
         click(window, cx, "matrix-bus-1");
         cx.update_window(window.into(), |_, window, cx| {
-            let i = (0..20usize)
-                .find(|i| {
-                    let found = window.try_find(("menu-item", *i));
-                    found.is_some_and(|found| found.label() == Some(item))
-                })
-                .unwrap_or_else(|| panic!("no {item}"));
-            window.click(("menu-item", i), cx);
+            let Some((at, label)) = sub else {
+                assert_eq!(window.find(("menu-item", entry)).label(), Some(t!("routing.clear").as_str()));
+                return window.click(("menu-item", entry), cx);
+            };
+            window.click(("menu-sub-trigger", entry), cx);
+            window.render_frame(cx);
+            let mut items = window.within(("menu-sub", entry));
+            assert_eq!(items.find(("menu-sub-item", at)).label(), Some(label.as_str()));
+            items.click(("menu-sub-item", at), cx);
         })
         .unwrap();
         cx.run_until_parked();
@@ -260,19 +295,23 @@ fn the_menu_of_a_bus_routes_it(cx: &mut TestAppContext) {
         cx.executor().advance_clock(crate::widgets::MOTION * 2);
         draw(window, cx);
     };
-    choose(cx, &t!("routing.pair", first = 3, second = 4));
+    let (off, mono, stereo) = (0, 1, 2);
+    choose(cx, stereo, Some((1, t!("routing.pair", first = 3, second = 4))));
     assert_eq!(levels(window, cx, "foyer"), [(LEFT, 3, 0.0), (RIGHT, 4, 0.0)]);
-    choose(cx, &t!("routing.clear"));
+    choose(cx, off, None);
     assert!(levels(window, cx, "foyer").is_empty());
-    // Mono has the channels in a menu of its own.
+    choose(cx, mono, Some((1, t!("routing.channel", channel = 2))));
+    assert_eq!(levels(window, cx, "foyer"), [(LEFT, 2, -6.0), (RIGHT, 2, -6.0)]);
+    // The entries line up, whether they open a submenu or not.
     click(window, cx, "matrix-bus-1");
-    cx.update_window(window.into(), |_, window, cx| {
-        window.click(("menu-sub-trigger", 1usize), cx);
-        window.render_frame(cx);
-        window.within(("menu-sub", 1usize)).click(("menu-sub-item", 1usize), cx);
+    cx.update_window(window.into(), |_, window, _| {
+        let item = window.find(("menu-item", off)).bounds();
+        for entry in [mono, stereo] {
+            let trigger = window.find(("menu-sub-trigger", entry)).bounds();
+            assert_eq!((trigger.left(), trigger.size), (item.left(), item.size));
+        }
     })
     .unwrap();
-    assert_eq!(levels(window, cx, "foyer"), [(LEFT, 2, -6.0), (RIGHT, 2, -6.0)]);
 }
 
 /// Channels the device lacks are shown while routing uses them, marked, and hold back "Apply" once the routing is
@@ -382,5 +421,27 @@ fn a_matrix_that_fits_does_not_scroll(cx: &mut TestAppContext) {
                 window.update(cx, |dialog, _, _| dialog.fields.routing.matrix.scroll.max_offset()).unwrap();
             assert_eq!(max, point(px(0.0), px(0.0)), "{channels} channels at {scale}");
         }
+    }
+}
+
+/// The open field for a level stays within its crosspoint, empty, typed into and with a long number.
+#[gpui_kit::test]
+fn the_field_for_a_level_keeps_to_its_crosspoint(cx: &mut TestAppContext) {
+    let (window, _rx) = matrix_with(cx, two_busses(), Some(4), |_| {});
+    let place =
+        cx.update_window(window.into(), |_, window, _| window.find(id("matrix-0-1")).bounds()).unwrap();
+    focus_matrix(window, cx);
+    press(window, cx, "enter");
+    for keys in ["backspace", "- 1 2", ". 2 5"] {
+        press(window, cx, keys);
+        let field = window
+            .update(cx, |dialog, _, _| ("input", dialog.fields.routing.matrix.level.entity_id()))
+            .unwrap();
+        let field = cx.update_window(window.into(), |_, window, _| window.find(field).bounds()).unwrap();
+        assert!(
+            field.top() >= place.top() && field.bottom() <= place.bottom(),
+            "{keys}: {field:?} in {place:?}"
+        );
+        assert!(field.left() >= place.left() && field.right() <= place.right(), "{keys}: {field:?}");
     }
 }

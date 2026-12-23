@@ -3,7 +3,8 @@
 //!
 //! A click switches a crosspoint between off and 0 dB; the right button, Enter or typing a number opens a field for its
 //! level (empty: off; Enter and leaving it take what was typed, Esc closes it). Arrows, Home and End move between the
-//! crosspoints, Space switches, Delete switches off. A bus's name opens a menu that lays it onto a pair, both sides onto
+//! crosspoints, Space switches, Delete switches off. Only Tab gives the matrix the focus for these keys: a click does
+//! not, and a field opened with the mouse leaves it to the dialog when it closes. A bus's name opens a menu that lays it onto a pair, both sides onto
 //! one channel, or onto none.
 //!
 //! The box scrolls both ways inside the dialog, the channel numbers and the bus names staying: they are strips of their
@@ -36,8 +37,8 @@ use crate::i18n::t;
 use crate::input::{parse_number, plain_number};
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
-    HoverBar, HoverBarExt, Menu, MenuExt, MenuItem, SubMenu, Tip, TipExt, decibels_only, focus_outline,
-    focus_visible, ghost, hint, icon, reveal, sends_on_blur, smooth_wheel, text_input,
+    HoverBar, HoverBarExt, Menu, MenuExt, MenuItem, SubMenu, Tip, TipExt, commit_typing, decibels_only,
+    focus_outline, focus_visible, ghost, hint, icon, reveal, sends_on_blur, smooth_wheel, text_input,
 };
 
 /// The size of a crosspoint: a line's height and a column's width.
@@ -57,8 +58,8 @@ const SPARE: usize = 4;
 /// The most channels the menu of a bus offers.
 const MENU_CHANNELS: usize = 128;
 
-/// The key context of the matrix: the keys that move in it and set levels are its own while it has the focus, however
-/// it got it (`window_base.rs`).
+/// The key context of the matrix: the keys that move in it and set levels are its own while it has the focus
+/// (`window_base.rs`).
 pub const CONTEXT: &str = "RoutingMatrix";
 
 /// A crosspoint of the matrix.
@@ -84,6 +85,8 @@ pub struct MatrixFields {
     /// The field for a level and the crosspoint it is open for.
     pub(super) level: Entity<InputState>,
     editing: Option<Crosspoint>,
+    /// The field was opened while the matrix had the focus, which it gets back.
+    from_keys: bool,
 }
 
 impl MatrixFields {
@@ -128,6 +131,7 @@ impl MatrixFields {
             focused: false,
             level,
             editing: None,
+            from_keys: false,
         }
     }
 
@@ -176,6 +180,8 @@ impl SettingsDialog {
     ) {
         // What another one's field holds: moved, the field keeps the focus and hears of no blur.
         self.write_level(cx);
+        let matrix = &mut self.fields.routing.matrix;
+        matrix.from_keys = matrix.focus.is_focused(window);
         let now = level(&self.draft, &at.bus, at.side, at.channel).map(plain_number).unwrap_or_default();
         self.fields.routing.matrix.level.update(cx, |field, cx| {
             field.set_value(typed.map_or(now, str::to_owned), window, cx);
@@ -208,10 +214,15 @@ impl SettingsDialog {
         self.set_crosspoint(&at, level, cx);
     }
 
-    /// Closes the field for a level without taking what it holds; the keys are the matrix's again.
+    /// Closes the field for a level without taking what it holds. The keys are the matrix's again if they were before.
     pub(super) fn close_level(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.fields.routing.matrix.editing = None;
-        window.focus(&self.fields.routing.matrix.focus, cx);
+        let matrix = &mut self.fields.routing.matrix;
+        matrix.editing = None;
+        if matrix.from_keys {
+            window.focus(&matrix.focus, cx);
+        } else {
+            window.blur(cx);
+        }
         cx.notify();
     }
 
@@ -288,7 +299,7 @@ fn begins_level(typed: &str) -> bool {
     matches!((characters.next(), characters.next()), (Some('0'..='9' | '-' | '\u{2212}' | ',' | '.'), None))
 }
 
-/// Whether the matrix takes `key` also where a click gave it the focus: those that move in it, and, where nothing is
+/// Whether the matrix, having the focus, takes `key` also after a click somewhere: those that move in it, and, where nothing is
 /// played by them (`editing`), those that set a level. Not Space, which is GO then as everywhere.
 pub fn keeps_key(key: &str, editing: bool) -> bool {
     matches!(key, "up" | "down" | "left" | "right" | "home" | "end")
@@ -413,25 +424,34 @@ pub fn matrix(
     }
     let rules = shown_busses.filter(|at| *at > 0).map(|at| rule(at).w(px(width)));
     let now = Instant::now();
-    let area =
-        div()
-            .id("matrix")
-            .role(Role::Group)
-            .aria_label(SharedString::from(t!("routing.matrix")))
-            .key_context(CONTEXT)
-            .test_support()
-            .track_focus(&state.focus.clone().tab_stop(true))
-            .on_key_down(cx.listener(SettingsDialog::on_matrix_key))
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_hidden()
-            .child(div().id("matrix-scroll").size_full().overflow_scroll().track_scroll(&state.scroll).child(
-                div().relative().flex_none().w(px(width)).h(px(height)).children(rules).children(cells),
-            ))
-            .children(state.bar.scrollbar(&state.scroll, now))
-            .children(state.bar.sideways_scrollbar(&state.scroll, now));
+    let area = div()
+        .id("matrix")
+        .role(Role::Group)
+        .aria_label(SharedString::from(t!("routing.matrix")))
+        .key_context(CONTEXT)
+        .test_support()
+        .track_focus(&state.focus.clone().tab_stop(true))
+        .on_key_down(cx.listener(SettingsDialog::on_matrix_key))
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .child(
+            div().id("matrix-scroll").size_full().overflow_scroll().track_scroll(&state.scroll).child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(width))
+                    .h(px(height))
+                    // After the open field, which takes the focus by itself: a press gives the matrix none.
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
+                    .children(rules)
+                    .children(cells),
+            ),
+        )
+        .children(state.bar.scrollbar(&state.scroll, now))
+        .children(state.bar.sideways_scrollbar(&state.scroll, now));
 
     // Laid out after the wheel's glide has moved the scroll area and before the strips.
     let (scroll, head_scroll, names_scroll) = (state.scroll.clone(), state.head.clone(), state.names.clone());
@@ -646,7 +666,7 @@ fn bus_name(
         .into_any_element()
 }
 
-/// The menu of a bus: onto no channel, mono on a channel, stereo on a pair.
+/// The menu of a bus: off (onto no channel), mono on a channel, stereo on a pair.
 #[allow(clippy::too_many_arguments)]
 fn bus_menu(
     menu: Menu,
@@ -671,16 +691,20 @@ fn bus_menu(
     let mono_items = channels.iter().fold(SubMenu::default(), |sub, &channel| {
         sub.item(item(t!("routing.channel", channel = channel), mono == Some(channel), set_mono, channel))
     });
-    let menu = menu
-        .accessibility_label(t!("routing.bus_menu", name = name))
-        .item(item(t!("routing.clear"), silent, |draft, initial, bus, _| clear(draft, initial, bus), 0))
-        .submenu_of(MenuItem::new(t!("routing.mono")).inset(), mono_items)
-        .separator()
-        .heading(t!("routing.stereo"));
-    channels.as_chunks::<2>().0.iter().fold(menu, |menu, both| {
+    let pairs = channels.as_chunks::<2>().0;
+    let stereo_items = pairs.iter().fold(SubMenu::default(), |sub, both| {
         let label = t!("routing.pair", first = both[0], second = both[1]);
-        menu.item(item(label, pair == Some(both[0]), set_pair, both[0]))
-    })
+        sub.item(item(label, pair == Some(both[0]), set_pair, both[0]))
+    });
+    // What is chosen shows without opening the submenu.
+    let mono_now = mono.map(|channel| channel.to_string()).unwrap_or_default();
+    let pair_now = pair.map(|first| format!("{first}/{}", first + 1)).unwrap_or_default();
+    let trigger =
+        |label: String, now: String, none: bool| MenuItem::new(label).item_look().hint(now).disabled(none);
+    menu.accessibility_label(t!("routing.bus_menu", name = name))
+        .item(item(t!("routing.clear"), silent, |draft, initial, bus, _| clear(draft, initial, bus), 0))
+        .submenu_of(trigger(t!("routing.mono"), mono_now, channels.is_empty()), mono_items)
+        .submenu_of(trigger(t!("routing.stereo"), pair_now, pairs.is_empty()), stereo_items)
 }
 
 /// The crosspoint of `line` and column `at`: a box, empty while off; on, it is filled and has a check for 0 dB, else its
@@ -761,14 +785,14 @@ fn cell(
         .p(px(2.0))
         .cursor_pointer()
         .group("crosspoint")
-        // The focus is the matrix's, not the crosspoint's.
+        // No focus, neither for the crosspoint nor for the matrix; a field being typed into is done.
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
                 window.prevent_default();
                 this.fields.routing.matrix.cursor = (line, at);
-                window.focus(&this.fields.routing.matrix.focus, cx);
                 cx.notify();
+                window.defer(cx, commit_typing);
             }),
         )
         .on_mouse_down(

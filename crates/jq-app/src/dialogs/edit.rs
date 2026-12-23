@@ -73,6 +73,17 @@ pub fn send_edit<V: EventEmitter<DismissEvent>>(
     saved: fn(&mut V),
     cx: &mut Context<V>,
 ) {
+    send_edit_then(store, op, saved, |_, _| {}, cx);
+}
+
+/// A [`send_edit`] that goes on with `then` once it is done, the dialog closed and the show as edited has arrived.
+pub fn send_edit_then<V: EventEmitter<DismissEvent>>(
+    store: &Entity<Store>,
+    op: EditOp,
+    saved: fn(&mut V),
+    then: impl FnOnce(&mut Store, &mut Context<Store>) + 'static,
+    cx: &mut Context<V>,
+) {
     let answer = store.read(cx).request(|reply| Request::Edit(Box::new(op), reply), cx);
     let store = store.clone();
     cx.spawn(async move |this, cx| {
@@ -80,7 +91,10 @@ pub fn send_edit<V: EventEmitter<DismissEvent>>(
         let _ = this.update(cx, |this, cx| {
             saved(this);
             match result {
-                Some(Ok(_)) => cx.emit(DismissEvent),
+                Some(Ok(revision)) => {
+                    cx.emit(DismissEvent);
+                    store.update(cx, |store, cx| store.when_shown(revision, then, cx));
+                }
                 Some(Err(e)) => store.update(cx, |store, cx| store.fail(e, cx)),
                 None => {}
             }

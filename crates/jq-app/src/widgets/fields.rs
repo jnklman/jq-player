@@ -403,6 +403,9 @@ impl RenderOnce for TextBox {
                 .w_full()
                 .rounded(radius::LG)
                 .px(space(2.5))
+                // The text is centred anyway; with the input's own padding a low box would grow to hold it.
+                .py_0()
+                .min_h_0()
                 .bg(rgb(color::BACKGROUND))
                 .text_size(text::SM.size);
             input.style().refine(&inner);
@@ -1158,14 +1161,30 @@ impl Render for NumberField {
             // Gone, the arrow would never hear that it was let go.
             self.release();
         }
-        let arrows = shows_arrows
-            .then(|| div().flex().flex_col().child(self.arrow(1.0, cx)).child(self.arrow(-1.0, cx)));
-        let unit = self.unit.clone().filter(|_| !shows_arrows).map(|unit| {
-            div().pr(space(0.5)).text(text::XS).text_color(rgb(color::DIM)).whitespace_nowrap().child(unit)
+        // They lie over the unit, which keeps its width: the number stays where it is.
+        let arrows = shows_arrows.then(|| {
+            let arrows = div().flex().flex_col().child(self.arrow(1.0, cx)).child(self.arrow(-1.0, cx));
+            let over = div().flex().items_center().justify_center();
+            over.when(self.unit.is_some(), |this| this.absolute().inset_0()).child(arrows)
+        });
+        let unit = self.unit.clone().map(|unit| {
+            div()
+                .pr(space(0.5))
+                .text(text::XS)
+                .text_color(rgb(color::DIM))
+                .whitespace_nowrap()
+                .when(shows_arrows, |this| this.invisible())
+                .child(unit)
         });
         // A `space(1)` gap after the text, then the cell of the unit and the arrows, centred.
-        let suffix =
-            div().flex().flex_none().items_center().justify_center().min_w(space(4.0)).ml(space(1.0));
+        let suffix = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .min_w(space(4.0))
+            .ml(space(1.0));
         div()
             .id("number-field")
             .key_context(NUMBER_FIELD)
@@ -1204,7 +1223,7 @@ impl Render for NumberField {
                         }
                     })
                     .when(self.mono && self.unit.is_none(), |this| this.mono().text(text::XS))
-                    .suffix(suffix.children(arrows).children(unit)),
+                    .suffix(suffix.children(unit).children(arrows)),
             )
             .test_support()
     }
@@ -1244,6 +1263,60 @@ mod tests {
                 .p(px(20.0))
                 .child(checkbox("box", true, false, "Box", |_, _, _| {}))
                 .child(super::super::outline("after", true).child("B"))
+        }
+    }
+
+    /// The arrows take the unit's place without moving the number.
+    #[gpui_kit::test]
+    fn the_number_stays_where_it_is_when_the_arrows_come(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        for unit in ["dB", "s", "semitones"] {
+            let window = cx.add_window(|window, cx| {
+                let mut field = NumberField::new("Level", NumberSpec::default(), window, cx);
+                field.configure(NumberSpec::default(), Some(unit.into()), "".into(), window, cx);
+                field.show(Some(-12.5), false, window, cx);
+                field
+            });
+            let mut number = |focus: bool| {
+                if focus {
+                    window.update(cx, |field, window, cx| field.focus(window, cx)).unwrap();
+                }
+                for _ in 0..2 {
+                    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+                    cx.run_until_parked();
+                }
+                window
+                    .update(cx, |field, window, cx| {
+                        assert_eq!(field.input.focus_handle(cx).is_focused(window), focus);
+                        field.input.read(cx).range_to_bounds(&(0..1)).unwrap()
+                    })
+                    .unwrap()
+            };
+            let before = number(false);
+            assert_eq!(number(true), before, "{unit}");
+        }
+    }
+
+    /// A box is as high as it is told to be, however low.
+    #[gpui_kit::test]
+    fn a_low_field_keeps_its_height(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        for height in [20.0, 26.0, 28.0, 32.0] {
+            let window = cx.add_window(|window, cx| {
+                let mut field = NumberField::new("Level", NumberSpec::default(), window, cx);
+                field.set_height(px(height));
+                field
+            });
+            let input = window.update(cx, |field, _, _| ("input", field.input.entity_id())).unwrap();
+            let drawn = cx
+                .update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    window.find(input).bounds().size.height
+                })
+                .unwrap();
+            assert_eq!(drawn, px(height));
         }
     }
 

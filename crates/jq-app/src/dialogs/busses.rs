@@ -1,8 +1,8 @@
 //! The show's busses ([`RowsDialog`], `EditOp::SetBusses`). A row per bus with its name; its order is that of the mixer
 //! and of the settings' matrix. The main bus can be moved but stays (its remove button is disabled, with a tooltip
 //! saying so); "+ Bus" adds "Bus n", up to [`MAX_BUSSES`]. Every bus needs a name and keeps its level, which is not shown;
-//! removing one still used by cues is refused by the backend (a notice) and the dialog stays. A button leads on to the
-//! settings, where the busses get their channels.
+//! removing one still used by cues is refused by the backend (a notice) and the dialog stays. A button applies the
+//! changes and leads on to the settings, where the busses get their channels.
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -96,7 +96,6 @@ impl DraftRow for BusRow {
             id: "bus-routing",
             label: t!("busses.routing"),
             tip: t!("busses.routing_tip"),
-            unsaved_tip: t!("busses.routing_unsaved"),
             to: DialogKind::Settings(Some(SettingsTab::Routing)),
         })
     }
@@ -301,44 +300,83 @@ mod tests {
             .unwrap();
     }
 
-    /// The button to the channels closes the dialog and opens the settings there, but not over changes not applied.
+    /// The button to the channels closes the dialog and opens the settings there. Changes are applied first; the settings
+    /// wait for the show to have them, and nothing happens while a bus has no name or when the edit is refused.
     #[gpui_kit::test]
     fn leads_on_to_the_channels(cx: &mut TestAppContext) {
-        let (window, _rx) = dialog(cx, vec![main_bus()], false);
-        let opened = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use jq_backend::error::{AppError, Error};
+
+        #[derive(Debug, PartialEq)]
+        enum Seen {
+            Closed,
+            Opened,
+        }
+
+        let (window, rx) = dialog(cx, vec![main_bus()], false);
+        let seen = Rc::new(RefCell::new(Vec::new()));
         let (store, view) = window.update(cx, |dialog, _, cx| (dialog.store.clone(), cx.entity())).unwrap();
-        let (seen, closed) = (opened.clone(), opened.clone());
+        let (opened, closed) = (seen.clone(), seen.clone());
         let _subscriptions = cx.update(|cx| {
             (
                 cx.subscribe(&store, move |_, event: &StoreEvent, _| {
-                    let settings = DialogKind::Settings(Some(SettingsTab::Routing));
-                    assert_eq!(*event, StoreEvent::OpenDialog(settings));
-                    seen.set((seen.get().0, seen.get().1 + 1));
+                    if let StoreEvent::OpenDialog(kind) = event {
+                        assert_eq!(*kind, DialogKind::Settings(Some(SettingsTab::Routing)));
+                        opened.borrow_mut().push(Seen::Opened);
+                    }
                 }),
                 cx.subscribe(&view, move |_, _: &gpui_kit::DismissEvent, _| {
-                    assert_eq!(closed.get().1, 0, "closed first");
-                    closed.set((closed.get().0 + 1, 0));
+                    closed.borrow_mut().push(Seen::Closed);
                 }),
             )
         });
-        window.update(cx, |dialog, window, cx| dialog.add(window, cx)).unwrap();
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click("bus-routing", cx);
-        })
-        .unwrap();
-        assert_eq!(opened.get(), (0, 0));
-        window
-            .update(cx, |dialog, _, cx| {
-                let added = dialog.rows[1].id.clone();
-                dialog.remove(&added, cx);
+        // Clicks the button and answers the edit it sends, if any: the busses sent.
+        let go_on = |cx: &mut TestAppContext, answer: Result<u64, Error>| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("bus-routing", cx);
             })
             .unwrap();
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click("bus-routing", cx);
-        })
-        .unwrap();
-        assert_eq!(opened.get(), (1, 1));
+            let sent = rx.try_iter().find_map(|request| match request {
+                Request::Edit(op, reply) => {
+                    let EditOp::SetBusses { busses } = *op else { panic!("another edit") };
+                    let _ = reply.send(answer.clone());
+                    Some(busses.len())
+                }
+                _ => None,
+            });
+            cx.run_until_parked();
+            sent
+        };
+        let name = |cx: &mut TestAppContext, name: &'static str| {
+            window
+                .update(cx, |dialog, window, cx| {
+                    dialog.rows[1].name.update(cx, |field, cx| field.set_value(name, window, cx));
+                })
+                .unwrap();
+        };
+        // Nothing changed.
+        assert_eq!(go_on(cx, Ok(0)), None);
+        assert_eq!(seen.take(), [Seen::Closed, Seen::Opened]);
+        // No name.
+        window.update(cx, |dialog, window, cx| dialog.add(window, cx)).unwrap();
+        name(cx, " ");
+        assert_eq!(go_on(cx, Ok(0)), None);
+        assert_eq!(seen.take(), []);
+        // Refused.
+        name(cx, "Foyer");
+        assert_eq!(go_on(cx, Err(Error::from(AppError::NoShow))), Some(2));
+        assert_eq!(seen.take(), []);
+        // Applied, but the show with it is still on its way.
+        assert_eq!(go_on(cx, Ok(1)), Some(2));
+        assert_eq!(seen.take(), [Seen::Closed]);
+        store.update(cx, |store, cx| {
+            let mut show = ShowModel::new(store.show.as_ref().unwrap().view.clone());
+            show.revision = 1;
+            store.set_show(Some(show), cx);
+        });
+        assert_eq!(seen.take(), [Seen::Opened]);
     }
 }

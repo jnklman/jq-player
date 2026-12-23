@@ -15,7 +15,7 @@ use jq_backend::session::EditOp;
 use jq_show::Show;
 
 use super::DialogKind;
-use super::edit::{Draft, edit_footer, leave, send_edit};
+use super::edit::{Draft, after_typing, edit_footer, leave, send_edit, send_edit_then};
 use crate::assets::Icon;
 use crate::store::Store;
 use crate::theme::{radius, space};
@@ -41,13 +41,12 @@ pub struct Look {
     pub invalid_tip: String,
 }
 
-/// The button beside "+ …" that closes the dialog and opens another one, which only knows what is applied: disabled
-/// while something is not.
+/// The button beside "+ …" that closes the dialog and opens another one, which only knows what is applied: so it applies
+/// the draft first, and is disabled only while that can't be done.
 pub struct Onward {
     pub id: &'static str,
     pub label: String,
     pub tip: String,
-    pub unsaved_tip: String,
     pub to: DialogKind,
 }
 
@@ -200,10 +199,21 @@ impl<R: DraftRow> RowsDialog<R> {
         cx.notify();
     }
 
-    /// Closes the dialog and opens the one that goes on from here.
+    /// Applies what was changed, closes the dialog and opens the one that goes on from here. Refused, the dialog stays;
+    /// in show mode, where nothing can be applied, the draft is dropped as on closing ([`leave`]).
     fn go_on(&mut self, to: DialogKind, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-        self.store.update(cx, |store, cx| store.open_dialog(to, cx));
+        let draft = self.draft(cx);
+        if !can_go_on(draft) {
+            return;
+        }
+        if !draft.dirty || draft.locked {
+            cx.emit(DismissEvent);
+            self.store.update(cx, |store, cx| store.open_dialog(to, cx));
+        } else if let Some(items) = self.items(cx) {
+            self.saving = true;
+            let open = move |store: &mut Store, cx: &mut Context<Store>| store.open_dialog(to, cx);
+            send_edit_then(&self.store, R::edit(items), |this: &mut Self| this.saving = false, open, cx);
+        }
     }
 
     fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -261,14 +271,17 @@ impl<R: DraftRow> RowsDialog<R> {
             div().id("add-wrap").flex().when_some(full, |this, why| this.with_tip(Tip::new(why))).child(add);
         let onward = R::onward().map(|onward| {
             let to = onward.to;
-            let button = outline(onward.id, !draft.dirty)
+            let ready = can_go_on(draft);
+            let button = outline(onward.id, ready)
                 .accessibility_label(onward.label.clone())
-                .on_click(cx.listener(move |this, _, _, cx| this.go_on(to, cx)))
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    after_typing(window, cx, move |this, _, cx| this.go_on(to, cx));
+                }))
                 .child(outline_content().child(onward.label));
             div()
                 .id("onward-wrap")
                 .flex()
-                .with_tip(Tip::new(if draft.dirty { onward.unsaved_tip } else { onward.tip }))
+                .with_tip(Tip::new(if ready || draft.valid { onward.tip } else { look.invalid_tip.clone() }))
                 .child(button)
         });
         div()
@@ -312,6 +325,11 @@ impl<R: DraftRow> RowsDialog<R> {
             .test_support()
             .into_any_element()
     }
+}
+
+/// Whether the button to the next dialog works: unless there are changes that can't be applied.
+fn can_go_on(draft: Draft) -> bool {
+    !draft.saving && (!draft.dirty || draft.locked || draft.valid)
 }
 
 /// Draws the dialog anew with each character typed into `input`.

@@ -980,10 +980,10 @@ mod tests {
         });
     }
 
-    /// A crosspoint clicked in the settings' matrix has the keys that move from it and set it, before the window's own;
-    /// Space stays GO.
+    /// The settings' matrix has the keys that move in it and set levels, before the window's own, once Tab brought the
+    /// focus there; a click does not. After a click Space stays GO.
     #[gpui_kit::test]
-    fn the_matrix_has_its_keys_after_a_click(cx: &mut TestAppContext) {
+    fn the_matrix_has_its_keys_after_tab(cx: &mut TestAppContext) {
         use dialogs::settings::SettingsTab;
         let (window, store, rx) = open(cx);
         store.update(cx, |store, cx| {
@@ -999,14 +999,28 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.click(id("matrix-0-3"), cx);
-            for key in ["left", "left", "delete", "space"] {
+            let press = |keys: &[&str], window: &mut Window, cx: &mut App| {
+                for key in keys {
+                    window.render_frame(cx);
+                    window.press(key, cx);
+                }
                 window.render_frame(cx);
-                window.press(key, cx);
-            }
-            window.render_frame(cx);
-            let off = |id| window.find(id).label().is_some_and(|label| label.ends_with(&t!("common.off")));
-            assert!(off(id("matrix-0-1")), "moved there and switched off");
-            assert!(!off(id("matrix-0-3")));
+            };
+            let off = |name, window: &mut Window| {
+                window.find(id(name)).label().is_some_and(|label| label.ends_with(&t!("common.off")))
+            };
+            press(&["left", "left", "delete", "space"], window, cx);
+            assert!(!off("matrix-0-1", window) && !off("matrix-0-3", window), "only clicked");
+            let context = dialogs::settings::matrix::CONTEXT;
+            let there = (0..80).any(|_| {
+                press(&["tab"], window, cx);
+                window.context_stack().iter().any(|on| on.contains(context))
+            });
+            assert!(there, "Tab never reached the matrix");
+            // From the crosspoint clicked last.
+            press(&["left", "left", "delete"], window, cx);
+            assert!(off("matrix-0-1", window), "moved there and switched off");
+            assert!(!off("matrix-0-3", window));
         })
         .unwrap();
         assert_eq!(requests(&rx), [format!("{:?}", Action::Go)]);
