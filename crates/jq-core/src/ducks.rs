@@ -48,6 +48,10 @@ impl Reach {
         Self { cue: cue.id, tree, scope, busses, board }
     }
 
+    pub(crate) fn cue(&self) -> CueId {
+        self.cue
+    }
+
     pub(crate) fn tree(&self) -> &HashSet<CueId> {
         &self.tree
     }

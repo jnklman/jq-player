@@ -55,7 +55,8 @@ fn quiet(rig: &mut Rig) {
     assert!(notices.is_empty(), "{notices:?}");
 }
 
-/// The keys metered since the last call, the end of a signal after its peak: cue, level in whole dB (of silence −999) and whether it is down.
+/// The keys metered since the last call, the end of a signal after its peak: cue, level in whole dB (of silence −999)
+/// and whether it is down.
 fn keys(rig: &mut Rig) -> Vec<(CueId, i32, bool)> {
     let db = |level: f32| if level > 0.0 { (20.0 * level.log10()).round() as i32 } else { -999 };
     let of_key = |m: LevelMeter| match m.of {
@@ -232,6 +233,61 @@ fn a_cue_started_as_the_ducking_one_is_stopped_is_not_ducked() {
         start(&mut rig, "2");
         rig.run(10);
         assert_eq!(levels(&rig, &["2"]), [0], "{all:?}");
+    }
+}
+
+/// What fades out for an exclusive cue ducks no longer, so that cue is at its full level from its first frame; also a
+/// playlist that was only waiting in a gap. Kept after all, it ducks again.
+#[test]
+fn what_an_exclusive_cue_fades_out_ducks_no_longer() {
+    let exclusive = || with_others(music("3"), effect(OthersAction::FadeOut, 1.0));
+    for ducker in [always("2", -12.0), speech("2")] {
+        let key = ducker.others.as_ref().unwrap().key.is_some();
+        let mut rig = Rig::new(vec![music("1"), ducker, exclusive()]);
+        start(&mut rig, "1");
+        start(&mut rig, "2");
+        rig.run(400);
+        assert_eq!(levels(&rig, &["1"]), [-12], "key: {key}");
+        start(&mut rig, "3");
+        rig.run(10);
+        assert_eq!(levels(&rig, &["3"]), [0], "key: {key}");
+        rig.run(200);
+        let id = id_of(&rig, "2");
+        rig.act(Action::KeepCue(id));
+        rig.run(500);
+        assert_eq!(levels(&rig, &["2", "3"]), [0, -12], "key: {key}");
+        quiet(&mut rig);
+    }
+
+    let mut list = playlist("2", &["len100.wav", "len5000.wav"], 0.0, false);
+    let CueKind::Playlist(p) = &mut list.kind else { unreachable!() };
+    p.gap = 1.0;
+    list.others = Some(ducks(-12.0, None));
+    let mut rig = Rig::new(vec![list, exclusive()]);
+    start(&mut rig, "2");
+    rig.run(500);
+    assert!(rig.active().is_empty(), "in its gap");
+    start(&mut rig, "3");
+    rig.run(10);
+    assert_eq!(levels(&rig, &["3"]), [0]);
+}
+
+/// A fade out by a volume cue is no exclusive cue's: the duck goes on until it is over.
+#[test]
+fn a_cue_faded_out_by_another_ducks_until_its_end() {
+    for key in [None, Some(key())] {
+        let ducker = with_others(music("2"), ducks(-12.0, key));
+        let fades = fade("3", Targets::Cues(vec![ducker.id]), VolumeAction::FadeOut, Some(1.0));
+        let mut rig = Rig::new(vec![music("1"), ducker, fades]);
+        start(&mut rig, "1");
+        start(&mut rig, "2");
+        rig.run(400);
+        start(&mut rig, "3");
+        rig.run(600);
+        assert_eq!(levels(&rig, &["1"]), [-12], "still fading; {key:?}");
+        rig.run(900);
+        assert_eq!(levels(&rig, &["1"]), [0], "{key:?}");
+        quiet(&mut rig);
     }
 }
 

@@ -9,7 +9,8 @@
 //!
 //! Left out, as too short to matter for a rehearsal: the blends of a stop, a pause and a loop's crossfade, and the
 //! latency of a stretcher. Ducking is left to the handover: a cue ducks only those of other GOs, so nothing in a
-//! fast-forward, which is one GO, ducks anything else in it. A voice handed over in the silence between two passes starts the next pass at once.
+//! fast-forward, which is one GO, ducks anything else in it. A voice handed over in the silence between two passes
+//! starts the next pass at once.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
