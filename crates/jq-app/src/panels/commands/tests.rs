@@ -6,7 +6,9 @@ use jq_backend::channel::Backend;
 use jq_backend::session::EditOp;
 use jq_core::BusState;
 use jq_core::command::{Done, Field, keys};
-use jq_show::{Bus, ControlKind, CueKind, PreviousKeyword, SoundCue, Targets, WaitCue};
+use jq_show::{
+    Bus, BusSend, ControlKind, CueKind, PreviousKeyword, SoundCue, Targets, VolumeAction, WaitCue,
+};
 
 use super::*;
 use crate::i18n::translate;
@@ -375,7 +377,13 @@ fn panel_with_busses(
         let mut view = store.show.as_ref().unwrap().view.clone();
         view.show.busses = vec![Bus::new("main", "Main"), Bus { level_db: -3.0, ..Bus::new("b", "Foyer") }];
         let previous = Targets::Previous(PreviousKeyword::Previous);
-        view.show.cues.push(cue("3", "Down", CueKind::control(ControlKind::Volume, previous)));
+        view.show.cues.push(cue("3", "Down", CueKind::control(ControlKind::Volume, previous.clone())));
+        let CueKind::Volume(mut volume) = CueKind::control(ControlKind::Volume, previous) else { panic!() };
+        for (number, action) in [("4", VolumeAction::FadeTo), ("5", VolumeAction::FadeBy)] {
+            volume.set_action(action);
+            (volume.volume_db, volume.sends) = (Some(-6.0), vec![BusSend::new("b")]);
+            view.show.cues.push(cue(number, "", CueKind::Volume(volume.clone())));
+        }
         store.show = Some(ShowModel::new(view));
         let state = |id: &str, level_db, muted| BusState { id: id.into(), level_db, muted, differs: muted };
         store.state.busses = vec![state("main", 0.0, false), state("b", -20.0, true)];
@@ -417,6 +425,12 @@ fn lines_about_busses_are_worded(cx: &mut TestAppContext) {
             "cue 3 set action fade-to and targets bus-fader 'foyer'",
             "Targets previous cue with sound → fader of bus “Foyer” · changes the show",
         ),
+        ("cue 4 set bus none", "cue 4: Bus “Foyer” → none · changes the show"),
+        ("cue 4 set volume none", "cue 4: Level −6.0\u{a0}dB → not faded · changes the show"),
+        (
+            "cue 5 add bus 'foyer' at -124",
+            "cue 5: Bus “Foyer” by 0.0\u{a0}dB → “Foyer” by −124.0\u{a0}dB · changes the show",
+        ),
     ] {
         let (status, wrong) = status(window, line, cx);
         assert!(!wrong && status.ends_with(says), "{line}: {status}");
@@ -428,6 +442,9 @@ fn lines_about_busses_are_worded(cx: &mut TestAppContext) {
         ("cue 1 remove bus 'Main' ", "A cue stays on at least one bus"),
         ("cue 1 set bus 'Main' at 13 ", "Level on a bus goes from −∞\u{a0}dB to +12.0\u{a0}dB"),
         ("cue 3 set targets bus-fader 'Main' ", "set action fade-to"),
+        ("cue 3 set bus 'Main' ", "None of the cues has this: Bus"),
+        ("cue 4 set bus none and volume none ", "The volume cue would change nothing then"),
+        ("cue 5 set bus 'Main' at 125 ", "Step on a bus goes from −124.0\u{a0}dB to +124.0\u{a0}dB"),
     ] {
         let (status, _) = status(window, line, cx);
         assert!(status.contains(says), "{line}: {status}");
@@ -462,6 +479,7 @@ fn lines_about_busses_are_worded_in_german(cx: &mut TestAppContext) {
         ("cue 3 set targets bus 'foyer'", &["alle laufenden Cues von Bus „Foyer“"]),
         ("bus 'Balkon' mute ", &["Die Show hat keinen Bus „Balkon“"]),
         ("cue 1 remove bus 'Main' ", &["Ein Cue bleibt auf mindestens einem Bus"]),
+        ("cue 5 set bus 'foyer' at 3 and volume none", &["„Foyer“ um +3,0\u{a0}dB", "→ nicht geblendet"]),
     ] {
         let (status, _) = status(window, line, cx);
         assert!(parts.iter().all(|part| status.contains(part)), "{line}: {status}");

@@ -304,7 +304,7 @@ fn wrong_lines_about_busses_are_refused() {
             Problem::Bounds { field: Field::Bus, min: jq_show::SILENCE_DB, max: BusSend::MAX_DB },
         ),
         ("cue sound remove bus 'Main' at -3", Problem::Unexpected { word: word("at") }),
-        ("cue sound set bus none", Problem::Quotes { word: word("none") }),
+        ("cue sound set bus none", Problem::LastBus),
         ("cue sound remove bus 'Main'", Problem::LastBus),
         ("cue sound remove bus 'Main' + 'Foyer'", Problem::LastBus),
         ("cue sound + list remove bus 'Foyer'", Problem::NotAmong { field: Field::Bus }),
@@ -409,6 +409,205 @@ fn the_busses_of_a_cue_are_typed_as_they_are_read() {
     assert_eq!(edit.next(&show, "cue sound set bus ").len(), 3, "the names only");
     *show.cue_mut(before.id).unwrap().kind.busses_mut().unwrap() = vec![BusSend::new("gone")];
     assert_eq!(edit.next(&show, "cue sound set bus ").len(), 3);
+}
+
+/// [`all_types`] with a volume cue `fade` that goes to −10 dB and one, `step`, that goes by 0 dB.
+fn with_fades() -> Show {
+    let mut show = all_types();
+    let mut step = numbered(&show, "fade").clone();
+    (step.id, step.number) = (CueId::new(), "step".into());
+    show.cues.push(step);
+    done(&mut show, "cue fade set volume -10").unwrap();
+    done(&mut show, "cue step set action fade-by").unwrap();
+    show
+}
+
+fn volume_cue<'a>(show: &'a Show, number: &str) -> &'a jq_show::VolumeCue {
+    let CueKind::Volume(volume) = &numbered(show, number).kind else { panic!("{number}") };
+    volume
+}
+
+/// The sends a volume cue fades, and whether it fades the level of its targets.
+fn fades(show: &Show, number: &str) -> (Vec<(String, f64)>, bool) {
+    let volume = volume_cue(show, number);
+    let sends = volume.faded_sends().iter().map(|send| (send.bus.clone(), send.level_db));
+    (sends.collect(), volume.fades_level())
+}
+
+/// A volume cue has the sends it fades as `bus`, at levels or by steps as it goes, and its targets' level as `volume`.
+#[test]
+fn volume_cues_fade_sends() {
+    let mut show = with_fades();
+    let silence = jq_show::SILENCE_DB;
+    for (line, sends, level) in [
+        ("cue fade add bus 'Foyer' at -6", &[("o2", -6.0)][..], true),
+        ("cue fade add bus 'Foyer' + 'Main' at -inf", &[("o2", -6.0), ("main", silence)], true),
+        ("cue fade add bus 'Foyer' at -3", &[("o2", -3.0), ("main", silence)], true),
+        ("cue fade remove bus 'Main'", &[("o2", -3.0)], true),
+        ("cue fade set volume none", &[("o2", -3.0)], false),
+        ("cue fade set bus 'Main' + 'Foyer' at 12", &[("main", 0.0), ("o2", 12.0)], false),
+        ("cue fade set volume -inf", &[("main", 0.0), ("o2", 12.0)], true),
+        ("cue fade set bus none", &[], true),
+        // Whichever comes first in the line.
+        ("cue fade set bus 'Foyer' at -10 and volume none", &[("o2", -10.0)], false),
+        ("cue fade set bus none and volume -6", &[], true),
+        ("cue fade set volume none and duration 3 and bus 'Foyer' at -900", &[("o2", silence)], false),
+        ("cue fade set volume -6 and bus none", &[], true),
+        ("cue step set bus 'Foyer' at 100 + 'Main' at -124", &[("o2", 100.0), ("main", -124.0)], true),
+        ("cue step set volume none", &[("o2", 100.0), ("main", -124.0)], false),
+        ("cue step set volume by 3", &[("o2", 100.0), ("main", -124.0)], true),
+        ("cue step add bus 'Main' at 3", &[("o2", 100.0), ("main", 3.0)], true),
+        // A level is no step: they start again, unless the line says to which level.
+        ("cue step set action fade-to", &[("o2", silence), ("main", silence)], true),
+        ("cue step set action fade-by and bus 'Foyer' at 20", &[("o2", 20.0)], true),
+        ("cue step set bus 'Foyer' at -10 and volume -6", &[("o2", -10.0)], true),
+        // Neither the fader of a bus nor fading out leaves any.
+        ("cue step set volume none and targets bus-fader 'Main'", &[], false),
+        ("cue step set targets all and bus 'Main' and volume none", &[("main", 0.0)], false),
+        ("cue step set action fade-out", &[], true),
+        ("cue step set action fade-to and bus 'Foyer' at -10 and volume none", &[("o2", -10.0)], false),
+    ] {
+        done(&mut show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        let number = line.split(' ').nth(1).unwrap();
+        let sends = sends.iter().map(|(bus, db)| ((*bus).to_owned(), *db)).collect();
+        assert_eq!(fades(&show, number), (sends, level), "{line}");
+    }
+    let mut volume = volume_cue(&show, "step").clone();
+    assert_eq!(volume.action, jq_show::VolumeAction::FadeTo);
+    // From the level it had.
+    volume.volume_db = Some(-20.0);
+    show.cues.last_mut().unwrap().kind = CueKind::Volume(volume);
+    done(&mut show, "cue step set volume by 5").unwrap();
+    assert_eq!((volume_cue(&show, "step").volume_db, fades(&show, "step").1), (Some(-15.0), true));
+}
+
+/// What it fades is read as it is typed, and is the same when it is set to that.
+#[test]
+fn what_a_volume_cue_fades_is_read_as_it_is_typed() {
+    let mut show = with_fades();
+    let none = Some(Given::Word("none"));
+    let read =
+        |show: &Show, cue: &str| [Field::Volume, Field::Bus].map(|f| now(f, numbered(show, cue), show));
+    assert_eq!(read(&show, "fade"), [Some(Given::Number(-10.0)), none.clone()]);
+    assert_eq!(read(&show, "step"), [Some(Given::Step(0.0)), none.clone()]);
+    let edit = editing();
+    for (cue, typed) in
+        [("fade", "\"Main\" at -4.25 + \"Foyer\" at -inf"), ("step", "\"Main\" at -121 + \"Foyer\" at 20")]
+    {
+        done(&mut show, &format!("cue {cue} set bus {typed} and volume none")).unwrap();
+        assert_eq!(read(&show, cue)[0], none);
+        let Some(Given::Sends(sends)) = &read(&show, cue)[1] else { panic!("{cue}") };
+        assert!(sends.len() == 2 && sends.iter().all(|send| send.step == (cue == "step")), "{cue}");
+        let line = format!("cue {cue} set bus ");
+        assert_eq!(edit.next(&show, &line), ["\"Main\"", "\"Foyer\"", typed], "none would leave nothing");
+        let before = numbered(&show, cue).clone();
+        done(&mut show, &format!("{line}{typed} and volume none")).unwrap();
+        assert_eq!(numbered(&show, cue), &before);
+        for (field, to) in [Field::Volume, Field::Bus].into_iter().zip(read(&show, cue)) {
+            let after = Setting { field, to: to.unwrap() }.on(&before, &show, &|_, _| None);
+            assert_eq!(after.as_ref(), Some(&before), "{field:?} of {cue}");
+        }
+    }
+}
+
+/// A volume cue keeps something to fade, within what it can, and has no sends where it fades out or moves a fader.
+#[test]
+fn volume_cues_refuse_what_they_cannot_fade() {
+    let mut show = with_fades();
+    let step = jq_show::VolumeCue::STEP_DB;
+    let by_step = Problem::Bounds { field: Field::Bus, min: -step, max: step };
+    let to_level = Problem::Bounds { field: Field::Bus, min: jq_show::SILENCE_DB, max: BusSend::MAX_DB };
+    let wrong = |show: &Show, line: &str| with_scene().check(show, line).expect_err(line);
+    for (line, problem) in [
+        ("cue fade set volume none", Problem::FadesNothing),
+        ("cue fade set volume none and duration 3", Problem::FadesNothing),
+        ("cue fade set bus none and volume none", Problem::FadesNothing),
+        ("cue fade remove bus 'Main'", Problem::NotAmong { field: Field::Bus }),
+        ("cue fade set bus 'Main' at 12.5", to_level.clone()),
+        ("cue fade add bus 'Main' at 13", to_level.clone()),
+        ("cue sound + fade set bus 'Main' at 13", to_level),
+        ("cue step add bus 'Main' at 125", by_step.clone()),
+        ("cue step set bus 'Main' at -125", by_step.clone()),
+        ("cue step set bus 'Main' at -inf", by_step),
+        ("cue fade add bus 'Foyr'", Problem::NoBus { name: "Foyr".into() }),
+        ("cue sound set volume none", Problem::CannotBe { field: Field::Volume }),
+        ("cue fade set action fade-out and bus 'Main'", Problem::NoneHas { field: Field::Bus }),
+        ("cue fade set targets bus-fader 'Main' and bus 'Main'", Problem::NoneHas { field: Field::Bus }),
+        ("cue fade set action fade-out and volume none", Problem::CannotBe { field: Field::Volume }),
+        ("cue fade set targets bus-fader 'Main' and volume none", Problem::CannotBe { field: Field::Volume }),
+    ] {
+        assert_eq!(wrong(&show, line), problem, "{line}");
+    }
+    done(&mut show, "cue fade + step set bus 'Main' + 'Foyer' and volume none").unwrap();
+    for line in ["cue fade set bus none", "cue fade + step remove bus 'Main' + 'Foyer'"] {
+        assert_eq!(wrong(&show, line), Problem::FadesNothing, "{line}");
+    }
+    done(&mut show, "cue fade remove bus 'Main'").unwrap();
+    assert_eq!(wrong(&show, "cue fade remove bus 'Foyer'"), Problem::FadesNothing);
+    assert_eq!(wrong(&show, "cue sound + fade remove bus 'Main' + 'Foyer'"), Problem::LastBus);
+    let parsed = parse("bus 'Main' set volume none").unwrap();
+    assert!(parsed.is_err(), "a bus has a level");
+}
+
+/// Of several cues each takes a send as what it has: a sound goes there, a volume cue fades to it or by it. Those that
+/// cannot have it are left out, and a group has no busses.
+#[test]
+fn sounds_and_volume_cues_take_sends_together() {
+    let mut show = with_fades();
+    let id = |show: &Show, number: &str| numbered(show, number).id;
+    let foyer = |db: f64| vec![("o2".to_owned(), db)];
+    let plan = done(&mut show, "cue sound + fade + step + wait set bus 'Foyer' at -6").unwrap();
+    assert_eq!(plan.changes[0].skipped, [id(&show, "wait")]);
+    assert_eq!(plan.changes[0].to, Some(Given::Unset), "a step is no level");
+    assert_eq!(numbered(&show, "sound").kind.busses().unwrap()[0].level_db, -6.0);
+    assert_eq!((fades(&show, "fade"), fades(&show, "step")), ((foyer(-6.0), true), (foyer(-6.0), true)));
+    let plan = done(&mut show, "cue sound + fade + step set bus 'Foyer' at 20").unwrap();
+    assert_eq!((plan.cues, fades(&show, "step").0), (vec![id(&show, "step")], foyer(20.0)));
+    let plan = done(&mut show, "cue sound + fade set volume none").unwrap();
+    assert_eq!(plan.changes[0].skipped, [id(&show, "sound")]);
+    let plan = done(&mut show, "cue fade + step remove bus 'Foyer'").unwrap();
+    assert_eq!(plan.changes[0].skipped, [id(&show, "fade")], "it has nothing else");
+    let plan = done(&mut show, "cue group + fade set bus 'Foyer' at -1").unwrap();
+    assert_eq!(
+        (plan.changes[0].skipped.clone(), fades(&show, "fade").0),
+        (vec![id(&show, "group")], foyer(-1.0))
+    );
+}
+
+/// `none`, `-inf` and `bus` are suggested where the cue can have them.
+#[test]
+fn sends_of_volume_cues_are_suggested() {
+    let mut show = with_fades();
+    done(&mut show, "cue step add bus 'Main' at 3").unwrap();
+    for (line, words) in [
+        ("cue fade set volume ", &["by", "-inf"][..]),
+        ("cue step set volume ", &["none", "by", "-inf"]),
+        ("cue fade + step set volume ", &["none", "by", "-inf"]),
+        ("cue sound set volume ", &["by", "-inf"]),
+        ("cue list item 1 set volume ", &["none", "by"]),
+        ("bus 'Main' set volume ", &["by", "-inf"]),
+        ("cue fade set bus ", &["\"Main\"", "\"Foyer\"", "none"]),
+        ("cue step set bus ", &["\"Main\"", "\"Foyer\"", "\"Main\" at 3", "none"]),
+        ("cue fade set b", &["bus"]),
+        ("cue fade set action fade-out and b", &[]),
+        ("cue fade set targets bus-fader 'Main' and b", &[]),
+        ("cue fade set bus 'Main' at ", &["-inf"]),
+        ("cue step set bus 'Main' at ", &[]),
+        ("cue fade set bus 'Main' and volume ", &["none", "by", "-inf"]),
+        ("cue step remove bus ", &["\"Main\"", "\"Foyer\""]),
+    ] {
+        assert_eq!(editing().next(&show, line), *words, "{line}");
+    }
+    for (line, offered) in [
+        ("cue 5 set bus Foyer by -3", &["cue 5 set bus \"Foyer\" at -3"][..]),
+        ("cue 5 add bus 'Main' by 3 and volume none", &[]),
+        ("cue 5 set bus 'Main' by 3 and volume none", &["cue 5 set bus 'Main' at 3 and volume none"]),
+        ("cue 5 bus none", &["cue 5 set bus none"]),
+        ("cue 5 set send Great hall at -3", &["cue 5 set bus \"Great hall\" at -3"]),
+        ("cue 5 add sends 'Main'", &["cue 5 add bus 'Main'"]),
+    ] {
+        assert_eq!(corrections(line), *offered, "{line}");
+    }
 }
 
 /// Whoever types the old word is offered the new one.
@@ -1311,7 +1510,12 @@ fn properties_are_set_and_read_back() {
     let word = Given::Word;
     let named = |id: &str, name: &str| Given::Named { id: id.into(), name: name.into() };
     let fader = Given::Fader { id: "o2".into(), name: "Foyer".into() };
-    let send = |id: &str, name: &str, db| SendTo { id: id.into(), name: name.into(), level_db: Some(db) };
+    let send = |id: &str, name: &str, db| SendTo {
+        id: id.into(),
+        name: name.into(),
+        level_db: Some(db),
+        step: false,
+    };
     let sends = |foyer: f64| Given::Sends(vec![send("main", "Main", 0.0), send("o2", "Foyer", foyer)]);
     let text = |text: &str| Given::Text(text.into());
     let texts = |texts: &[&str]| Given::Texts(texts.iter().map(|text| (*text).to_owned()).collect());

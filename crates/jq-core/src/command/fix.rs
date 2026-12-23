@@ -25,6 +25,8 @@ const FIELDS: &[(&str, Field)] = &[
     ("colour", Field::Color),
     ("output", Field::Bus),
     ("busses", Field::Bus),
+    ("send", Field::Bus),
+    ("sends", Field::Bus),
 ];
 
 /// Other words for what is done to cues, hyphens left out, and how it is typed.
@@ -69,9 +71,9 @@ fn renamed<'a>(words: &[&'a str]) -> Option<Vec<&'a str>> {
 }
 
 /// The words of `line` with the names of busses in quotes: what follows `bus` or `bus-fader`, and `+` after such a name,
-/// up to a word that can come after it.
+/// up to a word that can come after it. The step of a send is typed with `at` too, not with `by`.
 fn busses_quoted(words: &[&str]) -> String {
-    const AFTER: &[&str] = &["at", "and", "live", "mute", "reset", "set", "+"];
+    const AFTER: &[&str] = &["at", "by", "and", "live", "mute", "reset", "set", "+"];
     let mut line: Vec<String> = Vec::new();
     let mut rest = words;
     let mut names = false;
@@ -82,9 +84,21 @@ fn busses_quoted(words: &[&str]) -> String {
         names = matches!(plain.as_str(), "bus" | "busfader") || names && plain != "and";
         let begins = matches!(plain.as_str(), "bus" | "busfader") || names && plain == "+";
         let end = after.iter().position(|word| AFTER.contains(&squash(word).as_str())).unwrap_or(after.len());
-        if begins && end > 0 && !after[0].starts_with(['"', '\'']) {
+        if !begins || end == 0 || end == 1 && squash(after[0]) == "none" {
+            continue;
+        }
+        if after[0].starts_with(['"', '\'']) {
+            line.push(after[0].to_owned());
+            rest = &after[1..];
+        } else {
             line.push(quoted(&after[..end].join(" ")));
             rest = &after[end..];
+        }
+        if let [by, step @ ..] = rest
+            && squash(by) == "by"
+        {
+            line.push("at".to_owned());
+            rest = step;
         }
     }
     line.join(" ")

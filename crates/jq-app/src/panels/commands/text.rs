@@ -8,7 +8,7 @@ use jq_core::command::{
 };
 use jq_core::keys::ControlAction;
 use jq_show::{
-    Bus, Cue, CueId, FadeCurve, FadeDomain, LevelLimits, Material, RATE_MAX, RATE_MIN, SILENCE_DB,
+    Bus, BusSend, Cue, CueId, FadeCurve, FadeDomain, LevelLimits, Material, RATE_MAX, RATE_MIN, SILENCE_DB,
     TRANSPOSE_MAX,
 };
 
@@ -210,7 +210,9 @@ fn value_text(field: Field, value: f64) -> String {
 fn step_text(field: Field, step: f64) -> String {
     let sign = if step < 0.0 { "\u{2212}" } else { "+" };
     match field.kind() {
-        Kind::Decibels | Kind::Semitones => value_text(field, step),
+        // However far down: no step is silence.
+        Kind::Decibels | Kind::Sends if step < 0.0 => value_text(field, -step).replacen('+', sign, 1),
+        Kind::Decibels | Kind::Sends | Kind::Semitones => value_text(field, step),
         Kind::Pan => format!("{sign}{}\u{a0}%", number(step.abs(), None)),
         Kind::Time | Kind::SignedTime => step_secs(step),
         _ => format!("{sign}{}", value_text(field, step.abs())),
@@ -286,6 +288,8 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Type, "stopwatch") => t!("control.stopwatch"),
         (F::Volume | F::Bus, "-inf") | (F::Parts, "silence") => t!("command.choice.silence"),
         (F::Parts, "x") => t!("command.choice.times"),
+        // Of an item, or of a volume cue.
+        (F::Volume, "none") => t!("command.choice.no_level"),
         (F::Pan, "left") => t!("command.choice.left"),
         (F::Pan, "center") => t!("command.choice.center"),
         (F::Pan, "right") => t!("command.choice.right"),
@@ -322,9 +326,13 @@ fn leap_text(leap: Leap) -> String {
     }
 }
 
-/// A bus a cue goes to, and its level there unless that is 0 dB or not said.
+/// A bus a cue goes to, and its level there unless that is 0 dB or not said; a step always.
 fn send_text(send: &SendTo) -> String {
     let name = t!("cue.quoted", title = send.name);
+    if send.step {
+        let step = step_text(Field::Bus, send.level_db.unwrap_or_default());
+        return t!("command.send_by", bus = name, step = step);
+    }
     match send.level_db.filter(|level| *level != 0.0) {
         Some(level) => t!("command.send", bus = name, level = value_text(Field::Bus, level)),
         None => name,
@@ -336,6 +344,7 @@ fn given_text(field: Field, given: &Given, before: &Before, show: &ShowModel) ->
     let quoted = |text: &str| t!("cue.quoted", title = text);
     let list = |texts: Vec<String>| texts.join(", ");
     Some(match given {
+        Given::Word("none") if field == Field::Volume => t!("command.not_faded"),
         Given::Word(word) => choice_text(field, word),
         Given::By("start", secs) => t!("command.follow.after_start", time = secs_text(*secs)),
         Given::By(_, secs) if *secs < 0.0 => t!("command.follow.before_end", time = secs_text(-secs)),
@@ -592,7 +601,7 @@ fn slot_text(expects: Expect) -> String {
             Kind::Number => number(),
             Kind::Text | Kind::Texts => text(),
             Kind::Name => name(),
-            Kind::Sends => format!("{} [at <dB>]", name()),
+            Kind::Sends => format!("{} [at <dB>]|none", name()),
             Kind::Pan => "-100…100".to_owned(),
             Kind::Decibels => "<dB>".to_owned(),
             Kind::Percent => "<%>".to_owned(),
@@ -713,11 +722,14 @@ pub fn failure_text(failure: &Failure, show: &ShowModel) -> String {
         Problem::NoTrigger => t!("command.no_trigger", expects = t!("command.expect.midi")),
         Problem::Bounds { field, min, max } => {
             // As they are typed.
+            let of_steps = *field == Field::Bus && *max > BusSend::MAX_DB;
             let typed = |value: f64| match field.kind() {
                 Kind::Pan => number(value, None),
+                Kind::Sends if of_steps => step_text(*field, value),
                 _ => value_text(*field, value),
             };
             let name = match field {
+                Field::Bus if of_steps => t!("command.send_step"),
                 Field::Bus => t!("command.send_level"),
                 field => field_text(*field),
             };
@@ -747,6 +759,7 @@ pub fn failure_text(failure: &Failure, show: &ShowModel) -> String {
         Problem::NoMessage => t!("command.no_message"),
         Problem::NoFader => t!("command.no_fader"),
         Problem::LastBus => t!("command.last_bus"),
+        Problem::FadesNothing => t!("command.fades_nothing"),
         Problem::NoBus { name } => t!("command.no_bus", name = name),
         Problem::NoDevice { name } => t!("command.no_device", name = name),
         Problem::NoStopwatch { name } => t!("command.no_stopwatch", name = name),

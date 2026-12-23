@@ -1,6 +1,6 @@
 //! How the values of properties are typed: each kind ([`Kind`]) one way everywhere.
 
-use jq_show::{BusSend, FadeDomain, FadeShape, Material, SILENCE_DB};
+use jq_show::{FadeDomain, FadeShape, Material, SILENCE_DB};
 
 use super::complete::quoted;
 use super::parse::{Read, Reader, Typed, Want};
@@ -163,7 +163,7 @@ impl Reader<'_> {
             self.want(Want::Value(Expect::Value(field)));
         }
         let empties = match verb {
-            Verb::Set => field.empties(),
+            Verb::Set => field.takes_none(),
             // As the playlist has it.
             Verb::Items => true,
             _ => false,
@@ -286,25 +286,20 @@ impl Reader<'_> {
         Ok(found)
     }
 
-    /// A bus's name and, unless it is taken away, at which level the cue goes there.
+    /// A bus's name and, unless it is taken away, at which level the cue goes there. Which levels fit depends on the cue.
     fn send(&mut self, field: Field, verb: Verb, expects: Expect) -> Read<SendTo> {
         let name = self.quoted(expects)?;
-        let mut send = SendTo { id: String::new(), name, level_db: None };
+        let mut send = SendTo { id: String::new(), name, level_db: None, step: false };
         if verb == Verb::Remove || !self.word("at", "at.level") {
             return Ok(send);
         }
         self.want(Want::Value(Expect::SendLevel));
         if self.choice(field, "-inf") {
-            send.level_db = Some(SILENCE_DB);
+            send.level_db = Some(f64::NEG_INFINITY);
             return Ok(send);
         }
-        let start = self.at;
         let Some((db, _)) = self.amount(Kind::Decibels.units(), number) else { return self.fail() };
-        if db > BusSend::MAX_DB {
-            self.at = start;
-            return self.wrong(Problem::Bounds { field, min: SILENCE_DB, max: BusSend::MAX_DB });
-        }
-        send.level_db = Some(db.max(SILENCE_DB));
+        send.level_db = Some(db);
         Ok(send)
     }
 
@@ -500,7 +495,7 @@ pub(super) fn parts_typed(parts: &[Material]) -> String {
 pub(super) fn sends_typed(sends: &[SendTo]) -> String {
     let send = |send: &SendTo| match send.level_db {
         None | Some(0.0) => quoted(&send.name),
-        Some(db) if db <= SILENCE_DB => format!("{} at -inf", quoted(&send.name)),
+        Some(db) if db <= SILENCE_DB && !send.step => format!("{} at -inf", quoted(&send.name)),
         Some(db) => format!("{} at {db}", quoted(&send.name)),
     };
     sends.iter().map(send).collect::<Vec<_>>().join(" + ")

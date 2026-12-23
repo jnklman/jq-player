@@ -7,7 +7,7 @@ use jq_show::{Cue, CueId, CueKind, GroupCue, Show};
 use super::grammar::{FORMS, Form, SYNTAX, TOPICS, squash};
 use super::parse::{Want, is_osc, several, tokens, walk};
 use super::pick::{Who, meant};
-use super::setting::{Field, Given, Kind, Setting, Verb, curve_word, names, now};
+use super::setting::{Field, Given, Kind, SendTo, Setting, Verb, curve_word, names, now};
 use super::value::{parts_typed, sends_typed};
 use super::{Expect, Problem, Scene, parse, unavailable};
 use crate::busses::bus_named;
@@ -89,7 +89,16 @@ fn kinds(cues: &[CueId], show: &Show) -> Vec<Cue> {
     for cue in cues.iter().filter_map(|id| show.cue(*id)) {
         let trigger = std::mem::discriminant(&cue.second_trigger);
         let own = (cue.link.is_some(), cue.preset.is_some(), show.is_root(cue.id));
-        if !seen.insert((cue.kind.type_name(), trigger, own)) {
+        let fade = match &cue.kind {
+            CueKind::Volume(volume) => Some((
+                std::mem::discriminant(&volume.action),
+                volume.can_fade_sends(),
+                volume.fades_level(),
+                volume.sends.is_empty(),
+            )),
+            _ => None,
+        };
+        if !seen.insert((cue.kind.type_name(), trigger, own, fade)) {
             continue;
         }
         kinds.push(match &cue.kind {
@@ -165,11 +174,16 @@ pub fn complete(line: &str, scene: &Scene) -> Completion {
             }
             // As what stands before in the line leaves them.
             let after = |cue: &Cue| {
-                let set =
-                    |cue: Cue, setting: &Setting| setting.on(&cue, scene.show, scene.lengths).unwrap_or(cue);
+                let set = |cue: Cue, setting: &Setting| {
+                    let setting = setting.resolved(scene).ok();
+                    setting.and_then(|setting| setting.on(&cue, scene.show, scene.lengths)).unwrap_or(cue)
+                };
                 typed.settings.iter().fold(cue.clone(), set)
             };
-            of_line = kinds.iter().map(after).collect();
+            // What an item can have does not depend on its playlist.
+            if typed.items.is_none() {
+                of_line = kinds.iter().map(after).collect();
+            }
         }
         let before = completion.suggestions.len();
         for want in walk.wants {
@@ -267,6 +281,11 @@ impl Completion {
                 let to = match word {
                     "bus" if field == Field::Targets => Given::Named { id, name },
                     "bus-fader" => Given::Fader { id, name },
+                    // No step is silence.
+                    "-inf" if field == Field::Bus => {
+                        let send = SendTo { id, name, level_db: Some(f64::NEG_INFINITY), step: false };
+                        Given::Among { add: true, those: Box::new(Given::Sends(vec![send])) }
+                    }
                     word => curve.unwrap_or(Given::Word(word)),
                 };
                 let fits =
@@ -274,8 +293,8 @@ impl Completion {
                 // Only the words of a list of them depend on the cue, and some others.
                 let depends = matches!(
                     field.kind(),
-                    Kind::Words(_) | Kind::Curve | Kind::Follow | Kind::Count | Kind::Targets
-                );
+                    Kind::Words(_) | Kind::Curve | Kind::Follow | Kind::Count | Kind::Targets | Kind::Sends
+                ) || field == Field::Volume && word == "none";
                 if !depends || cues.is_empty() || cues.iter().any(fits) {
                     self.word(word, Meaning::Choice(field, word), begun);
                 }

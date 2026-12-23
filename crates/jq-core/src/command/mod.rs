@@ -75,7 +75,7 @@ pub enum Expect {
     Mode,
     /// A bus's name.
     Bus,
-    /// At which level a cue goes to a bus.
+    /// At which level a cue goes to a bus; of a volume cue, the level there it fades to, or the step.
     SendLevel,
     /// What becomes of a bus's mute.
     Mute,
@@ -219,6 +219,8 @@ pub enum Problem {
     NoFader,
     /// It would take a cue off the only bus it goes to.
     LastBus,
+    /// It would leave a volume cue neither the level of its targets to fade nor a bus.
+    FadesNothing,
     NoBus {
         name: String,
     },

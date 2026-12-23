@@ -6224,6 +6224,24 @@ mod tests {
         assert_eq!(run(&mut session, "cue 1 add bus 'Foyer'"), Ok(false), "it keeps its level there");
         assert_eq!(run(&mut session, "cue 1 remove bus 'Main'"), Ok(true));
         assert_eq!(run(&mut session, "cue 1 remove bus 'Foyer'"), Err(command::Problem::LastBus));
+
+        // The sends a volume cue fades, with all else in the line.
+        let kind = ControlKind::Volume;
+        edit(&mut session, EditOp::AddControl { kind, index: None, targets: None, group: None }).unwrap();
+        let id = session.editor.show().cues[1].id;
+        edit(&mut session, EditOp::Renumber).unwrap();
+        let same = show(&session);
+        let line = "cue 2 set action fade-to and bus 'Foyer' at -10 and volume none";
+        assert_eq!(run(&mut session, line), Ok(true));
+        let CueKind::Volume(volume) = &session.editor.show().cue(id).unwrap().kind else { panic!() };
+        assert_eq!((volume.sends[0].level_db, volume.fades_level()), (-10.0, false));
+        assert_eq!(run(&mut session, line), Ok(false), "it is that already");
+        let after = show(&session);
+        let nothing = "cue 2 set duration 9 and bus none";
+        assert_eq!(run(&mut session, nothing), Err(command::Problem::FadesNothing));
+        assert_eq!(show(&session), after, "all or nothing");
+        run(&mut session, "undo").unwrap();
+        assert_eq!(show(&session), same, "one undo step");
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

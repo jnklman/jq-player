@@ -2,6 +2,8 @@
 //! ([`access`], which both reads and writes, so that the two cannot drift apart; [`of_item`] does the same for what an
 //! item of a playlist has of its own). How a value is typed is in `value.rs`.
 
+use std::ops::RangeInclusive;
+
 use jq_show::{
     AllKeyword, Bus, BusSend, ControlKind, Cue, CueId, CueKind, CurveRef, ExitLoop, ExitMode, FadeCurve,
     FadeCurves, FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LoopLevel, Material,
@@ -44,7 +46,7 @@ pub enum Field {
     Transpose,
     PreservePitch,
     Normalized,
-    /// The busses it goes to, each at a level.
+    /// The busses it goes to, each at a level; of a volume cue, those it fades the level of its targets to.
     Bus,
     /// Where its file begins to play, or (a start cue) its targets do.
     StartPoint,
@@ -278,6 +280,11 @@ impl Field {
         )
     }
 
+    /// Whether it can be set to `none`: what that empties, and what a volume cue can leave alone.
+    pub(super) fn takes_none(self) -> bool {
+        self.empties() || matches!(self, Self::Volume | Self::Bus)
+    }
+
     /// Whether it can be changed in show mode too: the flag, which has a command of its own.
     pub fn in_show_mode(self) -> bool {
         matches!(self, Self::Flag | Self::FlagNote)
@@ -398,7 +405,7 @@ pub enum Given {
         id: String,
         name: String,
     },
-    /// The busses a cue goes to.
+    /// The busses a cue goes to, or a volume cue fades the level to.
     Sends(Vec<SendTo>),
     /// Without a domain it is of what has none (pan, rate) or, as typed, the shape's own (`curve_of`). A drawn one
     /// or one with a `preset` is typed by the preset's name.
@@ -419,14 +426,16 @@ pub enum Given {
     Unset,
 }
 
-/// A bus a cue goes to.
+/// A bus a cue goes to, or a volume cue fades the level to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SendTo {
     /// Empty as typed; `settle` finds the bus by its name.
     pub id: String,
     pub name: String,
-    /// dB, [`SILENCE_DB`] for silence. `None`: not said, which is 0 for a bus the cue does not go to yet.
+    /// dB, [`SILENCE_DB`] for silence, as typed −∞. `None`: not said, which is 0 for a bus the cue does not have yet.
     pub level_db: Option<f64>,
+    /// The level is the step of a volume cue that goes by one. Not known as typed: that depends on the cue.
+    pub step: bool,
 }
 
 /// A property and what it is to be.
@@ -504,7 +513,7 @@ const MSC: Words<MscCommand> =
 
 impl Setting {
     /// With the bus, device or stopwatch a name means, and the cues that were typed.
-    fn resolved(&self, scene: &Scene) -> Result<Self, Problem> {
+    pub(super) fn resolved(&self, scene: &Scene) -> Result<Self, Problem> {
         let show = scene.show;
         let to = match &self.to {
             Given::Name(typed) => {
@@ -536,7 +545,7 @@ impl Setting {
             Given::Sends(sends) => {
                 let found = |send: &SendTo| {
                     let Bus { id, name, .. } = find_bus(show, &send.name)?.clone();
-                    Ok(SendTo { id, name, level_db: send.level_db })
+                    Ok(SendTo { id, name, ..send.clone() })
                 };
                 Given::Sends(sends.iter().map(found).collect::<Result<_, _>>()?)
             }
@@ -607,12 +616,28 @@ fn toggled(now: &[Option<Given>]) -> Given {
     on_off(now.peek().is_none() || !now.all(|now| *now == Given::Word("on")))
 }
 
-/// What `settings` change on `cues`, from the first to the last: a later one finds what an earlier one set.
+/// `settings` in the order in which they are done: as typed, but for a level and busses in one line. The level comes
+/// first, as it can make a volume cue one that goes to levels, which the busses then are too; `none` comes after them,
+/// as such a cue has to fade something.
+fn in_order(settings: &[Setting]) -> Vec<Setting> {
+    let mut settings = settings.to_vec();
+    let place = |field| settings.iter().position(|setting| setting.field == field);
+    if let (Some(volume), Some(bus)) = (place(Field::Volume), place(Field::Bus)) {
+        let last = settings[volume].to == Given::Word("none");
+        if (bus < volume) != last {
+            let first = settings.remove(volume.min(bus));
+            settings.insert(volume.max(bus), first);
+        }
+    }
+    settings
+}
+
+/// What `settings` change on `cues`, one after the other ([`in_order`]): a later one finds what an earlier one set.
 pub(super) fn settle(settings: &[Setting], cues: &[CueId], scene: &Scene) -> Result<Vec<Change>, Problem> {
     let show = scene.show;
     let mut states: Vec<Cue> = cues.iter().filter_map(|id| show.cue(*id)).cloned().collect();
     let mut changes = Vec::new();
-    for setting in settings {
+    for setting in in_order(settings) {
         let mut setting = setting.resolved(scene)?;
         let field = setting.field;
         let before: Vec<Option<Given>> = states.iter().map(|cue| now(field, cue, show)).collect();
@@ -649,10 +674,9 @@ pub(super) fn settle(settings: &[Setting], cues: &[CueId], scene: &Scene) -> Res
         }
         if from.is_empty() {
             return Err(match (field, &setting.to) {
-                (Field::Bus, Given::Among { add: false, those })
-                    if states.iter().any(|cue| on_any(cue, those)) =>
-                {
-                    Problem::LastBus
+                (Field::Bus, to) => bus_refused(to, &states),
+                (Field::Volume, Given::Word("none")) if states.iter().any(can_fade_sends) => {
+                    Problem::FadesNothing
                 }
                 (_, Given::Among { add: false, .. }) => Problem::NotAmong { field },
                 (Field::Targets, Given::Fader { .. }) => Problem::NoFader,
@@ -671,10 +695,44 @@ fn beyond(typed: f64, is: f64) -> bool {
     is.is_finite() && typed > is
 }
 
-/// Whether `cue` goes to any of the busses `those` names.
+/// Whether `cue` is a volume cue that can fade sends.
+fn can_fade_sends(cue: &Cue) -> bool {
+    matches!(&cue.kind, CueKind::Volume(volume) if volume.can_fade_sends())
+}
+
+/// Why the busses of none of `cues`, some of which have busses, can be `to`.
+fn bus_refused(to: &Given, cues: &[Cue]) -> Problem {
+    let field = Field::Bus;
+    let mut having = cues.iter().filter_map(|cue| Some((cue, SendRule::of(&cue.kind)?)));
+    let taken = match to {
+        Given::Among { add: false, those } => Some(&**those),
+        Given::Sends(_) | Given::Among { .. } => {
+            let range = having.next().map(|(_, rule)| rule.range);
+            return range.map_or(Problem::CannotBe { field }, |range| Problem::Bounds {
+                field,
+                min: *range.start(),
+                max: *range.end(),
+            });
+        }
+        _ => None,
+    };
+    // Those that would be left without any.
+    let mut last = having.map(|(cue, _)| cue).filter(|cue| taken.is_none_or(|those| on_any(cue, those)));
+    match last.next() {
+        None => Problem::NotAmong { field },
+        Some(cue) if !can_fade_sends(cue) || last.any(|cue| !can_fade_sends(cue)) => Problem::LastBus,
+        Some(_) => Problem::FadesNothing,
+    }
+}
+
+/// Whether `cue` goes to any of the busses `those` names, or fades the level to one.
 fn on_any(cue: &Cue, those: &Given) -> bool {
     let Given::Sends(those) = those else { return false };
-    cue.kind.busses().is_some_and(|sends| those.iter().any(|send| sends_to(sends, &send.id)))
+    let sends = match &cue.kind {
+        CueKind::Volume(volume) => volume.faded_sends(),
+        kind => kind.busses().unwrap_or_default(),
+    };
+    those.iter().any(|send| sends_to(sends, &send.id))
 }
 
 /// What the level of `bus` is, silence as it is typed.
@@ -1191,7 +1249,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         }
         Some(_) => return None,
     }
-    Some(match targets {
+    let given = match targets {
         Targets::Previous(_) => Given::Word("previous"),
         Targets::All(_) => Given::Word("all"),
         Targets::Cues(cues) if cues.is_empty() => Given::Word("none"),
@@ -1200,7 +1258,11 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         Targets::BusFader { bus_fader: bus } => {
             Given::Fader { id: bus.clone(), name: show.bus_name(bus).to_owned() }
         }
-    })
+    };
+    if let CueKind::Volume(volume) = &mut cue.kind {
+        volume.settle_sends();
+    }
+    Some(given)
 }
 
 fn action(kind: &mut CueKind, to: Option<&Given>) -> Option<Given> {
@@ -1554,23 +1616,65 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
     }
 }
 
-/// Lets a cue with these `sends` go to the busses `those` too. One it goes to already gets the level, if one was said.
-fn add_sends(sends: &mut Vec<BusSend>, those: &[SendTo]) {
-    for to in those {
-        match sends.iter_mut().find(|send| send.bus == to.id) {
-            Some(send) => send.level_db = to.level_db.unwrap_or(send.level_db),
-            None => sends.push(BusSend { bus: to.id.clone(), level_db: to.level_db.unwrap_or(0.0) }),
+/// What the sends of a cue can be.
+struct SendRule {
+    range: RangeInclusive<f64>,
+    /// They are steps, not levels.
+    step: bool,
+    /// It can be without any.
+    none: bool,
+}
+
+impl SendRule {
+    /// Of a cue that sounds, which goes to at least one bus.
+    fn of_sounds() -> Self {
+        Self { range: BusSend::RANGE, step: false, none: false }
+    }
+
+    /// Of a volume cue, which has none where it only fades the level of its targets.
+    fn of_fade(volume: &VolumeCue) -> Self {
+        let step = volume.action == VolumeAction::FadeBy;
+        Self { range: volume.send_range(), step, none: volume.fades_level() }
+    }
+
+    /// `None` for a cue that has no sends.
+    fn of(kind: &CueKind) -> Option<Self> {
+        match kind {
+            CueKind::Volume(volume) => volume.can_fade_sends().then(|| Self::of_fade(volume)),
+            kind => kind.busses().map(|_| Self::of_sounds()),
         }
+    }
+
+    /// The level that is typed as `db`, if a send can have it. Below silence there is only silence, but no such step.
+    fn level(&self, db: f64) -> Option<f64> {
+        let db = if self.step { db } else { db.max(SILENCE_DB) };
+        self.range.contains(&db).then_some(db)
     }
 }
 
-/// The busses a cue goes to, read or set; always at least one, and none twice.
-fn sends(sends: &mut Vec<BusSend>, show: &Show, to: Option<&Given>) -> Option<Given> {
+/// Adds the busses `those` to `sends`. One that is there already gets the level, if one was said.
+fn add_sends(sends: &mut Vec<BusSend>, those: &[SendTo], rule: &SendRule) -> Option<()> {
+    for to in those {
+        let level = match to.level_db {
+            Some(db) => Some(rule.level(db)?),
+            None => None,
+        };
+        match sends.iter_mut().find(|send| send.bus == to.id) {
+            Some(send) => send.level_db = level.unwrap_or(send.level_db),
+            None => sends.push(BusSend { bus: to.id.clone(), level_db: level.unwrap_or(0.0) }),
+        }
+    }
+    Some(())
+}
+
+/// The busses a cue goes to, or a volume cue fades the level to, read or set; none twice.
+fn sends(sends: &mut Vec<BusSend>, show: &Show, rule: &SendRule, to: Option<&Given>) -> Option<Given> {
     match to {
         None => {}
+        Some(Given::Word("none")) if rule.none => sends.clear(),
         Some(Given::Sends(to)) => {
             let mut new = Vec::new();
-            add_sends(&mut new, to);
+            add_sends(&mut new, to, rule)?;
             if new.is_empty() {
                 return None;
             }
@@ -1579,11 +1683,11 @@ fn sends(sends: &mut Vec<BusSend>, show: &Show, to: Option<&Given>) -> Option<Gi
         Some(Given::Among { add, those }) => {
             let Given::Sends(those) = &**those else { return None };
             if *add {
-                add_sends(sends, those);
+                add_sends(sends, those, rule)?;
             } else {
                 let mut left = sends.clone();
                 left.retain(|send| !those.iter().any(|to| to.id == send.bus));
-                if left.is_empty() || left.len() == sends.len() {
+                if left.is_empty() && !rule.none || left.len() == sends.len() {
                     return None;
                 }
                 *sends = left;
@@ -1595,8 +1699,9 @@ fn sends(sends: &mut Vec<BusSend>, show: &Show, to: Option<&Given>) -> Option<Gi
         id: send.bus.clone(),
         name: show.bus_name(&send.bus).to_owned(),
         level_db: Some(send.level_db),
+        step: rule.step,
     };
-    Some(Given::Sends(sends.iter().map(send).collect()))
+    Some(if sends.is_empty() { Given::Word("none") } else { Given::Sends(sends.iter().map(send).collect()) })
 }
 
 /// [`access`] to what only a sound cue has, `file_secs` giving the length of its file (unknown: infinite).
@@ -1614,7 +1719,7 @@ fn of_sound(
         Field::Transpose => ranged(&mut sound.speed.transpose, field, to),
         Field::FadeIn => time(&mut sound.fade_in, to),
         Field::FadeOut => time(&mut sound.fade_out, to),
-        Field::Bus => sends(&mut sound.busses, show, to),
+        Field::Bus => sends(&mut sound.busses, show, &SendRule::of_sounds(), to),
         Field::StartPoint => time(&mut sound.start, zero_for_none(to)),
         Field::EndPoint => maybe_time(&mut sound.end, to),
         Field::Loop => {
@@ -1716,7 +1821,7 @@ fn of_playlist(field: Field, playlist: &mut PlaylistCue, show: &Show, to: Option
         Field::Transpose => ranged(&mut playlist.speed.transpose, field, to),
         Field::FadeIn => time(&mut playlist.fade_in, to),
         Field::FadeOut => time(&mut playlist.fade_out, to),
-        Field::Bus => sends(&mut playlist.busses, show, to),
+        Field::Bus => sends(&mut playlist.busses, show, &SendRule::of_sounds(), to),
         Field::Loop => choice(&mut playlist.looping, PLAYLIST_LOOPS, to),
         Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => {
             fade_curves(&mut playlist.curves, field, to)
@@ -1797,11 +1902,28 @@ fn normalized<'a>(offsets: impl Iterator<Item = &'a mut Option<f64>>, to: Option
 fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>) -> Option<Given> {
     use Field as F;
     match (field, &mut *kind) {
+        (F::Bus, CueKind::Volume(c)) if c.can_fade_sends() => {
+            let rule = SendRule::of_fade(c);
+            sends(&mut c.sends, show, &rule, to)
+        }
+        // It leaves the level of its targets alone, which only one that fades a send can.
+        (F::Volume, CueKind::Volume(c))
+            if to.map_or(c.can_fade_sends() && c.keep_level, |to| *to == Given::Word("none")) =>
+        {
+            if to.is_some() && c.faded_sends().is_empty() {
+                return None;
+            }
+            c.keep_level = true;
+            Some(Given::Word("none"))
+        }
         // A cue that goes by a step: `by` is that step, a value makes it one that goes there.
         (F::Volume, CueKind::Volume(c)) if by_step(c.action == VolumeAction::FadeBy, to) => {
             let mut step = c.volume_db.unwrap_or(0.0);
             let given = own_step(&mut step, (-VolumeCue::STEP_DB, VolumeCue::STEP_DB), 1.0, to)?;
             c.volume_db = Some(step);
+            if to.is_some() {
+                c.keep_level = false;
+            }
             Some(given)
         }
         (F::Pan, CueKind::Pan(c)) if by_step(c.relative, to) => {
@@ -1828,7 +1950,8 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
             };
             let given = level(&mut db, limits, to)?;
             if to.is_some() {
-                (c.action, c.volume_db) = (VolumeAction::FadeTo, Some(db));
+                c.set_action(VolumeAction::FadeTo);
+                (c.volume_db, c.keep_level) = (Some(db), false);
             }
             Some(given)
         }
