@@ -230,10 +230,10 @@ pub enum AppError {
         max: u16,
         channels: u16,
     },
-    /// An output (`None`: the preview) on channels the device (`name`)
+    /// A bus (its name; `None`: the preview) on channels the device (`name`)
     /// lacks (`missing`, from 1): it is set to (`set`) or has `limit` channels.
     ChannelsMissing {
-        output: Option<String>,
+        bus: Option<String>,
         missing: Vec<usize>,
         name: String,
         limit: u16,

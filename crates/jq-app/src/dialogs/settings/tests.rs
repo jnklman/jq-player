@@ -3,7 +3,6 @@ use std::sync::mpsc::Receiver;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, WindowHandle};
 use jq_backend::channel::Backend;
-use jq_core::{BusSide, Route};
 
 use super::*;
 use crate::model::{ShowModel, View};
@@ -165,24 +164,20 @@ fn type_into(
     cx.update_window(window.into(), |_, window, cx| window.input(typed, cx)).unwrap();
 }
 
-/// An output's pair and the preview's are written as typed; an emptied field writes nothing. The preview's device
-/// and channel rows show with the mode that has them.
+/// The preview's pair is written as typed; an emptied field writes nothing. The preview's device and channel rows show
+/// with the mode that has them.
 #[gpui_kit::test]
-fn routes_the_outputs_and_the_preview(cx: &mut TestAppContext) {
+fn routes_the_preview(cx: &mut TestAppContext) {
     let (window, _rx) = dialog_with(cx, SettingsTab::Routing);
     let device_row = format!("setting-{}", t!("midi_fields.device"));
     let channel_row = format!("setting-{}", t!("routing.first_channel"));
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(found(window, "setting-Main"));
         assert!(!found(window, &channel_row), "no preview");
     })
     .unwrap();
-    type_into(window, cx, |dialog| dialog.fields.routing.outputs["main"].clone(), "5");
     window
-        .update(cx, |dialog, window, cx| {
-            assert_eq!(dialog.draft.pair_of("main"), Some(5));
-            dialog.fields.routing.outputs["main"].update(cx, |input, cx| input.set_value("", window, cx));
+        .update(cx, |dialog, _, cx| {
             let setup = dialog.setup.clone();
             setup.set_preview_mode(&mut dialog.draft, crate::audio_setup::PreviewMode::Main);
             cx.notify();
@@ -193,38 +188,16 @@ fn routes_the_outputs_and_the_preview(cx: &mut TestAppContext) {
         assert!(found(window, &channel_row) && !found(window, &device_row));
     })
     .unwrap();
-    window
-        .update(cx, |dialog, _, _| assert_eq!(dialog.draft.pair_of("main"), Some(5), "kept while empty"))
-        .unwrap();
     type_into(window, cx, |dialog| dialog.fields.routing.preview.clone(), "7");
-    window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.preview_channel, Some(7))).unwrap();
-}
-
-/// Routing that is no pair is shown as it is and stays, until a pair is typed.
-#[gpui_kit::test]
-fn routing_that_is_no_pair_stays_until_one_is_typed(cx: &mut TestAppContext) {
-    let (window, _rx) = dialog_with(cx, SettingsTab::Routing);
-    let mono: Vec<_> =
-        [BusSide::Left, BusSide::Right].map(|side| Route { side, channel: 1, db: -6.0 }).into();
     window
-        .update(cx, |dialog, _, cx| {
-            dialog.draft.routing.insert("main".into(), mono.clone());
-            cx.notify();
+        .update(cx, |dialog, window, cx| {
+            assert_eq!(dialog.draft.preview_channel, Some(7));
+            dialog.fields.routing.preview.update(cx, |input, cx| input.set_value("", window, cx));
         })
         .unwrap();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
     window
-        .update(cx, |dialog, _, cx| {
-            assert_eq!(dialog.draft.routes("main"), mono);
-            assert_eq!(dialog.fields.routing.outputs["main"].read(cx).value().as_ref(), "");
-        })
+        .update(cx, |dialog, _, _| assert_eq!(dialog.draft.preview_channel, Some(7), "kept while empty"))
         .unwrap();
-    type_into(window, cx, |dialog| dialog.fields.routing.outputs["main"].clone(), "3");
-    window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.pair_of("main"), Some(3))).unwrap();
 }
 
 /// The MIDI tab's description, which has a link in it, is a line as the other tabs' are, `space(1)` under the title.

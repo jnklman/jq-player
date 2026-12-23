@@ -22,6 +22,7 @@ use crate::board;
 use crate::commands;
 use crate::dialogs::DialogKind;
 use crate::dialogs::flag_note::FLAG_NOTE;
+use crate::dialogs::settings::matrix::keeps_key;
 use crate::keys::{Focused, Hotkeys, Key, Press, Situation, global_key, hotkeys};
 use crate::no_focus;
 use crate::notices::Notices;
@@ -178,7 +179,11 @@ impl WindowBase {
         // A curve being drawn keeps those that move and remove its points.
         let points = within(crate::curve::editor::PLOT_CONTEXT)
             && matches!(e.keystroke.key.as_str(), "up" | "down" | "left" | "right" | "delete" | "backspace");
-        let focused = if points || (divider && !self.pointer.get()) {
+        // The routing matrix those that move in it and set its levels.
+        let crosspoints = within(crate::dialogs::settings::matrix::CONTEXT)
+            && !(modifiers.control || modifiers.platform || modifiers.alt)
+            && keeps_key(&e.keystroke.key, show.mode() == crate::layout::Mode::Edit);
+        let focused = if points || crosspoints || (divider && !self.pointer.get()) {
             Focused::TextField
         } else {
             Focused::of(window, tabbed)

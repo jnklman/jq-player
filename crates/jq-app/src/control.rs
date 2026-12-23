@@ -75,7 +75,7 @@ pub fn target_mode_label(mode: TargetMode) -> String {
         TargetMode::Previous => t!("target_mode.previous"),
         TargetMode::Cues => t!("target_mode.cues"),
         TargetMode::All => t!("target_mode.all"),
-        TargetMode::Bus => t!("target_mode.output"),
+        TargetMode::Bus => t!("target_mode.bus"),
     }
 }
 

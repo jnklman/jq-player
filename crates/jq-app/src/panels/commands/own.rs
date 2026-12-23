@@ -98,7 +98,7 @@ pub fn run(ui: Ui, cues: &[CueId], store: &Entity<Store>, window: &mut Window, c
         Ui::Groups(open) => store.update(cx, |store, cx| store.open_all(open, cx)),
         Ui::Find => store.update(cx, |_, cx| cx.emit(StoreEvent::Find)),
         Ui::Settings => dialog(DialogKind::Settings(None), cx),
-        Ui::Outputs => dialog(DialogKind::Outputs, cx),
+        Ui::Outputs => dialog(DialogKind::Busses, cx),
         Ui::Devices => dialog(DialogKind::Devices, cx),
         Ui::Stopwatches => dialog(DialogKind::Stopwatches, cx),
         Ui::New => in_main(Key::NewShow, cx),

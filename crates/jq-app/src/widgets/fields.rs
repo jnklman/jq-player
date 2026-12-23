@@ -509,6 +509,11 @@ fn address_typeable(text_: &str) -> bool {
     })
 }
 
+/// A field for a level in dB: only what can become a number of either sign can be typed into `state`.
+pub fn decibels_only(state: InputState) -> InputState {
+    state.validate(|text_, _| typeable(text_, &NumberSpec::default()))
+}
+
 /// The placeholder of `input` as of now: set when drawing rather than when the input is made, it follows the language.
 /// It says what the empty field stands for ("off", "mixed", another language's text), never an example; what a field
 /// takes belongs in a [`hint`]. Only a search field, which has no label, names itself there.

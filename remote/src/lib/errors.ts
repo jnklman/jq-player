@@ -202,7 +202,7 @@ function commandErrorText(e: CommandError): string {
       return t('error.device_too_few_channels', { name: deviceName(e.name), max: e.max, channels: e.channels });
     case 'channels_missing': {
       const params = {
-        output: e.output ?? t('notice.preview'),
+        user: e.bus === null ? t('notice.preview') : t('error.bus_named', { bus: e.bus }),
         count: e.missing.length,
         list: e.missing.join('/'),
         name: deviceName(e.name),

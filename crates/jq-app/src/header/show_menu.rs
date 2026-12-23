@@ -1,9 +1,9 @@
 //! The popover under the show's name: settings of the open show. Its name (renamed with Enter or the check button) and
-//! folder, the show-mode lock; the setup rows (outputs, devices, stopwatches with their counts); what a starting cue
+//! folder, the show-mode lock; the setup rows (busses, devices, stopwatches with their counts); what a starting cue
 //! does to the others; how cue numbers read; the level limits; normalization; tidying the media folder. Every change is
 //! an edit of the show, sent at once; show mode locks all but the lock.
 //!
-//! The setup rows open their dialogs (outputs, devices, stopwatches); "clean up media folder" and new level limits that
+//! The setup rows open their dialogs (busses, devices, stopwatches); "clean up media folder" and new level limits that
 //! would change cues ask first ([`crate::dialogs::question`]).
 
 use crate::widgets::Button;
@@ -339,14 +339,14 @@ impl Render for ShowMenu {
                     .mx(space(-2.0))
                     .child(
                         Self::row(
-                            "outputs",
+                            "busses",
                             Icon::SpeakerHigh,
-                            t!("outputs.title"),
+                            t!("busses.title"),
                             Some(show.busses.len()),
                             false,
                             locked,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Outputs, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Busses, cx))),
                     )
                     .child(
                         Self::row(

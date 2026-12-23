@@ -123,10 +123,10 @@ pub fn main_tab(
         let value = edit.value(sends);
         let now = value.clone().shown();
         let choices = show.map(|show| send_choices(&show.view.show, now.as_deref())).unwrap_or_default();
-        let label = t!("field.output");
+        let label = t!("field.bus");
         let row = select_row(
             rows,
-            "output",
+            "bus",
             label.clone(),
             choices,
             value,

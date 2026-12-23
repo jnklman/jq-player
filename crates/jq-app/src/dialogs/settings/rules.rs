@@ -80,7 +80,7 @@ pub fn tab_problems(
     if view.audio_error.is_some() || setup.too_many_channels(draft, view) {
         problems.push(SettingsTab::Device);
     }
-    if !setup.outputs_fit(draft, view)
+    if !setup.busses_fit(draft, view)
         || !setup.preview_fits(draft, view)
         || preview_overlaps(draft, view)
         || view.preview.error.is_some()

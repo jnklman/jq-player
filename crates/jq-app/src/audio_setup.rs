@@ -278,8 +278,8 @@ impl AudioSetup {
         }
     }
 
-    /// Every channel the outputs play on fits the main device.
-    pub fn outputs_fit(&self, draft: &LocalSettings, view: &View) -> bool {
+    /// Every channel the busses play on fits the main device.
+    pub fn busses_fit(&self, draft: &LocalSettings, view: &View) -> bool {
         let limit = self.main_limit(draft, view);
         view.show.busses.iter().all(|bus| routes_fit(draft, &bus.id, limit))
     }
@@ -295,7 +295,7 @@ impl AudioSetup {
     pub fn channels_valid(&self, draft: &LocalSettings, view: &View) -> bool {
         !self.too_many_channels(draft, view)
             && (!routing_changed(draft, view)
-                || (self.outputs_fit(draft, view) && self.preview_fits(draft, view)))
+                || (self.busses_fit(draft, view) && self.preview_fits(draft, view)))
     }
 }
 
@@ -319,14 +319,14 @@ impl PreviewMode {
     }
 }
 
-/// The channels (from 1) an output is heard on.
-fn output_channels(draft: &LocalSettings, output: &str) -> impl Iterator<Item = usize> {
-    draft.routes(output).iter().filter(|route| !route.is_silent()).map(|route| route.channel)
+/// The channels (from 1) a bus is heard on.
+pub fn bus_channels(draft: &LocalSettings, bus: &str) -> impl Iterator<Item = usize> {
+    draft.routes(bus).iter().filter(|route| !route.is_silent()).map(|route| route.channel)
 }
 
-/// Every channel the output plays on exists within `limit`.
-pub fn routes_fit(draft: &LocalSettings, output: &str, limit: Option<u16>) -> bool {
-    limit.is_none_or(|limit| output_channels(draft, output).all(|channel| channel <= usize::from(limit)))
+/// Every channel the bus plays on exists within `limit`.
+fn routes_fit(draft: &LocalSettings, bus: &str, limit: Option<u16>) -> bool {
+    limit.is_none_or(|limit| bus_channels(draft, bus).all(|channel| channel <= usize::from(limit)))
 }
 
 /// `fits`: whether the pair starting at `first` (1-based) exists within `limit`.
@@ -334,7 +334,7 @@ pub fn fits(first: usize, limit: Option<u16>) -> bool {
     limit.is_none_or(|limit| first < usize::from(limit))
 }
 
-/// The outputs and the preview pair differ from the ones in use.
+/// The busses and the preview pair differ from the ones in use.
 pub fn routing_changed(draft: &LocalSettings, view: &View) -> bool {
     let current = &view.settings;
     draft.routing != current.routing
@@ -342,16 +342,16 @@ pub fn routing_changed(draft: &LocalSettings, view: &View) -> bool {
         || draft.preview_channel != current.preview_channel
 }
 
-/// A preview pair overlapping a show output would be heard in the hall.
+/// A preview pair overlapping a bus would be heard in the hall.
 pub fn preview_overlaps(draft: &LocalSettings, view: &View) -> bool {
     let preview = draft.preview_channel.unwrap_or(1);
     PreviewMode::of(draft) == PreviewMode::Main
         && (view.show.busses.iter())
-            .flat_map(|bus| output_channels(draft, &bus.id))
+            .flat_map(|bus| bus_channels(draft, &bus.id))
             .any(|channel| channel == preview || channel == preview.saturating_add(1))
 }
 
-/// Fewest channels that can be set: outputs play on pairs of channels, and the backend refuses less.
+/// Fewest channels that can be set: busses are stereo, and the backend refuses less.
 pub const MIN_CHANNELS: u16 = 2;
 
 /// The device's channels typed into a field, at least [`MIN_CHANNELS`]; none is the device's default.
@@ -499,7 +499,7 @@ mod tests {
         assert!(fits(1, Some(2)) && !fits(2, Some(2)) && fits(7, None));
         draft.set_pair("main", 3);
         // The open default device has 2 channels: the pair 3/4 is not there.
-        assert!(!setup.outputs_fit(&draft, &view));
+        assert!(!setup.busses_fit(&draft, &view));
         assert!(!setup.channels_valid(&draft, &view));
         view.settings.routing = draft.routing.clone();
         assert!(setup.channels_valid(&draft, &view), "unchanged routing stays as it is");
@@ -512,10 +512,10 @@ mod tests {
         // Crosspoints one by one: a silent one plays nowhere.
         let route = |channel, db| Route { side: BusSide::Left, channel, db };
         draft.routing.insert("main".into(), vec![route(1, -6.0), route(6, jq_show::SILENCE_DB)]);
-        assert!(setup.outputs_fit(&draft, &view) && !preview_overlaps(&draft, &view));
+        assert!(setup.busses_fit(&draft, &view) && !preview_overlaps(&draft, &view));
         draft.routing.insert("main".into(), vec![route(1, 0.0), route(6, -6.0)]);
-        assert!(!setup.outputs_fit(&draft, &view) && preview_overlaps(&draft, &view));
+        assert!(!setup.busses_fit(&draft, &view) && preview_overlaps(&draft, &view));
         draft.routing.insert("main".into(), Vec::new());
-        assert!(setup.outputs_fit(&draft, &view) && !preview_overlaps(&draft, &view));
+        assert!(setup.busses_fit(&draft, &view) && !preview_overlaps(&draft, &view));
     }
 }

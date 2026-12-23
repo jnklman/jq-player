@@ -97,7 +97,7 @@ const errors: Data<CommandError> = {
   settings_show_mode_locked: {},
   audio_device_busy: {},
   device_too_few_channels: { name: 'AG08', max: 8, channels: 10 },
-  channels_missing: { output: null, missing: [9, 10], name: 'AG08', limit: 8, set: false },
+  channels_missing: { bus: null, missing: [9, 10], name: 'AG08', limit: 8, set: false },
   remote_not_allowed: {},
   remote_bad_call: { error },
   remote_crashed: {},
@@ -211,9 +211,7 @@ describe('wording', () => {
 
   it('fills in cues, keys, actions, numbers and seconds', () => {
     expect(errorText({ kind: 'hotkey_global', key, action: 'go' })).toBe('F5 is assigned globally to “GO”');
-    expect(errorText({ kind: 'bus_in_use', bus: 'Monitor', cue })).toBe(
-      'Output “Monitor” is still used by cue 1 “Rain”',
-    );
+    expect(errorText({ kind: 'bus_in_use', bus: 'Monitor', cue })).toBe('Bus “Monitor” is still used by cue 1 “Rain”');
     expect(errorText({ kind: 'setting_negative', setting: 'fade_all' })).toBe('FADE ALL time must be a number ≥ 0');
     expect(errorText({ kind: 'channels_missing', ...errors.channels_missing })).toBe(
       'Preview: channels 9/10 do not exist, “AG08” has 8 channels',

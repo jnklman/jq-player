@@ -142,10 +142,10 @@ pub(super) fn check_used(
         return Err(AppError::DeviceTooFewChannels { name, max, channels }.into());
     }
     let Some(limit) = channels.or(device.max_channels) else { return Ok(()) };
-    let missing = used.into_iter().map(|(output, used)| (output, beyond(used, usize::from(limit))));
+    let missing = used.into_iter().map(|(bus, used)| (bus, beyond(used, usize::from(limit))));
     match missing.into_iter().find(|(_, missing)| !missing.is_empty()) {
-        Some((output, missing)) => {
-            Err(AppError::ChannelsMissing { output, missing, name, limit, set: channels.is_some() }.into())
+        Some((bus, missing)) => {
+            Err(AppError::ChannelsMissing { bus, missing, name, limit, set: channels.is_some() }.into())
         }
         None => Ok(()),
     }

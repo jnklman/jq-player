@@ -3,6 +3,7 @@
 //! dialog already open is not opened twice.
 
 pub mod about;
+pub mod busses;
 pub mod clash;
 pub mod devices;
 pub mod edit;
@@ -12,7 +13,6 @@ pub mod leave;
 pub mod library;
 pub mod load_at;
 pub mod new_show;
-pub mod outputs;
 pub mod question;
 pub mod recovery;
 pub mod relink;
@@ -27,6 +27,7 @@ use jq_show::CueId;
 use crate::store::{Asked, Store};
 use crate::widgets::{DialogHost, DialogView};
 use about::AboutDialog;
+use busses::BussesDialog;
 use clash::ClashDialog;
 use devices::DevicesDialog;
 use flag_note::FlagNoteDialog;
@@ -38,7 +39,6 @@ use library::import::LibraryImportDialog;
 use library::save_preset::SavePresetDialog;
 use load_at::LoadAtDialog;
 use new_show::{NewShowDialog, SaveAsDialog};
-use outputs::OutputsDialog;
 use question::Question;
 use recovery::RecoveryDialog;
 use relink::RelinkDialog;
@@ -57,8 +57,8 @@ pub enum DialogKind {
     SaveAs,
     /// The settings, at a tab or the first.
     Settings(Option<SettingsTab>),
-    /// The show's logical outputs.
-    Outputs,
+    /// The show's busses.
+    Busses,
     /// The show's network devices.
     Devices,
     /// The missing media files, to relink.
@@ -150,13 +150,13 @@ pub fn ask_waiting(
 pub fn show_replaced(host: &Entity<DialogHost>, window: &mut Window, cx: &mut App) {
     host.update(cx, |host, cx| {
         host.close_all::<Question>(window, cx);
+        host.close_all::<BussesDialog>(window, cx);
         host.close_all::<ClashDialog>(window, cx);
         host.close_all::<DevicesDialog>(window, cx);
         host.close_all::<FlagNoteDialog>(window, cx);
         host.close_all::<GroupDialog>(window, cx);
         host.close_all::<LibraryDialog>(window, cx);
         host.close_all::<LoadAtDialog>(window, cx);
-        host.close_all::<OutputsDialog>(window, cx);
         host.close_all::<RelinkDialog>(window, cx);
         host.close_all::<SavePresetDialog>(window, cx);
         host.close_all::<SettingsDialog>(window, cx);
@@ -199,8 +199,8 @@ pub fn open(
         DialogKind::Settings(tab) => {
             open_once(host, window, cx, |window, cx| SettingsDialog::new(own, weak, tab, window, cx));
         }
-        DialogKind::Outputs => {
-            open_once(host, window, cx, |window, cx| OutputsDialog::new(own, weak, window, cx));
+        DialogKind::Busses => {
+            open_once(host, window, cx, |window, cx| BussesDialog::new(own, weak, window, cx));
         }
         DialogKind::Devices => {
             open_once(host, window, cx, |window, cx| DevicesDialog::new(own, weak, window, cx));

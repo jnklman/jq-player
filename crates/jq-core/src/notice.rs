@@ -178,9 +178,9 @@ pub enum Notice {
         device: DeviceRole,
         name: String,
     },
-    /// An output (`None`: the preview) is routed to channels the device lacks (`missing`, from 1).
-    OutputChannels {
-        output: Option<String>,
+    /// A bus (its name; `None`: the preview) is routed to channels the device lacks (`missing`, from 1).
+    BusChannels {
+        bus: Option<String>,
         missing: Vec<usize>,
         channels: usize,
     },

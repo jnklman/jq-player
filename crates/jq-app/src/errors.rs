@@ -24,6 +24,11 @@ pub fn error_text(error: &Error) -> String {
     }
 }
 
+/// Who plays on channels a device lacks: a bus by its name, or (`None`) the preview.
+pub fn channel_user(bus: Option<&str>) -> String {
+    bus.map_or_else(|| t!("notice.preview"), |bus| t!("error.bus_named", bus = bus))
+}
+
 fn app_error_text(error: &AppError) -> String {
     use AppError as A;
     match error {
@@ -127,14 +132,14 @@ fn app_error_text(error: &AppError) -> String {
         A::RouteLevel { min, max } => {
             t!("error.route_level", min = number(*min, None), max = number(*max, None))
         }
-        A::ChannelsMissing { output, missing, name, limit, set } => {
-            let output = output.clone().unwrap_or_else(|| t!("notice.preview"));
+        A::ChannelsMissing { bus, missing, name, limit, set } => {
+            let user = channel_user(bus.as_deref());
             let (name, count, list) = (device_name(name), missing.len(), channel_list(missing));
             if *set {
                 t!(
                     "error.channels_missing_set",
                     count = count,
-                    output = output,
+                    user = user,
                     list = list,
                     name = name,
                     limit = limit
@@ -143,7 +148,7 @@ fn app_error_text(error: &AppError) -> String {
                 t!(
                     "error.channels_missing_has",
                     count = count,
-                    output = output,
+                    user = user,
                     list = list,
                     name = name,
                     limit = limit
@@ -410,18 +415,18 @@ mod tests {
         let cue = CueName { number: "1".into(), title: "Rain".into() };
         assert_eq!(
             error(AppError::BusInUse { bus: "Monitor".into(), cue }),
-            "Output “Monitor” is still used by cue 1 “Rain”"
+            "Bus “Monitor” is still used by cue 1 “Rain”"
         );
         assert_eq!(
             error(AppError::BusLevel { bus: "Monitor".into(), min: -120.0, max: 6.0 }),
-            "The level of output “Monitor” must be between -120 and 6 dB"
+            "The level of bus “Monitor” must be between -120 and 6 dB"
         );
         assert_eq!(
             error(AppError::SettingNegative { setting: Setting::FadeAll }),
             "FADE ALL time must be a number ≥ 0"
         );
-        let pair = |output: Option<&str>, limit: u16, set: bool| AppError::ChannelsMissing {
-            output: output.map(str::to_owned),
+        let pair = |bus: Option<&str>, limit: u16, set: bool| AppError::ChannelsMissing {
+            bus: bus.map(str::to_owned),
             missing: vec![9, 10],
             name: "AG08".into(),
             limit,
@@ -430,13 +435,13 @@ mod tests {
         assert_eq!(error(pair(None, 8, false)), "Preview: channels 9/10 do not exist, “AG08” has 8 channels");
         assert!(error(pair(Some("A"), 1, true)).contains("is set to 1 channels"));
         let one = AppError::ChannelsMissing {
-            output: Some("A".into()),
+            bus: Some("A".into()),
             missing: vec![3],
             name: "AG08".into(),
             limit: 2,
             set: false,
         };
-        assert_eq!(error(one), "A: channel 3 does not exist, “AG08” has 2 channels");
+        assert_eq!(error(one), "Bus “A”: channel 3 does not exist, “AG08” has 2 channels");
         // A whole number without decimals.
         let range = error(AppError::LoudnessRange { min: -40.0, max: -6.5 });
         assert!(range.contains("between -40 and -6.5 LUFS"), "{range}");

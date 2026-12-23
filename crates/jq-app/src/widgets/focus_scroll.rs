@@ -82,8 +82,9 @@ fn nearest(scrolled: f32, most: f32, view_start: f32, view_end: f32, start: f32,
     target.clamp(0.0, most.max(0.0))
 }
 
-/// Scrolls the `scopes` (outermost first) so that `bounds` (with [`MARGIN`]) are in view; whether any moved.
-fn reveal(scopes: &[ScrollHandle], bounds: Bounds<Pixels>) -> bool {
+/// Scrolls the `scopes` (outermost first) so that `bounds` (with [`MARGIN`]) are in view; whether any moved. In window
+/// coordinates as last drawn; for what has no focus of its own (a cell of a grid that has it).
+pub fn reveal(scopes: &[ScrollHandle], bounds: Bounds<Pixels>) -> bool {
     let mut bounds = bounds.dilate(px(MARGIN));
     let mut moved = false;
     for handle in scopes.iter().rev() {

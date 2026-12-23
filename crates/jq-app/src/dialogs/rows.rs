@@ -1,6 +1,9 @@
-//! A dialog that edits a list of the show (its devices, outputs or stopwatches) as a whole in a draft, a row per entry,
+//! A dialog that edits a list of the show (its devices, busses or stopwatches) as a whole in a draft, a row per entry,
 //! and applies it as one undo step: each row has its fields and a remove button, "+ …" adds an entry. In show mode
-//! everything is disabled. What an entry is and which fields it has says its [`DraftRow`].
+//! everything is disabled. What an entry is and which fields it has says its [`DraftRow`], also whether the entries can be
+//! put in another order, how many there may be and which dialog goes on from here.
+
+use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -11,6 +14,7 @@ use gpui_kit::{
 use jq_backend::session::EditOp;
 use jq_show::Show;
 
+use super::DialogKind;
 use super::edit::{Draft, edit_footer, leave, send_edit};
 use crate::assets::Icon;
 use crate::store::Store;
@@ -35,6 +39,16 @@ pub struct Look {
     pub add_label: String,
     /// Why the draft can't be applied.
     pub invalid_tip: String,
+}
+
+/// The button beside "+ …" that closes the dialog and opens another one, which only knows what is applied: disabled
+/// while something is not.
+pub struct Onward {
+    pub id: &'static str,
+    pub label: String,
+    pub tip: String,
+    pub unsaved_tip: String,
+    pub to: DialogKind,
 }
 
 /// An entry of the draft, being edited.
@@ -70,6 +84,21 @@ pub trait DraftRow: Sized + 'static {
         None
     }
 
+    /// Why no entry can be added to `rows`.
+    fn full(_rows: &[Self]) -> Option<String> {
+        None
+    }
+
+    /// The name of the button that moves the entry `name` up or down; `None` where the order says nothing.
+    fn move_label(_name: &str, _up: bool) -> Option<String> {
+        None
+    }
+
+    /// The dialog that goes on from here.
+    fn onward() -> Option<Onward> {
+        None
+    }
+
     /// The name of the remove button of the entry `name`.
     fn remove_label(name: &str) -> String;
 
@@ -78,11 +107,13 @@ pub trait DraftRow: Sized + 'static {
 }
 
 pub struct RowsDialog<R: DraftRow> {
-    store: Entity<Store>,
+    pub(super) store: Entity<Store>,
     host: WeakEntity<DialogHost>,
     /// The entries it was opened with.
     initial: Vec<R::Item>,
     pub(super) rows: Vec<R>,
+    /// The focus of each entry's buttons up and down, by its id: it goes along with the entry.
+    pub(super) moves: HashMap<String, [FocusHandle; 2]>,
     close: FocusHandle,
     saving: bool,
     scroll: ScrollHandle,
@@ -108,6 +139,7 @@ impl<R: DraftRow> RowsDialog<R> {
             host,
             initial,
             rows,
+            moves: HashMap::new(),
             close: cx.focus_handle(),
             saving: false,
             scroll: ScrollHandle::new(),
@@ -132,16 +164,46 @@ impl<R: DraftRow> RowsDialog<R> {
         }
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if R::full(&self.rows).is_some() {
+            return;
+        }
         let item = R::added(&self.rows, cx);
         let row = R::new(item, window, cx);
         self.rows.push(row);
         cx.notify();
     }
 
-    fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
         self.rows.retain(|row| row.id() != id || row.stays().is_some());
         cx.notify();
+    }
+
+    /// Moves an entry one place up or down.
+    pub(super) fn shift(&mut self, id: &str, up: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(from) = self.rows.iter().position(|row| row.id() == id) else {
+            return;
+        };
+        let last = self.rows.len() - 1;
+        if from == if up { 0 } else { last } {
+            return;
+        }
+        let to = if up { from - 1 } else { from + 1 };
+        self.rows.swap(from, to);
+        // At the end the button is disabled: the other one goes on.
+        if to == if up { 0 } else { last }
+            && let Some(handles) = self.moves.get(id)
+            && handles[usize::from(!up)].is_focused(window)
+        {
+            window.focus(&handles[usize::from(up)], cx);
+        }
+        cx.notify();
+    }
+
+    /// Closes the dialog and opens the one that goes on from here.
+    fn go_on(&mut self, to: DialogKind, cx: &mut Context<Self>) {
+        cx.emit(DismissEvent);
+        self.store.update(cx, |store, cx| store.open_dialog(to, cx));
     }
 
     fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -160,7 +222,66 @@ impl<R: DraftRow> RowsDialog<R> {
         send_edit(&self.store, R::edit(items), |this: &mut Self| this.saving = false, cx);
     }
 
-    /// Row `i`: its fields, then the remove button.
+    /// The buttons that move row `i` up and down, where its entries have an order.
+    fn move_buttons(&self, i: usize, locked: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let row = &self.rows[i];
+        let name = row.name().read(cx).value().to_string();
+        let button = |up: bool| {
+            let id = row.id().to_owned();
+            let focus = &self.moves.get(&id)?[usize::from(!up)];
+            let (button, end, sign) = if up {
+                ("row-up", 0, Icon::CaretUp)
+            } else {
+                ("row-down", self.rows.len() - 1, Icon::CaretDown)
+            };
+            let label = R::move_label(&name, up)?;
+            let button = ghost((button, i), !locked && i != end)
+                .size(space(7.0))
+                .flex_none()
+                .rounded(radius::MD)
+                .track_focus(focus)
+                .accessibility_label(label.clone())
+                .with_tip(Tip::new(label))
+                .on_click(cx.listener(move |this, _, window, cx| this.shift(&id, up, window, cx)))
+                .child(div().flex().child(icon(sign, px(14.0))));
+            Some(button.into_any_element())
+        };
+        [true, false].into_iter().filter_map(button).collect()
+    }
+
+    /// Below the rows: "+ …" and the button to the dialog that goes on from here.
+    fn below(&self, look: &Look, draft: Draft, cx: &mut Context<Self>) -> AnyElement {
+        let full = R::full(&self.rows);
+        let add = outline(look.add, !draft.locked && full.is_none())
+            .accessibility_label(look.add_label.clone())
+            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
+            .child(outline_content().child(look.add_label.clone()));
+        // The tooltip explains the disabled button, so it sits on a wrapper.
+        let add =
+            div().id("add-wrap").flex().when_some(full, |this, why| this.with_tip(Tip::new(why))).child(add);
+        let onward = R::onward().map(|onward| {
+            let to = onward.to;
+            let button = outline(onward.id, !draft.dirty)
+                .accessibility_label(onward.label.clone())
+                .on_click(cx.listener(move |this, _, _, cx| this.go_on(to, cx)))
+                .child(outline_content().child(onward.label));
+            div()
+                .id("onward-wrap")
+                .flex()
+                .with_tip(Tip::new(if draft.dirty { onward.unsaved_tip } else { onward.tip }))
+                .child(button)
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_between()
+            .gap(space(2.0))
+            .child(add)
+            .children(onward)
+            .into_any_element()
+    }
+
+    /// Row `i`: its fields, then the buttons that move and remove it.
     fn row_view(&self, i: usize, look: &Look, locked: bool, cx: &mut Context<Self>) -> AnyElement {
         let row = &self.rows[i];
         let name = row.name().read(cx).value().to_string();
@@ -186,6 +307,7 @@ impl<R: DraftRow> RowsDialog<R> {
             .items_end()
             .gap(space(2.0))
             .children(row.fields(i, locked, cx))
+            .children(self.move_buttons(i, locked, cx))
             .child(remove)
             .test_support()
             .into_any_element()
@@ -219,7 +341,13 @@ impl<R: DraftRow> Render for RowsDialog<R> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let draft = self.draft(cx);
         let look = R::look();
+        for row in &self.rows {
+            if !self.moves.contains_key(row.id()) {
+                self.moves.insert(row.id().to_owned(), [cx.focus_handle(), cx.focus_handle()]);
+            }
+        }
         let rows: Vec<_> = (0..self.rows.len()).map(|i| self.row_view(i, &look, draft.locked, cx)).collect();
+        let below = self.below(&look, draft, cx);
         let empty = look.empty.filter(|_| rows.is_empty());
         let content = div()
             .flex()
@@ -229,14 +357,7 @@ impl<R: DraftRow> Render for RowsDialog<R> {
             .child(hint(look.text))
             .children(empty.map(|(id, text)| hint(text).id(id).test_support()))
             .children(rows)
-            .child(
-                div().flex().child(
-                    outline(look.add, !draft.locked)
-                        .accessibility_label(look.add_label.clone())
-                        .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
-                        .child(outline_content().child(look.add_label)),
-                ),
-            );
+            .child(below);
         let body = dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, content, cx);
         dialog_box(look.dialog, look.width, window)
             .child(closing_header(look.title, &self.close, cx))

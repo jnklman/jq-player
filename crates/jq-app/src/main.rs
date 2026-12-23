@@ -906,6 +906,39 @@ mod tests {
         });
     }
 
+    /// A crosspoint clicked in the settings' matrix has the keys that move from it and set it, before the window's own;
+    /// Space stays GO.
+    #[gpui_kit::test]
+    fn the_matrix_has_its_keys_after_a_click(cx: &mut TestAppContext) {
+        use dialogs::settings::SettingsTab;
+        let (window, store, rx) = open(cx);
+        store.update(cx, |store, cx| {
+            if let Some(show) = store.show.as_mut() {
+                show.view.show.busses = vec![jq_show::Bus::new(jq_show::Bus::MAIN, "Main")];
+                show.view.settings.channels = Some(4);
+            }
+            store.open_dialog(dialogs::DialogKind::Settings(Some(SettingsTab::Routing)), cx);
+        });
+        cx.run_until_parked();
+        requests(&rx);
+        let id = |id: &'static str| gpui_kit::ElementId::Name(id.into());
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id("matrix-0-3"), cx);
+            for key in ["left", "left", "delete", "space"] {
+                window.render_frame(cx);
+                window.press(key, cx);
+            }
+            window.render_frame(cx);
+            let off = |id| window.find(id).label().is_some_and(|label| label.ends_with(&t!("common.off")));
+            assert!(off(id("matrix-0-1")), "moved there and switched off");
+            assert!(!off(id("matrix-0-3")));
+        })
+        .unwrap();
+        assert_eq!(requests(&rx), [format!("{:?}", Action::Go)]);
+        cx.run_until_parked();
+    }
+
     /// GO, the transport keys and panic reach the show while a dialog is open (`KeyboardScope`); the focus starts on
     /// its × and Esc (panic by default) leaves it open.
     #[gpui_kit::test]

@@ -124,7 +124,7 @@ pub struct Fields {
     pub(super) remote: RemoteFields,
     /// Where the libraries tab's "Add" rows were last drawn ([`super::library_tab::ListAnchor`]).
     pub(super) library_anchor: super::library_tab::ListAnchor,
-    /// Of the fields made when first shown (one per output or device of the show).
+    /// Of the fields made when first shown (one per device of the show).
     pub(super) subscriptions: Vec<Subscription>,
 }
 

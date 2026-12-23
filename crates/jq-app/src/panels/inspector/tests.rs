@@ -18,8 +18,8 @@ use super::edit::patch;
 use super::*;
 use crate::model::{CueInfo, Preview, ShowModel, View};
 
-fn sound(number: &str, title: &str, output: &str) -> Cue {
-    let kind = serde_json::json!({ "file": "a.wav", "busses": [{ "bus": output }] });
+fn sound(number: &str, title: &str, bus: &str) -> Cue {
+    let kind = serde_json::json!({ "file": "a.wav", "busses": [{ "bus": bus }] });
     let mut cue = Cue::new(CueKind::Sound(serde_json::from_value(kind).unwrap()));
     cue.number = number.into();
     cue.title = title.into();
@@ -144,8 +144,8 @@ fn a_sound_cue_has_its_tabs_and_previews(cx: &mut TestAppContext) {
             assert!(window.try_find(id).is_some(), "{tab}");
         }
         assert_eq!(window.find("inspector-tab-main").selected(), Some(true));
-        // The output row of the main tab.
-        assert!(window.try_find("select-output").is_some());
+        // The bus row of the main tab.
+        assert!(window.try_find("select-bus").is_some());
         window.click("preview", cx);
     })
     .unwrap();
@@ -262,12 +262,12 @@ fn several_cues_are_edited_together(cx: &mut TestAppContext) {
         assert!(window.try_find(("type-count", 0usize)).is_some());
         assert!(window.try_find(("type-count", 1usize)).is_none(), "one type");
         assert!(window.try_find("swatch").is_some());
-        assert!(window.try_find("select-output").is_some());
+        assert!(window.try_find("select-bus").is_some());
     })
     .unwrap();
     let body = body(window, cx);
-    let output = body.read_with(cx, |body, _| body.edit.value(super::main_tab::sends));
-    assert!(output.is_mixed());
+    let busses = body.read_with(cx, |body, _| body.edit.value(super::main_tab::sends));
+    assert!(busses.is_mixed());
     body.update(cx, |body, cx| {
         let change = patch(|cue| {
             if let CueKind::Sound(sound) = &mut cue.kind {
@@ -697,7 +697,7 @@ fn the_main_tab_arranges_each_kind(cx: &mut TestAppContext) {
         assert!(window.try_find(row(t!("check.field.fade_in"))).is_some());
         assert!(window.try_find(row(t!("check.field.fade_out"))).is_some());
         assert!(window.try_find("switch-row-end_fade").is_none());
-        assert!(window.try_find("select-output").is_some());
+        assert!(window.try_find("select-bus").is_some());
     })
     .unwrap();
     // A group: its start mode (its cues are shown in the list).

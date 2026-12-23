@@ -416,7 +416,7 @@ export interface LevelLimits {
   min_db: number;
 }
 
-/** What cues play on; the page calls it an output. */
+/** What cues are mixed on. */
 export interface Bus {
   id: string;
   name: string;
@@ -649,10 +649,10 @@ export type CommandError =
   | { kind: 'settings_show_mode_locked' }
   | { kind: 'audio_device_busy' }
   | { kind: 'device_too_few_channels'; name: string; max: number; channels: number }
-  /** An output (`null`: the preview) on channels the device `name` lacks: it is set to (`set`) or has `limit`. */
+  /** A bus (its name; `null`: the preview) on channels the device `name` lacks: it is set to (`set`) or has `limit`. */
   | {
       kind: 'channels_missing';
-      output: string | null;
+      bus: string | null;
       /** From 1. */
       missing: number[];
       name: string;

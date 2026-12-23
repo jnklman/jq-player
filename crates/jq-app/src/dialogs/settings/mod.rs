@@ -4,12 +4,14 @@
 //! headings, each tab with its hits while searching, a red dot for a problem and a blue one for changes; right: the
 //! open tab, or while searching every tab with hits, showing only what was found. The footer counts the changes.
 //!
-//! The tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`), keys (`keys_tab.rs`), MIDI
+//! The tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`, its matrix `matrix.rs`), keys (`keys_tab.rs`), MIDI
 //! and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries (`library_tab.rs`).
 
+mod crosspoints;
 mod key_rules;
 mod keys_tab;
 mod library_tab;
+pub mod matrix;
 mod ports;
 mod remote_tab;
 mod routing;
@@ -489,8 +491,13 @@ impl DialogView for SettingsDialog {
         leave(Self::draft_state, &self.host, Self::apply, window, cx);
     }
 
-    /// Esc in the search field with a query clears it and leaves the field instead of closing the dialog.
+    /// Esc in the search field with a query clears it and leaves the field instead of closing the dialog; in the
+    /// matrix's field for a level it closes that one.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fields.routing.matrix.editing() {
+            self.close_level(window, cx);
+            return;
+        }
         let searching = self.search.focus_handle(cx).is_focused(window) && !self.query(cx).is_empty();
         if searching {
             self.search.update(cx, |search, cx| search.set_value("", window, cx));

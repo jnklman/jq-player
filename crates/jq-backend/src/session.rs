@@ -1786,10 +1786,10 @@ impl Session {
     /// preview is routed to; what plays there stays silent.
     fn warn_missing_channels(&self, notices: &mut Vec<Notice>) {
         let channels = self.output.info().channels as usize;
-        for (output, used) in used_channels(self.editor.show(), &self.settings) {
+        for (bus, used) in used_channels(self.editor.show(), &self.settings) {
             let missing = beyond(used, channels);
             if !missing.is_empty() {
-                notices.push(Notice::OutputChannels { output, missing, channels });
+                notices.push(Notice::BusChannels { bus, missing, channels });
             }
         }
     }
@@ -4629,9 +4629,9 @@ mod tests {
         let settings = LocalSettings { fade_all: 2.0, ..session.settings.clone() };
         assert!(session.set_settings(settings, &mut notices).is_ok());
         assert!(
-            notices.iter().any(
-                |n| matches!(n, Notice::OutputChannels { output: None, missing, .. } if *missing == [3, 4])
-            ),
+            notices
+                .iter()
+                .any(|n| matches!(n, Notice::BusChannels { bus: None, missing, .. } if *missing == [3, 4])),
             "{notices:?}"
         );
         assert_eq!(session.settings.fade_all, 2.0);
@@ -4671,7 +4671,7 @@ mod tests {
         assert_eq!(set(&main(vec![route(1, 0.0), route(3, SILENCE_DB)])), Ok(vec![]), "silent, so not used");
         assert_eq!(set(&main(vec![])), Ok(vec![]), "nowhere, on purpose");
         let missing = |missing: &[usize]| AppError::ChannelsMissing {
-            output: Some("Main".into()),
+            bus: Some("Main".into()),
             missing: missing.to_vec(),
             name: jq_audio::SILENT_DEVICE.into(),
             limit: 2,
@@ -4691,7 +4691,7 @@ mod tests {
         let mut notices = Vec::new();
         let settings = LocalSettings { fade_all: 2.0, ..session.settings.clone() };
         session.set_settings(settings, &mut notices).unwrap();
-        let expected = Notice::OutputChannels { output: Some("Main".into()), missing: vec![8], channels: 2 };
+        let expected = Notice::BusChannels { bus: Some("Main".into()), missing: vec![8], channels: 2 };
         assert_eq!(notices, [expected]);
         drop(session);
         writer.flush_all();
@@ -5800,7 +5800,7 @@ mod tests {
         assert_eq!(
             check_used(&ag08, None, used(&[8, 9, 10])),
             Err(AppError::ChannelsMissing {
-                output: Some("Monitor".into()),
+                bus: Some("Monitor".into()),
                 missing: vec![9, 10],
                 name: "AG08".into(),
                 limit: 8,
@@ -5817,7 +5817,7 @@ mod tests {
         assert_eq!(
             check_used(&ag08, Some(4), vec![(Some("Main".to_string()), vec![4, 5])]),
             Err(AppError::ChannelsMissing {
-                output: Some("Main".into()),
+                bus: Some("Main".into()),
                 missing: vec![5],
                 name: "AG08".into(),
                 limit: 4,

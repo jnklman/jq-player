@@ -216,9 +216,9 @@ fn target_group(
     match targets {
         Targets::Cues(chosen) => group.row(chosen_row(&chosen, &candidates, rows, window, cx)),
         Targets::Bus { bus } => {
-            let label: SharedString = t!("field.output").into();
+            let label: SharedString = t!("field.bus").into();
             let bus_select = select(
-                "select-target-output",
+                "select-target-bus",
                 busses,
                 &bus,
                 rows.locked,

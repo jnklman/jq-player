@@ -3,7 +3,7 @@
 use jq_core::{DeviceRole, FadingIgnores, Notice};
 
 use crate::cue::cue_name;
-use crate::errors::{detail_text, error_text};
+use crate::errors::{channel_user, detail_text, error_text};
 use crate::format::{channel_list, device_name, number};
 use crate::i18n::t;
 use crate::problems::timing_text;
@@ -89,10 +89,10 @@ pub fn notice_text(notice: &Notice) -> String {
         N::DeviceSwitched { device, name } => {
             t!("notice.device_switched", device = device_role_name(*device), name = device_name(name))
         }
-        N::OutputChannels { output, missing, channels } => t!(
-            "notice.output_channels",
+        N::BusChannels { bus, missing, channels } => t!(
+            "notice.bus_channels",
             count = missing.len(),
-            output = output.clone().unwrap_or_else(|| t!("notice.preview")),
+            user = channel_user(bus.as_deref()),
             list = channel_list(missing),
             channels = channels
         ),
@@ -178,7 +178,7 @@ pub fn notice_key(notice: &Notice) -> String {
         | N::FileChanged { file } => {
             return format!("file:{file}");
         }
-        N::OutputChannels { output, .. } => return format!("output_channels:{output:?}"),
+        N::BusChannels { bus, .. } => return format!("bus_channels:{bus:?}"),
         N::OscListenFailed { port, .. } => return format!("osc_listen_failed:{port}"),
         N::AudioUnavailable { .. } => "audio_unavailable",
         N::PreviewUnavailable { .. } => "preview_unavailable",
