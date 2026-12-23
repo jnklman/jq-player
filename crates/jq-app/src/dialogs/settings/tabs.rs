@@ -25,7 +25,6 @@ use crate::errors::detail_text;
 use crate::format::{db, default_config, device_detail, megabytes};
 use crate::i18n::t;
 use crate::model::View;
-use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::waveform::peaks::Peaks;
 use crate::widgets::{
@@ -169,7 +168,6 @@ pub(super) fn show_live(input: &Entity<InputState>, text_: String, window: &mut 
 
 impl Fields {
     pub fn new(
-        store: Entity<Store>,
         subscriptions: &mut Vec<Subscription>,
         window: &mut Window,
         cx: &mut Context<SettingsDialog>,
@@ -239,7 +237,7 @@ impl Fields {
             );
             slider.format(|level| format!("{}FS", db(Some(level))));
         });
-        let routing = RoutingFields::new(store, subscriptions, window, cx);
+        let routing = RoutingFields::new(subscriptions, window, cx);
         let ports = PortFields::new(subscriptions, window, cx);
         let keys = KeysFields::new(subscriptions, window, cx);
         let remote = RemoteFields::new(subscriptions, window, cx);

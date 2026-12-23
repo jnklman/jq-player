@@ -175,11 +175,11 @@
   show, never in the show file (a bus without an entry plays on 1/2, one with an empty list nowhere). Over it lie the
   levels of the device's channels and of the whole matrix (`LocalSettings.output_levels`, kept the same way), which
   `Slots` works into the crosspoints' gains (`OutputLevels::heard`), so the engine knows nothing of them; previews don't
-  get them. Their faders are no part of the settings dialog's draft: `Request::SetOutputLevel` is heard at once and
-  stored when it asks for a reply (a drag's end), and `Session::set_settings` leaves them alone. The preview output's
-  level (`LocalSettings.preview_level`, per computer like its device) is the trim of the preview's voice and an ordinary
-  part of the draft; what the dialog's slider tries is heard over it (`Request::HearPreviewLevel`, never saved) until
-  the dialog goes. Remote devices' own previews don't get it. Mixer and matrix share
+  get them. The preview output's level (`LocalSettings.preview_level`, per computer like its device) is the trim of the
+  preview's voice; remote devices' own previews don't get it. All of these are ordinary parts of the settings dialog's
+  draft, as are the crosspoints, stored only by "Apply"; what the draft has different is heard at once in place of the
+  settings' (`SettingsDialog::hear` → `Request::HearMatrix`, `HearPreviewLevel`; in the `Runner`, never saved) until the
+  dialog goes. Not a matrix for another device that is only chosen. Mixer and matrix share
   the strip (`widgets/level_strip.rs`) and the meters (jq-app's `src/meters/`). Meters (`LevelMeter`: of a bus, or of a
   channel of the device as it goes out, with previews that play there) travel apart from `State` (`EventSink::meters`, a mailbox of their own in `bridge.rs`), or every panel would be drawn again
   at their rate; the web remote gets neither them nor the live levels.

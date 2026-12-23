@@ -13,7 +13,7 @@ use jq_core::midi::{self, MidiDecoder};
 use jq_core::osc::{self, OscListener, SenderRange, UdpOut};
 use jq_core::{
     CueName, DeviceRole, FileLoader, KeepAlive, KeepAliveState, LocalSettings, MediaLock, MediaWatcher,
-    NewShowOptions, Notice, OutputLevel, PeakCache, Prewarmer, Route, Runner, SaveAsOptions, SelectionMode,
+    NewShowOptions, Notice, OutputMatrix, PeakCache, Prewarmer, Route, Runner, SaveAsOptions, SelectionMode,
     Snapshot,
 };
 use jq_engine::Controller;
@@ -1699,8 +1699,6 @@ impl Session {
         // Set by the backend on opening a show.
         settings.last_show = self.settings.last_show.clone();
         settings.device_names = self.settings.device_names.clone();
-        // Set by its own faders ([`Session::set_output_level`]), maybe since these settings were read.
-        settings.output_levels = self.settings.output_levels.clone();
         // Set as shows are created.
         settings.new_show = self.settings.new_show.clone();
         settings.save_as = self.settings.save_as;
@@ -1714,11 +1712,16 @@ impl Session {
             return Err(AppError::RemotePort.into());
         }
         let mut routes = settings.routing.values().flatten();
-        if routes.clone().any(|route| route.channel == 0) || settings.preview_channel == Some(0) {
+        let levels = &settings.output_levels;
+        if routes.clone().any(|route| route.channel == 0)
+            || levels.channels.contains_key(&0)
+            || settings.preview_channel == Some(0)
+        {
             return Err(AppError::ChannelsFromOne.into());
         }
         let settable = |db: f64| (SILENCE_DB..=Route::MAX_DB).contains(&db);
-        if routes.any(|route| !settable(route.db)) || !settable(settings.preview_level) {
+        let mut over = levels.channels.values().copied().chain([levels.overall, settings.preview_level]);
+        if routes.any(|route| !settable(route.db)) || over.any(|db| !settable(db)) {
             return Err(AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB }.into());
         }
         if settings.channels.is_some_and(|c| c < 2) {
@@ -1817,23 +1820,9 @@ impl Session {
         }
     }
 
-    /// Moves a level of the matrix, heard at once also while cues run, and
-    /// stores it if `keep` (a fader still being dragged moves on).
-    pub fn set_output_level(&mut self, level: OutputLevel, db: f64, keep: bool) -> Result<(), Error> {
-        if level == OutputLevel::Channel(0) {
-            return Err(AppError::ChannelsFromOne.into());
-        }
-        if !(SILENCE_DB..=Route::MAX_DB).contains(&db) {
-            return Err(AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB }.into());
-        }
-        if self.settings.output_levels.get(level) != db {
-            self.settings.output_levels.set(level, db);
-            self.runner.set_settings(self.settings.clone());
-        }
-        if keep {
-            self.save_settings();
-        }
-        Ok(())
+    /// See [`Runner::hear_matrix`]; the settings stay as they are.
+    pub fn hear_matrix(&mut self, matrix: Option<OutputMatrix>) {
+        self.runner.hear_matrix(matrix);
     }
 
     /// See [`Runner::hear_preview_level`]; the settings stay as they are.
@@ -4697,7 +4686,7 @@ mod tests {
         assert_eq!(stored(), -6.0);
         session.hear_preview_level(Some(-20.0));
         // Something else is stored meanwhile.
-        session.set_output_level(OutputLevel::Overall, -3.0, true).unwrap();
+        session.set_audio_dir(Some(dir.clone()));
         assert_eq!((stored(), session.settings.preview_level), (-6.0, -6.0));
         for db in [12.5, -121.0, f64::NAN] {
             let refused = AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB };
@@ -4709,32 +4698,44 @@ mod tests {
     }
 
     #[test]
-    fn output_levels_are_heard_at_once_and_stored_when_kept() {
+    fn a_tried_matrix_is_not_stored() {
+        use jq_core::OutputLevels;
         let dir = tempdir("output-levels");
         let (writer, _notices) = Writer::spawn();
         let mut session = open_session(&dir, &writer);
-        let (overall, second) = (OutputLevel::Overall, OutputLevel::Channel(2));
-        let before = session.settings.clone();
         let id = session.file.show.id.to_string();
         let stored = || {
             writer.flush_all();
-            LocalSettings::load(&dir.join("settings.json"), &id).unwrap().output_levels
+            OutputMatrix::of(&LocalSettings::load(&dir.join("settings.json"), &id).unwrap())
         };
-        session.set_output_level(overall, -6.0, true).unwrap();
-        session.set_output_level(second, -20.0, false).unwrap();
-        assert_eq!(session.runner.settings().output_levels, session.settings.output_levels);
-        assert_eq!((stored().get(overall), stored().get(second)), (-6.0, 0.0), "still dragged");
-        session.set_output_level(second, -20.0, true).unwrap();
-        assert_eq!(stored(), session.settings.output_levels);
-        // Settings read before do not take them back.
-        session.set_settings(LocalSettings { fade_all: 2.0, ..before }, &mut Vec::new()).unwrap();
-        assert_eq!((stored().get(overall), stored().get(second)), (-6.0, -20.0));
+        let with = |levels: &OutputLevels, session: &Session| LocalSettings {
+            output_levels: levels.clone(),
+            ..session.settings.clone()
+        };
+        let set = OutputLevels { overall: -6.0, channels: [(2, -20.0)].into() };
+        session.set_settings(with(&set, &session), &mut Vec::new()).unwrap();
+        let before = stored();
+        assert_eq!(before.levels, set);
+        let levels = OutputLevels { overall: -30.0, ..set.clone() };
+        let routing = [(Bus::MAIN.to_owned(), Vec::new())].into();
+        session.hear_matrix(Some(OutputMatrix { routing, levels }));
+        // Something else is stored meanwhile.
+        session.set_audio_dir(Some(dir.clone()));
+        assert_eq!(stored(), before);
+        assert!(before.is_of(&session.settings));
         for db in [12.5, -121.0, f64::NAN] {
             let refused = AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB };
-            assert_eq!(session.set_output_level(second, db, true), Err(refused.into()));
+            for levels in [
+                OutputLevels { overall: db, ..OutputLevels::default() },
+                OutputLevels { overall: 0.0, channels: [(2, db)].into() },
+            ] {
+                let result = session.set_settings(with(&levels, &session), &mut Vec::new());
+                assert_eq!(result, Err(refused.clone().into()));
+            }
         }
-        let none = OutputLevel::Channel(0);
-        assert_eq!(session.set_output_level(none, 0.0, true), Err(AppError::ChannelsFromOne.into()));
+        let none = OutputLevels { overall: 0.0, channels: [(0, 1.0)].into() };
+        let result = session.set_settings(with(&none, &session), &mut Vec::new());
+        assert_eq!(result, Err(AppError::ChannelsFromOne.into()));
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

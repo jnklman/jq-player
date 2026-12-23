@@ -125,6 +125,31 @@ impl OutputLevels {
     }
 }
 
+/// Where the busses play and the levels over that, the part of the settings
+/// that is tried before it is set ([`crate::Runner::hear_matrix`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OutputMatrix {
+    pub routing: Routing,
+    pub levels: OutputLevels,
+}
+
+impl OutputMatrix {
+    pub fn of(settings: &LocalSettings) -> Self {
+        Self { routing: settings.routing.clone(), levels: settings.output_levels.clone() }
+    }
+
+    /// Whether it is that of `settings`.
+    pub fn is_of(&self, settings: &LocalSettings) -> bool {
+        self.routing == settings.routing && self.levels == settings.output_levels
+    }
+}
+
+/// Where a bus plays: channels 1/2 unless set.
+pub(crate) fn routes_of<'a>(routing: &'a Routing, bus: &str) -> &'a [Route] {
+    const DEFAULT: [Route; 2] = Route::pair(1);
+    routing.get(bus).map_or(&DEFAULT, Vec::as_slice)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalSettings {
@@ -140,9 +165,9 @@ pub struct LocalSettings {
     /// Stream channel count; `None` = device default.
     pub channels: Option<u16>,
     /// Bus id → where it plays on the device ([`LocalSettings::routes`]).
+    /// [`crate::Runner::hear_matrix`] tries another, with its levels.
     pub routing: Routing,
-    /// The levels of the matrix as a whole and of the device's channels. Set
-    /// by faders that are heard at once, apart from the other settings.
+    /// The levels of the matrix as a whole and of the device's channels.
     pub output_levels: OutputLevels,
     /// FADE ALL time in seconds.
     pub fade_all: f64,
@@ -751,8 +776,7 @@ impl LocalSettings {
 
     /// Where a bus plays on the device: channels 1/2 unless set.
     pub fn routes(&self, bus: &str) -> &[Route] {
-        const DEFAULT: [Route; 2] = Route::pair(1);
-        self.routing.get(bus).map_or(&DEFAULT, Vec::as_slice)
+        routes_of(&self.routing, bus)
     }
 
     /// The first channel (1-based) of the pair a bus plays on, left and right

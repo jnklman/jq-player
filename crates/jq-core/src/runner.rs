@@ -31,7 +31,7 @@ use crate::order::{Order, step_file};
 use crate::osc::{self, OscOut};
 use crate::parts;
 use crate::preload::{self, Length, PreloadState, Standby};
-use crate::settings::LocalSettings;
+use crate::settings::{LocalSettings, OutputMatrix};
 use crate::watch::Stamps;
 
 /// Sound cues after the playhead that are kept decoded.
@@ -1845,6 +1845,9 @@ impl Runner {
         self.meters.retain(|_| false);
         next.meters = std::mem::take(&mut self.meters);
         if next.show.id == self.show.id {
+            // What is tried goes on (the settings dialog is still open).
+            next.preview_level = self.preview_level;
+            next.slots.tried = self.slots.tried.take();
             self.faders.follow_edit(&self.show, &next.show);
             let (slots, now) = (&self.slots, self.now);
             next.faders = self.faders.carried(&next.show, |bus, last| slots.fade(bus, last, now));
@@ -1869,7 +1872,6 @@ impl Runner {
             (self.last_go, self.go_rejected, self.panic_until);
         next.drawn = std::mem::take(&mut self.drawn);
         next.page = self.page;
-        next.preview_level = self.preview_level;
         next.played = std::mem::take(&mut self.played);
         next.importing = std::mem::take(&mut self.importing);
         next.arm();
@@ -1924,6 +1926,16 @@ impl Runner {
         if self.preview_level != db {
             self.preview_level = db;
             self.trim_preview();
+        }
+    }
+
+    /// Lets this matrix be heard in place of the settings', also by what
+    /// plays, to try it (settings dialog); `None` = the settings' again.
+    /// Never part of the settings.
+    pub fn hear_matrix(&mut self, matrix: Option<OutputMatrix>) {
+        if self.slots.tried != matrix {
+            self.slots.tried = matrix;
+            self.sync_busses();
         }
     }
 

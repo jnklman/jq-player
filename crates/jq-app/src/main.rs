@@ -670,6 +670,7 @@ mod tests {
                 Request::Save(_) => "Save".to_owned(),
                 Request::SetKeepAwake(..) => "SetKeepAwake".to_owned(),
                 Request::SetShowMode(..) => "SetShowMode".to_owned(),
+                Request::HearMatrix(_) => "HearMatrix".to_owned(),
                 _ => "another request".to_owned(),
             })
             .collect()
@@ -1024,7 +1025,7 @@ mod tests {
             assert!(!off("matrix-0-3", window));
         })
         .unwrap();
-        assert_eq!(requests(&rx), [format!("{:?}", Action::Go)]);
+        assert_eq!(requests(&rx), [format!("{:?}", Action::Go), "HearMatrix".to_owned()]);
         cx.run_until_parked();
     }
 

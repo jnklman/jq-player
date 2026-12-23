@@ -23,8 +23,9 @@ different in the app, not how the code changed). The Release workflow turns
 - Which channels of the audio device a bus plays on is set in a matrix (Settings › "Output matrix")
   instead of one channel pair: the left and the right of each bus go to any channels, each at a level of its own, also as mono on one
   channel. As before, it is kept per computer and show. Below it, each channel has a
-  fader and a meter of what it plays, and there is an overall fader for the whole matrix. They are heard at once, without
-  "Apply", and are added to the levels in the matrix.
+  fader and a meter of what it plays, and there is an overall fader for the whole matrix. They are added to the
+  levels in the matrix. Crosspoints and faders are heard as you change them; "Apply" keeps them, closing without it takes
+  them back.
 - "All running cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the
   place of the same choices by output. They reach every cue that shares any bus.
 - In the command line `output` is now `bus` (`cue 1 set bus "Main"`, `targets bus "Main"`, `others-scope bus`), and
@@ -58,7 +59,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 - Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Send" in the inspector).
 - The preview output has a level of its own (Settings › "Output matrix"): a preview that plays follows the
-  slider at once, and "Apply" keeps the level, per computer. It changes nothing in the show.
+  slider at once, and "Apply" keeps the level, per computer; closing without it takes it back. It changes nothing in the show.
 - A mixer panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
   show (a double-click: 0 dB); in show mode it only changes what is heard now, as muting always does, and a
   double-click brings it back to the saved level. The panel is hidden at first; it is switched on in the

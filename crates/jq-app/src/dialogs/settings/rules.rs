@@ -34,7 +34,9 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
             keep_alive_signal,
             keep_alive_level
         ],
-        SettingsTab::Routing => fields![routing, preview_device, preview_channel, preview_level],
+        SettingsTab::Routing => {
+            fields![routing, output_levels, preview_device, preview_channel, preview_level]
+        }
         SettingsTab::Show => {
             fields![fade_all, fade_all_curve, panic_fade, panic_curve, go_lockout, end_warning]
         }

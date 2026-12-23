@@ -21,7 +21,7 @@ use jq_engine::{
 use jq_show::{Bus, BusSend, SILENCE_DB, Show};
 
 use crate::faders::{Faders, Move};
-use crate::settings::{BusSide, LocalSettings, OutputLevels, Route};
+use crate::settings::{BusSide, LocalSettings, OutputLevels, OutputMatrix, Route, routes_of};
 
 /// The bus with this name, in any case, wherever a bus is named (OSC, commands): the first that has it, or else the one
 /// with it as its id, by which one that was renamed is still found.
@@ -205,6 +205,8 @@ fn time_of(frames: u32, rate: u32) -> Duration {
 
 /// See the module's documentation.
 pub(crate) struct Slots {
+    /// Heard in place of the settings' matrix ([`crate::Runner::hear_matrix`]).
+    pub tried: Option<OutputMatrix>,
     slots: Vec<Slot>,
     /// The crosspoints of the matrix set last.
     points: Vec<Crosspoint>,
@@ -231,7 +233,13 @@ impl Slots {
             sounds: false,
             stale: false,
         };
-        Self { slots: (0..MAX_BUSSES).map(|_| slot()).collect(), points: Vec::new(), behind: false, rate }
+        Self {
+            tried: None,
+            slots: (0..MAX_BUSSES).map(|_| slot()).collect(),
+            points: Vec::new(),
+            behind: false,
+            rate,
+        }
     }
 
     /// The slot of a bus of the show; `None` for one that is not mixed ([`Show::mixed_busses`]) or waits for a slot.
@@ -400,14 +408,17 @@ impl Slots {
         }
         self.behind = result.is_err();
 
+        let (routing, levels) = match &self.tried {
+            Some(tried) => (&tried.routing, &tried.levels),
+            None => (&settings.routing, &settings.output_levels),
+        };
         let points: Vec<Crosspoint> = (self.slots.iter().enumerate())
             .filter_map(|(i, slot)| match &slot.used {
                 Use::Bus(id) | Use::Gone(id) => Some((i, id)),
                 Use::Free | Use::Clearing => None,
             })
             .flat_map(|(slot, id)| {
-                let levels = &settings.output_levels;
-                settings.routes(id).iter().filter_map(move |route| crosspoint(slot, route, levels))
+                routes_of(routing, id).iter().filter_map(move |route| crosspoint(slot, route, levels))
             })
             .collect();
         if points != self.points {

@@ -4,7 +4,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, WindowHandle};
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
-use jq_core::OutputLevel;
+use jq_core::{OutputLevel, OutputLevels, OutputMatrix};
 
 use super::super::SettingsTab;
 use super::super::outputs::OutputFaders;
@@ -349,20 +349,55 @@ fn unknown_channels(cx: &mut TestAppContext) {
     assert!(!there(window, cx, "matrix-channel-7") && !there(window, cx, "matrix-missing"));
 }
 
-type Moved = (OutputLevel, f64, bool);
-
-/// The levels of the outputs sent, and whether they are to be stored; answers them (before the app runs on, which would
-/// wait for it), as `refuse` says.
-fn moved(rx: &Receiver<Request>, refuse: bool) -> Vec<Moved> {
-    let moved = rx.try_iter().filter_map(|request| {
-        let Request::SetOutputLevel(of, db, reply) = request else { return None };
-        if let Some(reply) = &reply {
-            let refused = jq_backend::error::AppError::NoShow.into();
-            let _ = reply.send(if refuse { Err(refused) } else { Ok(1) });
-        }
-        Some((of, db, reply.is_some()))
+/// The matrices that were let be heard; nothing may be set.
+fn heard_matrices(rx: &Receiver<Request>) -> Vec<Option<OutputMatrix>> {
+    let heard = rx.try_iter().filter_map(|request| match request {
+        Request::HearMatrix(matrix) => Some(matrix.map(|matrix| *matrix)),
+        Request::SetSettings(..) => panic!("set without “Apply”"),
+        _ => None,
     });
-    moved.collect()
+    heard.collect()
+}
+
+/// [`heard_matrices`]: the levels over them.
+fn heard(rx: &Receiver<Request>) -> Vec<Option<OutputLevels>> {
+    heard_matrices(rx).into_iter().map(|matrix| matrix.map(|matrix| matrix.levels)).collect()
+}
+
+/// A crosspoint is heard as it is switched, "back as it was" too; one for a device that is only chosen is not.
+#[gpui_kit::test]
+fn crosspoints_are_heard_at_once(cx: &mut TestAppContext) {
+    let (window, rx) = matrix_with(cx, two_busses(), Some(4), |_| {});
+    let routes = |matrix: &Option<OutputMatrix>| {
+        let matrix = matrix.as_ref()?;
+        Some(matrix.routing["main"].iter().map(|route| (route.side, route.channel)).collect::<Vec<_>>())
+    };
+    assert!(heard_matrices(&rx).is_empty());
+    click(window, cx, "matrix-0-3");
+    let tried = heard_matrices(&rx);
+    assert_eq!(tried.iter().map(routes).collect::<Vec<_>>(), [Some(vec![(LEFT, 1), (LEFT, 3), (RIGHT, 2)])]);
+    click(window, cx, "matrix-0-3");
+    assert_eq!(heard_matrices(&rx), [None]);
+    click(window, cx, "matrix-0-1");
+    assert_eq!(heard_matrices(&rx).iter().map(routes).collect::<Vec<_>>(), [Some(vec![(RIGHT, 2)])]);
+    let choose = |cx: &mut TestAppContext, device: Option<&str>| {
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.draft.device = device.map(str::to_owned);
+                cx.notify();
+            })
+            .unwrap();
+        draw(window, cx);
+    };
+    choose(cx, Some("other"));
+    assert_eq!(heard_matrices(&rx), [None]);
+    click(window, cx, "matrix-0-4");
+    assert!(heard_matrices(&rx).is_empty(), "its channels are others");
+    choose(cx, None);
+    let tried = heard_matrices(&rx);
+    assert_eq!(tried.iter().map(routes).collect::<Vec<_>>(), [Some(vec![(LEFT, 4), (RIGHT, 2)])]);
+    cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
+    assert_eq!(heard_matrices(&rx), [None]);
 }
 
 fn output_strip<T>(
@@ -378,8 +413,8 @@ fn output_strip<T>(
     .unwrap()
 }
 
-/// The faders under the matrix are heard and stored at once, without "Apply": while dragged only heard. The number
-/// says where the fader is; views from before do not pull it back, a refusal does.
+/// The faders under the matrix are heard as they move, but only "Apply" sets their levels: a dialog that goes takes back
+/// what was tried. The number says where the fader is.
 #[gpui_kit::test]
 fn the_outputs_have_faders(cx: &mut TestAppContext) {
     let (window, rx) = matrix_with(cx, two_busses(), Some(4), |settings| {
@@ -392,14 +427,24 @@ fn the_outputs_have_faders(cx: &mut TestAppContext) {
     let emit = |cx: &mut TestAppContext, of, event| {
         output_strip(window, cx, of, |strip, _, cx| strip.fader.update(cx, |_, cx| cx.emit(event)));
     };
+    let dirty =
+        |cx: &mut TestAppContext| window.update(cx, |dialog, _, cx| dialog.draft_state(cx).dirty).unwrap();
+    let levels = |all: f64, second: f64| {
+        let mut levels = OutputLevels { overall: all, ..OutputLevels::default() };
+        levels.set_channel(2, second);
+        Some(levels)
+    };
     assert_eq!((number(cx, second), number(cx, overall)), ("-6".into(), "0".into()));
     emit(cx, second, FaderEvent::Dragged(-7.5));
     emit(cx, second, FaderEvent::Dragged(-8.0));
     emit(cx, second, FaderEvent::Dropped(-8.0));
-    assert_eq!(moved(&rx, false), [(second, -7.5, false), (second, -8.0, false), (second, -8.0, true)]);
+    assert_eq!(heard(&rx), [levels(0.0, -7.5), levels(0.0, -8.0)]);
     draw(window, cx);
-    assert_eq!(number(cx, second), "-8", "though the view still says −6");
-    assert!(!window.update(cx, |dialog, _, cx| dialog.draft_state(cx).dirty).unwrap());
+    assert_eq!(number(cx, second), "-8");
+    assert!(dirty(cx));
+    emit(cx, second, FaderEvent::Set(-6.0));
+    assert!(!dirty(cx), "back where it was");
+    assert_eq!(heard(&rx), [None]);
 
     output_strip(window, cx, overall, |strip, window, cx| {
         strip.number.update(cx, |field, cx| field.focus(window, cx));
@@ -410,30 +455,39 @@ fn the_outputs_have_faders(cx: &mut TestAppContext) {
         window.press("enter", cx);
     })
     .unwrap();
-    assert_eq!(moved(&rx, true), [(overall, -3.0, true)]);
-    draw(window, cx);
-    draw(window, cx);
-    assert_eq!(number(cx, overall), "0", "refused");
+    assert_eq!(heard(&rx), [levels(-3.0, -6.0)]);
     // The bottom is silence. A drag whose end is not seen stays where it is heard.
     emit(cx, overall, FaderEvent::Dragged(SILENCE_DB));
     emit(cx, overall, FaderEvent::Aborted);
-    assert_eq!(moved(&rx, false), [(overall, SILENCE_DB, false), (overall, SILENCE_DB, true)]);
+    assert_eq!(heard(&rx), [levels(SILENCE_DB, -6.0)]);
     draw(window, cx);
     assert_eq!(number(cx, overall), "");
+
+    window.update(cx, |dialog, window, cx| dialog.apply(window, cx)).unwrap();
+    // (Taken out unanswered: its reply goes, so nothing waits for it.)
+    let set = rx.try_iter().find_map(|request| match request {
+        Request::SetSettings(settings, _) => Some(settings.output_levels),
+        _ => None,
+    });
+    assert_eq!(set, levels(SILENCE_DB, -6.0));
+    cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
+    assert_eq!(heard(&rx), [None]);
 }
 
-/// A dialog that goes while a fader is dragged stores where it was.
+/// A dialog that goes while a fader is dragged takes its level back; one that tried none says nothing.
 #[gpui_kit::test]
-fn a_drag_ended_by_the_dialog_is_stored(cx: &mut TestAppContext) {
-    let (window, rx) = matrix_with(cx, two_busses(), Some(4), |_| {});
-    let first = OutputLevel::Channel(1);
-    output_strip(window, cx, first, |strip, _, cx| {
-        strip.fader.update(cx, |_, cx| cx.emit(FaderEvent::Dragged(-20.0)));
-    });
-    moved(&rx, false);
-    cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
-    assert_eq!(moved(&rx, false), [(first, -20.0, true)]);
-    cx.run_until_parked();
+fn a_dialog_that_goes_takes_back_what_was_tried(cx: &mut TestAppContext) {
+    for tried in [true, false] {
+        let (window, rx) = matrix_with(cx, two_busses(), Some(4), |_| {});
+        if tried {
+            output_strip(window, cx, OutputLevel::Channel(1), |strip, _, cx| {
+                strip.fader.update(cx, |_, cx| cx.emit(FaderEvent::Dragged(-20.0)));
+            });
+            assert_eq!(heard(&rx).len(), 1);
+        }
+        cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
+        assert_eq!(heard(&rx), if tried { vec![None] } else { vec![] });
+    }
 }
 
 /// Each channel's fader lies under its column and has a meter, the overall one has none.

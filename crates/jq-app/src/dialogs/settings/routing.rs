@@ -1,12 +1,11 @@
 //! The routing tab: on which channels of the audio device the show's busses play, as a matrix (`matrix.rs`) with the
 //! channels' faders under it (`outputs.rs`), and where the preview does and how loud. The preview's pair is given by its
-//! first channel, typed into the draft as it is typed; one the device lacks is named in red. Its level is part of the
-//! draft too, but heard at once ([`Request::HearPreviewLevel`]) until the dialog goes.
+//! first channel, typed into the draft as it is typed; one the device lacks is named in red. The matrix with its
+//! faders and the preview's level are heard as the draft has them ([`SettingsDialog::hear`]).
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, rgb};
-use jq_backend::backend::Request;
 use jq_show::SILENCE_DB;
 
 use super::SettingsDialog;
@@ -20,7 +19,6 @@ use crate::errors::detail_text;
 use crate::fader::round_fader_db;
 use crate::format::db;
 use crate::i18n::t;
-use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{Choice, NumberSpec, SliderField, stepping, text_input, with_missing};
 
@@ -28,15 +26,12 @@ use crate::widgets::{Choice, NumberSpec, SliderField, stepping, text_input, with
 pub struct RoutingFields {
     pub(super) preview: Entity<InputState>,
     pub(super) preview_level: Entity<SliderField>,
-    /// A level of the preview was heard that may not be the settings'.
-    pub(super) level_tried: bool,
     pub(super) matrix: MatrixFields,
     pub(super) outputs: Entity<OutputFaders>,
 }
 
 impl RoutingFields {
     pub fn new(
-        store: Entity<Store>,
         subscriptions: &mut Vec<Subscription>,
         window: &mut Window,
         cx: &mut Context<SettingsDialog>,
@@ -54,26 +49,19 @@ impl RoutingFields {
             cx,
         );
         let preview_level = preview_level(window, cx);
-        let outputs = cx.new(|cx| OutputFaders::new(store, window, cx));
-        Self {
-            preview,
-            preview_level,
-            level_tried: false,
-            matrix: MatrixFields::new(subscriptions, window, cx),
-            outputs,
-        }
+        let dialog = cx.weak_entity();
+        let outputs = cx.new(|cx| OutputFaders::new(dialog, window, cx));
+        Self { preview, preview_level, matrix: MatrixFields::new(subscriptions, window, cx), outputs }
     }
 }
 
-/// The slider of the preview's level: every value goes into the draft and is heard, its bottom as silence.
+/// The slider of the preview's level: every value goes into the draft, its bottom as silence.
 fn preview_level(window: &mut Window, cx: &mut Context<SettingsDialog>) -> Entity<SliderField> {
     let on_slider = |level: f64| if level <= LIMITS.min_db { SILENCE_DB } else { round_fader_db(level) };
     let dialog = cx.weak_entity();
     let set = move |level: f64, cx: &mut App| {
         let _ = dialog.update(cx, |this, cx| {
             this.draft.preview_level = level;
-            this.fields.routing.level_tried = true;
-            let _ = this.store.read(cx).backend().send(Request::HearPreviewLevel(Some(level)));
             cx.notify();
         });
     };

@@ -157,6 +157,36 @@ fn channels_and_the_matrix_have_levels_of_their_own() {
     assert_eq!(unheard(&mut rig), [("2".to_owned(), 0)]);
 }
 
+/// A matrix that is tried, its crosspoints and the levels over them, is heard in place of the settings' until it is
+/// taken back, also when settings are set and on a reopened device.
+#[test]
+fn a_tried_matrix_is_heard_until_taken_back() {
+    let show = show_of(vec![on_busses("1", &[send("main", 0.0)])], &[("main", 0.0)]);
+    let mut settings = LocalSettings::default();
+    settings.output_levels.set_channel(2, -6.0);
+    let mut rig = rig_with(show, settings.clone(), 4);
+    rig.act(Action::Go);
+    let tried = |first: usize, overall: f64| {
+        let mut settings = on_pairs(&[("main", first)]);
+        settings.output_levels.overall = overall;
+        Some(OutputMatrix::of(&settings))
+    };
+    rig.runner.hear_matrix(tried(3, -10.0));
+    assert_eq!(levels(&mut rig, 50), [OFF, OFF, -10.0, -10.0]);
+    assert!(OutputMatrix::of(&settings).is_of(rig.runner.settings()));
+    route(&mut rig, |settings| settings.output_levels.set_channel(2, -20.0));
+    assert_eq!(levels(&mut rig, 50), [OFF, OFF, -10.0, -10.0]);
+    let mut next = rig_with(rig.runner.show().clone(), rig.runner.settings().clone(), 4);
+    rig.runner.hear_matrix(None);
+    assert_eq!(levels(&mut rig, 50), [0.0, -20.0, OFF, OFF]);
+
+    rig.runner.hear_matrix(tried(3, -3.0));
+    rig.runner.carry_over(&mut next.runner);
+    next.act(Action::SetPlayhead(next.runner.show().cues[0].id));
+    next.act(Action::Go);
+    assert_eq!(levels(&mut next, 50), [OFF, OFF, -3.0, -3.0]);
+}
+
 /// A send lifts a cue to the show's maximum at most, also when that is lowered while the cue runs.
 #[test]
 fn a_send_never_exceeds_the_shows_maximum() {

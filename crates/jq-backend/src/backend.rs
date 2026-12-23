@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use jq_core::command::{self, Command, Done};
 use jq_core::keys::ControlAction;
 use jq_core::{
-    Action, LevelMeter, LocalSettings, NewShowOptions, Notice, OutputLevel, PeakCache, SaveAsOptions,
+    Action, LevelMeter, LocalSettings, NewShowOptions, Notice, OutputMatrix, PeakCache, SaveAsOptions,
     SelectionMode, Startup, State,
 };
 use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction, Vamp};
@@ -201,9 +201,8 @@ pub enum Request {
     SetAudioDir(Option<PathBuf>, Reply),
     SetMediaDir(PathBuf, Reply),
     SetLayout(Option<serde_json::Value>, Reply),
-    /// Moves a level of the output matrix (dB). Without a reply it is that of a fader still being dragged: only heard,
-    /// neither stored nor shown.
-    SetOutputLevel(OutputLevel, f64, Option<Reply>),
+    /// Lets this output matrix be heard instead of the settings', without setting it; `None`: theirs again.
+    HearMatrix(Option<Box<OutputMatrix>>),
     /// Lets previews be heard at this level (dB) instead of the settings', without setting it; `None`: at theirs again.
     HearPreviewLevel(Option<f64>),
     SetSelectionMode(SelectionMode, Reply),
@@ -714,14 +713,10 @@ fn handle<S: EventSink>(
                 Ok(())
             });
         }
-        Request::SetOutputLevel(level, db, None) => {
+        Request::HearMatrix(matrix) => {
             if let Some(s) = session.as_mut() {
-                let _ = s.set_output_level(level, db, false);
+                s.hear_matrix(matrix.map(|matrix| *matrix));
             }
-        }
-        // The remote devices see nothing of it.
-        Request::SetOutputLevel(level, db, Some(reply)) => {
-            answer_to(out, session, reply, false, |s| s.set_output_level(level, db, true));
         }
         Request::HearPreviewLevel(db) => {
             if let Some(s) = session.as_mut() {

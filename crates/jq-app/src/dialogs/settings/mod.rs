@@ -29,7 +29,7 @@ use gpui_kit::{
     Window, div, point, px, rgb,
 };
 use jq_backend::backend::Request;
-use jq_core::LocalSettings;
+use jq_core::{LocalSettings, OutputMatrix};
 
 use self::rules::{changed_fields, tab_problems, with_edits};
 pub use self::search::SettingsTab;
@@ -50,6 +50,13 @@ const WIDTH: Pixels = px(960.0);
 /// The dialog's height, at most the window less 32 px.
 const HEIGHT: Pixels = px(704.0);
 
+/// What of the draft is heard before it is applied; `None`: what was applied.
+#[derive(Default)]
+struct Tried {
+    matrix: Option<OutputMatrix>,
+    preview_level: Option<f64>,
+}
+
 pub struct SettingsDialog {
     store: Entity<Store>,
     host: WeakEntity<DialogHost>,
@@ -64,6 +71,8 @@ pub struct SettingsDialog {
     /// The dialog itself: a press that no control took the focus with.
     focus: FocusHandle,
     saving: bool,
+    /// Heard instead of what was applied ([`SettingsDialog::hear`]).
+    tried: Tried,
     scroll: ScrollHandle,
     bar: HoverBar,
     nav_scroll: ScrollHandle,
@@ -93,16 +102,21 @@ impl SettingsDialog {
         let search = cx.new(|cx| InputState::new(window, cx));
         let mut subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
+            // Whatever changes the draft notifies.
+            cx.observe_self(|this, cx| this.hear(cx)),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => cx.notify(),
                 // Enter leaves the field and keeps what it found.
                 InputEvent::PressEnter { .. } => this.leave_search(window, cx),
                 _ => {}
             }),
-            // Leaving the dialog ends a pending learn and the preview level that was only tried.
+            // Leaving the dialog ends a pending learn and what was only tried.
             cx.on_release(|this, cx| {
                 let store = this.store.read(cx);
-                if this.fields.routing.level_tried {
+                if this.tried.matrix.is_some() {
+                    let _ = store.backend().send(Request::HearMatrix(None));
+                }
+                if this.tried.preview_level.is_some() {
                     let _ = store.backend().send(Request::HearPreviewLevel(None));
                 }
                 if store.show.as_ref().is_some_and(|show| show.view.midi.learning.is_some()) {
@@ -110,7 +124,7 @@ impl SettingsDialog {
                 }
             }),
         ];
-        let fields = Fields::new(store.clone(), &mut subscriptions, window, cx);
+        let fields = Fields::new(&mut subscriptions, window, cx);
         let mut dialog = Self {
             store,
             host,
@@ -123,6 +137,7 @@ impl SettingsDialog {
             close: cx.focus_handle(),
             focus: cx.focus_handle(),
             saving: false,
+            tried: Tried::default(),
             scroll: ScrollHandle::new(),
             bar: HoverBar::default(),
             nav_scroll: ScrollHandle::new(),
@@ -133,6 +148,30 @@ impl SettingsDialog {
         dialog.fields.load_peak_size(cx);
         ports::load_ports(cx);
         dialog
+    }
+
+    /// Lets the draft's matrix and preview level be heard where they differ from what was applied, and that again where
+    /// they no longer do. Not a matrix for another device that is chosen but not open yet: its channels are not those
+    /// of the one that plays.
+    fn hear(&mut self, cx: &App) {
+        let (draft, initial) = (&self.draft, &self.initial);
+        let open = (&draft.host, &draft.device) == (&initial.host, &initial.device);
+        let differs =
+            open && (&draft.routing, &draft.output_levels) != (&initial.routing, &initial.output_levels);
+        let known = match &self.tried.matrix {
+            Some(tried) => differs && tried.is_of(draft),
+            None => !differs,
+        };
+        let backend = self.store.read(cx).backend();
+        if !known {
+            self.tried.matrix = differs.then(|| OutputMatrix::of(draft));
+            let _ = backend.send(Request::HearMatrix(self.tried.matrix.clone().map(Box::new)));
+        }
+        let level = (draft.preview_level != initial.preview_level).then_some(draft.preview_level);
+        if level != self.tried.preview_level {
+            self.tried.preview_level = level;
+            let _ = backend.send(Request::HearPreviewLevel(level));
+        }
     }
 
     fn query(&self, cx: &App) -> String {

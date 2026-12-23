@@ -36,8 +36,8 @@ pub use runner::{
 };
 pub use settings::{
     BusSide, DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,
-    OutputLevel, OutputLevels, PRELOAD_RANGE, RemoteSettings, Route, Routing, SaveAsOptions, SelectionMode,
-    Startup, WatchMode, WheelMode,
+    OutputLevel, OutputLevels, OutputMatrix, PRELOAD_RANGE, RemoteSettings, Route, Routing, SaveAsOptions,
+    SelectionMode, Startup, WatchMode, WheelMode,
 };
 pub use watch::{MediaWatcher, Snapshot, Stamps};
 

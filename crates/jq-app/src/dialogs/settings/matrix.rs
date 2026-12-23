@@ -1,6 +1,6 @@
 //! The routing matrix: a line for each side of every bus, a column for each channel of the audio device
-//! ([`Columns`]), a level where they cross. It is part of the settings draft. Under it lie the faders of the channels
-//! (`outputs.rs`).
+//! ([`Columns`]), a level where they cross. It is part of the settings draft and heard as
+//! it is there ([`SettingsDialog::hear`]). Under it lie the faders of the channels (`outputs.rs`).
 //!
 //! A click switches a crosspoint between off and 0 dB; the right button, Enter or typing a number opens a field for its
 //! level (empty: off; Enter and leaving it take what was typed, Esc closes it). Arrows, Home and End move between the
@@ -394,7 +394,8 @@ pub fn matrix(
     let shown_columns = in_view(-scrolled.x, f32::from(WIDTH) - NAMES, COLUMN, count);
     let shown_busses = shown_lines.start / 2..shown_lines.end.div_ceil(2);
     let width = count as f32 * COLUMN;
-    outputs.update(cx, |outputs, _| outputs.set_columns(columns, shown_columns.clone()));
+    let levels = &this.draft.output_levels;
+    outputs.update(cx, |outputs, _| outputs.show(levels, columns, shown_columns.clone()));
 
     let head = shown_columns.clone().map(|at| channel_head(columns, at));
     let head = div()
