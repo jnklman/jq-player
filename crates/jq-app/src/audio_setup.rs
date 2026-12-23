@@ -278,10 +278,10 @@ impl AudioSetup {
         }
     }
 
-    /// Every output's pair fits the main device.
+    /// Every channel the outputs play on fits the main device.
     pub fn outputs_fit(&self, draft: &LocalSettings, view: &View) -> bool {
         let limit = self.main_limit(draft, view);
-        view.show.busses.iter().all(|bus| fits(output_pair(draft, &bus.id), limit))
+        view.show.busses.iter().all(|bus| routes_fit(draft, &bus.id, limit))
     }
 
     /// The preview pair fits its device, or there is no preview.
@@ -319,9 +319,14 @@ impl PreviewMode {
     }
 }
 
-/// The first channel of an output's pair (1 where none is set).
-fn output_pair(draft: &LocalSettings, output: &str) -> usize {
-    draft.outputs.get(output).copied().unwrap_or(1)
+/// The channels (from 1) an output is heard on.
+fn output_channels(draft: &LocalSettings, output: &str) -> impl Iterator<Item = usize> {
+    draft.routes(output).iter().filter(|route| !route.is_silent()).map(|route| route.channel)
+}
+
+/// Every channel the output plays on exists within `limit`.
+pub fn routes_fit(draft: &LocalSettings, output: &str, limit: Option<u16>) -> bool {
+    limit.is_none_or(|limit| output_channels(draft, output).all(|channel| channel <= usize::from(limit)))
 }
 
 /// `fits`: whether the pair starting at `first` (1-based) exists within `limit`.
@@ -332,7 +337,7 @@ pub fn fits(first: usize, limit: Option<u16>) -> bool {
 /// The outputs and the preview pair differ from the ones in use.
 pub fn routing_changed(draft: &LocalSettings, view: &View) -> bool {
     let current = &view.settings;
-    draft.outputs != current.outputs
+    draft.routing != current.routing
         || draft.preview_device != current.preview_device
         || draft.preview_channel != current.preview_channel
 }
@@ -341,7 +346,9 @@ pub fn routing_changed(draft: &LocalSettings, view: &View) -> bool {
 pub fn preview_overlaps(draft: &LocalSettings, view: &View) -> bool {
     let preview = draft.preview_channel.unwrap_or(1);
     PreviewMode::of(draft) == PreviewMode::Main
-        && view.show.busses.iter().any(|bus| output_pair(draft, &bus.id).abs_diff(preview) < 2)
+        && (view.show.busses.iter())
+            .flat_map(|bus| output_channels(draft, &bus.id))
+            .any(|channel| channel == preview || channel == preview.saturating_add(1))
 }
 
 /// Fewest channels that can be set: outputs play on pairs of channels, and the backend refuses less.
@@ -368,6 +375,8 @@ pub fn positive_or_none(text: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
+    use jq_core::{BusSide, Route};
+
     use super::*;
 
     fn device(id: &str, max_channels: Option<u16>, buffer_range: Option<(u32, u32)>) -> DeviceInfo {
@@ -488,11 +497,11 @@ mod tests {
         view.show.busses = vec![jq_show::Bus::new("main", "Main")];
         let mut draft = LocalSettings::default();
         assert!(fits(1, Some(2)) && !fits(2, Some(2)) && fits(7, None));
-        draft.outputs.insert("main".into(), 3);
+        draft.set_pair("main", 3);
         // The open default device has 2 channels: the pair 3/4 is not there.
         assert!(!setup.outputs_fit(&draft, &view));
         assert!(!setup.channels_valid(&draft, &view));
-        view.settings.outputs = draft.outputs.clone();
+        view.settings.routing = draft.routing.clone();
         assert!(setup.channels_valid(&draft, &view), "unchanged routing stays as it is");
         draft.preview_channel = Some(4);
         assert_eq!(PreviewMode::of(&draft), PreviewMode::Main);
@@ -500,5 +509,13 @@ mod tests {
         assert!(!setup.preview_fits(&draft, &view));
         draft.preview_channel = Some(5);
         assert!(!preview_overlaps(&draft, &view));
+        // Crosspoints one by one: a silent one plays nowhere.
+        let route = |channel, db| Route { side: BusSide::Left, channel, db };
+        draft.routing.insert("main".into(), vec![route(1, -6.0), route(6, jq_show::SILENCE_DB)]);
+        assert!(setup.outputs_fit(&draft, &view) && !preview_overlaps(&draft, &view));
+        draft.routing.insert("main".into(), vec![route(1, 0.0), route(6, -6.0)]);
+        assert!(!setup.outputs_fit(&draft, &view) && preview_overlaps(&draft, &view));
+        draft.routing.insert("main".into(), Vec::new());
+        assert!(setup.outputs_fit(&draft, &view) && !preview_overlaps(&draft, &view));
     }
 }

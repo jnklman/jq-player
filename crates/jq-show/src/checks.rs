@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::bus::BusSend;
+use crate::bus::{BusSend, MAX_BUSSES};
 use crate::model::{
     Cue, CueKind, FollowWhen, LevelLimits, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show,
     TRANSPOSE_MAX,
@@ -40,8 +40,11 @@ pub enum ValueIssue {
     RateRange { item: Option<usize>, min: f64, max: f64 },
     /// Will be limited to ±`max` semitones.
     TransposeRange { item: Option<usize>, max: f64 },
-    /// The show has no such bus: plays on channels 1/2.
+    /// The show has no such bus: plays on the main one.
     BusUnknown { bus: String },
+    /// The show has more than the `max` busses that can be mixed, and `bus`
+    /// (its name) is one too many: the cue is silent there.
+    BusBeyondLimit { bus: String, max: usize },
     /// How loud the cue goes to `bus` (its name) will be limited to
     /// `min`–`max` dB.
     SendRange { bus: String, min: f64, max: f64 },
@@ -159,6 +162,9 @@ fn bus_issues(send: &BusSend, show: &Show, issues: &mut Vec<ValueIssue>) {
     let bus = show.bus(&send.bus);
     if bus.is_none() {
         issues.push(ValueIssue::BusUnknown { bus: send.bus.clone() });
+    } else if show.busses.len() >= MAX_BUSSES && !show.mixed_busses().iter().any(|(id, _)| *id == send.bus) {
+        let bus = show.bus_name(&send.bus).to_owned();
+        issues.push(ValueIssue::BusBeyondLimit { bus, max: MAX_BUSSES });
     }
     if !BusSend::RANGE.contains(&send.level_db) {
         let (min, max) = BusSend::RANGE.into_inner();
@@ -294,6 +300,20 @@ mod tests {
         show.level_limits = LevelLimits { max_db: -10.0, min_db: -60.0 };
         show.busses[0].level_db = 0.0;
         assert!(check(&show, main()).is_empty());
+    }
+
+    #[test]
+    fn busses_beyond_the_limit_are_reported() {
+        use crate::bus::Bus;
+        let mut show = Show::default();
+        show.busses.extend((1..=MAX_BUSSES).map(|i| Bus::new(format!("b{i}"), format!("Bus {i}"))));
+        let check = |bus: String| {
+            let sound = SoundCue { busses: vec![BusSend::new(bus)], ..SoundCue::new("a.wav") };
+            check_values(&Cue::new(CueKind::Sound(sound)), &show)
+        };
+        assert!(check(format!("b{}", MAX_BUSSES - 1)).is_empty());
+        let bus = format!("Bus {MAX_BUSSES}");
+        assert_eq!(check(format!("b{MAX_BUSSES}")), [BusBeyondLimit { bus, max: MAX_BUSSES }]);
     }
 
     #[test]

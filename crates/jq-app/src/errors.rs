@@ -10,7 +10,7 @@ use jq_library::{CueProblem, LibraryError, ParamProblem};
 use jq_show::ShowError;
 
 use crate::cue::cue_name;
-use crate::format::{device_name, number};
+use crate::format::{channel_list, device_name, number};
 use crate::i18n::t;
 use crate::keys::{action_name, key_text};
 
@@ -123,24 +123,27 @@ fn app_error_text(error: &AppError) -> String {
         A::DeviceTooFewChannels { name, max, channels } => {
             t!("error.device_too_few_channels", name = device_name(name), max = max, channels = channels)
         }
-        A::PairMissing { output, first, second, name, limit, set } => {
+        A::RouteLevel { min, max } => {
+            t!("error.route_level", min = number(*min, None), max = number(*max, None))
+        }
+        A::ChannelsMissing { output, missing, name, limit, set } => {
             let output = output.clone().unwrap_or_else(|| t!("notice.preview"));
-            let name = device_name(name);
+            let (name, count, list) = (device_name(name), missing.len(), channel_list(missing));
             if *set {
                 t!(
-                    "error.pair_missing_set",
+                    "error.channels_missing_set",
+                    count = count,
                     output = output,
-                    first = first,
-                    second = second,
+                    list = list,
                     name = name,
                     limit = limit
                 )
             } else {
                 t!(
-                    "error.pair_missing_has",
+                    "error.channels_missing_has",
+                    count = count,
                     output = output,
-                    first = first,
-                    second = second,
+                    list = list,
                     name = name,
                     limit = limit
                 )
@@ -416,16 +419,23 @@ mod tests {
             error(AppError::SettingNegative { setting: Setting::FadeAll }),
             "FADE ALL time must be a number ≥ 0"
         );
-        let pair = |output: Option<&str>, limit: u16, set: bool| AppError::PairMissing {
+        let pair = |output: Option<&str>, limit: u16, set: bool| AppError::ChannelsMissing {
             output: output.map(str::to_owned),
-            first: 9,
-            second: 10,
+            missing: vec![9, 10],
             name: "AG08".into(),
             limit,
             set,
         };
         assert_eq!(error(pair(None, 8, false)), "Preview: channels 9/10 do not exist, “AG08” has 8 channels");
         assert!(error(pair(Some("A"), 1, true)).contains("is set to 1 channels"));
+        let one = AppError::ChannelsMissing {
+            output: Some("A".into()),
+            missing: vec![3],
+            name: "AG08".into(),
+            limit: 2,
+            set: false,
+        };
+        assert_eq!(error(one), "A: channel 3 does not exist, “AG08” has 2 channels");
         // A whole number without decimals.
         let range = error(AppError::LoudnessRange { min: -40.0, max: -6.5 });
         assert!(range.contains("between -40 and -6.5 LUFS"), "{range}");

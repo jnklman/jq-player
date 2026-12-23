@@ -69,6 +69,7 @@ fn value_issue_text(issue: &ValueIssue) -> String {
         V::RateRange { item, min, max } => value(t!("value.rate_range", min = min, max = max), item),
         V::TransposeRange { item, max } => value(t!("value.transpose_range", max = max), item),
         V::BusUnknown { bus } => t!("value.bus_unknown", bus = bus),
+        V::BusBeyondLimit { bus, max } => t!("value.bus_beyond_limit", bus = bus, max = max),
         V::SendRange { bus, max, .. } => t!("value.send_range", bus = bus, max = max),
         V::BusRange { bus, min, max } => t!("value.bus_range", bus = bus, min = min, max = max),
         V::NextItemOnlyPlaylist => t!("value.next_item_only_playlist"),

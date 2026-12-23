@@ -4,7 +4,7 @@ use jq_core::{DeviceRole, FadingIgnores, Notice};
 
 use crate::cue::cue_name;
 use crate::errors::{detail_text, error_text};
-use crate::format::{device_name, number};
+use crate::format::{channel_list, device_name, number};
 use crate::i18n::t;
 use crate::problems::timing_text;
 
@@ -50,6 +50,10 @@ pub fn notice_text(notice: &Notice) -> String {
         N::GotoLoop { cue } => t!("notice.goto_loop", cue = cue_name(cue)),
         N::StartLoop { cue } => t!("notice.start_loop", cue = cue_name(cue)),
         N::NotPreloaded { cue } => t!("notice.not_preloaded", cue = cue_name(cue)),
+        N::NotHeard { cue, others: 0 } => t!("notice.not_heard", cue = cue_name(cue)),
+        N::NotHeard { cue, others } => {
+            t!("notice.not_heard_with", count = others, cue = cue_name(cue))
+        }
         N::FadingNoEffect { cue, ignores } => {
             let what = match ignores {
                 FadingIgnores::Reset => t!("notice.ignores.reset"),
@@ -85,11 +89,11 @@ pub fn notice_text(notice: &Notice) -> String {
         N::DeviceSwitched { device, name } => {
             t!("notice.device_switched", device = device_role_name(*device), name = device_name(name))
         }
-        N::OutputChannels { output, first, second, channels } => t!(
+        N::OutputChannels { output, missing, channels } => t!(
             "notice.output_channels",
+            count = missing.len(),
             output = output.clone().unwrap_or_else(|| t!("notice.preview")),
-            first = first,
-            second = second,
+            list = channel_list(missing),
             channels = channels
         ),
         N::KeepAwakeFailed { error } => t!("notice.keep_awake_failed", error = detail_text(error)),
@@ -179,6 +183,8 @@ pub fn notice_key(notice: &Notice) -> String {
         N::AudioUnavailable { .. } => "audio_unavailable",
         N::PreviewUnavailable { .. } => "preview_unavailable",
         N::EngineFailed { .. } => "engine_failed",
+        // One notice, however many cues start.
+        N::NotHeard { .. } => "not_heard",
         N::PreviewFailed { .. } => "preview_failed",
         N::KeepAwakeFailed { .. } => "keep_awake_failed",
         N::OscSendUnavailable { .. } => "osc_send_unavailable",
@@ -238,6 +244,9 @@ mod tests {
         let one = notice_text(&Notice::NormalizeWaiting { count: 1 });
         let many = notice_text(&Notice::NormalizeWaiting { count: 3 });
         assert_ne!(one, many);
+        let unheard = |others| notice_text(&Notice::NotHeard { cue: cue(), others });
+        assert!(unheard(0).contains("12") && !unheard(0).contains("more"), "{}", unheard(0));
+        assert!(unheard(4).contains("4 more"), "{}", unheard(4));
         assert!(many.contains('3'));
     }
 
@@ -264,5 +273,7 @@ mod tests {
         let same = Notice::AlreadyRunning { cue: cue() };
         assert_eq!(notice_key(&same), notice_key(&same.clone()));
         assert_ne!(notice_key(&same), notice_key(&Notice::AlreadyFading { cue: cue() }));
+        let unheard = |cue, others| notice_key(&Notice::NotHeard { cue, others });
+        assert_eq!(unheard(cue(), 0), unheard(CueName::default(), 3));
     }
 }

@@ -1,18 +1,20 @@
 //! The routing tab: on which channels of the audio device the show's outputs and the preview play. A pair is given by
-//! its first channel, typed into the draft as it is typed; one the device lacks is named in red.
+//! its first channel, typed into the draft as it is typed; one the device lacks is named in red. An output routed in any
+//! other way (from the settings file) leaves its field empty and says how beside it, until a pair is typed.
 
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, rgb};
-use jq_core::LocalSettings;
+use jq_core::{BusSide, LocalSettings};
 
 use super::SettingsDialog;
 use super::search::{Badge, Panel};
 use super::tabs::{draft_select, show_live, with_hints};
-use crate::audio_setup::{AudioSetup, PreviewMode, fits, positive_or_none, preview_overlaps};
+use crate::audio_setup::{AudioSetup, PreviewMode, fits, positive_or_none, preview_overlaps, routes_fit};
 use crate::errors::detail_text;
+use crate::format::db;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{Choice, digits_only, stepping, text_input, with_missing};
@@ -66,12 +68,58 @@ fn pair(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
-    show_live(input, first.to_string(), window, cx);
     let fit = fits(first, limit);
-    let mut note = t!("routing.pair", first = first, second = first + 1);
+    let mut note = t!("routing.pair", first = first, second = first.saturating_add(1));
     if !fit {
         note = format!("{note} {}", t!("routing.missing", count = limit.unwrap_or(0)));
     }
+    noted_field(input, label, first.to_string(), note, fit, limit, window, cx)
+}
+
+/// The field of an output that plays on no pair: empty, with its crosspoints beside it.
+fn no_pair(
+    input: &Entity<InputState>,
+    label: String,
+    draft: &LocalSettings,
+    bus: &str,
+    limit: Option<u16>,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let points: Vec<String> = (draft.routes(bus).iter())
+        .filter(|route| !route.is_silent())
+        .map(|route| {
+            let side = match route.side {
+                BusSide::Left => t!("routing.left"),
+                BusSide::Right => t!("routing.right"),
+            };
+            t!("routing.point", side = side, channel = route.channel, level = db(Some(route.db)))
+        })
+        .collect();
+    let fit = routes_fit(draft, bus, limit);
+    let mut note = match points.is_empty() {
+        true => t!("routing.nowhere"),
+        false => t!("routing.custom", list = points.join(", ")),
+    };
+    if !fit {
+        note = format!("{note} {}", t!("routing.custom_missing", count = limit.unwrap_or(0)));
+    }
+    noted_field(input, label, String::new(), note, fit, limit, window, cx)
+}
+
+/// The field of a pair's first channel showing `value`, and `note` beside it, in red unless the channels fit.
+#[allow(clippy::too_many_arguments)]
+fn noted_field(
+    input: &Entity<InputState>,
+    label: String,
+    value: String,
+    note: String,
+    fit: bool,
+    limit: Option<u16>,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    show_live(input, value, window, cx);
     div()
         .flex()
         .flex_wrap()
@@ -124,9 +172,7 @@ pub fn routing_tab(
                 None => {
                     let id = bus.id.clone();
                     let input = pair_input(
-                        move |draft, first| {
-                            draft.outputs.insert(id.clone(), first);
-                        },
+                        move |draft, first| draft.set_pair(&id, first),
                         &mut this.fields.subscriptions,
                         window,
                         cx,
@@ -135,9 +181,11 @@ pub fn routing_tab(
                     input
                 }
             };
-            let first = draft.outputs.get(&bus.id).copied().unwrap_or(1);
             let label = t!("routing.first_channel_of", name = bus.name.as_str());
-            pair(&input, label, first, main_limit, window, cx)
+            match draft.pair_of(&bus.id) {
+                Some(first) => pair(&input, label, first, main_limit, window, cx),
+                None => no_pair(&input, label, &draft, &bus.id, main_limit, window, cx),
+            }
         });
     }
     if busses.is_empty() {

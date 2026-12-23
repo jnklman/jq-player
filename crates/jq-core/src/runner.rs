@@ -8,18 +8,19 @@ use std::time::{Duration, Instant};
 
 use jq_engine::{
     AudioBuffer, Controller, Curve, END_BLEND, Event, Held, LoopExit, LoopPass, LoopRegion, PARAM_SMOOTHING,
-    Shape, VoiceId, VoiceOut, VoiceParams, db_to_gain, gain_to_db,
+    Sends, Shape, VoiceId, VoiceOut, VoiceParams, db_to_gain, gain_to_db,
 };
 use jq_i18n::Detail;
 use jq_show::{
-    BoardAction, BoardButton, Bus, BusSend, ButtonContent, Cue, CueId, CueKind, ExitLoop, ExitMode,
-    FadeCurve, FadeDomain, FadeShape, FollowWhen, GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope,
-    PageId, PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue,
-    Speed, StartFade, StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp,
-    VolumeAction, VolumeCue, sends_to, share_bus,
+    BoardAction, BoardButton, BusSend, ButtonContent, Cue, CueId, CueKind, ExitLoop, ExitMode, FadeCurve,
+    FadeDomain, FadeShape, FollowWhen, GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope, PageId,
+    PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed,
+    StartFade, StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
+    VolumeCue, sends_to, share_bus,
 };
 use serde::Serialize;
 
+use crate::busses::Slots;
 use crate::forward::{VirtualEngine, Voices};
 use crate::loader::{BufferCache, Hold, MediaLoader};
 use crate::midi::{self, MidiSink};
@@ -777,8 +778,10 @@ struct GroupFollow {
 struct Active {
     cue: CueId,
     voice: VoiceId,
-    /// Where it goes, as the cue said when it started.
+    /// Where it is heard ([`Show::heard_sends`]), as the cue says now, or said last if it is deleted.
     busses: Vec<BusSend>,
+    /// The same as the engine was told.
+    sends: Sends,
     fade_out: f64,
     start_frame: usize,
     end_frame: usize,
@@ -1102,6 +1105,10 @@ pub struct Runner {
     media_dir: PathBuf,
     settings: LocalSettings,
     engine: Controller,
+    /// The show's busses in the engine.
+    slots: Slots,
+    /// A running voice's sends could not be sent (see [`Runner::apply_sends`]).
+    sends_behind: bool,
     cache: BufferCache,
     /// Start frames of the armed files' coming cues, kept loaded in streams.
     starts: HashMap<PathBuf, Vec<usize>>,
@@ -1211,6 +1218,8 @@ impl Runner {
             media_dir,
             settings,
             engine,
+            slots: Slots::new(),
+            sends_behind: false,
             cache: BufferCache::new(loader, rate),
             starts: HashMap::new(),
             preload: PreloadState::default(),
@@ -1253,6 +1262,8 @@ impl Runner {
             held_watches: None,
             skip_repeats: true,
         };
+        // Before any voice, so what the show has set holds from the first sample.
+        runner.sync_busses();
         runner.arm();
         runner
     }
@@ -1279,7 +1290,79 @@ impl Runner {
             self.repeat_done = 0;
         }
         self.arm();
+        self.sync_busses();
         self.apply_live_edits();
+    }
+
+    /// Brings the engine's busses and matrix in line with the show and the settings; only what changed is sent (see
+    /// [`Slots`]).
+    fn sync_busses(&mut self) {
+        // Told once; [`Runner::tick`] tries again.
+        let known = self.slots.is_behind();
+        let active = &self.active;
+        let in_use = |slot| active.iter().any(|a| a.sends.gain(slot) > 0.0);
+        if let Err(e) = self.slots.sync(&self.show, &self.settings, &mut self.engine, in_use)
+            && !known
+        {
+            self.notices.push(Notice::EngineFailed { error: e.detail() });
+        }
+    }
+
+    /// Lets the running cues go to their busses as the show has it now, at most at its maximum level. One that is
+    /// deleted goes on where it went. What there is no room for is sent by the next [`Runner::tick`].
+    fn apply_sends(&mut self) {
+        let mut failed = None;
+        let max = db_to_gain(self.show.level_limits.max_db as f32);
+        for a in &mut self.active {
+            let sends = match self.show.cue(a.cue).and_then(|cue| cue.kind.busses()) {
+                Some(busses) => {
+                    a.busses = self.show.heard_sends(busses);
+                    self.slots.sends(&self.show, &a.busses)
+                }
+                None => a.sends.with_max(max),
+            };
+            if sends != a.sends {
+                match self.engine.set_sends(a.voice, sends) {
+                    Ok(()) => a.sends = sends,
+                    Err(e) => failed = Some(e),
+                }
+            }
+        }
+        let known = std::mem::replace(&mut self.sends_behind, failed.is_some());
+        if let Some(e) = failed.filter(|_| !known) {
+            self.notices.push(Notice::EngineFailed { error: e.detail() });
+        }
+    }
+
+    /// What the busses still need although nothing was changed: what the engine had no room for, and the slots of
+    /// removed busses that no voice uses any more.
+    fn tend_busses(&mut self) {
+        let active = &self.active;
+        let due = self.slots.is_due(&self.engine, |slot| active.iter().any(|a| a.sends.gain(slot) > 0.0));
+        if due {
+            self.sync_busses();
+        }
+        if due || self.sends_behind {
+            self.apply_sends();
+        }
+    }
+
+    /// Tells that `cue`, just started, reaches no channel of the device: its busses are routed to none that exists, or
+    /// silent. Its own volume does not count, which may still be raised. Of several at once one is named.
+    fn tell_unheard(&mut self, cue: &CueName, id: CueId) {
+        let channels = self.engine.config().channels;
+        let Some(a) = self.active.iter().rev().find(|a| a.cue == id) else { return };
+        if self.slots.reach(&a.sends, channels) {
+            return;
+        }
+        let told = self.notices.iter_mut().find_map(|notice| match notice {
+            Notice::NotHeard { others, .. } => Some(others),
+            _ => None,
+        });
+        match told {
+            Some(others) => *others += 1,
+            None => self.notices.push(Notice::NotHeard { cue: cue.clone(), others: 0 }),
+        }
     }
 
     /// Takes the media watcher's snapshot: changed files are read again and
@@ -1334,7 +1417,7 @@ impl Runner {
     }
 
     /// Lets running sound and playlist cues follow edits to their volume,
-    /// normalization, pan and speed, so levels can be set while listening. Other fields
+    /// normalization, pan, speed and busses, so levels can be set while listening. Other fields
     /// apply on the next GO.
     fn apply_live_edits(&mut self) {
         let mut trims = Vec::new();
@@ -1400,6 +1483,7 @@ impl Runner {
             self.take_over(v, Held::Speed);
             self.send(|e| e.set_speed(v, rate, pitch));
         }
+        self.apply_sends();
     }
 
     /// After the show folder moved; files are armed again from there.
@@ -1422,6 +1506,7 @@ impl Runner {
     /// keeps running), the GO count of Repeat, the GO lockout and the last
     /// panic, the orders drawn for shuffled playlists to come and the files
     /// being imported. Only while idle: running cues are not handed over.
+    /// The busses `next` has set up itself, from the show and the settings.
     pub fn carry_over(&mut self, next: &mut Runner) {
         next.stopwatches = std::mem::take(&mut self.stopwatches);
         next.stopwatches.retain(|id, _| next.show.stopwatches.iter().any(|w| &w.id == id));
@@ -1441,7 +1526,11 @@ impl Runner {
 
     pub fn set_settings(&mut self, settings: LocalSettings) {
         let replan = settings.preload_memory_mb != self.settings.preload_memory_mb;
+        let reroute = settings.routing != self.settings.routing;
         self.settings = settings;
+        if reroute {
+            self.sync_busses();
+        }
         if replan {
             self.arm();
         }
@@ -1951,6 +2040,7 @@ impl Runner {
             voices.insert(h.id, voice);
         }
         played.active.retain(|a| voices.values().any(|v| *v == a.voice));
+        let started: Vec<CueId> = played.active.iter().map(|a| a.cue).collect();
         for f in &mut played.fading {
             for m in &mut f.moves {
                 if let Some(v) = voices.get(&m.voice) {
@@ -1959,6 +2049,11 @@ impl Runner {
             }
         }
         played.join(self);
+        for id in started {
+            if let Some(cue) = self.show.cue(id).map(CueName::of) {
+                self.tell_unheard(&cue, id);
+            }
+        }
     }
 
     /// Sends the voices `voices`, just resumed, the rest of the moves a load handed them over with (see
@@ -2550,6 +2645,8 @@ impl Runner {
             }
             self.start_preview_when_loaded();
             self.end_loop_preview(now);
+            // Nor are the engine's busses: the voices that use them are set aside in one.
+            self.tend_busses();
         }
 
         // The earliest first: after a stall several are due.
@@ -3266,6 +3363,8 @@ impl Runner {
                 self.begin_order(id);
                 if !self.start_items_from(id, 0, Carry::default(), go, None) {
                     ended = true;
+                } else if self.forward.is_none() {
+                    self.tell_unheard(&CueName::of(&cue), id);
                 }
             }
             CueKind::Group(g) => {
@@ -3303,6 +3402,9 @@ impl Runner {
                     Ok(()) => {
                         if let Some(a) = self.active.last_mut() {
                             (a.follow, a.near_end) = (end_next, near_end);
+                        }
+                        if self.forward.is_none() {
+                            self.tell_unheard(&CueName::of(&cue), id);
                         }
                     }
                     Err(e) => {
@@ -3558,8 +3660,10 @@ impl Runner {
             return;
         }
         let own = self.with_descendants(cue.id);
-        let busses: Vec<BusSend> =
-            own.iter().filter_map(|id| self.show.cue(*id)?.kind.busses()).flatten().cloned().collect();
+        let busses: Vec<BusSend> = (own.iter())
+            .filter_map(|id| self.show.cue(*id)?.kind.busses())
+            .flat_map(|sends| self.show.heard_sends(sends))
+            .collect();
         let board: HashSet<CueId> = match effect.scope {
             OthersScope::Board => {
                 self.show.board_cues().flat_map(|cue| self.with_descendants(cue.id)).collect()
@@ -3594,7 +3698,7 @@ impl Runner {
                 // Playlists waiting in a gap stop as well.
                 let show = &self.show;
                 self.timers.retain(|t| {
-                    let stops = gap_busses(show, t).is_some_and(|busses| hit(busses, t.go, t.cue));
+                    let stops = gap_busses(show, t).is_some_and(|busses| hit(&busses, t.go, t.cue));
                     if stops {
                         cues.push(t.cue);
                     }
@@ -3704,9 +3808,9 @@ impl Runner {
         p.end_blend_frames = self.engine.frames(END_BLEND);
         p.pan = s.pan.clamp(-1.0, 1.0) as f32;
         p.loop_crossfade_frames = self.engine.frames(LOOP_CROSSFADE);
-        // For now straight to the channels of the cue's first bus.
-        let bus = s.busses.first().map_or(Bus::MAIN, |send| &send.bus);
-        p.out = VoiceOut::Direct(self.settings.output_channel(bus));
+        let busses = self.show.heard_sends(&s.busses);
+        let sends = self.slots.sends(&self.show, &busses);
+        p.out = VoiceOut::Busses(sends);
         p.notify_before_end = near_end.map(frames);
         p.wait_frames = self.engine.frames(START_WAIT) as usize;
         let speed = speed_set.over(s.speed);
@@ -3735,7 +3839,8 @@ impl Runner {
         self.active.push(Active {
             cue: id,
             voice,
-            busses: s.busses.clone(),
+            busses,
+            sends,
             fade_out: s.fade_out,
             start_frame: start,
             end_frame: end,
@@ -4115,7 +4220,7 @@ impl Runner {
             _ => {
                 // Playlists waiting in a gap stop as well.
                 let show = &self.show;
-                self.timers.retain(|t| gap_busses(show, t).is_none_or(|busses| !hit.hits(t.cue, busses)));
+                self.timers.retain(|t| gap_busses(show, t).is_none_or(|busses| !hit.hits(t.cue, &busses)));
             }
         }
     }
@@ -4134,7 +4239,7 @@ impl Runner {
             let waits = |id: CueId| self.timers.iter().any(|t| t.cue == id || t.owner == id);
             return ids.iter().copied().filter(|id| self.is_running(*id) || waits(*id)).collect();
         }
-        let in_gap = |t: &&Timer| gap_busses(&self.show, t).is_some_and(|busses| hit.hits(t.cue, busses));
+        let in_gap = |t: &&Timer| gap_busses(&self.show, t).is_some_and(|busses| hit.hits(t.cue, &busses));
         let gaps = self.timers.iter().filter(in_gap);
         self.hit_cues(hit).into_iter().chain(gaps.map(|t| t.cue)).collect()
     }
@@ -4256,7 +4361,9 @@ impl Runner {
                 // Playlists waiting in a gap that go to the bus too.
                 let show = &self.show;
                 ids.extend(self.timers.iter().filter_map(|t| match show.cue(t.cue).map(|c| &c.kind) {
-                    Some(CueKind::Playlist(p)) if hit.hits(t.cue, &p.busses) => Some(t.cue),
+                    Some(CueKind::Playlist(p)) if hit.hits(t.cue, &show.heard_sends(&p.busses)) => {
+                        Some(t.cue)
+                    }
                     _ => None,
                 }));
                 Some(ids)
@@ -5491,10 +5598,12 @@ fn effective_at(cue: &Cue) -> FollowWhen {
     }
 }
 
-/// The busses of the playlist that waits in the gap `timer` times; `None` for any other timer.
-fn gap_busses<'a>(show: &'a Show, timer: &Timer) -> Option<&'a [BusSend]> {
+/// The busses the playlist that waits in the gap `timer` times is heard on; `None` for any other timer.
+fn gap_busses(show: &Show, timer: &Timer) -> Option<Vec<BusSend>> {
     match show.cue(timer.cue).map(|cue| &cue.kind) {
-        Some(CueKind::Playlist(p)) if matches!(timer.kind, TimerKind::Item { .. }) => Some(&p.busses),
+        Some(CueKind::Playlist(p)) if matches!(timer.kind, TimerKind::Item { .. }) => {
+            Some(show.heard_sends(&p.busses))
+        }
         _ => None,
     }
 }

@@ -215,6 +215,11 @@ pub enum AppError {
         entry: String,
     },
     ChannelsFromOne,
+    /// A level of the routing is out of range, dB.
+    RouteLevel {
+        min: f64,
+        max: f64,
+    },
     MinChannels,
     SettingsShowModeLocked,
     AudioDeviceBusy,
@@ -224,11 +229,10 @@ pub enum AppError {
         channels: u16,
     },
     /// An output (`None`: the preview) on channels the device (`name`)
-    /// lacks: it is set to (`set`) or has `limit` channels.
-    PairMissing {
+    /// lacks (`missing`, from 1): it is set to (`set`) or has `limit` channels.
+    ChannelsMissing {
         output: Option<String>,
-        first: usize,
-        second: usize,
+        missing: Vec<usize>,
         name: String,
         limit: u16,
         set: bool,

@@ -1,5 +1,6 @@
 //! Show controller of jQ Player: runs a show's cue list on the audio engine.
 
+mod busses;
 pub mod command;
 pub mod error;
 mod forward;
@@ -31,8 +32,9 @@ pub use runner::{
     WaitingState, press_of,
 };
 pub use settings::{
-    DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,
-    PRELOAD_RANGE, RemoteSettings, SaveAsOptions, SelectionMode, Startup, WatchMode, WheelMode,
+    BusSide, DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,
+    PRELOAD_RANGE, RemoteSettings, Route, Routing, SaveAsOptions, SelectionMode, Startup, WatchMode,
+    WheelMode,
 };
 pub use watch::{MediaWatcher, Snapshot, Stamps};
 

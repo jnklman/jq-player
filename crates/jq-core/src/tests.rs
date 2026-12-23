@@ -7,6 +7,8 @@ use jq_show::*;
 
 use crate::*;
 
+mod busses;
+
 const RATE: u32 = 1000;
 
 /// Loader that makes constant buffers; `len<N>.wav` has N frames, files
@@ -71,6 +73,13 @@ impl Rig {
         Self { runner, mixer, loader, t0: Instant::now(), ms: 0 }
     }
 
+    /// Adds busses to the show: a cue on one it does not have plays on the main one.
+    fn add_busses(&mut self, ids: &[&str]) {
+        let mut show = self.runner.show().clone();
+        show.busses.extend(ids.iter().map(|id| Bus::new(*id, *id)));
+        self.runner.set_show(show);
+    }
+
     fn now(&self) -> Instant {
         self.t0 + Duration::from_millis(self.ms)
     }
@@ -82,13 +91,21 @@ impl Rig {
 
     /// Renders `ms` milliseconds of audio in 10 ms blocks, ticking in between.
     fn run(&mut self, ms: u64) {
-        let mut out = vec![0.0; 10 * 2];
+        self.render(ms);
+    }
+
+    /// [`Rig::run`]; returns what was heard, interleaved.
+    fn render(&mut self, ms: u64) -> Vec<f32> {
+        let mut heard = Vec::new();
+        let mut out = vec![0.0; 10 * self.mixer.channels()];
         for _ in 0..ms / 10 {
             self.mixer.process(&mut out);
+            heard.extend_from_slice(&out);
             self.ms += 10;
             let now = self.now();
             self.runner.tick(now);
         }
+        heard
     }
 
     /// Waits (in real time) until the background loader has armed the cue.
@@ -2600,7 +2617,7 @@ fn stopping_or_fading_a_group_reaches_its_cues() {
 fn needed_channels_cover_outputs_and_main_preview() {
     let mut settings = LocalSettings::default();
     assert_eq!(settings.needed_channels(), 2);
-    settings.outputs.insert("main".into(), 3);
+    settings.set_pair("main", 3);
     assert_eq!(settings.needed_channels(), 4);
     settings.preview_channel = Some(7);
     assert_eq!(settings.needed_channels(), 8, "a preview pair on the main device counts");
@@ -3339,6 +3356,7 @@ fn exclusive_cue_acts_when_it_starts_and_on_its_output_only() {
         s.busses = vec![BusSend::new("aux")];
     }
     let mut rig = Rig::new(vec![sound("1", "len2000.wav"), aux, late]);
+    rig.add_busses(&["aux"]);
     rig.act(Action::Go);
     rig.act(Action::Go);
     rig.act(Action::Go);
@@ -4805,6 +4823,7 @@ fn stop_cue_on_an_output_stops_only_that_output() {
         other,
         stop_cue("3", Targets::Bus { bus: "main".into() }),
     ]);
+    rig.add_busses(&["b"]);
     rig.act(Action::Go);
     rig.run(50);
     rig.act(Action::Go);
@@ -4822,6 +4841,7 @@ fn a_cue_on_several_busses_is_reached_by_each() {
     let rig = |last: Cue| {
         let cues = vec![on("1", &["main", "foyer"]), on("2", &["foyer", "side"]), on("3", &["side"]), last];
         let mut rig = Rig::new(cues);
+        rig.add_busses(&["foyer", "side", "x"]);
         (0..3).for_each(|_| rig.act(Action::Go));
         rig.run(50);
         rig.act(Action::Go);
@@ -4857,6 +4877,7 @@ fn a_playlist_in_a_gap_is_reached_by_each_of_its_busses() {
         let mut list = playlist("1", &["len100.wav", "len2000.wav"], 0.3, false);
         *list.kind.busses_mut().unwrap() = vec![BusSend::new("main"), BusSend::new("foyer")];
         let mut rig = Rig::new(vec![list, stop_cue("2", Targets::Bus { bus: bus.into() })]);
+        rig.add_busses(&["foyer", "side"]);
         rig.act(Action::Go);
         rig.run(200);
         assert!(rig.active().is_empty(), "in the gap");
@@ -6214,6 +6235,7 @@ fn a_group_goes_on_where_only_one_of_its_outputs_is_stopped() {
         with_follow(group_of("1", GroupMode::All, vec![sound("a", "len5000.wav"), other]), FollowWhen::End);
     let stop = stop_cue("3", Targets::Bus { bus: "main".into() });
     let mut rig = Rig::new(vec![group, sound("2", "len5000.wav"), stop]);
+    rig.add_busses(&["b"]);
     rig.act(Action::Go);
     rig.run(100);
     rig.act(Action::Go);

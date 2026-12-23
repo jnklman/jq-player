@@ -643,16 +643,17 @@ export type CommandError =
   | { kind: 'osc_sender'; entry: string }
   | { kind: 'remote_port' }
   | { kind: 'channels_from_one' }
+  | { kind: 'route_level'; min: number; max: number }
   | { kind: 'min_channels' }
   | { kind: 'settings_show_mode_locked' }
   | { kind: 'audio_device_busy' }
   | { kind: 'device_too_few_channels'; name: string; max: number; channels: number }
   /** An output (`null`: the preview) on channels the device `name` lacks: it is set to (`set`) or has `limit`. */
   | {
-      kind: 'pair_missing';
+      kind: 'channels_missing';
       output: string | null;
-      first: number;
-      second: number;
+      /** From 1. */
+      missing: number[];
       name: string;
       limit: number;
       set: boolean;

@@ -124,6 +124,12 @@ pub enum Notice {
     NotPreloaded {
         cue: CueName,
     },
+    /// A cue started that is heard nowhere: none of its busses is routed to a channel the device has, or all are
+    /// silent. So are `others` more that started with it.
+    NotHeard {
+        cue: CueName,
+        others: usize,
+    },
     FadingNoEffect {
         cue: CueName,
         ignores: FadingIgnores,
@@ -172,11 +178,10 @@ pub enum Notice {
         device: DeviceRole,
         name: String,
     },
-    /// An output (`None`: the preview) is routed to channels the device lacks.
+    /// An output (`None`: the preview) is routed to channels the device lacks (`missing`, from 1).
     OutputChannels {
         output: Option<String>,
-        first: usize,
-        second: usize,
+        missing: Vec<usize>,
         channels: usize,
     },
     KeepAwakeFailed {

@@ -188,6 +188,8 @@ function commandErrorText(e: CommandError): string {
       return t('error.remote_port');
     case 'channels_from_one':
       return t('error.channels_from_one');
+    case 'route_level':
+      return t('error.route_level', { min: e.min, max: e.max });
     case 'min_channels':
       return t('error.min_channels');
     case 'settings_show_mode_locked':
@@ -196,15 +198,15 @@ function commandErrorText(e: CommandError): string {
       return t('error.audio_device_busy');
     case 'device_too_few_channels':
       return t('error.device_too_few_channels', { name: deviceName(e.name), max: e.max, channels: e.channels });
-    case 'pair_missing': {
+    case 'channels_missing': {
       const params = {
         output: e.output ?? t('notice.preview'),
-        first: e.first,
-        second: e.second,
+        count: e.missing.length,
+        list: e.missing.join('/'),
         name: deviceName(e.name),
         limit: e.limit,
       };
-      return e.set ? t('error.pair_missing_set', params) : t('error.pair_missing_has', params);
+      return e.set ? t('error.channels_missing_set', params) : t('error.channels_missing_has', params);
     }
     case 'remote_not_allowed':
       return t('error.remote_not_allowed');

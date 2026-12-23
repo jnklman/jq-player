@@ -642,6 +642,12 @@ impl Controller {
         self.send_matrix();
     }
 
+    /// Whether the matrix set last has taken over and the one before is back,
+    /// as far as [`Controller::poll_events`] has seen.
+    pub fn matrix_settled(&self) -> bool {
+        !self.matrix_sent && self.next_matrix.is_none()
+    }
+
     /// Sends the matrix waiting, if none is on its way (any more).
     fn send_matrix(&mut self) {
         if self.old_matrices.pop().is_ok() {

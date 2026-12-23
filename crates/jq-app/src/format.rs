@@ -76,6 +76,11 @@ pub fn near_end(remaining: Option<f64>, warning: f64) -> bool {
     remaining.is_some_and(|remaining| warning > 0.0 && remaining <= warning)
 }
 
+/// Channels of a device in one text: "3/4".
+pub fn channel_list(channels: &[usize]) -> String {
+    channels.iter().map(usize::to_string).collect::<Vec<_>>().join("/")
+}
+
 /// A level: "−3,0 dB", "+1,5 dB", "0,0 dB"; "−∞ dB" for silence.
 pub fn db(db: Option<f64>) -> String {
     let Some(db) = db.filter(|db| db.is_finite() && *db > -120.0) else {

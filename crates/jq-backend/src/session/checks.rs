@@ -1,5 +1,7 @@
 //! What an edit or a setting is refused for, and what of a cue is brought in line with its type before it is kept.
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 /// Range of the loudness target, LUFS.
@@ -95,12 +97,37 @@ pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Each `(label, zero-based first channel)` pair must fit the set channel
-/// count, or else what the device takes.
-pub(super) fn check_pairs(
+/// The channels (from 1, each once) that a bus (its name) or the preview (`None`) is heard on.
+pub(super) type UsedChannels = (Option<String>, Vec<usize>);
+
+/// What of the main device the show's busses and a preview on it use.
+pub(super) fn used_channels(show: &Show, settings: &LocalSettings) -> Vec<UsedChannels> {
+    let of_bus = |bus: &Bus| {
+        let routes = settings.routes(&bus.id).iter().filter(|route| !route.is_silent());
+        let channels: BTreeSet<usize> = routes.map(|route| route.channel).collect();
+        (Some(bus.name.clone()), channels.into_iter().collect())
+    };
+    let previews = settings.preview_device.is_none() && settings.preview_channel.is_some();
+    let preview = previews.then(|| (None, preview_channels(settings)));
+    show.busses.iter().map(of_bus).chain(preview).collect()
+}
+
+/// The pair the preview plays on, from 1.
+pub(super) fn preview_channels(settings: &LocalSettings) -> Vec<usize> {
+    let first = settings.preview_first_channel();
+    vec![first.saturating_add(1), first.saturating_add(2)]
+}
+
+/// Those of `used` a device with `channels` lacks.
+pub(super) fn beyond(used: Vec<usize>, channels: usize) -> Vec<usize> {
+    used.into_iter().filter(|channel| *channel > channels).collect()
+}
+
+/// What is used must fit the set channel count, or else what the device takes.
+pub(super) fn check_used(
     device: &DeviceProbe,
     channels: Option<u16>,
-    mut pairs: impl Iterator<Item = (Option<String>, usize)>,
+    used: Vec<UsedChannels>,
 ) -> Result<(), Error> {
     let name = device.name.clone();
     if let (Some(channels), Some(max)) = (channels, device.max_channels)
@@ -109,16 +136,11 @@ pub(super) fn check_pairs(
         return Err(AppError::DeviceTooFewChannels { name, max, channels }.into());
     }
     let Some(limit) = channels.or(device.max_channels) else { return Ok(()) };
-    match pairs.find(|&(_, first)| first + 2 > limit as usize) {
-        Some((output, first)) => Err(AppError::PairMissing {
-            output,
-            first: first + 1,
-            second: first + 2,
-            name,
-            limit,
-            set: channels.is_some(),
+    let missing = used.into_iter().map(|(output, used)| (output, beyond(used, usize::from(limit))));
+    match missing.into_iter().find(|(_, missing)| !missing.is_empty()) {
+        Some((output, missing)) => {
+            Err(AppError::ChannelsMissing { output, missing, name, limit, set: channels.is_some() }.into())
         }
-        .into()),
         None => Ok(()),
     }
 }

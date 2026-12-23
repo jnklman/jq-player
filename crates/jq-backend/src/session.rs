@@ -13,7 +13,7 @@ use jq_core::midi::{self, MidiDecoder};
 use jq_core::osc::{self, OscListener, SenderRange, UdpOut};
 use jq_core::{
     CueName, DeviceRole, FileLoader, KeepAlive, KeepAliveState, LocalSettings, MediaLock, MediaWatcher,
-    NewShowOptions, Notice, PeakCache, Prewarmer, Runner, SaveAsOptions, SelectionMode, Snapshot,
+    NewShowOptions, Notice, PeakCache, Prewarmer, Route, Runner, SaveAsOptions, SelectionMode, Snapshot,
 };
 use jq_engine::Controller;
 use jq_i18n::{Detail, t};
@@ -1703,8 +1703,12 @@ impl Session {
         if settings.remote.port == 0 {
             return Err(AppError::RemotePort.into());
         }
-        if settings.outputs.values().any(|&c| c == 0) || settings.preview_channel == Some(0) {
+        let mut routes = settings.routing.values().flatten();
+        if routes.clone().any(|route| route.channel == 0) || settings.preview_channel == Some(0) {
             return Err(AppError::ChannelsFromOne.into());
+        }
+        if routes.any(|route| !(SILENCE_DB..=Route::MAX_DB).contains(&route.db)) {
+            return Err(AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB }.into());
         }
         if settings.channels.is_some_and(|c| c < 2) {
             return Err(AppError::MinChannels.into());
@@ -1771,27 +1775,14 @@ impl Session {
         Ok(())
     }
 
-    /// Warns of output and preview pairs the open main device lacks; what
-    /// plays there stays silent.
+    /// Warns of channels the open main device lacks and a bus or the
+    /// preview is routed to; what plays there stays silent.
     fn warn_missing_channels(&self, notices: &mut Vec<Notice>) {
         let channels = self.output.info().channels as usize;
-        let outputs = self
-            .editor
-            .show()
-            .busses
-            .iter()
-            .map(|bus| (Some(bus.name.clone()), self.settings.output_channel(&bus.id)));
-        let preview =
-            self.settings.preview_device.is_none().then_some(self.settings.preview_channel).flatten();
-        let preview = preview.map(|_| (None, self.settings.preview_first_channel()));
-        for (output, first) in outputs.chain(preview) {
-            if first + 2 > channels {
-                notices.push(Notice::OutputChannels {
-                    output,
-                    first: first + 1,
-                    second: first + 2,
-                    channels,
-                });
+        for (output, used) in used_channels(self.editor.show(), &self.settings) {
+            let missing = beyond(used, channels);
+            if !missing.is_empty() {
+                notices.push(Notice::OutputChannels { output, missing, channels });
             }
         }
     }
@@ -2058,7 +2049,7 @@ impl Session {
     /// devices are only probed when they change; one that cannot be found
     /// passes, opening it reports the error.
     fn check_channels(&self, settings: &LocalSettings) -> Result<(), Error> {
-        let routing_changed = settings.outputs != self.settings.outputs
+        let routing_changed = settings.routing != self.settings.routing
             || (&settings.preview_device, settings.preview_channel)
                 != (&self.settings.preview_device, self.settings.preview_channel);
         let main = if self.audio_error.is_some() || settings.audio_differs(&self.settings) {
@@ -2067,16 +2058,8 @@ impl Session {
             Some(probe_of(&self.output))
         };
         if let Some(main) = main {
-            let pairs = self
-                .editor
-                .show()
-                .busses
-                .iter()
-                .map(|bus| (Some(bus.name.clone()), settings.output_channel(&bus.id)));
-            let preview = settings.preview_device.is_none().then_some(settings.preview_channel).flatten();
-            let preview = preview.map(|_| (None, settings.preview_first_channel()));
-            let pairs = pairs.chain(preview).filter(|_| routing_changed);
-            check_pairs(&main, settings.channels, pairs)?;
+            let used = if routing_changed { used_channels(self.editor.show(), settings) } else { Vec::new() };
+            check_used(&main, settings.channels, used)?;
         }
         if !routing_changed {
             return Ok(());
@@ -2090,7 +2073,7 @@ impl Session {
                 .and_then(|spec| AudioOutput::probe(&spec).ok()),
         };
         if let Some(preview) = preview {
-            check_pairs(&preview, None, [(None, settings.preview_first_channel())].into_iter())?;
+            check_used(&preview, None, vec![(None, preview_channels(settings))])?;
         }
         Ok(())
     }
@@ -4135,9 +4118,8 @@ pub struct ImportState {
 
 #[cfg(test)]
 mod tests {
-    use jq_show::{BoardPage, Cell};
-
-    use jq_show::BusSend;
+    use jq_core::BusSide;
+    use jq_show::{BoardPage, BusSend, Cell};
 
     use super::*;
 
@@ -4366,7 +4348,7 @@ mod tests {
         let (writer, _notices) = Writer::spawn();
         let mut session = open_session(&dir, &writer);
         let old = session.file.show.id;
-        session.settings.outputs.insert("main".into(), 3);
+        session.settings.set_pair("main", 3);
         session.settings.osc_hosts.insert("desk".into(), "10.0.0.5:8000".into());
         session.save_settings();
         session.rename("Changed").unwrap();
@@ -4384,14 +4366,14 @@ mod tests {
         assert_eq!(ShowFile::load(&dir.join("Show.jqshow")).unwrap().show.id, old);
         writer.flush_all();
         let of = |id: uuid::Uuid| LocalSettings::load(&dir.join("settings.json"), &id.to_string()).unwrap();
-        assert_eq!((of(new).outputs, of(new).osc_hosts), (of(old).outputs, of(old).osc_hosts));
-        assert_eq!(of(new).outputs["main"], 3);
+        assert_eq!((of(new).routing, of(new).osc_hosts), (of(old).routing, of(old).osc_hosts));
+        assert_eq!(of(new).pair_of("main"), Some(3));
 
         // From now on each has its own.
-        session.settings.outputs.insert("main".into(), 5);
+        session.settings.set_pair("main", 5);
         session.save_settings();
         writer.flush_all();
-        assert_eq!((of(new).outputs["main"], of(old).outputs["main"]), (5, 3));
+        assert_eq!((of(new).pair_of("main"), of(old).pair_of("main")), (Some(5), Some(3)));
         // An undo does not bring the old show's id back.
         edit(&mut session, EditOp::Undo).unwrap();
         assert_eq!(session.editor.show().id, new);
@@ -4613,9 +4595,9 @@ mod tests {
         let settings = LocalSettings { fade_all: 2.0, ..session.settings.clone() };
         assert!(session.set_settings(settings, &mut notices).is_ok());
         assert!(
-            notices
-                .iter()
-                .any(|n| matches!(n, Notice::OutputChannels { output: None, first: 3, second: 4, .. })),
+            notices.iter().any(
+                |n| matches!(n, Notice::OutputChannels { output: None, missing, .. } if *missing == [3, 4])
+            ),
             "{notices:?}"
         );
         assert_eq!(session.settings.fade_all, 2.0);
@@ -4624,6 +4606,59 @@ mod tests {
         let settings = LocalSettings { preview_channel: Some(5), ..session.settings.clone() };
         assert!(session.set_settings(settings, &mut Vec::new()).is_err());
         assert_eq!(session.settings.preview_channel, Some(3));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crosspoints_must_exist_when_they_are_set() {
+        let dir = tempdir("crosspoints");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        session.output = AudioOutput::null(48_000, 2, 1).0;
+        session.audio_error = None;
+        session.settings.channels = Some(2);
+        let mut set = |change: &dyn Fn(&mut LocalSettings)| {
+            let mut settings = session.settings.clone();
+            change(&mut settings);
+            let mut notices = Vec::new();
+            session.set_settings(settings, &mut notices)?;
+            assert_eq!(session.runner.settings().routing, session.settings.routing);
+            Ok::<_, Error>(notices)
+        };
+        let route = |channel, db| Route { side: BusSide::Left, channel, db };
+        let main = |routes: Vec<Route>| {
+            move |settings: &mut LocalSettings| {
+                settings.routing.insert(Bus::MAIN.into(), routes.clone());
+            }
+        };
+        assert_eq!(set(&main(vec![route(2, -6.0)])), Ok(vec![]));
+        assert_eq!(set(&main(vec![route(1, 0.0), route(3, SILENCE_DB)])), Ok(vec![]), "silent, so not used");
+        assert_eq!(set(&main(vec![])), Ok(vec![]), "nowhere, on purpose");
+        let missing = |missing: &[usize]| AppError::ChannelsMissing {
+            output: Some("Main".into()),
+            missing: missing.to_vec(),
+            name: jq_audio::SILENT_DEVICE.into(),
+            limit: 2,
+            set: true,
+        };
+        assert_eq!(
+            set(&main(vec![route(4, 0.0), route(1, 0.0), route(3, -20.0), route(4, 1.0)])),
+            Err(missing(&[3, 4]).into())
+        );
+        assert_eq!(set(&main(vec![route(0, 0.0)])), Err(AppError::ChannelsFromOne.into()));
+        for db in [12.5, -121.0, f64::NAN] {
+            let refused = AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB };
+            assert_eq!(set(&main(vec![route(1, db)])), Err(refused.into()), "{db}");
+        }
+        // Set for a bigger device: it stays, and what is silent is named.
+        session.settings.routing.insert(Bus::MAIN.into(), vec![route(1, 0.0), route(8, 0.0)]);
+        let mut notices = Vec::new();
+        let settings = LocalSettings { fade_all: 2.0, ..session.settings.clone() };
+        session.set_settings(settings, &mut notices).unwrap();
+        let expected = Notice::OutputChannels { output: Some("Main".into()), missing: vec![8], channels: 2 };
+        assert_eq!(notices, [expected]);
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
@@ -5722,44 +5757,34 @@ mod tests {
     }
 
     #[test]
-    fn pairs_must_fit_the_device() {
+    fn channels_must_fit_the_device() {
         let ag08 = device(Some(8));
-        assert!(
-            check_pairs(
-                &ag08,
-                None,
-                [(Some("Main".to_string()), 0), (Some("Monitor".to_string()), 6)].into_iter()
-            )
-            .is_ok()
-        );
+        let used = |monitor: &[usize]| {
+            vec![(Some("Main".to_string()), vec![1, 2]), (Some("Monitor".to_string()), monitor.to_vec())]
+        };
+        assert!(check_used(&ag08, None, used(&[7, 8])).is_ok());
         assert_eq!(
-            check_pairs(
-                &ag08,
-                None,
-                [(Some("Main".to_string()), 0), (Some("Monitor".to_string()), 8)].into_iter()
-            ),
-            Err(AppError::PairMissing {
+            check_used(&ag08, None, used(&[8, 9, 10])),
+            Err(AppError::ChannelsMissing {
                 output: Some("Monitor".into()),
-                first: 9,
-                second: 10,
+                missing: vec![9, 10],
                 name: "AG08".into(),
                 limit: 8,
                 set: false
             }
             .into())
         );
-        assert!(check_pairs(&device(None), None, [(None, 30)].into_iter()).is_ok(), "unknown passes");
+        assert!(check_used(&device(None), None, vec![(None, vec![31, 32])]).is_ok(), "unknown passes");
     }
 
     #[test]
-    fn pairs_must_fit_a_set_channel_count() {
+    fn channels_must_fit_a_set_channel_count() {
         let ag08 = device(Some(8));
         assert_eq!(
-            check_pairs(&ag08, Some(4), [(Some("Main".to_string()), 4)].into_iter()),
-            Err(AppError::PairMissing {
+            check_used(&ag08, Some(4), vec![(Some("Main".to_string()), vec![4, 5])]),
+            Err(AppError::ChannelsMissing {
                 output: Some("Main".into()),
-                first: 5,
-                second: 6,
+                missing: vec![5],
                 name: "AG08".into(),
                 limit: 4,
                 set: true
@@ -5767,7 +5792,7 @@ mod tests {
             .into())
         );
         assert_eq!(
-            check_pairs(&ag08, Some(10), [(Some("Main".to_string()), 0)].into_iter()),
+            check_used(&ag08, Some(10), vec![(Some("Main".to_string()), vec![1, 2])]),
             Err(AppError::DeviceTooFewChannels { name: "AG08".into(), max: 8, channels: 10 }.into())
         );
     }

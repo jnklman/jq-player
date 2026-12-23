@@ -149,6 +149,30 @@ impl Show {
         self.busses.iter().find(|bus| bus.id == id)
     }
 
+    /// The busses that are mixed, by id, with their levels: the show's, each once, up to [`MAX_BUSSES`], the main bus
+    /// before all others. That one is mixed even if a file edited by hand lacks it. Cues on busses beyond are silent
+    /// there ([`crate::ValueIssue::BusBeyondLimit`]).
+    pub fn mixed_busses(&self) -> Vec<(&str, f64)> {
+        let main = (Bus::MAIN, self.bus(Bus::MAIN).map_or(0.0, |bus| bus.level_db));
+        let mut seen = std::collections::HashSet::from([Bus::MAIN]);
+        let others = self.busses.iter().filter(|bus| seen.insert(&bus.id));
+        let others = others.map(|bus| (bus.id.as_str(), bus.level_db));
+        std::iter::once(main).chain(others).take(MAX_BUSSES).collect()
+    }
+
+    /// Where a cue with these sends plays: what goes to a bus the show does not have goes to the main one, unless the
+    /// cue goes there anyway; the first of several such sends counts.
+    pub fn heard_sends(&self, sends: &[BusSend]) -> Vec<BusSend> {
+        let (mut heard, unknown): (Vec<_>, Vec<_>) =
+            sends.iter().cloned().partition(|send| self.bus(&send.bus).is_some());
+        if let Some(send) = unknown.into_iter().next()
+            && !sends_to(&heard, Bus::MAIN)
+        {
+            heard.push(BusSend { bus: Bus::MAIN.into(), ..send });
+        }
+        if heard.is_empty() { default_sends() } else { heard }
+    }
+
     /// The name of the bus `id`; the id of one the show does not have.
     pub fn bus_name<'a>(&'a self, id: &'a str) -> &'a str {
         self.bus(id).map_or(id, |bus| &bus.name)
@@ -209,6 +233,36 @@ mod tests {
         let CueKind::Group(inner) = &group.kind else { unreachable!() };
         let expected = [send("main", 20.0), send("foyer", BusSend::MAX_DB), send("x", SILENCE_DB)];
         assert_eq!(inner.cues[0].kind.busses().unwrap(), expected);
+    }
+
+    #[test]
+    fn what_goes_to_an_unknown_bus_is_heard_on_main_once() {
+        let mut show = Show::default();
+        show.busses.push(Bus::new("foyer", "Foyer"));
+        let heard = |sends: &[BusSend]| show.heard_sends(sends);
+        assert_eq!(heard(&[send("foyer", -3.0)]), [send("foyer", -3.0)]);
+        assert_eq!(heard(&[send("a", -6.0), send("foyer", 0.0)]), [send("foyer", 0.0), send("main", -6.0)]);
+        assert_eq!(heard(&[send("a", -6.0), send("main", 1.0)]), [send("main", 1.0)]);
+        assert_eq!(heard(&[send("a", -6.0), send("b", 0.0)]), [send("main", -6.0)]);
+        assert_eq!(heard(&[]), default_sends());
+        show.busses.clear();
+        assert_eq!(show.heard_sends(&[send("main", -2.0)]), [send("main", -2.0)]);
+    }
+
+    #[test]
+    fn at_most_64_busses_are_mixed_and_main_always() {
+        let busses = (0..70).map(|i| Bus::new(format!("b{i}"), "B")).collect();
+        let mut show = Show { busses, ..Show::default() };
+        show.busses.insert(3, Bus::new("b0", "again"));
+        let ids = |show: &Show| -> Vec<String> {
+            show.mixed_busses().iter().map(|(id, _)| (*id).to_owned()).collect()
+        };
+        let mixed = ids(&show);
+        assert_eq!((mixed.len(), &mixed[..3]), (MAX_BUSSES, &["main", "b0", "b1"].map(String::from)[..]));
+        assert_eq!(mixed[63], "b62");
+        show.busses.push(Bus { level_db: -3.0, ..Bus::new("main", "Main") });
+        assert_eq!(show.mixed_busses()[0], ("main", -3.0));
+        assert_eq!(ids(&show), mixed);
     }
 
     #[test]

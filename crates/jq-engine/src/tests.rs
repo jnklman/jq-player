@@ -3701,6 +3701,7 @@ fn of_matrices_in_quick_succession_the_newest_wins() {
     let mut out = vec![0.0; 10 * 4];
     mix.process(&mut out);
     let _ = ctl.poll_events().count();
+    assert!(!ctl.matrix_settled(), "crossfading, and another waits");
     // Halfway to channel 2, which goes on; no other is heard.
     mix.process(&mut out);
     for (i, f) in out.chunks(4).enumerate() {
@@ -3726,8 +3727,11 @@ fn of_matrices_in_quick_succession_the_newest_wins() {
     mix.process(&mut out);
     assert!(out.chunks(4).all(|f| f == [0.0, 0.0, 0.0, 0.5]), "{out:?}");
     // Back to the one in force while nothing is on its way: nothing to do.
+    assert!(!ctl.matrix_settled(), "not known yet");
     let _ = ctl.poll_events().count();
+    assert!(ctl.matrix_settled());
     ctl.set_matrix(on(3));
+    assert!(ctl.matrix_settled());
     mix.process(&mut out);
     assert!(out.chunks(4).all(|f| f == [0.0, 0.0, 0.0, 0.5]));
 }
