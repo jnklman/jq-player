@@ -115,6 +115,10 @@ the leave at once.
 instead of the arrow. Windows has no grab cursors of its own (browsers bring theirs); jq-app shows them while the
 layout is edited (a panel's title, dragging a panel). Linux and macOS have them already.
 
+`src/events.rs` (`handle_cursor_changed`): a new cursor is shown at once. Upstream only keeps it for the next
+`WM_SETCURSOR`, which Windows sends when the mouse moves and not at all while a window holds the mouse, i.e. while a
+button is down. A cursor that a press brings (jq-app's bus fader pressed beside its cap) was not seen during the drag.
+
 `src/events.rs` (`parse_immutable`): `VK_PAUSE` is named `pause` and `VK_SCROLL` `scrolllock`. Keys without a name
 there are named by the character they type, and these type none, so their presses were dropped; jq-app binds them
 (`crates/jq-app/src/keys.rs`).

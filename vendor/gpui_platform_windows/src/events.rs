@@ -1226,7 +1226,7 @@ impl WindowsWindowInner {
         None
     }
 
-    fn handle_cursor_changed(&self, lparam: LPARAM) -> Option<isize> {
+    fn handle_cursor_changed(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
         let had_cursor = self.state.current_cursor.get().is_some();
 
         self.state.current_cursor.set(if lparam.0 == 0 {
@@ -1237,6 +1237,22 @@ impl WindowsWindowInner {
 
         if had_cursor != self.state.current_cursor.get().is_some() {
             unsafe { SetCursor(self.state.current_cursor.get()) };
+        }
+
+        // jq-player patch: shown at once. Windows asks for the cursor (`WM_SETCURSOR`) only when the mouse moves, and
+        // not at all while a window holds the mouse, so one that a press brought was not seen until its button came up.
+        if unsafe { GetCapture() } == handle {
+            self.handle_set_cursor(handle, LPARAM(HTCLIENT as isize));
+        } else {
+            let mut cursor = POINT::default();
+            if unsafe { GetCursorPos(&mut cursor) }.is_ok() && unsafe { WindowFromPoint(cursor) } == handle {
+                let at = LPARAM(((cursor.y as u16 as u32) << 16 | cursor.x as u16 as u32) as isize);
+                // The frame keeps its own cursors.
+                let part = unsafe { SendMessageW(handle, WM_NCHITTEST, None, Some(at)) };
+                if part.0 == HTCLIENT as isize {
+                    self.handle_set_cursor(handle, LPARAM(part.0));
+                }
+            }
         }
 
         Some(0)
@@ -1385,7 +1401,7 @@ impl WindowsWindowInner {
             return None;
         }
         match message {
-            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
+            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(handle, lparam),
             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
             #[cfg(feature = "d3d11")]
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),

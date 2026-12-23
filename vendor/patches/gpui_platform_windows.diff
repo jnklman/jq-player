@@ -118,7 +118,7 @@ index 4ad4cc7..2432cb9 100644
              logical_point(point.x as f32, point.y as f32, scale_factor)
          }
 diff --git a/src/events.rs b/src/events.rs
-index b28715e..a8f234c 100644
+index b28715e..e191f43 100644
 --- a/src/events.rs
 +++ b/src/events.rs
 @@ -1,4 +1,4 @@
@@ -273,7 +273,48 @@ index b28715e..a8f234c 100644
  
          let Some(mut func) = self.state.callbacks.input.take() else {
              return Some(1);
-@@ -1365,6 +1412,226 @@ impl WindowsWindowInner {
+@@ -1179,7 +1226,7 @@ impl WindowsWindowInner {
+         None
+     }
+ 
+-    fn handle_cursor_changed(&self, lparam: LPARAM) -> Option<isize> {
++    fn handle_cursor_changed(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
+         let had_cursor = self.state.current_cursor.get().is_some();
+ 
+         self.state.current_cursor.set(if lparam.0 == 0 {
+@@ -1192,6 +1239,22 @@ impl WindowsWindowInner {
+             unsafe { SetCursor(self.state.current_cursor.get()) };
+         }
+ 
++        // jq-player patch: shown at once. Windows asks for the cursor (`WM_SETCURSOR`) only when the mouse moves, and
++        // not at all while a window holds the mouse, so one that a press brought was not seen until its button came up.
++        if unsafe { GetCapture() } == handle {
++            self.handle_set_cursor(handle, LPARAM(HTCLIENT as isize));
++        } else {
++            let mut cursor = POINT::default();
++            if unsafe { GetCursorPos(&mut cursor) }.is_ok() && unsafe { WindowFromPoint(cursor) } == handle {
++                let at = LPARAM(((cursor.y as u16 as u32) << 16 | cursor.x as u16 as u32) as isize);
++                // The frame keeps its own cursors.
++                let part = unsafe { SendMessageW(handle, WM_NCHITTEST, None, Some(at)) };
++                if part.0 == HTCLIENT as isize {
++                    self.handle_set_cursor(handle, LPARAM(part.0));
++                }
++            }
++        }
++
+         Some(0)
+     }
+ 
+@@ -1338,7 +1401,7 @@ impl WindowsWindowInner {
+             return None;
+         }
+         match message {
+-            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
++            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(handle, lparam),
+             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
+             #[cfg(feature = "d3d11")]
+             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
+@@ -1365,6 +1428,226 @@ impl WindowsWindowInner {
          Some(0)
      }
  
@@ -500,7 +541,7 @@ index b28715e..a8f234c 100644
      fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
          self.state.direct_manipulation.on_pointer_hit_test(wparam);
          None
-@@ -1635,12 +1902,152 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
+@@ -1635,12 +1918,152 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
              VK_F22 => "f22",
              VK_F23 => "f23",
              VK_F24 => "f24",
@@ -653,7 +694,7 @@ index b28715e..a8f234c 100644
  fn parse_normal_key(
      vkey: VIRTUAL_KEY,
      lparam: LPARAM,
-@@ -1855,3 +2262,36 @@ fn notify_frame_changed(handle: HWND) {
+@@ -1855,3 +2278,36 @@ fn notify_frame_changed(handle: HWND) {
          .log_err();
      }
  }
