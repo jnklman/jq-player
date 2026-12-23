@@ -67,12 +67,13 @@ impl Setter {
         &self,
         slider: &mut SliderField,
         round: impl Fn(f64) -> f64 + Copy + 'static,
-        write: impl Fn(f64) -> Patch + Copy + 'static,
+        write: impl Fn(f64) -> Patch + Clone + 'static,
         cx: &mut Context<SliderField>,
     ) {
         let (live, commit, typed) = (self.clone(), self.clone(), self.clone());
-        slider.on_change(move |value, _, cx| live.set(write(round(value)), true, cx));
-        slider.on_commit(move |value, _, cx| commit.set(write(round(value)), false, cx));
+        let (write_live, write_commit) = (write.clone(), write.clone());
+        slider.on_change(move |value, _, cx| live.set(write_live(round(value)), true, cx));
+        slider.on_commit(move |value, _, cx| commit.set(write_commit(round(value)), false, cx));
         slider.on_number(move |value, _, cx| typed.set(write(value), false, cx), cx);
     }
 

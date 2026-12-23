@@ -18,6 +18,8 @@ use super::edit::patch;
 use super::*;
 use crate::model::{CueInfo, Preview, ShowModel, View};
 
+mod busses;
+
 fn sound(number: &str, title: &str, bus: &str) -> Cue {
     let kind = serde_json::json!({ "file": "a.wav", "busses": [{ "bus": bus }] });
     let mut cue = Cue::new(CueKind::Sound(serde_json::from_value(kind).unwrap()));
@@ -228,29 +230,6 @@ fn a_field_commits_to_its_cue_when_the_selection_moves_on(cx: &mut TestAppContex
     );
 }
 
-/// The bus select offers each bus at 0 dB; what a cue has beyond that is a choice of its own, by name, so it is
-/// neither hidden nor lost.
-#[test]
-fn a_cue_on_several_busses_keeps_them_as_a_choice() {
-    use jq_show::{Bus, BusSend};
-    let show = Show { busses: vec![Bus::new("main", "Main"), Bus::new("side", "Side")], ..Show::default() };
-    let send = |bus: &str, level_db| BusSend { bus: bus.into(), level_db };
-    let choices = |now: Option<&[BusSend]>| super::main_tab::send_choices(&show, now);
-    let shown = |now: &[BusSend]| {
-        let found = choices(Some(now)).into_iter().find(|choice| choice.value == now);
-        found.map(|choice| choice.label.to_string())
-    };
-    let each: Vec<_> = choices(None).into_iter().map(|choice| choice.value).collect();
-    assert_eq!(each, [vec![send("main", 0.0)], vec![send("side", 0.0)]]);
-    assert_eq!(choices(Some(&[send("side", 0.0)])).len(), 2);
-    assert_eq!(shown(&[send("side", 0.0)]).unwrap(), "Side");
-    let level = crate::format::db(Some(-6.0));
-    let several = [send("main", 0.0), send("side", -6.0), send("gone", 0.0)];
-    assert_eq!(shown(&several).unwrap(), format!("Main, Side ({level}), gone"));
-    assert_eq!(shown(&[send("side", -6.0)]).unwrap(), format!("Side ({level})"));
-    assert_eq!(shown(&[send("gone", 0.0)]), None, "as before");
-}
-
 #[gpui_kit::test]
 fn several_cues_are_edited_together(cx: &mut TestAppContext) {
     let (first, second) = (sound("1", "A", "main"), sound("2", "B", "side"));
@@ -266,7 +245,7 @@ fn several_cues_are_edited_together(cx: &mut TestAppContext) {
     })
     .unwrap();
     let body = body(window, cx);
-    let busses = body.read_with(cx, |body, _| body.edit.value(super::main_tab::sends));
+    let busses = body.read_with(cx, |body, _| body.edit.value(|cue| cue.kind.busses().map(<[_]>::to_vec)));
     assert!(busses.is_mixed());
     body.update(cx, |body, cx| {
         let change = patch(|cue| {

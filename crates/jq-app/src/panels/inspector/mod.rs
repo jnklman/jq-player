@@ -14,6 +14,7 @@
 
 mod board;
 mod body;
+mod busses;
 mod control_main;
 mod curves;
 mod edit;

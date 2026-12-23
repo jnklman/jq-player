@@ -110,7 +110,7 @@ fn level_group(
     };
 
     let label: SharedString = t!("control.volume").into();
-    let slider = volume_slider(label.clone(), limits, window, cx);
+    let slider = level_slider("volume-slider", "volume-slider", label.clone(), limits, window, cx);
     let setter = &rows.setter;
     let level = move |db: f64| if db <= limits.min_db { SILENCE_DB } else { round_fader_db(db) };
     let write = |volume: f64| audio_patch(move |level, _, _| *level = volume);
@@ -300,16 +300,18 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
     group
 }
 
-/// The level slider: dB on the fader's taper between the show's limits in tenths of a dB, the bottom silence, back to
-/// 0 dB on a double click. Made anew when the limits change; the choice of the number field is remembered whatever the
-/// limits.
-fn volume_slider(
+/// A level slider: dB on the fader's taper between `limits` in tenths of a dB, the bottom silence, back to 0 dB on a
+/// double click. Kept with the element tree under `key` and made anew when the limits change; the choice of the number
+/// field is `remembered` under a name of its own, whatever the limits.
+pub(super) fn level_slider(
+    key: &str,
+    remembered: &'static str,
     label: SharedString,
     limits: LevelLimits,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SliderField> {
-    let key = format!("volume-slider-{}-{}", limits.min_db, limits.max_db);
+    let key = format!("{key}-{}-{}", limits.min_db, limits.max_db);
     let slider = window.use_keyed_state(gpui_kit::ElementId::Name(key.into()), cx, |window, cx| {
         let spec =
             SliderSpec { min: limits.min_db, max: limits.max_db, step: FADER_STEP_DB, reset: Some(0.0) };
@@ -319,8 +321,7 @@ fn volume_slider(
         );
         let number =
             NumberSpec { min: None, max: Some(limits.max_db), step: 0.5, integer: false, optional: false };
-        SliderField::mapped(label.clone(), spec, Some(mapping), number, window, cx)
-            .remembered("volume-slider", cx)
+        SliderField::mapped(label.clone(), spec, Some(mapping), number, window, cx).remembered(remembered, cx)
     });
     slider.update(cx, |slider, cx| slider.set_name(label, cx));
     slider

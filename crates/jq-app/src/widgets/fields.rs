@@ -1012,6 +1012,11 @@ impl NumberField {
         });
     }
 
+    /// Whether the field is being typed in.
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.input.focus_handle(cx).is_focused(window)
+    }
+
     /// The value from the show, shown unless the field is being typed in; `disabled` takes the arrows away.
     pub fn show(&mut self, value: Option<f64>, disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.value = value;
@@ -1201,6 +1206,7 @@ impl Render for NumberField {
                     .when(self.mono && self.unit.is_none(), |this| this.mono().text(text::XS))
                     .suffix(suffix.children(arrows).children(unit)),
             )
+            .test_support()
     }
 }
 
