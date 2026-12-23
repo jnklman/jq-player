@@ -1,0 +1,150 @@
+//! The level meter of a bus: a bar for each side, filled from the bottom on a scale in dB ([`share_of`]) and coloured by
+//! how near it is to full scale, over it the line of the loudest of the last second, above both the clip mark, a button
+//! while it is lit. It shows the bus as it goes out, behind its fader and mute.
+//!
+//! A view of its own, which alone observes [`BusMeters`] and has itself drawn only when its own bus looks different:
+//! neither the store nor the panel around it hears of a report. The bars fall by the window's moving fill
+//! (`Window::paint_moving_fill`, our patch: `vendor/README.md`), which draws no view again.
+//!
+//! Screen readers hear nothing of the bars, which never rest; the clip mark is said to be there.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Bounds, ContentMask, Context, Entity, Pixels, SharedString, TestSupportExt, Window, canvas, div, point,
+    px, rgb, size,
+};
+
+use super::meters::{BusMeters, Reading, Side, share_of, shared_meters};
+use crate::i18n::t;
+use crate::theme::{color, radius, space};
+use crate::widgets::{Tip, TipExt, button};
+
+/// The width of a bar and the gap between the two.
+const BAR: f32 = 6.0;
+const GAP: f32 = 2.0;
+/// The width of a meter.
+pub const WIDTH: f32 = 2.0 * BAR + GAP;
+/// The height of the clip mark.
+const CLIP: f32 = 8.0;
+/// The height of the line of the loudest.
+const LINE: f32 = 2.0;
+/// The colours of the scale, each from its level (dBFS) up to the next.
+const ZONES: [(f32, u32); 3] =
+    [(super::meters::FLOOR_DB, color::GO), (-12.0, color::FADE), (0.0, color::STOP)];
+
+pub struct MeterView {
+    bus: String,
+    /// The bus's name, for the clip mark.
+    name: SharedString,
+    meters: Entity<BusMeters>,
+    shown: Reading,
+}
+
+impl MeterView {
+    pub fn new(bus: String, name: SharedString, cx: &mut Context<Self>) -> Self {
+        let meters = shared_meters(cx);
+        cx.observe(&meters, |this, meters, cx| {
+            let reading = meters.read(cx).reading(&this.bus);
+            if this.shown != reading {
+                this.shown = reading;
+                cx.notify();
+            }
+        })
+        .detach();
+        let shown = meters.read(cx).reading(&bus);
+        Self { bus, name, meters, shown }
+    }
+
+    /// The bus's name as of now; set when the panel is drawn.
+    pub fn set_name(&mut self, name: &SharedString) {
+        if self.name != *name {
+            self.name = name.clone();
+        }
+    }
+
+    fn clip_mark(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mark = div().w(px(WIDTH)).h(px(CLIP)).rounded(radius::XS);
+        if !self.shown.clipped {
+            return mark.bg(rgb(color::LINE)).into_any_element();
+        }
+        button("clip", color::STOP_FG, None)
+            .w(px(WIDTH))
+            .h(px(CLIP))
+            .rounded(radius::XS)
+            .accessibility_label(t!("mixer.clip_name", bus = &self.name))
+            .with_tip(Tip::new(t!("mixer.clip")))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let bus = this.bus.clone();
+                this.meters.update(cx, |meters, cx| meters.reset_clip(&bus, cx));
+            }))
+            .child(mark.bg(rgb(color::STOP_SOFT)))
+            .into_any_element()
+    }
+}
+
+/// The part of a bar from `from` up to `to`, shares of its height.
+fn part(bar: Bounds<Pixels>, from: f32, to: f32) -> Bounds<Pixels> {
+    let height = bar.size.height;
+    Bounds {
+        origin: point(bar.origin.x, bar.bottom() - height * to),
+        size: size(bar.size.width, height * (to - from)),
+    }
+}
+
+/// The scale's colours with where each begins and ends, shares of the height.
+fn zones() -> impl Iterator<Item = (f32, f32, u32)> {
+    ZONES.iter().enumerate().map(|(i, &(from, colour))| {
+        let to = ZONES.get(i + 1).map_or(1.0, |&(to, _)| share_of(to));
+        (share_of(from), to, colour)
+    })
+}
+
+fn paint_side(bar: Bounds<Pixels>, side: &Side, window: &mut Window, now: std::time::Instant) {
+    let motion = side.motion(now);
+    let line = side.line();
+    for (from, to, colour) in zones() {
+        window.with_content_mask(Some(ContentMask { bounds: part(bar, from, to) }), |window| {
+            window.paint_quad(gpui_kit::fill(bar, crate::theme::alpha(colour, 0.14)));
+            if motion.fraction > from {
+                window.paint_moving_fill(bar, px(0.0), rgb(colour), motion);
+            }
+        });
+        if let Some(line) = line.filter(|line| *line > from && *line <= to) {
+            let mut at = part(bar, line, line);
+            at.size.height = px(LINE);
+            window.paint_quad(gpui_kit::fill(at, rgb(colour)));
+        }
+    }
+}
+
+impl Render for MeterView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sides = self.shown.sides;
+        let bars = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let now = cx.background_executor().now();
+                for (i, side) in sides.iter().enumerate() {
+                    let left = bounds.origin.x + px(i as f32 * (BAR + GAP));
+                    let bar = Bounds {
+                        origin: point(left, bounds.origin.y),
+                        size: size(px(BAR), bounds.size.height),
+                    };
+                    paint_side(bar, side, window, now);
+                }
+            },
+        )
+        .size_full();
+        div()
+            .id("meter")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(WIDTH))
+            .h_full()
+            .gap(space(0.75))
+            .child(self.clip_mark(cx))
+            .child(div().flex_1().min_h_0().child(bars))
+            .test_support()
+    }
+}

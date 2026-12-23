@@ -106,6 +106,7 @@ impl Root {
             backend,
             mailbox,
             wake,
+            wake_meters,
             peaks,
             registry,
             writer,
@@ -138,6 +139,15 @@ impl Root {
             store
         });
         update::check_at_startup(check_updates, store.clone(), cx);
+        // The meters go past the store: what shows the show must not be drawn again for them.
+        let (meters, peaks) = (panels::mixer::shared_meters(cx), mailbox.clone());
+        cx.spawn(async move |_, cx| {
+            while wake_meters.recv().await.is_ok() {
+                let taken = peaks.take_meters();
+                meters.update(cx, |meters, cx| meters.receive(taken, cx));
+            }
+        })
+        .detach();
         let receiver = store.downgrade();
         cx.spawn(async move |_, cx| {
             while wake.recv().await.is_ok() {
@@ -192,7 +202,10 @@ impl Root {
                     };
                     dialogs::ask_waiting(store, &this.base.dialogs, take, window, cx)
                 }
-                StoreEvent::ShowReplaced => dialogs::show_replaced(&this.base.dialogs, window, cx),
+                StoreEvent::ShowReplaced => {
+                    dialogs::show_replaced(&this.base.dialogs, window, cx);
+                    panels::mixer::shared_meters(cx).update(cx, |meters, cx| meters.clear(cx));
+                }
                 _ => {}
             }),
         ];
@@ -673,6 +686,67 @@ mod tests {
         // Taken (and their reply channels dropped) before the tasks that wait for the replies run.
         assert_eq!(requests(&rx), ["Save"]);
         cx.run_until_parked();
+    }
+
+    /// The mixer's fader keeps the arrows once Tab brought the focus there, and nothing else: GO plays from it, also on a
+    /// key that would move it (a presenter's remote). After a click anywhere the arrows are the cue list's again.
+    #[gpui_kit::test]
+    fn a_focused_fader_keeps_only_its_keys(cx: &mut TestAppContext) {
+        let (window, store, rx) = open(cx);
+        // What a press sent: a bus's level, an action. The requests go (with their reply channels) before the tasks that
+        // wait for the replies run.
+        let sent = |cx: &mut TestAppContext, key: &str| -> Vec<String> {
+            cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+            let sent = rx
+                .try_iter()
+                .map(|request| match request {
+                    Request::EditInRun(op, ..)
+                        if matches!(*op, jq_backend::session::EditOp::SetBusLevel { .. }) =>
+                    {
+                        "level".to_owned()
+                    }
+                    Request::Action(action) => format!("{action:?}"),
+                    _ => "another request".to_owned(),
+                })
+                .collect();
+            cx.run_until_parked();
+            sent
+        };
+        store.update(cx, |store, cx| {
+            let show = store.show.as_mut().unwrap();
+            show.view.show.busses = vec![jq_show::Bus::new("main", "Main")];
+            show.view.settings.keys = jq_core::keys::default_keys();
+            show.view.settings.keys.push(jq_core::keys::KeyBinding {
+                chord: jq_show::Chord::new("PageDown", ""),
+                action: ControlAction::Go,
+            });
+            // Only here: `change_layout` would send it to be stored.
+            store.layout.place(panels::PanelId::Mixer, layout::Placement::Main);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_window_resize(window, gpui_kit::size(px(1600.0), px(1000.0)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            for _ in 0..80 {
+                let on_fader = window.context_stack().iter().any(|context| context.contains(widgets::FADER));
+                if on_fader {
+                    return;
+                }
+                window.press("tab", cx);
+            }
+            panic!("Tab never reached the fader");
+        })
+        .unwrap();
+        rx.try_iter().for_each(drop);
+        cx.run_until_parked();
+        assert_eq!(sent(cx, "up"), ["level"]);
+        assert_eq!(sent(cx, "pageup"), ["level"]);
+        assert_eq!(sent(cx, "pagedown"), ["Go"], "set to GO");
+        assert_eq!(sent(cx, "space"), ["Go"]);
+        cx.update_window(window, |_, window, cx| window.click("meter", cx)).unwrap();
+        assert!(!sent(cx, "up").contains(&"level".to_owned()));
     }
 
     /// The keys bound in the settings act from anywhere: FADE ALL's (F by default), once per press.

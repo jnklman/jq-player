@@ -152,6 +152,8 @@ pub struct RunState {
     /// Something is paused: PAUSE ALL then resumes.
     pub any_paused: bool,
     pub stopwatches: Vec<WatchState>,
+    /// The busses as they are mixed now, in the show's order.
+    pub busses: Vec<jq_core::BusState>,
     /// Cues waiting to be started by a chain.
     pub following: Vec<Following>,
     pub repeat: Option<RepeatState>,
@@ -200,6 +202,7 @@ impl RunState {
             go_rejected: run.go_rejected,
             any_paused: run.any_paused,
             stopwatches: run.stopwatches,
+            busses: run.busses,
             following: run.following,
             repeat: run.repeat,
             imports,

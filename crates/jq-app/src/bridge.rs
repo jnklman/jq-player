@@ -16,7 +16,7 @@ use jq_backend::remote::{self, Hub};
 use jq_backend::startup;
 use jq_backend::writer::Writer;
 use jq_core::keys::ControlAction;
-use jq_core::{LocalSettings, NewShowOptions, Notice, PeakCache};
+use jq_core::{BusMeter, LocalSettings, Meters, NewShowOptions, Notice, PeakCache};
 
 /// What arrived since the UI last looked.
 #[derive(Default)]
@@ -43,9 +43,20 @@ pub struct Inbox {
 pub struct Mailbox {
     inbox: Mutex<Inbox>,
     wake: async_channel::Sender<()>,
+    /// The busses' peaks, apart from the inbox: they wake only what draws the meters.
+    meters: Mutex<Meters>,
+    wake_meters: async_channel::Sender<()>,
 }
 
 impl Mailbox {
+    /// An empty mailbox with what tells that something is in it: in the inbox, and among the meters.
+    fn new() -> (Self, async_channel::Receiver<()>, async_channel::Receiver<()>) {
+        let (wake, woken) = async_channel::bounded(1);
+        let (wake_meters, meters_woken) = async_channel::bounded(1);
+        let mailbox = Self { inbox: Mutex::default(), wake, meters: Mutex::default(), wake_meters };
+        (mailbox, woken, meters_woken)
+    }
+
     pub fn take(&self) -> Inbox {
         self.inbox.lock().map(|mut inbox| std::mem::take(&mut *inbox)).unwrap_or_default()
     }
@@ -56,6 +67,30 @@ impl Mailbox {
         }
         // Full: a wake-up is already pending, which takes this one along.
         let _ = self.wake.try_send(());
+    }
+
+    /// The loudest of each bus since the last call. The end of a signal comes by itself after its peak: it wakes again.
+    pub fn take_meters(&self) -> Vec<BusMeter> {
+        let Ok(mut meters) = self.meters.lock() else { return Vec::new() };
+        let taken = meters.take();
+        let more = meters.is_due();
+        drop(meters);
+        if more {
+            let _ = self.wake_meters.try_send(());
+        }
+        taken
+    }
+
+    fn put_meters(&self, new: &[BusMeter]) {
+        let Ok(mut meters) = self.meters.lock() else { return };
+        for meter in new {
+            meters.add(&meter.bus, [meter.left, meter.right]);
+        }
+        let due = meters.is_due();
+        drop(meters);
+        if due {
+            let _ = self.wake_meters.try_send(());
+        }
     }
 }
 
@@ -72,8 +107,9 @@ impl EventSink for Sink {
         self.0.put(|inbox| inbox.state = Some((owned, at)));
     }
 
-    /// Nothing shows them yet.
-    fn meters(&self, _: Vec<jq_core::BusMeter>) {}
+    fn meters(&self, meters: Vec<BusMeter>) {
+        self.0.put_meters(&meters);
+    }
 
     fn notice(&self, notice: Notice) {
         self.0.put(|inbox| inbox.notices.push(notice));
@@ -96,6 +132,8 @@ pub struct Started {
     pub backend: Backend,
     pub mailbox: Arc<Mailbox>,
     pub wake: async_channel::Receiver<()>,
+    /// Wakes for [`Mailbox::take_meters`].
+    pub wake_meters: async_channel::Receiver<()>,
     /// The peak cache the show thread uses too (waveforms).
     pub peaks: Arc<PeakCache>,
     /// The web remote's devices.
@@ -139,8 +177,8 @@ pub fn start(cli: Option<PathBuf>) -> Started {
     ));
     let (writer, writes) = Writer::spawn();
     let hub = Hub::default();
-    let (wake_tx, wake) = async_channel::bounded(1);
-    let mailbox = Arc::new(Mailbox { inbox: Mutex::default(), wake: wake_tx });
+    let (mailbox, wake, wake_meters) = Mailbox::new();
+    let mailbox = Arc::new(mailbox);
     // Before the show thread, whose sessions insert cues from them; changes go to the UI.
     let changed: jq_backend::library::OnChange = {
         let mailbox = mailbox.clone();
@@ -230,6 +268,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         backend: Backend::new(tx),
         mailbox,
         wake,
+        wake_meters,
         peaks,
         registry,
         writer,
@@ -283,6 +322,28 @@ fn mime_of(path: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Meters the UI has not taken yet become one, the loudest; a signal's end is taken after its peak and wakes for
+    /// itself. Nothing of it touches the inbox.
+    #[test]
+    fn meters_are_merged_and_their_end_is_told_after_the_peak() {
+        let (mailbox, woken, meters_woken) = Mailbox::new();
+        let sink = Sink(Arc::new(mailbox));
+        let meter = |left: f32, right: f32| BusMeter { bus: "main".into(), left, right };
+        sink.meters(vec![meter(0.0, 0.0)]);
+        assert!(meters_woken.try_recv().is_err(), "silent all along");
+        sink.meters(vec![meter(0.5, 0.1)]);
+        sink.meters(vec![meter(0.2, 0.3)]);
+        sink.meters(vec![meter(0.0, 0.0)]);
+        assert!(meters_woken.try_recv().is_ok());
+        assert!(meters_woken.try_recv().is_err(), "one wake-up for all of it");
+        assert_eq!(sink.0.take_meters(), [meter(0.5, 0.3)]);
+        assert!(meters_woken.try_recv().is_ok(), "the end is still to come");
+        assert_eq!(sink.0.take_meters(), [meter(0.0, 0.0)]);
+        assert!(meters_woken.try_recv().is_err());
+        assert_eq!(sink.0.take_meters(), []);
+        assert!(woken.try_recv().is_err(), "the store is not woken");
+    }
 
     #[test]
     fn serves_the_built_remote_page_and_nothing_outside() {

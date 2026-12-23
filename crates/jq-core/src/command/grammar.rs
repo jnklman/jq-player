@@ -496,6 +496,7 @@ pub(super) const PANELS: &[(&str, ControlAction)] = &[
     ("playhead", ControlAction::TogglePlayhead),
     ("stopwatches", ControlAction::ToggleStopwatches),
     ("soundboard", ControlAction::ToggleSoundboard),
+    ("mixer", ControlAction::ToggleMixer),
     ("commands", ControlAction::ToggleCommands),
 ];
 

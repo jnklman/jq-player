@@ -28,13 +28,14 @@ impl Meter {
     }
 }
 
-/// The peaks until they are taken ([`Meters::take`]), and which meters are up.
+/// The peaks until they are taken ([`Meters::take`]), and which meters are up. The frontend's mailbox keeps them in
+/// one as well, for a UI slower than the reports.
 #[derive(Default)]
-pub(crate) struct Meters(Vec<Meter>);
+pub struct Meters(Vec<Meter>);
 
 impl Meters {
     /// A report of the engine. What is not taken yet keeps the louder of both; a signal's end is told after its peak.
-    pub(crate) fn add(&mut self, bus: &str, [left, right]: [f32; 2]) {
+    pub fn add(&mut self, bus: &str, [left, right]: [f32; 2]) {
         let known = self.0.iter().position(|meter| meter.bus == bus);
         let sounds = left > 0.0 || right > 0.0;
         let meter = match known {
@@ -53,7 +54,7 @@ impl Meters {
     }
 
     /// The busses that `keep` refuses are gone: their meters go to 0.
-    pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         for meter in self.0.iter_mut().filter(|meter| !keep(&meter.bus)) {
             (meter.peak, meter.silent) = (None, true);
         }
@@ -61,17 +62,17 @@ impl Meters {
     }
 
     /// Whether [`Meters::take`] gives something.
-    pub(crate) fn is_due(&self) -> bool {
+    pub fn is_due(&self) -> bool {
         self.0.iter().any(|meter| meter.peak.is_some() || meter.silent)
     }
 
     /// Whether a meter is up, or will be: its end is still to come.
-    pub(crate) fn is_up(&self) -> bool {
+    pub fn is_up(&self) -> bool {
         !self.0.is_empty()
     }
 
     /// What is new since the last call.
-    pub(crate) fn take(&mut self) -> Vec<BusMeter> {
+    pub fn take(&mut self) -> Vec<BusMeter> {
         let mut taken = Vec::new();
         for meter in &mut self.0 {
             let peak = match meter.peak.take() {

@@ -25,7 +25,7 @@ mod watch;
 pub use keepalive::{KeepAlive, KeepAliveState};
 pub use loader::{BufferCache, FileLoader, Hold, MediaLoader};
 pub use media_lock::MediaLock;
-pub use meters::BusMeter;
+pub use meters::{BusMeter, Meters};
 pub use notice::{CueName, DeviceRole, FadingIgnores, Level, LoadRefusal, Notice};
 pub use peaks::{PeakCache, Prewarmer};
 pub use preload::PreloadState;

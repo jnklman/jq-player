@@ -200,7 +200,7 @@ pub fn default_layout(mode: Mode) -> Layout {
                 ),
             ],
         ),
-        hidden: vec![hidden, PanelId::Stopwatches, PanelId::Soundboard, PanelId::Commands],
+        hidden: vec![hidden, PanelId::Stopwatches, PanelId::Soundboard, PanelId::Mixer, PanelId::Commands],
         windows: Vec::new(),
         kept: Vec::new(),
     }
@@ -415,8 +415,8 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
     let mut root = root;
     for id in PanelId::ALL {
         if !seen.contains(&id) && !hidden.contains(&id) && !windows.iter().any(|window| window.panel == id) {
-            // A layout stored before there was a soundboard or a command line keeps its shape.
-            if matches!(id, PanelId::Soundboard | PanelId::Commands) {
+            // A layout stored before there was a soundboard, a mixer or a command line keeps its shape.
+            if matches!(id, PanelId::Soundboard | PanelId::Mixer | PanelId::Commands) {
                 hidden.push(id);
             } else {
                 root = added(root, id);
@@ -774,7 +774,13 @@ mod tests {
         assert_eq!(layout.root, expected);
         assert_eq!(
             layout.hidden,
-            [PanelId::Inspector, PanelId::Stopwatches, PanelId::Soundboard, PanelId::Commands]
+            [
+                PanelId::Inspector,
+                PanelId::Stopwatches,
+                PanelId::Soundboard,
+                PanelId::Mixer,
+                PanelId::Commands
+            ]
         );
         assert_eq!(
             layout.windows,
@@ -805,6 +811,7 @@ mod tests {
                 PanelId::Playhead,
                 // Hidden where the stored layout does not know it yet.
                 PanelId::Soundboard,
+                PanelId::Mixer,
                 PanelId::Commands,
             ]
         );
@@ -813,6 +820,21 @@ mod tests {
             layout.root,
             split(Direction::Horizontal, [(panel(PanelId::Cues), 70.0), (panel(PanelId::Stopwatches), 30.0)])
         );
+    }
+
+    /// A layout stored before there was a mixer keeps its shape: the mixer is hidden, and switched on from the menu.
+    #[test]
+    fn a_layout_from_before_the_mixer_keeps_its_shape() {
+        for mode in [Mode::Edit, Mode::Show] {
+            let mut before = default_layout(mode);
+            before.hidden.retain(|id| *id != PanelId::Mixer);
+            let stored = json!({ mode.key(): before.to_json() });
+            let mut layout = restore(Some(&stored), mode);
+            assert_eq!(layout.root, before.root);
+            assert_eq!(layout.placement(PanelId::Mixer), Placement::Hidden);
+            assert!(layout.toggle(PanelId::Mixer));
+            assert_eq!(layout.placement(PanelId::Mixer), Placement::Main);
+        }
     }
 
     #[test]
@@ -889,8 +911,14 @@ mod tests {
             Horizontal,
             [(panel(PanelId::Cues), 50.0), (right, 30.0), (panel(PanelId::Playhead), 20.0)],
         );
-        let bottom =
-            split(Horizontal, [(panel(PanelId::Stopwatches), 25.0), (panel(PanelId::Soundboard), 75.0)]);
+        let bottom = split(
+            Horizontal,
+            [
+                (panel(PanelId::Stopwatches), 25.0),
+                (panel(PanelId::Soundboard), 45.0),
+                (panel(PanelId::Mixer), 30.0),
+            ],
+        );
         let root = split(
             Vertical,
             [

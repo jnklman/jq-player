@@ -124,7 +124,7 @@ impl Scene {
     /// [`Self::advance_animations`] keeps moving. The quad's background is replaced.
     pub(crate) fn insert_moving_fill(&mut self, mut quad: Quad, color: Hsla, motion: FillMotion) {
         quad.background = crate::linear_gradient(
-            90.,
+            if motion.upward { 0. } else { 90. },
             crate::linear_color_stop(color, 0.),
             crate::linear_color_stop(color.opacity(0.), 0.),
         );
@@ -137,11 +137,11 @@ impl Scene {
     /// jq-player patch: inserts a moving fill whose transform was applied already, as a replay does.
     fn insert_moving_fill_untransformed(&mut self, mut quad: Quad, motion: FillMotion) {
         quad.background.pad = self.fills.len() as u32 + 1;
-        let width = quad.bounds.size.width;
+        let length = motion.length(&quad);
         if self.try_insert_primitive(quad.into()) {
             self.fills.push(MovingFill {
                 motion,
-                width,
+                length,
                 quad_index: usize::MAX,
             });
         }
@@ -1205,12 +1205,14 @@ impl SpriteAnimation {
 /// [`crate::Window::paint_moving_fill`]).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct FillMotion {
-    /// The share of the width filled at `since`, from the left.
+    /// The share of the width filled at `since`, from the left; with `upward`, of the height.
     pub fraction: f32,
     /// What the share grows by per second (0: it stands).
     pub per_second: f32,
-    /// When `fraction` was right.
+    /// When `fraction` was right; the edge stands until then.
     pub since: Instant,
+    /// Filled from the bottom instead of from the left (a level meter).
+    pub upward: bool,
 }
 
 impl FillMotion {
@@ -1220,13 +1222,22 @@ impl FillMotion {
         (self.fraction + self.per_second * elapsed).clamp(0., 1.)
     }
 
+    /// What the whole fill measures along the way its edge moves.
+    fn length(&self, quad: &Quad) -> ScaledPixels {
+        if self.upward {
+            quad.bounds.size.height
+        } else {
+            quad.bounds.size.width
+        }
+    }
+
     /// Puts the edge where it is at `now`. The fill is a gradient to transparent across the one
     /// device pixel the edge lies in, so it moves by parts of a pixel.
     fn fill(&self, quad: &mut Quad, now: Instant) {
         let edge = self.at(now);
         // An empty bar shows nothing, not half a pixel of its edge.
         let half = if edge > 0. {
-            0.5 / quad.bounds.size.width.0.max(1.)
+            0.5 / self.length(quad).0.max(1.)
         } else {
             0.
         };
@@ -1239,7 +1250,7 @@ impl FillMotion {
 #[derive(Copy, Clone, Debug)]
 struct MovingFill {
     motion: FillMotion,
-    width: ScaledPixels,
+    length: ScaledPixels,
     quad_index: usize,
 }
 
@@ -1247,7 +1258,7 @@ impl MovingFill {
     /// How long the edge takes for a quarter of a device pixel: a slow fill needs few presents.
     /// `None` for one that stands.
     fn frame_interval(&self) -> Option<Duration> {
-        let speed = self.motion.per_second.abs() * self.width.0;
+        let speed = self.motion.per_second.abs() * self.length.0;
         (speed > 0.).then(|| Duration::from_secs_f32((0.25 / speed).min(1.)))
     }
 }
@@ -1674,6 +1685,7 @@ mod tests {
             fraction: 0.5,
             per_second: 0.1,
             since,
+            upward: false,
         };
         let mut scene = Scene::default();
         // Inserted before a quad it is drawn over, so sorting moves it.
@@ -1707,12 +1719,42 @@ mod tests {
     }
 
     #[test]
+    fn an_upward_fill_moves_along_the_height() {
+        let since = Instant::now();
+        let motion = FillMotion {
+            fraction: 0.5,
+            per_second: -0.1,
+            since,
+            upward: true,
+        };
+        let mut tall = quad(0.);
+        tall.bounds.size.height = ScaledPixels(100.);
+        tall.content_mask.bounds = tall.bounds;
+        let mut scene = Scene::default();
+        scene.insert_moving_fill(tall, crate::black(), motion);
+        scene.finish();
+        // 100 px high, 10 px a second.
+        assert_eq!(
+            scene.animation_frame_interval(),
+            Some(Duration::from_millis(25))
+        );
+        scene.advance_animations(Duration::ZERO, since + Duration::from_secs(2));
+        let [from, to] = scene.quads[0].background.colors;
+        assert!((from.percentage - 0.295).abs() < 1e-4, "{from:?}");
+        assert!((to.percentage - 0.305).abs() < 1e-4, "{to:?}");
+        assert_eq!(scene.quads[0].background.gradient_angle_or_pattern_height, 0.);
+        scene.advance_animations(Duration::ZERO, since + Duration::from_secs(9));
+        assert_eq!(filled(&scene), [0.]);
+    }
+
+    #[test]
     fn a_fill_that_stands_asks_for_no_frames() {
         let mut scene = Scene::default();
         let motion = FillMotion {
             fraction: 0.5,
             per_second: 0.,
             since: Instant::now(),
+            upward: false,
         };
         scene.insert_moving_fill(quad(0.), crate::black(), motion);
         scene.finish();

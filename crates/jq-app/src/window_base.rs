@@ -23,7 +23,7 @@ use crate::commands;
 use crate::dialogs::DialogKind;
 use crate::dialogs::flag_note::FLAG_NOTE;
 use crate::dialogs::settings::matrix::keeps_key;
-use crate::keys::{Focused, Hotkeys, Key, Press, Situation, global_key, hotkeys};
+use crate::keys::{Focused, Hotkeys, Key, Press, Situation, global_key, hotkeys, plays};
 use crate::no_focus;
 use crate::notices::Notices;
 use crate::panels::PanelId;
@@ -183,7 +183,14 @@ impl WindowBase {
         let crosspoints = within(crate::dialogs::settings::matrix::CONTEXT)
             && !(modifiers.control || modifiers.platform || modifiers.alt)
             && keeps_key(&e.keystroke.key, show.mode() == crate::layout::Mode::Edit);
-        let focused = if points || crosspoints || (divider && !self.pointer.get()) {
+        // A fader reached with Tab the keys that move it, but for one that is set to GO or panic (a presenter's
+        // remote sends Page Down).
+        let fader = within(widgets::FADER)
+            && !self.pointer.get()
+            && !modifiers.modified()
+            && widgets::fader_keeps(&e.keystroke.key)
+            && !plays(&settings.keys, &Press::of(&e.keystroke));
+        let focused = if points || crosspoints || fader || (divider && !self.pointer.get()) {
             Focused::TextField
         } else {
             Focused::of(window, tabbed)

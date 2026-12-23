@@ -122,6 +122,7 @@ fn motion(progress: Progress) -> FillMotion {
         fraction: progress.fraction.clamp(0.0, 1.0) as f32,
         per_second,
         since: progress.at.unwrap_or_else(Instant::now),
+        upward: false,
     }
 }
 

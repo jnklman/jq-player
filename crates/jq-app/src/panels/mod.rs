@@ -7,6 +7,7 @@ pub mod commands;
 pub mod cues;
 pub mod frame;
 pub mod inspector;
+pub mod mixer;
 pub mod playhead;
 pub mod stopwatches;
 pub mod transport;
@@ -27,12 +28,13 @@ pub enum PanelId {
     Playhead,
     Stopwatches,
     Soundboard,
+    Mixer,
     Commands,
 }
 
 impl PanelId {
     /// In the order of the "View" menu.
-    pub const ALL: [PanelId; 8] = [
+    pub const ALL: [PanelId; 9] = [
         PanelId::Transport,
         PanelId::Cues,
         PanelId::Active,
@@ -40,6 +42,7 @@ impl PanelId {
         PanelId::Playhead,
         PanelId::Stopwatches,
         PanelId::Soundboard,
+        PanelId::Mixer,
         PanelId::Commands,
     ];
 
@@ -53,6 +56,7 @@ impl PanelId {
             PanelId::Playhead => "playhead",
             PanelId::Stopwatches => "stopwatches",
             PanelId::Soundboard => "soundboard",
+            PanelId::Mixer => "mixer",
             PanelId::Commands => "commands",
         }
     }
@@ -71,6 +75,7 @@ impl PanelId {
             PanelId::Playhead => t!("playhead.title"),
             PanelId::Stopwatches => t!("stopwatches.title"),
             PanelId::Soundboard => t!("board.title"),
+            PanelId::Mixer => t!("mixer.title"),
             PanelId::Commands => t!("command.title"),
         }
     }
@@ -85,6 +90,7 @@ impl PanelId {
             PanelId::Playhead => ControlAction::TogglePlayhead,
             PanelId::Stopwatches => ControlAction::ToggleStopwatches,
             PanelId::Soundboard => ControlAction::ToggleSoundboard,
+            PanelId::Mixer => ControlAction::ToggleMixer,
             PanelId::Commands => ControlAction::ToggleCommands,
         }
     }
@@ -109,6 +115,7 @@ pub fn view(id: PanelId, store: &Entity<Store>, window: &mut Window, cx: &mut Ap
         PanelId::Playhead => cx.new(|cx| playhead::PlayheadCue::new(store, cx)).into(),
         PanelId::Stopwatches => cx.new(|cx| stopwatches::StopwatchesPanel::new(store, cx)).into(),
         PanelId::Soundboard => cx.new(|cx| board::Soundboard::new(store, window, cx)).into(),
+        PanelId::Mixer => cx.new(|cx| mixer::Mixer::new(store, window, cx)).into(),
         PanelId::Commands => cx.new(|cx| commands::CommandLine::new(store, window, cx)).into(),
         PanelId::Inspector => cx.new(|cx| inspector::Inspector::new(store, window, cx)).into(),
     }

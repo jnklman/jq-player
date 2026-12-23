@@ -91,6 +91,7 @@ pub enum Icon {
     SlidersHorizontal,
     SpeakerHigh,
     SpeakerHighFill,
+    SpeakerSlash,
     Stack,
     StopFill,
     Swap,
@@ -123,7 +124,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 110] = [
+    const ALL: [Icon; 111] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -205,6 +206,7 @@ impl Icon {
         Icon::SlidersHorizontal,
         Icon::SpeakerHigh,
         Icon::SpeakerHighFill,
+        Icon::SpeakerSlash,
         Icon::Stack,
         Icon::StopFill,
         Icon::Swap,
@@ -333,6 +335,7 @@ impl Icon {
             Icon::SlidersHorizontal => ph!("sliders-horizontal-bold"),
             Icon::SpeakerHigh => ph!("speaker-high-bold"),
             Icon::SpeakerHighFill => ph!("speaker-high-fill"),
+            Icon::SpeakerSlash => ph!("speaker-slash-bold"),
             Icon::Stack => ph!("stack-bold"),
             Icon::StopFill => ph!("stop-fill"),
             Icon::Swap => ph!("swap-bold"),

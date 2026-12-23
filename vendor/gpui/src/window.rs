@@ -5579,7 +5579,7 @@ impl Window {
     }
 
     /// jq-player patch: paints `bounds`, rounded by `corner_radii`, filled with `color` from the
-    /// left up to the edge `motion` gives. The edge keeps moving without a redraw: the window moves
+    /// left (or from the bottom) up to the edge `motion` gives. The edge keeps moving without a redraw: the window moves
     /// it right before each present.
     ///
     /// This method should only be called as part of the paint phase of element drawing.

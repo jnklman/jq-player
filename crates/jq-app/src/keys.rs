@@ -528,6 +528,13 @@ pub fn hotkeys(show: &Show, press: &Press) -> Hotkeys {
     Hotkeys { actions, cues, page }
 }
 
+/// Whether `press` is set to GO or panic in `keys`: what else takes the key must leave it to them.
+pub fn plays(keys: &[KeyBinding], press: &Press) -> bool {
+    keys.iter().any(|binding| {
+        matches!(binding.action, ControlAction::Go | ControlAction::Panic) && matches(&binding.chord, press)
+    })
+}
+
 /// Whether `press` is the chord: the same key, Ctrl (or Cmd), Shift and Alt alike.
 fn matches(chord: &Chord, press: &Press) -> bool {
     let modifiers = press.modifiers();
@@ -809,6 +816,7 @@ pub fn action_name(action: ControlAction) -> String {
         | C::TogglePlayhead
         | C::ToggleStopwatches
         | C::ToggleSoundboard
+        | C::ToggleMixer
         | C::ToggleCommands => {
             let panel = PanelId::ALL.into_iter().find(|panel| panel.toggle() == action);
             t!("action.toggle_panel", panel = panel.map_or_else(String::new, PanelId::title))

@@ -48,10 +48,11 @@ A backend that reads the layout itself sets it (`set_layout_labels`); Linux does
 jq-app asks the system there.
 
 A fill whose edge moves without a redraw (`Window::paint_moving_fill` with a `FillMotion`, in `src/window.rs` and
-`src/scene.rs`), for progress bars (`crates/jq-app/src/widgets/bar.rs`): redrawing the window at the display's rate
-costs far more than presenting it. The scene keeps the fills as it keeps its animated sprites, moves their edges in
-`Scene::advance_animations` right before each present and asks for the next one when the fastest edge has moved a
-quarter of a device pixel. A fill is one rounded quad with a gradient to transparent across the pixel its edge lies in,
+`src/scene.rs`), for progress bars (`crates/jq-app/src/widgets/bar.rs`), which fill from the left, and level meters
+(`crates/jq-app/src/panels/mixer/meter.rs`), which fill from the bottom (`upward`): redrawing the window at
+the display's rate costs far more than presenting it. The scene keeps the fills as it keeps its animated sprites, moves
+their edges in `Scene::advance_animations` right before each present and asks for the next one when the fastest edge
+has moved a quarter of a device pixel. A fill is one rounded quad with a gradient to transparent across the pixel its edge lies in,
 so no shader changes; its number is in the `pad` of the quad's `Background` (`src/color.rs`), which the shaders ignore.
 
 An element can take touch drags itself (`InteractiveElement::touch_drag` in `src/elements/div.rs`), as the web's

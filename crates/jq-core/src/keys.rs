@@ -81,6 +81,7 @@ pub enum ControlAction {
     TogglePlayhead,
     ToggleStopwatches,
     ToggleSoundboard,
+    ToggleMixer,
     ToggleCommands,
     /// Shows the command line and puts the focus in its field.
     FocusCommands,
@@ -106,6 +107,7 @@ impl ControlAction {
                 | C::TogglePlayhead
                 | C::ToggleStopwatches
                 | C::ToggleSoundboard
+                | C::ToggleMixer
                 | C::ToggleCommands
                 | C::FocusCommands
         )
@@ -448,7 +450,7 @@ mod tests {
         assert_eq!(ControlAction::Go.action(Some(id)), Some(Action::Go));
     }
 
-    const ALL: [ControlAction; 52] = {
+    const ALL: [ControlAction; 53] = {
         use ControlAction as C;
         [
             C::Go,
@@ -501,6 +503,7 @@ mod tests {
             C::TogglePlayhead,
             C::ToggleStopwatches,
             C::ToggleSoundboard,
+            C::ToggleMixer,
             C::ToggleCommands,
             C::FocusCommands,
         ]

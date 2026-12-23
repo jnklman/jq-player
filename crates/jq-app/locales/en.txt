@@ -2247,6 +2247,20 @@ board.starts = Starts
 board.stop = Stop board
 board.stop_tip = Stop the soundboard’s own sounds at once
 
+# Mixer
+mixer.title = Mixer
+mixer.none = No show is open.
+mixer.name = Bus “{bus}”
+mixer.fader = Level of bus “{bus}” (dB)
+mixer.mute = Mute bus “{bus}”
+mixer.unmute = Unmute bus “{bus}”
+mixer.reset = Back to the saved level ({level})
+mixer.reset_name = Bus “{bus}”: back to the saved level ({level})
+mixer.reset_all = Reset all
+mixer.reset_all_tip = All busses back to their saved levels and unmuted
+mixer.clip = Reached 0 dBFS. Click to reset.
+mixer.clip_name = Bus “{bus}” reached 0 dBFS: reset
+
 # Command line
 action.focus_commands = Type a command
 command.title = Command line

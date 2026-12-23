@@ -2245,6 +2245,20 @@ board.starts = Startet
 board.stop = Board stoppen
 board.stop_tip = Eigene Sounds des Soundboards sofort stoppen
 
+# Mixer
+mixer.title = Mixer
+mixer.none = Es ist keine Show geöffnet.
+mixer.name = Bus „{bus}“
+mixer.fader = Pegel von Bus „{bus}“ (dB)
+mixer.mute = Bus „{bus}“ stummschalten
+mixer.unmute = Stummschaltung von Bus „{bus}“ aufheben
+mixer.reset = Zurück zum gespeicherten Pegel ({level})
+mixer.reset_name = Bus „{bus}“: zurück zum gespeicherten Pegel ({level})
+mixer.reset_all = Alle zurücksetzen
+mixer.reset_all_tip = Alle Busse zurück auf den gespeicherten Pegel und nicht mehr stumm
+mixer.clip = 0 dBFS erreicht. Klicken zum Zurücksetzen.
+mixer.clip_name = Bus „{bus}“ hat 0 dBFS erreicht: zurücksetzen
+
 # Command line
 action.focus_commands = Befehl eingeben
 command.title = Befehlszeile
