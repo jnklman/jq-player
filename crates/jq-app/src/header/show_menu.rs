@@ -1,7 +1,7 @@
 //! The popover under the show's name: settings of the open show. Its name (renamed with Enter or the check button) and
 //! folder, the show-mode lock; the setup rows (busses, devices, stopwatches with their counts); exclusive mode (what a
-//! starting cue does to the others); how cue numbers read; the level limits; normalization; tidying the media folder. Every change is
-//! an edit of the show, sent at once; show mode locks all but the lock.
+//! starting cue does to the others); how cue numbers read; the level limits; normalization; tidying the media folder.
+//! Every change is an edit of the show, sent at once; show mode locks all but the lock.
 //!
 //! The setup rows open their dialogs (busses, devices, stopwatches); "clean up media folder" and new level limits that
 //! would change cues ask first ([`crate::dialogs::question`]).

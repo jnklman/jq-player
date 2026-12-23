@@ -272,6 +272,25 @@ fn what_an_exclusive_cue_fades_out_ducks_no_longer() {
     assert_eq!(levels(&rig, &["3"]), [0]);
 }
 
+/// The same where the duck is that of a group around the cue that is kept.
+#[test]
+fn a_group_ducks_again_when_what_it_plays_is_kept() {
+    let mut group = group_of("2", GroupMode::All, vec![music("2a")]);
+    group.others = Some(ducks(-12.0, None));
+    let exclusive = with_others(music("3"), effect(OthersAction::FadeOut, 1.0));
+    let mut rig = Rig::new(vec![group, exclusive]);
+    start(&mut rig, "2");
+    rig.run(400);
+    start(&mut rig, "3");
+    rig.run(200);
+    assert_eq!(levels(&rig, &["3"]), [0]);
+    let inner = id_of(&rig, "2a");
+    rig.act(Action::KeepCue(inner));
+    rig.run(500);
+    assert_eq!(levels(&rig, &["2a", "3"]), [0, -12]);
+    quiet(&mut rig);
+}
+
 /// A fade out by a volume cue is no exclusive cue's: the duck goes on until it is over.
 #[test]
 fn a_cue_faded_out_by_another_ducks_until_its_end() {

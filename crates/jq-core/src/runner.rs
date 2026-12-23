@@ -3619,16 +3619,19 @@ impl Runner {
         self.sync_ducks(way);
     }
 
-    /// The cue `id` plays on after all, having faded out for an exclusive cue: it ducks again, if it ducks.
+    /// The cue `id` plays on after all, having faded out for an exclusive cue: it ducks again, if it ducks, and so do
+    /// the groups around it.
     fn resume_duck(&mut self, id: CueId) {
-        if self.ducks.iter().any(|duck| duck.by == id) {
-            return;
+        let mut next = self.show.cue(id).cloned();
+        while let Some(cue) = next {
+            next = self.show.parent(cue.id).cloned();
+            if self.ducks.iter().any(|duck| duck.by == cue.id) {
+                continue;
+            }
+            let Some(effect) = self.effect_on_others(&cue) else { continue };
+            let Some(lowers) = self.lowering(&effect) else { continue };
+            self.duck_from_now(Reach::of(&self.show, &cue, effect.scope), lowers);
         }
-        let Some(cue) = self.show.cue(id) else { return };
-        let Some(effect) = self.effect_on_others(cue) else { return };
-        let Some(lowers) = self.lowering(&effect) else { return };
-        let reach = Reach::of(&self.show, cue, effect.scope);
-        self.duck_from_now(reach, lowers);
     }
 
     /// The last GO that started something of the running cue `id`, with `tree` inside it; none if it does not run or

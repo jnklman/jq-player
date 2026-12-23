@@ -371,10 +371,10 @@ fn threshold_row(
         slider.show(key.threshold_db, key.threshold_db, rows.locked, window, cx);
     });
     // As wide as the slider's way: half a thumb inside it, and clear of the button beside it.
-    let meter = div().pl(px(6.0)).pr(px(6.0) + space(8.0)).child(meter);
     let tip: SharedString = t!("others_group.threshold_tip").into();
-    let control = div().id("others-threshold-tip").child(slider).with_tip(Tip::new(tip));
-    FieldRow::new(label).sub().own(true).child(meter).child(control)
+    let meter = div().id("others-threshold-tip").pl(px(6.0)).pr(px(6.0) + space(8.0)).child(meter);
+    // (Not on the slider, which shows its value there.)
+    FieldRow::new(label).sub().own(true).child(meter.with_tip(Tip::new(tip))).child(slider)
 }
 
 #[cfg(test)]
