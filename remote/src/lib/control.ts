@@ -1,7 +1,7 @@
 // Control cues (start/stop, pause, volume, pan, rate, position, loop exit,
 // reset, stopwatch): names, the add menu and what the cue list shows of them.
 
-import type { ControlCue, ControlKind, Cue, PositionTo, Show, StopwatchCue, Targets } from './api';
+import type { ControlCue, ControlKind, Cue, PositionTo, Show, StopwatchCue, Targets, VolumeFields } from './api';
 import { fmtDb, fmtSecs, fmtTime } from './format';
 import { labels, t, type TextKey } from './i18n/index.svelte';
 import { rateLabel, rateStepLabel, transposeLabel } from './speed';
@@ -115,9 +115,8 @@ function targetsText(targets: Targets, previous: Cue | undefined, all: Cue[], sh
     return previous ? { text: `→ ${previous.number || previous.title}` } : noTarget();
   }
   if (!Array.isArray(targets)) {
-    const name = (id: string) => show.busses.find((bus) => bus.id === id)?.name ?? id;
-    if ('bus_fader' in targets) return { text: t('target.bus_fader', { bus: name(targets.bus_fader) }) };
-    return { text: `→ ${name(targets.bus)}` };
+    if ('bus_fader' in targets) return { text: t('target.bus_fader', { bus: busName(targets.bus_fader, show) }) };
+    return { text: `→ ${busName(targets.bus, show)}` };
   }
   const named = targets.map((id) => all.find((cue) => cue.id === id)).filter((cue) => cue !== undefined);
   if (named.length === 0) return noTarget();
@@ -125,7 +124,41 @@ function targetsText(targets: Targets, previous: Cue | undefined, all: Cue[], sh
   return { text: `→ ${named.map((cue) => cue.number || '?').join(', ')}` };
 }
 
+/** The id of a bus the show does not have. */
+const busName = (id: string, show: Show) => show.busses.find((bus) => bus.id === id)?.name ?? id;
+
 const noTarget = () => ({ text: t('status.no_target'), bad: true });
+
+/** " in 2.0 s" after a change that takes time. */
+const within = (duration: number | null) =>
+  duration != null && duration > 0 ? ` ${t('control.in', { time: fmtSecs(duration) })}` : '';
+
+/**
+ * What a volume cue does: "to −6.0 dB, Foyer to −∞ dB in 3.0 s", the level of its targets (or a bus's fader) before the
+ * sends; only how many levels where there are more than two.
+ */
+function volumeInfo(cue: VolumeFields, show: Show): string {
+  if (cue.action === 'fade_out') {
+    return cue.duration != null ? t('control.fade_out_in', { time: fmtSecs(cue.duration) }) : t('control.target_fade');
+  }
+  const byStep = cue.action === 'fade_by';
+  const parts = cue.sends.map((send) => {
+    const [bus, level] = [busName(send.bus, show), fmtDb(send.level_db)];
+    return byStep ? t('control.send_by', { bus, step: level }) : t('control.send_to', { bus, level });
+  });
+  if (!cue.keep_level) {
+    parts.unshift(
+      byStep
+        ? t('control.by', { step: fmtDb(cue.volume_db ?? 0) })
+        : t('control.to_level', { level: fmtDb(cue.volume_db) }),
+    );
+  }
+  if (parts.length === 0) return t('control.no_change');
+  const what = parts.length > 2 ? t('control.levels', { count: parts.length }) : parts.join(', ');
+  // A step is done at once unless it has a time.
+  if (byStep) return `${what}${within(cue.duration)}`;
+  return cue.duration != null ? `${what} ${t('control.in', { time: fmtSecs(cue.duration) })}` : what;
+}
 
 /** What the cue list shows for a control cue that is not running. */
 export function controlStatus(
@@ -143,8 +176,6 @@ export function controlStatus(
   }
   const target = targetsText(cue.targets, previous, all, show);
   const bad = ('bad' in target && target.bad) || targetMissing;
-  const within = (duration: number | null) =>
-    duration != null && duration > 0 ? ` ${t('control.in', { time: fmtSecs(duration) })}` : '';
   const info = (() => {
     switch (cue.type) {
       case 'start_stop':
@@ -152,17 +183,7 @@ export function controlStatus(
       case 'pause':
         return t(`pause_action.${cue.action}`);
       case 'volume':
-        if (cue.action === 'fade_out') {
-          return cue.duration != null
-            ? t('control.fade_out_in', { time: fmtSecs(cue.duration) })
-            : t('control.target_fade');
-        }
-        if (cue.action === 'fade_by') {
-          return `${t('control.by', { step: fmtDb(cue.volume_db ?? 0) })}${within(cue.duration)}`;
-        }
-        return cue.duration != null
-          ? t('control.to_level_in', { level: fmtDb(cue.volume_db), time: fmtSecs(cue.duration) })
-          : t('control.to_level', { level: fmtDb(cue.volume_db) });
+        return volumeInfo(cue, show);
       case 'pan': {
         const step = Math.abs(cue.pan) < 0.005 ? t('control.no_change') : t('control.by', { step: panLabel(cue.pan) });
         return `${cue.relative ? step : panLabel(cue.pan)}${within(cue.duration)}`;

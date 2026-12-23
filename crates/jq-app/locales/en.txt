@@ -304,7 +304,6 @@ control.from = from {time}
 control.fade_out_in = out in {time}
 control.target_fade = target fade
 control.to_level = to {level}
-control.to_level_in = to {level} in {time}
 control.by = by {step}
 control.send_to = {bus} to {level}
 control.send_by = {bus} by {step}

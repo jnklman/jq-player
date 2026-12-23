@@ -89,6 +89,22 @@ describe('controlStatus', () => {
     expect(status(control('x', 'reset', { duration: 4 })).info).toBe('in 4.0 s');
   });
 
+  it('says which levels a volume cue fades, the cue level first', () => {
+    const info = (extra: object) => status(control('x', 'volume', extra)).info;
+    const to = (bus: string, level_db: number) => ({ bus, level_db });
+    const [main, monitor] = [to('main', -120), to('monitor', -4)];
+    expect(info({ sends: [monitor] })).toBe('to −10.0 dB, Monitor to −4.0 dB in 3.0 s');
+    const only = { volume_db: null, keep_level: true };
+    expect(info({ ...only, sends: [main] })).toBe('Main to −∞ dB in 3.0 s');
+    expect(info({ ...only, sends: [main, monitor], duration: null })).toBe('Main to −∞ dB, Monitor to −4.0 dB');
+    expect(info({ sends: [main, monitor] })).toBe('3 levels in 3.0 s');
+    expect(info({ ...only, sends: [to('gone', 0)], duration: 0 })).toBe('gone to 0.0 dB in 0.0 s');
+    expect(info({ ...only, sends: [] })).toBe('no change');
+    const by = { action: 'fade_by', duration: 0 };
+    expect(info({ ...by, volume_db: 3, sends: [monitor] })).toBe('by +3.0 dB, Monitor by −4.0 dB');
+    expect(info({ ...by, ...only, sends: [monitor], duration: 2 })).toBe('Monitor by −4.0 dB in 2.0 s');
+  });
+
   it('names the stopwatch of a stopwatch cue', () => {
     expect(status(control('x', 'stopwatch'))).toMatchObject({ text: 'no stopwatch', bad: true });
     expect(status(control('x', 'stopwatch', { stopwatch: 'w1', action: 'reset' }))).toEqual({

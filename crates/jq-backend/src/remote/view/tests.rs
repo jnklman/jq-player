@@ -33,7 +33,8 @@ fn cues() -> Vec<jq_show::Cue> {
         { "type": "scene" },
         { "type": "start_stop", "targets": [id], "action": "start", "from": 1.0 },
         { "type": "pause", "targets": "all", "action": "toggle" },
-        { "type": "volume", "targets": "previous", "action": "fade_to", "volume_db": -6.0, "duration": 1.0 },
+        { "type": "volume", "targets": "previous", "action": "fade_to", "volume_db": -6.0, "duration": 1.0,
+          "sends": [{ "bus": "main", "level_db": -3.0 }] },
         { "type": "volume", "targets": { "bus_fader": "main" }, "action": "fade_by", "volume_db": -6.0 },
         { "type": "pan", "targets": { "bus": "main" }, "pan": 0.5, "duration": 1.0 },
         { "type": "rate", "targets": "all", "rate": 90.0, "transpose": 1.0, "duration": 1.0 },
@@ -222,7 +223,8 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[start_stop].from
         view.show.cues[pause].type view.show.cues[pause].targets view.show.cues[pause].action
         view.show.cues[volume].type view.show.cues[volume].targets view.show.cues[volume].action
-        view.show.cues[volume].volume_db view.show.cues[volume].duration
+        view.show.cues[volume].volume_db view.show.cues[volume].duration view.show.cues[volume].keep_level
+        view.show.cues[volume].sends view.show.cues[volume].sends[].bus view.show.cues[volume].sends[].level_db
         view.show.cues[volume].targets.bus_fader
         view.show.cues[pan].type view.show.cues[pan].targets.bus view.show.cues[pan].pan
         view.show.cues[pan].relative view.show.cues[pan].duration
@@ -235,6 +237,30 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[reset].type view.show.cues[reset].targets view.show.cues[reset].duration
         view.show.cues[stopwatch].type view.show.cues[stopwatch].stopwatch view.show.cues[stopwatch].action",
     );
+}
+
+/// What a volume cue has saved but does not fade, as in a file edited by hand, does not go out.
+#[test]
+fn a_volume_cue_comes_with_what_it_fades() {
+    let sent = |targets: Value, action: &str, keep_level: bool| {
+        let cue = json!({
+            "id": CueId::new(), "type": "volume", "targets": targets, "action": action, "volume_db": -6.0,
+            "sends": [{ "bus": "foyer", "level_db": -3.0 }], "keep_level": keep_level
+        });
+        let cue: jq_show::Cue = serde_json::from_value(cue).unwrap();
+        let sent = serde_json::to_value(Cue::of(&cue)).unwrap();
+        ["volume_db", "keep_level", "sends"].map(|field| sent[field].clone())
+    };
+    let sends = json!([{ "bus": "foyer", "level_db": -3.0 }]);
+    for action in ["fade_to", "fade_by"] {
+        assert_eq!(sent(json!("all"), action, false), [json!(-6.0), json!(false), sends.clone()]);
+        assert_eq!(sent(json!("all"), action, true), [Value::Null, json!(true), sends.clone()]);
+        assert_eq!(
+            sent(json!({ "bus_fader": "main" }), action, true),
+            [json!(-6.0), json!(false), json!([])]
+        );
+    }
+    assert_eq!(sent(json!("all"), "fade_out", true), [json!(-6.0), json!(false), json!([])]);
 }
 
 #[test]

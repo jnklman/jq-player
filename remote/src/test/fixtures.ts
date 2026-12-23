@@ -79,7 +79,7 @@ export function control(id: CueId, kind: ControlKind, extra: object = {}): Cue {
   const fields: Record<ControlKind, object> = {
     start_stop: { targets: 'previous', action: 'start', from: null },
     pause: { targets: 'previous', action: 'pause' },
-    volume: { targets: 'previous', action: 'fade_to', volume_db: -10, duration: 3 },
+    volume: { targets: 'previous', action: 'fade_to', volume_db: -10, keep_level: false, sends: [], duration: 3 },
     pan: { targets: 'previous', pan: 0, relative: false, duration: 0 },
     rate: { targets: 'previous', rate: 100, transpose: null, relative: false, duration: 0 },
     position: { targets: 'previous', to: { kind: 'absolute', secs: 0 } },

@@ -211,7 +211,11 @@ enum Kind<'a> {
     Volume {
         targets: &'a Targets,
         action: VolumeAction,
+        /// Nothing where it leaves the level of its targets alone.
         volume_db: Option<f64>,
+        /// It fades only `sends`.
+        keep_level: bool,
+        sends: Vec<Send<'a>>,
         duration: Option<f64>,
     },
     Pan {
@@ -244,6 +248,13 @@ enum Kind<'a> {
         stopwatch: Option<&'a str>,
         action: StopwatchAction,
     },
+}
+
+/// A send that a volume cue fades to a level or by a step.
+#[derive(Serialize)]
+struct Send<'a> {
+    bus: &'a str,
+    level_db: f64,
 }
 
 #[derive(Serialize)]
@@ -417,12 +428,18 @@ impl<'a> Kind<'a> {
                 Self::StartStop { targets: &cue.targets, action: cue.action, from: cue.from }
             }
             CueKind::Pause(cue) => Self::Pause { targets: &cue.targets, action: cue.action },
-            CueKind::Volume(cue) => Self::Volume {
-                targets: &cue.targets,
-                action: cue.action,
-                volume_db: cue.volume_db,
-                duration: cue.duration,
-            },
+            CueKind::Volume(cue) => {
+                let keep_level = !cue.fades_level() && cue.fades_bus().is_none();
+                let sends = cue.faded_sends().iter();
+                Self::Volume {
+                    targets: &cue.targets,
+                    action: cue.action,
+                    volume_db: cue.volume_db.filter(|_| !keep_level),
+                    keep_level,
+                    sends: sends.map(|send| Send { bus: &send.bus, level_db: send.level_db }).collect(),
+                    duration: cue.duration,
+                }
+            }
             CueKind::Pan(cue) => Self::Pan {
                 targets: &cue.targets,
                 pan: cue.pan,

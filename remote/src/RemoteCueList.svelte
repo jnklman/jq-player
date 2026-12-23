@@ -178,9 +178,10 @@
               {status.text}
             </span>
             {#if status.info}
+              <!-- On two lines where it is long (the levels of a fade), so the target beside it can still be read. -->
               <span
                 class={[
-                  'shrink-0 font-semibold',
+                  'line-clamp-2 max-w-1/2 shrink-0 font-semibold wrap-break-word',
                   status.paused ? 'text-pause-soft' : status.fadingOut ? 'text-fade' : 'text-primary',
                 ]}
               >

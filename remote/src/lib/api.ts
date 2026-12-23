@@ -111,13 +111,18 @@ export type ControlKind =
 
 export type VolumeAction = 'fade_to' | 'fade_by' | 'fade_out';
 
-/** Fades its targets to a level, by a step, or out and stops them. */
+/** Fades its targets to a level, by a step, or out and stops them; to a level or by a step also how loud they go to
+ * single busses. */
 export interface VolumeFields {
   type: 'volume';
   targets: Targets;
   action: VolumeAction;
-  /** Target level for "fade_to", the step for "fade_by". */
+  /** Target level for "fade_to" (null: silence), the step for "fade_by". */
   volume_db: number | null;
+  /** The targets' own level stays as it is, only `sends` are faded (`volume_db` is null then). */
+  keep_level: boolean;
+  /** The busses it fades its targets' level to, each to `level_db` ("fade_to") or by it ("fade_by"). */
+  sends: { bus: string; level_db: number }[];
   /** null = the target cue's own fade-out time; for the fader of a bus: at once. */
   duration: number | null;
 }
