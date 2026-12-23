@@ -280,9 +280,11 @@ fn candidates_at(cue: &Cue, prefix: &str, place_prefix: &str) -> Vec<Candidate> 
                 candidates_at(inner, &format!("{prefix}/cues/{index}"), &place)
             })
             .collect(),
-        CueKind::Volume(_) => {
+        CueKind::Volume(volume) => {
             let mut levels = Vec::new();
-            if let Some(level) = record.get("volume_db").and_then(Value::as_f64) {
+            // One that leaves the level of its targets as it is has none to set.
+            let fades = volume.fades_level() || volume.fades_bus().is_some();
+            if let Some(level) = record.get("volume_db").and_then(Value::as_f64).filter(|_| fades) {
                 let name = field_name("volume_db");
                 levels.push(Candidate {
                     key: format!("{prefix}/volume_db"),

@@ -1,8 +1,9 @@
 //! How control cues are named: what a control cue acts on and does ("→ 3 Musik", "to −10,0 dB in 3,0 s").
 
 use jq_show::{
-    AllKeyword, Bus, ControlKind, Cue, CueKind, ExitMode, LoopLevel, PauseAction, PositionTo,
-    PreviousKeyword, Show, StartStopAction, StopwatchAction, Targets, VolumeAction,
+    AllKeyword, Bus, BusSend, ControlKind, Cue, CueKind, ExitMode, LoopLevel, PauseAction, PositionTo,
+    PreviousKeyword, Show, StartStopAction, StopwatchAction, Targets, VolumeAction, VolumeCue, sends_to,
+    with_inner,
 };
 
 use crate::cue::{rate_label, rate_step_label, transpose_label};
@@ -228,21 +229,7 @@ pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Opti
             };
             (&control.targets, Some(action))
         }
-        CueKind::Volume(control) => {
-            let info = match (control.action, control.duration) {
-                (VolumeAction::FadeOut, Some(duration)) => t!("control.fade_out_in", time = secs(duration)),
-                (VolumeAction::FadeOut, None) => t!("control.target_fade"),
-                (VolumeAction::FadeTo, Some(duration)) => {
-                    t!("control.to_level_in", level = db(control.volume_db), time = secs(duration))
-                }
-                (VolumeAction::FadeTo, None) => t!("control.to_level", level = db(control.volume_db)),
-                (VolumeAction::FadeBy, duration) => {
-                    let step = t!("control.by", step = db(Some(control.volume_db.unwrap_or(0.0))));
-                    format!("{step}{}", within(duration.unwrap_or(0.0)))
-                }
-            };
-            (&control.targets, Some(info))
-        }
+        CueKind::Volume(control) => (&control.targets, Some(volume_info(control, &show.view.show))),
         CueKind::Pan(control) => {
             let what = match (control.relative, control.pan.abs() < 0.005) {
                 (false, _) => pan_label(control.pan),
@@ -287,6 +274,76 @@ pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Opti
     };
     let (text, bad) = targets_text(targets, previous_of(show, cue), show, &show.view.show);
     Some(ControlStatus { text, info, bad: bad || target_missing })
+}
+
+/// What a volume cue does: "to −6,0 dB, Foyer to −∞ dB in 3,0 s", the level of its targets (or a bus's fader) before
+/// the sends; only how many levels where there are more than two.
+fn volume_info(control: &VolumeCue, show: &Show) -> String {
+    let by_step = match (control.action, control.duration) {
+        (VolumeAction::FadeOut, Some(duration)) => return t!("control.fade_out_in", time = secs(duration)),
+        (VolumeAction::FadeOut, None) => return t!("control.target_fade"),
+        (action, _) => action == VolumeAction::FadeBy,
+    };
+    let level = (control.fades_level() || control.fades_bus().is_some()).then(|| {
+        if by_step {
+            t!("control.by", step = db(Some(control.volume_db.unwrap_or(0.0))))
+        } else {
+            t!("control.to_level", level = db(control.volume_db))
+        }
+    });
+    let sends = control.faded_sends().iter().map(|send| {
+        let (bus, level) = (show.bus_name(&send.bus), db(Some(send.level_db)));
+        if by_step {
+            t!("control.send_by", bus = bus, step = level)
+        } else {
+            t!("control.send_to", bus = bus, level = level)
+        }
+    });
+    let parts: Vec<String> = level.into_iter().chain(sends).collect();
+    let what = match parts.len() {
+        0 => return t!("control.no_change"),
+        1 | 2 => parts.join(", "),
+        count => t!("control.levels", count = count),
+    };
+    match control.duration {
+        // A step is done at once unless it has a time.
+        Some(duration) if by_step => format!("{what}{}", within(duration)),
+        Some(duration) => format!("{what} {}", t!("control.in", time = secs(duration))),
+        None => what,
+    }
+}
+
+/// What a volume cue can fade of a cue with sound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sounding {
+    pub volume_db: f64,
+    /// Where it is heard ([`Show::heard_sends`]).
+    pub sends: Vec<BusSend>,
+}
+
+/// The sound and playlist cues that the control cue `cue` can act on by its targets, as the show has them saved: the
+/// chosen ones with what is in groups, the previous one, those of a bus, or all; none for the fader of a bus.
+pub fn sounding_targets(show: &ShowModel, cue: &Cue) -> Vec<Sounding> {
+    let model = &show.view.show;
+    let Some(targets) = cue.kind.targets() else { return Vec::new() };
+    let (found, bus) = match targets {
+        Targets::BusFader { .. } => return Vec::new(),
+        Targets::All(_) => (model.all(), None),
+        Targets::Bus { bus } => (model.all(), Some(bus)),
+        Targets::Previous(_) | Targets::Cues(_) => {
+            let chosen = model.chosen_targets(cue.id, targets);
+            (with_inner(chosen.into_iter().filter_map(|id| show.cue(id))), None)
+        }
+    };
+    let sounding = found.into_iter().filter_map(|cue| {
+        let volume_db = match &cue.kind {
+            CueKind::Sound(sound) => sound.volume_db,
+            CueKind::Playlist(playlist) => playlist.volume_db,
+            _ => return None,
+        };
+        Some(Sounding { volume_db, sends: model.heard_sends(cue.kind.busses()?) })
+    });
+    sounding.filter(|cue| bus.is_none_or(|bus| sends_to(&cue.sends, bus))).collect()
 }
 
 /// " in 2,0 s" after a pan or rate change that takes time.
@@ -440,6 +497,67 @@ mod tests {
         assert_eq!(pan(0.0), t!("control.no_change"));
         let rate = serde_json::json!({ "type": "rate", "targets": "all", "rate": -5.0, "relative": true });
         assert_eq!(info(rate), by("\u{2212}5 %".into()));
+    }
+
+    #[test]
+    fn fades_name_the_level_and_the_sends() {
+        use jq_i18n::Lang;
+        let info = |fields: serde_json::Value| {
+            let mut fade = fade(serde_json::json!("all"));
+            let mut kind = serde_json::to_value(&fade.kind).unwrap();
+            kind.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            fade.kind = serde_json::from_value(kind).unwrap();
+            let mut show = model(vec![fade.clone()]);
+            show.view.show.busses = vec![Bus::new("main", "Main"), Bus::new("foyer", "Foyer")];
+            control_status(&show, &fade, false).unwrap().info.unwrap()
+        };
+        let foyer = |level_db: f64| serde_json::json!({ "bus": "foyer", "level_db": level_db });
+        let main = serde_json::json!({ "bus": "main" });
+        crate::i18n::testing::speak(Lang::En);
+        let both = serde_json::json!({ "volume_db": -6.0, "duration": 3.0, "sends": [foyer(-120.0)] });
+        assert_eq!(info(both.clone()), "to \u{2212}6.0 dB, Foyer to \u{2212}∞ dB in 3.0 s");
+        let step = serde_json::json!({ "action": "fade_by", "volume_db": 3.0, "duration": 0.0,
+            "sends": [foyer(-2.0)] });
+        assert_eq!(info(step), "by +3.0 dB, Foyer by \u{2212}2.0 dB");
+        // The level it leaves alone is not told, not even as the silence it has none for.
+        let only = serde_json::json!({ "keep_level": true, "sends": [foyer(-10.0)] });
+        assert_eq!(info(only), "Foyer to \u{2212}10.0 dB");
+        let two = serde_json::json!({ "keep_level": true, "duration": 3.0, "sends": [main, foyer(0.0)] });
+        assert_eq!(info(two), "Main to 0.0 dB, Foyer to 0.0 dB in 3.0 s");
+        let three = serde_json::json!({ "duration": 3.0, "sends": [main, foyer(0.0)] });
+        assert_eq!(info(three.clone()), "3 levels in 3.0 s");
+        assert_eq!(info(serde_json::json!({ "keep_level": true })), "no change");
+        crate::i18n::testing::speak(Lang::De);
+        assert_eq!(info(both), "auf \u{2212}6,0 dB, Foyer auf \u{2212}∞ dB in 3,0 s");
+        assert_eq!(info(three), "3 Pegel in 3,0 s");
+    }
+
+    #[test]
+    fn sounding_targets_are_found_in_groups_and_by_bus() {
+        let on = |number: &str, bus: &str, level_db: f64| {
+            let mut cue = sound(number, "");
+            *cue.kind.busses_mut().unwrap() = vec![BusSend { bus: bus.into(), level_db }];
+            cue
+        };
+        let (one, two, gone) = (on("1", "main", -1.0), on("2", "foyer", -2.0), on("3", "gone", -3.0));
+        let group = jq_show::GroupCue { cues: vec![two, gone], ..Default::default() };
+        let group = cue("4", "", CueKind::Group(group));
+        let chosen = serde_json::json!([group.id]);
+        let mut show = model(vec![group, one]);
+        show.view.show.busses = vec![Bus::new("main", "Main"), Bus::new("foyer", "Foyer")];
+        let mut levels = |targets: serde_json::Value| -> Vec<f64> {
+            let fade = fade(targets);
+            show.view.show.cues.truncate(2);
+            show.view.show.cues.push(fade.clone());
+            show = ShowModel::new(show.view.clone());
+            sounding_targets(&show, &fade).iter().map(|cue| cue.sends[0].level_db).collect()
+        };
+        assert_eq!(levels(chosen), [-2.0, -3.0]);
+        assert_eq!(levels(serde_json::json!("previous")), [-1.0]);
+        assert_eq!(levels(serde_json::json!("all")), [-2.0, -3.0, -1.0]);
+        // What goes to a bus that is gone is heard on the main one.
+        assert_eq!(levels(serde_json::json!({ "bus": "main" })), [-3.0, -1.0]);
+        assert!(levels(serde_json::json!({ "bus_fader": "main" })).is_empty());
     }
 
     /// A start cue can only start the previous cue or chosen cues; a stop cue also stops all or those of a bus.

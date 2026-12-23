@@ -22,7 +22,8 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent,
-    PathBuilder, Pixels, Point, Role, Stateful, TestSupportExt, Window, canvas, div, point, px, rgb,
+    PathBuilder, Pixels, Point, Role, Stateful, TestSupportExt, Window, canvas, div, point, px, relative,
+    rgb,
 };
 use jq_show::{Cue, CueId, CueKind};
 
@@ -1043,9 +1044,14 @@ fn status_cell(look: &CueLook) -> Stateful<Div> {
                         .child(status.text.clone()),
                 )
                 .when_some(status.info.clone(), |this, info| {
+                    // On two lines where it is long (the levels of a fade), so the target beside it can still be read.
                     this.child(
                         div()
                             .flex_none()
+                            .max_w(relative(0.7))
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(info_colour))
                             .child(numbers(info)),

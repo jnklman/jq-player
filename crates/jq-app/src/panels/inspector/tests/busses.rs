@@ -1,4 +1,6 @@
-//! The busses of sound and playlist cues in the inspector's first tab.
+//! The busses of sound and playlist cues, and the levels volume cues fade, in the inspector's first tab.
+
+mod fade_levels;
 
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point};
 use jq_show::{Bus, BusSend, SILENCE_DB, Targets};

@@ -7,11 +7,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
 use jq_show::{
     Cue, CueKind, ExitLoop, FadeCurve, LoopLevel, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN,
-    RATE_STEP_MAX, StartFade, StartStopAction, StartStopCue, TRANSPOSE_MAX, Targets, VolumeAction,
+    RATE_STEP_MAX, StartFade, StartStopAction, StartStopCue, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue,
 };
 
 use super::curves::CurveField;
-use super::edit::{CueEdit, patch};
+use super::edit::{CueEdit, Shared, patch, shared};
+use super::fade_levels::FadeLevels;
 use super::rows::{FieldRow, NumberRow, Rows, number_field, number_row, select_row, switch_line, toggle_row};
 use crate::control::{PositionKind, pan_label, position_choices, position_kind, position_of};
 use crate::curve::Way;
@@ -301,8 +302,7 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
 }
 
 /// A shared `Option` read from cues that all have it (the rows are only shown for cues of one type) as the value.
-fn lift<T>(value: super::edit::Shared<Option<T>>) -> super::edit::Shared<T> {
-    use super::edit::Shared;
+fn lift<T>(value: Shared<Option<T>>) -> Shared<T> {
     match value {
         Shared::Same(Some(value)) => Shared::Same(value),
         _ => Shared::Mixed,
@@ -310,8 +310,9 @@ fn lift<T>(value: super::edit::Shared<Option<T>>) -> super::edit::Shared<T> {
 }
 
 /// Action, target level (all "fade to") or step (all "by a step"), duration (empty: the targets' own fade time) and
-/// curve of fade cues. If all of them fade a bus, the level is that of a fader, within the limits of busses, and one
-/// without a duration moves it at once.
+/// curve of fade cues. Fades of cues can also fade sends ([`super::fade_levels`]): once one does, a line for each level
+/// takes the place of the one number. If all of them fade a bus, the level is that of a fader, within the limits of
+/// busses, and one without a duration moves it at once.
 fn volume_rows(
     edit: &CueEdit,
     rows: &Rows,
@@ -348,7 +349,13 @@ fn volume_rows(
         Some(VolumeAction::FadeBy) => Some(("volume_step", t!("effect.step"))),
         _ => None,
     };
-    if let Some((key, label)) = level {
+    let sends = shared_action.filter(|_| {
+        edit.cues().iter().all(|cue| volume(cue).is_some_and(|control| control.can_fade_sends()))
+    });
+    let sends = sends.map(|action| FadeLevels::new(edit, rows, action == VolumeAction::FadeBy, cx));
+    if let Some(levels) = sends.as_ref().filter(|levels| !levels.only_cue_level()) {
+        found.push(levels.row(window, cx).sub());
+    } else if let Some((key, label)) = level {
         let to_level = limits.filter(|_| shared_action == Some(VolumeAction::FadeTo));
         let target = NumberRow {
             unit: Some("dB".into()),
@@ -356,13 +363,20 @@ fn volume_rows(
             max: to_level.map(|limits| limits.max_db),
             ..NumberRow::new(key, label)
         };
-        let value = edit.value(|cue| volume(cue).and_then(|control| control.volume_db));
+        // Among fades of cues and busses there may be some that leave the level as it is.
+        let fades = |control: &VolumeCue| control.fades_level() || control.fades_bus().is_some();
+        let own: Vec<Cue> =
+            edit.cues().iter().filter(|cue| volume(cue).is_some_and(|c| fades(&c))).cloned().collect();
+        let value = shared(&own, |cue| volume(cue).and_then(|control| control.volume_db));
+        let value = value.unwrap_or(Shared::Mixed);
         let row = number_row(
             rows,
             target,
             value,
-            |cue, level| {
-                if let (CueKind::Volume(control), Some(level)) = (&mut cue.kind, level) {
+            move |cue, level| {
+                if let (CueKind::Volume(control), Some(level)) = (&mut cue.kind, level)
+                    && fades(control)
+                {
                     control.volume_db = Some(level);
                 }
             },
@@ -372,7 +386,8 @@ fn volume_rows(
         let range = to_level.map(|limits| {
             hint(t!("effect.fader_range", min = db(Some(limits.min_db)), max = db(Some(limits.max_db))))
         });
-        found.push(row.children(range).sub());
+        let add = sends.as_ref().map(|levels| levels.add_buttons());
+        found.push(row.children(range).children(add).sub());
     }
     let without = if on_busses { t!("control.at_once") } else { t!("control.target_fade") };
     let duration = NumberRow { optional: true, placeholder: without.into(), ..duration };
@@ -818,7 +833,7 @@ pub fn exit_loop_fields(
         switch_key,
         t!("exitloop.stop_at_exit"),
         t!("exitloop.stop_at_exit"),
-        super::edit::Shared::Same(exit.stop),
+        Shared::Same(exit.stop),
         move |stop, window, cx| on_change(ExitLoop { stop, ..exit }, window, cx),
         window,
         cx,

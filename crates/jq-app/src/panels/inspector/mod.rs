@@ -19,6 +19,7 @@ mod control_main;
 mod curves;
 mod edit;
 mod effect;
+mod fade_levels;
 mod fades;
 mod flow_tab;
 mod goto;
