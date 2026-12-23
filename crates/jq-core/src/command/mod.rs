@@ -15,7 +15,7 @@ mod pick;
 mod setting;
 mod value;
 
-use jq_show::{ControlKind, Cue, CueId, CueKind, PlaylistCue, Show};
+use jq_show::{Bus, ControlKind, Cue, CueId, CueKind, LevelLimits, PlaylistCue, Show};
 use rosc::OscType;
 
 pub use complete::{Completion, Meaning, Suggestion, complete};
@@ -26,7 +26,8 @@ pub use parse::parse;
 use parse::{ModeSetting, PageName, Typed, tokens, walk};
 use pick::Pick;
 pub use setting::{
-    Change, DOMAINS, Field, Given, Kind, Leap, Lengths, LibraryCurve, SHAPES, Setting, Verb, changed, now,
+    Change, DOMAINS, Field, Given, Kind, Leap, Lengths, LibraryCurve, SHAPES, SendTo, Setting, Verb, changed,
+    now,
 };
 
 use crate::keys::ControlAction;
@@ -72,7 +73,12 @@ pub enum Expect {
     Flag,
     /// `mode` or `locked`, and what they are to be.
     Mode,
-    Output,
+    /// A bus's name.
+    Bus,
+    /// At which level a cue goes to a bus.
+    SendLevel,
+    /// What becomes of a bus's mute.
+    Mute,
     Watch,
     Page,
     Panel,
@@ -209,7 +215,11 @@ pub enum Problem {
     NoTarget,
     /// What was typed is no message of a cue of this type.
     NoMessage,
-    NoOutput {
+    /// None of the cues can move the fader of a bus: only volume cues do that go to a level or by a step.
+    NoFader,
+    /// It would take a cue off the only bus it goes to.
+    LastBus,
+    NoBus {
         name: String,
     },
     /// No library has a curve of this name.
@@ -376,7 +386,7 @@ pub enum Ui {
     Groups(bool),
     Find,
     Settings,
-    Outputs,
+    Busses,
     Devices,
     Stopwatches,
     New,
@@ -403,6 +413,11 @@ pub enum ModeStep {
 pub enum Edit {
     /// Changes properties of the cues ([`changed`]).
     Set(Vec<Setting>),
+    /// The saved level of a bus (by its id).
+    BusLevel {
+        bus: String,
+        level_db: f64,
+    },
     /// Puts a playlist in the place of the one with its id: its items were changed, moved or deleted.
     Items(Box<Cue>),
     Delete,
@@ -480,6 +495,8 @@ pub struct Plan {
     pub skipped: Vec<CueId>,
     /// Those left out of a command that plays because they make no sound.
     pub silent: Vec<CueId>,
+    /// The bus it does it to, as the show has it before.
+    pub bus: Option<Bus>,
     /// The items of the playlist it does it to, from 0.
     pub items: Vec<usize>,
     /// The properties it changes, in the show or (`cue.live`) only as they play.
@@ -533,7 +550,12 @@ impl Command {
         }
         // Of a new cue the key of its type.
         let of_type = typed.new.and_then(|new| TYPES.iter().find(|(.., other)| *other == new));
-        let key = of_type.map_or(form.key, |(_, key, _)| key);
+        let of_mute = typed.mute.map(|switch| match switch {
+            Switch::On => "mute.on",
+            Switch::Off => "mute.off",
+            Switch::Toggle => "mute.toggle",
+        });
+        let key = of_mute.unwrap_or(of_type.map_or(form.key, |(_, key, _)| key));
         let Typed { over, at, jump, .. } = **typed;
         let mut plan = Plan { key: Some(key), over, at, jump, ..Plan::default() };
         if let Some(pick) = &typed.cues {
@@ -546,14 +568,19 @@ impl Command {
                 return Err(Problem::OneCue { count: plan.cues.len() });
             }
         }
-        plan.limited = typed.settings.iter().find_map(|setting| match setting.to {
-            Given::Number(db) if setting.field == Field::Volume && typed.items.is_none() => {
-                Some(show.level_limits.max_db).filter(|max| db > *max)
-            }
-            _ => None,
-        });
+        if let Some(name) = &typed.bus {
+            plan.bus = Some(setting::find_bus(show, name)?.clone());
+        }
+        if let (Some(Act::BusSet), Some(bus)) = (form.act, &plan.bus) {
+            let (changes, level_db) = setting::settle_bus(&typed.settings, bus, show)?;
+            plan.limited = changes.iter().find_map(|change| change.limited);
+            plan.edit = Some(Edit::BusLevel { bus: bus.id.clone(), level_db });
+            (plan.changes, plan.edits) = (changes, true);
+            return Ok(plan);
+        }
         if form.act == Some(Act::Set) {
             plan.changes = setting::settle(&typed.settings, &plan.cues, scene)?;
+            plan.limited = plan.changes.iter().find_map(|change| change.limited);
             // Those that none of it is for are no cues of the line.
             let has = |cue: &CueId| plan.changes.iter().any(|change| !change.skipped.contains(cue));
             plan.cues.retain(has);
@@ -624,6 +651,20 @@ fn message(form: &Form, typed: &Typed, cues: &[CueId], scene: &Scene) -> Vec<Inc
     }
 }
 
+/// The limit a level that is only changed as it plays would go beyond.
+fn live_limit(settings: &[Setting], limits: LevelLimits) -> Option<f64> {
+    settings.iter().find_map(|setting| match setting.to {
+        Given::Number(db) if setting.field == Field::Volume => Some(limits.max_db).filter(|max| db > *max),
+        _ => None,
+    })
+}
+
+/// `settings` as they change only what plays.
+fn live_changes(settings: &[Setting]) -> Vec<Change> {
+    let change = |setting| Change { setting, from: None, to: None, skipped: Vec::new(), limited: None };
+    settings.iter().cloned().map(change).collect()
+}
+
 /// What `act` does to what plays; `None`: it is something else.
 fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Option<Vec<Incoming>>, Problem> {
     let show = scene.show;
@@ -648,11 +689,38 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
                     std::iter::once(first).chain(typed.over.map(OscType::Double)).collect();
                 incoming.extend(cues.iter().filter_map(|cue| osc::on_cue(*cue, &verb, &args)));
             }
-            let settings = typed.settings.iter().cloned();
-            plan.changes = settings
-                .map(|setting| Change { setting, from: None, to: None, skipped: Vec::new() })
-                .collect();
+            plan.changes = live_changes(&typed.settings);
+            plan.limited = live_limit(&typed.settings, show.level_limits);
             incoming
+        }
+        Act::BusLive | Act::BusMute | Act::BusReset => {
+            let Some(bus) = plan.bus.as_ref().map(|bus| bus.id.clone()) else { return Ok(None) };
+            let controls = match act {
+                Act::BusMute => {
+                    let muted = match typed.mute {
+                        Some(Switch::Off) => Some(false),
+                        Some(Switch::Toggle) => None,
+                        Some(Switch::On) | None => Some(true),
+                    };
+                    vec![Control::BusMute { bus, muted }]
+                }
+                Act::BusReset => vec![Control::BusReset { bus: Some(bus) }],
+                _ => {
+                    plan.changes = live_changes(&typed.settings);
+                    plan.limited = live_limit(&typed.settings, show.level_limits.of_busses());
+                    let fade = typed.over.unwrap_or(0.0);
+                    let level = |setting: &Setting| {
+                        let (db, relative) = match setting.to {
+                            Given::Number(db) => (db, false),
+                            Given::Step(step) => (step, true),
+                            _ => return None,
+                        };
+                        Some(Control::BusLevel { bus: bus.clone(), db, fade, relative })
+                    };
+                    typed.settings.iter().filter_map(level).collect()
+                }
+            };
+            controls.into_iter().map(Incoming::Control).collect()
         }
         Act::Jump => {
             let Some(leap) = typed.jump else { return Ok(None) };
@@ -821,6 +889,10 @@ fn edit(act: Act, typed: &Typed, cues: &[CueId], scene: &Scene) -> Result<Edit, 
         | Act::Preview
         | Act::StopPreview
         | Act::Stopwatch(_)
+        | Act::BusLive
+        | Act::BusMute
+        | Act::BusReset
+        | Act::BusSet
         | Act::OpenPage
         | Act::SetItems
         | Act::DeleteItems
@@ -878,6 +950,8 @@ fn unavailable(act: Act, scene: &Scene) -> Option<Problem> {
 pub struct Present {
     pub field: Field,
     pub cues: Vec<CueId>,
+    /// The bus, if it is one's.
+    pub bus: Option<Bus>,
     /// The items of the playlist that is the one cue, from 0.
     pub items: Vec<usize>,
     /// What plays is asked for, not the show.
@@ -896,10 +970,23 @@ pub fn present(line: &str, scene: &Scene) -> Option<Present> {
         Some((field, walk.form, walk.typed))
     };
     let (field, form, typed) = walks.filter_map(open).next()?;
+    if let Some(name) = &typed.bus {
+        let bus = setting::find_bus(show, name).ok()?;
+        let now = Some(setting::now_of_bus(bus, show));
+        let live = form.act == Some(Act::BusLive);
+        return Some(Present {
+            field,
+            cues: Vec::new(),
+            bus: Some(bus.clone()),
+            items: Vec::new(),
+            live,
+            now,
+        });
+    }
     let listed = form.only_listed(&typed);
     let cues = typed.cues?.cues(scene, listed).ok()?;
     let mut present =
-        Present { field, cues, items: Vec::new(), live: form.act == Some(Act::Live), now: None };
+        Present { field, cues, bus: None, items: Vec::new(), live: form.act == Some(Act::Live), now: None };
     let Some(items) = &typed.items else {
         // As what stands before it in the line leaves it.
         let before = setting::settle(&typed.settings, &present.cues, scene).unwrap_or_default();
@@ -954,9 +1041,14 @@ fn pieces(form: &Form) -> Vec<Piece> {
         Part::To => vec![Piece::Word("to"), Piece::Word("cue"), cue()],
         Part::Items => vec![Piece::Word("item"), Piece::Value(Expect::Item)],
         Part::Watch => vec![Piece::Value(Expect::Watch)],
+        Part::Bus => vec![Piece::Value(Expect::Bus)],
+        Part::Mute => vec![Piece::Maybe(vec![Piece::Value(Expect::Mute)])],
         Part::Page => vec![Piece::Value(Expect::Page)],
         Part::Panel => vec![Piece::Value(Expect::Panel)],
         Part::Type => vec![Piece::Value(Expect::Type)],
+        Part::Settings(Verb::BusLive | Verb::BusSet) => {
+            vec![Piece::Word("volume"), Piece::Value(Expect::Value(Field::Volume))]
+        }
         Part::Settings(_) => vec![Piece::Value(Expect::Property), Piece::Value(Expect::AnyValue)],
         Part::Switch(field) => vec![Piece::Maybe(vec![Piece::Value(switched(field))])],
         Part::Modes => vec![Piece::Value(Expect::Mode)],

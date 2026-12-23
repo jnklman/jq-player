@@ -18,10 +18,18 @@ use jq_engine::{
     Controller, Crosspoint, Curve, EngineError, MAX_BUSSES, Matrix, PARAM_SMOOTHING, Ramp, Sends, Side,
     db_to_gain,
 };
-use jq_show::{BusSend, SILENCE_DB, Show};
+use jq_show::{Bus, BusSend, SILENCE_DB, Show};
 
 use crate::faders::{Faders, Move};
 use crate::settings::{BusSide, LocalSettings, Route};
+
+/// The bus with this name, in any case, wherever a bus is named (OSC, commands): the first that has it, or else the one
+/// with it as its id, by which one that was renamed is still found.
+pub(crate) fn bus_named<'a>(show: &'a Show, name: &str) -> Option<&'a Bus> {
+    let lower = name.trim().to_lowercase();
+    let named = show.busses.iter().find(|bus| bus.name.trim().to_lowercase() == lower);
+    named.or_else(|| show.bus(name))
+}
 
 #[derive(Debug, PartialEq)]
 enum Use {

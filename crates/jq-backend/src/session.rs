@@ -2438,6 +2438,9 @@ impl Session {
         let ids = cues.to_vec();
         let op = match edit {
             Edit::Set(settings) => self.set_op(settings, cues, notices),
+            // One that is there already changes nothing, not even how it plays now.
+            Edit::BusLevel { bus, level_db } if self.saved_level(bus) == Some(*level_db) => return Ok(()),
+            Edit::BusLevel { bus, level_db } => EditOp::SetBusLevel { bus: bus.clone(), level_db: *level_db },
             Edit::Items(playlist) => {
                 let same = self.editor.show().cue(playlist.id) == Some(&**playlist);
                 EditOp::UpdateCues { cues: if same { Vec::new() } else { vec![(**playlist).clone()] } }
@@ -2484,7 +2487,11 @@ impl Session {
         }
     }
 
-    /// The length of the file of sound cue `id` of `show`, seconds, where it is known.
+    /// The level of a bus in the show.
+    fn saved_level(&self, bus: &str) -> Option<f64> {
+        self.editor.show().bus(bus).map(|bus| bus.level_db)
+    }
+
     /// The length of file `index` of cue `id` (a sound cue's, a playlist's items), where it is known.
     fn file_length(&self, show: &Show, id: CueId, index: usize) -> Option<f64> {
         let file = match &show.cue(id)?.kind {
@@ -6044,6 +6051,80 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// `set` writes a bus's level into the show as one undo step and never only plays; the other lines never write it.
+    #[test]
+    fn commands_mix_the_busses() {
+        let dir = tempdir("command-bus");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        edit(
+            &mut session,
+            EditOp::SetBusses { busses: vec![Bus::new("main", "Main"), Bus::new("b", "Foyer")] },
+        )
+        .unwrap();
+        edit(&mut session, EditOp::AddPlaceholder { index: None, group: None }).unwrap();
+        let run = |session: &mut Session, line: &str| {
+            let command = command::parse(line).unwrap().unwrap();
+            let (changed, done) = session.command(&command, &[], &mut Vec::new());
+            done.unwrap().map(|_| changed)
+        };
+        let foyer = |session: &Session| {
+            let state = session.runner.state(Instant::now()).busses.swap_remove(1);
+            (session.editor.show().busses[1].level_db, state.level_db, state.muted)
+        };
+        let show = |session: &Session| session.editor.show().clone();
+        for show_mode in [false, true] {
+            session.settings.show_mode = show_mode;
+            let (before, revision) = (show(&session), session.editor.revision());
+            for (line, after) in [
+                ("bus 'foyer' live volume -20", (0.0, -20.0, false)),
+                ("bus 'foyer' live volume by 5", (0.0, -15.0, false)),
+                ("bus 'foyer' mute", (0.0, -15.0, true)),
+                ("bus 'foyer' mute toggle", (0.0, -15.0, false)),
+                ("bus 'foyer' mute toggle", (0.0, -15.0, true)),
+                ("bus 'foyer' mute off", (0.0, -15.0, false)),
+                ("bus 'foyer' mute on", (0.0, -15.0, true)),
+                ("bus 'foyer' reset", (0.0, 0.0, false)),
+            ] {
+                assert_eq!(run(&mut session, line), Ok(false), "{line}");
+                assert_eq!(foyer(&session), after, "{line}");
+            }
+            assert_eq!((show(&session), session.editor.revision()), (before, revision), "none is an edit");
+        }
+        assert_eq!(run(&mut session, "bus 'Foyer' set volume -3"), Err(command::Problem::ShowMode));
+        session.settings.show_mode = false;
+
+        assert_eq!(run(&mut session, "bus 'Foyer' set volume -3"), Ok(true));
+        assert_eq!(foyer(&session), (-3.0, -3.0, false));
+        assert_eq!(run(&mut session, "bus 'Foyer' set volume by -3"), Ok(true));
+        assert_eq!(foyer(&session).0, -6.0);
+        run(&mut session, "undo").unwrap();
+        assert_eq!(foyer(&session).0, -3.0, "each its own step");
+        // What it is already: no step, and it plays on as it does.
+        run(&mut session, "bus 'Foyer' live volume -30").unwrap();
+        assert_eq!(run(&mut session, "bus 'Foyer' set volume -3"), Ok(false));
+        assert_eq!(foyer(&session), (-3.0, -30.0, false));
+        assert_eq!(run(&mut session, "bus 'Foyer' set volume 90"), Ok(true));
+        assert_eq!(foyer(&session).0, session.editor.show().level_limits.of_busses().max_db);
+
+        for line in
+            ["cue 1 set bus 'Foyer'", "cue 1 add bus 'Foyer' at -6", "cue 1 set bus 'Main' at -1 + 'Foyer'"]
+        {
+            let same = show(&session);
+            assert_eq!(run(&mut session, line), Ok(true), "{line}");
+            assert_ne!(show(&session), same, "{line}");
+            run(&mut session, "undo").unwrap();
+            assert_eq!(show(&session), same, "{line} is one undo step");
+        }
+        run(&mut session, "cue 1 add bus 'Foyer' at -6").unwrap();
+        assert_eq!(run(&mut session, "cue 1 add bus 'Foyer'"), Ok(false), "it keeps its level there");
+        assert_eq!(run(&mut session, "cue 1 remove bus 'Main'"), Ok(true));
+        assert_eq!(run(&mut session, "cue 1 remove bus 'Foyer'"), Err(command::Problem::LastBus));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn numbers(cues: &[Cue]) -> Vec<&str> {
         cues.iter().map(|c| c.number.as_str()).collect()
     }
@@ -6309,7 +6390,7 @@ mod tests {
         }
         assert_eq!(show(&session), before);
         for line in
-            ["cue 1 set number 1", "cue 1 set output 'main'", "cue 1 set volume -inf and pan 0", "cue 1 copy"]
+            ["cue 1 set number 1", "cue 1 set bus 'main'", "cue 1 set volume -inf and pan 0", "cue 1 copy"]
         {
             assert!(!run(&mut session, line).unwrap().0, "{line} changes nothing: no undo step");
         }

@@ -98,6 +98,9 @@ pub(super) struct Typed {
     /// The cue named after `to`.
     pub to: Option<Pick>,
     pub watch: Option<String>,
+    pub bus: Option<String>,
+    /// What becomes of the bus's mute.
+    pub mute: Option<Switch>,
     pub page: Option<PageName>,
     pub panel: Option<ControlAction>,
     pub new: Option<NewCue>,
@@ -381,6 +384,17 @@ impl<'a> Reader<'a> {
         self.fail()
     }
 
+    /// What becomes of a mute; on if nothing is said.
+    fn mute(&mut self) -> Read<Switch> {
+        self.want(Want::Value(Expect::Mute));
+        let words = [("on", "mute.on"), ("off", "mute.off"), ("toggle", "mute.toggle")];
+        match self.switch(words) {
+            // `and` is refused where the command is over.
+            Err(_) if self.peek().is_none() || self.is("and") => Ok(Switch::On),
+            read => read,
+        }
+    }
+
     fn modes(&mut self) -> Read<Vec<ModeSetting>> {
         let mut found: Vec<ModeSetting> = Vec::new();
         loop {
@@ -459,6 +473,14 @@ impl<'a> Reader<'a> {
             }
             Part::Watch => {
                 typed.watch = Some(self.quoted(Expect::Watch)?);
+                true
+            }
+            Part::Bus => {
+                typed.bus = Some(self.quoted(Expect::Bus)?);
+                true
+            }
+            Part::Mute => {
+                typed.mute = Some(self.mute()?);
                 true
             }
             Part::Page => {
@@ -571,7 +593,8 @@ pub(super) fn walk(form: &'static Form, words: &[Token]) -> Walk {
     let whole = stop.is_none();
     let mut problem = stop.and_then(|stop| stop.0);
     if whole && reader.is("and") {
-        let timed = typed.over.is_some() && !typed.settings.is_empty();
+        // (A bus has nothing another property could be joined to.)
+        let timed = typed.over.is_some() && !typed.settings.is_empty() && form.of_cues();
         problem = Some(if timed { Problem::OverLast } else { Problem::AndCommands });
     }
     let wants = if reader.wants_at == reader.at { reader.wants } else { Vec::new() };

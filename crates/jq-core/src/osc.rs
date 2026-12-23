@@ -14,6 +14,7 @@ use jq_i18n::Detail;
 use jq_show::{BoardPage, Cell, Cue, CueId, OscArg, OscMessage, PositionTo, Show, StopwatchAction};
 use rosc::{OscPacket, OscType};
 
+use crate::busses::bus_named;
 use crate::runner::{Action, Control, press_of, stopwatch_named};
 use crate::settings::LocalSettings;
 
@@ -342,8 +343,9 @@ fn seconds(text: &str) -> Option<f64> {
 /// edits undone), `/pause`, `/resume`, `/pausetoggle` (also `/togglePause`, `/pause/toggle`),
 /// `/playhead/next|previous|nextscene|previousscene|running|{Q#}`, `/select/…` and `/playbackPosition/…` (the same),
 /// `/playheadID/{id}`, `/loadAt secs` and `/startAt secs` (the cue at the playhead),
-/// `/stopwatch/{name}/start|stop|reset|restart`, `/board/press/{page}/{cell}`, `/board/fade`, `/board/stop`,
-/// `/board/page/next|previous|{page}`, and what `on_cue` lists for `/cue/{Q#}/…` and `/cue_id/{id}/…`. For addresses
+/// `/stopwatch/{name}/start|stop|reset|restart`, what `on_bus` lists for `/bus/{name}/…`,
+/// `/board/press/{page}/{cell}`, `/board/fade`, `/board/stop`, `/board/page/next|previous|{page}`, and what
+/// `on_cue` lists for `/cue/{Q#}/…` and `/cue_id/{id}/…`. For addresses
 /// without a value a first argument of 0 is a button release and is ignored, so a desk button does not fire twice; a
 /// soundboard button takes it as its release. QLab's `/workspace/{id}` before an address is skipped.
 ///
@@ -620,8 +622,23 @@ fn with_value(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Control> {
         [property, how @ ..] => (*property, how, args),
         [] => return None,
     };
+    let (value, relative, fade) = value_or_step(property == "volume", how, args)?;
+    Some(match property {
+        "volume" => Control::Volume { cue, db: value, fade, relative },
+        "pan" => Control::Pan { cue, pan: value, fade, relative },
+        "rate" => Control::Rate { cue, rate: Some(value), transpose: None, relative, fade },
+        "transpose" | "pitch" => Control::Rate { cue, rate: None, transpose: Some(value), relative, fade },
+        "position" if relative => Control::Position { cue, to: PositionTo::Relative { secs: value } },
+        "position" => Control::Position { cue, to: PositionTo::Absolute { secs: value } },
+        _ => return None,
+    })
+}
+
+/// What the end of an address says a property is to be, and its arguments: a value or (`true`) a step, and the seconds
+/// that takes. `level`: in dB, where `-inf` is silence.
+fn value_or_step(level: bool, how: &[&str], args: &[OscType]) -> Option<(f64, bool, f64)> {
     let (value, relative, fade) = match how {
-        [] if property == "volume" => (decibels(args.first())?, false, number(args.get(1))),
+        [] if level => (decibels(args.first())?, false, number(args.get(1))),
         [] => (number(args.first())?, false, number(args.get(1))),
         ["+" | "relative"] => (number(args.first())?, true, number(args.get(1))),
         ["-"] => (-number(args.first())?, true, number(args.get(1))),
@@ -632,14 +649,24 @@ fn with_value(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Control> {
         }
         _ => return None,
     };
-    let fade = fade.unwrap_or(0.0).max(0.0);
-    Some(match property {
-        "volume" => Control::Volume { cue, db: value, fade, relative },
-        "pan" => Control::Pan { cue, pan: value, fade, relative },
-        "rate" => Control::Rate { cue, rate: Some(value), transpose: None, relative, fade },
-        "transpose" | "pitch" => Control::Rate { cue, rate: None, transpose: Some(value), relative, fade },
-        "position" if relative => Control::Position { cue, to: PositionTo::Relative { secs: value } },
-        "position" => Control::Position { cue, to: PositionTo::Absolute { secs: value } },
+    Some((value, relative, fade.unwrap_or(0.0).max(0.0)))
+}
+
+/// What an address `/bus/{name}/…` does to the live fader of the bus called `name`; `verb` is the rest of it:
+/// `volume dB [secs]`, `mute 0|1`, `mute/toggle` and `reset` (back to the saved level, unmuted). The volume takes steps as
+/// a cue's does ([`on_cue`]). Never changes the show.
+fn on_bus(show: &Show, name: &str, verb: &[&str], args: &[OscType]) -> Option<Control> {
+    let bus = bus_named(show, name)?.id.clone();
+    let verb: Vec<String> = verb.iter().map(|part| part.to_lowercase()).collect();
+    let verb: Vec<&str> = verb.iter().map(String::as_str).collect();
+    Some(match &verb[..] {
+        ["volume", how @ ..] => {
+            let (db, relative, fade) = value_or_step(true, how, args)?;
+            Control::BusLevel { bus, db, fade, relative }
+        }
+        ["mute"] => Control::BusMute { bus, muted: Some(flag(args.first())?) },
+        ["mute", "toggle"] if !is_release(args) => Control::BusMute { bus, muted: None },
+        ["reset"] if !is_release(args) => Control::BusReset { bus: Some(bus) },
         _ => return None,
     })
 }
@@ -679,6 +706,7 @@ pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscTyp
         ["startAt" | "startat"] => {
             return control(Control::StartAt { cue: None, secs: value.filter(|s| *s >= 0.0)? });
         }
+        ["bus", name, verb @ ..] => return control(on_bus(show, name, verb, args)?),
         _ => {}
     }
     let released = is_release(args);
@@ -1516,6 +1544,75 @@ mod tests {
         assert!(incoming(&show, "/stopwatch/öffnung/start", &[]).is_some());
         assert!(incoming(&show, "/stopwatch/w1/start", &[]).is_some());
         assert!(incoming(&show, "/stopwatch/W2/start", &[]).is_none());
+    }
+
+    /// Every address of a bus with right, wrong and missing arguments.
+    #[test]
+    fn maps_the_addresses_of_busses() {
+        let mut show = show_with(&["1"]);
+        show.busses.push(jq_show::Bus::new("b2", "Große Bühne"));
+        let (f, i) = (OscType::Float, OscType::Int);
+        let text = |text: &str| OscType::String(text.into());
+        let bus = || "b2".to_owned();
+        let level = |db, fade, relative| Some(Control::BusLevel { bus: bus(), db, fade, relative });
+        let mute = |muted| Some(Control::BusMute { bus: bus(), muted });
+        let reset = || Some(Control::BusReset { bus: Some(bus()) });
+        let cases = [
+            ("volume", vec![f(-6.0)], level(-6.0, 0.0, false)),
+            ("volume", vec![i(0), f(2.5)], level(0.0, 2.5, false)),
+            ("volume", vec![i(-3), i(-1)], level(-3.0, 0.0, false)),
+            ("volume", vec![text("-inf"), i(2)], level(f64::NEG_INFINITY, 2.0, false)),
+            ("volume", vec![], None),
+            ("volume", vec![text("loud")], None),
+            ("volume", vec![OscType::Bool(true)], None),
+            ("volume", vec![f(f32::INFINITY)], None),
+            ("Volume", vec![i(1)], level(1.0, 0.0, false)),
+            ("volume/+", vec![f(3.0)], level(3.0, 0.0, true)),
+            ("volume/relative", vec![f(-3.0)], level(-3.0, 0.0, true)),
+            ("volume/-", vec![i(3), i(2)], level(-3.0, 2.0, true)),
+            ("volume/-", vec![], None),
+            ("volume/+", vec![text("-inf")], None),
+            ("volume/+/1.5", vec![], level(1.5, 0.0, true)),
+            ("volume/-/1.5", vec![i(1)], level(-1.5, 0.0, true)),
+            ("volume/-/1.5", vec![i(0)], None),
+            ("volume/+/loud", vec![], None),
+            ("volume/up", vec![i(1)], None),
+            ("mute", vec![i(1)], mute(Some(true))),
+            ("mute", vec![i(0)], mute(Some(false))),
+            ("mute", vec![OscType::Bool(false)], mute(Some(false))),
+            ("mute", vec![], None),
+            ("mute", vec![text("on")], None),
+            ("mute/toggle", vec![], mute(None)),
+            ("mute/toggle", vec![f(1.0)], mute(None)),
+            ("mute/toggle", vec![f(0.0)], None),
+            ("reset", vec![], reset()),
+            ("reset", vec![i(1)], reset()),
+            ("reset", vec![i(0)], None),
+            ("reset/all", vec![], None),
+            ("pan", vec![i(0)], None),
+            ("", vec![i(1)], None),
+        ];
+        for (verb, args, does) in cases {
+            for name in ["große bühne", "GROSSE BÜHNE", "b2"] {
+                // Only the name in any case, not in another spelling.
+                let does = does.clone().filter(|_| name != "GROSSE BÜHNE").map(Incoming::Control);
+                let address = format!("/bus/{name}/{verb}");
+                assert_eq!(incoming(&show, &address, &args), does, "{address} {args:?}");
+            }
+        }
+        for address in ["/bus", "/bus/Main", "/bus/Foyer/reset", "/bus//reset"] {
+            assert_eq!(incoming(&show, address, &[i(1)]), None, "{address}");
+        }
+        // The name comes before the id: a main bus that has another name now is not taken for one called so.
+        show.busses[0].name = "Hall".into();
+        let of = |show: &Show| match incoming(show, "/bus/main/reset", &[]) {
+            Some(Incoming::Control(Control::BusReset { bus })) => bus.unwrap(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(of(&show), "main", "still by its id");
+        show.busses.push(jq_show::Bus::new("b3", "Main"));
+        show.busses.push(jq_show::Bus::new("b4", "main"));
+        assert_eq!(of(&show), "b3", "the first of that name");
     }
 
     #[test]

@@ -4,8 +4,9 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, WindowHandle};
 use jq_backend::channel::Backend;
 use jq_backend::session::EditOp;
+use jq_core::BusState;
 use jq_core::command::{Done, Field, keys};
-use jq_show::{CueKind, SoundCue, WaitCue};
+use jq_show::{Bus, ControlKind, CueKind, PreviousKeyword, SoundCue, Targets, WaitCue};
 
 use super::*;
 use crate::i18n::translate;
@@ -357,6 +358,114 @@ fn settings_say_from_what_to_what(cx: &mut TestAppContext) {
         let text = text::entry_text(&store.commands[0], store.show.as_ref().unwrap());
         assert!(text.contains("#336699"), "{text}");
     });
+}
+
+/// What `line` says before Enter, and whether that is a problem.
+fn status(window: WindowHandle<CommandLine>, line: &str, cx: &mut TestAppContext) -> (String, bool) {
+    window.update(cx, |panel, window, cx| panel.set(line.into(), window, cx)).unwrap();
+    press(window, "", &[], cx).1
+}
+
+/// The panel with a second bus "Foyer", at −3 dB in the show and at −20 dB and muted now, and a volume cue 3 on both.
+fn panel_with_busses(
+    cx: &mut TestAppContext,
+) -> (WindowHandle<CommandLine>, Entity<Store>, Receiver<Request>) {
+    let (window, store, requests) = panel(cx);
+    store.update(cx, |store, _| {
+        let mut view = store.show.as_ref().unwrap().view.clone();
+        view.show.busses = vec![Bus::new("main", "Main"), Bus { level_db: -3.0, ..Bus::new("b", "Foyer") }];
+        let previous = Targets::Previous(PreviousKeyword::Previous);
+        view.show.cues.push(cue("3", "Down", CueKind::control(ControlKind::Volume, previous)));
+        store.show = Some(ShowModel::new(view));
+        let state = |id: &str, level_db, muted| BusState { id: id.into(), level_db, muted, differs: muted };
+        store.state.busses = vec![state("main", 0.0, false), state("b", -20.0, true)];
+    });
+    (window, store, requests)
+}
+
+/// Lines about busses say which one, from where it is now or in the show, and that only `set` changes the show.
+#[gpui_kit::test]
+fn lines_about_busses_are_worded(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel_with_busses(cx);
+    for (line, says) in [
+        (
+            "bus 'foyer' live volume -6 over 2",
+            "Bus “Foyer”: Level −20.0\u{a0}dB → −6.0\u{a0}dB · over 2\u{a0}s · only as it plays now",
+        ),
+        (
+            "bus 'foyer' live volume by 3",
+            "Bus “Foyer”: Level −20.0\u{a0}dB → −17.0\u{a0}dB · only as it plays now",
+        ),
+        ("bus 'foyer' mute", "Bus “Foyer”: Mute"),
+        ("bus 'foyer' mute off", "Bus “Foyer”: Unmute"),
+        ("bus 'foyer' mute toggle", "Bus “Foyer”: Unmute"),
+        ("bus 'main' mute toggle", "Bus “Main”: Mute"),
+        ("bus 'foyer' reset", "Bus “Foyer”: Back to the saved level, no longer muted"),
+        ("bus 'foyer' set volume -6", "Bus “Foyer”: Level −3.0\u{a0}dB → −6.0\u{a0}dB · changes the show"),
+        ("bus 'foyer' set volume", "Bus “Foyer”: Level is −3.0\u{a0}dB · dB, or by and a step"),
+        ("bus 'foyer' live volume", "Bus “Foyer”: Level is −20.0\u{a0}dB · dB, or by and a step"),
+        (
+            "cue 1 add bus 'foyer' at -6",
+            "cue 1 “Rain”: Bus “Main” → “Main”, “Foyer” at −6.0\u{a0}dB · changes the show",
+        ),
+        ("cue 1 set bus 'main'", "cue 1 “Rain”: Bus is “Main” already · changes the show"),
+        (
+            "cue 3 set targets bus 'foyer'",
+            "cue 3 “Down”: Targets previous cue with sound → all cues of bus “Foyer” · changes the show",
+        ),
+        (
+            "cue 3 set action fade-to and targets bus-fader 'foyer'",
+            "Targets previous cue with sound → fader of bus “Foyer” · changes the show",
+        ),
+    ] {
+        let (status, wrong) = status(window, line, cx);
+        assert!(!wrong && status.ends_with(says), "{line}: {status}");
+    }
+    let (over, _) = status(window, "bus 'foyer' live volume 90", cx);
+    assert!(over.contains("→ +6.0\u{a0}dB · up to the show’s limit of +6.0\u{a0}dB"), "{over}");
+    for (line, says) in [
+        ("bus 'Balcony' mute ", "The show has no bus “Balcony”"),
+        ("cue 1 remove bus 'Main' ", "A cue stays on at least one bus"),
+        ("cue 1 set bus 'Main' at 13 ", "Level on a bus goes from −∞\u{a0}dB to +12.0\u{a0}dB"),
+        ("cue 3 set targets bus-fader 'Main' ", "set action fade-to"),
+    ] {
+        let (status, _) = status(window, line, cx);
+        assert!(status.contains(says), "{line}: {status}");
+    }
+    // Done, it is still said from where it was then.
+    status(window, "bus 'foyer' mute toggle", cx);
+    press(window, "", &["enter"], cx);
+    answer(&store, &requests, cx);
+    store.update(cx, |store, _| {
+        store.state.busses[1].muted = false;
+        let text = text::entry_text(&store.commands[0], store.show.as_ref().unwrap());
+        assert_eq!(text, "Bus “Foyer”: Unmute");
+    });
+    // The old word is offered with the new one and not done.
+    assert!(status(window, "cue 1 set output 'Foyer'", cx).1);
+    assert_eq!(press(window, "", &["enter"], cx).0, "cue 1 set bus 'Foyer'");
+    assert!(requests.try_recv().is_err());
+    let rows = text::help_rows(Some("bus"));
+    for typed in ["bus \"name\" live volume", "bus \"name\" mute", "bus \"name\" reset"] {
+        assert!(rows.iter().any(|(row, _)| row.starts_with(typed)), "{typed} in {rows:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn lines_about_busses_are_worded_in_german(cx: &mut TestAppContext) {
+    crate::i18n::testing::speak(jq_i18n::Lang::De);
+    let (window, _store, _requests) = panel_with_busses(cx);
+    for (line, parts) in [
+        ("bus 'foyer' live volume -6", &["Bus „Foyer“", "Pegel"][..]),
+        ("bus 'foyer' mute toggle", &["Bus „Foyer“: Stummschaltung aufheben"]),
+        ("cue 1 add bus 'foyer' at -6", &["„Main“, „Foyer“ mit"]),
+        ("cue 3 set targets bus 'foyer'", &["alle Cues von Bus „Foyer“"]),
+        ("bus 'Balkon' mute ", &["Die Show hat keinen Bus „Balkon“"]),
+        ("cue 1 remove bus 'Main' ", &["Ein Cue bleibt auf mindestens einem Bus"]),
+    ] {
+        let (status, _) = status(window, line, cx);
+        assert!(parts.iter().all(|part| status.contains(part)), "{line}: {status}");
+    }
 }
 
 /// What only the UI can do is done at once and logged, without the show thread.

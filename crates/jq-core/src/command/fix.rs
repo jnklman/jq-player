@@ -3,7 +3,7 @@
 
 use super::complete::quoted;
 use super::grammar::{FORMS, squash};
-use super::parse::{Token, several, tokens};
+use super::parse::{several, tokens};
 use super::pick::Who;
 use super::setting::{Field, Kind, Verb};
 use super::{What, parse};
@@ -23,6 +23,8 @@ const FIELDS: &[(&str, Field)] = &[
     ("target", Field::Targets),
     ("watch", Field::Stopwatch),
     ("colour", Field::Color),
+    ("output", Field::Bus),
+    ("busses", Field::Bus),
 ];
 
 /// Other words for what is done to cues, hyphens left out, and how it is typed.
@@ -39,7 +41,67 @@ const VERBS: &[(&str, &str)] = &[
     ("disarm", "armed off"),
     ("unflag", "flag off"),
     ("goto", "go"),
+    ("unmute", "mute off"),
 ];
+
+/// Words after which `output` was what is called `bus` now: verbs, properties and what others follow.
+const BEFORE_OUTPUT: &[&str] =
+    &["set", "add", "remove", "and", "targets", "target", "othersscope", "settings", "help"];
+
+/// `words` with the names of today for `output` and `outputs`; `None` if neither is among them in such a place.
+fn renamed<'a>(words: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut before = String::new();
+    let mut found = false;
+    let new = words.iter().map(|word| {
+        let plain = squash(word);
+        let old = BEFORE_OUTPUT.contains(&before.as_str());
+        let new = match plain.as_str() {
+            "output" if old => "bus",
+            "outputs" if old => "busses",
+            _ => word,
+        };
+        found |= new != *word;
+        before = plain;
+        new
+    });
+    let new = new.collect();
+    found.then_some(new)
+}
+
+/// The words of `line` with the names of busses in quotes: what follows `bus` or `bus-fader`, and `+` after such a name,
+/// up to a word that can come after it.
+fn busses_quoted(words: &[&str]) -> String {
+    const AFTER: &[&str] = &["at", "and", "live", "mute", "reset", "set", "+"];
+    let mut line: Vec<String> = Vec::new();
+    let mut rest = words;
+    let mut names = false;
+    while let [word, after @ ..] = rest {
+        let plain = squash(word);
+        line.push((*word).to_owned());
+        rest = after;
+        names = matches!(plain.as_str(), "bus" | "busfader") || names && plain != "and";
+        let begins = matches!(plain.as_str(), "bus" | "busfader") || names && plain == "+";
+        let end = after.iter().position(|word| AFTER.contains(&squash(word).as_str())).unwrap_or(after.len());
+        if begins && end > 0 && !after[0].starts_with(['"', '\'']) {
+            line.push(quoted(&after[..end].join(" ")));
+            rest = &after[end..];
+        }
+    }
+    line.join(" ")
+}
+
+/// `value` of `field` with quotes around its text or names, where it can have some.
+fn value_quoted(field: Field, value: &[&str]) -> Option<String> {
+    match field.kind() {
+        _ if value.is_empty() => None,
+        Kind::Text | Kind::Name | Kind::Curve => Some(quoted(&value.join(" "))),
+        Kind::Sends => {
+            let line = busses_quoted(&[&["bus"], value].concat());
+            line.strip_prefix("bus ").map(str::to_owned)
+        }
+        _ => None,
+    }
+}
 
 fn field(word: &str) -> Option<Field> {
     let word = squash(word);
@@ -67,8 +129,28 @@ pub fn corrections(typed: &str) -> Vec<String> {
     if words.is_empty() || !matches!(parse(typed), Some(Err(_))) {
         return Vec::new();
     }
-    let mut lines: Vec<String> = Vec::new();
-    for line in rewritten(typed, &words) {
+    // As they stand there, with their quotes.
+    let words: Vec<&str> = words.iter().map(|word| &typed[word.at.clone()]).collect();
+    let mut lines = Vec::new();
+    let new = renamed(&words);
+    if let Some(new) = &new {
+        offer(typed, [line(new), busses_quoted(new)], &mut lines);
+    }
+    offer(typed, [busses_quoted(&words)], &mut lines);
+    offer(typed, rewritten(typed, &words), &mut lines);
+    // Only then: in a text without its quotes the word may be meant.
+    if let Some(new) = new.filter(|_| lines.is_empty()) {
+        offer(typed, rewritten(&line(&new), &new), &mut lines);
+    }
+    lines
+}
+
+/// Adds those of `found` to `lines` that are commands and not there yet, up to [`MOST`].
+fn offer(typed: &str, found: impl IntoIterator<Item = String>, lines: &mut Vec<String>) {
+    for line in found {
+        if lines.len() == MOST {
+            break;
+        }
         // It would be done to the selected cues only because none were named.
         let useless = match parse(&line) {
             Some(Ok(command)) => matches!(command.0, What::Osc(_)),
@@ -78,17 +160,11 @@ pub fn corrections(typed: &str) -> Vec<String> {
         if !useless && line != typed.trim() && !lines.contains(&line) {
             lines.push(line);
         }
-        if lines.len() == MOST {
-            break;
-        }
     }
-    lines
 }
 
 /// `typed` in other ways; most are no commands.
-fn rewritten(typed: &str, words: &[Token]) -> Vec<String> {
-    // As they stand there, with their quotes.
-    let words: Vec<&str> = words.iter().map(|word| &typed[word.at.clone()]).collect();
+fn rewritten(typed: &str, words: &[&str]) -> Vec<String> {
     let Some((first, rest)) = words.split_first() else { return Vec::new() };
     let first = squash(first);
     let all = rest.join(" ");
@@ -142,7 +218,8 @@ fn rewritten(typed: &str, words: &[Token]) -> Vec<String> {
         _ => {}
     }
     let named = Who::WORDS.iter().any(|(who, _)| *who == first);
-    let start = if first == "cue" { 2 } else { usize::from(named) };
+    // `cue` and `bus` with the number or name after them.
+    let start = if matches!(first.as_str(), "cue" | "bus") { 2 } else { usize::from(named) };
     for at in start..words.len() {
         let before = at.checked_sub(1).map(|at| squash(words[at])).unwrap_or_default();
         rewrite_at(&words[..at], &before, words[at], &words[at + 1..], &mut found);
@@ -215,22 +292,21 @@ fn rewrite_at(head: &[&str], before: &str, word: &str, rest: &[&str], found: &mu
             found.push(line(&[&head, "set", name, &format!("by {sign}{}", step.join(" "))]));
         }
         found.push(line(&[&head, "set", name, &all]));
-        if matches!(field.kind(), Kind::Text | Kind::Name | Kind::Curve) && !all.is_empty() {
-            found.push(line(&[&head, "set", name, &quoted(&all)]));
-        }
+        found.extend(value_quoted(field, rest).map(|value| line(&[&head, "set", name, &value])));
     }
     match (verb.as_str(), rest) {
         ("set" | "live", [property, sign @ ("+" | "-"), step @ ..]) => {
             let sign = if *sign == "-" { "-" } else { "" };
             found.push(line(&[&head, &verb, property, &format!("by {sign}{}", step.join(" "))]));
         }
-        ("set", [property, value @ ..]) if !value.is_empty() => {
-            let name = field(property);
-            if name.is_some_and(|field| matches!(field.kind(), Kind::Text | Kind::Name | Kind::Curve)) {
-                found.push(line(&[&head, "set", property, &quoted(&value.join(" "))]));
-            }
-            if let Some(name) = name {
-                found.push(line(&[&head, "set", name.name(), &value.join(" ")]));
+        ("set" | "add" | "remove", [property, value @ ..]) if !value.is_empty() => {
+            if let Some(field) = field(property) {
+                let set = |value: &str| line(&[&head, &verb, field.name(), value]);
+                // One in quotes already is wrong for another reason.
+                if !matches!(value, [only] if only.starts_with(['"', '\''])) {
+                    found.extend(value_quoted(field, value).as_deref().map(set));
+                }
+                found.push(set(&value.join(" ")));
             }
         }
         _ => {}

@@ -3,18 +3,19 @@
 //! item of a playlist has of its own). How a value is typed is in `value.rs`.
 
 use jq_show::{
-    AllKeyword, BusSend, ControlKind, Cue, CueId, CueKind, CurveRef, ExitLoop, ExitMode, FadeCurve,
+    AllKeyword, Bus, BusSend, ControlKind, Cue, CueId, CueKind, CurveRef, ExitLoop, ExitMode, FadeCurve,
     FadeCurves, FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LoopLevel, Material,
     MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope, Part, PauseAction,
     PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat,
     SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction, StopwatchAction,
-    TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
+    TRANSPOSE_MAX, Targets, Vamp, VolumeAction, sends_to,
 };
 use rosc::OscType;
 
 use super::parse::{Token, tokens};
 use super::pick::Pick;
 use super::{MAX_SECS, Problem, Scene};
+use crate::busses::bus_named;
 use crate::osc::{self, same_number};
 
 /// A property of a cue, named as it is typed ([`Field::name`]).
@@ -43,7 +44,8 @@ pub enum Field {
     Transpose,
     PreservePitch,
     Normalized,
-    Output,
+    /// The busses it goes to, each at a level.
+    Bus,
     /// Where its file begins to play, or (a start cue) its targets do.
     StartPoint,
     /// How a start cue's targets fade in where it starts them.
@@ -105,8 +107,10 @@ pub enum Kind {
     Text,
     /// OSC or MIDI messages.
     Texts,
-    /// Of an output, a device or a stopwatch.
+    /// Of a device or a stopwatch.
     Name,
+    /// Names of busses, each with the level the cue goes there at.
+    Sends,
     /// In what a fade is even ([`DOMAINS`]) and its shape ([`SHAPES`]), or the name of a library's curve.
     Curve,
     /// Percent to the left (below 0) or right.
@@ -139,6 +143,9 @@ pub enum Verb {
     Remove,
     /// [`Verb::Set`], of items of a playlist.
     Items,
+    /// [`Verb::Set`] and [`Verb::Live`] of a bus.
+    BusSet,
+    BusLive,
 }
 
 /// In the order of [`Field`].
@@ -164,7 +171,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::Transpose, "transpose", Kind::Semitones),
         (F::PreservePitch, "preserve-pitch", Kind::Switch),
         (F::Normalized, "normalized", Kind::Switch),
-        (F::Output, "output", Kind::Name),
+        (F::Bus, "bus", Kind::Sends),
         (F::StartPoint, "start-point", Kind::Time),
         (F::StartFade, "start-fade", Kind::Words(&["here", "file"])),
         (F::StartFadeTime, "start-fade-time", Kind::Time),
@@ -192,7 +199,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::Others, "others", Kind::Words(&["default", "none", "fade", "duck"])),
         (F::OthersFade, "others-fade", Kind::Time),
         (F::OthersReduction, "others-reduction", Kind::Decibels),
-        (F::OthersScope, "others-scope", Kind::Words(&["all", "output", "board"])),
+        (F::OthersScope, "others-scope", Kind::Words(&["all", "bus", "board"])),
         (F::OthersCurve, "others-curve", Kind::Curve),
         (
             F::Type,
@@ -329,11 +336,12 @@ impl Verb {
             F::EndPoint,
             F::Parts,
         ];
-        const LISTS: &[Field] = &[F::Marks, F::Vamps, F::Targets, F::Messages];
+        const LISTS: &[Field] = &[F::Marks, F::Vamps, F::Bus, F::Targets, F::Messages];
         let some = match self {
             Self::Set => None,
             Self::Live => Some(LIVE),
             Self::Items => Some(ITEMS),
+            Self::BusSet | Self::BusLive => Some(&[F::Volume][..]),
             Self::Add | Self::Remove => Some(LISTS),
         };
         // Those have commands of their own.
@@ -384,6 +392,14 @@ pub enum Given {
         id: String,
         name: String,
     },
+    /// The fader of a bus, as typed and as found.
+    FaderName(String),
+    Fader {
+        id: String,
+        name: String,
+    },
+    /// The busses a cue goes to.
+    Sends(Vec<SendTo>),
     /// Without a domain it is of what has none (pan, rate) or, as typed, the shape's own (`curve_of`). A drawn one
     /// or one with a `preset` is typed by the preset's name.
     Curve {
@@ -401,6 +417,16 @@ pub enum Given {
     },
     /// The cues differ, or have it but leave it alone.
     Unset,
+}
+
+/// A bus a cue goes to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SendTo {
+    /// Empty as typed; `settle` finds the bus by its name.
+    pub id: String,
+    pub name: String,
+    /// dB, [`SILENCE_DB`] for silence. `None`: not said, which is 0 for a bus the cue does not go to yet.
+    pub level_db: Option<f64>,
 }
 
 /// A property and what it is to be.
@@ -424,7 +450,7 @@ const SECOND: Words<SecondTrigger> = &[
 const OTHERS: Words<OthersAction> =
     &[("none", OthersAction::None), ("fade", OthersAction::FadeOut), ("duck", OthersAction::Duck)];
 const SCOPES: Words<OthersScope> =
-    &[("all", OthersScope::All), ("output", OthersScope::Bus), ("board", OthersScope::Board)];
+    &[("all", OthersScope::All), ("bus", OthersScope::Bus), ("board", OthersScope::Board)];
 /// What a fade is even in.
 pub const DOMAINS: Words<FadeDomain> =
     &[("fader", FadeDomain::Fader), ("db", FadeDomain::Decibel), ("amplitude", FadeDomain::Amplitude)];
@@ -477,7 +503,7 @@ const MSC: Words<MscCommand> =
     &[("go", MscCommand::Go), ("stop", MscCommand::Stop), ("resume", MscCommand::Resume)];
 
 impl Setting {
-    /// With the output, device or stopwatch a name means, and the cues that were typed.
+    /// With the bus, device or stopwatch a name means, and the cues that were typed.
     fn resolved(&self, scene: &Scene) -> Result<Self, Problem> {
         let show = scene.show;
         let to = match &self.to {
@@ -491,14 +517,28 @@ impl Setting {
                 let is = |text: &str| text.trim().to_lowercase() == typed.trim().to_lowercase();
                 let (id, name) = match self.field {
                     Field::Device => {
-                        devices(show).find(|(_, name)| is(name)).ok_or(Problem::NoDevice { name })
+                        devices(show).find(|(_, name)| is(name)).ok_or(Problem::NoDevice { name })?
                     }
                     Field::Stopwatch => {
-                        stopwatches(show).find(|(_, name)| is(name)).ok_or(Problem::NoStopwatch { name })
+                        stopwatches(show).find(|(_, name)| is(name)).ok_or(Problem::NoStopwatch { name })?
                     }
-                    _ => outputs(show).find(|(_, name)| is(name)).ok_or(Problem::NoOutput { name }),
-                }?;
+                    _ => {
+                        let bus = find_bus(show, typed)?;
+                        (&bus.id, &bus.name)
+                    }
+                };
                 Given::Named { id: id.clone(), name: name.clone() }
+            }
+            Given::FaderName(typed) => {
+                let Bus { id, name, .. } = find_bus(show, typed)?.clone();
+                Given::Fader { id, name }
+            }
+            Given::Sends(sends) => {
+                let found = |send: &SendTo| {
+                    let Bus { id, name, .. } = find_bus(show, &send.name)?.clone();
+                    Ok(SendTo { id, name, level_db: send.level_db })
+                };
+                Given::Sends(sends.iter().map(found).collect::<Result<_, _>>()?)
             }
             Given::Picked(pick) => Given::Cues(pick.cues(scene, false)?),
             Given::Among { add, those } => {
@@ -557,6 +597,8 @@ pub struct Change {
     pub to: Option<Given>,
     /// The cues that do not have it, or cannot have this.
     pub skipped: Vec<CueId>,
+    /// The show's limit, dB, where a level was to go beyond it.
+    pub limited: Option<f64>,
 }
 
 /// On or off, as `toggle` makes several alike: off if all are on.
@@ -588,6 +630,7 @@ pub(super) fn settle(settings: &[Setting], cues: &[CueId], scene: &Scene) -> Res
             }
         }
         let (mut from, mut to, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+        let mut limited: Option<f64> = None;
         for (cue, before) in states.iter_mut().zip(before) {
             let Some(after) = setting.on(cue, show, scene.lengths) else {
                 skipped.push(cue.id);
@@ -595,19 +638,78 @@ pub(super) fn settle(settings: &[Setting], cues: &[CueId], scene: &Scene) -> Res
             };
             *cue = after;
             from.push(before);
-            to.push(now(field, cue, show));
+            let after = now(field, cue, show);
+            if let (Field::Volume, Given::Number(typed), Some(Given::Number(is))) =
+                (field, &setting.to, &after)
+                && beyond(*typed, *is)
+            {
+                limited = Some(limited.map_or(*is, |limit| limit.min(*is)));
+            }
+            to.push(after);
         }
         if from.is_empty() {
             return Err(match (field, &setting.to) {
+                (Field::Bus, Given::Among { add: false, those })
+                    if states.iter().any(|cue| on_any(cue, those)) =>
+                {
+                    Problem::LastBus
+                }
                 (_, Given::Among { add: false, .. }) => Problem::NotAmong { field },
+                (Field::Targets, Given::Fader { .. }) => Problem::NoFader,
                 (Field::Targets, Given::Cues(_) | Given::Among { .. }) => Problem::NoTarget,
                 (Field::Messages, Given::Texts(_) | Given::Among { .. }) => Problem::NoMessage,
                 _ => Problem::CannotBe { field },
             });
         }
-        changes.push(Change { setting, from: shared(from), to: shared(to), skipped });
+        changes.push(Change { setting, from: shared(from), to: shared(to), skipped, limited });
     }
     Ok(changes)
+}
+
+/// Whether a level that was to be `typed` is `is` only because the show allows no more.
+fn beyond(typed: f64, is: f64) -> bool {
+    is.is_finite() && typed > is
+}
+
+/// Whether `cue` goes to any of the busses `those` names.
+fn on_any(cue: &Cue, those: &Given) -> bool {
+    let Given::Sends(those) = those else { return false };
+    cue.kind.busses().is_some_and(|sends| those.iter().any(|send| sends_to(sends, &send.id)))
+}
+
+/// What the level of `bus` is, silence as it is typed.
+pub(super) fn now_of_bus(bus: &Bus, show: &Show) -> Given {
+    Given::Number(if bus.level_db <= show.level_limits.of_busses().min_db {
+        f64::NEG_INFINITY
+    } else {
+        bus.level_db
+    })
+}
+
+/// What `settings` change on `bus`, and its level then.
+pub(super) fn settle_bus(
+    settings: &[Setting],
+    bus: &Bus,
+    show: &Show,
+) -> Result<(Vec<Change>, f64), Problem> {
+    let (mut after, mut changes) = (bus.clone(), Vec::new());
+    for setting in settings {
+        let from = now_of_bus(&after, show);
+        let to = level(&mut after.level_db, show.level_limits.of_busses(), Some(&setting.to))
+            .ok_or(Problem::CannotBe { field: setting.field })?;
+        let limited = match (&setting.to, &to) {
+            (Given::Number(typed), Given::Number(is)) if beyond(*typed, *is) => Some(*is),
+            _ => None,
+        };
+        let setting = setting.clone();
+        changes.push(Change { setting, from: Some(from), to: Some(to), skipped: Vec::new(), limited });
+    }
+    Ok((changes, after.level_db))
+}
+
+/// The bus called `typed`.
+pub(super) fn find_bus<'a>(show: &'a Show, typed: &str) -> Result<&'a Bus, Problem> {
+    bus_named(show, typed).ok_or_else(|| Problem::NoBus { name: typed.to_owned() })
 }
 
 /// Those of `cues` that `settings` (as `settle` found them) change, as they are then.
@@ -648,7 +750,7 @@ pub(super) fn settle_items(
             after.items[*at] = item.ok_or(Problem::CannotBe { field })?;
         }
         let to = shared(places.iter().map(|at| now_of_item(field, &after, *at)));
-        changes.push(Change { setting, from: shared(before), to, skipped: Vec::new() });
+        changes.push(Change { setting, from: shared(before), to, skipped: Vec::new(), limited: None });
     }
     Ok((changes, after))
 }
@@ -660,7 +762,7 @@ fn on_off(on: bool) -> Given {
 /// The names `field` can be set to.
 pub(super) fn names(field: Field, show: &Show) -> Vec<&String> {
     match field {
-        Field::Output | Field::Targets => outputs(show).map(|(_, name)| name).collect(),
+        Field::Bus => show.busses.iter().map(|bus| &bus.name).collect(),
         Field::Device => devices(show).map(|(_, name)| name).collect(),
         Field::Stopwatch => stopwatches(show).map(|(_, name)| name).collect(),
         _ => Vec::new(),
@@ -778,10 +880,6 @@ fn fade_curves(curves: &mut FadeCurves, field: Field, to: Option<&Given>) -> Opt
             Some(one.map_or(Given::Unset, |curve| curve_given(&curve)))
         }
     }
-}
-
-fn outputs(show: &Show) -> impl Iterator<Item = (&String, &String)> {
-    show.busses.iter().map(|bus| (&bus.id, &bus.name))
 }
 
 fn devices(show: &Show) -> impl Iterator<Item = (&String, &String)> {
@@ -1070,6 +1168,8 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
     let kind = cue.kind.control_kind()?;
     // It cannot start whatever runs.
     let starts = matches!(&cue.kind, CueKind::StartStop(c) if c.action == StartStopAction::Start);
+    // Only what goes to a level or by a step can move a fader.
+    let fades = matches!(&cue.kind, CueKind::Volume(c) if c.action != VolumeAction::FadeOut);
     let targets = cue.kind.targets_mut()?;
     let acts_on = |id: &CueId| *id != itself && show.cue(*id).is_some_and(|other| kind.can_act_on(other));
     match to {
@@ -1080,6 +1180,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         }
         Some(Given::Word("all")) if !starts => *targets = Targets::All(AllKeyword::All),
         Some(Given::Named { id, .. }) if !starts => *targets = Targets::Bus { bus: id.clone() },
+        Some(Given::Fader { id, .. }) if fades => *targets = Targets::BusFader { bus_fader: id.clone() },
         Some(Given::Cues(cues)) if cues.iter().all(acts_on) => *targets = Targets::Cues(cues.clone()),
         Some(Given::Among { add, those }) => {
             let (Targets::Cues(now), Given::Cues(cues)) = (&mut *targets, &**those) else { return None };
@@ -1095,9 +1196,10 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         Targets::All(_) => Given::Word("all"),
         Targets::Cues(cues) if cues.is_empty() => Given::Word("none"),
         Targets::Cues(cues) => Given::Cues(cues.clone()),
-        Targets::Bus { bus } => known(bus, outputs(show)),
-        // Not the cues on that bus: nothing the line has words for.
-        Targets::BusFader { .. } => Given::Unset,
+        Targets::Bus { bus } => Given::Named { id: bus.clone(), name: show.bus_name(bus).to_owned() },
+        Targets::BusFader { bus_fader: bus } => {
+            Given::Fader { id: bus.clone(), name: show.bus_name(bus).to_owned() }
+        }
     })
 }
 
@@ -1452,16 +1554,49 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
     }
 }
 
-/// The only bus a cue goes to, at 0 dB, read or set; sends that are more than that have no name.
-fn output(sends: &mut Vec<BusSend>, show: &Show, to: Option<&Given>) -> Option<Given> {
-    if let Some(to) = to {
-        let Given::Named { id, .. } = to else { return None };
-        *sends = vec![BusSend::new(id)];
+/// Lets a cue with these `sends` go to the busses `those` too. One it goes to already gets the level, if one was said.
+fn add_sends(sends: &mut Vec<BusSend>, those: &[SendTo]) {
+    for to in those {
+        match sends.iter_mut().find(|send| send.bus == to.id) {
+            Some(send) => send.level_db = to.level_db.unwrap_or(send.level_db),
+            None => sends.push(BusSend { bus: to.id.clone(), level_db: to.level_db.unwrap_or(0.0) }),
+        }
     }
-    Some(match &sends[..] {
-        [only] if only.level_db == 0.0 => known(&only.bus, outputs(show)),
-        _ => Given::Unset,
-    })
+}
+
+/// The busses a cue goes to, read or set; always at least one, and none twice.
+fn sends(sends: &mut Vec<BusSend>, show: &Show, to: Option<&Given>) -> Option<Given> {
+    match to {
+        None => {}
+        Some(Given::Sends(to)) => {
+            let mut new = Vec::new();
+            add_sends(&mut new, to);
+            if new.is_empty() {
+                return None;
+            }
+            *sends = new;
+        }
+        Some(Given::Among { add, those }) => {
+            let Given::Sends(those) = &**those else { return None };
+            if *add {
+                add_sends(sends, those);
+            } else {
+                let mut left = sends.clone();
+                left.retain(|send| !those.iter().any(|to| to.id == send.bus));
+                if left.is_empty() || left.len() == sends.len() {
+                    return None;
+                }
+                *sends = left;
+            }
+        }
+        Some(_) => return None,
+    }
+    let send = |send: &BusSend| SendTo {
+        id: send.bus.clone(),
+        name: show.bus_name(&send.bus).to_owned(),
+        level_db: Some(send.level_db),
+    };
+    Some(Given::Sends(sends.iter().map(send).collect()))
 }
 
 /// [`access`] to what only a sound cue has, `file_secs` giving the length of its file (unknown: infinite).
@@ -1479,7 +1614,7 @@ fn of_sound(
         Field::Transpose => ranged(&mut sound.speed.transpose, field, to),
         Field::FadeIn => time(&mut sound.fade_in, to),
         Field::FadeOut => time(&mut sound.fade_out, to),
-        Field::Output => output(&mut sound.busses, show, to),
+        Field::Bus => sends(&mut sound.busses, show, to),
         Field::StartPoint => time(&mut sound.start, zero_for_none(to)),
         Field::EndPoint => maybe_time(&mut sound.end, to),
         Field::Loop => {
@@ -1581,7 +1716,7 @@ fn of_playlist(field: Field, playlist: &mut PlaylistCue, show: &Show, to: Option
         Field::Transpose => ranged(&mut playlist.speed.transpose, field, to),
         Field::FadeIn => time(&mut playlist.fade_in, to),
         Field::FadeOut => time(&mut playlist.fade_out, to),
-        Field::Output => output(&mut playlist.busses, show, to),
+        Field::Bus => sends(&mut playlist.busses, show, to),
         Field::Loop => choice(&mut playlist.looping, PLAYLIST_LOOPS, to),
         Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => {
             fade_curves(&mut playlist.curves, field, to)

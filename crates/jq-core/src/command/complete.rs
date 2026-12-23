@@ -8,8 +8,9 @@ use super::grammar::{FORMS, Form, SYNTAX, TOPICS, squash};
 use super::parse::{Want, is_osc, several, tokens, walk};
 use super::pick::{Who, meant};
 use super::setting::{Field, Given, Kind, Setting, Verb, curve_word, names, now};
-use super::value::parts_typed;
+use super::value::{parts_typed, sends_typed};
 use super::{Expect, Problem, Scene, parse, unavailable};
+use crate::busses::bus_named;
 use crate::keys::ControlAction;
 
 /// Cues suggested at most, the words that stand for some included.
@@ -33,7 +34,7 @@ pub enum Meaning {
     Item(String),
     Watch,
     Page,
-    Output,
+    Bus,
     Device,
     /// A curve of a library, whose name this is.
     Curve(String),
@@ -261,15 +262,20 @@ impl Completion {
             }
             Want::Choice(field, word) => {
                 let curve = (field.kind() == Kind::Curve).then(|| curve_word(word)).flatten();
-                let to = curve.unwrap_or(Given::Word(word));
+                // Which bus does not matter.
+                let (id, name) = Default::default();
+                let to = match word {
+                    "bus" if field == Field::Targets => Given::Named { id, name },
+                    "bus-fader" => Given::Fader { id, name },
+                    word => curve.unwrap_or(Given::Word(word)),
+                };
                 let fits =
                     |cue: &Cue| Setting { field, to: to.clone() }.on(cue, show, scene.lengths).is_some();
                 // Only the words of a list of them depend on the cue, and some others.
-                let depends = match field.kind() {
-                    Kind::Words(_) | Kind::Curve | Kind::Follow | Kind::Count => true,
-                    Kind::Targets => word != "output",
-                    _ => false,
-                };
+                let depends = matches!(
+                    field.kind(),
+                    Kind::Words(_) | Kind::Curve | Kind::Follow | Kind::Count | Kind::Targets
+                );
                 if !depends || cues.is_empty() || cues.iter().any(fits) {
                     self.word(word, Meaning::Choice(field, word), begun);
                 }
@@ -300,8 +306,8 @@ impl Completion {
             Expect::Page => {
                 show.soundboard.iter().for_each(|page| self.name(&page.name, Meaning::Page, begun))
             }
-            Expect::Output => {
-                show.busses.iter().for_each(|bus| self.name(&bus.name, Meaning::Output, begun));
+            Expect::Bus => {
+                show.busses.iter().for_each(|bus| self.name(&bus.name, Meaning::Bus, begun));
             }
             Expect::Topic => {
                 for (topic, key) in TOPICS {
@@ -329,7 +335,7 @@ impl Completion {
             }
             Expect::Value(field) => {
                 let meaning = match field {
-                    Field::Output => Some(Meaning::Output),
+                    Field::Bus => Some(Meaning::Bus),
                     Field::Device => Some(Meaning::Device),
                     Field::Stopwatch => Some(Meaning::Watch),
                     _ => None,
@@ -360,6 +366,13 @@ impl Completion {
             (Kind::Texts, Some(Given::Texts(now))) if begun.text.is_empty() => {
                 let all: Vec<String> = now.iter().map(|text| quoted(text)).collect();
                 self.add(all.join(" + "), Meaning::Current);
+            }
+            // Only if it means the same again: not with a bus that is gone, nor the second of two of one name.
+            (Kind::Sends, Some(Given::Sends(now)))
+                if begun.text.is_empty()
+                    && now.iter().all(|to| bus_named(show, &to.name).is_some_and(|bus| bus.id == to.id)) =>
+            {
+                self.add(sends_typed(&now), Meaning::Current);
             }
             (Kind::Parts, Some(Given::Parts(now))) if begun.text.is_empty() => {
                 self.add(parts_typed(&now), Meaning::Current);

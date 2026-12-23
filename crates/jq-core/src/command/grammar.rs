@@ -22,6 +22,10 @@ pub(super) enum Part {
     Items,
     /// A stopwatch's name.
     Watch,
+    /// A bus's name.
+    Bus,
+    /// What becomes of a bus's mute: `on`, `off` or `toggle`; left out: on.
+    Mute,
     /// A soundboard page's number or name, `next` or `previous`.
     Page,
     /// One of [`PANELS`].
@@ -74,6 +78,12 @@ pub(super) enum Act {
     Preview,
     StopPreview,
     Stopwatch(StopwatchAction),
+    /// The live fader of a bus.
+    BusLive,
+    BusMute,
+    BusReset,
+    /// The saved level of a bus.
+    BusSet,
     OpenPage,
     Delete,
     Duplicate,
@@ -272,8 +282,8 @@ impl Form {
     /// Which of [`TOPICS`] it is listed under.
     pub fn topic(&self) -> &'static str {
         match self.key {
-            "cue.live" | "cue.reset" => "levels",
-            "cue.set" | "cue.add" | "cue.remove" | "item.set" => "properties",
+            "cue.live" | "cue.reset" | "bus.live" | "bus.mute" | "bus.reset" => "levels",
+            "cue.set" | "cue.add" | "cue.remove" | "item.set" | "bus.set" => "properties",
             "undo" | "redo" | "cue.copy" => "editing",
             _ => match self.effect {
                 Effect::Plays => "playback",
@@ -292,11 +302,12 @@ impl Form {
 
 use Opt::{At, ItemPlace, Linked, Over, Place};
 use Part::{
-    Count, Cues, Goal, Items, Jump, Lead, May, Modes, Must, Page, Panel, Settings, To, Topic, Type, Watch,
-    Word,
+    Bus, Count, Cues, Goal, Items, Jump, Lead, May, Modes, Must, Mute, Page, Panel, Settings, To, Topic,
+    Type, Watch, Word,
 };
 
 const STOPWATCH: Part = Lead("stopwatch", "in.stopwatch");
+const BUS: Part = Lead("bus", "in.bus");
 const BOARD: Part = Lead("board", "in.board");
 const PAGE: Part = Lead("page", "in.page");
 const PREVIEW: Part = Lead("preview", "in.preview");
@@ -411,6 +422,10 @@ pub(super) const FORMS: &[Form] = &[
     Form::plays("stopwatch.stop", &[STOPWATCH, Watch, Word("stop")], WATCH_STOP),
     Form::plays("stopwatch.reset", &[STOPWATCH, Watch, Word("reset")], WATCH_RESET),
     Form::plays("stopwatch.restart", &[STOPWATCH, Watch, Word("restart")], WATCH_RESTART),
+    Form::plays("bus.live", &[BUS, Bus, Word("live"), Settings(Verb::BusLive), May(&[Over])], Act::BusLive),
+    Form::plays("bus.mute", &[BUS, Bus, Word("mute"), Mute], Act::BusMute),
+    Form::plays("bus.reset", &[BUS, Bus, Word("reset")], Act::BusReset),
+    Form::edits("bus.set", &[BUS, Bus, Word("set"), Settings(Verb::BusSet)], Act::BusSet),
     Form::osc("board.fade", &[BOARD, Word("fade")], "board/fade"),
     Form::osc("board.stop", &[BOARD, Word("stop")], "board/stop"),
     Form::program("page.open", &[PAGE, Page, Word("open")], Act::OpenPage),
@@ -431,9 +446,9 @@ pub(super) const FORMS: &[Form] = &[
     Form::program("groups.close", &[GROUPS, Word("close")], Act::Ui(Ui::Groups(false))),
     Form::program("settings.open", &[SETTINGS, Word("open")], Act::Ui(Ui::Settings)),
     Form::program(
-        "settings.outputs",
-        &[SETTINGS, Lead("outputs", "in.settings.outputs"), Word("open")],
-        Act::Ui(Ui::Outputs),
+        "settings.busses",
+        &[SETTINGS, Lead("busses", "in.settings.busses"), Word("open")],
+        Act::Ui(Ui::Busses),
     )
     .not_in_show_mode(),
     Form::program(
@@ -578,6 +593,10 @@ pub fn keys() -> impl Iterator<Item = &'static str> {
         "and",
         "over",
         "at",
+        "at.level",
+        "mute.on",
+        "mute.off",
+        "mute.toggle",
         "linked",
         "after",
         "before",

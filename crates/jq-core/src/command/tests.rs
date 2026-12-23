@@ -182,6 +182,277 @@ fn lines_do_what_their_osc_messages_do() {
     );
 }
 
+/// A line about a bus does what its OSC message does, and never writes the show, in show mode and in edit mode.
+#[test]
+fn busses_are_played_with_as_over_osc() {
+    let mut show = show();
+    show.busses.push(Bus::new("b2", "Foyer \"left\""));
+    show.busses.push(Bus::new("b3", "Stage/1"));
+    show.busses.push(Bus::new("b4", "main"));
+    for (line, osc) in [
+        ("bus \"Main\" live volume -6", "/bus/main/volume -6"),
+        ("bus 'MAIN' live volume -6 dB over 2", "/bus/main/volume -6 2"),
+        ("bus 'main' live volume -inf over 500ms", "/bus/main/volume -inf 0.5"),
+        ("bus 'main' live volume by 3", "/bus/main/volume/+ 3"),
+        ("bus 'main' live volume by -3 over 2", "/bus/main/volume/- 3 2"),
+        ("bus 'main' mute", "/bus/main/mute 1"),
+        ("bus 'main' mute on", "/bus/main/mute 1"),
+        ("bus 'main' mute off", "/bus/main/mute 0"),
+        ("bus 'main' mute toggle", "/bus/main/mute/toggle"),
+        ("bus 'main' reset", "/bus/main/reset"),
+    ] {
+        for now in [playing(), editing()] {
+            let plan = now.check(&show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+            assert_eq!(plan.incoming.len(), 1, "{line}");
+            assert_eq!(plan.incoming, now.check(&show, osc).unwrap().incoming, "{line}");
+            assert!(!plan.edits && plan.edit.is_none() && plan.cues.is_empty(), "{line}");
+            assert_eq!(plan.bus.as_ref(), Some(&show.busses[0]), "{line}: the first of that name");
+        }
+    }
+    let of = |line: &str| playing().check(&show, line).unwrap().bus.unwrap().id;
+    assert_eq!(of("bus 'foyer \"left\"' reset"), "b2");
+    assert_eq!(of("bus \"Foyer \\\"left\\\"\" reset"), "b2");
+    assert_eq!(of("bus 'stage/1' mute"), "b3", "which no address can name");
+    assert_eq!(of("bus 'b4' mute"), "b4");
+    let limited = |line: &str| editing().check(&show, line).unwrap().limited;
+    assert_eq!(limited("bus 'main' live volume 90"), Some(show.level_limits.max_db));
+    assert_eq!(limited("bus 'main' live volume 0"), None);
+}
+
+/// The saved level of a bus is an edit and nothing else.
+#[test]
+fn the_level_of_a_bus_is_set_in_the_show() {
+    let mut show = show();
+    show.level_limits.max_db = -10.0;
+    show.busses[0].level_db = -20.0;
+    let set = |show: &Show, line: &str| {
+        let plan = editing().check(show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        assert!(plan.edits && plan.incoming.is_empty() && plan.cues.is_empty(), "{line}");
+        let Some(Edit::BusLevel { bus, level_db }) = plan.edit else { panic!("{line}") };
+        assert_eq!(bus, "main");
+        (level_db, plan.limited, plan.changes)
+    };
+    let number = |db| Some(Given::Number(db));
+    let min = show.level_limits.min_db;
+    for (line, level, limited) in [
+        ("bus 'Main' set volume -3", -3.0, None),
+        ("bus 'Main' set volume by 2.5", -17.5, None),
+        ("bus 'Main' set volume 5", 0.0, Some(0.0)),
+        ("bus 'Main' set volume by 50", 0.0, None),
+        ("bus 'Main' set volume -inf", jq_show::SILENCE_DB, None),
+        ("bus 'Main' set volume -500", jq_show::SILENCE_DB, None),
+    ] {
+        let (db, limit, changes) = set(&show, line);
+        assert_eq!((db, limit), (level, limited), "{line}: within the limits of busses");
+        let to = if level <= min { f64::NEG_INFINITY } else { level };
+        assert_eq!((&changes[0].from, &changes[0].to), (&number(-20.0), &number(to)), "{line}");
+    }
+    show.busses[0].level_db = jq_show::SILENCE_DB;
+    let (db, _, changes) = set(&show, "bus 'Main' set volume by 10");
+    assert_eq!((db, &changes[0].from), (min + 10.0, &number(f64::NEG_INFINITY)), "from the minimum");
+    assert_eq!(playing().check(&show, "bus 'Main' set volume -3"), Err(Problem::ShowMode));
+    let present = |line: &str| {
+        let found = editing().with(&show, |scene| present(line, scene)).unwrap();
+        (found.bus.unwrap().id, found.live, found.now)
+    };
+    assert_eq!(present("bus 'main' set volume "), ("main".into(), false, number(f64::NEG_INFINITY)));
+    assert!(present("bus 'main' live volume by").1);
+}
+
+#[test]
+fn wrong_lines_about_busses_are_refused() {
+    let show = all_types();
+    let word = |word: &str| word.to_owned();
+    for (line, problem) in [
+        ("bus", Problem::Incomplete { expects: Expect::Bus }),
+        ("bus 'Main'", Problem::Incomplete { expects: Expect::Action }),
+        ("bus Main mute", Problem::Quotes { word: word("Main") }),
+        ("bus 'Main' live", Problem::Incomplete { expects: Expect::Property }),
+        ("bus 'Main' live volume", Problem::Incomplete { expects: Expect::Value(Field::Volume) }),
+        ("bus 'Main' live volume by", Problem::Incomplete { expects: Expect::Step(Field::Volume) }),
+        ("bus 'Main' live volume -3 over", Problem::Incomplete { expects: Expect::Time }),
+        ("bus 'Main' live pan 3", Problem::Value { word: word("pan"), expects: Expect::Property }),
+        (
+            "bus 'Main' live volume loud",
+            Problem::Value { word: word("loud"), expects: Expect::Value(Field::Volume) },
+        ),
+        ("bus 'Main' live volume - 3", Problem::StepSign { down: true }),
+        ("bus 'Main' live volume -3 over -1", Problem::BelowZero),
+        ("bus 'Main' live volume -3 and volume -6", Problem::AndCommands),
+        ("bus 'Main' live volume -3 over 2 and volume -6", Problem::AndCommands),
+        ("bus 'Main' set volume -3 over 2", Problem::SetOver),
+        ("bus 'Main' mute 1", Problem::Value { word: word("1"), expects: Expect::Mute }),
+        ("bus 'Main' mute togle", Problem::Unknown { word: word("togle"), similar: Some("toggle") }),
+        ("bus 'Main' mute and reset", Problem::AndCommands),
+        ("bus 'Main' reset over 3", Problem::Unexpected { word: word("over") }),
+        ("bus 'Foyr' mute", Problem::NoBus { name: word("Foyr") }),
+        ("bus 'Foyr' live volume -3", Problem::NoBus { name: word("Foyr") }),
+        ("bus 'Foyr' reset", Problem::NoBus { name: word("Foyr") }),
+        ("bus 'Foyr' set volume -3", Problem::NoBus { name: word("Foyr") }),
+        ("cue sound set bus 'Foyr'", Problem::NoBus { name: word("Foyr") }),
+        ("cue sound add bus 'Main' + 'Foyr'", Problem::NoBus { name: word("Foyr") }),
+        ("cue fade set targets bus 'Foyr'", Problem::NoBus { name: word("Foyr") }),
+        ("cue fade set targets bus-fader 'Foyr'", Problem::NoBus { name: word("Foyr") }),
+        ("cue sound set bus Main", Problem::Quotes { word: word("Main") }),
+        ("cue sound add bus 'Main' at", Problem::Incomplete { expects: Expect::SendLevel }),
+        (
+            "cue sound add bus 'Main' at loud",
+            Problem::Value { word: word("loud"), expects: Expect::SendLevel },
+        ),
+        (
+            "cue sound add bus 'Main' at 12.5",
+            Problem::Bounds { field: Field::Bus, min: jq_show::SILENCE_DB, max: BusSend::MAX_DB },
+        ),
+        ("cue sound remove bus 'Main' at -3", Problem::Unexpected { word: word("at") }),
+        ("cue sound set bus none", Problem::Quotes { word: word("none") }),
+        ("cue sound remove bus 'Main'", Problem::LastBus),
+        ("cue sound remove bus 'Main' + 'Foyer'", Problem::LastBus),
+        ("cue sound + list remove bus 'Foyer'", Problem::NotAmong { field: Field::Bus }),
+        ("cue group set bus 'Foyer'", Problem::NoneHas { field: Field::Bus }),
+        ("cue wait add bus 'Foyer'", Problem::NoneHas { field: Field::Bus }),
+        // One that fades out and stops, and those that move no level.
+        ("cue fade set targets bus-fader 'Main'", Problem::NoFader),
+        ("cue pan set targets bus-fader 'Main'", Problem::NoFader),
+        ("cue start set targets bus-fader 'Main'", Problem::NoFader),
+        ("cue goto set targets bus-fader 'Main'", Problem::NoFader),
+        ("cue start set targets bus 'Main'", Problem::CannotBe { field: Field::Targets }),
+    ] {
+        assert_eq!(with_scene().check(&show, line), Err(problem), "{line}");
+    }
+    for line in ["cue sound set bus 'Main'", "cue sound add bus 'Main'", "cue fade set targets bus 'Main'"] {
+        assert_eq!(playing().check(&show, line), Err(Problem::ShowMode), "{line}");
+    }
+}
+
+/// Cues are sent to busses, taken off them and put on others: sounds and playlists, one or several.
+#[test]
+fn cues_are_sent_to_busses() {
+    let mut show = all_types();
+    show.busses.push(Bus::new("o3", "Bar + \"Grill\""));
+    let send = |bus: &str, level_db| BusSend { bus: bus.into(), level_db };
+    let sends = |show: &Show, cue: &str| numbered(show, cue).kind.busses().unwrap().to_vec();
+    for (line, are) in [
+        ("add bus 'Foyer' at -6", vec![send("main", 0.0), send("o2", -6.0)]),
+        // Without a level one that is there keeps its own.
+        ("add bus 'Foyer'", vec![send("main", 0.0), send("o2", -6.0)]),
+        ("add bus 'Foyer' at -3 dB", vec![send("main", 0.0), send("o2", -3.0)]),
+        (
+            "add bus 'Main' at -1.5 + 'bar + \"grill\"'",
+            vec![send("main", -1.5), send("o2", -3.0), send("o3", 0.0)],
+        ),
+        ("remove bus 'main' + 'Bar + \"Grill\"'", vec![send("o2", -3.0)]),
+        ("add bus 'Main' at -inf", vec![send("o2", -3.0), send("main", jq_show::SILENCE_DB)]),
+        ("set bus 'Main'", vec![send("main", 0.0)]),
+        ("set bus 'Foyer' at 12 + 'Main'", vec![send("o2", 12.0), send("main", 0.0)]),
+        ("set bus 'Foyer' + 'foyer' at -900", vec![send("o2", jq_show::SILENCE_DB)]),
+        ("set bus 'Main' and volume -3", vec![send("main", 0.0)]),
+    ] {
+        let plan = done(&mut show, &format!("cue sound + list + wait {line}")).unwrap();
+        assert!(plan.changes[0].skipped == [numbered(&show, "wait").id], "{line}");
+        for cue in ["sound", "list"] {
+            assert_eq!(sends(&show, cue), are, "{line}");
+        }
+    }
+    // Of several cues none loses its last one: it is left out.
+    done(&mut show, "cue sound add bus 'Foyer'").unwrap();
+    let plan = done(&mut show, "cue sound + list remove bus 'Main'").unwrap();
+    assert_eq!(plan.changes[0].skipped, [numbered(&show, "list").id]);
+    assert_eq!(
+        (sends(&show, "sound"), sends(&show, "list")),
+        (vec![send("o2", 0.0)], vec![send("main", 0.0)])
+    );
+}
+
+/// What the busses of a cue are is offered as it is typed, and means the same.
+#[test]
+fn the_busses_of_a_cue_are_typed_as_they_are_read() {
+    let mut show = all_types();
+    let edit = editing();
+    assert_eq!(edit.next(&show, "cue sound set bus "), ["\"Main\"", "\"Foyer\""], "the one it has once");
+    done(&mut show, "cue sound set bus 'Main' at -4.25 + 'Foyer' at -inf").unwrap();
+    let typed = "\"Main\" at -4.25 + \"Foyer\" at -inf";
+    assert_eq!(edit.next(&show, "cue sound set bus "), ["\"Main\"", "\"Foyer\"", typed]);
+    let before = numbered(&show, "sound").clone();
+    done(&mut show, &format!("cue sound set bus {typed}")).unwrap();
+    assert_eq!(numbered(&show, "sound"), &before);
+    for (line, words) in [
+        ("cue sound add bus ", &["\"Main\"", "\"Foyer\""][..]),
+        ("cue sound remove bus ", &["\"Main\"", "\"Foyer\""]),
+        ("cue sound set bus \"fo", &["\"Foyer\""]),
+        ("cue sound set bus 'Main' ", &["at", "+", "and"]),
+        ("cue sound remove bus 'Main' ", &["+", "and"]),
+        ("cue sound set bus 'Main' + ", &["\"Main\"", "\"Foyer\""]),
+        ("cue sound set bus 'Main' at ", &["-inf"]),
+        ("bus ", &["\"Main\"", "\"Foyer\""]),
+        ("bus \"m", &["\"Main\""]),
+        ("bus 'Main' ", &["live", "mute", "reset", "set"]),
+        ("bus 'Main' live ", &["volume"]),
+        ("bus 'Main' live volume ", &["by", "-inf"]),
+        ("bus 'Main' live volume 5 ", &["over"]),
+        ("bus 'Main' set volume 5 ", &[]),
+        ("bus 'Main' mute ", &["on", "off", "toggle"]),
+        ("cue sound set others-scope ", &["all", "bus", "board"]),
+        ("cue fade set targets b", &["bus"]),
+        ("cue fade set action fade-to and targets b", &["bus", "bus-fader"]),
+        ("cue pan set targets bus", &["bus"]),
+        ("cue start set targets b", &[]),
+        ("cue goto set targets b", &[]),
+        ("cue fade set targets bus-fader ", &["\"Main\"", "\"Foyer\""]),
+        ("settings b", &["busses"]),
+    ] {
+        assert_eq!(edit.next(&show, line), *words, "{line}");
+    }
+    // Not where the names would mean others.
+    show.busses.push(Bus::new("o3", "foyer"));
+    *show.cue_mut(before.id).unwrap().kind.busses_mut().unwrap() =
+        vec![BusSend::new("o3"), BusSend::new("main")];
+    assert_eq!(edit.next(&show, "cue sound set bus ").len(), 3, "the names only");
+    *show.cue_mut(before.id).unwrap().kind.busses_mut().unwrap() = vec![BusSend::new("gone")];
+    assert_eq!(edit.next(&show, "cue sound set bus ").len(), 3);
+}
+
+/// Whoever types the old word is offered the new one.
+#[test]
+fn output_is_called_bus_now() {
+    for (line, offered) in [
+        ("cue 1 set output \"Main\"", &["cue 1 set bus \"Main\""][..]),
+        ("cue 1 set output Main", &["cue 1 set bus \"Main\""]),
+        ("cue 1 output 'Main'", &["cue 1 set bus 'Main'"]),
+        ("set OUTPUT 'Main' and volume -3", &["set bus 'Main' and volume -3"]),
+        ("cue 1 set volume -3 and output 'Main'", &["cue 1 set volume -3 and bus 'Main'"]),
+        ("cue 4 set targets output \"Main\"", &["cue 4 set targets bus \"Main\""]),
+        ("cue 4 set targets output Great hall", &["cue 4 set targets bus \"Great hall\""]),
+        ("cue 4 targets output 'Main'", &["cue 4 set targets bus 'Main'"]),
+        ("cue 1 set others-scope output", &["cue 1 set others-scope bus"]),
+        ("settings outputs open", &["settings busses open"]),
+        ("settings outputs", &["settings busses open"]),
+        ("help output", &["help bus"]),
+        // Not in a text.
+        ("cue 1 set title output level", &["cue 1 set title \"output level\""]),
+        ("cue 1 set title Rain and output", &["cue 1 set title \"Rain and output\""]),
+        // Quotes and other words.
+        ("bus Main mute", &["bus \"Main\" mute"]),
+        ("bus Great hall live volume -6 over 2", &["bus \"Great hall\" live volume -6 over 2"]),
+        ("bus 'Main' unmute", &["bus 'Main' mute off"]),
+        ("bus 'Main' volume -6", &["bus 'Main' set volume -6"]),
+        ("bus 'Main' volume -6 2", &["bus 'Main' live volume -6 over 2"]),
+        ("bus 'Main' live volume - 3", &["bus 'Main' live volume by -3"]),
+        ("bus 'Main' set volume -6 over 2", &["bus 'Main' live volume -6 over 2"]),
+        ("cue 1 add bus Foyer at -6", &["cue 1 add bus \"Foyer\" at -6"]),
+        ("cue 1 set bus Main + Foyer at -6", &["cue 1 set bus \"Main\" + \"Foyer\" at -6"]),
+        ("cue 1 bus Foyer", &["cue 1 set bus \"Foyer\""]),
+        ("cue 1 remove bus Foyer", &["cue 1 remove bus \"Foyer\""]),
+        ("cue 4 set targets bus-fader Main", &["cue 4 set targets bus-fader \"Main\""]),
+        ("bus", &[]),
+        ("bus 'Main'", &[]),
+        ("cue 1 set bus", &[]),
+        ("cue 1 set output", &[]),
+    ] {
+        assert_eq!(corrections(line), *offered, "{line}");
+        assert!(offered.iter().all(|line| matches!(parse(line), Some(Ok(_)))), "{line}");
+    }
+}
+
 /// The lines of the design: the key of each command and how it is typed.
 const LINES: &[(&str, &str)] = &[
     ("go", "go"),
@@ -234,6 +505,16 @@ const LINES: &[(&str, &str)] = &[
     ("stopwatch.stop", "stopwatch \"Act 1\" stop"),
     ("stopwatch.reset", "stopwatch \"Act 1\" reset"),
     ("stopwatch.restart", "stopwatch \"Act 1\" restart"),
+    ("bus.live", "bus \"Main\" live volume -6 over 2"),
+    ("bus.live", "bus \"Main\" live volume by -3"),
+    ("bus.mute", "bus \"Main\" mute on"),
+    ("bus.mute", "bus \"Main\" mute off"),
+    ("bus.mute", "bus \"Main\" mute toggle"),
+    ("bus.reset", "bus \"Main\" reset"),
+    ("bus.set", "bus \"Main\" set volume -3"),
+    ("cue.set", "cue 1 set bus \"Main\""),
+    ("cue.add", "cue 1 add bus \"Foyer\" at -6"),
+    ("cue.remove", "cue 1 remove bus \"Foyer\""),
     ("board.fade", "board fade"),
     ("board.stop", "board stop"),
     ("page.open", "page 2 open"),
@@ -262,7 +543,8 @@ const LINES: &[(&str, &str)] = &[
     ("cue.remove", "cue 1 remove vamps 10 thru 20"),
     ("cue.add", "cue 4 add targets cue 6"),
     ("cue.set", "cue 4 set targets previous"),
-    ("cue.set", "cue 4 set targets output \"Main\""),
+    ("cue.set", "cue 4 set targets bus \"Main\""),
+    ("cue.set", "cue 4 set targets bus-fader \"Main\""),
     ("cue.set", "cue 9 set jump to 1:30"),
     ("cue.set", "cue 9 set jump by -5"),
     ("cue.set", "cue 1 set follow start by 2.5"),
@@ -335,7 +617,7 @@ const LINES: &[(&str, &str)] = &[
     ("groups.close", "groups close"),
     ("fullscreen", "fullscreen toggle"),
     ("settings.open", "settings open"),
-    ("settings.outputs", "settings outputs open"),
+    ("settings.busses", "settings busses open"),
     ("settings.devices", "settings devices open"),
     ("settings.stopwatches", "settings stopwatches open"),
     ("find", "find"),
@@ -362,7 +644,7 @@ const VALUES: &[&str] = &[
     "transpose -2",
     "preserve-pitch on",
     "normalized on",
-    "output \"Main\"",
+    "bus \"Main\" + \"Foyer\" at -6",
     "start-point 1:30",
     "start-fade file",
     "start-fade-time none",
@@ -386,7 +668,7 @@ const VALUES: &[&str] = &[
     "others duck",
     "others-fade 2",
     "others-reduction -12",
-    "others-scope output",
+    "others-scope bus",
     "others-curve db s-curve",
     "type pan",
     "targets cue 5 + 6",
@@ -506,7 +788,8 @@ fn what_is_wrong_is_said_where_it_is() {
     missing("cue 1 set vamps 10", Expect::Action);
     missing("cue 1 fade over", Expect::Time);
     missing("cue 1 jump to mark", Expect::Mark);
-    missing("cue 4 set targets output", Expect::Output);
+    missing("cue 4 set targets bus", Expect::Bus);
+    missing("cue 4 set targets bus-fader", Expect::Bus);
     missing("cue 8 item", Expect::Item);
     missing("stopwatch", Expect::Watch);
     missing("goto cue", Expect::Cue);
@@ -612,7 +895,7 @@ fn wrong_lines_are_corrected() {
         ("cue 1 set title Heavy rain", &["cue 1 set title \"Heavy rain\""]),
         ("cue 1 name Heavy rain", &["cue 1 set title \"Heavy rain\""]),
         ("cue 1 notes Heavy rain", &["cue 1 set notes \"Heavy rain\""]),
-        ("cue 1 set output Main", &["cue 1 set output \"Main\""]),
+        ("cue 1 set bus Main", &["cue 1 set bus \"Main\""]),
         ("cue selected stop", &["selected stop"]),
         ("cue 1 set volume 5 and set pan -10", &["cue 1 set volume 5 and pan -10"]),
         ("cue 1-3 stop", &["cue 1 thru 3 stop"]),
@@ -636,7 +919,7 @@ fn wrong_lines_are_corrected() {
         ("cue 1 startat 5", &["cue 1 start at 5"]),
         ("cue 1 position 1:30", &["cue 1 jump to 1:30"]),
         ("fullscreen", &["fullscreen toggle"]),
-        ("settings outputs", &["settings outputs open"]),
+        ("settings busses", &["settings busses open"]),
         ("panel inspector", &["panel inspector open", "panel inspector toggle"]),
     ];
     for (line, offered) in cases {
@@ -1027,6 +1310,9 @@ fn properties_are_set_and_read_back() {
     let mut show = all_types();
     let word = Given::Word;
     let named = |id: &str, name: &str| Given::Named { id: id.into(), name: name.into() };
+    let fader = Given::Fader { id: "o2".into(), name: "Foyer".into() };
+    let send = |id: &str, name: &str, db| SendTo { id: id.into(), name: name.into(), level_db: Some(db) };
+    let sends = |foyer: f64| Given::Sends(vec![send("main", "Main", 0.0), send("o2", "Foyer", foyer)]);
     let text = |text: &str| Given::Text(text.into());
     let texts = |texts: &[&str]| Given::Texts(texts.iter().map(|text| (*text).to_owned()).collect());
     let number = Given::Number;
@@ -1117,7 +1403,11 @@ fn properties_are_set_and_read_back() {
         ("sound", "set others-fade by 0.5", F::OthersFade, number(show.others.fade + 0.5)),
         ("sound", "set others-scope board", F::OthersScope, word("board")),
         ("sound", "set others default", F::Others, word("default")),
-        ("sound", "set output 'foyer'", F::Output, named("o2", "Foyer")),
+        ("sound", "set bus 'foyer'", F::Bus, Given::Sends(vec![send("o2", "Foyer", 0.0)])),
+        ("list", "add bus 'foyer' at -6", F::Bus, sends(-6.0)),
+        ("list", "remove bus 'Main'", F::Bus, Given::Sends(vec![send("o2", "Foyer", -6.0)])),
+        ("list", "set bus 'Main' + 'foyer' at 3", F::Bus, sends(3.0)),
+        ("sound", "set others-scope bus", F::OthersScope, word("bus")),
         ("sound", "set start-point 10", F::StartPoint, number(10.0)),
         ("sound", "set start-point by -12", F::StartPoint, number(0.0)),
         ("sound", "set end-point 1:00", F::EndPoint, number(60.0)),
@@ -1169,7 +1459,10 @@ fn properties_are_set_and_read_back() {
         ("fade", "set duration 3", F::Duration, number(3.0)),
         ("fade", "set duration none", F::Duration, word("none")),
         ("fade", "set targets all", F::Targets, word("all")),
-        ("fade", "set targets output 'Foyer'", F::Targets, named("o2", "Foyer")),
+        ("fade", "set targets bus 'Foyer'", F::Targets, named("o2", "Foyer")),
+        ("fade", "set volume -6 and targets bus-fader 'foyer'", F::Targets, fader.clone()),
+        ("fade", "set action fade-by", F::Targets, fader),
+        ("fade", "set action fade-out", F::Targets, named("o2", "Foyer")),
         ("fade", "set targets cue sound + list", F::Targets, two.clone()),
         ("fade", "remove targets cue list", F::Targets, one),
         ("fade", "add targets cue list", F::Targets, two),
@@ -1240,27 +1533,7 @@ fn properties_are_set_and_read_back() {
     }
 }
 
-/// A cue on several busses, or on one at another level, has no name for them; set to one, it goes only there, at 0 dB.
-#[test]
-fn an_output_is_the_only_bus_at_0_db() {
-    let mut show = all_types();
-    let id = numbered(&show, "sound").id;
-    let foyer = |level_db| BusSend { bus: "o2".into(), level_db };
-    let named = Given::Named { id: "o2".into(), name: "Foyer".into() };
-    for (sends, is) in [
-        (vec![foyer(0.0)], named.clone()),
-        (vec![foyer(-3.0)], Given::Unset),
-        (vec![foyer(0.0), BusSend::new("main")], Given::Unset),
-    ] {
-        *show.cue_mut(id).unwrap().kind.busses_mut().unwrap() = sends.clone();
-        assert_eq!(now(Field::Output, numbered(&show, "sound"), &show), Some(is));
-        assert_eq!(numbered(&show, "sound").kind.busses().unwrap(), sends, "only read");
-        done(&mut show, "cue sound set output 'foyer'").unwrap();
-        assert_eq!(numbered(&show, "sound").kind.busses().unwrap(), [foyer(0.0)]);
-    }
-}
-
-/// No word stands for the fader of a bus yet: it is read as nothing, not as the cues on the bus, and can be replaced.
+/// The fader of a bus is told apart from the cues on it, and has the limits of busses.
 #[test]
 fn a_cue_that_fades_a_bus_can_be_read_and_set() {
     let mut show = all_types();
@@ -1269,14 +1542,20 @@ fn a_cue_that_fades_a_bus_can_be_read_and_set() {
     let CueKind::Volume(volume) = &mut show.cue_mut(id).unwrap().kind else { panic!() };
     volume.set_action(jq_show::VolumeAction::FadeTo);
     (volume.volume_db, volume.targets) = (Some(-20.0), Targets::BusFader { bus_fader: "o2".into() });
-    for field in Field::all() {
-        let is = now(field, numbered(&show, "fade"), &show);
-        assert!(field != Field::Targets || is == Some(Given::Unset), "{field:?}: {is:?}");
-    }
+    let is = Given::Fader { id: "o2".into(), name: "Foyer".into() };
+    assert_eq!(now(Field::Targets, numbered(&show, "fade"), &show), Some(is));
     // The limits are those of busses, not of cues.
     done(&mut show, "cue fade set volume -3").unwrap();
     assert_eq!(numbered(&show, "fade").levels()[0].1, -3.0);
     assert_eq!(numbered(&show, "fade").kind.targets().and_then(Targets::bus), Some("o2"));
+    let limited = |line: &str| with_scene().check(&show, line).unwrap().limited;
+    assert_eq!(limited("cue fade set volume -3"), None);
+    assert_eq!(limited("cue fade set volume 5"), Some(0.0));
+    assert_eq!(limited("cue sound set volume -3"), Some(-10.0));
+    assert_eq!(limited("cue fade set targets all and volume -3"), Some(-10.0), "as the line leaves it");
+    assert_eq!(limited("cue fade set targets bus-fader 'Main' and volume -3"), None);
+    // A target like any other for what adds cues to some.
+    assert_eq!(with_scene().check(&show, "cue fade add targets cue sound"), Err(Problem::NoTarget));
     done(&mut show, "cue fade set targets all").unwrap();
     assert!(matches!(numbered(&show, "fade").kind.targets(), Some(Targets::All(_))));
 }
@@ -1460,7 +1739,7 @@ fn properties_that_do_not_fit_are_refused() {
     assert_eq!(wrong("cue osc set messages 'note 1 60'"), Problem::NoMessage);
     assert_eq!(wrong("cue midi add messages 'note 17 60'"), Problem::NoMessage);
     assert_eq!(wrong("cue sound remove marks 5"), Problem::NotAmong { field: Field::Marks });
-    assert_eq!(wrong("cue sound set output 'bar'"), Problem::NoOutput { name: "bar".into() });
+    assert_eq!(wrong("cue sound set bus 'bar'"), Problem::NoBus { name: "bar".into() });
     assert_eq!(wrong("cue osc set device 'bar'"), Problem::NoDevice { name: "bar".into() });
     assert_eq!(wrong("cue b set volume 1"), Problem::OnBoard, "not those of the soundboard");
 }

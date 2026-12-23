@@ -157,6 +157,7 @@ cues.
 | `cue 1 live volume -6 over 3`, `cue 1 reset over 3` | Change only how it plays now (`volume`, `pan`, `rate`, `transpose`); back to its own |
 | `stop-all`, `fade-all over 3`, `pause-all`, `resume-all`, `toggle-pause-all`, `panic`, `oops` | The whole show |
 | `goto next`, `previous`, `next-scene`, `previous-scene`, `running`, `cue 12` | Move the playhead |
+| `bus "Main" live volume -6 over 2`, `live volume by -3`, `bus "Main" mute`, `mute off`, `mute toggle`, `bus "Main" reset` | Move a bus's fader and mute it, only as it plays now; back to its saved level and not muted |
 | `stopwatch "Act 1" start`, `board fade`, `board stop`, `page 2 open`, `page next open`, `preview stop` | Stopwatches, soundboard, preview |
 
 **Editing** (in edit mode; each line is one step to undo)
@@ -166,7 +167,9 @@ cues.
 | `cue 1 set volume -6`, `set volume by -3`, `cue 1 set title "Heavy rain" and color #336699` | Set properties; `and` joins several, all or nothing |
 | `cue 1 flag`, `flag "check level"`, `flag off`, `flag toggle` | Flag a cue, also with a note, or take the flag away (also in show mode) |
 | `cue 1 thru 3 armed off`, `armed`, `armed toggle` | Disarm cues, so the show passes over them, and arm them again |
-| `cue 1 add marks 12.5`, `cue 4 remove targets cue 6` | Add to or take out of `marks`, `vamps`, `targets`, `messages` |
+| `cue 1 add marks 12.5`, `cue 4 remove targets cue 6` | Add to or take out of `marks`, `vamps`, `bus`, `targets`, `messages` |
+| `cue 1 set bus "Main"`, `cue 1 add bus "Foyer" at -6`, `cue 1 remove bus "Foyer"` | Send cues to a bus instead of those they are on, to one more at a level, or no longer to one (a cue stays on at least one) |
+| `bus "Main" set volume -3` | The saved level of a bus |
 | `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
 | `insert wait after cue 5`, `insert sound`, `insert library` | New cues |
 | `cue 1 copy`, `cut`, `replace`, `swap`, `paste`, `paste linked after cue 1` | Clipboard |
@@ -181,7 +184,7 @@ cues.
 | `cue 1 thru 5 select`, `cue * select`, `deselect`, `select targets`, `open waveform`, `find` | Selection and cue list |
 | `show save`, `save-as`, `new`, `open`, `close`, `reset`, `revert` | The show |
 | `show set mode show`, `mode edit`, `mode toggle`, `locked on` | Show mode and its lock |
-| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings outputs open` | Panels and dialogs |
+| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings busses open` | Panels and dialogs |
 | `clear` | Empty the list of commands done, and what ↑ brings back |
 
 - `set` writes the show and never only plays, so only in edit mode. `live` never changes the show and works in both
@@ -197,7 +200,7 @@ cues.
     `follow start|end|start by 2.5|end by -3|fade-in|fade-out|loop-exit|on|off`, `repeat`, `midi "note 1 60"` (also `cc`,
     `program`), `hotkey none`
   - sounds, playlists and groups: `volume`, `pan` (-100 to 100, `left`, `center`, `right`), `rate`, `transpose`,
-    `preserve-pitch`, `normalized`, `output "Main"`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`,
+    `preserve-pitch`, `normalized`, `bus "Main" + "Foyer" at -6`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`,
     `fade-in-curve`, `fade-out-curve`, `curve` (both; also of volume, pan and rate cues): `fader|db|amplitude` and
     `linear|s-curve|ease-in|ease-out`, or a stored curve `"Slow burn"`,
     `loop 3|forever|off`, `loop-gap`, `vamps 10 thru 20 + 1:00 thru 1:15`, `marks 4 + 8.5`,
@@ -205,7 +208,8 @@ cues.
     marks, vamps, start and end move with their material as in the waveform; `none` plays the file as it is, from
     where the cue began to where it ended), `gap`, `shuffle`, `second-trigger`, `release-trigger`, `keep-loaded`,
     `others`, `others-fade`, `others-curve`, `others-reduction`, `others-scope`
-  - control cues: `type`, `targets previous|all|output "Main"|cue 5 + 6`, `action` (volume:
+  - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|cue 5 + 6` (`bus`: the cues on it;
+    `bus-fader`: its fader, only for volume cues that `fade-to` or `fade-by`), `action` (volume:
     `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `duration`, `jump to 1:30`,
     `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`; a start cue: `start-point` (where it starts its
     targets), `start-fade here|file` (they fade in there, or as their file has it), `start-fade-time` (`none`: their own)
@@ -242,6 +246,9 @@ cues.
   | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
   | `/cue/{no}/loadAt s`, `/cue/{no}/startAt s`, `/loadAt s`, `/startAt s` | Load a cue of the main list (without a number: the one at the playhead) as if its GO had been that many seconds ago, held paused until its next GO, or start it so at once |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
+  | `/bus/{name}/volume dB [s]`, `/bus/{name}/volume/+ step [s]`, `/bus/{name}/volume/- step [s]` | Move a bus's fader, only as it plays now, also over that many seconds; `-inf` is silence |
+  | `/bus/{name}/mute 1` or `0`, `/bus/{name}/mute/toggle` | Mute a bus or open it again |
+  | `/bus/{name}/reset` | Bring a bus back to its saved level, not muted |
   | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |
   | `/board/fade`, `/board/stop` | Fade or stop what the soundboard plays |
   | `/board/page/next`, `/board/page/previous`, `/board/page/{page}` | Turn the program's soundboard page |

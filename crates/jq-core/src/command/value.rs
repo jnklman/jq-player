@@ -1,10 +1,11 @@
 //! How the values of properties are typed: each kind ([`Kind`]) one way everywhere.
 
-use jq_show::{FadeDomain, FadeShape, Material};
+use jq_show::{BusSend, FadeDomain, FadeShape, Material, SILENCE_DB};
 
+use super::complete::quoted;
 use super::parse::{Read, Reader, Typed, Want};
 use super::setting::{
-    DOMAINS, Field, Given, ITEM_GAINS, Kind, Leap, SHAPES, Setting, Verb, both_ways, midi_trigger,
+    DOMAINS, Field, Given, ITEM_GAINS, Kind, Leap, SHAPES, SendTo, Setting, Verb, both_ways, midi_trigger,
 };
 use super::{Expect, MAX_SECS, Problem, switched};
 
@@ -119,11 +120,16 @@ impl Reader<'_> {
             let to = self.value(field, verb)?;
             typed.open = None;
             typed.settings.push(Setting { field, to });
-            if !self.and()? {
+            // Nothing can be joined to the one property of a bus.
+            if matches!(verb, Verb::BusLive | Verb::BusSet) || !self.and()? {
                 break;
             }
         }
-        if verb != Verb::Live && self.is("over") { self.wrong(Problem::SetOver) } else { Ok(()) }
+        if !matches!(verb, Verb::Live | Verb::BusLive) && self.is("over") {
+            self.wrong(Problem::SetOver)
+        } else {
+            Ok(())
+        }
     }
 
     /// What becomes of `field` in its own command: one of the words for a switch, for the flag also a note, which puts it
@@ -152,7 +158,10 @@ impl Reader<'_> {
 
     fn value(&mut self, field: Field, verb: Verb) -> Read<Given> {
         let kind = field.kind();
-        self.want(Want::Value(Expect::Value(field)));
+        // What is added or taken out is not made from what is there.
+        if kind != Kind::Sends || verb == Verb::Set {
+            self.want(Want::Value(Expect::Value(field)));
+        }
         let empties = match verb {
             Verb::Set => field.empties(),
             // As the playlist has it.
@@ -231,6 +240,7 @@ impl Reader<'_> {
             }
             Kind::Texts => self.several(|reader| reader.quoted(Expect::Value(field))).map(Given::Texts),
             Kind::Name => self.quoted(Expect::Value(field)).map(Given::Name),
+            Kind::Sends => self.sends(field, verb).map(Given::Sends),
             Kind::Curve => self.curve(field),
             Kind::Color => match self.plain().and_then(color) {
                 Some(color) => {
@@ -264,6 +274,38 @@ impl Reader<'_> {
                 })
             }
         }
+    }
+
+    /// `"Main" + "Foyer" at -6`.
+    fn sends(&mut self, field: Field, verb: Verb) -> Read<Vec<SendTo>> {
+        let first = if verb == Verb::Set { Expect::Value(field) } else { Expect::Bus };
+        let mut found = vec![self.send(field, verb, first)?];
+        while self.word("+", "plus") {
+            found.push(self.send(field, verb, Expect::Bus)?);
+        }
+        Ok(found)
+    }
+
+    /// A bus's name and, unless it is taken away, at which level the cue goes there.
+    fn send(&mut self, field: Field, verb: Verb, expects: Expect) -> Read<SendTo> {
+        let name = self.quoted(expects)?;
+        let mut send = SendTo { id: String::new(), name, level_db: None };
+        if verb == Verb::Remove || !self.word("at", "at.level") {
+            return Ok(send);
+        }
+        self.want(Want::Value(Expect::SendLevel));
+        if self.choice(field, "-inf") {
+            send.level_db = Some(SILENCE_DB);
+            return Ok(send);
+        }
+        let start = self.at;
+        let Some((db, _)) = self.amount(Kind::Decibels.units(), number) else { return self.fail() };
+        if db > BusSend::MAX_DB {
+            self.at = start;
+            return self.wrong(Problem::Bounds { field, min: SILENCE_DB, max: BusSend::MAX_DB });
+        }
+        send.level_db = Some(db.max(SILENCE_DB));
+        Ok(send)
     }
 
     /// `db ease-in`; either alone will do. Or the name of a library's curve.
@@ -379,8 +421,11 @@ impl Reader<'_> {
                 return Ok(Given::Word(word));
             }
         }
-        if self.choice(field, "output") {
-            return self.quoted(Expect::Output).map(Given::Name);
+        if self.choice(field, "bus") {
+            return self.quoted(Expect::Bus).map(Given::Name);
+        }
+        if self.choice(field, "bus-fader") {
+            return self.quoted(Expect::Bus).map(Given::FaderName);
         }
         self.pick(false, false).map(Given::Picked)
     }
@@ -449,6 +494,16 @@ pub(super) fn parts_typed(parts: &[Material]) -> String {
         Material::File { from, to, times, .. } => format!("{} thru {} x{times}", secs(from), secs(to)),
     };
     parts.iter().map(part).collect::<Vec<_>>().join(" + ")
+}
+
+/// Where a cue goes as it is typed: `"Main" + "Foyer" at -6`.
+pub(super) fn sends_typed(sends: &[SendTo]) -> String {
+    let send = |send: &SendTo| match send.level_db {
+        None | Some(0.0) => quoted(&send.name),
+        Some(db) if db <= SILENCE_DB => format!("{} at -inf", quoted(&send.name)),
+        Some(db) => format!("{} at {db}", quoted(&send.name)),
+    };
+    sends.iter().map(send).collect::<Vec<_>>().join(" + ")
 }
 
 /// Nothing in quotes is nothing.

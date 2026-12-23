@@ -1,12 +1,16 @@
 //! The command line's texts: what a line would do or did, what is wrong with it and what can be typed. The commands'
 //! own words are the same in every language, as the OSC addresses they stand for are.
 
+use jq_core::BusState;
 use jq_core::command::{
     About, Change, DOMAINS, Done, Edit, Expect, Field, Given, Kind, Leap, Meaning, ModeStep, Piece, Plan,
-    Present, Problem, SHAPES, Ui, help,
+    Present, Problem, SHAPES, SendTo, Ui, help,
 };
 use jq_core::keys::ControlAction;
-use jq_show::{Cue, CueId, FadeCurve, FadeDomain, Material, RATE_MAX, RATE_MIN, SILENCE_DB, TRANSPOSE_MAX};
+use jq_show::{
+    Bus, Cue, CueId, FadeCurve, FadeDomain, LevelLimits, Material, RATE_MAX, RATE_MIN, SILENCE_DB,
+    TRANSPOSE_MAX,
+};
 
 use crate::control::pan_label;
 use crate::cue::{others_label, rate_label, transpose_label};
@@ -43,6 +47,8 @@ pub struct Before {
     names: Vec<(CueId, String, String)>,
     /// What each property was while it played, for a command that changes only that; `None` where the cues differ.
     live: Vec<Option<Given>>,
+    /// The command's bus was muted.
+    muted: bool,
 }
 
 impl Before {
@@ -67,11 +73,14 @@ impl Before {
         let name = |id| show.cue(id).map(|cue: &Cue| (id, cue.number.clone(), cue.title.clone()));
         let live = match plan.edit {
             None => {
-                plan.changes.iter().map(|change| playing(change.setting.field, &plan.cues, state)).collect()
+                let live =
+                    |change: &Change| playing(change.setting.field, &plan.cues, plan.bus.as_ref(), state);
+                plan.changes.iter().map(live).collect()
             }
             Some(_) => Vec::new(),
         };
-        Self { names: ids.into_iter().filter_map(name).collect(), live }
+        let muted = plan.bus.as_ref().and_then(|bus| bus_state(bus, state)).is_some_and(|bus| bus.muted);
+        Self { names: ids.into_iter().filter_map(name).collect(), live, muted }
     }
 
     /// A cue's number and title, `show` having those that were not there before.
@@ -84,8 +93,16 @@ impl Before {
     }
 }
 
-/// What `field` is now where `cues` play; `None` where they differ, or one of them does not sound by itself.
-fn playing(field: Field, cues: &[CueId], state: &RunState) -> Option<Given> {
+fn bus_state<'a>(bus: &Bus, state: &'a RunState) -> Option<&'a BusState> {
+    state.busses.iter().find(|other| other.id == bus.id)
+}
+
+/// What `field` is now where `cues` play, or on `bus`; `None` where the cues differ, or one of them does not sound by
+/// itself.
+fn playing(field: Field, cues: &[CueId], bus: Option<&Bus>, state: &RunState) -> Option<Given> {
+    if let Some(bus) = bus {
+        return bus_state(bus, state).map(|bus| Given::Number(bus.level_db));
+    }
     let value = |id: &CueId| {
         let active = state.active.iter().find(|active| active.cue == *id)?;
         Some(match field {
@@ -143,6 +160,10 @@ fn cues_text(ids: &[CueId], before: &Before, show: &ShowModel) -> String {
     }
 }
 
+fn bus_text(bus: &Bus) -> String {
+    t!("mixer.name", bus = bus.name)
+}
+
 /// The items of a playlist by number; `None` without any.
 fn items_text(items: &[usize]) -> Option<String> {
     let numbers = items.iter().map(|item| (item + 1).to_string()).collect::<Vec<_>>().join(", ");
@@ -176,7 +197,7 @@ fn step_secs(secs: f64) -> String {
 /// A number `field` is, with its unit.
 fn value_text(field: Field, value: f64) -> String {
     unbroken(match field.kind() {
-        Kind::Decibels => db(Some(value).filter(|value| *value > SILENCE_DB)),
+        Kind::Decibels | Kind::Sends => db(Some(value).filter(|value| *value > SILENCE_DB)),
         Kind::Pan => pan_label(value / 100.0),
         Kind::Percent => rate_label(value),
         Kind::Semitones => transpose_label(value),
@@ -223,7 +244,7 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Others, "fade") => others_label(jq_show::OthersAction::FadeOut),
         (F::Others, "duck") => others_label(jq_show::OthersAction::Duck),
         (F::OthersScope, "all") => t!("options.others_scope.all"),
-        (F::OthersScope, "output") => t!("options.others_scope.bus"),
+        (F::OthersScope, "bus") => t!("options.others_scope.bus"),
         (F::OthersScope, "board") => t!("options.others_scope.board"),
         (F::StartFade, "here") => t!("effect.start_fade.here"),
         (F::StartFade, "file") => t!("effect.start_fade.file"),
@@ -231,7 +252,8 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Shuffle, "pass") => t!("options.shuffle.per_pass"),
         (F::Targets, "previous") => t!("target_mode.previous"),
         (F::Targets, "all") => t!("target_mode.all"),
-        (F::Targets, "output") => t!("target_mode.bus"),
+        (F::Targets, "bus") => t!("target_mode.bus"),
+        (F::Targets, "bus-fader") => t!("target_mode.bus_fader"),
         (F::Action, "fade-out") => t!("options.volume_action.fade_out"),
         (F::Action, "fade-to") => t!("options.volume_action.fade_to"),
         (F::Action, "fade-by") => t!("options.volume_action.fade_by"),
@@ -262,7 +284,7 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Type, "exit-loop") => t!("control.exit_loop"),
         (F::Type, "reset") => t!("control.reset"),
         (F::Type, "stopwatch") => t!("control.stopwatch"),
-        (F::Volume, "-inf") | (F::Parts, "silence") => t!("command.choice.silence"),
+        (F::Volume | F::Bus, "-inf") | (F::Parts, "silence") => t!("command.choice.silence"),
         (F::Parts, "x") => t!("command.choice.times"),
         (F::Pan, "left") => t!("command.choice.left"),
         (F::Pan, "center") => t!("command.choice.center"),
@@ -300,6 +322,15 @@ fn leap_text(leap: Leap) -> String {
     }
 }
 
+/// A bus a cue goes to, and its level there unless that is 0 dB or not said.
+fn send_text(send: &SendTo) -> String {
+    let name = t!("cue.quoted", title = send.name);
+    match send.level_db.filter(|level| *level != 0.0) {
+        Some(level) => t!("command.send", bus = name, level = value_text(Field::Bus, level)),
+        None => name,
+    }
+}
+
 /// What `field` is or is set to; `None` where there is nothing to say ([`Given::Unset`]).
 fn given_text(field: Field, given: &Given, before: &Before, show: &ShowModel) -> Option<String> {
     let quoted = |text: &str| t!("cue.quoted", title = text);
@@ -330,7 +361,12 @@ fn given_text(field: Field, given: &Given, before: &Before, show: &ShowModel) ->
             let domain = domain.unwrap_or(FadeDomain::Amplitude);
             curve_text(&FadeCurve { domain, shape: shape.clone(), preset: preset.clone() }, level)
         }
+        Given::Name(name) | Given::Named { name, .. } if field == Field::Targets => {
+            t!("command.targets.bus", bus = name)
+        }
         Given::Name(name) | Given::Named { name, .. } => quoted(name),
+        Given::FaderName(name) | Given::Fader { name, .. } => t!("command.targets.bus_fader", bus = name),
+        Given::Sends(sends) => list(sends.iter().map(send_text).collect()),
         Given::Cues(cues) => cues_text(cues, before, show),
         Given::Among { add, those } => {
             let sign = if *add { "+" } else { "\u{2212}" };
@@ -340,9 +376,8 @@ fn given_text(field: Field, given: &Given, before: &Before, show: &ShowModel) ->
     })
 }
 
-/// What a step or a value of what plays comes to from `from`, within what it can be.
-fn reached(field: Field, from: f64, to: &Given, show: &ShowModel) -> Option<f64> {
-    let limits = show.view.show.level_limits;
+/// What a step or a value of what plays comes to from `from`, within what it can be: levels within `limits`.
+fn reached(field: Field, from: f64, to: &Given, limits: LevelLimits) -> Option<f64> {
     let to = match to {
         Given::Number(to) => *to,
         Given::Step(step) if field == Field::Volume => from.max(limits.min_db) + step,
@@ -360,14 +395,20 @@ fn reached(field: Field, from: f64, to: &Given, show: &ShowModel) -> Option<f64>
 }
 
 /// "Level −8.0 dB → +5.0 dB", or where the cues differ "Level to +5.0 dB" and "Level by +3.0 dB". `live`: what it is
-/// while it plays, if that is changed.
-fn change_text(change: &Change, live: Option<&Given>, before: &Before, show: &ShowModel) -> String {
+/// while it plays, if that is changed, which goes within `limits`.
+fn change_text(
+    change: &Change,
+    live: Option<&Given>,
+    limits: LevelLimits,
+    before: &Before,
+    show: &ShowModel,
+) -> String {
     let field = change.setting.field;
     let name = field_text(field);
     let text = |given: &Given| given_text(field, given, before, show);
     let (from, to) = match live {
         Some(Given::Number(from)) => {
-            (live.and_then(text), reached(field, *from, &change.setting.to, show).map(Given::Number))
+            (live.and_then(text), reached(field, *from, &change.setting.to, limits).map(Given::Number))
         }
         _ => (change.from.as_ref().and_then(text), change.to.clone()),
     };
@@ -422,17 +463,21 @@ pub fn plan_text(plan: &Plan, before: &Before, show: &ShowModel) -> String {
     let cues = |ids: &[CueId]| cues_text(ids, before, show);
     let edit =
         plan.edit.as_ref().and_then(|edit| edit_text(edit, plan.key.unwrap_or_default(), before, show));
-    let changes =
-        plan.changes.iter().enumerate().map(|(i, change)| {
-            change_text(change, before.live.get(i).and_then(Option::as_ref), before, show)
-        });
+    let limits = show.view.show.level_limits;
+    let limits = if plan.bus.is_some() { limits.of_busses() } else { limits };
+    let changes = plan.changes.iter().enumerate().map(|(i, change)| {
+        change_text(change, before.live.get(i).and_then(Option::as_ref), limits, before, show)
+    });
     let what = match (plan.key, plan.jump) {
         _ if !plan.changes.is_empty() => changes.collect::<Vec<_>>().join(", "),
         (_, Some(leap)) => t!("command.jump", to = leap_text(leap)),
+        // What it comes to.
+        (Some("mute.toggle"), None) => about(if before.muted { "mute.off" } else { "mute.on" }),
         (Some(key), None) => edit.unwrap_or_else(|| about(key)),
         (None, None) => t!("command.osc"),
     };
-    let whom = [(!plan.cues.is_empty()).then(|| cues(&plan.cues)), items_text(&plan.items)];
+    let bus = plan.bus.as_ref().map(bus_text);
+    let whom = [(!plan.cues.is_empty()).then(|| cues(&plan.cues)), bus, items_text(&plan.items)];
     let whom: Vec<String> = whom.into_iter().flatten().collect();
     let mut parts = vec![if whom.is_empty() {
         what
@@ -484,10 +529,11 @@ pub fn entry_text(entry: &Entry, show: &ShowModel) -> String {
 pub fn present_text(present: &Present, show: &ShowModel, state: &RunState) -> String {
     let before = Before::default();
     let field = present.field;
-    let live = present.live.then(|| playing(field, &present.cues, state)).flatten();
+    let live = present.live.then(|| playing(field, &present.cues, present.bus.as_ref(), state)).flatten();
     let now = if present.live { live.as_ref() } else { present.now.as_ref() };
     let now = now.and_then(|now| given_text(field, now, &before, show));
-    let whom = [Some(cues_text(&present.cues, &before, show)), items_text(&present.items)];
+    let whom = present.bus.as_ref().map_or_else(|| cues_text(&present.cues, &before, show), bus_text);
+    let whom = [Some(whom), items_text(&present.items)];
     let cues = whom.into_iter().flatten().collect::<Vec<_>>().join(", ");
     let what = match now {
         Some(now) => t!("command.now", name = field_text(field), now = now),
@@ -533,7 +579,9 @@ fn slot_text(expects: Expect) -> String {
         Expect::Jump => format!("to|by {}", secs()),
         Expect::Flag => format!("on|off|toggle|{}", text()),
         Expect::Mode => "mode show|edit|toggle, locked on|off|toggle".to_owned(),
-        Expect::Output | Expect::Watch => name(),
+        Expect::Bus | Expect::Watch => name(),
+        Expect::SendLevel => "<dB>".to_owned(),
+        Expect::Mute => "on|off|toggle".to_owned(),
         Expect::Page => format!("{}|next|previous", number()),
         Expect::Panel => format!("<{}>", t!("command.slot.panel")),
         Expect::Type => format!("<{}>", t!("command.slot.type")),
@@ -544,6 +592,7 @@ fn slot_text(expects: Expect) -> String {
             Kind::Number => number(),
             Kind::Text | Kind::Texts => text(),
             Kind::Name => name(),
+            Kind::Sends => format!("{} [at <dB>]", name()),
             Kind::Pan => "-100…100".to_owned(),
             Kind::Decibels => "<dB>".to_owned(),
             Kind::Percent => "<%>".to_owned(),
@@ -552,7 +601,7 @@ fn slot_text(expects: Expect) -> String {
             Kind::Color => "#rrggbb".to_owned(),
             Kind::Ranges => format!("{0} thru {0}", secs()),
             Kind::Parts => format!("{0} thru {0} [x<{1}>]|silence {0}", secs(), t!("command.slot.number")),
-            Kind::Targets => format!("previous|all|output {}|cue {}", name(), cue()),
+            Kind::Targets => format!("previous|all|bus {0}|bus-fader {0}|cue {1}", name(), cue()),
             Kind::Jump => format!("to|by {}", secs()),
             Kind::Follow => "start|end|fade-in|fade-out|loop-exit|on|off".to_owned(),
             Kind::Curve => format!("[fader|db|amplitude] linear|s-curve|ease-in|ease-out|{}", name()),
@@ -578,7 +627,9 @@ pub fn expect_text(expects: Expect) -> String {
         Expect::Mark => t!("command.expect.mark"),
         Expect::Flag => t!("command.expect.flag"),
         Expect::Mode => t!("command.expect.mode"),
-        Expect::Output => t!("command.expect.output"),
+        Expect::Bus => t!("command.expect.bus"),
+        Expect::SendLevel => t!("command.expect.send_level"),
+        Expect::Mute => t!("command.expect.words", words = "on, off, toggle"),
         Expect::Watch => t!("command.expect.watch"),
         Expect::Page => t!("command.expect.page"),
         Expect::Panel => t!("command.expect.panel"),
@@ -601,9 +652,9 @@ fn value_expects(field: Field) -> String {
         Kind::Texts => t!("command.expect.messages"),
         Kind::Name => match field {
             Field::Device => t!("command.expect.device"),
-            Field::Stopwatch => t!("command.expect.watch"),
-            _ => t!("command.expect.output"),
+            _ => t!("command.expect.watch"),
         },
+        Kind::Sends => t!("command.expect.sends"),
         Kind::Pan => t!("command.expect.pan"),
         Kind::Decibels => t!("command.expect.decibels"),
         Kind::Percent => t!("command.expect.percent"),
@@ -666,7 +717,11 @@ pub fn failure_text(failure: &Failure, show: &ShowModel) -> String {
                 Kind::Pan => number(value, None),
                 _ => value_text(*field, value),
             };
-            t!("command.range", name = field_text(*field), min = typed(*min), max = typed(*max))
+            let name = match field {
+                Field::Bus => t!("command.send_level"),
+                field => field_text(*field),
+            };
+            t!("command.range", name = name, min = typed(*min), max = typed(*max))
         }
         Problem::NoCue { name } => t!("command.no_cue", name = name),
         Problem::Several { name, typed } => t!("command.several", name = name, typed = typed),
@@ -690,7 +745,9 @@ pub fn failure_text(failure: &Failure, show: &ShowModel) -> String {
         Problem::NotAmong { field } => t!("command.not_among", name = field_text(*field)),
         Problem::NoTarget => t!("command.no_target"),
         Problem::NoMessage => t!("command.no_message"),
-        Problem::NoOutput { name } => t!("command.no_output", name = name),
+        Problem::NoFader => t!("command.no_fader"),
+        Problem::LastBus => t!("command.last_bus"),
+        Problem::NoBus { name } => t!("command.no_bus", name = name),
         Problem::NoDevice { name } => t!("command.no_device", name = name),
         Problem::NoStopwatch { name } => t!("command.no_stopwatch", name = name),
         Problem::NoPage { name } => t!("command.no_page", name = name),
@@ -725,7 +782,7 @@ pub fn meaning_text(meaning: &Meaning, show: &ShowModel, state: &RunState) -> St
         Meaning::Item(file) => file.clone(),
         Meaning::Watch => t!("stopwatches.watch"),
         Meaning::Page => t!("command.page"),
-        Meaning::Output => t!("field.bus"),
+        Meaning::Bus => t!("field.bus"),
         Meaning::Device => t!("command.field.device"),
         Meaning::Curve(library) => t!("command.curve_of", library = library),
         Meaning::Panel(panel) => panel_text(*panel),
