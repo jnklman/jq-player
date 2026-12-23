@@ -247,7 +247,7 @@ impl SendRamps {
 ///
 /// Four frames are compared side by side, which the compiler turns into vector instructions; it may not reorder one
 /// running maximum of floats by itself.
-fn peak_of(frames: &[Frame]) -> Frame {
+pub(crate) fn peak_of(frames: &[Frame]) -> Frame {
     // (Never NaN, which no comparison takes over.)
     let louder = |peak: Frame, frame: Frame| {
         let [l, r] = frame.map(f32::abs);

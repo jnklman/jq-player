@@ -50,6 +50,22 @@ fn kernel(table: &[f32], u: f64) -> f64 {
     }
 }
 
+/// How wide the kernel is for a rate, so that nothing folds back.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Band {
+    cutoff: f64,
+    /// Taps on each side.
+    pub(crate) half: usize,
+}
+
+impl Band {
+    #[inline]
+    pub(crate) fn of(rate: f64) -> Self {
+        let cutoff = if rate > 1.0 { ALIAS_MARGIN / rate } else { 1.0 };
+        Self { cutoff, half: ((HALF_BASE as f64 / cutoff).ceil() as usize).min(HALF_MAX) }
+    }
+}
+
 /// Frames around the read position, the fractional phase between the
 /// frame at `center` and the next, and the file position of each frame.
 #[derive(Clone, Copy)]
@@ -149,11 +165,34 @@ impl Resampler {
     /// ahead. Call only with [`Resampler::wanted`] at 0.
     #[inline]
     pub(crate) fn next(&mut self, table: &[f32], rate: f64) -> (f32, f32) {
+        self.next_in(table, rate, &Band::of(rate))
+    }
+
+    /// [`Resampler::wanted`] for [`Resampler::next_in`] alone, which looks ahead no further than `band` needs.
+    #[inline]
+    pub(crate) fn wanted_by(&self, band: &Band) -> usize {
+        (self.center + band.half + 1).saturating_sub(self.pushed)
+    }
+
+    /// Goes to the frame the output stands at if it is less than `within` past it: at a rate of exactly 1 every frame
+    /// then comes out unchanged.
+    #[inline]
+    pub(crate) fn snap(&mut self, within: f64) -> bool {
+        let near = self.phase < within;
+        if near {
+            self.phase = 0.0;
+        }
+        near
+    }
+
+    /// [`Resampler::next`] with a given `band`, for a rate that moves a little around a nominal one: the sound does
+    /// not change with it.
+    #[inline]
+    pub(crate) fn next_in(&mut self, table: &[f32], rate: f64, band: &Band) -> (f32, f32) {
         let out = if self.phase == 0.0 && rate == 1.0 {
             self.frames[self.center % RING]
         } else {
-            let cutoff = if rate > 1.0 { ALIAS_MARGIN / rate } else { 1.0 };
-            let half = ((HALF_BASE as f64 / cutoff).ceil() as usize).min(HALF_MAX);
+            let Band { cutoff, half } = *band;
             let (mut l, mut r, mut sum) = (0.0f64, 0.0f64, 0.0f64);
             for k in 0..2 * half {
                 let offset = k as isize - half as isize + 1;

@@ -2460,7 +2460,7 @@ fn a_full_event_queue_holds_finished_voices_until_there_is_room() {
 }
 
 /// Counts allocations and frees of the current thread while armed.
-mod counting {
+pub mod counting {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
 

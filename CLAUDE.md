@@ -203,6 +203,20 @@
   its level from the first frame. Edits reach running ducks (`follow_duck_edits`), a load ducks only once it plays
   (`Duck::held`), and nothing in a fast-forward ducks anything else in it, as that is one GO.
 
+- **Live inputs** (`crates/jq-engine/src/input.rs`): 32 input slots, each fed by a capture thread through `input_queue` (its
+  `InputWriter` may be used in a device's callback; the `InputReader` goes to `Controller::connect_input` and comes back
+  in `Event::InputClosed`). A connected slot reads one block per `BLOCK_FRAMES` whether or not a voice uses it, and all
+  voices on it play that block. What is controlled is the fill left once a callback has been read, so it does not depend on
+  the callback's length; the target is `InputSettings::reserve` plus what the slot needs itself (`Slot::least`: the blend
+  and the kernel's lookahead), and every state change must leave that much, or the blend to silence would run out of signal
+  and click. Without drift nothing is interpolated (`Follow::Whole`, bit-exact); otherwise a slow loop corrects the
+  reading speed by at most 0.15 %. Every gap (dry, too full, frames lost in a full queue, another connection) goes through
+  the same way: blend out, drop what is old, wait for the target, blend in. A voice is live if its buffer is
+  (`AudioBuffer::live`): it has no samples, its frames are the time elapsed (`Voice::render_live`, `Head::pass`), so
+  nothing that came in earlier can ever be played; never add a way to keep it. An engine reads its own queue: a preview
+  on a separate device needs a second one from the same capture. The tests push packets by a simulated clock
+  (`input_tests.rs`).
+
 - **Fade curves** (`FadeCurve`, `crates/jq-show/src/curve.rs`): a domain (fader, dB, amplitude), a shape (a made one or
   points with handles) and optionally the library's curve it was taken from (`CurveRef`, only to name it and to offer an
   update; playing uses the values). `FadeShape::at` is the one definition of a shape, which the engine's tables

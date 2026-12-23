@@ -8,6 +8,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use crate::buffer::AudioBuffer;
 use crate::bus::{BLOCK_FRAMES, Busses, Frame, Matrix, Sends, VoiceOut};
 use crate::duck::{DuckSettings, Ducks, Link, MIN_DUCK_HOLD};
+use crate::input::{InputReader, Inputs};
 use crate::pool::StretchUnit;
 use crate::ramp::{Curve, Ramp};
 use crate::resample::kernel_table;
@@ -261,6 +262,18 @@ pub enum Command {
         matrix: Box<Matrix>,
         frames: u32,
     },
+    /// Changes an input slot over to another connection, or to none. The one
+    /// before comes back in [`Event::InputClosed`].
+    ConnectInput {
+        slot: usize,
+        input: Option<InputReader>,
+    },
+    /// Moves the gain of an input slot, which stays with it whatever is connected.
+    SetInputGain {
+        slot: usize,
+        gain: f32,
+        frames: u32,
+    },
 }
 
 /// Which of a voice's moves [`Command::Hold`] holds and [`Command::Freeze`] ends.
@@ -367,6 +380,30 @@ pub enum Event {
     DuckFree {
         slot: usize,
     },
+    /// The loudest sample of each side of an input slot (linear, 1 = full scale,
+    /// can be above) behind its gain since the slot's last report, whether or
+    /// not a voice plays it. Sent as [`Event::BusPeak`], with a last 0.
+    InputPeak {
+        slot: usize,
+        left: f32,
+        right: f32,
+    },
+    /// Whether an input slot delivers. Told once after each
+    /// [`Controller::connect_input`] (live with the first frames, dry if none
+    /// came within half a second) and then when that changes: dry at once, live
+    /// again only after half a second without a gap, so an input that keeps
+    /// breaking off is dry all along. An input that delivers silence is live.
+    InputLive {
+        slot: usize,
+        live: bool,
+    },
+    /// An input slot has given up a connection, which goes back to be freed on
+    /// the control thread; its [`crate::InputWriter`] can see that then. With the
+    /// queue full it comes later.
+    InputClosed {
+        slot: usize,
+        input: InputReader,
+    },
     /// The voice needed a stretcher (pitch apart from its rate) and none
     /// was free: it plays varispeed, its pitch following the rate.
     NoStretcher(VoiceId),
@@ -419,7 +456,7 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
     let (cmd_tx, cmd_rx) = RingBuffer::new(queue);
     // Beside the mixer's `reserve` (4 per voice and 16) it has room for many
     // reports of all voices and busses: with 64 of each 29, a second's worth.
-    // So many of each channel beside them.
+    // So many of each channel beside them. (With every input in use as well 23.)
     let (evt_tx, evt_rx) = RingBuffer::new(queue * 4 + config.channels * 29);
     // One matrix is on its way at a time, so the one before always has room.
     let (old_tx, old_rx) = RingBuffer::new(1);
@@ -457,6 +494,7 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         levels: vec![0.0; BLOCK_FRAMES].into(),
         ducks: Ducks::new(config.sample_rate),
         links: vec![Link::default(); BLOCK_FRAMES].into(),
+        inputs: Inputs::new(config.sample_rate),
     };
     (controller, mixer)
 }
@@ -495,6 +533,7 @@ impl Controller {
     }
 
     pub fn play(&mut self, params: VoiceParams) -> Result<VoiceId, EngineError> {
+        let params = params.plain_if_live();
         self.validate(&params)?;
         let id = VoiceId(NEXT_VOICE.fetch_add(1, Ordering::Relaxed));
         let stream = params.buffer.stream().cloned();
@@ -700,6 +739,36 @@ impl Controller {
         self.send(Command::SetDuckLinks { id, feeds, obeys, frames })
     }
 
+    /// Connects a live input to the input slot `slot`, in place of the one
+    /// before, which is blended out (2 ms) and comes back in
+    /// [`Event::InputClosed`]. The slot reads from now on, whether or not a voice
+    /// plays it ([`AudioBuffer::live`]), and voices on it go on through the
+    /// change. [`Event::InputLive`] tells whether anything comes.
+    ///
+    /// Connections in quick succession skip those in between, which come back
+    /// too. So does one for a slot from [`crate::MAX_INPUTS`] on. On an error
+    /// `input` is freed; its writer sees that ([`crate::InputWriter::is_connected`]),
+    /// and another try takes a new [`crate::input_queue`].
+    pub fn connect_input(&mut self, slot: usize, input: InputReader) -> Result<(), EngineError> {
+        self.send(Command::ConnectInput { slot, input: Some(input) })
+    }
+
+    /// Takes the live input off the input slot `slot`, as
+    /// [`Controller::connect_input`] does for another. Voices on it go on in
+    /// silence. An empty slot gives no answer.
+    pub fn disconnect_input(&mut self, slot: usize) -> Result<(), EngineError> {
+        self.send(Command::ConnectInput { slot, input: None })
+    }
+
+    /// Moves the gain (linear) of the input slot `slot`, smoothed over
+    /// [`PARAM_SMOOTHING`]; at once while nothing comes from it. It belongs to the
+    /// slot, not to the connection, and begins at 0 dB. A slot from
+    /// [`crate::MAX_INPUTS`] on is ignored.
+    pub fn set_input_gain(&mut self, slot: usize, gain: f32) -> Result<(), EngineError> {
+        let frames = self.frames(PARAM_SMOOTHING);
+        self.send(Command::SetInputGain { slot, gain, frames })
+    }
+
     /// Moves a voice's gains for the busses, smoothed over [`PARAM_SMOOTHING`]
     /// (a paused voice's at once). A send whose target is the given gain
     /// already is left alone, also during a [`Controller::send_to`]. Without
@@ -866,6 +935,10 @@ impl Controller {
         if p.start > end {
             return Err(EngineError::InvalidRegion(RegionProblem::StartAfterEnd));
         }
+        if p.buffer.live_slot().is_some() {
+            // Loops and marks are left out (see `AudioBuffer::live`).
+            return Ok(());
+        }
         for l in p.loops.iter() {
             if l.start >= l.end {
                 return Err(EngineError::InvalidRegion(RegionProblem::LoopBackwards));
@@ -940,6 +1013,7 @@ pub struct Mixer {
     ducks: Ducks,
     /// What passes between that voice and its duck slots.
     links: Box<[Link]>,
+    inputs: Inputs,
 }
 
 impl Mixer {
@@ -966,8 +1040,10 @@ impl Mixer {
         for v in &mut self.voices {
             v.begin(frames, &ctx);
         }
+        self.inputs.begin(frames);
         for block in out.chunks_mut(BLOCK_FRAMES * channels) {
             let length = block.len() / channels;
+            self.inputs.read(length, &self.table);
             self.busses.begin_block();
             self.ducks.begin_block(length);
             for v in &mut self.voices {
@@ -976,7 +1052,9 @@ impl Mixer {
                 if linked {
                     self.ducks.read(v.links.obeys(), links);
                 }
-                let played = v.render(&mut self.frames[..length], &mut self.levels[..length], links, &ctx);
+                let input = v.live.and_then(|slot| self.inputs.block(slot));
+                let (frames, levels) = (&mut self.frames[..length], &mut self.levels[..length]);
+                let played = v.render(frames, levels, links, input, &ctx);
                 if linked {
                     self.ducks.feed(v.links.feeds(), &links[..played]);
                 }
@@ -1045,6 +1123,12 @@ impl Mixer {
             }
         }
 
+        while self.events.slots() > self.reserve
+            && let Some((slot, input)) = self.inputs.take_given_up()
+        {
+            let _ = self.events.push(Event::InputClosed { slot, input });
+        }
+
         if self.old_matrices.slots() > 0
             && let Some(matrix) = self.busses.take_replaced()
         {
@@ -1063,6 +1147,11 @@ impl Mixer {
         }
         if self.ducks.used() != used {
             self.voices.iter_mut().for_each(|v| v.links.keep(self.ducks.used()));
+        }
+
+        let room = self.events.slots().saturating_sub(self.reserve);
+        for (slot, live) in self.inputs.take_news().take(room) {
+            let _ = self.events.push(Event::InputLive { slot, live });
         }
 
         self.since_report += frames;
@@ -1097,13 +1186,21 @@ impl Mixer {
             for (slot, level, down) in self.ducks.take_levels().take(room) {
                 let _ = self.events.push(Event::DuckLevel { slot, level, down });
             }
+            let room = self.events.slots().saturating_sub(self.reserve);
+            for (slot, [left, right]) in self.inputs.take_peaks().take(room) {
+                let _ = self.events.push(Event::InputPeak { slot, left, right });
+            }
         }
     }
 
     /// The next command, if it can be carried out: a Play to be rejected waits
     /// for room in the event queue, like a finished voice, as its buffer
-    /// would be freed here otherwise.
+    /// would be freed here otherwise. So does another connection of an input
+    /// while many given up could not be sent.
     fn next_command(&mut self) -> Option<Command> {
+        if !self.inputs.can_connect() && matches!(self.commands.peek(), Ok(Command::ConnectInput { .. })) {
+            return None;
+        }
         if self.voices.len() == self.voices.capacity()
             && self.events.slots() == 0
             && matches!(self.commands.peek(), Ok(Command::Play { .. }))
@@ -1245,6 +1342,8 @@ impl Mixer {
             Command::FreezeBus { slot } => self.busses.freeze_fader(slot),
             Command::MuteBus { slot, muted, frames } => self.busses.mute(slot, muted, frames),
             Command::SetMatrix { matrix, frames } => self.busses.set_matrix(matrix, frames),
+            Command::ConnectInput { slot, input } => self.inputs.connect(slot, input),
+            Command::SetInputGain { slot, gain, frames } => self.inputs.set_gain(slot, gain, frames),
         }
     }
 

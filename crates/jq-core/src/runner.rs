@@ -3297,6 +3297,8 @@ impl Runner {
                     }
                 }
                 Event::DuckFree { slot } => self.duck_slot_free(slot),
+                // No input is connected yet.
+                Event::InputPeak { .. } | Event::InputLive { .. } | Event::InputClosed { .. } => {}
                 Event::NoStretcher(v) => {
                     if let Some(cue) =
                         self.active.iter().find(|a| a.voice == v).and_then(|a| self.show.cue(a.cue))

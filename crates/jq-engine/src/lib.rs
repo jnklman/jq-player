@@ -5,7 +5,8 @@
 //! (varispeed, or through a stretcher with its own pitch) — and sums them
 //! into stereo busses, each with a fader and a mute, which a matrix lays onto
 //! the device's channels; a voice can also go straight to the device. Duck
-//! slots listen to some voices and lower others while those sound. The
+//! slots listen to some voices and lower others while those sound; input
+//! slots bring in live signals, which a voice can play in place of a buffer. The
 //! [`Controller`] talks to the [`Mixer`] in the audio callback only through
 //! lock-free queues.
 
@@ -14,6 +15,7 @@ mod buffer;
 mod bus;
 mod duck;
 mod edges;
+mod input;
 mod loops;
 mod mixer;
 mod pool;
@@ -27,6 +29,7 @@ pub use buffer::AudioBuffer;
 pub use bus::{Crosspoint, MAX_BUSSES, Matrix, Sends, Side, VoiceOut};
 pub use duck::{DuckSettings, MAX_DUCKS, MIN_DUCK_HOLD};
 pub use edges::Edges;
+pub use input::{INPUT_BLEND, InputReader, InputSettings, InputWriter, MAX_INPUTS, input_queue};
 pub use loops::LoopState;
 pub use mixer::{
     Command, Controller, END_BLEND, EngineConfig, EngineError, Event, Held, Mixer, PARAM_SMOOTHING,
@@ -37,5 +40,7 @@ pub use voice::{
     LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
 };
 
+#[cfg(test)]
+mod input_tests;
 #[cfg(test)]
 mod tests;

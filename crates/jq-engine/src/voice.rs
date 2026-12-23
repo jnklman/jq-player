@@ -232,6 +232,16 @@ impl VoiceParams {
         }
     }
 
+    /// Without what has no meaning for a live input (see
+    /// [`AudioBuffer::live`]). On the control thread, as it frees the loops.
+    pub(crate) fn plain_if_live(mut self) -> Self {
+        if self.buffer.live_slot().is_some() {
+            (self.loops, self.marks) = (Arc::from([]), Arc::from([]));
+            (self.rate, self.pitch, self.wait_frames) = (1.0, 1.0, 0);
+        }
+        self
+    }
+
     pub(crate) fn end_frame(&self) -> usize {
         self.end.unwrap_or(self.buffer.frames()).min(self.buffer.frames())
     }
@@ -600,6 +610,25 @@ impl Head {
         self.pos += 1;
         (l, r)
     }
+
+    /// The level of the fades at the position of a live input, then one ahead:
+    /// [`Head::read_head`] without a file. A jump only crossfades that level,
+    /// as what is heard stays the same input.
+    #[inline]
+    fn pass(&mut self) -> f32 {
+        let faded = !self.edges.is_none();
+        if faded {
+            self.edge = self.level_at(self.pos);
+        }
+        let mut level = self.edge;
+        if let Some(t) = self.tail {
+            let tail = if faded { self.level_at(t.pos) } else { 1.0 };
+            level += (tail - level) * (t.remaining as f32 / t.total as f32);
+            self.tail = (t.remaining > 1).then_some(Tail { pos: t.pos + 1, remaining: t.remaining - 1, ..t });
+        }
+        self.pos += 1;
+        level
+    }
 }
 
 /// The head, optionally read through the varispeed interpolation.
@@ -706,6 +735,8 @@ pub(crate) struct Voice {
     // Travel back with the buffer, so nothing is freed in the audio thread.
     pub(crate) loops: Arc<[LoopRegion]>,
     pub(crate) marks: Arc<[usize]>,
+    /// The input slot it plays instead of a file.
+    pub(crate) live: Option<usize>,
     /// The stretcher lent from the pool; goes back when the voice ends.
     pub(crate) stretch: Option<StretchUnit>,
     feed: Feed,
@@ -857,6 +888,7 @@ impl Voice {
             waiting: p.wait_frames > 0 && !p.buffer.is_ready_at(p.start),
             wait_left: p.wait_frames,
             started_sent: false,
+            live: p.buffer.live_slot(),
             buffer: p.buffer,
             loops: p.loops,
             marks: p.marks,
@@ -1141,7 +1173,7 @@ impl Voice {
     /// Moves rate and pitch over `frames`. A pitch apart from the rate needs
     /// a stretcher from `pool`; the move then starts once the voice is heard
     /// through it, on a paused voice at once (see [`Voice::take_over_speed`]).
-    /// Without one left, rate and pitch move together.
+    /// Without one left, rate and pitch move together. A live input has neither.
     pub(crate) fn set_speed(
         &mut self,
         rate: f32,
@@ -1150,6 +1182,9 @@ impl Voice {
         curve: Curve,
         pool: &mut Vec<StretchUnit>,
     ) {
+        if self.live.is_some() {
+            return;
+        }
         let mut m = SpeedMove {
             rate: sane_rate(rate),
             pitch: sane_rate(pitch),
@@ -1552,18 +1587,21 @@ impl Voice {
 
     /// Renders the next block into `out`, the voice's level at each frame (see [`Voice::mix`]) into `levels`. Gives
     /// how many frames it played, from the first on; what lies behind them in both is left as it was. `links` counts
-    /// only for a voice with duck slots: it holds their gain at each frame and takes what they hear.
+    /// only for a voice with duck slots: it holds their gain at each frame and takes what they hear. `input` is this block
+    /// of the input slot a live voice plays, `None` while that is silent.
     pub(crate) fn render(
         &mut self,
         out: &mut [Frame],
         levels: &mut [f32],
         links: &mut [Link],
+        input: Option<&[Frame]>,
         ctx: &Context,
     ) -> usize {
         if !self.playing {
             return 0;
         }
         let frames = match self.path {
+            _ if self.live.is_some() => self.render_live(out, levels, links, input),
             Path::Direct if self.switch.is_none() => self.render_direct(out, levels, links),
             _ => self.render_through(out, levels, links, ctx),
         };
@@ -1623,6 +1661,35 @@ impl Voice {
             let (l, r) = self.feed.head.read(&self.buffer);
             self.feed.resampler.push((l, r), pos);
             (*frame, *level) = self.mix(l * blend, r * blend, link);
+            self.clock += 1;
+            played += 1;
+        }
+        played
+    }
+
+    /// A live input: the block of its slot, from the first frame on, as every voice begins with a block and only ever
+    /// leaves off within one. Only the time elapsed is counted, so nothing of the input is ever kept.
+    fn render_live(
+        &mut self,
+        out: &mut [Frame],
+        levels: &mut [f32],
+        links: &mut [Link],
+        input: Option<&[Frame]>,
+    ) -> usize {
+        let mut played = 0;
+        for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {
+            if self.finished || self.silent() {
+                break;
+            }
+            if !self.feed.head.prepare(&self.loops) {
+                self.finished = true;
+                break;
+            }
+            let head = &mut self.feed.head;
+            let left = head.loops.end.saturating_sub(head.pos);
+            let edge = head.pass() * self.end_blend(Some(left));
+            let [l, r] = input.and_then(|input| input.get(played)).copied().unwrap_or_default();
+            (*frame, *level) = self.mix(l * edge, r * edge, link);
             self.clock += 1;
             played += 1;
         }
