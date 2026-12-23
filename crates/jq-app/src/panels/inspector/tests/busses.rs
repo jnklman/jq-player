@@ -501,6 +501,10 @@ fn a_fade_cue_takes_the_fader_of_a_bus(cx: &mut TestAppContext) {
         (volume.targets, volume.duration) = (Targets::Bus { bus: "side".into() }, None);
     }
     let rig = rig(vec![cue], &["main", "side"], cx);
+    in_window(&rig, cx, |window, _| {
+        let top = |label: String| window.find(row(label)).bounds().top();
+        assert!(top(t!("field.action")) < top("targets".into()), "the action decides what can be picked");
+    });
     let fader = t!("target_mode.bus_fader");
     assert!(choose(&rig, "select-targets", Some(&fader), cx).contains(&t!("target_mode.bus")));
     let [fade] = &changed(&rig, cx)[..] else { panic!() };

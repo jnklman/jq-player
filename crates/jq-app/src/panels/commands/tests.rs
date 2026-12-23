@@ -411,7 +411,7 @@ fn lines_about_busses_are_worded(cx: &mut TestAppContext) {
         ("cue 1 set bus 'main'", "cue 1 “Rain”: Bus is “Main” already · changes the show"),
         (
             "cue 3 set targets bus 'foyer'",
-            "cue 3 “Down”: Targets previous cue with sound → all cues of bus “Foyer” · changes the show",
+            "cue 3 “Down”: Targets previous cue with sound → all running cues of bus “Foyer” · changes the show",
         ),
         (
             "cue 3 set action fade-to and targets bus-fader 'foyer'",
@@ -459,7 +459,7 @@ fn lines_about_busses_are_worded_in_german(cx: &mut TestAppContext) {
         ("bus 'foyer' live volume -6", &["Bus „Foyer“", "Pegel"][..]),
         ("bus 'foyer' mute toggle", &["Bus „Foyer“: Stummschaltung aufheben"]),
         ("cue 1 add bus 'foyer' at -6", &["„Main“, „Foyer“ mit"]),
-        ("cue 3 set targets bus 'foyer'", &["alle Cues von Bus „Foyer“"]),
+        ("cue 3 set targets bus 'foyer'", &["alle laufenden Cues von Bus „Foyer“"]),
         ("bus 'Balkon' mute ", &["Die Show hat keinen Bus „Balkon“"]),
         ("cue 1 remove bus 'Main' ", &["Ein Cue bleibt auf mindestens einem Bus"]),
     ] {

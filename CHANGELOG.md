@@ -23,8 +23,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Which channels of the audio device a bus plays on is set in a matrix (Settings › "Output matrix")
   instead of one channel pair: the left and the right of each bus go to any channels, each at a level of its own, also as mono on one
   channel. As before, it is kept per computer and show.
-- "All cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the place of the
-  same choices by output. They reach every cue that shares any bus.
+- "All running cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the
+  place of the same choices by output. They reach every cue that shares any bus.
 - In the command line `output` is now `bus` (`cue 1 set bus "Main"`, `targets bus "Main"`, `others-scope bus`), and
   `settings outputs open` is `settings busses open`. Lines noted down with the old words no longer work, but the corrected
   line is offered.
@@ -49,6 +49,8 @@ different in the app, not how the code changed). The Release workflow turns
 - The waveform dialog hides the source file above the timeline until the first split; "Show source file" shows it.
 - The tooltips of the waveform dialog are much shorter.
 - A click on the waveform sets the cursor; parts are selected and moved by their blocks in the "Parts" lane.
+- The inspector of cues that act on others shows what the cue does first and what it acts on below, as the action decides
+  which targets there are.
 
 ### Added
 

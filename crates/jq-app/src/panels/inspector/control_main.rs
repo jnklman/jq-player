@@ -1,5 +1,6 @@
-//! The first tab of a control cue: what it acts on, then what it does ([`super::effect`]). A stopwatch cue instead
-//! picks its stopwatch and what to do with it. The type is changed in the inspector's head.
+//! The first tab of a control cue: what it does ([`super::effect`]), then what it acts on, as the action decides what
+//! can be picked there (only a fade to a level or by a step has the fader of a bus, only a stop all running cues). A
+//! stopwatch cue instead picks its stopwatch and what to do with it. The type is changed in the inspector's head.
 //!
 //! Chosen cues are picked in a bordered box: a filter field over a list of checkboxes (every cue the type can act on,
 //! groups' cues included, without the cue itself) that scrolls past 176 px with the hover scrollbar.
@@ -77,9 +78,8 @@ pub fn control_main(
             let Some(kind) = cue.kind.control_kind() else {
                 return Vec::new();
             };
-            let target = target_group(&cue, kind, rows, store, window, cx);
             let effect = FieldGroup::new(t!("control_main.effect")).rows(effect_rows(edit, rows, window, cx));
-            vec![target, effect]
+            vec![effect, target_group(&cue, kind, rows, store, window, cx)]
         }
     }
 }
