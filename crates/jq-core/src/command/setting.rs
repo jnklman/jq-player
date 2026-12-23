@@ -47,7 +47,7 @@ pub enum Field {
     PreservePitch,
     Normalized,
     /// The busses it goes to, each at a level; of a volume cue, those it fades the level of its targets to. Where a
-    /// line names cues of both kinds, it is for those that sound ([`Takers`]).
+    /// line names cues of both kinds, it is for those that sound.
     Bus,
     /// Where its file begins to play, or (a start cue) its targets do.
     StartPoint,
