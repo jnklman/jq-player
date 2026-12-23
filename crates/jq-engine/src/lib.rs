@@ -4,8 +4,9 @@
 //! with position, gain ramp, loop (vamp) regions and marks, read at a rate
 //! (varispeed, or through a stretcher with its own pitch) — and sums them
 //! into stereo busses, each with a fader and a mute, which a matrix lays onto
-//! the device's channels; a voice can also go straight to the device. The [`Controller`] talks to the [`Mixer`] in the audio callback
-//! only through lock-free queues.
+//! the device's channels; a voice can also go straight to the device. The
+//! [`Controller`] talks to the [`Mixer`] in the audio callback only through
+//! lock-free queues.
 
 mod arrange;
 mod buffer;

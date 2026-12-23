@@ -2483,6 +2483,7 @@ impl Runner {
                 Event::Frozen { id, ramp, envelope, pan, rate, pitch } => {
                     self.frozen_at(id, ramp, envelope, pan, (rate, pitch));
                 }
+                Event::BusFrozen { .. } | Event::BusPeak { .. } => {}
                 Event::NoStretcher(v) => {
                     if let Some(cue) =
                         self.active.iter().find(|a| a.voice == v).and_then(|a| self.show.cue(a.cue))

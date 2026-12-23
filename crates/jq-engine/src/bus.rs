@@ -6,6 +6,8 @@
 //! sample, so the length of a block is never heard.
 //!
 //! A bus nothing was sent to in a block is skipped: only its ramps go on.
+//!
+//! Each bus is metered behind its fader and mute: it keeps its peak until the mixer has reported it.
 
 use std::collections::BTreeMap;
 
@@ -173,12 +175,40 @@ impl SendRamp {
     }
 }
 
+/// The loudest sample of each side, by its size.
+///
+/// Four frames are compared side by side, which the compiler turns into vector instructions; it may not reorder one
+/// running maximum of floats by itself.
+fn peak_of(frames: &[Frame]) -> Frame {
+    // (Never NaN, which no comparison takes over.)
+    let louder = |peak: Frame, frame: Frame| {
+        let [l, r] = frame.map(f32::abs);
+        [if l > peak[0] { l } else { peak[0] }, if r > peak[1] { r } else { peak[1] }]
+    };
+    let mut peaks = [[0.0; 2]; 4];
+    let (fours, rest) = frames.as_chunks::<4>();
+    for four in fours {
+        for (peak, frame) in peaks.iter_mut().zip(four) {
+            *peak = louder(*peak, *frame);
+        }
+    }
+    peaks.iter().chain(rest).copied().fold([0.0; 2], louder)
+}
+
 /// One bus: the sum of its voices, then its fader and mute.
 pub(crate) struct Strip {
     /// [`BLOCK_FRAMES`] frames; what they hold counts only while `fed`.
     buffer: Box<[Frame]>,
     fader: Ramp,
+    /// The fader stands still (a paused volume cue) until it is let go or moved anew.
+    held: bool,
+    /// The fader was frozen and [`crate::Event::BusFrozen`] is not sent yet.
+    frozen: bool,
     mute: Ramp,
+    /// The loudest behind fader and mute since the last report.
+    peak: Frame,
+    /// The last report was of a signal, so one of silence has to follow it.
+    reported: bool,
     /// Something was sent to it in this block (between two callbacks: in the last one).
     fed: bool,
 }
@@ -188,7 +218,11 @@ impl Strip {
         Self {
             buffer: vec![[0.0; 2]; BLOCK_FRAMES].into(),
             fader: Ramp::constant(1.0),
+            held: false,
+            frozen: false,
             mute: Ramp::constant(1.0),
+            peak: [0.0; 2],
+            reported: false,
             fed: false,
         }
     }
@@ -205,23 +239,37 @@ impl Strip {
     /// From the sum of a block of `frames` to what leaves the bus.
     fn finish(&mut self, frames: usize) {
         if !self.fed {
-            self.fader.skip(frames as u64);
+            if !self.held {
+                self.fader.skip(frames as u64);
+            }
             self.mute.skip(frames as u64);
             return;
         }
-        let buffer = self.buffer.iter_mut().take(frames);
+        let Some(buffer) = self.buffer.get_mut(..frames) else { return };
         // Effects belong here, on the sum before the fader. One with a tail has to keep the bus `fed` until it is over.
-        if self.fader.is_done() && self.mute.is_done() {
-            let gain = self.fader.value() * self.mute.value();
+        let still = self.held || self.fader.is_done();
+        let level = self.fader.value();
+        if still && self.mute.is_done() {
+            let gain = level * self.mute.value();
             if gain != 1.0 {
-                buffer.for_each(|frame| *frame = frame.map(|s| s * gain));
+                buffer.iter_mut().for_each(|frame| *frame = frame.map(|s| s * gain));
             }
         } else {
-            for frame in buffer {
-                let gain = self.fader.tick() * self.mute.tick();
+            for frame in buffer.iter_mut() {
+                let gain = if still { level } else { self.fader.tick() } * self.mute.tick();
                 *frame = frame.map(|s| s * gain);
             }
         }
+        self.peak = peak_of(&[self.peak, peak_of(buffer)]);
+    }
+
+    /// The peak since the last call; `None` if it was silence and that is known already.
+    fn take_peak(&mut self) -> Option<Frame> {
+        let peak = std::mem::take(&mut self.peak);
+        let sounds = peak != [0.0; 2];
+        let due = sounds || self.reported;
+        self.reported = sounds;
+        due.then_some(peak)
     }
 }
 
@@ -318,11 +366,40 @@ impl Busses {
         }
     }
 
-    /// Moves the fader in `slot`.
+    /// Moves the fader in `slot`, also one that is held.
     pub(crate) fn set_fader(&mut self, slot: usize, gain: f32, frames: u32, curve: Curve) {
         if let Some(strip) = self.strips.get_mut(slot) {
             strip.fader.start(sane_gain(gain), frames, curve);
+            (strip.held, strip.frozen) = (false, false);
         }
+    }
+
+    /// Holds the fader in `slot` where it is, or lets its move go on.
+    pub(crate) fn hold_fader(&mut self, slot: usize, held: bool) {
+        if let Some(strip) = self.strips.get_mut(slot) {
+            strip.held = held;
+        }
+    }
+
+    /// Ends the move of the fader in `slot` where it is.
+    pub(crate) fn freeze_fader(&mut self, slot: usize) {
+        if let Some(strip) = self.strips.get_mut(slot) {
+            strip.fader = Ramp::constant(strip.fader.value());
+            (strip.held, strip.frozen) = (false, true);
+        }
+    }
+
+    /// Slot and gain of the faders frozen and not reported yet. Each counts as reported once the iterator gives it.
+    pub(crate) fn take_frozen(&mut self) -> impl Iterator<Item = (usize, f32)> {
+        let strips = self.strips.iter_mut().enumerate();
+        strips.filter_map(|(slot, s)| std::mem::take(&mut s.frozen).then(|| (slot, s.fader.value())))
+    }
+
+    /// Slot and peak of the busses with something to report (see [`crate::Event::BusPeak`]). Each counts as reported
+    /// once the iterator gives it; the others keep their peak.
+    pub(crate) fn take_peaks(&mut self) -> impl Iterator<Item = (usize, Frame)> {
+        let strips = self.strips.iter_mut().enumerate();
+        strips.filter_map(|(slot, strip)| strip.take_peak().map(|peak| (slot, peak)))
     }
 
     /// Mutes the bus in `slot` or opens it again, over `frames`; at once if it was silent.

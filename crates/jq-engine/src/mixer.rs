@@ -64,7 +64,7 @@ pub struct EngineConfig {
     pub channels: usize,
     /// Upper bound of simultaneous voices; memory is reserved up front.
     pub max_voices: usize,
-    /// How often position events are sent, per second.
+    /// How often positions and the peaks of busses are sent, per second.
     pub report_rate_hz: u32,
     /// Voices that can be stretched at once (pitch apart from the rate);
     /// made up front.
@@ -194,12 +194,23 @@ pub enum Command {
         sends: Sends,
         frames: u32,
     },
-    /// Moves a bus's fader.
+    /// Moves a bus's fader, also one that is held.
     SetBus {
         slot: usize,
         gain: f32,
         frames: u32,
         curve: Curve,
+    },
+    /// Holds a bus's fader where it is (`held`), or lets its move go on. A new
+    /// move releases it.
+    HoldBus {
+        slot: usize,
+        held: bool,
+    },
+    /// Ends the move of a bus's fader where it is (a stopped volume cue).
+    /// Answered by [`Event::BusFrozen`].
+    FreezeBus {
+        slot: usize,
     },
     /// Mutes a bus or opens it again, apart from its fader.
     MuteBus {
@@ -271,6 +282,24 @@ pub enum Event {
         rate: f32,
         pitch: f32,
     },
+    /// A bus's fader was ended where it was ([`Controller::freeze_bus`]) and
+    /// stands at `gain` (linear, without the mute) from then on. With the
+    /// queue full it comes later; not at all if a new move came first.
+    BusFrozen {
+        slot: usize,
+        gain: f32,
+    },
+    /// The loudest sample of each side of a bus (linear, 1 = full scale, can be
+    /// above) behind its fader and mute, before the matrix, since the bus's
+    /// last report. Sent as often as [`Event::Position`], but only for busses
+    /// with a signal; one that falls silent (nothing plays, digital silence,
+    /// muted, fader down) reports 0 once and then nothing. What the queue has
+    /// no room for is part of the next report.
+    BusPeak {
+        slot: usize,
+        left: f32,
+        right: f32,
+    },
     /// The voice needed a stretcher (pitch apart from its rate) and none
     /// was free: it plays varispeed, its pitch following the rate.
     NoStretcher(VoiceId),
@@ -321,6 +350,8 @@ impl EngineError {
 pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
     let queue = 1024.max(config.max_voices * 4);
     let (cmd_tx, cmd_rx) = RingBuffer::new(queue);
+    // Beside the mixer's `reserve` (4 per voice and 16) it has room for many
+    // reports of all voices and busses: with 64 of each 29, a second's worth.
     let (evt_tx, evt_rx) = RingBuffer::new(queue * 4);
     // One matrix is on its way at a time, so the one before always has room.
     let (old_tx, old_rx) = RingBuffer::new(1);
@@ -340,8 +371,8 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         commands: cmd_rx,
         events: evt_tx,
         // Every voice can start, finish, reach its end mark and leave a loop
-        // in one callback, and a few more be rejected; position reports never
-        // take that room.
+        // in one callback, and a few more be rejected; reports (positions,
+        // peaks, frozen values) never take that room.
         reserve: config.max_voices * 4 + 16,
         channels: config.channels,
         report_every,
@@ -575,6 +606,21 @@ impl Controller {
         self.send(Command::SetBus { slot, gain, frames, curve })
     }
 
+    /// Holds the fader of the bus in `slot` where it is (a paused volume cue),
+    /// or lets its move go on for the time it had left; the mute is not
+    /// affected. A new [`Controller::set_bus`] releases it, so letting go
+    /// afterwards does nothing. Nothing to hold is no error.
+    pub fn hold_bus(&mut self, slot: usize, held: bool) -> Result<(), EngineError> {
+        self.send(Command::HoldBus { slot, held })
+    }
+
+    /// Ends the move of the fader of the bus in `slot` where it is (a stopped
+    /// volume cue), also one that is held; it stays at the value reached, which
+    /// [`Event::BusFrozen`] tells.
+    pub fn freeze_bus(&mut self, slot: usize) -> Result<(), EngineError> {
+        self.send(Command::FreezeBus { slot })
+    }
+
     /// Mutes the bus in `slot` or opens it again, smoothed over
     /// [`PARAM_SMOOTHING`]; its fader stays as it is, or goes on moving. A slot
     /// from [`crate::MAX_BUSSES`] on is ignored.
@@ -694,7 +740,7 @@ pub struct Mixer {
     commands: Consumer<Command>,
     events: Producer<Event>,
     /// Event slots kept free for `Started`, `Finished`, `Rejected`, `NearEnd`
-    /// and `LoopExited`.
+    /// and `LoopExited`: reports are only sent beyond them.
     reserve: usize,
     channels: usize,
     report_every: usize,
@@ -812,9 +858,14 @@ impl Mixer {
             let _ = self.old_matrices.push(matrix);
         }
 
+        let room = self.events.slots().saturating_sub(self.reserve);
+        for (slot, gain) in self.busses.take_frozen().take(room) {
+            let _ = self.events.push(Event::BusFrozen { slot, gain });
+        }
+
         self.since_report += frames;
         // A control thread that has not polled for a while must not lose a
-        // `Finished` (whose buffer would then be freed here) to positions.
+        // `Finished` (whose buffer would then be freed here) to reports.
         if self.since_report >= self.report_every && self.events.slots() > self.reserve + self.voices.len() {
             self.since_report = 0;
             for v in &self.voices {
@@ -829,6 +880,10 @@ impl Mixer {
                     rate: v.speed().0,
                     pitch: v.speed().1,
                 });
+            }
+            let room = self.events.slots().saturating_sub(self.reserve);
+            for (slot, [left, right]) in self.busses.take_peaks().take(room) {
+                let _ = self.events.push(Event::BusPeak { slot, left, right });
             }
         }
     }
@@ -951,6 +1006,8 @@ impl Mixer {
                 }
             }
             Command::SetBus { slot, gain, frames, curve } => self.busses.set_fader(slot, gain, frames, curve),
+            Command::HoldBus { slot, held } => self.busses.hold_fader(slot, held),
+            Command::FreezeBus { slot } => self.busses.freeze_fader(slot),
             Command::MuteBus { slot, muted, frames } => self.busses.mute(slot, muted, frames),
             Command::SetMatrix { matrix, frames } => self.busses.set_matrix(matrix, frames),
         }
