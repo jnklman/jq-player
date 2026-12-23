@@ -225,11 +225,11 @@ mod tests {
     fn only_changed_sends_are_brought_into_their_range() {
         let before = sound(vec![send("main", 20.0), send("foyer", 0.0)]);
         let mut cue = before.clone();
-        cue.cap_changed_levels(Some(&before), 6.0);
+        cue.cap_changed_levels(Some(&before), LevelLimits::default());
         assert_eq!(cue, before, "read from the file, untouched");
         *cue.kind.busses_mut().unwrap() = vec![send("main", 20.0), send("foyer", 30.0), send("x", -300.0)];
         let mut group = Cue::new(CueKind::Group(GroupCue { cues: vec![cue], ..GroupCue::default() }));
-        group.cap_changed_levels(Some(&before), 6.0);
+        group.cap_changed_levels(Some(&before), LevelLimits::default());
         let CueKind::Group(inner) = &group.kind else { unreachable!() };
         let expected = [send("main", 20.0), send("foyer", BusSend::MAX_DB), send("x", SILENCE_DB)];
         assert_eq!(inner.cues[0].kind.busses().unwrap(), expected);

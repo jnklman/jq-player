@@ -79,12 +79,10 @@ pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
         return Err(AppError::MainBus.into());
     }
     for cue in show.all() {
-        let target = match cue.kind.targets() {
-            Some(Targets::Bus { bus }) => Some(bus),
-            _ => None,
-        };
-        let sends = cue.kind.busses().unwrap_or_default().iter().map(|send| &send.bus);
-        if let Some(id) = sends.chain(target).find(|id| !ids.contains(id.as_str())) {
+        // For its cues or its fader.
+        let target = cue.kind.targets().and_then(Targets::bus);
+        let sends = cue.kind.busses().unwrap_or_default().iter().map(|send| send.bus.as_str());
+        if let Some(id) = sends.chain(target).find(|id| !ids.contains(id)) {
             let bus = show.bus_name(id).to_owned();
             return Err(AppError::BusInUse { bus, cue: CueName::of(cue) }.into());
         }

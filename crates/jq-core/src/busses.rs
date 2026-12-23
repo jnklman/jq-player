@@ -45,6 +45,12 @@ struct Slot {
     since: Instant,
     /// That way is a fade, not only smoothing.
     fades: bool,
+    /// The engine was told to let it stand on that way.
+    held: bool,
+    /// The engine was told to end the way where it was ([`Event::BusFrozen`](jq_engine::Event::BusFrozen) tells where).
+    frozen: bool,
+    /// Since when it goes to where the fade of its move starts ([`Move::smooth`]), which is sent once it is there.
+    leads_in: Option<Instant>,
     /// Whether the engine was told to mute it.
     muted: bool,
     /// The engine's last report of it was of a signal.
@@ -56,6 +62,9 @@ struct Slot {
 impl Slot {
     fn ramp_at(&self, now: Instant, rate: u32) -> Ramp {
         let mut ramp = self.ramp;
+        if self.held {
+            return ramp;
+        }
         let secs = now.saturating_duration_since(self.since).as_secs_f64();
         ramp.skip((secs * f64::from(rate)).round() as u64);
         ramp
@@ -80,13 +89,36 @@ impl Slot {
         let mut ramp = self.ramp_at(now, engine.config().sample_rate);
         ramp.start(gain, engine.frames(time), curve);
         (self.gain, self.ramp, self.since, self.fades) = (gain, ramp, now, fades);
+        (self.held, self.frozen, self.leads_in) = (false, false, None);
         Ok(())
     }
 
-    /// Brings the fader to `gain` the way of `last`, if it is not there or on that way already. `fresh`: nothing sounds
-    /// there yet. `max` is the loudest it may be.
+    /// Brings the fader to `gain` the way of `last`, if it is not there or on that way already, and lets it stand there
+    /// while its cue is paused. `fresh`: nothing sounds there yet. `max` is the loudest it may be.
     #[allow(clippy::too_many_arguments)]
     fn steer(
+        &mut self,
+        engine: &mut Controller,
+        index: usize,
+        gain: f32,
+        max: f32,
+        last: &Move,
+        fresh: bool,
+        now: Instant,
+    ) -> Result<(), EngineError> {
+        self.go(engine, index, gain, max, last, fresh, now)?;
+        let rate = engine.config().sample_rate;
+        // (Whatever was sent let go of it.) It stands on its way, not before it is there.
+        if self.held != last.held && self.leads_in.is_none() && self.fade(now, rate).is_some() {
+            engine.hold_bus(index, last.held)?;
+            (self.ramp, self.since, self.held) = (self.ramp_at(now, rate), now, last.held);
+        }
+        Ok(())
+    }
+
+    /// [`Slot::steer`] but for the pause.
+    #[allow(clippy::too_many_arguments)]
+    fn go(
         &mut self,
         engine: &mut Controller,
         index: usize,
@@ -100,15 +132,36 @@ impl Slot {
         const SMOOTH: (Duration, Curve) = (PARAM_SMOOTHING, Curve::LINEAR);
         let rate = engine.config().sample_rate;
         if fresh {
-            if self.gain != gain || !self.ramp_at(now, rate).is_done() {
+            if self.ramp.target() != gain || !self.ramp_at(now, rate).is_done() {
                 self.send(engine, index, gain, JUMP, false, now)?;
             }
+            // As told: nothing of the bus before.
+            (self.gain, self.frozen, self.leads_in) = (gain, false, None);
+        } else if self.moved_by != last.id && last.freeze {
+            engine.freeze_bus(index)?;
+            (self.ramp, self.since) = (Ramp::constant(self.ramp_at(now, rate).value()), now);
+            // It is where it should be.
+            (self.gain, self.fades, self.held, self.frozen, self.leads_in) = (gain, false, false, true, None);
         } else if self.moved_by != last.id {
-            if let Some(from) = last.from {
-                self.send(engine, index, from, JUMP, false, now)?;
+            match last.from {
+                Some(from) if last.smooth => {
+                    self.send(engine, index, from, SMOOTH, true, now)?;
+                    (self.moved_by, self.leads_in) = (last.id, Some(now));
+                    return Ok(());
+                }
+                Some(from) => self.send(engine, index, from, JUMP, false, now)?,
+                None => {}
             }
-            if self.gain != gain || self.fade(now, rate).is_some() {
+            if self.ramp.target() != gain || self.fade(now, rate).is_some() {
                 self.send(engine, index, gain, last.time.unwrap_or(SMOOTH), last.time.is_some(), now)?;
+            }
+            (self.gain, self.frozen) = (gain, false);
+        } else if let Some(since) = self.leads_in {
+            if self.led_in(now) {
+                let (time, curve) = last.time.unwrap_or(SMOOTH);
+                let late = if last.held { Duration::ZERO } else { now.saturating_duration_since(since) };
+                let left = time.saturating_sub(late).max(PARAM_SMOOTHING);
+                self.send(engine, index, gain, (left, curve), true, now)?;
             }
         } else {
             // The show's limits or its saved level changed. A fade goes on to where it may, in the time it has left.
@@ -129,6 +182,11 @@ impl Slot {
         }
         self.moved_by = last.id;
         Ok(())
+    }
+
+    /// It has come to where its fade starts, which is to be sent.
+    fn led_in(&self, now: Instant) -> bool {
+        self.leads_in.is_some_and(|since| now.saturating_duration_since(since) >= PARAM_SMOOTHING)
     }
 }
 
@@ -158,6 +216,9 @@ impl Slots {
             ramp: Ramp::constant(1.0),
             since: now,
             fades: false,
+            held: false,
+            frozen: false,
+            leads_in: None,
             muted: false,
             sounds: false,
             stale: false,
@@ -181,14 +242,45 @@ impl Slots {
         let slot = &self.slots[self.slot_of(bus)?];
         let (time, _) = last.time?;
         if slot.moved_by != last.id {
-            return Some((slot.ramp_at(now, self.rate).value(), time));
+            return Some((last.from.unwrap_or_else(|| slot.ramp_at(now, self.rate).value()), time));
+        }
+        if let Some(since) = slot.leads_in {
+            let left = time.saturating_sub(now.saturating_duration_since(since));
+            return Some((slot.ramp_at(now, self.rate).value(), left));
         }
         slot.fade(now, self.rate).map(|ramp| (ramp.value(), time_of(ramp.left(), self.rate)))
     }
 
-    /// Whether a bus's fade is under way.
+    /// Whether a bus's fade is under way, and not paused.
     pub(crate) fn is_fading(&self, now: Instant) -> bool {
-        self.slots.iter().any(|slot| slot.fade(now, self.rate).is_some())
+        self.slots.iter().any(|slot| !slot.held && slot.fade(now, self.rate).is_some())
+    }
+
+    /// The gain a bus's fader has reached; `None` without a slot.
+    pub(crate) fn gain(&self, bus: &str, now: Instant) -> Option<f32> {
+        Some(self.slots[self.slot_of(bus)?].ramp_at(now, self.rate).value())
+    }
+
+    /// Whether a voice with these sends goes to the bus.
+    pub(crate) fn sends_to(&self, sends: &Sends, bus: &str) -> bool {
+        self.slot_of(bus).is_some_and(|slot| sends.gain(slot) > 0.0)
+    }
+
+    /// The engine ended the way of `slot` at `gain`. The bus and the move that ended it so, if that was the last.
+    pub(crate) fn frozen_at(&mut self, slot: usize, gain: f32, now: Instant) -> Option<(String, u64)> {
+        let slot = self.slots.get_mut(slot).filter(|slot| slot.frozen)?;
+        (slot.ramp, slot.since) = (Ramp::constant(gain), now);
+        match &slot.used {
+            Use::Bus(id) => Some((id.clone(), slot.moved_by)),
+            _ => None,
+        }
+    }
+
+    /// The level of a frozen bus is now known to be `gain`: there is nothing to tell the engine.
+    pub(crate) fn settle(&mut self, bus: &str, gain: f32) {
+        if let Some(slot) = self.slot_of(bus) {
+            self.slots[slot].gain = gain;
+        }
     }
 
     /// The bus an engine's report of `slot` is about, `sounds`: of a signal. `None` for one the show no longer has, and
@@ -237,8 +329,9 @@ impl Slots {
 
     /// Whether [`Slots::sync`] has something to do although neither show nor settings changed. `in_use`: a voice goes
     /// to this slot.
-    pub(crate) fn is_due(&self, engine: &Controller, in_use: impl Fn(usize) -> bool) -> bool {
+    pub(crate) fn is_due(&self, engine: &Controller, now: Instant, in_use: impl Fn(usize) -> bool) -> bool {
         self.behind
+            || self.slots.iter().any(|slot| slot.led_in(now))
             || self.slots.iter().enumerate().any(|(i, slot)| match slot.used {
                 Use::Gone(_) => !in_use(i),
                 Use::Clearing => engine.matrix_settled(),

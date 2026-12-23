@@ -15,6 +15,7 @@ use super::edit::{CueEdit, patch};
 use super::rows::{FieldRow, NumberRow, Rows, number_field, number_row, select_row, switch_line, toggle_row};
 use crate::control::{PositionKind, pan_label, position_choices, position_kind, position_of};
 use crate::curve::Way;
+use crate::format::db;
 use crate::i18n::t;
 use crate::input::clamp;
 use crate::options::{
@@ -117,9 +118,7 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                         // A start cannot start all running cues or those of a bus: as `convert` does for a
                         // new start cue, it takes the previous entry then (on a button of the soundboard the show
                         // makes that "chosen cues").
-                        if *action == StartStopAction::Start
-                            && matches!(control.targets, Targets::All(_) | Targets::Bus { .. })
-                        {
+                        if *action == StartStopAction::Start && !control.targets.can_start() {
                             control.targets = Targets::Previous(PreviousKeyword::Previous);
                         }
                     }
@@ -311,7 +310,8 @@ fn lift<T>(value: super::edit::Shared<Option<T>>) -> super::edit::Shared<T> {
 }
 
 /// Action, target level (all "fade to") or step (all "by a step"), duration (empty: the targets' own fade time) and
-/// curve of fade cues.
+/// curve of fade cues. If all of them fade a bus, the level is that of a fader, within the limits of busses, and one
+/// without a duration moves it at once.
 fn volume_rows(
     edit: &CueEdit,
     rows: &Rows,
@@ -338,13 +338,24 @@ fn volume_rows(
             }
         }),
     )];
+    let on_busses =
+        edit.cues().iter().all(|cue| volume(cue).is_some_and(|control| control.fades_bus().is_some()));
+    let limits = rows.store.read(cx).show.as_ref().map(|show| show.view.show.level_limits.of_busses());
+    let limits = limits.filter(|_| on_busses);
     let level = match shared_action {
+        Some(VolumeAction::FadeTo) if on_busses => Some(("volume_db", t!("effect.fader_level"))),
         Some(VolumeAction::FadeTo) => Some(("volume_db", t!("effect.target_level"))),
         Some(VolumeAction::FadeBy) => Some(("volume_step", t!("effect.step"))),
         _ => None,
     };
     if let Some((key, label)) = level {
-        let target = NumberRow { unit: Some("dB".into()), step: 0.5, ..NumberRow::new(key, label) };
+        let to_level = limits.filter(|_| shared_action == Some(VolumeAction::FadeTo));
+        let target = NumberRow {
+            unit: Some("dB".into()),
+            step: 0.5,
+            max: to_level.map(|limits| limits.max_db),
+            ..NumberRow::new(key, label)
+        };
         let value = edit.value(|cue| volume(cue).and_then(|control| control.volume_db));
         let row = number_row(
             rows,
@@ -358,9 +369,13 @@ fn volume_rows(
             window,
             cx,
         );
-        found.push(row.sub());
+        let range = to_level.map(|limits| {
+            hint(t!("effect.fader_range", min = db(Some(limits.min_db)), max = db(Some(limits.max_db))))
+        });
+        found.push(row.children(range).sub());
     }
-    let duration = NumberRow { optional: true, placeholder: t!("control.target_fade").into(), ..duration };
+    let without = if on_busses { t!("control.at_once") } else { t!("control.target_fade") };
+    let duration = NumberRow { optional: true, placeholder: without.into(), ..duration };
     let value = edit.value(|cue| volume(cue).and_then(|control| control.duration));
     found.push(number_row(
         rows,

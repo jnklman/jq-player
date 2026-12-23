@@ -577,6 +577,7 @@ mod tests {
             Targets::Previous(PreviousKeyword::Previous),
             Targets::All(AllKeyword::All),
             Targets::Bus { bus: "main".into() },
+            Targets::BusFader { bus_fader: "foyer".into() },
             Targets::Cues(vec![show.cues[0].id]),
         ] {
             show.cues.push(Cue::new(CueKind::Volume(VolumeCue {
@@ -894,7 +895,7 @@ mod tests {
         // Another field changed: the volume from the file stays.
         let mut edited = read.clone();
         edited.title = "neu".into();
-        edited.cap_changed_levels(Some(&read), 6.0);
+        edited.cap_changed_levels(Some(&read), LevelLimits::default());
         assert_eq!(edited.levels()[0].1, 12.0);
         // The volume changed (still too high): capped, also inside groups.
         let group = Cue::new(CueKind::Group(GroupCue { mode: GroupMode::All, cues: vec![read] }));
@@ -902,10 +903,10 @@ mod tests {
         let CueKind::Group(g) = &mut louder.kind else { panic!() };
         let CueKind::Sound(s) = &mut g.cues[0].kind else { panic!() };
         s.volume_db = 20.0;
-        louder.cap_changed_levels(Some(&group), 6.0);
+        louder.cap_changed_levels(Some(&group), LevelLimits::default());
         assert_eq!(louder.levels()[0].1, 6.0);
         let mut new = sound_at(9.0);
-        new.cap_changed_levels(None, 6.0);
+        new.cap_changed_levels(None, LevelLimits::default());
         assert_eq!(new.levels()[0].1, 6.0);
     }
 
@@ -1175,7 +1176,7 @@ soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
 stopwatch: action stopwatch
 stopwatches: countdown id name
-targets: bus
+targets: bus bus_fader
 to: index kind secs
 vamps: end start
 volume: action curve duration targets volume_db

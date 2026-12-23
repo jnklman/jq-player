@@ -100,8 +100,8 @@ impl Editor {
     }
 
     /// Applies an arbitrary change as one undo step. Linked cues follow
-    /// the one that changed ([`Show::sync_links`]), and control cues on
-    /// buttons keep to the targets they can have.
+    /// the one that changed ([`Show::sync_links`]), and control cues keep to
+    /// the targets they can have (no fader of a bus where none can be moved).
     pub fn change<R>(&mut self, f: impl FnOnce(&mut Show) -> R) -> R {
         self.undo.push(self.show.clone());
         if self.undo.len() > UNDO_LIMIT {

@@ -1260,6 +1260,27 @@ fn an_output_is_the_only_bus_at_0_db() {
     }
 }
 
+/// No word stands for the fader of a bus yet: it is read as nothing, not as the cues on the bus, and can be replaced.
+#[test]
+fn a_cue_that_fades_a_bus_can_be_read_and_set() {
+    let mut show = all_types();
+    show.level_limits.max_db = -10.0;
+    let id = numbered(&show, "fade").id;
+    let CueKind::Volume(volume) = &mut show.cue_mut(id).unwrap().kind else { panic!() };
+    volume.set_action(jq_show::VolumeAction::FadeTo);
+    (volume.volume_db, volume.targets) = (Some(-20.0), Targets::BusFader { bus_fader: "o2".into() });
+    for field in Field::all() {
+        let is = now(field, numbered(&show, "fade"), &show);
+        assert!(field != Field::Targets || is == Some(Given::Unset), "{field:?}: {is:?}");
+    }
+    // The limits are those of busses, not of cues.
+    done(&mut show, "cue fade set volume -3").unwrap();
+    assert_eq!(numbered(&show, "fade").levels()[0].1, -3.0);
+    assert_eq!(numbered(&show, "fade").kind.targets().and_then(Targets::bus), Some("o2"));
+    done(&mut show, "cue fade set targets all").unwrap();
+    assert!(matches!(numbered(&show, "fade").kind.targets(), Some(Targets::All(_))));
+}
+
 /// A sound cue's parts are typed as ranges of the file with how often each plays, and silences; read back, they are
 /// typed the same way, without the levels and fades of the parts (the waveform's), which a command does not set.
 #[test]

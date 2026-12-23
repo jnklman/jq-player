@@ -5,8 +5,33 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use jq_engine::{Curve, db_to_gain};
+use jq_engine::{Curve, Ramp, db_to_gain, gain_to_db};
 use jq_show::{LevelLimits, SILENCE_DB, Show};
+
+/// A level a fader is sent to: in dB, or that much above (below) the one it stands at or is going to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Step {
+    pub(crate) db: f64,
+    pub(crate) relative: bool,
+}
+
+impl Step {
+    /// The level it comes to from `current`, between the limits of busses.
+    pub(crate) fn level(self, current: f64, limits: LevelLimits) -> f64 {
+        let to = if self.relative {
+            // As for a cue: from silence a step up starts at the minimum.
+            (current.max(limits.min_db) + self.db).max(limits.min_db)
+        } else {
+            self.db
+        };
+        limits.level(to, 0.0).unwrap_or(SILENCE_DB)
+    }
+}
+
+/// A fader's gain as a level.
+pub(crate) fn level_of(gain: f32) -> f64 {
+    f64::from(gain_to_db(gain)).max(SILENCE_DB)
+}
 
 /// The way a fader takes to its level. Every move has a number of its own, so one to where the fader is going already
 /// still counts as a new one (it ends a fade there).
@@ -16,8 +41,14 @@ pub(crate) struct Move {
     pub(crate) id: u64,
     /// A fade over this time along the curve; `None`: smoothed only.
     pub(crate) time: Option<(Duration, Curve)>,
-    /// The gain it starts at whatever the engine has: that of the device before.
+    /// The gain it starts at whatever the engine has: that of the device before, or where a load has it by then.
     pub(crate) from: Option<f32>,
+    /// Something sounds on the bus: it gets to `from` smoothly, not at once.
+    pub(crate) smooth: bool,
+    /// Its cue is paused: the fader stands on its way.
+    pub(crate) held: bool,
+    /// Its cue was ended: the fader stays wherever the engine has it, which the level says as well as is known.
+    pub(crate) freeze: bool,
 }
 
 /// A bus's live state.
@@ -55,11 +86,42 @@ impl Faders {
         self.busses.get(bus).copied().unwrap_or_default()
     }
 
-    /// Moves a bus's fader to `level` (dB; `None`: the saved one).
-    pub(crate) fn set_level(&mut self, bus: &str, level: Option<f64>, time: Option<(Duration, Curve)>) {
-        let last = self.next_move(time, None);
+    /// Moves a bus's fader to `level` (dB; `None`: the saved one). Returns the move's number.
+    pub(crate) fn set_level(
+        &mut self,
+        bus: &str,
+        level: Option<f64>,
+        time: Option<(Duration, Curve)>,
+    ) -> u64 {
+        self.set(bus, level, Move { time, ..Move::default() })
+    }
+
+    /// The same the way of `way`, whose number does not matter.
+    pub(crate) fn set(&mut self, bus: &str, level: Option<f64>, way: Move) -> u64 {
+        let last = self.next_move(way);
         let fader = self.busses.entry(bus.to_owned()).or_default();
         (fader.level, fader.last) = (level, last);
+        last.id
+    }
+
+    /// Lets the fade a bus's fader is in stand, or go on.
+    pub(crate) fn hold(&mut self, bus: &str, held: bool) {
+        if let Some(fader) = self.busses.get_mut(bus).filter(|fader| fader.last.held != held) {
+            fader.last.held = held;
+            self.changed = true;
+        }
+    }
+
+    /// Ends the fade a bus's fader is in where it is: at about `level`.
+    pub(crate) fn freeze(&mut self, bus: &str, level: Option<f64>) {
+        self.set(bus, level, Move { freeze: true, ..Move::default() });
+    }
+
+    /// The engine tells where the fader stopped at the end of the move `id` (see [`Faders::freeze`]).
+    pub(crate) fn frozen_at(&mut self, bus: &str, id: u64, level: Option<f64>) {
+        if let Some(fader) = self.busses.get_mut(bus).filter(|fader| fader.last.id == id) {
+            fader.level = level;
+        }
     }
 
     pub(crate) fn set_muted(&mut self, bus: &str, muted: bool) {
@@ -69,16 +131,16 @@ impl Faders {
 
     /// The saved level, unmuted: of one bus, or of all.
     pub(crate) fn reset(&mut self, bus: Option<&str>) {
-        let last = self.next_move(None, None);
+        let last = self.next_move(Move::default());
         for (_, fader) in self.busses.iter_mut().filter(|(id, _)| bus.is_none_or(|bus| bus == *id)) {
             *fader = Fader { last, ..Fader::default() };
         }
     }
 
-    fn next_move(&mut self, time: Option<(Duration, Curve)>, from: Option<f32>) -> Move {
+    fn next_move(&mut self, way: Move) -> Move {
         self.changed = true;
         self.last_move += 1;
-        Move { id: self.last_move, time, from }
+        Move { id: self.last_move, ..way }
     }
 
     /// The show was edited: a level saved anew takes the place of the live one, and what was done to a bus that is
@@ -97,14 +159,16 @@ impl Faders {
         };
         let live = self.busses.iter().filter(|(id, fader)| fader.level.is_some() && edited(id));
         let replaced: Vec<String> = live.map(|(id, _)| id.clone()).collect();
-        replaced.iter().for_each(|id| self.set_level(id, None, None));
+        for id in replaced {
+            self.set_level(&id, None, None);
+        }
     }
 
     /// For a new engine, whose faders have not moved yet: each jumps to where it was. `fade`: where a bus's fader is
-    /// in a fade still running, and what is left of its time.
+    /// in a fade still running, and what is left of its time. The moves keep their numbers, by which cues know theirs.
     pub(crate) fn carried(&self, show: &Show, fade: impl Fn(&str, &Move) -> Option<(f32, Duration)>) -> Self {
         let limits = show.level_limits.of_busses();
-        let mut carried = Self::default();
+        let mut carried = Self { last_move: self.last_move, changed: true, ..Self::default() };
         for (id, fader) in &self.busses {
             let Some(bus) = show.bus(id) else { continue };
             let (from, time) =
@@ -112,9 +176,111 @@ impl Faders {
                     Some(((from, left), curve)) => (from, Some((left, curve))),
                     None => (fader.gain(bus.level_db, limits), None),
                 };
-            let last = carried.next_move(time, Some(from));
+            let last = match fader.last {
+                Move { id: 0, .. } => Move::default(),
+                Move { id, held, .. } => Move { id, time, from: Some(from), held, ..Move::default() },
+            };
             carried.busses.insert(id.clone(), Fader { last, ..*fader });
         }
         carried
+    }
+}
+
+/// What a fast-forward did to a bus.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Done {
+    /// Sent it to a level: the move with this number among those of the fast-forward.
+    Moved(u64, Step, Option<(Duration, Curve)>),
+    /// Paused the cue that fades it, or resumed it.
+    Held(bool),
+    /// Ended the fade where it was.
+    Frozen,
+}
+
+/// What the cues on the way of a fast-forward did to the busses, and at which frame. Where a fader comes to depends on
+/// where it stands when the load plays, so nothing is worked out before.
+#[derive(Debug, Default)]
+pub(crate) struct BusLog {
+    steps: Vec<(String, u64, Done)>,
+    /// The frame the fast-forward ended at.
+    pub(crate) end: u64,
+}
+
+/// Where a fader is by the end of a [`BusLog`].
+pub(crate) struct Played {
+    /// Where it stands or is going, dB.
+    pub(crate) level: f64,
+    /// The way it is on there.
+    pub(crate) ramp: Ramp,
+    pub(crate) curve: Curve,
+    /// The number of the move it is on, among those of the fast-forward; `None` if that was ended.
+    pub(crate) last: Option<u64>,
+}
+
+impl BusLog {
+    pub(crate) fn note(&mut self, bus: &str, frame: u64, done: Done) {
+        self.steps.push((bus.to_owned(), frame, done));
+    }
+
+    /// The cue that made the move `id` was ended after the fast-forward, before it plays.
+    pub(crate) fn end_move(&mut self, bus: &str, id: u64) {
+        let last = self.steps.iter().rev().find_map(|(b, _, done)| match done {
+            Done::Moved(id, ..) if b == bus => Some(*id),
+            _ => None,
+        });
+        if last == Some(id) {
+            self.note(bus, self.end, Done::Frozen);
+        }
+    }
+
+    /// The busses something was done to, each once.
+    pub(crate) fn busses(&self) -> Vec<String> {
+        let mut busses: Vec<String> = Vec::new();
+        for (bus, ..) in &self.steps {
+            if !busses.contains(bus) {
+                busses.push(bus.clone());
+            }
+        }
+        busses
+    }
+
+    /// Does to a fader that is at `gain`, standing at or going to `level`, what was done to `bus`. `frames`: how many
+    /// a time takes.
+    pub(crate) fn play(
+        &self,
+        bus: &str,
+        gain: f32,
+        level: f64,
+        limits: LevelLimits,
+        frames: impl Fn(Duration) -> u32,
+    ) -> Played {
+        let mut played = Played { level, ramp: Ramp::constant(gain), curve: Curve::LINEAR, last: None };
+        let (mut at, mut held) = (0, false);
+        for &(_, frame, done) in self.steps.iter().filter(|(b, ..)| b == bus) {
+            if !held {
+                played.ramp.skip(frame.saturating_sub(at));
+            }
+            at = frame;
+            match done {
+                Done::Moved(id, step, time) => {
+                    played.level = step.level(played.level, limits);
+                    let (time, curve) = time.unwrap_or((Duration::ZERO, Curve::LINEAR));
+                    played.ramp.start(db_to_gain(played.level as f32), frames(time), curve);
+                    (played.curve, played.last, held) = (curve, Some(id), false);
+                }
+                Done::Held(now) => held = now,
+                Done::Frozen => {
+                    if !played.ramp.is_done() {
+                        played.ramp = Ramp::constant(played.ramp.value());
+                        played.level = level_of(played.ramp.value());
+                    }
+                    (played.last, held) = (None, false);
+                }
+            }
+        }
+        if !held {
+            played.ramp.skip(self.end.saturating_sub(at));
+        }
+        played
     }
 }

@@ -105,14 +105,19 @@ const exitKeys = {
   immediate: 'exit.immediate',
 } as const satisfies Record<string, TextKey>;
 
-/** "→ 3", "→ 3, 5", "→ all", "→ Main", "→ 2" (previous entry); `bad` without a target. */
+/**
+ * "→ 3", "→ 3, 5", "→ all", "→ Main" (the cues on that bus), "→ fader: Main", "→ 2" (previous entry); `bad` without a
+ * target.
+ */
 function targetsText(targets: Targets, previous: Cue | undefined, all: Cue[], show: Show) {
   if (targets === 'all') return { text: t('target.all') };
   if (targets === 'previous') {
     return previous ? { text: `→ ${previous.number || previous.title}` } : noTarget();
   }
   if (!Array.isArray(targets)) {
-    return { text: `→ ${show.busses.find((bus) => bus.id === targets.bus)?.name ?? targets.bus}` };
+    const name = (id: string) => show.busses.find((bus) => bus.id === id)?.name ?? id;
+    if ('bus_fader' in targets) return { text: t('target.bus_fader', { bus: name(targets.bus_fader) }) };
+    return { text: `→ ${name(targets.bus)}` };
   }
   const named = targets.map((id) => all.find((cue) => cue.id === id)).filter((cue) => cue !== undefined);
   if (named.length === 0) return noTarget();

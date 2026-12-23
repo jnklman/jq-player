@@ -68,8 +68,9 @@ pub fn limits_question(store: &Store, limits: LevelLimits, changes: &LevelChange
     };
     let cues = |ids: &[CueId]| ids.iter().map(label).collect::<Vec<_>>();
     let mut lines = Vec::new();
-    for (max_db, capped) in
-        [(limits.max_db, &cues(&changes.capped)), (limits.of_busses().max_db, &changes.capped_busses)]
+    // What cues fade a bus to has the limit of busses.
+    let on_busses = [changes.capped_busses.clone(), cues(&changes.capped_bus_fades)].concat();
+    for (max_db, capped) in [(limits.max_db, &cues(&changes.capped)), (limits.of_busses().max_db, &on_busses)]
     {
         if !capped.is_empty() {
             let level = crate::format::db(Some(max_db));
@@ -503,12 +504,13 @@ mod tests {
         // Busses are named too, lowered to the maximum of theirs.
         let changes = LevelChanges {
             capped_busses: vec!["Main".into()],
+            capped_bus_fades: vec![ids[2]],
             silenced_busses: vec!["Foyer".into(), "Side".into()],
             ..LevelChanges::default()
         };
         let low = LevelLimits { min_db: -60.0, max_db: -10.0 };
         let text = limits_question(&store, low, &changes).expect("a question").text;
-        let capped = t!("commands.limits_capped", level = crate::format::db(Some(0.0)), cues = "Main");
+        let capped = t!("commands.limits_capped", level = crate::format::db(Some(0.0)), cues = "Main, 3");
         let silenced = t!("commands.limits_silenced", cues = "Foyer, Side");
         assert!(text.starts_with(&format!("{capped}\n{silenced}\n")), "{text}");
     }

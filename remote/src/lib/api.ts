@@ -98,11 +98,12 @@ export interface Vamp {
 
 /**
  * What a control cue acts on: cue ids (a group: everything in it), "all" running cues, the nearest previous sibling
- * that can receive changes (a sound, playlist, or group containing one), or every running cue that goes to one bus.
+ * that can receive changes (a sound, playlist, or group containing one), every running cue that goes to one bus, or
+ * (a volume cue that fades to a level or by a step) the fader of a bus itself.
  * "all" means all, also the control cue's own group. A start cue starts only chosen cues (or the previous target);
  * "all" and a bus start nothing.
  */
-export type Targets = CueId[] | 'all' | 'previous' | { bus: string };
+export type Targets = CueId[] | 'all' | 'previous' | { bus: string } | { bus_fader: string };
 
 /** The control cue types (`add_control`, `set_cue_type`). */
 export type ControlKind =

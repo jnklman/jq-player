@@ -145,13 +145,14 @@ pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
             Some(Targets::Previous(_)) if show.previous_control_target_before(cue.id).is_none() => {
                 problems.push(CueProblem::NoPrevious);
             }
-            Some(Targets::All(_) | Targets::Bus { .. }) if starts => {
+            Some(targets) if starts && !targets.can_start() => {
                 problems.push(CueProblem::StartNeedsChosen);
             }
-            Some(Targets::Bus { bus }) if show.bus(bus).is_none() => {
-                problems.push(CueProblem::BusMissing { bus: bus.clone() });
+            Some(targets) => {
+                if let Some(bus) = targets.bus().filter(|bus| show.bus(bus).is_none()) {
+                    problems.push(CueProblem::BusMissing { bus: bus.to_owned() });
+                }
             }
-            _ => {}
         },
     }
     if starts_itself(show, cue) {

@@ -17,7 +17,7 @@ use super::edit::{CueEdit, patch};
 use super::effect::effect_rows;
 use super::rows::{FieldGroup, FieldRow, Rows, warning};
 use crate::assets::Icon;
-use crate::control::{TargetMode, previous_of, target_mode, target_mode_label, target_modes, targets_for};
+use crate::control::{TargetMode, pick_by, previous_of, target_mode, target_mode_label, target_modes};
 use crate::cue::cue_label;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
@@ -195,16 +195,8 @@ fn target_group(
         rows.locked,
         t!("control_main.target"),
         move |mode: TargetMode, _, cx| {
-            let next = targets_for(mode, first_bus.as_deref());
-            setter.set(
-                patch(move |cue| {
-                    if let Some(targets) = cue.kind.targets_mut() {
-                        *targets = next.clone();
-                    }
-                }),
-                false,
-                cx,
-            )
+            let first_bus = first_bus.clone();
+            setter.set(patch(move |cue| pick_by(&mut cue.kind, mode, first_bus.as_deref())), false, cx)
         },
     );
     let previous = matches!(targets, Targets::Previous(_)).then_some(previous).flatten();
@@ -215,7 +207,7 @@ fn target_group(
     let group = group.row(acts_on);
     match targets {
         Targets::Cues(chosen) => group.row(chosen_row(&chosen, &candidates, rows, window, cx)),
-        Targets::Bus { bus } => {
+        Targets::Bus { bus } | Targets::BusFader { bus_fader: bus } => {
             let label: SharedString = t!("field.bus").into();
             let bus_select = select(
                 "select-target-bus",
@@ -224,8 +216,10 @@ fn target_group(
                 rows.locked,
                 label.clone(),
                 rows.setter.write(|cue, bus: &String| {
-                    if let Some(targets) = cue.kind.targets_mut() {
-                        *targets = Targets::Bus { bus: bus.clone() };
+                    if let Some(Targets::Bus { bus: id } | Targets::BusFader { bus_fader: id }) =
+                        cue.kind.targets_mut()
+                    {
+                        id.clone_from(bus);
                     }
                 }),
             );

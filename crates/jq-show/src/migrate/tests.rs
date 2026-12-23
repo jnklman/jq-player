@@ -400,7 +400,8 @@ fn a_new_name_in_an_old_file_means_nothing() {
     let mut sound = json!({ "type": "sound", "busses": sends, "output": "main" });
     cue(&mut sound, &as_it_is);
     assert_eq!(sound, json!({ "type": "sound", "busses": [{ "bus": "main" }] }));
-    let mut stop = json!({ "type": "volume", "targets": { "bus": "foyer", "output": "main" } });
+    let targets = json!({ "bus": "foyer", "bus_fader": "foyer", "output": "main" });
+    let mut stop = json!({ "type": "volume", "targets": targets });
     cue(&mut stop, &as_it_is);
     assert_eq!(stop["targets"], json!({ "bus": "main" }));
     let mut file = json!({

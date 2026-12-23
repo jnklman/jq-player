@@ -2735,7 +2735,7 @@ impl Session {
                 check_triggers(self.editor.show(), &self.settings, &mut cue)?;
                 cue.others.as_ref().map(check_others).transpose()?;
                 let show = self.editor.show();
-                cue.cap_changed_levels(show.cue(cue.id), show.level_limits.max_db);
+                cue.cap_changed_levels(show.cue(cue.id), show.level_limits);
                 if !self.editor.update(*cue) {
                     return Err(ShowError::CueNotFound.into());
                 }
@@ -2748,7 +2748,7 @@ impl Session {
                     cue.others.as_ref().map(check_others).transpose()?;
                 }
                 let show = self.editor.show();
-                cues.iter_mut().for_each(|c| c.cap_changed_levels(show.cue(c.id), show.level_limits.max_db));
+                cues.iter_mut().for_each(|c| c.cap_changed_levels(show.cue(c.id), show.level_limits));
                 if !self.editor.update_all(cues) {
                     return Err(ShowError::CueNotFound.into());
                 }
@@ -5559,6 +5559,9 @@ mod tests {
             [CueProblem::BusMissing { bus: "weg".into() }]
         );
         assert!(check(&show, &control(ControlKind::Volume, Targets::Bus { bus: "main".into() })).is_empty());
+        let fader = |bus: &str| control(ControlKind::Volume, Targets::BusFader { bus_fader: bus.into() });
+        assert_eq!(check(&show, &fader("weg")), [CueProblem::BusMissing { bus: "weg".into() }]);
+        assert!(check(&show, &fader("main")).is_empty() && !target_missing(&show, &fader("main")));
         let mut start_all = control(ControlKind::StartStop, Targets::All(jq_show::AllKeyword::All));
         assert_eq!(check(&show, &start_all), [CueProblem::StartNeedsChosen]);
         if let CueKind::StartStop(s) = &mut start_all.kind {
@@ -5741,15 +5744,16 @@ mod tests {
             check_busses(&show, &[bus("main", "Main")]),
             Err(AppError::BusInUse { bus: "Monitor".into(), cue: number("3") }.into())
         );
-        // Also by a cue that acts on what goes to it.
-        let targets = Targets::Bus { bus: "mon".into() };
-        let mut stop = Cue::new(CueKind::control(ControlKind::Volume, targets));
-        stop.number = "4".into();
-        let acting = Show { cues: vec![stop], ..show.clone() };
-        assert_eq!(
-            check_busses(&acting, &[bus("main", "Main")]),
-            Err(AppError::BusInUse { bus: "Monitor".into(), cue: number("4") }.into())
-        );
+        // Also by a cue that acts on what goes to it, or fades it.
+        for targets in [Targets::Bus { bus: "mon".into() }, Targets::BusFader { bus_fader: "mon".into() }] {
+            let mut stop = Cue::new(CueKind::control(ControlKind::Volume, targets));
+            stop.number = "4".into();
+            let acting = Show { cues: vec![stop], ..show.clone() };
+            assert_eq!(
+                check_busses(&acting, &[bus("main", "Main")]),
+                Err(AppError::BusInUse { bus: "Monitor".into(), cue: number("4") }.into())
+            );
+        }
         assert!(check_busses(&show, &[bus("mon", "Monitor")]).is_err(), "main stays");
         assert!(check_busses(&show, &[bus("main", "A"), bus("main", "B")]).is_err(), "unique");
         assert!(check_busses(&show, &[bus("main", " ")]).is_err(), "named");

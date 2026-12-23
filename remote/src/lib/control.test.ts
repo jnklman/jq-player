@@ -50,6 +50,8 @@ describe('controlStatus', () => {
     expect(status(control('x', 'pause'), null)).toMatchObject({ text: 'no target', bad: true });
     expect(status(control('x', 'pause', { targets: { bus: 'monitor' } })).text).toBe('→ Monitor');
     expect(status(control('x', 'pause', { targets: { bus: 'gone' } })).text).toBe('→ gone');
+    expect(status(control('x', 'volume', { targets: { bus_fader: 'monitor' } })).text).toBe('→ fader: Monitor');
+    expect(status(control('x', 'volume', { targets: { bus_fader: 'gone' } })).text).toBe('→ fader: gone');
     expect(status(control('x', 'pause', { targets: ['a'] })).text).toBe('→ 1 Music');
     expect(status(control('x', 'pause', { targets: ['a', 'c'] })).text).toBe('→ 1, ?');
     expect(status(control('x', 'pause', { targets: ['deleted'] }))).toMatchObject({ bad: true });

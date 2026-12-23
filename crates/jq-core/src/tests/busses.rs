@@ -6,6 +6,7 @@ use jq_engine::{END_BLEND, VoiceOut, VoiceParams, db_to_gain};
 
 use super::*;
 
+mod fades;
 mod live;
 
 /// What every file of the [`FakeLoader`] plays, all the time.

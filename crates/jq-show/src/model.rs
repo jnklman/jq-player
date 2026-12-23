@@ -148,34 +148,59 @@ impl Cue {
     /// playlist's volume, a fade's target (without one it fades to silence).
     pub fn levels(&self) -> Vec<(CueId, f64)> {
         let mut cue = self.clone();
-        cue.levels_mut().into_iter().map(|(id, db)| (id, *db)).collect()
+        cue.levels_mut().into_iter().map(|(id, _, db)| (id, *db)).collect()
     }
 
-    fn levels_mut(&mut self) -> Vec<(CueId, &mut f64)> {
+    /// Each with the cue it is of and what it is a level of.
+    fn levels_mut(&mut self) -> Vec<(CueId, LevelOf, &mut f64)> {
         let id = self.id;
         match &mut self.kind {
-            CueKind::Sound(s) => vec![(id, &mut s.volume_db)],
-            CueKind::Playlist(p) => vec![(id, &mut p.volume_db)],
+            CueKind::Sound(s) => vec![(id, LevelOf::Cue, &mut s.volume_db)],
+            CueKind::Playlist(p) => vec![(id, LevelOf::Cue, &mut p.volume_db)],
             // A step is no level.
             CueKind::Volume(f) if f.action == VolumeAction::FadeBy => Vec::new(),
-            CueKind::Volume(f) => f.volume_db.as_mut().map(|db| (id, db)).into_iter().collect(),
+            CueKind::Volume(f) => {
+                let of = if f.fades_bus().is_some() { LevelOf::Bus } else { LevelOf::Cue };
+                f.volume_db.as_mut().map(|db| (id, of, db)).into_iter().collect()
+            }
             CueKind::Group(g) => g.cues.iter_mut().flat_map(Cue::levels_mut).collect(),
             _ => Vec::new(),
         }
     }
 
-    /// Lowers volumes above `max_db` to it, those that differ from `before`
-    /// (the cue as it was; `None` = all): a volume read from a show file
-    /// stays as it is (it plays at the maximum) until it is changed. The
-    /// same goes for its sends and their range ([`BusSend::RANGE`]).
-    pub fn cap_changed_levels(&mut self, before: Option<&Cue>, max_db: f64) {
-        let old: HashMap<CueId, f64> = before.map(|b| b.levels().into_iter().collect()).unwrap_or_default();
-        for (id, db) in self.levels_mut() {
-            if old.get(&id) != Some(db) {
-                *db = db.min(max_db);
+    /// Lowers volumes above the maximum of `limits` (that of
+    /// [`LevelLimits::of_busses`] where a bus is faded) to it, those that
+    /// differ from `before` (the cue as it was; `None` = all) in the level or
+    /// what it is of: a volume read from a show file stays as it is (it plays
+    /// at the maximum) until it is changed. The same goes for its sends and
+    /// their range ([`BusSend::RANGE`]).
+    pub fn cap_changed_levels(&mut self, before: Option<&Cue>, limits: LevelLimits) {
+        let mut before_ = before.cloned();
+        let old: HashMap<CueId, (LevelOf, f64)> =
+            (before_.iter_mut().flat_map(Cue::levels_mut)).map(|(id, of, db)| (id, (of, *db))).collect();
+        for (id, of, db) in self.levels_mut() {
+            if old.get(&id) != Some(&(of, *db)) {
+                *db = db.min(of.limits(limits).max_db);
             }
         }
         self.cap_changed_sends(before);
+    }
+}
+
+/// What a level is of, which says the limits it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LevelOf {
+    Cue,
+    /// The fader of a bus.
+    Bus,
+}
+
+impl LevelOf {
+    fn limits(self, limits: LevelLimits) -> LevelLimits {
+        match self {
+            Self::Cue => limits,
+            Self::Bus => limits.of_busses(),
+        }
     }
 }
 
@@ -185,6 +210,8 @@ pub struct LevelChanges {
     /// Lowered (or raised, if they played capped at a lower maximum before)
     /// to the new maximum.
     pub capped: Vec<CueId>,
+    /// Cues that fade a bus, lowered to the maximum of busses.
+    pub capped_bus_fades: Vec<CueId>,
     /// Audible before, silent now.
     pub silenced: Vec<CueId>,
     /// The names of busses whose faders were lowered to the maximum of theirs.
@@ -194,15 +221,16 @@ pub struct LevelChanges {
 }
 
 impl Show {
-    /// Brings every volume (and the busses' levels into
-    /// [`LevelLimits::of_busses`]) into new limits after the old ones: above the
+    /// Brings every volume (the busses' levels, and those cues fade them to,
+    /// into [`LevelLimits::of_busses`]) into new limits after the old ones: above the
     /// maximum to it; at or below either minimum to [`SILENCE_DB`], so what
     /// was silent stays so when the minimum goes down, and what the new one
     /// silences stays so when it goes down again later.
     pub fn clamp_levels(&mut self, old: LevelLimits, new: LevelLimits) -> LevelChanges {
         let mut changes = LevelChanges::default();
-        for (id, db) in self.roots_mut().flat_map(Cue::levels_mut) {
-            match clamp_level(db, old, new) {
+        for (id, of, db) in self.roots_mut().flat_map(Cue::levels_mut) {
+            match clamp_level(db, of.limits(old), of.limits(new)) {
+                Some(Clamped::Capped) if of == LevelOf::Bus => changes.capped_bus_fades.push(id),
                 Some(Clamped::Capped) => changes.capped.push(id),
                 Some(Clamped::Silenced) => changes.silenced.push(id),
                 None => {}
@@ -474,12 +502,12 @@ impl Show {
 
     /// The cues the targets of control cue `id` name: the chosen ones (also
     /// deleted ones), or the nearest one before it that it can act on (a fade
-    /// cue in between is passed over); none for "all" or a bus.
+    /// cue in between is passed over); none for "all", a bus or its fader.
     pub fn chosen_targets(&self, id: CueId, targets: &Targets) -> Vec<CueId> {
         match targets {
             Targets::Cues(ids) => ids.clone(),
             Targets::Previous(_) => self.previous_control_target_before(id).into_iter().collect(),
-            Targets::All(_) | Targets::Bus { .. } => Vec::new(),
+            Targets::All(_) | Targets::Bus { .. } | Targets::BusFader { .. } => Vec::new(),
         }
     }
 
@@ -1452,11 +1480,12 @@ impl CueKind {
 
     /// The same cue as control type `kind`: targets, duration and curve
     /// carry over where both types have them. "All" and a bus become
-    /// the previous entry for a start cue, which cannot start those.
+    /// the previous entry for a start cue, which cannot start those; the
+    /// fader of a bus becomes the cues on it for the types that cannot move it.
     pub fn convert(&self, kind: ControlKind) -> Option<CueKind> {
         self.control_kind()?;
         let mut targets = self.targets().cloned().unwrap_or(Targets::Previous(PreviousKeyword::Previous));
-        if kind == ControlKind::StartStop && matches!(targets, Targets::All(_) | Targets::Bus { .. }) {
+        if kind == ControlKind::StartStop && !targets.can_start() {
             targets = Targets::Previous(PreviousKeyword::Previous);
         }
         let duration = match self {
@@ -1496,7 +1525,31 @@ impl CueKind {
             }
             _ => {}
         }
+        out.settle_bus_fader();
         Some(out)
+    }
+
+    /// Replaces the fader of a bus as target by the cues on that bus where the cue cannot move a fader: only a volume
+    /// cue does, to a level or by a step ([`VolumeCue::fades_bus`]).
+    pub(crate) fn settle_bus_fader(&mut self) {
+        if matches!(self, CueKind::Volume(volume) if volume.action != VolumeAction::FadeOut) {
+            return;
+        }
+        if let Some(targets) = self.targets_mut()
+            && let Targets::BusFader { bus_fader } = targets
+        {
+            *targets = Targets::Bus { bus: std::mem::take(bus_fader) };
+        }
+    }
+}
+
+impl Cue {
+    /// [`CueKind::settle_bus_fader`], of a group's cues too.
+    pub(crate) fn settle_bus_faders(&mut self) {
+        self.kind.settle_bus_fader();
+        if let CueKind::Group(group) = &mut self.kind {
+            group.cues.iter_mut().for_each(Cue::settle_bus_faders);
+        }
     }
 }
 
@@ -1635,7 +1688,8 @@ pub struct Vamp {
     pub end: f64,
 }
 
-/// Fades its targets to a level, by a step, or out and stops them.
+/// Fades its targets to a level, by a step, or out and stops them; or the
+/// fader of a bus ([`Targets::BusFader`]) to a level or by a step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeCue {
     pub targets: Targets,
@@ -1644,7 +1698,8 @@ pub struct VolumeCue {
     /// (`None`: 0).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub volume_db: Option<f64>,
-    /// Overrides the target cue's own fade time; `None` uses it.
+    /// Overrides the target cue's own fade time; `None` uses it. A bus has
+    /// none: without a time its fader moves at once.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub duration: Option<f64>,
     #[serde(default, skip_serializing_if = "omit_in_file")]
@@ -1653,7 +1708,8 @@ pub struct VolumeCue {
 
 impl VolumeCue {
     /// Changes what it does. A level is no step, so neither is taken for the other; a step is done at once unless it
-    /// has a time, so that it can be repeated quickly.
+    /// has a time, so that it can be repeated quickly. A bus's fader cannot be faded out and stopped: the cues on the
+    /// bus take its place then.
     pub fn set_action(&mut self, action: VolumeAction) {
         let by = |action| action == VolumeAction::FadeBy;
         if by(action) != by(self.action) {
@@ -1663,11 +1719,25 @@ impl VolumeCue {
             }
         }
         self.action = action;
+        if let Targets::BusFader { bus_fader } = &mut self.targets
+            && action == VolumeAction::FadeOut
+        {
+            self.targets = Targets::Bus { bus: std::mem::take(bus_fader) };
+        }
+    }
+
+    /// The bus (its id) whose fader it moves, if it does not act on cues.
+    pub fn fades_bus(&self) -> Option<&str> {
+        match &self.targets {
+            Targets::BusFader { bus_fader } if self.action != VolumeAction::FadeOut => Some(bus_fader),
+            _ => None,
+        }
     }
 }
 
-/// What a control cue acts on: `"previous"`, `"all"`, `["<cue id>", …]` or
-/// `{"bus": "<bus id>"}`. A group as target means everything in it.
+/// What a control cue acts on: `"previous"`, `"all"`, `["<cue id>", …]`,
+/// `{"bus": "<bus id>"}` or `{"bus_fader": "<bus id>"}`. A group as target
+/// means everything in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Targets {
@@ -1680,6 +1750,26 @@ pub enum Targets {
     Bus {
         bus: String,
     },
+    /// The fader of this bus itself, whatever plays on it: only for a volume
+    /// cue that fades to a level or by a step ([`VolumeCue::fades_bus`]).
+    BusFader {
+        bus_fader: String,
+    },
+}
+
+impl Targets {
+    /// Whether a start cue can have them: it starts only cues that are named.
+    pub fn can_start(&self) -> bool {
+        matches!(self, Self::Previous(_) | Self::Cues(_))
+    }
+
+    /// The bus (its id) they name, for its cues or its fader.
+    pub fn bus(&self) -> Option<&str> {
+        match self {
+            Self::Bus { bus: id } | Self::BusFader { bus_fader: id } => Some(id),
+            Self::Previous(_) | Self::All(_) | Self::Cues(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2484,11 +2574,12 @@ mod tests {
         assert_eq!(volume.volume_db, Some(3.0), "the same again changes nothing");
         // A step above the maximum level is no level to be lowered.
         let mut cue = Cue::new(CueKind::Volume(VolumeCue { volume_db: Some(9.0), ..volume.clone() }));
-        cue.cap_changed_levels(None, 6.0);
+        cue.cap_changed_levels(None, LevelLimits::default());
         assert!(cue.kind.is_step() && cue.levels().is_empty());
         assert!(matches!(&cue.kind, CueKind::Volume(v) if v.volume_db == Some(9.0)));
         volume.set_action(VolumeAction::FadeOut);
         assert_eq!((volume.volume_db, volume.duration), (None, Some(2.0)));
+        assert_eq!(volume.targets, previous());
 
         let CueKind::Rate(mut rate) = CueKind::control(ControlKind::Rate, previous()) else { panic!() };
         rate.set_relative(true);
@@ -2528,6 +2619,76 @@ mod tests {
         let Some(CueKind::StartStop(s)) = all.convert(ControlKind::StartStop) else { panic!() };
         assert_eq!(s.targets, Targets::Previous(PreviousKeyword::Previous), "a start needs cues");
         assert_eq!(CueKind::Wait(WaitCue { duration: 1.0 }).convert(ControlKind::Pan), None);
+    }
+
+    fn bus_fade(bus: &str, action: VolumeAction, volume_db: Option<f64>) -> VolumeCue {
+        let targets = Targets::BusFader { bus_fader: bus.into() };
+        VolumeCue { targets, action, volume_db, duration: Some(3.0), curve: FadeCurve::default() }
+    }
+
+    #[test]
+    fn a_bus_fader_gives_way_to_the_cues_on_the_bus_where_it_cannot_be_moved() {
+        let on_bus = Some(Targets::Bus { bus: "foyer".into() });
+        let mut volume = bus_fade("foyer", VolumeAction::FadeTo, Some(-6.0));
+        assert_eq!(volume.fades_bus(), Some("foyer"));
+        volume.set_action(VolumeAction::FadeBy);
+        assert_eq!((volume.fades_bus(), volume.targets.bus()), (Some("foyer"), Some("foyer")));
+        for kind in [
+            ControlKind::Pause,
+            ControlKind::Volume,
+            ControlKind::Pan,
+            ControlKind::Rate,
+            ControlKind::Position,
+            ControlKind::ExitLoop,
+            ControlKind::Reset,
+        ] {
+            // (A volume cue made anew fades out.)
+            let converted = CueKind::Volume(volume.clone()).convert(kind).unwrap();
+            assert_eq!(converted.targets(), on_bus.as_ref(), "{kind:?}");
+        }
+        let start = CueKind::Volume(volume.clone()).convert(ControlKind::StartStop).unwrap();
+        assert_eq!(start.targets(), Some(&Targets::Previous(PreviousKeyword::Previous)));
+        volume.set_action(VolumeAction::FadeOut);
+        assert_eq!((volume.fades_bus(), Some(&volume.targets)), (None, on_bus.as_ref()));
+
+        // As only a file edited by hand has it, or a preset: in the list, a group and on a button.
+        let targets = Targets::BusFader { bus_fader: "foyer".into() };
+        let reset = || Cue::new(CueKind::control(ControlKind::Reset, targets.clone()));
+        let group = Cue::new(CueKind::Group(GroupCue { cues: vec![reset()], ..GroupCue::default() }));
+        let fade = Cue::new(CueKind::Volume(bus_fade("foyer", VolumeAction::FadeTo, None)));
+        let mut page = crate::board::BoardPage::new("Page".into());
+        page.buttons.push(crate::board::BoardButton::own(crate::board::Cell::new(0, 0), reset()));
+        let mut show =
+            Show { cues: vec![reset(), group, fade.clone()], soundboard: vec![page], ..Show::default() };
+        show.settle_targets();
+        let settled: Vec<Option<Targets>> =
+            show.all().iter().map(|cue| cue.kind.targets().cloned()).collect();
+        assert_eq!(settled, [on_bus.clone(), None, on_bus.clone(), Some(targets), on_bus]);
+        assert_eq!(show.chosen_targets(fade.id, fade.kind.targets().unwrap()), []);
+    }
+
+    #[test]
+    fn a_level_a_bus_is_faded_to_has_the_limits_of_busses() {
+        let limits = LevelLimits { max_db: -10.0, min_db: -40.0 };
+        let level = |cue: &Cue| cue.levels()[0].1;
+        let mut fade = Cue::new(CueKind::Volume(bus_fade("main", VolumeAction::FadeTo, Some(5.0))));
+        fade.cap_changed_levels(None, limits);
+        assert_eq!(level(&fade), 0.0);
+        // The same number for cues is another level.
+        let before = fade.clone();
+        *fade.kind.targets_mut().unwrap() = Targets::Bus { bus: "main".into() };
+        fade.cap_changed_levels(Some(&before), limits);
+        assert_eq!(level(&fade), -10.0);
+
+        let fade = |db| Cue::new(CueKind::Volume(bus_fade("main", VolumeAction::FadeTo, Some(db))));
+        let step = Cue::new(CueKind::Volume(bus_fade("main", VolumeAction::FadeBy, Some(20.0))));
+        let mut show = Show { cues: vec![fade(4.0), fade(-50.0), fade(-1.0), step], ..Show::default() };
+        let changes = show.clamp_levels(LevelLimits::default(), limits);
+        let levels: Vec<f64> = show.cues[..3].iter().map(level).collect();
+        assert_eq!(levels, [0.0, SILENCE_DB, -1.0]);
+        assert_eq!(changes.capped_bus_fades, [show.cues[0].id]);
+        assert_eq!((changes.capped, changes.silenced), (vec![], vec![show.cues[1].id]));
+        assert!(matches!(&show.cues[3].kind, CueKind::Volume(v) if v.volume_db == Some(20.0)));
     }
 
     #[test]
@@ -2780,15 +2941,15 @@ mod tests {
     fn only_changed_volumes_are_capped() {
         let before = sound(10.0);
         let mut cue = before.clone();
-        cue.cap_changed_levels(Some(&before), 6.0);
+        cue.cap_changed_levels(Some(&before), LevelLimits::default());
         assert_eq!(cue.levels(), [(cue.id, 10.0)], "read from the file, untouched");
         if let CueKind::Sound(s) = &mut cue.kind {
             s.volume_db = 12.0;
         }
-        cue.cap_changed_levels(Some(&before), 6.0);
+        cue.cap_changed_levels(Some(&before), LevelLimits::default());
         assert_eq!(cue.levels(), [(cue.id, 6.0)]);
         let mut new = sound(10.0);
-        new.cap_changed_levels(None, 6.0);
+        new.cap_changed_levels(None, LevelLimits::default());
         assert_eq!(new.levels(), [(new.id, 6.0)], "a new cue is capped");
         let silence_fade =
             Cue::new(CueKind::control(ControlKind::Volume, Targets::Previous(PreviousKeyword::Previous)));

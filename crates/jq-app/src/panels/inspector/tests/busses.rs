@@ -1,7 +1,7 @@
 //! The busses of sound and playlist cues in the inspector's first tab.
 
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point};
-use jq_show::{Bus, BusSend, SILENCE_DB};
+use jq_show::{Bus, BusSend, SILENCE_DB, Targets};
 
 use super::*;
 use crate::dialogs::DialogKind;
@@ -439,4 +439,123 @@ fn the_level_wraps_where_there_is_no_room(cx: &mut TestAppContext) {
             assert!(remove.left() >= slider.right() && remove.right() <= row.right() + px(0.5), "{remove:?}");
         });
     }
+}
+
+/// A cue that fades the fader of `bus`.
+fn bus_fade(number: &str, bus: &str, action: &str, level_db: f64) -> Cue {
+    let kind = serde_json::json!({ "type": "volume", "targets": { "bus_fader": bus }, "action": action,
+        "volume_db": level_db, "duration": 2.0 });
+    let mut cue = Cue::new(serde_json::from_value(kind).unwrap());
+    cue.number = number.into();
+    cue
+}
+
+/// The changed cues of the one edit sent; the show takes them.
+fn changed(rig: &Rig, cx: &mut TestAppContext) -> Vec<jq_show::VolumeCue> {
+    let sent = rig.sent(cx);
+    let [Sent::Edit(op)] = &sent[..] else { panic!("{} sent", sent.len()) };
+    let cues = match &**op {
+        EditOp::UpdateCue { cue } => vec![(**cue).clone()],
+        EditOp::UpdateCues { cues } => cues.clone(),
+        other => panic!("another edit: {other:?}"),
+    };
+    rig.store.update(cx, |store, cx| {
+        let mut view = store.show.as_ref().unwrap().view.clone();
+        for cue in &cues {
+            *view.show.cue_mut(cue.id).unwrap() = cue.clone();
+        }
+        store.show = Some(ShowModel::new(view));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    frame(rig.window, cx);
+    let volume = |cue: Cue| match cue.kind {
+        CueKind::Volume(volume) => volume,
+        other => panic!("{other:?}"),
+    };
+    cues.into_iter().map(volume).collect()
+}
+
+/// Opens the select `id`: what it offers; then picks `pick`, or closes it.
+fn choose(rig: &Rig, id: &'static str, pick: Option<&str>, cx: &mut TestAppContext) -> Vec<String> {
+    in_window(rig, cx, |window, cx| window.click(id, cx));
+    in_window(rig, cx, |window, cx| {
+        let offered: Vec<String> = (0..)
+            .map_while(|i| window.try_find(("menu-item", i as usize))?.label().map(str::to_owned))
+            .collect();
+        match pick {
+            Some(pick) => {
+                let i = offered.iter().position(|label| label == pick);
+                window.click(("menu-item", i.unwrap_or_else(|| panic!("{offered:?}"))), cx);
+            }
+            None => window.press("escape", cx),
+        }
+        offered
+    })
+}
+
+#[gpui_kit::test]
+fn a_fade_cue_takes_the_fader_of_a_bus(cx: &mut TestAppContext) {
+    let mut cue = bus_fade("1", "side", "fade_to", -10.0);
+    if let CueKind::Volume(volume) = &mut cue.kind {
+        (volume.targets, volume.duration) = (Targets::Bus { bus: "side".into() }, None);
+    }
+    let rig = rig(vec![cue], &["main", "side"], cx);
+    let fader = t!("target_mode.bus_fader");
+    assert!(choose(&rig, "select-targets", Some(&fader), cx).contains(&t!("target_mode.bus")));
+    let [fade] = &changed(&rig, cx)[..] else { panic!() };
+    assert_eq!(fade.fades_bus(), Some("side"), "the bus stays");
+    assert_eq!((fade.duration, fade.volume_db), (Some(3.0), Some(-10.0)));
+
+    assert_eq!(choose(&rig, "select-target-bus", Some("MAIN"), cx), ["MAIN", "SIDE"]);
+    assert_eq!(changed(&rig, cx)[0].targets, Targets::BusFader { bus_fader: "main".into() });
+    // Fading it out and stopping it is for cues only: those of the bus take its place.
+    choose(&rig, "select-action", Some(&t!("options.volume_action.fade_out")), cx);
+    assert_eq!(changed(&rig, cx)[0].targets, Targets::Bus { bus: "main".into() });
+    assert!(!choose(&rig, "select-targets", None, cx).contains(&fader));
+}
+
+/// Types `text` over the number of the row `label` and leaves the field.
+fn type_in_row(rig: &Rig, label: String, text: &str, cx: &mut TestAppContext) {
+    in_window(rig, cx, |window, cx| {
+        window.within(row(label)).click("number-field", cx);
+        window.render_frame(cx);
+        window.press(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" }, cx);
+        window.input(text, cx);
+        window.blur(cx);
+        window.render_frame(cx);
+    });
+    frame(rig.window, cx);
+}
+
+/// The level is that of a fader, also of several such cues; among fades of cues it is an ordinary one.
+#[gpui_kit::test]
+fn the_level_of_a_bus_fade_is_that_of_a_fader(cx: &mut TestAppContext) {
+    let cues = vec![bus_fade("1", "main", "fade_to", -10.0), bus_fade("2", "side", "fade_to", -10.0)];
+    let rig = rig(cues, &["main", "side"], cx);
+    let has_row = |label: String, cx: &mut TestAppContext| {
+        in_window(&rig, cx, |window, _| window.try_find(row(label)).is_some())
+    };
+    assert!(has_row(t!("effect.fader_level"), cx) && !has_row(t!("effect.target_level"), cx));
+    type_in_row(&rig, t!("effect.fader_level"), "50", cx);
+    let levels: Vec<_> = changed(&rig, cx).iter().map(|fade| fade.volume_db).collect();
+    assert_eq!(levels, [Some(6.0); 2], "the most a bus can have");
+
+    let mut other = bus_fade("3", "main", "fade_to", -10.0);
+    if let CueKind::Volume(volume) = &mut other.kind {
+        volume.targets = Targets::Bus { bus: "main".into() };
+    }
+    let id = other.id;
+    rig.store.update(cx, |store, cx| {
+        let mut view = store.show.as_ref().unwrap().view.clone();
+        view.show.cues.push(other);
+        let ids: Vec<_> = view.show.cues.iter().map(|cue| cue.id).collect();
+        store.show = Some(ShowModel::new(view));
+        store.select_all(&ids, cx);
+    });
+    frame(rig.window, cx);
+    assert!(has_row(t!("effect.target_level"), cx) && !has_row(t!("effect.fader_level"), cx));
+    select(&rig.store, &[id], cx);
+    frame(rig.window, cx);
+    assert!(has_row(t!("effect.target_level"), cx));
 }

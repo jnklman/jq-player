@@ -12,49 +12,49 @@ fn playing() -> Rig {
     rig
 }
 
-fn control(rig: &mut Rig, control: Control) {
+pub(super) fn control(rig: &mut Rig, control: Control) {
     let now = rig.now();
     rig.runner.control(control, now);
 }
 
-fn fade_to(rig: &mut Rig, bus: &str, db: f64, fade: f64) {
+pub(super) fn fade_to(rig: &mut Rig, bus: &str, db: f64, fade: f64) {
     control(rig, Control::BusLevel { bus: bus.into(), db, fade, relative: false });
 }
 
-fn to(rig: &mut Rig, bus: &str, db: f64) {
+pub(super) fn to(rig: &mut Rig, bus: &str, db: f64) {
     fade_to(rig, bus, db, 0.0);
 }
 
-fn by(rig: &mut Rig, bus: &str, db: f64) {
+pub(super) fn by(rig: &mut Rig, bus: &str, db: f64) {
     control(rig, Control::BusLevel { bus: bus.into(), db, fade: 0.0, relative: true });
 }
 
-fn mute(rig: &mut Rig, bus: &str, muted: Option<bool>) {
+pub(super) fn mute(rig: &mut Rig, bus: &str, muted: Option<bool>) {
     control(rig, Control::BusMute { bus: bus.into(), muted });
 }
 
-fn reset(rig: &mut Rig, bus: Option<&str>) {
+pub(super) fn reset(rig: &mut Rig, bus: Option<&str>) {
     control(rig, Control::BusReset { bus: bus.map(Into::into) });
 }
 
-fn save(rig: &mut Rig, bus: usize, db: f64) {
+pub(super) fn save(rig: &mut Rig, bus: usize, db: f64) {
     edit_show(rig, |show| show.busses[bus].level_db = db);
 }
 
 /// Left of the main bus and of the foyer, as [`levels`].
-fn heard(rig: &mut Rig, ms: u64) -> [f64; 2] {
+pub(super) fn heard(rig: &mut Rig, ms: u64) -> [f64; 2] {
     let levels = levels(rig, ms);
     [levels[0], levels[2]]
 }
 
 /// Level (to a tenth), muted, differs: of each bus.
-fn states(rig: &Rig) -> Vec<(f64, bool, bool)> {
+pub(super) fn states(rig: &Rig) -> Vec<(f64, bool, bool)> {
     let busses = rig.runner.state(rig.now()).busses;
     busses.iter().map(|b| ((b.level_db * 10.0).round() / 10.0, b.muted, b.differs)).collect()
 }
 
 /// How often the engine had no room for something since the last call.
-fn failed(rig: &mut Rig) -> usize {
+pub(super) fn failed(rig: &mut Rig) -> usize {
     let notices = rig.runner.take_notices();
     notices.iter().filter(|notice| matches!(notice, Notice::EngineFailed { .. })).count()
 }

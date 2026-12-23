@@ -34,6 +34,7 @@ fn cues() -> Vec<jq_show::Cue> {
         { "type": "start_stop", "targets": [id], "action": "start", "from": 1.0 },
         { "type": "pause", "targets": "all", "action": "toggle" },
         { "type": "volume", "targets": "previous", "action": "fade_to", "volume_db": -6.0, "duration": 1.0 },
+        { "type": "volume", "targets": { "bus_fader": "main" }, "action": "fade_by", "volume_db": -6.0 },
         { "type": "pan", "targets": { "bus": "main" }, "pan": 0.5, "duration": 1.0 },
         { "type": "rate", "targets": "all", "rate": 90.0, "transpose": 1.0, "duration": 1.0 },
         { "type": "position", "targets": "all", "to": { "kind": "mark", "index": 1 } },
@@ -222,6 +223,7 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[pause].type view.show.cues[pause].targets view.show.cues[pause].action
         view.show.cues[volume].type view.show.cues[volume].targets view.show.cues[volume].action
         view.show.cues[volume].volume_db view.show.cues[volume].duration
+        view.show.cues[volume].targets.bus_fader
         view.show.cues[pan].type view.show.cues[pan].targets.bus view.show.cues[pan].pan
         view.show.cues[pan].relative view.show.cues[pan].duration
         view.show.cues[rate].type view.show.cues[rate].targets view.show.cues[rate].rate

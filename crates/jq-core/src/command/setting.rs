@@ -1096,6 +1096,8 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         Targets::Cues(cues) if cues.is_empty() => Given::Word("none"),
         Targets::Cues(cues) => Given::Cues(cues.clone()),
         Targets::Bus { bus } => known(bus, outputs(show)),
+        // Not the cues on that bus: nothing the line has words for.
+        Targets::BusFader { .. } => Given::Unset,
     })
 }
 
@@ -1121,10 +1123,7 @@ fn action(kind: &mut CueKind, to: Option<&Given>) -> Option<Given> {
         }
         CueKind::StartStop(c) => {
             let given = choice(&mut c.action, STARTS, to)?;
-            if to.is_some()
-                && c.action == StartStopAction::Start
-                && matches!(c.targets, Targets::All(_) | Targets::Bus { .. })
-            {
+            if to.is_some() && c.action == StartStopAction::Start && !c.targets.can_start() {
                 c.targets = Targets::Previous(PreviousKeyword::Previous);
             }
             Some(given)
@@ -1680,6 +1679,10 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
             own_maybe_step(&mut c.transpose, field.range()?, to)
         }
         (F::Volume, CueKind::Volume(c)) => {
+            let limits = match c.fades_bus() {
+                Some(_) => show.level_limits.of_busses(),
+                None => show.level_limits,
+            };
             // It has a level only where it fades to one, and no step starts from nothing.
             let now = c.volume_db.filter(|_| c.action == VolumeAction::FadeTo);
             let mut db = match (to, now) {
@@ -1688,7 +1691,7 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
                 (Some(Given::Step(_)), None) => return None,
                 (Some(_), None) => 0.0,
             };
-            let given = level(&mut db, show.level_limits, to)?;
+            let given = level(&mut db, limits, to)?;
             if to.is_some() {
                 (c.action, c.volume_db) = (VolumeAction::FadeTo, Some(db));
             }

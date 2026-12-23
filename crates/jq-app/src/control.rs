@@ -46,17 +46,24 @@ pub enum TargetMode {
     Previous,
     Cues,
     All,
+    /// The cues that go to a bus.
     Bus,
+    /// The fader of a bus itself.
+    BusFader,
 }
 
 /// The ways a control cue can pick its targets: a start cue (a start/stop cue that starts) only the previous cue
-/// with sound or chosen cues, which it can start; every other one also all running cues or those of a bus.
+/// with sound or chosen cues, which it can start; every other one also all running cues or those of a bus. Only a fade
+/// to a level or by a step also moves the fader of a bus.
 /// `on_button`: it stands on a button of the soundboard, where no cue comes before it; only one that has that target
 /// all the same (linked with a cue of the list) still shows it.
 pub fn target_modes(kind: &CueKind, on_button: bool) -> Vec<TargetMode> {
     let mut modes = vec![TargetMode::Previous, TargetMode::Cues];
     if !starts(kind) {
         modes.extend([TargetMode::All, TargetMode::Bus]);
+    }
+    if matches!(kind, CueKind::Volume(control) if control.action != VolumeAction::FadeOut) {
+        modes.push(TargetMode::BusFader);
     }
     if on_button && !matches!(kind.targets(), Some(Targets::Previous(_))) {
         modes.retain(|mode| *mode != TargetMode::Previous);
@@ -76,6 +83,7 @@ pub fn target_mode_label(mode: TargetMode) -> String {
         TargetMode::Cues => t!("target_mode.cues"),
         TargetMode::All => t!("target_mode.all"),
         TargetMode::Bus => t!("target_mode.bus"),
+        TargetMode::BusFader => t!("target_mode.bus_fader"),
     }
 }
 
@@ -86,16 +94,31 @@ pub fn target_mode(targets: &Targets) -> TargetMode {
         Targets::All(_) => TargetMode::All,
         Targets::Cues(_) => TargetMode::Cues,
         Targets::Bus { .. } => TargetMode::Bus,
+        Targets::BusFader { .. } => TargetMode::BusFader,
     }
 }
 
-/// The targets a newly chosen mode starts with: no cues yet, or the first bus ("main" without one).
-pub fn targets_for(mode: TargetMode, first_bus: Option<&str>) -> Targets {
+/// How long a cue takes to fade a bus until told otherwise, in seconds.
+const BUS_FADE: f64 = 3.0;
+
+/// Lets a control cue pick its targets in another way: it starts with no cues yet, or the bus it had, else the first
+/// ("main" without one). A fade of a bus gets a time: a bus has none of its own that would stand in.
+pub fn pick_by(kind: &mut CueKind, mode: TargetMode, first_bus: Option<&str>) {
+    let Some(targets) = kind.targets_mut() else { return };
+    let bus = targets.bus().or(first_bus).unwrap_or(Bus::MAIN).to_owned();
+    *targets = targets_for(mode, bus);
+    if let (TargetMode::BusFader, CueKind::Volume(control)) = (mode, kind) {
+        control.duration.get_or_insert(BUS_FADE);
+    }
+}
+
+fn targets_for(mode: TargetMode, bus: String) -> Targets {
     match mode {
         TargetMode::Previous => Targets::Previous(PreviousKeyword::Previous),
         TargetMode::All => Targets::All(AllKeyword::All),
         TargetMode::Cues => Targets::Cues(Vec::new()),
-        TargetMode::Bus => Targets::Bus { bus: first_bus.unwrap_or(Bus::MAIN).to_owned() },
+        TargetMode::Bus => Targets::Bus { bus },
+        TargetMode::BusFader => Targets::BusFader { bus_fader: bus },
     }
 }
 
@@ -152,8 +175,8 @@ pub fn previous_of<'a>(show: &'a ShowModel, cue: &Cue) -> Option<&'a Cue> {
     show.view.show.previous_control_target_before(cue.id).and_then(|id| show.cue(id))
 }
 
-/// What a control cue acts on (`controlStatus(…).text`): "→ 3 Musik", "→ 3, 5", "→ all", "→ Main", the stopwatch's
-/// name; "no target" and the like when it has none. `None` for a cue that is no control cue.
+/// What a control cue acts on (`controlStatus(…).text`): "→ 3 Musik", "→ 3, 5", "→ all", "→ Main" (the cues on that
+/// bus), "→ fader: Main", the stopwatch's name; "no target" and the like when it has none. `None` for a cue that is no control cue.
 pub fn control_target(show: &ShowModel, cue: &Cue) -> Option<String> {
     control_status(show, cue, false).map(|status| status.text)
 }
@@ -303,6 +326,7 @@ fn targets_text(targets: &Targets, previous: Option<&Cue>, model: &ShowModel, sh
             None => none(),
         },
         Targets::Bus { bus } => (format!("→ {}", show.bus_name(bus)), false),
+        Targets::BusFader { bus_fader } => (t!("target.bus_fader", bus = show.bus_name(bus_fader)), false),
         Targets::Cues(ids) => {
             let named: Vec<&Cue> = ids.iter().filter_map(|&id| model.cue(id)).collect();
             match named.as_slice() {
@@ -431,6 +455,52 @@ mod tests {
         );
         let all = [TargetMode::Previous, TargetMode::Cues, TargetMode::All, TargetMode::Bus];
         assert_eq!(target_modes(&start_stop(StartStopAction::Stop), false), all);
+    }
+
+    #[test]
+    fn only_fades_to_a_level_or_by_a_step_offer_the_fader_of_a_bus() {
+        let offers = |kind: &CueKind| target_modes(kind, false).contains(&TargetMode::BusFader);
+        for kind in CONTROL_KINDS.into_iter().filter(|kind| *kind != ControlKind::Volume) {
+            assert!(!offers(&CueKind::control(kind, Targets::All(AllKeyword::All))), "{kind:?}");
+        }
+        for (action, offered) in
+            [(VolumeAction::FadeOut, false), (VolumeAction::FadeTo, true), (VolumeAction::FadeBy, true)]
+        {
+            let mut kind = CueKind::control(ControlKind::Volume, Targets::All(AllKeyword::All));
+            let CueKind::Volume(control) = &mut kind else { panic!() };
+            control.action = action;
+            assert_eq!(offers(&kind), offered, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn a_fade_of_a_bus_keeps_the_bus_and_gets_a_time() {
+        let mut fade = fade(serde_json::json!({ "bus": "foyer" })).kind;
+        let duration = |kind: &CueKind| match kind {
+            CueKind::Volume(control) => control.duration,
+            _ => panic!(),
+        };
+        pick_by(&mut fade, TargetMode::BusFader, Some("main"));
+        assert_eq!(fade.targets(), Some(&Targets::BusFader { bus_fader: "foyer".into() }));
+        assert_eq!(duration(&fade), Some(3.0));
+        if let CueKind::Volume(control) = &mut fade {
+            control.duration = Some(0.5);
+        }
+        pick_by(&mut fade, TargetMode::Bus, Some("main"));
+        assert_eq!(fade.targets(), Some(&Targets::Bus { bus: "foyer".into() }));
+        pick_by(&mut fade, TargetMode::All, Some("main"));
+        pick_by(&mut fade, TargetMode::BusFader, Some("main"));
+        assert_eq!(fade.targets(), Some(&Targets::BusFader { bus_fader: "main".into() }));
+        assert_eq!(duration(&fade), Some(0.5));
+
+        // Told apart from one that acts on the cues of the bus.
+        let mut one = cue("2", "", fade.clone());
+        let show = model(vec![one.clone()]);
+        let name = show.view.show.bus_name("main").to_owned();
+        let status = control_status(&show, &one, false).unwrap();
+        assert_eq!((status.text, status.bad), (t!("target.bus_fader", bus = name), false));
+        pick_by(&mut one.kind, TargetMode::Bus, None);
+        assert_eq!(control_target(&show, &one).unwrap(), format!("→ {name}"));
     }
 
     #[test]

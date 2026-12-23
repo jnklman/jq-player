@@ -485,9 +485,12 @@ impl Show {
         (actions, cues)
     }
 
-    /// Gives the control cues on buttons targets they can have ([`without_previous`]); those in a button's group can
-    /// have an entry before them. A linked one keeps what it shares: the cues linked with it would take the change.
+    /// Gives control cues targets they can have: no fader of a bus where none can be moved
+    /// ([`Cue::settle_bus_faders`]), and on buttons no previous cue ([`without_previous`]); those in a button's group
+    /// can have an entry before them. A linked one on a button keeps what it shares: the cues linked with it would
+    /// take the change.
     pub(crate) fn settle_targets(&mut self) {
+        self.roots_mut().for_each(Cue::settle_bus_faders);
         let buttons = self.soundboard.iter_mut().flat_map(|page| &mut page.buttons);
         buttons
             .filter_map(BoardButton::own_cue_mut)

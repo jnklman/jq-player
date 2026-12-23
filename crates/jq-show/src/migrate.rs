@@ -110,6 +110,8 @@ fn sends(fields: &mut Map<String, Value>) {
     }
     if let Some(Value::Object(targets)) = fields.get_mut("targets") {
         rename(targets, "output", "bus");
+        // No program up to 0.10 could fade one.
+        targets.remove("bus_fader");
     }
 }
 
