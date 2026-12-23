@@ -159,7 +159,8 @@ impl Editor {
     }
 
     /// Replaces several cues (each wherever it is) as one undo step; changes
-    /// nothing unless all of them exist.
+    /// nothing unless all of them exist. Each still goes to a bus, and to none
+    /// twice ([`Cue::mend_busses`]).
     pub fn update_all(&mut self, cues: Vec<Cue>) -> bool {
         if cues.iter().any(|c| self.show.cue(c.id).is_none()) {
             return false;
@@ -168,6 +169,7 @@ impl Editor {
             for mut cue in cues {
                 if let Some(c) = s.cue_mut(cue.id) {
                     cue.link = c.link;
+                    cue.mend_busses();
                     *c = cue;
                 }
             }
@@ -810,6 +812,18 @@ mod tests {
         let missing = vec![rename(&e, a, "x"), sound("gone")];
         assert!(!e.update_all(missing));
         assert_eq!(titles(&e), ["a", "b"], "nothing changed");
+    }
+
+    #[test]
+    fn an_updated_cue_still_goes_to_a_bus() {
+        use crate::{Bus, BusSend};
+        let mut e = Editor::new(Show { cues: vec![sound("1")], ..Show::default() });
+        let mut cue = e.show().cues[0].clone();
+        for (set, kept) in [(vec![], Bus::MAIN), (vec![BusSend::new("a"), BusSend::new("a")], "a")] {
+            *cue.kind.busses_mut().unwrap() = set;
+            assert!(e.update(cue.clone()));
+            assert_eq!(e.show().cues[0].kind.busses().unwrap(), [BusSend::new(kept)]);
+        }
     }
 
     #[test]

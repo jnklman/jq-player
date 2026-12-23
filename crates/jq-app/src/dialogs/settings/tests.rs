@@ -130,7 +130,7 @@ fn dialog_with(
     crate::theme::init_test(cx);
     let (tx, rx) = std::sync::mpsc::channel();
     let mut view = View::default();
-    view.show.outputs = vec![jq_show::Output { id: "main".into(), name: "Main".into() }];
+    view.show.busses = vec![jq_show::Bus::new("main", "Main")];
     view.show.devices = vec![jq_show::NetDevice {
         id: "desk".into(),
         name: "Desk".into(),

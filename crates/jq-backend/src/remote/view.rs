@@ -14,8 +14,8 @@ use jq_core::keys::KeyBinding;
 use jq_core::{EscapeMode, FollowState, LocalSettings, PassState, StopwatchState, WaitingState};
 use jq_show::{
     BoardAction, BoardButton, ButtonContent, ButtonId, Cell, CueId, CueKind, ExitMode, Follow, GroupMode,
-    LevelLimits, LoopLevel, MscCommand, Output, PageId, PauseAction, PositionTo, Repeat, StartStopAction,
-    Stopwatch, StopwatchAction, Targets, Vamp, VolumeAction,
+    LevelLimits, LoopLevel, MscCommand, PageId, PauseAction, PositionTo, Repeat, StartStopAction, Stopwatch,
+    StopwatchAction, Targets, Vamp, VolumeAction,
 };
 use serde::Serialize;
 
@@ -41,7 +41,7 @@ struct View<'a> {
 
 #[derive(Serialize)]
 struct Show<'a> {
-    outputs: &'a [Output],
+    busses: Vec<Bus<'a>>,
     level_limits: LevelLimits,
     devices: Vec<Device<'a>>,
     stopwatches: &'a [Stopwatch],
@@ -50,6 +50,12 @@ struct Show<'a> {
     /// Only for a device that operates, and only where there is a button.
     #[serde(skip_serializing_if = "Option::is_none")]
     soundboard: Option<Soundboard<'a>>,
+}
+
+#[derive(Serialize)]
+struct Bus<'a> {
+    id: &'a str,
+    name: &'a str,
 }
 
 /// A soundboard page: the cues its buttons have of their own, shown while they run.
@@ -276,7 +282,7 @@ impl<'a> View<'a> {
 impl<'a> Show<'a> {
     fn of(show: &'a jq_show::Show, operates: bool) -> Self {
         Self {
-            outputs: &show.outputs,
+            busses: show.busses.iter().map(|bus| Bus { id: &bus.id, name: &bus.name }).collect(),
             level_limits: show.level_limits,
             devices: show.devices.iter().map(|d| Device { id: &d.id, name: &d.name }).collect(),
             stopwatches: &show.stopwatches,

@@ -68,7 +68,9 @@ fn value_issue_text(issue: &ValueIssue) -> String {
         V::PanRange { item } => value(t!("value.pan_range"), item),
         V::RateRange { item, min, max } => value(t!("value.rate_range", min = min, max = max), item),
         V::TransposeRange { item, max } => value(t!("value.transpose_range", max = max), item),
-        V::OutputUnknown { output } => t!("value.output_unknown", output = output),
+        V::BusUnknown { bus } => t!("value.bus_unknown", bus = bus),
+        V::SendRange { bus, max, .. } => t!("value.send_range", bus = bus, max = max),
+        V::BusRange { bus, min, max } => t!("value.bus_range", bus = bus, min = min, max = max),
         V::NextItemOnlyPlaylist => t!("value.next_item_only_playlist"),
     }
 }
@@ -92,7 +94,7 @@ fn cue_problem_text(problem: &CueProblem) -> String {
         P::TargetsDeleted { gone, total } => t!("problem.targets_deleted", gone = gone, total = total),
         P::NoPrevious => t!("problem.no_previous"),
         P::StartNeedsChosen => t!("problem.start_needs_chosen"),
-        P::OutputMissing { output } => t!("problem.output_missing", output = output),
+        P::BusMissing { bus } => t!("problem.bus_missing", bus = bus),
         P::StartsItself => t!("problem.starts_itself"),
         P::PositionPlaylist { cue } => t!("problem.position_playlist", cue = cue_name(cue)),
         P::PositionAfterEnd { time, cue, end } => {

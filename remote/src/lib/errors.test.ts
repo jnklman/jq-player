@@ -56,10 +56,12 @@ const errors: Data<CommandError> = {
   invalid_file_name: {},
   no_group_in_group: {},
   group_not_found: {},
-  output_id: { id: 'o' },
-  output_name: {},
-  main_output: {},
-  output_in_use: { output: 'Monitor', cue },
+  bus_id: { id: 'o' },
+  bus_name: {},
+  main_bus: {},
+  too_many_busses: { max: 64 },
+  bus_level: { bus: 'Monitor', min: -120, max: 6 },
+  bus_in_use: { bus: 'Monitor', cue },
   level_limits: { min: -100, max: 24 },
   level_gap: {},
   next_item_playlist_only: {},
@@ -207,7 +209,7 @@ describe('wording', () => {
 
   it('fills in cues, keys, actions, numbers and seconds', () => {
     expect(errorText({ kind: 'hotkey_global', key, action: 'go' })).toBe('F5 is assigned globally to “GO”');
-    expect(errorText({ kind: 'output_in_use', output: 'Monitor', cue })).toBe(
+    expect(errorText({ kind: 'bus_in_use', bus: 'Monitor', cue })).toBe(
       'Output “Monitor” is still used by cue 1 “Rain”',
     );
     expect(errorText({ kind: 'setting_negative', setting: 'fade_all' })).toBe('FADE ALL time must be a number ≥ 0');

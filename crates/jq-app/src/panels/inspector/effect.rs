@@ -114,11 +114,11 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                 setter.write(|cue, action: &StartStopAction| {
                     if let CueKind::StartStop(control) = &mut cue.kind {
                         control.action = *action;
-                        // A start cannot start all running cues or those on an output: as `convert` does for a
+                        // A start cannot start all running cues or those of a bus: as `convert` does for a
                         // new start cue, it takes the previous entry then (on a button of the soundboard the show
                         // makes that "chosen cues").
                         if *action == StartStopAction::Start
-                            && matches!(control.targets, Targets::All(_) | Targets::Output { .. })
+                            && matches!(control.targets, Targets::All(_) | Targets::Bus { .. })
                         {
                             control.targets = Targets::Previous(PreviousKeyword::Previous);
                         }

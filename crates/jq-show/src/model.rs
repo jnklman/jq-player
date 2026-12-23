@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::board::BoardPage;
+use crate::bus::{Bus, BusSend, default_sends};
 use crate::curve::{FadeCurve, FadeCurves, FadeShape};
 use crate::parts::Part;
 
@@ -70,16 +71,17 @@ pub struct Show {
     pub format: String,
     /// [`VERSION`]; in the file the one needed.
     pub version: u32,
-    /// Stable identity; this machine's settings for the show (output
-    /// channels, OSC addresses) are filed under it.
+    /// Stable identity; this machine's settings for the show (channels
+    /// of the busses, OSC addresses) are filed under it.
     pub id: Uuid,
     /// Name shown in the app; independent of the show file and folder names.
     pub name: String,
     /// Media folder, relative to the show file's folder.
     #[serde(default = "default_media_root", skip_serializing_if = "omit_default_media_root")]
     pub media_root: String,
-    #[serde(default = "default_outputs", skip_serializing_if = "omit_default_outputs")]
-    pub outputs: Vec<Output>,
+    /// At most [`MAX_BUSSES`](crate::MAX_BUSSES).
+    #[serde(default = "default_busses", skip_serializing_if = "omit_default_busses")]
+    pub busses: Vec<Bus>,
     /// What a cue with media does to the cues already running when it
     /// starts, unless it has a setting of its own ([`Cue::others`]).
     #[serde(default, skip_serializing_if = "omit_in_file")]
@@ -164,7 +166,8 @@ impl Cue {
 
     /// Lowers volumes above `max_db` to it, those that differ from `before`
     /// (the cue as it was; `None` = all): a volume read from a show file
-    /// stays as it is (it plays at the maximum) until it is changed.
+    /// stays as it is (it plays at the maximum) until it is changed. The
+    /// same goes for its sends and their range ([`BusSend::RANGE`]).
     pub fn cap_changed_levels(&mut self, before: Option<&Cue>, max_db: f64) {
         let old: HashMap<CueId, f64> = before.map(|b| b.levels().into_iter().collect()).unwrap_or_default();
         for (id, db) in self.levels_mut() {
@@ -172,6 +175,7 @@ impl Cue {
                 *db = db.min(max_db);
             }
         }
+        self.cap_changed_sends(before);
     }
 }
 
@@ -183,30 +187,57 @@ pub struct LevelChanges {
     pub capped: Vec<CueId>,
     /// Audible before, silent now.
     pub silenced: Vec<CueId>,
+    /// The names of busses whose faders were lowered to the maximum of theirs.
+    pub capped_busses: Vec<String>,
+    /// Those of busses audible before, silent now.
+    pub silenced_busses: Vec<String>,
 }
 
 impl Show {
-    /// Brings every volume into new limits after the old ones: above the
+    /// Brings every volume (and the busses' levels into
+    /// [`LevelLimits::of_busses`]) into new limits after the old ones: above the
     /// maximum to it; at or below either minimum to [`SILENCE_DB`], so what
     /// was silent stays so when the minimum goes down, and what the new one
     /// silences stays so when it goes down again later.
     pub fn clamp_levels(&mut self, old: LevelLimits, new: LevelLimits) -> LevelChanges {
         let mut changes = LevelChanges::default();
         for (id, db) in self.roots_mut().flat_map(Cue::levels_mut) {
-            if *db > new.max_db {
-                *db = new.max_db;
-                changes.capped.push(id);
-            } else if *db > SILENCE_DB && (*db <= new.min_db || *db <= old.min_db) {
-                if *db > old.min_db {
-                    changes.silenced.push(id);
-                }
-                *db = SILENCE_DB;
+            match clamp_level(db, old, new) {
+                Some(Clamped::Capped) => changes.capped.push(id),
+                Some(Clamped::Silenced) => changes.silenced.push(id),
+                None => {}
             }
         }
         changes.capped.dedup();
         changes.silenced.dedup();
+        for bus in &mut self.busses {
+            match clamp_level(&mut bus.level_db, old.of_busses(), new.of_busses()) {
+                Some(Clamped::Capped) => changes.capped_busses.push(bus.name.clone()),
+                Some(Clamped::Silenced) => changes.silenced_busses.push(bus.name.clone()),
+                None => {}
+            }
+        }
         changes
     }
+}
+
+/// What [`Show::clamp_levels`] did to a level that is worth saying.
+enum Clamped {
+    Capped,
+    Silenced,
+}
+
+fn clamp_level(db: &mut f64, old: LevelLimits, new: LevelLimits) -> Option<Clamped> {
+    if *db > new.max_db {
+        *db = new.max_db;
+        return Some(Clamped::Capped);
+    }
+    if *db > SILENCE_DB && (*db <= new.min_db || *db <= old.min_db) {
+        let audible = *db > old.min_db;
+        *db = SILENCE_DB;
+        return audible.then_some(Clamped::Silenced);
+    }
+    None
 }
 
 /// Loudest and quietest level a cue plays at, dB.
@@ -271,8 +302,8 @@ fn default_media_root() -> String {
     "media".into()
 }
 
-fn default_outputs() -> Vec<Output> {
-    vec![Output { id: Output::MAIN.into(), name: "Main".into() }]
+fn default_busses() -> Vec<Bus> {
+    vec![Bus::new(Bus::MAIN, "Main")]
 }
 
 impl Default for Show {
@@ -283,7 +314,7 @@ impl Default for Show {
             id: Uuid::new_v4(),
             name: String::new(),
             media_root: default_media_root(),
-            outputs: default_outputs(),
+            busses: default_busses(),
             others: OthersEffect::default(),
             show_mode_locked: false,
             level_limits: LevelLimits::default(),
@@ -299,7 +330,7 @@ impl Default for Show {
 }
 
 /// The settings a new show can start with: how the show behaves, apart from
-/// its outputs, devices and cues.
+/// its busses, devices and cues.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShowPreset {
@@ -443,12 +474,12 @@ impl Show {
 
     /// The cues the targets of control cue `id` name: the chosen ones (also
     /// deleted ones), or the nearest one before it that it can act on (a fade
-    /// cue in between is passed over); none for "all" or an output.
+    /// cue in between is passed over); none for "all" or a bus.
     pub fn chosen_targets(&self, id: CueId, targets: &Targets) -> Vec<CueId> {
         match targets {
             Targets::Cues(ids) => ids.clone(),
             Targets::Previous(_) => self.previous_control_target_before(id).into_iter().collect(),
-            Targets::All(_) | Targets::Output { .. } => Vec::new(),
+            Targets::All(_) | Targets::Bus { .. } => Vec::new(),
         }
     }
 
@@ -666,18 +697,6 @@ fn siblings_mut(cues: &mut Vec<Cue>, id: CueId) -> Option<&mut Vec<Cue>> {
         }
     }
     None
-}
-
-/// A named logical output. Which device and channels it maps to is machine
-/// specific and lives in the machine's settings, never in the show.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Output {
-    pub id: String,
-    pub name: String,
-}
-
-impl Output {
-    pub const MAIN: &str = "main";
 }
 
 /// A key with its modifiers, by its physical position: `code` is the
@@ -1157,8 +1176,8 @@ pub enum Numbering {
 pub enum OthersScope {
     #[default]
     All,
-    /// Only cues on the same output.
-    Output,
+    /// Only cues that share a bus with it.
+    Bus,
     /// Only what the soundboard's buttons play of their own, so one sound of the board replaces another while the
     /// cue list plays on.
     Board,
@@ -1432,12 +1451,12 @@ impl CueKind {
     }
 
     /// The same cue as control type `kind`: targets, duration and curve
-    /// carry over where both types have them. "All" and an output become
+    /// carry over where both types have them. "All" and a bus become
     /// the previous entry for a start cue, which cannot start those.
     pub fn convert(&self, kind: ControlKind) -> Option<CueKind> {
         self.control_kind()?;
         let mut targets = self.targets().cloned().unwrap_or(Targets::Previous(PreviousKeyword::Previous));
-        if kind == ControlKind::StartStop && matches!(targets, Targets::All(_) | Targets::Output { .. }) {
+        if kind == ControlKind::StartStop && matches!(targets, Targets::All(_) | Targets::Bus { .. }) {
             targets = Targets::Previous(PreviousKeyword::Previous);
         }
         let duration = match self {
@@ -1514,8 +1533,9 @@ pub struct SoundCue {
     /// for a placeholder ([`SoundCue::is_placeholder`]).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub file: String,
-    #[serde(default = "default_output", skip_serializing_if = "omit_default_output")]
-    pub output: String,
+    /// Where it goes and how loud: never empty, no bus twice.
+    #[serde(default = "default_sends", skip_serializing_if = "omit_default_sends")]
+    pub busses: Vec<BusSend>,
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub volume_db: f64,
     /// Added to `volume_db` so the file plays at the show's loudness
@@ -1588,7 +1608,7 @@ impl SoundCue {
     pub fn new(file: impl Into<String>) -> Self {
         Self {
             file: file.into(),
-            output: default_output(),
+            busses: default_sends(),
             volume_db: 0.0,
             normalize_db: None,
             pan: 0.0,
@@ -1613,10 +1633,6 @@ impl SoundCue {
 pub struct Vamp {
     pub start: f64,
     pub end: f64,
-}
-
-fn default_output() -> String {
-    Output::MAIN.into()
 }
 
 /// Fades its targets to a level, by a step, or out and stops them.
@@ -1651,7 +1667,7 @@ impl VolumeCue {
 }
 
 /// What a control cue acts on: `"previous"`, `"all"`, `["<cue id>", …]` or
-/// `{"output": "<output id>"}`. A group as target means everything in it.
+/// `{"bus": "<bus id>"}`. A group as target means everything in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Targets {
@@ -1660,8 +1676,9 @@ pub enum Targets {
     Previous(PreviousKeyword),
     All(AllKeyword),
     Cues(Vec<CueId>),
-    Output {
-        output: String,
+    /// Every cue that goes to this bus.
+    Bus {
+        bus: String,
     },
 }
 
@@ -2172,16 +2189,16 @@ fn omit_default_media_root(value: &String) -> bool {
     WRITING_FILE.get() && *value == default_media_root()
 }
 
-fn omit_default_outputs(value: &Vec<Output>) -> bool {
-    WRITING_FILE.get() && *value == default_outputs()
+fn omit_default_busses(value: &Vec<Bus>) -> bool {
+    WRITING_FILE.get() && *value == default_busses()
 }
 
 fn omit_default_loudness_target(value: &f64) -> bool {
     WRITING_FILE.get() && *value == default_loudness_target()
 }
 
-fn omit_default_output(value: &String) -> bool {
-    WRITING_FILE.get() && *value == default_output()
+fn omit_default_sends(value: &Vec<BusSend>) -> bool {
+    WRITING_FILE.get() && *value == default_sends()
 }
 
 fn omit_default_crossfade_ms(value: &f64) -> bool {
@@ -2193,8 +2210,9 @@ fn omit_default_crossfade_ms(value: &f64) -> bool {
 pub struct PlaylistCue {
     /// Played in this order.
     pub items: Vec<PlaylistItem>,
-    #[serde(default = "default_output", skip_serializing_if = "omit_default_output")]
-    pub output: String,
+    /// Where it goes and how loud: never empty, no bus twice.
+    #[serde(default = "default_sends", skip_serializing_if = "omit_default_sends")]
+    pub busses: Vec<BusSend>,
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub volume_db: f64,
     /// -1 (left) … +1 (right), for every item.
@@ -2299,7 +2317,7 @@ impl PlaylistCue {
     pub fn new(files: Vec<String>) -> Self {
         Self {
             items: files.into_iter().map(PlaylistItem::new).collect(),
-            output: default_output(),
+            busses: default_sends(),
             volume_db: 0.0,
             pan: 0.0,
             fade_in: 0.0,
@@ -2318,7 +2336,7 @@ impl PlaylistCue {
         let item = self.items.get(index)?;
         let o = &item.overrides;
         Some(SoundCue {
-            output: self.output.clone(),
+            busses: self.busses.clone(),
             volume_db: self.volume_db + o.gain_db,
             normalize_db: item.normalize_db,
             pan: o.pan.unwrap_or(self.pan),
@@ -2506,7 +2524,7 @@ mod tests {
             panic!()
         };
         assert_eq!((r.targets, r.duration), (Targets::All(AllKeyword::All), 2.0));
-        let all = CueKind::control(ControlKind::Pause, Targets::Output { output: "main".into() });
+        let all = CueKind::control(ControlKind::Pause, Targets::Bus { bus: "main".into() });
         let Some(CueKind::StartStop(s)) = all.convert(ControlKind::StartStop) else { panic!() };
         assert_eq!(s.targets, Targets::Previous(PreviousKeyword::Previous), "a start needs cues");
         assert_eq!(CueKind::Wait(WaitCue { duration: 1.0 }).convert(ControlKind::Pan), None);
@@ -2731,6 +2749,31 @@ mod tests {
         let changes = show.clamp_levels(new, LevelLimits::default());
         assert_eq!(changes, LevelChanges::default());
         assert_eq!(volume_of(&show, ids[1]), SILENCE_DB);
+    }
+
+    #[test]
+    fn new_limits_change_the_busses_too() {
+        let bus = |name: &str, level_db| Bus { level_db, ..Bus::new(name, name) };
+        let mut show = Show {
+            busses: vec![bus("main", 5.0), bus("quiet", -50.0), bus("before", -65.0), bus("off", SILENCE_DB)],
+            ..Show::default()
+        };
+        let levels = |show: &Show| show.busses.iter().map(|bus| bus.level_db).collect::<Vec<_>>();
+        let new = LevelLimits { max_db: 3.0, min_db: -40.0 };
+        let changes = show.clamp_levels(LevelLimits::default(), new);
+        assert_eq!(levels(&show), [3.0, SILENCE_DB, SILENCE_DB, SILENCE_DB]);
+        assert_eq!(
+            (&changes.capped_busses[..], &changes.silenced_busses[..]),
+            (&["main".into()][..], &["quiet".into()][..])
+        );
+        assert!(changes.capped.is_empty() && changes.silenced.is_empty());
+
+        // At 0 dB a bus changes nothing: there it stays, however low the cues are kept.
+        show.busses = vec![bus("main", 0.0), bus("loud", 2.0)];
+        let changes = show.clamp_levels(new, LevelLimits { max_db: -10.0, min_db: -40.0 });
+        assert_eq!((levels(&show), changes.capped_busses), (vec![0.0, 0.0], vec!["loud".to_owned()]));
+        let changes = show.clamp_levels(new, LevelLimits { max_db: 20.0, min_db: 3.0 });
+        assert_eq!((levels(&show), changes), (vec![0.0, 0.0], LevelChanges::default()));
     }
 
     #[test]

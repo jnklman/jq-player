@@ -3,12 +3,12 @@
 //! item of a playlist has of its own). How a value is typed is in `value.rs`.
 
 use jq_show::{
-    AllKeyword, ControlKind, Cue, CueId, CueKind, CurveRef, ExitLoop, ExitMode, FadeCurve, FadeCurves,
-    FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LoopLevel, Material, MidiMessage,
-    MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope, Part, PauseAction, PlaylistCue,
-    PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB,
-    SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction, StopwatchAction, TRANSPOSE_MAX,
-    Targets, Vamp, VolumeAction,
+    AllKeyword, BusSend, ControlKind, Cue, CueId, CueKind, CurveRef, ExitLoop, ExitMode, FadeCurve,
+    FadeCurves, FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LoopLevel, Material,
+    MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope, Part, PauseAction,
+    PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat,
+    SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction, StopwatchAction,
+    TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
 };
 use rosc::OscType;
 
@@ -424,7 +424,7 @@ const SECOND: Words<SecondTrigger> = &[
 const OTHERS: Words<OthersAction> =
     &[("none", OthersAction::None), ("fade", OthersAction::FadeOut), ("duck", OthersAction::Duck)];
 const SCOPES: Words<OthersScope> =
-    &[("all", OthersScope::All), ("output", OthersScope::Output), ("board", OthersScope::Board)];
+    &[("all", OthersScope::All), ("output", OthersScope::Bus), ("board", OthersScope::Board)];
 /// What a fade is even in.
 pub const DOMAINS: Words<FadeDomain> =
     &[("fader", FadeDomain::Fader), ("db", FadeDomain::Decibel), ("amplitude", FadeDomain::Amplitude)];
@@ -781,7 +781,7 @@ fn fade_curves(curves: &mut FadeCurves, field: Field, to: Option<&Given>) -> Opt
 }
 
 fn outputs(show: &Show) -> impl Iterator<Item = (&String, &String)> {
-    show.outputs.iter().map(|output| (&output.id, &output.name))
+    show.busses.iter().map(|bus| (&bus.id, &bus.name))
 }
 
 fn devices(show: &Show) -> impl Iterator<Item = (&String, &String)> {
@@ -1079,7 +1079,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
             *targets = Targets::Previous(PreviousKeyword::Previous);
         }
         Some(Given::Word("all")) if !starts => *targets = Targets::All(AllKeyword::All),
-        Some(Given::Named { id, .. }) if !starts => *targets = Targets::Output { output: id.clone() },
+        Some(Given::Named { id, .. }) if !starts => *targets = Targets::Bus { bus: id.clone() },
         Some(Given::Cues(cues)) if cues.iter().all(acts_on) => *targets = Targets::Cues(cues.clone()),
         Some(Given::Among { add, those }) => {
             let (Targets::Cues(now), Given::Cues(cues)) = (&mut *targets, &**those) else { return None };
@@ -1095,7 +1095,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         Targets::All(_) => Given::Word("all"),
         Targets::Cues(cues) if cues.is_empty() => Given::Word("none"),
         Targets::Cues(cues) => Given::Cues(cues.clone()),
-        Targets::Output { output } => known(output, outputs(show)),
+        Targets::Bus { bus } => known(bus, outputs(show)),
     })
 }
 
@@ -1123,7 +1123,7 @@ fn action(kind: &mut CueKind, to: Option<&Given>) -> Option<Given> {
             let given = choice(&mut c.action, STARTS, to)?;
             if to.is_some()
                 && c.action == StartStopAction::Start
-                && matches!(c.targets, Targets::All(_) | Targets::Output { .. })
+                && matches!(c.targets, Targets::All(_) | Targets::Bus { .. })
             {
                 c.targets = Targets::Previous(PreviousKeyword::Previous);
             }
@@ -1453,13 +1453,16 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
     }
 }
 
-/// The output `slot`, read or set.
-fn output(slot: &mut String, show: &Show, to: Option<&Given>) -> Option<Given> {
+/// The only bus a cue goes to, at 0 dB, read or set; sends that are more than that have no name.
+fn output(sends: &mut Vec<BusSend>, show: &Show, to: Option<&Given>) -> Option<Given> {
     if let Some(to) = to {
         let Given::Named { id, .. } = to else { return None };
-        slot.clone_from(id);
+        *sends = vec![BusSend::new(id)];
     }
-    Some(known(slot, outputs(show)))
+    Some(match &sends[..] {
+        [only] if only.level_db == 0.0 => known(&only.bus, outputs(show)),
+        _ => Given::Unset,
+    })
 }
 
 /// [`access`] to what only a sound cue has, `file_secs` giving the length of its file (unknown: infinite).
@@ -1477,7 +1480,7 @@ fn of_sound(
         Field::Transpose => ranged(&mut sound.speed.transpose, field, to),
         Field::FadeIn => time(&mut sound.fade_in, to),
         Field::FadeOut => time(&mut sound.fade_out, to),
-        Field::Output => output(&mut sound.output, show, to),
+        Field::Output => output(&mut sound.busses, show, to),
         Field::StartPoint => time(&mut sound.start, zero_for_none(to)),
         Field::EndPoint => maybe_time(&mut sound.end, to),
         Field::Loop => {
@@ -1579,7 +1582,7 @@ fn of_playlist(field: Field, playlist: &mut PlaylistCue, show: &Show, to: Option
         Field::Transpose => ranged(&mut playlist.speed.transpose, field, to),
         Field::FadeIn => time(&mut playlist.fade_in, to),
         Field::FadeOut => time(&mut playlist.fade_out, to),
-        Field::Output => output(&mut playlist.output, show, to),
+        Field::Output => output(&mut playlist.busses, show, to),
         Field::Loop => choice(&mut playlist.looping, PLAYLIST_LOOPS, to),
         Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => {
             fade_curves(&mut playlist.curves, field, to)

@@ -12,10 +12,11 @@ use jq_engine::{
 };
 use jq_i18n::Detail;
 use jq_show::{
-    BoardAction, BoardButton, ButtonContent, Cue, CueId, CueKind, ExitLoop, ExitMode, FadeCurve, FadeDomain,
-    FadeShape, FollowWhen, GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope, PageId, PauseAction,
-    PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartFade,
-    StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction, VolumeCue,
+    BoardAction, BoardButton, Bus, BusSend, ButtonContent, Cue, CueId, CueKind, ExitLoop, ExitMode,
+    FadeCurve, FadeDomain, FadeShape, FollowWhen, GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope,
+    PageId, PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue,
+    Speed, StartFade, StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp,
+    VolumeAction, VolumeCue, sends_to, share_bus,
 };
 use serde::Serialize;
 
@@ -500,6 +501,9 @@ impl Watch {
     }
 }
 
+// Every bus of a show has a place in the engine.
+const _: () = assert!(jq_show::MAX_BUSSES == jq_engine::MAX_BUSSES);
+
 /// What a control cue's targets resolve to.
 enum Hit {
     /// The cues as chosen (`targets`), and with everything inside them (`ids`).
@@ -508,16 +512,17 @@ enum Hit {
         ids: Vec<CueId>,
     },
     All,
-    Output(String),
+    /// Whatever goes to this bus.
+    Bus(String),
 }
 
 impl Hit {
-    /// True for a voice of cue `cue` playing on `output`.
-    fn hits(&self, cue: CueId, output: &str) -> bool {
+    /// True for a voice of cue `cue` that goes to `busses`.
+    fn hits(&self, cue: CueId, busses: &[BusSend]) -> bool {
         match self {
             Hit::Cues { ids, .. } => ids.contains(&cue),
             Hit::All => true,
-            Hit::Output(o) => o == output,
+            Hit::Bus(bus) => sends_to(busses, bus),
         }
     }
 }
@@ -772,7 +777,8 @@ struct GroupFollow {
 struct Active {
     cue: CueId,
     voice: VoiceId,
-    output: String,
+    /// Where it goes, as the cue said when it started.
+    busses: Vec<BusSend>,
     fade_out: f64,
     start_frame: usize,
     end_frame: usize,
@@ -3540,7 +3546,7 @@ impl Runner {
     }
 
     /// Applies a starting cue's effect on the others: the cues running from
-    /// another GO, outside its own tree (on its outputs or the soundboard only, if so set).
+    /// another GO, outside its own tree (sharing a bus with it or the soundboard only, if so set).
     /// The show's setting stands in only for top-level cues; a group's
     /// cues act on the others by a setting of their own.
     fn affect_others(&mut self, cue: &Cue, now: Instant, go: u64) {
@@ -3552,19 +3558,20 @@ impl Runner {
             return;
         }
         let own = self.with_descendants(cue.id);
-        let outputs: Vec<String> = own.iter().filter_map(|id| self.output_of(*id)).collect();
+        let busses: Vec<BusSend> =
+            own.iter().filter_map(|id| self.show.cue(*id)?.kind.busses()).flatten().cloned().collect();
         let board: HashSet<CueId> = match effect.scope {
             OthersScope::Board => {
                 self.show.board_cues().flat_map(|cue| self.with_descendants(cue.id)).collect()
             }
-            OthersScope::All | OthersScope::Output => HashSet::new(),
+            OthersScope::All | OthersScope::Bus => HashSet::new(),
         };
-        let hit = |output: &str, other_go: u64, other: CueId| {
+        let hit = |others: &[BusSend], other_go: u64, other: CueId| {
             other_go != go
                 && !own.contains(&other)
                 && match effect.scope {
                     OthersScope::All => true,
-                    OthersScope::Output => outputs.iter().any(|o| o == output),
+                    OthersScope::Bus => share_bus(&busses, others),
                     OthersScope::Board => board.contains(&other),
                 }
         };
@@ -3575,7 +3582,7 @@ impl Runner {
                 let (voices, mut cues): (Vec<VoiceId>, Vec<CueId>) = self
                     .active
                     .iter_mut()
-                    .filter(|a| !a.excluded && hit(&a.output, a.go, a.cue))
+                    .filter(|a| !a.excluded && hit(&a.busses, a.go, a.cue))
                     .map(|a| {
                         a.excluded = true;
                         a.fade_to_stop(fade, now);
@@ -3587,7 +3594,7 @@ impl Runner {
                 // Playlists waiting in a gap stop as well.
                 let show = &self.show;
                 self.timers.retain(|t| {
-                    let stops = gap_output(show, t).is_some_and(|output| hit(output, t.go, t.cue));
+                    let stops = gap_busses(show, t).is_some_and(|busses| hit(busses, t.go, t.cue));
                     if stops {
                         cues.push(t.cue);
                     }
@@ -3602,7 +3609,7 @@ impl Runner {
             }
             OthersAction::Duck => {
                 let mut targets: Vec<CueId> =
-                    self.active.iter().filter(|a| hit(&a.output, a.go, a.cue)).map(|a| a.cue).collect();
+                    self.active.iter().filter(|a| hit(&a.busses, a.go, a.cue)).map(|a| a.cue).collect();
                 targets.sort_unstable();
                 targets.dedup();
                 if targets.is_empty() {
@@ -3626,15 +3633,6 @@ impl Runner {
                     self.send(|e| e.set_duck(v, gain, secs(effect.fade), c));
                 }
             }
-        }
-    }
-
-    /// The output a sound or playlist cue plays on.
-    fn output_of(&self, id: CueId) -> Option<String> {
-        match &self.show.cue(id)?.kind {
-            CueKind::Sound(s) => Some(s.output.clone()),
-            CueKind::Playlist(p) => Some(p.output.clone()),
-            _ => None,
         }
     }
 
@@ -3706,7 +3704,9 @@ impl Runner {
         p.end_blend_frames = self.engine.frames(END_BLEND);
         p.pan = s.pan.clamp(-1.0, 1.0) as f32;
         p.loop_crossfade_frames = self.engine.frames(LOOP_CROSSFADE);
-        p.out = VoiceOut::Direct(self.settings.output_channel(&s.output));
+        // For now straight to the channels of the cue's first bus.
+        let bus = s.busses.first().map_or(Bus::MAIN, |send| &send.bus);
+        p.out = VoiceOut::Direct(self.settings.output_channel(bus));
         p.notify_before_end = near_end.map(frames);
         p.wait_frames = self.engine.frames(START_WAIT) as usize;
         let speed = speed_set.over(s.speed);
@@ -3735,7 +3735,7 @@ impl Runner {
         self.active.push(Active {
             cue: id,
             voice,
-            output: s.output.clone(),
+            busses: s.busses.clone(),
             fade_out: s.fade_out,
             start_frame: start,
             end_frame: end,
@@ -3979,7 +3979,7 @@ impl Runner {
     fn hit(&self, id: CueId, targets: &Targets) -> Hit {
         match targets {
             Targets::All(_) => Hit::All,
-            Targets::Output { output } => Hit::Output(output.clone()),
+            Targets::Bus { bus } => Hit::Bus(bus.clone()),
             chosen => self.cues_hit(self.show.chosen_targets(id, chosen)),
         }
     }
@@ -3996,13 +3996,13 @@ impl Runner {
     }
 
     /// The cues a hit means: the chosen ones with what is inside them, or
-    /// the running cues on all outputs or one.
+    /// all running cues or those that go to one bus.
     fn hit_cues(&self, hit: &Hit) -> Vec<CueId> {
         match hit {
             Hit::Cues { ids, .. } => ids.clone(),
             _ => {
                 let mut ids: Vec<CueId> =
-                    self.active.iter().filter(|a| hit.hits(a.cue, &a.output)).map(|a| a.cue).collect();
+                    self.active.iter().filter(|a| hit.hits(a.cue, &a.busses)).map(|a| a.cue).collect();
                 ids.dedup();
                 ids
             }
@@ -4115,7 +4115,7 @@ impl Runner {
             _ => {
                 // Playlists waiting in a gap stop as well.
                 let show = &self.show;
-                self.timers.retain(|t| gap_output(show, t).is_none_or(|output| !hit.hits(t.cue, output)));
+                self.timers.retain(|t| gap_busses(show, t).is_none_or(|busses| !hit.hits(t.cue, busses)));
             }
         }
     }
@@ -4134,7 +4134,7 @@ impl Runner {
             let waits = |id: CueId| self.timers.iter().any(|t| t.cue == id || t.owner == id);
             return ids.iter().copied().filter(|id| self.is_running(*id) || waits(*id)).collect();
         }
-        let in_gap = |t: &&Timer| gap_output(&self.show, t).is_some_and(|output| hit.hits(t.cue, output));
+        let in_gap = |t: &&Timer| gap_busses(&self.show, t).is_some_and(|busses| hit.hits(t.cue, busses));
         let gaps = self.timers.iter().filter(in_gap);
         self.hit_cues(hit).into_iter().chain(gaps.map(|t| t.cue)).collect()
     }
@@ -4191,7 +4191,7 @@ impl Runner {
         let voices: Vec<VoiceId> = self
             .active
             .iter_mut()
-            .filter(|a| hit.hits(a.cue, &a.output))
+            .filter(|a| hit.hits(a.cue, &a.busses))
             .map(|a| {
                 (a.stopping, a.fade_left) = (true, None);
                 cancel_follow(a)
@@ -4251,12 +4251,12 @@ impl Runner {
         let ids: Option<Vec<CueId>> = match hit {
             Hit::All => None,
             Hit::Cues { ids, .. } => Some(ids.clone()),
-            Hit::Output(_) => {
+            Hit::Bus(_) => {
                 let mut ids = self.hit_cues(hit);
-                // Playlists waiting in a gap on the output too.
+                // Playlists waiting in a gap that go to the bus too.
                 let show = &self.show;
                 ids.extend(self.timers.iter().filter_map(|t| match show.cue(t.cue).map(|c| &c.kind) {
-                    Some(CueKind::Playlist(p)) if hit.hits(t.cue, &p.output) => Some(t.cue),
+                    Some(CueKind::Playlist(p)) if hit.hits(t.cue, &p.busses) => Some(t.cue),
                     _ => None,
                 }));
                 Some(ids)
@@ -4299,7 +4299,7 @@ impl Runner {
             .active
             .iter_mut()
             // "Fade to" would undo a fade to a stop.
-            .filter(|a| hit.hits(a.cue, &a.output) && (stop || !a.stopping))
+            .filter(|a| hit.hits(a.cue, &a.busses) && (stop || !a.stopping))
             // "Fade to" leaves the cue running, so what follows it stays.
             .map(|a| {
                 let current = a.level.unwrap_or_else(|| own_volume(show, a));
@@ -4357,7 +4357,7 @@ impl Runner {
 
     /// Warns about chosen targets fading out to a stop, which the action leaves
     /// alone (it would undo the stop); like starting a running cue. Targets
-    /// "all" and an output take such cues in by nature and stay quiet.
+    /// "all" and a bus take such cues in by nature and stay quiet.
     fn warn_stopping(&mut self, hit: &Hit, ignores: FadingIgnores) {
         let Hit::Cues { ids, .. } = hit else { return };
         let mut fading: Vec<CueId> = Vec::new();
@@ -4387,7 +4387,7 @@ impl Runner {
         let moves: Vec<(VoiceId, f64)> = self
             .active
             .iter_mut()
-            .filter(|a| hit.hits(a.cue, &a.output))
+            .filter(|a| hit.hits(a.cue, &a.busses))
             .map(|a| {
                 let to = if relative { a.pan_set.unwrap_or(a.pan) + pan } else { pan };
                 let to = to.clamp(-1.0, 1.0);
@@ -4426,7 +4426,7 @@ impl Runner {
         let moves: Vec<(VoiceId, f32, f32)> = self
             .active
             .iter_mut()
-            .filter(|a| hit.hits(a.cue, &a.output))
+            .filter(|a| hit.hits(a.cue, &a.busses))
             .map(|a| {
                 let current = a.speed_set.over(a.speed).clamped();
                 let rate = set.rate.map(|r| if relative { current.rate + r } else { r });
@@ -4469,7 +4469,7 @@ impl Runner {
         let targets: Vec<Back> = self
             .active
             .iter_mut()
-            .filter(|a| !a.stopping && hit.hits(a.cue, &a.output))
+            .filter(|a| !a.stopping && hit.hits(a.cue, &a.busses))
             .map(|a| {
                 a.level = None;
                 (a.pan_set, a.pan_offset, a.rate_offset) = (None, false, false);
@@ -4508,7 +4508,7 @@ impl Runner {
         let rate = self.engine.config().sample_rate as f64;
         let mut seeks = Vec::new();
         let mut missing = Vec::new();
-        for a in self.active.iter().filter(|a| hit.hits(a.cue, &a.output)) {
+        for a in self.active.iter().filter(|a| hit.hits(a.cue, &a.busses)) {
             match position_target(&self.show, a, to, rate) {
                 Some(Some(t)) => seeks.push((a.voice, t)),
                 Some(None) => missing.push(a.cue),
@@ -5055,7 +5055,7 @@ impl Runner {
                 continue;
             }
             let hit = self.hit(*id, &c.targets);
-            for a in self.active.iter().filter(|a| hit.hits(a.cue, &a.output)) {
+            for a in self.active.iter().filter(|a| hit.hits(a.cue, &a.busses)) {
                 if let Some(Some(target)) = position_target(&self.show, a, c.to, rate)
                     && let Some((path, _)) = self.file_of(a.cue, item_file(a))
                 {
@@ -5491,10 +5491,10 @@ fn effective_at(cue: &Cue) -> FollowWhen {
     }
 }
 
-/// The output of the playlist that waits in the gap `timer` times; `None` for any other timer.
-fn gap_output<'a>(show: &'a Show, timer: &Timer) -> Option<&'a String> {
+/// The busses of the playlist that waits in the gap `timer` times; `None` for any other timer.
+fn gap_busses<'a>(show: &'a Show, timer: &Timer) -> Option<&'a [BusSend]> {
     match show.cue(timer.cue).map(|cue| &cue.kind) {
-        Some(CueKind::Playlist(p)) if matches!(timer.kind, TimerKind::Item { .. }) => Some(&p.output),
+        Some(CueKind::Playlist(p)) if matches!(timer.kind, TimerKind::Item { .. }) => Some(&p.busses),
         _ => None,
     }
 }

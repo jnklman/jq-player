@@ -437,6 +437,7 @@ fn make(
         .map_err(|e| cue_problem(CueProblem::Invalid { error: e.to_string() }))?;
     let own: HashSet<CueId> = std::iter::once(cue.id).chain(cue.descendants()).collect();
     check_cue(lib, &cue, &own).map_err(cue_problem)?;
+    cue.mend_busses();
     cue.renew_ids();
     cue.preset =
         Some(PresetRef { library: lib.id, preset: preset.id.clone(), revision: preset.revision, params });

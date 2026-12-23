@@ -112,7 +112,7 @@ function targetsText(targets: Targets, previous: Cue | undefined, all: Cue[], sh
     return previous ? { text: `→ ${previous.number || previous.title}` } : noTarget();
   }
   if (!Array.isArray(targets)) {
-    return { text: `→ ${show.outputs.find((o) => o.id === targets.output)?.name ?? targets.output}` };
+    return { text: `→ ${show.busses.find((bus) => bus.id === targets.bus)?.name ?? targets.bus}` };
   }
   const named = targets.map((id) => all.find((cue) => cue.id === id)).filter((cue) => cue !== undefined);
   if (named.length === 0) return noTarget();

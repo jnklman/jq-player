@@ -128,13 +128,25 @@ pub enum AppError {
     /// Groups would nest deeper than `jq_show::MAX_GROUP_DEPTH`.
     NoGroupInGroup,
     GroupNotFound,
-    OutputId {
+    BusId {
         id: String,
     },
-    OutputName,
-    MainOutput,
-    OutputInUse {
-        output: String,
+    BusName,
+    /// The main bus stays.
+    MainBus,
+    /// A show has at most `max` busses.
+    TooManyBusses {
+        max: usize,
+    },
+    /// The level of `bus` (its name), dB.
+    BusLevel {
+        bus: String,
+        min: f64,
+        max: f64,
+    },
+    /// A cue goes to `bus` (its name) or acts on the cues that do.
+    BusInUse {
+        bus: String,
         cue: CueName,
     },
     LevelLimits {

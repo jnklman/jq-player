@@ -28,7 +28,7 @@ pub struct LocalSettings {
     pub device: Option<String>,
     /// Stream channel count; `None` = device default.
     pub channels: Option<u16>,
-    /// Logical output id → first channel of its stereo pair (1-based).
+    /// Bus id → first channel of its stereo pair (1-based).
     pub outputs: BTreeMap<String, usize>,
     /// FADE ALL time in seconds.
     pub fade_all: f64,
@@ -347,7 +347,7 @@ impl Default for LocalSettings {
     }
 }
 
-/// The parts of [`LocalSettings`] that refer to one show's outputs and
+/// The parts of [`LocalSettings`] that refer to one show's busses and
 /// devices, kept per show.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -402,7 +402,7 @@ impl SettingsFile {
         };
         let raw: Value = serde_json::from_str(&text).map_err(|e| error(&e))?;
         let mut readable = raw.clone();
-        rename_effect(&mut readable, STORED_FADE_OUT, FADE_OUT);
+        rename_others(&mut readable, |now, stored| (stored, now));
         readable_part(&mut readable, &|value| Stored::deserialize(value).is_ok());
         let Stored { mut general, shows, startup_pending } =
             Stored::deserialize(&readable).map_err(|e| error(&e))?;
@@ -435,7 +435,7 @@ impl SettingsFile {
         if self.startup_pending {
             map.insert("startup_pending".into(), true.into());
         }
-        rename_effect(&mut json, FADE_OUT, STORED_FADE_OUT);
+        rename_others(&mut json, |now, stored| (now, stored));
         json
     }
 
@@ -447,18 +447,23 @@ impl SettingsFile {
     }
 }
 
-/// [`jq_show::OthersAction::FadeOut`] as a show file has it, and the older name the settings keep for it, which
-/// installed programs read.
-const FADE_OUT: &str = "fade_out";
-const STORED_FADE_OUT: &str = "fade_stop";
+/// The values the settings store under an older name than a show file does, which installed programs read: all are of
+/// the effect on the other cues in the settings of the last new show. The field, [`jq_show::OthersAction::FadeOut`] or
+/// [`jq_show::OthersScope::Bus`] as a show file has it, and the stored name.
+const STORED_NAMES: [(&str, &str, &str); 2] =
+    [("effect", "fade_out", "fade_stop"), ("scope", "bus", "output")];
 
-/// Renames the effect on the other cues in the settings of the last new show: the only value of the settings a show
-/// file has under another name.
-fn rename_effect(settings: &mut Value, from: &str, to: &str) {
-    if let Some(effect) = settings.pointer_mut("/new_show/show/others/effect")
-        && *effect == from
-    {
-        *effect = to.into();
+/// Renames these values, `way` giving what to look for and what to write of a value's name in a show file and the
+/// stored one.
+fn rename_others(settings: &mut Value, way: fn(&'static str, &'static str) -> (&'static str, &'static str)) {
+    let Some(others) = settings.pointer_mut("/new_show/show/others") else { return };
+    for (field, now, stored) in STORED_NAMES {
+        let (from, to) = way(now, stored);
+        if let Some(value) = others.get_mut(field)
+            && *value == from
+        {
+            *value = to.into();
+        }
     }
 }
 
@@ -584,9 +589,9 @@ impl LocalSettings {
         self.preview_channel.map_or(0, |c| c.saturating_sub(1))
     }
 
-    /// Zero-based first device channel of a logical output (default: 1/2).
-    pub fn output_channel(&self, output: &str) -> usize {
-        self.outputs.get(output).map_or(0, |c| c.saturating_sub(1))
+    /// Zero-based first device channel of a bus (default: 1/2).
+    pub fn output_channel(&self, bus: &str) -> usize {
+        self.outputs.get(bus).map_or(0, |c| c.saturating_sub(1))
     }
 }
 
@@ -743,6 +748,34 @@ mod tests {
         s.new_show.show.others.effect = jq_show::OthersAction::FadeOut;
         s.save(&path, "a").unwrap();
         assert_eq!(effect(&path), "fade_stop");
+        assert_eq!(LocalSettings::load(&path, "a").unwrap(), s);
+    }
+
+    /// So does its scope, the cues on the same bus.
+    #[test]
+    fn the_last_new_shows_scope_keeps_its_stored_name() {
+        use jq_show::OthersScope;
+        let path = tempdir("scope").join("settings.json");
+        let scope = |path: &Path| -> serde_json::Value {
+            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            saved["new_show"]["show"]["others"]["scope"].clone()
+        };
+        let others = r#"{ "effect": "duck", "duck_db": -7.0, "scope": "output" }"#;
+        std::fs::write(&path, format!(r#"{{ "new_show": {{ "show": {{ "others": {others} }} }} }}"#))
+            .unwrap();
+        let mut s = LocalSettings::load(&path, "a").unwrap();
+        let read = &s.new_show.show.others;
+        assert_eq!((read.scope, read.duck_db), (OthersScope::Bus, -7.0));
+        s.end_warning = 5.0;
+        s.save(&path, "a").unwrap();
+        assert_eq!(scope(&path), "output");
+
+        s.new_show.show.others.scope = OthersScope::Board;
+        s.save(&path, "a").unwrap();
+        assert_eq!(scope(&path), "board");
+        s.new_show.show.others.scope = OthersScope::Bus;
+        s.save(&path, "a").unwrap();
+        assert_eq!(scope(&path), "output");
         assert_eq!(LocalSettings::load(&path, "a").unwrap(), s);
     }
 

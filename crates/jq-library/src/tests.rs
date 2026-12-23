@@ -256,6 +256,34 @@ fn libraries_of_older_programs_are_converted() {
     assert_eq!(curves, [FadeCurve::LINEAR, fader, FadeCurve::SLOW_TOP]);
 }
 
+/// Where a preset's cues play and what they act on, also given by a parameter.
+#[test]
+fn outputs_of_older_presets_become_busses() {
+    use jq_show::BusSend;
+    let preset = json!({
+        "id": "p", "revision": 1, "title": { "en": "P" },
+        "params": [{ "id": "out", "label": { "en": "Output" }, "type": "text", "default": "foyer" }],
+        "cue": { "type": "group", "cues": [
+            { "type": "sound", "output": "{out}", "others": { "effect": "duck", "scope": "output" } },
+            { "type": "volume", "targets": { "output": "{out}" }, "action": "fade_stop" },
+            { "type": "sound" },
+        ] },
+    });
+    let lib = parse_json(library(json!([preset]))).unwrap();
+    let made = |given: &[(&str, ParamValue)]| {
+        let made = instantiate(&lib, &lib.presets[0], &params(given), "en").unwrap();
+        let CueKind::Group(group) = made.kind else { panic!() };
+        group.cues
+    };
+    for (given, bus) in [(vec![], "foyer"), (vec![("out", ParamValue::Text("side".into()))], "side")] {
+        let cues = made(&given);
+        assert_eq!(cues[0].kind.busses().unwrap(), [BusSend::new(bus)]);
+        assert_eq!(cues[0].others.as_ref().unwrap().scope, jq_show::OthersScope::Bus);
+        assert_eq!(cues[1].kind.targets(), Some(&Targets::Bus { bus: bus.into() }));
+        assert_eq!(cues[2].kind.busses().unwrap(), [BusSend::new("main")]);
+    }
+}
+
 /// A preset made by hand may have a parameter for its curve; it cannot choose one any more, but the library stays.
 #[test]
 fn a_parameter_for_a_curve_becomes_its_default() {

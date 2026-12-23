@@ -14,7 +14,7 @@ const SECRET: &str = "secret";
 fn cues() -> Vec<jq_show::Cue> {
     let id = "00000000-0000-0000-0000-000000000001";
     let kinds = json!([
-        { "type": "sound", "file": "secret/rain.wav", "output": "main", "normalize_db": 1.0, "start": 1.0, "end": 9.0,
+        { "type": "sound", "file": "secret/rain.wav", "busses": [{ "bus": "secret", "level_db": -3.0 }], "normalize_db": 1.0, "start": 1.0, "end": 9.0,
           "loop": "forever", "loop_gap": 1.0, "vamps": [{ "start": 2.0, "end": 3.0 }], "marks": [4.0],
           "rate": 80.0, "transpose": 2.0, "preserve_pitch": false,
           "parts": [{ "from": 0.0, "to": 4.0, "times": 2, "gain_db": -3.0, "fade": 1.0, "fade_before": 0.5 },
@@ -34,7 +34,7 @@ fn cues() -> Vec<jq_show::Cue> {
         { "type": "start_stop", "targets": [id], "action": "start", "from": 1.0 },
         { "type": "pause", "targets": "all", "action": "toggle" },
         { "type": "volume", "targets": "previous", "action": "fade_to", "volume_db": -6.0, "duration": 1.0 },
-        { "type": "pan", "targets": { "output": "main" }, "pan": 0.5, "duration": 1.0 },
+        { "type": "pan", "targets": { "bus": "main" }, "pan": 0.5, "duration": 1.0 },
         { "type": "rate", "targets": "all", "rate": 90.0, "transpose": 1.0, "duration": 1.0 },
         { "type": "position", "targets": "all", "to": { "kind": "mark", "index": 1 } },
         { "type": "exit_loop", "targets": "all" },
@@ -187,7 +187,7 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.settings.keys[].chord.ctrl view.settings.keys[].chord.shift view.settings.keys[].chord.alt
         view.cue_info.*.file_duration view.cue_info.*.duration view.cue_info.*.missing view.cue_info.*.probing
         view.cue_info.*.importing view.cue_info.*.target_missing view.cue_info.*.warning
-        view.show.outputs[].id view.show.outputs[].name
+        view.show.busses[].id view.show.busses[].name
         view.show.devices[].id view.show.devices[].name
         view.show.stopwatches[].id view.show.stopwatches[].name view.show.stopwatches[].countdown
         view.show.level_limits.max_db view.show.level_limits.min_db
@@ -220,7 +220,7 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[pause].type view.show.cues[pause].targets view.show.cues[pause].action
         view.show.cues[volume].type view.show.cues[volume].targets view.show.cues[volume].action
         view.show.cues[volume].volume_db view.show.cues[volume].duration
-        view.show.cues[pan].type view.show.cues[pan].targets.output view.show.cues[pan].pan
+        view.show.cues[pan].type view.show.cues[pan].targets.bus view.show.cues[pan].pan
         view.show.cues[pan].relative view.show.cues[pan].duration
         view.show.cues[rate].type view.show.cues[rate].targets view.show.cues[rate].rate
         view.show.cues[rate].transpose view.show.cues[rate].relative view.show.cues[rate].duration

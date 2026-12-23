@@ -53,29 +53,33 @@ pub fn can_rename(typed: &str, current: &str, locked: bool) -> bool {
     !locked && !typed.is_empty() && typed != current
 }
 
-/// The question before new level limits change cues: which cues are lowered to the new maximum and which fall silent,
-/// six named at most each. `None` when no cue changes. Answer 1 applies.
+/// The question before new level limits change cues or busses: which are lowered to the new maximum (a bus has one of
+/// its own) and which fall silent, six named at most each. `None` when nothing changes. Answer 1 applies.
 pub fn limits_question(store: &Store, limits: LevelLimits, changes: &LevelChanges) -> Option<Ask> {
-    let names = |ids: &[CueId]| {
-        let labels: Vec<String> = ids
-            .iter()
-            .map(|id| {
-                store.show.as_ref().and_then(|show| show.cue(*id)).map_or_else(|| "?".to_owned(), cue_label)
-            })
-            .collect();
+    let names = |labels: &[String]| {
         if labels.len() > 6 {
             format!("{} … ({})", labels[..6].join(", "), labels.len())
         } else {
             labels.join(", ")
         }
     };
+    let label = |id: &CueId| {
+        store.show.as_ref().and_then(|show| show.cue(*id)).map_or_else(|| "?".to_owned(), cue_label)
+    };
+    let cues = |ids: &[CueId]| ids.iter().map(label).collect::<Vec<_>>();
     let mut lines = Vec::new();
-    if !changes.capped.is_empty() {
-        let level = crate::format::db(Some(limits.max_db));
-        lines.push(t!("commands.limits_capped", level = level, cues = names(&changes.capped)));
+    for (max_db, capped) in
+        [(limits.max_db, &cues(&changes.capped)), (limits.of_busses().max_db, &changes.capped_busses)]
+    {
+        if !capped.is_empty() {
+            let level = crate::format::db(Some(max_db));
+            lines.push(t!("commands.limits_capped", level = level, cues = names(capped)));
+        }
     }
-    if !changes.silenced.is_empty() {
-        lines.push(t!("commands.limits_silenced", cues = names(&changes.silenced)));
+    for silenced in [&cues(&changes.silenced), &changes.silenced_busses] {
+        if !silenced.is_empty() {
+            lines.push(t!("commands.limits_silenced", cues = names(silenced)));
+        }
     }
     if lines.is_empty() {
         return None;
@@ -338,7 +342,7 @@ impl Render for ShowMenu {
                             "outputs",
                             Icon::SpeakerHigh,
                             t!("outputs.title"),
-                            Some(show.outputs.len()),
+                            Some(show.busses.len()),
                             false,
                             locked,
                         )
@@ -473,9 +477,9 @@ mod tests {
         let (tx, _requests) = std::sync::mpsc::channel();
         let store = Store::new(Backend::new(tx), Some(ShowModel::new(view)));
         let limits = LevelLimits { min_db: -60.0, max_db: 0.0 };
-        let none = LevelChanges { capped: vec![], silenced: vec![] };
+        let none = LevelChanges::default();
         assert!(limits_question(&store, limits, &none).is_none());
-        let changes = LevelChanges { capped: ids.clone(), silenced: vec![ids[1]] };
+        let changes = LevelChanges { capped: ids.clone(), silenced: vec![ids[1]], ..LevelChanges::default() };
         let question = limits_question(&store, limits, &changes).expect("a question");
         let capped = t!(
             "commands.limits_capped",
@@ -495,5 +499,17 @@ mod tests {
         );
         assert_eq!((question.answers.len(), question.escape), (2, Some(0)));
         assert!(question.answers[0].focus);
+
+        // Busses are named too, lowered to the maximum of theirs.
+        let changes = LevelChanges {
+            capped_busses: vec!["Main".into()],
+            silenced_busses: vec!["Foyer".into(), "Side".into()],
+            ..LevelChanges::default()
+        };
+        let low = LevelLimits { min_db: -60.0, max_db: -10.0 };
+        let text = limits_question(&store, low, &changes).expect("a question").text;
+        let capped = t!("commands.limits_capped", level = crate::format::db(Some(0.0)), cues = "Main");
+        let silenced = t!("commands.limits_silenced", cues = "Foyer, Side");
+        assert!(text.starts_with(&format!("{capped}\n{silenced}\n")), "{text}");
     }
 }

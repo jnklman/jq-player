@@ -111,18 +111,18 @@ pub fn routing_tab(
     let main_limit = this.setup.main_limit(&draft, view);
     let preview_limit = this.setup.preview_limit(&draft, view);
     let overlaps = preview_overlaps(&draft, view);
-    let outputs = view.show.outputs.clone();
+    let busses = view.show.busses.clone();
     let preview_error = view.preview.error.as_ref().map(detail_text);
     let missing = draft.preview_device.as_deref().map(|device| AudioSetup::missing_label(view, device));
     let mode = PreviewMode::of(&draft);
 
     panel.group_with(Some(t!("outputs.title")), Some(Badge::Show), Some(t!("routing.first_of_pair")));
-    for output in outputs.iter() {
-        panel.row(output.name.clone(), t!("routing.output_keywords"), || {
-            let input = match this.fields.routing.outputs.get(&output.id) {
+    for bus in busses.iter() {
+        panel.row(bus.name.clone(), t!("routing.output_keywords"), || {
+            let input = match this.fields.routing.outputs.get(&bus.id) {
                 Some(input) => input.clone(),
                 None => {
-                    let id = output.id.clone();
+                    let id = bus.id.clone();
                     let input = pair_input(
                         move |draft, first| {
                             draft.outputs.insert(id.clone(), first);
@@ -131,16 +131,16 @@ pub fn routing_tab(
                         window,
                         cx,
                     );
-                    this.fields.routing.outputs.insert(output.id.clone(), input.clone());
+                    this.fields.routing.outputs.insert(bus.id.clone(), input.clone());
                     input
                 }
             };
-            let first = draft.outputs.get(&output.id).copied().unwrap_or(1);
-            let label = t!("routing.first_channel_of", name = output.name.as_str());
+            let first = draft.outputs.get(&bus.id).copied().unwrap_or(1);
+            let label = t!("routing.first_channel_of", name = bus.name.as_str());
             pair(&input, label, first, main_limit, window, cx)
         });
     }
-    if outputs.is_empty() {
+    if busses.is_empty() {
         panel.empty(t!("routing.no_outputs"));
     }
 

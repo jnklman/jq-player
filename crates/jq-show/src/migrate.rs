@@ -22,6 +22,9 @@
 //! - Where a position cue goes had its kind under `to`, inside a field `to`; now it is `kind`.
 //! - The volume action and the effect on others `fade_out` were `fade_stop`.
 //! - A stopwatch cue's `stopwatch` was `watch`.
+//! - The show's `busses` were `outputs`, without a level. A sound or playlist cue had one `output`, the id of one of
+//!   them, where it has a list of `busses` now, each with a level: that is one, at 0 dB. The targets `{ bus }` were
+//!   `{ output }`, and the scope `bus` of the effect on others, the cues on the same one, was `output`.
 
 use serde_json::{Map, Value, json};
 
@@ -29,6 +32,7 @@ use serde_json::{Map, Value, json};
 pub(crate) fn show(show: &mut Value) {
     let Some(fields) = show.as_object_mut() else { return };
     others(fields, &as_it_is);
+    busses(fields);
     every_cue(fields, &mut |found| cue(found, &as_it_is));
 }
 
@@ -40,6 +44,7 @@ pub fn cue(cue: &mut Value, filled: &dyn Fn(&str) -> String) {
     others(fields, filled);
     curves(fields, filled);
     names(fields, filled);
+    sends(fields);
     if let Some(Value::Array(inner)) = fields.get_mut("cues") {
         inner.iter_mut().for_each(|inner| self::cue(inner, filled));
     }
@@ -76,6 +81,35 @@ fn others(fields: &mut Map<String, Value>, filled: &dyn Fn(&str) -> String) {
     }
     if let Some(effect) = others.get_mut("effect") {
         fade_out(effect, filled);
+    }
+    if let Some(scope) = others.get_mut("scope")
+        && scope.as_str().is_some_and(|text| filled(text) == "output")
+    {
+        *scope = "bus".into();
+    }
+}
+
+/// The show's outputs, now its busses.
+fn busses(show: &mut Map<String, Value>) {
+    rename(show, "outputs", "busses");
+    let Some(Value::Array(busses)) = show.get_mut("busses") else { return };
+    for bus in busses.iter_mut().filter_map(Value::as_object_mut) {
+        // An output had none, so one written there meant nothing.
+        bus.remove("level_db");
+    }
+}
+
+/// Where a cue plays, and the targets that are all cues of an output. One the show does not have stays that.
+fn sends(fields: &mut Map<String, Value>) {
+    if matches!(fields.get("type").and_then(Value::as_str), Some("sound" | "playlist")) {
+        rename(fields, "output", "busses");
+        if let Some(output) = fields.get_mut("busses") {
+            // A missing level is 0 dB.
+            *output = json!([{ "bus": output.take() }]);
+        }
+    }
+    if let Some(Value::Object(targets)) = fields.get_mut("targets") {
+        rename(targets, "output", "bus");
     }
 }
 

@@ -1,12 +1,12 @@
-//! The show's logical outputs ([`RowsDialog`], `set_outputs`). A row per output with its name; the main output stays
-//! (its remove button is disabled, with a tooltip saying so); "+ Output" adds "Output n". Every output needs a name; an
-//! output still used by cues is refused by the backend (a notice) and the dialog stays.
+//! The show's busses ([`RowsDialog`], `EditOp::SetBusses`), called outputs here. A row per bus with its name; the main
+//! bus stays (its remove button is disabled, with a tooltip saying so); "+ Output" adds "Output n". Every bus needs a
+//! name and keeps its level; removing one still used by cues is refused by the backend (a notice) and the dialog stays.
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use jq_backend::session::EditOp;
-use jq_show::{Output, Show};
+use jq_show::{Bus, Show};
 
 use super::rows::{DraftRow, Look, RowsDialog, follow_typing};
 use crate::i18n::t;
@@ -14,15 +14,16 @@ use crate::widgets::{DIALOG_WIDTH, field, text_input};
 
 pub type OutputsDialog = RowsDialog<OutputRow>;
 
-/// An output of the draft.
+/// A bus of the draft.
 pub struct OutputRow {
     id: String,
+    level_db: f64,
     name: Entity<InputState>,
     _subscription: Subscription,
 }
 
 impl DraftRow for OutputRow {
-    type Item = Output;
+    type Item = Bus;
 
     fn look() -> Look {
         Look {
@@ -39,25 +40,22 @@ impl DraftRow for OutputRow {
         }
     }
 
-    fn items(show: &Show) -> &[Output] {
-        &show.outputs
+    fn items(show: &Show) -> &[Bus] {
+        &show.busses
     }
 
-    fn edit(outputs: Vec<Output>) -> EditOp {
-        EditOp::SetOutputs { outputs }
+    fn edit(busses: Vec<Bus>) -> EditOp {
+        EditOp::SetBusses { busses }
     }
 
-    fn new(output: Output, window: &mut Window, cx: &mut Context<OutputsDialog>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).default_value(output.name));
+    fn new(bus: Bus, window: &mut Window, cx: &mut Context<OutputsDialog>) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(bus.name));
         let subscription = follow_typing(&name, cx);
-        Self { id: output.id, name, _subscription: subscription }
+        Self { id: bus.id, level_db: bus.level_db, name, _subscription: subscription }
     }
 
-    fn added(rows: &[Self], _: &App) -> Output {
-        Output {
-            id: jq_backend::random::random_hex(4),
-            name: t!("outputs.name_numbered", number = rows.len() + 1),
-        }
+    fn added(rows: &[Self], _: &App) -> Bus {
+        Bus::new(jq_backend::random::random_hex(4), t!("outputs.name_numbered", number = rows.len() + 1))
     }
 
     fn id(&self) -> &str {
@@ -68,16 +66,17 @@ impl DraftRow for OutputRow {
         &self.name
     }
 
-    fn item(&self, cx: &App) -> Option<Output> {
-        Some(Output { id: self.id.clone(), name: self.name.read(cx).value().to_string() })
+    fn item(&self, cx: &App) -> Option<Bus> {
+        let name = self.name.read(cx).value().to_string();
+        Some(Bus { id: self.id.clone(), name, level_db: self.level_db })
     }
 
-    fn is_valid(output: &Output) -> bool {
-        !output.name.trim().is_empty()
+    fn is_valid(bus: &Bus) -> bool {
+        !bus.name.trim().is_empty()
     }
 
     fn stays(&self) -> Option<String> {
-        (self.id == Output::MAIN).then(|| t!("outputs.main_stays"))
+        (self.id == Bus::MAIN).then(|| t!("outputs.main_stays"))
     }
 
     fn remove_label(name: &str) -> String {
@@ -103,19 +102,19 @@ mod tests {
     use crate::model::{ShowModel, View};
     use crate::store::Store;
 
-    fn main_output() -> Output {
-        Output { id: Output::MAIN.into(), name: "Main".into() }
+    fn main_bus() -> Bus {
+        Bus { level_db: -3.0, ..Bus::new(Bus::MAIN, "Main") }
     }
 
     fn dialog(
         cx: &mut TestAppContext,
-        outputs: Vec<Output>,
+        busses: Vec<Bus>,
         show_mode: bool,
     ) -> (WindowHandle<OutputsDialog>, Receiver<Request>) {
         crate::theme::init_test(cx);
         let (tx, rx) = std::sync::mpsc::channel();
         let mut view = View::default();
-        view.show.outputs = outputs;
+        view.show.busses = busses;
         view.settings.show_mode = show_mode;
         let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
         let window =
@@ -132,11 +131,12 @@ mod tests {
             .collect()
     }
 
-    /// Adds, renames and removes outputs and applies it all as one edit; the main output can't be removed.
+    /// Adds, renames and removes outputs and applies it all as one edit; the main bus can't be removed. A
+    /// bus keeps its level, which is not shown.
     #[gpui_kit::test]
     fn edits_the_outputs_and_applies_them_together(cx: &mut TestAppContext) {
-        let foyer = Output { id: "foyer".into(), name: "Foyer".into() };
-        let (window, rx) = dialog(cx, vec![main_output(), foyer], false);
+        let foyer = Bus::new("foyer", "Foyer");
+        let (window, rx) = dialog(cx, vec![main_bus(), foyer], false);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.click(("output-remove", 0usize), cx);
@@ -165,18 +165,18 @@ mod tests {
         .unwrap();
         let ops = edits(&rx);
         cx.run_until_parked();
-        let [EditOp::SetOutputs { outputs }] = &ops[..] else {
+        let [EditOp::SetBusses { busses }] = &ops[..] else {
             panic!("one edit: {ops:?}");
         };
-        assert_eq!(outputs.len(), 2);
-        assert_eq!(outputs[0], Output { id: Output::MAIN.into(), name: "Hall".into() });
-        assert_eq!(outputs[1].name, t!("outputs.name_numbered", number = 3));
+        assert_eq!(busses.len(), 2);
+        assert_eq!(busses[0], Bus { level_db: -3.0, ..Bus::new(Bus::MAIN, "Hall") });
+        assert_eq!((busses[1].level_db, &busses[1].name), (0.0, &t!("outputs.name_numbered", number = 3)));
     }
 
     /// An output without a name can't be applied.
     #[gpui_kit::test]
     fn every_output_needs_a_name(cx: &mut TestAppContext) {
-        let (window, rx) = dialog(cx, vec![main_output()], false);
+        let (window, rx) = dialog(cx, vec![main_bus()], false);
         window
             .update(cx, |dialog, window, cx| {
                 dialog.rows[0].name.update(cx, |name, cx| name.set_value(" ", window, cx));
@@ -194,8 +194,8 @@ mod tests {
     /// Show mode: nothing can be changed or applied.
     #[gpui_kit::test]
     fn show_mode_locks_it(cx: &mut TestAppContext) {
-        let foyer = Output { id: "foyer".into(), name: "Foyer".into() };
-        let (window, rx) = dialog(cx, vec![main_output(), foyer], true);
+        let foyer = Bus::new("foyer", "Foyer");
+        let (window, rx) = dialog(cx, vec![main_bus(), foyer], true);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.click("output-add", cx);

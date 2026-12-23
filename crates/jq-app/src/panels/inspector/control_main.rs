@@ -22,7 +22,7 @@ use crate::cue::cue_label;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::model::ShowModel;
-use crate::options::output_choices;
+use crate::options::bus_choices;
 use crate::store::Store;
 use crate::theme::{color, font, radius, space, text};
 use crate::widgets::{
@@ -155,7 +155,7 @@ fn stopwatch_group(
         .row(FieldRow::new(action_label).child(action_select).child(hint(t!("control_main.stopwatch_hint"))))
 }
 
-/// What a control cue acts on: the way it picks, then the chosen cues or the output.
+/// What a control cue acts on: the way it picks, then the chosen cues or the bus.
 fn target_group(
     cue: &Cue,
     kind: ControlKind,
@@ -172,8 +172,8 @@ fn target_group(
     let Some(show) = show_store.show.as_ref() else {
         return group;
     };
-    let outputs = output_choices(&show.view.show);
-    let first_output = outputs.first().map(|output| output.value.clone());
+    let busses = bus_choices(&show.view.show);
+    let first_bus = busses.first().map(|bus| bus.value.clone());
     let previous = previous_of(show, cue).map(|previous| {
         if previous.number.is_empty() {
             cue_label(previous)
@@ -195,7 +195,7 @@ fn target_group(
         rows.locked,
         t!("control_main.target"),
         move |mode: TargetMode, _, cx| {
-            let next = targets_for(mode, first_output.as_deref());
+            let next = targets_for(mode, first_bus.as_deref());
             setter.set(
                 patch(move |cue| {
                     if let Some(targets) = cue.kind.targets_mut() {
@@ -215,21 +215,21 @@ fn target_group(
     let group = group.row(acts_on);
     match targets {
         Targets::Cues(chosen) => group.row(chosen_row(&chosen, &candidates, rows, window, cx)),
-        Targets::Output { output } => {
+        Targets::Bus { bus } => {
             let label: SharedString = t!("field.output").into();
-            let output_select = select(
+            let bus_select = select(
                 "select-target-output",
-                outputs,
-                &output,
+                busses,
+                &bus,
                 rows.locked,
                 label.clone(),
-                rows.setter.write(|cue, output: &String| {
+                rows.setter.write(|cue, bus: &String| {
                     if let Some(targets) = cue.kind.targets_mut() {
-                        *targets = Targets::Output { output: output.clone() };
+                        *targets = Targets::Bus { bus: bus.clone() };
                     }
                 }),
             );
-            group.row(FieldRow::new(label).sub().child(output_select))
+            group.row(FieldRow::new(label).sub().child(bus_select))
         }
         Targets::Previous(_) | Targets::All(_) => group,
     }

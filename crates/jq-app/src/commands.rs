@@ -342,7 +342,7 @@ fn ask_note(store: &mut Store, noting: Noting, cx: &mut Context<Store>) {
     store.open_dialog(DialogKind::FlagNote, cx);
 }
 
-/// The cues the cue `id` acts on or goes to, as far as it names any (not all of them, nor those of an output).
+/// The cues the cue `id` acts on or goes to, as far as it names any (not all of them, nor those of a bus).
 pub fn targets_of(show: &ShowModel, id: CueId) -> Vec<CueId> {
     let Some(cue) = show.cue(id) else {
         return Vec::new();

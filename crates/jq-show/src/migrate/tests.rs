@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::*;
 use crate::model::show_file_json;
-use crate::{Cue, CueKind, FadeCurve, FadeDomain, FadeShape, Show, ShowFile};
+use crate::{
+    Bus, BusSend, Cue, CueKind, FadeCurve, FadeDomain, FadeShape, OthersScope, Show, ShowFile, Targets,
+};
 
 const OLD: [(u32, &str); 6] = [
     (1, include_str!("fixtures/format-1.jqshow")),
@@ -139,12 +141,27 @@ fn nothing_else_changes() {
         without_curves(&mut new);
         // The new file with the old names again, told apart by where they are: every cue's own way back.
         old_effect(&mut new, &mut renamed);
+        old_outputs(&mut new, &mut renamed);
         every_cue(new.as_object_mut().unwrap(), &mut |cue| old_names(cue, &mut renamed));
         assert_eq!(new, old, "format {version}");
         assert_eq!(serde_json::from_slice::<Show>(&written).unwrap().cues, show.cues, "and reads back");
     }
-    let all =
-        ["action", "active", "effect", "follow", "kind", "loop", "loop_gap", "repeat", "stopwatch", "when"];
+    let all = [
+        "action",
+        "active",
+        "bus",
+        "busses",
+        "effect",
+        "follow",
+        "kind",
+        "loop",
+        "loop_gap",
+        "repeat",
+        "scope",
+        "sends",
+        "stopwatch",
+        "when",
+    ];
     assert_eq!(renamed.keys().copied().collect::<Vec<_>>(), all, "the fixtures have every one: {renamed:?}");
 }
 
@@ -170,6 +187,10 @@ fn old_names(cue: &mut Value, renamed: &mut BTreeMap<&'static str, usize>) {
         back(advance.as_object_mut().unwrap(), "active", "start_next");
         back(advance.as_object_mut().unwrap(), "when", "at");
     }
+    if let Some(targets) = fields.get_mut("targets").and_then(Value::as_object_mut) {
+        back(targets, "bus", "output");
+        assert_eq!(targets.keys().collect::<Vec<_>>(), ["output"]);
+    }
     match kind.as_str() {
         "playlist" => back(fields, "loop", "repeat"),
         "sound" => back(fields, "loop_gap", "loop_delay"),
@@ -186,6 +207,14 @@ fn old_names(cue: &mut Value, renamed: &mut BTreeMap<&'static str, usize>) {
         }
         _ => {}
     }
+    if let Some(sends) = fields.remove("busses") {
+        assert!(["sound", "playlist"].contains(&kind.as_str()) && !fields.contains_key("output"));
+        // One send at 0 dB, which has no level in the file.
+        let output = sends[0]["bus"].clone();
+        assert_eq!(sends, json!([{ "bus": output }]));
+        fields.insert("output".into(), output);
+        *renamed.entry("sends").or_insert(0) += 1;
+    }
 }
 
 fn old_effect(of: &mut Value, renamed: &mut BTreeMap<&'static str, usize>) {
@@ -195,6 +224,109 @@ fn old_effect(of: &mut Value, renamed: &mut BTreeMap<&'static str, usize>) {
         *effect = "fade_stop".into();
         *renamed.entry("effect").or_insert(0) += 1;
     }
+    if let Some(scope) = of.get_mut("others").and_then(|others| others.get_mut("scope"))
+        && *scope == "bus"
+    {
+        *scope = "output".into();
+        *renamed.entry("scope").or_insert(0) += 1;
+    }
+}
+
+fn old_outputs(show: &mut Value, renamed: &mut BTreeMap<&'static str, usize>) {
+    let show = show.as_object_mut().unwrap();
+    assert!(!show.contains_key("outputs"));
+    if let Some(busses) = show.remove("busses") {
+        assert!(busses.as_array().unwrap().iter().all(|bus| bus.get("level_db").is_none()));
+        show.insert("outputs".into(), busses);
+        *renamed.entry("busses").or_insert(0) += 1;
+    }
+}
+
+/// What the fixtures have of outputs, read off them by hand.
+#[test]
+fn outputs_become_busses_at_0_db() {
+    let (main, foyer) = (Bus::new("main", "Main"), Bus::new("foyer", "Foyer"));
+    for version in 1..=6 {
+        let show = opened(version);
+        let old = raw(version);
+        let two = old.get("outputs").is_some();
+        assert_eq!(two, version <= 4);
+        assert_eq!(show.busses, if two { vec![main.clone(), foyer.clone()] } else { vec![main.clone()] });
+        assert_eq!(show.others.scope, if two { OthersScope::Bus } else { OthersScope::All }, "{version}");
+        let old_cues = raw_cues(&mut raw(version));
+        let mut to_foyer = 0;
+        for cue in show.all() {
+            let old = &old_cues[&cue.id.0.to_string()];
+            if let Some(sends) = cue.kind.busses() {
+                let output = old.get("output").map_or("main", |output| output.as_str().unwrap());
+                assert_eq!(sends, [BusSend { bus: output.into(), level_db: 0.0 }], "{version} {}", cue.title);
+                to_foyer += usize::from(output == "foyer");
+            }
+            let target = old.get("targets").and_then(|targets| targets.get("output"));
+            let bus = match cue.kind.targets() {
+                Some(Targets::Bus { bus }) => Some(bus.as_str()),
+                _ => None,
+            };
+            assert_eq!(bus, target.map(|output| output.as_str().unwrap()));
+        }
+        assert_eq!(to_foyer > 0, two);
+    }
+}
+
+/// Outputs wherever a cue is, what no fixture has among it: a group's cues, a button's, every control cue, outputs the
+/// show does not have.
+#[test]
+fn outputs_change_wherever_a_cue_is() {
+    let old = json!({
+        "type": "group", "others": { "scope": "output" }, "cues": [
+            { "type": "sound", "output": "foyer" },
+            { "type": "playlist", "output": "gone", "others": { "effect": "duck", "scope": "output" } },
+            { "type": "sound", "others": { "scope": "board" } },
+            { "type": "group", "cues": [{ "type": "pause", "targets": { "output": "gone" } }] },
+        ],
+    });
+    let new = json!({
+        "type": "group", "others": { "scope": "bus" }, "cues": [
+            { "type": "sound", "busses": [{ "bus": "foyer" }] },
+            { "type": "playlist", "busses": [{ "bus": "gone" }], "others": { "effect": "duck", "scope": "bus" } },
+            { "type": "sound", "others": { "scope": "board" } },
+            { "type": "group", "cues": [{ "type": "pause", "targets": { "bus": "gone" } }] },
+        ],
+    });
+    let mut file = json!({
+        "outputs": [{ "id": "main", "name": "Hall" }], "others": { "scope": "output" },
+        "cues": [old], "soundboard": [{ "buttons": [{ "cue": old }] }],
+    });
+    show(&mut file);
+    let expected = json!({
+        "busses": [{ "id": "main", "name": "Hall" }], "others": { "scope": "bus" },
+        "cues": [new], "soundboard": [{ "buttons": [{ "cue": new }] }],
+    });
+    assert_eq!(file, expected);
+
+    for kind in ["volume", "exit_loop", "start_stop", "pause", "pan", "rate", "position", "reset"] {
+        let mut control = json!({ "type": kind, "targets": { "output": "foyer" } });
+        cue(&mut control, &as_it_is);
+        assert_eq!(control["targets"], json!({ "bus": "foyer" }), "{kind}");
+        for targets in [json!("all"), json!("previous"), json!([]), json!(["output"])] {
+            let mut control = json!({ "type": kind, "targets": targets });
+            cue(&mut control, &as_it_is);
+            assert_eq!(control["targets"], targets, "{kind}");
+        }
+    }
+}
+
+/// An unknown output is an unknown bus, which the check reports as before.
+#[test]
+fn an_unknown_output_stays_one() {
+    let sound = |output: &str| json!({ "id": uuid::Uuid::new_v4(), "type": "sound", "file": "a.wav", "output": output });
+    let mut old = raw(5);
+    old["cues"] = json!([sound("gone"), sound(""), sound("main")]);
+    show(&mut old);
+    let show: Show = serde_json::from_value(old).unwrap();
+    let unknown = |bus: &str| vec![crate::ValueIssue::BusUnknown { bus: bus.into() }];
+    let issues: Vec<_> = show.cues.iter().map(|cue| crate::check_values(cue, &show)).collect();
+    assert_eq!(issues, [unknown("gone"), unknown(""), vec![]]);
 }
 
 /// A playlist has all the names that move on to another field; a sound cue's own `loop` is not among them.
@@ -260,22 +392,46 @@ fn a_new_name_in_an_old_file_means_nothing() {
     let mut list = json!({ "type": "playlist", "repeat": false, "loop": true, "passes": 2 });
     cue(&mut list, &as_it_is);
     assert_eq!(list, json!({ "type": "playlist", "loop": false, "repeat": 2 }));
+
+    let sends = json!([{ "bus": "foyer", "level_db": -6.0 }]);
+    let mut sound = json!({ "type": "sound", "busses": sends });
+    cue(&mut sound, &as_it_is);
+    assert_eq!(sound, json!({ "type": "sound" }));
+    let mut sound = json!({ "type": "sound", "busses": sends, "output": "main" });
+    cue(&mut sound, &as_it_is);
+    assert_eq!(sound, json!({ "type": "sound", "busses": [{ "bus": "main" }] }));
+    let mut stop = json!({ "type": "volume", "targets": { "bus": "foyer", "output": "main" } });
+    cue(&mut stop, &as_it_is);
+    assert_eq!(stop["targets"], json!({ "bus": "main" }));
+    let mut file = json!({
+        "busses": [{ "id": "x", "name": "X" }], "outputs": [{ "id": "main", "name": "Main", "level_db": -9.0 }],
+    });
+    show(&mut file);
+    assert_eq!(file, json!({ "busses": [{ "id": "main", "name": "Main" }] }));
+    let mut file = json!({ "busses": [{ "id": "x", "name": "X" }] });
+    show(&mut file);
+    assert_eq!(file, json!({}));
 }
 
 /// Placeholders stay under a field's new name; one that gives a renamed value by default is filled in.
 #[test]
 fn a_presets_placeholders_keep_their_place() {
-    let filled = |text: &str| text.replace("{action}", "fade_stop").replace("{other}", "fade_to");
+    let filled = |text: &str| {
+        let text = text.replace("{action}", "fade_stop").replace("{other}", "fade_to");
+        text.replace("{scope}", "output").replace("{board}", "board")
+    };
     let mut group = json!({ "type": "group", "passes": "{times}", "cues": [
         { "type": "volume", "action": "{action}", "advance": { "start_next": true, "at": { "at": "after", "secs": "{t}" } } },
         { "type": "volume", "action": "{other}" },
-        { "type": "sound", "loop_delay": "{gap}" },
+        { "type": "sound", "loop_delay": "{gap}", "output": "{out}", "others": { "scope": "{scope}" } },
+        { "type": "pause", "targets": { "output": "{out}" }, "others": { "scope": "{board}" } },
     ] });
     cue(&mut group, &filled);
     let expected = json!({ "type": "group", "repeat": "{times}", "cues": [
         { "type": "volume", "action": "fade_out", "follow": { "active": true, "when": { "at": "after", "secs": "{t}" } } },
         { "type": "volume", "action": "{other}" },
-        { "type": "sound", "loop_gap": "{gap}" },
+        { "type": "sound", "loop_gap": "{gap}", "busses": [{ "bus": "{out}" }], "others": { "scope": "bus" } },
+        { "type": "pause", "targets": { "bus": "{out}" }, "others": { "scope": "{board}" } },
     ] });
     assert_eq!(group, expected);
 }
@@ -354,6 +510,7 @@ fn what_no_format_allowed_is_left_alone() {
         json!([]),
         json!({ "cues": 3, "soundboard": [{ "buttons": [{ "cue": 1 }] }, 2], "others": [] }),
         json!({ "cues": [{ "type": "volume", "curve": "wavy" }, { "curve": "linear" }, null] }),
+        json!({ "others": { "scope": 1 }, "cues": [{ "type": "pan", "targets": 1 }, { "type": "pan", "targets": null }] }),
     ] {
         let mut converted = broken.clone();
         show(&mut converted);

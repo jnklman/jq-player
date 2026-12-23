@@ -1,11 +1,13 @@
 //! Values the editor never stores but a show file edited by hand can hold:
-//! negative times, a pan out of range, an output the show does not have.
+//! negative times, a pan out of range, a bus the show does not have.
 //! Playback copes with each on its own; these warnings say what it does.
 
 use serde::Serialize;
 
+use crate::bus::BusSend;
 use crate::model::{
-    Cue, CueKind, FollowWhen, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show, TRANSPOSE_MAX,
+    Cue, CueKind, FollowWhen, LevelLimits, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show,
+    TRANSPOSE_MAX,
 };
 
 /// A time field a hand-edited show file can hold a negative value in.
@@ -38,8 +40,14 @@ pub enum ValueIssue {
     RateRange { item: Option<usize>, min: f64, max: f64 },
     /// Will be limited to ±`max` semitones.
     TransposeRange { item: Option<usize>, max: f64 },
-    /// The show has no such output: plays on channels 1/2.
-    OutputUnknown { output: String },
+    /// The show has no such bus: plays on channels 1/2.
+    BusUnknown { bus: String },
+    /// How loud the cue goes to `bus` (its name) will be limited to
+    /// `min`–`max` dB.
+    SendRange { bus: String, min: f64, max: f64 },
+    /// The level of `bus` (its name), which the cue goes to, will be limited
+    /// to `min`–`max` dB.
+    BusRange { bus: String, min: f64, max: f64 },
     /// "Next item" on a second trigger of a cue that is no playlist.
     NextItemOnlyPlaylist,
 }
@@ -58,13 +66,13 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
     {
         negative(secs, TimeField::FollowTime);
     }
-    let output = match &cue.kind {
+    let pan = match &cue.kind {
         CueKind::Sound(s) => {
             negative(s.start, TimeField::Start);
             negative(s.fade_in, TimeField::FadeIn);
             negative(s.fade_out, TimeField::FadeOut);
             speed_issues(s.speed.rate, s.speed.transpose, None, &mut issues);
-            Some((&s.output, Some(s.pan)))
+            Some(s.pan)
         }
         CueKind::Playlist(p) => {
             negative(p.fade_in, TimeField::FadeIn);
@@ -89,7 +97,7 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
                     issues.push(ValueIssue::PanRange { item });
                 }
             }
-            Some((&p.output, Some(p.pan)))
+            Some(p.pan)
         }
         CueKind::Rate(r) => {
             negative(r.duration, TimeField::Duration);
@@ -135,18 +143,33 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
         }
         _ => None,
     };
-    if let Some((output, pan)) = output {
-        if pan.is_some_and(|pan| !(-1.0..=1.0).contains(&pan)) {
-            issues.push(ValueIssue::PanRange { item: None });
-        }
-        if !show.outputs.iter().any(|o| &o.id == output) {
-            issues.push(ValueIssue::OutputUnknown { output: output.clone() });
-        }
+    if pan.is_some_and(|pan| !(-1.0..=1.0).contains(&pan)) {
+        issues.push(ValueIssue::PanRange { item: None });
+    }
+    for send in cue.kind.busses().unwrap_or_default() {
+        bus_issues(send, show, &mut issues);
     }
     if cue.second_trigger == SecondTrigger::NextItem && !matches!(cue.kind, CueKind::Playlist(_)) {
         issues.push(ValueIssue::NextItemOnlyPlaylist);
     }
     issues
+}
+
+fn bus_issues(send: &BusSend, show: &Show, issues: &mut Vec<ValueIssue>) {
+    let bus = show.bus(&send.bus);
+    if bus.is_none() {
+        issues.push(ValueIssue::BusUnknown { bus: send.bus.clone() });
+    }
+    if !BusSend::RANGE.contains(&send.level_db) {
+        let (min, max) = BusSend::RANGE.into_inner();
+        issues.push(ValueIssue::SendRange { bus: show.bus_name(&send.bus).to_owned(), min, max });
+    }
+    // Like a cue's volume: above the maximum it is capped, below the minimum it is silent without being set to that.
+    let limits = show.level_limits.of_busses();
+    if let Some(bus) = bus.filter(|bus| limits.caps(bus.level_db, 0.0) || limits.silences(bus.level_db)) {
+        let LevelLimits { min_db: min, max_db: max } = limits;
+        issues.push(ValueIssue::BusRange { bus: bus.name.clone(), min, max });
+    }
 }
 
 fn speed_issues(rate: f64, transpose: f64, item: Option<usize>, issues: &mut Vec<ValueIssue>) {
@@ -174,7 +197,7 @@ mod tests {
 
     #[test]
     fn hand_edited_item_overrides_are_reported_by_number() {
-        let show = Show { outputs: Show::default().outputs, ..Show::default() };
+        let show = Show::default();
         let mut p = crate::model::PlaylistCue::new(vec!["a.wav".into(), "b.wav".into()]);
         let o = crate::model::ItemOverrides {
             start: -2.0,
@@ -199,7 +222,7 @@ mod tests {
 
     #[test]
     fn next_item_on_a_sound_cue_is_reported() {
-        let show = Show { outputs: Show::default().outputs, ..Show::default() };
+        let show = Show::default();
         let mut cue = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
         cue.second_trigger = SecondTrigger::NextItem;
         assert_eq!(check_values(&cue, &show), [NextItemOnlyPlaylist]);
@@ -217,7 +240,7 @@ mod tests {
         let mut s = SoundCue { start: -5.0, fade_in: -2.0, pan: -3.0, ..SoundCue::new("a.wav") };
         s.speed.rate = 300.0;
         s.speed.transpose = -13.0;
-        s.output = "gone".into();
+        s.busses = vec![BusSend::new("gone")];
         let mut cue = Cue::new(CueKind::Sound(s));
         cue.pre_wait = -3.0;
         assert_eq!(
@@ -229,9 +252,48 @@ mod tests {
                 RATE,
                 TRANSPOSE,
                 PAN,
-                OutputUnknown { output: "gone".into() },
+                BusUnknown { bus: "gone".into() },
             ]
         );
+    }
+
+    #[test]
+    fn hand_edited_sends_and_busses_are_reported() {
+        use crate::bus::Bus;
+        use crate::model::SILENCE_DB;
+        let send = |bus: &str, level_db| BusSend { bus: bus.into(), level_db };
+        let mut show = Show::default();
+        show.busses.push(Bus::new("foyer", "Foyer"));
+        let check = |show: &Show, busses: Vec<BusSend>| {
+            check_values(&Cue::new(CueKind::Sound(SoundCue { busses, ..SoundCue::new("a.wav") })), show)
+        };
+        let range =
+            |bus: &str| SendRange { bus: bus.into(), min: *BusSend::RANGE.start(), max: BusSend::MAX_DB };
+        assert!(check(&show, vec![send("main", 12.0), send("foyer", SILENCE_DB)]).is_empty());
+        assert_eq!(
+            check(&show, vec![send("foyer", 12.5), send("a", 0.0), send("main", -121.0), send("b", 13.0)]),
+            [
+                range("Foyer"),
+                BusUnknown { bus: "a".into() },
+                range("Main"),
+                BusUnknown { bus: "b".into() },
+                range("b"),
+            ]
+        );
+
+        let main = || vec![send("main", 0.0)];
+        for (level, reported) in
+            [(0.0, false), (6.0, false), (6.5, true), (-59.0, false), (-60.0, true), (SILENCE_DB, false)]
+        {
+            show.busses[0].level_db = level;
+            let issue = BusRange { bus: "Main".into(), min: -60.0, max: 6.0 };
+            assert_eq!(check(&show, main()), if reported { vec![issue] } else { vec![] }, "{level}");
+        }
+        assert!(check(&show, vec![send("foyer", 0.0)]).is_empty(), "not its bus");
+        // A show that keeps its cues below 0 dB leaves the busses there.
+        show.level_limits = LevelLimits { max_db: -10.0, min_db: -60.0 };
+        show.busses[0].level_db = 0.0;
+        assert!(check(&show, main()).is_empty());
     }
 
     #[test]
@@ -303,7 +365,7 @@ mod tests {
     fn hand_edited_playlists_are_reported() {
         let show = Show::default();
         let mut p = crate::model::PlaylistCue::new(vec!["a.wav".into()]);
-        (p.fade_out, p.gap, p.pan, p.output) = (-1.0, -2.0, -1.5, "gone".into());
+        (p.fade_out, p.gap, p.pan, p.busses) = (-1.0, -2.0, -1.5, vec![BusSend::new("gone")]);
         p.speed.transpose = 13.0;
         assert_eq!(
             check_values(&Cue::new(CueKind::Playlist(p)), &show),
@@ -312,7 +374,7 @@ mod tests {
                 negative(TimeField::Gap),
                 TRANSPOSE,
                 PAN,
-                OutputUnknown { output: "gone".into() },
+                BusUnknown { bus: "gone".into() },
             ]
         );
     }

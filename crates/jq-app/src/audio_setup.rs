@@ -281,7 +281,7 @@ impl AudioSetup {
     /// Every output's pair fits the main device.
     pub fn outputs_fit(&self, draft: &LocalSettings, view: &View) -> bool {
         let limit = self.main_limit(draft, view);
-        view.show.outputs.iter().all(|output| fits(output_pair(draft, &output.id), limit))
+        view.show.busses.iter().all(|bus| fits(output_pair(draft, &bus.id), limit))
     }
 
     /// The preview pair fits its device, or there is no preview.
@@ -341,7 +341,7 @@ pub fn routing_changed(draft: &LocalSettings, view: &View) -> bool {
 pub fn preview_overlaps(draft: &LocalSettings, view: &View) -> bool {
     let preview = draft.preview_channel.unwrap_or(1);
     PreviewMode::of(draft) == PreviewMode::Main
-        && view.show.outputs.iter().any(|output| output_pair(draft, &output.id).abs_diff(preview) < 2)
+        && view.show.busses.iter().any(|bus| output_pair(draft, &bus.id).abs_diff(preview) < 2)
 }
 
 /// Fewest channels that can be set: outputs play on pairs of channels, and the backend refuses less.
@@ -485,7 +485,7 @@ mod tests {
     fn pairs_must_fit_once_the_routing_changes() {
         let setup = setup();
         let mut view = view();
-        view.show.outputs = vec![jq_show::Output { id: "main".into(), name: "Main".into() }];
+        view.show.busses = vec![jq_show::Bus::new("main", "Main")];
         let mut draft = LocalSettings::default();
         assert!(fits(1, Some(2)) && !fits(2, Some(2)) && fits(7, None));
         draft.outputs.insert("main".into(), 3);

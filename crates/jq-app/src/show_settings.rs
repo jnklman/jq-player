@@ -158,7 +158,7 @@ impl SettingsFields {
         let others = &settings.others;
         let scopes = vec![
             Choice::new(OthersScope::All, t!("options.others_scope.all")),
-            Choice::new(OthersScope::Output, t!("options.others_scope.output")),
+            Choice::new(OthersScope::Bus, t!("options.others_scope.output")),
         ];
         let (set_effect, set_scope) = (cx.entity().downgrade(), cx.entity().downgrade());
         let effect = select(

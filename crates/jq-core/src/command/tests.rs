@@ -1,5 +1,5 @@
 use jq_show::{
-    CurveRef, FadeCurve, FadeDomain, FadeShape, GoToCue, GroupCue, NetDevice, Output, PlaylistCue,
+    Bus, BusSend, CurveRef, FadeCurve, FadeDomain, FadeShape, GoToCue, GroupCue, NetDevice, PlaylistCue,
     PlaylistItem, SoundCue, StartStopAction, Stopwatch, Targets, WaitCue,
 };
 
@@ -939,7 +939,7 @@ fn all_types() -> Show {
     let content = jq_show::ButtonContent::Cue(Box::new(own));
     page.buttons.push(jq_show::BoardButton { id: jq_show::ButtonId::new(), cell, content });
     show.soundboard.push(page);
-    show.outputs.push(Output { id: "o2".into(), name: "Foyer".into() });
+    show.busses.push(Bus::new("o2", "Foyer"));
     let (id, name) = ("d1".to_owned(), "Light desk".to_owned());
     show.devices.push(NetDevice { id, name, host: "10.0.0.1".into(), port: 8000, template: None });
     show.stopwatches.push(Stopwatch { id: "a".into(), name: "Act 1".into(), countdown: None });
@@ -1237,6 +1237,26 @@ fn properties_are_set_and_read_back() {
                 assert!(after == *cue || field == F::Others, "{field:?} of {}", cue.number);
             }
         }
+    }
+}
+
+/// A cue on several busses, or on one at another level, has no name for them; set to one, it goes only there, at 0 dB.
+#[test]
+fn an_output_is_the_only_bus_at_0_db() {
+    let mut show = all_types();
+    let id = numbered(&show, "sound").id;
+    let foyer = |level_db| BusSend { bus: "o2".into(), level_db };
+    let named = Given::Named { id: "o2".into(), name: "Foyer".into() };
+    for (sends, is) in [
+        (vec![foyer(0.0)], named.clone()),
+        (vec![foyer(-3.0)], Given::Unset),
+        (vec![foyer(0.0), BusSend::new("main")], Given::Unset),
+    ] {
+        *show.cue_mut(id).unwrap().kind.busses_mut().unwrap() = sends.clone();
+        assert_eq!(now(Field::Output, numbered(&show, "sound"), &show), Some(is));
+        assert_eq!(numbered(&show, "sound").kind.busses().unwrap(), sends, "only read");
+        done(&mut show, "cue sound set output 'foyer'").unwrap();
+        assert_eq!(numbered(&show, "sound").kind.busses().unwrap(), [foyer(0.0)]);
     }
 }
 

@@ -122,7 +122,7 @@ export function info(extra: Partial<CueInfo> = {}): CueInfo {
 
 export function show(cues: Cue[], extra: Partial<Show> = {}): Show {
   return {
-    outputs: [
+    busses: [
       { id: 'main', name: 'Main' },
       { id: 'monitor', name: 'Monitor' },
     ],

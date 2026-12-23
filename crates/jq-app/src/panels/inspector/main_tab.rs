@@ -3,12 +3,12 @@
 //!
 //! Sound cues ([`super::sound_main`]), playlists ([`super::playlist_main`]), the fades of mixed sound and playlist cues
 //! ([`super::fades`]), a group's fields, control cues ([`super::control_main`]), MIDI, OSC and go-to cues, the effect
-//! of waits and of several cues of one type ([`super::effect`]); then the output of sound and playlist cues and, for
+//! of waits and of several cues of one type ([`super::effect`]); then the bus of sound and playlist cues and, for
 //! cues with media, "other cues on start" ([`super::others_group`]).
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, FontWeight, Window, div};
-use jq_show::{Cue, CueKind};
+use jq_show::{BusSend, Cue, CueKind, Show};
 
 use super::control_main::control_main;
 use super::edit::CueEdit;
@@ -23,27 +23,34 @@ use super::rows::{FieldGroup, FieldRow, Rows, select_row};
 use super::sound_main::sound_main;
 use super::tabs::{has_audio, plays_media};
 use crate::dialogs::DialogKind;
+use crate::format::db;
 use crate::i18n::t;
-use crate::options::output_choices;
+use crate::options::bus_choices;
 use crate::store::Store;
 use crate::theme::{StyleExt, radius, space, text};
-use crate::widgets::{outline, outline_content};
+use crate::widgets::{Choice, outline, outline_content};
 
-/// The output of a sound or playlist cue.
-pub(super) fn output(cue: &Cue) -> Option<String> {
-    match &cue.kind {
-        CueKind::Sound(sound) => Some(sound.output.clone()),
-        CueKind::Playlist(playlist) => Some(playlist.output.clone()),
-        _ => None,
-    }
+/// Where a sound or playlist cue goes; nowhere for another one.
+pub(super) fn sends(cue: &Cue) -> Vec<BusSend> {
+    cue.kind.busses().unwrap_or_default().to_vec()
 }
 
-fn set_output(cue: &mut Cue, output: &str) {
-    match &mut cue.kind {
-        CueKind::Sound(sound) => sound.output = output.to_owned(),
-        CueKind::Playlist(playlist) => playlist.output = output.to_owned(),
-        _ => {}
+/// Where a cue can go: to one bus at 0 dB. What it has now beyond that (several busses, another level) is a choice of
+/// its own while it is chosen, so nothing but another choice takes it away.
+pub(super) fn send_choices(show: &Show, now: Option<&[BusSend]>) -> Vec<Choice<Vec<BusSend>>> {
+    let mut choices: Vec<_> = bus_choices(show)
+        .into_iter()
+        .map(|bus| Choice::new(vec![BusSend::new(bus.value)], bus.label))
+        .collect();
+    if let Some(now) = now.filter(|now| now.len() > 1 || now.iter().any(|send| send.level_db != 0.0)) {
+        let name = |send: &BusSend| match show.bus_name(&send.bus) {
+            name if send.level_db == 0.0 => name.to_owned(),
+            name => format!("{name} ({})", db(Some(send.level_db))),
+        };
+        let label = now.iter().map(name).collect::<Vec<_>>().join(", ");
+        choices.push(Choice::new(now.to_vec(), label));
     }
+    choices
 }
 
 /// The tab's groups for the edited cues.
@@ -113,8 +120,9 @@ pub fn main_tab(
     }
     if cues.iter().all(has_audio) {
         let show = store.read(cx).show.as_ref();
-        let choices = show.map(|show| output_choices(&show.view.show)).unwrap_or_default();
-        let value = edit.value(|cue| output(cue).unwrap_or_default());
+        let value = edit.value(sends);
+        let now = value.clone().shown();
+        let choices = show.map(|show| send_choices(&show.view.show, now.as_deref())).unwrap_or_default();
         let label = t!("field.output");
         let row = select_row(
             rows,
@@ -122,7 +130,11 @@ pub fn main_tab(
             label.clone(),
             choices,
             value,
-            rows.setter.write(|cue, output: &String| set_output(cue, output)),
+            rows.setter.write(|cue, sends: &Vec<BusSend>| {
+                if let Some(busses) = cue.kind.busses_mut() {
+                    busses.clone_from(sends);
+                }
+            }),
         );
         groups.push(FieldGroup::new(label).row(row));
     }

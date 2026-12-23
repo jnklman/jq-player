@@ -301,7 +301,7 @@ impl Completion {
                 show.soundboard.iter().for_each(|page| self.name(&page.name, Meaning::Page, begun))
             }
             Expect::Output => {
-                show.outputs.iter().for_each(|output| self.name(&output.name, Meaning::Output, begun));
+                show.busses.iter().for_each(|bus| self.name(&bus.name, Meaning::Output, begun));
             }
             Expect::Topic => {
                 for (topic, key) in TOPICS {

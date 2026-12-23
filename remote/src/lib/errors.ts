@@ -117,14 +117,18 @@ function commandErrorText(e: CommandError): string {
       return t('error.no_group_in_group');
     case 'group_not_found':
       return t('error.group_not_found');
-    case 'output_id':
-      return t('error.output_id', { id: e.id });
-    case 'output_name':
-      return t('error.output_name');
-    case 'main_output':
-      return t('error.main_output');
-    case 'output_in_use':
-      return t('error.output_in_use', { output: e.output, cue: cueName(e.cue) });
+    case 'bus_id':
+      return t('error.bus_id', { id: e.id });
+    case 'bus_name':
+      return t('error.bus_name');
+    case 'main_bus':
+      return t('error.main_bus');
+    case 'too_many_busses':
+      return t('error.too_many_busses', { max: e.max });
+    case 'bus_level':
+      return t('error.bus_level', { bus: e.bus, min: e.min, max: e.max });
+    case 'bus_in_use':
+      return t('error.bus_in_use', { bus: e.bus, cue: cueName(e.cue) });
     case 'level_limits':
       return t('error.level_limits', { min: e.min, max: e.max });
     case 'level_gap':

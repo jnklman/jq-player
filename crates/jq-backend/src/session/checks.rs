@@ -54,34 +54,42 @@ pub(super) fn check_others(others: &OthersEffect) -> Result<(), Error> {
     Ok(())
 }
 
-/// Output ids must be unique and not empty, names given. The main output
-/// (the default of new cues) stays, and an output still used by a cue
-/// cannot go.
-pub(super) fn check_outputs(show: &Show, outputs: &[Output]) -> Result<(), Error> {
+/// Bus ids must be unique and not empty, names given, levels within their
+/// limits. The main bus (the default of new cues) stays, and a bus that a
+/// cue still goes to or acts on cannot go. What a show file edited by hand
+/// has beyond the limits (too many busses, a level) stays as it is until it
+/// is changed.
+pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
+    if busses.len() > MAX_BUSSES.max(show.busses.len()) {
+        return Err(AppError::TooManyBusses { max: MAX_BUSSES }.into());
+    }
+    let max = show.level_limits.of_busses().max_db;
     let mut ids = std::collections::HashSet::new();
-    for o in outputs {
-        if o.id.trim().is_empty() || !ids.insert(o.id.as_str()) {
-            return Err(AppError::OutputId { id: o.id.to_string() }.into());
+    for bus in busses {
+        if bus.id.trim().is_empty() || !ids.insert(bus.id.as_str()) {
+            return Err(AppError::BusId { id: bus.id.clone() }.into());
         }
-        if o.name.trim().is_empty() {
-            return Err(AppError::OutputName.into());
+        if bus.name.trim().is_empty() {
+            return Err(AppError::BusName.into());
+        }
+        let kept = show.bus(&bus.id).is_some_and(|before| before.level_db == bus.level_db);
+        if !kept && !(SILENCE_DB..=max).contains(&bus.level_db) {
+            let bus = bus.name.clone();
+            return Err(AppError::BusLevel { bus, min: SILENCE_DB, max }.into());
         }
     }
-    if !ids.contains(Output::MAIN) {
-        return Err(AppError::MainOutput.into());
+    if !ids.contains(Bus::MAIN) {
+        return Err(AppError::MainBus.into());
     }
     for cue in show.all() {
-        let used = match &cue.kind {
-            CueKind::Sound(s) => Some(&s.output),
-            CueKind::Playlist(p) => Some(&p.output),
-            kind => match kind.targets() {
-                Some(Targets::Output { output }) => Some(output),
-                _ => None,
-            },
+        let target = match cue.kind.targets() {
+            Some(Targets::Bus { bus }) => Some(bus),
+            _ => None,
         };
-        if let Some(id) = used.filter(|id| !ids.contains(id.as_str())) {
-            let name = show.outputs.iter().find(|o| &o.id == id).map_or(id.as_str(), |o| o.name.as_str());
-            return Err(AppError::OutputInUse { output: name.to_string(), cue: CueName::of(cue) }.into());
+        let sends = cue.kind.busses().unwrap_or_default().iter().map(|send| &send.bus);
+        if let Some(id) = sends.chain(target).find(|id| !ids.contains(id.as_str())) {
+            let bus = show.bus_name(id).to_owned();
+            return Err(AppError::BusInUse { bus, cue: CueName::of(cue) }.into());
         }
     }
     Ok(())

@@ -98,11 +98,11 @@ export interface Vamp {
 
 /**
  * What a control cue acts on: cue ids (a group: everything in it), "all" running cues, the nearest previous sibling
- * that can receive changes (a sound, playlist, or group containing one), or every cue running on one output. "all"
- * means all, also the control cue's own group. A start cue starts only chosen cues (or the previous target); "all"
- * and an output start nothing.
+ * that can receive changes (a sound, playlist, or group containing one), or every running cue that goes to one bus.
+ * "all" means all, also the control cue's own group. A start cue starts only chosen cues (or the previous target);
+ * "all" and a bus start nothing.
  */
-export type Targets = CueId[] | 'all' | 'previous' | { output: string };
+export type Targets = CueId[] | 'all' | 'previous' | { bus: string };
 
 /** The control cue types (`add_control`, `set_cue_type`). */
 export type ControlKind =
@@ -329,7 +329,7 @@ export type Cue =
 export type ControlCue = VolumeCue | ExitLoopCue | StartStopCue | PauseCue | PanCue | RateCue | PositionCue | ResetCue;
 
 export interface Show {
-  outputs: Output[];
+  busses: Bus[];
   level_limits: LevelLimits;
   devices: NetDevice[];
   stopwatches: Stopwatch[];
@@ -416,8 +416,8 @@ export interface LevelLimits {
   min_db: number;
 }
 
-/** Logical output. */
-export interface Output {
+/** What cues play on; the page calls it an output. */
+export interface Bus {
   id: string;
   name: string;
 }
@@ -606,10 +606,12 @@ export type CommandError =
   | { kind: 'invalid_file_name' }
   | { kind: 'no_group_in_group' }
   | { kind: 'group_not_found' }
-  | { kind: 'output_id'; id: string }
-  | { kind: 'output_name' }
-  | { kind: 'main_output' }
-  | { kind: 'output_in_use'; output: string; cue: CueName }
+  | { kind: 'bus_id'; id: string }
+  | { kind: 'bus_name' }
+  | { kind: 'main_bus' }
+  | { kind: 'too_many_busses'; max: number }
+  | { kind: 'bus_level'; bus: string; min: number; max: number }
+  | { kind: 'bus_in_use'; bus: string; cue: CueName }
   | { kind: 'level_limits'; min: number; max: number }
   | { kind: 'level_gap' }
   | { kind: 'next_item_playlist_only' }

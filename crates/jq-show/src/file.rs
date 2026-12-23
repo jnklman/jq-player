@@ -323,6 +323,7 @@ fn read_show(path: &Path) -> Result<(Show, Option<u32>), ShowFileError> {
     show.version = VERSION;
     show.separate_ids();
     show.mend_board();
+    show.mend_busses();
     show.settle_targets();
     Ok((show, converted))
 }
@@ -392,6 +393,7 @@ mod tests {
 
     use super::*;
     use crate::board::*;
+    use crate::bus::*;
     use crate::curve::*;
     use crate::model::show_file_json;
     use crate::model::*;
@@ -526,14 +528,14 @@ mod tests {
     #[test]
     fn parses_design_doc_example() {
         let json = r#"{
-          "format": "jqshow", "version": 1, "id": "9b2f4c1e-7a3d-4e8b-a5c6-1d2e3f4a5b6c",
+          "format": "jqshow", "version": 7, "id": "9b2f4c1e-7a3d-4e8b-a5c6-1d2e3f4a5b6c",
           "name": "Designbeispiel",
           "media_root": "media",
-          "outputs": [{ "id": "main", "name": "Main" }],
+          "busses": [{ "id": "main", "name": "Main" }],
           "cues": [
             { "id": "4f1c0000-0000-4000-8000-000000000000", "number": "1", "title": "Einlassmusik",
               "script_ref": "vor Beginn", "continue": "none",
-              "type": "sound", "file": "musik/einlass.mp3", "output": "main",
+              "type": "sound", "file": "musik/einlass.mp3", "busses": [{ "bus": "main" }],
               "volume_db": -6, "fade_in": 0, "fade_out": 5, "loop": 0 },
             { "id": "9a2e0000-0000-4000-8000-000000000000", "number": "2", "title": "Einlass aus",
               "type": "volume", "targets": ["4f1c0000-0000-4000-8000-000000000000"],
@@ -545,6 +547,7 @@ mod tests {
         let CueKind::Sound(s) = &show.cues[0].kind else { panic!() };
         assert_eq!((s.volume_db, s.fade_out, s.loop_mode), (-6.0, 5.0, Repeat::Off));
         assert_eq!(s.normalize_db, None);
+        assert_eq!((&s.busses, &show.busses), (&vec![BusSend::new("main")], &vec![Bus::new("main", "Main")]));
         assert_eq!((show.level_limits, show.loudness_target), (LevelLimits::default(), -20.0));
         let CueKind::Volume(f) = &show.cues[1].kind else { panic!() };
         assert_eq!(f.targets, Targets::Cues(vec![show.cues[0].id]));
@@ -573,7 +576,7 @@ mod tests {
         for targets in [
             Targets::Previous(PreviousKeyword::Previous),
             Targets::All(AllKeyword::All),
-            Targets::Output { output: "main".into() },
+            Targets::Bus { bus: "main".into() },
             Targets::Cues(vec![show.cues[0].id]),
         ] {
             show.cues.push(Cue::new(CueKind::Volume(VolumeCue {
@@ -584,7 +587,10 @@ mod tests {
                 curve: FadeCurve::LINEAR,
             })));
         }
+        show.busses[0].level_db = -3.0;
+        show.busses.push(Bus::new("foyer", "Foyer"));
         show.cues.push(Cue::new(CueKind::Sound(SoundCue {
+            busses: vec![BusSend::new("foyer"), BusSend { bus: "main".into(), level_db: -6.0 }],
             loop_mode: Repeat::Times(3),
             loop_gap: -0.75,
             vamps: vec![Vamp { start: 12.0, end: 24.5 }],
@@ -617,6 +623,7 @@ mod tests {
             ],
         })));
         show.cues.push(Cue::new(CueKind::Playlist(PlaylistCue {
+            busses: vec![BusSend::new("foyer")],
             gap: 2.0,
             looping: true,
             items: vec![
@@ -726,6 +733,7 @@ mod tests {
         };
         show.cues[1].others = Some(OthersEffect {
             effect: OthersAction::Duck,
+            scope: OthersScope::Bus,
             curve: Some(drawn.clone()),
             ..Default::default()
         });
@@ -813,16 +821,16 @@ mod tests {
         // The UI still gets every field.
         let full = serde_json::to_value(&sound).unwrap();
         assert_eq!(full["notes"], "");
-        assert_eq!(full["output"], "main");
+        assert_eq!(full["busses"], serde_json::json!([{ "bus": "main", "level_db": 0.0 }]));
 
         // Values that differ from a non-empty default are kept.
         show.media_root = String::new();
-        show.outputs.clear();
+        show.busses.clear();
         show.loudness_target = -23.0;
         show.others.duck_db = 0.0;
         show.cues[0].follow.when = FollowWhen::Start;
         let CueKind::Sound(cue) = &mut show.cues[0].kind else { unreachable!() };
-        cue.output = String::new();
+        cue.busses[0].level_db = -4.0;
         cue.speed.rate = 100.0;
         let mut group = GroupCue::default();
         group.cues.push(Cue::new(CueKind::Playlist(PlaylistCue::new(vec!["b.wav".into()]))));
@@ -840,6 +848,19 @@ mod tests {
         let read = Show { version: VERSION, ..serde_json::from_str(&file).unwrap() };
         assert_eq!(read, show, "{file}");
         assert!(!file.contains("crossfade_ms"), "{file}");
+
+        // A bus and a send at 0 dB have no level in the file.
+        show.busses = vec![Bus::new("main", "Hall"), Bus { level_db: -3.0, ..Bus::new("foyer", "Foyer") }];
+        let CueKind::Sound(cue) = &mut show.cues[0].kind else { unreachable!() };
+        cue.busses = vec![BusSend::new("foyer"), BusSend { bus: "main".into(), level_db: SILENCE_DB }];
+        let file: serde_json::Value = serde_json::from_slice(&show_file_json(&show)).unwrap();
+        assert_eq!(
+            (&file["busses"], &file["cues"][0]["busses"]),
+            (
+                &serde_json::json!([{ "id": "main", "name": "Hall" }, { "id": "foyer", "name": "Foyer", "level_db": -3.0 }]),
+                &serde_json::json!([{ "bus": "foyer" }, { "bus": "main", "level_db": -120.0 }])
+            )
+        );
     }
 
     #[test]
@@ -949,6 +970,37 @@ mod tests {
         let loaded = ShowFile::load(&path).unwrap().show;
         assert_eq!(loaded.cues[0], sound);
         assert_ne!(loaded.cues[1].id, sound.id);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sends_edited_by_hand_are_mended_wherever_the_cue_is() {
+        let dir = tempdir("sends");
+        let path = dir.join("Show.jqshow");
+        let main = BusSend::new(Bus::MAIN);
+        let foyer = |level_db| BusSend { bus: "foyer".into(), level_db };
+        let sound =
+            |busses: Vec<BusSend>| Cue::new(CueKind::Sound(SoundCue { busses, ..SoundCue::new("a.wav") }));
+        let inner = vec![sound(vec![foyer(-3.0), main.clone(), foyer(2.0)])];
+        let mut page = BoardPage::new("Page".into());
+        page.buttons.push(BoardButton::own(Cell::new(0, 0), sound(vec![])));
+        let show = Show {
+            cues: vec![
+                sound(vec![]),
+                Cue::new(CueKind::Group(GroupCue { mode: GroupMode::All, cues: inner })),
+                sound(vec![foyer(20.0)]),
+            ],
+            soundboard: vec![page],
+            ..Show::default()
+        };
+        fs::write(&path, show_file_json(&show)).unwrap();
+        let read = ShowFile::load(&path).unwrap().show;
+        let busses: Vec<_> = read.all().into_iter().filter_map(|cue| cue.kind.busses()).collect();
+        assert_eq!(
+            busses,
+            [vec![main.clone()], vec![foyer(-3.0), main.clone()], vec![foyer(20.0)], vec![main]],
+            "a level out of range is kept and reported"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1085,6 +1137,7 @@ mod tests {
     const FIELDS: &str = "
 action: action color hotkey label load_at midi_trigger open_page
 args: float int string
+busses: bus id level_db name
 buttons: action column cue id link row
 curve: domain points preset shape
 devices: host id name port template
@@ -1105,11 +1158,10 @@ midi: messages
 midi_trigger: channel kind program
 osc: device messages
 others: curve duck_db effect fade scope
-outputs: id name
 pan: curve duration pan relative targets
 parts: fade fade_before from gain_db silence times to
 pause: action targets
-playlist: fade_in fade_in_curve fade_out fade_out_curve gap items loop output pan preserve_pitch rate shuffle transpose volume_db
+playlist: busses fade_in fade_in_curve fade_out fade_out_curve gap items loop pan preserve_pitch rate shuffle transpose volume_db
 points: after before corner x y
 position: crossfade_ms targets to
 preset: library name preset
@@ -1117,13 +1169,13 @@ rate: curve duration rate relative targets transpose
 reset: duration targets
 scene: color disarmed flag follow hotkey id keep_loaded midi_trigger notes number others pre_wait preset release_trigger repeat script_ref second_trigger title type
 second_trigger: action exit
-show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked soundboard stopwatches version
-sound: end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db output pan parts start vamps volume_db
+show: busses cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others show_mode_locked soundboard stopwatches version
+sound: busses end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
 stopwatch: action stopwatch
 stopwatches: countdown id name
-targets: output
+targets: bus
 to: index kind secs
 vamps: end start
 volume: action curve duration targets volume_db

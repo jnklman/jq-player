@@ -330,7 +330,7 @@ fn fade_cue_uses_target_fade_time_and_fade_to_keeps_running() {
 #[test]
 fn fade_cue_without_running_target_succeeds_and_follows() {
     let mut rig = Rig::new(vec![
-        with_follow(stop_cue("1", Targets::Output { output: "main".into() }), FollowWhen::End),
+        with_follow(stop_cue("1", Targets::Bus { bus: "main".into() }), FollowWhen::End),
         sound("2", "len500.wav"),
     ]);
     let second = rig.runner.show().cues[1].id;
@@ -3331,12 +3331,12 @@ fn a_cue_of_its_own_overrides_the_shows_exclusive_mode() {
 fn exclusive_cue_acts_when_it_starts_and_on_its_output_only() {
     let mut late = with_others(
         sound("3", "len2000.wav"),
-        OthersEffect { scope: OthersScope::Output, ..effect(OthersAction::FadeOut, 0.1) },
+        OthersEffect { scope: OthersScope::Bus, ..effect(OthersAction::FadeOut, 0.1) },
     );
     late.pre_wait = 0.3;
     let mut aux = sound("2", "len2000.wav");
     if let CueKind::Sound(s) = &mut aux.kind {
-        s.output = "aux".into();
+        s.busses = vec![BusSend::new("aux")];
     }
     let mut rig = Rig::new(vec![sound("1", "len2000.wav"), aux, late]);
     rig.act(Action::Go);
@@ -4798,18 +4798,72 @@ fn stop_cue_ends_its_targets_post_wait() {
 fn stop_cue_on_an_output_stops_only_that_output() {
     let mut other = sound("2", "len5000.wav");
     if let CueKind::Sound(s) = &mut other.kind {
-        s.output = "b".into();
+        s.busses = vec![BusSend::new("b")];
     }
     let mut rig = Rig::new(vec![
         with_follow(sound("1", "len5000.wav"), FollowWhen::Start),
         other,
-        stop_cue("3", Targets::Output { output: "main".into() }),
+        stop_cue("3", Targets::Bus { bus: "main".into() }),
     ]);
     rig.act(Action::Go);
     rig.run(50);
     rig.act(Action::Go);
     rig.run(50);
     assert_eq!(rig.active(), ["2"]);
+}
+
+/// Cues share a bus if any of theirs is the same, whatever else they go to.
+#[test]
+fn a_cue_on_several_busses_is_reached_by_each() {
+    let on = |number: &str, busses: &[&str]| {
+        let busses = busses.iter().map(|bus| BusSend::new(*bus)).collect();
+        with_sound(sound(number, "len5000.wav"), |s| s.busses = busses)
+    };
+    let rig = |last: Cue| {
+        let cues = vec![on("1", &["main", "foyer"]), on("2", &["foyer", "side"]), on("3", &["side"]), last];
+        let mut rig = Rig::new(cues);
+        (0..3).for_each(|_| rig.act(Action::Go));
+        rig.run(50);
+        rig.act(Action::Go);
+        rig
+    };
+    for (bus, left) in
+        [("main", &["2", "3"][..]), ("foyer", &["3"]), ("side", &["1"]), ("x", &["1", "2", "3"])]
+    {
+        let mut stopped = rig(stop_cue("4", Targets::Bus { bus: bus.into() }));
+        stopped.run(50);
+        assert_eq!(sorted(stopped.active()), left, "{bus}");
+    }
+
+    let paused = rig(pause_cue("4", Targets::Bus { bus: "foyer".into() }, PauseAction::Pause));
+    let is_paused = |number: &str| active_state(&paused, number).unwrap().paused;
+    assert_eq!(["1", "2", "3"].map(is_paused), [true, true, false]);
+
+    let on_its_busses = |action| OthersEffect { scope: OthersScope::Bus, ..effect(action, 0.05) };
+    let mut faded = rig(with_others(on("4", &["x", "main"]), on_its_busses(OthersAction::FadeOut)));
+    faded.run(200);
+    assert_eq!(sorted(faded.active()), ["2", "3", "4"]);
+    let duck = OthersEffect { duck_db: -20.0, ..on_its_busses(OthersAction::Duck) };
+    let mut ducked = rig(with_others(on("4", &["side", "x"]), duck));
+    ducked.run(200);
+    let level = |number: &str| level_of(&ducked, number).round() as i32;
+    assert_eq!(["1", "2", "3"].map(level), [0, -20, -20]);
+}
+
+/// So does a playlist in the gap between two of its items.
+#[test]
+fn a_playlist_in_a_gap_is_reached_by_each_of_its_busses() {
+    for (bus, ends) in [("main", true), ("foyer", true), ("side", false)] {
+        let mut list = playlist("1", &["len100.wav", "len2000.wav"], 0.3, false);
+        *list.kind.busses_mut().unwrap() = vec![BusSend::new("main"), BusSend::new("foyer")];
+        let mut rig = Rig::new(vec![list, stop_cue("2", Targets::Bus { bus: bus.into() })]);
+        rig.act(Action::Go);
+        rig.run(200);
+        assert!(rig.active().is_empty(), "in the gap");
+        rig.act(Action::Go);
+        rig.run(300);
+        assert_eq!(rig.active().is_empty(), ends, "{bus}");
+    }
 }
 
 #[test]
@@ -6135,7 +6189,7 @@ fn start_cues_branching_into_a_loop_are_broken_off_at_once() {
 fn a_group_whose_cues_are_stopped_for_another_starts_no_next_cue() {
     let stops = [
         with_others(sound("3", "len5000.wav"), effect(OthersAction::FadeOut, 0.1)),
-        stop_cue("3", Targets::Output { output: "main".into() }),
+        stop_cue("3", Targets::Bus { bus: "main".into() }),
         fade("3", Targets::All(AllKeyword::All), VolumeAction::FadeOut, Some(0.1)),
     ];
     for stop in stops {
@@ -6155,10 +6209,10 @@ fn a_group_whose_cues_are_stopped_for_another_starts_no_next_cue() {
 
 #[test]
 fn a_group_goes_on_where_only_one_of_its_outputs_is_stopped() {
-    let other = with_sound(sound("b", "len400.wav"), |s| s.output = "b".into());
+    let other = with_sound(sound("b", "len400.wav"), |s| s.busses = vec![BusSend::new("b")]);
     let group =
         with_follow(group_of("1", GroupMode::All, vec![sound("a", "len5000.wav"), other]), FollowWhen::End);
-    let stop = stop_cue("3", Targets::Output { output: "main".into() });
+    let stop = stop_cue("3", Targets::Bus { bus: "main".into() });
     let mut rig = Rig::new(vec![group, sound("2", "len5000.wav"), stop]);
     rig.act(Action::Go);
     rig.run(100);

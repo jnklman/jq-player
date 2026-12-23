@@ -38,8 +38,8 @@ pub enum CueProblem {
     },
     NoPrevious,
     StartNeedsChosen,
-    OutputMissing {
-        output: String,
+    BusMissing {
+        bus: String,
     },
     StartsItself,
     PositionPlaylist {
@@ -108,7 +108,7 @@ pub(super) fn target_missing(show: &Show, cue: &Cue) -> bool {
         }
         (CueKind::ExitLoop(d), FollowWhen::LoopExit { of: Some(of) }) => {
             // Any running cue may be the one.
-            if matches!(d.targets, Targets::All(_) | Targets::Output { .. }) {
+            if matches!(d.targets, Targets::All(_) | Targets::Bus { .. }) {
                 return false;
             }
             let mut targets = chosen_targets(show, cue).into_iter().filter_map(|t| show.cue(t));
@@ -119,7 +119,7 @@ pub(super) fn target_missing(show: &Show, cue: &Cue) -> bool {
 }
 
 /// Targets a control cue cannot act on: none chosen, deleted ones, no entry
-/// before it, a stopwatch that is gone, "all" or an output for a start cue
+/// before it, a stopwatch that is gone, "all" or a bus for a start cue
 /// (which starts only chosen cues), or start cues starting themselves.
 pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
     let mut problems = Vec::new();
@@ -145,11 +145,11 @@ pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
             Some(Targets::Previous(_)) if show.previous_control_target_before(cue.id).is_none() => {
                 problems.push(CueProblem::NoPrevious);
             }
-            Some(Targets::All(_) | Targets::Output { .. }) if starts => {
+            Some(Targets::All(_) | Targets::Bus { .. }) if starts => {
                 problems.push(CueProblem::StartNeedsChosen);
             }
-            Some(Targets::Output { output }) if !show.outputs.iter().any(|o| &o.id == output) => {
-                problems.push(CueProblem::OutputMissing { output: output.clone() });
+            Some(Targets::Bus { bus }) if show.bus(bus).is_none() => {
+                problems.push(CueProblem::BusMissing { bus: bus.clone() });
             }
             _ => {}
         },

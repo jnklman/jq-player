@@ -75,10 +75,14 @@ fn app_error_text(error: &AppError) -> String {
         A::InvalidFileName => t!("error.invalid_file_name"),
         A::NoGroupInGroup => t!("error.no_group_in_group"),
         A::GroupNotFound => t!("error.group_not_found"),
-        A::OutputId { id } => t!("error.output_id", id = id),
-        A::OutputName => t!("error.output_name"),
-        A::MainOutput => t!("error.main_output"),
-        A::OutputInUse { output, cue } => t!("error.output_in_use", output = output, cue = cue_name(cue)),
+        A::BusId { id } => t!("error.bus_id", id = id),
+        A::BusName => t!("error.bus_name"),
+        A::MainBus => t!("error.main_bus"),
+        A::TooManyBusses { max } => t!("error.too_many_busses", max = max),
+        A::BusLevel { bus, min, max } => {
+            t!("error.bus_level", bus = bus, min = number(*min, None), max = number(*max, None))
+        }
+        A::BusInUse { bus, cue } => t!("error.bus_in_use", bus = bus, cue = cue_name(cue)),
         A::LevelLimits { min, max } => {
             t!("error.level_limits", min = number(*min, None), max = number(*max, None))
         }
@@ -401,8 +405,12 @@ mod tests {
         );
         let cue = CueName { number: "1".into(), title: "Rain".into() };
         assert_eq!(
-            error(AppError::OutputInUse { output: "Monitor".into(), cue }),
+            error(AppError::BusInUse { bus: "Monitor".into(), cue }),
             "Output “Monitor” is still used by cue 1 “Rain”"
+        );
+        assert_eq!(
+            error(AppError::BusLevel { bus: "Monitor".into(), min: -120.0, max: 6.0 }),
+            "The level of output “Monitor” must be between -120 and 6 dB"
         );
         assert_eq!(
             error(AppError::SettingNegative { setting: Setting::FadeAll }),

@@ -21,12 +21,12 @@ use jq_media::loudness::Loudness;
 use jq_midi::MidiIn;
 use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck, real_path};
 use jq_show::{
-    ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, ControlKind, Cue, CueId, CueKind,
-    DeviceTemplateRef, Editor, Follow, FollowWhen, GoToCue, GroupCue, LevelChanges, LevelLimits,
-    MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice, Numbering, OscCue, OscMessage, OthersEffect, Output,
-    PageId, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SceneCue, SecondTrigger,
-    Show, ShowError, ShowFile, ShowPreset, SoundCue, StartStopAction, Stopwatch, Targets, TimingIssue,
-    ValueIssue, WaitCue, check_timing, check_values, new_numbers, number_inside, with_inner,
+    Bus, ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, ControlKind, Cue, CueId, CueKind,
+    DeviceTemplateRef, Editor, Follow, FollowWhen, GoToCue, GroupCue, LevelChanges, LevelLimits, MAX_BUSSES,
+    MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice, Numbering, OscCue, OscMessage, OthersEffect, PageId,
+    ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SILENCE_DB, SceneCue,
+    SecondTrigger, Show, ShowError, ShowFile, ShowPreset, SoundCue, StartStopAction, Stopwatch, Targets,
+    TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers, number_inside, with_inner,
 };
 
 use crate::backend::{CloseCheck, Reply, Request};
@@ -195,9 +195,10 @@ pub enum EditOp {
     SetDevices {
         devices: Vec<NetDevice>,
     },
-    /// Replaces the show's logical outputs (add, rename, remove, reorder).
-    SetOutputs {
-        outputs: Vec<Output>,
+    /// Replaces the show's busses (add, rename, set the level of, remove,
+    /// reorder).
+    SetBusses {
+        busses: Vec<Bus>,
     },
     AddWait {
         index: Option<usize>,
@@ -254,7 +255,7 @@ pub enum EditOp {
         target: f64,
         on_import: bool,
     },
-    /// Loudest and quietest cue level; volumes outside are brought in (see
+    /// Loudest and quietest cue level; volumes and busses outside are brought in (see
     /// [`Show::clamp_levels`]) in the same undo step.
     SetLevelLimits {
         limits: LevelLimits,
@@ -1777,9 +1778,9 @@ impl Session {
         let outputs = self
             .editor
             .show()
-            .outputs
+            .busses
             .iter()
-            .map(|o| (Some(o.name.clone()), self.settings.output_channel(&o.id)));
+            .map(|bus| (Some(bus.name.clone()), self.settings.output_channel(&bus.id)));
         let preview =
             self.settings.preview_device.is_none().then_some(self.settings.preview_channel).flatten();
         let preview = preview.map(|_| (None, self.settings.preview_first_channel()));
@@ -1823,7 +1824,7 @@ impl Session {
         }
     }
 
-    /// Which cues new level limits would change (see
+    /// Which cues and busses new level limits would change (see
     /// [`Show::clamp_levels`]), so the UI can warn first.
     pub fn check_level_limits(&self, limits: LevelLimits) -> Result<LevelChanges, Error> {
         check_limits(limits)?;
@@ -2069,9 +2070,9 @@ impl Session {
             let pairs = self
                 .editor
                 .show()
-                .outputs
+                .busses
                 .iter()
-                .map(|o| (Some(o.name.clone()), settings.output_channel(&o.id)));
+                .map(|bus| (Some(bus.name.clone()), settings.output_channel(&bus.id)));
             let preview = settings.preview_device.is_none().then_some(settings.preview_channel).flatten();
             let preview = preview.map(|_| (None, settings.preview_first_channel()));
             let pairs = pairs.chain(preview).filter(|_| routing_changed);
@@ -2944,9 +2945,9 @@ impl Session {
                 }
                 self.editor.change(|s| s.devices = devices);
             }
-            EditOp::SetOutputs { outputs } => {
-                check_outputs(self.editor.show(), &outputs)?;
-                self.editor.change(|s| s.outputs = outputs);
+            EditOp::SetBusses { busses } => {
+                check_busses(self.editor.show(), &busses)?;
+                self.editor.change(|s| s.busses = busses);
             }
             EditOp::AddPlaylist { paths, index, import, group } => {
                 let files = self.store_all(&paths, &import, notices)?;
@@ -4135,6 +4136,8 @@ pub struct ImportState {
 #[cfg(test)]
 mod tests {
     use jq_show::{BoardPage, Cell};
+
+    use jq_show::BusSend;
 
     use super::*;
 
@@ -5483,12 +5486,10 @@ mod tests {
         );
         assert!(check(&show, &control(ControlKind::Pan, Targets::All(jq_show::AllKeyword::All))).is_empty());
         assert_eq!(
-            check(&show, &control(ControlKind::Volume, Targets::Output { output: "weg".into() })),
-            [CueProblem::OutputMissing { output: "weg".into() }]
+            check(&show, &control(ControlKind::Volume, Targets::Bus { bus: "weg".into() })),
+            [CueProblem::BusMissing { bus: "weg".into() }]
         );
-        assert!(
-            check(&show, &control(ControlKind::Volume, Targets::Output { output: "main".into() })).is_empty()
-        );
+        assert!(check(&show, &control(ControlKind::Volume, Targets::Bus { bus: "main".into() })).is_empty());
         let mut start_all = control(ControlKind::StartStop, Targets::All(jq_show::AllKeyword::All));
         assert_eq!(check(&show, &start_all), [CueProblem::StartNeedsChosen]);
         if let CueKind::StartStop(s) = &mut start_all.kind {
@@ -5654,23 +5655,70 @@ mod tests {
     }
 
     #[test]
-    fn outputs_in_use_and_main_stay() {
-        let output = |id: &str, name: &str| Output { id: id.into(), name: name.into() };
+    fn busses_in_use_and_main_stay() {
+        let bus = |id: &str, name: &str| Bus::new(id, name);
         let mut show = Show::default();
-        show.outputs.push(output("mon", "Monitor"));
-        let mut cue = Cue::new(CueKind::Sound(SoundCue { output: "mon".into(), ..SoundCue::new("a.wav") }));
+        show.busses.push(bus("mon", "Monitor"));
+        let mut cue = Cue::new(CueKind::Sound(SoundCue {
+            busses: vec![BusSend::new("main"), BusSend::new("mon")],
+            ..SoundCue::new("a.wav")
+        }));
         cue.number = "3".into();
         show.cues.push(cue);
 
-        let renamed = [output("main", "Saal"), output("mon", "Bühne"), output("foyer", "Foyer")];
-        assert!(check_outputs(&show, &renamed).is_ok());
+        let renamed = [bus("main", "Saal"), bus("mon", "Bühne"), bus("foyer", "Foyer")];
+        assert!(check_busses(&show, &renamed).is_ok());
         assert_eq!(
-            check_outputs(&show, &[output("main", "Main")]),
-            Err(AppError::OutputInUse { output: "Monitor".into(), cue: number("3") }.into())
+            check_busses(&show, &[bus("main", "Main")]),
+            Err(AppError::BusInUse { bus: "Monitor".into(), cue: number("3") }.into())
         );
-        assert!(check_outputs(&show, &[output("mon", "Monitor")]).is_err(), "main stays");
-        assert!(check_outputs(&show, &[output("main", "A"), output("main", "B")]).is_err(), "unique");
-        assert!(check_outputs(&show, &[output("main", " ")]).is_err(), "named");
+        // Also by a cue that acts on what goes to it.
+        let targets = Targets::Bus { bus: "mon".into() };
+        let mut stop = Cue::new(CueKind::control(ControlKind::Volume, targets));
+        stop.number = "4".into();
+        let acting = Show { cues: vec![stop], ..show.clone() };
+        assert_eq!(
+            check_busses(&acting, &[bus("main", "Main")]),
+            Err(AppError::BusInUse { bus: "Monitor".into(), cue: number("4") }.into())
+        );
+        assert!(check_busses(&show, &[bus("mon", "Monitor")]).is_err(), "main stays");
+        assert!(check_busses(&show, &[bus("main", "A"), bus("main", "B")]).is_err(), "unique");
+        assert!(check_busses(&show, &[bus("main", " ")]).is_err(), "named");
+    }
+
+    #[test]
+    fn busses_have_a_limit_and_levels_within_theirs() {
+        let busses = |count: usize| -> Vec<Bus> {
+            let more = (1..count).map(|n| Bus::new(format!("b{n}"), format!("Bus {n}")));
+            std::iter::once(Bus::new("main", "Main")).chain(more).collect()
+        };
+        let mut show = Show::default();
+        let too_many = Err(AppError::TooManyBusses { max: MAX_BUSSES }.into());
+        assert!(check_busses(&show, &busses(MAX_BUSSES)).is_ok());
+        assert_eq!(check_busses(&show, &busses(MAX_BUSSES + 1)), too_many);
+        // A show that has more can be changed, but gets none.
+        show.busses = busses(MAX_BUSSES + 2);
+        assert!(check_busses(&show, &busses(MAX_BUSSES + 2)).is_ok());
+        assert!(check_busses(&show, &busses(MAX_BUSSES + 1)).is_ok());
+        assert_eq!(check_busses(&show, &busses(MAX_BUSSES + 3)), too_many);
+
+        let mut show = Show::default();
+        let main = |level_db| [Bus { level_db, ..Bus::new("main", "Hall") }];
+        for level in [6.0, 0.0, -70.0, SILENCE_DB] {
+            assert!(check_busses(&show, &main(level)).is_ok(), "{level}");
+        }
+        let refused = Err(AppError::BusLevel { bus: "Hall".into(), min: SILENCE_DB, max: 6.0 }.into());
+        for level in [6.1, -121.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(check_busses(&show, &main(level)), refused, "{level}");
+        }
+        // One read from the file stays until it is changed.
+        show.busses[0].level_db = 9.0;
+        assert!(check_busses(&show, &main(9.0)).is_ok());
+        assert_eq!(check_busses(&show, &main(8.0)), refused);
+        // However low the cues are kept, a bus can stand at 0 dB.
+        show.level_limits = LevelLimits { min_db: -60.0, max_db: -10.0 };
+        assert!(check_busses(&show, &main(0.0)).is_ok());
+        assert!(check_busses(&show, &main(0.5)).is_err());
     }
 
     #[test]

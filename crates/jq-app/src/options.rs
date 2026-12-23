@@ -9,9 +9,9 @@ use crate::cue::others_label;
 use crate::i18n::t;
 use crate::widgets::{Choice, Toggle};
 
-/// The show's outputs.
-pub fn output_choices(show: &Show) -> Vec<Choice<String>> {
-    show.outputs.iter().map(|output| Choice::new(output.id.clone(), output.name.clone())).collect()
+/// The show's busses.
+pub fn bus_choices(show: &Show) -> Vec<Choice<String>> {
+    show.busses.iter().map(|bus| Choice::new(bus.id.clone(), bus.name.clone())).collect()
 }
 
 /// A group's start mode.
