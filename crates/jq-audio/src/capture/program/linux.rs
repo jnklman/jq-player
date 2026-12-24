@@ -67,6 +67,8 @@ const TURN: Duration = Duration::from_millis(250);
 const LOOK: Duration = Duration::from_secs(1);
 /// A volume (linear) from which on down nothing is heard, -80 dB.
 const INAUDIBLE: f32 = 0.000_1;
+/// What is passed on instead of what comes in while this program plays into its own node.
+static SILENCE: [f32; 16_384] = [0.0; 16_384];
 /// Longest that opening takes, all included.
 const START: Duration = Duration::from_secs(3);
 
@@ -430,10 +432,31 @@ fn samples(data: &Data) -> &[f32] {
     }
 }
 
+/// What the audio thread has.
+struct Intake {
+    feed: Feed,
+    fed_back: Arc<AtomicBool>,
+}
+
+impl Intake {
+    /// Takes a buffer. For the audio thread.
+    fn take(&mut self, samples: &[f32]) {
+        let channels = usize::from(CHANNELS);
+        if self.fed_back.load(Ordering::Relaxed) {
+            // (As much as came in, or the capture would count as stalled.)
+            samples.chunks(SILENCE.len()).for_each(|part| self.feed.push(&SILENCE[..part.len()], channels));
+        } else {
+            self.feed.push(samples, channels);
+        }
+    }
+}
+
 /// The stream that captures.
 struct Capturing {
-    listeners: Option<(StreamListener<Feed>, StreamListener<()>)>,
+    listeners: Option<(StreamListener<Intake>, StreamListener<()>)>,
     stream: StreamRc,
+    /// This program plays into it ([`Graph::is_fed_back`]), so silence is passed on.
+    fed_back: Arc<AtomicBool>,
 }
 
 impl Capturing {
@@ -474,12 +497,13 @@ impl Capturing {
         let stream = StreamRc::new(core.clone(), &label, props)?;
         // Apart, as the audio thread calls the first one and the loop the second one: each has what it needs for itself.
         let pulse = feed.pulse();
+        let fed_back = Arc::new(AtomicBool::new(false));
         let audio = stream
-            .add_local_listener_with_user_data(feed)
-            .process(|stream, feed| {
+            .add_local_listener_with_user_data(Intake { feed, fed_back: fed_back.clone() })
+            .process(|stream, intake| {
                 while let Some(mut buffer) = stream.dequeue_buffer() {
                     if let Some(data) = buffer.datas_mut().first() {
-                        feed.push(samples(data), usize::from(CHANNELS));
+                        intake.take(samples(data));
                     }
                 }
             })
@@ -492,7 +516,7 @@ impl Capturing {
                 }
             })
             .register()?;
-        let capturing = Self { listeners: Some((audio, state)), stream };
+        let capturing = Self { listeners: Some((audio, state)), stream, fed_back };
 
         let mut format = AudioInfoRaw::new();
         format.set_format(AudioFormat::F32LE);
@@ -583,6 +607,8 @@ fn run(order: Order, end: pw::channel::Receiver<()>, answer: &Sender<Result<Stri
     while !ended.get() {
         let now = Instant::now();
         if let Some(ours) = capturing.node() {
+            let is_fed_back = connection.notes.borrow().graph.is_fed_back(ours);
+            capturing.fed_back.store(is_fed_back, Ordering::Relaxed);
             let steps = tap.steps(&connection.notes.borrow().graph, ours, now);
             carry_out(steps, &connection, &mut wires);
         }

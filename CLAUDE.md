@@ -237,9 +237,11 @@
   All streams of the program are summed. A copy links them additionally into a stream of ours; taking over (`take_over`)
   points them by `target.object` in the "default" metadata at a silent sink of ours and puts them back on closing. Links
   and sink belong to our connection, so a crash leaves nothing behind; a normal quit puts back through
-  `release_programs`. A stream the user has moved meanwhile is left alone, one that must not be moved is copied. A
-  program is taken over as a whole: `Captures::agree` gives all its inputs the one capture, and the settings set all its
-  patches (`set_take_over`). Our nodes are named `OWN_NODES…` and never offered as outputs.
+  `release_programs`. If this program itself plays into that sink (it becomes the default output when no other is left),
+  the capture passes on silence (`Graph::is_fed_back`), or the cue would feed itself back. A stream the user has moved
+  meanwhile is left alone, one that must not be moved is copied. A program is taken over as a whole: `Captures::agree`
+  gives all its inputs the one capture, and the settings set all its patches (`set_take_over`). Our nodes are named
+  `OWN_NODES…` and never offered as outputs.
   Display names of devices and programs are kept under `InputSource::name_key`.
   Whether a program is also heard past its capture (`DirectSound`, `program/direct.rs`: plain logic) is only looked up,
   never changed: on Windows by a thread beside the capture (`Lookout`, every 1.5 s, as walking the sessions is slow), on

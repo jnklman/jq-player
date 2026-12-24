@@ -223,6 +223,22 @@ fn a_program_is_heard_on_the_outputs_it_is_linked_to() {
 }
 
 #[test]
+fn this_program_playing_into_its_own_node_is_noticed() {
+    let mut graph = graph();
+    client(&mut graph, 10, "player", "Player");
+    stream(&mut graph, 11, 10, &[]);
+    sink(&mut graph, 60, "jq-player-input-77-0");
+    let link = |from: &str, to: &str| props(&[("link.output.node", from), ("link.input.node", to)]);
+    graph.link(70, &link("11", "60"));
+    graph.link(71, &link("2", "30"));
+    assert!(!graph.is_fed_back(60), "the captured program plays there, this one elsewhere");
+    graph.link(72, &link("2", "60"));
+    assert!(graph.is_fed_back(60));
+    graph.removed(72);
+    assert!(!graph.is_fed_back(60));
+}
+
+#[test]
 fn a_path_ends_in_the_name() {
     assert_eq!(file_name("/usr/bin/player"), "player");
     assert_eq!(file_name("/opt/a player/player.bin (deleted)"), "player.bin");

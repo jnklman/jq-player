@@ -360,6 +360,14 @@ impl Graph {
         self.links.values().any(|&ends| ends == (from, to))
     }
 
+    /// Whether this program plays into the node `ours`, so that a cue of what comes in there would feed itself back. While
+    /// it is a sink, a session manager makes it the default output when there is no other left, and anybody may
+    /// choose it in the system's mixer.
+    pub(super) fn is_fed_back(&self, ours: u32) -> bool {
+        let is_own = |from| self.nodes.get(&from).is_some_and(|node| self.is_own(node));
+        self.links.values().any(|&(from, to)| to == ours && is_own(from))
+    }
+
     /// Whether the session manager moves a stream when it is told to. Not one that is to stay where it is, or that would
     /// be ended if the node it was moved to went away.
     pub(super) fn can_be_moved(&self, stream: u32) -> bool {
