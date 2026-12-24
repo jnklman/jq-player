@@ -97,27 +97,29 @@ fn an_input_without_a_patch_has_no_meter(cx: &mut TestAppContext) {
     assert!(found(window, "meter", cx));
 }
 
-/// Without inputs the row leads to where they are made; with some a link beside the title does.
+/// Without inputs the row leads to where they are made; with some a link beside the title leads to their patch.
 #[gpui_kit::test]
 fn the_way_to_the_inputs_is_always_there(cx: &mut TestAppContext) {
-    let changes: [fn(&mut View); 2] = [|_| {}, with_mic];
-    for (i, change) in changes.into_iter().enumerate() {
+    let cases: [(fn(&mut View), _, _); 2] = [
+        (|_| {}, "open-inputs", DialogKind::Inputs),
+        (with_mic, "open-patch", DialogKind::Settings(Some(SettingsTab::Inputs))),
+    ];
+    for (change, button, leads_to) in cases {
         let cue = live("1", "", None);
         let id = cue.id;
         let (window, store, _rx) = harness(vec![cue], change, cx);
         select(&store, &[id], cx);
-        assert_eq!(found(window, "select-input", cx), i == 1);
+        assert_eq!(found(window, "select-input", cx), button == "open-patch");
         let opened = std::rc::Rc::new(std::cell::Cell::new(false));
         let _subscription = cx.update(|cx| {
             let opened = opened.clone();
             cx.subscribe(&store, move |_, event: &StoreEvent, _| {
-                let inputs = DialogKind::Settings(Some(SettingsTab::Inputs));
-                opened.set(*event == StoreEvent::OpenDialog(inputs));
+                opened.set(*event == StoreEvent::OpenDialog(leads_to));
             })
         });
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            window.click("open-inputs", cx);
+            window.click(button, cx);
         })
         .unwrap();
         cx.run_until_parked();

@@ -1,26 +1,22 @@
-//! The inputs tab: the show's inputs, each with its patch on this computer (audio device, channels, gain, or
-//! a program and gain), a meter behind the gain and how it is doing.
+//! The inputs tab: what each of the show's inputs is on this computer (audio device, channels, gain, or a program and
+//! gain), with a meter behind the gain and how it is doing. The patches are part of the settings draft and in effect as it
+//! is there ([`heard`]).
 //!
-//! The list, with names and order, belongs to the show: its draft are the rows here, and "Apply" sends it as one edit
-//! ([`list_edit`]). In show mode it is locked. An input a cue uses is refused to be removed by the backend, as a bus is.
-//! The patches are part of the settings draft and in effect as it is there ([`heard`]).
+//! The list itself belongs to the show and has a dialog of its own (`dialogs/inputs.rs`), which a button opens over the
+//! settings; the rows here follow it.
 //!
 //! What the lists say of a host's devices and of programs is in `lists.rs`, what can be chosen from them in `patch.rs`.
 
 mod lists;
 mod patch;
 
-use std::cell::LazyCell;
-
-use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, SharedString, Subscription, TestSupportExt, Window, div,
-    px, rgb,
+    AnyElement, App, Context, Entity, FontWeight, SharedString, TestSupportExt, Window, div, px, rgb,
 };
 use jq_backend::session::InputState as LiveInput;
 use jq_core::{InputPatch, InputPatches, InputSource, InputStatus, MeterOf};
-use jq_show::{Input, MAX_INPUTS};
+use jq_show::Input;
 
 use self::lists::InputLists;
 use self::patch::{
@@ -30,7 +26,7 @@ use self::patch::{
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
 use crate::assets::Icon;
-use crate::dialogs::rows::follow_typing;
+use crate::dialogs::DialogKind;
 use crate::format::{db, device_detail};
 use crate::i18n::t;
 use crate::live_inputs::{running_on, state_text};
@@ -38,63 +34,40 @@ use crate::meters::{METER_WIDTH, MeterView};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     Button, Choice, NumberSpec, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, field, ghost, hint,
-    icon, outline, outline_content, select, status_line, text_input, toggle_group_with, with_missing,
+    icon, outline, outline_content, select, status_line, toggle_group_with, with_missing,
 };
 
 /// The gain moves in steps of this many dB.
 const GAIN_STEP: f64 = 0.5;
 
-/// An input of the draft.
+/// An input of the show, as the tab has it.
 pub struct InputRow {
-    id: String,
-    name: Entity<InputState>,
+    input: Input,
     gain: Entity<SliderField>,
     meter: Entity<MeterView>,
-    /// The buttons up and down; the focus goes along with the row.
-    moves: [FocusHandle; 2],
     /// The audio host to choose from while it is not patched to a device; `None`: the default one.
     host: Option<String>,
     /// The gain it had when it was last patched.
     gain_db: f64,
-    _subscription: Subscription,
 }
 
 /// What the tab keeps between frames.
 #[derive(Default)]
 pub struct InputsFields {
-    /// The show's inputs as it has them.
-    applied: Vec<Input>,
     rows: Vec<InputRow>,
     lists: InputLists,
 }
 
-impl InputsFields {
-    /// The draft of the list.
-    fn list(&self, cx: &App) -> Vec<Input> {
-        self.rows.iter().map(|row| Input::new(&row.id, row.name.read(cx).value().as_str())).collect()
-    }
-}
-
-/// The list to send, if it was changed and can be edited.
-pub fn list_edit(this: &SettingsDialog, cx: &App) -> Option<Vec<Input>> {
-    let fields = &this.fields.inputs;
-    let list = fields.list(cx);
-    (list != fields.applied && !this.store.read(cx).locked()).then_some(list)
-}
-
-/// What the inputs are tried as in place of the settings: the draft's patches, while they differ or the tab is open. Of
-/// inputs the list no longer has only those cues use.
+/// What the inputs are tried as in place of the settings: the draft's patches, while they differ or the tab is open. Not
+/// of inputs the show does not have.
 pub fn heard(this: &SettingsDialog, cx: &App) -> Option<InputPatches> {
     let differs = this.draft.inputs != this.initial.inputs;
     if !differs && this.tab != SettingsTab::Inputs {
         return None;
     }
     let show = &this.store.read(cx).show.as_ref()?.view.show;
-    let used = LazyCell::new(|| show.used_inputs());
     let patches: InputPatches = (this.draft.inputs.iter())
-        .filter(|(id, _)| {
-            this.fields.inputs.rows.iter().any(|row| row.id == **id) || used.contains(&id.as_str())
-        })
+        .filter(|(id, _)| show.input(id).is_some())
         .map(|(id, patch)| (id.clone(), patch.clone()))
         .collect();
     (differs || !patches.is_empty()).then_some(patches)
@@ -106,7 +79,7 @@ pub fn list_devices(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>)
         return;
     }
     let fields = &this.fields.inputs;
-    let hosts = fields.rows.iter().map(|row| host_of(row, this.draft.inputs.get(&row.id)));
+    let hosts = fields.rows.iter().map(|row| host_of(row, this.draft.inputs.get(&row.input.id)));
     if let Some(host) = fields.lists.missing(hosts) {
         lists::load(this, host, cx);
     }
@@ -123,9 +96,7 @@ fn host_of<'a>(row: &'a InputRow, patch: Option<&'a InputPatch>) -> Option<&'a s
     }
 }
 
-fn new_row(input: &Input, window: &mut Window, cx: &mut Context<SettingsDialog>) -> InputRow {
-    let name = cx.new(|cx| InputState::new(window, cx).default_value(input.name.clone()));
-    let subscription = follow_typing(&name, cx);
+fn new_row(input: Input, window: &mut Window, cx: &mut Context<SettingsDialog>) -> InputRow {
     let (min, max) = InputPatch::GAIN_RANGE.into_inner();
     let number =
         NumberSpec { min: Some(min), max: Some(max), step: GAIN_STEP, integer: false, optional: false };
@@ -151,95 +122,34 @@ fn new_row(input: &Input, window: &mut Window, cx: &mut Context<SettingsDialog>)
         slider.format(|level| db(Some(level)));
     });
     let meter = cx.new(|cx| MeterView::new(MeterOf::Input(input.id.clone()), input.name.clone().into(), cx));
-    InputRow {
-        id: input.id.clone(),
-        name,
-        gain,
-        meter,
-        moves: [cx.focus_handle(), cx.focus_handle()],
-        host: None,
-        gain_db: 0.0,
-        _subscription: subscription,
-    }
+    InputRow { input, gain, meter, host: None, gain_db: 0.0 }
 }
 
-/// Takes the show's inputs over where the show has others than before, unless the list was edited here.
-fn follow_show(this: &mut SettingsDialog, window: &mut Window, cx: &mut Context<SettingsDialog>) {
+/// Has the rows be the show's inputs, for whenever they may have changed (not while drawing, where the dialog can't tell
+/// itself of a change). The patch of one that is gone goes back to what is stored, which stays: undoing the edit brings
+/// the input back with it.
+pub fn follow_show(this: &mut SettingsDialog, window: &mut Window, cx: &mut Context<SettingsDialog>) {
     let Some(show) = this.store.read(cx).show.as_ref().map(|show| &show.view.show) else {
         return;
     };
-    let fields = &this.fields.inputs;
-    if show.inputs == fields.applied {
+    if this.fields.inputs.rows.iter().map(|row| &row.input).eq(&show.inputs) {
         return;
     }
     let inputs = show.inputs.clone();
-    if fields.list(cx) == fields.applied {
-        let mut before = std::mem::take(&mut this.fields.inputs.rows);
-        for input in &inputs {
-            let row = match before.iter().position(|row| row.id == input.id) {
-                Some(at) => {
-                    let row = before.swap_remove(at);
-                    if row.name.read(cx).value().as_ref() != input.name {
-                        row.name.update(cx, |name, cx| name.set_value(input.name.clone(), window, cx));
-                    }
-                    row
-                }
-                None => new_row(input, window, cx),
-            };
-            this.fields.inputs.rows.push(row);
-        }
+    let mut before = std::mem::take(&mut this.fields.inputs.rows);
+    for input in inputs {
+        let row = match before.iter().position(|row| row.input.id == input.id) {
+            Some(at) => InputRow { input, ..before.swap_remove(at) },
+            None => new_row(input, window, cx),
+        };
+        this.fields.inputs.rows.push(row);
     }
-    this.fields.inputs.applied = inputs;
-    // What is heard and listed goes by the rows.
-    cx.notify();
-}
-
-fn add(this: &mut SettingsDialog, window: &mut Window, cx: &mut Context<SettingsDialog>) {
-    let number = this.fields.inputs.rows.len() + 1;
-    if number > MAX_INPUTS || this.store.read(cx).locked() {
-        return;
+    for InputRow { input, .. } in before {
+        match this.initial.inputs.get(&input.id) {
+            Some(patch) => this.draft.inputs.insert(input.id, patch.clone()),
+            None => this.draft.inputs.remove(&input.id),
+        };
     }
-    let input = Input::new(jq_backend::random::random_hex(4), t!("inputs.name_numbered", number = number));
-    let row = new_row(&input, window, cx);
-    this.fields.inputs.rows.push(row);
-    cx.notify();
-}
-
-/// Takes an input off the list. Its patch goes back to what is stored, which stays: undoing the edit brings the input
-/// back with it.
-fn remove(this: &mut SettingsDialog, index: usize, cx: &mut Context<SettingsDialog>) {
-    if index >= this.fields.inputs.rows.len() {
-        return;
-    }
-    let row = this.fields.inputs.rows.remove(index);
-    match this.initial.inputs.get(&row.id) {
-        Some(patch) => this.draft.inputs.insert(row.id, patch.clone()),
-        None => this.draft.inputs.remove(&row.id),
-    };
-    cx.notify();
-}
-
-/// Moves an input one place up or down.
-fn shift(
-    this: &mut SettingsDialog,
-    from: usize,
-    up: bool,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) {
-    let rows = &mut this.fields.inputs.rows;
-    let Some(to) = (if up { from.checked_sub(1) } else { Some(from + 1) }).filter(|to| *to < rows.len())
-    else {
-        return;
-    };
-    rows.swap(from, to);
-    // At the end the button is disabled: the other one goes on.
-    let end = if up { 0 } else { rows.len() - 1 };
-    let moves = &rows[to].moves;
-    if to == end && moves[usize::from(!up)].is_focused(window) {
-        window.focus(&moves[usize::from(up)], cx);
-    }
-    cx.notify();
 }
 
 fn set_source(
@@ -251,7 +161,7 @@ fn set_source(
     let Some(row) = this.fields.inputs.rows.get_mut(index) else {
         return;
     };
-    let before = this.draft.inputs.get(&row.id);
+    let before = this.draft.inputs.get(&row.input.id);
     let host = host_of(row, before).map(str::to_owned);
     match source {
         SourceChoice::Device(Some(device)) => {
@@ -263,18 +173,18 @@ fn set_source(
             let row = &this.fields.inputs.rows[index];
             let gain_db = before.map_or(row.gain_db, |patch| patch.gain_db);
             let patch = to_device(before, host, device, count, gain_db);
-            this.draft.inputs.insert(row.id.clone(), patch);
+            this.draft.inputs.insert(row.input.id.clone(), patch);
         }
         SourceChoice::NotPatched => {
             row.gain_db = before.map_or(row.gain_db, |patch| patch.gain_db);
             row.host = host;
-            this.draft.inputs.remove(&row.id);
+            this.draft.inputs.remove(&row.input.id);
         }
         SourceChoice::Program(name) => {
             let gain_db = before.map_or(row.gain_db, |patch| patch.gain_db);
             // Its devices stay on offer.
             row.host = host;
-            this.draft.inputs.insert(row.id.clone(), to_program(name, gain_db));
+            this.draft.inputs.insert(row.input.id.clone(), to_program(name, gain_db));
         }
         // Only a stored one is a choice, which is chosen already.
         SourceChoice::Device(None) => {}
@@ -305,39 +215,26 @@ pub fn inputs_tab(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
-    follow_show(this, window, cx);
-    let locked = this.store.read(cx).locked();
     panel.description(t!("inputs.open_hint"));
-    panel.group_with(Some(t!("inputs.title")), Some(Badge::Show), None);
+    panel.group_with(Some(t!("inputs.patch")), Some(Badge::Show), None);
     let names: Vec<SharedString> =
-        this.fields.inputs.rows.iter().map(|row| row.name.read(cx).value().clone()).collect();
+        this.fields.inputs.rows.iter().map(|row| row.input.name.clone().into()).collect();
     if names.is_empty() {
         panel.empty(t!("inputs.none"));
     }
     for (index, name) in names.into_iter().enumerate() {
-        panel.plain_row(name.to_string(), t!("inputs.keywords"), || {
-            input_row(this, index, &name, locked, window, cx)
-        });
+        panel
+            .plain_row(name.to_string(), t!("inputs.keywords"), || input_row(this, index, &name, window, cx));
     }
-    let full = this.fields.inputs.rows.len() >= MAX_INPUTS;
     panel.below(|| {
-        let label = t!("inputs.add");
-        let add_ = outline("input-add", !locked && !full)
-            .accessibility_label(label.clone())
-            .on_click(cx.listener(|this, _, window, cx| add(this, window, cx)))
-            .child(outline_content().child(label));
-        // The tooltip explains the disabled button, so it sits on a wrapper.
-        let why = if locked {
-            Some(t!("inputs.locked"))
-        } else {
-            full.then(|| t!("inputs.full", max = MAX_INPUTS))
-        };
-        let add_ = div()
-            .id("input-add-wrap")
-            .flex()
-            .when_some(why, |this, why| this.with_tip(Tip::new(why)))
-            .child(add_);
-        div().flex().child(add_).into_any_element()
+        let store = this.store.clone();
+        let set_up = outline("open-inputs", true)
+            .accessibility_label(t!("inputs.set_up"))
+            .on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| store.open_dialog(DialogKind::Inputs, cx));
+            })
+            .child(outline_content().child(t!("inputs.set_up")));
+        div().flex().child(set_up).into_any_element()
     });
 }
 
@@ -352,49 +249,21 @@ fn tool(id: (&'static str, usize), glyph: Icon, size: f32, enabled: bool, label:
         .child(div().flex().child(icon(glyph, px(size))))
 }
 
-/// An input: its name with the buttons that move and remove it, its patch, its state, and at the right its meter.
+/// An input: its name, its patch, its state, and at the right its meter.
 fn input_row(
     this: &mut SettingsDialog,
     index: usize,
     name: &SharedString,
-    locked: bool,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
     let row = &this.fields.inputs.rows[index];
-    let (id, last) = (row.id.clone(), this.fields.inputs.rows.len() - 1);
-    let head = {
-        let [up, down] = &row.moves;
-        let up = tool(
-            ("input-up", index),
-            Icon::CaretUp,
-            14.0,
-            !locked && index > 0,
-            t!("busses.move_up", name = name),
-        )
-        .track_focus(up)
-        .on_click(cx.listener(move |this, _, window, cx| shift(this, index, true, window, cx)));
-        let down = tool(
-            ("input-down", index),
-            Icon::CaretDown,
-            14.0,
-            !locked && index < last,
-            t!("busses.move_down", name = name),
-        )
-        .track_focus(down)
-        .on_click(cx.listener(move |this, _, window, cx| shift(this, index, false, window, cx)));
-        let remove_ = tool(("input-remove", index), Icon::X, 19.2, !locked, t!("busses.remove", name = name))
-            .on_click(cx.listener(move |this, _, _, cx| remove(this, index, cx)));
-        let field_ = text_input(&row.name, locked).aria_label(SharedString::from(t!("busses.name")));
-        div()
-            .flex()
-            .items_center()
-            .gap(space(2.0))
-            .child(div().flex_1().min_w_0().child(field_))
-            .child(up)
-            .child(down)
-            .child(remove_)
-    };
+    let id = row.input.id.clone();
+    let head = div()
+        .text(text::arbitrary(13.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(color::FG))
+        .child(name.clone());
     let meter = row.meter.clone();
     meter.update(cx, |meter, _| meter.set_name(name));
     let state = state_line(this, &id, index, cx);
@@ -438,7 +307,7 @@ fn source_fields(
     };
     let fields = &this.fields.inputs;
     let row = &fields.rows[index];
-    let patch = this.draft.inputs.get(&row.id);
+    let patch = this.draft.inputs.get(&row.input.id);
     let current = SourceChoice::of(patch);
     let of_program = matches!(current, SourceChoice::Program(_));
     let host = host_of(row, patch);
@@ -448,7 +317,7 @@ fn source_fields(
     let listed = fields.lists.devices(host);
     let driver = asio_output(&this.draft, view);
     let usable = usable(listed.unwrap_or_default(), shown_host.as_deref(), driver.as_deref());
-    let not_running = store_state(this, &row.id, cx)
+    let not_running = store_state(this, &row.input.id, cx)
         .is_some_and(|state| of_program && matches!(state.status, InputStatus::NotFound(_)));
     let programs = fields.lists.programs();
     let choices = source_choices(&current, listed, &usable, programs, not_running, loading, view);
@@ -501,7 +370,7 @@ fn source_fields(
         .on_click(cx.listener(move |this, _, _, cx| {
             let fields = &this.fields.inputs;
             let Some(row) = fields.rows.get(index) else { return };
-            let host = host_of(row, this.draft.inputs.get(&row.id));
+            let host = host_of(row, this.draft.inputs.get(&row.input.id));
             let host = fields.lists.name_of(host).map(str::to_owned);
             lists::load(this, host, cx);
             lists::load_programs(this, cx);
@@ -544,7 +413,7 @@ fn channel_fields(
 ) -> Option<AnyElement> {
     let fields = &this.fields.inputs;
     let row = &fields.rows[index];
-    let patch = this.draft.inputs.get(&row.id)?;
+    let patch = this.draft.inputs.get(&row.input.id)?;
     let gain_db = patch.gain();
     row.gain.update(cx, |slider, cx| {
         slider.set_name(t!("inputs.gain_of", input = name), cx);
@@ -559,10 +428,10 @@ fn channel_fields(
                 .devices(host.as_deref())
                 .and_then(|listed| listed.iter().find(|info| Some(&info.id) == device.as_ref())?.channels)
                 .or_else(|| {
-                    let state = this.store.read(cx).state.inputs.get(&row.id)?;
+                    let state = this.store.read(cx).state.inputs.get(&row.input.id)?;
                     Some(state.device.as_ref()?.channels)
                 });
-            Some(channel_controls(&row.id, index, name, channels.clone(), count, window, cx))
+            Some(channel_controls(&row.input.id, index, name, channels.clone(), count, window, cx))
         }
         InputSource::Program { .. } => None,
     };

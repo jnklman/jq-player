@@ -110,9 +110,10 @@ in English and German.
 - **Busses** of the show (up to 64, stereo), such as hall, monitor and foyer, each with a fader. A sound, live or playlist cue
   goes to one or several of them, each at a level of its own, which a volume cue can fade while it plays: from the hall
   to the foyer, for example. It never brings a cue to a bus it does not go to.
-- **Inputs** of the show for live cues. Their names belong to the show; the patch (device, one channel or any two as left
-  and right) and the gain are kept per computer. Inputs that cues of the show use stay open, so that GO starts them at
-  once. If one is missing or has no signal, its cues run on silently, with a warning.
+- **Inputs** of the show for live cues, set up in the show menu as the busses are. What each is patched to (device, one
+  channel or any two as left and right) and its gain are set in Settings › "Inputs" and kept per computer. Inputs that
+  cues of the show use stay open, so that GO starts them at once. If one is missing or has no signal, its cues run on
+  silently, with a warning.
 - An input can also be **the audio of another program**, such as a browser or a music player (Windows 10 version 2004 or
   later). It is a copy: the program is still heard on its own output, and its own volume and mute apply. A program is
   offered once it has opened an audio output, and picked up again whenever it is restarted. If it runs several times,
@@ -204,7 +205,7 @@ cues.
 | `cue 1 thru 5 select`, `cue * select`, `deselect`, `select targets`, `open waveform`, `find` | Selection and cue list |
 | `show save`, `save-as`, `new`, `open`, `close`, `reset`, `revert` | The show |
 | `show set mode show`, `mode edit`, `mode toggle`, `locked on` | Show mode and its lock |
-| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings inputs open`, `settings busses open` | Panels and dialogs |
+| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings inputs open`, `settings busses open`, `settings patch open` | Panels and dialogs |
 | `clear` | Empty the list of commands done, and what ↑ brings back |
 
 - `set` writes the show and never only plays, so only in edit mode. `live` never changes the show and works in both

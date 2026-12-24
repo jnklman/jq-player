@@ -68,12 +68,12 @@ different in the app, not how the code changed). The Release workflow turns
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking
   like a sound cue, until they are stopped or for a set time. The inspector shows the input's state and level, and a
   running cue whose input has no signal says so in red.
-- Inputs of the show (Settings › "Inputs"): each has a name in the show and is patched to a device, channels and a gain
-  on each computer: mono, or stereo with any channel for left and right.
+- Inputs of the show ("Inputs" in the show menu, beside the busses). Settings › "Inputs" patches each to a device,
+  channels and a gain on each computer: mono, or stereo with any channel for left and right.
 - On Windows (10 version 2004 or later) an input can be the audio of another program, such as a browser or a music player:
   a copy, in stereo, which is picked up again when the program is restarted.
-- Commands for live cues: `insert live`, `cue 7 set input "Mic 1"`, `set duration forever` (until stopped) and
-  `settings inputs open`.
+- Commands for live cues: `insert live`, `cue 7 set input "Mic 1"`, `set duration forever` (until stopped),
+  `settings inputs open` and `settings patch open`.
 - A live cue saved as a preset leaves its input out: a cue made from it takes the show's input if there is only one.
 - The web remote shows live cues like the program, also that one has no signal.
 - Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Send" in the inspector).

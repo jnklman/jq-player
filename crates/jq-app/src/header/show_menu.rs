@@ -1,9 +1,9 @@
 //! The popover under the show's name: settings of the open show. Its name (renamed with Enter or the check button) and
-//! folder, the show-mode lock; the setup rows (busses, devices, stopwatches with their counts); exclusive mode (what a
+//! folder, the show-mode lock; the setup rows (inputs, busses, devices, stopwatches with their counts); exclusive mode (what a
 //! starting cue does to the others); how cue numbers read; the level limits; normalization; tidying the media folder.
 //! Every change is an edit of the show, sent at once; show mode locks all but the lock.
 //!
-//! The setup rows open their dialogs (busses, devices, stopwatches); "clean up media folder" and new level limits that
+//! The setup rows open their dialogs; "clean up media folder" and new level limits that
 //! would change cues ask first ([`crate::dialogs::question`]).
 
 use crate::widgets::Button;
@@ -340,6 +340,17 @@ impl Render for ShowMenu {
                     .mx(space(-2.0))
                     .child(
                         Self::row(
+                            "inputs",
+                            Icon::Microphone,
+                            t!("inputs.title"),
+                            Some(show.inputs.len()),
+                            false,
+                            locked,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Inputs, cx))),
+                    )
+                    .child(
+                        Self::row(
                             "busses",
                             Icon::SpeakerHigh,
                             t!("busses.title"),
@@ -460,6 +471,38 @@ mod tests {
         assert!(matches!(ops[1], EditOp::LockShowMode { locked: true }), "{:?}", ops[1]);
         assert!(matches!(ops[2], EditOp::Normalize { .. }), "{:?}", ops[2]);
         cx.run_until_parked();
+    }
+
+    /// The setup rows open their dialogs, also in show mode, where those can only be viewed.
+    #[gpui_kit::test]
+    fn the_setup_rows_open_their_dialogs(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let (tx, _requests) = std::sync::mpsc::channel();
+        let mut view = View::default();
+        view.settings.show_mode = true;
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _subscription = cx.update(|cx| {
+            let opened = opened.clone();
+            cx.subscribe(&store, move |_, event: &StoreEvent, _| {
+                if let StoreEvent::OpenDialog(kind) = event {
+                    opened.borrow_mut().push(*kind);
+                }
+            })
+        });
+        let window = cx.add_window(|window, cx| ShowMenu::new(store, window, cx));
+        gpui_kit::VisualTestContext::from_window(window.into(), cx)
+            .simulate_resize(gpui_kit::size(px(800.0), px(1400.0)));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for id in ["inputs", "busses", "devices", "stopwatches"] {
+                window.click(id, cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let kinds = [DialogKind::Inputs, DialogKind::Busses, DialogKind::Devices, DialogKind::Stopwatches];
+        assert_eq!(opened.take(), kinds);
     }
 
     /// Cues lowered or silenced are named by their label, six at most with the count; nothing changes: no question.

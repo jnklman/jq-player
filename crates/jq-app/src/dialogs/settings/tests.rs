@@ -766,6 +766,33 @@ impl Render for Host {
     }
 }
 
+/// The dialog of the inputs, opened from the settings, leads back to them: they stay open with their draft and go to the
+/// patch.
+#[gpui_kit::test]
+fn open_settings_go_to_the_tab_asked_for(cx: &mut TestAppContext) {
+    use crate::dialogs::{DialogKind, inputs::InputsDialog, open};
+    crate::theme::init_test(cx);
+    let (tx, _) = std::sync::mpsc::channel();
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    let window = cx.add_window(|_, _| DialogHost::default());
+    let host = window.root(cx).unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        open(DialogKind::Settings(None), &store, &host, window, cx);
+        let settings = host.read(cx).find::<SettingsDialog>().unwrap();
+        settings.update(cx, |dialog, _| dialog.draft.fade_all = 9.0);
+        open(DialogKind::Inputs, &store, &host, window, cx);
+        assert!(host.read(cx).shows::<InputsDialog>());
+        open(DialogKind::Settings(Some(SettingsTab::Inputs)), &store, &host, window, cx);
+        assert_eq!(host.read(cx).find::<SettingsDialog>().as_ref(), Some(&settings));
+        let dialog = settings.read(cx);
+        assert_eq!((dialog.tab, dialog.draft.fade_all), (SettingsTab::Inputs, 9.0));
+        // Opened without a tab they stay where they are.
+        open(DialogKind::Settings(None), &store, &host, window, cx);
+        assert_eq!(settings.read(cx).tab, SettingsTab::Inputs);
+    })
+    .unwrap();
+}
+
 /// After a press inside the dialog that no control takes the focus with, Ctrl+F still puts the focus into the search
 /// field, with its text selected to be typed over.
 #[gpui_kit::test]

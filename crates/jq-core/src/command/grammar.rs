@@ -457,6 +457,12 @@ pub(super) const FORMS: &[Form] = &[
         "settings.inputs",
         &[SETTINGS, Lead("inputs", "in.settings.inputs"), Word("open")],
         Act::Ui(Ui::Inputs),
+    )
+    .not_in_show_mode(),
+    Form::program(
+        "settings.patch",
+        &[SETTINGS, Lead("patch", "in.settings.patch"), Word("open")],
+        Act::Ui(Ui::Patch),
     ),
     Form::program(
         "settings.busses",

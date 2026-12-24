@@ -393,8 +393,9 @@ pub enum Ui {
     Groups(bool),
     Find,
     Settings,
-    /// The settings of the show's inputs.
     Inputs,
+    /// The settings of what the show's inputs are on this computer.
+    Patch,
     Busses,
     Devices,
     Stopwatches,

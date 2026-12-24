@@ -6,7 +6,7 @@ use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
 use jq_audio::{CaptureInfo, InputDeviceInfo, ProgramInfo};
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
-use jq_backend::error::{AppError, Error};
+use jq_backend::error::Error;
 use jq_backend::session::{EditOp, InputDevices, InputStates};
 use jq_core::{InputStatus, LocalSettings};
 use jq_i18n::Detail;
@@ -14,7 +14,7 @@ use jq_i18n::Detail;
 use super::*;
 use crate::errors::detail_text;
 use crate::model::{ShowModel, View};
-use crate::store::Store;
+use crate::store::{Store, StoreEvent};
 use crate::widgets::Status;
 
 type Dialog = WindowHandle<SettingsDialog>;
@@ -213,7 +213,7 @@ fn a_patch_is_tried_until_applied(cx: &mut TestAppContext) {
     assert!(sent(&rx, None, None).heard.is_empty(), "still tried");
     click(window, "dialog-apply", cx);
     let applied = sent(&rx, None, None);
-    assert!(applied.edits.is_empty(), "the show's list is as it was");
+    assert!(applied.edits.is_empty());
     assert_eq!(applied.settings.len(), 1);
     assert_eq!(applied.settings[0].inputs["line"], chosen);
     assert_eq!(applied.settings[0].inputs["mic"], on_device("desk", &[1]));
@@ -281,150 +281,86 @@ fn another_host_offers_its_devices(cx: &mut TestAppContext) {
     assert_eq!(patch(window, "mic", cx), Some(InputPatch { source, gain_db: 20.0 }));
 }
 
-/// Adds, renames, moves and removes inputs: "Apply" sends the list as one edit, and only then the settings. The patch
-/// of an input taken off the list stays stored.
-#[gpui_kit::test]
-fn the_list_is_applied_as_one_edit(cx: &mut TestAppContext) {
-    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
-    list(window, &rx, vec![device("desk", 2)], cx);
-    click(window, ("input-down", 0usize), cx);
-    click(window, ("input-remove", 1usize), cx);
-    window
-        .update(cx, |dialog, window, cx| {
-            add(dialog, window, cx);
-            let rows = &dialog.fields.inputs.rows;
-            assert_eq!(rows[1].name.read(cx).value().as_ref(), t!("inputs.name_numbered", number = 2));
-            rows[0].name.update(cx, |name, cx| name.set_value("Screen", window, cx));
-            set_source(dialog, 1, SourceChoice::Device(Some("desk".into())), cx);
-        })
-        .unwrap();
-    let new = window.update(cx, |dialog, _, _| dialog.fields.inputs.rows[1].id.clone()).unwrap();
-    sent(&rx, None, None);
-    click(window, "dialog-apply", cx);
-    let first = sent(&rx, None, Some(Ok(0)));
-    let [EditOp::SetInputs { inputs }] = &first.edits[..] else { panic!("one edit: {:?}", first.edits) };
-    assert_eq!(
-        *inputs,
-        [Input::new("line", "Screen"), Input::new(&new, t!("inputs.name_numbered", number = 2))]
-    );
-    assert!(first.settings.is_empty(), "the show first");
-    // Sent once the edit is answered, and waited for at once: another thread takes it out.
-    let settings = std::thread::spawn(move || {
-        rx.iter().find_map(|request| match request {
-            Request::SetSettings(settings, _) => Some(settings),
-            _ => None,
-        })
-    });
-    cx.run_until_parked();
-    let settings = settings.join().unwrap().expect("the settings");
-    assert_eq!(settings.inputs[&new], on_device("desk", &[1]));
-    assert_eq!(settings.inputs["mic"], on_device("desk", &[1]), "for an undo");
-}
-
-/// An input a cue uses: the backend refuses the edit, the settings are not sent, and the draft stays. Until then it is
-/// heard as before.
-#[gpui_kit::test]
-fn an_input_in_use_is_not_removed(cx: &mut TestAppContext) {
-    let mut view = view();
-    let live = jq_show::LiveCue::new("mic");
-    view.show.cues = vec![jq_show::Cue::new(jq_show::CueKind::Live(live))];
-    let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
-    list(window, &rx, vec![device("desk", 2)], cx);
-    click(window, ("input-remove", 0usize), cx);
-    window.update(cx, |dialog, _, _| dialog.draft.fade_all = 9.0).unwrap();
-    assert!(sent(&rx, None, None).heard.is_empty(), "nothing else is taken in");
-    click(window, "dialog-apply", cx);
-    let refused = sent(&rx, None, Some(Err(Error::from(AppError::NoShow))));
-    assert_eq!(refused.edits.len(), 1);
-    cx.run_until_parked();
-    assert!(sent(&rx, None, None).settings.is_empty());
+/// Lets the show have these inputs, as an edit in their dialog does.
+fn set_inputs(window: Dialog, inputs: Vec<Input>, cx: &mut TestAppContext) {
     window
         .update(cx, |dialog, _, cx| {
-            assert!(!dialog.saving && dialog.draft_state(cx).can_apply());
-            assert_eq!(dialog.fields.inputs.rows.len(), 1);
+            dialog.store.update(cx, |store, cx| {
+                store.show.as_mut().unwrap().view.show.inputs = inputs;
+                cx.notify();
+            });
         })
         .unwrap();
+    draw(window, cx);
 }
 
-/// Once the show has the list it is the baseline; an edit of the show from elsewhere (an undo) shows as well.
+/// The rows are the show's inputs, in its order and by its names. One added meanwhile can be patched; one that is gone is
+/// not taken in any more, and its patch stays stored as it was, whatever was tried.
 #[gpui_kit::test]
 fn the_rows_follow_the_show(cx: &mut TestAppContext) {
     let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
-    list(window, &rx, Vec::new(), cx);
-    let set = |inputs: Vec<Input>, cx: &mut TestAppContext| {
-        window
-            .update(cx, |dialog, _, cx| {
-                dialog.store.update(cx, |store, cx| {
-                    store.show.as_mut().unwrap().view.show.inputs = inputs;
-                    cx.notify();
-                });
-            })
-            .unwrap();
-        draw(window, cx);
-        window
-            .update(cx, |dialog, _, cx| (dialog.fields.inputs.list(cx), dialog.draft_state(cx).dirty))
-            .unwrap()
-    };
-    let other = vec![Input::new("line", "Beamer"), Input::new("mic", "Lectern")];
-    assert_eq!(set(other.clone(), cx), (other.clone(), false));
-    click(window, ("input-remove", 0usize), cx);
-    let edited = vec![Input::new("mic", "Lectern")];
-    assert_eq!(set(view().show.inputs, cx), (edited.clone(), true), "an edit here stays");
-    assert_eq!(set(edited.clone(), cx), (edited, false));
-}
-
-#[gpui_kit::test]
-fn every_input_needs_a_name(cx: &mut TestAppContext) {
-    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    window.update(cx, |dialog, _, cx| set_channels(dialog, "mic", vec![2], cx)).unwrap();
+    sent(&rx, None, None);
+    set_inputs(window, vec![Input::new("line", "Screen"), Input::new("new", "Host")], cx);
+    for (name, shown) in [("Screen", true), ("Host", true), ("Lectern", false), ("Projector", false)] {
+        assert_eq!(named(window, &t!("inputs.source_of", input = name), cx), shown, "{name}");
+    }
+    assert_eq!(sent(&rx, None, None).heard.last(), Some(&None), "nothing patched is left");
+    let dirty =
+        |cx: &mut TestAppContext| window.update(cx, |dialog, _, cx| dialog.draft_state(cx).dirty).unwrap();
+    assert!(!dirty(cx));
     window
-        .update(cx, |dialog, window, cx| {
-            dialog.fields.inputs.rows[0].name.update(cx, |name, cx| name.set_value(" ", window, cx));
-            let draft = dialog.draft_state(cx);
-            assert!(draft.dirty && !draft.valid);
+        .update(cx, |dialog, _, cx| {
+            set_source(dialog, 1, SourceChoice::Device(Some("desk".into())), cx);
         })
         .unwrap();
+    assert!(dirty(cx));
     click(window, "dialog-apply", cx);
-    assert!(sent(&rx, None, None).edits.is_empty());
+    let applied = sent(&rx, None, None);
+    assert!(applied.edits.is_empty(), "the list is edited in its own dialog");
+    assert_eq!(applied.settings[0].inputs["new"], on_device("desk", &[1]));
+    assert_eq!(applied.settings[0].inputs["mic"], on_device("desk", &[1]), "for an undo");
+    // Undone.
+    set_inputs(window, view().show.inputs, cx);
+    assert_eq!(patch(window, "mic", cx), Some(on_device("desk", &[1])));
+    assert_eq!(sent(&rx, None, None).heard.last().unwrap().as_ref().unwrap().len(), 1);
 }
 
-/// In show mode the list is locked, but not what the inputs are on this computer.
+/// What the inputs are on this computer can be set in show mode too.
 #[gpui_kit::test]
-fn show_mode_locks_the_list_only(cx: &mut TestAppContext) {
+fn show_mode_does_not_lock_the_patch(cx: &mut TestAppContext) {
     let mut view = view();
     view.settings.show_mode = true;
     let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
     list(window, &rx, vec![device("desk", 2)], cx);
-    for id in [("input-remove", 0usize), ("input-down", 0)] {
-        click(window, id, cx);
-    }
-    click(window, "input-add", cx);
-    window
-        .update(cx, |dialog, _, cx| {
-            assert_eq!(dialog.fields.inputs.list(cx), dialog.fields.inputs.applied);
-            set_channels(dialog, "mic", vec![2], cx);
-        })
-        .unwrap();
+    window.update(cx, |dialog, _, cx| set_channels(dialog, "mic", vec![2], cx)).unwrap();
     click(window, "dialog-apply", cx);
     let applied = sent(&rx, None, None);
     assert_eq!(applied.settings[0].inputs["mic"], on_device("desk", &[2]));
 }
 
-/// The first input is added from the empty tab; at the most a show can have, no more.
+/// With inputs and without any, a button leads to their dialog.
 #[gpui_kit::test]
-fn adds_up_to_the_most_a_show_can_have(cx: &mut TestAppContext) {
-    let (window, rx) = dialog(cx, View::default(), SettingsTab::Inputs);
-    assert!(sent(&rx, None, None).heard.is_empty());
-    click(window, "input-add", cx);
-    assert!(found(window, ("input-row", 0usize), cx));
-    window
-        .update(cx, |dialog, window, cx| {
-            for _ in 0..MAX_INPUTS {
-                add(dialog, window, cx);
-            }
-            assert_eq!(dialog.fields.inputs.rows.len(), MAX_INPUTS);
-        })
-        .unwrap();
-    draw(window, cx);
+fn the_way_to_the_list_is_always_there(cx: &mut TestAppContext) {
+    for view in [View::default(), view()] {
+        let empty = view.show.inputs.is_empty();
+        let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+        assert_eq!(sent(&rx, None, None).heard.is_empty(), empty);
+        assert_eq!(found(window, ("input-row", 0usize), cx), !empty);
+        let store = window.update(cx, |dialog, _, _| dialog.store.clone()).unwrap();
+        let opened = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _subscription = cx.update(|cx| {
+            let opened = opened.clone();
+            cx.subscribe(&store, move |_, event: &StoreEvent, _| {
+                if let StoreEvent::OpenDialog(kind) = event {
+                    opened.set(Some(*kind));
+                }
+            })
+        });
+        click(window, "open-inputs", cx);
+        assert_eq!(opened.get(), Some(DialogKind::Inputs));
+    }
 }
 
 /// A program patched elsewhere goes through the dialog as it is, with its options; only its gain can be set.

@@ -4,30 +4,20 @@
 //! removing one still used by cues is refused by the backend (a notice) and the dialog stays. A button applies the
 //! changes and leads on to the settings, where the busses get their channels.
 
-use gpui_kit::component::input::InputState;
-use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use jq_backend::session::EditOp;
 use jq_show::{Bus, MAX_BUSSES, Show};
 
 use super::DialogKind;
-use super::rows::{DraftRow, Look, Onward, RowsDialog, follow_typing};
+use super::named::{Named, NamedRow};
+use super::rows::{Look, Onward, RowsDialog};
 use super::settings::SettingsTab;
 use crate::i18n::t;
-use crate::widgets::{DIALOG_WIDTH, field, text_input};
+use crate::widgets::DIALOG_WIDTH;
 
-pub type BussesDialog = RowsDialog<BusRow>;
+pub type BussesDialog = RowsDialog<NamedRow<Bus>>;
 
-/// A bus of the draft.
-pub struct BusRow {
-    id: String,
-    level_db: f64,
-    name: Entity<InputState>,
-    _subscription: Subscription,
-}
-
-impl DraftRow for BusRow {
-    type Item = Bus;
+impl Named for Bus {
+    const MAX: usize = MAX_BUSSES;
 
     fn look() -> Look {
         Look {
@@ -52,61 +42,33 @@ impl DraftRow for BusRow {
         EditOp::SetBusses { busses }
     }
 
-    fn new(bus: Bus, window: &mut Window, cx: &mut Context<BussesDialog>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).default_value(bus.name));
-        let subscription = follow_typing(&name, cx);
-        Self { id: bus.id, level_db: bus.level_db, name, _subscription: subscription }
-    }
-
-    fn added(rows: &[Self], _: &App) -> Bus {
-        Bus::new(jq_backend::random::random_hex(4), t!("busses.name_numbered", number = rows.len() + 1))
+    fn numbered(number: usize) -> Bus {
+        Bus::new(jq_backend::random::random_hex(4), t!("busses.name_numbered", number = number))
     }
 
     fn id(&self) -> &str {
         &self.id
     }
 
-    fn name(&self) -> &Entity<InputState> {
-        &self.name
-    }
-
-    fn item(&self, cx: &App) -> Option<Bus> {
-        let name = self.name.read(cx).value().to_string();
-        Some(Bus { id: self.id.clone(), name, level_db: self.level_db })
-    }
-
-    fn is_valid(bus: &Bus) -> bool {
-        !bus.name.trim().is_empty()
+    fn name(&mut self) -> &mut String {
+        &mut self.name
     }
 
     fn stays(&self) -> Option<String> {
         (self.id == Bus::MAIN).then(|| t!("busses.main_stays"))
     }
 
-    fn full(rows: &[Self]) -> Option<String> {
-        (rows.len() >= MAX_BUSSES).then(|| t!("busses.full", max = MAX_BUSSES))
+    fn full() -> String {
+        t!("busses.full", max = MAX_BUSSES)
     }
 
-    fn move_label(name: &str, up: bool) -> Option<String> {
-        Some(if up { t!("busses.move_up", name = name) } else { t!("busses.move_down", name = name) })
-    }
-
-    fn onward() -> Option<Onward> {
-        Some(Onward {
+    fn onward() -> Onward {
+        Onward {
             id: "bus-routing",
             label: t!("busses.routing"),
             tip: t!("busses.routing_tip"),
             to: DialogKind::Settings(Some(SettingsTab::Routing)),
-        })
-    }
-
-    fn remove_label(name: &str) -> String {
-        t!("busses.remove", name = name)
-    }
-
-    fn fields(&self, _: usize, locked: bool, _: &mut Context<BussesDialog>) -> Vec<AnyElement> {
-        let name = text_input(&self.name, locked).aria_label(SharedString::from(t!("busses.name")));
-        vec![field(t!("busses.name"), name).flex_1().min_w_0().into_any_element()]
+        }
     }
 }
 
@@ -115,11 +77,12 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
+    use gpui_kit::{AppContext, TestAppContext, WeakEntity, WindowHandle};
     use jq_backend::backend::Request;
     use jq_backend::channel::Backend;
 
     use super::*;
+    use crate::dialogs::rows::DraftRow;
     use crate::model::{ShowModel, View};
     use crate::store::{Store, StoreEvent};
 
@@ -287,7 +250,7 @@ mod tests {
         let (window, _rx) = dialog(cx, std::iter::once(main_bus()).chain(others).collect(), false);
         window
             .update(cx, |dialog, window, cx| {
-                assert!(BusRow::full(&dialog.rows).unwrap().contains(&MAX_BUSSES.to_string()));
+                assert!(NamedRow::full(&dialog.rows).unwrap().contains(&MAX_BUSSES.to_string()));
                 dialog.add(window, cx);
                 assert_eq!(dialog.rows.len(), MAX_BUSSES);
                 dialog.remove("bus-5", cx);
@@ -295,7 +258,7 @@ mod tests {
                 assert_eq!(dialog.rows.len(), MAX_BUSSES);
                 // The button is below the rows.
                 dialog.rows.truncate(2);
-                assert!(BusRow::full(&dialog.rows).is_none());
+                assert!(NamedRow::full(&dialog.rows).is_none());
             })
             .unwrap();
     }

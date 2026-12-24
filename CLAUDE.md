@@ -260,9 +260,10 @@
   `Show::only_input`, as a new one does. For the settings there is more in
   `RuntimeState.inputs` (`InputState`: status, device, dropouts), which never goes to the web remote. The names of devices
   that are not there are `LocalSettings.input_names`, per show and set only by the backend.
-  Settings › Inputs (jq-app's `dialogs/settings/inputs/`) edits both: the list as a draft of its own, which "Apply" sends as
-  `EditOp::SetInputs` before the settings, and the patches as part of the settings' draft, tried by `Request::HearInputs`
-  while they differ or the tab is open, which alone may open a device for it. Host and device are stored by the names they
+  The list has a dialog of its own (jq-app's `dialogs/inputs.rs`, `EditOp::SetInputs`), which shares its rows with that of
+  the busses (`Named` in `dialogs/named.rs`). Settings › Inputs (`dialogs/settings/inputs/`) only patches: its rows follow
+  the show (`follow_show`), and the patches are part of the settings' draft, tried by `Request::HearInputs` while they
+  differ or the tab is open, which alone may open a device for it. Host and device are stored by the names they
   are listed under, as two spellings of one device would be two captures. In its tests take `Request::ListInputs` out of
   the queue before `run_until_parked`.
 

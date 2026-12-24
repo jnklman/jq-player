@@ -4,9 +4,6 @@
 //! headings, each tab with its hits while searching, a red dot for a problem and a blue one for changes; right: the
 //! open tab, or while searching every tab with hits, showing only what was found. The footer counts the changes.
 //!
-//! The list of the show's inputs is edited here too: "Apply" sends it as an edit of the show, one undo step, before the
-//! settings, which stay a draft should it be refused.
-//!
 //! The tabs: audio device, flow, operation, media files (`tabs.rs`), inputs (`inputs/`), routing (`routing.rs`, its
 //! matrix `matrix.rs`), keys (`keys_tab.rs`), MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries
 //! (`library_tab.rs`).
@@ -34,7 +31,6 @@ use gpui_kit::{
     Window, div, point, px, rgb,
 };
 use jq_backend::backend::Request;
-use jq_backend::session::EditOp;
 use jq_core::{InputPatches, LocalSettings, OutputMatrix};
 
 use self::rules::{changed_fields, tab_problems, with_edits};
@@ -108,7 +104,10 @@ impl SettingsDialog {
         let initial = store.read(cx).show.as_ref().map(|show| show.view.settings.clone()).unwrap_or_default();
         let search = cx.new(|cx| InputState::new(window, cx));
         let mut subscriptions = vec![
-            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe_in(&store, window, |this, _, window, cx| {
+                inputs::follow_show(this, window, cx);
+                cx.notify();
+            }),
             // Whatever changes the draft notifies.
             cx.observe_self(|this, cx| {
                 this.hear(cx);
@@ -157,6 +156,7 @@ impl SettingsDialog {
             viewport: std::rc::Rc::default(),
             _subscriptions: subscriptions,
         };
+        inputs::follow_show(&mut dialog, window, cx);
         dialog.load_devices(cx);
         dialog.fields.load_peak_size(cx);
         ports::load_ports(cx);
@@ -195,24 +195,6 @@ impl SettingsDialog {
         }
     }
 
-    /// How many settings were changed, by tab.
-    fn changes(&self, cx: &App) -> Vec<(SettingsTab, usize)> {
-        let mut changes = changed_fields(&self.draft, &self.initial);
-        if inputs::list_edit(self, cx).is_some() {
-            match changes.iter_mut().find(|(tab, _)| *tab == SettingsTab::Inputs) {
-                Some((_, count)) => *count += 1,
-                None => changes.push((SettingsTab::Inputs, 1)),
-            }
-        }
-        changes
-    }
-
-    /// Whether every input has a name.
-    fn inputs_named(&self, cx: &App) -> bool {
-        inputs::list_edit(self, cx)
-            .is_none_or(|inputs| inputs.iter().all(|input| !input.name.trim().is_empty()))
-    }
-
     fn query(&self, cx: &App) -> String {
         self.search.read(cx).value().to_string()
     }
@@ -225,8 +207,8 @@ impl SettingsDialog {
             .as_ref()
             .is_some_and(|show| self.setup.channels_valid(&self.draft, &show.view));
         Draft {
-            dirty: !self.changes(cx).is_empty(),
-            valid: valid && self.inputs_named(cx),
+            dirty: !changed_fields(&self.draft, &self.initial).is_empty(),
+            valid,
             locked: false,
             saving: self.saving,
             stays: true,
@@ -234,7 +216,7 @@ impl SettingsDialog {
     }
 
     /// Opens `tab` and ends the search; it starts at its top.
-    fn open_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         if !self.query(cx).is_empty() {
             self.search.update(cx, |search, cx| search.set_value("", window, cx));
         }
@@ -254,9 +236,8 @@ impl SettingsDialog {
         cx.emit(DismissEvent);
     }
 
-    /// Sends the show's inputs if they were changed, then the settings; the dialog stays open, and what the backend runs
-    /// then is the new baseline (and draft), so nothing counts as changed. Refused: the refusal shows as a notice, the
-    /// draft stays.
+    /// Sends the settings; the dialog stays open, and what the backend runs then is the new baseline (and draft), so
+    /// nothing counts as changed. Refused: the refusal shows as a notice, the draft stays.
     fn apply(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_state(cx).can_apply() {
             return;
@@ -265,27 +246,14 @@ impl SettingsDialog {
         let Some(current) = store.show.as_ref().map(|show| show.view.settings.clone()) else {
             return;
         };
-        let list = inputs::list_edit(self, cx);
-        let settings = Box::new(with_edits(&current, &self.draft));
+        let settings = with_edits(&current, &self.draft);
         let sent = self.draft.clone();
-        let (answer, settings) = match list {
-            Some(inputs) => {
-                let edit = Box::new(EditOp::SetInputs { inputs });
-                let left = !changed_fields(&self.draft, &self.initial).is_empty();
-                (store.request(|reply| Request::Edit(edit, reply), cx), left.then_some(settings))
-            }
-            None => (store.request(|reply| Request::SetSettings(settings, reply), cx), None),
-        };
+        let answer = store.request(|reply| Request::SetSettings(Box::new(settings), reply), cx);
         self.saving = true;
         cx.notify();
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
-            let mut answer = answer.await;
-            if let (Some(Ok(_)), Some(settings)) = (&answer, settings) {
-                let set = store
-                    .update(cx, |store, cx| store.request(|reply| Request::SetSettings(settings, reply), cx));
-                answer = set.await;
-            }
+            let answer = answer.await;
             // Not inside an update of the dialog: `settle` updates it, at once where the view is there already.
             let dialog = this.clone();
             let settle = move |sent: Option<LocalSettings>| {
@@ -399,7 +367,7 @@ impl SettingsDialog {
                     div().absolute().top_0().bottom_0().right(space(3.5)).flex().items_center().child(clear),
                 )
             });
-        let changed = self.changes(cx);
+        let changed = changed_fields(&self.draft, &self.initial);
         let store = self.store.read(cx);
         let problems = store
             .show
@@ -663,9 +631,7 @@ impl Render for SettingsDialog {
         show_placeholder(&self.search, t!("common.search"), window, cx);
         let nav = self.nav(&hits, &search, cx);
         let draft = self.draft_state(cx);
-        let changes: usize = self.changes(cx).iter().map(|(_, count)| count).sum();
-        let invalid_tip =
-            if self.inputs_named(cx) { t!("settings.channels_invalid") } else { t!("inputs.invalid_tip") };
+        let changes: usize = changed_fields(&self.draft, &self.initial).iter().map(|(_, count)| count).sum();
         let status = div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).map(|this| {
             if changes > 0 {
                 this.flex()
@@ -692,7 +658,7 @@ impl Render for SettingsDialog {
             .child(edit_footer_status(
                 draft,
                 t!("common.apply"),
-                invalid_tip,
+                t!("settings.channels_invalid"),
                 Some(status.into_any_element()),
                 Self::cancel,
                 Self::apply,

@@ -861,6 +861,7 @@ const LINES: &[(&str, &str)] = &[
     ("fullscreen", "fullscreen toggle"),
     ("settings.open", "settings open"),
     ("settings.inputs", "settings inputs open"),
+    ("settings.patch", "settings patch open"),
     ("settings.busses", "settings busses open"),
     ("settings.devices", "settings devices open"),
     ("settings.stopwatches", "settings stopwatches open"),
@@ -1173,6 +1174,7 @@ fn wrong_lines_are_corrected() {
         ("fullscreen", &["fullscreen toggle"]),
         ("settings busses", &["settings busses open"]),
         ("settings inputs", &["settings inputs open"]),
+        ("settings patch", &["settings patch open"]),
         ("add live after 5", &["insert live after cue 5"]),
         ("cue 1 set input Mic 1", &["cue 1 set input \"Mic 1\""]),
         ("cue 1 input Mic 1", &["cue 1 set input \"Mic 1\""]),
@@ -2248,8 +2250,10 @@ fn live_cues_are_inserted_and_their_inputs_set_up() {
     assert_eq!(ui(&editing(), "insert live"), Ui::Add(NewCue::Live, None));
     assert!(matches!(ui(&editing(), "insert live after cue wait"), Ui::Add(NewCue::Live, Some(_))));
     assert_eq!(playing().check(&show, "insert live"), Err(Problem::ShowMode));
-    // The patch is also for show mode, where the names are locked.
-    assert_eq!(ui(&playing(), "settings inputs open"), Ui::Inputs);
+    // The patch is also for show mode, where the inputs are locked.
+    assert_eq!(ui(&editing(), "settings inputs open"), Ui::Inputs);
+    assert_eq!(playing().check(&show, "settings inputs open"), Err(Problem::ShowMode));
+    assert_eq!(ui(&playing(), "settings patch open"), Ui::Patch);
 }
 
 #[test]

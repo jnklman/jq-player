@@ -553,16 +553,18 @@ fn the_ui_does_its_own_commands(cx: &mut TestAppContext) {
     press(window, "insert live after cue 1", &["enter"], cx);
     let Ok(Request::Edit(op, ..)) = requests.try_recv() else { panic!("the edit the menu sends") };
     assert!(matches!(*op, EditOp::AddLive { index: Some(1), group: None }), "{op:?}");
-    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = cx.update(|cx| {
         let opened = opened.clone();
         cx.subscribe(&store, move |_, event: &StoreEvent, _| {
-            let inputs = DialogKind::Settings(Some(SettingsTab::Inputs));
-            opened.set(opened.get() || *event == StoreEvent::OpenDialog(inputs));
+            if let StoreEvent::OpenDialog(kind) = event {
+                opened.borrow_mut().push(*kind);
+            }
         })
     });
     press(window, "settings inputs open", &["enter"], cx);
-    assert!(opened.get());
+    press(window, "settings patch open", &["enter"], cx);
+    assert_eq!(opened.take(), [DialogKind::Inputs, DialogKind::Settings(Some(SettingsTab::Inputs))]);
     drop(seen);
 }
 

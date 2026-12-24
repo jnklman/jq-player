@@ -9,9 +9,11 @@ pub mod devices;
 pub mod edit;
 pub mod flag_note;
 pub mod group;
+pub mod inputs;
 pub mod leave;
 pub mod library;
 pub mod load_at;
+pub mod named;
 pub mod new_show;
 pub mod question;
 pub mod recovery;
@@ -32,6 +34,7 @@ use clash::ClashDialog;
 use devices::DevicesDialog;
 use flag_note::FlagNoteDialog;
 use group::GroupDialog;
+use inputs::InputsDialog;
 use leave::LeaveDialog;
 use library::LibraryDialog;
 use library::editor::LibraryEditorDialog;
@@ -55,8 +58,10 @@ pub enum DialogKind {
     NewShow,
     /// Saves the show as a new one; not in show mode nor while a show is being opened.
     SaveAs,
-    /// The settings, at a tab or the first.
+    /// The settings, at a tab or the first. Already open, they go to the tab.
     Settings(Option<SettingsTab>),
+    /// The show's inputs.
+    Inputs,
     /// The show's busses.
     Busses,
     /// The show's network devices.
@@ -155,6 +160,7 @@ pub fn show_replaced(host: &Entity<DialogHost>, window: &mut Window, cx: &mut Ap
         host.close_all::<DevicesDialog>(window, cx);
         host.close_all::<FlagNoteDialog>(window, cx);
         host.close_all::<GroupDialog>(window, cx);
+        host.close_all::<InputsDialog>(window, cx);
         host.close_all::<LibraryDialog>(window, cx);
         host.close_all::<LoadAtDialog>(window, cx);
         host.close_all::<RelinkDialog>(window, cx);
@@ -197,7 +203,15 @@ pub fn open(
         DialogKind::SaveAs if opening || locked => {}
         DialogKind::SaveAs => open_once(host, window, cx, |window, cx| SaveAsDialog::new(own, window, cx)),
         DialogKind::Settings(tab) => {
+            // The dialog of the inputs lies over the settings when it was opened there, and leads back to them.
+            if let (Some(open), Some(tab)) = (host.read(cx).find::<SettingsDialog>(), tab) {
+                open.update(cx, |dialog, cx| dialog.open_tab(tab, window, cx));
+                return;
+            }
             open_once(host, window, cx, |window, cx| SettingsDialog::new(own, weak, tab, window, cx));
+        }
+        DialogKind::Inputs => {
+            open_once(host, window, cx, |window, cx| InputsDialog::new(own, weak, window, cx));
         }
         DialogKind::Busses => {
             open_once(host, window, cx, |window, cx| BussesDialog::new(own, weak, window, cx));

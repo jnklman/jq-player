@@ -61,11 +61,12 @@ fn input_choices(inputs: &[Input], current: Option<&String>) -> Vec<Choice<Strin
     with_missing(std::iter::once(none).chain(inputs).collect(), current, t!("control_main.deleted"))
 }
 
-fn open_inputs(store: &Entity<Store>) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
+fn open(
+    kind: DialogKind,
+    store: &Entity<Store>,
+) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
     let store = store.clone();
-    move |_, _, cx| {
-        store.update(cx, |store, cx| store.open_dialog(DialogKind::Settings(Some(SettingsTab::Inputs)), cx))
-    }
+    move |_, _, cx| store.update(cx, |store, cx| store.open_dialog(kind, cx))
 }
 
 /// The input with its patch and state, and its meter; without any in the show the way to make one.
@@ -82,7 +83,8 @@ fn input_group(
     };
     let inputs = show.view.show.inputs.clone();
     if inputs.is_empty() {
-        let set_up = small_button("open-inputs", t!("live_main.set_up"), true).on_click(open_inputs(store));
+        let set_up =
+            small_button("open-inputs", t!("inputs.set_up"), true).on_click(open(DialogKind::Inputs, store));
         let row = FieldRow::new(t!("live_main.input"))
             .field("input")
             .child(hint(t!("live_main.no_inputs")))
@@ -112,8 +114,10 @@ fn input_group(
     let select = select_row(rows, "input", t!("live_main.input"), choices, value, move |id, _, cx| {
         setter.set(live_patch(move |live| live.input = id.clone()), false, cx)
     });
-    let set_up = link("open-inputs", t!("live_main.set_up"), text::XS, true).on_click(open_inputs(store));
-    let group = group.aside(set_up).row(select.field("input").children(state));
+    let settings = DialogKind::Settings(Some(SettingsTab::Inputs));
+    let to_patch =
+        link("open-patch", t!("inputs.patch_open"), text::XS, true).on_click(open(settings, store));
+    let group = group.aside(to_patch).row(select.field("input").children(state));
     let Some(input) = input.filter(|_| patched) else {
         return group;
     };
