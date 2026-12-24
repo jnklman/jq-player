@@ -229,9 +229,17 @@
   **Programs** (`capture/program.rs`): a program goes by its executable's name in any case (`capture_of` gives all inputs of
   one the same spelling, so they share a capture). `ProgramSource` picks the process (`processes.rs`: topmost of the name,
   of several the one that has run longest) and watches it over the trait `System`, which tests replace; it never captures
-  jQ Player itself or what has started it. Windows (`program/windows.rs`) does it by process loopback, elsewhere it reports
+  jQ Player itself or what has started it. Windows (`program/windows.rs`) does it by process loopback; macOS reports
   `NoProgramCapture` and `list_programs` gives `None`. Tests with the real system are `#[ignore]`d (`windows/tests/real.rs`)
-  and capture only a copy of themselves. Display names of devices and programs are kept under `InputSource::name_key`.
+  and capture only a copy of themselves.
+  Linux (`program/linux.rs`) does it through PipeWire: `graph.rs` is what the registry tells (whose stream is whose), `tap.rs`
+  decides what to link and move; both are plain logic, tested everywhere, and `linux.rs` only carries it out. All streams of
+  the program are summed. A copy links them additionally into a stream of ours; taking over (`take_over`) points them by
+  `target.object` in the "default" metadata at a silent sink of ours and puts them back on closing. Links and sink belong
+  to our connection, so a crash leaves nothing behind; a normal quit puts back through `release_programs`. A stream the user has moved meanwhile is left alone, one that must
+  not be moved is copied. A program is taken over as a whole: `Captures::agree` gives all its inputs the one capture, and
+  the settings set all its patches (`set_take_over`). Our nodes are named `OWN_NODES…` and never offered as outputs.
+  Display names of devices and programs are kept under `InputSource::name_key`.
   The session owns the captures (`crates/jq-backend/src/session/inputs.rs`, `Captures::sync` after each runner tick): one per
   `CaptureSource`, closed 2 s after the last route went and at once with the show, each dropped on a thread of its own. They
   come from an `InputOpener` (`Services::inputs`), which tests replace by `FakeInputs`; never open a `Capture` past it. A new

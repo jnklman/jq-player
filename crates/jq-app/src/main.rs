@@ -360,6 +360,8 @@ fn main() {
         let previews = started.previews.clone();
         cx.on_app_quit(move |_| {
             previews.clear();
+            // The show thread ends with the process, without closing its inputs.
+            jq_audio::release_programs();
             async {}
         })
         .detach();

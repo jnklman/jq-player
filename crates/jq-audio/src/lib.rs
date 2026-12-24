@@ -25,7 +25,7 @@ mod realtime;
 
 pub use capture::{
     Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels, InputDevice,
-    InputDeviceInfo, ProgramInfo, RouteId, list_input_devices, list_programs,
+    InputDeviceInfo, ProgramInfo, RouteId, list_input_devices, list_programs, release_programs,
 };
 
 /// Largest callback buffer the scratch space is sized for (frames).
@@ -1008,7 +1008,8 @@ fn listed_devices(host: &Host) -> Result<Vec<Device>, AudioError> {
     if host.id().name() != "ALSA" {
         // Inputs ("JACK Input") claim output configs too. PipeWire lists other
         // apps' playback streams (ours included) as outputs; its sinks are
-        // the `Duplex` nodes. Its `*_default` nodes repeat the default device.
+        // the `Duplex` nodes. Its `*_default` nodes repeat the default device;
+        // one that takes a program over would feed the show back in.
         let wanted = if host.id().name() == "PipeWire" {
             |direction| direction == DeviceDirection::Duplex
         } else {
@@ -1017,7 +1018,7 @@ fn listed_devices(host: &Host) -> Result<Vec<Device>, AudioError> {
         return Ok(devices
             .into_iter()
             .filter(|d| d.description().is_ok_and(|desc| wanted(desc.direction())))
-            .filter(|d| !device_id(d).ends_with("_default"))
+            .filter(|d| !device_id(d).ends_with("_default") && !is_program_sink(&device_id(d)))
             .collect());
     }
     Ok(alsa_listed(devices))
@@ -1055,6 +1056,11 @@ fn alsa_listed(devices: Vec<Device>) -> Vec<Device> {
 fn alsa_card(id: &str) -> Option<bool> {
     let card = id.strip_prefix("alsa:hw:CARD=")?.split(',').next()?;
     Some(!card.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Whether an id is of the sink that a program taken over plays into.
+fn is_program_sink(id: &str) -> bool {
+    id.strip_prefix("pipewire:").is_some_and(|name| name.starts_with(capture::OWN_NODES))
 }
 
 fn device_id(device: &Device) -> String {

@@ -46,8 +46,8 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PWSTR, Ref, implement};
 
-use super::processes::{Process, Processes, Session, is_same};
-use super::{Feed, ProgramInfo, System};
+use super::processes::{Process, Processes, Session};
+use super::{Feed, ProgramInfo, System, is_same};
 use crate::{AudioError, com, realtime};
 
 /// The first Windows that captures single programs (10, version 2004).

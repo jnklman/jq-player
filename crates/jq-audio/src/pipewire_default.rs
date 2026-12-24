@@ -27,16 +27,31 @@ pub struct Graph {
     pub sources: Vec<String>,
 }
 
+/// Keeps libpipewire ready, which counts the calls; balanced like cpal's own guard.
+pub struct Init(());
+
+impl Init {
+    pub fn new() -> Self {
+        // SAFETY: may be called at any time and from any thread.
+        unsafe { pw::sys::pw_init(ptr::null_mut(), ptr::null_mut()) };
+        Self(())
+    }
+}
+
+impl Drop for Init {
+    fn drop(&mut self) {
+        // SAFETY: the counterpart of the call in `new`; whoever holds this lets go of all else of PipeWire first.
+        unsafe { pw::sys::pw_deinit() };
+    }
+}
+
 /// Asks the server; empty if it does not answer.
 pub fn graph() -> Graph {
-    // Balanced like cpal's own init guard; libpipewire counts the calls.
-    unsafe { pw::sys::pw_init(ptr::null_mut(), ptr::null_mut()) };
-    let graph = query().unwrap_or_default();
-    unsafe { pw::sys::pw_deinit() };
-    graph
+    query().unwrap_or_default()
 }
 
 fn query() -> Option<Graph> {
+    let _init = Init::new();
     let mainloop = MainLoopRc::new(None).ok()?;
     let context = ContextRc::new(&mainloop, None).ok()?;
     let core = context.connect_rc(None).ok()?;

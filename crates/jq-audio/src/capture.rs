@@ -35,7 +35,8 @@ mod tests;
 pub(crate) use device::held_input;
 pub use device::{InputDeviceInfo, list_input_devices};
 use feed::{Feed, Lines, Packets, feed};
-pub use program::{ProgramInfo, list_programs};
+pub(crate) use program::OWN_NODES;
+pub use program::{ProgramInfo, list_programs, release_programs};
 
 /// Longest that dropping a [`Capture`] waits for the source to close, so that it can be opened again right away.
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(300);
@@ -79,7 +80,8 @@ pub enum CaptureSource {
         /// Its executable's name, e.g. "player.exe", in any case. Give all inputs from one program the same spelling, as
         /// they share a capture if they are equal.
         name: String,
-        /// It is to be heard only here. Without effect on Windows, which cannot do that.
+        /// It is to be heard only here: for as long as the capture is open its streams are moved to it. Without effect on
+        /// Windows, which cannot do that.
         take_over: bool,
     },
 }

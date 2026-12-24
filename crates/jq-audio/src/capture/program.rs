@@ -1,23 +1,45 @@
-//! What other programs play as an input: which process a program's name means, its capture as a [`Source`], and the
-//! programs to choose from. What the system does for that is in `windows.rs`; elsewhere it cannot be done.
+//! What other programs play as an input: what a program's name means, its capture as a [`Source`], and the programs to
+//! choose from. On systems other than Windows and Linux it cannot be done.
 //!
-//! A program goes by the name of its executable, as it is another process each time it runs. That may stand for many
-//! processes (a browser has one for each page and one that plays): the topmost of that name is taken, with all it has
-//! started. Where the program runs several times, it is the one that has run the longest, until that ends. While there is
-//! none, the supervisor's attempts look for it each second; then the process itself is watched, nothing is listed.
+//! A program goes by the name of its executable, as it is another process each time it runs. While it does not run, the
+//! supervisor's attempts look for it each second. This program is never captured: its output would come back in.
 //!
-//! This program is never captured, neither by its name nor with the program that has started it: its output would come
-//! back in.
+//! **Windows** (`windows.rs`) captures a process with all it has started. A name may stand for many processes (a browser
+//! has one for each page and one that plays): the topmost of that name is taken ([`ProgramSource`], `processes.rs`), and
+//! of several the one that has run the longest, until that ends. The process itself is watched then, nothing is listed.
+//! The program that has started this one is not captured either, as this one would be with it.
+//!
+//! **Linux** captures through PipeWire, or not at all where that does not run. There the streams of all processes of the
+//! program are taken together, as a copy or taken over. `graph.rs` reads what PipeWire shows, `tap.rs` decides what to do
+//! to it, both without any call of the system; `linux.rs` makes the calls.
 
+#[cfg(any(target_os = "linux", test))]
+mod graph;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(any(windows, test))]
 mod processes;
+#[cfg(any(target_os = "linux", test))]
+mod tap;
 #[cfg(windows)]
 mod windows;
 
+use super::Source;
 #[cfg(any(windows, test))]
 use super::{CaptureInfo, Feed};
-use super::{Opened, Source, Wiring};
+#[cfg(any(windows, not(target_os = "linux"), test))]
+use super::{Opened, Wiring};
 use crate::AudioError;
+
+/// How the names of the nodes begin that capture programs through PipeWire. While one takes a program over it is an
+/// output of the system, but none to play a show on.
+pub(crate) const OWN_NODES: &str = "jq-player-input-";
+
+/// Whether two names are of the same executable.
+#[cfg(any(windows, target_os = "linux", test))]
+fn is_same(name: &str, other: &str) -> bool {
+    name.trim().to_lowercase() == other.trim().to_lowercase()
+}
 
 /// A program that can be captured, for the settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,26 +57,40 @@ pub struct ProgramInfo {
 pub fn list_programs() -> Result<Option<Vec<ProgramInfo>>, AudioError> {
     #[cfg(windows)]
     return windows::list();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux::list();
+    #[cfg(not(any(windows, target_os = "linux")))]
     Ok(None)
 }
 
 /// The program `name` as a source of a capture, see [`super::CaptureSource::Program`].
+/// Ends the captures of programs when this one ends, so that those taken over play where they did before. It waits for
+/// that, but not for long. None can be opened after it.
+pub fn release_programs() {
+    #[cfg(target_os = "linux")]
+    linux::release();
+}
+
 #[cfg(windows)]
 pub(super) fn source(name: String, _take_over: bool, engine_rate: u32) -> impl Source {
     ProgramSource::new(windows::Windows, name, engine_rate)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(super) fn source(name: String, take_over: bool, engine_rate: u32) -> impl Source {
+    linux::PipeWireSource::new(name, take_over, engine_rate)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(super) fn source(_name: String, _take_over: bool, _engine_rate: u32) -> impl Source {
     Unsupported
 }
 
 /// Where there is no way to do it.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 struct Unsupported;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 impl Source for Unsupported {
     type Stream = ();
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::ProgramInfo;
+use super::{ProgramInfo, is_same};
 use crate::AudioError;
 
 /// Processes that only play for the program that has started them and say nothing about it: the one that shows web pages
@@ -32,10 +32,6 @@ pub(super) struct Processes {
     started: Box<dyn Fn(u32) -> Option<u64>>,
     /// This program's.
     own: u32,
-}
-
-pub(super) fn is_same(name: &str, other: &str) -> bool {
-    name.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
 impl Processes {
