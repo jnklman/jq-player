@@ -21,6 +21,8 @@ changed (`src/host/pipewire/`), so nothing on Windows:
   opening or closing an input from another device than the output's gave the output another clock, and it was silent
   for a buffer each time (22 ms at 1024 frames). The live inputs correct the drift between the two themselves.
 - `device.rs`, `utils.rs`: sources of the class `Audio/Source/Virtual`, as effects programs make them, are listed.
+- `device.rs`: a node that has only `audio.position` and no `audio.channels`, as many virtual ones, has the channels it names,
+  not 2.
 
 ## gpui 0.3.0 (Apache-2.0, GPUI itself; used by `crates/jq-app`)
 

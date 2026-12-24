@@ -943,6 +943,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
                             let channels = props
                                 .get(*pw::keys::AUDIO_CHANNELS)
                                 .and_then(|channels| channels.parse().ok())
+                                // jq-player patch: virtual nodes often have only their positions.
+                                .or_else(|| props.get(AUDIO_POSITION).and_then(count_positions))
                                 .unwrap_or(2);
 
                             let icon_name =
@@ -1095,9 +1097,28 @@ fn parse_allow_rates(list: &str) -> Option<Vec<SampleRate>> {
         .collect()
 }
 
+/// jq-player patch
+const AUDIO_POSITION: &str = "audio.position";
+
+/// jq-player patch: how many channels a node's "audio.position" names, as "[ FL FR ]" or "FL,FR"; `None` for the name of
+/// a layout ("5.1").
+fn count_positions(position: &str) -> Option<ChannelCount> {
+    let names = position
+        .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | ',' | '"'))
+        .filter(|name| !name.is_empty());
+    let mut count = 0;
+    for name in names {
+        if name.contains('.') {
+            return None;
+        }
+        count += 1;
+    }
+    (count > 0).then_some(count)
+}
+
 #[cfg(test)]
 mod test {
-    use super::{parse_allow_rates, parse_fraction, Class, Device};
+    use super::{count_positions, parse_allow_rates, parse_fraction, Class, Device};
     use crate::host::pipewire::utils::default;
 
     #[test]
@@ -1115,6 +1136,17 @@ mod test {
         let rate_str = r#"  { 44100, 48000, 88200, 96000 ,176400 ,192000 } "#;
         let rates = parse_allow_rates(rate_str);
         assert_eq!(rates, None);
+    }
+
+    // jq-player patch
+    #[test]
+    fn position_count() {
+        assert_eq!(count_positions("[ AUX0 AUX1 AUX2 ]"), Some(3));
+        assert_eq!(count_positions("FL,FR"), Some(2));
+        assert_eq!(count_positions(r#"[ "FL", "FR" ]"#), Some(2));
+        assert_eq!(count_positions("MONO"), Some(1));
+        assert_eq!(count_positions("5.1"), None);
+        assert_eq!(count_positions("[ ]"), None);
     }
 
     #[test]
