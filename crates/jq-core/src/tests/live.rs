@@ -612,6 +612,31 @@ fn an_input_that_drops_out_and_comes_back_is_told_without_a_flood() {
     assert_eq!(rig.notices(), [lost(InputProblem::Silent)]);
 }
 
+/// A program that plays nothing at the moment is no problem of its cues, a silent device is; a cue that runs with it has
+/// no signal, and that is told.
+#[test]
+fn a_silent_program_is_a_problem_only_of_a_running_cue() {
+    let mut rig = Live::new(vec![live("1", "line")]);
+    let mut patches = patches(&["mic", "line"]);
+    let source = InputSource::Program { name: "player.exe".into(), take_over: false };
+    patches.insert("line".into(), InputPatch::new(source));
+    rig.patch(patches);
+    rig.run(50);
+    rig.set_status("line", InputStatus::Silent);
+    assert_eq!(rig.runner.input_problem("line"), None);
+    rig.start("1");
+    rig.run(50);
+    assert_eq!(rig.state_of("1").live, Some(LiveState { dry: true }));
+    assert_eq!(plain(rig.notices()), [dry("1", 0, "Player", InputProblem::Silent)]);
+    rig.set_status("line", InputStatus::NotFound("not running".into()));
+    assert_eq!(rig.runner.input_problem("line"), Some(InputProblem::NotFound("not running".into())));
+    // The same input as a device.
+    rig.patch(self::patches(&["line"]));
+    rig.run(50);
+    rig.set_status("line", InputStatus::Silent);
+    assert_eq!(rig.runner.input_problem("line"), Some(InputProblem::Silent));
+}
+
 /// The meters of what the engine takes in, whether or not a cue plays it.
 #[test]
 fn inputs_are_metered_behind_their_gain() {

@@ -1580,10 +1580,14 @@ impl Runner {
         self.inputs.set_status(input, status)
     }
 
-    /// Why the input `input` (its id) of a cue is not heard, as far as show, settings and devices tell; `None`: all is
-    /// well, or it is still being opened.
+    /// Why a cue with the input `input` (its id) would not be heard, as far as show, settings and devices tell; `None`:
+    /// all is well, or it is still being opened. Not that a program plays nothing at the moment, which is normal until
+    /// its cue starts; of a running cue that is told by [`LiveState::dry`] and the notices.
     pub fn input_problem(&self, input: &str) -> Option<InputProblem> {
-        self.inputs.problem(&self.show, input, &self.settings.inputs)
+        let settings = &self.settings.inputs;
+        let problem = self.inputs.problem(&self.show, input, settings)?;
+        let waits = problem == InputProblem::Silent && self.inputs.is_program(input, settings);
+        (!waits).then_some(problem)
     }
 
     /// Lets the inputs be these in place of the settings', to try them (settings dialog): all of them are taken in and

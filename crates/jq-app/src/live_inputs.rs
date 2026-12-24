@@ -12,9 +12,10 @@ use crate::format::device_name;
 use crate::i18n::t;
 use crate::widgets::Status;
 
-/// How a patched input is doing, with what it is `on` where that says more: not of one that is missing or failed, whose
-/// reason names it.
-pub fn state_text(state: &InputState, on: Vec<String>) -> (Status, String) {
+/// How an input patched to `patch` is doing, with what it is `on` where that says more: not of one that is missing or
+/// failed, whose reason names it. A program that plays nothing is no warning: it may be started only with its cue.
+pub fn state_text(patch: &InputPatch, state: &InputState, on: Vec<String>) -> (Status, String) {
+    let of_program = matches!(patch.source, InputSource::Program { .. });
     let (status, text) = match &state.status {
         InputStatus::NotFound(reason) => {
             return (Status::Error, t!("inputs.not_found", reason = detail_text(reason)));
@@ -24,11 +25,14 @@ pub fn state_text(state: &InputState, on: Vec<String>) -> (Status, String) {
         }
         InputStatus::Opening => (Status::Off, t!("inputs.opening")),
         InputStatus::Running => (Status::Running, t!("device.running")),
+        InputStatus::Silent if of_program => {
+            (Status::Off, format!("{} · {}", t!("device.running"), t!("input.no_signal")))
+        }
         InputStatus::Silent => (Status::Warning, t!("inputs.silent")),
     };
     let mut parts = vec![text];
     parts.extend(on);
-    let drops = state.xruns > 0 && status != Status::Off;
+    let drops = state.xruns > 0 && state.status != InputStatus::Opening;
     if drops {
         parts.push(t!("inputs.dropouts", count = state.xruns));
     }

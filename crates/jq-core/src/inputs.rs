@@ -410,6 +410,12 @@ impl Inputs {
         }
     }
 
+    /// Whether the input is another program.
+    pub(crate) fn is_program(&self, input: &str, settings: &InputPatches) -> bool {
+        let patch = self.patches(settings).get(input);
+        patch.is_some_and(|patch| matches!(patch.source, InputSource::Program { .. }))
+    }
+
     /// [`Inputs::device_problem`], and what the show says of it.
     pub(crate) fn problem(&self, show: &Show, input: &str, settings: &InputPatches) -> Option<InputProblem> {
         if show.input(input).is_none() {

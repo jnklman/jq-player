@@ -103,7 +103,7 @@ fn input_group(
             // Not taken in yet: the show thread opens what the cues use.
             let opening = InputState::default();
             let state = store.read(cx).state.inputs.get(&input.id).unwrap_or(&opening);
-            let (status, said) = state_text(state, on);
+            let (status, said) = state_text(patch, state, on);
             status_line("live-input-state", status, said).test_support().into_any_element()
         }
     });

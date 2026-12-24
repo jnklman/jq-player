@@ -255,11 +255,11 @@
   has the devices hands in a reader for each new route id (`connect_input`) and says how the input is doing
   (`set_input_status`). A new source or engine is a new route, a gain is not. A cue whose input is missing runs in
   silence and joins in when it comes; the input is read at the GO, so another one chosen meanwhile is heard from the next.
-  What is wrong with an input is an `InputProblem`, for notices and `CueInfo` alike. A library preset never names an input
-  (`Cue::change_live` clears it, `in_place_of` in jq-library keeps the cue's own); a cue made from one gets
-  `Show::only_input`, as a new one does. For the settings there is more in
-  `RuntimeState.inputs` (`InputState`: status, device, dropouts), which never goes to the web remote. The names of devices
-  that are not there are `LocalSettings.input_names`, per show and set only by the backend.
+  What is wrong with an input is an `InputProblem`, for notices and `CueInfo` alike (but a silent program is none in
+  `CueInfo`). A library preset never names an input (`Cue::change_live` clears it, `in_place_of` in jq-library keeps the
+  cue's own); a cue made from one gets `Show::only_input`, as a new one does. For the settings there is more in
+  `RuntimeState.inputs` (`InputState`: status, device, dropouts), which never goes to the web remote. The names of
+  devices that are not there are `LocalSettings.input_names`, per show and set only by the backend.
   The list has a dialog of its own (jq-app's `dialogs/inputs.rs`, `EditOp::SetInputs`), which shares its rows with that of
   the busses (`Named` in `dialogs/named.rs`). Settings › Inputs (`dialogs/settings/inputs/`) only patches: its rows follow
   the show (`follow_show`), and the patches are part of the settings' draft, tried by `Request::HearInputs` while they

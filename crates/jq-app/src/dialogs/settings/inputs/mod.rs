@@ -521,11 +521,11 @@ fn store_state<'a>(this: &SettingsDialog, id: &str, cx: &'a App) -> Option<&'a L
 
 /// The line with the state of an input; none while it is not patched or not taken in (the tab is only searched).
 fn state_line(this: &SettingsDialog, id: &str, index: usize, cx: &App) -> Option<AnyElement> {
-    let patched = this.draft.inputs.contains_key(id);
+    let patch = this.draft.inputs.get(id)?;
     let tried = this.tried.inputs.as_ref().is_some_and(|tried| tried.contains_key(id));
     let known = store_state(this, id, cx);
-    let state = known.cloned().or_else(|| tried.then(LiveInput::default)).filter(|_| patched)?;
-    let (status, said) = state_text(&state, running_on(&state));
+    let state = known.cloned().or_else(|| tried.then(LiveInput::default))?;
+    let (status, said) = state_text(patch, &state, running_on(&state));
     let detail =
         state.device.map(|info| device_detail(&info.device_detail)).filter(|detail| !detail.is_empty());
     let line = status_line(("input-state", index), status, said)

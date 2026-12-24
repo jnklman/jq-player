@@ -409,7 +409,7 @@ fn a_program_is_patched_and_tried(cx: &mut TestAppContext) {
     // It does not run: that is said, and it stays chosen.
     let reason = Detail::AudioProgramNotRunning { name: "PLAYER".into() };
     let gone = state(InputStatus::NotFound(reason), 0);
-    let text = state_text(&gone, Vec::new()).1;
+    let text = state_text(&patched, &gone, Vec::new()).1;
     window
         .update(cx, |dialog, _, cx| {
             dialog.store.update(cx, |store, cx| {
@@ -440,10 +440,12 @@ fn state(status: InputStatus, xruns: u32) -> LiveInput {
 
 #[test]
 fn the_state_says_what_runs_and_what_is_wrong() {
-    let said = |status, xruns| {
+    let said_of = |patch: &InputPatch, status, xruns| {
         let state = state(status, xruns);
-        state_text(&state, running_on(&state))
+        state_text(patch, &state, running_on(&state))
     };
+    let desk = on_device("desk", &[1]);
+    let said = |status, xruns| said_of(&desk, status, xruns);
     let on = format!("Desk · 44100 Hz · {}", t!("header.channels", count = 2));
     assert_eq!(said(InputStatus::Opening, 0), (Status::Off, t!("inputs.opening")));
     assert_eq!(said(InputStatus::Running, 0), (Status::Running, format!("{} · {on}", t!("device.running"))));
@@ -451,6 +453,12 @@ fn the_state_says_what_runs_and_what_is_wrong() {
     assert_eq!(status, Status::Warning);
     assert!(text.ends_with(&t!("inputs.dropouts", count = 3)));
     assert_eq!(said(InputStatus::Silent, 0), (Status::Warning, format!("{} · {on}", t!("inputs.silent"))));
+    // A program that plays nothing just now is as it should be.
+    let source = InputSource::Program { name: "player.exe".into(), take_over: false };
+    let program = InputPatch::new(source);
+    let waits = format!("{} · {} · {on}", t!("device.running"), t!("input.no_signal"));
+    assert_eq!(said_of(&program, InputStatus::Silent, 0), (Status::Off, waits));
+    assert_eq!(said_of(&program, InputStatus::Silent, 2).0, Status::Warning, "dropouts are one");
     let gone = Detail::AudioInputNotFound { name: "Desk".into() };
     let (status, text) = said(InputStatus::NotFound(gone.clone()), 0);
     assert_eq!((status, text), (Status::Error, t!("inputs.not_found", reason = detail_text(&gone))));
@@ -468,7 +476,7 @@ fn the_state_of_each_input_shows(cx: &mut TestAppContext) {
     assert!(!found(window, ("input-state", 1usize), cx), "not patched");
     assert!(!found(window, "settings-problem-inputs", cx));
     let failed = state(InputStatus::Failed(Detail::AudioInputDenied), 0);
-    let text = state_text(&failed, Vec::new()).1;
+    let text = state_text(&on_device("desk", &[1]), &failed, Vec::new()).1;
     window
         .update(cx, |dialog, _, cx| {
             dialog.store.update(cx, |store, cx| {
