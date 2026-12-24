@@ -1,7 +1,7 @@
-//! What a cue with media does to the other running cues when it starts (exclusive, ducking), or the show's exclusive
-//! mode for that: the choice for every edited cue, and for one cue with an effect its fade, scope and (ducking) reduction
-//! and mode: static or level-controlled. The latter has settings of its own in place of the fade ([`DuckKey`]), with the
-//! threshold under a meter of the sidechain level ([`KeyMeter`]).
+//! What a cue that sounds does to the other running cues when it starts (exclusive, ducking), or the show's exclusive
+//! mode for that: the choice for every edited cue, and for one cue with an effect its scope, (ducking) reduction and mode,
+//! static or level-controlled, and last its fade. A level-controlled one has settings of its own in place of the fade
+//! ([`DuckKey`]), with the threshold under a meter of the sidechain level ([`KeyMeter`]).
 
 use std::ops::RangeInclusive;
 
@@ -23,7 +23,7 @@ use crate::options::others_choices;
 use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{
-    Choice, NumberSpec, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, select_or,
+    Choice, NumberSpec, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, hint, select_or,
     toggle_group_with,
 };
 
@@ -143,22 +143,6 @@ pub fn others_group(
         },
         mirror: None,
     };
-    let mut curve = Some(curve);
-    if key.is_none() {
-        let fade_label: SharedString = t!("type.fade").into();
-        let fade = number_field("number-others-fade", fade_label.clone(), window, cx);
-        fade.update(cx, |field, cx| {
-            field.on_change(set(|others, fade| others.fade = fade));
-            let spec = NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: false };
-            field.configure(spec, Some("s".into()), SharedString::default(), window, cx);
-            field.show(Some(others.fade), rows.locked, window, cx);
-        });
-        let row = FieldRow::new(fade_label).sub().own(true).child(div().w(space(28.0)).child(fade));
-        group = group.row(match curve.take() {
-            Some(curve) => row.beside(curve.button(edit, rows, cx)),
-            None => row,
-        });
-    }
     let scopes = vec![
         Toggle { value: OthersScope::All, label: t!("options.others_scope.all").into() },
         Toggle { value: OthersScope::Bus, label: t!("options.others_scope.bus").into() },
@@ -200,18 +184,29 @@ pub fn others_group(
         group = group.row(FieldRow::new(duck_label).sub().own(true).child(div().w(space(28.0)).child(duck)));
         group = group.row(mode_row(others.key.is_some(), rows, window, cx));
     }
-    if let (Some(key), Some(cue)) = (key, edit.single()) {
-        if let Some(curve) = curve.take() {
-            let button = curve.button(edit, rows, cx);
-            group =
-                group.row(FieldRow::new(t!("field.curve")).sub().own(true).child(div().flex().child(button)));
+    let curve = curve.button(edit, rows, cx);
+    match (key, edit.single()) {
+        (Some(key), Some(cue)) => {
+            let curve = FieldRow::new(t!("field.curve")).sub().own(true).child(div().flex().child(curve));
+            group.rows(key_rows(cue, key, curve, rows, store, window, cx))
         }
-        group = group.rows(key_rows(cue, key, rows, store, window, cx));
+        _ => {
+            let fade_label: SharedString = t!("type.fade").into();
+            let fade = number_field("number-others-fade", fade_label.clone(), window, cx);
+            fade.update(cx, |field, cx| {
+                field.on_change(set(|others, fade| others.fade = fade));
+                let spec =
+                    NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: false };
+                field.configure(spec, Some("s".into()), SharedString::default(), window, cx);
+                field.show(Some(others.fade), rows.locked, window, cx);
+            });
+            let row = FieldRow::new(fade_label).sub().own(true).child(div().w(space(28.0)).child(fade));
+            group.row(row.beside(curve))
+        }
     }
-    group
 }
 
-/// The choice between a static duck and a level-controlled one.
+/// The choice between a static duck and a level-controlled one, and what the chosen one does.
 fn mode_row(level: bool, rows: &Rows, window: &mut Window, cx: &mut App) -> FieldRow {
     let label: SharedString = t!("others_group.mode").into();
     let modes = vec![
@@ -233,16 +228,16 @@ fn mode_row(level: bool, rows: &Rows, window: &mut Window, cx: &mut App) -> Fiel
     };
     let toggles = toggle_group_with("toggle-others-mode", modes, Some(level), look, on_change, window, cx)
         .aria_label(label.clone());
-    let tip: SharedString = t!("others_group.mode_tip").into();
-    let control = div().id("others-mode-tip").flex().child(toggles).with_tip(Tip::new(tip));
-    FieldRow::new(label).sub().own(true).child(control)
+    let about = if level { t!("others_group.mode_level_hint") } else { t!("others_group.mode_static_hint") };
+    FieldRow::new(label).sub().own(true).child(div().flex().child(toggles)).child(hint(about))
 }
 
-/// The settings of a level-controlled duck: the threshold with its meter, the times, and last what is rarely
+/// The settings of a level-controlled duck: the threshold with its meter, the times with their `curve`, and last what is rarely
 /// changed, the hysteresis and the low cut.
 fn key_rows(
     cue: &Cue,
     key: DuckKey,
+    curve: FieldRow,
     rows: &Rows,
     store: &Entity<Store>,
     window: &mut Window,
@@ -262,6 +257,7 @@ fn key_rows(
         let spec = (DuckKey::TIME_RANGE, "s", 0.1);
         found.push(key_row(name, label, tip, value, spec, write, rows, window, cx));
     }
+    found.push(curve);
     let hysteresis = (DuckKey::HYSTERESIS_RANGE, "dB", 1.0);
     found.push(key_row(
         "hysteresis",

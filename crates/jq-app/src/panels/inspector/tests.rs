@@ -995,7 +995,7 @@ fn a_playlist_item_opens_its_waveform(cx: &mut TestAppContext) {
     assert_eq!(opened.get(), Some((id, 0)));
 }
 
-/// One cue that ducks the others: its fade, scope and reduction.
+/// One cue that ducks the others: its scope, reduction, mode and fade.
 #[gpui_kit::test]
 fn a_cue_of_its_own_on_start_shows_its_settings(cx: &mut TestAppContext) {
     let mut cue = sound("1", "Rain", "main");
@@ -1008,7 +1008,9 @@ fn a_cue_of_its_own_on_start_shows_its_settings(cx: &mut TestAppContext) {
         assert!(window.try_find("select-others").is_some());
         assert!(window.within("toggle-others-scope").try_find(("toggle", 1usize)).is_some());
         assert!(window.try_find(row(t!("others_group.duck"))).is_some());
-        assert!(window.try_find(row(t!("type.fade"))).is_some());
+        let order = [t!("showmenu.scope"), t!("others_group.duck"), t!("others_group.mode"), t!("type.fade")]
+            .map(|label| window.find(row(label)).bounds().origin.y);
+        assert!(order.is_sorted(), "what the mode decides comes after it: {order:?}");
     })
     .unwrap();
 }

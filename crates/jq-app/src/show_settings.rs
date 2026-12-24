@@ -142,7 +142,7 @@ impl SettingsFields {
         field(which.label(), input.clone())
     }
 
-    /// Exclusive mode, with its fade, curve and scope while it is on.
+    /// Exclusive mode, with its scope, fade and curve while it is on.
     pub fn cue_start<V: SettingsOwner>(
         &self,
         settings: &ShowPreset,
@@ -184,7 +184,7 @@ impl SettingsFields {
         section.child(hint(t!("showmenu.exclusive_hint")).mt(space(-1.0)))
     }
 
-    /// The fade, curve and scope of exclusive mode.
+    /// The scope, fade and curve of exclusive mode.
     fn exclusive_fields<V: SettingsOwner>(
         &self,
         settings: &ShowPreset,
@@ -234,9 +234,9 @@ impl SettingsFields {
             .grid()
             .grid_cols(2)
             .gap(space(2.0))
+            .child(field(t!("showmenu.scope"), scope).col_span(2))
             .child(self.number(Number::Fade))
             .child(field(t!("curve.others"), div().flex().child(curve)))
-            .child(field(t!("showmenu.scope"), scope).col_span(2))
     }
 
     /// How cue numbers read.

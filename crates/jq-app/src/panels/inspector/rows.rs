@@ -359,7 +359,9 @@ pub fn groups(groups: Vec<FieldGroup>, rows: &Rows, cx: &App) -> Vec<AnyElement>
 /// A label followed by the mark of a field a linked cue keeps for itself: a 12 px mark in `dim` with its tooltip; only
 /// while the cue is linked.
 pub fn own_mark(label: SharedString, linked: bool) -> impl IntoElement {
-    div().flex().items_center().gap(space(1.0)).child(label.clone()).when(linked, |this| {
+    // (Free to shrink, or a long label would not wrap in its column.)
+    let text = div().min_w_0().child(label.clone());
+    div().flex().items_center().gap(space(1.0)).child(text).when(linked, |this| {
         this.child(
             div()
                 .id(ElementId::Name(format!("own-mark-{label}").into()))
