@@ -5,7 +5,7 @@
 //! supervisor's attempts look for it each second. This program is never captured: its output would come back in.
 //!
 //! **Windows** (`windows.rs`) captures a process with all it has started. A name may stand for many processes (a browser
-//! has one for each page and one that plays): the topmost of that name is taken ([`ProgramSource`], `processes.rs`), and
+//! has one for each page and one that plays): the topmost of that name is taken (`ProgramSource`, `processes.rs`), and
 //! of several the one that has run the longest, until that ends. The process itself is watched then, nothing is listed.
 //! The program that has started this one is not captured either, as this one would be with it.
 //!
