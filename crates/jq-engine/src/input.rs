@@ -454,7 +454,7 @@ impl Slot {
         if let Some(source) = self.source.as_mut() {
             source.drop_frames(old);
         }
-        self.state = State::Live;
+        (self.state, self.silent_for) = (State::Live, 0);
         self.blend = Ramp::constant(0.0);
         self.blend.start(1.0, self.blend_frames, Curve::LINEAR);
         self.clock.rejoin();

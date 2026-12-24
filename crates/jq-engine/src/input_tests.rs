@@ -298,6 +298,14 @@ fn an_input_that_never_comes_is_told_after_half_a_second() {
     assert_eq!(news(&mut ctl), []);
     run(&mut mix, &mut input, 48_000, 100);
     assert_eq!(news(&mut ctl), [false]);
+    // It comes after all, however long that took, and once more after as long a gap.
+    for told in [&[true][..], &[false, true]] {
+        input.late = vec![0.0];
+        run(&mut mix, &mut input, 48_000, 480);
+        assert_eq!(news(&mut ctl), told);
+        input.late = vec![1e12];
+        run(&mut mix, &mut input, 48_000, 480);
+    }
 }
 
 #[test]
