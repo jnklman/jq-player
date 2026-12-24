@@ -123,8 +123,8 @@ pub fn to_device(
     InputPatch { source, gain_db }
 }
 
-/// The channels as mono or stereo, near those they were: a pair begins at an odd channel and is within the `count` the
-/// device has.
+/// The channels as mono or stereo, near those they were: a new pair begins at an odd channel and is within the `count`
+/// the device has. Each side can be set to any channel then.
 pub fn as_stereo(channels: &[u16], stereo: bool, count: Option<u16>) -> Vec<u16> {
     let first = channels.first().copied().unwrap_or(1).max(1);
     match (stereo, channels.len()) {
@@ -138,26 +138,17 @@ pub fn as_stereo(channels: &[u16], stereo: bool, count: Option<u16>) -> Vec<u16>
     }
 }
 
-/// The channels to choose from, single ones or pairs, of a device with `count`; those chosen stay, marked if the device
-/// lacks them.
-pub fn channel_choices(channels: &[u16], count: Option<u16>) -> Vec<Choice<Vec<u16>>> {
-    let last = count.unwrap_or(UNKNOWN_CHANNELS);
-    let choices = if channels.len() == 2 {
-        (1..last).step_by(2).map(|left| vec![left, left + 1]).collect::<Vec<_>>()
+/// The channels to choose from for one side, of a device with `count`; the one chosen stays, marked if the device lacks
+/// it.
+pub fn channel_choices(channel: u16, count: Option<u16>) -> Vec<Choice<u16>> {
+    let label = |channel: u16| source_channels(&[channel]);
+    let choices = (1..=count.unwrap_or(UNKNOWN_CHANNELS)).map(|channel| Choice::new(channel, label(channel)));
+    let own = if count.is_some_and(|count| channel > count) {
+        format!("{} ({})", label(channel), t!("routing.is_missing"))
     } else {
-        (1..=last).map(|channel| vec![channel]).collect()
+        label(channel)
     };
-    let choices = choices
-        .into_iter()
-        .map(|channels| Choice::new(channels.clone(), source_channels(&channels)))
-        .collect();
-    let lacks = count.is_some_and(|count| channels.iter().any(|channel| *channel > count));
-    let own = if lacks {
-        format!("{} ({})", source_channels(channels), t!("routing.is_missing"))
-    } else {
-        source_channels(channels)
-    };
-    with_missing(choices, Some(&channels.to_vec()), own)
+    with_missing(choices.collect(), Some(&channel), own)
 }
 
 #[cfg(test)]
@@ -181,17 +172,12 @@ mod tests {
 
     #[test]
     fn the_channels_are_those_of_the_device() {
-        assert_eq!(channel_choices(&[1], Some(64)).len(), 64);
-        let pairs: Vec<_> =
-            channel_choices(&[1, 2], Some(5)).into_iter().map(|choice| choice.value).collect();
-        assert_eq!(pairs, [vec![1, 2], vec![3, 4]]);
-        // A pair across two others is kept, channels the device lacks are marked.
-        let across = channel_choices(&[2, 3], Some(4));
-        assert_eq!(labels(&across).last(), Some(&t!("routing.pair", first = 2, second = 3).as_str()));
-        let gone = channel_choices(&[9], Some(2));
+        assert_eq!(channel_choices(1, Some(64)).len(), 64);
+        // One the device lacks is marked.
+        let gone = channel_choices(9, Some(2));
         assert_eq!(gone.len(), 3);
         assert!(gone[2].label.contains(&t!("routing.is_missing")));
-        assert_eq!(channel_choices(&[40], None).last().map(|choice| choice.value.clone()), Some(vec![40]));
+        assert_eq!(channel_choices(40, None).last().map(|choice| choice.value), Some(40));
     }
 
     #[test]
@@ -199,7 +185,7 @@ mod tests {
         assert_eq!(as_stereo(&[4], true, Some(8)), [3, 4]);
         assert_eq!(as_stereo(&[5], true, None), [5, 6]);
         assert_eq!(as_stereo(&[5], true, Some(5)), [3, 4], "the last pair there is");
-        assert_eq!(as_stereo(&[2, 3], true, Some(4)), [2, 3]);
+        assert_eq!(as_stereo(&[3, 2], true, Some(4)), [3, 2]);
         assert_eq!(as_stereo(&[3, 4], false, Some(4)), [3]);
     }
 

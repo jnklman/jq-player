@@ -16,7 +16,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, SharedString, Subscription, TestSupportExt, Window, div,
-    px,
+    px, rgb,
 };
 use jq_backend::session::InputState as LiveInput;
 use jq_core::{InputPatch, InputPatches, InputSource, MeterOf};
@@ -34,7 +34,7 @@ use crate::format::{db, device_detail};
 use crate::i18n::t;
 use crate::live_inputs::{running_on, state_text};
 use crate::meters::{METER_WIDTH, MeterView};
-use crate::theme::{radius, space};
+use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     Button, Choice, NumberSpec, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, field, ghost, hint,
     icon, outline, outline_content, select, status_line, text_input, toggle_group_with, with_missing,
@@ -551,7 +551,7 @@ fn channel_fields(
     Some(div().flex().flex_wrap().gap(space(3.0)).children(channels).child(gain).into_any_element())
 }
 
-/// Mono or stereo, and the channel or pair.
+/// Mono or stereo, and the channel or, for stereo, that of each side with a button that swaps them.
 fn channel_controls(
     id: &str,
     index: usize,
@@ -582,24 +582,50 @@ fn channel_controls(
         cx,
     )
     .aria_label(SharedString::from(t!("inputs.format_of", input = name)));
-    let (this, of) = (cx.weak_entity(), id.to_owned());
-    let select = select(
-        ("input-channels", index),
-        channel_choices(&channels, count),
-        &channels,
-        false,
-        t!("inputs.channels_of", input = name),
-        move |channels, _, cx| {
+    // A select for the side `side` of the channels.
+    let side = |key: &'static str, side: usize, label: String, cx: &mut Context<SettingsDialog>| {
+        let channel = channels.get(side).copied().unwrap_or(1);
+        let (this, of, before) = (cx.weak_entity(), id.to_owned(), channels.clone());
+        let choices = channel_choices(channel, count);
+        select((key, index), choices, &channel, false, label, move |channel, _, cx| {
+            let mut channels = before.clone();
+            if let Some(at) = channels.get_mut(side) {
+                *at = channel;
+            }
             let _ = this.update(cx, |this, cx| set_channels(this, &of, channels, cx));
-        },
-    );
+        })
+    };
+    let picks = if stereo {
+        let letter = |text: String| {
+            div().flex_none().text(text::arbitrary(13.0)).text_color(rgb(color::FG_2)).child(text)
+        };
+        let left = side("input-left", 0, t!("inputs.left_of", input = name), cx);
+        let right = side("input-right", 1, t!("inputs.right_of", input = name), cx);
+        let (of, swapped) = (id.to_owned(), channels.iter().rev().copied().collect::<Vec<_>>());
+        let swap = tool(("input-swap", index), Icon::ArrowsLeftRight, 16.0, true, t!("inputs.swap"))
+            .on_click(cx.listener(move |this, _, _, cx| set_channels(this, &of, swapped.clone(), cx)));
+        div()
+            .flex()
+            .items_center()
+            .gap(space(1.5))
+            .child(letter(t!("inputs.left")))
+            .child(div().flex_1().min_w_0().child(left))
+            .child(swap)
+            .child(letter(t!("inputs.right")))
+            .child(div().flex_1().min_w_0().child(right))
+    } else {
+        let one = side("input-channels", 0, t!("inputs.channels_of", input = name), cx);
+        div().child(one)
+    };
     let controls = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(space(2.0))
         .child(div().flex_none().child(format))
-        .child(div().w(space(36.0)).child(select));
-    field(t!("device.channels"), controls).flex_none().into_any_element()
+        // As wide for one channel as for two, so nothing moves when that changes.
+        .child(picks.w(space(70.0)).max_w_full());
+    field(t!("device.channels"), controls).flex_none().max_w_full().into_any_element()
 }
 
 /// The line with the state of an input; none while it is not patched or not taken in (the tab is only searched).

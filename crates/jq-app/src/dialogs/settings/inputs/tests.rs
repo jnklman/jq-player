@@ -517,6 +517,30 @@ fn the_rows_fit_a_narrow_dialog(cx: &mut TestAppContext) {
     }
 }
 
+/// Stereo takes any channel for each side, and swaps them; it is tried at once.
+#[gpui_kit::test]
+fn stereo_has_a_channel_for_each_side(cx: &mut TestAppContext) {
+    let mut view = view();
+    view.settings.inputs.insert("mic".into(), on_device("desk", &[2, 5]));
+    let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 8)], cx);
+    cx.simulate_window_resize(window.into(), gpui_kit::size(px(640.0), px(800.0)));
+    draw(window, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.within(("input-row", 0usize));
+        let meter = row.find("meter").bounds();
+        for id in ["input-left", "input-right"] {
+            assert!(window.find((id, 0usize)).bounds().right() <= meter.left(), "{id}");
+        }
+        assert!(window.try_find(("input-channels", 0usize)).is_none());
+        window.click(("input-swap", 0usize), cx);
+    })
+    .unwrap();
+    let swapped = window.read_with(cx, |dialog, _| dialog.draft.inputs["mic"].clone()).unwrap();
+    assert_eq!(swapped, on_device("desk", &[5, 2]));
+}
+
 /// The rows' names follow the language, and every control of a row has one of its own.
 #[gpui_kit::test]
 fn the_rows_follow_the_language(cx: &mut TestAppContext) {
