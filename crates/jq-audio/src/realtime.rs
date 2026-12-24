@@ -24,10 +24,14 @@ pub(crate) fn join_pro_audio() {
 
 #[cfg(windows)]
 mod imp {
+    use std::cell::RefCell;
+
+    use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::System::Threading::{
-        AVRT_PRIORITY_HIGH, AvSetMmThreadCharacteristicsW, AvSetMmThreadPriority, GetCurrentProcess,
-        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
+        AVRT_PRIORITY_HIGH, AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
+        AvSetMmThreadPriority, GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling,
+        SetProcessInformation,
     };
     use windows_sys::w;
 
@@ -51,16 +55,57 @@ mod imp {
         }
     }
 
+    /// A thread's registration. It would end with the thread, but its handle
+    /// stays open in the process unless it is reverted.
+    struct Registration(HANDLE);
+
+    impl Drop for Registration {
+        fn drop(&mut self) {
+            // SAFETY: from a successful `AvSetMmThreadCharacteristicsW` on
+            // this thread, whose `REGISTRATION` this is.
+            unsafe { AvRevertMmThreadCharacteristics(self.0) };
+        }
+    }
+
+    thread_local! {
+        /// Dropped as the thread ends (when the stream is torn down).
+        static REGISTRATION: RefCell<Option<Registration>> = const { RefCell::new(None) };
+    }
+
     pub(super) fn join_pro_audio() {
         let mut task_index = 0u32;
         // SAFETY: a static, NUL-terminated wide string and a valid out
-        // pointer. The registration ends with the thread (when cpal tears the
-        // stream down), so the handle is not reverted.
-        unsafe {
-            let handle = AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index);
-            if !handle.is_null() {
-                AvSetMmThreadPriority(handle, AVRT_PRIORITY_HIGH);
-            }
+        // pointer.
+        let handle = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) };
+        if handle.is_null() {
+            return;
+        }
+        // SAFETY: the handle was just made.
+        unsafe { AvSetMmThreadPriority(handle, AVRT_PRIORITY_HIGH) };
+        let _ = REGISTRATION.try_with(|own| own.replace(Some(Registration(handle))));
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use windows_sys::Win32::System::Threading::GetProcessHandleCount;
+
+        use super::*;
+
+        #[test]
+        fn threads_leave_no_handle_behind() {
+            let handles = || {
+                let mut count = 0;
+                // SAFETY: the pseudo handle of this process and a valid out
+                // pointer.
+                unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
+                count
+            };
+            let join = || std::thread::spawn(super::super::join_pro_audio).join().unwrap();
+            join();
+            let before = handles();
+            (0..500).for_each(|_| join());
+            // (Other tests open some of their own meanwhile.)
+            assert!(handles() < before + 250, "{before} handles before, {} now", handles());
         }
     }
 }
