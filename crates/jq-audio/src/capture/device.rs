@@ -132,8 +132,12 @@ fn default_id(host: &Host) -> Option<String> {
 }
 
 /// The default input. WASAPI's is the device it is now, for the reason given at the outputs' `default_device`; the
-/// supervisor follows the default itself.
+/// supervisor follows the default itself. PipeWire's is there for cpal even if no source is.
 fn default_input(host: &Host) -> Result<Device, AudioError> {
+    #[cfg(target_os = "linux")]
+    if host.id().name() == "PipeWire" && crate::pipewire_default::graph().has_no_source() {
+        return Err(AudioError::NoDefaultInput);
+    }
     let default = host.default_input_device().ok_or(AudioError::NoDefaultInput)?;
     if host.id().name() == "WASAPI" {
         let id = device_id(&default);

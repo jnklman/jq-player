@@ -25,6 +25,15 @@ pub struct Graph {
     pub source: Option<String>,
     /// All audio sources.
     pub sources: Vec<String>,
+    /// A session manager runs and has told all of its defaults, so one that is `None` is not there.
+    pub told: bool,
+}
+
+impl Graph {
+    /// Whether there is surely no default source, not even a sink's monitor.
+    pub fn has_no_source(&self) -> bool {
+        self.told && self.source.is_none()
+    }
 }
 
 /// Keeps libpipewire ready, which counts the calls; balanced like cpal's own guard.
@@ -100,10 +109,11 @@ fn query() -> Option<Graph> {
     // the second its properties.
     let pending = Rc::new(Cell::new(Some(core.sync(0).ok()?)));
     let rounds = Rc::new(Cell::new(0));
+    let has_answered = Rc::new(Cell::new(false));
     let _core_listener = core
         .add_listener_local()
         .done({
-            let (core, mainloop) = (core.clone(), mainloop.clone());
+            let (core, mainloop, has_answered) = (core.clone(), mainloop.clone(), has_answered.clone());
             move |id, seq| {
                 if id != PW_ID_CORE || pending.get() != Some(seq) {
                     return;
@@ -112,6 +122,7 @@ fn query() -> Option<Graph> {
                 if rounds.get() == 1 {
                     pending.set(core.sync(0).ok());
                 }
+                has_answered.set(rounds.get() > 1);
                 if rounds.get() > 1 || pending.get().is_none() {
                     mainloop.quit();
                 }
@@ -124,7 +135,8 @@ fn query() -> Option<Graph> {
     });
     timer.update_timer(Some(TIMEOUT), None).into_result().ok()?;
     mainloop.run();
-    let graph = graph.take();
+    let mut graph = graph.take();
+    graph.told = has_answered.get() && bound.borrow().is_some();
     Some(graph)
 }
 
@@ -143,7 +155,19 @@ pub fn node_name(value: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_source, node_name};
+    use super::{Graph, is_source, node_name};
+
+    #[test]
+    fn no_source_is_only_believed_of_a_session_manager_that_has_told_all() {
+        let graph = |source: Option<&str>, told| Graph {
+            source: source.map(str::to_owned),
+            told,
+            ..Graph::default()
+        };
+        assert!(graph(None, true).has_no_source());
+        assert!(!graph(None, false).has_no_source());
+        assert!(!graph(Some("alsa_input.usb-X"), true).has_no_source());
+    }
 
     #[test]
     fn sources_are_told_from_streams() {
