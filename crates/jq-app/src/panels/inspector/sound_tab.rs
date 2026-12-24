@@ -1,4 +1,5 @@
-//! The "Sound" tab of sound and playlist cues: level and pan, normalization, rate and pitch. One cue gets sliders that
+//! The "Sound" tab of sound, live and playlist cues: level and pan and, of cues that play files, normalization, rate and
+//! pitch. One cue gets sliders that
 //! running cues follow while dragged; several cues get number fields.
 
 use gpui_kit::prelude::*;
@@ -18,22 +19,40 @@ use crate::model::CueInfo;
 use crate::store::Store;
 use crate::widgets::{NumberSpec, SliderField, SliderSpec, hint};
 
-/// Level, pan and speed of a sound or playlist cue.
-fn audio(cue: &Cue) -> Option<(f64, f64, Speed)> {
+/// Level and pan of a cue that sounds.
+fn level_pan(cue: &Cue) -> Option<(f64, f64)> {
     match &cue.kind {
-        CueKind::Sound(sound) => Some((sound.volume_db, sound.pan, sound.speed)),
-        CueKind::Playlist(playlist) => Some((playlist.volume_db, playlist.pan, playlist.speed)),
+        CueKind::Sound(sound) => Some((sound.volume_db, sound.pan)),
+        CueKind::Live(live) => Some((live.volume_db, live.pan)),
+        CueKind::Playlist(playlist) => Some((playlist.volume_db, playlist.pan)),
         _ => None,
     }
 }
 
-/// Writes into the level, pan and speed of a sound or playlist cue.
-fn audio_patch(change: impl Fn(&mut f64, &mut f64, &mut Speed) + 'static) -> Patch {
+/// Writes into the level and pan of a cue that sounds.
+fn level_pan_patch(change: impl Fn(&mut f64, &mut f64) + 'static) -> Patch {
     patch(move |cue| match &mut cue.kind {
-        CueKind::Sound(sound) => change(&mut sound.volume_db, &mut sound.pan, &mut sound.speed),
-        CueKind::Playlist(playlist) => {
-            change(&mut playlist.volume_db, &mut playlist.pan, &mut playlist.speed)
-        }
+        CueKind::Sound(sound) => change(&mut sound.volume_db, &mut sound.pan),
+        CueKind::Live(live) => change(&mut live.volume_db, &mut live.pan),
+        CueKind::Playlist(playlist) => change(&mut playlist.volume_db, &mut playlist.pan),
+        _ => {}
+    })
+}
+
+/// The speed of a cue that plays files; a live cue has none.
+fn speed_of(cue: &Cue) -> Option<Speed> {
+    match &cue.kind {
+        CueKind::Sound(sound) => Some(sound.speed),
+        CueKind::Playlist(playlist) => Some(playlist.speed),
+        _ => None,
+    }
+}
+
+/// Writes into the speed of a cue that plays files.
+fn speed_patch(change: impl Fn(&mut Speed) + 'static) -> Patch {
+    patch(move |cue| match &mut cue.kind {
+        CueKind::Sound(sound) => change(&mut sound.speed),
+        CueKind::Playlist(playlist) => change(&mut playlist.speed),
         _ => {}
     })
 }
@@ -52,8 +71,11 @@ pub fn sound_tab(
     };
     let limits = show.view.show.level_limits;
     let target = show.view.show.loudness_target;
-    let single = edit.single().filter(|cue| audio(cue).is_some()).cloned();
+    let single = edit.single().filter(|cue| level_pan(cue).is_some()).cloned();
     let mut groups = vec![level_group(edit, rows, single.as_ref(), limits, info, window, cx)];
+    if !edit.cues().iter().all(|cue| speed_of(cue).is_some()) {
+        return groups;
+    }
     if let Some(cue) = &single {
         let group = FieldGroup::new(t!("showmenu.normalization"));
         groups.push(group.row(normalization(cue, info, target, rows, store)));
@@ -73,7 +95,7 @@ fn level_group(
     cx: &mut App,
 ) -> FieldGroup {
     let group = FieldGroup::new(t!("sound_tab.level_pan"));
-    let Some((volume_db, pan, _)) = single.and_then(audio) else {
+    let Some((volume_db, pan)) = single.and_then(level_pan) else {
         let volume = NumberRow {
             unit: Some("dB".into()),
             step: 0.5,
@@ -83,10 +105,10 @@ fn level_group(
         let volume = number_row(
             rows,
             volume,
-            edit.value(|cue| audio(cue).map(|(volume, _, _)| volume)),
+            edit.value(|cue| level_pan(cue).map(|(volume, _)| volume)),
             |cue, volume| {
                 if let Some(volume) = volume {
-                    audio_patch(move |level, _, _| *level = volume)(cue);
+                    level_pan_patch(move |level, _| *level = volume)(cue);
                 }
             },
             window,
@@ -96,10 +118,10 @@ fn level_group(
         let pan = number_row(
             rows,
             pan,
-            edit.value(|cue| audio(cue).map(|(_, pan, _)| pan)),
+            edit.value(|cue| level_pan(cue).map(|(_, pan)| pan)),
             |cue, pan| {
                 if let Some(pan) = pan {
-                    audio_patch(move |_, own, _| *own = pan)(cue);
+                    level_pan_patch(move |_, own| *own = pan)(cue);
                 }
             },
             window,
@@ -112,7 +134,7 @@ fn level_group(
     let slider = level_slider("volume-slider", "volume-slider", label.clone(), limits, window, cx);
     let setter = &rows.setter;
     let level = move |db: f64| if db <= limits.min_db { SILENCE_DB } else { round_fader_db(db) };
-    let write = |volume: f64| audio_patch(move |level, _, _| *level = volume);
+    let write = |volume: f64| level_pan_patch(move |level, _| *level = volume);
     slider.update(cx, |slider, cx| {
         setter.slide(slider, level, write, cx);
         let number =
@@ -151,7 +173,7 @@ fn level_group(
 
     let label: SharedString = t!("control.pan").into();
     let slider = keyed_slider("sound-pan-slider", label.clone(), (-1.0, 1.0, 0.01, 0.0), window, cx);
-    let write = |pan: f64| audio_patch(move |_, own, _| *own = clamp(pan, Some(-1.0), Some(1.0)));
+    let write = |pan: f64| level_pan_patch(move |_, own| *own = clamp(pan, Some(-1.0), Some(1.0)));
     slider.update(cx, |slider, cx| {
         setter.slide(slider, |pan| pan, write, cx);
         slider.format(pan_label);
@@ -183,10 +205,10 @@ fn parts_summary(sound: &jq_show::SoundCue) -> Option<String> {
 /// and the hint while the rate is changed.
 fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, cx: &mut App) -> FieldGroup {
     let setter = &rows.setter;
-    let rate = edit.value(|cue| audio(cue).map(|(_, _, speed)| speed.rate));
-    let transpose = edit.value(|cue| audio(cue).map(|(_, _, speed)| speed.transpose));
-    let write_rate = |rate: f64| audio_patch(move |_, _, speed| speed.rate = rate);
-    let write_transpose = |semitones: f64| audio_patch(move |_, _, speed| speed.transpose = semitones);
+    let rate = edit.value(|cue| speed_of(cue).map(|speed| speed.rate));
+    let transpose = edit.value(|cue| speed_of(cue).map(|speed| speed.transpose));
+    let write_rate = |rate: f64| speed_patch(move |speed| speed.rate = rate);
+    let write_transpose = |semitones: f64| speed_patch(move |speed| speed.transpose = semitones);
 
     let rate_row = match rate.clone().shown().flatten().filter(|_| single) {
         Some(value) => {
@@ -265,7 +287,7 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
             number_row(
                 rows,
                 row,
-                edit.value(|cue| audio(cue).map(|(_, _, speed)| speed.transpose)),
+                edit.value(|cue| speed_of(cue).map(|speed| speed.transpose)),
                 move |cue, semitones| {
                     if let Some(semitones) = semitones {
                         write_transpose(semitones)(cue);
@@ -277,7 +299,7 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
         }
     };
 
-    let preserve = edit.value(|cue| audio(cue).is_some_and(|(_, _, speed)| speed.preserve_pitch));
+    let preserve = edit.value(|cue| speed_of(cue).is_some_and(|speed| speed.preserve_pitch));
     let preserve = switch_row(
         rows,
         "preserve_pitch",
@@ -286,7 +308,7 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
         preserve,
         setter.write(|cue, on: &bool| {
             let on = *on;
-            audio_patch(move |_, _, speed| speed.preserve_pitch = on)(cue);
+            speed_patch(move |speed| speed.preserve_pitch = on)(cue);
         }),
         window,
         cx,

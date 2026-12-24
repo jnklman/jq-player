@@ -19,6 +19,7 @@ session.title.group = Gruppe
 session.title.wait = Warten
 session.title.scene = Szene
 session.title.placeholder = Platzhalter
+session.title.live = Live
 session.title.goto = Gehe zu
 session.control.start = Start
 session.control.pause = Pause

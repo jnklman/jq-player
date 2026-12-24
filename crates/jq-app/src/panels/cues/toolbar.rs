@@ -95,6 +95,7 @@ pub(crate) fn add_groups() -> Vec<(String, Vec<AddEntry>)> {
                 entry("add.sound", Icon::Waveform, Adds::Files(Files::Sounds)),
                 entry("add.placeholder", Icon::FileDashed, Adds::Cue(Add::Placeholder)),
                 entry("add.playlist", Icon::Playlist, Adds::Files(Files::Playlist)),
+                entry("add.live", Icon::Microphone, Adds::Cue(Add::Live)),
             ],
         ),
         (
@@ -571,7 +572,7 @@ mod tests {
     fn add_menu_has_every_entry_of_the_web_ui() {
         let groups = add_groups();
         let counts: Vec<usize> = groups.iter().map(|(_, entries)| entries.len()).collect();
-        assert_eq!(counts, [3, 8, 5, 2, 1]);
+        assert_eq!(counts, [4, 8, 5, 2, 1]);
         let pickers: Vec<&str> = groups
             .iter()
             .flat_map(|(_, entries)| entries)

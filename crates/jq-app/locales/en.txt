@@ -175,6 +175,7 @@ inspector.notice.repeat_blocked = Repeat never takes effect: the cue does not en
 # Status column of the cue list
 status.paused = Paused
 status.loading = loading
+status.no_signal = No signal
 status.loop = Loop
 status.vamp = Vamp
 status.loop_pass = Loop {pass}
@@ -264,6 +265,7 @@ add.external = External
 add.sound = Sound
 add.placeholder = Placeholder (no file)
 add.playlist = Playlist
+add.live = Live input
 add.scene = Scene marker
 add.wait = Wait
 add.group = Group
@@ -956,6 +958,19 @@ exitloop.all = all
 exitloop.then = Then
 exitloop.stop_at_exit = end at the exit
 
+# Inspector: live cues
+live_main.input_group = Live input
+live_main.input = Input
+live_main.no_input = – none –
+live_main.no_inputs = The show has no inputs yet.
+live_main.set_up = Set up inputs …
+live_main.not_patched = Not patched on this computer
+live_main.signal = Signal
+live_main.duration_fades = Duration & fades
+live_main.until_stopped = until stopped
+live_main.fixed = fixed time
+live_main.duration_secs = Duration in seconds
+
 # Inspector: fades, go to, group, frame, tabs
 fade.end_fade = End fade
 fade.fade_before_end = fade out before the end
@@ -1306,8 +1321,8 @@ routing.overlap = A bus uses these channels too – the preview would be heard i
 
 # Settings: inputs
 inputs.title = Inputs of the show
-inputs.open_hint = The names are saved with the show, the patch only on this computer. Inputs used by the show stay open so that GO starts at once; your system may show the microphone as in use.
-inputs.none = The show has no inputs. Live cues play an input: a microphone or a line input.
+inputs.open_hint = The names belong to the show, the patch to this computer. Inputs in use stay open so that GO starts at once; the microphone then counts as active.
+inputs.none = No inputs yet. Live cues play microphones and line inputs.
 inputs.keywords = input patch microphone mic line in live channel gain mono stereo device interface meter Eingang Mikrofon Kanal Gerät Pegel
 inputs.add = + Input
 inputs.name_numbered = Input {number}
@@ -1319,7 +1334,7 @@ inputs.source_of = {input}: source
 inputs.not_patched = not patched
 inputs.audio_devices = Audio devices
 inputs.host_of = {input}: audio host
-inputs.asio_hint = ASIO: only the inputs of the driver used for the audio output are available.
+inputs.asio_hint = ASIO: only inputs of the audio output's driver.
 inputs.format_of = {input}: mono or stereo
 inputs.channels_of = {input}: channels
 inputs.gain = Gain

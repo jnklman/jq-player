@@ -175,6 +175,7 @@ inspector.notice.repeat_blocked = Repeat wirkt nie: der Cue endet nicht von selb
 # Status column of the cue list
 status.paused = Pausiert
 status.loading = lädt
+status.no_signal = Kein Signal
 status.loop = Loop
 status.vamp = Vamp
 status.loop_pass = Loop {pass}
@@ -264,6 +265,7 @@ add.external = Extern
 add.sound = Sound
 add.placeholder = Platzhalter (ohne Datei)
 add.playlist = Playlist
+add.live = Live-Eingang
 add.scene = Szenenmarker
 add.wait = Wait
 add.group = Gruppe
@@ -954,6 +956,19 @@ exitloop.all = alle
 exitloop.then = Danach
 exitloop.stop_at_exit = am Ausstieg beenden
 
+# Inspector: live cues
+live_main.input_group = Live-Eingang
+live_main.input = Eingang
+live_main.no_input = – keiner –
+live_main.no_inputs = Die Show hat noch keine Eingänge.
+live_main.set_up = Eingänge einrichten …
+live_main.not_patched = Auf diesem Computer nicht gepatcht
+live_main.signal = Signal
+live_main.duration_fades = Dauer & Fades
+live_main.until_stopped = bis Stopp
+live_main.fixed = feste Zeit
+live_main.duration_secs = Dauer in Sekunden
+
 # Inspector: fades, go to, group, frame, tabs
 fade.end_fade = End-Fade
 fade.fade_before_end = vor dem Ende ausblenden
@@ -1304,8 +1319,8 @@ routing.overlap = Diese Kanäle nutzt auch ein Bus – das Vorhören wäre im Sa
 
 # Settings: inputs
 inputs.title = Eingänge der Show
-inputs.open_hint = Die Namen werden mit der Show gespeichert, der Patch nur auf diesem Rechner. Von der Show genutzte Eingänge bleiben geöffnet, damit GO sofort startet; das System zeigt das Mikrofon dann eventuell als aktiv an.
-inputs.none = Die Show hat keine Eingänge. Live-Cues spielen einen Eingang: ein Mikrofon oder einen Line-Eingang.
+inputs.open_hint = Die Namen gehören zur Show, der Patch zu diesem Rechner. Benutzte Eingänge bleiben offen, damit GO sofort startet; das Mikrofon gilt dann als aktiv.
+inputs.none = Noch keine Eingänge. Live-Cues spielen Mikrofone und Line-Eingänge.
 inputs.keywords = Eingang Patch Mikrofon Mikro Line Live Kanal Gain Mono Stereo Gerät Interface Pegel input microphone channel device meter
 inputs.add = + Eingang
 inputs.name_numbered = Eingang {number}
@@ -1317,7 +1332,7 @@ inputs.source_of = {input}: Quelle
 inputs.not_patched = nicht gepatcht
 inputs.audio_devices = Audiogeräte
 inputs.host_of = {input}: Audio-Host
-inputs.asio_hint = ASIO: Verfügbar sind nur die Eingänge des Treibers, über den die Audioausgabe läuft.
+inputs.asio_hint = ASIO: nur Eingänge des Treibers der Audioausgabe.
 inputs.format_of = {input}: Mono oder Stereo
 inputs.channels_of = {input}: Kanäle
 inputs.gain = Gain

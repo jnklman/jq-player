@@ -24,11 +24,11 @@ use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck, real_pat
 use jq_show::{
     Bus, ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, ControlKind, Cue, CueId, CueKind,
     DeviceTemplateRef, Editor, Exclusive, Follow, FollowWhen, GoToCue, GroupCue, Input, LevelChanges,
-    LevelLimits, MAX_BUSSES, MAX_COUNTDOWN, MAX_INPUTS, MidiCue, MidiMessage, NetDevice, Numbering, OscCue,
-    OscMessage, OthersEffect, PageId, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword,
-    Repeat, SILENCE_DB, SceneCue, SecondTrigger, Show, ShowError, ShowFile, ShowPreset, SoundCue,
-    StartStopAction, Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing, check_values,
-    new_numbers, number_inside, with_inner,
+    LevelLimits, LiveCue, MAX_BUSSES, MAX_COUNTDOWN, MAX_INPUTS, MidiCue, MidiMessage, NetDevice, Numbering,
+    OscCue, OscMessage, OthersEffect, PageId, ParamValue, PlaylistCue, PositionTo, PresetRef,
+    PreviousKeyword, Repeat, SILENCE_DB, SceneCue, SecondTrigger, Show, ShowError, ShowFile, ShowPreset,
+    SoundCue, StartStopAction, Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing,
+    check_values, new_numbers, number_inside, with_inner,
 };
 
 use crate::backend::{CloseCheck, Reply, Request};
@@ -231,6 +231,12 @@ pub enum EditOp {
     /// Adds a sound cue without a file (a placeholder, given one later with
     /// `SetFile`).
     AddPlaceholder {
+        index: Option<usize>,
+        /// Into this group instead of the main list.
+        group: Option<CueId>,
+    },
+    /// Adds a live cue on the show's input if it has just one, else without an input yet.
+    AddLive {
         index: Option<usize>,
         /// Into this group instead of the main list.
         group: Option<CueId>,
@@ -3203,6 +3209,14 @@ impl Session {
                 let cue = titled(CueKind::Sound(SoundCue::placeholder()), t!("session.title.placeholder"));
                 self.place(group, index, vec![cue])?;
             }
+            EditOp::AddLive { index, group } => {
+                let input = match self.editor.show().inputs.as_slice() {
+                    [only] => only.id.clone(),
+                    _ => String::new(),
+                };
+                let cue = titled(CueKind::Live(LiveCue::new(input)), t!("session.title.live"));
+                self.place(group, index, vec![cue])?;
+            }
             EditOp::AddGoto { index, group } => {
                 let cue = titled(CueKind::GoTo(GoToCue::default()), t!("session.title.goto"));
                 self.place(group, index, vec![cue])?;
@@ -4313,8 +4327,6 @@ pub struct ImportState {
 pub(crate) mod tests {
     use jq_core::BusSide;
     use jq_show::{BoardPage, BusSend, Cell};
-
-    use jq_show::LiveCue;
 
     use super::*;
 
@@ -5917,6 +5929,38 @@ pub(crate) mod tests {
 
     fn live(number: &str, live: LiveCue) -> Cue {
         Cue { number: number.into(), ..Cue::new(CueKind::Live(live)) }
+    }
+
+    #[test]
+    fn a_new_live_cue_takes_the_only_input() {
+        let dir = tempdir("add-live");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let add = |session: &mut Session, inputs: &[&str]| {
+            let inputs = inputs.iter().map(|id| Input::new(*id, *id)).collect();
+            session.editor.change(|show| show.inputs = inputs);
+            edit(session, EditOp::AddLive { index: None, group: None }).unwrap();
+            let cue = session.editor.show().cues.last().unwrap();
+            let CueKind::Live(live) = &cue.kind else { panic!("a live cue") };
+            (cue.title.clone(), live.clone())
+        };
+        let title = t!("session.title.live");
+        assert_eq!(add(&mut session, &[]), (title.clone(), LiveCue::new("")), "none to take");
+        assert_eq!(add(&mut session, &["mic"]), (title.clone(), LiveCue::new("mic")));
+        assert_eq!(add(&mut session, &["mic", "line"]), (title, LiveCue::new("")), "which is not known");
+        // Into a group, and onto the soundboard.
+        edit(&mut session, EditOp::AddGroup { index: None, group: None }).unwrap();
+        let group = session.editor.show().cues.last().unwrap().id;
+        edit(&mut session, EditOp::AddLive { index: None, group: Some(group) }).unwrap();
+        assert!(matches!(group_cues(&session, group)[0].kind, CueKind::Live(_)));
+        let op = Box::new(EditOp::AddLive { index: None, group: None });
+        edit(&mut session, EditOp::Board(BoardOp::Fill { page: None, cell: jq_show::Cell::new(0, 0), op }))
+            .unwrap();
+        let button = &session.editor.show().soundboard[0].buttons[0];
+        assert!(matches!(&button.content, ButtonContent::Cue(cue) if matches!(cue.kind, CueKind::Live(_))));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Rate, position and loops are a file's.

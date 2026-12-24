@@ -12,7 +12,7 @@ use crate::format;
 use crate::i18n::t;
 use crate::keys::key_text;
 use crate::model::{Progress, RunState, ShowModel};
-use crate::panels::cues::status::{cue_status, cue_warnings, is_queued, is_running};
+use crate::panels::cues::status::{cue_status, cue_warnings, is_queued, is_running, running_live};
 use crate::theme::{StyleExt, alpha, color, radius, text};
 use crate::widgets::{icon, parse_hex, progress_fill};
 
@@ -98,9 +98,11 @@ impl ButtonLook {
             Doing::Nothing
         };
         let text = match active {
-            Some(active) => {
+            // Without a signal that comes first: a button has room for one thing.
+            Some(_) if status.dry => t!("status.no_signal"),
+            Some(active) => running_live(active).unwrap_or_else(|| {
                 format!("\u{2212}{}", format::running(active.elapsed, active.remaining).1)
-            }
+            }),
             None => status.text,
         };
         // A press does nothing then, unless it still runs.
@@ -117,7 +119,7 @@ impl ButtonLook {
             info: status.info,
             doing,
             progress: status.progress.filter(|_| live || status.copying),
-            bad: status.bad,
+            bad: status.bad || status.dry,
             warnings: cue_warnings(show, cue),
             disarmed,
             releases: cue.release_trigger,
@@ -420,6 +422,25 @@ mod tests {
         state.active[0].paused = true;
         assert_eq!(ButtonLook::of(button, &show, &state).doing, Doing::Paused);
         assert!(ButtonLook::of(button, &show, &state).label().contains(&t!("status.paused")));
+    }
+
+    /// A live cue until it is stopped counts up, and says so when nothing is heard of its input.
+    #[test]
+    fn a_live_button_shows_its_time_or_the_missing_signal() {
+        let mut show = board();
+        let ButtonContent::Cue(cue) = &mut show.soundboard[0].buttons[0].content else { panic!("a cue") };
+        cue.kind = jq_show::CueKind::Live(jq_show::LiveCue::new("mic"));
+        let id = cue.id;
+        let show = model(show);
+        let look = |dry| {
+            let live = Some(jq_core::LiveState { dry });
+            let active = vec![Active { cue: id, elapsed: 2.0, live, ..Active::default() }];
+            let state = RunState { active, ..RunState::default() };
+            ButtonLook::of(&show.pages()[0].buttons[0], &show, &state)
+        };
+        assert_eq!((look(false).status, look(false).bad), (format::time(Some(2.0)), false));
+        assert_eq!((look(true).status, look(true).bad), (t!("status.no_signal"), true));
+        assert_eq!(look(true).doing, Doing::Runs);
     }
 
     #[test]

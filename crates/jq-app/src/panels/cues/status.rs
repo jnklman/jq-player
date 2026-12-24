@@ -7,7 +7,7 @@ use crate::control::control_status;
 use crate::cue::{follow_badge, loop_label, loops, pass_label, speed_summary};
 use crate::format::{db, midi_message, near_end, running, secs, time};
 use crate::i18n::t;
-use crate::model::{FadeOut, Following, Progress, RunState, ShowModel};
+use crate::model::{Active, FadeOut, Following, Progress, RunState, ShowModel};
 use crate::problems::{problem_text, timing_text};
 
 /// The status column of a cue.
@@ -22,6 +22,8 @@ pub struct Status {
     pub vamp: bool,
     /// Cannot play as set (no file, no target).
     pub bad: bool,
+    /// Runs, but its live input is not heard: `info` says so.
+    pub dry: bool,
     /// Close to the end (`settings.end_warning`), or fading out.
     pub warn: bool,
     /// The bar shows copying, not playback.
@@ -109,10 +111,20 @@ fn queued_status(resting: Status, follow: &Following) -> Status {
     Status { info: Some(info), paused: follow.paused, ..resting }
 }
 
+/// Whether a running live cue should be heard, but its input is not. A paused one is silent anyway.
+pub fn is_dry(active: &Active) -> bool {
+    !active.paused && active.live.is_some_and(|live| live.dry)
+}
+
+/// The time so far of a live cue that lasts until it is stopped: it has no time left and nothing to go through.
+pub fn running_live(active: &Active) -> Option<String> {
+    (active.live.is_some() && active.remaining.is_none()).then(|| running(active.elapsed, None).0)
+}
+
 fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Status> {
     let id = cue.id;
     if let Some(active) = state.active(id) {
-        let (elapsed, remaining) = running(active.elapsed, active.remaining);
+        let dry = is_dry(active);
         let info = if active.paused {
             Some(t!("status.paused"))
         } else if let Some(fade) = active.fading_out {
@@ -120,6 +132,8 @@ fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Statu
                 FadeOut::Stop => t!("status.fading_out"),
                 FadeOut::NextItem => t!("status.next_item"),
             })
+        } else if dry {
+            Some(t!("status.no_signal"))
         } else if let Some(gap) = active.loop_gap {
             Some(t!("status.loop_gap", time = secs(gap.remaining)))
         } else if active.loading {
@@ -135,9 +149,16 @@ fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Statu
         };
         let fading_out = active.fading_out.is_some();
         return Some(Status {
-            text: format!("{elapsed} / \u{2212}{remaining}"),
+            text: match running_live(active) {
+                Some(elapsed) => elapsed,
+                None => {
+                    let (elapsed, remaining) = running(active.elapsed, active.remaining);
+                    format!("{elapsed} / \u{2212}{remaining}")
+                }
+            },
             info,
-            progress: Some(state.active_progress(active)),
+            progress: running_live(active).is_none().then(|| state.active_progress(active)),
+            dry,
             // On its way out, that is what counts.
             silent: active.loop_gap.is_some() && !fading_out,
             vamp: active.looping && !fading_out,
@@ -238,6 +259,10 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
                     fading_out: true,
                     ..Status::text(t!("status.running")).info(Some(t!("status.fading_out")))
                 };
+            }
+            if live && cue.descendants().iter().any(|id| state.active(*id).is_some_and(is_dry)) {
+                let info = Some(t!("status.no_signal"));
+                return Status { dry: true, ..Status::text(t!("status.running")).info(info) };
             }
             if live && is_running(cue, state) {
                 return Status::text(t!("status.running")).info(Some(mode));
@@ -372,7 +397,7 @@ mod tests {
     use jq_show::{Follow, FollowWhen, SoundCue, WaitCue};
 
     use super::*;
-    use crate::model::{Active, CueInfo, Fading, RepeatState, View};
+    use crate::model::{CueInfo, Fading, RepeatState, View};
     use jq_show::TimingIssue;
 
     fn sound(file: &str) -> Cue {
@@ -435,6 +460,39 @@ mod tests {
         let paused = cue_status(&show, &state, &fade, true);
         assert!(paused.paused && paused.info == Some(t!("status.paused")));
         assert!(row_running(&fade, &state));
+    }
+
+    /// Until it is stopped a live cue shows the time so far alone; a duration counts down as a sound does.
+    #[test]
+    fn a_live_cue_shows_its_time_and_a_missing_signal() {
+        let cue = Cue::new(CueKind::Live(jq_show::LiveCue::new("mic")));
+        let show = model(vec![cue.clone()], HashMap::new());
+        let playing = Active {
+            cue: cue.id,
+            elapsed: 5.0,
+            live: Some(jq_core::LiveState { dry: false }),
+            ..Active::default()
+        };
+        let status = |active: &Active| {
+            let state = RunState { active: vec![active.clone()], ..RunState::default() };
+            cue_status(&show, &state, &cue, true)
+        };
+        let heard = status(&playing);
+        assert_eq!((heard.text, heard.info, heard.progress), (time(Some(5.0)), None, None));
+        assert!(!heard.dry && !heard.warn);
+        let timed = status(&Active { remaining: Some(40.0), ..playing.clone() });
+        assert!(timed.text.ends_with(&format!("\u{2212}{}", time(Some(40.0)))) && timed.progress.is_some());
+        let dry = Active { live: Some(jq_core::LiveState { dry: true }), ..playing };
+        assert_eq!((status(&dry).dry, status(&dry).info), (true, Some(t!("status.no_signal"))));
+        // So does a group it runs in, which may be closed.
+        let group =
+            Cue::new(CueKind::Group(jq_show::GroupCue { cues: vec![cue.clone()], ..Default::default() }));
+        let grouped = model(vec![group.clone()], HashMap::new());
+        let state = RunState { active: vec![dry.clone()], ..RunState::default() };
+        assert!(cue_status(&grouped, &state, &group, true).dry);
+        // Paused, nothing is to be heard.
+        let paused = status(&Active { paused: true, ..dry });
+        assert_eq!((paused.dry, paused.info), (false, Some(t!("status.paused"))));
     }
 
     #[test]

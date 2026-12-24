@@ -1,5 +1,5 @@
 //! The inspector: the selected cue's fields, or the shared fields of several selected cues of the main list. Its head
-//! shows "locked" in show mode and, for a sound cue with a file, Preview / Stop (fire and forget; previewing never
+//! shows "locked" in show mode and, for a sound cue with a file or a live cue, Preview / Stop (fire and forget; previewing never
 //! touches the show, so it works in show mode too).
 //!
 //! It follows the selection: every other set of cues (or a cue of another type) gets a new [`InspectorBody`], so fields
@@ -25,6 +25,7 @@ mod flow_tab;
 mod goto;
 mod header;
 mod item_overrides;
+mod live_main;
 mod main_tab;
 mod midi_fields;
 mod normalization;
@@ -177,12 +178,15 @@ impl Inspector {
         cx.notify();
     }
 
-    /// The one sound cue with a file the head offers to preview.
+    /// The one cue the head offers to preview: a sound cue with a file or a live cue.
     fn previewable(&self, cx: &Context<Self>) -> Option<Cue> {
         let store = self.store.read(cx);
         let cues = self.cues(store);
         match cues.as_slice() {
-            [cue] if matches!(cue.kind, CueKind::Sound(_)) && !cue.is_placeholder() => Some(cue.clone()),
+            [cue] => {
+                let sounds = matches!(cue.kind, CueKind::Sound(_) | CueKind::Live(_));
+                (sounds && !cue.is_placeholder()).then(|| cue.clone())
+            }
             _ => None,
         }
     }

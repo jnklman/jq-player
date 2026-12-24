@@ -1,4 +1,4 @@
-//! Fade-in and fade-out of sound and playlist cues, each with its curve, and the end fade of sound cues.
+//! Fade-in and fade-out of sound, live and playlist cues, each with its curve, and the end fade of cues that have one.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, SharedString, Window, div};
@@ -12,10 +12,11 @@ use crate::i18n::t;
 use crate::theme::space;
 use crate::widgets::{NumberSpec, hint};
 
-/// Fade-in, fade-out and their curves of a sound or playlist cue.
+/// Fade-in, fade-out and their curves of a sound, live or playlist cue.
 fn fades(cue: &Cue) -> Option<(f64, f64, &FadeCurves)> {
     match &cue.kind {
         CueKind::Sound(sound) => Some((sound.fade_in, sound.fade_out, &sound.curves)),
+        CueKind::Live(live) => Some((live.fade_in, live.fade_out, &live.curves)),
         CueKind::Playlist(playlist) => Some((playlist.fade_in, playlist.fade_out, &playlist.curves)),
         _ => None,
     }
@@ -24,6 +25,7 @@ fn fades(cue: &Cue) -> Option<(f64, f64, &FadeCurves)> {
 fn curves_mut(cue: &mut Cue) -> Option<&mut FadeCurves> {
     match &mut cue.kind {
         CueKind::Sound(sound) => Some(&mut sound.curves),
+        CueKind::Live(live) => Some(&mut live.curves),
         CueKind::Playlist(playlist) => Some(&mut playlist.curves),
         _ => None,
     }
@@ -71,6 +73,7 @@ fn fade_out_curve() -> CurveField {
 fn set_fade_in(cue: &mut Cue, secs: f64) {
     match &mut cue.kind {
         CueKind::Sound(sound) => sound.fade_in = secs,
+        CueKind::Live(live) => live.fade_in = secs,
         CueKind::Playlist(playlist) => playlist.fade_in = secs,
         _ => {}
     }
@@ -79,7 +82,26 @@ fn set_fade_in(cue: &mut Cue, secs: f64) {
 fn set_fade_out(cue: &mut Cue, secs: f64) {
     match &mut cue.kind {
         CueKind::Sound(sound) => sound.fade_out = secs,
+        CueKind::Live(live) => live.fade_out = secs,
         CueKind::Playlist(playlist) => playlist.fade_out = secs,
+        _ => {}
+    }
+}
+
+/// Whether the cue fades out before its end; `None` for one that has no such fade (a playlist) or no end (a live cue
+/// without a duration).
+fn end_fade(cue: &Cue) -> Option<bool> {
+    match &cue.kind {
+        CueKind::Sound(sound) => Some(sound.end_fade),
+        CueKind::Live(live) => live.length().map(|_| live.end_fade),
+        _ => None,
+    }
+}
+
+fn set_end_fade(cue: &mut Cue, on: bool) {
+    match &mut cue.kind {
+        CueKind::Sound(sound) => sound.end_fade = on,
+        CueKind::Live(live) => live.end_fade = on,
         _ => {}
     }
 }
@@ -113,7 +135,7 @@ pub fn fade_rows(
     .beside(fade_in_curve().button(edit, rows, cx))
     .children(fade_in_hint.map(hint));
 
-    // The fade-out field and, for sound cues, the end fade beside it, wrapping under it where it is narrow.
+    // The fade-out field and, where the cues have one, the end fade beside it, wrapping under it where it is narrow.
     let label: SharedString = t!("check.field.fade_out").into();
     let fade_out = edit.value(|cue| fades(cue).map(|(_, fade_out, _)| fade_out));
     let mixed = fade_out.is_mixed();
@@ -131,27 +153,16 @@ pub fn fade_rows(
         field.configure(spec, Some("s".into()), placeholder, window, cx);
         field.show(fade_out.shown().flatten(), rows.locked, window, cx);
     });
-    let all_sound = edit.cues().iter().all(|cue| matches!(cue.kind, CueKind::Sound(_)));
-    let end_fade = all_sound.then(|| {
-        let value = edit.value(|cue| matches!(&cue.kind, CueKind::Sound(sound) if sound.end_fade));
+    let ends = edit.cues().iter().all(|cue| end_fade(cue).is_some());
+    let end_fade = ends.then(|| {
         let setter = rows.setter.clone();
         switch_line(
             rows,
             "end_fade",
             t!("fade.end_fade"),
             t!("fade.fade_before_end"),
-            value,
-            move |on, _, cx| {
-                setter.set(
-                    patch(move |cue| {
-                        if let CueKind::Sound(sound) = &mut cue.kind {
-                            sound.end_fade = on;
-                        }
-                    }),
-                    false,
-                    cx,
-                )
-            },
+            edit.value(|cue| end_fade(cue) == Some(true)),
+            move |on, _, cx| setter.set(patch(move |cue| set_end_fade(cue, on)), false, cx),
             window,
             cx,
         )

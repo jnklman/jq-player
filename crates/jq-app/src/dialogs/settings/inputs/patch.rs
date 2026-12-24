@@ -7,6 +7,7 @@ use jq_core::{InputPatch, InputSource, LocalSettings};
 use crate::audio_setup::known_name;
 use crate::format::device_name;
 use crate::i18n::t;
+use crate::live_inputs::source_channels;
 use crate::model::View;
 use crate::widgets::{Choice, with_missing};
 
@@ -140,21 +141,22 @@ pub fn as_stereo(channels: &[u16], stereo: bool, count: Option<u16>) -> Vec<u16>
 /// The channels to choose from, single ones or pairs, of a device with `count`; those chosen stay, marked if the device
 /// lacks them.
 pub fn channel_choices(channels: &[u16], count: Option<u16>) -> Vec<Choice<Vec<u16>>> {
-    let label = |channels: &[u16]| match channels {
-        [left, right] => t!("routing.pair", first = left, second = right),
-        channels => t!("routing.channel", channel = channels.first().copied().unwrap_or(1)),
-    };
     let last = count.unwrap_or(UNKNOWN_CHANNELS);
     let choices = if channels.len() == 2 {
         (1..last).step_by(2).map(|left| vec![left, left + 1]).collect::<Vec<_>>()
     } else {
         (1..=last).map(|channel| vec![channel]).collect()
     };
-    let choices =
-        choices.into_iter().map(|channels| Choice::new(channels.clone(), label(&channels))).collect();
+    let choices = choices
+        .into_iter()
+        .map(|channels| Choice::new(channels.clone(), source_channels(&channels)))
+        .collect();
     let lacks = count.is_some_and(|count| channels.iter().any(|channel| *channel > count));
-    let own =
-        if lacks { format!("{} ({})", label(channels), t!("routing.is_missing")) } else { label(channels) };
+    let own = if lacks {
+        format!("{} ({})", source_channels(channels), t!("routing.is_missing"))
+    } else {
+        source_channels(channels)
+    };
     with_missing(choices, Some(&channels.to_vec()), own)
 }
 

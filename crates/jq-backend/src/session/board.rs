@@ -96,6 +96,7 @@ impl Session {
                         | EditOp::AddMidi { .. }
                         | EditOp::AddPlaylist { .. }
                         | EditOp::AddPlaceholder { .. }
+                        | EditOp::AddLive { .. }
                         | EditOp::AddGoto { .. }
                         | EditOp::AddGroup { .. }
                         | EditOp::Paste { .. }

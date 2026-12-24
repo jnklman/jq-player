@@ -31,6 +31,7 @@ mod key_labels;
 mod keys;
 mod layout;
 mod library;
+mod live_inputs;
 mod main_window;
 mod media;
 mod meters;

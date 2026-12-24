@@ -1,9 +1,9 @@
 //! The first tab: what the cue type itself does. With several cues: what they share of it (all sound cues, all
 //! playlists, or several cues of one type).
 //!
-//! Sound cues ([`super::sound_main`]), playlists ([`super::playlist_main`]), the fades of mixed sound and playlist cues
-//! ([`super::fades`]), a group's fields, control cues ([`super::control_main`]), MIDI, OSC and go-to cues, the effect
-//! of waits and of several cues of one type ([`super::effect`]); then the busses of sound and playlist cues
+//! Sound cues ([`super::sound_main`]), live cues ([`super::live_main`]), playlists ([`super::playlist_main`]), the fades
+//! where these are mixed ([`super::fades`]), a group's fields, control cues ([`super::control_main`]), MIDI, OSC and go-to cues, the effect
+//! of waits and of several cues of one type ([`super::effect`]); then the busses of sound, live and playlist cues
 //! ([`super::busses`]) and, for cues with media, "other cues on start" ([`super::others_group`]).
 
 use gpui_kit::prelude::*;
@@ -16,6 +16,7 @@ use super::edit::CueEdit;
 use super::effect::effect_rows;
 use super::fades::fade_rows;
 use super::goto::{goto_fields, target_choices};
+use super::live_main::live_main;
 use super::midi_fields::midi_fields;
 use super::osc_fields::osc_fields;
 use super::others_group::others_group;
@@ -54,6 +55,9 @@ pub fn main_tab(
         }
         (CueKind::Playlist(_), _) if same_type => {
             groups.extend(playlist_main(edit, rows, store, info.as_ref(), window, cx));
+        }
+        (CueKind::Live(_), _) if same_type => {
+            groups.extend(live_main(edit, rows, store, window, cx));
         }
         _ if cues.iter().all(has_audio) => {
             groups.push(FieldGroup::new(t!("playlist.fades")).rows(fade_rows(edit, rows, None, window, cx)));

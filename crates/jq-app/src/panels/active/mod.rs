@@ -163,6 +163,29 @@ mod tests {
         }
     }
 
+    /// A live cue until it is stopped has no time left and nowhere to jump to, also while it fades out.
+    #[gpui_kit::test]
+    fn an_endless_live_cue_has_no_jumps(cx: &mut TestAppContext) {
+        let mut model = show(&["1"]);
+        model.view.show.cues[0].kind = jq_show::CueKind::Live(jq_show::LiveCue::new("mic"));
+        let id = model.cues()[0].id;
+        let (window, store, _rx) = panel(cx, model);
+        for remaining in [None, Some(2.0)] {
+            store.update(cx, |store, cx| {
+                let live = Some(jq_core::LiveState::default());
+                store.state.active = vec![Active { cue: id, live, remaining, ..Active::default() }];
+                cx.notify();
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let running = window.within(row("running", id));
+                assert!(running.try_find("stop").is_some() && running.try_find("pause").is_some());
+                assert!(running.try_find("jump-back").is_none());
+            })
+            .unwrap();
+        }
+    }
+
     /// Without anything running the panel says so; a running cue's buttons send their actions, the next item
     /// button stays disabled while no item follows.
     #[gpui_kit::test]

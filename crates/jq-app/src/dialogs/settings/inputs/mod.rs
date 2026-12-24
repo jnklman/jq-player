@@ -16,10 +16,10 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, SharedString, Subscription, TestSupportExt, Window, div,
-    px, rgb,
+    px,
 };
 use jq_backend::session::InputState as LiveInput;
-use jq_core::{InputPatch, InputPatches, InputSource, InputStatus, MeterOf};
+use jq_core::{InputPatch, InputPatches, InputSource, MeterOf};
 use jq_show::{Input, MAX_INPUTS};
 
 use self::lists::InputLists;
@@ -28,17 +28,16 @@ use self::patch::{
 };
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
-use super::tabs::{Status, status_dot};
 use crate::assets::Icon;
 use crate::dialogs::rows::follow_typing;
-use crate::errors::detail_text;
-use crate::format::{db, device_detail, device_name};
+use crate::format::{db, device_detail};
 use crate::i18n::t;
+use crate::live_inputs::{running_on, state_text};
 use crate::meters::{METER_WIDTH, MeterView};
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::theme::{radius, space};
 use crate::widgets::{
     Button, Choice, NumberSpec, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, field, ghost, hint,
-    icon, outline, outline_content, select, text_input, toggle_group_with, with_missing,
+    icon, outline, outline_content, select, status_line, text_input, toggle_group_with, with_missing,
 };
 
 /// The gain moves in steps of this many dB.
@@ -603,59 +602,17 @@ fn channel_controls(
     field(t!("device.channels"), controls).flex_none().into_any_element()
 }
 
-/// How a patched input is doing and what it runs on.
-pub fn state_text(state: &LiveInput) -> (Status, String) {
-    let (status, text) = match &state.status {
-        InputStatus::Opening => return (Status::Off, t!("inputs.opening")),
-        InputStatus::NotFound(reason) => {
-            return (Status::Error, t!("inputs.not_found", reason = detail_text(reason)));
-        }
-        InputStatus::Failed(reason) => {
-            return (Status::Error, t!("inputs.failed", reason = detail_text(reason)));
-        }
-        InputStatus::Running => (Status::Running, t!("device.running")),
-        InputStatus::Silent => (Status::Warning, t!("inputs.silent")),
-    };
-    let mut parts = vec![text];
-    if let Some(info) = &state.device {
-        parts.push(device_name(&info.device));
-        parts.push(format!("{} Hz", info.sample_rate));
-        parts.push(t!("header.channels", count = info.channels));
-    }
-    if state.xruns > 0 {
-        parts.push(t!("inputs.dropouts", count = state.xruns));
-    }
-    let status = if state.xruns > 0 { Status::Warning } else { status };
-    (status, parts.join(" · "))
-}
-
 /// The line with the state of an input; none while it is not patched or not taken in (the tab is only searched).
 fn state_line(this: &SettingsDialog, id: &str, index: usize, cx: &App) -> Option<AnyElement> {
     let patched = this.draft.inputs.contains_key(id);
     let tried = this.tried.inputs.as_ref().is_some_and(|tried| tried.contains_key(id));
     let known = this.store.read(cx).state.inputs.get(id);
     let state = known.cloned().or_else(|| tried.then(LiveInput::default)).filter(|_| patched)?;
-    let (status, said) = state_text(&state);
-    let colour = match status {
-        Status::Error => color::STOP_SOFT,
-        Status::Warning => color::FADE_SOFT,
-        Status::Running | Status::Off => color::FG_2,
-    };
+    let (status, said) = state_text(&state, running_on(&state));
     let detail =
         state.device.map(|info| device_detail(&info.device_detail)).filter(|detail| !detail.is_empty());
-    let line = div()
-        .id(("input-state", index))
-        .role(gpui_kit::Role::Label)
-        .aria_label(SharedString::from(said.clone()))
-        .flex()
-        .items_center()
-        .gap(space(2.5))
-        .pl(px(3.0))
-        .text(text::XS)
-        .text_color(rgb(colour))
+    let line = status_line(("input-state", index), status, said)
         .when_some(detail, |this, detail| this.with_tip(Tip::new(detail)))
-        .child(status_dot(status))
-        .child(div().flex_1().min_w_0().child(said))
         .test_support();
     Some(line.into_any_element())
 }

@@ -292,11 +292,16 @@ fn second_group(
     window: &mut Window,
     cx: &mut App,
 ) -> FieldGroup {
-    // "Next item" exists for playlists only.
+    // "Next item" exists for playlists only, and a live cue has no loop to exit.
     let playlists = edit.cues().iter().all(|cue| matches!(cue.kind, CueKind::Playlist(_)));
+    let live = edit.cues().iter().all(|cue| matches!(cue.kind, CueKind::Live(_)));
     let choices = second_triggers()
         .into_iter()
-        .filter(|trigger| playlists || *trigger != SecondTrigger::NextItem)
+        .filter(|trigger| match trigger {
+            SecondTrigger::NextItem => playlists,
+            SecondTrigger::ExitLoop { .. } => !live,
+            _ => true,
+        })
         .map(|trigger| {
             let label = second_trigger_label(&trigger);
             Choice::new(trigger, label)

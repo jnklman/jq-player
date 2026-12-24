@@ -9,7 +9,7 @@ use gpui_kit::{
     Stateful, TestSupportExt, Window, div, px, relative, rgb,
 };
 use jq_core::Action;
-use jq_show::{Cue, CueId};
+use jq_show::{Cue, CueId, CueKind};
 
 use crate::assets::Icon;
 use crate::control::pan_label;
@@ -18,6 +18,7 @@ use crate::format;
 use crate::i18n::t;
 use crate::model::{Active, FadeOut, Following, Gap, RunState, ShowModel, Waiting};
 use crate::panels::board::page_name;
+use crate::panels::cues::status::{is_dry, running_live};
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
@@ -94,10 +95,13 @@ pub fn speed_label(active: &Active) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// The badges after a running cue's title: playlist item, loop (or the silence before the next pass), speed,
-/// loading, fading out to a stop (or to the next item), paused.
+/// The badges after a running cue's title: a live input that is not heard, playlist item, loop (or the silence before
+/// the next pass), speed, loading, fading out to a stop (or to the next item), paused.
 pub fn badges(active: &Active, cue: Option<&Cue>) -> Vec<BadgeLook> {
     let mut badges = Vec::new();
+    if is_dry(active) {
+        badges.push(BadgeLook::new(t!("status.no_signal"), color::STOP_SOFT));
+    }
     if let Some(item) = active.item {
         let text = t!("active.item", index = item.index + 1, count = item.count);
         badges.push(BadgeLook::new(text, color::PRIMARY));
@@ -303,7 +307,16 @@ impl Rows<'_> {
         let settings = self.show.map(|show| &show.view.settings);
         let warn = active.fading_out.is_some()
             || format::near_end(active.remaining, settings.map_or(10.0, |settings| settings.end_warning));
-        let (elapsed, remaining) = format::running(active.elapsed, active.remaining);
+        // Until it is stopped, a live cue has only its time so far: nothing to go through or to jump in.
+        let endless = running_live(active);
+        let ends = endless.is_none();
+        // Fading out it has a time left, but still no position.
+        let jumps_in = ends
+            && !cue.is_some_and(|cue| matches!(&cue.kind, CueKind::Live(live) if live.length().is_none()));
+        let (elapsed, remaining) = match endless {
+            Some(elapsed) => (elapsed, String::new()),
+            None => format::running(active.elapsed, active.remaining),
+        };
         let spans = match (cue, self.show) {
             (Some(cue), Some(show)) => vamp_spans(cue, show.info(id)),
             _ => Vec::new(),
@@ -325,28 +338,35 @@ impl Rows<'_> {
             .items_center()
             .gap(BAR_GAP)
             .child(div().flex_none().min_w(BAR_LEFT).mono().text(time).child(elapsed))
-            .child(
-                fill_bar(
-                    px(6.0),
-                    radius::FULL,
-                    std::iter::once(Part::fill(self.state.active_progress(active), bar_fill(active, warn)))
+            .when(ends, |this| {
+                this.child(
+                    fill_bar(
+                        px(6.0),
+                        radius::FULL,
+                        std::iter::once(Part::fill(
+                            self.state.active_progress(active),
+                            bar_fill(active, warn),
+                        ))
                         .chain(spans.into_iter().map(Part::vamp)),
+                    )
+                    .flex_1(),
                 )
-                .flex_1(),
-            )
-            .child(
-                div()
-                    .id("remaining")
-                    .flex_none()
-                    .min_w(BAR_RIGHT)
-                    .flex()
-                    .justify_end()
-                    .mono()
-                    .text(time)
-                    .when(warn, |this| this.font_weight(FontWeight::SEMIBOLD).text_color(rgb(color::FADE)))
-                    .when(!warn, |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
-                    .child(format!("\u{2212}{remaining}")),
-            );
+                .child(
+                    div()
+                        .id("remaining")
+                        .flex_none()
+                        .min_w(BAR_RIGHT)
+                        .flex()
+                        .justify_end()
+                        .mono()
+                        .text(time)
+                        .when(warn, |this| {
+                            this.font_weight(FontWeight::SEMIBOLD).text_color(rgb(color::FADE))
+                        })
+                        .when(!warn, |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
+                        .child(format!("\u{2212}{remaining}")),
+                )
+            });
 
         let small = text::scaled(11.0);
         let level_db = f64::from(active.level_db);
@@ -432,7 +452,7 @@ impl Rows<'_> {
             .flex_wrap()
             .items_center()
             .gap(space(1.5))
-            .child(jumps)
+            .when(jumps_in, |this| this.child(jumps))
             .when(active.item.is_some(), |this| this.child(self.next_item(id, &number, active.has_next)))
             .child(div().flex_1())
             .children(self.cue_buttons(id, &number, active.paused, Some(FadeButton::of(active))));
@@ -626,6 +646,17 @@ mod tests {
         assert_eq!(look.time.as_deref().map(|time| time.replace(',', ".")), Some("1.5 s".to_owned()));
         let endless = Active { looping: true, ..Active::default() };
         assert_eq!(texts(&endless), [t!("status.loop")]);
+    }
+
+    #[test]
+    fn a_live_cue_that_is_not_heard_has_a_badge() {
+        let live = Some(jq_core::LiveState { dry: true });
+        let dry = Active { live, ..Active::default() };
+        let look = badges(&dry, None).remove(0);
+        assert_eq!((look.text, look.color), (t!("status.no_signal"), color::STOP_SOFT));
+        let paused = badges(&Active { paused: true, ..dry }, None);
+        assert_eq!(paused.len(), 1, "only that it is paused");
+        assert!(badges(&Active { live: Some(Default::default()), ..Active::default() }, None).is_empty());
     }
 
     #[test]

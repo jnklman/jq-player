@@ -13,7 +13,8 @@ use gpui_kit::{
     App, BoxShadow, ElementId, FontWeight, KeyDownEvent, Role, ScrollHandle, SharedString, TestSupportExt,
     Window, div, point, px, rgb,
 };
-use jq_show::{Cue, CueKind};
+use jq_backend::session::{CueProblem, Problem};
+use jq_show::{Cue, CueKind, ValueIssue};
 
 use crate::format::db;
 use crate::i18n::t;
@@ -57,9 +58,9 @@ pub fn plays_media(cue: &Cue) -> bool {
     cue.is_sounding()
 }
 
-/// Cues with level, normalization and speed, the "Sound" tab.
+/// Cues with a level, fades and busses of their own, the "Sound" tab.
 pub fn has_audio(cue: &Cue) -> bool {
-    matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_))
+    matches!(cue.kind, CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_))
 }
 
 /// Types whose own fields can be edited for several cues at once.
@@ -80,7 +81,7 @@ fn multi_type(kind: &CueKind) -> bool {
 /// The first tab's name for one cue's type (control cues: "Action").
 fn type_main_label(cue: &Cue) -> Option<String> {
     Some(match cue.kind {
-        CueKind::Sound(_) | CueKind::Playlist(_) => t!("inspector.tab.playback"),
+        CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) => t!("inspector.tab.playback"),
         CueKind::Group(_) => t!("inspector.tab.group"),
         CueKind::Wait(_) => t!("inspector.tab.wait"),
         CueKind::GoTo(_) => t!("inspector.tab.goto"),
@@ -156,8 +157,15 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
         tab: Some(tab),
         field: Some(field),
     };
-    let mut notices: Vec<Notice> =
-        info.problems.iter().map(problem_text).map(|text| Notice { text, tab: None, field: None }).collect();
+    let mut notices: Vec<Notice> = (info.problems.iter())
+        .map(|problem| match problem {
+            Problem::Value(ValueIssue::InputUnknown { .. } | ValueIssue::InputBeyondLimit { .. })
+            | Problem::Cue(CueProblem::Input { .. }) => {
+                at(problem_text(problem), InspectorTab::Main, "input")
+            }
+            _ => Notice { text: problem_text(problem), tab: None, field: None },
+        })
+        .collect();
     let file = if matches!(cue.kind, CueKind::Playlist(_)) { "files" } else { "file" };
     if info.missing {
         notices.push(at(t!("inspector.notice.missing"), InspectorTab::Main, file));
@@ -364,6 +372,12 @@ mod tests {
             cue(CueKind::Playlist(serde_json::from_value(serde_json::json!({ "items": [] })).unwrap()));
         assert_eq!(ids(&inspector_tabs(&[sound(), playlist], true)), [Main, Sound, Flow, Trigger, Notes]);
         assert_eq!(ids(&inspector_tabs(&[wait.clone(), group], true)), [Flow, Notes]);
+        // A live cue has those of a sound cue, alone and with one.
+        let live = cue(CueKind::Live(jq_show::LiveCue::new("mic")));
+        let tabs = inspector_tabs(std::slice::from_ref(&live), true);
+        assert_eq!(ids(&tabs), [Main, Sound, Flow, Trigger, Notes]);
+        assert_eq!(tabs[0].label, t!("inspector.tab.playback"));
+        assert_eq!(ids(&inspector_tabs(&[live, sound()], true)), [Main, Sound, Flow, Trigger, Notes]);
         // Two waits share their type's fields; no trigger tab for several cues without media.
         assert_eq!(ids(&inspector_tabs(&[wait.clone(), wait], true)), [Main, Flow, Notes]);
     }
@@ -410,7 +424,18 @@ mod tests {
         assert!(notices[2].text.contains(&db(Some(6.0))));
         assert_eq!(problem_tabs(&notices), [Main, Sound, Flow]);
         assert!(notices_of(&sound(), None, 6.0).is_empty());
+        // What is wrong with an input is mended at its row.
+        let live = cue(CueKind::Live(jq_show::LiveCue::new("mic")));
+        let input = Problem::Value(ValueIssue::InputUnknown { input: "mic".into() });
+        let why = jq_core::InputProblem::NotAssigned;
+        let patch = Problem::Cue(CueProblem::Input { input: "Lectern".into(), why });
+        let general = Problem::Value(ValueIssue::PanRange { item: None });
+        let info = CueInfo { problems: vec![input, patch, general], ..CueInfo::default() };
+        let places: Vec<_> =
+            notices_of(&live, Some(&info), 6.0).iter().map(|notice| (notice.tab, notice.field)).collect();
+        assert_eq!(places, [(Some(Main), Some("input")), (Some(Main), Some("input")), (None, None)]);
         // A missing target means something else per type.
+        let info = CueInfo { target_missing: true, ..CueInfo::default() };
         let goto = notices_of(&cue(CueKind::GoTo(Default::default())), Some(&info), 6.0);
         assert!(goto.iter().any(|notice| notice.field == Some("target")));
     }

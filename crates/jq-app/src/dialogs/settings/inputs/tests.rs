@@ -8,12 +8,14 @@ use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
 use jq_backend::error::{AppError, Error};
 use jq_backend::session::{EditOp, InputDevices, InputStates};
-use jq_core::LocalSettings;
+use jq_core::{InputStatus, LocalSettings};
 use jq_i18n::Detail;
 
 use super::*;
+use crate::errors::detail_text;
 use crate::model::{ShowModel, View};
 use crate::store::Store;
+use crate::widgets::Status;
 
 type Dialog = WindowHandle<SettingsDialog>;
 
@@ -446,7 +448,10 @@ fn state(status: InputStatus, xruns: u32) -> LiveInput {
 
 #[test]
 fn the_state_says_what_runs_and_what_is_wrong() {
-    let said = |status, xruns| state_text(&state(status, xruns));
+    let said = |status, xruns| {
+        let state = state(status, xruns);
+        state_text(&state, running_on(&state))
+    };
     let on = format!("Desk · 44100 Hz · {}", t!("header.channels", count = 2));
     assert_eq!(said(InputStatus::Opening, 0), (Status::Off, t!("inputs.opening")));
     assert_eq!(said(InputStatus::Running, 0), (Status::Running, format!("{} · {on}", t!("device.running"))));
@@ -471,7 +476,7 @@ fn the_state_of_each_input_shows(cx: &mut TestAppContext) {
     assert!(!found(window, ("input-state", 1usize), cx), "not patched");
     assert!(!found(window, "settings-problem-inputs", cx));
     let failed = state(InputStatus::Failed(Detail::AudioInputDenied), 0);
-    let text = state_text(&failed).1;
+    let text = state_text(&failed, Vec::new()).1;
     window
         .update(cx, |dialog, _, cx| {
             dialog.store.update(cx, |store, cx| {

@@ -11,14 +11,14 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscr
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
 use super::tabs::{
-    SELECT_WIDTH, Status, draft_checkbox, draft_select, live_input, show_live, status_bar, with_hints,
+    SELECT_WIDTH, draft_checkbox, draft_select, live_input, show_live, status_bar, with_hints,
 };
 use crate::audio_setup::positive_or_none;
 use crate::errors::detail_text;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, space, text};
 use crate::widgets::{
-    Choice, address_only, hint, kbd, link, show_placeholder, stepping, text_input, with_missing,
+    Choice, Status, address_only, hint, kbd, link, show_placeholder, stepping, text_input, with_missing,
 };
 
 /// The addresses OSC takes (`jq_core::osc::incoming`; the README says what each does), shown as they are typed, with

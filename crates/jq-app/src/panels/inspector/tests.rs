@@ -19,6 +19,7 @@ use super::*;
 use crate::model::{CueInfo, Preview, ShowModel, View};
 
 mod busses;
+mod live;
 
 fn sound(number: &str, title: &str, bus: &str) -> Cue {
     let kind = serde_json::json!({ "file": "a.wav", "busses": [{ "bus": bus }] });
@@ -1530,6 +1531,7 @@ fn the_fields_follow_the_language(cx: &mut TestAppContext) {
         ),
         cue_of("4", serde_json::json!({ "type": "playlist", "items": [{ "file": "a.wav" }] })),
         cue_of("5", serde_json::json!({ "type": "osc" })),
+        cue_of("8", serde_json::json!({ "type": "live", "input": "mic", "duration": 5.0 })),
         cue_of("6", serde_json::json!({ "type": "midi" })),
     ];
     for kind in ["volume", "pan", "rate", "position", "reset", "start_stop"] {
@@ -1545,7 +1547,7 @@ fn the_fields_follow_the_language(cx: &mut TestAppContext) {
     }
     cues.push(first);
     let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
-    let (_window, store, _rx) = harness(cues, |_| {}, cx);
+    let (_window, store, _rx) = harness(cues, live::with_mic, cx);
     for id in ids {
         for tab in [
             InspectorTab::Main,

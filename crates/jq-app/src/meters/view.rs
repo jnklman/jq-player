@@ -6,12 +6,14 @@
 //! neither the store nor the panel around it hears of a report. The bars fall by the window's moving fill
 //! (`Window::paint_moving_fill`, our patch: `vendor/README.md`), which draws no view again.
 //!
+//! It stands, or lies where a row has no height for it ([`MeterView::lay`]).
+//!
 //! Screen readers hear nothing of the bars, which never rest; the clip mark is said to be there.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Bounds, ContentMask, Context, Entity, FillMotion, Pixels, SharedString, TestSupportExt, Window, canvas,
-    div, point, px, rgb, size,
+    AnyElement, Bounds, ContentMask, Context, Entity, FillMotion, Pixels, SharedString, TestSupportExt,
+    Window, canvas, div, point, px, rgb, size,
 };
 
 use jq_core::MeterOf;
@@ -37,6 +39,8 @@ pub struct MeterView {
     of: MeterOf,
     /// The bus's name or the channel's number, for the clip mark.
     name: SharedString,
+    /// Lying, filled from the left, with this many bars above each other and the clip mark at their right.
+    across: Option<usize>,
     meters: Entity<LevelMeters>,
     shown: Reading,
 }
@@ -53,7 +57,7 @@ impl MeterView {
         })
         .detach();
         let shown = meters.read(cx).reading(&of);
-        Self { of, name, meters, shown }
+        Self { of, name, across: None, meters, shown }
     }
 
     /// Its name as of now; set when the panel is drawn.
@@ -63,14 +67,55 @@ impl MeterView {
         }
     }
 
-    fn clip_mark(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mark = div().w(px(WIDTH)).h(px(CLIP)).rounded(radius::XS);
+    /// Lays it down, as wide as there is room, and shows what `of` is now: `bars` of its sides.
+    pub fn lay(&mut self, of: MeterOf, name: &SharedString, bars: usize, cx: &mut Context<Self>) {
+        self.set_name(name);
+        if (&self.of, self.across) != (&of, Some(bars)) {
+            (self.of, self.across) = (of, Some(bars));
+            self.shown = self.meters.read(cx).reading(&self.of);
+            cx.notify();
+        }
+    }
+
+    /// The bars lying above each other.
+    fn lying(&self, bars: usize, cx: &mut Context<Self>) -> AnyElement {
+        let sides = self.shown.sides;
+        let height = bars as f32 * (BAR + GAP) - GAP;
+        let drawn = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let now = cx.background_executor().now();
+                for (i, side) in sides.iter().take(bars).enumerate() {
+                    let top = bounds.origin.y + px(i as f32 * (BAR + GAP));
+                    let bar = Bounds {
+                        origin: point(bounds.origin.x, top),
+                        size: size(bounds.size.width, px(BAR)),
+                    };
+                    paint_side(bar, side, true, window, now);
+                }
+            },
+        )
+        .size_full();
+        div()
+            .id("meter")
+            .flex()
+            .w_full()
+            .h(px(height))
+            .gap(space(0.75))
+            .child(div().flex_1().min_w_0().child(drawn))
+            .child(self.clip_mark(CLIP, height, cx))
+            .test_support()
+            .into_any_element()
+    }
+
+    fn clip_mark(&self, width: f32, height: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let mark = div().w(px(width)).h(px(height)).rounded(radius::XS);
         if !self.shown.clipped {
             return mark.bg(rgb(color::LINE)).into_any_element();
         }
         button("clip", color::STOP_FG, None)
-            .w(px(WIDTH))
-            .h(px(CLIP))
+            .w(px(width))
+            .h(px(height))
             .rounded(radius::XS)
             .accessibility_label(match self.of {
                 MeterOf::Bus(_) => t!("mixer.clip_name", bus = &self.name),
@@ -142,6 +187,9 @@ pub(super) fn paint_side(
 
 impl Render for MeterView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(bars) = self.across {
+            return self.lying(bars, cx);
+        }
         // One wide bar for a channel.
         let (shown, width) = match self.of {
             MeterOf::Bus(_) | MeterOf::Input(_) => (2, BAR),
@@ -171,8 +219,9 @@ impl Render for MeterView {
             .w(px(WIDTH))
             .h_full()
             .gap(space(0.75))
-            .child(self.clip_mark(cx))
+            .child(self.clip_mark(WIDTH, CLIP, cx))
             .child(div().flex_1().min_h_0().child(bars))
             .test_support()
+            .into_any_element()
     }
 }

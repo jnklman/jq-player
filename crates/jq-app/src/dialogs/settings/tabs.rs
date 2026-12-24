@@ -4,8 +4,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, Context, Entity, Focusable, SharedString, Subscription, Window, div, point,
-    px, rgb,
+    AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, px, rgb,
 };
 use jq_backend::error::{AppError, Error};
 use jq_core::peaks::CACHE_LIMIT;
@@ -26,12 +25,12 @@ use crate::errors::detail_text;
 use crate::format::{db, default_config, device_detail, megabytes};
 use crate::i18n::t;
 use crate::model::View;
-use crate::theme::{StyleExt, alpha, color, radius, space, text};
+use crate::theme::{StyleExt, color, radius, space, text};
 use crate::waveform::peaks::Peaks;
 use crate::widgets::{
-    Button, Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Tip, TipExt,
+    Button, Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Status, Tip, TipExt,
     checkbox, digits_only, fill_bar, ghost, hint, icon, link, outline, outline_content, select,
-    show_placeholder, stepping, text_input,
+    show_placeholder, status_dot, stepping, text_input,
 };
 
 /// The languages offered, each named in itself, so it can be found in any.
@@ -367,34 +366,6 @@ pub(super) fn draft_checkbox(
 /// A control with hints under it.
 pub(super) fn with_hints(control: AnyElement, hints: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     div().flex().flex_col().gap(space(1.5)).child(control).children(hints).into_any_element()
-}
-
-/// The state a [`status_dot`] shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Status {
-    Running,
-    /// Running, but not as it should.
-    Warning,
-    Error,
-    Off,
-}
-
-/// A dot in the colour of a state (green running, orange for a warning, red failed, grey off): 8 px with a 3 px ring of
-/// its colour at 15 %.
-pub(super) fn status_dot(status: Status) -> impl IntoElement {
-    let dot = match status {
-        Status::Running => color::GO,
-        Status::Warning => color::FADE_SOFT,
-        Status::Error => color::STOP_SOFT,
-        Status::Off => color::MUTED_FOREGROUND,
-    };
-    div().flex_none().size(space(2.0)).rounded(radius::FULL).bg(rgb(dot)).shadow(vec![BoxShadow {
-        color: alpha(dot, 0.15),
-        offset: point(px(0.0), px(0.0)),
-        blur_radius: px(0.0),
-        spread_radius: px(3.0),
-        inset: false,
-    }])
 }
 
 /// A status bar: a [`status_dot`] and the text (`text::XS`, `fg_2`) in a box on `panel_2`, bordered in `stop_line` on a
