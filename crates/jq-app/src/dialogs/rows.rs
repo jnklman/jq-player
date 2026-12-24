@@ -1,7 +1,7 @@
-//! A dialog that edits a list of the show (its inputs, busses, devices or stopwatches) as a whole in a draft, a row per entry,
-//! and applies it as one undo step: each row has its fields and a remove button, "+ …" adds an entry. In show mode
-//! everything is disabled. What an entry is and which fields it has says its [`DraftRow`], also whether the entries can be
-//! put in another order, how many there may be and which dialog goes on from here.
+//! A dialog that edits a list of the show (its inputs, busses, devices or stopwatches) as a whole in a draft, a row per
+//! entry, and applies it as one undo step: each row has its fields and a remove button, "+ …" adds an entry. In show
+//! mode everything is disabled. What an entry is and which fields it has says its [`DraftRow`], also whether the
+//! entries can be put in another order, how many there may be and which dialog goes on from here.
 
 use std::collections::HashMap;
 
