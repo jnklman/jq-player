@@ -139,6 +139,13 @@ pub struct OutputSpec {
     pub asio_inputs: bool,
 }
 
+impl OutputSpec {
+    /// Whether it is to run on ASIO.
+    pub fn is_asio(&self) -> bool {
+        asio::is_meant(self.host.as_deref(), self.device.as_deref())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct OutputInfo {
     pub host: String,
@@ -643,7 +650,7 @@ fn supervise(
 ) {
     // Before the device is resolved, so a change meanwhile is followed.
     let changes_at_open = com::default_changes();
-    let _claim = asio_meant(&spec).then(asio::Claim::new);
+    let _claim = spec.is_asio().then(asio::Claim::new);
     let gate = asio_gate(&spec);
     let opened = prepare(&spec).and_then(|prepared| {
         let config = &prepared.config;
@@ -836,15 +843,10 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
     Ok(Prepared { device, config, format, info, listing, id })
 }
 
-/// Whether the output is to run on ASIO.
-fn asio_meant(spec: &OutputSpec) -> bool {
-    asio::is_meant(spec.host.as_deref(), spec.device.as_deref())
-}
-
 /// To be held from before an output's device is looked for until it runs: with a capture's driver loaded, neither would
 /// work.
 fn asio_gate(spec: &OutputSpec) -> Option<asio::Gate> {
-    asio_meant(spec).then(asio::Gate::for_output)
+    spec.is_asio().then(asio::Gate::for_output)
 }
 
 /// Has the ASIO driver run with its inputs. The stream is only needed until the output is built: cpal keeps the inputs

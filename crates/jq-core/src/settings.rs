@@ -239,6 +239,9 @@ pub struct LocalSettings {
     pub output_levels: OutputLevels,
     /// Input id → what it is on this computer and its gain.
     pub inputs: InputPatches,
+    /// Display names of the devices of `inputs`, as [`LocalSettings::device_names`]. Set by the backend, not by
+    /// `set_settings`.
+    pub input_names: BTreeMap<String, String>,
     /// FADE ALL time in seconds.
     pub fade_all: f64,
     /// The curve of FADE ALL, and of fading out a single cue.
@@ -513,6 +516,7 @@ impl Default for LocalSettings {
             routing: Routing::new(),
             output_levels: OutputLevels::default(),
             inputs: InputPatches::new(),
+            input_names: BTreeMap::new(),
             fade_all: 5.0,
             fade_all_curve: FadeCurve::FADE_OUT,
             jump_back: 10.0,
@@ -579,6 +583,8 @@ struct ShowSettings {
     output_levels: OutputLevels,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     inputs: InputPatches,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    input_names: BTreeMap<String, String>,
     osc_hosts: BTreeMap<String, String>,
 }
 
@@ -680,6 +686,7 @@ impl SettingsFile {
         map.remove("routing");
         map.remove("output_levels");
         map.remove("inputs");
+        map.remove("input_names");
         map.remove("osc_hosts");
         // Per session.
         map.remove("show_mode");
@@ -796,6 +803,7 @@ impl SettingsFile {
             routing: of_show.routing(),
             output_levels: of_show.output_levels,
             inputs: of_show.inputs,
+            input_names: of_show.input_names,
             osc_hosts: of_show.osc_hosts,
             ..self.general
         }
@@ -828,6 +836,7 @@ impl LocalSettings {
         }
         of_show.output_levels = self.output_levels.clone();
         of_show.inputs = self.inputs.clone();
+        of_show.input_names = self.input_names.clone();
         of_show.osc_hosts = self.osc_hosts.clone();
         file.general = self.clone();
         file.write(path)
@@ -1267,11 +1276,12 @@ mod tests {
         let mic = InputPatch { source: device(&[3]), gain_db: 12.0 };
         let program = InputSource::Program { name: "player.exe".into(), take_over: true };
         a.inputs = [("mic".to_owned(), mic), ("music".to_owned(), InputPatch::new(program))].into();
+        a.input_names = [("Desk".to_owned(), "Mixing desk".to_owned())].into();
         a.save(&path, "a").unwrap();
         assert_eq!(LocalSettings::load(&path, "a").unwrap(), a);
         assert!(LocalSettings::load(&path, "b").unwrap().inputs.is_empty());
         let saved = json_of(&path);
-        assert!(saved.get("inputs").is_none(), "only per show");
+        assert!(saved.get("inputs").is_none() && saved.get("input_names").is_none(), "only per show");
         assert_eq!(
             saved["shows"]["a"]["inputs"]["music"],
             serde_json::json!({ "source": { "kind": "program", "name": "player.exe", "take_over": true }, "gain_db": 0.0 })

@@ -63,6 +63,8 @@ pub enum Detail {
         name: String,
     },
     AudioAsioOutputDown,
+    /// What another program plays cannot be captured on this system.
+    AudioNoProgramCapture,
 
     // Engine
     EngineQueueFull,

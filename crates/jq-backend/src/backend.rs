@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use jq_core::command::{self, Command, Done};
 use jq_core::keys::ControlAction;
 use jq_core::{
-    Action, LevelMeter, LocalSettings, NewShowOptions, Notice, OutputMatrix, PeakCache, SaveAsOptions,
-    SelectionMode, Startup, State,
+    Action, InputPatches, LevelMeter, LocalSettings, NewShowOptions, Notice, OutputMatrix, PeakCache,
+    SaveAsOptions, SelectionMode, Startup, State,
 };
 use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction, Vamp};
 
@@ -26,7 +26,9 @@ use crate::new_show;
 use crate::recent::RecentShows;
 use crate::remote::{Hub, Remote};
 use crate::save_as::Prepared;
-use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView, UsedMedia};
+use crate::session::{
+    EditOp, ImportState, InputDevices, InputOpener, InputStates, LearnTarget, Session, ShowView, UsedMedia,
+};
 use crate::writer::{Key, Writer};
 
 /// The web remote's events (`remote::Hub`): what the page shows of the data the program gets through its [`EventSink`]
@@ -107,6 +109,8 @@ pub struct Services {
     pub recent: Arc<RecentShows>,
     /// The web remote's feeds.
     pub hub: Hub,
+    /// Opens the audio inputs of live cues.
+    pub inputs: Arc<dyn InputOpener>,
 }
 
 /// The machine's settings file in the app's config folder (`.` without one).
@@ -205,6 +209,12 @@ pub enum Request {
     HearMatrix(Option<Box<OutputMatrix>>),
     /// Lets previews be heard at this level (dB) instead of the settings', without setting it; `None`: at theirs again.
     HearPreviewLevel(Option<f64>),
+    /// Takes these inputs in instead of the settings', all of them and with their meters, without setting them; `None`:
+    /// the settings' again.
+    HearInputs(Option<InputPatches>),
+    /// The input devices of an audio host (`None`: the system's default one), also without a show. Listed on a thread
+    /// of its own, which may take seconds.
+    ListInputs(Option<String>, Reply<InputDevices>),
     SetSelectionMode(SelectionMode, Reply),
     RescanMedia(Reply),
     /// Which cues new level limits would change; changes nothing.
@@ -242,6 +252,8 @@ pub struct RuntimeState {
     pub preview_busy: bool,
     /// How much of the cues that can be started directly is in memory.
     pub preload: jq_core::PreloadState,
+    /// How the live inputs in use are doing, and those tried ([`Request::HearInputs`]). Only for the program.
+    pub inputs: Arc<InputStates>,
 }
 
 /// The show view with its number, so a window can tell which of two views is
@@ -309,7 +321,7 @@ fn run<S: EventSink>(
         let wait = match session.as_ref() {
             Some(s) if !s.runner.is_quiet() => POLL,
             // A meter still up waits for its end.
-            Some(s) if s.runner.is_lively() || s.runner.is_metering() => LIVELY_POLL,
+            Some(s) if s.runner.is_lively() || s.runner.is_metering() || s.is_opening_inputs() => LIVELY_POLL,
             _ => IDLE_POLL,
         };
         let wait = match state_pending {
@@ -361,6 +373,7 @@ fn run<S: EventSink>(
             if let Some(s) = session.as_mut() {
                 let now = Instant::now();
                 s.runner.tick(now);
+                view_changed |= s.input_tick(now, &mut notices);
                 let since = now.saturating_duration_since(last_meters);
                 if s.runner.has_meters() && since >= s.runner.report_interval() {
                     last_meters = now;
@@ -723,6 +736,18 @@ fn handle<S: EventSink>(
                 s.hear_preview_level(db);
             }
         }
+        Request::HearInputs(inputs) => {
+            if let Some(s) = session.as_mut() {
+                s.hear_inputs(inputs);
+            }
+        }
+        Request::ListInputs(host, reply) => {
+            let inputs = out.services.inputs.clone();
+            // (Without a thread the reply is dropped, which tells the caller.)
+            let _ = std::thread::Builder::new().name("jq-list-inputs".into()).spawn(move || {
+                let _ = reply.send(inputs.list(host.as_deref()));
+            });
+        }
         Request::CheckLevelLimits(limits, reply) => {
             let result = match session.as_ref() {
                 Some(s) => s.check_level_limits(limits),
@@ -810,6 +835,7 @@ fn replace<S: EventSink>(
         services.writer.clone(),
         midi_tx.clone(),
         services.libraries.clone(),
+        services.inputs.clone(),
         notices,
     );
     opened.remember_path();
@@ -835,6 +861,7 @@ fn runtime_state(s: &Session, now: Instant) -> RuntimeState {
         searching: s.searching(),
         preview_busy: s.preview_busy(),
         preload: s.runner.preload(),
+        inputs: s.input_states().clone(),
     }
 }
 
@@ -960,6 +987,7 @@ mod tests {
             libraries: Arc::new(library::Libraries::bundled()),
             recent: recent.clone(),
             hub: Hub::default(),
+            inputs: Arc::new(crate::session::FakeInputs::default()),
         };
         let hub = services.hub.clone();
         let ((shows_tx, shows), (states_tx, states)) = (mpsc::channel(), mpsc::channel());
@@ -1132,6 +1160,19 @@ mod tests {
         running.backend.ask_blocking(Request::CloseShow, PATIENCE).unwrap();
         let last = running.meters.try_iter().last().unwrap().1;
         assert_eq!((last[0].left, last[0].right), (0.0, 0.0));
+        drop(running);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The devices are listed off the show thread, also with no show open.
+    #[test]
+    fn inputs_are_listed_on_a_thread_of_their_own() {
+        let dir = test_dir("list-inputs");
+        let running = running(&dir);
+        let host = Some("ALSA".to_owned());
+        let listed =
+            running.backend.ask_blocking(|reply| Request::ListInputs(host, reply), PATIENCE).unwrap();
+        assert_eq!((listed.host.as_str(), &listed.hosts[..]), ("ALSA", &["jq-list-inputs".to_owned()][..]));
         drop(running);
         let _ = std::fs::remove_dir_all(dir);
     }

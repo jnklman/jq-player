@@ -22,7 +22,8 @@ use jq_engine::{InputReader, InputSettings, input_queue};
 use jq_i18n::Detail;
 
 use crate::{
-    AudioError, CHECK_INTERVAL, DEFAULT_CHANGED, RETRY_INTERVAL, TAKEN_BACK, Watch, failure_detail, realtime,
+    AudioError, CHECK_INTERVAL, DEFAULT_CHANGED, OutputSpec, RETRY_INTERVAL, TAKEN_BACK, Watch, asio,
+    failure_detail, realtime,
 };
 
 mod device;
@@ -80,6 +81,21 @@ pub struct InputDevice {
     pub host: Option<String>,
     /// Part of the device's description, or its exact id.
     pub device: Option<String>,
+}
+
+impl InputDevice {
+    /// Whether it is meant to be captured through ASIO.
+    pub fn is_asio(&self) -> bool {
+        asio::is_meant(self.host.as_deref(), self.device.as_deref())
+    }
+
+    /// Whether it is on the ASIO driver of `output`, as far as the settings tell: then that has to be opened with
+    /// [`OutputSpec::asio_inputs`]. Only two ids can tell that it is not.
+    pub fn may_share_driver(&self, output: &OutputSpec) -> bool {
+        let other = |a: &str, b: &str| a.starts_with("asio:") && b.starts_with("asio:") && a != b;
+        let differ = self.device.as_deref().zip(output.device.as_deref()).is_some_and(|(a, b)| other(a, b));
+        self.is_asio() && output.is_asio() && !differ
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

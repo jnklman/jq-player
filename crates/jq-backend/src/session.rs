@@ -12,9 +12,9 @@ use jq_core::keys::{self, ControlAction};
 use jq_core::midi::{self, MidiDecoder};
 use jq_core::osc::{self, OscListener, SenderRange, UdpOut};
 use jq_core::{
-    CueName, DeviceRole, FileLoader, InputProblem, KeepAlive, KeepAliveState, LocalSettings, MediaLock,
-    MediaWatcher, NewShowOptions, Notice, OutputMatrix, PeakCache, Prewarmer, Route, Runner, SaveAsOptions,
-    SelectionMode, Snapshot,
+    CueName, DeviceRole, FileLoader, InputPatch, InputPatches, InputProblem, InputSource, KeepAlive,
+    KeepAliveState, LocalSettings, MediaLock, MediaWatcher, NewShowOptions, Notice, OutputMatrix, PeakCache,
+    Prewarmer, Route, Runner, SaveAsOptions, SelectionMode, Snapshot,
 };
 use jq_engine::Controller;
 use jq_i18n::{Detail, t};
@@ -23,11 +23,12 @@ use jq_midi::MidiIn;
 use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck, real_path};
 use jq_show::{
     Bus, ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, ControlKind, Cue, CueId, CueKind,
-    DeviceTemplateRef, Editor, Exclusive, Follow, FollowWhen, GoToCue, GroupCue, LevelChanges, LevelLimits,
-    MAX_BUSSES, MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice, Numbering, OscCue, OscMessage, OthersEffect,
-    PageId, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SILENCE_DB, SceneCue,
-    SecondTrigger, Show, ShowError, ShowFile, ShowPreset, SoundCue, StartStopAction, Stopwatch, Targets,
-    TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers, number_inside, with_inner,
+    DeviceTemplateRef, Editor, Exclusive, Follow, FollowWhen, GoToCue, GroupCue, Input, LevelChanges,
+    LevelLimits, MAX_BUSSES, MAX_COUNTDOWN, MAX_INPUTS, MidiCue, MidiMessage, NetDevice, Numbering, OscCue,
+    OscMessage, OthersEffect, PageId, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword,
+    Repeat, SILENCE_DB, SceneCue, SecondTrigger, Show, ShowError, ShowFile, ShowPreset, SoundCue,
+    StartStopAction, Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing, check_values,
+    new_numbers, number_inside, with_inner,
 };
 
 use crate::backend::{CloseCheck, Reply, Request};
@@ -40,11 +41,16 @@ use crate::writer::{Key, Writer};
 
 mod board;
 mod checks;
+mod inputs;
 mod problems;
 
 pub use board::BoardOp;
 pub(crate) use checks::check_preset;
 use checks::*;
+#[cfg(test)]
+pub(crate) use inputs::tests::FakeInputs;
+use inputs::{Captures, needs_asio_inputs, wanted_sources};
+pub use inputs::{InputDevices, InputOpener, InputState, InputStates, OpenInput, SystemInputs};
 use problems::*;
 pub use problems::{CueProblem, Problem};
 
@@ -70,6 +76,8 @@ const MEASURED_INTERVAL: Duration = Duration::from_secs(1);
 const NORMALIZE_CEILING: f64 = -1.0;
 /// A stored offset this far (dB) from the current suggestion is stale.
 const STALE_OFFSET: f64 = 0.5;
+/// How long nothing has played before the output is opened again for an ASIO driver's inputs.
+const ASIO_QUIET: Duration = Duration::from_secs(2);
 /// Edits sent by the UI; each one is a single undo step.
 #[derive(Debug)]
 pub enum EditOp {
@@ -200,6 +208,10 @@ pub enum EditOp {
     /// reorder).
     SetBusses {
         busses: Vec<Bus>,
+    },
+    /// Replaces the show's live inputs (add, rename, remove, reorder).
+    SetInputs {
+        inputs: Vec<Input>,
     },
     /// Sets the saved level of the bus with this id, which takes the place of a live one. The moves of a dragged fader
     /// are one undo step with [`Session::edit_in_run`].
@@ -724,6 +736,8 @@ enum Held {
 }
 
 pub struct Session {
+    /// What the live inputs come from. Before the outputs, as captures leave an ASIO driver before its last output.
+    captures: Captures,
     file: ShowFile,
     editor: Editor,
     /// The last edit made in a run (see [`Session::edit_in_run`]).
@@ -731,6 +745,10 @@ pub struct Session {
     pub runner: Runner,
     pub output: AudioOutput,
     audio_error: Option<AudioError>,
+    /// The output was opened with its ASIO driver's inputs wanted, whether or not that worked.
+    asio_inputs: bool,
+    /// Since when it could be opened again to have them.
+    asio_due: Option<Instant>,
     /// Separate preview device; `None` = off or a pair of the main device.
     pub preview_output: Option<AudioOutput>,
     preview_error: Option<Detail>,
@@ -837,6 +855,7 @@ impl Session {
         writer: Writer,
         midi_tx: Sender<Request>,
         libraries: Arc<Libraries>,
+        inputs: Arc<dyn InputOpener>,
         notices: &mut Vec<Notice>,
     ) -> Self {
         // The settings file and the autosave are read back below: what is
@@ -859,7 +878,9 @@ impl Session {
                 notices.push(Notice::LinkSynced { cue: CueName::of(cue) });
             }
         }
-        let (output, controller, audio_error) = open_output(&settings, None, notices);
+        let asio_inputs =
+            needs_asio_inputs(&main_spec(&settings), wanted_sources(&file.show, &settings, None));
+        let (output, controller, audio_error) = open_output(&settings, asio_inputs, None, notices);
         let mut keep_alive = KeepAlive::new();
         if let jq_core::KeepAliveState::Failed(e) = keep_alive.set_enabled(settings.keep_awake) {
             notices.push(Notice::KeepAwakeFailed { error: e.to_string().into() });
@@ -878,6 +899,7 @@ impl Session {
             editor.mark_converted();
         }
         let mut session = Self {
+            captures: Captures::new(inputs, settings.input_names.clone()),
             libraries,
             editor,
             last_run: None,
@@ -885,6 +907,8 @@ impl Session {
             runner,
             output,
             audio_error,
+            asio_inputs,
+            asio_due: None,
             keep_alive,
             settings,
             settings_path,
@@ -1004,6 +1028,62 @@ impl Session {
         }
         self.lost_seen = lost;
         true
+    }
+
+    /// Has the devices follow what the runner needs of the live inputs. For every tick, after the runner's. Returns true
+    /// if the show view changed.
+    pub fn input_tick(&mut self, now: Instant, notices: &mut Vec<Notice>) -> bool {
+        let synced = self.captures.sync(&mut self.runner, self.output.info().sample_rate, now);
+        if synced.names {
+            self.remember_input_names();
+        }
+        synced.problems | self.open_asio_inputs(now, notices)
+    }
+
+    /// Opens the output again if a live input needs its ASIO driver's inputs, once nothing has played for a while. Only
+    /// once, should it fail, and never in show mode, where a GO might have to wait for the driver: applying the
+    /// settings does it there.
+    fn open_asio_inputs(&mut self, now: Instant, notices: &mut Vec<Notice>) -> bool {
+        let due = !self.asio_inputs
+            && !self.settings.show_mode
+            && self.runner.is_quiet()
+            // (Not a device that has gone: it is looked for already.)
+            && self.audio_error.is_none()
+            && self.output.lost().is_none()
+            && needs_asio_inputs(&main_spec(&self.settings), self.captures.sources());
+        self.asio_due = if due { self.asio_due.or(Some(now)) } else { None };
+        if self.asio_due.is_none_or(|since| now.saturating_duration_since(since) < ASIO_QUIET) {
+            return false;
+        }
+        self.reopen_audio(notices);
+        self.open_preview(notices);
+        true
+    }
+
+    /// How the live inputs in use, and those tried, are doing.
+    pub fn input_states(&self) -> &Arc<InputStates> {
+        self.captures.states()
+    }
+
+    /// Whether a live input is being opened.
+    pub fn is_opening_inputs(&self) -> bool {
+        self.captures.is_opening()
+    }
+
+    /// Notes the names of the inputs' devices, as [`Session::remember_device_names`] does for the outputs.
+    fn remember_input_names(&mut self) {
+        let set: HashSet<&String> = (self.settings.inputs.values())
+            .filter_map(|patch| match &patch.source {
+                InputSource::Device { device, .. } => device.as_ref(),
+                InputSource::Program { .. } => None,
+            })
+            .collect();
+        let mut names = self.captures.names().clone();
+        names.retain(|device, _| set.contains(device));
+        if names != self.settings.input_names {
+            self.settings.input_names = names;
+            self.save_settings();
+        }
     }
 
     /// Collects the background work on media files (lengths read, copies
@@ -1699,6 +1779,7 @@ impl Session {
         // Set by the backend on opening a show.
         settings.last_show = self.settings.last_show.clone();
         settings.device_names = self.settings.device_names.clone();
+        settings.input_names = self.settings.input_names.clone();
         // Set as shows are created.
         settings.new_show = self.settings.new_show.clone();
         settings.save_as = self.settings.save_as;
@@ -1724,6 +1805,7 @@ impl Session {
         if routes.any(|route| !settable(route.db)) || over.any(|db| !settable(db)) {
             return Err(AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB }.into());
         }
+        check_patches(self.editor.show(), &settings.inputs)?;
         if settings.channels.is_some_and(|c| c < 2) {
             return Err(AppError::MinChannels.into());
         }
@@ -1734,7 +1816,9 @@ impl Session {
         let show_mode_changed = settings.show_mode != self.settings.show_mode;
         let reopen = audio_reopen(
             settings.audio_differs(&self.settings) || self.output.needs_channels(settings.needed_channels()),
-            self.audio_error.is_some() || self.output.lost().is_some(),
+            self.audio_error.is_some()
+                || self.output.lost().is_some()
+                || (!self.asio_inputs && self.needs_asio_inputs(&settings)),
             self.runner.is_idle(),
         )?;
         if settings.media_watch != self.settings.media_watch {
@@ -1752,6 +1836,7 @@ impl Session {
         }
         self.settings = settings;
         self.save_settings();
+        self.remember_input_names();
         // Takes effect at once, without opening the devices again.
         self.output.set_keep_alive(self.settings.keep_alive());
         if let Some(preview) = &self.preview_output {
@@ -1828,6 +1913,12 @@ impl Session {
     /// See [`Runner::hear_preview_level`]; the settings stay as they are.
     pub fn hear_preview_level(&mut self, db: Option<f64>) {
         self.runner.hear_preview_level(db);
+    }
+
+    /// See [`Runner::hear_inputs`]; the settings stay as they are.
+    pub fn hear_inputs(&mut self, inputs: Option<InputPatches>) {
+        self.captures.tried.clone_from(&inputs);
+        self.runner.hear_inputs(inputs);
     }
 
     /// Stores the cue list's selection mode; like `set_audio_dir` it
@@ -2681,11 +2772,19 @@ impl Session {
     /// it. Only call while idle.
     fn reopen_audio(&mut self, notices: &mut Vec<Notice>) {
         let playhead = self.runner.playhead_cue();
+        let asio_inputs = self.needs_asio_inputs(&self.settings);
+        self.captures.leave_asio();
+        if asio_inputs {
+            // The driver gets its inputs only while no output runs on it.
+            self.runner.set_preview_engine(None);
+            self.preview_output = None;
+        }
         // Release the old device first; some drivers allow only one stream.
         self.output = AudioOutput::null(48_000, 2, 1).0;
         let previous = self.audio_error.as_ref().map(AudioError::detail);
-        let (output, controller, audio_error) = open_output(&self.settings, previous.as_ref(), notices);
-        (self.output, self.audio_error) = (output, audio_error);
+        let (output, controller, audio_error) =
+            open_output(&self.settings, asio_inputs, previous.as_ref(), notices);
+        (self.output, self.audio_error, self.asio_inputs) = (output, audio_error, asio_inputs);
         // The view sent now may precede the first callback; the next tick
         // publishes the size once it is known.
         self.frames_seen = None;
@@ -2698,6 +2797,17 @@ impl Session {
         attach_osc_out(&mut self.runner, notices);
         self.connect_midi_out();
         self.remember_device_names();
+    }
+
+    /// Whether the main output has to be opened with its ASIO driver's inputs, going by `settings`.
+    fn needs_asio_inputs(&self, settings: &LocalSettings) -> bool {
+        let output = main_spec(settings);
+        // (What the runner has now is among it, so that [`Session::open_asio_inputs`] never asks twice.)
+        needs_asio_inputs(
+            &output,
+            wanted_sources(self.editor.show(), settings, self.captures.tried.as_ref())
+                .chain(self.captures.sources()),
+        )
     }
 
     fn new_runner(&self, controller: Controller) -> Runner {
@@ -2972,6 +3082,10 @@ impl Session {
             EditOp::SetBusses { busses } => {
                 check_busses(self.editor.show(), &busses)?;
                 self.editor.change(|s| s.busses = busses);
+            }
+            EditOp::SetInputs { inputs } => {
+                check_inputs(self.editor.show(), &inputs)?;
+                self.editor.change(|s| s.inputs = inputs);
             }
             EditOp::SetBusLevel { bus: id, level_db } => {
                 let show = self.editor.show();
@@ -3949,15 +4063,17 @@ fn audio_reopen(changed: bool, failed: bool, idle: bool) -> Result<bool, Error> 
     Ok(changed || (failed && idle))
 }
 
-/// Opens the configured device; on failure a silent output takes its place
-/// and the error is returned for display (and told unless it is `previous`,
-/// see [`is_new`]).
+/// Opens the configured device, on ASIO with the driver's inputs if
+/// `asio_inputs`; on failure a silent output takes its place and the error is
+/// returned for display (and told unless it is `previous`, see [`is_new`]).
 fn open_output(
     settings: &LocalSettings,
+    asio_inputs: bool,
     previous: Option<&Detail>,
     notices: &mut Vec<Notice>,
 ) -> (AudioOutput, Controller, Option<AudioError>) {
-    match AudioOutput::open(&main_spec(settings), MAX_VOICES) {
+    let spec = OutputSpec { asio_inputs, ..main_spec(settings) };
+    match AudioOutput::open(&spec, MAX_VOICES) {
         Ok((output, controller)) => {
             output.set_keep_alive(settings.keep_alive());
             (output, controller, None)
@@ -4194,7 +4310,7 @@ pub struct ImportState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use jq_core::BusSide;
     use jq_show::{BoardPage, BusSend, Cell};
 
@@ -4206,7 +4322,7 @@ mod tests {
         DeviceProbe { name: "AG08".into(), max_channels }
     }
 
-    fn tempdir(name: &str) -> PathBuf {
+    pub(super) fn tempdir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("jq-session-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -4225,6 +4341,17 @@ mod tests {
         libraries: Libraries,
         notices: &mut Vec<Notice>,
     ) -> Session {
+        open_session_on(dir, writer, libraries, Arc::new(FakeInputs::default()), notices)
+    }
+
+    /// [`open_session_with`], with these audio inputs.
+    pub(super) fn open_session_on(
+        dir: &Path,
+        writer: &Writer,
+        libraries: Libraries,
+        inputs: Arc<dyn InputOpener>,
+        notices: &mut Vec<Notice>,
+    ) -> Session {
         let file = ShowFile::load(&dir.join("Show.jqshow"))
             .or_else(|_| ShowFile::create(dir, Show { name: "Show".into(), ..Show::default() }, false, true))
             .unwrap();
@@ -4239,6 +4366,7 @@ mod tests {
             writer.clone(),
             midi_tx,
             libraries,
+            inputs,
             notices,
         )
     }

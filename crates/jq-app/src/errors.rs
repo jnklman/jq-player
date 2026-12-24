@@ -89,6 +89,10 @@ fn app_error_text(error: &AppError) -> String {
             t!("error.bus_level", bus = bus, min = number(*min, None), max = number(*max, None))
         }
         A::BusInUse { bus, cue } => t!("error.bus_in_use", bus = bus, cue = cue_name(cue)),
+        A::InputId { id } => t!("error.input_id", id = id),
+        A::InputName => t!("error.input_name"),
+        A::TooManyInputs { max } => t!("error.too_many_inputs", max = max),
+        A::InputInUse { input, cue } => t!("error.input_in_use", input = input, cue = cue_name(cue)),
         A::LevelLimits { min, max } => {
             t!("error.level_limits", min = number(*min, None), max = number(*max, None))
         }
@@ -125,6 +129,11 @@ fn app_error_text(error: &AppError) -> String {
         A::OscSender { entry } => t!("error.osc_sender", entry = entry),
         A::ChannelsFromOne => t!("error.channels_from_one"),
         A::MinChannels => t!("error.min_channels"),
+        A::InputChannels { input } => t!("error.input_channels", input = input),
+        A::InputGain { input, min, max } => {
+            t!("error.input_gain", input = input, min = number(*min, None), max = number(*max, None))
+        }
+        A::InputProgram { input } => t!("error.input_program", input = input),
         A::SettingsShowModeLocked => t!("error.settings_show_mode_locked"),
         A::AudioDeviceBusy => t!("error.audio_device_busy"),
         A::DeviceTooFewChannels { name, max, channels } => {
@@ -248,6 +257,7 @@ pub fn detail_text(detail: &Detail) -> String {
         D::AudioAsioInputsClosed => t!("error.audio_asio_inputs_closed"),
         D::AudioAsioOtherDriver { name } => t!("error.audio_asio_other_driver", name = name),
         D::AudioAsioOutputDown => t!("error.audio_asio_output_down"),
+        D::AudioNoProgramCapture => t!("error.audio_no_program_capture"),
         D::EngineQueueFull => t!("error.engine_queue_full"),
         D::EngineSampleRateMismatch { buffer, engine } => {
             t!("error.engine_sample_rate_mismatch", buffer = buffer, engine = engine)

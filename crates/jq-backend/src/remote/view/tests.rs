@@ -81,6 +81,7 @@ fn full_view() -> ShowView {
         last_show: Some("/secret/show.jqshow".into()),
         audio_dir: Some("/secret".into()),
         layout: Some(json!({ "panels": "secret" })),
+        input_names: [("secret id".to_owned(), "secret desk".to_owned())].into(),
         osc_hosts: [("desk".to_owned(), "secret.example".to_owned())].into(),
         remote: RemoteSettings { enabled: true, ..RemoteSettings::default() },
         keys: vec![key("Space", A::Go), key("KeyP", A::Preview)],
@@ -123,7 +124,10 @@ fn full_state(show: &jq_show::Show) -> RuntimeState {
     // The second is for a cue that was deleted meanwhile.
     let imports = ["secret/rain.wav", "secret/gone.wav"];
     let imports = imports.map(|file| ImportState { file: file.into(), progress: 0.5 }).into();
-    RuntimeState { run, imports, ..RuntimeState::default() }
+    let device = jq_audio::CaptureInfo { device: "secret desk".into(), ..Default::default() };
+    let input = session::InputState { device: Some(device), ..Default::default() };
+    let inputs = std::sync::Arc::new([("mic".to_owned(), input)].into());
+    RuntimeState { run, imports, inputs, ..RuntimeState::default() }
 }
 
 /// The path of every field in `value`: `[]` stands for an array's entries

@@ -226,6 +226,11 @@
   (cpal keeps a closed stream's buffers; one with more channels would read past them). Whatever loads, opens or closes a
   driver holds the `Gate`. Never open an input in a test: `capture/tests.rs` has a source of its own, and
   `cargo run -p jq-audio --example capture_default` is for trying a real one by hand.
+  The session owns the captures (`crates/jq-backend/src/session/inputs.rs`, `Captures::sync` after each runner tick): one per
+  `CaptureSource`, closed 2 s after the last route went and at once with the show, each dropped on a thread of its own. They
+  come from an `InputOpener` (`Services::inputs`), which tests replace by `FakeInputs`; never open a `Capture` past it. A new
+  kind of source goes into `capture_of`. The output is opened with `asio_inputs` if `needs_asio_inputs` says so; needed only
+  later, it is opened again once: outside show mode after 2 s in which nothing played, in show mode when settings are applied.
 
 - **Fade curves** (`FadeCurve`, `crates/jq-show/src/curve.rs`): a domain (fader, dB, amplitude), a shape (a made one or
   points with handles) and optionally the library's curve it was taken from (`CurveRef`, only to name it and to offer an
@@ -244,7 +249,9 @@
   has the devices hands in a reader for each new route id (`connect_input`) and says how the input is doing
   (`set_input_status`). A new source or engine is a new route, a gain is not. A cue whose input is missing runs in
   silence and joins in when it comes; the input is read at the GO, so another one chosen meanwhile is heard from the next.
-  What is wrong with an input is an `InputProblem`, for notices and `CueInfo` alike.
+  What is wrong with an input is an `InputProblem`, for notices and `CueInfo` alike. For the settings there is more in
+  `RuntimeState.inputs` (`InputState`: status, device, dropouts), which never goes to the web remote. The names of devices
+  that are not there are `LocalSettings.input_names`, per show and set only by the backend.
 
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`).

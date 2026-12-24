@@ -107,6 +107,59 @@ pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Input ids must be unique and not empty and names given. An input that a cue plays cannot go; one that a cue names but
+/// the show never had is no obstacle. As with the busses, a show edited by hand may have too many until it is changed.
+pub(super) fn check_inputs(show: &Show, inputs: &[Input]) -> Result<(), Error> {
+    if inputs.len() > MAX_INPUTS.max(show.inputs.len()) {
+        return Err(AppError::TooManyInputs { max: MAX_INPUTS }.into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for input in inputs {
+        if input.id.trim().is_empty() || !ids.insert(input.id.as_str()) {
+            return Err(AppError::InputId { id: input.id.clone() }.into());
+        }
+        if input.name.trim().is_empty() {
+            return Err(AppError::InputName.into());
+        }
+    }
+    for cue in show.all() {
+        if let CueKind::Live(live) = &cue.kind
+            && !ids.contains(live.input.as_str())
+            && let Some(input) = show.input(&live.input)
+        {
+            return Err(AppError::InputInUse { input: input.name.clone(), cue: CueName::of(cue) }.into());
+        }
+    }
+    Ok(())
+}
+
+/// What the inputs are patched to: one or two channels from 1 or a program with a name, at a gain within its range.
+pub(super) fn check_patches(show: &Show, patches: &InputPatches) -> Result<(), Error> {
+    for (id, patch) in patches {
+        let input = || show.input_name(id).to_owned();
+        match &patch.source {
+            InputSource::Device { channels, .. } => {
+                if !(1..=2).contains(&channels.len()) {
+                    return Err(AppError::InputChannels { input: input() }.into());
+                }
+                if channels.contains(&0) {
+                    return Err(AppError::ChannelsFromOne.into());
+                }
+            }
+            InputSource::Program { name, .. } => {
+                if name.trim().is_empty() {
+                    return Err(AppError::InputProgram { input: input() }.into());
+                }
+            }
+        }
+        if !InputPatch::GAIN_RANGE.contains(&patch.gain_db) {
+            let (min, max) = InputPatch::GAIN_RANGE.into_inner();
+            return Err(AppError::InputGain { input: input(), min, max }.into());
+        }
+    }
+    Ok(())
+}
+
 /// A bus's level must be within the limits of busses, unless the show has it as it is.
 pub(super) fn check_bus_level(show: &Show, bus: &Bus) -> Result<(), Error> {
     let max = show.level_limits.of_busses().max_db;

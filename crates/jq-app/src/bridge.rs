@@ -246,6 +246,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         libraries: libraries.clone(),
         recent: recent.clone(),
         hub,
+        inputs: Arc::new(jq_backend::session::SystemInputs),
     };
     let tx = backend::spawn(Sink(mailbox.clone()), services, writes, remote);
     let plan = startup::plan(&settings_file, &writer, &tx, cli).unwrap_or_else(|e| {

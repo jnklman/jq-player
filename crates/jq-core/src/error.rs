@@ -151,6 +151,19 @@ pub enum AppError {
         bus: String,
         cue: CueName,
     },
+    InputId {
+        id: String,
+    },
+    InputName,
+    /// A show has at most `max` inputs.
+    TooManyInputs {
+        max: usize,
+    },
+    /// A live cue plays `input` (its name).
+    InputInUse {
+        input: String,
+        cue: CueName,
+    },
     LevelLimits {
         min: f64,
         max: f64,
@@ -225,6 +238,20 @@ pub enum AppError {
         max: f64,
     },
     MinChannels,
+    /// `input` (its name) is patched to no channel or to more than two.
+    InputChannels {
+        input: String,
+    },
+    /// The gain of `input` (its name) is out of range, dB.
+    InputGain {
+        input: String,
+        min: f64,
+        max: f64,
+    },
+    /// `input` (its name) is patched to a program without a name.
+    InputProgram {
+        input: String,
+    },
     SettingsShowModeLocked,
     AudioDeviceBusy,
     DeviceTooFewChannels {

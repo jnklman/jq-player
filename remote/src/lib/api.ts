@@ -631,6 +631,10 @@ export type CommandError =
   | { kind: 'too_many_busses'; max: number }
   | { kind: 'bus_level'; bus: string; min: number; max: number }
   | { kind: 'bus_in_use'; bus: string; cue: CueName }
+  | { kind: 'input_id'; id: string }
+  | { kind: 'input_name' }
+  | { kind: 'too_many_inputs'; max: number }
+  | { kind: 'input_in_use'; input: string; cue: CueName }
   | { kind: 'level_limits'; min: number; max: number }
   | { kind: 'level_gap' }
   | { kind: 'next_item_playlist_only' }
@@ -665,6 +669,9 @@ export type CommandError =
   | { kind: 'channels_from_one' }
   | { kind: 'route_level'; min: number; max: number }
   | { kind: 'min_channels' }
+  | { kind: 'input_channels'; input: string }
+  | { kind: 'input_gain'; input: string; min: number; max: number }
+  | { kind: 'input_program'; input: string }
   | { kind: 'settings_show_mode_locked' }
   | { kind: 'audio_device_busy' }
   | { kind: 'device_too_few_channels'; name: string; max: number; channels: number }
@@ -752,6 +759,7 @@ export type LayerMessage =
   | { kind: 'audio_asio_inputs_closed' }
   | { kind: 'audio_asio_other_driver'; name: string }
   | { kind: 'audio_asio_output_down' }
+  | { kind: 'audio_no_program_capture' }
   // Audio engine
   | { kind: 'engine_queue_full' }
   | { kind: 'engine_sample_rate_mismatch'; buffer: number; engine: number }

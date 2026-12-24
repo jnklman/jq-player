@@ -131,6 +131,14 @@ function commandErrorText(e: CommandError): string {
       return t('error.bus_level', { bus: e.bus, min: e.min, max: e.max });
     case 'bus_in_use':
       return t('error.bus_in_use', { bus: e.bus, cue: cueName(e.cue) });
+    case 'input_id':
+      return t('error.input_id', { id: e.id });
+    case 'input_name':
+      return t('error.input_name');
+    case 'too_many_inputs':
+      return t('error.too_many_inputs', { max: e.max });
+    case 'input_in_use':
+      return t('error.input_in_use', { input: e.input, cue: cueName(e.cue) });
     case 'level_limits':
       return t('error.level_limits', { min: e.min, max: e.max });
     case 'level_gap':
@@ -196,6 +204,12 @@ function commandErrorText(e: CommandError): string {
       return t('error.route_level', { min: e.min, max: e.max });
     case 'min_channels':
       return t('error.min_channels');
+    case 'input_channels':
+      return t('error.input_channels', { input: e.input });
+    case 'input_gain':
+      return t('error.input_gain', { input: e.input, min: e.min, max: e.max });
+    case 'input_program':
+      return t('error.input_program', { input: e.input });
     case 'settings_show_mode_locked':
       return t('error.settings_show_mode_locked');
     case 'audio_device_busy':
@@ -358,6 +372,8 @@ function layerText(e: LayerMessage): string {
       return t('error.audio_asio_other_driver', { name: e.name });
     case 'audio_asio_output_down':
       return t('error.audio_asio_output_down');
+    case 'audio_no_program_capture':
+      return t('error.audio_no_program_capture');
     case 'engine_queue_full':
       return t('error.engine_queue_full');
     case 'engine_sample_rate_mismatch':
