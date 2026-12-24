@@ -60,28 +60,27 @@ mod tests {
 
     #[test]
     fn signals_close_together_trim_once_when_they_stop() {
+        // Well above what a busy computer keeps a thread waiting.
+        const QUIET: Duration = Duration::from_millis(300);
+        const PATIENCE: Duration = Duration::from_secs(10);
         let (sender, signals) = mpsc::channel();
-        let quiet = Duration::from_millis(50);
-        let trims = std::thread::spawn(move || {
-            let mut trims = Vec::new();
-            run(&signals, quiet, || trims.push(Instant::now()));
-            trims
+        let (trimmed, trims) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            run(&signals, QUIET, || trimmed.send(Instant::now()).unwrap());
         });
-        let start = Instant::now();
-        let mut last = start;
+        let mut last = Instant::now();
         for _ in 0..5 {
-            sender.send(()).unwrap();
-            last = Instant::now();
             std::thread::sleep(Duration::from_millis(10));
+            last = Instant::now();
+            sender.send(()).unwrap();
         }
-        std::thread::sleep(quiet * 4);
+        assert!(trims.recv_timeout(PATIENCE).unwrap() >= last + QUIET, "not before it was quiet");
+        last = Instant::now();
         sender.send(()).unwrap();
-        std::thread::sleep(quiet * 4);
+        assert!(trims.recv_timeout(PATIENCE).unwrap() >= last + QUIET, "one trim per burst");
         drop(sender);
-        let trims = trims.join().unwrap();
-        assert_eq!(trims.len(), 2, "one trim per burst");
-        assert!(trims[0] >= last + quiet, "not before it was quiet");
-        assert!(trims[0] > start);
+        thread.join().unwrap();
+        assert!(trims.recv().is_err(), "no other trim");
     }
 
     /// Whatever platform, a signal must never fail or block.
