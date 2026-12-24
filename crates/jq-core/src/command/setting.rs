@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 
 use jq_show::{
     AllKeyword, Bus, BusSend, ControlKind, Cue, CueId, CueKind, CurveRef, DuckKey, ExitLoop, ExitMode,
-    FadeCurve, FadeCurves, FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LiveCue,
+    FadeCurve, FadeCurves, FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, Input, LevelLimits, LiveCue,
     LoopLevel, Material, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope,
     Part, PauseAction, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN,
     RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction,
@@ -49,6 +49,8 @@ pub enum Field {
     /// The busses it goes to, each at a level; of a volume cue, those it fades the level of its targets to. Where a
     /// line names cues of both kinds, it is for those that sound.
     Bus,
+    /// What a live cue plays.
+    Input,
     /// Where its file begins to play, or (a start cue) its targets do.
     StartPoint,
     /// How a start cue's targets fade in where it starts them.
@@ -117,7 +119,7 @@ pub enum Kind {
     Text,
     /// OSC or MIDI messages.
     Texts,
-    /// Of a device or a stopwatch.
+    /// Of a device, a stopwatch or an input.
     Name,
     /// Names of busses, each with the level the cue goes there at.
     Sends,
@@ -182,6 +184,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::PreservePitch, "preserve-pitch", Kind::Switch),
         (F::Normalized, "normalized", Kind::Switch),
         (F::Bus, "bus", Kind::Sends),
+        (F::Input, "input", Kind::Name),
         (F::StartPoint, "start-point", Kind::Time),
         (F::StartFade, "start-fade", Kind::Words(&["here", "file"])),
         (F::StartFadeTime, "start-fade-time", Kind::Time),
@@ -287,6 +290,7 @@ impl Field {
                 | F::Vamps
                 | F::Marks
                 | F::Parts
+                | F::Input
                 | F::Duration
                 | F::Targets
                 | F::Stopwatch
@@ -533,7 +537,7 @@ const MSC: Words<MscCommand> =
     &[("go", MscCommand::Go), ("stop", MscCommand::Stop), ("resume", MscCommand::Resume)];
 
 impl Setting {
-    /// With the bus, device or stopwatch a name means, and the cues that were typed.
+    /// With the bus, input, device or stopwatch a name means, and the cues that were typed.
     pub(super) fn resolved(&self, scene: &Scene) -> Result<Self, Problem> {
         let show = scene.show;
         let to = match &self.to {
@@ -551,6 +555,10 @@ impl Setting {
                     }
                     Field::Stopwatch => {
                         stopwatches(show).find(|(_, name)| is(name)).ok_or(Problem::NoStopwatch { name })?
+                    }
+                    Field::Input => {
+                        let input = input_named(show, typed).ok_or(Problem::NoInput { name })?;
+                        (&input.id, &input.name)
                     }
                     _ => {
                         let bus = find_bus(show, typed)?;
@@ -814,6 +822,11 @@ pub(super) fn find_bus<'a>(show: &'a Show, typed: &str) -> Result<&'a Bus, Probl
     bus_named(show, typed).ok_or_else(|| Problem::NoBus { name: typed.to_owned() })
 }
 
+/// The input called `typed`, found as [`bus_named`] finds a bus.
+fn input_named<'a>(show: &'a Show, typed: &str) -> Option<&'a Input> {
+    show.inputs.iter().find(|input| alike(&input.name, typed)).or_else(|| show.input(typed))
+}
+
 /// Those of `cues` that `settings` (as `settle` found them) change, as they are then.
 pub fn changed(settings: &[Setting], cues: &[CueId], show: &Show, lengths: Lengths) -> Vec<Cue> {
     let takers = Takers::among(cues.iter().filter_map(|id| show.cue(*id)));
@@ -866,6 +879,7 @@ fn on_off(on: bool) -> Given {
 pub(super) fn names(field: Field, show: &Show) -> Vec<&String> {
     match field {
         Field::Bus => show.busses.iter().map(|bus| &bus.name).collect(),
+        Field::Input => show.inputs.iter().map(|input| &input.name).collect(),
         Field::Device => devices(show).map(|(_, name)| name).collect(),
         Field::Stopwatch => stopwatches(show).map(|(_, name)| name).collect(),
         _ => Vec::new(),
@@ -1481,11 +1495,13 @@ fn exit_of(cue: &mut Cue) -> Option<&mut ExitLoop> {
     }
 }
 
+/// What another trigger does while the cue runs. A live cue has no loop to leave.
 fn second_trigger(cue: &mut Cue, to: Option<&Given>) -> Option<Given> {
     let exits = |trigger| matches!(trigger, SecondTrigger::ExitLoop { .. });
     match to {
         None => {}
         // Keeps how it leaves the loop.
+        Some(Given::Word("exit-loop")) if matches!(cue.kind, CueKind::Live(_)) => return None,
         Some(Given::Word("exit-loop")) if exits(cue.second_trigger) => {}
         Some(Given::Word("exit-loop")) => {
             cue.second_trigger = SecondTrigger::ExitLoop { exit: ExitLoop::default() };
@@ -1881,8 +1897,11 @@ fn of_sound(
     }
 }
 
+/// [`access`] to what only a live cue has.
 fn of_live(field: Field, live: &mut LiveCue, show: &Show, to: Option<&Given>) -> Option<Given> {
     match field {
+        Field::Input => input(&mut live.input, show, to),
+        Field::Duration => open_time(&mut live.duration, to),
         Field::Volume => level(&mut live.volume_db, show.level_limits, to),
         Field::Pan => ranged(&mut live.pan, field, to),
         Field::FadeIn => time(&mut live.fade_in, to),
@@ -1892,6 +1911,29 @@ fn of_live(field: Field, live: &mut LiveCue, show: &Show, to: Option<&Given>) ->
         Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => fade_curves(&mut live.curves, field, to),
         _ => None,
     }
+}
+
+/// The input a live cue plays; one the show does not have reads as its id.
+fn input(slot: &mut String, show: &Show, to: Option<&Given>) -> Option<Given> {
+    let mut id = (!slot.is_empty()).then(|| slot.clone());
+    let given = named(&mut id, show.inputs.iter().map(|input| (&input.id, &input.name)), to)?;
+    *slot = id.unwrap_or_default();
+    Some(given)
+}
+
+/// How long a live cue plays: seconds, or `forever`, until it is stopped, from which no step goes.
+fn open_time(slot: &mut Option<f64>, to: Option<&Given>) -> Option<Given> {
+    const FOREVER: Given = Given::Word("forever");
+    /// As the inspector has it: at no time at all nothing would be heard.
+    const LEAST: f64 = 0.1;
+    match to {
+        Some(to) if *to == FOREVER => *slot = None,
+        Some(Given::Step(_)) if slot.is_none() => return None,
+        Some(Given::Number(secs)) if *secs < LEAST => return None,
+        None if slot.is_none() => {}
+        to => return amount(slot.get_or_insert(LEAST), (LEAST, MAX_SECS), 1.0, to),
+    }
+    Some(FOREVER)
 }
 
 /// The parts of `sound` (a sound cue, or a playlist item as one), read or set; its file is `file_secs` long.

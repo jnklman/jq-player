@@ -171,6 +171,10 @@ impl Reader<'_> {
         if empties && self.choice(field, "none") {
             return Ok(Given::Word("none"));
         }
+        // Of a live cue.
+        if field == Field::Duration && self.choice(field, "forever") {
+            return Ok(Given::Word("forever"));
+        }
         if kind.steps() {
             if self.word("by", "by") {
                 return self.step(field).map(Given::Step);

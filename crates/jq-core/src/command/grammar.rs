@@ -5,7 +5,7 @@ use jq_show::{ControlKind, Cue, CueKind, StopwatchAction};
 use super::parse::Typed;
 use super::pick::Pick;
 use super::setting::{Field, Verb};
-use super::{NewCue, Switch, Ui};
+use super::{NewCue, Switch, Ui, plays_file};
 use crate::keys::ControlAction;
 
 /// A part of a command, one word or several.
@@ -172,6 +172,8 @@ pub(super) struct Form {
     selected_anywhere: bool,
     /// Only for cues that sound.
     pub sounding: bool,
+    /// Only for cues that play files, or have such in them.
+    pub of_files: bool,
     /// Always names its cues, though it does not play them: alone it would be of no use.
     named: bool,
 }
@@ -192,6 +194,7 @@ impl Form {
             listed: false,
             selected_anywhere: false,
             sounding: false,
+            of_files: false,
             named: false,
         }
     }
@@ -245,6 +248,10 @@ impl Form {
         Self { sounding: true, ..self }
     }
 
+    const fn of_files(self) -> Self {
+        Self { sounding: true, of_files: true, ..self }
+    }
+
     const fn named(self) -> Self {
         Self { named: true, ..self }
     }
@@ -296,7 +303,8 @@ impl Form {
     /// Whether it makes sense for `cue`; the properties are looked at one by one.
     pub fn fits(&self, cue: &Cue) -> bool {
         let sounds = cue.is_sounding();
-        (!self.sounding || sounds) && self.act.is_none_or(|act| act.fits(cue))
+        let plays = !self.of_files || plays_file(cue);
+        (!self.sounding || sounds) && plays && self.act.is_none_or(|act| act.fits(cue))
     }
 }
 
@@ -336,8 +344,8 @@ pub(super) const FORMS: &[Form] = &[
     Form::osc("cue.toggle_pause", &[Cues, Word("toggle-pause")], "cue/{cue}/pausetoggle").running(),
     Form::osc("cue.restart", &[Cues, Word("restart")], "cue/{cue}/restart").listed_or_selected(),
     Form::osc("cue.load", &[Cues, Word("load"), Must(At)], "").timed("cue/{cue}/loadat").one().listed(),
-    Form::plays("cue.jump", &[Cues, Word("jump"), Jump], Act::Jump).running().sounding(),
-    Form::osc("cue.exit_loop", &[Cues, Word("exit-loop")], "cue/{cue}/exitloop").running().sounding(),
+    Form::plays("cue.jump", &[Cues, Word("jump"), Jump], Act::Jump).running().of_files(),
+    Form::osc("cue.exit_loop", &[Cues, Word("exit-loop")], "cue/{cue}/exitloop").running().of_files(),
     Form::osc("cue.cancel_fade", &[Cues, CANCEL, Word("fade")], "cue/{cue}/keep").running(),
     Form::osc("cue.cancel_follow", &[Cues, CANCEL, Word("follow")], "cue/{cue}/cancelfollow"),
     Form::osc("cue.reset", &[Cues, Word("reset"), May(&[Over])], "cue/{cue}/reset")
@@ -446,6 +454,11 @@ pub(super) const FORMS: &[Form] = &[
     Form::program("groups.close", &[GROUPS, Word("close")], Act::Ui(Ui::Groups(false))),
     Form::program("settings.open", &[SETTINGS, Word("open")], Act::Ui(Ui::Settings)),
     Form::program(
+        "settings.inputs",
+        &[SETTINGS, Lead("inputs", "in.settings.inputs"), Word("open")],
+        Act::Ui(Ui::Inputs),
+    ),
+    Form::program(
         "settings.busses",
         &[SETTINGS, Lead("busses", "in.settings.busses"), Word("open")],
         Act::Ui(Ui::Busses),
@@ -483,6 +496,7 @@ const WATCH_RESTART: Act = Act::Stopwatch(StopwatchAction::Restart);
 pub(super) const TYPES: &[(&str, &str, NewCue)] = &[
     ("sound", "insert.sound", NewCue::Sounds),
     ("playlist", "insert.playlist", NewCue::Playlist),
+    ("live", "insert.live", NewCue::Live),
     ("group", "insert.group", NewCue::Group),
     ("wait", "insert.wait", NewCue::Wait),
     ("scene", "insert.scene", NewCue::Scene),

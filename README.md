@@ -86,6 +86,7 @@ in English and German.
 |---|---|
 | **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with a curve each, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file, like a sound cue. |
+| **Live** | An input of the show, such as a microphone or line input, until it is stopped or for a set time: level, pan, sends, fades with a curve each and ducking as for a sound. Pausing mutes it. It has no file, so no position, rate or loops. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
 | **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. A volume cue can also fade how loud its targets go to single busses, with their own level or instead of it, or the fader of a bus: only as it plays now, what is saved stays. Paused, it holds the fade; stopped, it leaves things where they are. |
@@ -106,9 +107,12 @@ in English and German.
 - Files: WAV (also RF64/BW64 and Wave64 above 4 GB, and WAV holding MP3/MP2), AIFF, CAF, FLAC,
   MP3, MP2, AAC/M4A, Ogg Vorbis, Opus (also 5.1), and the sound of MP4/MOV videos. Unsupported
   formats are refused when added, naming the format.
-- **Busses** of the show (up to 64, stereo), such as hall, monitor and foyer, each with a fader. A sound or playlist cue
+- **Busses** of the show (up to 64, stereo), such as hall, monitor and foyer, each with a fader. A sound, live or playlist cue
   goes to one or several of them, each at a level of its own, which a volume cue can fade while it plays: from the hall
   to the foyer, for example. It never brings a cue to a bus it does not go to.
+- **Inputs** of the show for live cues. Their names belong to the show; the patch (device, one channel or any two as left
+  and right) and the gain are kept per computer. Inputs that cues of the show use stay open, so that GO starts them at
+  once. If one is missing or has no signal, its cues run on silently, with a warning.
 - **Routing matrix**, kept per computer and show: the left and the right of each bus go to any channels of the audio
   device, each at a level. Each channel has a fader and a meter, and an overall fader is for the whole matrix. A cue that
   reaches no channel the device has plays on silently, with a warning.
@@ -125,7 +129,7 @@ in English and German.
 A show is a folder (`<name>.jqshow` plus `media/`) with relative paths and can be copied to another
 computer. Imported files are copied into the media folder (or linked). Missing files and changes
 on disk are detected; "Relink", "Save as" (copy or link media) and "Clean up media folder" help keep
-it tidy. Machine-specific settings (audio device, routing matrix, keys, MIDI/OSC, language) live
+it tidy. Machine-specific settings (audio device, routing matrix, input patch, keys, MIDI/OSC, language) live
 in the app's config folder (`~/.config/jq-player/`, `%APPDATA%\jq-player\`), not in
 the show.
 
@@ -182,7 +186,8 @@ cues.
 | `cue 5 set bus "Foyer" at -10`, `add bus "Main" at -inf`, `remove bus "Main"`, `set volume none` | Of a volume cue: the busses it fades its targets' level to; `volume none` leaves the targets' own level alone (it has to fade something) |
 | `bus "Main" set volume -3` | The saved level of a bus |
 | `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
-| `insert wait after cue 5`, `insert sound`, `insert library` | New cues |
+| `cue 7 set input "Mic 1"`, `set duration 90`, `set duration forever` | What a live cue plays, and for how long: `forever` is until it is stopped |
+| `insert wait after cue 5`, `insert sound`, `insert live`, `insert library` | New cues |
 | `cue 1 copy`, `cut`, `replace`, `swap`, `paste`, `paste linked after cue 1` | Clipboard |
 | `cue 1 thru 3 group`, `ungroup`, `link to cue 5`, `unlink`, `restore preset`, `detach preset`, `choose file` | Groups, links, library presets, files |
 | `cue 8 item 3 set volume -3`, `set parts 0 thru 30 + 45 thru 60`, `delete`, `move before item 1`, `choose file`, `cue 8 insert item after item 3` | Playlist items |
@@ -195,7 +200,7 @@ cues.
 | `cue 1 thru 5 select`, `cue * select`, `deselect`, `select targets`, `open waveform`, `find` | Selection and cue list |
 | `show save`, `save-as`, `new`, `open`, `close`, `reset`, `revert` | The show |
 | `show set mode show`, `mode edit`, `mode toggle`, `locked on` | Show mode and its lock |
-| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings busses open` | Panels and dialogs |
+| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings inputs open`, `settings busses open` | Panels and dialogs |
 | `clear` | Empty the list of commands done, and what ↑ brings back |
 
 - `set` writes the show and never only plays, so only in edit mode. `live` never changes the show and works in both
@@ -222,6 +227,8 @@ cues.
     `others`, `others-fade`, `others-curve`, `others-reduction`, `others-scope`, and for ducking `others-mode
     static|level`, `others-threshold`, `others-attack`, `others-hold`, `others-release`, `others-hysteresis`,
     `others-low-cut` (setting one of these makes a duck level-controlled)
+  - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
+    triggers and `others`
   - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|cue 5 + 6` (`bus`: the cues on it;
     `bus-fader`: its fader, only for volume cues that `fade-to` or `fade-by`), `action` (volume:
     `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `bus "Foyer" at -10`

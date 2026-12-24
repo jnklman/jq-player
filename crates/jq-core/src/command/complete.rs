@@ -9,7 +9,7 @@ use super::parse::{Want, is_osc, several, tokens, walk};
 use super::pick::{Who, meant};
 use super::setting::{Field, Given, Kind, SendTo, Setting, Takers, Verb, curve_word, names, now};
 use super::value::{parts_typed, sends_typed};
-use super::{Expect, Problem, Scene, parse, unavailable};
+use super::{Expect, Problem, Scene, parse, plays_file, unavailable};
 use crate::busses::bus_named;
 use crate::keys::ControlAction;
 
@@ -35,6 +35,8 @@ pub enum Meaning {
     Watch,
     Page,
     Bus,
+    /// An input of the show.
+    Input,
     Device,
     /// A curve of a library, whose name this is.
     Curve(String),
@@ -82,7 +84,8 @@ impl Begun {
     }
 }
 
-/// One of each kind of `cues`, by which to tell what can be done with them; a group with one cue that sounds at most.
+/// One of each kind of `cues`, by which to tell what can be done with them; a group with one cue that sounds at most,
+/// if there is one that plays files.
 fn kinds(cues: &[CueId], show: &Show) -> Vec<Cue> {
     let mut seen = HashSet::new();
     let mut kinds = Vec::new();
@@ -105,7 +108,8 @@ fn kinds(cues: &[CueId], show: &Show) -> Vec<Cue> {
             CueKind::Group(group) => {
                 let inside = cue.descendants().into_iter().filter_map(|id| show.cue(id));
                 let sounds = |cue: &&Cue| cue.is_sounding() && !matches!(cue.kind, CueKind::Group(_));
-                let cues = inside.into_iter().find(sounds).cloned().into_iter().collect();
+                let first = inside.into_iter().filter(sounds).min_by_key(|cue| !plays_file(cue));
+                let cues = first.cloned().into_iter().collect();
                 let mut small = Cue::new(CueKind::Group(GroupCue { mode: group.mode, cues }));
                 (small.id, small.link, small.second_trigger) = (cue.id, cue.link, cue.second_trigger);
                 small
@@ -298,7 +302,8 @@ impl Completion {
                 let depends = matches!(
                     field.kind(),
                     Kind::Words(_) | Kind::Curve | Kind::Follow | Kind::Count | Kind::Targets | Kind::Sends
-                ) || field == Field::Volume && word == "none";
+                ) || field == Field::Volume && word == "none"
+                    || field == Field::Duration;
                 if !depends || cues.is_empty() || cues.iter().any(fits) {
                     self.word(word, Meaning::Choice(field, word), begun);
                 }
@@ -359,6 +364,7 @@ impl Completion {
             Expect::Value(field) => {
                 let meaning = match field {
                     Field::Bus => Some(Meaning::Bus),
+                    Field::Input => Some(Meaning::Input),
                     Field::Device => Some(Meaning::Device),
                     Field::Stopwatch => Some(Meaning::Watch),
                     _ => None,

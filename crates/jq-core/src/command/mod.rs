@@ -233,6 +233,9 @@ pub enum Problem {
         name: String,
         typed: String,
     },
+    NoInput {
+        name: String,
+    },
     NoDevice {
         name: String,
     },
@@ -312,6 +315,8 @@ pub enum NewCue {
     GoTo,
     Osc,
     Midi,
+    /// A live cue.
+    Live,
     Placeholder,
     /// A sound cue for each file that is picked.
     Sounds,
@@ -388,6 +393,8 @@ pub enum Ui {
     Groups(bool),
     Find,
     Settings,
+    /// The settings of the show's inputs.
+    Inputs,
     Busses,
     Devices,
     Stopwatches,
@@ -497,6 +504,8 @@ pub struct Plan {
     pub skipped: Vec<CueId>,
     /// Those left out of a command that plays because they make no sound.
     pub silent: Vec<CueId>,
+    /// Those left out of it because it does not fit them: a live cue has no position and no loop.
+    pub unfit: Vec<CueId>,
     /// The bus it does it to, as the show has it before.
     pub bus: Option<Bus>,
     /// The items of the playlist it does it to, from 0.
@@ -597,6 +606,17 @@ impl Command {
                 return Err(Problem::NoLevel);
             }
         }
+        if form.of_files {
+            // Near its end one can jump in a live cue too that has an end.
+            let to_end = typed.jump == Some(Leap::End);
+            let fits = |id: &CueId| {
+                show.cue(*id).is_some_and(|cue| plays_file(cue) || to_end && has_timed_live(cue))
+            };
+            (plan.cues, plan.unfit) = plan.cues.into_iter().partition(fits);
+            if plan.cues.is_empty() {
+                return Err(Problem::NotTheirs);
+            }
+        }
         if form.running {
             (plan.cues, plan.skipped) = plan.cues.into_iter().partition(|id| (scene.runs)(*id));
             if plan.cues.is_empty() {
@@ -638,6 +658,24 @@ fn sounds(cue: &Cue, show: &Show) -> bool {
     itself(cue) || cue.descendants().into_iter().filter_map(|id| show.cue(id)).any(itself)
 }
 
+/// Whether `cue` plays files, or something in it: what has a position, loops and a speed. A live cue has not.
+fn plays_file(cue: &Cue) -> bool {
+    match &cue.kind {
+        CueKind::Sound(_) | CueKind::Playlist(_) => true,
+        CueKind::Group(group) => group.cues.iter().any(plays_file),
+        _ => false,
+    }
+}
+
+/// Whether `cue` is a live cue with a duration, or has one in it.
+fn has_timed_live(cue: &Cue) -> bool {
+    match &cue.kind {
+        CueKind::Live(live) => live.length().is_some(),
+        CueKind::Group(group) => group.cues.iter().any(has_timed_live),
+        _ => false,
+    }
+}
+
 /// What the OSC message of `form` does, to each of `cues` if it is one of a cue.
 fn message(form: &Form, typed: &Typed, cues: &[CueId], scene: &Scene) -> Vec<Incoming> {
     let time = typed.over.or(typed.at);
@@ -674,8 +712,17 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
     Ok(Some(match act {
         Act::Live => {
             let mut incoming = Vec::new();
-            for setting in &typed.settings {
-                let name = setting.field.name();
+            plan.changes = live_changes(&typed.settings);
+            for (setting, change) in typed.settings.iter().zip(&mut plan.changes) {
+                let field = setting.field;
+                let of_files = matches!(field, Field::Rate | Field::Transpose);
+                let has = |id: &&CueId| !of_files || show.cue(**id).is_some_and(plays_file);
+                let (having, others): (Vec<&CueId>, Vec<&CueId>) = cues.iter().partition(has);
+                if having.is_empty() {
+                    return Err(Problem::NoneHas { field });
+                }
+                change.skipped = others.into_iter().copied().collect();
+                let name = field.name();
                 let (value, verb) = match setting.to {
                     Given::Step(step) => (step, vec![name, "+"]),
                     Given::Number(value) => (value, vec![name]),
@@ -684,14 +731,13 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
                 let first = match value {
                     f64::NEG_INFINITY => OscType::String("-inf".to_owned()),
                     // Over OSC from -1 to 1.
-                    pan if setting.field == Field::Pan => OscType::Double(pan / 100.0),
+                    pan if field == Field::Pan => OscType::Double(pan / 100.0),
                     value => OscType::Double(value),
                 };
                 let args: Vec<OscType> =
                     std::iter::once(first).chain(typed.over.map(OscType::Double)).collect();
-                incoming.extend(cues.iter().filter_map(|cue| osc::on_cue(*cue, &verb, &args)));
+                incoming.extend(having.iter().filter_map(|cue| osc::on_cue(**cue, &verb, &args)));
             }
-            plan.changes = live_changes(&typed.settings);
             plan.limited = live_limit(&typed.settings, show.level_limits);
             incoming
         }

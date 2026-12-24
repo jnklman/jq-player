@@ -22,12 +22,16 @@ const FIELDS: &[(&str, Field)] = &[
     ("othersduck", Field::OthersReduction),
     ("target", Field::Targets),
     ("watch", Field::Stopwatch),
+    ("source", Field::Input),
     ("colour", Field::Color),
     ("output", Field::Bus),
     ("busses", Field::Bus),
     ("send", Field::Bus),
     ("sends", Field::Bus),
 ];
+
+/// Other words for `forever`, hyphens left out.
+const FOREVER: &[&str] = &["endless", "infinite", "unlimited", "inf"];
 
 /// Other words for what is done to cues, hyphens left out, and how it is typed.
 const VERBS: &[(&str, &str)] = &[
@@ -104,10 +108,13 @@ fn busses_quoted(words: &[&str]) -> String {
     line.join(" ")
 }
 
-/// `value` of `field` with quotes around its text or names, where it can have some.
+/// `value` of `field` as it is typed: with quotes around its text or names, or with the word for no end.
 fn value_quoted(field: Field, value: &[&str]) -> Option<String> {
     match field.kind() {
         _ if value.is_empty() => None,
+        Kind::Time | Kind::Count if FOREVER.contains(&squash(value[0]).as_str()) => {
+            Some(line(&[&["forever"], &value[1..]].concat()))
+        }
         Kind::Text | Kind::Name | Kind::Curve => Some(quoted(&value.join(" "))),
         Kind::Sends => {
             let line = busses_quoted(&[&["bus"], value].concat());

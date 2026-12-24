@@ -60,7 +60,7 @@ impl Before {
             None => None,
         };
         let mut ids: Vec<CueId> =
-            plan.cues.iter().chain(&plan.skipped).chain(&plan.silent).copied().collect();
+            [&plan.cues, &plan.skipped, &plan.silent, &plan.unfit].into_iter().flatten().copied().collect();
         ids.extend(beside);
         for change in &plan.changes {
             ids.extend(&change.skipped);
@@ -524,6 +524,9 @@ pub fn plan_text(plan: &Plan, before: &Before, show: &ShowModel) -> String {
     if !plan.silent.is_empty() {
         parts.push(t!("command.skipped_silent", cues = cues(&plan.silent)));
     }
+    if !plan.unfit.is_empty() {
+        parts.push(t!("command.left_out", cues = cues(&plan.unfit)));
+    }
     for change in plan.changes.iter().filter(|change| !change.skipped.is_empty()) {
         let (name, cues) = (field_text(change.setting.field), cues(&change.skipped));
         parts.push(t!("command.left_out_of", name = name, cues = cues));
@@ -607,6 +610,7 @@ fn slot_text(expects: Expect) -> String {
             Kind::Text | Kind::Texts => text(),
             Kind::Name => name(),
             Kind::Sends => format!("{} [at <dB>]|none", name()),
+            Kind::Time if field == Field::Duration => format!("{}|forever", secs()),
             Kind::Pan => "-100…100".to_owned(),
             Kind::Decibels => "<dB>".to_owned(),
             Kind::Percent => "<%>".to_owned(),
@@ -666,6 +670,7 @@ fn value_expects(field: Field) -> String {
         Kind::Texts => t!("command.expect.messages"),
         Kind::Name => match field {
             Field::Device => t!("command.expect.device"),
+            Field::Input => t!("command.expect.input"),
             _ => t!("command.expect.watch"),
         },
         Kind::Sends => t!("command.expect.sends"),
@@ -673,6 +678,8 @@ fn value_expects(field: Field) -> String {
         Kind::Decibels => t!("command.expect.decibels"),
         Kind::Percent => t!("command.expect.percent"),
         Kind::Semitones => t!("command.expect.semitones"),
+        // Which of them can have no time or no end depends on the cue.
+        Kind::Time if field == Field::Duration => return t!("command.expect.duration"),
         Kind::Time => t!("command.expect.secs"),
         Kind::SignedTime => t!("command.expect.signed"),
         Kind::Color => t!("command.expect.color"),
@@ -766,6 +773,7 @@ pub fn failure_text(failure: &Failure, show: &ShowModel) -> String {
         Problem::LastBus => t!("command.last_bus"),
         Problem::FadesNothing => t!("command.fades_nothing"),
         Problem::NoBus { name } => t!("command.no_bus", name = name),
+        Problem::NoInput { name } => t!("command.no_input", name = name),
         Problem::NoDevice { name } => t!("command.no_device", name = name),
         Problem::NoStopwatch { name } => t!("command.no_stopwatch", name = name),
         Problem::NoPage { name } => t!("command.no_page", name = name),
@@ -801,6 +809,7 @@ pub fn meaning_text(meaning: &Meaning, show: &ShowModel, state: &RunState) -> St
         Meaning::Watch => t!("stopwatches.watch"),
         Meaning::Page => t!("command.page"),
         Meaning::Bus => t!("field.bus"),
+        Meaning::Input => t!("command.field.input"),
         Meaning::Device => t!("command.field.device"),
         Meaning::Curve(library) => t!("command.curve_of", library = library),
         Meaning::Panel(panel) => panel_text(*panel),

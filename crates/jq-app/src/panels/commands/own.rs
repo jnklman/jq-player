@@ -7,6 +7,7 @@ use jq_show::CueId;
 
 use crate::commands::{self, Add, Files};
 use crate::dialogs::DialogKind;
+use crate::dialogs::settings::SettingsTab;
 use crate::keys::Key;
 use crate::layout::Placement;
 use crate::panels::PanelId;
@@ -62,6 +63,7 @@ pub fn run(ui: Ui, cues: &[CueId], store: &Entity<Store>, window: &mut Window, c
                 NewCue::GoTo => Add::GoTo,
                 NewCue::Osc => Add::Osc,
                 NewCue::Midi => Add::Midi,
+                NewCue::Live => Add::Live,
                 NewCue::Placeholder => Add::Placeholder,
             };
             store.update(cx, |store, cx| commands::add_at(store, add, place, cx));
@@ -98,6 +100,7 @@ pub fn run(ui: Ui, cues: &[CueId], store: &Entity<Store>, window: &mut Window, c
         Ui::Groups(open) => store.update(cx, |store, cx| store.open_all(open, cx)),
         Ui::Find => store.update(cx, |_, cx| cx.emit(StoreEvent::Find)),
         Ui::Settings => dialog(DialogKind::Settings(None), cx),
+        Ui::Inputs => dialog(DialogKind::Settings(Some(SettingsTab::Inputs)), cx),
         Ui::Busses => dialog(DialogKind::Busses, cx),
         Ui::Devices => dialog(DialogKind::Devices, cx),
         Ui::Stopwatches => dialog(DialogKind::Stopwatches, cx),

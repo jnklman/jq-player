@@ -7,12 +7,16 @@ use jq_backend::session::EditOp;
 use jq_core::BusState;
 use jq_core::command::{Done, Field, keys};
 use jq_show::{
-    Bus, BusSend, ControlKind, CueKind, PreviousKeyword, SoundCue, Targets, VolumeAction, WaitCue,
+    Bus, BusSend, ControlKind, CueKind, Input, LiveCue, PreviousKeyword, SoundCue, Targets, VolumeAction,
+    WaitCue,
 };
 
 use super::*;
+use crate::dialogs::DialogKind;
+use crate::dialogs::settings::SettingsTab;
 use crate::i18n::translate;
 use crate::model::View;
+use crate::store::StoreEvent;
 
 fn cue(number: &str, title: &str, kind: CueKind) -> Cue {
     Cue { number: number.into(), title: title.into(), ..Cue::new(kind) }
@@ -368,6 +372,37 @@ fn status(window: WindowHandle<CommandLine>, line: &str, cx: &mut TestAppContext
     press(window, "", &[], cx).1
 }
 
+/// Lines about live cues say the input by its name, until when they play, and whom a line is not for.
+#[gpui_kit::test]
+fn lines_about_live_cues_are_worded(cx: &mut TestAppContext) {
+    let (window, store, _requests) = panel(cx);
+    store.update(cx, |store, _| {
+        let mut view = store.show.as_ref().unwrap().view.clone();
+        view.show.inputs = vec![Input::new("i1", "Mic 1"), Input::new("i2", "Player")];
+        view.show.cues.push(cue("3", "Host", CueKind::Live(LiveCue::new("i1"))));
+        let running = [&view.show.cues[0], &view.show.cues[2]].map(|cue| cue.id);
+        store.show = Some(ShowModel::new(view));
+        store.state.active =
+            running.map(|cue| jq_core::ActiveState { cue, ..Default::default() }).into_iter().collect();
+    });
+    let forever = translate("command.choice.forever", &[]);
+    let expects = translate("command.expect.duration", &[]);
+    let unfit = translate("command.left_out", &[("cues", &"cue 3 “Host”")]);
+    for (line, parts) in [
+        ("cue 3 set input 'player'", &["Mic 1", "Player"][..]),
+        ("cue 3 set input 'Mic 7' ", &["no input “Mic 7”"]),
+        ("cue 3 set duration 90", &[&forever, "1:30"]),
+        ("cue 3 set duration ", &[&expects]),
+        ("cue 1 + 3 jump to 5", &[&unfit]),
+        ("cue 1 + 3 live rate 90", &["without Rate", "Host"]),
+    ] {
+        let (status, _) = status(window, line, cx);
+        assert!(parts.iter().all(|part| status.contains(part)), "{line}: {status}");
+    }
+    let rows = text::help_rows(Some("duration"));
+    assert!(rows.iter().any(|(typed, _)| typed == "set duration <seconds>|forever"), "{rows:?}");
+}
+
 /// The panel with a second bus "Foyer", at −3 dB in the show and at −20 dB and muted now, and a volume cue 3 on both.
 fn panel_with_busses(
     cx: &mut TestAppContext,
@@ -515,6 +550,20 @@ fn the_ui_does_its_own_commands(cx: &mut TestAppContext) {
         assert!(text.contains("Break"), "{text}");
     });
     store.read_with(cx, |store, _| assert_eq!(store.commands.len(), 6));
+    press(window, "insert live after cue 1", &["enter"], cx);
+    let Ok(Request::Edit(op, ..)) = requests.try_recv() else { panic!("the edit the menu sends") };
+    assert!(matches!(*op, EditOp::AddLive { index: Some(1), group: None }), "{op:?}");
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = cx.update(|cx| {
+        let opened = opened.clone();
+        cx.subscribe(&store, move |_, event: &StoreEvent, _| {
+            let inputs = DialogKind::Settings(Some(SettingsTab::Inputs));
+            opened.set(opened.get() || *event == StoreEvent::OpenDialog(inputs));
+        })
+    });
+    press(window, "settings inputs open", &["enter"], cx);
+    assert!(opened.get());
+    drop(seen);
 }
 
 /// `open` and `close` leave a panel that is as they say alone.
