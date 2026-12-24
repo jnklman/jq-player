@@ -552,6 +552,15 @@ pub struct ConnectParams {
     pub is_default_device: bool,
 }
 
+/// jq-player patch: ends what "node.force-quantum" has asked for. On the thread of the stream's loop.
+pub(super) fn let_go_of_quantum(stream: &StreamRc) {
+    let none = pw::properties::properties! { *pw::keys::NODE_FORCE_QUANTUM => "0" };
+    // SAFETY: both pointers are valid for the call, which copies the properties.
+    unsafe {
+        pw::sys::pw_stream_update_properties(stream.as_raw_ptr(), none.dict().as_raw_ptr());
+    }
+}
+
 pub fn connect_output<D, E>(
     params: ConnectParams,
     data_callback: D,

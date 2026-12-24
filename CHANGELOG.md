@@ -124,6 +124,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- On Linux with PipeWire, a buffer size chosen in the settings takes effect also while other programs are playing on the
+  device. Before, a device in the "Pro Audio" profile kept the size of the program that had come first.
 - On Linux with PipeWire, virtual devices that name only the positions of their channels have all of them, not just 2.
 - On Linux with ALSA, a buffer size the audio device cannot do no longer leaves the show without its output: the nearest
   one it can do is used.

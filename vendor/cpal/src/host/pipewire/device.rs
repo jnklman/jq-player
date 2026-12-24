@@ -48,6 +48,10 @@ pub type Devices = std::vec::IntoIter<Device>;
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// jq-player patch: how long an output forces its buffer size. The card keeps it afterwards. Forced for longer, a size it
+/// can only do approximately would have PipeWire restart it whenever any program joins or leaves.
+const LET_GO: Duration = Duration::from_secs(1);
+
 // This enum record whether it is created by human or just default device
 #[derive(Clone, Debug, Default, Copy)]
 pub(crate) enum Class {
@@ -182,6 +186,11 @@ impl Device {
                 *pw::keys::NODE_LATENCY,
                 format!("{buffer_size}/{rate}", rate = config.sample_rate),
             );
+            // jq-player patch: a card in the "Pro Audio" profile keeps the size of whoever came first for as long as
+            // anything runs on it, unless it is forced (see `LET_GO`).
+            if matches!(direction, DeviceDirection::Output) {
+                properties.insert(*pw::keys::NODE_FORCE_QUANTUM, buffer_size.to_string());
+            }
         }
         properties
     }
@@ -660,7 +669,18 @@ impl DeviceTrait for Device {
                     return;
                 }
 
+                // jq-player patch
+                let forced = matches!(config.buffer_size, BufferSize::Fixed(_));
+                let stream_forcing = stream.clone();
+                let let_go = mainloop
+                    .loop_()
+                    .add_timer(move |_| super::stream::let_go_of_quantum(&stream_forcing));
+                if forced {
+                    let _ = let_go.update_timer(Some(LET_GO), None).into_result();
+                }
+
                 mainloop.run();
+                drop(let_go);
                 drop(listener);
                 drop(default_monitor);
                 drop(core_monitor);

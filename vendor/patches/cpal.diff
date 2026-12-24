@@ -1,8 +1,19 @@
 diff --git a/src/host/pipewire/device.rs b/src/host/pipewire/device.rs
-index 5d30177..2d60664 100644
+index 5d30177..65efaec 100644
 --- a/src/host/pipewire/device.rs
 +++ b/src/host/pipewire/device.rs
-@@ -171,9 +171,11 @@ impl Device {
+@@ -48,6 +48,10 @@ pub type Devices = std::vec::IntoIter<Device>;
+ 
+ const INIT_TIMEOUT: Duration = Duration::from_secs(2);
+ 
++/// jq-player patch: how long an output forces its buffer size. The card keeps it afterwards. Forced for longer, a size it
++/// can only do approximately would have PipeWire restart it whenever any program joins or leaves.
++const LET_GO: Duration = Duration::from_secs(1);
++
+ // This enum record whether it is created by human or just default device
+ #[derive(Clone, Debug, Default, Copy)]
+ pub(crate) enum Class {
+@@ -171,15 +175,22 @@ impl Device {
              properties.insert(*pw::keys::TARGET_OBJECT, self.object_serial.to_string());
          }
  
@@ -17,7 +28,37 @@ index 5d30177..2d60664 100644
  
          if let BufferSize::Fixed(buffer_size) = config.buffer_size {
              properties.insert(
-@@ -867,6 +869,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
+                 *pw::keys::NODE_LATENCY,
+                 format!("{buffer_size}/{rate}", rate = config.sample_rate),
+             );
++            // jq-player patch: a card in the "Pro Audio" profile keeps the size of whoever came first for as long as
++            // anything runs on it, unless it is forced (see `LET_GO`).
++            if matches!(direction, DeviceDirection::Output) {
++                properties.insert(*pw::keys::NODE_FORCE_QUANTUM, buffer_size.to_string());
++            }
+         }
+         properties
+     }
+@@ -658,7 +669,18 @@ impl DeviceTrait for Device {
+                     return;
+                 }
+ 
++                // jq-player patch
++                let forced = matches!(config.buffer_size, BufferSize::Fixed(_));
++                let stream_forcing = stream.clone();
++                let let_go = mainloop
++                    .loop_()
++                    .add_timer(move |_| super::stream::let_go_of_quantum(&stream_forcing));
++                if forced {
++                    let _ = let_go.update_timer(Some(LET_GO), None).into_result();
++                }
++
+                 mainloop.run();
++                drop(let_go);
+                 drop(listener);
+                 drop(default_monitor);
+                 drop(core_monitor);
+@@ -867,6 +889,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
                          media_class,
                          audio::SINK
                              | audio::SOURCE
@@ -26,7 +67,7 @@ index 5d30177..2d60664 100644
                              | audio::DUPLEX
                              | audio::SINK_INTERNAL
                              | audio::SOURCE_INTERNAL
-@@ -899,7 +903,9 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
+@@ -899,7 +923,9 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
                              };
                              let role = match media_class {
                                  audio::SINK | audio::SINK_INTERNAL => Role::Sink,
@@ -37,7 +78,7 @@ index 5d30177..2d60664 100644
                                  audio::DUPLEX | audio::DUPLEX_INTERNAL => Role::Duplex,
                                  audio::STREAM_OUTPUT => Role::StreamOutput,
                                  audio::STREAM_INPUT => Role::StreamInput,
-@@ -937,6 +943,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
+@@ -937,6 +963,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
                              let channels = props
                                  .get(*pw::keys::AUDIO_CHANNELS)
                                  .and_then(|channels| channels.parse().ok())
@@ -46,7 +87,7 @@ index 5d30177..2d60664 100644
                                  .unwrap_or(2);
  
                              let icon_name =
-@@ -1089,9 +1097,28 @@ fn parse_allow_rates(list: &str) -> Option<Vec<SampleRate>> {
+@@ -1089,9 +1117,28 @@ fn parse_allow_rates(list: &str) -> Option<Vec<SampleRate>> {
          .collect()
  }
  
@@ -76,7 +117,7 @@ index 5d30177..2d60664 100644
      use crate::host::pipewire::utils::default;
  
      #[test]
-@@ -1111,6 +1138,17 @@ mod test {
+@@ -1111,6 +1158,17 @@ mod test {
          assert_eq!(rates, None);
      }
  
@@ -94,6 +135,26 @@ index 5d30177..2d60664 100644
      #[test]
      fn fraction_parse() {
          // node.rate format: "1/<sample_rate>"
+diff --git a/src/host/pipewire/stream.rs b/src/host/pipewire/stream.rs
+index cea6e50..b31ed96 100644
+--- a/src/host/pipewire/stream.rs
++++ b/src/host/pipewire/stream.rs
+@@ -552,6 +552,15 @@ pub struct ConnectParams {
+     pub is_default_device: bool,
+ }
+ 
++/// jq-player patch: ends what "node.force-quantum" has asked for. On the thread of the stream's loop.
++pub(super) fn let_go_of_quantum(stream: &StreamRc) {
++    let none = pw::properties::properties! { *pw::keys::NODE_FORCE_QUANTUM => "0" };
++    // SAFETY: both pointers are valid for the call, which copies the properties.
++    unsafe {
++        pw::sys::pw_stream_update_properties(stream.as_raw_ptr(), none.dict().as_raw_ptr());
++    }
++}
++
+ pub fn connect_output<D, E>(
+     params: ConnectParams,
+     data_callback: D,
 diff --git a/src/host/pipewire/utils.rs b/src/host/pipewire/utils.rs
 index 732c6af..de13d66 100644
 --- a/src/host/pipewire/utils.rs
