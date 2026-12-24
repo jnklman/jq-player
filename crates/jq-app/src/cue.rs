@@ -55,6 +55,7 @@ pub fn type_label(cue: &Cue) -> String {
         CueKind::Reset(_) => t!("type.reset"),
         CueKind::Stopwatch(_) => t!("type.stopwatch"),
         CueKind::Sound(_) => t!("type.sound"),
+        CueKind::Live(_) => t!("type.live"),
         CueKind::Playlist(_) => t!("type.playlist"),
         CueKind::Wait(_) => t!("type.wait"),
         CueKind::Osc(_) => t!("type.osc"),
@@ -73,6 +74,7 @@ pub fn type_label(cue: &Cue) -> String {
 pub fn type_title(kind: &CueKind) -> String {
     match kind {
         CueKind::Sound(_) => t!("type_title.sound"),
+        CueKind::Live(_) => t!("type_title.live"),
         CueKind::Playlist(_) => t!("type_title.playlist"),
         CueKind::Group(_) => t!("type_title.group"),
         CueKind::Wait(_) => t!("type_title.wait"),
@@ -95,7 +97,7 @@ pub fn type_title(kind: &CueKind) -> String {
 /// The colour of a cue type's name, `0xrrggbb`.
 pub fn type_color(kind: &CueKind) -> u32 {
     match kind {
-        CueKind::Sound(_) | CueKind::Playlist(_) => color::PRIMARY,
+        CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) => color::PRIMARY,
         CueKind::Wait(_) | CueKind::GoTo(_) | CueKind::Stopwatch(_) => color::FG_2,
         CueKind::Osc(_) | CueKind::Midi(_) | CueKind::StartStop(_) => color::GO,
         CueKind::Group(_) | CueKind::Scene(_) => color::FG,
@@ -256,6 +258,11 @@ pub fn follow_points(cue: &Cue) -> Vec<FollowKind> {
     use FollowKind::*;
     match &cue.kind {
         CueKind::Sound(_) => vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd],
+        CueKind::Live(live) if live.length().is_some() => {
+            vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd]
+        }
+        // Without a duration its end is not known before.
+        CueKind::Live(_) => vec![Start, After, AfterFadeIn, End, AfterEnd],
         CueKind::Playlist(_) => vec![Start, After, AfterFadeIn, BeforeEnd, End, AfterEnd],
         CueKind::Group(_) => vec![Start, After, End, AfterEnd],
         CueKind::Wait(_) | CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Reset(_) => {
@@ -376,6 +383,20 @@ mod tests {
 
     fn sound() -> Cue {
         Cue::new(CueKind::Sound(SoundCue::new("a.wav")))
+    }
+
+    /// Before its end only if that is known.
+    #[test]
+    fn a_live_cue_offers_the_points_it_has() {
+        let live =
+            |duration| Cue::new(CueKind::Live(jq_show::LiveCue { duration, ..jq_show::LiveCue::new("mic") }));
+        let before = [FollowKind::BeforeEnd, FollowKind::BeforeFadeOut];
+        let has = |cue: &Cue| before.map(|kind| follow_points(cue).contains(&kind));
+        assert_eq!((has(&live(Some(5.0))), has(&live(None))), ([true; 2], [false; 2]));
+        let mut open = live(None);
+        open.follow = Follow::new(FollowWhen::BeforeEnd { secs: 2.0 });
+        assert_eq!(shown_point(&open), FollowWhen::End);
+        assert_eq!(type_label(&open), t!("type.live"));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use crate::cue::cue_name;
 use crate::errors::{channel_user, detail_text, error_text};
 use crate::format::{channel_list, device_name, number};
 use crate::i18n::t;
-use crate::problems::timing_text;
+use crate::problems::{input_problem_text, timing_text};
 
 /// Which of the two audio devices.
 fn device_role_name(device: DeviceRole) -> String {
@@ -54,6 +54,23 @@ pub fn notice_text(notice: &Notice) -> String {
         N::NotHeard { cue, others } => {
             t!("notice.not_heard_with", count = others, cue = cue_name(cue))
         }
+        N::LiveSilent { cue, input, .. } if input.is_empty() => {
+            t!("notice.live_no_input", cue = cue_name(cue))
+        }
+        N::LiveSilent { cue, others: 0, input, why } => {
+            t!("notice.live_silent", cue = cue_name(cue), input = input, why = input_problem_text(why))
+        }
+        N::LiveSilent { cue, others, input, why } => t!(
+            "notice.live_silent_with",
+            count = others,
+            cue = cue_name(cue),
+            input = input,
+            why = input_problem_text(why)
+        ),
+        N::InputLost { input, why } => {
+            t!("notice.input_lost", input = input, why = input_problem_text(why))
+        }
+        N::InputBack { input } => t!("notice.input_back", input = input),
         N::FadingNoEffect { cue, ignores } => {
             let what = match ignores {
                 FadingIgnores::Reset => t!("notice.ignores.reset"),
@@ -178,6 +195,10 @@ pub fn notice_key(notice: &Notice) -> String {
         | N::FileChanged { file } => {
             return format!("file:{file}");
         }
+        // What is true of the input now, whoever plays it.
+        N::LiveSilent { input, .. } | N::InputLost { input, .. } | N::InputBack { input } => {
+            return format!("input:{input}");
+        }
         N::BusChannels { bus, .. } => return format!("bus_channels:{bus:?}"),
         N::OscListenFailed { port, .. } => return format!("osc_listen_failed:{port}"),
         N::AudioUnavailable { .. } => "audio_unavailable",
@@ -251,6 +272,19 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_live_cue_is_told_with_its_input_and_the_reason() {
+        use jq_core::InputProblem;
+        let silent = |others, input: &str, why| {
+            notice_text(&Notice::LiveSilent { cue: cue(), others, input: input.into(), why })
+        };
+        let one = silent(0, "Lectern", InputProblem::NotFound("unplugged".into()));
+        assert!(["12", "Lectern", "unplugged"].iter().all(|part| one.contains(part)), "{one}");
+        assert!(silent(2, "Lectern", InputProblem::NoSignal).contains("2 more"));
+        let none = silent(0, "", InputProblem::NotInShow);
+        assert_eq!(none, t!("notice.live_no_input", cue = cue_name(&cue())));
+    }
+
+    #[test]
     fn timing_issues_are_worded() {
         let text = notice_text(&Notice::Timing { cue: cue(), item: None, issue: TimingIssue::StartPastEnd });
         assert!(text.contains(&t!("timing.start_past_end")), "{text}");
@@ -270,6 +304,11 @@ mod tests {
             notice_key(&Notice::RemoteStopped { error: "gone".into() }),
             notice_key(&Notice::RemoteListenFailed { port: 1, error: "taken".into() })
         );
+        let input = |name: &str| Notice::InputBack { input: name.into() };
+        let why = jq_core::InputProblem::NoSignal;
+        let silent = Notice::LiveSilent { cue: cue(), others: 0, input: "Lectern".into(), why };
+        assert_eq!(notice_key(&silent), notice_key(&input("Lectern")));
+        assert_ne!(notice_key(&silent), notice_key(&input("Player")));
         let same = Notice::AlreadyRunning { cue: cue() };
         assert_eq!(notice_key(&same), notice_key(&same.clone()));
         assert_ne!(notice_key(&same), notice_key(&Notice::AlreadyFading { cue: cue() }));

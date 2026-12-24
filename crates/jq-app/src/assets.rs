@@ -67,6 +67,7 @@ pub enum Icon {
     MagnifyingGlass,
     MagnifyingGlassMinus,
     MagnifyingGlassPlus,
+    Microphone,
     Minus,
     MouseScroll,
     Network,
@@ -124,7 +125,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 111] = [
+    const ALL: [Icon; 112] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -182,6 +183,7 @@ impl Icon {
         Icon::MagnifyingGlass,
         Icon::MagnifyingGlassMinus,
         Icon::MagnifyingGlassPlus,
+        Icon::Microphone,
         Icon::Minus,
         Icon::MouseScroll,
         Icon::Network,
@@ -322,6 +324,7 @@ impl Icon {
             Icon::PianoKeys => ph!("piano-keys"),
             Icon::PianoKeysBold => ph!("piano-keys-bold"),
             Icon::PlayFill => ph!("play-fill"),
+            Icon::Microphone => ph!("microphone-bold"),
             Icon::Playlist => ph!("playlist-bold"),
             Icon::Plus => ph!("plus-bold"),
             Icon::Power => ph!("power-bold"),

@@ -773,6 +773,7 @@ impl LibraryDialog {
 pub(crate) fn type_icon(kind: &str) -> Option<Icon> {
     Some(match kind {
         "sound" => Icon::Waveform,
+        "live" => Icon::Microphone,
         "playlist" => Icon::Playlist,
         "start_stop" => Icon::Power,
         "pause" => Icon::Pause,

@@ -7,6 +7,7 @@ import type {
   CueId,
   CueInfo,
   GroupCue,
+  LiveCue,
   LocalSettings,
   PlaylistCue,
   RuntimeState,
@@ -43,6 +44,10 @@ export function sound(id: CueId, extra: Partial<SoundCue> = {}): SoundCue {
     transpose: 0,
     ...extra,
   };
+}
+
+export function live(id: CueId, extra: Partial<LiveCue> = {}): LiveCue {
+  return { ...base(id), type: 'live', duration: null, fade_in: 0, fade_out: 0, ...extra };
 }
 
 export function playlist(id: CueId, items: number, extra: Partial<PlaylistCue> = {}): PlaylistCue {

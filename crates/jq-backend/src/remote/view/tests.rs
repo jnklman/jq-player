@@ -19,6 +19,8 @@ fn cues() -> Vec<jq_show::Cue> {
           "rate": 80.0, "transpose": 2.0, "preserve_pitch": false,
           "parts": [{ "from": 0.0, "to": 4.0, "times": 2, "gain_db": -3.0, "fade": 1.0, "fade_before": 0.5 },
                        { "silence": 1.0 }] },
+        { "type": "live", "input": "secret", "duration": 60.0, "busses": [{ "bus": "secret", "level_db": -3.0 }],
+          "volume_db": -3.0, "fade_in": 1.0, "fade_out": 2.0, "end_fade": true },
         { "type": "playlist", "items": [{ "file": "secret/a.wav", "normalize_db": 1.0 }, { "file": "secret/b.wav" }] },
         { "type": "group", "cues": [] },
         { "type": "wait", "duration": 2.0 },
@@ -200,6 +202,8 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[sound].end view.show.cues[sound].loop view.show.cues[sound].vamps[].start
         view.show.cues[sound].vamps[].end view.show.cues[sound].fade_in view.show.cues[sound].fade_out
         view.show.cues[sound].end_fade view.show.cues[sound].rate view.show.cues[sound].transpose
+        view.show.cues[live].type view.show.cues[live].duration view.show.cues[live].fade_in
+        view.show.cues[live].fade_out
         view.show.cues[playlist].type view.show.cues[playlist].items view.show.cues[playlist].fade_in
         view.show.cues[playlist].loop view.show.cues[playlist].rate view.show.cues[playlist].transpose
         view.show.cues[group].type view.show.cues[group].mode view.show.cues[group].cues

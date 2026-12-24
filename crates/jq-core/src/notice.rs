@@ -7,6 +7,7 @@ use jq_show::{Cue, TimingIssue};
 use serde::Serialize;
 
 use crate::error::Error;
+use crate::inputs::InputProblem;
 
 /// How a notice names a cue; the UI builds the label from it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -129,6 +130,23 @@ pub enum Notice {
     NotHeard {
         cue: CueName,
         others: usize,
+    },
+    /// A live cue started that is silent for now, as are `others` more with the same `input` (its name) that started
+    /// with it.
+    LiveSilent {
+        cue: CueName,
+        others: usize,
+        input: String,
+        why: InputProblem,
+    },
+    /// An input (its name) that a running cue plays is not heard any more.
+    InputLost {
+        input: String,
+        why: InputProblem,
+    },
+    /// It is heard again.
+    InputBack {
+        input: String,
     },
     FadingNoEffect {
         cue: CueName,
@@ -347,6 +365,7 @@ impl Notice {
             | EngineFailed { .. }
             | AudioUnavailable { .. }
             | DeviceLost { .. }
+            | InputLost { why: InputProblem::NotFound(_) | InputProblem::Failed(_), .. }
             | NotCopied { .. }
             | SearchAborted
             | StartupOpenFailed { .. }
@@ -356,6 +375,7 @@ impl Notice {
             DeviceBack { .. }
             | DeviceSwitched { .. }
             | FileBack { .. }
+            | InputBack { .. }
             | FileChanged { .. }
             | LinkSynced { .. }
             | NameTaken { .. }

@@ -9,6 +9,7 @@ use crate::*;
 
 mod busses;
 mod ducking;
+mod live;
 
 const RATE: u32 = 1000;
 

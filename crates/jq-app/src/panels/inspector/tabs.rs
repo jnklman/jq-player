@@ -52,9 +52,9 @@ pub struct TabDef {
     pub label: String,
 }
 
-/// Cues that play media: they have "Other cues on start" and a second trigger.
+/// Cues that sound: they have "Other cues on start" and a second trigger.
 pub fn plays_media(cue: &Cue) -> bool {
-    matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
+    cue.is_sounding()
 }
 
 /// Cues with level, normalization and speed, the "Sound" tab.

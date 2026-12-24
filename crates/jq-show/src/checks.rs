@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use crate::bus::{BusSend, MAX_BUSSES};
+use crate::input::MAX_INPUTS;
 use crate::model::{
     Cue, CueKind, FollowWhen, LevelLimits, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show,
     TRANSPOSE_MAX, VolumeAction, VolumeCue,
@@ -59,6 +60,12 @@ pub enum ValueIssue {
     /// The level of `bus` (its name), which the cue goes to, will be limited
     /// to `min`–`max` dB.
     BusRange { bus: String, min: f64, max: f64 },
+    /// The show has no such input (a live cue's; empty: none is chosen): the
+    /// cue runs in silence.
+    InputUnknown { input: String },
+    /// The show has more than the `max` inputs that can be played, and
+    /// `input` (its name) is one too many: the cue runs in silence.
+    InputBeyondLimit { input: String, max: usize },
     /// "Next item" on a second trigger of a cue that is no playlist.
     NextItemOnlyPlaylist,
 }
@@ -84,6 +91,18 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
             negative(s.fade_out, TimeField::FadeOut);
             speed_issues(s.speed.rate, s.speed.transpose, None, &mut issues);
             Some(s.pan)
+        }
+        CueKind::Live(l) => {
+            negative(l.duration.unwrap_or(0.0), TimeField::Duration);
+            negative(l.fade_in, TimeField::FadeIn);
+            negative(l.fade_out, TimeField::FadeOut);
+            if show.input(&l.input).is_none() {
+                issues.push(ValueIssue::InputUnknown { input: l.input.clone() });
+            } else if !show.playable_inputs().contains(&l.input.as_str()) {
+                let input = show.input_name(&l.input).to_owned();
+                issues.push(ValueIssue::InputBeyondLimit { input, max: MAX_INPUTS });
+            }
+            Some(l.pan)
         }
         CueKind::Playlist(p) => {
             negative(p.fade_in, TimeField::FadeIn);
@@ -277,6 +296,38 @@ mod tests {
         let mut list = Cue::new(CueKind::Playlist(crate::model::PlaylistCue::new(vec!["a.wav".into()])));
         list.second_trigger = SecondTrigger::NextItem;
         assert!(check_values(&list, &show).is_empty());
+    }
+
+    #[test]
+    fn a_live_cues_values_and_input_are_reported() {
+        use crate::input::{Input, LiveCue};
+        let mut show = Show { inputs: vec![Input::new("mic", "Mic")], ..Show::default() };
+        let check = |show: &Show, live: LiveCue| check_values(&Cue::new(CueKind::Live(live)), show);
+        assert!(check(&show, LiveCue::new("mic")).is_empty());
+        let live = LiveCue {
+            duration: Some(-1.0),
+            fade_in: -1.0,
+            fade_out: -1.0,
+            pan: 2.0,
+            busses: vec![BusSend::new("gone")],
+            ..LiveCue::new("line")
+        };
+        assert_eq!(
+            check(&show, live),
+            [
+                negative(TimeField::Duration),
+                negative(TimeField::FadeIn),
+                negative(TimeField::FadeOut),
+                InputUnknown { input: "line".into() },
+                PAN,
+                BusUnknown { bus: "gone".into() },
+            ]
+        );
+        assert_eq!(check(&show, LiveCue::new("")), [InputUnknown { input: String::new() }]);
+        show.inputs.extend((1..=MAX_INPUTS).map(|i| Input::new(format!("in{i}"), format!("In {i}"))));
+        assert!(check(&show, LiveCue::new(format!("in{}", MAX_INPUTS - 1))).is_empty());
+        let beyond = InputBeyondLimit { input: format!("In {MAX_INPUTS}"), max: MAX_INPUTS };
+        assert_eq!(check(&show, LiveCue::new(format!("in{MAX_INPUTS}"))), [beyond]);
     }
 
     #[test]

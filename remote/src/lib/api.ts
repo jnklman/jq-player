@@ -82,6 +82,16 @@ export interface SoundFields extends SpeedFields {
   end_fade: boolean;
 }
 
+/** Plays what comes in from outside (a microphone, another program). It has nothing of a file: no positions, no rate. */
+export interface LiveFields {
+  type: 'live';
+  /** Seconds; null: until it is stopped. */
+  duration: number | null;
+  fade_in: number;
+  /** Seconds of the fade before its end; 0 without one. */
+  fade_out: number;
+}
+
 /** How fast and at what pitch a sound or playlist cue plays. Start, end, vamps and position cues stay in file time;
  * fades, "n s before the end" and remaining times are real time at the rate. */
 export interface SpeedFields {
@@ -297,6 +307,7 @@ export interface GoToFields {
 }
 
 export type SoundCue = CueBase & SoundFields;
+export type LiveCue = CueBase & LiveFields;
 export type VolumeCue = CueBase & VolumeFields;
 export type ExitLoopCue = CueBase & ExitLoopFields;
 export type StartStopCue = CueBase & StartStopFields;
@@ -315,6 +326,7 @@ export type GoToCue = CueBase & GoToFields;
 export type SceneCue = CueBase & SceneFields;
 export type Cue =
   | SoundCue
+  | LiveCue
   | VolumeCue
   | ExitLoopCue
   | StartStopCue

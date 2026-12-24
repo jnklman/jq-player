@@ -6,6 +6,7 @@ mod ducks;
 pub mod error;
 mod faders;
 mod forward;
+mod inputs;
 mod keepalive;
 pub mod keys;
 mod loader;
@@ -23,6 +24,7 @@ mod settings;
 mod trim;
 mod watch;
 
+pub use inputs::{InputEngine, InputProblem, InputRoute, InputStatus};
 pub use keepalive::{KeepAlive, KeepAliveState};
 pub use loader::{BufferCache, FileLoader, Hold, MediaLoader};
 pub use media_lock::MediaLock;
@@ -32,13 +34,13 @@ pub use peaks::{PeakCache, Prewarmer};
 pub use preload::PreloadState;
 pub use runner::{
     Action, ActiveState, BusState, Control, FadeOut, FadingState, FollowState, GapState, ItemState,
-    LoopGapState, NoPreview, PassState, PreviewSound, PreviewState, RepeatState, Runner, State,
+    LiveState, LoopGapState, NoPreview, PassState, PreviewSound, PreviewState, RepeatState, Runner, State,
     StopwatchState, WaitingState, press_of,
 };
 pub use settings::{
-    BusSide, DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,
-    OutputLevel, OutputLevels, OutputMatrix, PRELOAD_RANGE, RemoteSettings, Route, Routing, SaveAsOptions,
-    SelectionMode, Startup, WatchMode, WheelMode,
+    BusSide, DEFAULT_REMOTE_PORT, EscapeMode, InputPatch, InputPatches, InputSource, KEEP_ALIVE_RANGE,
+    LocalSettings, NewShowOptions, OpenLast, OutputLevel, OutputLevels, OutputMatrix, PRELOAD_RANGE,
+    RemoteSettings, Route, Routing, SaveAsOptions, SelectionMode, Startup, WatchMode, WheelMode,
 };
 pub use watch::{MediaWatcher, Snapshot, Stamps};
 

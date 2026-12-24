@@ -6,11 +6,11 @@ use std::ops::RangeInclusive;
 
 use jq_show::{
     AllKeyword, Bus, BusSend, ControlKind, Cue, CueId, CueKind, CurveRef, DuckKey, ExitLoop, ExitMode,
-    FadeCurve, FadeCurves, FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LoopLevel,
-    Material, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope, Part,
-    PauseAction, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX,
-    Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction, StopwatchAction,
-    TRANSPOSE_MAX, Targets, Vamp, VolumeAction, VolumeCue, sends_to,
+    FadeCurve, FadeCurves, FadeDomain, FadeShape, Follow, FollowWhen, GroupMode, LevelLimits, LiveCue,
+    LoopLevel, Material, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope,
+    Part, PauseAction, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN,
+    RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction,
+    StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction, VolumeCue, sends_to,
 };
 use rosc::OscType;
 
@@ -1154,15 +1154,20 @@ fn known<'a>(id: &str, mut all: impl Iterator<Item = (&'a String, &'a String)>) 
 
 /// Whether a cue of this kind can start the next one at `given`: as the inspector offers it.
 fn follows_at(kind: &CueKind, given: &Given) -> bool {
+    // Without a duration the end of a live cue is not known before.
+    let open = matches!(kind, CueKind::Live(live) if live.length().is_none());
     match given {
         Given::Word("start") | Given::By("start", _) => true,
-        Given::Word("fade-in") => matches!(kind, CueKind::Sound(_) | CueKind::Playlist(_)),
-        Given::Word("fade-out") => matches!(kind, CueKind::Sound(_)),
+        Given::Word("fade-in") => {
+            matches!(kind, CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_))
+        }
+        Given::Word("fade-out") => matches!(kind, CueKind::Sound(_) | CueKind::Live(_)) && !open,
         Given::Word("loop-exit") => matches!(kind, CueKind::ExitLoop(_)),
-        Given::By("end", secs) if *secs < 0.0 && matches!(kind, CueKind::Group(_)) => false,
+        Given::By("end", secs) if *secs < 0.0 && (open || matches!(kind, CueKind::Group(_))) => false,
         Given::Word("end") | Given::By("end", _) => matches!(
             kind,
             CueKind::Sound(_)
+                | CueKind::Live(_)
                 | CueKind::Playlist(_)
                 | CueKind::Group(_)
                 | CueKind::Wait(_)
@@ -1565,8 +1570,10 @@ fn duck_key(slot: &mut Option<DuckKey>, field: Field, to: Option<&Given>) -> Opt
     Some(given)
 }
 
-fn sounds(cue: &Cue) -> bool {
-    matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
+/// Whether `cue`, one in a group, takes `field` with the group: what sounds, but a live cue has no speed and no file.
+fn takes_with_group(field: Field, cue: &Cue) -> bool {
+    let of_files = matches!(field, Field::Rate | Field::Transpose | Field::Normalized);
+    cue.is_sounding() && !(of_files && matches!(cue.kind, CueKind::Live(_)))
 }
 
 /// Whether a group has `field` through the cues in it that sound.
@@ -1603,7 +1610,7 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
         F::Follow => !on_board,
         F::Repeat => listed,
         F::Hotkey | F::Midi => root,
-        F::ReleaseTrigger => root && sounds(cue),
+        F::ReleaseTrigger => root && cue.is_sounding(),
         F::SecondTrigger
         | F::KeepLoaded
         | F::Others
@@ -1617,7 +1624,7 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
         | F::OthersHold
         | F::OthersRelease
         | F::OthersHysteresis
-        | F::OthersLowCut => sounds(cue),
+        | F::OthersLowCut => cue.is_sounding(),
         _ => true,
     };
     if !has {
@@ -1701,9 +1708,10 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
                 let file_secs = || lengths(id, 0).unwrap_or(f64::INFINITY);
                 of_sound(field, sound, show, file_secs, to)
             }
+            CueKind::Live(live) => of_live(field, live, show, to),
             CueKind::Playlist(playlist) => of_playlist(field, playlist, show, to),
             CueKind::Group(group) if is_of_sounds(field) => {
-                let inside = group.cues.iter_mut().filter(|cue| sounds(cue));
+                let inside = group.cues.iter_mut().filter(|cue| takes_with_group(field, cue));
                 // Collected: each takes it, also after one that differs.
                 shared(inside.map(|cue| access(field, cue, show, lengths, to)).collect::<Vec<_>>())
             }
@@ -1869,6 +1877,19 @@ fn of_sound(
         Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => fade_curves(&mut sound.curves, field, to),
         Field::PreservePitch => choice(&mut sound.speed.preserve_pitch, ON_OFF, to),
         Field::Normalized => normalized(std::iter::once(&mut sound.normalize_db), to),
+        _ => None,
+    }
+}
+
+fn of_live(field: Field, live: &mut LiveCue, show: &Show, to: Option<&Given>) -> Option<Given> {
+    match field {
+        Field::Volume => level(&mut live.volume_db, show.level_limits, to),
+        Field::Pan => ranged(&mut live.pan, field, to),
+        Field::FadeIn => time(&mut live.fade_in, to),
+        Field::FadeOut => time(&mut live.fade_out, to),
+        Field::EndFade => choice(&mut live.end_fade, ON_OFF, to),
+        Field::Bus => sends(&mut live.busses, show, &SendRule::of_sounds(), to),
+        Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => fade_curves(&mut live.curves, field, to),
         _ => None,
     }
 }

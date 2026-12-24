@@ -251,6 +251,7 @@ export function siblingsOf(id: CueId): Cue[] {
 function acceptsControlChanges(cue: Cue): boolean {
   switch (cue.type) {
     case 'sound':
+    case 'live':
     case 'playlist':
       return true;
     case 'group':

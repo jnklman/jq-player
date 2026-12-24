@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { active, control, goto, group, info, playlist, runtime, sound, view, wait } from '../test/fixtures';
+import { active, control, goto, group, info, live, playlist, runtime, sound, view, wait } from '../test/fixtures';
 import type { Cue, CueInfo, RuntimeState, ShowView } from './api';
 import { cueStatus, isQueued, rowRunning } from './cueStatus';
 import { ui } from './store.svelte';
@@ -138,6 +138,13 @@ describe('a resting cue', () => {
     expect(status.vamp).toEqual({ text: '∞', info: 'Vamp' });
     expect(status.probe.text).toBe('…');
     expect(status.unknown.text).toBe('—');
+  });
+
+  it('shows the length of a live cue', () => {
+    const [timed, open] = [live('a', { duration: 90 }), live('b')];
+    showing([timed, open]);
+    expect(cueStatus(timed)).toEqual({ text: '1:30' });
+    expect(cueStatus(open)).toEqual({ text: '∞' });
   });
 
   it('shows a copy without progress yet at 0 %', () => {

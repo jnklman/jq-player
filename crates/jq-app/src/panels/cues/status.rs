@@ -223,6 +223,9 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
             }
             Status::text(length(duration, probing)).info(speed)
         }
+        CueKind::Live(live) => {
+            Status::text(live.length().map_or_else(|| "∞".to_owned(), |secs| length(Some(secs), false)))
+        }
         CueKind::Wait(wait) => Status::text(secs(wait.duration)),
         CueKind::Group(group) => {
             let mode = match group.mode {

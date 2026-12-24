@@ -45,6 +45,7 @@ export function typeLabel(cue: Cue): string {
 
 const otherLabels = labels({
   sound: 'type.sound',
+  live: 'type.live',
   playlist: 'type.playlist',
   wait: 'type.wait',
   osc: 'type.osc',
@@ -60,6 +61,7 @@ const otherLabels = labels({
 
 export const typeColors: Record<Cue['type'], string> = {
   sound: 'text-primary',
+  live: 'text-primary',
   playlist: 'text-primary',
   wait: 'text-fg-2',
   osc: 'text-go',

@@ -1,6 +1,7 @@
 //! What the backend finds wrong with a cue (`CueInfo::problems`, `timing`), in words.
 
 use jq_backend::session::{CueProblem, Problem};
+use jq_core::InputProblem;
 use jq_show::{TimeField, TimingIssue, ValueIssue};
 
 use crate::cue::cue_name;
@@ -75,7 +76,23 @@ fn value_issue_text(issue: &ValueIssue) -> String {
         V::SendStepRange { bus, max } => t!("value.send_step_range", bus = bus, max = max),
         V::FadesNothing => t!("value.fades_nothing"),
         V::BusRange { bus, min, max } => t!("value.bus_range", bus = bus, min = min, max = max),
+        V::InputUnknown { input } if input.is_empty() => t!("value.no_input"),
+        V::InputUnknown { input } => t!("value.input_unknown", input = input),
+        V::InputBeyondLimit { input, max } => t!("value.input_beyond_limit", input = input, max = max),
         V::NextItemOnlyPlaylist => t!("value.next_item_only_playlist"),
+    }
+}
+
+/// Why an input is not heard, as part of a sentence.
+pub fn input_problem_text(problem: &InputProblem) -> String {
+    match problem {
+        InputProblem::NotInShow => t!("input.not_in_show"),
+        InputProblem::BeyondLimit => t!("input.beyond_limit", max = jq_show::MAX_INPUTS),
+        InputProblem::NotAssigned => t!("input.not_patched"),
+        InputProblem::NotFound(reason) => t!("input.not_found", reason = detail_text(reason)),
+        InputProblem::Failed(reason) => detail_text(reason),
+        InputProblem::Silent => t!("input.silent"),
+        InputProblem::NoSignal => t!("input.no_signal"),
     }
 }
 
@@ -110,6 +127,10 @@ fn cue_problem_text(problem: &CueProblem) -> String {
         P::NoMarks { cue } => t!("problem.no_marks", cue = cue_name(cue)),
         P::MarkMissing { index, cue, count } => {
             t!("problem.mark_missing", index = index, cue = cue_name(cue), count = count)
+        }
+        P::TargetLive { cue } => t!("problem.target_live", cue = cue_name(cue)),
+        P::Input { input, why } => {
+            t!("problem.input", input = input, why = input_problem_text(why))
         }
         P::HotkeyNoKey => t!("problem.hotkey_no_key"),
         P::HotkeyOutsideMain { key } => t!("problem.hotkey_outside_main", key = key_text(key)),
@@ -152,6 +173,14 @@ mod tests {
         let reason = jq_i18n::Detail::text("broken");
         let unreadable = problem_text(&Problem::Cue(CueProblem::FileUnreadable { item: None, reason }));
         assert!(unreadable.contains("broken"), "{unreadable}");
+        let input = |why| problem_text(&Problem::Cue(CueProblem::Input { input: "Lectern".into(), why }));
+        let gone = input(InputProblem::NotFound(jq_i18n::Detail::text("unplugged")));
+        assert!(gone.contains("Lectern") && gone.contains("unplugged"), "{gone}");
+        assert!(input(InputProblem::NotAssigned).contains(&t!("input.not_patched")));
+        let unknown =
+            |input: &str| problem_text(&Problem::Value(ValueIssue::InputUnknown { input: input.into() }));
+        assert!(unknown("mic").contains("mic"));
+        assert_eq!(unknown(""), t!("value.no_input"));
         // Counted from 1 in the text.
         assert!(timing_text(&TimingIssue::VampOverlap { index: 0, other: 1 }).contains('2'));
         assert!(timing_text(&TimingIssue::PartPastFile { index: 2 }).contains('3'));

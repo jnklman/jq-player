@@ -284,6 +284,17 @@ fn outputs_of_older_presets_become_busses() {
     }
 }
 
+/// An input is the show's, as a bus is: the preset names it by its id, whether or not the show has one like it.
+#[test]
+fn a_live_cue_keeps_the_input_it_was_made_with() {
+    let cue = json!({ "type": "live", "input": "mic", "duration": 30.0, "fade_in": 1.0 });
+    let preset = json!({ "id": "p", "revision": 1, "title": { "en": "P" }, "cue": cue });
+    let lib = parse_json(library(json!([preset]))).unwrap();
+    let made = instantiate(&lib, &lib.presets[0], &params(&[]), "en").unwrap();
+    let live = jq_show::LiveCue { duration: Some(30.0), fade_in: 1.0, ..jq_show::LiveCue::new("mic") };
+    assert_eq!(made.kind, CueKind::Live(live));
+}
+
 #[test]
 fn a_preset_brings_the_key_of_its_duck() {
     let duck = json!({ "effect": "duck", "key": { "threshold_db": -25.0 } });

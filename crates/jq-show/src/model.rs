@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::board::BoardPage;
 use crate::bus::{Bus, BusSend, default_sends};
 use crate::curve::{FadeCurve, FadeCurves, FadeShape};
+use crate::input::{Input, LiveCue};
 use crate::parts::Part;
 
 pub const FORMAT: &str = "jqshow";
@@ -83,7 +84,11 @@ pub struct Show {
     /// At most [`MAX_BUSSES`](crate::MAX_BUSSES).
     #[serde(default = "default_busses", skip_serializing_if = "omit_default_busses")]
     pub busses: Vec<Bus>,
-    /// Whether a cue with media fades out the cues already running when it
+    /// What live cues can play, at most [`MAX_INPUTS`](crate::MAX_INPUTS). What each is on a machine is up to its
+    /// settings.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub inputs: Vec<Input>,
+    /// Whether a cue that sounds fades out the cues already running when it
     /// starts, unless it has a setting of its own ([`Cue::others`]).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub exclusive: Exclusive,
@@ -145,8 +150,8 @@ pub fn all_armed<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> Option<bool> {
 }
 
 impl Cue {
-    /// The volumes this cue and a group's cues set, by cue: a sound's or
-    /// playlist's volume, a fade's target (without one it fades to silence).
+    /// The volumes this cue and a group's cues set, by cue: a sound's,
+    /// live cue's or playlist's volume, a fade's target (without one it fades to silence).
     pub fn levels(&self) -> Vec<(CueId, f64)> {
         let mut cue = self.clone();
         cue.levels_mut().into_iter().map(|(id, _, db)| (id, *db)).collect()
@@ -157,6 +162,7 @@ impl Cue {
         let id = self.id;
         match &mut self.kind {
             CueKind::Sound(s) => vec![(id, LevelOf::Cue, &mut s.volume_db)],
+            CueKind::Live(l) => vec![(id, LevelOf::Cue, &mut l.volume_db)],
             CueKind::Playlist(p) => vec![(id, LevelOf::Cue, &mut p.volume_db)],
             // A step is no level, and one the cue does not fade to sets nothing.
             CueKind::Volume(f)
@@ -349,6 +355,7 @@ impl Default for Show {
             name: String::new(),
             media_root: default_media_root(),
             busses: default_busses(),
+            inputs: Vec::new(),
             exclusive: Exclusive::default(),
             show_mode_locked: false,
             level_limits: LevelLimits::default(),
@@ -971,11 +978,13 @@ impl Cue {
     }
 
     /// False if the cue may run until stopped: an endless loop or vamps, a
-    /// repeating playlist, a group with such a cue inside.
+    /// repeating playlist, a live cue without a duration, a group with such a
+    /// cue inside.
     pub fn ends_by_itself(&self) -> bool {
         match &self.kind {
             CueKind::Sound(s) => s.vamps.is_empty() && s.loop_mode != Repeat::Forever,
             CueKind::Playlist(p) => !p.looping,
+            CueKind::Live(l) => l.length().is_some(),
             CueKind::Group(g) => g.cues.iter().all(Cue::ends_by_itself),
             _ => true,
         }
@@ -1002,18 +1011,27 @@ impl Cue {
         matches!(&self.kind, CueKind::Sound(sound) if sound.is_placeholder())
     }
 
-    /// Whether a control cue can act on it: a sound or playlist cue, a group with one inside.
+    /// Whether a control cue can act on it: a sound, live or playlist cue, a group with one inside.
     pub fn accepts_control_changes(&self) -> bool {
         match &self.kind {
-            CueKind::Sound(_) | CueKind::Playlist(_) => true,
+            CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) => true,
             CueKind::Group(group) => group.cues.iter().any(Cue::accepts_control_changes),
             _ => false,
         }
     }
 
-    /// Whether it sounds itself or holds cues that can: a sound, playlist or group cue.
+    /// Whether it sounds itself or holds cues that can: a sound, live, playlist or group cue.
     pub fn is_sounding(&self) -> bool {
-        matches!(self.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
+        matches!(self.kind, CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) | CueKind::Group(_))
+    }
+
+    /// Whether starting it makes sound: it plays a file or an input, or one in it does.
+    pub fn makes_sound(&self) -> bool {
+        match &self.kind {
+            CueKind::Live(_) => true,
+            CueKind::Group(group) => group.cues.iter().any(Cue::makes_sound),
+            _ => !self.media_files().is_empty(),
+        }
     }
 
     /// What `follow.when` means for the cue's type: a point it does not have is read as the nearest one it has, so a
@@ -1024,6 +1042,7 @@ impl Cue {
         match (at, &self.kind) {
             (FollowWhen::Start | FollowWhen::After { .. }, _) => at,
             (FollowWhen::AfterFadeIn, CueKind::Sound(SoundCue { fade_in, .. }))
+            | (FollowWhen::AfterFadeIn, CueKind::Live(LiveCue { fade_in, .. }))
             | (FollowWhen::AfterFadeIn, CueKind::Playlist(PlaylistCue { fade_in, .. }))
                 if *fade_in > 0.0 =>
             {
@@ -1035,6 +1054,9 @@ impl Cue {
             (FollowWhen::AfterEnd { .. }, _) => at,
             _ if instant => FollowWhen::Start,
             (FollowWhen::BeforeFadeOut, CueKind::Sound(s)) if s.end_fade && s.fade_out > 0.0 => at,
+            (FollowWhen::BeforeFadeOut, CueKind::Live(l)) if l.end_fade_secs() > 0.0 => at,
+            // Without a duration its end is not known before.
+            (FollowWhen::BeforeEnd { .. }, CueKind::Live(l)) if l.length().is_some() => at,
             (
                 FollowWhen::BeforeEnd { .. },
                 CueKind::Sound(_)
@@ -1426,6 +1448,7 @@ impl<'de> Deserialize<'de> for Repeat {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CueKind {
     Sound(SoundCue),
+    Live(LiveCue),
     Volume(VolumeCue),
     ExitLoop(ExitLoopCue),
     StartStop(StartStopCue),
@@ -1449,6 +1472,7 @@ impl CueKind {
     pub fn type_name(&self) -> &'static str {
         match self {
             CueKind::Sound(_) => "sound",
+            CueKind::Live(_) => "live",
             CueKind::Volume(_) => "volume",
             CueKind::ExitLoop(_) => "exit_loop",
             CueKind::StartStop(_) => "start_stop",
@@ -1681,12 +1705,16 @@ pub enum ControlKind {
 
 impl ControlKind {
     /// Whether a control cue of this type can act on `cue`: start/stop and pause on any but a scene marker, loop exits
-    /// on sound cues and groups, the others on sound, playlist and group cues.
+    /// on sound cues and groups, rate and position on sound, playlist and group cues, the others on live cues as well.
     pub fn can_act_on(self, cue: &Cue) -> bool {
         match self {
             Self::StartStop | Self::Pause => !cue.is_scene(),
             Self::ExitLoop => matches!(cue.kind, CueKind::Sound(_) | CueKind::Group(_)),
-            _ => matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_)),
+            // What comes in live has neither a rate nor a position.
+            Self::Rate | Self::Position => {
+                matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
+            }
+            Self::Volume | Self::Pan | Self::Reset | Self::Stopwatch => cue.is_sounding(),
         }
     }
 }
@@ -2452,7 +2480,7 @@ fn omit_default_loudness_target(value: &f64) -> bool {
     WRITING_FILE.get() && *value == default_loudness_target()
 }
 
-fn omit_default_sends(value: &Vec<BusSend>) -> bool {
+pub(crate) fn omit_default_sends(value: &Vec<BusSend>) -> bool {
     WRITING_FILE.get() && *value == default_sends()
 }
 
@@ -3114,6 +3142,41 @@ mod tests {
         assert_eq!(at(pause, FollowWhen::AfterEnd { secs: 2.0 }), FollowWhen::After { secs: 2.0 });
     }
 
+    #[test]
+    fn a_live_cue_has_points_before_its_end_only_with_a_duration() {
+        let live = |duration, fade_in| {
+            let live = LiveCue { duration, fade_in, end_fade: true, fade_out: 2.0, ..LiveCue::new("mic") };
+            Cue::new(CueKind::Live(live))
+        };
+        let at = |mut cue: Cue, at: FollowWhen| {
+            cue.follow.when = at;
+            cue.effective_follow()
+        };
+        let before_end = FollowWhen::BeforeEnd { secs: 3.0 };
+        for when in [FollowWhen::BeforeFadeOut, before_end] {
+            assert_eq!(at(live(Some(10.0), 0.0), when), when);
+            assert_eq!(at(live(None, 0.0), when), FollowWhen::End);
+        }
+        assert_eq!(at(live(None, 1.0), FollowWhen::AfterFadeIn), FollowWhen::AfterFadeIn);
+        assert_eq!(at(live(None, 0.0), FollowWhen::AfterFadeIn), FollowWhen::Start);
+        let after = FollowWhen::AfterEnd { secs: 1.0 };
+        assert_eq!(at(live(None, 0.0), after), after);
+    }
+
+    #[test]
+    fn a_live_cue_has_neither_rate_nor_position_nor_loops() {
+        let live = Cue::new(CueKind::Live(LiveCue::new("mic")));
+        use ControlKind::*;
+        for kind in [StartStop, Pause, Volume, Pan, Reset] {
+            assert!(kind.can_act_on(&live), "{kind:?}");
+        }
+        for kind in [Rate, Position, ExitLoop] {
+            assert!(!kind.can_act_on(&live), "{kind:?}");
+        }
+        assert!(live.is_sounding() && live.makes_sound() && live.accepts_control_changes());
+        assert!(live.media_files().is_empty());
+    }
+
     fn volume_of(show: &Show, id: CueId) -> f64 {
         match &show.cue(id).unwrap().kind {
             CueKind::Sound(s) => s.volume_db,
@@ -3349,6 +3412,10 @@ mod tests {
         let list = |looping| Cue::new(CueKind::Playlist(PlaylistCue { looping, ..PlaylistCue::new(vec![]) }));
         assert!(list(false).ends_by_itself());
         assert!(!list(true).ends_by_itself());
+        let live = |duration| Cue::new(CueKind::Live(LiveCue { duration, ..LiveCue::new("mic") }));
+        assert!(live(Some(5.0)).ends_by_itself());
+        assert!(!live(None).ends_by_itself());
+        assert!(!group(GroupMode::All, vec![wait(), live(None)]).ends_by_itself());
         assert!(wait().ends_by_itself());
         assert!(group(GroupMode::All, vec![wait(), list(false)]).ends_by_itself());
         assert!(!group(GroupMode::All, vec![wait(), list(true)]).ends_by_itself());
@@ -3417,6 +3484,7 @@ mod tests {
     fn type_names_match_the_file() {
         let mut kinds = vec![
             CueKind::Sound(SoundCue::new("a.wav")),
+            CueKind::Live(LiveCue::new("mic")),
             CueKind::Wait(WaitCue { duration: 1.0 }),
             CueKind::Osc(OscCue { device: None, messages: vec![] }),
             CueKind::Midi(MidiCue { messages: vec![] }),

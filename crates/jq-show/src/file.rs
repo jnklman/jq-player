@@ -395,6 +395,7 @@ mod tests {
     use crate::board::*;
     use crate::bus::*;
     use crate::curve::*;
+    use crate::input::*;
     use crate::model::show_file_json;
     use crate::model::*;
     use crate::parts::Part;
@@ -614,6 +615,19 @@ mod tests {
                 Part::silence(1.5).fade(Some(0.25), None),
             ],
             ..SoundCue::new("x.wav")
+        })));
+        show.inputs = vec![Input::new("mic", "Handheld"), Input::new("line", "Line")];
+        show.cues.push(Cue::new(CueKind::Live(LiveCue::new("mic"))));
+        show.cues.push(Cue::new(CueKind::Live(LiveCue {
+            duration: Some(90.0),
+            busses: vec![BusSend { bus: "foyer".into(), level_db: -6.0 }],
+            volume_db: -4.0,
+            pan: -0.25,
+            fade_in: 0.5,
+            fade_out: 1.5,
+            end_fade: true,
+            curves: FadeCurves::both(FadeCurve::DECIBEL_S),
+            ..LiveCue::new("line")
         })));
         show.exclusive =
             Exclusive { on: true, fade: 2.5, scope: OthersScope::Bus, curve: Some(FadeCurve::DECIBEL) };
@@ -1183,10 +1197,12 @@ follow: active when
 goto: start target
 group: cues mode
 hotkey: alt code ctrl label shift
+inputs: id name
 items: fade_in file gain_db normalize_db parts
 key: attack hold hysteresis_db low_cut release threshold_db
 level_limits: max_db min_db
 link: color cue hotkey label midi_trigger
+live: busses duration end_fade fade_in fade_in_curve fade_out fade_out_curve input pan volume_db
 load_at: cue secs start
 messages: address args channel command cue device kind list program
 midi: messages
@@ -1205,7 +1221,7 @@ reset: duration targets
 scene: color disarmed flag follow hotkey id keep_loaded midi_trigger notes number others pre_wait preset release_trigger repeat script_ref second_trigger title type
 second_trigger: action exit
 sends: bus level_db
-show: busses cues devices exclusive format id level_limits loudness_target media_root name normalize_on_import numbering show_mode_locked soundboard stopwatches version
+show: busses cues devices exclusive format id inputs level_limits loudness_target media_root name normalize_on_import numbering show_mode_locked soundboard stopwatches version
 sound: busses end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets

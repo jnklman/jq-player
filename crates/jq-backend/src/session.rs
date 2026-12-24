@@ -12,9 +12,9 @@ use jq_core::keys::{self, ControlAction};
 use jq_core::midi::{self, MidiDecoder};
 use jq_core::osc::{self, OscListener, SenderRange, UdpOut};
 use jq_core::{
-    CueName, DeviceRole, FileLoader, KeepAlive, KeepAliveState, LocalSettings, MediaLock, MediaWatcher,
-    NewShowOptions, Notice, OutputMatrix, PeakCache, Prewarmer, Route, Runner, SaveAsOptions, SelectionMode,
-    Snapshot,
+    CueName, DeviceRole, FileLoader, InputProblem, KeepAlive, KeepAliveState, LocalSettings, MediaLock,
+    MediaWatcher, NewShowOptions, Notice, OutputMatrix, PeakCache, Prewarmer, Route, Runner, SaveAsOptions,
+    SelectionMode, Snapshot,
 };
 use jq_engine::Controller;
 use jq_i18n::{Detail, t};
@@ -3350,6 +3350,13 @@ impl Session {
         let duration = |file: &String| self.media.get(file).and_then(|m| m.duration);
         more.extend(start_from_problems(show, cue, duration));
         more.extend(position_problems(show, cue, duration));
+        if let CueKind::Live(live) = &cue.kind
+            && let Some(why) = self.runner.input_problem(&live.input)
+            // (Those are among the values.)
+            && !matches!(why, InputProblem::NotInShow | InputProblem::BeyondLimit)
+        {
+            more.push(CueProblem::Input { input: show.input_name(&live.input).to_owned(), why });
+        }
         // A group's files are its cues' (which report them).
         let files = if matches!(cue.kind, CueKind::Group(_)) { Vec::new() } else { cue.media_files() };
         for (i, file) in files.iter().enumerate() {
@@ -3433,6 +3440,15 @@ impl Session {
                 loudness: items.iter().map(|item| self.file_loudness(&item.file)).collect(),
                 measuring: items.iter().any(|item| self.media.get(&item.file).is_some_and(|m| m.measuring)),
                 normalize_stale: items.iter().any(|item| self.normalize_stale(item)),
+                ..CueInfo::default()
+            });
+        }
+        if let CueKind::Live(live) = &cue.kind {
+            let limits = self.editor.show().level_limits;
+            return Some(CueInfo {
+                duration: live.length(),
+                level_capped: limits.caps(live.volume_db, 0.0),
+                level_silenced: limits.silences(live.volume_db),
                 ..CueInfo::default()
             });
         }
@@ -3997,8 +4013,8 @@ fn adds_cues(edit: Option<&command::Edit>) -> bool {
     matches!(edit, Some(Edit::Duplicate { .. } | Edit::Paste { .. } | Edit::Replace { .. } | Edit::Group))
 }
 
-/// [`EditOp::Nudge`] on one cue: a sound or playlist cue changes, a group changes those inside it; others stay. `playing`
-/// tells the item a playlist plays now.
+/// [`EditOp::Nudge`] on one cue: a sound, live or playlist cue changes, a group changes those inside it; others stay.
+/// `playing` tells the item a playlist plays now.
 fn nudge(cue: &mut Cue, limits: LevelLimits, by: Nudge, playing: &dyn Fn(CueId) -> Option<usize>) {
     let level = |db: &mut f64| {
         if by.volume_db != 0.0 {
@@ -4013,6 +4029,10 @@ fn nudge(cue: &mut Cue, limits: LevelLimits, by: Nudge, playing: &dyn Fn(CueId) 
             level(&mut s.volume_db);
             pan(&mut s.pan);
             rate(&mut s.speed.rate);
+        }
+        CueKind::Live(l) => {
+            level(&mut l.volume_db);
+            pan(&mut l.pan);
         }
         CueKind::Playlist(p) => {
             level(&mut p.volume_db);
@@ -4177,6 +4197,8 @@ pub struct ImportState {
 mod tests {
     use jq_core::BusSide;
     use jq_show::{BoardPage, BusSend, Cell};
+
+    use jq_show::LiveCue;
 
     use super::*;
 
@@ -5765,6 +5787,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    fn live(number: &str, live: LiveCue) -> Cue {
+        Cue { number: number.into(), ..Cue::new(CueKind::Live(live)) }
+    }
+
+    /// Rate, position and loops are a file's.
+    #[test]
+    fn a_live_cue_as_target_is_a_problem_of_what_it_does_not_have() {
+        let cue = live("1", LiveCue { duration: Some(10.0), ..LiveCue::new("mic") });
+        let id = cue.id;
+        let show = Show { cues: vec![cue], ..Show::default() };
+        let of = |kind| Cue::new(CueKind::control(kind, Targets::Cues(vec![id])));
+        let target = [CueProblem::TargetLive { cue: number("1") }];
+        for kind in [ControlKind::Rate, ControlKind::ExitLoop] {
+            assert_eq!(target_problems(&show, &of(kind)), target, "{kind:?}");
+        }
+        for kind in [ControlKind::Volume, ControlKind::Pan, ControlKind::Pause, ControlKind::Position] {
+            assert_eq!(target_problems(&show, &of(kind)), [], "{kind:?}");
+        }
+        assert_eq!(position_problems(&show, &of(ControlKind::Position), |_| None), target);
+        let start = |from| {
+            let mut cue = of(ControlKind::StartStop);
+            let CueKind::StartStop(start) = &mut cue.kind else { unreachable!() };
+            start.from = Some(from);
+            start_from_problems(&show, &cue, |_| None)
+        };
+        assert_eq!(start(5.0), []);
+        assert_eq!(start(10.0), [CueProblem::StartFromAfterEnd { time: 10.0, cue: number("1"), end: 10.0 }]);
+    }
+
+    #[test]
+    fn a_live_cue_tells_its_length_and_what_is_wrong_with_its_input() {
+        let dir = tempdir("live");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let cue = LiveCue { duration: Some(10.0), volume_db: 40.0, ..LiveCue::new("mic") };
+        session.editor.change(|show| show.cues = vec![live("1", cue)]);
+        session.runner.set_show(session.editor.show().clone());
+        let info = |session: &Session| session.cue_info(&session.editor.show().cues[0]).unwrap();
+        let unknown = Problem::Value(ValueIssue::InputUnknown { input: "mic".into() });
+        assert_eq!(info(&session).problems, [unknown], "said once");
+        assert_eq!((info(&session).duration, info(&session).level_capped), (Some(10.0), true));
+        session.editor.change(|show| show.inputs = vec![jq_show::Input::new("mic", "Lectern")]);
+        session.runner.set_show(session.editor.show().clone());
+        let why = InputProblem::NotAssigned;
+        assert_eq!(
+            info(&session).problems,
+            [Problem::Cue(CueProblem::Input { input: "Lectern".into(), why })]
+        );
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn position_jumps_that_cannot_be_made_are_problems() {
         let mut sound = Cue::new(CueKind::Sound(SoundCue {
@@ -6604,6 +6679,13 @@ mod tests {
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn nudge_moves_level_and_pan_of_a_live_cue() {
+        let mut cue = live("1", LiveCue::new("mic"));
+        nudge(&mut cue, LevelLimits::default(), Nudge { volume_db: -2.0, pan: 0.5, rate: 10.0 }, &|_| None);
+        assert_eq!(cue.kind, CueKind::Live(LiveCue { volume_db: -2.0, pan: 0.5, ..LiveCue::new("mic") }));
     }
 
     #[test]

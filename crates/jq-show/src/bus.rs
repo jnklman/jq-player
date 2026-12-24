@@ -31,7 +31,7 @@ impl Bus {
     }
 }
 
-/// How loud a sound or playlist cue goes to a bus; of a volume cue, what it fades that to or by
+/// How loud a sound, live or playlist cue goes to a bus; of a volume cue, what it fades that to or by
 /// ([`crate::VolumeCue::sends`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BusSend {
@@ -92,11 +92,12 @@ fn cap(sends: &mut [BusSend], before: Option<&[BusSend]>, range: RangeInclusive<
 }
 
 impl CueKind {
-    /// The busses a sound or playlist cue goes to; `None` for one that makes no sound itself, a group too, and a volume
+    /// The busses a sound, live or playlist cue goes to; `None` for one that makes no sound itself, a group too, and a volume
     /// cue, which only fades how loud others go there ([`crate::VolumeCue::faded_sends`]).
     pub fn busses(&self) -> Option<&[BusSend]> {
         match self {
             CueKind::Sound(sound) => Some(&sound.busses),
+            CueKind::Live(live) => Some(&live.busses),
             CueKind::Playlist(playlist) => Some(&playlist.busses),
             _ => None,
         }
@@ -106,6 +107,7 @@ impl CueKind {
     pub fn busses_mut(&mut self) -> Option<&mut Vec<BusSend>> {
         match self {
             CueKind::Sound(sound) => Some(&mut sound.busses),
+            CueKind::Live(live) => Some(&mut live.busses),
             CueKind::Playlist(playlist) => Some(&mut playlist.busses),
             _ => None,
         }

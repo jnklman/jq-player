@@ -19,7 +19,9 @@ export function effectiveWhen(cue: Cue): FollowWhen {
     case 'after':
       return at;
     case 'after_fade_in':
-      return (cue.type === 'sound' || cue.type === 'playlist') && cue.fade_in > 0 ? at : { at: 'start' };
+      return (cue.type === 'sound' || cue.type === 'live' || cue.type === 'playlist') && cue.fade_in > 0
+        ? at
+        : { at: 'start' };
     case 'loop_exit':
       return cue.type === 'exit_loop' ? at : instant ? { at: 'start' } : { at: 'end' };
     case 'after_end':
@@ -27,8 +29,11 @@ export function effectiveWhen(cue: Cue): FollowWhen {
     default:
       if (instant) return { at: 'start' };
       if (at.at === 'before_fade_out') {
-        return cue.type === 'sound' && cue.end_fade && cue.fade_out > 0 ? at : { at: 'end' };
+        const fades = cue.type === 'live' || (cue.type === 'sound' && cue.end_fade);
+        return fades && cue.fade_out > 0 ? at : { at: 'end' };
       }
+      // Without a duration its end is not known before.
+      if (cue.type === 'live') return cue.duration !== null ? at : { at: 'end' };
       if (
         at.at === 'before_end' &&
         !['sound', 'playlist', 'wait', 'volume', 'pan', 'rate', 'reset'].includes(cue.type)

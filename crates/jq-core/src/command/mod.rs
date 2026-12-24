@@ -634,7 +634,7 @@ impl Command {
 
 /// Whether `cue` sounds, or something in it.
 fn sounds(cue: &Cue, show: &Show) -> bool {
-    let itself = |cue: &Cue| matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_));
+    let itself = |cue: &Cue| cue.is_sounding() && !matches!(cue.kind, CueKind::Group(_));
     itself(cue) || cue.descendants().into_iter().filter_map(|id| show.cue(id)).any(itself)
 }
 

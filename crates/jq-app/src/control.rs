@@ -338,6 +338,7 @@ pub fn sounding_targets(show: &ShowModel, cue: &Cue) -> Vec<Sounding> {
     let sounding = found.into_iter().filter_map(|cue| {
         let volume_db = match &cue.kind {
             CueKind::Sound(sound) => sound.volume_db,
+            CueKind::Live(live) => live.volume_db,
             CueKind::Playlist(playlist) => playlist.volume_db,
             _ => return None,
         };

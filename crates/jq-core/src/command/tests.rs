@@ -2072,6 +2072,45 @@ fn toggle_makes_cues_alike() {
 }
 
 #[test]
+fn a_live_cue_has_what_a_sound_has_but_nothing_of_a_file() {
+    let mut show = Show::default();
+    let mut live = Cue::new(CueKind::Live(jq_show::LiveCue::new("mic")));
+    live.number = "1".into();
+    let group = GroupCue {
+        cues: vec![Cue::new(CueKind::Sound(SoundCue::new("a.wav"))), live.clone()],
+        ..Default::default()
+    };
+    let mut group = Cue::new(CueKind::Group(group));
+    group.number = "2".into();
+    show.cues = vec![live.clone(), group];
+    live.id = CueId::new();
+    show.cues[0].id = live.id;
+    let of = |cue: &Cue| match &cue.kind {
+        CueKind::Live(live) => live.clone(),
+        _ => unreachable!(),
+    };
+    done(&mut show, "cue 1 set volume -6 and pan 50 and fade-in 2 and second-trigger stop").unwrap();
+    let cue = show.cues[0].clone();
+    assert_eq!((of(&cue).volume_db, of(&cue).pan, of(&cue).fade_in), (-6.0, 0.5, 2.0));
+    assert_eq!(cue.second_trigger, jq_show::SecondTrigger::Stop);
+    done(&mut show, "cue 1 set follow fade-in").unwrap();
+    for line in [
+        "cue 1 set rate 90",
+        "cue 1 set start-point 2",
+        "cue 1 set follow fade-out",
+        "cue 1 set follow end -2",
+    ] {
+        assert!(done(&mut show, line).is_err(), "{line}");
+    }
+    // A group takes what its sounds have.
+    done(&mut show, "cue 2 set rate 90").unwrap();
+    done(&mut show, "cue 2 set volume -3").unwrap();
+    let CueKind::Group(group) = &show.cues[1].kind else { unreachable!() };
+    let CueKind::Sound(sound) = &group.cues[0].kind else { unreachable!() };
+    assert_eq!((sound.speed.rate, sound.volume_db, of(&group.cues[1]).volume_db), (90.0, -3.0, -3.0));
+}
+
+#[test]
 fn items_of_a_playlist_are_edited() {
     let mut show = all_types();
     let files = ["a", "b", "c", "d"];

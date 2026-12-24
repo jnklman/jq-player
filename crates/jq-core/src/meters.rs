@@ -1,5 +1,5 @@
-//! The peaks of the busses, of the device's channels and of what cues duck by, on their way from the engine to the
-//! frontend, by the bus or cue and not by the engine's slot, which can go from one to another.
+//! The peaks of the busses, of the live inputs, of the device's channels and of what cues duck by, on their way from the engine to the
+//! frontend, by the bus, input or cue and not by the engine's slot, which can go from one to another.
 
 use jq_show::CueId;
 
@@ -10,6 +10,8 @@ pub enum MeterOf {
     Bus(String),
     /// A channel of the audio device (from 1), as it goes out: behind the matrix, with the preview on it.
     Channel(usize),
+    /// A live input (its id), as it comes in: behind its gain, whether or not a cue plays it.
+    Input(String),
     /// A running cue that ducks the others only while it sounds: the level compared with its threshold
     /// ([`jq_show::DuckKey`]), behind the low cut.
     Key(CueId),

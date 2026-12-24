@@ -233,6 +233,19 @@
   (`jq_engine::Curve`) and the UI are made from. The UI edits every curve with `crates/jq-app/src/curve/` (`curve_button`
   opens the editor); a new fade with a curve uses it. Libraries hold curves beside presets (`Library.curves`).
 
+- **Live cues** (`LiveCue`, `Show::inputs`: `crates/jq-show/src/input.rs`; the engine's part: `crates/jq-engine/src/input.rs`):
+  a cue plays an input of the show, whose device or program (`InputSource`) and gain are per computer and show
+  (`LocalSettings.inputs`), never in the show file. It plays as a sound cue without a file (`inputs::as_sound`), so a new
+  setting of sound cues has to be sorted in there. It has no media files: ask `Cue::makes_sound` or `is_sounding`, not
+  `media_files`, whether something is heard, and it has no rate, position or loops (`Active::plays_file`). Without a
+  duration it lasts `AudioBuffer::ENDLESS` frames (`Active::is_endless`): no remaining time, no progress, and no follow point
+  before its end. The runner opens no device: `Inputs` (`crates/jq-core/src/inputs.rs`) gives each input a slot in the main
+  engine, and in the preview's while it is previewed, and says what is needed as routes (`Runner::input_routes`); whoever
+  has the devices hands in a reader for each new route id (`connect_input`) and says how the input is doing
+  (`set_input_status`). A new source or engine is a new route, a gain is not. A cue whose input is missing runs in
+  silence and joins in when it comes; the input is read at the GO, so another one chosen meanwhile is heard from the next.
+  What is wrong with an input is an `InputProblem`, for notices and `CueInfo` alike.
+
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`).
 

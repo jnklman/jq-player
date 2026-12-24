@@ -147,6 +147,8 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
       }
       return { text: info?.duration != null ? fmtTime(info.duration) : info?.probing ? '…' : '—', info: speed };
     }
+    case 'live':
+      return { text: cue.duration === null ? '∞' : fmtTime(cue.duration) };
     case 'wait':
       return { text: fmtSecs(cue.duration) };
     case 'group': {

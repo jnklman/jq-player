@@ -4,6 +4,7 @@
 //! a show to another machine takes none of them along.
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use jq_show::{FadeCurve, SILENCE_DB, ShowPreset};
@@ -114,7 +115,7 @@ impl OutputLevels {
         *self == Self::default()
     }
 
-    /// Takes out what cannot be set, as [`ShowSettings::mend_routing`].
+    /// Takes out what cannot be set, as [`ShowSettings::mend`].
     fn mend(&mut self) {
         let sane = |db: f64| db.clamp(SILENCE_DB, Route::MAX_DB);
         self.overall = sane(self.overall);
@@ -150,6 +151,73 @@ pub(crate) fn routes_of<'a>(routing: &'a Routing, bus: &str) -> &'a [Route] {
     routing.get(bus).map_or(&DEFAULT, Vec::as_slice)
 }
 
+/// What an input of the show is on this computer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InputPatch {
+    pub source: InputSource,
+    /// Within [`InputPatch::GAIN_RANGE`], dB.
+    #[serde(default)]
+    pub gain_db: f64,
+}
+
+impl InputPatch {
+    /// Of `gain_db`.
+    pub const GAIN_RANGE: RangeInclusive<f64> = -40.0..=40.0;
+
+    /// `source` at 0 dB.
+    pub fn new(source: InputSource) -> Self {
+        Self { source, gain_db: 0.0 }
+    }
+
+    /// The gain within its range; no number is 0 dB.
+    pub fn gain(&self) -> f64 {
+        let (min, max) = Self::GAIN_RANGE.into_inner();
+        if self.gain_db.is_nan() { 0.0 } else { self.gain_db.clamp(min, max) }
+    }
+
+    /// Brings it to what can be set; false if it names no source then.
+    fn mend(&mut self) -> bool {
+        self.gain_db = self.gain();
+        match &mut self.source {
+            InputSource::Device { channels, .. } => {
+                channels.retain(|channel| *channel >= 1);
+                channels.truncate(2);
+                !channels.is_empty()
+            }
+            InputSource::Program { name, .. } => !name.trim().is_empty(),
+        }
+    }
+}
+
+/// Where an input comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InputSource {
+    /// Channels of an audio device.
+    Device {
+        /// Audio host, as [`LocalSettings::host`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+        /// Part of its name or its id; `None` = the system's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+        /// 1-based: one is heard on both sides, two are left and right.
+        #[serde(default)]
+        channels: Vec<u16>,
+    },
+    /// What another program plays.
+    Program {
+        /// Its executable's name, e.g. "player.exe".
+        name: String,
+        /// It is heard only here, no longer on the device it plays on.
+        #[serde(default)]
+        take_over: bool,
+    },
+}
+
+/// Input id → what it is on this computer; one without an entry is not assigned.
+pub type InputPatches = BTreeMap<String, InputPatch>;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalSettings {
@@ -169,6 +237,8 @@ pub struct LocalSettings {
     pub routing: Routing,
     /// The levels of the matrix as a whole and of the device's channels.
     pub output_levels: OutputLevels,
+    /// Input id → what it is on this computer and its gain.
+    pub inputs: InputPatches,
     /// FADE ALL time in seconds.
     pub fade_all: f64,
     /// The curve of FADE ALL, and of fading out a single cue.
@@ -442,6 +512,7 @@ impl Default for LocalSettings {
             channels: None,
             routing: Routing::new(),
             output_levels: OutputLevels::default(),
+            inputs: InputPatches::new(),
             fade_all: 5.0,
             fade_all_curve: FadeCurve::FADE_OUT,
             jump_back: 10.0,
@@ -492,8 +563,8 @@ impl Default for LocalSettings {
     }
 }
 
-/// The parts of [`LocalSettings`] that refer to one show's busses and
-/// devices, kept per show.
+/// The parts of [`LocalSettings`] that refer to one show's busses, inputs
+/// and devices, kept per show.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct ShowSettings {
@@ -506,6 +577,8 @@ struct ShowSettings {
     outputs: BTreeMap<String, usize>,
     #[serde(skip_serializing_if = "OutputLevels::is_default")]
     output_levels: OutputLevels,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    inputs: InputPatches,
     osc_hosts: BTreeMap<String, String>,
 }
 
@@ -517,8 +590,9 @@ impl ShowSettings {
         })
     }
 
-    /// Takes out of the matrix what cannot be set, or any change of the settings would be refused along with it.
-    fn mend_routing(&mut self) {
+    /// Takes out of the matrix and the inputs what cannot be set, or any change of the settings would be refused along
+    /// with it.
+    fn mend(&mut self) {
         for routes in self.routing.iter_mut().flat_map(BTreeMap::values_mut) {
             routes.retain(|route| route.channel >= 1);
             for route in routes {
@@ -526,6 +600,7 @@ impl ShowSettings {
             }
         }
         self.output_levels.mend();
+        self.inputs.retain(|_, patch| patch.mend());
     }
 }
 
@@ -588,7 +663,7 @@ impl SettingsFile {
         general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
         // What is no address likewise.
         general.osc_allowed.retain(|entry| entry.parse::<SenderRange>().is_ok());
-        shows.values_mut().for_each(ShowSettings::mend_routing);
+        shows.values_mut().for_each(ShowSettings::mend);
         let mut file = Self { general, shows, startup_pending, raw, read_as: Value::Null };
         file.read_as = file.to_value();
         // The default keys that came since; after `read_as`, so they are written with the next change.
@@ -604,6 +679,7 @@ impl SettingsFile {
         // Only per show.
         map.remove("routing");
         map.remove("output_levels");
+        map.remove("inputs");
         map.remove("osc_hosts");
         // Per session.
         map.remove("show_mode");
@@ -719,6 +795,7 @@ impl SettingsFile {
         LocalSettings {
             routing: of_show.routing(),
             output_levels: of_show.output_levels,
+            inputs: of_show.inputs,
             osc_hosts: of_show.osc_hosts,
             ..self.general
         }
@@ -733,7 +810,7 @@ impl LocalSettings {
     }
 
     /// Saves to the machine's settings file: the general settings for all
-    /// shows, the matrix and OSC addresses for `show`. Other shows' entries are
+    /// shows, the matrix, inputs and OSC addresses for `show`. Other shows' entries are
     /// read again first, so another instance's changes are kept.
     pub fn save(&self, path: &Path, show: &str) -> Result<(), String> {
         // An unreadable file was reported (and ignored) on loading. Keep a copy
@@ -750,12 +827,13 @@ impl LocalSettings {
             of_show.routing = Some(self.routing.clone());
         }
         of_show.output_levels = self.output_levels.clone();
+        of_show.inputs = self.inputs.clone();
         of_show.osc_hosts = self.osc_hosts.clone();
         file.general = self.clone();
         file.write(path)
     }
 
-    /// The general settings, without any show's matrix and OSC addresses;
+    /// The general settings, without any show's matrix, inputs and OSC addresses;
     /// a missing file gives the defaults.
     pub fn load_general(path: &Path) -> Result<Self, String> {
         Ok(SettingsFile::read(path)?.unwrap_or_default().general)
@@ -1172,6 +1250,51 @@ mod tests {
         let read = LocalSettings::load(&path, "a").unwrap().output_levels;
         let channels = BTreeMap::from([(1, SILENCE_DB), (4, -3.0)]);
         assert_eq!(read, OutputLevels { overall: Route::MAX_DB, channels });
+    }
+
+    /// The inputs are kept per show, and read as far as they can be set.
+    #[test]
+    fn inputs_are_per_show_and_mended() {
+        let path = tempdir("inputs").join("settings.json");
+        let mut a = LocalSettings::default();
+        a.save(&path, "a").unwrap();
+        assert!(json_of(&path)["shows"]["a"].get("inputs").is_none());
+        let device = |channels: &[u16]| InputSource::Device {
+            host: None,
+            device: Some("Desk".into()),
+            channels: channels.to_vec(),
+        };
+        let mic = InputPatch { source: device(&[3]), gain_db: 12.0 };
+        let program = InputSource::Program { name: "player.exe".into(), take_over: true };
+        a.inputs = [("mic".to_owned(), mic), ("music".to_owned(), InputPatch::new(program))].into();
+        a.save(&path, "a").unwrap();
+        assert_eq!(LocalSettings::load(&path, "a").unwrap(), a);
+        assert!(LocalSettings::load(&path, "b").unwrap().inputs.is_empty());
+        let saved = json_of(&path);
+        assert!(saved.get("inputs").is_none(), "only per show");
+        assert_eq!(
+            saved["shows"]["a"]["inputs"]["music"],
+            serde_json::json!({ "source": { "kind": "program", "name": "player.exe", "take_over": true }, "gain_db": 0.0 })
+        );
+
+        let file = serde_json::json!({ "shows": { "a": { "inputs": {
+            "loud": { "source": { "kind": "device", "device": "Desk", "channels": [0, 1, 2, 3] }, "gain_db": 90.0 },
+            "nowhere": { "source": { "kind": "device", "channels": [0] } },
+            "nobody": { "source": { "kind": "program", "name": " " } },
+            "later": { "source": { "kind": "network", "address": "x" }, "gain_db": 3.0 },
+            "odd": { "source": { "kind": "device", "device": "Desk", "channels": [2] }, "gain_db": "loud" },
+        } } } });
+        std::fs::write(&path, file.to_string()).unwrap();
+        let mut read = LocalSettings::load(&path, "a").unwrap();
+        let expected = [
+            ("loud".to_owned(), InputPatch { source: device(&[1, 2]), gain_db: 40.0 }),
+            ("odd".to_owned(), InputPatch::new(device(&[2]))),
+        ];
+        assert_eq!(read.inputs, expected.into());
+        read.fade_all = 2.0;
+        read.save(&path, "a").unwrap();
+        assert_eq!(json_of(&path)["shows"]["a"]["inputs"], file["shows"]["a"]["inputs"], "kept");
+        assert_eq!(InputPatch { source: device(&[1]), gain_db: f64::NAN }.gain(), 0.0);
     }
 
     /// The preview's level goes with its device: for all shows.

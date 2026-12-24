@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use super::*;
+use jq_core::InputProblem;
 
 /// A further problem of a cue (the UI words it): values only a hand-edited
 /// show file has, a trigger that never fires, a target it cannot act on, a
@@ -64,6 +65,15 @@ pub enum CueProblem {
         cue: CueName,
         count: usize,
     },
+    /// A rate, position or exit loop cue acts on nothing of a live cue.
+    TargetLive {
+        cue: CueName,
+    },
+    /// The input (its name) a live cue plays is not heard on this computer.
+    Input {
+        input: String,
+        why: InputProblem,
+    },
     HotkeyNoKey,
     HotkeyOutsideMain {
         key: Chord,
@@ -118,7 +128,8 @@ pub(super) fn target_missing(show: &Show, cue: &Cue) -> bool {
     }
 }
 
-/// Targets a control cue cannot act on: none chosen, deleted ones, no entry
+/// Targets a control cue cannot act on (for a position cue also
+/// [`position_problems`]): none chosen, deleted ones, no entry
 /// before it, a stopwatch that is gone, "all" or a bus for a start cue
 /// (which starts only chosen cues), or start cues starting themselves.
 pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
@@ -154,6 +165,11 @@ pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
                 }
             }
         },
+    }
+    if matches!(cue.kind, CueKind::Rate(_) | CueKind::ExitLoop(_)) {
+        let targets = chosen_targets(show, cue).into_iter().filter_map(|t| show.cue(t));
+        let live = targets.filter(|t| matches!(t.kind, CueKind::Live(_)));
+        problems.extend(live.map(|t| CueProblem::TargetLive { cue: CueName::of(t) }));
     }
     if starts_itself(show, cue) {
         problems.push(CueProblem::StartsItself);
@@ -195,7 +211,7 @@ pub(super) fn sound_end(s: &SoundCue, duration: impl Fn(&String) -> Option<f64>)
 
 /// A start cue's "start from" that its targets cannot play from: past a
 /// sound cue's end (it ends at once), before its start (it plays from
-/// there), or a target that is no sound cue (it starts from the top).
+/// there), past the duration of a live cue, or a target that is neither (it starts from the top).
 pub(super) fn start_from_problems(
     show: &Show,
     cue: &Cue,
@@ -207,6 +223,12 @@ pub(super) fn start_from_problems(
     let mut problems = Vec::new();
     for target in targets.iter().filter_map(|t| show.cue(*t)) {
         let name = CueName::of(target);
+        if let CueKind::Live(live) = &target.kind {
+            if let Some(end) = live.length().filter(|end| from >= *end) {
+                problems.push(CueProblem::StartFromAfterEnd { time: from, cue: name, end });
+            }
+            continue;
+        }
         let CueKind::Sound(s) = &target.kind else {
             problems.push(CueProblem::StartFromSoundOnly { cue: name });
             continue;
@@ -222,7 +244,7 @@ pub(super) fn start_from_problems(
 
 /// A position cue's jump its targets cannot make: past a sound cue's end
 /// (it ends at once), a mark it does not have, or anything but a relative
-/// jump on a playlist (which is ignored). A group as target: its cues.
+/// jump on a playlist (which is ignored), or any on a live cue. A group as target: its cues.
 pub(super) fn position_problems(
     show: &Show,
     cue: &Cue,
@@ -241,6 +263,7 @@ pub(super) fn position_problems(
         let name = CueName::of(target);
         match (&target.kind, p.to) {
             (CueKind::Playlist(_), PositionTo::Relative { .. }) => {}
+            (CueKind::Live(_), _) => problems.push(CueProblem::TargetLive { cue: name }),
             (CueKind::Playlist(_), _) => problems.push(CueProblem::PositionPlaylist { cue: name }),
             (CueKind::Sound(s), PositionTo::Absolute { secs }) => {
                 if let Some(end) = sound_end(s, &duration).filter(|end| secs >= *end) {

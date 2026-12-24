@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { control, group, sound, wait } from '../test/fixtures';
+import { control, group, live, sound, wait } from '../test/fixtures';
 import type { Cue, FollowWhen } from './api';
 import { effectiveWhen, followBadge } from './follow';
 import { i18n } from './i18n/index.svelte';
@@ -27,6 +27,16 @@ describe('effectiveWhen', () => {
 
   it('reads end points of instant cues as the start', () => {
     expect(effectiveWhen(at(control('x', 'position'), { at: 'end' }))).toEqual({ at: 'start' });
+  });
+
+  it('knows the end of a live cue before only with a duration', () => {
+    const points = [{ at: 'before_end', secs: 2 }, { at: 'before_fade_out' }] as const;
+    for (const point of points) {
+      expect(effectiveWhen(at(live('l', { duration: 9, fade_out: 1 }), point))).toEqual(point);
+      expect(effectiveWhen(at(live('l'), point))).toEqual({ at: 'end' });
+    }
+    expect(effectiveWhen(at(live('l', { duration: 9 }), points[1]))).toEqual({ at: 'end' });
+    expect(effectiveWhen(at(live('l', { fade_in: 1 }), { at: 'after_fade_in' }))).toEqual({ at: 'after_fade_in' });
   });
 
   it('needs an end fade for "before fade-out"', () => {

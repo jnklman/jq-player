@@ -13,10 +13,10 @@ use jq_engine::{
 use jq_i18n::Detail;
 use jq_show::{
     BoardAction, BoardButton, BusSend, ButtonContent, Cue, CueId, CueKind, ExitLoop, ExitMode, FadeCurve,
-    FadeDomain, FadeShape, FollowWhen, GoToCue, GroupMode, LoopLevel, OthersAction, OthersEffect, PageId,
-    PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed,
-    StartFade, StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
-    VolumeCue, sends_to,
+    FadeDomain, FadeShape, FollowWhen, GoToCue, GroupMode, LiveCue, LoopLevel, OthersAction, OthersEffect,
+    PageId, PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue,
+    Speed, StartFade, StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp,
+    VolumeAction, VolumeCue, sends_to,
 };
 use serde::Serialize;
 
@@ -24,6 +24,7 @@ use crate::busses::{LiveSend, Slots, send_gain};
 use crate::ducks::{Duck, Ducked, Ducks, Lowering, Reach, Way as DuckWay};
 use crate::faders::{self, BusLog, Done, Faders, Step};
 use crate::forward::{VirtualEngine, Voices};
+use crate::inputs::{self, InputEngine, InputProblem, InputRoute, InputStatus, Inputs};
 use crate::loader::{BufferCache, Hold, MediaLoader};
 use crate::meters::{LevelMeter, MeterOf, Meters};
 use crate::midi::{self, MidiSink};
@@ -32,7 +33,7 @@ use crate::order::{Order, step_file};
 use crate::osc::{self, OscOut};
 use crate::parts;
 use crate::preload::{self, Length, PreloadState, Standby};
-use crate::settings::{LocalSettings, OutputMatrix};
+use crate::settings::{InputPatches, LocalSettings, OutputMatrix};
 use crate::watch::Stamps;
 
 /// Sound cues after the playhead that are kept decoded.
@@ -335,7 +336,7 @@ pub enum Action {
     /// at once. Paused, the next item starts at once (no fade, no gap) and
     /// stays paused at its start. Not on the last item (without repeat).
     NextItem(CueId),
-    /// Plays a sound cue on the preview output (or stops it if it is the
+    /// Plays a sound or live cue on the preview output (or stops it if it is the
     /// one playing there); never touches the show.
     Preview(CueId),
     StopPreview,
@@ -615,7 +616,10 @@ struct Preview {
     cue: CueId,
     /// Plays this version of the cue instead of the show's ([`Runner::preview_draft`]).
     draft: Option<Box<SoundCue>>,
+    /// Empty for a live cue.
     path: PathBuf,
+    /// The input (its id) of a live cue.
+    input: Option<String>,
     /// The frames of the file it reads first (see [`Runner::sound_places`]), held loaded and waited for.
     places: Vec<usize>,
     /// Set once the buffer is loaded and the voice started.
@@ -684,6 +688,17 @@ pub struct ActiveState {
     pub loading: bool,
     /// A fade-out to a stop is under way (not the cue's own at its end).
     pub fading_out: Option<FadeOut>,
+    /// It is a live cue: its `elapsed` time is all it has of a position, and `remaining` and `progress` only count if
+    /// it has a duration.
+    pub live: Option<LiveState>,
+}
+
+/// What a running live cue plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct LiveState {
+    /// Nothing is heard of its input: it is missing, not assigned, has failed, is silent, or nothing comes from it. Not
+    /// while it is being opened.
+    pub dry: bool,
 }
 
 /// What ends with a fade-out to a stop.
@@ -718,6 +733,7 @@ impl Default for ActiveState {
             paused: false,
             loading: false,
             fading_out: None,
+            live: None,
         }
     }
 }
@@ -901,6 +917,8 @@ struct Active {
     near_end: Option<(CueId, f64)>,
     /// Cues to fire when the voice leaves a loop an exit-loop cue released.
     on_exit: Vec<OnExit>,
+    /// What this voice plays, of a live cue.
+    live: Option<LiveVoice>,
     /// Playlist item this voice plays.
     item: Option<Item>,
     /// Start the next playlist item when this one ends by itself.
@@ -1019,7 +1037,30 @@ struct LostSend {
     told: SendTold,
 }
 
+/// What the voice of a live cue plays.
+struct LiveVoice {
+    /// The input's id. The cue may name another one by now, which it plays the next time.
+    input: String,
+    /// The input had no slot in the engine, so nothing will ever be heard: the show has no such input, or too many.
+    lost: bool,
+}
+
 impl Active {
+    /// The input (its id) that is to be heard with this voice.
+    fn input(&self) -> Option<&str> {
+        self.live.as_ref().filter(|live| !live.lost).map(|live| live.input.as_str())
+    }
+
+    /// It has a rate, a position and loops to change: what comes in live has none.
+    fn plays_file(&self) -> bool {
+        self.live.is_none()
+    }
+
+    /// It lasts until it is stopped: a live cue without a duration.
+    fn is_endless(&self) -> bool {
+        self.live.is_some() && self.end_frame >= AudioBuffer::ENDLESS
+    }
+
     fn live_send(&self, bus: &str) -> Option<&LiveSend> {
         self.live_sends.iter().find(|live| live.own.bus == bus)
     }
@@ -1268,7 +1309,9 @@ pub struct Runner {
     slots: Slots,
     /// What was done to them live.
     faders: Faders,
-    /// Their peaks and those of the device's channels, until they are taken.
+    /// The show's live inputs in the engines.
+    inputs: Inputs,
+    /// The peaks of busses, inputs and the device's channels, until they are taken.
     meters: Meters,
     /// After a show reset the busses wait for the voices to end, until then at most (see [`RESET_WAIT`]).
     busses_wait: Option<Instant>,
@@ -1399,6 +1442,7 @@ impl Runner {
             engine,
             slots: Slots::new(rate, now),
             faders: Faders::default(),
+            inputs: Inputs::new(),
             meters: Meters::default(),
             busses_wait: None,
             now,
@@ -1451,6 +1495,8 @@ impl Runner {
         };
         // Before any voice, so what the show has set holds from the first sample.
         runner.sync_busses();
+        runner.inputs.follow_show(&runner.show);
+        runner.sync_inputs();
         runner.arm();
         runner
     }
@@ -1480,6 +1526,8 @@ impl Runner {
         }
         self.arm();
         self.sync_busses();
+        self.inputs.follow_show(&self.show);
+        self.sync_inputs();
         self.apply_live_edits();
         self.follow_duck_edits(&ducked);
     }
@@ -1502,11 +1550,95 @@ impl Runner {
         }
     }
 
+    /// Brings the engines' input slots in line with what the show, the running cues, the preview and the settings want
+    /// (see [`Inputs`]).
+    fn sync_inputs(&mut self) {
+        let playing = self.active.iter().filter_map(Active::input);
+        let previewed = self.preview.as_ref().and_then(|p| p.input.as_deref());
+        let (engine, preview) = (&mut self.engine, self.preview_engine.as_mut());
+        self.inputs.sync(&self.settings.inputs, playing, previewed, engine, preview);
+        self.end_gone_meters();
+    }
+
+    /// What the engines need of the show's inputs now, in no certain order: whoever has the devices compares the ids
+    /// ([`InputRoute::id`]) with those it serves already. To be looked at after each [`Runner::tick`].
+    pub fn input_routes(&self) -> impl Iterator<Item = &InputRoute> {
+        self.inputs.routes()
+    }
+
+    /// Hands in the reader for a route ([`InputRoute::id`]): it is heard from now on, in place of one handed in before.
+    /// False if it was not taken (the route is gone, or the engine's queue is full) and is freed: a route that is still
+    /// listed needs a new one then.
+    pub fn connect_input(&mut self, route: u64, reader: jq_engine::InputReader) -> bool {
+        self.inputs.connect(route, reader, &mut self.engine, self.preview_engine.as_mut())
+    }
+
+    /// How the input `input` (its id) is doing. To be told again whenever it may have changed, also after its route
+    /// did, as a new source starts as [`InputStatus::Opening`]; true if it was news, so [`Runner::input_problem`] may
+    /// give something else.
+    pub fn set_input_status(&mut self, input: &str, status: InputStatus) -> bool {
+        self.inputs.set_status(input, status)
+    }
+
+    /// Why the input `input` (its id) of a cue is not heard, as far as show, settings and devices tell; `None`: all is
+    /// well, or it is still being opened.
+    pub fn input_problem(&self, input: &str) -> Option<InputProblem> {
+        self.inputs.problem(&self.show, input, &self.settings.inputs)
+    }
+
+    /// Lets the inputs be these in place of the settings', to try them (settings dialog): all of them are taken in and
+    /// metered, whether or not a cue uses them, and running cues are heard with them. `None` = the settings' again.
+    /// Never part of the settings.
+    pub fn hear_inputs(&mut self, inputs: Option<InputPatches>) {
+        if self.inputs.tried != inputs {
+            self.inputs.tried = inputs;
+            self.sync_inputs();
+        }
+    }
+
+    /// Tells that the live cue `cue`, just started, plays an input that is not heard. Of several with the same input at
+    /// once one is named.
+    fn tell_dry(&mut self, id: CueId) {
+        let Some(cue) = self.show.cue(id) else { return };
+        let CueKind::Live(live) = &cue.kind else { return };
+        let (settings, input) = (&self.settings.inputs, live.input.clone());
+        // First what the show says: it has no such input, or too many.
+        let problem = (self.inputs.problem(&self.show, &input, settings))
+            .or_else(|| self.inputs.heard_problem(&input, settings));
+        let name = self.show.input_name(&input).to_owned();
+        let cue = CueName::of(cue);
+        self.inputs.started(&input, problem.clone(), self.now);
+        let Some(why) = problem else { return };
+        let told = self.notices.iter_mut().find_map(|notice| match notice {
+            Notice::LiveSilent { input, others, .. } if *input == name => Some(others),
+            _ => None,
+        });
+        match told {
+            Some(others) => *others += 1,
+            None => self.notices.push(Notice::LiveSilent { cue, others: 0, input: name, why }),
+        }
+    }
+
+    /// The inputs once per tick: what the engines have given back, and what has changed for the running cues.
+    fn tend_inputs(&mut self) {
+        self.sync_inputs();
+        let playing = self.active.iter().filter(|a| !a.stopping).filter_map(Active::input);
+        let playing: Vec<&str> = playing.collect();
+        for (input, problem) in self.inputs.news(&playing, &self.settings.inputs, self.now) {
+            let input = self.show.input_name(&input).to_owned();
+            self.notices.push(match problem {
+                Some(why) => Notice::InputLost { input, why },
+                None => Notice::InputBack { input },
+            });
+        }
+    }
+
     /// The meters of what is gone go to 0.
     fn end_gone_meters(&mut self) {
-        let (slots, ducks) = (&self.slots, &self.ducks);
+        let (slots, inputs, ducks) = (&self.slots, &self.inputs, &self.ducks);
         self.meters.retain(|of| match of {
             MeterOf::Bus(bus) => slots.has(bus),
+            MeterOf::Input(input) => inputs.has(input),
             MeterOf::Channel(_) => true,
             MeterOf::Key(cue) => ducks.listens_to(*cue),
         });
@@ -1969,14 +2101,16 @@ impl Runner {
         let id = cue.id;
         *c = cue;
         self.show.spread_link(id);
+        self.inputs.follow_show(&self.show);
+        self.sync_inputs();
         self.apply_live_edits();
         self.follow_duck_edits(&ducked);
         true
     }
 
-    /// Lets running sound and playlist cues follow edits to their volume,
+    /// Lets running sound, live and playlist cues follow edits to their volume,
     /// normalization, pan, speed and busses, so levels can be set while listening (ducking as well, see
-    /// [`Runner::follow_duck_edits`]). Other fields apply on the next GO.
+    /// [`Runner::follow_duck_edits`]). Other fields apply on the next GO, also a live cue's input.
     fn apply_live_edits(&mut self) {
         let mut trims = Vec::new();
         let mut pans = Vec::new();
@@ -2009,6 +2143,7 @@ impl Runner {
             // cues (an item's: with its own gain and pan).
             let (volume_db, normalize_db, pan) = match self.show.cue(a.cue).map(|c| &c.kind) {
                 Some(CueKind::Sound(s)) => (s.volume_db, s.normalize_db.unwrap_or(0.0) + a.part_db, s.pan),
+                Some(CueKind::Live(l)) => (l.volume_db, a.normalize_db, l.pan),
                 Some(CueKind::Playlist(p)) => {
                     let (offset_db, pan) = item_offset_pan(p, item_file(a));
                     (p.volume_db, offset_db + a.part_db, pan)
@@ -2066,7 +2201,8 @@ impl Runner {
     /// being imported. Only while idle: running cues are not handed over, but for those that fade a bus.
     /// The busses `next` has set up itself, from the show and the settings; if it is the same show they get their live
     /// levels and mutes, and a running fade goes on for the time it had left, with its cue (or stands, paused with
-    /// it). Meters still up go to 0.
+    /// it). Meters still up go to 0. The inputs have new routes ([`Runner::input_routes`]), as `next` has another engine;
+    /// what is known of their devices goes on.
     pub fn carry_over(&mut self, next: &mut Runner) {
         self.meters.retain(|_| false);
         next.meters = std::mem::take(&mut self.meters);
@@ -2074,6 +2210,8 @@ impl Runner {
             // What is tried goes on (the settings dialog is still open).
             next.preview_level = self.preview_level;
             next.slots.tried = self.slots.tried.take();
+            self.inputs.carry_over(&mut next.inputs);
+            next.sync_inputs();
             self.faders.follow_edit(&self.show, &next.show);
             let (slots, now) = (&self.slots, self.now);
             next.faders = self.faders.carried(&next.show, |bus, last| slots.fade(bus, last, now));
@@ -2111,6 +2249,7 @@ impl Runner {
         let replan = settings.preload_memory_mb != self.settings.preload_memory_mb;
         let reroute = settings.routing != self.settings.routing
             || settings.output_levels != self.settings.output_levels;
+        let repatch = settings.inputs != self.settings.inputs;
         let preview_moved = settings.preview_level != self.settings.preview_level;
         self.settings = settings;
         if preview_moved {
@@ -2118,6 +2257,9 @@ impl Runner {
         }
         if reroute {
             self.sync_busses();
+        }
+        if repatch {
+            self.sync_inputs();
         }
         if replan {
             self.arm();
@@ -2176,6 +2318,7 @@ impl Runner {
     pub fn set_preview_engine(&mut self, engine: Option<Controller>) {
         self.stop_preview();
         self.preview_engine = engine;
+        self.inputs.new_preview_engine();
     }
 
     /// Where OSC cues send to; without one they report an error.
@@ -2637,10 +2780,13 @@ impl Runner {
             self.sync_ducks(way);
         }
         for h in virtual_engine.hand_over() {
-            let Ok((file, _)) = self.cache.get_now(&h.file) else { continue };
             let mut p = h.params;
-            // The file in place of its stand-in, arranged the same way.
-            p.buffer = parts::rearranged(&p.buffer, file);
+            // A live input is itself; there is no file.
+            if p.buffer.live_slot().is_none() {
+                let Ok((file, _)) = self.cache.get_now(&h.file) else { continue };
+                // The file in place of its stand-in, arranged the same way.
+                p.buffer = parts::rearranged(&p.buffer, file);
+            }
             p.paused |= !start;
             p.wait_frames = self.engine.frames(START_WAIT) as usize;
             let loading = !ready_at(&p.buffer, p.start);
@@ -2694,6 +2840,7 @@ impl Runner {
         played.join(self);
         for id in started {
             self.tell_unheard(id);
+            self.tell_dry(id);
         }
     }
 
@@ -3297,8 +3444,14 @@ impl Runner {
                     }
                 }
                 Event::DuckFree { slot } => self.duck_slot_free(slot),
-                // No input is connected yet.
-                Event::InputPeak { .. } | Event::InputLive { .. } | Event::InputClosed { .. } => {}
+                Event::InputPeak { slot, left, right } => {
+                    if let Some(input) = self.inputs.metered(slot).filter(|input| self.inputs.has(input)) {
+                        self.meters.add(&MeterOf::Input(input.to_owned()), [left, right]);
+                    }
+                }
+                Event::InputLive { slot, live } => self.inputs.delivers(InputEngine::Main, slot, live),
+                // (What it gives back is freed here.)
+                Event::InputClosed { slot, .. } => self.inputs.closed(InputEngine::Main, slot),
                 Event::NoStretcher(v) => {
                     if let Some(cue) =
                         self.active.iter().find(|a| a.voice == v).and_then(|a| self.show.cue(a.cue))
@@ -3355,6 +3508,11 @@ impl Runner {
                 crate::trim::soon();
             }
             for event in &preview_events {
+                match *event {
+                    Event::InputLive { slot, live } => self.inputs.delivers(InputEngine::Preview, slot, live),
+                    Event::InputClosed { slot, .. } => self.inputs.closed(InputEngine::Preview, slot),
+                    _ => {}
+                }
                 self.preview_event(event, now);
             }
             self.start_preview_when_loaded();
@@ -3362,6 +3520,7 @@ impl Runner {
             // Nor are the engine's busses, and what it has still to be told of sends: the voices that use them are set
             // aside in one.
             self.tend_busses();
+            self.tend_inputs();
         }
 
         // The earliest first: after a stall several are due.
@@ -3578,8 +3737,7 @@ impl Runner {
     /// The cues of the show that duck the others.
     fn ducking_cues(&self) -> HashSet<CueId> {
         let ducks = |cue: &&Cue| {
-            cue.others.as_ref().is_some_and(|others| others.effect == OthersAction::Duck)
-                && !cue.media_files().is_empty()
+            cue.others.as_ref().is_some_and(|others| others.effect == OthersAction::Duck) && cue.makes_sound()
         };
         self.show.all().into_iter().filter(ducks).map(|cue| cue.id).collect()
     }
@@ -3698,7 +3856,7 @@ impl Runner {
     }
 
     /// Seconds (real time, at the rate of now) until a voice ends by itself; `None`
-    /// while a vamp or endless loop is open. A counted loop counts all its
+    /// while a vamp or endless loop is open, and for a live cue without a duration. A counted loop counts all its
     /// passes, or up to the end of the one it is on once it was left early.
     fn remaining_in_file(&self, a: &Active, now: Instant) -> Option<f64> {
         let rate = self.engine.config().sample_rate as f64;
@@ -3709,7 +3867,7 @@ impl Runner {
         let shift = a.loops.first().map_or(0, |l| l.shift(self.engine.frames(LOOP_CROSSFADE)));
         let period_frames = (range_frames as i64 + shift).max(1) as usize;
         let period = period_frames as f64 / rate / speed;
-        let remaining = if a.exits < a.open_loops {
+        let remaining = if a.exits < a.open_loops || a.is_endless() {
             None
         } else if a.open_loops > 0 {
             // Told to leave: the rest of the file from the current position.
@@ -3803,7 +3961,10 @@ impl Runner {
             .map(|a| {
                 let elapsed = self.elapsed(a, now);
                 let range = a.end_frame.saturating_sub(a.start_frame).max(1) as f64;
-                let (frame, per_sec) = self.position(a, now);
+                let (mut frame, mut per_sec) = self.position(a, now);
+                if a.is_endless() {
+                    (frame, per_sec) = (0.0, 0.0);
+                }
                 let progress = (frame - a.start_frame as f64) / range;
                 ActiveState {
                     cue: a.cue,
@@ -3862,6 +4023,10 @@ impl Runner {
                         true => FadeOut::NextItem,
                         false => FadeOut::Stop,
                     }),
+                    live: a.live.as_ref().map(|live| LiveState {
+                        dry: live.lost
+                            || self.inputs.heard_problem(&live.input, &self.settings.inputs).is_some(),
+                    }),
                 }
             })
             .collect();
@@ -3916,6 +4081,11 @@ impl Runner {
             })
             .collect();
         let preview = self.preview.as_ref().map(|p| {
+            // A live input is played at the rate of the engine it is in.
+            let rate = match (&p.input, &self.preview_engine) {
+                (Some(_), Some(engine)) => f64::from(engine.config().sample_rate),
+                _ => rate,
+            };
             let range = p.end_frame.saturating_sub(p.start_frame).max(1) as f64;
             let per_sec = if p.started.is_some() { rate * (p.rate as f64).max(0.01) } else { 0.0 };
             let frame =
@@ -4288,6 +4458,25 @@ impl Runner {
                     }
                 }
             }
+            CueKind::Live(live) => {
+                let lead = near_end.map(|(_, lead)| lead);
+                match self.start_live(id, live, go, lead, from) {
+                    Ok(true) => {
+                        if let Some(a) = self.active.last_mut() {
+                            (a.follow, a.near_end) = (end_next, near_end);
+                        }
+                        if self.forward.is_none() {
+                            self.tell_unheard(id);
+                            self.tell_dry(id);
+                        }
+                    }
+                    Ok(false) => ended = true,
+                    Err(e) => {
+                        self.notices.push(Notice::CueFailed { cue: CueName::of(&cue), item: None, error: e });
+                        ended = true;
+                    }
+                }
+            }
             CueKind::Volume(f) if let Some(bus) = f.fades_bus() => {
                 let duration = self.fade_bus(id, bus, f, now, go);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
@@ -4459,6 +4648,7 @@ impl Runner {
             FollowWhen::After { secs: after } => Some(after),
             FollowWhen::AfterFadeIn => Some(match &cue.kind {
                 CueKind::Sound(s) => s.fade_in,
+                CueKind::Live(l) => l.fade_in,
                 CueKind::Playlist(p) => p.fade_in,
                 _ => 0.0,
             }),
@@ -4530,7 +4720,7 @@ impl Runner {
     fn effect_on_others(&self, cue: &Cue) -> Option<OthersEffect> {
         let top = self.show.index_of(cue.id).is_some();
         let effect = cue.others.clone().or_else(|| top.then(|| self.show.exclusive.effect()))?;
-        (effect.effect != OthersAction::None && !cue.media_files().is_empty()).then_some(effect)
+        (effect.effect != OthersAction::None && cue.makes_sound()).then_some(effect)
     }
 
     /// Applies a starting cue's effect on the others: the cues of another GO, outside its own tree (sharing a bus with
@@ -4613,6 +4803,52 @@ impl Runner {
             self.notices.push(Notice::NotPreloaded { cue: name.clone() });
         }
 
+        self.start_voice(id, s, buffer, path, volume, speed_set, live_sends, go, near_end, from, paused)
+    }
+
+    /// Plays a live cue as part of GO `go`, at once, whatever its input does: a voice on a slot nothing comes from is
+    /// silent, and joins in when something does. `from` counts as elapsed already. False if its duration is over by
+    /// then, so there is nothing to play.
+    fn start_live(
+        &mut self,
+        id: CueId,
+        live: &LiveCue,
+        go: u64,
+        near_end: Option<f64>,
+        from: Option<StartFrom>,
+    ) -> Result<bool, Detail> {
+        let elapsed = from.map_or(0.0, |from| from.secs.max(0.0));
+        if live.length().is_some_and(|length| elapsed >= length) {
+            return Ok(false);
+        }
+        let slot = self.inputs.slot(&live.input, InputEngine::Main);
+        let buffer = AudioBuffer::live(self.engine.config().sample_rate, slot, AudioBuffer::ENDLESS);
+        let (s, buffer) = (inputs::as_sound(live), Arc::new(buffer));
+        let (speed, path) = (SpeedSet::default(), PathBuf::new());
+        self.start_voice(id, &s, buffer, path, None, speed, &[], go, near_end, from, None)?;
+        if let Some(a) = self.active.last_mut() {
+            a.live = Some(LiveVoice { input: live.input.clone(), lost: slot == inputs::NO_SLOT });
+        }
+        Ok(true)
+    }
+
+    /// The part of [`Runner::start_sound`] that does not depend on where the sound comes from: `buffer`, of the file
+    /// `path`.
+    #[allow(clippy::too_many_arguments)]
+    fn start_voice(
+        &mut self,
+        id: CueId,
+        s: &SoundCue,
+        buffer: Arc<AudioBuffer>,
+        path: PathBuf,
+        volume: Option<f64>,
+        speed_set: SpeedSet,
+        live_sends: &[LiveSend],
+        go: u64,
+        near_end: Option<f64>,
+        from: Option<StartFrom>,
+        paused: Option<Instant>,
+    ) -> Result<(), Detail> {
         let rate = self.engine.config().sample_rate as f64;
         let frames = |secs: f64| (secs.clamp(0.0, MAX_SECS) * rate).round() as usize;
         let start = frames(s.start);
@@ -4705,6 +4941,7 @@ impl Runner {
             follow: None,
             near_end: None,
             on_exit: Vec::new(),
+            live: None,
             item: None,
             continues: false,
             continued: false,
@@ -5408,7 +5645,7 @@ impl Runner {
     /// Moves rate and transposition of the hit cues (each `None` part stays;
     /// with `relative` both are added to each cue's current ones) over
     /// `d`; whether the pitch follows the rate is each cue's own setting.
-    /// Returns the voices it moves.
+    /// Returns the voices it moves. A live cue has neither.
     fn apply_rate(
         &mut self,
         hit: &Hit,
@@ -5424,7 +5661,7 @@ impl Runner {
         let moves: Vec<(VoiceId, f32, f32)> = self
             .active
             .iter_mut()
-            .filter(|a| hit.hits(a.cue, &a.busses))
+            .filter(|a| a.plays_file() && hit.hits(a.cue, &a.busses))
             .map(|a| {
                 let current = a.speed_set.over(a.speed).clamped();
                 let rate = set.rate.map(|r| if relative { current.rate + r } else { r });
@@ -5537,12 +5774,12 @@ impl Runner {
     }
 
     /// Moves a running cue to the frame `to` returns (given `by` seconds in
-    /// frames).
+    /// frames). Of a live cue only the time elapsed moves, and only if it has a duration.
     fn jump(&mut self, id: CueId, now: Instant, by: f64, to: impl Fn(&Active, usize) -> usize) {
         let rate = self.engine.config().sample_rate as f64;
         let step = (by.clamp(0.0, MAX_SECS) * rate).round() as usize;
         let ids = self.with_descendants(id);
-        let hit = self.active.iter().filter(|a| ids.contains(&a.cue));
+        let hit = self.active.iter().filter(|a| ids.contains(&a.cue) && !a.is_endless());
         let seeks: Vec<(VoiceId, usize)> = hit.map(|a| (a.voice, to(a, step))).collect();
         let crossfade = self.engine.frames(JUMP_CROSSFADE);
         self.seek_voices(&seeks, now, crossfade);
@@ -5707,8 +5944,13 @@ impl Runner {
         if s.is_placeholder() {
             return Err(NoPreview::Placeholder);
         }
+        Ok(self.preview_of(s))
+    }
+
+    /// How `s` is heard, whatever it plays.
+    fn preview_of(&self, s: &SoundCue) -> PreviewSound {
         let (rate, pitch) = s.speed.factors();
-        Ok(PreviewSound {
+        PreviewSound {
             path: jq_show::paths::resolve(&self.media_dir, &s.file),
             arranged: s.has_parts().then(|| Arc::new(s.clone())),
             start: s.start,
@@ -5721,7 +5963,7 @@ impl Runner {
             end_fade: if s.end_fade { s.fade_out.max(0.0) } else { 0.0 },
             fade_in_curve: self.curve(&s.curves.fade_in),
             end_fade_curve: self.curve(&s.curves.fade_out),
-        })
+        }
     }
 
     /// Queues a sound cue (or `draft` of it) for preview (from cue frame
@@ -5736,6 +5978,12 @@ impl Runner {
         until: Option<usize>,
         loop_point: Option<LoopPoint>,
     ) {
+        if draft.is_none()
+            && let Some(CueKind::Live(live)) = self.show.cue(id).map(|cue| &cue.kind)
+        {
+            let live = live.clone();
+            return self.start_live_preview(id, &live);
+        }
         let Some(s) = self.previewed(id, draft.as_deref()) else { return };
         if s.is_placeholder() {
             self.notices.push(Notice::PreviewPlaceholder);
@@ -5759,6 +6007,7 @@ impl Runner {
             cue: id,
             draft,
             path,
+            input: None,
             places,
             voice: None,
             fades_in: false,
@@ -5777,8 +6026,74 @@ impl Runner {
         self.start_preview_when_loaded();
     }
 
+    /// Plays a live cue on the preview output, from its start and with its fades, for as long as it lasts. With a
+    /// preview engine of its own its input has to be connected there first and joins in then.
+    fn start_live_preview(&mut self, id: CueId, live: &LiveCue) {
+        if !self.settings.preview_enabled() {
+            self.notices.push(Notice::NoPreviewOutput);
+            return;
+        }
+        let s = inputs::as_sound(live);
+        self.preview = Some(Preview {
+            cue: id,
+            draft: None,
+            path: PathBuf::new(),
+            input: Some(live.input.clone()),
+            places: Vec::new(),
+            voice: None,
+            fades_in: false,
+            from: None,
+            until: None,
+            loop_point: None,
+            stops_after: None,
+            start_frame: 0,
+            end_frame: 0,
+            frame: 0,
+            frame_at: None,
+            rate: 1.0,
+            started: None,
+        });
+        self.sync_inputs();
+        let sound = self.preview_of(&s);
+        let channel = self.settings.preview_first_channel();
+        let trim = self.preview_gain();
+        let of = if self.preview_engine.is_some() { InputEngine::Preview } else { InputEngine::Main };
+        let slot = self.inputs.slot(&live.input, of);
+        let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
+        let rate = engine.config().sample_rate;
+        let buffer = Arc::new(AudioBuffer::live(rate, slot, AudioBuffer::ENDLESS));
+        let length = |secs: f64| (secs.clamp(0.0, MAX_SECS) * f64::from(rate)).round() as usize;
+        let end = sound.end.map_or(buffer.frames(), length);
+        let mut params = sound.voice(buffer, 0, end, channel, |d| engine.frames(d));
+        params.trim = trim;
+        match engine.play(params) {
+            Ok(voice) => {
+                if let Some(p) = self.preview.as_mut() {
+                    (p.voice, p.end_frame) = (Some(voice), end);
+                }
+                self.tell_dry_preview(id, &live.input);
+            }
+            Err(e) => {
+                self.notices.push(Notice::PreviewFailed { error: e.detail() });
+                self.preview = None;
+            }
+        }
+    }
+
+    fn tell_dry_preview(&mut self, id: CueId, input: &str) {
+        let settings = &self.settings.inputs;
+        let problem = (self.inputs.problem(&self.show, input, settings))
+            .or_else(|| self.inputs.heard_problem(input, settings));
+        if let (Some(why), Some(cue)) = (problem, self.show.cue(id)) {
+            let (cue, input) = (CueName::of(cue), self.show.input_name(input).to_owned());
+            self.notices.push(Notice::LiveSilent { cue, others: 0, input, why });
+        }
+    }
+
     fn start_preview_when_loaded(&mut self) {
-        let Some(p) = self.preview.as_ref().filter(|p| p.voice.is_none()) else { return };
+        let Some(p) = self.preview.as_ref().filter(|p| p.voice.is_none() && p.input.is_none()) else {
+            return;
+        };
         if let Some(e) = self.cache.settled_error(&p.path) {
             self.notices.push(Notice::PreviewNotLoadable { error: e.clone() });
             self.preview = None;
@@ -6421,8 +6736,11 @@ fn ready_at(buffer: &AudioBuffer, frame: usize) -> bool {
 
 /// Where a position cue's `to` moves voice `a` (inside its start–end), at
 /// `rate` frames a second. `None`: the voice is not moved (a playlist moves
-/// only relative); `Some(None)`: the mark it names does not exist.
+/// only relative, a live cue not at all); `Some(None)`: the mark it names does not exist.
 fn position_target(show: &Show, a: &Active, to: PositionTo, rate: f64) -> Option<Option<usize>> {
+    if !a.plays_file() {
+        return None;
+    }
     let frames = |secs: f64| (secs.clamp(0.0, MAX_SECS) * rate).round() as usize;
     let marks: Vec<usize> = match show.cue(a.cue).map(|c| &c.kind) {
         Some(CueKind::Sound(s)) if a.item.is_none() => {
@@ -6521,6 +6839,7 @@ fn ahead(show: &Show, id: Option<CueId>, list: bool) -> Vec<CueId> {
 fn effective_at(cue: &Cue) -> FollowWhen {
     match (cue.effective_follow(), &cue.kind) {
         (FollowWhen::BeforeFadeOut, CueKind::Sound(sound)) => FollowWhen::BeforeEnd { secs: sound.fade_out },
+        (FollowWhen::BeforeFadeOut, CueKind::Live(live)) => FollowWhen::BeforeEnd { secs: live.fade_out },
         (at, _) => at,
     }
 }
@@ -6568,6 +6887,7 @@ fn frees_buffer(events: &[Event]) -> bool {
 fn own_volume(show: &Show, a: &Active) -> f64 {
     match show.cue(a.cue).map(|c| &c.kind) {
         Some(CueKind::Sound(s)) => s.volume_db,
+        Some(CueKind::Live(l)) => l.volume_db,
         Some(CueKind::Playlist(p)) => p.volume_db,
         _ => 0.0,
     }
@@ -6577,6 +6897,7 @@ fn own_volume(show: &Show, a: &Active) -> f64 {
 fn own_pan(show: &Show, a: &Active) -> f64 {
     match show.cue(a.cue).map(|c| &c.kind) {
         Some(CueKind::Sound(s)) => s.pan,
+        Some(CueKind::Live(l)) => l.pan,
         Some(CueKind::Playlist(p)) => item_offset_pan(p, item_file(a)).1,
         _ => 0.0,
     }

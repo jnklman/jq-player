@@ -169,6 +169,13 @@ enum Kind<'a> {
         rate: f64,
         transpose: f64,
     },
+    Live {
+        /// Nothing: until it is stopped.
+        duration: Option<f64>,
+        fade_in: f64,
+        /// Of the fade before its end, 0 without one.
+        fade_out: f64,
+    },
     Playlist {
         /// How many.
         items: usize,
@@ -406,6 +413,9 @@ impl<'a> Kind<'a> {
                 rate: sound.speed.rate,
                 transpose: sound.speed.transpose,
             },
+            CueKind::Live(live) => {
+                Self::Live { duration: live.length(), fade_in: live.fade_in, fade_out: live.end_fade_secs() }
+            }
             CueKind::Playlist(list) => Self::Playlist {
                 items: list.items.len(),
                 fade_in: list.fade_in,
