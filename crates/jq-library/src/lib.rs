@@ -396,7 +396,8 @@ fn values(preset: &Preset, params: &BTreeMap<String, ParamValue>, lang: &str) ->
 
 /// A new cue from `preset` with `params` (missing ones at their defaults),
 /// its title in `lang`. An OSC cue's `device` is still the library's device
-/// template id; the caller maps it to one of the show's devices.
+/// template id; the caller maps it to one of the show's devices. A live cue has
+/// no input: which one it plays is the show's.
 pub fn instantiate(
     lib: &Library,
     preset: &Preset,
@@ -438,6 +439,7 @@ fn make(
     let own: HashSet<CueId> = std::iter::once(cue.id).chain(cue.descendants()).collect();
     check_cue(lib, &cue, &own).map_err(cue_problem)?;
     cue.mend_busses();
+    cue.change_live(&mut |live| live.input.clear());
     cue.renew_ids();
     cue.preset =
         Some(PresetRef { library: lib.id, preset: preset.id.clone(), revision: preset.revision, params });
@@ -599,10 +601,22 @@ fn one_curve(fields: &mut Map<String, Value>) {
     }
 }
 
-/// `made` with the ids, numbers and links of `cue` and of the cues in it.
+/// `made` with the ids, numbers and links of `cue` and of the cues in it, and
+/// the inputs its live cues play.
 fn in_place_of(made: &Cue, cue: &Cue) -> Cue {
+    fn keep_inputs(made: &mut CueKind, own: &CueKind) {
+        match (made, own) {
+            (CueKind::Live(made), CueKind::Live(own)) => made.input.clone_from(&own.input),
+            (CueKind::Group(made), CueKind::Group(own)) => {
+                let cues = made.cues.iter_mut().zip(&own.cues);
+                cues.for_each(|(made, own)| keep_inputs(&mut made.kind, &own.kind));
+            }
+            _ => {}
+        }
+    }
     let mut made = made.clone();
     made.take_place_of(cue);
+    keep_inputs(&mut made.kind, &cue.kind);
     made
 }
 

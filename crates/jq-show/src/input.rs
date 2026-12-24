@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bus::{BusSend, default_sends};
 use crate::curve::FadeCurves;
-use crate::model::{CueKind, Show, omit_default_sends, omit_in_file, with_inner};
+use crate::model::{Cue, CueKind, Show, omit_default_sends, omit_in_file, with_inner};
 
 /// Most inputs a show can have. The engine has as many (checked in `jq-core`, which knows both).
 pub const MAX_INPUTS: usize = 32;
@@ -85,7 +85,23 @@ impl LiveCue {
     }
 }
 
+impl Cue {
+    /// Does `change` to it if it is a live cue, and to the live cues inside it.
+    pub fn change_live(&mut self, change: &mut impl FnMut(&mut LiveCue)) {
+        match &mut self.kind {
+            CueKind::Live(live) => change(live),
+            CueKind::Group(group) => group.cues.iter_mut().for_each(|cue| cue.change_live(change)),
+            _ => {}
+        }
+    }
+}
+
 impl Show {
+    /// The id of the show's one input, which a new live cue takes; none (empty) where there are none or several.
+    pub fn only_input(&self) -> &str {
+        if let [only] = &self.inputs[..] { &only.id } else { "" }
+    }
+
     /// The input with this id.
     pub fn input(&self, id: &str) -> Option<&Input> {
         self.inputs.iter().find(|input| input.id == id)
@@ -121,7 +137,7 @@ impl Show {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Cue, GroupCue};
+    use crate::model::GroupCue;
 
     fn live(input: &str) -> Cue {
         Cue::new(CueKind::Live(LiveCue::new(input)))

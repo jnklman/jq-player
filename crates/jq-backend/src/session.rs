@@ -2970,6 +2970,7 @@ impl Session {
                 let lang = jq_i18n::language().code();
                 let mut cue = jq_library::instantiate(&lib, found, &params, lang)
                     .map_err(|error| AppError::Preset { error })?;
+                take_only_input(self.editor.show(), &mut cue);
                 let added = preset_devices(self.editor.show(), &lib, &mut cue, true);
                 let to_add = added.clone();
                 self.place_with(group, index, vec![cue], move |show| show.devices.extend(to_add))?;
@@ -3210,10 +3211,7 @@ impl Session {
                 self.place(group, index, vec![cue])?;
             }
             EditOp::AddLive { index, group } => {
-                let input = match self.editor.show().inputs.as_slice() {
-                    [only] => only.id.clone(),
-                    _ => String::new(),
-                };
+                let input = self.editor.show().only_input();
                 let cue = titled(CueKind::Live(LiveCue::new(input)), t!("session.title.live"));
                 self.place(group, index, vec![cue])?;
             }
@@ -3452,7 +3450,8 @@ impl Session {
     /// The cue `reference`'s preset makes now (with `params`, default: the
     /// ones it was made with), its OSC devices those of `show` made from the
     /// library's templates. With `add`, devices the show lacks come back to
-    /// be added; without, such a device stays unset.
+    /// be added; without, such a device stays unset. Live cues play the show's
+    /// only input; those that are there already keep theirs ([`jq_library::apply`]).
     fn made_from(
         &self,
         show: &Show,
@@ -3465,6 +3464,7 @@ impl Session {
         let lang = jq_i18n::language().code();
         let mut made = jq_library::instantiate(&lib, preset, params.unwrap_or(&reference.params), lang)
             .map_err(|error| AppError::Preset { error })?;
+        take_only_input(show, &mut made);
         let added = preset_devices(show, &lib, &mut made, add);
         Ok((made, added))
     }
@@ -4243,6 +4243,11 @@ fn set_offsets(show: &mut Show, changes: &[(CueId, String, f64)], only_new: bool
             show.spread_link(*id);
         }
     }
+}
+
+/// Gives the live cues in `cue` (made from a preset, which names no input) the show's only one, as a new live cue gets.
+fn take_only_input(show: &Show, cue: &mut Cue) {
+    cue.change_live(&mut |live| live.input = show.only_input().to_owned());
 }
 
 /// Points the OSC cues in `cue` (made from a preset of `lib`, their devices
@@ -5958,6 +5963,64 @@ pub(crate) mod tests {
             .unwrap();
         let button = &session.editor.show().soundboard[0].buttons[0];
         assert!(matches!(&button.content, ButtonContent::Cue(cue) if matches!(cue.kind, CueKind::Live(_))));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A preset has no input: a cue made from it takes the show's only one, and one that is there keeps its own.
+    #[test]
+    fn a_live_cue_of_a_preset_plays_an_input_of_the_show() {
+        let dir = tempdir("preset-live");
+        let (writer, _) = Writer::spawn();
+        let libraries = Libraries::load(Some(dir.join("libraries")), None, None);
+        let mut session = open_session_with(&dir, &writer, libraries, &mut Vec::new());
+        let inputs =
+            |ids: &[&str]| EditOp::SetInputs { inputs: ids.iter().map(|id| Input::new(*id, *id)).collect() };
+        edit(&mut session, inputs(&["mic"])).unwrap();
+        edit(&mut session, EditOp::AddLive { index: None, group: None }).unwrap();
+        let id = session.editor.show().cues[0].id;
+        let name = jq_library::Text(BTreeMap::from([("en".into(), "Mine".into())]));
+        let library = session.libraries.create(name, String::new()).unwrap();
+        let draft = serde_json::from_value(serde_json::json!({ "title": { "en": "Host" } })).unwrap();
+        edit(&mut session, EditOp::SavePreset { id, library, draft, link: true }).unwrap();
+        let input = |session: &Session, id: CueId| match &session.editor.show().cue(id).unwrap().kind {
+            CueKind::Live(live) => live.input.clone(),
+            _ => panic!("a live cue"),
+        };
+        let add = |session: &mut Session| {
+            let params = BTreeMap::new();
+            let op = EditOp::AddPreset { library, preset: "host".into(), params, index: None, group: None };
+            edit(session, op).unwrap();
+            session.editor.show().cues.last().unwrap().id
+        };
+        let only = add(&mut session);
+        assert_eq!(input(&session, only), "mic");
+        edit(&mut session, inputs(&["mic", "line"])).unwrap();
+        let open = add(&mut session);
+        assert_eq!(input(&session, open), "", "which one is not known");
+        for (id, own) in [(id, "mic"), (only, "mic"), (open, "")] {
+            let reference = session.editor.show().cue(id).unwrap().preset.clone().unwrap();
+            let state = session.preset_state(session.editor.show().cue(id).unwrap(), &reference);
+            let PresetState::Linked { modified, .. } = state else { panic!("{state:?}") };
+            assert!(modified.iter().all(|field| field == "title"), "{modified:?}");
+            edit(&mut session, EditOp::ResetToPreset { ids: vec![id], fields: None }).unwrap();
+            assert_eq!(input(&session, id), own);
+        }
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What a device plays itself is rendered from a file.
+    #[test]
+    fn a_live_cue_is_no_preview_for_a_remote_device() {
+        let dir = tempdir("remote-live");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        edit(&mut session, EditOp::AddLive { index: None, group: None }).unwrap();
+        let id = session.editor.show().cues[0].id;
+        assert!(matches!(session.remote_preview(id), Err(Error::App(AppError::PreviewNotSound))));
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

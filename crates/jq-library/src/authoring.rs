@@ -103,13 +103,17 @@ pub fn copy_library(library: &Library, name: Text) -> Library {
 }
 
 /// Takes the fields that belong to a cue's place in a show out of its JSON;
-/// a preset has none. A group's cues keep their ids, which references inside
+/// a preset has none, nor the input a live cue plays, which is the show's.
+/// A group's cues keep their ids, which references inside
 /// the preset use.
 fn strip_place(fields: &mut Map<String, Value>) {
     for key in INSTANCE_FIELDS {
         if key != "id" {
             fields.remove(key);
         }
+    }
+    if fields.get("type").and_then(Value::as_str) == Some("live") {
+        fields.remove("input");
     }
     if let Some(Value::Array(cues)) = fields.get_mut("cues") {
         cues.iter_mut().filter_map(Value::as_object_mut).for_each(strip_place);

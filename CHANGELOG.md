@@ -72,6 +72,7 @@ different in the app, not how the code changed). The Release workflow turns
   on each computer: mono, or stereo with any channel for left and right.
 - Commands for live cues: `insert live`, `cue 7 set input "Mic 1"`, `set duration forever` (until stopped) and
   `settings inputs open`.
+- A live cue saved as a preset leaves its input out: a cue made from it takes the show's input if there is only one.
 - Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Send" in the inspector).
 - The preview output has a level of its own (Settings › "Output matrix"): a preview that plays follows the
   slider at once, and "Apply" keeps the level, per computer; closing without it takes it back. It changes nothing in the show.

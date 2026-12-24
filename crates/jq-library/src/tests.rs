@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use jq_show::{CueKind, MidiMessage, MscCommand, OscArg, ParamValue};
+use jq_show::{Cue, CueKind, MidiMessage, MscCommand, OscArg, ParamValue};
 use serde_json::json;
 
 use super::*;
@@ -284,15 +284,56 @@ fn outputs_of_older_presets_become_busses() {
     }
 }
 
-/// An input is the show's, as a bus is: the preset names it by its id, whether or not the show has one like it.
+/// Which input a live cue plays is the show's: a preset that names one all the same (made by hand) does not bring it.
 #[test]
-fn a_live_cue_keeps_the_input_it_was_made_with() {
+fn a_live_cue_of_a_preset_has_no_input() {
     let cue = json!({ "type": "live", "input": "mic", "duration": 30.0, "fade_in": 1.0 });
     let preset = json!({ "id": "p", "revision": 1, "title": { "en": "P" }, "cue": cue });
     let lib = parse_json(library(json!([preset]))).unwrap();
     let made = instantiate(&lib, &lib.presets[0], &params(&[]), "en").unwrap();
-    let live = jq_show::LiveCue { duration: Some(30.0), fade_in: 1.0, ..jq_show::LiveCue::new("mic") };
+    let live = jq_show::LiveCue { duration: Some(30.0), fade_in: 1.0, ..jq_show::LiveCue::new("") };
     assert_eq!(made.kind, CueKind::Live(live));
+}
+
+/// Neither is the input saved with a preset, nor is it a difference from it, nor changed by an update.
+#[test]
+fn the_input_of_a_live_cue_is_not_the_presets() {
+    let live = |input: &str, volume_db| {
+        Cue::new(CueKind::Live(jq_show::LiveCue { volume_db, ..jq_show::LiveCue::new(input) }))
+    };
+    let group = |cues| Cue::new(CueKind::Group(jq_show::GroupCue { cues, ..Default::default() }));
+    let named = |name: &str| Text(BTreeMap::from([("en".to_owned(), name.to_owned())]));
+    let draft = || PresetDraft {
+        replace: None,
+        category: None,
+        new_category: None,
+        title: named("Host"),
+        description: Text::default(),
+        keywords: BTreeMap::new(),
+        params: Vec::new(),
+    };
+    for own in [live("mic", -6.0), group(vec![live("mic", -6.0), live("", 0.0)])] {
+        let mut lib = new_library(named("Mine"), String::new());
+        let saved = add_preset_from_cue(&mut lib, &own, &[], draft(), "en").unwrap();
+        let preset = lib.preset(&saved.preset).unwrap();
+        assert!(!preset.cue.to_string().contains("input"), "{}", preset.cue);
+        let mut made = instantiate(&lib, preset, &params(&[]), "en").unwrap();
+        // What the caller gives new live cues does not reach one that is there.
+        made.change_live(&mut |live| live.input = "line".into());
+        let titles = titles(preset, &params(&[]));
+        let mut cue = Cue { title: made.title.clone(), ..own };
+        assert_eq!(diff(&cue, &made, &titles), Vec::<String>::new());
+        cue.change_live(&mut |live| live.volume_db = -20.0);
+        assert_eq!(diff(&cue, &made, &titles).len(), 1);
+        let inputs = |cue: &Cue| {
+            let mut found = Vec::new();
+            cue.clone().change_live(&mut |live| found.push((live.input.clone(), live.volume_db)));
+            found
+        };
+        let updated = inputs(&apply(&cue, &made, None).unwrap());
+        assert_eq!(updated[0], ("mic".into(), -6.0));
+        assert!(updated.len() == 1 || updated[1] == (String::new(), 0.0), "none stays none");
+    }
 }
 
 #[test]
