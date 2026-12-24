@@ -258,6 +258,11 @@ pub fn detail_text(detail: &Detail) -> String {
         D::AudioAsioOtherDriver { name } => t!("error.audio_asio_other_driver", name = name),
         D::AudioAsioOutputDown => t!("error.audio_asio_output_down"),
         D::AudioNoProgramCapture => t!("error.audio_no_program_capture"),
+        D::AudioProgramCaptureTooOld => t!("error.audio_program_capture_too_old"),
+        D::AudioProgramNotRunning { name } => t!("error.audio_program_not_running", name = name),
+        D::AudioProgramOwn => t!("error.audio_program_own"),
+        D::AudioProgramParent { name } => t!("error.audio_program_parent", name = name),
+        D::AudioProgramCapture { error } => t!("error.audio_program_capture", error = error),
         D::EngineQueueFull => t!("error.engine_queue_full"),
         D::EngineSampleRateMismatch { buffer, engine } => {
             t!("error.engine_sample_rate_mismatch", buffer = buffer, engine = engine)

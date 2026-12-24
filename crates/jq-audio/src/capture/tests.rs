@@ -86,44 +86,49 @@ impl Source for Fake {
 }
 
 /// A worker whose time is made here.
-struct Bench {
-    fake: Fake,
-    worker: Worker<Fake>,
+pub(super) struct Bench<S: Source> {
+    worker: Worker<S>,
     now: Instant,
 }
 
-impl Bench {
+impl Bench<Fake> {
     fn new(fake: Fake, routes: &[(RouteId, Channels)]) -> Self {
-        let worker = Worker::new(
-            fake.clone(),
-            Arc::default(),
-            routes.iter().map(|&(id, channels)| (id, channels)).collect(),
-        );
-        let mut bench = Self { fake, worker, now: Instant::now() };
+        Self::of(fake, routes)
+    }
+
+    fn fake(&self) -> &Fake {
+        &self.worker.source
+    }
+
+    /// Three packets of 480 frames, which make it running.
+    fn run(&mut self) {
+        self.fake().deliver(3, 480);
+        self.after(CHECK_INTERVAL);
+    }
+}
+
+impl<S: Source> Bench<S> {
+    pub(super) fn of(source: S, routes: &[(RouteId, Channels)]) -> Self {
+        let worker = Worker::new(source, Arc::default(), routes.iter().copied().collect());
+        let mut bench = Self { worker, now: Instant::now() };
         bench.after(Duration::ZERO);
         bench
     }
 
     /// Lets time pass, then has the worker look.
-    fn after(&mut self, time: Duration) {
+    pub(super) fn after(&mut self, time: Duration) {
         self.now += time;
         let started = Instant::now();
         self.worker.step(self.now);
         self.now += started.elapsed();
     }
 
-    /// Three packets of 480 frames, which make it running.
-    fn run(&mut self) {
-        self.fake.deliver(3, 480);
-        self.after(CHECK_INTERVAL);
-    }
-
-    fn state(&self) -> CaptureState {
+    pub(super) fn state(&self) -> CaptureState {
         lock(&self.worker.shared.state).clone()
     }
 
     /// The routes that got readers, with the packet size these are made for.
-    fn readers(&self) -> Vec<(RouteId, usize)> {
+    pub(super) fn readers(&self) -> Vec<(RouteId, usize)> {
         let readers = std::mem::take(&mut *lock(&self.worker.shared.readers));
         readers.into_iter().map(|(id, reader)| (id, reader.settings().packet)).collect()
     }
@@ -135,10 +140,10 @@ const MONO: Channels = Channels { left: 2, right: 2 };
 fn routes_get_their_readers_once_the_packets_are_known() {
     let mut bench = Bench::new(Fake::with(2, 2), &[(1, Channels::STEREO), (2, MONO)]);
     assert_eq!(bench.state().status, CaptureStatus::Opening);
-    bench.fake.deliver(2, 480);
+    bench.fake().deliver(2, 480);
     bench.after(CHECK_INTERVAL);
     assert_eq!((bench.state().status, bench.readers()), (CaptureStatus::Opening, vec![]));
-    bench.fake.deliver(1, 480);
+    bench.fake().deliver(1, 480);
     bench.after(CHECK_INTERVAL);
     let state = bench.state();
     assert_eq!(state.status, CaptureStatus::Running);
@@ -153,10 +158,10 @@ fn routes_get_their_readers_once_the_packets_are_known() {
     bench.worker.take(Request::Remove(4));
     assert_eq!(bench.readers(), []);
     // Larger packets need more in reserve: all get new ones.
-    bench.fake.deliver(50, 960);
+    bench.fake().deliver(50, 960);
     bench.after(Duration::from_secs(1));
     assert_eq!(bench.readers(), [(1, 960), (2, 960), (3, 960)]);
-    assert_eq!(bench.fake.world().opened, 1);
+    assert_eq!(bench.fake().world().opened, 1);
 }
 
 #[test]
@@ -164,9 +169,9 @@ fn a_source_that_is_not_there_is_looked_for_every_second() {
     let mut bench = Bench::new(Fake::default(), &[(1, Channels::STEREO)]);
     let missing = CaptureStatus::NotFound(Detail::AudioInputNotFound { name: "Desk".into() });
     assert_eq!(bench.state().status, missing);
-    bench.fake.world().device = Some((2, 2));
+    bench.fake().world().device = Some((2, 2));
     bench.after(RETRY_INTERVAL / 2);
-    assert_eq!(bench.fake.world().opened, 0);
+    assert_eq!(bench.fake().world().opened, 0);
     bench.after(RETRY_INTERVAL);
     // It is not back before it delivers.
     assert_eq!(bench.state().status, missing);
@@ -179,15 +184,15 @@ fn a_lost_source_is_opened_again_with_new_readers() {
     let mut bench = Bench::new(Fake::with(2, 2), &[(1, Channels::STEREO)]);
     bench.run();
     bench.readers();
-    bench.fake.fail(1);
+    bench.fake().fail(1);
     bench.after(CHECK_INTERVAL);
     let state = bench.state();
     assert_eq!((state.status, state.info), (CaptureStatus::Failed(Detail::AudioDeviceGone), None));
-    assert!(bench.fake.world().feed.is_none(), "closed");
-    bench.fake.world().error = Some(|| AudioError::InputDenied);
+    assert!(bench.fake().world().feed.is_none(), "closed");
+    bench.fake().world().error = Some(|| AudioError::InputDenied);
     bench.after(RETRY_INTERVAL);
     assert_eq!(bench.state().status, CaptureStatus::Failed(Detail::AudioInputDenied));
-    bench.fake.world().error = None;
+    bench.fake().world().error = None;
     bench.after(RETRY_INTERVAL);
     bench.run();
     assert_eq!((bench.state().status, bench.readers()), (CaptureStatus::Running, vec![(1, 480)]));
@@ -209,7 +214,7 @@ fn a_panic_of_the_host_does_not_end_the_supervision() {
     fake.world().panics = true;
     let mut bench = Bench::new(fake, &[]);
     assert_eq!(bench.state().status, CaptureStatus::Failed(Detail::AudioStopped));
-    bench.fake.world().panics = false;
+    bench.fake().world().panics = false;
     bench.after(RETRY_INTERVAL);
     bench.run();
     assert_eq!(bench.state().status, CaptureStatus::Running);
@@ -219,21 +224,21 @@ fn a_panic_of_the_host_does_not_end_the_supervision() {
 fn a_new_default_and_an_output_that_needs_the_driver_cost_no_second() {
     let mut bench = Bench::new(Fake::with(2, 2), &[(1, Channels::STEREO)]);
     bench.run();
-    bench.fake.world().moved = true;
+    bench.fake().world().moved = true;
     bench.after(CHECK_INTERVAL);
-    assert_eq!(bench.fake.world().opened, 2);
+    assert_eq!(bench.fake().world().opened, 2);
     bench.run();
-    bench.fake.fail(DEFAULT_CHANGED);
+    bench.fake().fail(DEFAULT_CHANGED);
     bench.after(CHECK_INTERVAL);
-    assert_eq!(bench.fake.world().opened, 3);
+    assert_eq!(bench.fake().world().opened, 3);
     bench.run();
     bench.readers();
-    bench.fake.fail(TAKEN_BACK);
+    bench.fake().fail(TAKEN_BACK);
     bench.after(CHECK_INTERVAL);
-    assert!(bench.fake.world().feed.is_none(), "it leaves");
+    assert!(bench.fake().world().feed.is_none(), "it leaves");
     assert_eq!(bench.state().status, CaptureStatus::Opening);
     bench.after(CHECK_INTERVAL);
-    assert_eq!(bench.fake.world().opened, 4);
+    assert_eq!(bench.fake().world().opened, 4);
     bench.run();
     assert_eq!(bench.readers(), [(1, 480)]);
 }
@@ -254,7 +259,7 @@ fn a_channel_the_source_does_not_have_is_a_problem_of_its_route_only() {
     bench.worker.take(Request::Remove(2));
     bench.after(CHECK_INTERVAL);
     assert!(bench.state().problems.is_empty());
-    assert_eq!(bench.fake.world().opened, 1);
+    assert_eq!(bench.fake().world().opened, 1);
 }
 
 #[test]
@@ -263,8 +268,8 @@ fn a_source_with_more_channels_than_it_opened_with_is_opened_again_for_them() {
     bench.run();
     bench.worker.take(Request::Set(2, Channels::mono(6)));
     bench.after(CHECK_INTERVAL);
-    assert_eq!(bench.fake.world().opened, 2);
-    assert_eq!(bench.fake.world().asked, 6);
+    assert_eq!(bench.fake().world().opened, 2);
+    assert_eq!(bench.fake().world().asked, 6);
     bench.run();
     assert!(bench.state().problems.is_empty());
     // Beyond all it has: once more, for those there are, and then no more.
@@ -272,7 +277,7 @@ fn a_source_with_more_channels_than_it_opened_with_is_opened_again_for_them() {
     bench.after(CHECK_INTERVAL);
     bench.run();
     bench.after(CHECK_INTERVAL);
-    assert_eq!(bench.fake.world().opened, 3);
+    assert_eq!(bench.fake().world().opened, 3);
     assert_eq!(bench.state().problems[&2], Detail::AudioInputChannel { channel: 12, channels: 8 });
 }
 
@@ -280,9 +285,9 @@ fn a_source_with_more_channels_than_it_opened_with_is_opened_again_for_them() {
 fn digital_silence_is_noticed() {
     let mut bench = Bench::new(Fake::with(2, 2), &[]);
     bench.run();
-    let zeros = |bench: &mut Bench, packets: usize| {
+    let zeros = |bench: &mut Bench<Fake>, packets: usize| {
         for _ in 0..packets {
-            if let Some(feed) = &mut bench.fake.world().feed {
+            if let Some(feed) = &mut bench.fake().world().feed {
                 feed.push(&[0i16; 960], 2);
             }
             bench.after(Duration::from_millis(500));
@@ -293,7 +298,7 @@ fn digital_silence_is_noticed() {
     zeros(&mut bench, 4);
     assert!(bench.state().silent);
     assert_eq!(bench.state().status, CaptureStatus::Running);
-    bench.fake.deliver(1, 480);
+    bench.fake().deliver(1, 480);
     bench.after(CHECK_INTERVAL);
     assert!(!bench.state().silent);
 }
@@ -311,11 +316,11 @@ fn an_engine_hears_the_routed_channels_also_after_a_loss() {
         }
         let mut out = [0.0; 960];
         for _ in 0..20 {
-            bench.fake.deliver(1, 480);
+            bench.fake().deliver(1, 480);
             mixer.process(&mut out);
         }
         assert_eq!(out[958..], [0.04, 0.02]);
-        bench.fake.fail(1);
+        bench.fake().fail(1);
         bench.after(CHECK_INTERVAL);
         for _ in 0..20 {
             mixer.process(&mut out);

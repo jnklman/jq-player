@@ -18,6 +18,8 @@ use jq_core::{
 };
 use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction, Vamp};
 
+use jq_audio::ProgramInfo;
+
 use crate::channel::Backend;
 use crate::error::{AppError, Error};
 use crate::language::{self, LanguageInfo};
@@ -215,6 +217,8 @@ pub enum Request {
     /// The input devices of an audio host (`None`: the system's default one), also without a show. Listed on a thread
     /// of its own, which may take seconds.
     ListInputs(Option<String>, Reply<InputDevices>),
+    /// The programs whose sound an input can take, in the same way; `None` where the system cannot do that.
+    ListPrograms(Reply<Option<Vec<ProgramInfo>>>),
     SetSelectionMode(SelectionMode, Reply),
     RescanMedia(Reply),
     /// Which cues new level limits would change; changes nothing.
@@ -748,6 +752,12 @@ fn handle<S: EventSink>(
                 let _ = reply.send(inputs.list(host.as_deref()));
             });
         }
+        Request::ListPrograms(reply) => {
+            let inputs = out.services.inputs.clone();
+            let _ = std::thread::Builder::new().name("jq-list-programs".into()).spawn(move || {
+                let _ = reply.send(inputs.programs());
+            });
+        }
         Request::CheckLevelLimits(limits, reply) => {
             let result = match session.as_ref() {
                 Some(s) => s.check_level_limits(limits),
@@ -1173,6 +1183,8 @@ mod tests {
         let listed =
             running.backend.ask_blocking(|reply| Request::ListInputs(host, reply), PATIENCE).unwrap();
         assert_eq!((listed.host.as_str(), &listed.hosts[..]), ("ALSA", &["jq-list-inputs".to_owned()][..]));
+        let programs = running.backend.ask_blocking(Request::ListPrograms, PATIENCE).unwrap().unwrap();
+        assert_eq!(programs[0].name, "jq-list-programs");
         drop(running);
         let _ = std::fs::remove_dir_all(dir);
     }

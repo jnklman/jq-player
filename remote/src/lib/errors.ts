@@ -374,6 +374,16 @@ function layerText(e: LayerMessage): string {
       return t('error.audio_asio_output_down');
     case 'audio_no_program_capture':
       return t('error.audio_no_program_capture');
+    case 'audio_program_capture_too_old':
+      return t('error.audio_program_capture_too_old');
+    case 'audio_program_not_running':
+      return t('error.audio_program_not_running', { name: e.name });
+    case 'audio_program_own':
+      return t('error.audio_program_own');
+    case 'audio_program_parent':
+      return t('error.audio_program_parent', { name: e.name });
+    case 'audio_program_capture':
+      return t('error.audio_program_capture', { error: e.error });
     case 'engine_queue_full':
       return t('error.engine_queue_full');
     case 'engine_sample_rate_mismatch':

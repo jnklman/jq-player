@@ -25,7 +25,7 @@ mod realtime;
 
 pub use capture::{
     Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels, InputDevice,
-    InputDeviceInfo, RouteId, list_input_devices,
+    InputDeviceInfo, ProgramInfo, RouteId, list_input_devices, list_programs,
 };
 
 /// Largest callback buffer the scratch space is sized for (frames).
@@ -71,6 +71,17 @@ pub enum AudioError {
     AsioOtherDriver(String),
     /// The output's ASIO driver is not running, and has precedence.
     AsioOutputDown,
+    /// What programs play cannot be captured on this system.
+    NoProgramCapture,
+    /// This Windows is too old for it.
+    ProgramCaptureTooOld,
+    ProgramNotRunning(String),
+    /// It is this program itself.
+    ProgramOwn,
+    /// It has started this program, which would be captured with it.
+    ProgramParent(String),
+    /// The system refuses, and why.
+    ProgramCapture(String),
 }
 
 impl AudioError {
@@ -92,6 +103,12 @@ impl AudioError {
             Self::AsioInputsClosed => Detail::AudioAsioInputsClosed,
             Self::AsioOtherDriver(name) => Detail::AudioAsioOtherDriver { name: name.clone() },
             Self::AsioOutputDown => Detail::AudioAsioOutputDown,
+            Self::NoProgramCapture => Detail::AudioNoProgramCapture,
+            Self::ProgramCaptureTooOld => Detail::AudioProgramCaptureTooOld,
+            Self::ProgramNotRunning(name) => Detail::AudioProgramNotRunning { name: name.clone() },
+            Self::ProgramOwn => Detail::AudioProgramOwn,
+            Self::ProgramParent(name) => Detail::AudioProgramParent { name: name.clone() },
+            Self::ProgramCapture(error) => Detail::AudioProgramCapture { error: error.clone() },
         }
     }
 }

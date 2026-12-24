@@ -1,4 +1,4 @@
-//! The devices behind the show's live inputs: opens what the runner's routes need ([`Runner::input_routes`]), hands in
+//! The devices and programs behind the show's live inputs: opens what the runner's routes need ([`Runner::input_routes`]), hands in
 //! the readers and tells how each input is doing.
 //!
 //! Inputs from the same source share one capture, with a route for each input and engine (a separate preview device's
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use jq_audio::{
     AudioError, Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels,
-    InputDevice, InputDeviceInfo, OutputSpec, RouteId,
+    InputDevice, InputDeviceInfo, OutputSpec, ProgramInfo, RouteId,
 };
 use jq_core::{InputEngine, InputPatches, InputSource, InputStatus, LocalSettings, Runner};
 use jq_engine::InputReader;
@@ -38,6 +38,9 @@ pub trait InputOpener: Send + Sync {
 
     /// The input devices of a host (`None`: the system's default one). Slow.
     fn list(&self, host: Option<&str>) -> Result<InputDevices, Error>;
+
+    /// The programs that can be captured (`None`: this system cannot do that). Slow.
+    fn programs(&self) -> Result<Option<Vec<ProgramInfo>>, Error>;
 }
 
 /// A source being captured, see [`Capture`]. Dropping it closes the source and may wait for that.
@@ -80,6 +83,10 @@ impl InputOpener for SystemInputs {
         let host = host.map_or_else(jq_audio::default_host_name, str::to_owned);
         Ok(InputDevices { hosts: jq_audio::host_names(), host, devices })
     }
+
+    fn programs(&self) -> Result<Option<Vec<ProgramInfo>>, Error> {
+        jq_audio::list_programs().map_err(|e| Error::from(e.detail()))
+    }
 }
 
 /// The audio hosts, the one listed and its input devices.
@@ -103,8 +110,8 @@ pub struct InputState {
 /// Input id → its state, of the inputs in use and those tried.
 pub type InputStates = BTreeMap<String, InputState>;
 
-/// What of a source is captured. Other kinds of sources go in here.
-fn capture_of(source: &InputSource) -> Result<(CaptureSource, Channels), Detail> {
+/// What of a source is captured. All inputs from one program get the same, however they spell it.
+fn capture_of(source: &InputSource) -> (CaptureSource, Channels) {
     match source {
         InputSource::Device { host, device, channels } => {
             let channels = match channels[..] {
@@ -113,15 +120,21 @@ fn capture_of(source: &InputSource) -> Result<(CaptureSource, Channels), Detail>
                 [left, right, ..] => Channels { left, right },
             };
             let device = InputDevice { host: host.clone(), device: device.clone() };
-            Ok((CaptureSource::Device(device), channels))
+            (CaptureSource::Device(device), channels)
         }
-        InputSource::Program { .. } => Err(Detail::AudioNoProgramCapture),
+        InputSource::Program { name, take_over } => {
+            let name = name.trim().to_lowercase();
+            // (Windows cannot do that, so it makes no other capture there.)
+            let take_over = *take_over && !cfg!(windows);
+            (CaptureSource::Program { name, take_over }, Channels::STEREO)
+        }
     }
 }
 
 fn is_asio(source: &CaptureSource) -> bool {
     match source {
         CaptureSource::Device(device) => device.is_asio(),
+        CaptureSource::Program { .. } => false,
     }
 }
 
@@ -156,7 +169,8 @@ struct Line {
     engine: InputEngine,
     /// As the runner has it.
     patched: InputSource,
-    source: Result<(CaptureSource, Channels), Detail>,
+    source: CaptureSource,
+    channels: Channels,
     /// A capture has it.
     served: bool,
     /// When to ask for another reader, after one was refused.
@@ -165,7 +179,7 @@ struct Line {
 
 impl Line {
     fn is_from(&self, source: &CaptureSource) -> bool {
-        self.source.as_ref().is_ok_and(|(of, _)| of == source)
+        self.source == *source
     }
 }
 
@@ -197,7 +211,7 @@ pub(super) struct Captures {
     /// When to look at the captures again.
     look: Option<Instant>,
     states: Arc<InputStates>,
-    /// Names of devices by their stored value, from when they were last open.
+    /// Names of devices and programs ([`InputSource::name_key`]), from when they were last open.
     names: BTreeMap<String, String>,
     /// Heard in place of the settings' ([`Runner::hear_inputs`]).
     pub tried: Option<InputPatches>,
@@ -275,13 +289,17 @@ impl Captures {
             listed
         });
         for route in runner.input_routes() {
-            self.lines.entry(route.id).or_insert_with(|| Line {
-                input: route.input.clone(),
-                engine: route.engine,
-                patched: route.source.clone(),
-                source: capture_of(&route.source),
-                served: false,
-                again: None,
+            self.lines.entry(route.id).or_insert_with(|| {
+                let (source, channels) = capture_of(&route.source);
+                Line {
+                    input: route.input.clone(),
+                    engine: route.engine,
+                    patched: route.source.clone(),
+                    source,
+                    channels,
+                    served: false,
+                    again: None,
+                }
             });
         }
         true
@@ -303,11 +321,10 @@ impl Captures {
     /// Gives the routes that have none a capture.
     fn serve(&mut self) {
         self.closing.retain(|(_, closed)| closed.try_recv() == Err(TryRecvError::Empty));
-        let waiting: Vec<RouteId> =
-            self.lines.iter().filter(|(_, l)| !l.served && l.source.is_ok()).map(|(&id, _)| id).collect();
+        let waiting: Vec<RouteId> = self.lines.iter().filter(|(_, l)| !l.served).map(|(&id, _)| id).collect();
         for id in waiting {
             let Some(line) = self.lines.get_mut(&id).filter(|line| !line.served) else { continue };
-            let Ok((source, channels)) = line.source.clone() else { continue };
+            let (source, channels) = (line.source.clone(), line.channels);
             if let Some(open) = self.open.iter().find(|open| open.source == source) {
                 open.capture.set_route(id, channels);
                 line.served = true;
@@ -320,10 +337,8 @@ impl Captures {
             // With all its routes at once, so that it is opened with the channels they need.
             let mut routes = Vec::new();
             for (&id, line) in &mut self.lines {
-                if let Ok((of, channels)) = &line.source
-                    && *of == source
-                {
-                    routes.push((id, *channels));
+                if line.is_from(&source) {
+                    routes.push((id, line.channels));
                     line.served = true;
                 }
             }
@@ -345,10 +360,9 @@ impl Captures {
         }
         for (&id, line) in &mut self.lines {
             if line.again.is_some_and(|at| now >= at)
-                && let Ok((source, channels)) = &line.source
-                && let Some(open) = self.open.iter().find(|open| open.source == *source)
+                && let Some(open) = self.open.iter().find(|open| line.is_from(&open.source))
             {
-                open.capture.set_route(id, *channels);
+                open.capture.set_route(id, line.channels);
                 line.again = None;
             }
         }
@@ -359,25 +373,18 @@ impl Captures {
         let mut synced = Synced::default();
         let captures: Vec<(&CaptureSource, CaptureState)> =
             self.open.iter().map(|open| (&open.source, open.capture.state())).collect();
-        for (source, state) in &captures {
-            let CaptureSource::Device(InputDevice { device: Some(device), .. }) = source else { continue };
-            if let Some(info) = &state.info
-                && self.names.get(device) != Some(&info.device)
-            {
-                self.names.insert(device.clone(), info.device.clone());
-                synced.names = true;
-            }
-        }
         let mut states = InputStates::new();
         for (id, line) in &self.lines {
-            let state = match &line.source {
-                Err(why) => InputState { status: InputStatus::Failed(why.clone()), ..Default::default() },
-                Ok((source, _)) => captures
-                    .iter()
-                    .find(|(of, _)| *of == source)
-                    .map(|(_, state)| state_of(*id, state, &self.names))
-                    .unwrap_or_default(),
-            };
+            let capture = captures.iter().find(|(of, _)| line.is_from(of)).map(|(_, state)| state);
+            if let Some(info) = capture.and_then(|state| state.info.as_ref())
+                && let Some(key) = line.patched.name_key()
+                && self.names.get(&key) != Some(&info.device)
+            {
+                self.names.insert(key, info.device.clone());
+                synced.names = true;
+            }
+            let state =
+                capture.map(|state| state_of(*id, state, &line.patched, &self.names)).unwrap_or_default();
             if line.engine == InputEngine::Main {
                 synced.problems |= runner.set_input_status(&line.input, state.status.clone());
                 states.insert(line.input.clone(), state);
@@ -429,16 +436,30 @@ impl Drop for Captures {
     }
 }
 
-/// The state of the input with the route `id`. A device that is not there goes by its name if that is known.
-fn state_of(id: RouteId, capture: &CaptureState, names: &BTreeMap<String, String>) -> InputState {
+/// The state of the input with the route `id`, patched to `source`. What is not there goes by its name if that is known.
+fn state_of(
+    id: RouteId,
+    capture: &CaptureState,
+    source: &InputSource,
+    names: &BTreeMap<String, String>,
+) -> InputState {
+    let known = || source.name_key().and_then(|key| names.get(&key)).cloned();
     let status = match &capture.status {
         _ if capture.problems.contains_key(&id) => InputStatus::Failed(capture.problems[&id].clone()),
         CaptureStatus::Opening => InputStatus::Opening,
         CaptureStatus::Running if capture.silent => InputStatus::Silent,
         CaptureStatus::Running => InputStatus::Running,
         CaptureStatus::NotFound(Detail::AudioInputNotFound { name }) => {
-            let name = names.get(name).unwrap_or(name).clone();
+            let name = known().unwrap_or_else(|| name.clone());
             InputStatus::NotFound(Detail::AudioInputNotFound { name })
+        }
+        CaptureStatus::NotFound(Detail::AudioProgramNotRunning { name }) => {
+            let as_patched = match source {
+                InputSource::Program { name, .. } => name,
+                InputSource::Device { .. } => name,
+            };
+            let name = known().unwrap_or_else(|| as_patched.clone());
+            InputStatus::NotFound(Detail::AudioProgramNotRunning { name })
         }
         CaptureStatus::NotFound(why) => InputStatus::NotFound(why.clone()),
         CaptureStatus::Failed(why) => InputStatus::Failed(why.clone()),

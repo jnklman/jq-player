@@ -65,6 +65,20 @@ pub enum Detail {
     AudioAsioOutputDown,
     /// What another program plays cannot be captured on this system.
     AudioNoProgramCapture,
+    /// This Windows is too old for it.
+    AudioProgramCaptureTooOld,
+    AudioProgramNotRunning {
+        name: String,
+    },
+    /// The program to capture is this one.
+    AudioProgramOwn,
+    /// It has started this program, which would be captured with it.
+    AudioProgramParent {
+        name: String,
+    },
+    AudioProgramCapture {
+        error: String,
+    },
 
     // Engine
     EngineQueueFull,

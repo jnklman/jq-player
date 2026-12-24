@@ -215,6 +215,16 @@ pub enum InputSource {
     },
 }
 
+impl InputSource {
+    /// What its display name is kept under in [`LocalSettings::input_names`]; `None` for the system's default device.
+    pub fn name_key(&self) -> Option<String> {
+        match self {
+            Self::Device { device, .. } => device.clone(),
+            Self::Program { name, .. } => Some(format!("program:{}", name.trim().to_lowercase())),
+        }
+    }
+}
+
 /// Input id → what it is on this computer; one without an entry is not assigned.
 pub type InputPatches = BTreeMap<String, InputPatch>;
 
@@ -239,8 +249,8 @@ pub struct LocalSettings {
     pub output_levels: OutputLevels,
     /// Input id → what it is on this computer and its gain.
     pub inputs: InputPatches,
-    /// Display names of the devices of `inputs`, as [`LocalSettings::device_names`]. Set by the backend, not by
-    /// `set_settings`.
+    /// Display names of the devices and programs of `inputs` ([`InputSource::name_key`]), as
+    /// [`LocalSettings::device_names`]. Set by the backend, not by `set_settings`.
     pub input_names: BTreeMap<String, String>,
     /// FADE ALL time in seconds.
     pub fade_all: f64,

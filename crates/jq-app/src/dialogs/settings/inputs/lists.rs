@@ -1,10 +1,11 @@
-//! The input devices the inputs tab offers, by audio host: each host's are asked for once and again on request
-//! ([`Request::ListInputs`]), which may take seconds; meanwhile what is patched goes by its last known name.
+//! The input devices the inputs tab offers, by audio host, and the programs: each host's are asked for once and again on
+//! request ([`Request::ListInputs`], [`Request::ListPrograms`]), which may take seconds; meanwhile what is patched goes
+//! by its last known name.
 
 use std::collections::{BTreeMap, HashMap};
 
 use gpui_kit::Context;
-use jq_audio::InputDeviceInfo;
+use jq_audio::{InputDeviceInfo, ProgramInfo};
 use jq_backend::backend::Request;
 use jq_backend::session::InputDevices;
 
@@ -20,6 +21,9 @@ pub struct InputLists {
     devices: BTreeMap<String, Vec<InputDeviceInfo>>,
     /// The hosts asked for, with how often: only the latest answer is kept, and `true` while it is awaited.
     asked: HashMap<Option<String>, (u64, bool)>,
+    programs: Vec<ProgramInfo>,
+    /// As `asked`, for the programs.
+    programs_asked: (u64, bool),
 }
 
 impl InputLists {
@@ -31,6 +35,20 @@ impl InputLists {
     /// The input devices of `host`; `None` while they are not known.
     pub fn devices(&self, host: Option<&str>) -> Option<&[InputDeviceInfo]> {
         self.devices.get(self.name_of(host)?).map(Vec::as_slice)
+    }
+
+    /// The programs that can be captured; none where the system cannot do that.
+    pub fn programs(&self) -> &[ProgramInfo] {
+        &self.programs
+    }
+
+    /// Whether the programs were never asked for.
+    pub(super) fn lacks_programs(&self) -> bool {
+        self.programs_asked.0 == 0
+    }
+
+    pub fn is_loading_programs(&self) -> bool {
+        self.programs_asked.1
     }
 
     /// Whether the devices of `host` are being looked for.
@@ -108,6 +126,33 @@ pub fn load(this: &mut SettingsDialog, host: Option<String>, cx: &mut Context<Se
                 && let Some(e) = error
             {
                 this.store.update(cx, |store, cx| store.fail(e, cx));
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
+/// Looks for the programs; a failure is an error notice.
+pub fn load_programs(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) {
+    let asked = &mut this.fields.inputs.lists.programs_asked;
+    *asked = (asked.0 + 1, true);
+    let turn = asked.0;
+    let answer = this.store.read(cx).request(Request::ListPrograms, cx);
+    cx.spawn(async move |this, cx| {
+        let answer = answer.await;
+        let _ = this.update(cx, |this, cx| {
+            let lists = &mut this.fields.inputs.lists;
+            if lists.programs_asked.0 != turn {
+                return;
+            }
+            lists.programs_asked.1 = false;
+            lists.programs = Vec::new();
+            match answer {
+                Some(Ok(found)) => lists.programs = found.unwrap_or_default(),
+                Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(e, cx)),
+                None => {}
             }
             cx.notify();
         });

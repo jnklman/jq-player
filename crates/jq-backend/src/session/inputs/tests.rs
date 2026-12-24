@@ -127,6 +127,11 @@ impl InputOpener for FakeInputs {
         let thread = std::thread::current().name().unwrap_or_default().to_owned();
         Ok(InputDevices { hosts: vec![thread], host: host.unwrap_or("default").into(), devices: Vec::new() })
     }
+
+    fn programs(&self) -> Result<Option<Vec<ProgramInfo>>, Error> {
+        let name = std::thread::current().name().unwrap_or_default().to_owned();
+        Ok(Some(vec![ProgramInfo { title: name.clone(), name, playing: false }]))
+    }
 }
 
 impl FakeInputs {
@@ -415,14 +420,44 @@ fn what_is_wrong_with_a_device_reaches_the_cues() {
     assert_eq!(rig.problem(), Some(InputProblem::Failed(channel)));
 }
 
+fn program(name: &str) -> InputPatch {
+    InputPatch::new(InputSource::Program { name: name.into(), take_over: false })
+}
+
 #[test]
-fn a_program_as_input_tells_that_it_cannot_be_captured() {
-    let mut rig = Rig::new("inputs-program", &["mic"]);
-    let program = InputSource::Program { name: "player.exe".into(), take_over: false };
-    rig.patch([("mic".to_owned(), InputPatch::new(program))]);
+fn inputs_of_one_program_share_a_capture() {
+    let mut rig = Rig::new("inputs-program", &["mic", "line"]);
+    rig.patch([("mic".to_owned(), program("Player.exe")), ("line".to_owned(), program("player.EXE "))]);
     rig.tick(10);
-    assert_eq!(rig.inputs.count(), 0);
-    assert_eq!(rig.problem(), Some(InputProblem::Failed(Detail::AudioNoProgramCapture)));
+    assert_eq!(rig.inputs.count(), 1);
+    rig.world(0, |world| {
+        let source = CaptureSource::Program { name: "player.exe".into(), take_over: false };
+        assert_eq!(world.spec, CaptureSpec { source, sample_rate: RATE });
+        let channels: Vec<Channels> = world.opened_with.iter().map(|(_, channels)| *channels).collect();
+        assert_eq!(channels, [Channels::STEREO; 2]);
+        let missing = Detail::AudioProgramNotRunning { name: "player.exe".into() };
+        world.fail(CaptureStatus::NotFound(missing));
+    });
+    rig.tick(50);
+    let missing =
+        |name: &str| Some(InputProblem::NotFound(Detail::AudioProgramNotRunning { name: name.into() }));
+    assert_eq!(rig.problem(), missing("Player.exe"), "as it was patched");
+    rig.world(0, World::run);
+    rig.tick(50);
+    assert_eq!((rig.status("line"), rig.problem()), (Some(InputStatus::Running), None));
+    // From now on it goes by the name it gives itself, also in the settings.
+    let names = BTreeMap::from([("program:player.exe".to_owned(), "Desk".to_owned())]);
+    assert_eq!(rig.settings.input_names, names);
+    rig.world(0, |world| {
+        world.fail(CaptureStatus::NotFound(Detail::AudioProgramNotRunning { name: "player.exe".into() }));
+    });
+    rig.tick(50);
+    assert_eq!(rig.problem(), missing("Desk"));
+    // Another program is another capture; the name goes with the patch.
+    rig.patch([("mic".to_owned(), program("browser.exe"))]);
+    rig.tick(10);
+    assert_eq!(rig.inputs.count(), 2);
+    assert!(rig.settings.input_names.is_empty());
 }
 
 /// A device lost while its cue runs, and back again.
@@ -673,7 +708,6 @@ fn patches_are_checked_before_they_are_set() {
         let refused = AppError::InputGain { input: input(), min: -40.0, max: 40.0 };
         assert_eq!(set(InputPatch { gain_db, ..device("a", &[1]) }), Err(refused.into()));
     }
-    let program = |name: &str| InputPatch::new(InputSource::Program { name: name.into(), take_over: false });
     assert_eq!(set(program(" ")), Err(AppError::InputProgram { input: input() }.into()));
     set(program("player.exe")).unwrap();
     set(device("a", &[2, 1])).unwrap();

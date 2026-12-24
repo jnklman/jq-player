@@ -47,7 +47,13 @@ pub fn running_on(state: &InputState) -> Vec<String> {
     ]
 }
 
-/// What an input is patched to: the device and its channels, or the program. `names`: the devices by their ids
+/// The name of the program `name` (its executable) as it was when it was last captured, else the executable's.
+pub fn program_name(names: &BTreeMap<String, String>, name: &str) -> String {
+    let source = InputSource::Program { name: name.to_owned(), take_over: false };
+    source.name_key().and_then(|key| names.get(&key)).cloned().unwrap_or_else(|| name.to_owned())
+}
+
+/// What an input is patched to: the device and its channels, or the program. `names`: those last known
 /// (`LocalSettings::input_names`).
 pub fn patched_to(patch: &InputPatch, names: &BTreeMap<String, String>) -> Vec<String> {
     match &patch.source {
@@ -57,7 +63,7 @@ pub fn patched_to(patch: &InputPatch, names: &BTreeMap<String, String>) -> Vec<S
                 .map_or_else(|| t!("audio.default_device"), |device| known_name(names, device));
             vec![device, source_channels(channels)]
         }
-        InputSource::Program { name, .. } => vec![name.clone()],
+        InputSource::Program { name, .. } => vec![program_name(names, name)],
     }
 }
 
@@ -95,6 +101,8 @@ mod tests {
         assert_eq!(patched_to(&stereo, &names), [t!("audio.default_device"), pair]);
         let program = InputPatch::new(InputSource::Program { name: "player.exe".into(), take_over: false });
         assert_eq!(patched_to(&program, &names), ["player.exe"]);
+        let known = BTreeMap::from([("program:player.exe".to_owned(), "A Player".to_owned())]);
+        assert_eq!(patched_to(&program, &known), ["A Player"]);
         assert_eq!([&mono, &stereo, &program].map(is_mono), [true, false, false]);
     }
 }

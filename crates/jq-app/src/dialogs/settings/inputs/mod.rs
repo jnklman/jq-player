@@ -1,11 +1,11 @@
-//! The inputs tab: the show's inputs, each with its patch on this computer (audio device, channels, gain), a meter behind
-//! the gain and how it is doing.
+//! The inputs tab: the show's inputs, each with its patch on this computer (audio device, channels, gain, or
+//! a program and gain), a meter behind the gain and how it is doing.
 //!
 //! The list, with names and order, belongs to the show: its draft are the rows here, and "Apply" sends it as one edit
 //! ([`list_edit`]). In show mode it is locked. An input a cue uses is refused to be removed by the backend, as a bus is.
 //! The patches are part of the settings draft and in effect as it is there ([`heard`]).
 //!
-//! What the list says of a host's devices is in `lists.rs`, what can be chosen from them in `patch.rs`.
+//! What the lists say of a host's devices and of programs is in `lists.rs`, what can be chosen from them in `patch.rs`.
 
 mod lists;
 mod patch;
@@ -19,12 +19,13 @@ use gpui_kit::{
     px, rgb,
 };
 use jq_backend::session::InputState as LiveInput;
-use jq_core::{InputPatch, InputPatches, InputSource, MeterOf};
+use jq_core::{InputPatch, InputPatches, InputSource, InputStatus, MeterOf};
 use jq_show::{Input, MAX_INPUTS};
 
 use self::lists::InputLists;
 use self::patch::{
-    SourceChoice, as_stereo, asio_output, channel_choices, is_asio, source_choices, to_device, usable,
+    SourceChoice, as_stereo, asio_output, channel_choices, is_asio, is_same_program, source_choices,
+    to_device, to_program, usable,
 };
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
@@ -99,7 +100,7 @@ pub fn heard(this: &SettingsDialog, cx: &App) -> Option<InputPatches> {
     (differs || !patches.is_empty()).then_some(patches)
 }
 
-/// Looks for the devices the tab shows as soon as it does. This opens none.
+/// Looks for the devices and programs the tab shows as soon as it does. This opens none.
 pub fn list_devices(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) {
     if this.tab != SettingsTab::Inputs || this.store.read(cx).show.is_none() {
         return;
@@ -108,6 +109,9 @@ pub fn list_devices(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>)
     let hosts = fields.rows.iter().map(|row| host_of(row, this.draft.inputs.get(&row.id)));
     if let Some(host) = fields.lists.missing(hosts) {
         lists::load(this, host, cx);
+    }
+    if this.fields.inputs.lists.lacks_programs() {
+        lists::load_programs(this, cx);
     }
 }
 
@@ -266,8 +270,14 @@ fn set_source(
             row.host = host;
             this.draft.inputs.remove(&row.id);
         }
+        SourceChoice::Program(name) => {
+            let gain_db = before.map_or(row.gain_db, |patch| patch.gain_db);
+            // Its devices stay on offer.
+            row.host = host;
+            this.draft.inputs.insert(row.id.clone(), to_program(name, gain_db));
+        }
         // Only a stored one is a choice, which is chosen already.
-        SourceChoice::Device(None) | SourceChoice::Program(_) => {}
+        SourceChoice::Device(None) => {}
     }
     cx.notify();
 }
@@ -432,21 +442,28 @@ fn source_fields(
     let current = SourceChoice::of(patch);
     let of_program = matches!(current, SourceChoice::Program(_));
     let host = host_of(row, patch);
-    let loading = fields.lists.is_loading(host);
+    let loading = fields.lists.is_loading(host) || fields.lists.is_loading_programs();
     let shown_host = fields.lists.name_of(host).map(str::to_owned);
 
     let listed = fields.lists.devices(host);
     let driver = asio_output(&this.draft, view);
     let usable = usable(listed.unwrap_or_default(), shown_host.as_deref(), driver.as_deref());
-    let choices = source_choices(&current, listed, &usable, loading, view);
+    let not_running = store_state(this, &row.id, cx)
+        .is_some_and(|state| of_program && matches!(state.status, InputStatus::NotFound(_)));
+    let programs = fields.lists.programs();
+    let choices = source_choices(&current, listed, &usable, programs, not_running, loading, view);
     let detail = match &current {
         SourceChoice::Device(Some(device)) => listed
             .and_then(|listed| listed.iter().find(|info| info.id == *device))
             .map(|info| device_detail(&info.description))
             .filter(|detail| !detail.is_empty()),
+        SourceChoice::Program(name) => programs
+            .iter()
+            .find(|program| is_same_program(name, &program.name) && program.title != program.name)
+            .map(|program| program.name.clone()),
         _ => None,
     };
-    let asio = driver.is_some() && shown_host.as_deref().is_some_and(is_asio);
+    let asio = !of_program && driver.is_some() && shown_host.as_deref().is_some_and(is_asio);
 
     let several = fields.lists.hosts.len() > 1
         || shown_host
@@ -480,13 +497,14 @@ fn source_fields(
             let _ = weak.update(cx, |this, cx| set_source(this, index, source, cx));
         },
     );
-    let reload = tool(("input-reload", index), Icon::ArrowClockwise, 16.0, !loading, t!("device.reload"))
+    let reload = tool(("input-reload", index), Icon::ArrowClockwise, 16.0, !loading, t!("inputs.reload"))
         .on_click(cx.listener(move |this, _, _, cx| {
             let fields = &this.fields.inputs;
             let Some(row) = fields.rows.get(index) else { return };
             let host = host_of(row, this.draft.inputs.get(&row.id));
             let host = fields.lists.name_of(host).map(str::to_owned);
             lists::load(this, host, cx);
+            lists::load_programs(this, cx);
         }));
     let source = div()
         .flex()
@@ -628,11 +646,15 @@ fn channel_controls(
     field(t!("device.channels"), controls).flex_none().max_w_full().into_any_element()
 }
 
+fn store_state<'a>(this: &SettingsDialog, id: &str, cx: &'a App) -> Option<&'a LiveInput> {
+    this.store.read(cx).state.inputs.get(id)
+}
+
 /// The line with the state of an input; none while it is not patched or not taken in (the tab is only searched).
 fn state_line(this: &SettingsDialog, id: &str, index: usize, cx: &App) -> Option<AnyElement> {
     let patched = this.draft.inputs.contains_key(id);
     let tried = this.tried.inputs.as_ref().is_some_and(|tried| tried.contains_key(id));
-    let known = this.store.read(cx).state.inputs.get(id);
+    let known = store_state(this, id, cx);
     let state = known.cloned().or_else(|| tried.then(LiveInput::default)).filter(|_| patched)?;
     let (status, said) = state_text(&state, running_on(&state));
     let detail =

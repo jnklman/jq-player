@@ -226,6 +226,12 @@
   (cpal keeps a closed stream's buffers; one with more channels would read past them). Whatever loads, opens or closes a
   driver holds the `Gate`. Never open an input in a test: `capture/tests.rs` has a source of its own, and
   `cargo run -p jq-audio --example capture_default` is for trying a real one by hand.
+  **Programs** (`capture/program.rs`): a program goes by its executable's name in any case (`capture_of` gives all inputs of
+  one the same spelling, so they share a capture). `ProgramSource` picks the process (`processes.rs`: topmost of the name,
+  of several the one that has run longest) and watches it over the trait `System`, which tests replace; it never captures
+  jQ Player itself or what has started it. Windows (`program/windows.rs`) does it by process loopback, elsewhere it reports
+  `NoProgramCapture` and `list_programs` gives `None`. Tests with the real system are `#[ignore]`d (`windows/tests/real.rs`)
+  and capture only a copy of themselves. Display names of devices and programs are kept under `InputSource::name_key`.
   The session owns the captures (`crates/jq-backend/src/session/inputs.rs`, `Captures::sync` after each runner tick): one per
   `CaptureSource`, closed 2 s after the last route went and at once with the show, each dropped on a thread of its own. They
   come from an `InputOpener` (`Services::inputs`), which tests replace by `FakeInputs`; never open a `Capture` past it. A new

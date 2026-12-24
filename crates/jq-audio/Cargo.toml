@@ -22,11 +22,25 @@ cpal = { version = "0.18.2", features = ["jack", "pipewire", "pulseaudio"] }
 pipewire = "0.10"
 
 # MMCSS for the callback thread and no power throttling (src/realtime.rs);
-# COM for the device enumerator (src/com.rs).
+# COM for the device enumerator (src/com.rs); other programs as inputs
+# (src/capture/program/windows.rs).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Threading"] }
 # The version cpal uses, so nothing is built twice.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_UI_Shell_PropertiesSystem"] }
+windows = { version = "0.62", features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
 windows-core = "0.62"
 
 # ASIO on Windows needs the ASIO SDK (CPAL_ASIO_DIR) and LLVM, so it is opt-in.

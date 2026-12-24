@@ -760,6 +760,11 @@ export type LayerMessage =
   | { kind: 'audio_asio_other_driver'; name: string }
   | { kind: 'audio_asio_output_down' }
   | { kind: 'audio_no_program_capture' }
+  | { kind: 'audio_program_capture_too_old' }
+  | { kind: 'audio_program_not_running'; name: string }
+  | { kind: 'audio_program_own' }
+  | { kind: 'audio_program_parent'; name: string }
+  | { kind: 'audio_program_capture'; error: string }
   // Audio engine
   | { kind: 'engine_queue_full' }
   | { kind: 'engine_sample_rate_mismatch'; buffer: number; engine: number }

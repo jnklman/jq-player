@@ -1,13 +1,13 @@
-//! What an input can be patched to on this computer, from the devices that are listed: the choices of the tab's
+//! What an input can be patched to on this computer, from the devices and programs that are listed: the choices of the tab's
 //! selects and what choosing one makes of the patch.
 
-use jq_audio::InputDeviceInfo;
+use jq_audio::{InputDeviceInfo, ProgramInfo};
 use jq_core::{InputPatch, InputSource, LocalSettings};
 
 use crate::audio_setup::known_name;
 use crate::format::device_name;
 use crate::i18n::t;
-use crate::live_inputs::source_channels;
+use crate::live_inputs::{program_name, source_channels};
 use crate::model::View;
 use crate::widgets::{Choice, with_missing};
 
@@ -21,7 +21,7 @@ pub enum SourceChoice {
     NotPatched,
     /// An audio device of the row's host; `None`: the system's default one.
     Device(Option<String>),
-    /// A program, by its executable. Not offered, only kept where one is stored.
+    /// A program, by its executable.
     Program(String),
 }
 
@@ -67,12 +67,15 @@ pub fn usable<'a>(
     listed.iter().filter(fits).collect()
 }
 
-/// What the source select offers: not patched, and the devices. What is stored stays a choice; `listed`: all devices of
-/// the host, `None` while they are not known.
+/// What the source select offers: not patched, the devices, and the programs, those that play first. What is stored
+/// stays a choice; `listed`: all devices of the host, `None` while they are not known; `not_running`: that is known of
+/// the program that is chosen (one that is not listed may run and only have no audio stream).
 pub fn source_choices(
     current: &SourceChoice,
     listed: Option<&[InputDeviceInfo]>,
     usable: &[&InputDeviceInfo],
+    programs: &[ProgramInfo],
+    not_running: bool,
     loading: bool,
     view: &View,
 ) -> Vec<Choice<SourceChoice>> {
@@ -83,23 +86,72 @@ pub fn source_choices(
         Choice::new(SourceChoice::Device(Some(info.id.clone())), device_name(&info.name))
             .under(heading.clone())
     }));
-    let label = match current {
-        SourceChoice::NotPatched => return choices,
-        SourceChoice::Device(None) => t!("audio.default_device"),
+    let names = &view.settings.input_names;
+    let stored = match current {
+        SourceChoice::Device(None) => Some(t!("audio.default_device")),
         SourceChoice::Device(Some(device)) => {
-            let name = known_name(&view.settings.input_names, device);
-            match listed {
+            let name = known_name(names, device);
+            Some(match listed {
                 // Not said of a device that is only not known yet.
                 None => name,
                 Some(listed) => match listed.iter().find(|info| info.id == *device) {
                     Some(info) => device_name(&info.name),
                     None => t!("device.not_found", name = name),
                 },
-            }
+            })
         }
-        SourceChoice::Program(name) => name.clone(),
+        SourceChoice::NotPatched | SourceChoice::Program(_) => None,
     };
-    with_missing(choices, Some(current), label)
+    keep(&mut choices, current, stored, heading);
+
+    let heading = |playing| if playing { t!("inputs.programs_playing") } else { t!("inputs.programs") };
+    choices.extend(programs.iter().map(|program| {
+        // The stored spelling, so that it is the one chosen.
+        let value = match current {
+            SourceChoice::Program(name) if is_same_program(name, &program.name) => current.clone(),
+            _ => SourceChoice::Program(program.name.clone()),
+        };
+        let namesakes = programs.iter().filter(|other| other.title == program.title).count();
+        let label = if namesakes > 1 {
+            format!("{} ({})", program.title, program.name)
+        } else {
+            program.title.clone()
+        };
+        Choice::new(value, label).under(heading(program.playing))
+    }));
+    let stored = match current {
+        SourceChoice::Program(name) => {
+            let name = program_name(names, name);
+            Some(if not_running { t!("inputs.program_not_running", name = name) } else { name })
+        }
+        _ => None,
+    };
+    keep(&mut choices, current, stored, heading(false));
+    choices
+}
+
+/// Puts what is stored under `heading` where it is not among the choices.
+fn keep(
+    choices: &mut Vec<Choice<SourceChoice>>,
+    current: &SourceChoice,
+    label: Option<String>,
+    heading: String,
+) {
+    if let Some(label) = label
+        && !choices.iter().any(|choice| choice.value == *current)
+    {
+        choices.push(Choice::new(current.clone(), label).under(heading));
+    }
+}
+
+/// Whether two names are of the same executable.
+pub fn is_same_program(name: &str, other: &str) -> bool {
+    name.trim().to_lowercase() == other.trim().to_lowercase()
+}
+
+/// The patch to the program `name`.
+pub fn to_program(name: String, gain_db: f64) -> InputPatch {
+    InputPatch { source: InputSource::Program { name, take_over: false }, gain_db }
 }
 
 /// The patch to `device` of `host`, both by the names they are listed under, so that inputs of one device share it. Of
@@ -220,7 +272,7 @@ mod tests {
         assert_eq!(offered, [&listed[0]]);
         assert_eq!(usable(&listed, Some("WASAPI"), driver.as_deref()).len(), 2);
         let other = SourceChoice::Device(Some("asio:Box".into()));
-        let choices = source_choices(&other, Some(&listed), &offered, false, &view);
+        let choices = source_choices(&other, Some(&listed), &offered, &[], false, false, &view);
         assert_eq!(labels(&choices), [t!("inputs.not_patched").as_str(), "Desk", "Box"]);
         draft.host = Some("WASAPI".into());
         assert_eq!(asio_output(&draft, &view), None);
@@ -233,9 +285,56 @@ mod tests {
         view.settings.input_names = [("wasapi:{gone}".to_owned(), "Lectern".to_owned())].into();
         let gone = SourceChoice::Device(Some("wasapi:{gone}".into()));
         let label = |listed: Option<&[InputDeviceInfo]>| {
-            source_choices(&gone, listed, &[], false, &view).last().unwrap().label.clone()
+            source_choices(&gone, listed, &[], &[], false, false, &view).last().unwrap().label.clone()
         };
         assert_eq!(label(None).as_ref(), "Lectern");
         assert_eq!(label(Some(&[])).as_ref(), t!("device.not_found", name = "Lectern"));
+    }
+
+    /// The programs come after the devices, also after a stored one that is missing; a stored program that is not listed
+    /// stays, by its last known name.
+    #[test]
+    fn programs_are_offered_beneath_the_devices() {
+        let program = |name: &str, title: &str, playing| ProgramInfo {
+            name: name.into(),
+            title: title.into(),
+            playing,
+        };
+        let programs = [
+            program("browser.exe", "Browser", true),
+            program("player.exe", "Player", false),
+            program("old.exe", "Player", false),
+        ];
+        let listed = [device("desk", "Desk")];
+        let mut view = View::default();
+        view.settings.input_names = [("program:gone.exe".to_owned(), "Gone".to_owned())].into();
+        let offered = |current: &SourceChoice, not_running| {
+            let choices =
+                source_choices(current, Some(&listed), &[&listed[0]], &programs, not_running, false, &view);
+            assert!(*current == SourceChoice::NotPatched || choices.iter().any(|c| c.value == *current));
+            let line = |c: &Choice<SourceChoice>| {
+                (c.heading.as_ref().map(ToString::to_string).unwrap_or_default(), c.label.to_string())
+            };
+            choices.iter().skip(1).map(line).collect::<Vec<_>>()
+        };
+        let line = |heading: String, label: &str| (heading, label.to_owned());
+        let devices = || t!("inputs.audio_devices");
+        let mut all = vec![
+            line(devices(), "Desk"),
+            line(t!("inputs.programs_playing"), "Browser"),
+            line(t!("inputs.programs"), "Player (player.exe)"),
+            line(t!("inputs.programs"), "Player (old.exe)"),
+        ];
+        assert_eq!(offered(&SourceChoice::NotPatched, false), all);
+        assert_eq!(offered(&SourceChoice::Program("Browser.EXE".into()), false), all, "in any spelling");
+        let gone = SourceChoice::Program("gone.exe".into());
+        all.push(line(t!("inputs.programs"), "Gone"));
+        assert_eq!(offered(&gone, false), all);
+        let label = t!("inputs.program_not_running", name = "Gone");
+        *all.last_mut().unwrap() = line(t!("inputs.programs"), &label);
+        assert_eq!(offered(&gone, true), all);
+        all.pop();
+        all.insert(1, line(devices(), &t!("device.not_found", name = "box")));
+        assert_eq!(offered(&SourceChoice::Device(Some("box".into())), false), all);
     }
 }

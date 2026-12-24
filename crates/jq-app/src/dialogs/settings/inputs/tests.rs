@@ -3,7 +3,7 @@ use std::sync::mpsc::Receiver;
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
-use jq_audio::{CaptureInfo, InputDeviceInfo};
+use jq_audio::{CaptureInfo, InputDeviceInfo, ProgramInfo};
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
 use jq_backend::error::{AppError, Error};
@@ -93,11 +93,14 @@ fn named(window: Dialog, name: &str, cx: &mut TestAppContext) -> bool {
 struct Sent {
     heard: Vec<Option<InputPatches>>,
     listed: Vec<Option<String>>,
+    /// How often the programs were listed.
+    programs: usize,
     edits: Vec<EditOp>,
     settings: Vec<LocalSettings>,
 }
 
-/// Takes the requests out; the lists asked for are answered with `devices`, edits and settings with `answer`.
+/// Takes the requests out; the lists asked for are answered with `devices` and two programs, edits and settings with
+/// `answer`.
 fn sent(
     rx: &Receiver<Request>,
     devices: Option<Vec<InputDeviceInfo>>,
@@ -114,6 +117,17 @@ fn sent(
                     let _ = reply.send(Ok(InputDevices { hosts, host: name, devices }));
                 }
                 sent.listed.push(host);
+            }
+            Request::ListPrograms(reply) => {
+                if devices.is_some() {
+                    let program = |name: &str, playing| ProgramInfo {
+                        name: format!("{name}.exe"),
+                        title: name.to_uppercase(),
+                        playing,
+                    };
+                    let _ = reply.send(Ok(Some(vec![program("browser", true), program("player", false)])));
+                }
+                sent.programs += 1;
             }
             Request::Edit(op, reply) => {
                 sent.edits.push(*op);
@@ -227,7 +241,7 @@ fn a_missing_device_stays_chosen(cx: &mut TestAppContext) {
             let listed = dialog.fields.inputs.lists.devices(Some("WASAPI"));
             let current = SourceChoice::of(dialog.draft.inputs.get("mic"));
             let usable = usable(listed.unwrap(), Some("WASAPI"), None);
-            let choices = source_choices(&current, listed, &usable, false, view);
+            let choices = source_choices(&current, listed, &usable, &[], false, false, view);
             choices.iter().map(|choice| choice.label.to_string()).collect::<Vec<_>>()
         })
         .unwrap();
@@ -426,12 +440,54 @@ fn a_program_stays_patched(cx: &mut TestAppContext) {
     let shown = list(window, &rx, vec![device("desk", 2)], cx);
     assert_eq!(shown.heard[0].as_ref().unwrap()["line"], program);
     let current = SourceChoice::of(Some(&program));
-    let choices = source_choices(&current, None, &[], false, &View::default());
+    let choices = source_choices(&current, None, &[], &[], false, false, &View::default());
     assert_eq!(choices.last().unwrap().label.as_ref(), "player.exe");
     assert!(!found(window, ("input-channels", 1usize), cx));
     window.update(cx, |dialog, _, cx| set_channels(dialog, "mic", vec![2], cx)).unwrap();
     click(window, "dialog-apply", cx);
     assert_eq!(sent(&rx, None, None).settings[0].inputs["line"], program);
+}
+
+/// A program is patched with its gain only, whatever the host; the devices stay on offer. The list is asked for once,
+/// and again with the devices.
+#[gpui_kit::test]
+fn a_program_is_patched_and_tried(cx: &mut TestAppContext) {
+    let mut view = view();
+    view.settings.inputs.get_mut("mic").unwrap().gain_db = 6.0;
+    let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+    assert_eq!(list(window, &rx, vec![device("desk", 2)], cx).programs, 1);
+    let choose = |source: SourceChoice, cx: &mut TestAppContext| {
+        window.update(cx, |dialog, _, cx| set_source(dialog, 0, source, cx)).unwrap();
+        draw(window, cx);
+    };
+    choose(SourceChoice::Program("player.exe".into()), cx);
+    let source = InputSource::Program { name: "player.exe".into(), take_over: false };
+    let patched = InputPatch { source, gain_db: 6.0 };
+    assert_eq!(patch(window, "mic", cx), Some(patched.clone()));
+    let tried = sent(&rx, None, None);
+    assert_eq!(tried.heard.last().unwrap().as_ref().unwrap()["mic"], patched);
+    assert_eq!(tried.programs, 0);
+    assert!(!found(window, ("input-channels", 0usize), cx));
+    assert!(!found(window, ("input-host", 0usize), cx));
+    assert!(named(window, &t!("inputs.gain_of", input = "Lectern"), cx));
+    // It does not run: that is said, and it stays chosen.
+    let reason = Detail::AudioProgramNotRunning { name: "PLAYER".into() };
+    let gone = state(InputStatus::NotFound(reason), 0);
+    let text = state_text(&gone, Vec::new()).1;
+    window
+        .update(cx, |dialog, _, cx| {
+            dialog.store.update(cx, |store, cx| {
+                store.state.inputs = Arc::new(InputStates::from([("mic".to_owned(), gone)]));
+                cx.notify();
+            });
+        })
+        .unwrap();
+    assert!(named(window, &text, cx));
+    click(window, ("input-reload", 0usize), cx);
+    let again = list(window, &rx, vec![device("desk", 2)], cx);
+    assert_eq!((again.listed, again.programs), (vec![Some("WASAPI".to_owned())], 1));
+    choose(SourceChoice::Device(Some("desk".into())), cx);
+    assert_eq!(patch(window, "mic", cx), Some(InputPatch { gain_db: 6.0, ..on_device("desk", &[1]) }));
 }
 
 fn state(status: InputStatus, xruns: u32) -> LiveInput {

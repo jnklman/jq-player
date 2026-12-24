@@ -1076,16 +1076,12 @@ impl Session {
         self.captures.is_opening()
     }
 
-    /// Notes the names of the inputs' devices, as [`Session::remember_device_names`] does for the outputs.
+    /// Notes the names of the inputs' devices and programs, as [`Session::remember_device_names`] does for the outputs.
     fn remember_input_names(&mut self) {
-        let set: HashSet<&String> = (self.settings.inputs.values())
-            .filter_map(|patch| match &patch.source {
-                InputSource::Device { device, .. } => device.as_ref(),
-                InputSource::Program { .. } => None,
-            })
-            .collect();
+        let set: HashSet<String> =
+            self.settings.inputs.values().filter_map(|patch| patch.source.name_key()).collect();
         let mut names = self.captures.names().clone();
-        names.retain(|device, _| set.contains(device));
+        names.retain(|key, _| set.contains(key));
         if names != self.settings.input_names {
             self.settings.input_names = names;
             self.save_settings();

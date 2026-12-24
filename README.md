@@ -86,7 +86,7 @@ in English and German.
 |---|---|
 | **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with a curve each, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file, like a sound cue. |
-| **Live** | An input of the show, such as a microphone or line input, until it is stopped or for a set time: level, pan, sends, fades with a curve each and ducking as for a sound. Pausing mutes it. It has no file, so no position, rate or loops. |
+| **Live** | An input of the show, such as a microphone, a line input or another program, until it is stopped or for a set time: level, pan, sends, fades with a curve each and ducking as for a sound. Pausing mutes it. It has no file, so no position, rate or loops. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
 | **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. A volume cue can also fade how loud its targets go to single busses, with their own level or instead of it, or the fader of a bus: only as it plays now, what is saved stays. Paused, it holds the fade; stopped, it leaves things where they are. |
@@ -113,6 +113,10 @@ in English and German.
 - **Inputs** of the show for live cues. Their names belong to the show; the patch (device, one channel or any two as left
   and right) and the gain are kept per computer. Inputs that cues of the show use stay open, so that GO starts them at
   once. If one is missing or has no signal, its cues run on silently, with a warning.
+- An input can also be **the audio of another program**, such as a browser or a music player (Windows 10 version 2004 or
+  later). It is a copy: the program is still heard on its own output, and its own volume and mute apply. A program is
+  offered once it has opened an audio output, and picked up again whenever it is restarted. If it runs several times,
+  the instance that has run the longest is taken.
 - **Routing matrix**, kept per computer and show: the left and the right of each bus go to any channels of the audio
   device, each at a level. Each channel has a fader and a meter, and an overall fader is for the whole matrix. A cue that
   reaches no channel the device has plays on silently, with a warning.

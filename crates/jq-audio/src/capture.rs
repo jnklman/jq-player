@@ -1,4 +1,4 @@
-//! Captures: what comes in from a device, for the engines' live inputs.
+//! Captures: what comes in from a device or another program, for the engines' live inputs.
 //!
 //! A [`Capture`] is one source, open once, however many inputs use it: ASIO allows no more, and for the others it saves
 //! streams. Its *routes* pick one or two of its channels, each for one input slot of one engine. A thread of its own (the
@@ -28,12 +28,14 @@ use crate::{
 
 mod device;
 mod feed;
+mod program;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use device::held_input;
 pub use device::{InputDeviceInfo, list_input_devices};
 use feed::{Feed, Lines, Packets, feed};
+pub use program::{ProgramInfo, list_programs};
 
 /// Longest that dropping a [`Capture`] waits for the source to close, so that it can be opened again right away.
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(300);
@@ -72,6 +74,14 @@ impl Channels {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureSource {
     Device(InputDevice),
+    /// What another program plays, on whatever output: always stereo, at the engine's rate.
+    Program {
+        /// Its executable's name, e.g. "player.exe", in any case. Give all inputs from one program the same spelling, as
+        /// they share a capture if they are equal.
+        name: String,
+        /// It is to be heard only here. Without effect on Windows, which cannot do that.
+        take_over: bool,
+    },
 }
 
 /// An audio input; every field falls back to the system default.
@@ -188,6 +198,9 @@ impl Capture {
         match spec.source {
             CaptureSource::Device(device) => {
                 Self::start(move || device::DeviceSource::new(device, sample_rate), routes)
+            }
+            CaptureSource::Program { name, take_over } => {
+                Self::start(move || program::source(name, take_over, sample_rate), routes)
             }
         }
     }
@@ -432,6 +445,7 @@ impl<S: Source> Worker<S> {
                     AudioError::NoDefaultInput
                         | AudioError::InputNotFound(_)
                         | AudioError::HostUnavailable { .. }
+                        | AudioError::ProgramNotRunning(_)
                 );
                 let detail = e.detail();
                 self.set_status(if absent {
