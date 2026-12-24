@@ -70,8 +70,9 @@ different in the app, not how the code changed). The Release workflow turns
   running cue whose input has no signal says so in red.
 - Inputs of the show ("Inputs" in the show menu, beside the busses). Settings › "Input routing" patches each to a device,
   channels and a gain on each computer: mono, or stereo with any channel for left and right.
-- On Windows (10 version 2004 or later) an input can be the audio of another program, such as a browser or a music player:
-  a copy, in stereo, which is picked up again when the program is restarted.
+- On Windows (10 version 2004 or later) and on Linux with PipeWire an input can be the audio of another program, such as a
+  browser or a music player: a copy, in stereo, which is picked up again when the program is restarted. On Linux the
+  program can also be taken over, so that it is heard only through jQ Player.
 - Commands for live cues: `insert live`, `cue 7 set input "Mic 1"`, `set duration forever` (until stopped),
   `settings inputs open` and `settings patch open`.
 - A live cue saved as a preset leaves its input out: a cue made from it takes the show's input if there is only one.

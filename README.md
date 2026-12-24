@@ -115,9 +115,12 @@ in English and German.
   that cues of the show use stay open, so that GO starts them at once. If one is missing or has no signal, its cues run
   on silently, with a warning.
 - An input can also be **the audio of another program**, such as a browser or a music player (Windows 10 version 2004 or
-  later). It is a copy: the program is still heard on its own output, and its own volume and mute apply. A program is
-  offered once it has opened an audio output, and picked up again whenever it is restarted. If it runs several times,
-  the instance that has run the longest is taken.
+  later, Linux with PipeWire). It is a copy: the program is still heard on its own output, and its own volume and mute
+  apply. A program is offered once it has opened an audio output, and picked up again whenever it is restarted. If it runs
+  several times, Windows gives the instance that has run the longest, Linux all of them together.
+- On Linux a program can also be **taken over** (Settings › "Input routing"): while the input is open, the program is heard
+  only through jQ Player. Afterwards it plays on its own output again; should jQ Player crash, on the system's default
+  output. This applies to all inputs of the program.
 - **Routing matrix**, kept per computer and show: the left and the right of each bus go to any channels of the audio
   device, each at a level. Each channel has a fader and a meter, and an overall fader is for the whole matrix. A cue that
   reaches no channel the device has plays on silently, with a warning.

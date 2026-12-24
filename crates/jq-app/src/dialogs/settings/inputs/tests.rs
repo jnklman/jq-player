@@ -426,6 +426,45 @@ fn a_program_is_patched_and_tried(cx: &mut TestAppContext) {
     assert_eq!(patch(window, "mic", cx), Some(InputPatch { gain_db: 6.0, ..on_device("desk", &[1]) }));
 }
 
+/// Where programs can be taken over, that is chosen beside the gain, for all inputs of the program, with what it means
+/// below. Elsewhere nothing of it shows.
+#[gpui_kit::test]
+fn a_program_is_copied_or_taken_over(cx: &mut TestAppContext) {
+    let program = |take_over| InputPatch::new(InputSource::Program { name: "player.exe".into(), take_over });
+    for takes_over in [false, true] {
+        let mut view = view();
+        view.settings.inputs =
+            [("mic".to_owned(), program(false)), ("line".to_owned(), program(false))].into();
+        let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.fields.inputs.takes_over = takes_over;
+                cx.notify();
+            })
+            .unwrap();
+        list(window, &rx, vec![device("desk", 2)], cx);
+        assert_eq!(found(window, ("input-mode", 0usize), cx), takes_over);
+        if !takes_over {
+            continue;
+        }
+        sent(&rx, None, None);
+        cx.simulate_window_resize(window.into(), gpui_kit::size(px(640.0), px(800.0)));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let mode = window.find(("input-mode", 0usize)).bounds();
+            let meter = window.within(("input-row", 0usize)).find("meter").bounds();
+            assert!(mode.right() <= meter.left());
+            window.within(("input-mode", 0usize)).click(("toggle", 1usize), cx);
+        })
+        .unwrap();
+        draw(window, cx);
+        assert_eq!(patch(window, "mic", cx), Some(program(true)));
+        assert_eq!(patch(window, "line", cx), Some(program(true)), "the program as a whole");
+        let tried = sent(&rx, None, None).heard.pop().unwrap().unwrap();
+        assert_eq!(tried["mic"], program(true));
+    }
+}
+
 fn state(status: InputStatus, xruns: u32) -> LiveInput {
     let info = CaptureInfo {
         host: "WASAPI".into(),

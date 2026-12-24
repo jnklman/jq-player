@@ -2,7 +2,7 @@
 //! selects and what choosing one makes of the patch.
 
 use jq_audio::{InputDeviceInfo, ProgramInfo};
-use jq_core::{InputPatch, InputSource, LocalSettings};
+use jq_core::{InputPatch, InputPatches, InputSource, LocalSettings};
 
 use crate::audio_setup::known_name;
 use crate::format::device_name;
@@ -149,9 +149,32 @@ pub fn is_same_program(name: &str, other: &str) -> bool {
     name.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
-/// The patch to the program `name`.
-pub fn to_program(name: String, gain_db: f64) -> InputPatch {
-    InputPatch { source: InputSource::Program { name, take_over: false }, gain_db }
+/// The patch to the program `name`. Whether it is taken over belongs to the program, so it is as in one of `patches`
+/// that has the same; else it stays as `before`.
+pub fn to_program<'a>(
+    before: Option<&InputPatch>,
+    patches: impl IntoIterator<Item = &'a InputPatch>,
+    name: String,
+    gain_db: f64,
+) -> InputPatch {
+    let of = |patch: &InputPatch| match &patch.source {
+        InputSource::Program { name, take_over } => Some((name.clone(), *take_over)),
+        InputSource::Device { .. } => None,
+    };
+    let same = patches.into_iter().filter_map(of).find(|(other, _)| is_same_program(other, &name));
+    let take_over = same.or_else(|| before.and_then(of)).is_some_and(|(_, take_over)| take_over);
+    InputPatch { source: InputSource::Program { name, take_over }, gain_db }
+}
+
+/// Has a program be taken over or copied for all inputs patched to it.
+pub fn set_take_over(patches: &mut InputPatches, program: &str, to: bool) {
+    for patch in patches.values_mut() {
+        if let InputSource::Program { name, take_over } = &mut patch.source
+            && is_same_program(name, program)
+        {
+            *take_over = to;
+        }
+    }
 }
 
 /// The patch to `device` of `host`, both by the names they are listed under, so that inputs of one device share it. Of
@@ -255,6 +278,36 @@ mod tests {
         assert_eq!(patched(Some(4)), source("b", &[3, 4]));
         assert_eq!(patched(None), source("b", &[3, 4]));
         assert_eq!(patched(Some(2)), source("b", &[1]));
+    }
+
+    /// Another program is taken over as the last one was, but one that is patched already as it is there.
+    #[test]
+    fn taking_over_belongs_to_the_program() {
+        let program =
+            |name: &str, take_over| InputPatch::new(InputSource::Program { name: name.into(), take_over });
+        let taken = program("a", true);
+        let to = |before: Option<&InputPatch>, patches: &[InputPatch], name: &str| {
+            to_program(before, patches, name.into(), 0.0)
+        };
+        assert_eq!(to(None, &[], "b"), program("b", false));
+        assert_eq!(to(Some(&taken), std::slice::from_ref(&taken), "b"), program("b", true));
+        assert_eq!(to(Some(&taken), &[taken.clone(), program("B", false)], "b"), program("b", false));
+        assert_eq!(to(None, std::slice::from_ref(&taken), "A"), program("A", true));
+        let device = to_device(None, None, "desk".into(), None, 0.0);
+        assert_eq!(to(Some(&device), &[], "b"), program("b", false));
+
+        let mut patches: InputPatches = [
+            ("1", program("a", false)),
+            ("2", program("A ", false)),
+            ("3", program("b", false)),
+            ("4", device),
+        ]
+        .map(|(id, patch)| (id.to_owned(), patch))
+        .into();
+        let before = patches.clone();
+        set_take_over(&mut patches, "a", true);
+        assert_eq!((&patches["1"], &patches["2"]), (&program("a", true), &program("A ", true)));
+        assert_eq!((&patches["3"], &patches["4"]), (&before["3"], &before["4"]));
     }
 
     /// With the output on ASIO only its driver is offered; a stored other one stays, by its name.

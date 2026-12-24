@@ -20,8 +20,8 @@ use jq_show::Input;
 
 use self::lists::InputLists;
 use self::patch::{
-    SourceChoice, as_stereo, asio_output, channel_choices, is_asio, is_same_program, source_choices,
-    to_device, to_program, usable,
+    SourceChoice, as_stereo, asio_output, channel_choices, is_asio, is_same_program, set_take_over,
+    source_choices, to_device, to_program, usable,
 };
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
@@ -51,11 +51,21 @@ pub struct InputRow {
     gain_db: f64,
 }
 
+/// Whether programs can be taken over on this system.
+const TAKES_OVER: bool = cfg!(target_os = "linux");
+
 /// What the tab keeps between frames.
-#[derive(Default)]
 pub struct InputsFields {
     rows: Vec<InputRow>,
     lists: InputLists,
+    /// [`TAKES_OVER`]. Without it there is no choice, and what is stored stays.
+    takes_over: bool,
+}
+
+impl Default for InputsFields {
+    fn default() -> Self {
+        Self { rows: Vec::new(), lists: InputLists::default(), takes_over: TAKES_OVER }
+    }
 }
 
 /// What the inputs are tried as in place of the settings: the draft's patches, while they differ or the tab is open. Not
@@ -184,7 +194,8 @@ fn set_source(
             let gain_db = before.map_or(row.gain_db, |patch| patch.gain_db);
             // Its devices stay on offer.
             row.host = host;
-            this.draft.inputs.insert(row.input.id.clone(), to_program(name, gain_db));
+            let patch = to_program(before, this.draft.inputs.values(), name, gain_db);
+            this.draft.inputs.insert(row.input.id.clone(), patch);
         }
         // Only a stored one is a choice, which is chosen already.
         SourceChoice::Device(None) => {}
@@ -403,7 +414,7 @@ fn source_fields(
         .into_any_element()
 }
 
-/// The channels of a device and the gain; nothing while the input is not patched.
+/// The channels of a device or how a program is captured, and the gain; nothing while the input is not patched.
 fn channel_fields(
     this: &SettingsDialog,
     index: usize,
@@ -420,7 +431,8 @@ fn channel_fields(
         slider.show(gain_db, gain_db, false, window, cx);
     });
     let gain = field(t!("inputs.gain"), row.gain.clone()).flex_1().min_w(space(44.0));
-    let channels = match &patch.source {
+    let mut said = None;
+    let own = match &patch.source {
         InputSource::Device { host, device, channels } => {
             // What the list says, else the device as it runs.
             let count = fields
@@ -433,9 +445,48 @@ fn channel_fields(
                 });
             Some(channel_controls(&row.input.id, index, name, channels.clone(), count, window, cx))
         }
+        InputSource::Program { name: program, take_over } if fields.takes_over => {
+            let text = if *take_over { t!("inputs.take_over_hint") } else { t!("inputs.copy_hint") };
+            said = Some(hint(text));
+            Some(mode_control(index, name, program.clone(), *take_over, window, cx))
+        }
         InputSource::Program { .. } => None,
     };
-    Some(div().flex().flex_wrap().gap(space(3.0)).children(channels).child(gain).into_any_element())
+    let line = div().flex().flex_wrap().gap(space(3.0)).children(own).child(gain);
+    Some(div().flex().flex_col().gap(space(1.5)).child(line).children(said).into_any_element())
+}
+
+/// Whether a program is copied or taken over.
+fn mode_control(
+    index: usize,
+    name: &SharedString,
+    program: String,
+    take_over: bool,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let this = cx.weak_entity();
+    let items = vec![
+        Toggle { value: false, label: t!("inputs.copy").into() },
+        Toggle { value: true, label: t!("inputs.take_over").into() },
+    ];
+    let mode = toggle_group_with(
+        format!("input-mode-{index}-group"),
+        items,
+        Some(take_over),
+        ToggleLook::default(),
+        move |to, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                set_take_over(&mut this.draft.inputs, &program, to);
+                cx.notify();
+            });
+        },
+        window,
+        cx,
+    )
+    .aria_label(SharedString::from(t!("inputs.mode_of", input = name)));
+    let mode = div().id(("input-mode", index)).flex().child(mode).test_support();
+    field(t!("inputs.mode"), mode).flex_none().max_w_full().into_any_element()
 }
 
 /// Mono or stereo, and the channel or, for stereo, that of each side with a button that swaps them.
