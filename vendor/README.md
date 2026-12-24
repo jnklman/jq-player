@@ -21,7 +21,8 @@ changed (`src/host/pipewire/`), so nothing on Windows:
   opening or closing an input from another device than the output's gave the output another clock, and it was silent
   for a buffer each time (22 ms at 1024 frames). The live inputs correct the drift between the two themselves.
 - `device.rs`, `utils.rs`: sources of the class `Audio/Source/Virtual`, as effects programs make them, are listed.
-- `device.rs`, `stream.rs`: an output with a fixed buffer size forces it (`node.force-quantum`) for its first second. A card in
+- `device.rs`, `stream.rs`: an output with a fixed buffer size forces it (`node.force-quantum`) for its first second, and has
+  PipeWire look at it twice more in that time, as it may take the card's size for the wanted one at first. A card in
   the "Pro Audio" profile otherwise keeps the size of the program that came first until nothing runs on it any more.
 - `device.rs`: a node that has only `audio.position` and no `audio.channels`, as many virtual ones, has the channels it names,
   not 2.

@@ -51,6 +51,9 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(2);
 /// jq-player patch: how long an output forces its buffer size. The card keeps it afterwards. Forced for longer, a size it
 /// can only do approximately would have PipeWire restart it whenever any program joins or leaves.
 const LET_GO: Duration = Duration::from_secs(1);
+/// jq-player patch: when it has PipeWire look again meanwhile. What that takes for the size of a card that keeps another
+/// is the wanted and the real one by turns, and if it is the wanted one just then, it sees nothing to change.
+const LOOK_AGAIN: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(400)];
 
 // This enum record whether it is created by human or just default device
 #[derive(Clone, Debug, Default, Copy)]
@@ -670,17 +673,27 @@ impl DeviceTrait for Device {
                 }
 
                 // jq-player patch
-                let forced = matches!(config.buffer_size, BufferSize::Fixed(_));
-                let stream_forcing = stream.clone();
-                let let_go = mainloop
-                    .loop_()
-                    .add_timer(move |_| super::stream::let_go_of_quantum(&stream_forcing));
-                if forced {
-                    let _ = let_go.update_timer(Some(LET_GO), None).into_result();
+                let mut forcing = Vec::new();
+                if let BufferSize::Fixed(frames) = config.buffer_size {
+                    // Any change of the latency makes it look, and the last one is the real one again.
+                    let latency = |frames| format!("{frames}/{}", config.sample_rate);
+                    let steps = [
+                        (LOOK_AGAIN[0], *pw::keys::NODE_LATENCY, latency(frames + 1)),
+                        (LOOK_AGAIN[1], *pw::keys::NODE_LATENCY, latency(frames)),
+                        (LET_GO, *pw::keys::NODE_FORCE_QUANTUM, "0".to_owned()),
+                    ];
+                    for (after, key, value) in steps {
+                        let stream = stream.clone();
+                        let timer = mainloop
+                            .loop_()
+                            .add_timer(move |_| super::stream::set_property(&stream, key, &value));
+                        let _ = timer.update_timer(Some(after), None).into_result();
+                        forcing.push(timer);
+                    }
                 }
 
                 mainloop.run();
-                drop(let_go);
+                drop(forcing);
                 drop(listener);
                 drop(default_monitor);
                 drop(core_monitor);
