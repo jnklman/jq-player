@@ -76,6 +76,8 @@ pub fn notices(
                             div()
                                 .id(("notice-text", i))
                                 .flex_1()
+                                // (Free to shrink, or a long text would not wrap.)
+                                .min_w_0()
                                 .group_hover(group.clone(), |style| style.underline())
                                 .child(notice.text.clone()),
                         )
