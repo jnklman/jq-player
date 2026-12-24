@@ -460,6 +460,39 @@ fn inputs_of_one_program_share_a_capture() {
     assert!(rig.settings.input_names.is_empty());
 }
 
+/// Inputs of one program do not fight over it: taken over for one of them it is so for all.
+#[test]
+fn a_program_is_taken_over_for_all_its_inputs() {
+    let mut rig = Rig::new("inputs-taken-over", &["mic", "line"]);
+    rig.captures.takes_over = true;
+    let taken_over =
+        |name: &str| InputPatch::new(InputSource::Program { name: name.into(), take_over: true });
+    let source = |rig: &Rig, index| rig.world(index, |world| world.spec.source.clone());
+    let of = |take_over| CaptureSource::Program { name: "player.exe".into(), take_over };
+    let mic = || ("mic".to_owned(), program("player.exe"));
+    rig.patch([mic(), ("line".to_owned(), program("player.exe"))]);
+    rig.tick(10);
+    assert_eq!((rig.inputs.count(), source(&rig, 0)), (1, of(false)));
+    rig.patch([mic(), ("line".to_owned(), taken_over("Player.exe"))]);
+    rig.tick(10);
+    assert_eq!((rig.inputs.count(), source(&rig, 1)), (2, of(true)));
+    assert_eq!(rig.world(1, |world| world.routes.len()), 2);
+    assert!(rig.world(0, |world| world.routes.is_empty()));
+    rig.tick(2_000);
+    rig.inputs.wait_for_open(1);
+    // A copy again once none wants it any more.
+    rig.patch([mic(), ("line".to_owned(), program("player.exe"))]);
+    rig.tick(10);
+    assert_eq!((rig.inputs.count(), source(&rig, 2)), (3, of(false)));
+
+    // Where that cannot be done, both are the same.
+    let mut rig = Rig::new("inputs-not-taken-over", &["mic", "line"]);
+    rig.captures.takes_over = false;
+    rig.patch([mic(), ("line".to_owned(), taken_over("player.exe"))]);
+    rig.tick(10);
+    assert_eq!((rig.inputs.count(), source(&rig, 0)), (1, of(false)));
+}
+
 /// A device lost while its cue runs, and back again.
 #[test]
 fn a_lost_input_is_told_and_that_it_is_back() {

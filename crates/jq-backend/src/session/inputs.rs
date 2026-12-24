@@ -6,9 +6,12 @@
 //! [`GRACE`], so that an undo does not close and open a device; dropping [`Captures`] closes all at once. Closing waits
 //! for the driver, so each capture is dropped on a thread of its own, and until then its source is not opened again.
 //!
+//! A program is taken over (`InputSource::Program::take_over`) as a whole or not at all: if one of its inputs says so,
+//! the others play the same capture.
+//!
 //! Nothing here waits: opening, too, happens on the capture's own thread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -124,9 +127,7 @@ fn capture_of(source: &InputSource) -> (CaptureSource, Channels) {
         }
         InputSource::Program { name, take_over } => {
             let name = name.trim().to_lowercase();
-            // (Windows cannot do that, so it makes no other capture there.)
-            let take_over = *take_over && !cfg!(windows);
-            (CaptureSource::Program { name, take_over }, Channels::STEREO)
+            (CaptureSource::Program { name, take_over: *take_over }, Channels::STEREO)
         }
     }
 }
@@ -210,6 +211,8 @@ pub(super) struct Captures {
     rate: u32,
     /// When to look at the captures again.
     look: Option<Instant>,
+    /// Whether this system can take programs over; Windows cannot, so that makes no other capture there.
+    takes_over: bool,
     states: Arc<InputStates>,
     /// Names of devices and programs ([`InputSource::name_key`]), from when they were last open.
     names: BTreeMap<String, String>,
@@ -226,6 +229,7 @@ impl Captures {
             closing: Vec::new(),
             rate: 0,
             look: None,
+            takes_over: !cfg!(windows),
             states: Arc::default(),
             names,
             tried: None,
@@ -302,7 +306,31 @@ impl Captures {
                 }
             });
         }
+        self.agree();
         true
+    }
+
+    /// Has all routes from one program play the same capture, see the module's documentation.
+    fn agree(&mut self) {
+        let mut taken_over = BTreeSet::new();
+        for line in self.lines.values() {
+            if let InputSource::Program { name, take_over: true } = &line.patched {
+                taken_over.insert(name.trim().to_lowercase());
+            }
+        }
+        for (&id, line) in &mut self.lines {
+            let CaptureSource::Program { name, take_over } = &line.source else { continue };
+            let wanted = self.takes_over && taken_over.contains(name);
+            if *take_over == wanted {
+                continue;
+            }
+            if line.served {
+                let open = self.open.iter().find(|open| line.is_from(&open.source));
+                open.into_iter().for_each(|open| open.capture.remove_route(id));
+            }
+            line.source = CaptureSource::Program { name: name.clone(), take_over: wanted };
+            (line.served, line.again) = (false, None);
+        }
     }
 
     /// Closes the captures no route has needed for a while. An ASIO driver goes at once: only one can be loaded.
