@@ -9,7 +9,6 @@ use jq_show::{Input, LiveCue};
 
 use super::*;
 use crate::dialogs::DialogKind;
-use crate::dialogs::settings::SettingsTab;
 use crate::store::StoreEvent;
 
 fn live(number: &str, input: &str, duration: Option<f64>) -> Cue {
@@ -97,29 +96,26 @@ fn an_input_without_a_patch_has_no_meter(cx: &mut TestAppContext) {
     assert!(found(window, "meter", cx));
 }
 
-/// Without inputs the row leads to where they are made; with some a link beside the title leads to their patch.
+/// Without inputs the row leads to where they are made; with some a link beside the title does.
 #[gpui_kit::test]
 fn the_way_to_the_inputs_is_always_there(cx: &mut TestAppContext) {
-    let cases: [(fn(&mut View), _, _); 2] = [
-        (|_| {}, "open-inputs", DialogKind::Inputs),
-        (with_mic, "open-patch", DialogKind::Settings(Some(SettingsTab::Inputs))),
-    ];
-    for (change, button, leads_to) in cases {
+    let without: fn(&mut View) = |_| {};
+    for (change, some) in [(without, false), (with_mic, true)] {
         let cue = live("1", "", None);
         let id = cue.id;
         let (window, store, _rx) = harness(vec![cue], change, cx);
         select(&store, &[id], cx);
-        assert_eq!(found(window, "select-input", cx), button == "open-patch");
+        assert_eq!(found(window, "select-input", cx), some);
         let opened = std::rc::Rc::new(std::cell::Cell::new(false));
         let _subscription = cx.update(|cx| {
             let opened = opened.clone();
             cx.subscribe(&store, move |_, event: &StoreEvent, _| {
-                opened.set(*event == StoreEvent::OpenDialog(leads_to));
+                opened.set(*event == StoreEvent::OpenDialog(DialogKind::Inputs));
             })
         });
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            window.click(button, cx);
+            window.click("open-inputs", cx);
         })
         .unwrap();
         cx.run_until_parked();

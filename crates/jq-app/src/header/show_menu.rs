@@ -1,5 +1,5 @@
 //! The popover under the show's name: settings of the open show. Its name (renamed with Enter or the check button) and
-//! folder, the show-mode lock; the setup rows (inputs, busses, devices, stopwatches with their counts); exclusive mode
+//! folder, the show-mode lock; the setup rows (busses, inputs, devices, stopwatches with their counts); exclusive mode
 //! (what a starting cue does to the others); how cue numbers read; the level limits; normalization; tidying the media
 //! folder. Every change is an edit of the show, sent at once; show mode locks all but the lock.
 //!
@@ -340,17 +340,6 @@ impl Render for ShowMenu {
                     .mx(space(-2.0))
                     .child(
                         Self::row(
-                            "inputs",
-                            Icon::Microphone,
-                            t!("inputs.title"),
-                            Some(show.inputs.len()),
-                            false,
-                            locked,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Inputs, cx))),
-                    )
-                    .child(
-                        Self::row(
                             "busses",
                             Icon::SpeakerHigh,
                             t!("busses.title"),
@@ -359,6 +348,17 @@ impl Render for ShowMenu {
                             locked,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Busses, cx))),
+                    )
+                    .child(
+                        Self::row(
+                            "inputs",
+                            Icon::Microphone,
+                            t!("inputs.title"),
+                            Some(show.inputs.len()),
+                            false,
+                            locked,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Inputs, cx))),
                     )
                     .child(
                         Self::row(
@@ -495,13 +495,13 @@ mod tests {
             .simulate_resize(gpui_kit::size(px(800.0), px(1400.0)));
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            for id in ["inputs", "busses", "devices", "stopwatches"] {
+            for id in ["busses", "inputs", "devices", "stopwatches"] {
                 window.click(id, cx);
             }
         })
         .unwrap();
         cx.run_until_parked();
-        let kinds = [DialogKind::Inputs, DialogKind::Busses, DialogKind::Devices, DialogKind::Stopwatches];
+        let kinds = [DialogKind::Busses, DialogKind::Inputs, DialogKind::Devices, DialogKind::Stopwatches];
         assert_eq!(opened.take(), kinds);
     }
 

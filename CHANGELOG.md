@@ -20,7 +20,7 @@ different in the app, not how the code changed). The Release workflow turns
   neither shows nor libraries saved by this version, only the kept copy, once its name no longer ends in `.bak`.
 - A show has busses instead of outputs (show menu › "Busses"), up to 64, in an order you choose. Existing shows keep their
   routing: each output becomes a bus at 0 dB on the same channels.
-- Which channels of the audio device a bus plays on is set in a matrix (Settings › "Output matrix")
+- Which channels of the audio device a bus plays on is set in a matrix (Settings › "Output routing")
   instead of one channel pair: the left and the right of each bus go to any channels, each at a level of its own, also as mono on one
   channel. As before, it is kept per computer and show. Below it, each channel has a
   fader and a meter of what it plays, and there is an overall fader for the whole matrix. They are added to the
@@ -68,7 +68,7 @@ different in the app, not how the code changed). The Release workflow turns
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking
   like a sound cue, until they are stopped or for a set time. The inspector shows the input's state and level, and a
   running cue whose input has no signal says so in red.
-- Inputs of the show ("Inputs" in the show menu, beside the busses). Settings › "Inputs" patches each to a device,
+- Inputs of the show ("Inputs" in the show menu, beside the busses). Settings › "Input routing" patches each to a device,
   channels and a gain on each computer: mono, or stereo with any channel for left and right.
 - On Windows (10 version 2004 or later) an input can be the audio of another program, such as a browser or a music player:
   a copy, in stereo, which is picked up again when the program is restarted.
@@ -77,7 +77,7 @@ different in the app, not how the code changed). The Release workflow turns
 - A live cue saved as a preset leaves its input out: a cue made from it takes the show's input if there is only one.
 - The web remote shows live cues like the program, also that one has no signal.
 - Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Send" in the inspector).
-- The preview output has a level of its own (Settings › "Output matrix"): a preview that plays follows the
+- The preview output has a level of its own (Settings › "Output routing"): a preview that plays follows the
   slider at once, and "Apply" keeps the level, per computer; closing without it takes it back. It changes nothing in the show.
 - A mixer panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
   show (a double-click: 0 dB); in show mode it only changes what is heard now, as muting always does, and a

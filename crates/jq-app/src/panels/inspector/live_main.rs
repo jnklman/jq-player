@@ -11,7 +11,6 @@ use super::edit::{CueEdit, Patch, Shared, patch};
 use super::fades::fade_rows;
 use super::rows::{FieldGroup, FieldRow, Rows, number_field, select_row, small_button, warning};
 use crate::dialogs::DialogKind;
-use crate::dialogs::settings::SettingsTab;
 use crate::i18n::t;
 use crate::live_inputs::{is_mono, patched_to, state_text};
 use crate::meters::MeterView;
@@ -114,10 +113,9 @@ fn input_group(
     let select = select_row(rows, "input", t!("live_main.input"), choices, value, move |id, _, cx| {
         setter.set(live_patch(move |live| live.input = id.clone()), false, cx)
     });
-    let settings = DialogKind::Settings(Some(SettingsTab::Inputs));
-    let to_patch =
-        link("open-patch", t!("inputs.patch_open"), text::XS, true).on_click(open(settings, store));
-    let group = group.aside(to_patch).row(select.field("input").children(state));
+    let to_inputs = link("open-inputs", t!("inputs.title"), text::XS, !rows.locked)
+        .on_click(open(DialogKind::Inputs, store));
+    let group = group.aside(to_inputs).row(select.field("input").children(state));
     let Some(input) = input.filter(|_| patched) else {
         return group;
     };

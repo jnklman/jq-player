@@ -111,9 +111,9 @@ in English and German.
   goes to one or several of them, each at a level of its own, which a volume cue can fade while it plays: from the hall
   to the foyer, for example. It never brings a cue to a bus it does not go to.
 - **Inputs** of the show for live cues, set up in the show menu as the busses are. What each is patched to (device, one
-  channel or any two as left and right) and its gain are set in Settings › "Inputs" and kept per computer. Inputs that
-  cues of the show use stay open, so that GO starts them at once. If one is missing or has no signal, its cues run on
-  silently, with a warning.
+  channel or any two as left and right) and its gain are set in Settings › "Input routing" and kept per computer. Inputs
+  that cues of the show use stay open, so that GO starts them at once. If one is missing or has no signal, its cues run
+  on silently, with a warning.
 - An input can also be **the audio of another program**, such as a browser or a music player (Windows 10 version 2004 or
   later). It is a copy: the program is still heard on its own output, and its own volume and mute apply. A program is
   offered once it has opened an audio output, and picked up again whenever it is restarted. If it runs several times,
