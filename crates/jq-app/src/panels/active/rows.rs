@@ -307,16 +307,10 @@ impl Rows<'_> {
         let settings = self.show.map(|show| &show.view.settings);
         let warn = active.fading_out.is_some()
             || format::near_end(active.remaining, settings.map_or(10.0, |settings| settings.end_warning));
-        // Until it is stopped, a live cue has only its time so far: nothing to go through or to jump in.
-        let endless = running_live(active);
-        let ends = endless.is_none();
-        // Fading out it has a time left, but still no position.
-        let jumps_in = ends
+        // Until it is stopped, a live cue has no position to jump from, also while it fades out and has a time left.
+        let jumps_in = running_live(active).is_none()
             && !cue.is_some_and(|cue| matches!(&cue.kind, CueKind::Live(live) if live.length().is_none()));
-        let (elapsed, remaining) = match endless {
-            Some(elapsed) => (elapsed, String::new()),
-            None => format::running(active.elapsed, active.remaining),
-        };
+        let (elapsed, remaining) = format::running(active.elapsed, active.remaining);
         let spans = match (cue, self.show) {
             (Some(cue), Some(show)) => vamp_spans(cue, show.info(id)),
             _ => Vec::new(),
@@ -338,35 +332,29 @@ impl Rows<'_> {
             .items_center()
             .gap(BAR_GAP)
             .child(div().flex_none().min_w(BAR_LEFT).mono().text(time).child(elapsed))
-            .when(ends, |this| {
-                this.child(
-                    fill_bar(
-                        px(6.0),
-                        radius::FULL,
-                        std::iter::once(Part::fill(
-                            self.state.active_progress(active),
-                            bar_fill(active, warn),
-                        ))
+            .child(
+                fill_bar(
+                    px(6.0),
+                    radius::FULL,
+                    std::iter::once(Part::fill(self.state.active_progress(active), bar_fill(active, warn)))
                         .chain(spans.into_iter().map(Part::vamp)),
-                    )
-                    .flex_1(),
                 )
-                .child(
-                    div()
-                        .id("remaining")
-                        .flex_none()
-                        .min_w(BAR_RIGHT)
-                        .flex()
-                        .justify_end()
-                        .mono()
-                        .text(time)
-                        .when(warn, |this| {
-                            this.font_weight(FontWeight::SEMIBOLD).text_color(rgb(color::FADE))
-                        })
-                        .when(!warn, |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
-                        .child(format!("\u{2212}{remaining}")),
-                )
-            });
+                .flex_1(),
+            )
+            .child(
+                div()
+                    .id("remaining")
+                    .flex_none()
+                    .min_w(BAR_RIGHT)
+                    .flex()
+                    .justify_end()
+                    .mono()
+                    .text(time)
+                    .when(warn, |this| this.font_weight(FontWeight::SEMIBOLD).text_color(rgb(color::FADE)))
+                    .when(!warn, |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
+                    .child(format!("\u{2212}{remaining}"))
+                    .test_support(),
+            );
 
         let small = text::scaled(11.0);
         let level_db = f64::from(active.level_db);

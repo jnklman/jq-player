@@ -51,15 +51,15 @@ describe('RunningRow', () => {
     expect(screen.getByRole('button', { name: /^Fade out cue/ })).toBeEnabled();
   });
 
-  it('shows only the time so far of a live cue until it is stopped, and that it has no signal', async () => {
+  it('shows a live cue until it is stopped with an empty bar, and that it has no signal', async () => {
     const cues = [live('mic', { number: '1' }), live('timed', { number: '2', duration: 60 })];
     await loadShow(view(cues), runtime());
     asControl();
-    const playing = active('mic', { elapsed: 5, remaining: null, dry: true });
+    const playing = active('mic', { elapsed: 5, remaining: null, progress: 0, dry: true });
     const first = await renderUi(RunningRow, { running: playing });
     expect(first.container).toHaveTextContent('5.0 s');
-    expect(first.container).not.toHaveTextContent('−∞');
-    expect(first.container.querySelector('.bg-progress')).toBeNull();
+    expect(first.container).toHaveTextContent('−∞');
+    expect(fill(first.container).style.transform).toBe('scaleX(0)');
     expect(screen.queryByRole('group')).toBeNull();
     expect(screen.getByText('No signal')).toHaveClass('text-stop-soft');
     expect(screen.getByRole('button', { name: 'Stop cue 1' })).toBeEnabled();

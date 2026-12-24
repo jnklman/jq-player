@@ -163,7 +163,7 @@ mod tests {
         }
     }
 
-    /// A live cue until it is stopped has no time left and nowhere to jump to, also while it fades out.
+    /// A live cue until it is stopped has nowhere to jump to, also while it fades out.
     #[gpui_kit::test]
     fn an_endless_live_cue_has_no_jumps(cx: &mut TestAppContext) {
         let mut model = show(&["1"]);
@@ -180,6 +180,7 @@ mod tests {
                 window.render_frame(cx);
                 let running = window.within(row("running", id));
                 assert!(running.try_find("stop").is_some() && running.try_find("pause").is_some());
+                assert!(running.try_find("remaining").is_some(), "the bar and −∞ stay");
                 assert!(running.try_find("jump-back").is_none());
             })
             .unwrap();

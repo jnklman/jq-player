@@ -6,7 +6,6 @@
   import { type ActiveState, api } from '../../lib/api';
   import { panLabel } from '../../lib/control';
   import { loopLabel, passLabel, vampSpans } from '../../lib/cue';
-  import { isOpenEnded } from '../../lib/cueStatus';
   import { fmtDb, fmtRunning, fmtTime, meterPercent, nearEnd } from '../../lib/format';
   import { fmtNumber, t } from '../../lib/i18n/index.svelte';
   import { rateLabel, transposeLabel } from '../../lib/speed';
@@ -24,9 +23,8 @@
   const cue = $derived(cueById(running.cue));
   const name = $derived(cue && cueName(cue));
   const warn = $derived(!!running.fading_out || nearEnd(running.remaining, ui.view?.settings.end_warning ?? 10));
-  const open = $derived(isOpenEnded(cue, running));
-  // Also while it fades out, when it does have a time left, there is nothing to jump in.
-  const jumps = $derived(!open && !(cue?.type === 'live' && cue.duration === null));
+  // Until it is stopped, a live cue has no position to jump from, also while it fades out and has a time left.
+  const jumps = $derived(cue?.type !== 'live' || cue.duration !== null);
   const times = $derived(fmtRunning(running.elapsed, running.remaining));
   // In the silence between two loop passes the bar fills with the silence instead of standing at the end.
   const gap = $derived(running.loop_gap);
@@ -88,42 +86,40 @@
   <!-- The same columns and gap as the level and pan below, so that the bars line up; 14 fits "−59.9 s". -->
   <div class="flex items-center gap-2.5">
     <span class="min-w-13 shrink-0 font-mono text-[13px]">{times[0]}</span>
-    {#if !open}
-      <span class="{bar} relative grow">
-        <span
-          class={[
-            'block h-full w-full origin-left',
-            running.paused
-              ? 'bg-pause'
-              : running.fading_out
-                ? 'bg-fade'
-                : gap
-                  ? 'bg-vamp-soft/50'
-                  : running.looping
-                    ? 'bg-vamp'
-                    : warn
-                      ? 'bg-fade'
-                      : 'bg-progress',
-          ]}
-          style:transform="scaleX({gap?.progress ?? running.progress})"
-        ></span>
-        {#each vampSpans(cue, ui.view?.cue_info[running.cue]) as span, i (i)}
-          <span
-            class="absolute inset-y-0 bg-vamp-soft/35"
-            style:left="{span.left * 100}%"
-            style:width="{span.width * 100}%"
-          ></span>
-        {/each}
-      </span>
+    <span class="{bar} relative grow">
       <span
         class={[
-          'min-w-14 shrink-0 text-right font-mono text-[13px]',
-          warn ? 'font-semibold text-fade' : 'text-muted-foreground',
+          'block h-full w-full origin-left',
+          running.paused
+            ? 'bg-pause'
+            : running.fading_out
+              ? 'bg-fade'
+              : gap
+                ? 'bg-vamp-soft/50'
+                : running.looping
+                  ? 'bg-vamp'
+                  : warn
+                    ? 'bg-fade'
+                    : 'bg-progress',
         ]}
-      >
-        −{times[1]}
-      </span>
-    {/if}
+        style:transform="scaleX({gap?.progress ?? running.progress})"
+      ></span>
+      {#each vampSpans(cue, ui.view?.cue_info[running.cue]) as span, i (i)}
+        <span
+          class="absolute inset-y-0 bg-vamp-soft/35"
+          style:left="{span.left * 100}%"
+          style:width="{span.width * 100}%"
+        ></span>
+      {/each}
+    </span>
+    <span
+      class={[
+        'min-w-14 shrink-0 text-right font-mono text-[13px]',
+        warn ? 'font-semibold text-fade' : 'text-muted-foreground',
+      ]}
+    >
+      −{times[1]}
+    </span>
   </div>
   <div class="flex items-center gap-2.5">
     <span class="w-13 shrink-0 text-[11px] text-muted-foreground">{fmtDb(running.level_db)}</span>
