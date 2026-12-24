@@ -12,7 +12,15 @@
 //! **Linux** captures through PipeWire, or not at all where that does not run. There the streams of all processes of the
 //! program are taken together, as a copy or taken over. `graph.rs` reads what PipeWire shows, `tap.rs` decides what to do
 //! to it, both without any call of the system; `linux.rs` makes the calls.
+//!
+//! While a program is captured, where else it is heard is looked up now and then, beside the capture ([`DirectSound`],
+//! `direct.rs`).
 
+#[cfg_attr(
+    not(any(windows, target_os = "linux", test)),
+    allow(dead_code, reason = "nothing is captured there")
+)]
+mod direct;
 #[cfg(any(target_os = "linux", test))]
 mod graph;
 #[cfg(target_os = "linux")]
@@ -24,6 +32,9 @@ mod tap;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(any(windows, test))]
+use self::direct::Found;
+pub use self::direct::{DirectSound, ProgramOutput};
 use super::Source;
 #[cfg(any(windows, test))]
 use super::{CaptureInfo, Feed};
@@ -106,6 +117,8 @@ trait System: 'static {
     type Process;
     /// The running capture; dropping it ends it.
     type Stream;
+    /// Who looks where else the program is heard; dropping it ends that, without waiting.
+    type Lookout;
 
     fn processes(&self) -> Result<processes::Processes, AudioError>;
     /// The process `pid`, if that is (still) one of the program `name`.
@@ -115,6 +128,9 @@ trait System: 'static {
     fn title(&self, process: &Self::Process) -> Option<String>;
     /// Captures what the process and those it has started play, in stereo.
     fn capture(&self, pid: u32, sample_rate: u32, feed: Feed) -> Result<Self::Stream, AudioError>;
+    /// Has somebody look where else what [`System::capture`] captures is heard, at once and now and then, and write it
+    /// to `found`. It does not wait for that.
+    fn look_out(&self, pid: u32, found: Found) -> Self::Lookout;
 }
 
 /// A program as a source of a capture.
@@ -125,12 +141,15 @@ struct ProgramSource<S: System> {
     sample_rate: u32,
     /// The process being captured.
     process: Option<S::Process>,
+    /// Where else that is heard, and who looks.
+    found: Found,
+    lookout: Option<S::Lookout>,
 }
 
 #[cfg(any(windows, test))]
 impl<S: System> ProgramSource<S> {
     fn new(system: S, name: String, sample_rate: u32) -> Self {
-        Self { system, name, sample_rate, process: None }
+        Self { system, name, sample_rate, process: None, found: Found::default(), lookout: None }
     }
 }
 
@@ -140,7 +159,9 @@ impl<S: System> Source for ProgramSource<S> {
 
     fn open(&mut self, _channels: u16, wiring: &mut Wiring) -> Result<Opened<S::Stream>, AudioError> {
         const CHANNELS: u16 = 2;
-        self.process = None;
+        (self.process, self.lookout) = (None, None);
+        // (Another one, as the last to look may still be at it.)
+        self.found = Found::default();
         let missing = || AudioError::ProgramNotRunning(self.name.clone());
         let pid = self.system.processes()?.find(&self.name)?.ok_or_else(missing)?;
         // (It may just have ended.)
@@ -148,6 +169,7 @@ impl<S: System> Source for ProgramSource<S> {
         let stream = self.system.capture(pid, self.sample_rate, wiring.feed())?;
         let device = self.system.title(&process).unwrap_or_else(|| self.name.clone());
         self.process = Some(process);
+        self.lookout = Some(self.system.look_out(pid, self.found.clone()));
         Ok(Opened {
             stream,
             info: CaptureInfo {
@@ -165,6 +187,10 @@ impl<S: System> Source for ProgramSource<S> {
     /// Once the process has ended, there may be another one of the program.
     fn moved(&mut self) -> bool {
         self.process.as_ref().is_some_and(|process| self.system.has_ended(process))
+    }
+
+    fn direct_sound(&self) -> DirectSound {
+        self.found.get()
     }
 }
 

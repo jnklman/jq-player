@@ -1580,13 +1580,21 @@ impl Runner {
         self.inputs.set_status(input, status)
     }
 
+    /// Whether the input `input` (its id) is a program that at the moment also plays directly on the output of the show,
+    /// and so is heard twice. To be told again as [`Runner::set_input_status`]. A running cue tells of it once: it goes
+    /// with each pause of the program, which is also why it is no [`Runner::input_problem`].
+    pub fn set_input_doubled(&mut self, input: &str, doubled: bool) {
+        self.inputs.set_doubled(input, doubled);
+    }
+
     /// Why a cue with the input `input` (its id) would not be heard, as far as show, settings and devices tell; `None`:
-    /// all is well, or it is still being opened. Not that a program plays nothing at the moment, which is normal until
-    /// its cue starts; of a running cue that is told by [`LiveState::dry`] and the notices.
+    /// all is well, or it is still being opened. Not that a program plays nothing at the moment or is muted, which is
+    /// normal until its cue starts; of a running cue that is told by [`LiveState::dry`] and the notices.
     pub fn input_problem(&self, input: &str) -> Option<InputProblem> {
         let settings = &self.settings.inputs;
         let problem = self.inputs.problem(&self.show, input, settings)?;
-        let waits = problem == InputProblem::Silent && self.inputs.is_program(input, settings);
+        let is_quiet = matches!(problem, InputProblem::Silent | InputProblem::Muted);
+        let waits = is_quiet && self.inputs.is_program(input, settings);
         (!waits).then_some(problem)
     }
 
@@ -1634,6 +1642,13 @@ impl Runner {
                 Some(why) => Notice::InputLost { input, why },
                 None => Notice::InputBack { input },
             });
+        }
+        // (A paused one is heard only directly.)
+        let heard = self.active.iter().filter(|a| !a.stopping && a.paused_at.is_none());
+        let heard: Vec<&str> = heard.filter_map(Active::input).collect();
+        for input in self.inputs.newly_doubled(&heard) {
+            let input = self.show.input_name(&input).to_owned();
+            self.notices.push(Notice::InputDoubled { input });
         }
     }
 

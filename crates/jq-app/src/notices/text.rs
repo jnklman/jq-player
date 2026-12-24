@@ -71,6 +71,7 @@ pub fn notice_text(notice: &Notice) -> String {
             t!("notice.input_lost", input = input, why = input_problem_text(why))
         }
         N::InputBack { input } => t!("notice.input_back", input = input),
+        N::InputDoubled { input } => t!("notice.input_doubled", input = input),
         N::FadingNoEffect { cue, ignores } => {
             let what = match ignores {
                 FadingIgnores::Reset => t!("notice.ignores.reset"),
@@ -199,6 +200,7 @@ pub fn notice_key(notice: &Notice) -> String {
         N::LiveSilent { input, .. } | N::InputLost { input, .. } | N::InputBack { input } => {
             return format!("input:{input}");
         }
+        N::InputDoubled { input } => return format!("input_doubled:{input}"),
         N::BusChannels { bus, .. } => return format!("bus_channels:{bus:?}"),
         N::OscListenFailed { port, .. } => return format!("osc_listen_failed:{port}"),
         N::AudioUnavailable { .. } => "audio_unavailable",
@@ -280,6 +282,7 @@ mod tests {
         let one = silent(0, "Lectern", InputProblem::NotFound("unplugged".into()));
         assert!(["12", "Lectern", "unplugged"].iter().all(|part| one.contains(part)), "{one}");
         assert!(silent(2, "Lectern", InputProblem::NoSignal).contains("2 more"));
+        assert!(silent(0, "Lectern", InputProblem::Muted).contains(&t!("input.muted")));
         let none = silent(0, "", InputProblem::NotInShow);
         assert_eq!(none, t!("notice.live_no_input", cue = cue_name(&cue())));
     }
@@ -309,6 +312,10 @@ mod tests {
         let silent = Notice::LiveSilent { cue: cue(), others: 0, input: "Lectern".into(), why };
         assert_eq!(notice_key(&silent), notice_key(&input("Lectern")));
         assert_ne!(notice_key(&silent), notice_key(&input("Player")));
+        // That it is back does not mean that it is no longer heard twice.
+        let doubled = Notice::InputDoubled { input: "Lectern".into() };
+        assert!(notice_text(&doubled).contains("Lectern"));
+        assert_ne!(notice_key(&doubled), notice_key(&input("Lectern")));
         let same = Notice::AlreadyRunning { cue: cue() };
         assert_eq!(notice_key(&same), notice_key(&same.clone()));
         assert_ne!(notice_key(&same), notice_key(&Notice::AlreadyFading { cue: cue() }));

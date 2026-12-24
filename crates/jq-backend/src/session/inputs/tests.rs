@@ -57,7 +57,8 @@ impl World {
     }
 
     fn fail(&mut self, status: CaptureStatus) {
-        self.state = CaptureState { status, info: None, silent: false, ..self.state.clone() };
+        let problems = std::mem::take(&mut self.state.problems);
+        self.state = CaptureState { status, problems, ..CaptureState::default() };
         self.writers.clear();
     }
 }
@@ -100,13 +101,6 @@ pub(crate) struct FakeInputs(Arc<Mutex<Vec<Arc<Mutex<World>>>>>);
 
 impl InputOpener for FakeInputs {
     fn open(&self, spec: CaptureSpec, routes: Vec<(RouteId, Channels)>) -> Box<dyn OpenInput> {
-        let state = CaptureState {
-            status: CaptureStatus::Opening,
-            info: None,
-            problems: BTreeMap::new(),
-            silent: false,
-            xruns: 0,
-        };
         let world = World {
             spec,
             routes: routes.iter().copied().collect(),
@@ -114,7 +108,7 @@ impl InputOpener for FakeInputs {
             readers: Vec::new(),
             writers: BTreeMap::new(),
             made: 0,
-            state,
+            state: CaptureState::default(),
             closed: None,
         };
         let world = Arc::new(Mutex::new(world));
@@ -424,6 +418,43 @@ fn program(name: &str) -> InputPatch {
     InputPatch::new(InputSource::Program { name: name.into(), take_over: false })
 }
 
+/// A program is a copy, so it is told where it is heard besides; only on the show's output that is twice.
+#[test]
+fn a_program_that_is_heard_directly_is_told() {
+    let mut rig = Rig::new("inputs-direct", &["line"]);
+    rig.patch([("line".to_owned(), program("player.exe"))]);
+    rig.tick(10);
+    rig.world(0, World::run);
+    rig.tick(50);
+    let on =
+        |name: &str| ProgramOutput { name: name.into(), id: format!("wasapi:{name}"), is_default: false };
+    let direct = |rig: &Rig| rig.input_states()["line"].direct.clone();
+    assert_eq!(direct(&rig), None);
+    let before = rig.input_states().clone();
+    rig.tick(50);
+    assert!(Arc::ptr_eq(&before, rig.input_states()), "nothing new, no new state");
+    rig.world(0, |world| world.state.direct.outputs = vec![on("Headset"), on("Speakers")]);
+    assert!(!rig.tick(50), "no cue has a problem by that");
+    let both = DirectSound::Elsewhere(vec!["Headset".into(), "Speakers".into()]);
+    assert_eq!((direct(&rig), rig.problem()), (Some(both), None));
+    // The runner is told of an output that the show plays on.
+    let output = OutputInfo { device_id: "wasapi:Speakers".into(), ..rig.output.info().clone() };
+    let now = rig.now + LOOK;
+    let session = rig.session.as_mut().unwrap();
+    session.captures.sync(&mut session.runner, &output, now);
+    assert_eq!((direct(&rig), rig.problem()), (Some(DirectSound::Doubled), None));
+    // Muted is told in place of silent, not for as long as something comes in.
+    rig.world(0, |world| world.state.direct = jq_audio::DirectSound { outputs: vec![], muted: true });
+    rig.tick(100);
+    assert_eq!((rig.status("line"), direct(&rig)), (Some(InputStatus::Running), None));
+    rig.world(0, |world| world.state.silent = true);
+    rig.tick(50);
+    assert_eq!((rig.status("line"), rig.problem()), (Some(InputStatus::Muted), None));
+    rig.world(0, |world| world.fail(CaptureStatus::Failed(Detail::AudioDeviceGone)));
+    rig.tick(50);
+    assert_eq!(direct(&rig), None);
+}
+
 #[test]
 fn inputs_of_one_program_share_a_capture() {
     let mut rig = Rig::new("inputs-program", &["mic", "line"]);
@@ -531,7 +562,8 @@ fn a_refused_reader_is_replaced_but_not_at_once() {
     }
     let (inputs, now) = (rig.inputs.clone(), rig.now);
     let made = || inputs.capture(0).lock().unwrap().made;
-    let mut sync = |ms| rig.captures.sync(&mut runner, RATE, now + Duration::from_millis(ms));
+    let output = OutputInfo { sample_rate: RATE, ..OutputInfo::default() };
+    let mut sync = |ms| rig.captures.sync(&mut runner, &output, now + Duration::from_millis(ms));
     sync(0);
     let before = made();
     for ms in [10, 20, 60, 90] {

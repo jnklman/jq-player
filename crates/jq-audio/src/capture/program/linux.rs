@@ -10,6 +10,9 @@
 //! a sink, for taking over, it is the same but for its class. It asks for no buffer size: that is one for all that
 //! plays on a device, so it would change the output's. It is always processed, so silence comes in when nothing plays,
 //! and the supervisor can tell a silent program from a capture that has died.
+//!
+//! The same connection follows the mute and the volumes of streams and outputs, which with the links tell where else the
+//! program is heard ([`Graph::direct_sound`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,17 +39,19 @@ use pw::spa::param::ParamType;
 use pw::spa::param::audio::{AudioFormat, AudioInfoRaw};
 use pw::spa::pod::serialize::PodSerializer;
 use pw::spa::pod::{Object, Pod, Value};
+use pw::spa::utils::Id;
 use pw::spa::utils::dict::DictRef;
 use pw::spa::utils::{Direction, SpaTypes};
 use pw::stream::{StreamFlags, StreamListener, StreamRc, StreamState};
 use pw::types::ObjectType;
 
-use super::graph::{Graph, Own, Props, Wire, file_name};
+use super::direct::{DirectSound, Found};
+use super::graph::{Graph, Own, Props, Wire, file_name, is_sink};
 use super::tap::{Step, Tap};
 use super::{OWN_NODES, ProgramInfo};
 use crate::capture::feed::InputPulse;
 use crate::capture::{CaptureInfo, Feed, Opened, Source, Wiring};
-use crate::pipewire_default::Init;
+use crate::pipewire_default::{Init, node_name};
 use crate::{AudioError, failure_code};
 
 const CHANNELS: u16 = 2;
@@ -60,6 +65,8 @@ const RELEASE_TIMEOUT: Duration = Duration::from_millis(400);
 const TURN: Duration = Duration::from_millis(250);
 /// How often a program without a stream is looked for.
 const LOOK: Duration = Duration::from_secs(1);
+/// A volume (linear) from which on down nothing is heard, -80 dB.
+const INAUDIBLE: f32 = 0.000_1;
 /// Longest that opening takes, all included.
 const START: Duration = Duration::from_secs(3);
 
@@ -290,9 +297,10 @@ fn found(registry: &RegistryRc, notes: &Weak<RefCell<Notes>>, global: &GlobalObj
             note(notes, |notes| drop(notes.bound.insert(id, bound)));
         }
         ObjectType::Node => {
-            let is_stream = props.get("media.class").is_some_and(|class| class.starts_with("Stream/Output"));
+            let class = props.get("media.class").map_or("", String::as_str);
+            let is_followed = class.starts_with("Stream/Output") || is_sink(class);
             note(notes, |notes| notes.graph.node(id, props));
-            if !is_stream {
+            if !is_followed {
                 return;
             }
             let Ok(node) = registry.bind::<Node, _>(global) else { return };
@@ -308,7 +316,19 @@ fn found(registry: &RegistryRc, notes: &Weak<RefCell<Notes>>, global: &GlobalObj
                         });
                     }
                 })
+                .param({
+                    let notes = notes.clone();
+                    move |_, kind, _, _, param| {
+                        if kind == ParamType::Props
+                            && let Some(silent) = param.and_then(is_silent)
+                        {
+                            note(&notes, |notes| notes.graph.node_silent(id, silent));
+                        }
+                    }
+                })
                 .register();
+            // (They come now, and again with each change.)
+            node.subscribe_params(&[ParamType::Props]);
             let bound = Bound::Node { _listener: listener, _node: node };
             note(notes, |notes| drop(notes.bound.insert(id, bound)));
         }
@@ -321,7 +341,12 @@ fn found(registry: &RegistryRc, notes: &Weak<RefCell<Notes>>, global: &GlobalObj
                 .property({
                     let notes = notes.clone();
                     move |subject, key, kind, value| {
-                        note(&notes, |notes| notes.graph.metadata(subject, key, kind, value));
+                        note(&notes, |notes| match key {
+                            Some("default.audio.sink") => {
+                                notes.graph.default_sink(value.and_then(node_name));
+                            }
+                            key => notes.graph.metadata(subject, key, kind, value),
+                        });
                         0
                     }
                 })
@@ -332,6 +357,37 @@ fn found(registry: &RegistryRc, notes: &Weak<RefCell<Notes>>, global: &GlobalObj
             });
         }
         _ => {}
+    }
+}
+
+/// Whether a node with these properties (its param "Props") is muted or at 0; `None` if they do not tell. It is called in
+/// a callback, so it takes nothing for granted.
+fn is_silent(props: &Pod) -> Option<bool> {
+    let props = props.as_object().ok()?;
+    let value = |key| props.find_prop(Id(key)).map(|prop| prop.value());
+    let mute = value(pw::spa::sys::SPA_PROP_mute).and_then(|mute| mute.get_bool().ok());
+    let volumes = value(pw::spa::sys::SPA_PROP_channelVolumes)
+        .filter(|volumes| volumes.is_array())
+        .map(|volumes| floats(volumes.as_bytes()))
+        .filter(|volumes| !volumes.is_empty());
+    if mute.is_none() && volumes.is_none() {
+        return None;
+    }
+    let at_zero = volumes.is_some_and(|volumes| volumes.iter().all(|&volume| volume <= INAUDIBLE));
+    Some(mute == Some(true) || at_zero)
+}
+
+/// The numbers of an array of them, with its header; none of another type. In front of them are the size and the type of
+/// the array, and of what it holds.
+fn floats(array: &[u8]) -> Vec<f32> {
+    let words: Vec<[u8; 4]> = array.as_chunks::<4>().0.to_vec();
+    match &words[..] {
+        [_, _, size, of, values @ ..]
+            if u32::from_ne_bytes(*size) == 4 && u32::from_ne_bytes(*of) == pw::spa::sys::SPA_TYPE_Float =>
+        {
+            values.iter().map(|&value| f32::from_ne_bytes(value)).collect()
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -486,12 +542,14 @@ struct Order {
     feed: Feed,
     /// Whether the program still runs.
     runs: Arc<AtomicBool>,
+    /// Where else it is heard.
+    found: Found,
 }
 
 /// Captures until told to end, that is until something comes over `end`. What the program calls itself goes to
 /// `answer` as soon as it is captured, or why it is not.
 fn run(order: Order, end: pw::channel::Receiver<()>, answer: &Sender<Result<String, AudioError>>) {
-    let Order { name, take_over, sample_rate, feed, runs } = order;
+    let Order { name, take_over, sample_rate, feed, runs, found } = order;
     let pulse = feed.pulse();
     let begin = || {
         let connection = Connection::open().ok_or(AudioError::NoProgramCapture)?;
@@ -530,8 +588,9 @@ fn run(order: Order, end: pw::channel::Receiver<()>, answer: &Sender<Result<Stri
         }
         if now.saturating_duration_since(looked) >= LOOK {
             looked = now;
-            let found = connection.notes.borrow().graph.find(&name, processes);
-            runs.store(!matches!(found, Ok(None)), Ordering::Relaxed);
+            let program = connection.notes.borrow().graph.find(&name, processes);
+            runs.store(!matches!(program, Ok(None)), Ordering::Relaxed);
+            found.set(connection.notes.borrow().graph.direct_sound(&name));
         }
         connection.turn(TURN);
         if connection.notes.borrow().lost {
@@ -580,11 +639,13 @@ pub(super) struct PipeWireSource {
     sample_rate: u32,
     /// Whether the program still runs, by the capture that is open.
     runs: Arc<AtomicBool>,
+    /// Where else it is heard, by the same.
+    found: Found,
 }
 
 impl PipeWireSource {
     pub(super) fn new(name: String, take_over: bool, sample_rate: u32) -> Self {
-        Self { name, take_over, sample_rate, runs: Arc::default() }
+        Self { name, take_over, sample_rate, runs: Arc::default(), found: Found::default() }
     }
 }
 
@@ -608,12 +669,14 @@ impl Source for PipeWireSource {
 
     fn open(&mut self, _channels: u16, wiring: &mut Wiring) -> Result<Opened<Thread>, AudioError> {
         self.runs = Arc::new(AtomicBool::new(true));
+        self.found = Found::default();
         let order = Order {
             name: self.name.clone(),
             take_over: self.take_over,
             sample_rate: self.sample_rate,
             feed: wiring.feed(),
             runs: self.runs.clone(),
+            found: self.found.clone(),
         };
         let (end, ends) = pw::channel::channel();
         let (answer, answered) = mpsc::channel();
@@ -648,5 +711,9 @@ impl Source for PipeWireSource {
     /// Once the program has ended, it is looked for again.
     fn moved(&mut self) -> bool {
         !self.runs.load(Ordering::Relaxed)
+    }
+
+    fn direct_sound(&self) -> DirectSound {
+        self.found.get()
     }
 }

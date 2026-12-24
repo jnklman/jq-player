@@ -73,6 +73,9 @@ different in the app, not how the code changed). The Release workflow turns
 - On Windows (10 version 2004 or later) and on Linux with PipeWire an input can be the audio of another program, such as a
   browser or a music player: a copy, in stereo, which is picked up again when the program is restarted. On Linux the
   program can also be taken over, so that it is heard only through jQ Player.
+- A program as an input that also plays directly on the audio output, and so is heard twice, is warned of: in the
+  inspector, in Settings › "Input routing", and once when a live cue plays it. Other outputs it is heard on are named
+  there too, as is a program that is silent because it is muted in the system's volume mixer.
 - Commands for live cues: `insert live`, `cue 7 set input "Mic 1"`, `set duration forever` (until stopped),
   `settings inputs open` and `settings patch open`.
 - A live cue saved as a preset leaves its input out: a cue made from it takes the show's input if there is only one.

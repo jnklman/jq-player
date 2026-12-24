@@ -241,6 +241,13 @@
   program is taken over as a whole: `Captures::agree` gives all its inputs the one capture, and the settings set all its
   patches (`set_take_over`). Our nodes are named `OWN_NODES…` and never offered as outputs.
   Display names of devices and programs are kept under `InputSource::name_key`.
+  Whether a program is also heard past its capture (`DirectSound`, `program/direct.rs`: plain logic) is only looked up,
+  never changed: on Windows by a thread beside the capture (`Lookout`, every 1.5 s, as walking the sessions is slow), on
+  Linux from the links and the "Props" of the nodes in `Graph`. It comes with `CaptureState::direct`; `state_of` in the
+  session compares the outputs with the show's (`OutputInfo::is_on`, by `device_id`; never the same with ASIO, and the
+  preview's is one like any other). `InputState::direct` is for the state lines only; the runner gets
+  `set_input_doubled` for one notice per run of its cues, and `InputStatus::Muted` in place of `Silent`. None of it is a
+  problem of a cue (`input_problem`), as it comes and goes with each pause of the program.
   The session owns the captures (`crates/jq-backend/src/session/inputs.rs`, `Captures::sync` after each runner tick): one per
   `CaptureSource`, closed 2 s after the last route went and at once with the show, each dropped on a thread of its own. They
   come from an `InputOpener` (`Services::inputs`), which tests replace by `FakeInputs`; never open a `Capture` past it. A new

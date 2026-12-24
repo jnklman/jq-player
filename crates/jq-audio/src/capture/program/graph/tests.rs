@@ -175,6 +175,53 @@ fn targets_are_known_while_a_session_manager_is_there() {
     assert!(graph.target(11).is_none() && !graph.can_be_moved(11));
 }
 
+/// Whatever it is linked to besides: what captures it, or the node it is taken over with.
+#[test]
+fn a_program_is_heard_on_the_outputs_it_is_linked_to() {
+    let mut graph = graph();
+    client(&mut graph, 10, "player", "Player");
+    stream(&mut graph, 11, 10, &[]);
+    sink(&mut graph, 31, "headset");
+    graph.node(31, props(&[("node.description", "A Headset"), ("media.class", "Audio/Sink/Virtual")]));
+    sink(&mut graph, 32, "jq-player-input-5-0");
+    graph.node(33, props(&[("media.class", "Stream/Input/Audio"), ("node.name", "recorder")]));
+    let link = |graph: &mut Graph, id: u32, from: u32, to: u32| {
+        let ends = [("link.output.node", from.to_string()), ("link.input.node", to.to_string())];
+        graph.link(id, &ends.map(|(key, value)| (key.to_owned(), value)).into());
+    };
+    let of = |graph: &Graph| {
+        let sound = graph.direct_sound("player");
+        let outputs: Vec<_> = sound.outputs.into_iter().map(|o| (o.name, o.id, o.is_default)).collect();
+        (outputs, sound.muted)
+    };
+    let headset = |is_default| ("A Headset".to_owned(), "pipewire:headset".to_owned(), is_default);
+    let speakers = |is_default| ("speakers".to_owned(), "pipewire:speakers".to_owned(), is_default);
+    // Ours is not its.
+    link(&mut graph, 50, 2, 30);
+    for (id, to) in [(51, 31), (52, 31), (53, 32), (54, 33)] {
+        link(&mut graph, id, 11, to);
+    }
+    assert_eq!(of(&graph), (vec![], false), "it plays nothing");
+    graph.node_runs(11, true);
+    assert_eq!(of(&graph), (vec![headset(false)], false));
+    link(&mut graph, 55, 11, 30);
+    graph.default_sink(Some("speakers".into()));
+    assert_eq!(of(&graph), (vec![headset(false), speakers(true)], false));
+    graph.node_silent(31, true);
+    assert_eq!(of(&graph), (vec![speakers(true)], false));
+    graph.node_silent(11, true);
+    assert_eq!(of(&graph), (vec![], true));
+    graph.node_silent(11, false);
+    graph.removed(55);
+    assert_eq!(of(&graph), (vec![], false));
+    // Muted, that is known also where it is linked to nothing.
+    for id in [51, 52, 53, 54] {
+        graph.removed(id);
+    }
+    graph.node_silent(11, true);
+    assert_eq!(of(&graph), (vec![], true));
+}
+
 #[test]
 fn a_path_ends_in_the_name() {
     assert_eq!(file_name("/usr/bin/player"), "player");

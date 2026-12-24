@@ -1,5 +1,5 @@
-//! The first tab of live cues: the input they play, with what it is patched to on this computer, how it is doing and its
-//! level as it comes in; and how long they last, with their fades.
+//! The first tab of live cues: the input they play, with what it is patched to on this computer, how it is doing (of a
+//! program also where else it is heard) and its level as it comes in; and how long they last, with their fades.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, TestSupportExt, Window, div};
@@ -12,7 +12,7 @@ use super::fades::fade_rows;
 use super::rows::{FieldGroup, FieldRow, Rows, number_field, select_row, small_button, warning};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
-use crate::live_inputs::{is_mono, patched_to, state_text};
+use crate::live_inputs::{TAKES_OVER, direct_line, is_mono, patched_to, state_text};
 use crate::meters::MeterView;
 use crate::store::Store;
 use crate::theme::{space, text};
@@ -95,15 +95,17 @@ fn input_group(
     let input = current.as_ref().and_then(|id| inputs.iter().find(|input| input.id == *id)).cloned();
     let patched = input.as_ref().and_then(|input| show.view.settings.inputs.get(&input.id));
     let mono = patched.is_some_and(is_mono);
-    let state = input.as_ref().map(|input| match patched {
-        None => warning(t!("live_main.not_patched")).into_any_element(),
+    let state = input.as_ref().map_or_else(Vec::new, |input| match patched {
+        None => vec![warning(t!("live_main.not_patched")).into_any_element()],
         Some(patch) => {
             let on = patched_to(patch, &show.view.settings.input_names);
             // Not taken in yet: the show thread opens what the cues use.
             let opening = InputState::default();
             let state = store.read(cx).state.inputs.get(&input.id).unwrap_or(&opening);
             let (status, said) = state_text(patch, state, on);
-            status_line("live-input-state", status, said).test_support().into_any_element()
+            let line = status_line("live-input-state", status, said).test_support().into_any_element();
+            let direct = direct_line("live-input-direct", patch, state, TAKES_OVER);
+            std::iter::once(line).chain(direct).collect()
         }
     });
     let patched = patched.is_some();

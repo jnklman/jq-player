@@ -24,8 +24,9 @@ mod pipewire_default;
 mod realtime;
 
 pub use capture::{
-    Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels, InputDevice,
-    InputDeviceInfo, ProgramInfo, RouteId, list_input_devices, list_programs, release_programs,
+    Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels, DirectSound,
+    InputDevice, InputDeviceInfo, ProgramInfo, ProgramOutput, RouteId, list_input_devices, list_programs,
+    release_programs,
 };
 
 /// Largest callback buffer the scratch space is sized for (frames).
@@ -168,6 +169,8 @@ pub struct OutputInfo {
     pub host: String,
     /// Short device name for display.
     pub device: String,
+    /// The device's id ([`DeviceInfo::id`]); empty for the silent output.
+    pub device_id: String,
     /// Full description (manufacturer, type, connection) for tooltips.
     pub device_detail: String,
     pub sample_rate: u32,
@@ -177,6 +180,26 @@ pub struct OutputInfo {
     pub sample_format: String,
     /// Fixed callback buffer in frames; `None` = the host's default.
     pub buffer_frames: Option<u32>,
+}
+
+impl OutputInfo {
+    /// Whether it plays on `output`. Not told of ASIO, whose drivers do not say which of the system's outputs are the
+    /// same hardware, nor of JACK.
+    pub fn is_on(&self, output: &ProgramOutput) -> bool {
+        match self.device_id.as_str() {
+            // What follows the system's default output.
+            "pipewire:output_default"
+            | "pipewire:sink_default"
+            | "alsa:default"
+            | "alsa:pipewire"
+            | "alsa:pulse" => output.is_default,
+            // PulseAudio's names are PipeWire's, which translates between them.
+            id => match id.strip_prefix("pulseaudio:") {
+                Some(name) => output.id.strip_prefix("pipewire:") == Some(name),
+                None => id == output.id,
+            },
+        }
+    }
 }
 
 /// The name (and description) of a device the program names itself; the UI
@@ -586,6 +609,7 @@ impl AudioOutput {
         let info = OutputInfo {
             host: "-".into(),
             device: SILENT_DEVICE.into(),
+            device_id: String::new(),
             device_detail: SILENT_DEVICE.into(),
             sample_rate,
             channels,
@@ -838,9 +862,11 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
     // The engine needs a stereo pair at least; a mono device gets the mix of both.
     let engine_channels = config.channels.max(MIN_ENGINE_CHANNELS);
     let (name, description) = describe(&device);
+    let id = device_id(&device);
     let info = OutputInfo {
         host: host.id().name().to_string(),
         device: name,
+        device_id: id.clone(),
         device_detail: description,
         sample_rate: config.sample_rate,
         channels: engine_channels,
@@ -856,7 +882,6 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
     } else {
         HeldDevice { output: Some(device_info(&device, max_channels)), input: None }
     };
-    let id = device_id(&device);
     Ok(Prepared { device, config, format, info, listing, id })
 }
 
@@ -1300,6 +1325,21 @@ mod tests {
         assert!(!output.refresh());
         *output.shared.reopened.lock().unwrap() = Some(other);
         assert!(!output.refresh());
+    }
+
+    #[test]
+    fn an_output_is_known_by_its_id() {
+        let is_on = |own: &str, of_program: &str, is_default| {
+            let info = OutputInfo { device_id: own.into(), ..OutputInfo::default() };
+            info.is_on(&ProgramOutput { name: String::new(), id: of_program.into(), is_default })
+        };
+        assert!(is_on("wasapi:{a}", "wasapi:{a}", false) && !is_on("wasapi:{a}", "wasapi:{b}", true));
+        assert!(!is_on("asio:Desk", "wasapi:{a}", false) && !is_on("", "wasapi:{a}", true));
+        assert!(is_on("pipewire:output_default", "pipewire:desk", true));
+        assert!(!is_on("pipewire:output_default", "pipewire:desk", false));
+        assert!(is_on("pulseaudio:desk", "pipewire:desk", false));
+        assert!(!is_on("pulseaudio:desk", "pipewire:headset", true));
+        assert_eq!(AudioOutput::null(48_000, 2, 1).0.info().device_id, "");
     }
 
     #[test]

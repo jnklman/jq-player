@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use jq_backend::session::{InputState, InputStates};
+use jq_backend::session::{DirectSound, InputState, InputStates};
 use jq_core::{InputPatch, InputSource, InputStatus, LevelMeter, MeterOf};
 use jq_i18n::Detail;
 use jq_show::{Input, LiveCue};
@@ -79,6 +79,28 @@ fn a_live_cue_shows_its_input_as_it_is_doing(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(found(window, "clip", cx));
+}
+
+#[gpui_kit::test]
+fn a_program_that_is_heard_twice_says_so_below_its_state(cx: &mut TestAppContext) {
+    let cue = live("1", "mic", None);
+    let id = cue.id;
+    let with_program = |view: &mut View| {
+        with_mic(view);
+        let source = InputSource::Program { name: "player.exe".into(), take_over: false };
+        view.settings.inputs.insert("mic".into(), InputPatch::new(source));
+    };
+    let (window, store, _rx) = harness(vec![cue], with_program, cx);
+    select(&store, &[id], cx);
+    assert!(!found(window, "live-input-direct", cx));
+    store.update(cx, |store, cx| {
+        let direct = Some(DirectSound::Doubled);
+        let state = InputState { status: InputStatus::Running, direct, ..InputState::default() };
+        store.state.inputs = Arc::new(InputStates::from([("mic".to_owned(), state)]));
+        cx.notify();
+    });
+    assert!(said(window, cx).contains("player.exe"));
+    assert!(found(window, "live-input-direct", cx) && found(window, "meter", cx));
 }
 
 /// Neither an input that is not patched nor one that is gone has a level.

@@ -637,6 +637,80 @@ fn a_silent_program_is_a_problem_only_of_a_running_cue() {
     assert_eq!(rig.runner.input_problem("line"), Some(InputProblem::Silent));
 }
 
+/// It says more than that there is no signal, so it is told also after that; from then on neither is again.
+#[test]
+fn a_muted_program_is_told_as_that() {
+    let mut rig = Live::new(vec![live("1", "line"), live("2", "line")]);
+    let source = InputSource::Program { name: "player.exe".into(), take_over: false };
+    rig.patch([("line".to_owned(), InputPatch::new(source))].into());
+    rig.run(50);
+    rig.set_status("line", InputStatus::Muted);
+    assert_eq!(rig.runner.input_problem("line"), None, "no problem of a cue that does not run");
+    rig.start("1");
+    rig.run(3000);
+    assert_eq!(rig.state_of("1").live, Some(LiveState { dry: true }));
+    assert_eq!(plain(rig.notices()), [dry("1", 0, "Player", InputProblem::Muted)]);
+    for status in [InputStatus::Running, InputStatus::Silent, InputStatus::Running, InputStatus::Muted] {
+        rig.set_status("line", status);
+        rig.run(3000);
+    }
+    assert_eq!(rig.notices(), []);
+    rig.stop("1");
+    rig.run(100);
+    rig.set_status("line", InputStatus::Silent);
+    rig.start("2");
+    rig.run(3000);
+    rig.set_status("line", InputStatus::Muted);
+    rig.run(3000);
+    let muted = Notice::InputLost { input: "Player".into(), why: InputProblem::Muted };
+    assert_eq!(plain(rig.notices()), [dry("2", 0, "Player", InputProblem::Silent), muted]);
+}
+
+#[test]
+fn an_input_heard_twice_is_told_once_while_cues_play_it() {
+    let mut rig = Live::new(vec![live("1", "line"), live("2", "line"), live("3", "mic")]);
+    let doubled = || Notice::InputDoubled { input: "Player".into() };
+    rig.runner.set_input_doubled("line", true);
+    rig.start("3");
+    rig.run(1000);
+    assert_eq!(rig.notices(), [], "no cue plays it");
+    assert_eq!(rig.runner.input_problem("line"), None);
+    rig.start("1");
+    rig.run(20);
+    assert_eq!(rig.notices(), [doubled()]);
+    // The program pauses and goes on, and another cue joins in.
+    for on in [false, true, false, true] {
+        rig.runner.set_input_doubled("line", on);
+        rig.run(1000);
+    }
+    rig.start("2");
+    rig.run(1000);
+    assert_eq!(rig.notices(), []);
+    rig.act(Action::StopAll);
+    rig.run(100);
+    // While it runs; a paused cue is not heard.
+    rig.runner.set_input_doubled("line", false);
+    rig.start("1");
+    rig.run(100);
+    let id = id_of(&rig, "1");
+    rig.act(Action::PauseCue(id));
+    rig.runner.set_input_doubled("line", true);
+    rig.run(1000);
+    assert_eq!(rig.notices(), []);
+    rig.act(Action::ResumeCue(id));
+    rig.run(20);
+    assert_eq!(rig.notices(), [doubled()]);
+    // Another source is not known to be.
+    rig.act(Action::StopAll);
+    rig.run(100);
+    rig.patch(patches(&["mic", "aux"]));
+    rig.run(50);
+    rig.patch(patches(&["mic", "line"]));
+    rig.start("1");
+    rig.run(1000);
+    assert_eq!(rig.notices(), []);
+}
+
 /// The meters of what the engine takes in, whether or not a cue plays it.
 #[test]
 fn inputs_are_metered_behind_their_gain() {

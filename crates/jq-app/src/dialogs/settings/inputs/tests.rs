@@ -7,7 +7,7 @@ use jq_audio::{CaptureInfo, InputDeviceInfo, ProgramInfo};
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
 use jq_backend::error::Error;
-use jq_backend::session::{EditOp, InputDevices, InputStates};
+use jq_backend::session::{DirectSound, EditOp, InputDevices, InputStates};
 use jq_core::{InputStatus, LocalSettings};
 use jq_i18n::Detail;
 
@@ -473,8 +473,9 @@ fn state(status: InputStatus, xruns: u32) -> LiveInput {
         channels: 2,
         ..CaptureInfo::default()
     };
-    let device = matches!(status, InputStatus::Running | InputStatus::Silent).then_some(info);
-    LiveInput { status, device, xruns }
+    let runs = matches!(status, InputStatus::Running | InputStatus::Silent | InputStatus::Muted);
+    let device = runs.then_some(info);
+    LiveInput { status, device, xruns, direct: None }
 }
 
 #[test]
@@ -497,6 +498,8 @@ fn the_state_says_what_runs_and_what_is_wrong() {
     let program = InputPatch::new(source);
     let waits = format!("{} · {} · {on}", t!("device.running"), t!("input.no_signal"));
     assert_eq!(said_of(&program, InputStatus::Silent, 0), (Status::Off, waits));
+    let muted = said_of(&program, InputStatus::Muted, 0);
+    assert_eq!(muted, (Status::Warning, format!("{} · {on}", t!("inputs.muted"))));
     assert_eq!(said_of(&program, InputStatus::Silent, 2).0, Status::Warning, "dropouts are one");
     let gone = Detail::AudioInputNotFound { name: "Desk".into() };
     let (status, text) = said(InputStatus::NotFound(gone.clone()), 0);
@@ -526,6 +529,46 @@ fn the_state_of_each_input_shows(cx: &mut TestAppContext) {
         .unwrap();
     assert!(named(window, &text, cx));
     assert!(found(window, "settings-problem-inputs", cx));
+}
+
+/// Below the state it says where a program is also heard, with the system's volume mixer where that has an address, also
+/// for a program that is muted there.
+#[gpui_kit::test]
+fn where_a_program_is_also_heard_shows(cx: &mut TestAppContext) {
+    let mut view = view();
+    let program = InputPatch::new(InputSource::Program { name: "player.exe".into(), take_over: false });
+    view.settings.inputs = [("mic".to_owned(), program)].into();
+    let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    let speakers = || DirectSound::Elsewhere(vec!["Speakers".into()]);
+    for (status, direct, line, mixer) in [
+        (InputStatus::Running, None, None, false),
+        (InputStatus::Muted, None, None, true),
+        (InputStatus::Running, Some(speakers()), Some("Speakers"), true),
+        (InputStatus::Running, Some(DirectSound::Doubled), Some("Heard twice"), true),
+    ] {
+        let state = LiveInput { direct, ..state(status, 0) };
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.store.update(cx, |store, cx| {
+                    store.state.inputs = Arc::new(InputStates::from([("mic".to_owned(), state)]));
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        draw(window, cx);
+        let said = cx
+            .update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let line = window.try_find(("input-direct", 0usize))?;
+                line.label().map(|label| label.to_string())
+            })
+            .unwrap();
+        assert_eq!(said.is_some(), line.is_some());
+        assert!(line.is_none_or(|part| said.unwrap().contains(part)));
+        let opens = named(window, &t!("inputs.open_mixer_of", input = "Lectern"), cx);
+        assert_eq!(opens, mixer && cfg!(windows));
+    }
 }
 
 /// Everything of a row stays inside the panel, also of a narrow dialog, and the meter is as high as what is beside it.

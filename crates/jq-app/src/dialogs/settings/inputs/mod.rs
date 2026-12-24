@@ -29,12 +29,12 @@ use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::format::{db, device_detail};
 use crate::i18n::t;
-use crate::live_inputs::{running_on, state_text};
+use crate::live_inputs::{TAKES_OVER, direct_line, running_on, state_text};
 use crate::meters::{METER_WIDTH, MeterView};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     Button, Choice, NumberSpec, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, field, ghost, hint,
-    icon, outline, outline_content, select, status_line, toggle_group_with, with_missing,
+    icon, link, outline, outline_content, select, status_line, toggle_group_with, with_missing,
 };
 
 /// The gain moves in steps of this many dB.
@@ -51,8 +51,9 @@ pub struct InputRow {
     gain_db: f64,
 }
 
-/// Whether programs can be taken over on this system.
-const TAKES_OVER: bool = cfg!(target_os = "linux");
+/// Where the system sets what each program plays on and how loud, for [`App::open_url`]; `None` where there is no such
+/// address.
+const MIXER: Option<&str> = if cfg!(windows) { Some("ms-settings:apps-volume") } else { None };
 
 /// What the tab keeps between frames.
 pub struct InputsFields {
@@ -277,7 +278,7 @@ fn input_row(
         .child(name.clone());
     let meter = row.meter.clone();
     meter.update(cx, |meter, _| meter.set_name(name));
-    let state = state_line(this, &id, index, cx);
+    let state = state_lines(this, &id, index, name, cx);
     let source = source_fields(this, index, name, cx);
     let levels = channel_fields(this, index, name, window, cx);
     let patch = div()
@@ -570,19 +571,35 @@ fn store_state<'a>(this: &SettingsDialog, id: &str, cx: &'a App) -> Option<&'a L
     this.store.read(cx).state.inputs.get(id)
 }
 
-/// The line with the state of an input; none while it is not patched or not taken in (the tab is only searched).
-fn state_line(this: &SettingsDialog, id: &str, index: usize, cx: &App) -> Option<AnyElement> {
+/// The line with the state of an input, and for a program where else it is heard, with the way to the system's volume mixer
+/// where that helps; none while the input is not patched or not taken in (the tab is only searched).
+fn state_lines(
+    this: &SettingsDialog,
+    id: &str,
+    index: usize,
+    name: &SharedString,
+    cx: &App,
+) -> Option<AnyElement> {
     let patch = this.draft.inputs.get(id)?;
     let tried = this.tried.inputs.as_ref().is_some_and(|tried| tried.contains_key(id));
     let known = store_state(this, id, cx);
     let state = known.cloned().or_else(|| tried.then(LiveInput::default))?;
     let (status, said) = state_text(patch, &state, running_on(&state));
+    let direct = direct_line(("input-direct", index), patch, &state, this.fields.inputs.takes_over);
+    let is_of_mixer = direct.is_some() || state.status == InputStatus::Muted;
+    let mixer = MIXER.filter(|_| is_of_mixer).map(|address| {
+        let open = link(format!("input-mixer-{index}"), t!("inputs.open_mixer"), text::XS, true)
+            .accessibility_label(t!("inputs.open_mixer_of", input = name))
+            .on_click(move |_, _, cx| cx.open_url(address));
+        div().flex().child(open)
+    });
     let detail =
         state.device.map(|info| device_detail(&info.device_detail)).filter(|detail| !detail.is_empty());
     let line = status_line(("input-state", index), status, said)
         .when_some(detail, |this, detail| this.with_tip(Tip::new(detail)))
         .test_support();
-    Some(line.into_any_element())
+    let lines = div().flex().flex_col().gap(space(1.5)).child(line).children(direct).children(mixer);
+    Some(lines.into_any_element())
 }
 
 #[cfg(test)]

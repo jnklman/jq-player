@@ -36,7 +36,7 @@ pub(crate) use device::held_input;
 pub use device::{InputDeviceInfo, list_input_devices};
 use feed::{Feed, Lines, Packets, feed};
 pub(crate) use program::OWN_NODES;
-pub use program::{ProgramInfo, list_programs, release_programs};
+pub use program::{DirectSound, ProgramInfo, ProgramOutput, list_programs, release_programs};
 
 /// Longest that dropping a [`Capture`] waits for the source to close, so that it can be opened again right away.
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(300);
@@ -118,9 +118,10 @@ pub struct CaptureSpec {
 }
 
 /// How a capture is doing.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum CaptureStatus {
     /// Not running yet, and nothing has failed so far.
+    #[default]
     Opening,
     Running,
     /// The source is not there. It is looked for every second.
@@ -143,7 +144,7 @@ pub struct CaptureInfo {
     pub packet: u32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CaptureState {
     pub status: CaptureStatus,
     /// While it is running.
@@ -155,25 +156,15 @@ pub struct CaptureState {
     pub silent: bool,
     /// Gaps in what came in since it was opened, as far as the host tells (xruns).
     pub xruns: u32,
+    /// Of a program: where else it is heard.
+    pub direct: DirectSound,
 }
 
 /// What the supervisor shares with the [`Capture`].
+#[derive(Default)]
 struct Shared {
     state: Mutex<CaptureState>,
     readers: Mutex<BTreeMap<RouteId, InputReader>>,
-}
-
-impl Default for Shared {
-    fn default() -> Self {
-        let state = CaptureState {
-            status: CaptureStatus::Opening,
-            info: None,
-            problems: BTreeMap::new(),
-            silent: false,
-            xruns: 0,
-        };
-        Self { state: Mutex::new(state), readers: Mutex::default() }
-    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -274,6 +265,11 @@ trait Source: 'static {
     /// Whether another source is meant by now than the one that is open.
     fn moved(&mut self) -> bool {
         false
+    }
+
+    /// What was last found out about where else the source is heard. This only reads it.
+    fn direct_sound(&self) -> DirectSound {
+        DirectSound::default()
     }
 }
 
@@ -415,6 +411,7 @@ impl<S: Source> Worker<S> {
                         problems: problems(&self.routes, up.info.channels),
                         silent: now.duration_since(up.sound) >= SILENCE,
                         xruns: up.lines.pulse.xruns.load(Ordering::Relaxed),
+                        direct: self.source.direct_sound(),
                     };
                     *lock(&self.shared.state) = state;
                 }
@@ -461,8 +458,7 @@ impl<S: Source> Worker<S> {
 
     /// Not running, and why.
     fn set_status(&self, status: CaptureStatus) {
-        *lock(&self.shared.state) =
-            CaptureState { status, info: None, problems: BTreeMap::new(), silent: false, xruns: 0 };
+        *lock(&self.shared.state) = CaptureState { status, ..CaptureState::default() };
     }
 }
 

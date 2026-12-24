@@ -3,14 +3,19 @@
 
 use std::collections::BTreeMap;
 
-use jq_backend::session::InputState;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, ElementId, TestSupportExt};
+use jq_backend::session::{DirectSound, InputState};
 use jq_core::{InputPatch, InputSource, InputStatus};
 
 use crate::audio_setup::known_name;
 use crate::errors::detail_text;
 use crate::format::device_name;
 use crate::i18n::t;
-use crate::widgets::Status;
+use crate::widgets::{Status, status_line};
+
+/// Whether programs can be taken over on this system.
+pub const TAKES_OVER: bool = cfg!(target_os = "linux");
 
 /// How an input patched to `patch` is doing, with what it is `on` where that says more: not of one that is missing or
 /// failed, whose reason names it. A program that plays nothing is no warning: it may be started only with its cue.
@@ -29,6 +34,7 @@ pub fn state_text(patch: &InputPatch, state: &InputState, on: Vec<String>) -> (S
             (Status::Off, format!("{} · {}", t!("device.running"), t!("input.no_signal")))
         }
         InputStatus::Silent => (Status::Warning, t!("inputs.silent")),
+        InputStatus::Muted => (Status::Warning, t!("inputs.muted")),
     };
     let mut parts = vec![text];
     parts.extend(on);
@@ -37,6 +43,30 @@ pub fn state_text(patch: &InputPatch, state: &InputState, on: Vec<String>) -> (S
         parts.push(t!("inputs.dropouts", count = state.xruns));
     }
     (if drops { Status::Warning } else { status }, parts.join(" · "))
+}
+
+/// Whether a program is also heard past its capture, and what helps. On the output of the show that is a warning; on
+/// another one it may be meant so. `can_take_over`: this system can take programs over.
+fn direct_text(patch: &InputPatch, state: &InputState, can_take_over: bool) -> Option<(Status, String)> {
+    let is_copy = matches!(patch.source, InputSource::Program { take_over: false, .. });
+    Some(match state.direct.as_ref()? {
+        DirectSound::Doubled if is_copy && can_take_over => (Status::Warning, t!("inputs.doubled_copy")),
+        DirectSound::Doubled => (Status::Warning, t!("inputs.doubled")),
+        DirectSound::Elsewhere(outputs) => {
+            (Status::Off, t!("inputs.direct", count = outputs.len(), outputs = outputs.join(", ")))
+        }
+    })
+}
+
+/// The line below the state of an input that says where its program is also heard, if it is.
+pub fn direct_line(
+    id: impl Into<ElementId>,
+    patch: &InputPatch,
+    state: &InputState,
+    can_take_over: bool,
+) -> Option<AnyElement> {
+    let (status, said) = direct_text(patch, state, can_take_over)?;
+    Some(status_line(id, status, said).test_support().into_any_element())
 }
 
 /// The device an input runs on, as it is open: name, sample rate and channels.
@@ -87,6 +117,28 @@ pub fn is_mono(patch: &InputPatch) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_a_program_is_also_heard_is_said_with_what_helps() {
+        let said = |take_over, direct, can_take_over| {
+            let patch = InputPatch::new(InputSource::Program { name: "player.exe".into(), take_over });
+            direct_text(&patch, &InputState { direct, ..InputState::default() }, can_take_over)
+        };
+        assert_eq!(said(false, None, true), None);
+        let doubled = || Some(DirectSound::Doubled);
+        let elsewhere = Some((Status::Warning, t!("inputs.doubled")));
+        assert_eq!(said(false, doubled(), false), elsewhere);
+        assert_eq!(said(true, doubled(), true), elsewhere, "one that could not be taken over");
+        assert_eq!(said(false, doubled(), true), Some((Status::Warning, t!("inputs.doubled_copy"))));
+        let on = |names: &[&str]| {
+            let names = names.iter().map(|&name| name.to_owned()).collect();
+            said(false, Some(DirectSound::Elsewhere(names)), false).unwrap()
+        };
+        let (status, text) = on(&["Speakers"]);
+        assert!(status == Status::Off && text.contains("Speakers") && text.contains("that output"), "{text}");
+        let text = on(&["Headset", "Speakers"]).1;
+        assert!(text.contains("Headset, Speakers") && text.contains("those outputs"), "{text}");
+    }
 
     #[test]
     fn a_patch_is_named_by_device_and_channels() {

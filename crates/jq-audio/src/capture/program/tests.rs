@@ -81,8 +81,9 @@ fn programs_are_listed_once_and_those_that_play_first() {
         ],
         &[],
     );
-    let playing = |pid| Session { pid, playing: true };
-    let idle = |pid| Session { pid, playing: false };
+    let session = |pid, playing| Session { pid, playing, silent: false, output: 0 };
+    let playing = |pid| session(pid, true);
+    let idle = |pid| session(pid, false);
     let sessions = [
         idle(0),
         playing(OWN),
@@ -109,6 +110,29 @@ fn programs_are_listed_once_and_those_that_play_first() {
     );
 }
 
+/// All that the captured process has started is in the capture, so its sessions count, and no others.
+#[test]
+fn the_sessions_captured_are_those_of_the_process_and_what_it_has_started() {
+    let running = processes(
+        &[
+            process(10, 2, "browser.exe"),
+            process(11, 10, "helper.exe"),
+            process(12, 11, "browser.exe"),
+            process(20, 2, "browser.exe"),
+        ],
+        &[],
+    );
+    let session = |pid, output| Session { pid, playing: true, silent: pid == 12, output };
+    let sessions = [session(2, 0), session(20, 1), session(12, 2), session(10, 3), session(99, 4)];
+    let of = |pid| -> Vec<_> {
+        let streams = running.streams_of(pid, &sessions);
+        streams.iter().map(|stream| (stream.output.unwrap(), stream.silent)).collect()
+    };
+    assert_eq!(of(10), [(2, true), (3, false)]);
+    assert_eq!(of(11), [(2, true)]);
+    assert_eq!(of(99), [], "it has ended");
+}
+
 /// The system, as far as a source sees it.
 #[derive(Default)]
 struct World {
@@ -118,6 +142,8 @@ struct World {
     refuses: bool,
     /// The process being captured, and where its sound goes.
     captured: Option<(u32, Feed)>,
+    /// Where somebody writes where else that is heard.
+    found: Option<Found>,
 }
 
 #[derive(Clone, Default)]
@@ -156,9 +182,18 @@ impl Drop for FakeStream {
     }
 }
 
+struct FakeLookout(Fake);
+
+impl Drop for FakeLookout {
+    fn drop(&mut self) {
+        self.0.world().found = None;
+    }
+}
+
 impl System for Fake {
     type Process = u32;
     type Stream = FakeStream;
+    type Lookout = FakeLookout;
 
     fn processes(&self) -> Result<Processes, AudioError> {
         let mut world = self.world();
@@ -187,6 +222,11 @@ impl System for Fake {
         }
         world.captured = Some((pid, feed));
         Ok(FakeStream(self.clone()))
+    }
+
+    fn look_out(&self, _pid: u32, found: Found) -> FakeLookout {
+        assert!(self.world().found.replace(found).is_none(), "looked for twice");
+        FakeLookout(self.clone())
     }
 }
 
@@ -248,6 +288,29 @@ fn a_program_is_followed_over_its_end() {
     let listed = fake.world().listed;
     bench.after(CHECK_INTERVAL);
     assert_eq!(fake.world().listed, listed, "looked for each second");
+}
+
+/// It is part of the capture's state, and starts from nothing with another process.
+#[test]
+fn where_else_a_program_is_heard_is_told_with_its_capture() {
+    let fake = Fake::default();
+    fake.run(20, "player.exe");
+    let mut bench = bench(&fake);
+    fake.deliver(0.1);
+    bench.after(CHECK_INTERVAL);
+    assert_eq!(bench.state().direct, DirectSound::default());
+    let output = ProgramOutput { name: "Speakers".into(), id: "wasapi:a".into(), is_default: false };
+    let sound = DirectSound { outputs: vec![output], muted: false };
+    fake.world().found.as_ref().unwrap().set(sound.clone());
+    bench.after(CHECK_INTERVAL);
+    assert_eq!(bench.state().direct, sound);
+    fake.run(30, "player.exe");
+    fake.end(20);
+    bench.after(CHECK_INTERVAL);
+    fake.deliver(0.1);
+    bench.after(CHECK_INTERVAL);
+    assert_eq!((fake.captured(), bench.state().direct), (Some(30), DirectSound::default()));
+    assert!(fake.world().found.is_some());
 }
 
 #[test]

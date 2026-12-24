@@ -7,10 +7,12 @@
 //! the properties of their streams, so a stream is asked before its client. Where the executable is one that runs other
 //! programs ([`RUNNERS`]), the name the program gives itself counts.
 //!
-//! The links tell which nodes a stream plays on.
+//! The links tell which nodes a stream plays on, and so whether a program is heard past its capture
+//! ([`Graph::direct_sound`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::direct::{DirectSound, ProgramOutput, Stream, direct_sound};
 use super::{OWN_NODES, ProgramInfo, is_same};
 use crate::AudioError;
 
@@ -59,6 +61,8 @@ pub(super) struct Own {
 struct Node {
     props: Props,
     running: bool,
+    /// Muted or at 0.
+    silent: bool,
 }
 
 struct Port {
@@ -78,6 +82,13 @@ pub(super) struct Graph {
     targets: Option<BTreeMap<u32, Target>>,
     /// Counts the session managers that have come.
     managers: u32,
+    /// The name of the default output's node.
+    default_sink: Option<String>,
+}
+
+/// Whether a node of the media class `class` is an output of the system.
+pub(super) fn is_sink(class: &str) -> bool {
+    matches!(class.strip_suffix("/Virtual").unwrap_or(class), "Audio/Sink" | "Audio/Duplex")
 }
 
 fn is_on(props: &Props, key: &str) -> bool {
@@ -121,6 +132,7 @@ impl Graph {
             links: BTreeMap::new(),
             targets: None,
             managers: 0,
+            default_sink: None,
         }
     }
 
@@ -140,6 +152,18 @@ impl Graph {
         }
     }
 
+    /// Whether a node is muted or at 0.
+    pub(super) fn node_silent(&mut self, id: u32, silent: bool) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.silent = silent;
+        }
+    }
+
+    /// The name of the default output's node, by the session manager.
+    pub(super) fn default_sink(&mut self, name: Option<String>) {
+        self.default_sink = name;
+    }
+
     pub(super) fn port(&mut self, id: u32, props: Props) {
         if let Some(node) = number(&props, "node.id") {
             self.ports.insert(id, Port { node, props });
@@ -155,6 +179,7 @@ impl Graph {
     /// A session manager has come, which will tell the targets it knows, or has gone, and they with it.
     pub(super) fn manager(&mut self, there: bool) {
         self.targets = there.then(BTreeMap::new);
+        self.default_sink = None;
         self.managers += u32::from(there);
     }
 
@@ -218,6 +243,39 @@ impl Graph {
     /// The streams the program `name` plays.
     pub(super) fn streams_of(&self, name: &str) -> BTreeSet<u32> {
         self.playing().filter(|(_, _, of)| is_same(of, name)).map(|(id, ..)| id).collect()
+    }
+
+    /// Where the program `name` is heard past its capture: on the outputs its streams are linked to. The nodes that
+    /// programs are taken over with are none.
+    pub(super) fn direct_sound(&self, name: &str) -> DirectSound {
+        let mut streams = Vec::new();
+        for id in self.streams_of(name) {
+            let Some(node) = self.nodes.get(&id) else { continue };
+            let sinks: BTreeSet<u32> = (self.links.values())
+                .filter(|&&(from, to)| from == id && self.output(to).is_some())
+                .map(|&(_, to)| to)
+                .collect();
+            let stream = |output| Stream { playing: node.running, silent: node.silent, output };
+            if sinks.is_empty() {
+                streams.push(stream(None));
+            }
+            streams.extend(sinks.into_iter().map(|sink| stream(Some(sink))));
+        }
+        direct_sound(&streams, |sink| self.output(sink))
+    }
+
+    /// The output of the system a node is, if it is one, and whether it is muted or at 0.
+    fn output(&self, id: u32) -> Option<(ProgramOutput, bool)> {
+        let node =
+            self.nodes.get(&id).filter(|node| text(&node.props, "media.class").is_some_and(is_sink))?;
+        let name = text(&node.props, "node.name").filter(|name| !name.starts_with(OWN_NODES))?;
+        let output = ProgramOutput {
+            name: text(&node.props, "node.description").unwrap_or(name).to_owned(),
+            // As cpal names it, with its host.
+            id: format!("pipewire:{name}"),
+            is_default: self.default_sink.as_deref() == Some(name),
+        };
+        Some((output, node.silent))
     }
 
     /// What the program `name` calls itself, if it runs: it plays something, is a client, or is among `processes`, the

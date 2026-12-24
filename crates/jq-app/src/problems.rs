@@ -92,6 +92,7 @@ pub fn input_problem_text(problem: &InputProblem) -> String {
         InputProblem::NotFound(reason) => t!("input.not_found", reason = detail_text(reason)),
         InputProblem::Failed(reason) => detail_text(reason),
         InputProblem::Silent => t!("input.silent"),
+        InputProblem::Muted => t!("input.muted"),
         InputProblem::NoSignal => t!("input.no_signal"),
     }
 }

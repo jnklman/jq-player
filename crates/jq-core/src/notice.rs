@@ -148,6 +148,11 @@ pub enum Notice {
     InputBack {
         input: String,
     },
+    /// A running cue plays a program that also plays directly on the output of the show.
+    InputDoubled {
+        /// The input's name in the show.
+        input: String,
+    },
     FadingNoEffect {
         cue: CueName,
         ignores: FadingIgnores,

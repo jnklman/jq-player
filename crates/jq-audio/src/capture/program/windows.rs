@@ -5,6 +5,9 @@
 //!
 //! The documentation asks for a newer version than is needed: Windows 10 from 2004 on has it. So it is tried, and the
 //! version only tells what to say if that fails.
+//!
+//! Where else the program is heard is looked up on a thread beside the capture ([`Lookout`]), as walking all outputs and
+//! their sessions takes a while.
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::PathBuf;
@@ -15,6 +18,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use windows::Wdk::System::SystemServices::RtlGetVersion;
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{ERROR_TIMEOUT, FILETIME, HANDLE, WAIT_TIMEOUT};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
@@ -22,9 +26,10 @@ use windows::Win32::Media::Audio::{
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
     AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
     ActivateAudioInterfaceAsync, AudioSessionStateActive, AudioSessionStateExpired, DEVICE_STATE_ACTIVE,
-    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient, IAudioSessionControl2,
-    IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    Endpoints::IAudioEndpointVolume, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioCaptureClient, IAudioClient, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
+    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX,
     eRender,
 };
@@ -33,7 +38,8 @@ use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
 use windows::Win32::System::Com::{
-    BLOB, CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    BLOB, CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    STGM_READ,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -46,6 +52,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PWSTR, Ref, implement};
 
+use super::direct::{DirectSound, Found, ProgramOutput, direct_sound};
 use super::processes::{Process, Processes, Session};
 use super::{Feed, ProgramInfo, System, is_same};
 use crate::{AudioError, com, realtime};
@@ -57,6 +64,11 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 /// What the system keeps for a late capture thread, in units of 100 ns. It costs no delay.
 const KEPT: i64 = 1_000_000;
 const CHANNELS: usize = 2;
+
+/// How often it is looked up where else a program is heard.
+const LOOK: Duration = Duration::from_millis(1_500);
+/// A volume (0 to 1) from which on down nothing is heard, below -80 dB.
+const INAUDIBLE: f32 = 0.000_1;
 
 /// The mark of a stream that the system has ended, see [`crate::failure_code`].
 const INVALIDATED: u8 = 2;
@@ -201,44 +213,108 @@ pub(super) fn list() -> Result<Option<Vec<ProgramInfo>>, AudioError> {
     if !is_supported() {
         return Ok(None);
     }
-    let sessions = sessions().map_err(refused)?;
+    let (sessions, _) = sessions().map_err(refused)?;
     let title = |pid| title(&path(&open_process(pid)?)?);
     Ok(Some(processes()?.programs(&sessions, title)))
 }
 
-/// The audio streams of all processes, on all outputs.
-fn sessions() -> windows::core::Result<Vec<Session>> {
-    let mut found = Vec::new();
-    // SAFETY: COM is initialized on this thread, as `list` does; the indices are below the counts.
+/// The audio streams of all processes, and the outputs they are on.
+fn sessions() -> windows::core::Result<(Vec<Session>, Vec<IMMDevice>)> {
+    let (mut found, mut devices) = (Vec::new(), Vec::new());
+    // SAFETY: COM is initialized on this thread, as the callers see to; the indices are below the counts.
     unsafe {
         let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let outputs = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
         for index in 0..outputs.GetCount()? {
             // (An output may go away meanwhile, and a session.)
             if let Ok(output) = outputs.Item(index) {
-                let _ = sessions_on(&output, &mut found);
+                let _ = sessions_on(&output, devices.len(), &mut found);
+                devices.push(output);
             }
         }
     }
-    Ok(found)
+    Ok((found, devices))
 }
 
-fn sessions_on(output: &IMMDevice, found: &mut Vec<Session>) -> windows::core::Result<()> {
+/// `index`: what the sessions name the output by.
+fn sessions_on(output: &IMMDevice, index: usize, found: &mut Vec<Session>) -> windows::core::Result<()> {
     // SAFETY: as in `sessions`, which calls this.
     unsafe {
         let manager: IAudioSessionManager2 = output.Activate(CLSCTX_ALL, None)?;
         let sessions = manager.GetSessionEnumerator()?;
-        for index in 0..sessions.GetCount()? {
-            let Ok(session) = sessions.GetSession(index) else { continue };
+        for at in 0..sessions.GetCount()? {
+            let Ok(session) = sessions.GetSession(at) else { continue };
             let Ok(session) = session.cast::<IAudioSessionControl2>() else { continue };
             if let (Ok(pid), Ok(state)) = (session.GetProcessId(), session.GetState())
                 && state != AudioSessionStateExpired
             {
-                found.push(Session { pid, playing: state == AudioSessionStateActive });
+                let playing = state == AudioSessionStateActive;
+                // (What does not tell its volume counts as heard.)
+                let silent = session.cast::<ISimpleAudioVolume>().is_ok_and(|volume| {
+                    is_silent(volume.GetMute().map(|mute| mute.as_bool()), volume.GetMasterVolume())
+                });
+                found.push(Session { pid, playing, silent, output: index });
             }
         }
     }
     Ok(())
+}
+
+/// Whether nothing is heard at a mute and a volume, as far as they are told.
+fn is_silent(mute: windows::core::Result<bool>, volume: windows::core::Result<f32>) -> bool {
+    mute.unwrap_or(false) || volume.is_ok_and(|volume| volume <= INAUDIBLE)
+}
+
+// ---- Where else a program is heard ----
+
+/// An output with whether it is muted or at 0. Only reads.
+fn output(device: &IMMDevice) -> windows::core::Result<(ProgramOutput, bool)> {
+    // SAFETY: COM is initialized on this thread, as for `sessions`, which the device is from; the id is a text of COM's,
+    // read before it is freed, once.
+    unsafe {
+        let id = device.GetId()?;
+        let text = id.to_string();
+        CoTaskMemFree(Some(id.0.cast_const().cast()));
+        // As cpal names it, with its host.
+        let id = format!("wasapi:{}", text.unwrap_or_default());
+        let name = device.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)?.to_string();
+        let silent = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).is_ok_and(|volume| {
+            is_silent(volume.GetMute().map(|mute| mute.as_bool()), volume.GetMasterVolumeLevelScalar())
+        });
+        Ok((ProgramOutput { name, id, is_default: false }, silent))
+    }
+}
+
+/// Where the process `pid` and those it has started are heard. COM has to be initialized.
+fn look(pid: u32) -> Result<DirectSound, AudioError> {
+    let (sessions, devices) = sessions().map_err(refused)?;
+    let streams = processes()?.streams_of(pid, &sessions);
+    Ok(direct_sound(&streams, |index| output(devices.get(index)?).ok()))
+}
+
+/// Looks every [`LOOK`] where a program is heard, on a thread of its own. Dropping it ends that without waiting: a
+/// system that is slow to answer delays neither the capture nor its end.
+pub(super) struct Lookout {
+    _end: mpsc::Sender<()>,
+}
+
+impl Lookout {
+    fn new(pid: u32, found: Found) -> Self {
+        let (end, ended) = mpsc::channel::<()>();
+        // (Without the thread nothing is known, which warns of nothing.)
+        let _ = std::thread::Builder::new().name("jq-program-outputs".into()).spawn(move || {
+            let Ok(_apartment) = Apartment::enter() else { return };
+            loop {
+                if let Ok(sound) = look(pid) {
+                    found.set(sound);
+                }
+                if ended.recv_timeout(LOOK) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    return;
+                }
+            }
+        });
+        Self { _end: end }
+    }
 }
 
 // ---- Capture ----
@@ -555,6 +631,7 @@ pub(super) struct Held {
 impl System for Windows {
     type Process = Held;
     type Stream = Stream;
+    type Lookout = Lookout;
 
     fn processes(&self) -> Result<Processes, AudioError> {
         processes()
@@ -583,6 +660,10 @@ impl System for Windows {
     fn capture(&self, pid: u32, sample_rate: u32, feed: Feed) -> Result<Stream, AudioError> {
         com::ready();
         Stream::open(pid, sample_rate, feed)
+    }
+
+    fn look_out(&self, pid: u32, found: Found) -> Lookout {
+        Lookout::new(pid, found)
     }
 }
 

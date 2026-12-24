@@ -134,8 +134,8 @@ fn is_source(media_class: &str) -> bool {
     matches!(kind, "Audio/Source" | "Audio/Duplex")
 }
 
-/// `{"name":"alsa_output.…"}` → the name.
-fn node_name(value: &str) -> Option<String> {
+/// The name in the value of a default node's metadata: `{"name":"alsa_output.…"}`.
+pub fn node_name(value: &str) -> Option<String> {
     let rest = value.split_once("\"name\"")?.1.trim_start().strip_prefix(':')?.trim_start();
     let name = rest.strip_prefix('"')?.split('"').next()?;
     (!name.is_empty()).then(|| name.to_string())

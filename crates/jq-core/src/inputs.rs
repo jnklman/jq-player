@@ -15,7 +15,7 @@
 //! connected to it. It goes to another input only once the engine has given back all that was connected, so nothing of
 //! the old input, neither its sound nor its reports, is taken for the new one's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -66,6 +66,8 @@ pub enum InputStatus {
     Failed(Detail),
     /// It runs, but for a while nothing but digital silence has come in.
     Silent,
+    /// The same of a program, as that is muted or at 0 in the system's volume mixer.
+    Muted,
 }
 
 /// Why an input is not heard.
@@ -81,6 +83,8 @@ pub enum InputProblem {
     Failed(Detail),
     /// Muted, not plugged in or turned down ([`InputStatus::Silent`]).
     Silent,
+    /// The program is muted or at 0 in the system's volume mixer ([`InputStatus::Muted`]).
+    Muted,
     /// It should run, but nothing comes from it.
     NoSignal,
 }
@@ -248,6 +252,23 @@ struct Played {
     now: Option<(Option<InputProblem>, Instant)>,
     /// Told once that it is silent: that comes and goes with a mute key.
     told_silent: bool,
+    /// Told once that its program is muted, which says more.
+    told_muted: bool,
+    /// Told once that it is heard twice: that comes and goes with each pause of the program.
+    told_doubled: bool,
+}
+
+impl Played {
+    /// Notes that the operator is told of `problem`.
+    fn tell(&mut self, problem: &Option<InputProblem>) {
+        self.told_silent |= is_quiet(problem);
+        self.told_muted |= *problem == Some(InputProblem::Muted);
+    }
+}
+
+/// Whether all is well but for the level.
+fn is_quiet(problem: &Option<InputProblem>) -> bool {
+    matches!(problem, Some(InputProblem::Silent | InputProblem::Muted))
 }
 
 /// Whether the operator would be told the same but for the details.
@@ -264,6 +285,8 @@ pub(crate) struct Inputs {
     /// Those of the show's cues ([`Show::used_inputs`]).
     used: Vec<String>,
     status: HashMap<String, InputStatus>,
+    /// Programs that also play directly on the output of the show.
+    doubled: HashSet<String>,
     played: Vec<Played>,
 }
 
@@ -275,6 +298,7 @@ impl Inputs {
             tried: None,
             used: Vec::new(),
             status: HashMap::new(),
+            doubled: HashSet::new(),
             played: Vec::new(),
         }
     }
@@ -292,6 +316,7 @@ impl Inputs {
     pub(crate) fn carry_over(&mut self, next: &mut Self) {
         next.tried = self.tried.take();
         next.status = std::mem::take(&mut self.status);
+        next.doubled = std::mem::take(&mut self.doubled);
     }
 
     /// What the inputs are on this computer, or are tried as.
@@ -323,8 +348,10 @@ impl Inputs {
         for input in self.main.sync(&wanted, patches, engine) {
             // What was told of the source before.
             self.status.remove(&input);
+            self.doubled.remove(&input);
         }
         self.status.retain(|input, _| wanted.contains(&input.as_str()));
+        self.doubled.retain(|input| wanted.contains(&input.as_str()));
         if let Some(preview) = preview {
             self.preview.sync(previewed.as_slice(), patches, preview);
         }
@@ -396,6 +423,14 @@ impl Inputs {
         true
     }
 
+    pub(crate) fn set_doubled(&mut self, input: &str, doubled: bool) {
+        if !doubled {
+            self.doubled.remove(input);
+        } else if self.has(input) && !self.doubled.contains(input) {
+            self.doubled.insert(input.to_owned());
+        }
+    }
+
     /// What is wrong with an input that is played, whether or not the show still has it, as far as the settings and the
     /// devices tell.
     fn device_problem(&self, input: &str, settings: &InputPatches) -> Option<InputProblem> {
@@ -407,6 +442,7 @@ impl Inputs {
             InputStatus::NotFound(error) => Some(InputProblem::NotFound(error.clone())),
             InputStatus::Failed(error) => Some(InputProblem::Failed(error.clone())),
             InputStatus::Silent => Some(InputProblem::Silent),
+            InputStatus::Muted => Some(InputProblem::Muted),
         }
     }
 
@@ -449,11 +485,13 @@ impl Inputs {
                 told_at: None,
                 now: None,
                 told_silent: false,
+                told_muted: false,
+                told_doubled: false,
             });
             self.played.len() - 1
         });
         let played = &mut self.played[index];
-        played.told_silent |= problem == Some(InputProblem::Silent);
+        played.tell(&problem);
         played.told_at = problem.is_some().then_some(now).or(played.told_at);
         (played.told, played.now) = (problem, None);
     }
@@ -492,10 +530,13 @@ impl Inputs {
             if now.saturating_duration_since(since) < TELL_AFTER || soon {
                 continue;
             }
-            let silent = problem == Some(InputProblem::Silent);
-            let known = (silent && played.told_silent)
-                || (problem.is_none() && played.told == Some(InputProblem::Silent));
-            played.told_silent |= silent;
+            let known = match &problem {
+                None => is_quiet(&played.told),
+                Some(InputProblem::Silent) => played.told_silent,
+                Some(InputProblem::Muted) => played.told_muted,
+                Some(_) => false,
+            };
+            played.tell(&problem);
             (played.told, played.now) = (problem.clone(), None);
             if !known {
                 played.told_at = Some(now);
@@ -504,5 +545,19 @@ impl Inputs {
         }
         self.played = all;
         news
+    }
+
+    /// Which of the inputs of the running cues (`playing`) are heard twice, and that was not told yet since a cue plays
+    /// them.
+    pub(crate) fn newly_doubled(&mut self, playing: &[&str]) -> Vec<String> {
+        let mut found = Vec::new();
+        for played in &mut self.played {
+            let input = played.input.as_str();
+            if !played.told_doubled && self.doubled.contains(input) && playing.contains(&input) {
+                played.told_doubled = true;
+                found.push(played.input.clone());
+            }
+        }
+        found
     }
 }

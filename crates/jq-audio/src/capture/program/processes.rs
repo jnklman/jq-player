@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use super::direct::Stream;
 use super::{ProgramInfo, is_same};
 use crate::AudioError;
 
@@ -23,6 +24,10 @@ pub(super) struct Process {
 pub(super) struct Session {
     pub(super) pid: u32,
     pub(super) playing: bool,
+    /// Muted or at 0 in the volume mixer.
+    pub(super) silent: bool,
+    /// The output it is on, by its place in the list of those.
+    pub(super) output: usize,
 }
 
 /// All processes at one moment.
@@ -75,6 +80,16 @@ impl Processes {
             return Err(AudioError::ProgramParent(found.name.clone()));
         }
         Ok(Some(found.pid))
+    }
+
+    /// Those of `sessions` that are captured with the process `captured`: its own, and of all it has started.
+    pub(super) fn streams_of(&self, captured: u32, sessions: &[Session]) -> Vec<Stream<usize>> {
+        let is_of = |pid: u32| {
+            let process = self.by_pid.get(&pid);
+            process.is_some_and(|of| pid == captured || self.ancestors(of).any(|above| above.pid == captured))
+        };
+        let captured = sessions.iter().filter(|session| is_of(session.pid));
+        captured.map(|s| Stream { playing: s.playing, silent: s.silent, output: Some(s.output) }).collect()
     }
 
     /// The programs that `sessions` are of, each once, those that play first. `title`: what the program of a process

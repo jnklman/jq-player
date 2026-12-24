@@ -207,6 +207,39 @@ fn real_program_is_listed_while_it_plays() {
     assert!(own.is_some_and(|program| program.playing), "{own:?}");
 }
 
+/// The copy plays on the default output, which is told by the id and the name it has among this program's outputs.
+/// Whether it is heard there is up to the system's settings, which are only read.
+#[test]
+#[ignore = "with the real system"]
+fn real_program_is_heard_on_the_output_it_plays_on() {
+    let mut player = Player::new("jq-test-direct");
+    player.start("play");
+    std::thread::sleep(Duration::from_millis(1_500));
+    com::ready();
+    let _apartment = Apartment::enter().unwrap();
+    let (sessions, devices) = sessions().unwrap();
+    println!("{} sessions on {} outputs", sessions.len(), devices.len());
+    let pid = player.child.as_ref().unwrap().id();
+    let streams = processes().unwrap().streams_of(pid, &sessions);
+    assert!(streams.len() == 1 && streams[0].playing, "{streams:?}");
+    let (on, silent) = output(&devices[streams[0].output.unwrap()]).unwrap();
+    println!("muted: {}, output muted: {silent}", streams[0].silent);
+    let listed = crate::list_devices(Some("WASAPI")).unwrap();
+    assert!(listed.iter().any(|device| device.id == on.id && device.name == on.name), "as in the settings");
+    let start = Instant::now();
+    let rounds = 20;
+    let sounds: Vec<DirectSound> = (0..rounds).map(|_| look(pid).unwrap()).collect();
+    println!("looked up in {:?}", start.elapsed() / rounds);
+    let expected: Vec<ProgramOutput> = (!silent && !streams[0].silent).then_some(on).into_iter().collect();
+    assert!(sounds.iter().all(|s| s.outputs == expected && s.muted == streams[0].silent));
+    // The same by way of a capture.
+    let source = CaptureSource::Program { name: player.name(), take_over: false };
+    let capture = Capture::open(CaptureSpec { source, sample_rate: 48_000 }, [(0, Channels::STEREO)]);
+    until(&capture, "found", |s| runs(s) && s.direct == sounds[0]);
+    player.end();
+    until(&capture, "ended", |s| s.direct == DirectSound::default());
+}
+
 /// Everything is given back: as many handles and threads after many captures as after a few.
 #[test]
 #[ignore = "with the real system"]

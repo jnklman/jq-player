@@ -9,6 +9,10 @@
 //! A program is taken over (`InputSource::Program::take_over`) as a whole or not at all: if one of its inputs says so,
 //! the others play the same capture.
 //!
+//! A captured program that is also heard past its capture is told as [`DirectSound`]: twice if that is on the show's own
+//! output. An output of ASIO cannot be told to be the same hardware as one of the system's, so there it is another one,
+//! as is that of the preview, which the hall does not hear.
+//!
 //! Nothing here waits: opening, too, happens on the capture's own thread.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use jq_audio::{
     AudioError, Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels,
-    InputDevice, InputDeviceInfo, OutputSpec, ProgramInfo, RouteId,
+    InputDevice, InputDeviceInfo, OutputInfo, OutputSpec, ProgramInfo, ProgramOutput, RouteId,
 };
 use jq_core::{InputEngine, InputPatches, InputSource, InputStatus, LocalSettings, Runner};
 use jq_engine::InputReader;
@@ -108,6 +112,17 @@ pub struct InputState {
     pub device: Option<CaptureInfo>,
     /// Dropouts since the device was opened, as far as the host tells.
     pub xruns: u32,
+    /// Where a program is also heard at the moment, if it is.
+    pub direct: Option<DirectSound>,
+}
+
+/// Where a captured program is heard past its capture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DirectSound {
+    /// On the show's output, so what cues play of it is heard twice. Maybe on others too.
+    Doubled,
+    /// On these outputs (their names).
+    Elsewhere(Vec<String>),
 }
 
 /// Input id → its state, of the inputs in use and those tried.
@@ -254,9 +269,10 @@ impl Captures {
         self.lines.values().map(|line| &line.patched)
     }
 
-    /// Brings the devices in line with the routes of `runner`, whose engines run at `rate`. For every tick: with
-    /// nothing new it only compares the routes' ids and looks for readers.
-    pub fn sync(&mut self, runner: &mut Runner, rate: u32, now: Instant) -> Synced {
+    /// Brings the devices in line with the routes of `runner`, whose engines run at the rate of `output`, where
+    /// the show plays. For every tick: with nothing new it only compares the routes' ids and looks for readers.
+    pub fn sync(&mut self, runner: &mut Runner, output: &OutputInfo, now: Instant) -> Synced {
+        let rate = output.sample_rate;
         if self.rate != rate {
             // At another rate the devices are opened anew, as they run at the engine's if they can.
             self.close_where(|_| true);
@@ -271,7 +287,7 @@ impl Captures {
             self.serve();
         }
         self.hand_in(runner, now);
-        if look { self.report(runner) } else { Synced::default() }
+        if look { self.report(runner, output) } else { Synced::default() }
     }
 
     /// Takes the runner's routes over; whether there were changes.
@@ -397,7 +413,7 @@ impl Captures {
     }
 
     /// Tells the runner how the inputs are doing; it knows itself what is news.
-    fn report(&mut self, runner: &mut Runner) -> Synced {
+    fn report(&mut self, runner: &mut Runner, output: &OutputInfo) -> Synced {
         let mut synced = Synced::default();
         let captures: Vec<(&CaptureSource, CaptureState)> =
             self.open.iter().map(|open| (&open.source, open.capture.state())).collect();
@@ -411,9 +427,11 @@ impl Captures {
                 self.names.insert(key, info.device.clone());
                 synced.names = true;
             }
-            let state =
-                capture.map(|state| state_of(*id, state, &line.patched, &self.names)).unwrap_or_default();
+            let state = capture
+                .map(|state| state_of(*id, state, &line.patched, &self.names, output))
+                .unwrap_or_default();
             if line.engine == InputEngine::Main {
+                runner.set_input_doubled(&line.input, state.direct == Some(DirectSound::Doubled));
                 synced.problems |= runner.set_input_status(&line.input, state.status.clone());
                 states.insert(line.input.clone(), state);
             } else {
@@ -470,11 +488,14 @@ fn state_of(
     capture: &CaptureState,
     source: &InputSource,
     names: &BTreeMap<String, String>,
+    output: &OutputInfo,
 ) -> InputState {
     let known = || source.name_key().and_then(|key| names.get(&key)).cloned();
     let status = match &capture.status {
         _ if capture.problems.contains_key(&id) => InputStatus::Failed(capture.problems[&id].clone()),
         CaptureStatus::Opening => InputStatus::Opening,
+        // (Once it plays again it is not muted, whenever that is found out.)
+        CaptureStatus::Running if capture.silent && capture.direct.muted => InputStatus::Muted,
         CaptureStatus::Running if capture.silent => InputStatus::Silent,
         CaptureStatus::Running => InputStatus::Running,
         CaptureStatus::NotFound(Detail::AudioInputNotFound { name }) => {
@@ -492,7 +513,17 @@ fn state_of(
         CaptureStatus::NotFound(why) => InputStatus::NotFound(why.clone()),
         CaptureStatus::Failed(why) => InputStatus::Failed(why.clone()),
     };
-    InputState { status, device: capture.info.clone(), xruns: capture.xruns }
+    let direct = direct_sound(&capture.direct.outputs, output);
+    InputState { status, device: capture.info.clone(), xruns: capture.xruns, direct }
+}
+
+/// What it means that a captured program is heard on the outputs `heard_on` while the show plays on `output`.
+fn direct_sound(heard_on: &[ProgramOutput], output: &OutputInfo) -> Option<DirectSound> {
+    if heard_on.iter().any(|on| output.is_on(on)) {
+        return Some(DirectSound::Doubled);
+    }
+    let names: Vec<String> = heard_on.iter().map(|on| on.name.clone()).collect();
+    (!names.is_empty()).then_some(DirectSound::Elsewhere(names))
 }
 
 #[cfg(test)]

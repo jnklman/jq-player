@@ -50,7 +50,7 @@ use checks::*;
 #[cfg(test)]
 pub(crate) use inputs::tests::FakeInputs;
 use inputs::{Captures, needs_asio_inputs, wanted_sources};
-pub use inputs::{InputDevices, InputOpener, InputState, InputStates, OpenInput, SystemInputs};
+pub use inputs::{DirectSound, InputDevices, InputOpener, InputState, InputStates, OpenInput, SystemInputs};
 use problems::*;
 pub use problems::{CueProblem, Problem};
 
@@ -1039,7 +1039,7 @@ impl Session {
     /// Has the devices follow what the runner needs of the live inputs. For every tick, after the runner's. Returns true
     /// if the show view changed.
     pub fn input_tick(&mut self, now: Instant, notices: &mut Vec<Notice>) -> bool {
-        let synced = self.captures.sync(&mut self.runner, self.output.info().sample_rate, now);
+        let synced = self.captures.sync(&mut self.runner, self.output.info(), now);
         if synced.names {
             self.remember_input_names();
         }

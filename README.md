@@ -118,6 +118,10 @@ in English and German.
   later, Linux with PipeWire). It is a copy: the program is still heard on its own output, and its own volume and mute
   apply. A program is offered once it has opened an audio output, and picked up again whenever it is restarted. If it runs
   several times, Windows gives the instance that has run the longest, Linux all of them together.
+- jQ Player warns if a captured program also plays directly on the audio output and so is **heard twice**, and names any
+  other output it is heard on. What helps is to give the program an output of its own in the system and to mute that
+  output; muting the program silences the input as well. jQ Player does not change these settings itself. With ASIO it
+  cannot tell whether an output is the same hardware, and only names it.
 - On Linux a program can also be **taken over** (Settings › "Input routing"): while the input is open, the program is heard
   only through jQ Player. Afterwards it plays on its own output again; should jQ Player crash, on the system's default
   output. This applies to all inputs of the program.
