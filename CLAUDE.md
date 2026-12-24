@@ -223,7 +223,8 @@
   (audio thread rules). Packet sizes are measured, never believed. **ASIO** has one driver for outputs and captures
   (`asio.rs`): any change of its buffers stops the output, so a capture only joins one opened with
   `OutputSpec::asio_inputs`, and captures leave the driver before the first output opens and before the last closes
-  (cpal keeps a closed stream's buffers; one with more channels would read past them). Whatever loads, opens or closes a
+  (cpal keeps a closed stream's buffers; one with more channels would read past them). **ALSA** captures leave as well
+  (`Captures::leave_devices`), as on some cards all streams share rate and buffer size. Whatever loads, opens or closes a
   driver holds the `Gate`. Never open an input in a test: `capture/tests.rs` has a source of its own, and
   `cargo run -p jq-audio --example capture_default` is for trying a real one by hand.
   **Programs** (`capture/program.rs`): a program goes by its executable's name in any case (`capture_of` gives all inputs of

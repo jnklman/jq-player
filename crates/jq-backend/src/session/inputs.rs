@@ -37,6 +37,8 @@ const GRACE: Duration = Duration::from_secs(2);
 const LOOK: Duration = Duration::from_millis(50);
 /// Until a route gets another reader after the runner refused one.
 const REFUSED: Duration = Duration::from_millis(100);
+/// How long the output waits for inputs to leave its card. (It takes a few milliseconds.)
+const LEAVING: Duration = Duration::from_millis(500);
 
 /// The way to the system's audio inputs ([`SystemInputs`]); tests have another, so none of them opens a microphone.
 pub trait InputOpener: Send + Sync {
@@ -150,6 +152,14 @@ fn capture_of(source: &InputSource) -> (CaptureSource, Channels) {
 fn is_asio(source: &CaptureSource) -> bool {
     match source {
         CaptureSource::Device(device) => device.is_asio(),
+        CaptureSource::Program { .. } => false,
+    }
+}
+
+fn is_alsa(source: &CaptureSource) -> bool {
+    match source {
+        CaptureSource::Device(InputDevice { host: Some(host), .. }) => host == "ALSA",
+        CaptureSource::Device(_) => jq_audio::default_host_name() == "ALSA",
         CaptureSource::Program { .. } => false,
     }
 }
@@ -444,10 +454,16 @@ impl Captures {
         synced
     }
 
-    /// Before the output is opened again: captures leave its ASIO driver, or it would find them in its way. They are
-    /// opened again with the next [`Captures::sync`].
-    pub fn leave_asio(&mut self) {
-        self.close_where(|open| is_asio(&open.source));
+    /// Before the output is opened again: captures leave its ASIO driver or its card by ALSA, or it would find them in
+    /// its way (some cards keep the rate and the buffer size of whatever runs on them). They are opened again with the
+    /// next [`Captures::sync`].
+    pub fn leave_devices(&mut self) {
+        self.close_where(|open| is_asio(&open.source) || is_alsa(&open.source));
+        // (For ASIO the output waits itself.)
+        let until = Instant::now() + LEAVING;
+        for (_, closed) in self.closing.iter().filter(|(source, _)| is_alsa(source)) {
+            let _ = closed.recv_timeout(until.saturating_duration_since(Instant::now()));
+        }
     }
 
     fn close_where(&mut self, which: impl Fn(&Open) -> bool) {

@@ -777,3 +777,34 @@ fn patches_are_checked_before_they_are_set() {
     set(program("player.exe")).unwrap();
     set(device("a", &[2, 1])).unwrap();
 }
+
+#[test]
+fn inputs_leave_the_card_before_the_output_is_opened_again() {
+    let mut rig = Rig::new("inputs-leave", &["mic", "line"]);
+    let on = |host: &str| {
+        let channels = vec![1];
+        InputPatch::new(InputSource::Device {
+            host: Some(host.into()),
+            device: Some("desk".into()),
+            channels,
+        })
+    };
+    rig.patch([("mic".to_owned(), on("ALSA")), ("line".to_owned(), on("PulseAudio"))]);
+    rig.tick(100);
+    rig.inputs.wait_for_open(2);
+    let opened = rig.inputs.count();
+    rig.captures.leave_devices();
+    // Without waiting: the output is opened next.
+    let closed: Vec<bool> =
+        (0..opened).map(|i| rig.inputs.capture(i).lock().unwrap().closed.is_some()).collect();
+    let is_alsa = |i: usize| {
+        let world = rig.inputs.capture(i);
+        let world = world.lock().unwrap();
+        matches!(&world.spec.source, CaptureSource::Device(device) if device.host.as_deref() == Some("ALSA"))
+    };
+    let expected: Vec<bool> = (0..opened).map(is_alsa).collect();
+    assert_eq!(closed, expected);
+    assert!(expected.contains(&true) && expected.contains(&false));
+    rig.tick(100);
+    rig.inputs.wait_for_open(2);
+}

@@ -839,6 +839,7 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
         return Err(AudioError::UnsupportedFormat(format!("{format:?}")));
     }
     let max_channels = capacity(&host, &device);
+    let is_alsa = host.id().name() == "ALSA";
     let config = StreamConfig {
         channels: spec.channels.unwrap_or_else(|| {
             stream_channels(&host, &device, default.channels(), spec.min_channels, max_channels)
@@ -848,10 +849,12 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
             // The JACK server sets the size for all clients; cpal refuses
             // any other, which would leave the show without a device.
             Some(_) if host.id().name() == "JACK" => BufferSize::Default,
+            frames if is_alsa => BufferSize::Fixed(possible_frames(
+                frames.unwrap_or(DEFAULT_BUFFER_FRAMES),
+                default.buffer_size(),
+            )),
             Some(frames) => BufferSize::Fixed(frames),
-            None if matches!(host.id().name(), "ALSA" | "PulseAudio") => {
-                BufferSize::Fixed(DEFAULT_BUFFER_FRAMES)
-            }
+            None if host.id().name() == "PulseAudio" => BufferSize::Fixed(DEFAULT_BUFFER_FRAMES),
             None => BufferSize::Default,
         },
     };
@@ -883,6 +886,15 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
         HeldDevice { output: Some(device_info(&device, max_channels)), input: None }
     };
     Ok(Prepared { device, config, format, info, listing, id })
+}
+
+/// The nearest to `frames` that the device can do now. On some cards (USB interfaces) all streams have the same size, so
+/// one that an input already runs at is the only one, and any other would leave the show without its output.
+fn possible_frames(frames: u32, supported: &SupportedBufferSize) -> u32 {
+    match *supported {
+        SupportedBufferSize::Range { min, max } if min <= max => frames.clamp(min, max),
+        _ => frames,
+    }
 }
 
 /// To be held from before an output's device is looked for until it runs: with a capture's driver loaded, neither would
@@ -1311,6 +1323,18 @@ mod tests {
         stream_error(&cpal::ErrorKind::BackendError.into(), &pulse, &shared);
         assert_eq!(pulse.failure.load(Ordering::Relaxed), 0);
         assert_eq!(shared.errors.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_buffer_is_one_the_device_can_do_now() {
+        let range = |min, max| SupportedBufferSize::Range { min, max };
+        assert_eq!(possible_frames(1024, &range(16, 4096)), 1024);
+        assert_eq!(possible_frames(8192, &range(16, 4096)), 4096);
+        // An input runs on the card.
+        assert_eq!(possible_frames(1024, &range(480, 480)), 480);
+        assert_eq!(possible_frames(128, &range(480, 480)), 480);
+        assert_eq!(possible_frames(256, &range(2, 1)), 256);
+        assert_eq!(possible_frames(256, &SupportedBufferSize::Unknown), 256);
     }
 
     #[test]

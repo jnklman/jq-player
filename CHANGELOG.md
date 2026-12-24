@@ -124,6 +124,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- On Linux with ALSA, a buffer size the audio device cannot do no longer leaves the show without its output: the nearest
+  one it can do is used.
 - A volume cue changed to "Fade to level" starts at 0 dB instead of without a level, which was silence.
 - In show mode, a right click beside the cues (below them or on the header) no longer opens the menu of the selected
   cue.

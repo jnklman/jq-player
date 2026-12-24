@@ -2775,7 +2775,7 @@ impl Session {
     fn reopen_audio(&mut self, notices: &mut Vec<Notice>) {
         let playhead = self.runner.playhead_cue();
         let asio_inputs = self.needs_asio_inputs(&self.settings);
-        self.captures.leave_asio();
+        self.captures.leave_devices();
         if asio_inputs {
             // The driver gets its inputs only while no output runs on it.
             self.runner.set_preview_engine(None);
