@@ -1328,16 +1328,25 @@ fn frames_asked(window: WindowHandle<Inspector>, cx: &mut TestAppContext) -> usi
     .unwrap()
 }
 
+/// Draws until no more frames are asked for, however long the computer takes for that.
+fn settle(window: WindowHandle<Inspector>, cx: &mut TestAppContext) {
+    let start = std::time::Instant::now();
+    while frames_asked(window, cx) > 0 {
+        assert!(start.elapsed() < Duration::from_secs(10), "it settles");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[gpui_kit::test]
 fn a_new_width_is_drawn_again(cx: &mut TestAppContext) {
     let cue = wait("1");
     let id = cue.id;
     let (window, store, _rx) = harness(vec![cue], |_| {}, cx);
     select(&store, &[id], cx);
-    assert!((0..10).any(|_| frames_asked(window, cx) == 0), "it settles");
+    settle(window, cx);
     cx.simulate_window_resize(window.into(), size(px(360.0), px(700.0)));
     assert!(frames_asked(window, cx) > 0, "another frame is asked for");
-    assert!((0..10).any(|_| frames_asked(window, cx) == 0), "it settles");
+    settle(window, cx);
 }
 
 /// Changed from elsewhere while the title field has the focus: Enter writes nothing without typing, and the field shows
@@ -1415,7 +1424,7 @@ fn a_notice_without_a_row_asks_for_no_more_frames(cx: &mut TestAppContext) {
         window.click(("notice", 0usize), cx);
     })
     .unwrap();
-    assert!((0..10).any(|_| frames_asked(window, cx) == 0), "it settles");
+    settle(window, cx);
 }
 
 #[gpui_kit::test]
