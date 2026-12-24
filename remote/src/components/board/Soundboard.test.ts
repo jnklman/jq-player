@@ -1,14 +1,14 @@
 import { fireEvent, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ButtonPage, SoundboardButton } from '../../lib/api';
+import type { ButtonPage, Cue, SoundboardButton } from '../../lib/api';
 import { HOLDING_INTERVAL } from '../../lib/holds.svelte';
 import { setFollows, soundboard } from '../../lib/soundboard.svelte';
 import { ui } from '../../lib/store.svelte';
 import { remote } from '../../remote.svelte';
 import RemoteApp from '../../RemoteApp.svelte';
 import { backend } from '../../test/backend';
-import { active, runtime, sound, view } from '../../test/fixtures';
+import { active, live, runtime, sound, view } from '../../test/fixtures';
 import { renderUi } from '../../test/render';
 import { asControl, loadShow, settle } from '../../test/store';
 import Soundboard from './Soundboard.svelte';
@@ -37,7 +37,7 @@ function pages(): ButtonPage[] {
   ];
 }
 
-async function load(state = runtime(), cues = [sound('listed', { title: 'Rain' })]) {
+async function load(state = runtime(), cues: Cue[] = [sound('listed', { title: 'Rain' })]) {
   const own = (id: string, title: string) => sound(id, { title });
   const board = [
     { id: 'p1', cues: [own('bell', 'Bell'), own('horn', 'Horn')] },
@@ -59,6 +59,17 @@ describe('Soundboard', () => {
     await load();
   });
   afterEach(() => vi.useRealTimers());
+
+  it('shows the time of a live cue until it is stopped, and first of all that it has no signal', async () => {
+    const cues = [live('listed', { title: 'Host' })];
+    const playing = active('listed', { elapsed: 5, remaining: null });
+    await load(runtime({ active: [playing] }), cues);
+    await renderUi(Soundboard);
+    expect(button(/^Host/)).toHaveAccessibleName('Host, 5.0 s');
+    await backend.state(runtime({ active: [{ ...playing, dry: true }] }));
+    expect(button(/^Host/)).toHaveAccessibleName('Host, No signal');
+    expect(screen.getByText('No signal').parentElement).toHaveClass('text-stop-soft');
+  });
 
   it('holds each button as long as its own finger is down', async () => {
     await renderUi(Soundboard);

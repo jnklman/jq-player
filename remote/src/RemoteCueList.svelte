@@ -171,7 +171,7 @@
             <span
               class={[
                 'min-w-0 truncate font-mono',
-                status.bad && 'text-stop-soft',
+                (status.bad || status.dry) && 'text-stop-soft',
                 status.warn && 'font-semibold text-fade',
               ]}
             >
@@ -182,7 +182,13 @@
               <span
                 class={[
                   'line-clamp-2 max-w-1/2 shrink-0 font-semibold wrap-break-word',
-                  status.paused ? 'text-pause-soft' : status.fadingOut ? 'text-fade' : 'text-primary',
+                  status.paused
+                    ? 'text-pause-soft'
+                    : status.fadingOut
+                      ? 'text-fade'
+                      : status.dry
+                        ? 'text-stop-soft'
+                        : 'text-primary',
                 ]}
               >
                 <Numbers text={status.info} />

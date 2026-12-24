@@ -1,7 +1,7 @@
 // What the cue list shows of a cue besides its fields: the status column
 // (running time, countdowns, duration, target) and chain arrows.
 
-import type { Cue } from './api';
+import type { ActiveState, Cue } from './api';
 import { controlStatus, isControl } from './control';
 import { isPlaceholder, loopLabel, passLabel } from './cue';
 import { effectiveWhen, followBadge } from './follow';
@@ -33,6 +33,8 @@ export interface CueStatus {
   vamp?: boolean;
   /** Cannot play as set (no file, no target). */
   bad?: boolean;
+  /** A live cue that is not heard (a group: one in it): `info` says so. */
+  dry?: boolean;
   /** Close to the end (`settings.end_warning`), or fading out. */
   warn?: boolean;
   /** The progress bar shows copying, not playback. */
@@ -69,28 +71,42 @@ function fadingOut(cue: Cue): boolean {
   return live.length > 0 && live.every(fadingOut);
 }
 
+/** A live cue that lasts until it is stopped: it has no time left and nothing to go through. */
+export function isOpenEnded(cue: Cue | undefined, active: ActiveState): boolean {
+  return cue?.type === 'live' && active.remaining === null;
+}
+
+/** Whether something in a group is live but not heard. */
+function dryInside(cue: Cue): boolean {
+  return cue.type === 'group' ? cue.cues.some(dryInside) : !!activeFor(cue.id)?.dry;
+}
+
 function runningStatus(cue: Cue): CueStatus | undefined {
   const active = activeFor(cue.id);
   if (active) {
     const [elapsed, remaining] = fmtRunning(active.elapsed, active.remaining);
+    const open = isOpenEnded(cue, active);
     return {
-      text: `${elapsed} / −${remaining}`,
+      text: open ? elapsed : `${elapsed} / −${remaining}`,
       info: active.paused
         ? t('status.paused')
         : active.fading_out
           ? t(active.fading_out === 'stop' ? 'status.fading_out' : 'status.next_item')
-          : active.loop_gap
-            ? t('status.loop_gap', { time: fmtSecs(active.loop_gap.remaining) })
-            : active.loading
-              ? t('status.loading')
-              : active.item
-                ? `${active.item.index + 1}/${active.item.count}`
-                : active.pass
-                  ? passLabel(active.pass)
-                  : active.looping
-                    ? loopLabel(cue)
-                    : undefined,
-      progress: active.loop_gap?.progress ?? active.progress,
+          : active.dry
+            ? t('status.no_signal')
+            : active.loop_gap
+              ? t('status.loop_gap', { time: fmtSecs(active.loop_gap.remaining) })
+              : active.loading
+                ? t('status.loading')
+                : active.item
+                  ? `${active.item.index + 1}/${active.item.count}`
+                  : active.pass
+                    ? passLabel(active.pass)
+                    : active.looping
+                      ? loopLabel(cue)
+                      : undefined,
+      progress: open ? undefined : (active.loop_gap?.progress ?? active.progress),
+      dry: active.dry,
       // On its way out, that is what counts.
       silent: !!active.loop_gap && !active.fading_out,
       vamp: active.looping && !active.fading_out,
@@ -156,6 +172,7 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
       if (live && fadingOut(cue)) {
         return { text: t('status.running'), info: t('status.fading_out'), warn: true, fadingOut: true };
       }
+      if (live && dryInside(cue)) return { text: t('status.running'), info: t('status.no_signal'), dry: true };
       if (live && isRunning(cue)) return { text: t('status.running'), info: mode };
       return { text: t('status.cues', { count: cue.cues.length }), info: mode, bad: info?.missing };
     }

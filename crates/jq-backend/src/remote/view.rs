@@ -531,6 +531,8 @@ struct Active {
     paused: bool,
     loading: bool,
     fading_out: Option<jq_core::FadeOut>,
+    /// A live cue that should be heard, but its input is not.
+    dry: bool,
 }
 
 #[derive(Serialize)]
@@ -642,6 +644,8 @@ impl Active {
             paused: active.paused,
             loading: active.loading,
             fading_out: active.fading_out,
+            // A paused one is silent anyway.
+            dry: !active.paused && active.live.is_some_and(|live| live.dry),
         }
     }
 }

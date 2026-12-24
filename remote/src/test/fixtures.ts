@@ -210,6 +210,7 @@ export function active(
     paused: false,
     loading: false,
     fading_out: null,
+    dry: false,
     ...extra,
   };
 }

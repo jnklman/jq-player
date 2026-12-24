@@ -16,7 +16,7 @@ import {
 } from './api';
 import { type Cells, moved } from './board';
 import { typeLabel } from './control';
-import { cueStatus } from './cueStatus';
+import { type CueStatus, cueStatus, isOpenEnded } from './cueStatus';
 import { fmtRunning, fmtTime } from './format';
 import { t, type TextKey } from './i18n/index.svelte';
 import {
@@ -185,7 +185,7 @@ export interface ButtonLook {
   lit: boolean;
   /** 0…1. */
   progress: number | null;
-  /** Cannot play as set. */
+  /** Cannot play as set, or runs without being heard (no signal). */
   bad: boolean;
   warning: boolean;
 }
@@ -214,9 +214,12 @@ function actionLook(button: SoundboardButton, action: BoardAction): ButtonLook {
   return { ...base, title: button.label || name, status: button.label ? name : '', color, bad, warning: false };
 }
 
-function runningText(cue: Cue, status: { text: string; info?: string }): string {
+function runningText(cue: Cue, status: CueStatus): string {
+  // That comes first: a button has room for one thing.
+  if (status.dry) return t('status.no_signal');
   const active = activeFor(cue.id);
-  const text = active ? `−${fmtRunning(active.elapsed, active.remaining)[1]}` : status.text;
+  const text =
+    active && !isOpenEnded(cue, active) ? `−${fmtRunning(active.elapsed, active.remaining)[1]}` : status.text;
   return status.info ? `${text} · ${status.info}` : text;
 }
 
@@ -243,7 +246,7 @@ export function lookOf(button: SoundboardButton): ButtonLook {
     mark,
     lit: live && !status.paused && !queued,
     progress: live || status.copying ? (status.progress ?? null) : null,
-    bad: !!status.bad,
+    bad: !!(status.bad || status.dry),
     warning: ui.view?.cue_info[cue.id]?.warning ?? false,
   };
 }

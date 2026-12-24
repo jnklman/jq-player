@@ -4,7 +4,7 @@ import { screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 
 import { backend } from '../../test/backend';
-import { active, runtime, sound, view } from '../../test/fixtures';
+import { active, live, runtime, sound, view } from '../../test/fixtures';
 import { renderUi } from '../../test/render';
 import { asControl, loadShow } from '../../test/store';
 import ActiveCues from './ActiveCues.svelte';
@@ -49,6 +49,33 @@ describe('RunningRow', () => {
     await renderUi(RunningRow, { running: { ...fading, fading_out: 'next_item' } });
     expect(screen.getByText(/Next item/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Fade out cue/ })).toBeEnabled();
+  });
+
+  it('shows only the time so far of a live cue until it is stopped, and that it has no signal', async () => {
+    const cues = [live('mic', { number: '1' }), live('timed', { number: '2', duration: 60 })];
+    await loadShow(view(cues), runtime());
+    asControl();
+    const playing = active('mic', { elapsed: 5, remaining: null, dry: true });
+    const first = await renderUi(RunningRow, { running: playing });
+    expect(first.container).toHaveTextContent('5.0 s');
+    expect(first.container).not.toHaveTextContent('−∞');
+    expect(first.container.querySelector('.bg-progress')).toBeNull();
+    expect(screen.queryByRole('group')).toBeNull();
+    expect(screen.getByText('No signal')).toHaveClass('text-stop-soft');
+    expect(screen.getByRole('button', { name: 'Stop cue 1' })).toBeEnabled();
+    first.unmount();
+
+    // Fading out it has a time left, but still nothing to jump in.
+    const second = await renderUi(RunningRow, {
+      running: { ...playing, dry: false, remaining: 2, fading_out: 'stop' as const },
+    });
+    expect(second.container).toHaveTextContent('−2.0 s');
+    expect(screen.queryByRole('group')).toBeNull();
+    expect(screen.queryByText('No signal')).toBeNull();
+    second.unmount();
+
+    await renderUi(RunningRow, { running: active('timed') });
+    expect(screen.getByRole('group')).toBeInTheDocument();
   });
 
   it('does not take a double tap on "Fade" for a change of mind', async () => {

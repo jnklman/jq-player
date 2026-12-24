@@ -247,6 +247,17 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
     );
 }
 
+/// Only that a live cue is not heard goes out, not why.
+#[test]
+fn a_live_cue_that_is_not_heard_is_dry_unless_it_is_paused() {
+    let dry = |live: Option<jq_core::LiveState>, paused| {
+        Active::of(&ActiveState { live, paused, ..ActiveState::default() }).dry
+    };
+    let live = |dry| Some(jq_core::LiveState { dry });
+    assert!(dry(live(true), false));
+    assert!(!dry(live(true), true) && !dry(live(false), false) && !dry(None, false));
+}
+
 /// What a volume cue has saved but does not fade, as in a file edited by hand, does not go out.
 #[test]
 fn a_volume_cue_comes_with_what_it_fades() {
@@ -281,7 +292,7 @@ fn a_device_gets_these_fields_of_the_state_and_no_others() {
         "playhead playhead_armed go_rejected any_paused
         active[].cue active[].elapsed active[].remaining active[].progress active[].level_db active[].pan
         active[].rate active[].transpose active[].looping active[].has_next active[].paused active[].loading
-        active[].fading_out
+        active[].fading_out active[].dry
         active[].item.index active[].item.count active[].pass.pass active[].pass.count active[].pass.vamp
         active[].loop_gap.remaining active[].loop_gap.progress
         waiting[].cue waiting[].remaining waiting[].paused waiting[].root

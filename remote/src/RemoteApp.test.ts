@@ -9,7 +9,7 @@ import { remote } from './remote.svelte';
 import RemoteApp from './RemoteApp.svelte';
 import RemoteCueList from './RemoteCueList.svelte';
 import { backend } from './test/backend';
-import { active, chord, info, runtime, scene, sound, view } from './test/fixtures';
+import { active, chord, info, live, runtime, scene, sound, view } from './test/fixtures';
 import { renderUi } from './test/render';
 import { loadShow, settle } from './test/store';
 
@@ -130,6 +130,19 @@ describe('RemoteCueList', () => {
     await user.click(screen.getByRole('button', { name: 'GO from here' }));
     expect(backend.actions.at(-1), 'playhead and GO as one').toEqual({ action: 'go_cue', cue: 'b' });
     expect(rows[1]).toHaveAttribute('aria-selected', 'false');
+  });
+});
+
+describe('live cues', () => {
+  it('say in the list that they have no signal, and cannot be previewed on the device', async () => {
+    const running = active('mic', { elapsed: 5, remaining: null, dry: true });
+    await loadShow(view([live('mic', { number: '1' })]), runtime({ active: [running] }));
+    as('view', { preview: true });
+    const { user } = await renderUi(RemoteCueList);
+    expect(screen.getByRole('option')).toHaveTextContent('5.0 s');
+    expect(screen.getByText('No signal')).toBeInTheDocument();
+    await user.click(screen.getByRole('option'));
+    expect(screen.queryByRole('button', { name: 'Preview' })).not.toBeInTheDocument();
   });
 });
 

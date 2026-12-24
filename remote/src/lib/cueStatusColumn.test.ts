@@ -106,6 +106,30 @@ describe('a running cue', () => {
   });
 });
 
+describe('a running live cue', () => {
+  const mic = live('mic');
+  const at = (state: Partial<RuntimeState['active'][number]>) => {
+    ui.runtime = runtime({ active: [active('mic', { remaining: null, ...state })] });
+    return cueStatus(mic);
+  };
+
+  it('shows only its time so far until it is stopped', () => {
+    showing([mic]);
+    expect(at({})).toMatchObject({ text: '10.0 s', progress: undefined, info: undefined, dry: false, warn: false });
+    expect(at({ remaining: 50 })).toMatchObject({ text: '10.0 s / −50.0 s', progress: 1 / 6 });
+  });
+
+  it('says that it has no signal, also on the group it is in', () => {
+    const g = group('g', [mic, sound('s')]);
+    showing([g]);
+    expect(at({ dry: true })).toMatchObject({ text: '10.0 s', info: 'No signal', dry: true });
+    expect(cueStatus(g)).toMatchObject({ text: 'running', info: 'No signal', dry: true });
+    expect(at({ dry: true, fading_out: 'stop', remaining: 2 }).info).toBe('Fading out');
+    expect(at({ dry: false }).dry).toBe(false);
+    expect(cueStatus(g).dry).toBeUndefined();
+  });
+});
+
 describe('a resting cue', () => {
   it('shows nothing without a show', () => {
     expect(cueStatus(sound('s'))).toEqual({ text: '' });

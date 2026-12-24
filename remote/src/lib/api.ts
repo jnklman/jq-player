@@ -871,6 +871,8 @@ export interface ActiveState {
   /** A fade-out under way that ends the cue ('stop') or only the playlist's item ('next_item'), over when `remaining`
    * is; not the cue's own fade-out at its end. */
   fading_out: 'stop' | 'next_item' | null;
+  /** A live cue that should be heard, but its input is not: missing, silent or without a signal. */
+  dry: boolean;
 }
 
 /** A playlist item: `index` its position in the playing order (0-based, counted anew each pass). */

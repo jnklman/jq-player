@@ -6,6 +6,7 @@
   import { type ActiveState, api } from '../../lib/api';
   import { panLabel } from '../../lib/control';
   import { loopLabel, passLabel, vampSpans } from '../../lib/cue';
+  import { isOpenEnded } from '../../lib/cueStatus';
   import { fmtDb, fmtRunning, fmtTime, meterPercent, nearEnd } from '../../lib/format';
   import { fmtNumber, t } from '../../lib/i18n/index.svelte';
   import { rateLabel, transposeLabel } from '../../lib/speed';
@@ -23,6 +24,9 @@
   const cue = $derived(cueById(running.cue));
   const name = $derived(cue && cueName(cue));
   const warn = $derived(!!running.fading_out || nearEnd(running.remaining, ui.view?.settings.end_warning ?? 10));
+  const open = $derived(isOpenEnded(cue, running));
+  // Also while it fades out, when it does have a time left, there is nothing to jump in.
+  const jumps = $derived(!open && !(cue?.type === 'live' && cue.duration === null));
   const times = $derived(fmtRunning(running.elapsed, running.remaining));
   // In the silence between two loop passes the bar fills with the silence instead of standing at the end.
   const gap = $derived(running.loop_gap);
@@ -53,6 +57,7 @@
   <div class="flex items-center gap-2.5">
     <CueNumber cue={running.cue} />
     <span class="min-w-0 grow truncate font-semibold">{cue?.title}</span>
+    {#if running.dry}<Badge variant="outline" class="text-stop-soft">{t('status.no_signal')}</Badge>{/if}
     {#if running.item}
       <Badge variant="outline" class="text-primary">
         <Numbers text={t('active.item', { index: running.item.index + 1, count: running.item.count })} />
@@ -83,40 +88,42 @@
   <!-- The same columns and gap as the level and pan below, so that the bars line up; 14 fits "−59.9 s". -->
   <div class="flex items-center gap-2.5">
     <span class="min-w-13 shrink-0 font-mono text-[13px]">{times[0]}</span>
-    <span class="{bar} relative grow">
+    {#if !open}
+      <span class="{bar} relative grow">
+        <span
+          class={[
+            'block h-full w-full origin-left',
+            running.paused
+              ? 'bg-pause'
+              : running.fading_out
+                ? 'bg-fade'
+                : gap
+                  ? 'bg-vamp-soft/50'
+                  : running.looping
+                    ? 'bg-vamp'
+                    : warn
+                      ? 'bg-fade'
+                      : 'bg-progress',
+          ]}
+          style:transform="scaleX({gap?.progress ?? running.progress})"
+        ></span>
+        {#each vampSpans(cue, ui.view?.cue_info[running.cue]) as span, i (i)}
+          <span
+            class="absolute inset-y-0 bg-vamp-soft/35"
+            style:left="{span.left * 100}%"
+            style:width="{span.width * 100}%"
+          ></span>
+        {/each}
+      </span>
       <span
         class={[
-          'block h-full w-full origin-left',
-          running.paused
-            ? 'bg-pause'
-            : running.fading_out
-              ? 'bg-fade'
-              : gap
-                ? 'bg-vamp-soft/50'
-                : running.looping
-                  ? 'bg-vamp'
-                  : warn
-                    ? 'bg-fade'
-                    : 'bg-progress',
+          'min-w-14 shrink-0 text-right font-mono text-[13px]',
+          warn ? 'font-semibold text-fade' : 'text-muted-foreground',
         ]}
-        style:transform="scaleX({gap?.progress ?? running.progress})"
-      ></span>
-      {#each vampSpans(cue, ui.view?.cue_info[running.cue]) as span, i (i)}
-        <span
-          class="absolute inset-y-0 bg-vamp-soft/35"
-          style:left="{span.left * 100}%"
-          style:width="{span.width * 100}%"
-        ></span>
-      {/each}
-    </span>
-    <span
-      class={[
-        'min-w-14 shrink-0 text-right font-mono text-[13px]',
-        warn ? 'font-semibold text-fade' : 'text-muted-foreground',
-      ]}
-    >
-      −{times[1]}
-    </span>
+      >
+        −{times[1]}
+      </span>
+    {/if}
   </div>
   <div class="flex items-center gap-2.5">
     <span class="w-13 shrink-0 text-[11px] text-muted-foreground">{fmtDb(running.level_db)}</span>
@@ -130,35 +137,37 @@
     <span class="w-14 shrink-0 text-right text-[11px] text-muted-foreground">{panLabel(pan)}</span>
   </div>
   <div class="flex flex-wrap items-center gap-1.5">
-    <span class="flex" role="group" aria-label={t('active.jump_group')}>
-      <Tooltip
-        tip={t('active.jump_back_tip', { secs: back })}
-        class={buttonVariants({ class: [jumpBtn, 'rounded-r-none'] })}
-        aria-label={t('active.jump_back_label', { number: name ?? '', secs: back })}
-        disabled={!canControl()}
-        onclick={() => api.action({ action: 'jump_back', cue: running.cue })}
-      >
-        −{back}
-      </Tooltip>
-      <Tooltip
-        tip={t('active.jump_forward_tip', { secs: forward })}
-        class={buttonVariants({ class: [jumpBtn, 'rounded-none border-x-0'] })}
-        aria-label={t('active.jump_forward_label', { number: name ?? '', secs: forward })}
-        disabled={!canControl()}
-        onclick={() => api.action({ action: 'jump_forward', cue: running.cue })}
-      >
-        +{forward}
-      </Tooltip>
-      <Tooltip
-        tip={t('active.jump_end_tip', { secs: toEnd })}
-        class={buttonVariants({ class: [jumpBtn, 'rounded-l-none'] })}
-        aria-label={t('active.jump_end_label', { number: name ?? '', secs: toEnd })}
-        disabled={!canControl()}
-        onclick={() => api.action({ action: 'jump_end', cue: running.cue })}
-      >
-        {t('active.end')}
-      </Tooltip>
-    </span>
+    {#if jumps}
+      <span class="flex" role="group" aria-label={t('active.jump_group')}>
+        <Tooltip
+          tip={t('active.jump_back_tip', { secs: back })}
+          class={buttonVariants({ class: [jumpBtn, 'rounded-r-none'] })}
+          aria-label={t('active.jump_back_label', { number: name ?? '', secs: back })}
+          disabled={!canControl()}
+          onclick={() => api.action({ action: 'jump_back', cue: running.cue })}
+        >
+          −{back}
+        </Tooltip>
+        <Tooltip
+          tip={t('active.jump_forward_tip', { secs: forward })}
+          class={buttonVariants({ class: [jumpBtn, 'rounded-none border-x-0'] })}
+          aria-label={t('active.jump_forward_label', { number: name ?? '', secs: forward })}
+          disabled={!canControl()}
+          onclick={() => api.action({ action: 'jump_forward', cue: running.cue })}
+        >
+          +{forward}
+        </Tooltip>
+        <Tooltip
+          tip={t('active.jump_end_tip', { secs: toEnd })}
+          class={buttonVariants({ class: [jumpBtn, 'rounded-l-none'] })}
+          aria-label={t('active.jump_end_label', { number: name ?? '', secs: toEnd })}
+          disabled={!canControl()}
+          onclick={() => api.action({ action: 'jump_end', cue: running.cue })}
+        >
+          {t('active.end')}
+        </Tooltip>
+      </span>
+    {/if}
     {#if running.item}
       <NextItemButton cue={running.cue} number={name} enabled={running.has_next} />
     {/if}
