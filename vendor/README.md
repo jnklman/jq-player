@@ -12,6 +12,16 @@ keeps the two in step (the release comes from cargo's cache or crates.io; line e
   upstream now has), delete the `.rej` files, record the diff, update the version here and build; the other
   GPUI crates and `gpui-kit` must agree with the new version in `Cargo.lock`.
 
+## cpal 0.18.2 (Apache-2.0, audio devices; used by `crates/jq-audio`)
+
+Kept: the manifest, licence, README (the crate's docs include it), `build.rs` and `src`. Only the PipeWire host is
+changed (`src/host/pipewire/`), so nothing on Windows:
+
+- `device.rs`: only outputs get the `node.group` that cpal gives to all its streams. The nodes of a group have one driver, so
+  opening or closing an input from another device than the output's gave the output another clock, and it was silent
+  for a buffer each time (22 ms at 1024 frames). The live inputs correct the drift between the two themselves.
+- `device.rs`, `utils.rs`: sources of the class `Audio/Source/Virtual`, as effects programs make them, are listed.
+
 ## gpui 0.3.0 (Apache-2.0, GPUI itself; used by `crates/jq-app`)
 
 Kept: the manifest, licence, README (the crate's docs include it), `build.rs` with its `resources` and `src`;

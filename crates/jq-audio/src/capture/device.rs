@@ -3,8 +3,8 @@
 //! **Packet size**, which decides over the delay, by host:
 //! - WASAPI delivers what the device's period is, 10 ms as a rule, whatever is asked for; the size only sets how much the
 //!   system keeps for a late thread. That costs no delay, so more is asked for than its default of two periods.
-//! - ASIO, JACK, PipeWire: the size belongs to the driver, the server or the graph, shared with the outputs (cpal puts
-//!   its PipeWire streams into one group, so a short input would make the output's buffers as short). It stays as it is.
+//! - ASIO, JACK, PipeWire: the size belongs to the driver, the server or the graph, shared with the outputs (on PipeWire
+//!   with those of the same device, so a short input would make their buffers as short). It stays as it is.
 //! - ALSA, PulseAudio: 10 ms are asked for. Left to it, PulseAudio sends seconds at once.
 //!
 //! **Rate**: the engine's where it is offered, else the device's; WASAPI only offers the one set in the system. An ASIO

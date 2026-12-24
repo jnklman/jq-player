@@ -1,0 +1,52 @@
+diff --git a/src/host/pipewire/device.rs b/src/host/pipewire/device.rs
+index 5d30177..398b425 100644
+--- a/src/host/pipewire/device.rs
++++ b/src/host/pipewire/device.rs
+@@ -171,9 +171,11 @@ impl Device {
+             properties.insert(*pw::keys::TARGET_OBJECT, self.object_serial.to_string());
+         }
+ 
+-        // Group input and output nodes so PipeWire schedules them in the same quantum,
+-        // preventing phase drift between simultaneous input/output streams.
+-        properties.insert("node.group", format!("cpal-{}", std::process::id()));
++        // jq-player patch: only the outputs. A group has one driver, so an input from another device
++        // changed the clock of the output's when it was opened and closed, which interrupted the output.
++        if matches!(direction, DeviceDirection::Output) {
++            properties.insert("node.group", format!("cpal-{}", std::process::id()));
++        }
+ 
+         if let BufferSize::Fixed(buffer_size) = config.buffer_size {
+             properties.insert(
+@@ -867,6 +869,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
+                         media_class,
+                         audio::SINK
+                             | audio::SOURCE
++                            // jq-player patch: virtual sources, as effects programs make them.
++                            | audio::SOURCE_VIRTUAL
+                             | audio::DUPLEX
+                             | audio::SINK_INTERNAL
+                             | audio::SOURCE_INTERNAL
+@@ -899,7 +903,9 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
+                             };
+                             let role = match media_class {
+                                 audio::SINK | audio::SINK_INTERNAL => Role::Sink,
+-                                audio::SOURCE | audio::SOURCE_INTERNAL => Role::Source,
++                                audio::SOURCE | audio::SOURCE_VIRTUAL | audio::SOURCE_INTERNAL => {
++                                    Role::Source
++                                },
+                                 audio::DUPLEX | audio::DUPLEX_INTERNAL => Role::Duplex,
+                                 audio::STREAM_OUTPUT => Role::StreamOutput,
+                                 audio::STREAM_INPUT => Role::StreamInput,
+diff --git a/src/host/pipewire/utils.rs b/src/host/pipewire/utils.rs
+index 732c6af..de13d66 100644
+--- a/src/host/pipewire/utils.rs
++++ b/src/host/pipewire/utils.rs
+@@ -34,6 +34,8 @@ pub mod default {
+ pub mod audio {
+     pub const SINK: &str = "Audio/Sink";
+     pub const SOURCE: &str = "Audio/Source";
++    /// jq-player patch
++    pub const SOURCE_VIRTUAL: &str = "Audio/Source/Virtual";
+     pub const DUPLEX: &str = "Audio/Duplex";
+     pub const STREAM_OUTPUT: &str = "Stream/Output/Audio";
+     pub const STREAM_INPUT: &str = "Stream/Input/Audio";

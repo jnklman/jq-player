@@ -58,8 +58,8 @@
   `crates/jq-app/licenses.json` (About dialog) and `THIRD_PARTY_LICENSES.md`; CI checks with `--check`. New
   dependencies must be GPLv3-compatible (no GPL-2.0-only, no proprietary or "non-commercial" licences).
 
-- **Patched crates:** `vendor/` holds copies of GPUI crates with our fixes (`[patch.crates-io]`). Mark a change there with
-  `jq-player patch`, describe it in `vendor/README.md` and record it with `node scripts/vendor-patches.mjs` (CI checks
+- **Patched crates:** `vendor/` holds copies of cpal and GPUI crates with our fixes (`[patch.crates-io]`). Mark a change there
+  with `jq-player patch`, describe it in `vendor/README.md` and record it with `node scripts/vendor-patches.mjs` (CI checks
   with `--check`); the same script upgrades a crate.
 
 - **Version:** The source is `[workspace.package] version` in `Cargo.toml` (all crates inherit it).
