@@ -1,5 +1,5 @@
-//! The tabs of the settings dialog: the audio device, the flow, operation and media files here, routing (`routing.rs`),
-//! MIDI and OSC (`ports.rs`); the fields they keep between frames, and the pieces they share.
+//! The tabs of the settings dialog: the audio device, the flow, operation and media files here, inputs (`inputs/`),
+//! routing (`routing.rs`), MIDI and OSC (`ports.rs`); the fields they keep between frames, and the pieces they share.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -13,6 +13,7 @@ use jq_core::{EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, PRELOAD_RAN
 use jq_show::FadeCurve;
 
 use super::SettingsDialog;
+use super::inputs::InputsFields;
 use super::keys_tab::KeysFields;
 use super::ports::PortFields;
 use super::remote_tab::RemoteFields;
@@ -118,6 +119,7 @@ pub struct Fields {
     /// Bytes the peak cache takes; `None` until known.
     peak_size: Option<u64>,
     clearing: bool,
+    pub(super) inputs: InputsFields,
     pub(super) routing: RoutingFields,
     pub(super) ports: PortFields,
     pub(super) keys: KeysFields,
@@ -248,6 +250,7 @@ impl Fields {
             preload,
             peak_size: None,
             clearing: false,
+            inputs: InputsFields::default(),
             routing,
             ports,
             keys,
@@ -310,6 +313,7 @@ pub fn fill(
         SettingsTab::Show => show_tab(this, panel, window, cx),
         SettingsTab::Ui => ui_tab(this, panel, cx),
         SettingsTab::Media => media_tab(this, panel, window, cx),
+        SettingsTab::Inputs => super::inputs::inputs_tab(this, panel, window, cx),
         SettingsTab::Routing => super::routing::routing_tab(this, panel, window, cx),
         SettingsTab::Keys => super::keys_tab::keys_tab(this, panel, window, cx),
         SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),
@@ -365,23 +369,38 @@ pub(super) fn with_hints(control: AnyElement, hints: impl IntoIterator<Item = An
     div().flex().flex_col().gap(space(1.5)).child(control).children(hints).into_any_element()
 }
 
-/// The state a [`status_bar`] shows.
+/// The state a [`status_dot`] shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
     Running,
+    /// Running, but not as it should.
+    Warning,
     Error,
     Off,
 }
 
-/// A status bar: a dot (green running, red failed, grey off) and the text (`text::XS`, `fg_2`) in a box on `panel_2`,
-/// bordered in `stop_line` on a failure. The dot is 8 px with a 3 px ring of its colour at 15 %.
-pub(super) fn status_bar(status: Status, content: impl IntoElement) -> AnyElement {
-    let failed = status == Status::Error;
+/// A dot in the colour of a state (green running, orange for a warning, red failed, grey off): 8 px with a 3 px ring of
+/// its colour at 15 %.
+pub(super) fn status_dot(status: Status) -> impl IntoElement {
     let dot = match status {
         Status::Running => color::GO,
+        Status::Warning => color::FADE_SOFT,
         Status::Error => color::STOP_SOFT,
         Status::Off => color::MUTED_FOREGROUND,
     };
+    div().flex_none().size(space(2.0)).rounded(radius::FULL).bg(rgb(dot)).shadow(vec![BoxShadow {
+        color: alpha(dot, 0.15),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(3.0),
+        inset: false,
+    }])
+}
+
+/// A status bar: a [`status_dot`] and the text (`text::XS`, `fg_2`) in a box on `panel_2`, bordered in `stop_line` on a
+/// failure.
+pub(super) fn status_bar(status: Status, content: impl IntoElement) -> AnyElement {
+    let failed = status == Status::Error;
     div()
         .flex()
         .flex_wrap()
@@ -395,15 +414,7 @@ pub(super) fn status_bar(status: Status, content: impl IntoElement) -> AnyElemen
         .py(space(2.5))
         .text(text::XS)
         .text_color(rgb(color::FG_2))
-        .child(div().flex_none().size(space(2.0)).rounded(radius::FULL).bg(rgb(dot)).shadow(vec![
-            BoxShadow {
-                color: alpha(dot, 0.15),
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(3.0),
-                inset: false,
-            },
-        ]))
+        .child(status_dot(status))
         .child(div().flex_1().min_w_0().child(content))
         .into_any_element()
 }

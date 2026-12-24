@@ -19,6 +19,7 @@ use crate::widgets::{Tip, TipExt, hint};
 pub enum SettingsTab {
     #[default]
     Device,
+    Inputs,
     Routing,
     Show,
     Keys,
@@ -32,7 +33,7 @@ pub enum SettingsTab {
 
 /// The tabs in the dialog's order, under the key of their group's heading.
 pub const GROUPS: [(&str, &[SettingsTab]); 4] = [
-    ("settings.group.audio", &[SettingsTab::Device, SettingsTab::Routing]),
+    ("settings.group.audio", &[SettingsTab::Device, SettingsTab::Inputs, SettingsTab::Routing]),
     ("settings.group.show", &[SettingsTab::Show, SettingsTab::Keys]),
     (
         "settings.group.remote",
@@ -51,6 +52,7 @@ impl SettingsTab {
     pub fn key(self) -> &'static str {
         match self {
             Self::Device => "device",
+            Self::Inputs => "inputs",
             Self::Routing => "routing",
             Self::Show => "show",
             Self::Keys => "keys",
@@ -71,6 +73,7 @@ impl SettingsTab {
     pub fn icon(self) -> Icon {
         match self {
             Self::Device => Icon::SpeakerHifi,
+            Self::Inputs => Icon::Microphone,
             Self::Routing => Icon::ArrowsSplit,
             Self::Show => Icon::Play,
             Self::Keys => Icon::Keyboard,
@@ -579,7 +582,7 @@ mod tests {
 
     #[test]
     fn the_arrows_go_round_all_tabs() {
-        assert_eq!(SettingsTab::all().count(), 10);
+        assert_eq!(SettingsTab::all().count(), 11);
         assert_eq!(SettingsTab::Device.step(-1), SettingsTab::Media);
         assert_eq!(SettingsTab::Routing.step(1), SettingsTab::Show);
         assert_eq!(SettingsTab::Media.step(1), SettingsTab::Device);

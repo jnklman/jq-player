@@ -2,7 +2,8 @@
 //! is sent and which tabs have a problem.
 
 use jq_backend::remote::RemoteStatus;
-use jq_core::LocalSettings;
+use jq_backend::session::{InputState, InputStates};
+use jq_core::{InputStatus, LocalSettings};
 
 use super::search::SettingsTab;
 use crate::audio_setup::{AudioSetup, preview_overlaps};
@@ -34,6 +35,7 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
             keep_alive_signal,
             keep_alive_level
         ],
+        SettingsTab::Inputs => fields![inputs],
         SettingsTab::Routing => {
             fields![routing, output_levels, preview_device, preview_channel, preview_level]
         }
@@ -70,17 +72,24 @@ pub fn changed_fields(draft: &LocalSettings, initial: &LocalSettings) -> Vec<(Se
         .collect()
 }
 
-/// The tabs with a problem to show in the tab list: a device that failed, channels that do not fit, a port that could
-/// not be opened, a web remote that does not listen although it should.
+/// The tabs with a problem to show in the tab list: a device that failed, an input in use (`inputs`) that is not there or
+/// failed, channels that do not fit, a port that could not be opened, a web remote that does not listen although it
+/// should.
 pub fn tab_problems(
     view: &View,
     draft: &LocalSettings,
     setup: &AudioSetup,
     remote: &RemoteStatus,
+    inputs: &InputStates,
 ) -> Vec<SettingsTab> {
     let mut problems = Vec::new();
     if view.audio_error.is_some() || setup.too_many_channels(draft, view) {
         problems.push(SettingsTab::Device);
+    }
+    let is_down =
+        |state: &InputState| matches!(state.status, InputStatus::NotFound(_) | InputStatus::Failed(_));
+    if inputs.values().any(is_down) {
+        problems.push(SettingsTab::Inputs);
     }
     if !setup.busses_fit(draft, view)
         || !setup.preview_fits(draft, view)
@@ -134,13 +143,16 @@ mod tests {
         let mut view = View::default();
         let draft = LocalSettings::default();
         let setup = AudioSetup::default();
-        assert!(tab_problems(&view, &draft, &setup, &RemoteStatus::default()).is_empty());
+        let mut inputs = InputStates::from([("mic".to_owned(), InputState::default())]);
+        assert!(tab_problems(&view, &draft, &setup, &RemoteStatus::default(), &inputs).is_empty());
         view.audio_error = Some("gone".into());
         view.midi.out_error = Some("busy".into());
         view.osc.text.error = Some((53535, "busy".into()));
+        let down = InputState { status: InputStatus::Failed("busy".into()), ..InputState::default() };
+        inputs.insert("line".into(), down);
         assert_eq!(
-            tab_problems(&view, &draft, &setup, &RemoteStatus::default()),
-            [SettingsTab::Device, SettingsTab::Midi, SettingsTab::Osc]
+            tab_problems(&view, &draft, &setup, &RemoteStatus::default(), &inputs),
+            [SettingsTab::Device, SettingsTab::Inputs, SettingsTab::Midi, SettingsTab::Osc]
         );
     }
 }

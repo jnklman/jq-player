@@ -4,10 +4,15 @@
 //! headings, each tab with its hits while searching, a red dot for a problem and a blue one for changes; right: the
 //! open tab, or while searching every tab with hits, showing only what was found. The footer counts the changes.
 //!
-//! The tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`, its matrix `matrix.rs`), keys (`keys_tab.rs`), MIDI
-//! and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries (`library_tab.rs`).
+//! The list of the show's inputs is edited here too: "Apply" sends it as an edit of the show, one undo step, before the
+//! settings, which stay a draft should it be refused.
+//!
+//! The tabs: audio device, flow, operation, media files (`tabs.rs`), inputs (`inputs/`), routing (`routing.rs`, its
+//! matrix `matrix.rs`), keys (`keys_tab.rs`), MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries
+//! (`library_tab.rs`).
 
 mod crosspoints;
+mod inputs;
 mod key_rules;
 mod keys_tab;
 mod library_tab;
@@ -29,7 +34,8 @@ use gpui_kit::{
     Window, div, point, px, rgb,
 };
 use jq_backend::backend::Request;
-use jq_core::{LocalSettings, OutputMatrix};
+use jq_backend::session::EditOp;
+use jq_core::{InputPatches, LocalSettings, OutputMatrix};
 
 use self::rules::{changed_fields, tab_problems, with_edits};
 pub use self::search::SettingsTab;
@@ -55,6 +61,7 @@ const HEIGHT: Pixels = px(704.0);
 struct Tried {
     matrix: Option<OutputMatrix>,
     preview_level: Option<f64>,
+    inputs: Option<InputPatches>,
 }
 
 pub struct SettingsDialog {
@@ -103,7 +110,10 @@ impl SettingsDialog {
         let mut subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             // Whatever changes the draft notifies.
-            cx.observe_self(|this, cx| this.hear(cx)),
+            cx.observe_self(|this, cx| {
+                this.hear(cx);
+                inputs::list_devices(this, cx);
+            }),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => cx.notify(),
                 // Enter leaves the field and keeps what it found.
@@ -118,6 +128,9 @@ impl SettingsDialog {
                 }
                 if this.tried.preview_level.is_some() {
                     let _ = store.backend().send(Request::HearPreviewLevel(None));
+                }
+                if this.tried.inputs.is_some() {
+                    let _ = store.backend().send(Request::HearInputs(None));
                 }
                 if store.show.as_ref().is_some_and(|show| show.view.midi.learning.is_some()) {
                     store.send(|reply| Request::MidiLearn(None, reply), cx);
@@ -150,9 +163,12 @@ impl SettingsDialog {
         dialog
     }
 
-    /// Lets the draft's matrix and preview level be heard where they differ from what was applied, and that again where
-    /// they no longer do. Not a matrix for another device that is chosen but not open yet: its channels are not those
-    /// of the one that plays.
+    /// Lets the draft's matrix, preview level and inputs be heard where they differ from what was applied, and that again
+    /// where they no longer do. Not a matrix for another device that is chosen but not open yet: its channels are not
+    /// those of the one that plays.
+    ///
+    /// The inputs also while their tab is the open one, for the meters. That opens the device of every input that is
+    /// patched, whether a cue uses it or not; the settings opened for anything else open none.
     fn hear(&mut self, cx: &App) {
         let (draft, initial) = (&self.draft, &self.initial);
         let open = (&draft.host, &draft.device) == (&initial.host, &initial.device);
@@ -172,6 +188,29 @@ impl SettingsDialog {
             self.tried.preview_level = level;
             let _ = backend.send(Request::HearPreviewLevel(level));
         }
+        let inputs = inputs::heard(self, cx);
+        if inputs != self.tried.inputs {
+            self.tried.inputs.clone_from(&inputs);
+            let _ = self.store.read(cx).backend().send(Request::HearInputs(inputs));
+        }
+    }
+
+    /// How many settings were changed, by tab.
+    fn changes(&self, cx: &App) -> Vec<(SettingsTab, usize)> {
+        let mut changes = changed_fields(&self.draft, &self.initial);
+        if inputs::list_edit(self, cx).is_some() {
+            match changes.iter_mut().find(|(tab, _)| *tab == SettingsTab::Inputs) {
+                Some((_, count)) => *count += 1,
+                None => changes.push((SettingsTab::Inputs, 1)),
+            }
+        }
+        changes
+    }
+
+    /// Whether every input has a name.
+    fn inputs_named(&self, cx: &App) -> bool {
+        inputs::list_edit(self, cx)
+            .is_none_or(|inputs| inputs.iter().all(|input| !input.name.trim().is_empty()))
     }
 
     fn query(&self, cx: &App) -> String {
@@ -186,8 +225,8 @@ impl SettingsDialog {
             .as_ref()
             .is_some_and(|show| self.setup.channels_valid(&self.draft, &show.view));
         Draft {
-            dirty: !changed_fields(&self.draft, &self.initial).is_empty(),
-            valid,
+            dirty: !self.changes(cx).is_empty(),
+            valid: valid && self.inputs_named(cx),
             locked: false,
             saving: self.saving,
             stays: true,
@@ -215,8 +254,9 @@ impl SettingsDialog {
         cx.emit(DismissEvent);
     }
 
-    /// Sends the settings; the dialog stays open, and what the backend runs then is the new baseline (and draft), so
-    /// nothing counts as changed. Refused: the refusal shows as a notice, the draft stays.
+    /// Sends the show's inputs if they were changed, then the settings; the dialog stays open, and what the backend runs
+    /// then is the new baseline (and draft), so nothing counts as changed. Refused: the refusal shows as a notice, the
+    /// draft stays.
     fn apply(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_state(cx).can_apply() {
             return;
@@ -225,14 +265,27 @@ impl SettingsDialog {
         let Some(current) = store.show.as_ref().map(|show| show.view.settings.clone()) else {
             return;
         };
-        let settings = with_edits(&current, &self.draft);
+        let list = inputs::list_edit(self, cx);
+        let settings = Box::new(with_edits(&current, &self.draft));
         let sent = self.draft.clone();
-        let answer = store.request(|reply| Request::SetSettings(Box::new(settings), reply), cx);
+        let (answer, settings) = match list {
+            Some(inputs) => {
+                let edit = Box::new(EditOp::SetInputs { inputs });
+                let left = !changed_fields(&self.draft, &self.initial).is_empty();
+                (store.request(|reply| Request::Edit(edit, reply), cx), left.then_some(settings))
+            }
+            None => (store.request(|reply| Request::SetSettings(settings, reply), cx), None),
+        };
         self.saving = true;
         cx.notify();
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
+            let mut answer = answer.await;
+            if let (Some(Ok(_)), Some(settings)) = (&answer, settings) {
+                let set = store
+                    .update(cx, |store, cx| store.request(|reply| Request::SetSettings(settings, reply), cx));
+                answer = set.await;
+            }
             // Not inside an update of the dialog: `settle` updates it, at once where the view is there already.
             let dialog = this.clone();
             let settle = move |sent: Option<LocalSettings>| {
@@ -346,13 +399,14 @@ impl SettingsDialog {
                     div().absolute().top_0().bottom_0().right(space(3.5)).flex().items_center().child(clear),
                 )
             });
-        let changed = changed_fields(&self.draft, &self.initial);
-        let problems = self
-            .store
-            .read(cx)
+        let changed = self.changes(cx);
+        let store = self.store.read(cx);
+        let problems = store
             .show
             .as_ref()
-            .map(|show| tab_problems(&show.view, &self.draft, &self.setup, &self.store.read(cx).remote))
+            .map(|show| {
+                tab_problems(&show.view, &self.draft, &self.setup, &store.remote, &store.state.inputs)
+            })
             .unwrap_or_default();
         let keyboard = crate::widgets::keyboard_input(cx);
         let total = SettingsTab::all().count();
@@ -609,7 +663,9 @@ impl Render for SettingsDialog {
         show_placeholder(&self.search, t!("common.search"), window, cx);
         let nav = self.nav(&hits, &search, cx);
         let draft = self.draft_state(cx);
-        let changes: usize = changed_fields(&self.draft, &self.initial).iter().map(|(_, count)| count).sum();
+        let changes: usize = self.changes(cx).iter().map(|(_, count)| count).sum();
+        let invalid_tip =
+            if self.inputs_named(cx) { t!("settings.channels_invalid") } else { t!("inputs.invalid_tip") };
         let status = div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).map(|this| {
             if changes > 0 {
                 this.flex()
@@ -636,7 +692,7 @@ impl Render for SettingsDialog {
             .child(edit_footer_status(
                 draft,
                 t!("common.apply"),
-                t!("settings.channels_invalid"),
+                invalid_tip,
                 Some(status.into_any_element()),
                 Self::cancel,
                 Self::apply,

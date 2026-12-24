@@ -748,7 +748,8 @@ fn a_time_switched_off_says_so(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_fields_follow_the_language(cx: &mut TestAppContext) {
     crate::theme::init_test(cx);
-    let (tx, _rx) = std::sync::mpsc::channel();
+    // Without the show thread, so that nothing waits for the lists of devices that are asked for.
+    let (tx, _) = std::sync::mpsc::channel();
     let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
     for &tab in GROUPS.iter().flat_map(|(_, tabs)| *tabs) {
         crate::i18n::testing::follows_the_language(cx, |window, cx| {

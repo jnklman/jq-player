@@ -2,6 +2,8 @@
 //! choices for host, device and buffer, read from a draft of the settings (which host and device changes write) and the
 //! open device from the view; whether the draft's channels and channel pairs fit them.
 
+use std::collections::BTreeMap;
+
 use gpui_kit::{Context, Entity};
 use jq_audio::DeviceInfo;
 use jq_core::LocalSettings;
@@ -36,6 +38,15 @@ fn is_host_id(device: &str) -> bool {
     device.split_once(':').is_some_and(|(prefix, _)| {
         !prefix.is_empty() && prefix.chars().all(|character| character.is_ascii_lowercase())
     })
+}
+
+/// The name of a stored device that is not listed, from `names` as it was when last open.
+pub fn known_name(names: &BTreeMap<String, String>, device: &str) -> String {
+    match names.get(device) {
+        Some(known) => device_name(known),
+        None if is_host_id(device) => t!("device.unknown"),
+        None => device.to_owned(),
+    }
 }
 
 /// The devices listed for the draft's host (the menu loads them).
@@ -102,12 +113,7 @@ impl AudioSetup {
 
     /// A stored device the list lacks (unplugged), by the name it had when last open.
     pub fn missing_label(view: &View, device: &str) -> String {
-        let name = match view.settings.device_names.get(device) {
-            Some(known) => device_name(known),
-            None if is_host_id(device) => t!("device.unknown"),
-            None => device.to_owned(),
-        };
-        t!("device.not_found", name = name)
+        t!("device.not_found", name = known_name(&view.settings.device_names, device))
     }
 
     /// The device will be opened again on applying the draft.

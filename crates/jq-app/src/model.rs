@@ -2,9 +2,11 @@
 //! names used here, with lookups over them. The UI holds no show state of its own: both are replaced by every event.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 use jq_backend::backend::{RuntimeState, ShowEvent};
+use jq_backend::session::InputStates;
 pub use jq_backend::session::{CueInfo, ImportState as Import, PresetState, ShowView as View};
 pub use jq_core::{
     ActiveState as Active, FadeOut, FadingState as Fading, FollowState as Following, GapState as Gap,
@@ -162,6 +164,8 @@ pub struct RunState {
     pub searching: bool,
     /// How much of the cues that can be started directly is in memory.
     pub preload: jq_core::PreloadState,
+    /// How the live inputs in use are doing, and those the settings try, by the input's id.
+    pub inputs: Arc<InputStates>,
     /// The soundboard's open page; `None` without pages.
     pub page: Option<PageId>,
     /// The cue on the preview output.
@@ -191,7 +195,7 @@ impl Progress {
 impl RunState {
     /// The state `at` the time it came.
     pub fn new(state: RuntimeState, at: Instant) -> Self {
-        let RuntimeState { run, playhead_armed, imports, searching, preview_busy: _, preload, inputs: _ } =
+        let RuntimeState { run, playhead_armed, imports, searching, preview_busy: _, preload, inputs } =
             state;
         Self {
             playhead: run.playhead,
@@ -209,6 +213,7 @@ impl RunState {
             imports,
             searching,
             preload,
+            inputs,
             page: run.page,
             preview: run.preview,
             at: Some(at),

@@ -1,0 +1,525 @@
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
+use jq_audio::{CaptureInfo, InputDeviceInfo};
+use jq_backend::backend::Request;
+use jq_backend::channel::Backend;
+use jq_backend::error::{AppError, Error};
+use jq_backend::session::{EditOp, InputDevices, InputStates};
+use jq_core::LocalSettings;
+use jq_i18n::Detail;
+
+use super::*;
+use crate::model::{ShowModel, View};
+use crate::store::Store;
+
+type Dialog = WindowHandle<SettingsDialog>;
+
+fn device(id: &str, channels: u16) -> InputDeviceInfo {
+    InputDeviceInfo {
+        id: id.into(),
+        name: id.to_uppercase(),
+        description: String::new(),
+        channels: Some(channels),
+        sample_rate: Some(48_000),
+        is_default: false,
+    }
+}
+
+fn on_device(device: &str, channels: &[u16]) -> InputPatch {
+    InputPatch::new(InputSource::Device {
+        host: Some("WASAPI".into()),
+        device: Some(device.into()),
+        channels: channels.to_vec(),
+    })
+}
+
+/// The inputs "mic" (patched to the device "desk") and "line" (not patched).
+fn view() -> View {
+    let mut view = View::default();
+    view.show.inputs = vec![Input::new("mic", "Lectern"), Input::new("line", "Projector")];
+    view.settings.inputs = [("mic".to_owned(), on_device("desk", &[1]))].into();
+    view
+}
+
+fn dialog(cx: &mut TestAppContext, view: View, tab: SettingsTab) -> (Dialog, Receiver<Request>) {
+    crate::theme::init_test(cx);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store, WeakEntity::new_invalid(), Some(tab), window, cx)
+    });
+    draw(window, cx);
+    (window, rx)
+}
+
+fn draw(window: Dialog, cx: &mut TestAppContext) {
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
+fn click(window: Dialog, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAppContext) {
+    let id = id.into();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+}
+
+fn found(window: Dialog, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAppContext) -> bool {
+    let id = id.into();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+    .unwrap()
+}
+
+fn named(window: Dialog, name: &str, cx: &mut TestAppContext) -> bool {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        !window.find_all_by_label(name).is_empty()
+    })
+    .unwrap()
+}
+
+/// What was sent, by kind.
+#[derive(Default)]
+struct Sent {
+    heard: Vec<Option<InputPatches>>,
+    listed: Vec<Option<String>>,
+    edits: Vec<EditOp>,
+    settings: Vec<LocalSettings>,
+}
+
+/// Takes the requests out; the lists asked for are answered with `devices`, edits and settings with `answer`.
+fn sent(
+    rx: &Receiver<Request>,
+    devices: Option<Vec<InputDeviceInfo>>,
+    answer: Option<Result<u64, Error>>,
+) -> Sent {
+    let mut sent = Sent::default();
+    for request in rx.try_iter() {
+        match request {
+            Request::HearInputs(inputs) => sent.heard.push(inputs),
+            Request::ListInputs(host, reply) => {
+                if let Some(devices) = devices.clone() {
+                    let name = host.clone().unwrap_or_else(|| "WASAPI".into());
+                    let hosts = vec!["WASAPI".into(), "ASIO".into()];
+                    let _ = reply.send(Ok(InputDevices { hosts, host: name, devices }));
+                }
+                sent.listed.push(host);
+            }
+            Request::Edit(op, reply) => {
+                sent.edits.push(*op);
+                if let Some(answer) = answer.clone() {
+                    let _ = reply.send(answer);
+                }
+            }
+            Request::SetSettings(settings, reply) => {
+                sent.settings.push(*settings);
+                if let Some(answer) = answer.clone() {
+                    let _ = reply.send(answer);
+                }
+            }
+            _ => {}
+        }
+    }
+    sent
+}
+
+/// Answers the list of devices.
+fn list(
+    window: Dialog,
+    rx: &Receiver<Request>,
+    devices: Vec<InputDeviceInfo>,
+    cx: &mut TestAppContext,
+) -> Sent {
+    let sent = sent(rx, Some(devices), None);
+    cx.run_until_parked();
+    draw(window, cx);
+    sent
+}
+
+fn patch(window: Dialog, id: &str, cx: &mut TestAppContext) -> Option<InputPatch> {
+    window.update(cx, |dialog, _, _| dialog.draft.inputs.get(id).cloned()).unwrap()
+}
+
+/// Opening the settings for something else opens no input; the inputs' tab opens those patched, for their meters, and
+/// leaving it closes them again, as does the dialog when it goes.
+#[gpui_kit::test]
+fn inputs_are_open_only_while_their_tab_is(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, view(), SettingsTab::Device);
+    let opened = sent(&rx, None, None);
+    assert!(opened.heard.is_empty() && opened.listed.is_empty());
+    click(window, "settings-tab-inputs", cx);
+    let shown = sent(&rx, None, None);
+    assert_eq!(shown.heard, [Some([("mic".to_owned(), on_device("desk", &[1]))].into())]);
+    assert_eq!(shown.listed, [None]);
+    click(window, "settings-tab-show", cx);
+    let left = sent(&rx, None, None);
+    assert_eq!(left.heard, [None]);
+    assert!(left.listed.is_empty(), "listed once");
+    click(window, "settings-tab-inputs", cx);
+    assert_eq!(sent(&rx, None, None).heard.len(), 1);
+    window.update(cx, |_, window, _| window.remove_window()).unwrap();
+    assert_eq!(sent(&rx, None, None).heard, [None]);
+}
+
+/// A patch is tried as it is chosen, also from another tab, and stored only by "Apply".
+#[gpui_kit::test]
+fn a_patch_is_tried_until_applied(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2), device("box", 8)], cx);
+    sent(&rx, None, None);
+    window
+        .update(cx, |dialog, _, cx| {
+            set_source(dialog, 1, SourceChoice::Device(Some("box".into())), cx);
+            set_channels(dialog, "line", vec![7, 8], cx);
+        })
+        .unwrap();
+    let gain = window.update(cx, |dialog, _, _| dialog.fields.inputs.rows[1].gain.clone()).unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        gain.update(cx, |gain, cx| gain.move_to(12.0, true, cx));
+    })
+    .unwrap();
+    let chosen = InputPatch { gain_db: 12.0, ..on_device("box", &[7, 8]) };
+    assert_eq!(patch(window, "line", cx), Some(chosen.clone()));
+    let tried = sent(&rx, None, None);
+    assert_eq!(tried.heard.last().unwrap().as_ref().unwrap()["line"], chosen);
+    assert!(tried.settings.is_empty());
+    assert!(found(window, "settings-changed-inputs", cx));
+    click(window, "settings-tab-show", cx);
+    assert!(sent(&rx, None, None).heard.is_empty(), "still tried");
+    click(window, "dialog-apply", cx);
+    let applied = sent(&rx, None, None);
+    assert!(applied.edits.is_empty(), "the show's list is as it was");
+    assert_eq!(applied.settings.len(), 1);
+    assert_eq!(applied.settings[0].inputs["line"], chosen);
+    assert_eq!(applied.settings[0].inputs["mic"], on_device("desk", &[1]));
+}
+
+/// While the devices are looked for the select waits, with the stored one's last known name; one that is not found
+/// stays chosen, marked. "Search again" asks for its host.
+#[gpui_kit::test]
+fn a_missing_device_stays_chosen(cx: &mut TestAppContext) {
+    let mut view = view();
+    view.settings.input_names = [("desk".to_owned(), "Mixing desk".to_owned())].into();
+    let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+    let loading = |cx: &mut TestAppContext| {
+        window.update(cx, |dialog, _, _| dialog.fields.inputs.lists.is_loading(Some("WASAPI"))).unwrap()
+    };
+    assert!(loading(cx));
+    // Disabled: it asks for nothing more.
+    click(window, ("input-reload", 0usize), cx);
+    assert_eq!(list(window, &rx, vec![device("box", 8)], cx).listed, [None]);
+    assert!(!loading(cx));
+    assert_eq!(patch(window, "mic", cx), Some(on_device("desk", &[1])));
+    let labels = window
+        .update(cx, |dialog, _, cx| {
+            let view = &dialog.store.read(cx).show.as_ref().unwrap().view;
+            let listed = dialog.fields.inputs.lists.devices(Some("WASAPI"));
+            let current = SourceChoice::of(dialog.draft.inputs.get("mic"));
+            let usable = usable(listed.unwrap(), Some("WASAPI"), None);
+            let choices = source_choices(&current, listed, &usable, false, view);
+            choices.iter().map(|choice| choice.label.to_string()).collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(
+        labels,
+        [t!("inputs.not_patched"), "BOX".into(), t!("device.not_found", name = "Mixing desk")]
+    );
+    assert!(sent(&rx, None, None).settings.is_empty());
+    click(window, ("input-reload", 0usize), cx);
+    assert_eq!(sent(&rx, None, None).listed, [Some("WASAPI".to_owned())]);
+}
+
+/// Devices of another host are listed when it is chosen; what was patched goes with the choice, its gain comes back.
+#[gpui_kit::test]
+fn another_host_offers_its_devices(cx: &mut TestAppContext) {
+    let mut view = view();
+    view.settings.inputs.get_mut("mic").unwrap().gain_db = 20.0;
+    let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    assert!(named(window, &t!("inputs.host_of", input = "Lectern"), cx), "there are several");
+    window.update(cx, |dialog, _, cx| set_host(dialog, 0, "ASIO".into(), cx)).unwrap();
+    draw(window, cx);
+    assert_eq!(patch(window, "mic", cx), None);
+    let asked = list(window, &rx, vec![device("asio:stage", 32)], cx);
+    assert_eq!(asked.listed, [Some("ASIO".to_owned())]);
+    assert_eq!(asked.heard.last(), Some(&Some(InputPatches::new())), "nothing is taken in meanwhile");
+    window
+        .update(cx, |dialog, _, cx| {
+            set_source(dialog, 0, SourceChoice::Device(Some("asio:stage".into())), cx);
+        })
+        .unwrap();
+    let source = InputSource::Device {
+        host: Some("ASIO".into()),
+        device: Some("asio:stage".into()),
+        channels: vec![1],
+    };
+    assert_eq!(patch(window, "mic", cx), Some(InputPatch { source, gain_db: 20.0 }));
+}
+
+/// Adds, renames, moves and removes inputs: "Apply" sends the list as one edit, and only then the settings. The patch
+/// of an input taken off the list stays stored.
+#[gpui_kit::test]
+fn the_list_is_applied_as_one_edit(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    click(window, ("input-down", 0usize), cx);
+    click(window, ("input-remove", 1usize), cx);
+    window
+        .update(cx, |dialog, window, cx| {
+            add(dialog, window, cx);
+            let rows = &dialog.fields.inputs.rows;
+            assert_eq!(rows[1].name.read(cx).value().as_ref(), t!("inputs.name_numbered", number = 2));
+            rows[0].name.update(cx, |name, cx| name.set_value("Screen", window, cx));
+            set_source(dialog, 1, SourceChoice::Device(Some("desk".into())), cx);
+        })
+        .unwrap();
+    let new = window.update(cx, |dialog, _, _| dialog.fields.inputs.rows[1].id.clone()).unwrap();
+    sent(&rx, None, None);
+    click(window, "dialog-apply", cx);
+    let first = sent(&rx, None, Some(Ok(0)));
+    let [EditOp::SetInputs { inputs }] = &first.edits[..] else { panic!("one edit: {:?}", first.edits) };
+    assert_eq!(
+        *inputs,
+        [Input::new("line", "Screen"), Input::new(&new, t!("inputs.name_numbered", number = 2))]
+    );
+    assert!(first.settings.is_empty(), "the show first");
+    // Sent once the edit is answered, and waited for at once: another thread takes it out.
+    let settings = std::thread::spawn(move || {
+        rx.iter().find_map(|request| match request {
+            Request::SetSettings(settings, _) => Some(settings),
+            _ => None,
+        })
+    });
+    cx.run_until_parked();
+    let settings = settings.join().unwrap().expect("the settings");
+    assert_eq!(settings.inputs[&new], on_device("desk", &[1]));
+    assert_eq!(settings.inputs["mic"], on_device("desk", &[1]), "for an undo");
+}
+
+/// An input a cue uses: the backend refuses the edit, the settings are not sent, and the draft stays. Until then it is
+/// heard as before.
+#[gpui_kit::test]
+fn an_input_in_use_is_not_removed(cx: &mut TestAppContext) {
+    let mut view = view();
+    let live = jq_show::LiveCue::new("mic");
+    view.show.cues = vec![jq_show::Cue::new(jq_show::CueKind::Live(live))];
+    let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    click(window, ("input-remove", 0usize), cx);
+    window.update(cx, |dialog, _, _| dialog.draft.fade_all = 9.0).unwrap();
+    assert!(sent(&rx, None, None).heard.is_empty(), "nothing else is taken in");
+    click(window, "dialog-apply", cx);
+    let refused = sent(&rx, None, Some(Err(Error::from(AppError::NoShow))));
+    assert_eq!(refused.edits.len(), 1);
+    cx.run_until_parked();
+    assert!(sent(&rx, None, None).settings.is_empty());
+    window
+        .update(cx, |dialog, _, cx| {
+            assert!(!dialog.saving && dialog.draft_state(cx).can_apply());
+            assert_eq!(dialog.fields.inputs.rows.len(), 1);
+        })
+        .unwrap();
+}
+
+/// Once the show has the list it is the baseline; an edit of the show from elsewhere (an undo) shows as well.
+#[gpui_kit::test]
+fn the_rows_follow_the_show(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
+    list(window, &rx, Vec::new(), cx);
+    let set = |inputs: Vec<Input>, cx: &mut TestAppContext| {
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.store.update(cx, |store, cx| {
+                    store.show.as_mut().unwrap().view.show.inputs = inputs;
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        draw(window, cx);
+        window
+            .update(cx, |dialog, _, cx| (dialog.fields.inputs.list(cx), dialog.draft_state(cx).dirty))
+            .unwrap()
+    };
+    let other = vec![Input::new("line", "Beamer"), Input::new("mic", "Lectern")];
+    assert_eq!(set(other.clone(), cx), (other.clone(), false));
+    click(window, ("input-remove", 0usize), cx);
+    let edited = vec![Input::new("mic", "Lectern")];
+    assert_eq!(set(view().show.inputs, cx), (edited.clone(), true), "an edit here stays");
+    assert_eq!(set(edited.clone(), cx), (edited, false));
+}
+
+#[gpui_kit::test]
+fn every_input_needs_a_name(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.fields.inputs.rows[0].name.update(cx, |name, cx| name.set_value(" ", window, cx));
+            let draft = dialog.draft_state(cx);
+            assert!(draft.dirty && !draft.valid);
+        })
+        .unwrap();
+    click(window, "dialog-apply", cx);
+    assert!(sent(&rx, None, None).edits.is_empty());
+}
+
+/// In show mode the list is locked, but not what the inputs are on this computer.
+#[gpui_kit::test]
+fn show_mode_locks_the_list_only(cx: &mut TestAppContext) {
+    let mut view = view();
+    view.settings.show_mode = true;
+    let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    for id in [("input-remove", 0usize), ("input-down", 0)] {
+        click(window, id, cx);
+    }
+    click(window, "input-add", cx);
+    window
+        .update(cx, |dialog, _, cx| {
+            assert_eq!(dialog.fields.inputs.list(cx), dialog.fields.inputs.applied);
+            set_channels(dialog, "mic", vec![2], cx);
+        })
+        .unwrap();
+    click(window, "dialog-apply", cx);
+    let applied = sent(&rx, None, None);
+    assert_eq!(applied.settings[0].inputs["mic"], on_device("desk", &[2]));
+}
+
+/// The first input is added from the empty tab; at the most a show can have, no more.
+#[gpui_kit::test]
+fn adds_up_to_the_most_a_show_can_have(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, View::default(), SettingsTab::Inputs);
+    assert!(sent(&rx, None, None).heard.is_empty());
+    click(window, "input-add", cx);
+    assert!(found(window, ("input-row", 0usize), cx));
+    window
+        .update(cx, |dialog, window, cx| {
+            for _ in 0..MAX_INPUTS {
+                add(dialog, window, cx);
+            }
+            assert_eq!(dialog.fields.inputs.rows.len(), MAX_INPUTS);
+        })
+        .unwrap();
+    draw(window, cx);
+}
+
+/// A program patched elsewhere goes through the dialog as it is, with its options; only its gain can be set.
+#[gpui_kit::test]
+fn a_program_stays_patched(cx: &mut TestAppContext) {
+    let program = InputPatch {
+        source: InputSource::Program { name: "player.exe".into(), take_over: true },
+        gain_db: -3.0,
+    };
+    let mut view = view();
+    view.settings.inputs.insert("line".into(), program.clone());
+    let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
+    let shown = list(window, &rx, vec![device("desk", 2)], cx);
+    assert_eq!(shown.heard[0].as_ref().unwrap()["line"], program);
+    let current = SourceChoice::of(Some(&program));
+    let choices = source_choices(&current, None, &[], false, &View::default());
+    assert_eq!(choices.last().unwrap().label.as_ref(), "player.exe");
+    assert!(!found(window, ("input-channels", 1usize), cx));
+    window.update(cx, |dialog, _, cx| set_channels(dialog, "mic", vec![2], cx)).unwrap();
+    click(window, "dialog-apply", cx);
+    assert_eq!(sent(&rx, None, None).settings[0].inputs["line"], program);
+}
+
+fn state(status: InputStatus, xruns: u32) -> LiveInput {
+    let info = CaptureInfo {
+        host: "WASAPI".into(),
+        device: "Desk".into(),
+        sample_rate: 44_100,
+        channels: 2,
+        ..CaptureInfo::default()
+    };
+    let device = matches!(status, InputStatus::Running | InputStatus::Silent).then_some(info);
+    LiveInput { status, device, xruns }
+}
+
+#[test]
+fn the_state_says_what_runs_and_what_is_wrong() {
+    let said = |status, xruns| state_text(&state(status, xruns));
+    let on = format!("Desk · 44100 Hz · {}", t!("header.channels", count = 2));
+    assert_eq!(said(InputStatus::Opening, 0), (Status::Off, t!("inputs.opening")));
+    assert_eq!(said(InputStatus::Running, 0), (Status::Running, format!("{} · {on}", t!("device.running"))));
+    let (status, text) = said(InputStatus::Running, 3);
+    assert_eq!(status, Status::Warning);
+    assert!(text.ends_with(&t!("inputs.dropouts", count = 3)));
+    assert_eq!(said(InputStatus::Silent, 0), (Status::Warning, format!("{} · {on}", t!("inputs.silent"))));
+    let gone = Detail::AudioInputNotFound { name: "Desk".into() };
+    let (status, text) = said(InputStatus::NotFound(gone.clone()), 0);
+    assert_eq!((status, text), (Status::Error, t!("inputs.not_found", reason = detail_text(&gone))));
+    let (status, text) = said(InputStatus::Failed(Detail::AudioInputDenied), 0);
+    assert_eq!(status, Status::Error);
+    assert!(text.contains(&detail_text(&Detail::AudioInputDenied)));
+}
+
+/// The state shows as it comes, "Opening …" before the first; one that failed marks the tab.
+#[gpui_kit::test]
+fn the_state_of_each_input_shows(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    assert!(named(window, &t!("inputs.opening"), cx));
+    assert!(!found(window, ("input-state", 1usize), cx), "not patched");
+    assert!(!found(window, "settings-problem-inputs", cx));
+    let failed = state(InputStatus::Failed(Detail::AudioInputDenied), 0);
+    let text = state_text(&failed).1;
+    window
+        .update(cx, |dialog, _, cx| {
+            dialog.store.update(cx, |store, cx| {
+                store.state.inputs = Arc::new(InputStates::from([("mic".to_owned(), failed)]));
+                cx.notify();
+            });
+        })
+        .unwrap();
+    assert!(named(window, &text, cx));
+    assert!(found(window, "settings-problem-inputs", cx));
+}
+
+/// Everything of a row stays inside the panel, also of a narrow dialog, and the meter is as high as what is beside it.
+#[gpui_kit::test]
+fn the_rows_fit_a_narrow_dialog(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    for width in [1200.0, 760.0, 640.0] {
+        cx.simulate_window_resize(window.into(), gpui_kit::size(px(width), px(800.0)));
+        draw(window, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let panel = window.find("settings-panel-inputs").bounds();
+            let row = window.find(("input-row", 0usize)).bounds();
+            assert!(row.right() <= panel.right());
+            let state = window.find(("input-state", 0usize)).bounds();
+            let named = |window: &mut Window, name: String| window.find_all_by_label(&name)[0].bounds();
+            let source = named(window, t!("inputs.source_of", input = "Lectern"));
+            let channels = named(window, t!("inputs.channels_of", input = "Lectern"));
+            let meter = window.within(("input-row", 0usize)).find("meter").bounds();
+            for part in [state, source, channels] {
+                assert!(part.left() >= row.left() && part.right() <= meter.left(), "at {width}");
+                assert!(part.size.width > px(100.0), "at {width}");
+            }
+            assert!(meter.top() <= source.top() && meter.bottom() >= state.bottom() - px(1.0));
+        })
+        .unwrap();
+    }
+}
+
+/// The rows' names follow the language, and every control of a row has one of its own.
+#[gpui_kit::test]
+fn the_rows_follow_the_language(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, rx) = std::sync::mpsc::channel();
+    drop(rx);
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view()))));
+    crate::i18n::testing::follows_the_language(cx, |window, cx| {
+        SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), Some(SettingsTab::Inputs), window, cx)
+    });
+}
