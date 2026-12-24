@@ -63,7 +63,6 @@ pub fn list_programs() -> Result<Option<Vec<ProgramInfo>>, AudioError> {
     Ok(None)
 }
 
-/// The program `name` as a source of a capture, see [`super::CaptureSource::Program`].
 /// Ends the captures of programs when this one ends, so that those taken over play where they did before. It waits for
 /// that, but not for long. None can be opened after it.
 pub fn release_programs() {
@@ -71,6 +70,7 @@ pub fn release_programs() {
     linux::release();
 }
 
+/// The program `name` as a source of a capture, see [`super::CaptureSource::Program`].
 #[cfg(windows)]
 pub(super) fn source(name: String, _take_over: bool, engine_rate: u32) -> impl Source {
     ProgramSource::new(windows::Windows, name, engine_rate)
