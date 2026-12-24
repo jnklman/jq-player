@@ -1,4 +1,5 @@
-//! Device output: opens a cpal stream and runs the engine's mixer in it.
+//! Audio devices. An [`AudioOutput`] opens a cpal stream and runs the engine's mixer in it; a [`Capture`] takes in what
+//! an input delivers, for the engine's live inputs.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -15,10 +16,17 @@ use jq_engine::{Controller, EngineConfig, Mixer};
 use jq_i18n::Detail;
 use serde::Serialize;
 
+mod asio;
+mod capture;
 mod com;
 #[cfg(target_os = "linux")]
 mod pipewire_default;
 mod realtime;
+
+pub use capture::{
+    Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels, InputDevice,
+    InputDeviceInfo, RouteId, list_input_devices,
+};
 
 /// Largest callback buffer the scratch space is sized for (frames).
 const MAX_CALLBACK_FRAMES: usize = 8192;
@@ -43,13 +51,26 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub enum AudioError {
-    HostUnavailable { name: String, available: String },
+    HostUnavailable {
+        name: String,
+        available: String,
+    },
     NoDefaultDevice,
     DeviceNotFound(String),
     UnsupportedFormat(String),
     Cpal(cpal::Error),
     Stopped,
     Channels,
+    NoDefaultInput,
+    InputNotFound(String),
+    /// The system lets the program have no audio inputs.
+    InputDenied,
+    /// The output's ASIO driver runs without its inputs, see [`OutputSpec::asio_inputs`].
+    AsioInputsClosed,
+    /// Another ASIO driver is loaded; there can be only one.
+    AsioOtherDriver(String),
+    /// The output's ASIO driver is not running, and has precedence.
+    AsioOutputDown,
 }
 
 impl AudioError {
@@ -65,6 +86,12 @@ impl AudioError {
             Self::Cpal(e) => Detail::AudioCpal { error: e.to_string() },
             Self::Stopped => Detail::AudioStopped,
             Self::Channels => Detail::AudioChannels,
+            Self::NoDefaultInput => Detail::AudioNoDefaultInput,
+            Self::InputNotFound(name) => Detail::AudioInputNotFound { name: name.clone() },
+            Self::InputDenied => Detail::AudioInputDenied,
+            Self::AsioInputsClosed => Detail::AudioAsioInputsClosed,
+            Self::AsioOtherDriver(name) => Detail::AudioAsioOtherDriver { name: name.clone() },
+            Self::AsioOutputDown => Detail::AudioAsioOutputDown,
         }
     }
 }
@@ -107,6 +134,9 @@ pub struct OutputSpec {
     /// Channels the show's routing uses. With `channels` unset, the stream gets at
     /// least that many if the device takes them (the default is often 2).
     pub min_channels: u16,
+    /// Runs an ASIO driver with its inputs, so that a [`Capture`] can join it: later that would interrupt the output.
+    /// Not without need, as some drivers then open the system's microphone.
+    pub asio_inputs: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -270,6 +300,13 @@ struct Pulse {
     failure: AtomicU8,
 }
 
+/// Codes beyond those of [`failure_code`]: the system's default device is another one now, ...
+const DEFAULT_CHANGED: u8 = 4;
+/// ... the system denies access to an input (see [`is_denied`]), ...
+const INPUT_DENIED: u8 = 5;
+/// ... an output needs the ASIO driver a capture is on.
+const TAKEN_BACK: u8 = 6;
+
 /// Errors after which a stream plays no more and must be built again.
 fn failure_code(kind: cpal::ErrorKind) -> u8 {
     match kind {
@@ -280,12 +317,20 @@ fn failure_code(kind: cpal::ErrorKind) -> u8 {
     }
 }
 
+/// Whether the system denies access, as with the microphone switched off in the privacy settings. For WASAPI cpal has no
+/// kind for that, but its text ends with the system's code (E_ACCESSDENIED).
+fn is_denied(err: &cpal::Error) -> bool {
+    err.kind() == cpal::ErrorKind::PermissionDenied
+        || (cfg!(windows) && err.to_string().contains("(os error -2147024891)"))
+}
+
 fn failure_detail(code: u8) -> Detail {
     match code {
         1 => Detail::AudioDeviceGone,
         2 => Detail::AudioStreamInvalidated,
         3 => Detail::AudioHostLost,
-        4 => Detail::AudioDefaultChanged,
+        DEFAULT_CHANGED => Detail::AudioDefaultChanged,
+        INPUT_DENIED => Detail::AudioInputDenied,
         _ => Detail::AudioNoData,
     }
 }
@@ -312,41 +357,74 @@ struct Prepared {
     config: StreamConfig,
     format: SampleFormat,
     info: OutputInfo,
-    listing: DeviceInfo,
+    listing: HeldDevice,
+    /// Id of the device.
+    id: String,
 }
 
 /// A playing stream.
 struct Up {
     /// Held only to keep it playing.
-    _stream: cpal::Stream,
+    stream: Option<cpal::Stream>,
+    /// Its place on the ASIO driver.
+    asio: Option<u64>,
     watch: Watch,
     _held: Held,
     /// Id of the device it plays on.
     device: String,
 }
 
+impl Drop for Up {
+    fn drop(&mut self) {
+        let gate = self.asio.map(|key| {
+            let gate = asio::Gate::for_closing();
+            gate.remove_output(key);
+            gate
+        });
+        self.stream.take();
+        drop(gate);
+    }
+}
+
+/// A device that is open, as the lists show it.
+#[derive(Clone, Debug, Default)]
+struct HeldDevice {
+    output: Option<DeviceInfo>,
+    input: Option<InputDeviceInfo>,
+}
+
+impl HeldDevice {
+    /// Both sides, for a host that may leave it out of its lists.
+    fn of(host: &Host, device: &Device) -> Self {
+        let output = device_info(device, capacity(host, device));
+        Self {
+            output: output.default_config.is_some().then_some(output),
+            input: capture::held_input(host, device),
+        }
+    }
+}
+
 /// Devices our streams have open. ASIO loads one driver at a time, so while
 /// a stream holds one, cpal cannot list it reliably (it stops at the first
-/// other driver it fails to load); [`list_devices`] adds them from here.
-static HELD: Mutex<Vec<DeviceInfo>> = Mutex::new(Vec::new());
+/// other driver it fails to load); [`list_devices`] and [`list_input_devices`]
+/// add them from here.
+static HELD: Mutex<Vec<(u64, HeldDevice)>> = Mutex::new(Vec::new());
 
 /// Keeps a device in [`HELD`] while its stream lives.
-struct Held(String);
+struct Held(u64);
 
 impl Held {
-    fn new(info: DeviceInfo) -> Self {
-        let id = info.id.clone();
-        HELD.lock().unwrap_or_else(PoisonError::into_inner).push(info);
-        Self(id)
+    fn new(device: HeldDevice) -> Self {
+        static KEYS: AtomicU64 = AtomicU64::new(0);
+        let key = KEYS.fetch_add(1, Ordering::Relaxed);
+        HELD.lock().unwrap_or_else(PoisonError::into_inner).push((key, device));
+        Self(key)
     }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(i) = held.iter().position(|info| info.id == self.0) {
-            held.remove(i);
-        }
+        HELD.lock().unwrap_or_else(PoisonError::into_inner).retain(|(key, _)| *key != self.0);
     }
 }
 
@@ -468,6 +546,7 @@ impl AudioOutput {
     /// ALSA (lists the cards), so only call when the device changes.
     pub fn probe(spec: &OutputSpec) -> Result<DeviceProbe, AudioError> {
         com::ready();
+        let _gate = asio_gate(spec);
         let (host, device) = resolve(spec)?;
         Ok(DeviceProbe { name: describe(&device).0, max_channels: capacity(&host, &device) })
     }
@@ -564,6 +643,8 @@ fn supervise(
 ) {
     // Before the device is resolved, so a change meanwhile is followed.
     let changes_at_open = com::default_changes();
+    let _claim = asio_meant(&spec).then(asio::Claim::new);
+    let gate = asio_gate(&spec);
     let opened = prepare(&spec).and_then(|prepared| {
         let config = &prepared.config;
         let (controller, mixer) = jq_engine::engine(EngineConfig {
@@ -571,9 +652,11 @@ fn supervise(
             ..EngineConfig::measured(config.sample_rate, prepared.info.channels as usize)
         });
         let home = Home::default();
-        let up = start(&prepared, Lent { mixer: Some(mixer), home: home.clone() }, &shared)?;
+        let lent = Lent { mixer: Some(mixer), home: home.clone() };
+        let up = start(&prepared, lent, &shared, spec.asio_inputs, gate.as_ref())?;
         Ok((prepared.info, config.channels, controller, home, up))
     });
+    drop(gate);
     let (info, stream_channels, home, up) = match opened {
         Ok((info, stream_channels, controller, home, up)) => {
             if ready.send(Ok((info.clone(), controller))).is_err() {
@@ -624,8 +707,8 @@ fn supervise(
         Link::Down { null, reason, retry: Instant::now() + RETRY_INTERVAL }
     };
     // Plays the mixer on the prepared device; `reason` says why if it fails.
-    let reopen = |prepared: Prepared, reason: u8| match Lent::take(&home)
-        .map(|lent| start(&prepared, lent, &shared))
+    let reopen = |prepared: Prepared, reason: u8, gate: Option<&asio::Gate>| match Lent::take(&home)
+        .map(|lent| start(&prepared, lent, &shared, pinned.asio_inputs, gate))
     {
         Some(Ok(up)) => {
             // Before the device counts as back, so whoever sees it back
@@ -650,10 +733,10 @@ fn supervise(
                 None if follow && com::default_changes() != changes_seen && now >= next_follow => {
                     let changes = com::default_changes();
                     match prepare(&pinned) {
-                        Ok(prepared) if prepared.listing.id != up.device => {
+                        Ok(prepared) if prepared.id != up.device => {
                             changes_seen = changes;
                             drop(up);
-                            reopen(prepared, 4)
+                            reopen(prepared, DEFAULT_CHANGED, None)
                         }
                         // Back on the device it plays on.
                         Ok(_) => {
@@ -674,13 +757,16 @@ fn supervise(
             },
             // Resolve first, so the mixer stays on the null thread while the
             // device is absent.
-            Link::Down { null, reason, retry } if now >= retry => match prepare(&pinned) {
-                Err(_) => Link::Down { null, reason, retry: now + RETRY_INTERVAL },
-                Ok(prepared) => {
-                    drop(null);
-                    reopen(prepared, reason)
+            Link::Down { null, reason, retry } if now >= retry => {
+                let gate = asio_gate(&pinned);
+                match prepare(&pinned) {
+                    Err(_) => Link::Down { null, reason, retry: now + RETRY_INTERVAL },
+                    Ok(prepared) => {
+                        drop(null);
+                        reopen(prepared, reason, gate.as_ref())
+                    }
                 }
-            },
+            }
             Link::Gone { reason } => fall_back(reason, None),
             link => link,
         };
@@ -727,11 +813,11 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
     }
     // The engine needs a stereo pair at least; a mono device gets the mix of both.
     let engine_channels = config.channels.max(MIN_ENGINE_CHANNELS);
-    let listing = device_info(&device, max_channels);
+    let (name, description) = describe(&device);
     let info = OutputInfo {
         host: host.id().name().to_string(),
-        device: listing.name.clone(),
-        device_detail: listing.description.clone(),
+        device: name,
+        device_detail: description,
         sample_rate: config.sample_rate,
         channels: engine_channels,
         max_channels,
@@ -741,12 +827,75 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
             BufferSize::Default => None,
         },
     };
-    Ok(Prepared { device, config, format, info, listing })
+    let listing = if info.host == "ASIO" {
+        HeldDevice::of(&host, &device)
+    } else {
+        HeldDevice { output: Some(device_info(&device, max_channels)), input: None }
+    };
+    let id = device_id(&device);
+    Ok(Prepared { device, config, format, info, listing, id })
 }
 
-/// Builds and plays the stream with the lent mixer. On failure the mixer
-/// is home again.
-fn start(prepared: &Prepared, lent: Lent, shared: &Arc<Shared>) -> Result<Up, AudioError> {
+/// Whether the output is to run on ASIO.
+fn asio_meant(spec: &OutputSpec) -> bool {
+    asio::is_meant(spec.host.as_deref(), spec.device.as_deref())
+}
+
+/// To be held from before an output's device is looked for until it runs: with a capture's driver loaded, neither would
+/// work.
+fn asio_gate(spec: &OutputSpec) -> Option<asio::Gate> {
+    asio_meant(spec).then(asio::Gate::for_output)
+}
+
+/// Has the ASIO driver run with its inputs. The stream is only needed until the output is built: cpal keeps the inputs
+/// of a closed one for as long as the driver is loaded, and a capture then finds them there.
+fn open_asio_inputs(prepared: &Prepared) -> Option<cpal::Stream> {
+    let inputs = prepared.device.default_input_config().ok()?;
+    let config = StreamConfig { channels: inputs.channels(), ..prepared.config };
+    let unused = |_: &cpal::Data, _: &cpal::InputCallbackInfo| {};
+    prepared.device.build_input_stream_raw(config, inputs.sample_format(), unused, |_| {}, None).ok()
+}
+
+/// Builds and plays the stream with the lent mixer, on ASIO with the driver's
+/// inputs if they are wanted, work and interrupt no other output. On failure the mixer is home again.
+fn start(
+    prepared: &Prepared,
+    lent: Lent,
+    shared: &Arc<Shared>,
+    asio_inputs: bool,
+    gate: Option<&asio::Gate>,
+) -> Result<Up, AudioError> {
+    let inputs = gate.filter(|gate| asio_inputs && gate.is_first()).and_then(|_| open_asio_inputs(prepared));
+    if inputs.is_some() {
+        let home = lent.home.clone();
+        match play(prepared, lent, shared) {
+            Ok((stream, watch)) => return Ok(up(prepared, stream, watch, gate, true)),
+            Err(e) => {
+                // Better without inputs than not at all.
+                drop(inputs);
+                let lent = Lent::take(&home).ok_or(e)?;
+                let (stream, watch) = play(prepared, lent, shared)?;
+                return Ok(up(prepared, stream, watch, gate, false));
+            }
+        }
+    }
+    let (stream, watch) = play(prepared, lent, shared)?;
+    Ok(up(prepared, stream, watch, gate, false))
+}
+
+fn up(
+    prepared: &Prepared,
+    stream: cpal::Stream,
+    watch: Watch,
+    gate: Option<&asio::Gate>,
+    inputs: bool,
+) -> Up {
+    let asio = gate.map(|gate| gate.add_output(&prepared.device, prepared.config.sample_rate, inputs));
+    let held = Held::new(prepared.listing.clone());
+    Up { stream: Some(stream), asio, watch, _held: held, device: prepared.id.clone() }
+}
+
+fn play(prepared: &Prepared, lent: Lent, shared: &Arc<Shared>) -> Result<(cpal::Stream, Watch), AudioError> {
     let Prepared { device, config, .. } = prepared;
     let pulse = Arc::new(Pulse::default());
     let (shared, p) = (shared.clone(), pulse.clone());
@@ -761,9 +910,7 @@ fn start(prepared: &Prepared, lent: Lent, shared: &Arc<Shared>) -> Result<Up, Au
         f => return Err(AudioError::UnsupportedFormat(format!("{f:?}"))),
     };
     stream.play()?;
-    let held = Held::new(prepared.listing.clone());
-    let device = prepared.listing.id.clone();
-    Ok(Up { _stream: stream, watch: Watch::new(pulse, Instant::now()), _held: held, device })
+    Ok((stream, Watch::new(pulse, Instant::now())))
 }
 
 pub fn host_names() -> Vec<String> {
@@ -805,7 +952,7 @@ pub fn list_devices(host: Option<&str>) -> Result<Vec<DeviceInfo>, AudioError> {
         })
         .collect();
     let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    for info in held.iter() {
+    for info in held.iter().filter_map(|(_, device)| device.output.as_ref()) {
         let ours = info.id.parse::<DeviceId>().is_ok_and(|id| id.host() == host.id());
         if ours && !devices.iter().any(|d| d.id == info.id) {
             devices.push(info.clone());
@@ -854,6 +1001,11 @@ fn listed_devices(host: &Host) -> Result<Vec<Device>, AudioError> {
             .filter(|d| !device_id(d).ends_with("_default"))
             .collect());
     }
+    Ok(alsa_listed(devices))
+}
+
+/// The ALSA PCMs worth offering, see [`alsa_card`].
+fn alsa_listed(devices: Vec<Device>) -> Vec<Device> {
     let ids: Vec<String> = devices.iter().map(device_id).collect();
     let named: Vec<String> = devices
         .iter()
@@ -861,7 +1013,7 @@ fn listed_devices(host: &Host) -> Result<Vec<Device>, AudioError> {
         .filter(|(_, id)| alsa_card(id) == Some(true))
         .map(|(d, _)| describe(d).1)
         .collect();
-    Ok(devices
+    devices
         .into_iter()
         .zip(ids)
         .filter(|(d, id)| match alsa_card(id) {
@@ -871,7 +1023,7 @@ fn listed_devices(host: &Host) -> Result<Vec<Device>, AudioError> {
             None => false,
         })
         .map(|(d, _)| d)
-        .collect())
+        .collect()
 }
 
 /// Which ALSA PCMs are listed: each card's devices as `hw:`; `Some(named)`,
@@ -1005,12 +1157,16 @@ fn pick_host(name: Option<&str>) -> Result<Host, AudioError> {
 /// Host and device as the spec names them; a device id ("jack:…") brings its
 /// host along when none is set.
 fn resolve(spec: &OutputSpec) -> Result<(Host, Device), AudioError> {
-    let host = match (&spec.host, &spec.device) {
-        (None, Some(device)) => host_of(device).unwrap_or_else(cpal::default_host),
-        (host, _) => pick_host(host.as_deref())?,
-    };
+    let host = host_for(spec.host.as_deref(), spec.device.as_deref())?;
     let device = pick_device(&host, spec.device.as_deref())?;
     Ok((host, device))
+}
+
+fn host_for(host: Option<&str>, device: Option<&str>) -> Result<Host, AudioError> {
+    match (host, device) {
+        (None, Some(device)) => Ok(host_of(device).unwrap_or_else(cpal::default_host)),
+        (host, _) => pick_host(host),
+    }
 }
 
 /// Most channels the device takes, if it tells. PipeWire's default output
@@ -1020,7 +1176,7 @@ fn capacity(host: &Host, device: &Device) -> Option<u16> {
     let _ = host;
     #[cfg(target_os = "linux")]
     if device_id(device) == "pipewire:output_default" {
-        let sink = format!("pipewire:{}", pipewire_default::default_sink()?);
+        let sink = format!("pipewire:{}", pipewire_default::graph().sink?);
         let sink = host.devices().ok()?.find(|d| device_id(d) == sink)?;
         return capacity(host, &sink);
     }
@@ -1053,6 +1209,9 @@ fn host_of(device: &str) -> Option<Host> {
 
 fn pick_device(host: &Host, wanted: Option<&str>) -> Result<Device, AudioError> {
     let Some(wanted) = wanted else { return default_device(host) };
+    if let Some(device) = asio::in_use(wanted) {
+        return Ok(device);
+    }
     // Any PCM by exact id, so a hand-written one in local.settings still works;
     // a description only among the listed ones, without opening the rest.
     if let Some(device) = host.devices()?.find(|d| device_id(d) == wanted) {

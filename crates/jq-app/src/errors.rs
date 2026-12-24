@@ -239,6 +239,15 @@ pub fn detail_text(detail: &Detail) -> String {
         D::AudioLostLastAttempt { reason, error } => {
             t!("error.audio_lost_last_attempt", reason = detail_text(reason), error = detail_text(error))
         }
+        D::AudioNoDefaultInput => t!("error.audio_no_default_input"),
+        D::AudioInputNotFound { name } => t!("error.audio_input_not_found", name = name),
+        D::AudioInputDenied => t!("error.audio_input_denied"),
+        D::AudioInputChannel { channel, channels } => {
+            t!("error.audio_input_channel", channel = channel, channels = channels)
+        }
+        D::AudioAsioInputsClosed => t!("error.audio_asio_inputs_closed"),
+        D::AudioAsioOtherDriver { name } => t!("error.audio_asio_other_driver", name = name),
+        D::AudioAsioOutputDown => t!("error.audio_asio_output_down"),
         D::EngineQueueFull => t!("error.engine_queue_full"),
         D::EngineSampleRateMismatch { buffer, engine } => {
             t!("error.engine_sample_rate_mismatch", buffer = buffer, engine = engine)

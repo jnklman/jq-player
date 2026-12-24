@@ -45,6 +45,24 @@ pub enum Detail {
         reason: Box<Detail>,
         error: Box<Detail>,
     },
+    AudioNoDefaultInput,
+    AudioInputNotFound {
+        name: String,
+    },
+    /// The system's privacy settings.
+    AudioInputDenied,
+    /// The input has fewer; from 1.
+    AudioInputChannel {
+        channel: u16,
+        channels: u16,
+    },
+    /// The output's ASIO driver has to be opened again, with its inputs.
+    AudioAsioInputsClosed,
+    /// The one that is in use.
+    AudioAsioOtherDriver {
+        name: String,
+    },
+    AudioAsioOutputDown,
 
     // Engine
     EngineQueueFull,

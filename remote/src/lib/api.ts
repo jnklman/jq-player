@@ -733,6 +733,13 @@ export type LayerMessage =
   | { kind: 'audio_no_data' }
   | { kind: 'audio_lost_recovering'; reason: Detail }
   | { kind: 'audio_lost_last_attempt'; reason: Detail; error: Detail }
+  | { kind: 'audio_no_default_input' }
+  | { kind: 'audio_input_not_found'; name: string }
+  | { kind: 'audio_input_denied' }
+  | { kind: 'audio_input_channel'; channel: number; channels: number }
+  | { kind: 'audio_asio_inputs_closed' }
+  | { kind: 'audio_asio_other_driver'; name: string }
+  | { kind: 'audio_asio_output_down' }
   // Audio engine
   | { kind: 'engine_queue_full' }
   | { kind: 'engine_sample_rate_mismatch'; buffer: number; engine: number }

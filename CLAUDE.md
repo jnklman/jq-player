@@ -216,6 +216,16 @@
   nothing that came in earlier can ever be played; never add a way to keep it. An engine reads its own queue: a preview
   on a separate device needs a second one from the same capture. The tests push packets by a simulated clock
   (`input_tests.rs`).
+- **Captures** (`crates/jq-audio/src/capture.rs`): what feeds the live inputs. A `Capture` is one source, open once, with
+  routes that pick its channels, each for one slot of one engine. Its thread opens, watches and reopens the source; the
+  owner polls `state` and `take_readers` and connects each reader to its slot, also the new ones after a reopening. A
+  further kind of source is a `CaptureSource` and an implementation of `Source`, which gives all it gets to `Feed::push`
+  (audio thread rules). Packet sizes are measured, never believed. **ASIO** has one driver for outputs and captures
+  (`asio.rs`): any change of its buffers stops the output, so a capture only joins one opened with
+  `OutputSpec::asio_inputs`, and captures leave the driver before the first output opens and before the last closes
+  (cpal keeps a closed stream's buffers; one with more channels would read past them). Whatever loads, opens or closes a
+  driver holds the `Gate`. Never open an input in a test: `capture/tests.rs` has a source of its own, and
+  `cargo run -p jq-audio --example capture_default` is for trying a real one by hand.
 
 - **Fade curves** (`FadeCurve`, `crates/jq-show/src/curve.rs`): a domain (fader, dB, amplitude), a shape (a made one or
   points with handles) and optionally the library's curve it was taken from (`CurveRef`, only to name it and to offer an

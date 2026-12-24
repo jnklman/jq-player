@@ -1,6 +1,5 @@
-//! The sink behind PipeWire's default output: cpal's default node claims
-//! stereo whatever the sink has, so its channel count comes from the sink
-//! the `default` metadata names.
+//! What cpal does not tell of PipeWire's graph: the sink and the source behind the default nodes, which claim stereo
+//! whatever those have, and which nodes are sources, as cpal lists other programs' capture streams as inputs too.
 
 use std::cell::{Cell, RefCell};
 use std::ptr;
@@ -17,40 +16,62 @@ use pw::types::ObjectType;
 /// Gives up when the server does not answer in time.
 const TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Node name of the default audio sink, e.g. "alsa_output.usb-…".
-pub fn default_sink() -> Option<String> {
-    // Balanced like cpal's own init guard; libpipewire counts the calls.
-    unsafe { pw::sys::pw_init(ptr::null_mut(), ptr::null_mut()) };
-    let sink = query();
-    unsafe { pw::sys::pw_deinit() };
-    sink
+/// Node names, e.g. "alsa_output.usb-…".
+#[derive(Clone, Debug, Default)]
+pub struct Graph {
+    /// The default audio sink.
+    pub sink: Option<String>,
+    /// The default audio source; a sink's name if its monitor is meant.
+    pub source: Option<String>,
+    /// All audio sources.
+    pub sources: Vec<String>,
 }
 
-fn query() -> Option<String> {
+/// Asks the server; empty if it does not answer.
+pub fn graph() -> Graph {
+    // Balanced like cpal's own init guard; libpipewire counts the calls.
+    unsafe { pw::sys::pw_init(ptr::null_mut(), ptr::null_mut()) };
+    let graph = query().unwrap_or_default();
+    unsafe { pw::sys::pw_deinit() };
+    graph
+}
+
+fn query() -> Option<Graph> {
     let mainloop = MainLoopRc::new(None).ok()?;
     let context = ContextRc::new(&mainloop, None).ok()?;
     let core = context.connect_rc(None).ok()?;
     let registry = core.get_registry_rc().ok()?;
 
-    let sink: Rc<RefCell<Option<String>>> = Rc::default();
+    let graph: Rc<RefCell<Graph>> = Rc::default();
     let bound: Rc<RefCell<Option<(Metadata, MetadataListener)>>> = Rc::default();
     let _registry_listener = registry
         .add_listener_local()
         .global({
-            let (registry, sink, bound) = (registry.clone(), sink.clone(), bound.clone());
+            let (registry, graph, bound) = (registry.clone(), graph.clone(), bound.clone());
             move |global| {
+                if global.type_ == ObjectType::Node
+                    && let Some(props) = &global.props
+                    && props.get("media.class").is_some_and(is_source)
+                    && let Some(name) = props.get("node.name")
+                {
+                    graph.borrow_mut().sources.push(name.to_string());
+                }
                 let is_default = global.type_ == ObjectType::Metadata
                     && global.props.is_some_and(|p| p.get("metadata.name") == Some("default"));
                 let Some(metadata) = is_default.then(|| registry.bind::<Metadata, _>(global).ok()).flatten()
                 else {
                     return;
                 };
-                let sink = sink.clone();
+                let graph = graph.clone();
                 let listener = metadata
                     .add_listener_local()
                     .property(move |_subject, key, _type, value| {
-                        if key == Some("default.audio.sink") {
-                            *sink.borrow_mut() = value.and_then(sink_name);
+                        match key {
+                            Some("default.audio.sink") => graph.borrow_mut().sink = value.and_then(node_name),
+                            Some("default.audio.source") => {
+                                graph.borrow_mut().source = value.and_then(node_name);
+                            }
+                            _ => {}
                         }
                         0
                     })
@@ -88,11 +109,18 @@ fn query() -> Option<String> {
     });
     timer.update_timer(Some(TIMEOUT), None).into_result().ok()?;
     mainloop.run();
-    sink.take()
+    let graph = graph.take();
+    Some(graph)
+}
+
+/// Also "Audio/Source/Virtual", but not the internal ones, which are hidden from pickers.
+fn is_source(media_class: &str) -> bool {
+    let kind = media_class.strip_suffix("/Virtual").unwrap_or(media_class);
+    matches!(kind, "Audio/Source" | "Audio/Duplex")
 }
 
 /// `{"name":"alsa_output.…"}` → the name.
-fn sink_name(value: &str) -> Option<String> {
+fn node_name(value: &str) -> Option<String> {
     let rest = value.split_once("\"name\"")?.1.trim_start().strip_prefix(':')?.trim_start();
     let name = rest.strip_prefix('"')?.split('"').next()?;
     (!name.is_empty()).then(|| name.to_string())
@@ -100,15 +128,22 @@ fn sink_name(value: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::sink_name;
+    use super::{is_source, node_name};
 
     #[test]
-    fn parses_sink_name() {
+    fn sources_are_told_from_streams() {
+        assert!(is_source("Audio/Source") && is_source("Audio/Source/Virtual") && is_source("Audio/Duplex"));
+        assert!(!is_source("Audio/Sink") && !is_source("Stream/Input/Audio"));
+        assert!(!is_source("Audio/Source/Internal"));
+    }
+
+    #[test]
+    fn parses_node_name() {
         assert_eq!(
-            sink_name(r#"{"name":"alsa_output.usb-X.pro-output-0"}"#).as_deref(),
+            node_name(r#"{"name":"alsa_output.usb-X.pro-output-0"}"#).as_deref(),
             Some("alsa_output.usb-X.pro-output-0")
         );
-        assert_eq!(sink_name(r#"{ "name": "a" }"#).as_deref(), Some("a"));
-        assert_eq!(sink_name("{}"), None);
+        assert_eq!(node_name(r#"{ "name": "a" }"#).as_deref(), Some("a"));
+        assert_eq!(node_name("{}"), None);
     }
 }

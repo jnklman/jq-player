@@ -344,6 +344,20 @@ function layerText(e: LayerMessage): string {
       return t('error.audio_lost_recovering', { reason: errorText(e.reason) });
     case 'audio_lost_last_attempt':
       return t('error.audio_lost_last_attempt', { reason: errorText(e.reason), error: errorText(e.error) });
+    case 'audio_no_default_input':
+      return t('error.audio_no_default_input');
+    case 'audio_input_not_found':
+      return t('error.audio_input_not_found', { name: e.name });
+    case 'audio_input_denied':
+      return t('error.audio_input_denied');
+    case 'audio_input_channel':
+      return t('error.audio_input_channel', { channel: e.channel, channels: e.channels });
+    case 'audio_asio_inputs_closed':
+      return t('error.audio_asio_inputs_closed');
+    case 'audio_asio_other_driver':
+      return t('error.audio_asio_other_driver', { name: e.name });
+    case 'audio_asio_output_down':
+      return t('error.audio_asio_output_down');
     case 'engine_queue_full':
       return t('error.engine_queue_full');
     case 'engine_sample_rate_mismatch':

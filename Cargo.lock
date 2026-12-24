@@ -4688,6 +4688,7 @@ dependencies = [
  "jq-engine",
  "jq-i18n",
  "pipewire",
+ "rtrb",
  "serde",
  "windows 0.62.2",
  "windows-core 0.62.2",

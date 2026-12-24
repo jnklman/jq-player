@@ -1,5 +1,5 @@
 //! COM for WASAPI: keeps cpal's device list live and tells when the system
-//! default output device changes.
+//! default output or input device changes.
 //!
 //! cpal keeps one `IMMDeviceEnumerator` for the process and creates it on
 //! whichever thread asks first, in that thread's single-threaded apartment
@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Changes of the system default output device so far.
 static DEFAULT_CHANGES: AtomicU64 = AtomicU64::new(0);
+/// The same for the default input device.
+static DEFAULT_INPUT_CHANGES: AtomicU64 = AtomicU64::new(0);
 
 /// Call before the first use of cpal's devices; idempotent.
 pub(crate) fn ready() {
@@ -33,6 +35,11 @@ pub(crate) fn default_changes() -> u64 {
     DEFAULT_CHANGES.load(Ordering::Relaxed)
 }
 
+/// Like [`default_changes`], for the default input device.
+pub(crate) fn default_input_changes() -> u64 {
+    DEFAULT_INPUT_CHANGES.load(Ordering::Relaxed)
+}
+
 #[cfg(windows)]
 mod imp {
     use std::sync::atomic::Ordering;
@@ -42,12 +49,12 @@ mod imp {
     use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::Media::Audio::{
         DEVICE_STATE, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
-        IMMNotificationClient_Impl, MMDeviceEnumerator, eConsole, eRender,
+        IMMNotificationClient_Impl, MMDeviceEnumerator, eCapture, eConsole, eRender,
     };
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
     use windows::core::{PCWSTR, implement};
 
-    use super::DEFAULT_CHANGES;
+    use super::{DEFAULT_CHANGES, DEFAULT_INPUT_CHANGES};
 
     pub(super) fn start() {
         let (tx, rx) = mpsc::channel();
@@ -85,7 +92,7 @@ mod imp {
         }
     }
 
-    /// Counts default output changes. Runs on threads of the audio service's
+    /// Counts default device changes. Runs on threads of the audio service's
     /// notifications: it must not block, and it makes no COM calls, so it
     /// leaves those threads as it finds them.
     #[implement(IMMNotificationClient)]
@@ -98,8 +105,13 @@ mod imp {
             role: ERole,
             _id: &PCWSTR,
         ) -> windows::core::Result<()> {
-            if flow == eRender && role == eConsole {
-                DEFAULT_CHANGES.fetch_add(1, Ordering::Relaxed);
+            if role == eConsole {
+                match flow {
+                    f if f == eRender => &DEFAULT_CHANGES,
+                    f if f == eCapture => &DEFAULT_INPUT_CHANGES,
+                    _ => return Ok(()),
+                }
+                .fetch_add(1, Ordering::Relaxed);
             }
             Ok(())
         }
