@@ -37,13 +37,7 @@ impl RecentShows {
         let Some(path) = config.map(|dir| dir.join(FILE)) else {
             return Self::default();
         };
-        let shows = match std::fs::read(&path) {
-            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|_| {
-                jq_show::files::keep_backup(&path);
-                Vec::new()
-            }),
-            Err(_) => Vec::new(),
-        };
+        let shows = jq_show::files::read_json(&path);
         Self { shows: RwLock::new(shows), store: Some((path, writer)) }
     }
 
@@ -85,14 +79,8 @@ impl RecentShows {
         let Some((path, writer)) = &self.store else { return };
         let (path, shows) = (path.clone(), shows.clone());
         writer.submit(Some(Key::new(path.clone(), "recent")), move || {
-            let failed = |error: String| Notice::SettingsNotSaved {
-                error: format!("{}: {error}", path.display()).into(),
-            };
-            let text = serde_json::to_vec_pretty(&shows).map_err(|e| failed(e.to_string()))?;
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            jq_show::files::write_atomic(&path, &text).map_err(|e| failed(e.to_string()))
+            jq_show::files::write_json(&path, &shows)
+                .map_err(|e| Notice::SettingsNotSaved { error: e.into() })
         });
     }
 }

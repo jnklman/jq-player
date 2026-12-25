@@ -5,6 +5,10 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+
 /// [`write_atomic`] into a folder made if it is missing; the error names what could not be written.
 pub fn write_with_folder(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
@@ -13,12 +17,66 @@ pub fn write_with_folder(path: &Path, data: &[u8]) -> Result<(), String> {
     write_atomic(path, data).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// What the program keeps in the JSON file `path`; the default if there is none. What cannot be read costs only itself
+/// ([`readable_part`]), and a copy of such a file is kept, as the next change is written over it.
+pub fn read_json<T: DeserializeOwned + Default>(path: &Path) -> T {
+    let text = match fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        text => text.unwrap_or_default(),
+    };
+    if let Ok(whole) = serde_json::from_slice(&text) {
+        return whole;
+    }
+    keep_backup(path);
+    let Ok(mut json) = serde_json::from_slice::<Value>(&text) else { return T::default() };
+    readable_part(&mut json, &|value| T::deserialize(value).is_ok());
+    T::deserialize(json).unwrap_or_default()
+}
+
+/// Writes what [`read_json`] reads; the error names what could not be written.
+pub fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), String> {
+    let text = serde_json::to_vec_pretty(value).map_err(|e| format!("{}: {e}", path.display()))?;
+    write_with_folder(path, &text)
+}
+
+/// Leaves of `value` only what can be read: `fits` says whether a value in
+/// its place can. Of an object that cannot, each field is tried alone, and of
+/// a list each item; what cannot be read even so goes (and the program uses
+/// the default in its place). False if nothing of `value` can be read.
+pub fn readable_part(value: &mut Value, fits: &dyn Fn(&Value) -> bool) -> bool {
+    if fits(value) {
+        return true;
+    }
+    match value {
+        Value::Object(map) => map.retain(|key, field| {
+            readable_part(field, &|field| {
+                fits(&Value::Object(Map::from_iter([(key.clone(), field.clone())])))
+            })
+        }),
+        Value::Array(items) => {
+            items.retain_mut(|item| readable_part(item, &|item| fits(&Value::Array(vec![item.clone()]))))
+        }
+        _ => return false,
+    }
+    fits(value)
+}
+
 /// Writes a temporary file next to `path`, then renames it over `path`.
 /// The temporary name keeps the whole file name and adds the process id and a
 /// counter (`Show.jqshow.1234.0.tmp`), so neither files differing only in
 /// their extension nor concurrent writers (two app instances, two threads)
 /// share it. The temporary file is removed if writing fails.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    replace(path, data, true)
+}
+
+/// [`write_atomic`] without waiting for the disk, for what can be made again: readers never see half of it, but a power
+/// failure may leave it damaged.
+pub fn write_cached(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    replace(path, data, false)
+}
+
+fn replace(path: &Path, data: &[u8], sync: bool) -> std::io::Result<()> {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut tmp = path.as_os_str().to_owned();
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -27,7 +85,9 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let result = (|| {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(data)?;
-        f.sync_all()?;
+        if sync {
+            f.sync_all()?;
+        }
         drop(f);
         fs::rename(&tmp, path)
     })();
@@ -65,5 +125,20 @@ mod tests {
         fs::create_dir(&target).unwrap();
         assert!(write_atomic(&target, b"x").is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn what_cannot_be_read_of_a_json_file_costs_only_itself() {
+        let dir = tempdir("json");
+        let (path, backup) = (dir.join("a.json"), dir.join("a.json.bak"));
+        assert_eq!(read_json::<Vec<u8>>(&path), [0; 0], "no file yet");
+        write_json(&path, &[1, 2]).unwrap();
+        assert_eq!(read_json::<Vec<u8>>(&path), [1, 2]);
+        assert!(!backup.exists());
+        for (text, read) in [(r#"[1, "two", 3]"#, vec![1, 3]), ("[1, 2", vec![]), ("{}", vec![])] {
+            fs::write(&path, text).unwrap();
+            assert_eq!(read_json::<Vec<u8>>(&path), read);
+            assert_eq!(fs::read_to_string(&backup).unwrap(), text);
+        }
     }
 }

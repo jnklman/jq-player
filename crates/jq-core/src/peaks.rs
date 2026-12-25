@@ -15,7 +15,7 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -51,7 +51,6 @@ pub struct PeakCache {
     /// One build per file at a time; a second request waits for the first
     /// and then finds its result stored.
     building: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
-    temp_names: AtomicU64,
 }
 
 impl PeakCache {
@@ -65,7 +64,7 @@ impl PeakCache {
     }
 
     fn with_limit(dir: Option<PathBuf>, limit: u64) -> Self {
-        Self { dir, limit, building: Mutex::new(HashMap::new()), temp_names: AtomicU64::new(0) }
+        Self { dir, limit, building: Mutex::new(HashMap::new()) }
     }
 
     /// `buckets` peaks of the whole file; see [`Peaks::overview`].
@@ -203,13 +202,13 @@ impl PeakCache {
 
     fn write_loudness(&self, hash: u128, loudness: &Loudness) {
         if let Some(path) = self.loudness_path(hash) {
-            let _ = self.write_atomic(&path, &encode_loudness(hash, loudness));
+            let _ = Self::write(&path, &encode_loudness(hash, loudness));
         }
     }
 
     /// Returns false if they could not be stored.
     fn write_peaks(&self, hash: u128, peaks: &Peaks) -> bool {
-        self.peaks_path(hash).is_some_and(|path| self.write_atomic(&path, &encode_peaks(hash, peaks)).is_ok())
+        self.peaks_path(hash).is_some_and(|path| Self::write(&path, &encode_peaks(hash, peaks)).is_ok())
     }
 
     fn write_record(&self, path: &Path, stamp: &FileStamp, hash: u128) {
@@ -218,22 +217,15 @@ impl PeakCache {
         bytes.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         bytes.extend_from_slice(&stamp_bytes(stamp));
         bytes.extend_from_slice(&hash.to_le_bytes());
-        let _ = self.write_atomic(&record, &bytes);
+        let _ = Self::write(&record, &bytes);
     }
 
-    /// Written beside `target` and renamed, so readers (also of another
-    /// instance of the app) never see half a file.
-    fn write_atomic(&self, target: &Path, bytes: &[u8]) -> io::Result<()> {
+    /// Readers (also of another instance of the app) never see half a file.
+    fn write(target: &Path, bytes: &[u8]) -> io::Result<()> {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let number = self.temp_names.fetch_add(1, Ordering::Relaxed);
-        let temp = target.with_extension(format!("{}-{number}.tmp", std::process::id()));
-        let written = fs::write(&temp, bytes).and_then(|()| fs::rename(&temp, target));
-        if written.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        written
+        jq_show::files::write_cached(target, bytes)
     }
 
     fn peaks_path(&self, hash: u128) -> Option<PathBuf> {

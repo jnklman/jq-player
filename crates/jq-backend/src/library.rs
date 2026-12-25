@@ -138,7 +138,8 @@ pub type OnChange = Box<dyn Fn(LibrariesView) + Send + Sync>;
 impl Libraries {
     /// Reads the bundled libraries and those installed in `dir`.
     pub fn load(dir: Option<PathBuf>, writer: Option<Writer>, on_change: Option<OnChange>) -> Self {
-        let prefs = dir.as_ref().and_then(|dir| read_prefs(&dir.join(PREFS_FILE))).unwrap_or_default();
+        let prefs =
+            dir.as_ref().map(|dir| jq_show::files::read_json(&dir.join(PREFS_FILE))).unwrap_or_default();
         let store = RwLock::new(Store { entries: Vec::new(), prefs });
         let libraries = Self { dir, store, writer, on_change };
         libraries.reread();
@@ -538,13 +539,8 @@ impl Libraries {
         let prefs = self.read().prefs.clone();
         let key = Key::new(path.clone(), "libraries");
         writer.submit(Some(key), move || {
-            let text = serde_json::to_vec_pretty(&prefs).expect("prefs serialize");
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            jq_show::files::write_atomic(&path, &text).map_err(|e| jq_core::Notice::SettingsNotSaved {
-                error: format!("{}: {e}", path.display()).into(),
-            })
+            jq_show::files::write_json(&path, &prefs)
+                .map_err(|e| jq_core::Notice::SettingsNotSaved { error: e.into() })
         });
     }
 
@@ -610,16 +606,6 @@ fn library_json(library: &Library) -> Vec<u8> {
     let mut json = serde_json::to_vec_pretty(&value).expect("library serializes");
     json.push(b'\n');
     json
-}
-
-/// The preferences in `path`; of an unreadable file a copy is kept, as the
-/// next change overwrites it.
-fn read_prefs(path: &Path) -> Option<Prefs> {
-    let prefs = std::fs::read(path).ok().and_then(|text| serde_json::from_slice(&text).ok());
-    if prefs.is_none() {
-        jq_show::files::keep_backup(path);
-    }
-    prefs
 }
 
 /// Where the library `id` is in the folder `dir`.
@@ -800,14 +786,21 @@ mod tests {
     #[test]
     fn unreadable_prefs_are_backed_up_before_they_are_written_again() {
         let dir = tempdir("prefs");
-        let text = r#"{"own": ["no id"]}"#;
-        std::fs::write(dir.join(PREFS_FILE), text).unwrap();
+        let id = Uuid::from_u128(1);
+        let text = format!(r#"{{"own": ["no id", "{id}"]}}"#);
+        std::fs::write(dir.join(PREFS_FILE), &text).unwrap();
         let (writer, _notices) = Writer::spawn();
         let libraries = Libraries::load(Some(dir.clone()), Some(writer.clone()), None);
         libraries.set_enabled(Uuid::nil(), false);
         writer.flush_all();
         assert_eq!(std::fs::read_to_string(dir.join("libraries.json.bak")).unwrap(), text);
-        assert_eq!(read_prefs(&dir.join(PREFS_FILE)), Some(libraries.view().prefs));
+        let prefs = libraries.view().prefs;
+        assert_eq!(
+            (&prefs.own, &prefs.disabled),
+            (&vec![id], &vec![Uuid::nil()]),
+            "only what is no id is gone"
+        );
+        assert_eq!(jq_show::files::read_json::<Prefs>(&dir.join(PREFS_FILE)), prefs);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

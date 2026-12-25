@@ -188,7 +188,7 @@ impl Registry {
             move |clients: Vec<StoredClient>| {
                 let path = file.clone();
                 writer.submit(Some(Key::new(path.clone(), "remote")), move || {
-                    save(&path, &clients).map_err(|e| Notice::RemoteClientsNotSaved { error: e.into() })
+                    save(&path, clients).map_err(|e| Notice::RemoteClientsNotSaved { error: e.into() })
                 });
             }
         };
@@ -446,29 +446,20 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The let-in devices kept in `path` ([`FILE`]); none if it is
-/// missing or unreadable. Of an unreadable file a copy is kept, as the next
-/// change overwrites it.
+/// What [`FILE`] holds.
+#[derive(Default, Serialize, Deserialize)]
+struct File {
+    clients: Vec<StoredClient>,
+}
+
+/// The let-in devices kept in `path` ([`FILE`]), without those that cannot be read.
 fn load(path: &Path) -> Vec<StoredClient> {
-    #[derive(Deserialize)]
-    struct File {
-        clients: Vec<StoredClient>,
-    }
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<File>(&text).ok())
-        .map(|file| file.clients)
-        .unwrap_or_else(|| {
-            jq_show::files::keep_backup(path);
-            Vec::new()
-        })
+    jq_show::files::read_json::<File>(path).clients
 }
 
 /// Writes the let-in devices to `path`.
-fn save(path: &Path, clients: &[StoredClient]) -> Result<(), String> {
-    let text =
-        serde_json::to_vec_pretty(&serde_json::json!({ "clients": clients })).map_err(|e| e.to_string())?;
-    jq_show::files::write_with_folder(path, &text)
+fn save(path: &Path, clients: Vec<StoredClient>) -> Result<(), String> {
+    jq_show::files::write_json(path, &File { clients })
 }
 
 #[cfg(test)]
@@ -597,7 +588,7 @@ mod tests {
                 boards: vec![OwnBoard { show: uuid::Uuid::nil(), pages: Default::default() }],
             },
         ];
-        save(&path, &clients).unwrap();
+        save(&path, clients.clone()).unwrap();
         assert_eq!(load(&path), clients);
         assert!(load(&dir.join("missing.json")).is_empty());
         assert!(!dir.join("missing.json.bak").exists());
@@ -605,10 +596,16 @@ mod tests {
         // An unreadable file is kept before the next device let in replaces it.
         std::fs::write(&path, r#"{"clients": [{"id": "a"}]}"#).unwrap();
         assert!(load(&path).is_empty());
-        save(&path, &clients).unwrap();
+        save(&path, clients.clone()).unwrap();
         let backup = std::fs::read_to_string(dir.join("remote-clients.json.bak")).unwrap();
         assert_eq!(backup, r#"{"clients": [{"id": "a"}]}"#);
         assert_eq!(load(&path), clients);
+
+        // A device that cannot be read costs none of the others.
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        json["clients"][0]["role"] = "king".into();
+        std::fs::write(&path, json.to_string()).unwrap();
+        assert_eq!(load(&path), clients[1..]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

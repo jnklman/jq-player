@@ -143,6 +143,8 @@ different in the app, not how the code changed). The Release workflow turns
   cue.
 - A value outside its allowed range in a settings file edited by hand no longer makes the program refuse every change of
   the settings: it is brought into its range or set to its default.
+- A damaged entry in the files of the web remote's devices, the shows opened last or the library settings costs only
+  itself, not all the others.
 - A pause cue for a bus no longer holds playlists whose pre-wait still runs, as it never held other cues in theirs.
 - A slider pressed with the mouse no longer takes the keyboard: the keys go on doing what they do in the window. Tab still
   brings you to it.

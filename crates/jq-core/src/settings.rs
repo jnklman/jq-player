@@ -7,9 +7,10 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use jq_show::files::readable_part;
 use jq_show::{FadeCurve, SILENCE_DB, ShowPreset};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use allowed::{Refused, mend_inputs, mend_matrix};
 
@@ -642,28 +643,6 @@ impl SettingsFile {
         let text = serde_json::to_vec_pretty(&json).expect("settings serialize");
         jq_show::files::write_with_folder(path, &text)
     }
-}
-
-/// Leaves of `value` only what can be read: `fits` says whether a value in
-/// its place can. Of an object that cannot, each field is tried alone, and of
-/// a list each item; what cannot be read even so goes (and the program uses
-/// the default in its place). False if nothing of `value` can be read.
-fn readable_part(value: &mut Value, fits: &dyn Fn(&Value) -> bool) -> bool {
-    if fits(value) {
-        return true;
-    }
-    match value {
-        Value::Object(map) => map.retain(|key, field| {
-            readable_part(field, &|field| {
-                fits(&Value::Object(Map::from_iter([(key.clone(), field.clone())])))
-            })
-        }),
-        Value::Array(items) => {
-            items.retain_mut(|item| readable_part(item, &|item| fits(&Value::Array(vec![item.clone()]))))
-        }
-        _ => return false,
-    }
-    fits(value)
 }
 
 impl SettingsFile {
