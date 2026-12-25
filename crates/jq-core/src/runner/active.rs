@@ -2,7 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use jq_engine::{AudioBuffer, EffectParams, Held, LoopPass, LoopRegion, Sends, VoiceId, db_to_gain};
+use jq_engine::{
+    AudioBuffer, EffectId, EffectParams, Held, LoopPass, LoopRegion, Sends, VoiceId, db_to_gain,
+};
 use jq_show::{BusSend, CueId, CueKind, FollowWhen, Repeat, SILENCE_DB, Show, Speed};
 
 use super::playlist::item_offset_pan;
@@ -198,6 +200,8 @@ pub(super) struct Active {
     pub(super) ducked: Ducked,
     /// Its chain of effects as the engine was told (see [`super::Runner::sync_effects`]).
     pub(super) effects: Vec<EffectParams>,
+    /// The reverbs in it (the engine's ids) that are off as there was no room for them (see [`crate::effects::Budget`]).
+    pub(super) dry: Vec<EffectId>,
     /// What it plays is over and only the tail of its effects is left: it is one of the [`super::Runner`]'s `tails`.
     pub(super) rings: bool,
 }

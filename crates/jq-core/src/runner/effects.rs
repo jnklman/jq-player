@@ -13,8 +13,8 @@ use super::active::{Active, FadeLeft, Way};
 use super::ducks::ROOM_KEPT;
 use super::state::TailState;
 use crate::ducks::Way as DuckWay;
-use crate::effects::params;
-use crate::notice::Notice;
+use crate::effects::{self, Budget, params};
+use crate::notice::{CueName, Notice};
 
 impl Runner {
     /// What the voice `self.active[i]` plays is over, and with it its cue or item: what waits for that starts. With
@@ -126,16 +126,28 @@ impl Runner {
         let known = std::mem::take(&mut self.effects_behind);
         let mut failed = None;
         let mut waits = false;
-        for a in self.active.iter_mut().chain(&mut self.tails) {
-            let Some(wanted) = chain_of(&self.show, a.cue).filter(|wanted| *wanted != a.effects) else {
+        let (budget, mut reverbs) = (self.reverb_budget(), self.reverbs_running());
+        let mut refused = Vec::new();
+        for a in self.active.iter_mut().chain(&mut self.tails).filter(|a| !a.is_cut_off()) {
+            let Some(mut wanted) = chain_of(&self.show, a.cue) else { continue };
+            let others = reverbs - effects::reverbs(&a.effects);
+            let dry = budget.fit(&mut wanted, &a.effects, &a.dry, others);
+            let newly_dry = dry.iter().any(|id| !a.dry.contains(id)).then_some((a.cue, a.voice));
+            if wanted == a.effects {
+                a.dry = dry;
+                refused.extend(newly_dry);
                 continue;
-            };
+            }
             if self.engine.room() < ROOM_KEPT {
                 waits = true;
                 break;
             }
             match self.engine.set_effects(EffectTarget::Voice(a.voice), &wanted) {
-                Ok(()) => a.effects = wanted,
+                Ok(()) => {
+                    reverbs = others + effects::reverbs(&wanted);
+                    refused.extend(newly_dry);
+                    (a.effects, a.dry) = (wanted, dry);
+                }
                 Err(e) => failed = Some(e),
             }
         }
@@ -143,6 +155,29 @@ impl Runner {
         self.effects_behind = waits || failed.is_some();
         if let Some(e) = failed.filter(|_| !known) {
             self.notices.push(Notice::EngineFailed { error: e.detail() });
+        }
+        for (cue, voice) in refused {
+            self.tell_dry_reverbs(cue, voice);
+        }
+    }
+
+    pub(super) fn reverb_budget(&self) -> Budget {
+        Budget { cost: self.engine.config().reverb_cost }
+    }
+
+    /// The reverbs of all cues that are heard. (What is cut off has only its last moment.)
+    pub(super) fn reverbs_running(&self) -> usize {
+        let heard = self.active.iter().chain(&self.tails).filter(|a| !a.is_cut_off());
+        heard.map(|a| effects::reverbs(&a.effects)).sum()
+    }
+
+    /// Tells that `voice` of cue `id` plays without a reverb there was no room for, if so.
+    pub(super) fn tell_dry_reverbs(&mut self, id: CueId, voice: VoiceId) {
+        let mut voices = self.active.iter().chain(&self.tails);
+        if voices.any(|a| a.voice == voice && !a.dry.is_empty())
+            && let Some(cue) = self.show.cue(id)
+        {
+            self.notices.push(Notice::TooManyReverbs { cue: CueName::of(cue) });
         }
     }
 

@@ -1943,6 +1943,7 @@ notice.ignores.reset = Zurücksetzen
 notice.already_fading = Cue {cue} blendet bereits aus
 notice.underrun = {file}: {ms} ms Stille, die Datei kam nicht schnell genug von der Platte
 notice.too_many_stretchers = Cue {cue}: zu viele Cues mit eigener Tonhöhe gleichzeitig – spielt ohne Tonhöhenkorrektur
+notice.too_many_reverbs = Cue {cue}: zu viele Cues mit Hall gleichzeitig für diesen Computer – spielt ohne Hall
 notice.too_many_voices = Zu viele gleichzeitige Cues, Cue nicht gestartet
 notice.already_running = Cue {cue} läuft bereits
 notice.disarmed = Cue {cue} ist deaktiviert und wurde nicht gestartet

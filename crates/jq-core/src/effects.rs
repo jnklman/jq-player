@@ -1,4 +1,4 @@
-//! The effects of the show as the engine takes them ([`params`]).
+//! The effects of the show as the engine takes them ([`params`]), and how many reverbs cues may have ([`Budget`]).
 
 use jq_engine::{Band, BandShape, EffectId, EffectParams, EffectSettings};
 use jq_show::{Effect, EffectKind};
@@ -11,6 +11,56 @@ pub(crate) fn params(effects: &[Effect]) -> Vec<EffectParams> {
         settings: settings(&effect.kind),
     };
     effects.iter().map(params).collect()
+}
+
+/// Share of real time that the reverbs of running cues may take together. Those of busses run always and do not count.
+const REVERB_SHARE: f64 = 0.15;
+
+/// The reverbs on in a chain.
+pub(crate) fn reverbs(chain: &[EffectParams]) -> usize {
+    chain.iter().filter(|effect| is_reverb(effect)).count()
+}
+
+fn is_reverb(effect: &EffectParams) -> bool {
+    effect.on && matches!(effect.settings, EffectSettings::Reverb { .. })
+}
+
+/// How many reverbs the cues may have at once on this machine: a reverb too many must not cost all others their sound.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Budget {
+    /// Share of real time one takes ([`jq_engine::EngineConfig::reverb_cost`]).
+    pub(crate) cost: f64,
+}
+
+impl Budget {
+    fn allows(self, reverbs: usize) -> bool {
+        // (A little more, for what rounding does to the sum.)
+        self.cost.is_nan() || reverbs as f64 * self.cost <= REVERB_SHARE + 1e-9
+    }
+
+    /// Switches those reverbs of the chain `wanted` off there is no room for beside `others`, and gives them (by id):
+    /// `told` is the chain the voice has, whose reverbs it keeps, `dry` those refused before. They stay off until they
+    /// are switched off and on again, as a reverb that sets in by itself some time is heard as a mistake.
+    pub(crate) fn fit(
+        self,
+        wanted: &mut [EffectParams],
+        told: &[EffectParams],
+        dry: &[EffectId],
+        others: usize,
+    ) -> Vec<EffectId> {
+        let has = |id: EffectId| told.iter().any(|effect| effect.id == id && is_reverb(effect));
+        let mut count = others + wanted.iter().filter(|effect| is_reverb(effect) && has(effect.id)).count();
+        let mut refused = Vec::new();
+        for effect in wanted.iter_mut().filter(|effect| is_reverb(effect) && !has(effect.id)) {
+            if !dry.contains(&effect.id) && self.allows(count + 1) {
+                count += 1;
+            } else {
+                effect.on = false;
+                refused.push(effect.id);
+            }
+        }
+        refused
+    }
 }
 
 fn settings(kind: &EffectKind) -> EffectSettings {

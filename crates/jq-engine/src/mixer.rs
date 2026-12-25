@@ -46,20 +46,32 @@ pub struct EngineConfig {
     /// Output frames of a stretcher's pre-roll per output frame of a
     /// callback.
     pub prime_ratio: u32,
+    /// Share of real time one reverb takes ([`crate::reverb_cost`]), for those who decide how many there may be; the
+    /// engine plays them all. 0: not known.
+    pub reverb_cost: f64,
 }
 
 impl EngineConfig {
     /// Few stretchers and a modest pre-roll; the app measures the machine
-    /// and sets both (see [`EngineConfig::measured`]).
+    /// and sets them, and what a reverb costs (see [`EngineConfig::measured`]).
     pub fn new(sample_rate: u32, channels: usize) -> Self {
-        Self { sample_rate, channels, max_voices: 64, report_rate_hz: 30, stretchers: 4, prime_ratio: 8 }
+        Self {
+            sample_rate,
+            channels,
+            max_voices: 64,
+            report_rate_hz: 30,
+            stretchers: 4,
+            prime_ratio: 8,
+            reverb_cost: 0.0,
+        }
     }
 
-    /// With stretchers and pre-roll sized for this machine (takes a few
+    /// With stretchers and pre-roll sized for this machine, and what a reverb costs on it (takes a few
     /// milliseconds to measure).
     pub fn measured(sample_rate: u32, channels: usize) -> Self {
         let (stretchers, prime_ratio) = crate::pool::measure(sample_rate);
-        Self { stretchers, prime_ratio, ..Self::new(sample_rate, channels) }
+        let reverb_cost = crate::pool::reverb_cost(sample_rate);
+        Self { stretchers, prime_ratio, reverb_cost, ..Self::new(sample_rate, channels) }
     }
 }
 

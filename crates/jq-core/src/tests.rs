@@ -95,8 +95,17 @@ impl Rig {
 
     /// An engine playing `max_voices` at most.
     fn with_voices(cues: Vec<Cue>, max_voices: usize) -> Self {
-        let show = Show { cues, ..Show::default() };
-        let config = EngineConfig { report_rate_hz: 100, max_voices, ..EngineConfig::new(RATE, 2) };
+        let config = EngineConfig { max_voices, ..EngineConfig::new(RATE, 2) };
+        Self::with(Show { cues, ..Show::default() }, config)
+    }
+
+    /// On a machine where a reverb takes this share of real time.
+    fn on(show: Show, reverb_cost: f64) -> Self {
+        Self::with(show, EngineConfig { reverb_cost, ..EngineConfig::new(RATE, 2) })
+    }
+
+    fn with(show: Show, config: EngineConfig) -> Self {
+        let config = EngineConfig { report_rate_hz: 100, ..config };
         let (ctl, mixer) = engine(config);
         let loader = Arc::new(FakeLoader::default());
         // Tests that need the GO lockout turn it on.

@@ -74,6 +74,10 @@ pub enum Notice {
     TooManyStretchers {
         cue: CueName,
     },
+    /// The cue plays without its reverb: those of the running cues already take as much of the processor as they may.
+    TooManyReverbs {
+        cue: CueName,
+    },
     TooManyVoices,
     AlreadyRunning {
         cue: CueName,

@@ -14,6 +14,7 @@ use super::standby::ready_at;
 use super::start::START_WAIT;
 use super::{Runner, frames_of, secs, time_of};
 use crate::ducks::{Duck, Ducked};
+use crate::effects;
 use crate::faders::{BusLog, Faders};
 use crate::forward::VirtualEngine;
 use crate::loader::{BufferCache, Hold, MediaLoader};
@@ -372,6 +373,8 @@ impl Runner {
             let way = self.ducks.join(duck, !start, self.now);
             self.sync_ducks(way);
         }
+        // Of the voices handed over so far.
+        let mut reverbs = 0;
         for h in virtual_engine.hand_over() {
             let mut p = h.params;
             // A live input is itself; there is no file.
@@ -388,7 +391,11 @@ impl Runner {
             let ducked =
                 of.map_or(Ducked::default(), |a| self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked));
             (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
+            let others = self.reverbs_running() + reverbs;
+            let dry = self.reverb_budget().fit(&mut p.effects, &[], &[], others);
+            let effects = p.effects.clone();
             let Ok(voice) = self.engine.play(p) else { continue };
+            reverbs += effects::reverbs(&effects);
             let engine = &mut self.engine;
             let _ = engine.set_envelope(voice, h.envelope, h.stop);
             let _ = engine.hold_fade(voice, h.envelope_held);
@@ -417,12 +424,12 @@ impl Runner {
             }
             if let Some(a) = played.active.iter_mut().find(|a| a.voice == h.id) {
                 (a.voice, a.frame, a.loading, a.pass, a.frame_at) = (voice, frame, loading, h.pass, None);
-                a.ducked = ducked;
+                (a.ducked, a.effects, a.dry) = (ducked, effects, dry);
             }
             voices.insert(h.id, voice);
         }
         played.active.retain(|a| voices.values().any(|v| *v == a.voice));
-        let started: Vec<CueId> = played.active.iter().map(|a| a.cue).collect();
+        let started: Vec<(CueId, VoiceId)> = played.active.iter().map(|a| (a.cue, a.voice)).collect();
         for f in &mut played.fading {
             for m in &mut f.moves {
                 if let Some(v) = voices.get(&m.voice) {
@@ -431,7 +438,8 @@ impl Runner {
             }
         }
         played.join(self);
-        for id in started {
+        for (id, voice) in started {
+            self.tell_dry_reverbs(id, voice);
             self.tell_unheard(id);
             self.tell_dry(id);
         }

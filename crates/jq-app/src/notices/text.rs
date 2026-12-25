@@ -23,6 +23,7 @@ pub fn notice_text(notice: &Notice) -> String {
         N::AlreadyFading { cue } => t!("notice.already_fading", cue = cue_name(cue)),
         N::Underrun { file, ms } => t!("notice.underrun", file = file, ms = ms),
         N::TooManyStretchers { cue } => t!("notice.too_many_stretchers", cue = cue_name(cue)),
+        N::TooManyReverbs { cue } => t!("notice.too_many_reverbs", cue = cue_name(cue)),
         N::TooManyVoices => t!("notice.too_many_voices"),
         N::AlreadyRunning { cue } => t!("notice.already_running", cue = cue_name(cue)),
         N::Disarmed { cue } => t!("notice.disarmed", cue = cue_name(cue)),

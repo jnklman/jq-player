@@ -902,6 +902,11 @@ impl Runner {
         let ducked = self.ducks.wanted(id, go, &busses, Ducked::default());
         (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
         p.effects = effects::params(&s.effects);
+        // (What a fast-forward leaves is asked in `hand_over`.)
+        let dry = match self.forward {
+            Some(_) => Vec::new(),
+            None => self.reverb_budget().fit(&mut p.effects, &[], &[], self.reverbs_running()),
+        };
         let effects = p.effects.clone();
 
         // A fast-forward's voice starts when its time has got to, from where it plays (see `Event::Started`).
@@ -972,8 +977,10 @@ impl Runner {
             excluded: false,
             ducked,
             effects,
+            dry,
             rings: false,
         });
+        self.tell_dry_reverbs(id, voice);
         Ok(())
     }
 

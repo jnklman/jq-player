@@ -434,3 +434,111 @@ fn a_load_goes_through_cues_with_effects_as_live() {
     assert_eq!(ringing(&rig), ["3"]);
     assert!(!tail(&rig).paused);
 }
+
+/// Audible for a good second after the sound has ended.
+fn reverb() -> Effect {
+    Effect::new(EffectKind::Reverb(Reverb { decay: 1.0, mix: 0.5, ..Reverb::default() }))
+}
+
+/// Cues of a second each with a reverb, on a machine where one takes `cost` of real time.
+fn with_reverbs(cues: usize, cost: f64) -> Rig {
+    let cue = |i: usize| {
+        let mut cue = sound(&i.to_string(), "len1000.wav");
+        *cue.kind.effects_mut().unwrap() = vec![reverb()];
+        cue
+    };
+    Rig::on(Show { cues: (1..=cues).map(cue).collect(), ..Show::default() }, cost)
+}
+
+const NONE: [&str; 0] = [];
+
+/// The cues told to play without their reverb since the last call.
+fn dry(rig: &mut Rig) -> Vec<String> {
+    let of = |notice| match notice {
+        Notice::TooManyReverbs { cue } => Some(cue.number),
+        Notice::EngineFailed { error } => panic!("{error:?}"),
+        _ => None,
+    };
+    rig.runner.take_notices().into_iter().filter_map(of).collect()
+}
+
+#[test]
+fn a_reverb_too_many_is_left_out_and_told() {
+    let mut rig = with_reverbs(4, 0.05);
+    for number in ["1", "2", "3", "4"] {
+        start(&mut rig, number);
+    }
+    assert_eq!(rig.active(), ["1", "2", "3", "4"], "all play at once");
+    assert_eq!(dry(&mut rig), ["4"]);
+    rig.run(1050);
+    assert_eq!(ringing(&rig), ["1", "2", "3"]);
+    // What rings counts as well.
+    start(&mut rig, "4");
+    assert_eq!(dry(&mut rig), ["4"]);
+    // Not what was cut off; and one refused stays as it began.
+    rig.act(Action::StopCue(id_of(&rig, "1")));
+    chain(&mut rig, "4", |effects| {
+        effects[0].kind.set_value(EffectValue::Mix, 0.4);
+    });
+    assert_eq!(dry(&mut rig), NONE);
+    rig.run(1050);
+    assert!(!ringing(&rig).contains(&"4".to_owned()));
+    start(&mut rig, "4");
+    assert_eq!(dry(&mut rig), NONE);
+    rig.run(1050);
+    assert!(ringing(&rig).contains(&"4".to_owned()));
+}
+
+#[test]
+fn reverbs_added_and_switched_on_while_cues_run_need_room_too() {
+    let mut rig = with_reverbs(4, 0.05);
+    chain(&mut rig, "4", |effects| effects[0].off = true);
+    for number in ["1", "2", "3", "4"] {
+        start(&mut rig, number);
+    }
+    assert_eq!(dry(&mut rig), NONE, "one that is off costs nothing");
+    chain(&mut rig, "4", |effects| effects[0].off = false);
+    assert_eq!(dry(&mut rig), ["4"]);
+    chain(&mut rig, "4", |effects| effects.push(reverb()));
+    assert_eq!(dry(&mut rig), ["4"]);
+    chain(&mut rig, "1", |effects| effects[0].off = true);
+    rig.run(100);
+    assert_eq!(dry(&mut rig), NONE);
+    // Off and on again it has the room.
+    chain(&mut rig, "4", |effects| (effects[0].off, effects[1].off) = (true, true));
+    chain(&mut rig, "4", |effects| effects[0].off = false);
+    assert_eq!(dry(&mut rig), NONE);
+    rig.run(1000);
+    assert_eq!(ringing(&rig), ["2", "3", "4"]);
+}
+
+#[test]
+fn reverbs_of_busses_and_machines_without_a_limit() {
+    let mut rig = with_reverbs(6, 0.0);
+    (1..=6).for_each(|i| start(&mut rig, &i.to_string()));
+    assert_eq!(dry(&mut rig), NONE);
+    let mut rig = with_reverbs(1, 0.1);
+    let mut show = rig.runner.show().clone();
+    show.busses[0].effects = vec![reverb(), reverb()];
+    rig.runner.set_show(show);
+    start(&mut rig, "1");
+    assert_eq!(dry(&mut rig), NONE, "those of busses do not count");
+    let mut rig = with_reverbs(1, 0.2);
+    start(&mut rig, "1");
+    assert_eq!((rig.active().len(), dry(&mut rig)), (1, vec!["1".to_owned()]));
+}
+
+#[test]
+fn a_load_keeps_to_the_reverbs_there_may_be() {
+    let mut rig = with_reverbs(3, 0.05);
+    let mut show = rig.runner.show().clone();
+    for cue in &mut show.cues {
+        cue.kind.effects_mut().unwrap().push(reverb());
+        cue.follow = with_follow(cue.clone(), FollowWhen::Start).follow;
+    }
+    rig.runner.set_show(show);
+    know_lengths(&mut rig, &["len1000.wav"]);
+    load_at(&mut rig, "1", 0.5, true);
+    assert_eq!(rig.active().len(), 3);
+    assert_eq!(dry(&mut rig), ["2", "3"]);
+}
