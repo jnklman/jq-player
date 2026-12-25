@@ -12,7 +12,7 @@ pub use jq_backend::session::{
 };
 pub use jq_core::{
     ActiveState as Active, FadeOut, FadingState as Fading, FollowState as Following, GapState as Gap,
-    PassState as Pass, PreviewState as Preview, RepeatState, StopwatchState as WatchState,
+    PassState as Pass, PreviewState as Preview, RepeatState, StopwatchState as WatchState, TailState as Tail,
     WaitingState as Waiting,
 };
 use jq_show::{BoardPage, Cue, CueId, CueKind, PageId};
@@ -146,6 +146,8 @@ pub struct RunState {
     pub playhead: Option<CueId>,
     pub active: Vec<Active>,
     pub fading: Vec<Fading>,
+    /// Cues whose sound is over while their effects ring on, each once, also one that runs again.
+    pub tails: Vec<Tail>,
     pub playhead_armed: bool,
     /// Cues in their pre-wait.
     pub waiting: Vec<Waiting>,
@@ -209,6 +211,7 @@ impl RunState {
             playhead: run.playhead,
             active: run.active,
             fading: run.fading,
+            tails: run.tails,
             playhead_armed,
             waiting: run.waiting,
             gaps: run.gaps,
@@ -277,16 +280,45 @@ impl RunState {
     }
 
     /// Anything still plays: running, waiting, fading or between items, and not paused. Like the backend's toggle,
-    /// PAUSE ALL pauses then, else it resumes what is paused.
+    /// PAUSE ALL pauses then, else it resumes what is paused. What only rings on counts where nothing else runs.
     pub fn playing(&self) -> bool {
-        self.active.iter().any(|active| !active.paused)
+        let runs = self.active.iter().any(|active| !active.paused)
             || self.fading.iter().any(|fading| !fading.paused)
             || self.waiting.iter().any(|waiting| !waiting.paused)
-            || self.gaps.iter().any(|gap| !gap.paused)
+            || self.gaps.iter().any(|gap| !gap.paused);
+        let holds = || {
+            self.active.iter().any(|active| active.paused)
+                || self.fading.iter().any(|fading| fading.paused)
+                || self.waiting.iter().any(|waiting| waiting.paused)
+                || self.gaps.iter().any(|gap| gap.paused)
+        };
+        runs || (self.tails.iter().any(|tail| !tail.paused) && !holds())
     }
 
     /// PAUSE ALL resumes: nothing plays and something is paused.
     pub fn resumes(&self) -> bool {
         !self.playing() && self.any_paused
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As the show thread's toggle ([`jq_core::Action::TogglePauseAll`]) decides.
+    #[test]
+    fn what_rings_on_counts_for_a_pause_where_nothing_else_runs() {
+        let tail = |paused| Tail { cue: CueId::new(), level_db: 0.0, paused, fading_out: None };
+        let state = |active: Vec<bool>, tails: Vec<bool>| RunState {
+            any_paused: active.iter().chain(&tails).any(|paused| *paused),
+            active: active.into_iter().map(|paused| Active { paused, ..Active::default() }).collect(),
+            tails: tails.into_iter().map(tail).collect(),
+            ..RunState::default()
+        };
+        assert!(state(vec![], vec![false]).playing());
+        assert!(state(vec![], vec![true]).resumes());
+        assert!(state(vec![true], vec![false]).resumes(), "the paused cue decides");
+        assert!(state(vec![false], vec![true]).playing());
+        assert!(state(vec![], vec![true, false]).playing());
     }
 }

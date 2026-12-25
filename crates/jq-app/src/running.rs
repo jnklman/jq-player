@@ -1,14 +1,16 @@
 //! The running cues as the "Running cues" panel lists them: each playing cue or playlist gap with the cues its chain
-//! waits to start under it.
+//! waits to start under it, and cues whose sound is over while their effects ring on.
 
 use jq_show::CueId;
 
 use crate::i18n::t;
-use crate::model::{Active, Following, Gap, RunState, Waiting};
+use crate::model::{Active, Following, Gap, RunState, Tail, Waiting};
 
 /// A running cue (or playlist gap) with what its chain does next.
 pub struct Group<'a, T> {
     pub state: &'a T,
+    /// What still rings on of an earlier run of it.
+    pub tail: Option<&'a Tail>,
     /// Cues of its chain in their pre-wait.
     pub pre_waits: Vec<&'a Waiting>,
     /// Cues of its chain still to start.
@@ -18,6 +20,8 @@ pub struct Group<'a, T> {
 pub struct RunningList<'a> {
     pub active: Vec<Group<'a, Active>>,
     pub gaps: Vec<Group<'a, Gap>>,
+    /// Cues of which only the effects ring on.
+    pub tails: Vec<&'a Tail>,
     /// Pre-waits of no running chain (their own GO started them).
     pub pre_waits: Vec<&'a Waiting>,
     /// Waiting cues of no running chain.
@@ -29,6 +33,7 @@ impl RunningList<'_> {
     pub fn idle(&self) -> bool {
         self.active.is_empty()
             && self.gaps.is_empty()
+            && self.tails.is_empty()
             && self.pre_waits.is_empty()
             && self.following.is_empty()
     }
@@ -52,25 +57,27 @@ pub fn running_list(state: &RunState) -> RunningList<'_> {
     let group = |cue: CueId| {
         let pre_waits = state.waiting.iter().filter(|wait| wait.root == cue && wait.cue != cue).collect();
         let following = state.following.iter().filter(|follow| anchor(follow) == Some(cue)).collect();
-        (pre_waits, following)
+        let tail = state.tails.iter().find(|tail| tail.cue == cue);
+        (pre_waits, following, tail)
     };
     RunningList {
         active: state
             .active
             .iter()
             .map(|active| {
-                let (pre_waits, following) = group(active.cue);
-                Group { state: active, pre_waits, following }
+                let (pre_waits, following, tail) = group(active.cue);
+                Group { state: active, tail, pre_waits, following }
             })
             .collect(),
         gaps: state
             .gaps
             .iter()
             .map(|gap| {
-                let (pre_waits, following) = group(gap.cue);
-                Group { state: gap, pre_waits, following }
+                let (pre_waits, following, tail) = group(gap.cue);
+                Group { state: gap, tail, pre_waits, following }
             })
             .collect(),
+        tails: state.tails.iter().filter(|tail| !running(tail.cue)).collect(),
         pre_waits: state.waiting.iter().filter(|wait| wait.root == wait.cue || !running(wait.root)).collect(),
         following: state.following.iter().filter(|follow| anchor(follow).is_none()).collect(),
     }
@@ -82,6 +89,9 @@ pub fn count_line(state: &RunState) -> String {
     let mut parts = vec![t!("active.count_active", count = state.active.len())];
     if gaps > 0 {
         parts.push(t!("active.count_gaps", count = gaps));
+    }
+    if !state.tails.is_empty() {
+        parts.push(t!("active.count_ringing", count = state.tails.len()));
     }
     if pre_waits > 0 {
         parts.push(t!("active.count_pre_wait", count = pre_waits));
@@ -102,6 +112,24 @@ mod tests {
         let state = RunState::default();
         assert!(running_list(&state).idle());
         assert_eq!(count_line(&RunState::default()), t!("active.count_active", count = 0));
+    }
+
+    /// Under the cue where it runs again, else as a row of its own.
+    #[test]
+    fn what_rings_on_is_listed() {
+        let [again, over] = std::array::from_fn(|_| CueId::new());
+        let tail = |cue| Tail { cue, level_db: 0.0, paused: false, fading_out: None };
+        let state = RunState {
+            active: vec![Active { cue: again, ..Active::default() }],
+            tails: vec![tail(again), tail(over)],
+            ..RunState::default()
+        };
+        let list = running_list(&state);
+        assert_eq!(list.active[0].tail, Some(&state.tails[0]));
+        assert_eq!(list.tails, [&state.tails[1]]);
+        assert!(count_line(&state).ends_with(&t!("active.count_ringing", count = 2)));
+        let alone = RunState { tails: vec![tail(over)], ..RunState::default() };
+        assert!(!running_list(&alone).idle());
     }
 
     /// As the remote page's `running.test.ts`.

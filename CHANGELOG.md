@@ -20,6 +20,7 @@ different in the app, not how the code changed). The Release workflow turns
   whose points are pulled; compressor and limiter show how much they take away. A reverb or an echo rings on after the
   end of the cue; a stop cuts it. Chains can be copied from cue to cue, and several cues with the same effects are edited
   together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
+- The running cues show what rings on after its cue is over, in purple, with buttons to fade, pause and stop it.
 - Busses have effects of their own, on everything that goes to them, such as one reverb for several cues: "FX" on the
   strip in the mixer opens the bus in the inspector, with its name and its chain. Previews play without them.
 - Effect cues fade effects of running cues, or of a bus, to other values and blend them in or out, over a time and with a

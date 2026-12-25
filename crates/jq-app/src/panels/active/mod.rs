@@ -1,5 +1,5 @@
-//! Running cues: everything that runs, playing cues, playlists between items, pre-waits, and under each the cues its
-//! chain starts next ([`crate::running`]). The title row counts them; without any the panel says nothing is active. The
+//! Running cues: everything that runs, playing cues, playlists between items, cues whose effects ring on, pre-waits, and
+//! under each the cues its chain starts next ([`crate::running`]). The title row counts them; without any the panel says nothing is active. The
 //! list sticks to its bottom while rows are added, until the user scrolls up.
 
 mod rows;
@@ -43,14 +43,17 @@ impl Render for ActiveCues {
         let mut content = Vec::new();
         for group in &list.active {
             content.push(found(rows.running(group.state)));
+            content.extend(group.tail.map(|tail| found(rows.tail(tail, true))));
             content.extend(group.pre_waits.iter().map(|wait| found(rows.pre_wait(wait, true))));
             content.extend(group.following.iter().map(|follow| found(rows.follow(follow))));
         }
         for group in &list.gaps {
             content.push(found(rows.gap(group.state)));
+            content.extend(group.tail.map(|tail| found(rows.tail(tail, true))));
             content.extend(group.pre_waits.iter().map(|wait| found(rows.pre_wait(wait, true))));
             content.extend(group.following.iter().map(|follow| found(rows.follow(follow))));
         }
+        content.extend(list.tails.iter().map(|tail| found(rows.tail(tail, false))));
         let idle = list.idle().then(|| empty_note("idle", t!("active.idle")).test_support());
         let alone = list
             .pre_waits
@@ -87,7 +90,7 @@ mod tests {
     use jq_show::{Cue, CueId, CueKind, Show};
 
     use super::*;
-    use crate::model::{Active, FadeOut, Following, ShowModel, View, Waiting};
+    use crate::model::{Active, FadeOut, Following, ShowModel, Tail, View, Waiting};
 
     fn show(numbers: &[&str]) -> ShowModel {
         let cues = numbers
@@ -175,6 +178,38 @@ mod tests {
             })
             .unwrap();
         }
+    }
+
+    /// What rings on can be faded, paused and stopped by itself; while its cue runs again, or is about to, those buttons
+    /// would be for both, so only the cue has them.
+    #[gpui_kit::test]
+    fn what_rings_on_has_a_row(cx: &mut TestAppContext) {
+        let model = show(&["1", "2"]);
+        let [one, two] = [0, 1].map(|i| model.cues()[i].id);
+        let (window, store, rx) = panel(cx, model);
+        let tail = |cue| Tail { cue, level_db: 0.0, paused: false, fading_out: None };
+        let set = |tails: Vec<Tail>, active: Vec<Active>, cx: &mut TestAppContext| {
+            store.update(cx, |store, cx| {
+                (store.state.tails, store.state.active) = (tails, active);
+                cx.notify();
+            });
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        };
+        set(vec![tail(one), tail(two)], vec![Active { cue: two, ..Active::default() }], cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            for id in ["fade", "pause", "stop"] {
+                window.within(row("tail", one)).click(id, cx);
+                assert!(window.within(row("tail", two)).try_find(id).is_none());
+            }
+        })
+        .unwrap();
+        assert_eq!(actions(&rx), [Action::FadeCue(one), Action::TogglePauseCue(one), Action::StopCue(one)]);
+        set(vec![Tail { fading_out: Some(1.5), ..tail(one) }], Vec::new(), cx);
+        cx.update_window(window.into(), |_, window, cx| window.within(row("tail", one)).click("fade", cx))
+            .unwrap();
+        assert_eq!(actions(&rx), [Action::KeepCue(one)]);
+        set(Vec::new(), Vec::new(), cx);
+        cx.update_window(window.into(), |_, window, _| assert!(window.try_find("idle").is_some())).unwrap();
     }
 
     /// Without anything running the panel says so; a running cue's buttons send their actions, the next item

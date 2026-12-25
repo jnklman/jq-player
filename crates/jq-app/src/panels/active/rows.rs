@@ -1,5 +1,5 @@
-//! The rows of the running cues: a playing cue, a playlist between two items, a cue in its pre-wait and a cue a chain
-//! starts next, with their buttons and meters. Every button is fire-and-forget through the store. What a row shows is
+//! The rows of the running cues: a playing cue, a playlist between two items, a cue whose effects ring on, a cue in its
+//! pre-wait and a cue a chain starts next, with their buttons and meters. Every button is fire-and-forget through the store. What a row shows is
 //! worked out apart from drawing it ([`badges`], [`bar_fill`], [`speed_label`]), so it can be tested without a window.
 
 use crate::widgets::{Button, layered};
@@ -16,7 +16,7 @@ use crate::control::pan_label;
 use crate::cue::{cue_label, loop_label, pass_label, rate_label, transpose_label, vamp_spans};
 use crate::format;
 use crate::i18n::t;
-use crate::model::{Active, FadeOut, Following, Gap, RunState, ShowModel, Waiting};
+use crate::model::{Active, FadeOut, Following, Gap, RunState, ShowModel, Tail, Waiting};
 use crate::panels::board::page_name;
 use crate::panels::cues::status::{goes_on, is_dry, is_endless_live};
 use crate::store::Store;
@@ -32,6 +32,9 @@ use crate::widgets::{
 const BAR_LEFT: Pixels = px(52.0);
 const BAR_RIGHT: Pixels = px(56.0);
 const BAR_GAP: Pixels = px(10.0);
+
+/// The room number, title and badge of a cue that rings on need beside its buttons, else these go under them.
+const TAIL_HEAD: Pixels = px(230.0);
 
 /// What the rows read: the show (cues, settings), the state they are of and the store to send actions to.
 pub struct Rows<'a> {
@@ -141,6 +144,15 @@ pub fn badges(active: &Active, cue: Option<&Cue>) -> Vec<BadgeLook> {
         badges.push(BadgeLook::new(t!("status.paused"), color::PAUSE_SOFT));
     }
     badges
+}
+
+/// The badge of what rings on: that it does, paused, or fading out with the time left.
+pub fn tail_badge(tail: &Tail) -> BadgeLook {
+    match tail.fading_out {
+        _ if tail.paused => BadgeLook::new(t!("active.ringing_paused"), color::PAUSE_SOFT),
+        Some(left) => BadgeLook::timed(t!("status.fading_out"), left, color::FADE),
+        None => BadgeLook::new(t!("active.ringing"), color::VAMP_SOFT),
+    }
 }
 
 /// The progress bar's fill: paused, fading out to a stop, in the silence between two loop passes, looping or endless,
@@ -486,6 +498,36 @@ impl Rows<'_> {
             .children(self.cue_buttons(gap.cue, &number, gap.paused, None))
     }
 
+    /// A cue whose sound is over while its effects ring on, for as long as they are heard. `nested` under the cue where it
+    /// runs again: its buttons are for both, so there are none here, nor while it is in its pre-wait.
+    pub fn tail(&self, tail: &Tail, nested: bool) -> Stateful<Div> {
+        let (number, title) = self.names(tail.cue);
+        let fade = if tail.fading_out.is_some() { FadeButton::Keep } else { FadeButton::Fade };
+        let shared = nested || self.state.waiting(tail.cue).is_some();
+        let buttons = (!shared).then(|| {
+            let buttons = self.cue_buttons(tail.cue, &number, tail.paused, Some(fade));
+            div().ml_auto().flex().flex_none().gap(space(2.5)).children(buttons)
+        });
+        let head = div()
+            .flex()
+            .flex_1()
+            .min_w(TAIL_HEAD)
+            .items_center()
+            .gap(space(2.5))
+            .child(self.number_cell(tail.cue, color::VAMP_SOFT))
+            .child(title_cell(&title).font_weight(FontWeight::SEMIBOLD))
+            .child(tail_badge(tail).draw("state"));
+        // In a narrow panel the buttons go under the title, so that it stays to be read.
+        row("tail", tail.cue)
+            .flex_wrap()
+            .py(space(2.0))
+            .pr(space(4.0))
+            .pl(space(if nested { 8.0 } else { 4.0 }))
+            .bg(rgb(if tail.paused { color::ROW_PAUSED } else { color::ROW_VAMP }))
+            .child(head)
+            .children(buttons)
+    }
+
     /// A cue counting down its pre-wait; `nested` under the running cue of its chain.
     pub fn pre_wait(&self, wait: &Waiting, nested: bool) -> Stateful<Div> {
         let (number, title) = self.names(wait.cue);
@@ -693,6 +735,17 @@ mod tests {
         assert_eq!(stops.time, Some(format::time(Some(2.4))));
         assert_eq!(badge(Some(FadeOut::NextItem)).unwrap().text, t!("status.next_item"));
         assert_eq!(badge(None), None);
+    }
+
+    #[test]
+    fn what_rings_on_says_how() {
+        let tail = Tail { cue: CueId::new(), level_db: 0.0, paused: false, fading_out: None };
+        let badge = |tail: &Tail| (tail_badge(tail).text, tail_badge(tail).color);
+        assert_eq!(badge(&tail), (t!("active.ringing"), color::VAMP_SOFT));
+        let fading = Tail { fading_out: Some(1.2), ..tail };
+        assert_eq!(badge(&fading), (t!("status.fading_out"), color::FADE));
+        assert_eq!(tail_badge(&fading).time, Some(format::time(Some(1.2))));
+        assert_eq!(badge(&Tail { paused: true, ..fading }).0, t!("active.ringing_paused"));
     }
 
     #[test]
