@@ -7,14 +7,12 @@
 
 use std::sync::Arc;
 
-use jq_engine::{AudioBuffer, Piece};
+use jq_engine::{AudioBuffer, Piece, db_to_gain};
 use jq_media::START_FRAMES;
 use jq_show::SoundCue;
+use jq_show::parts::{Join, Pass, join};
 
 use crate::runner::frames_of;
-
-/// Two positions this close are the same (seconds), as in `jq_show::parts`.
-const EPS: f64 = 1e-9;
 
 /// The pieces the parts of `s` make of a file of `file_secs` seconds, at
 /// `rate` frames a second; empty without parts.
@@ -31,14 +29,12 @@ pub fn pieces(s: &SoundCue, file_secs: f64, rate: f64) -> Vec<Piece> {
     let loudest = s.loudest_part_db();
     let mut pieces: Vec<Piece> = Vec::new();
     let mut at = 0usize;
-    let mut prev: Option<(Option<f64>, f64)> = None;
+    let mut prev: Option<Pass> = None;
     for pass in s.resolve(file_secs) {
         let len = frames(pass.at + pass.len).saturating_sub(at);
         let from = pass.from.map(|from| match (prev, pieces.last()) {
-            (Some((Some(p), p_len)), Some(Piece { from: Some(f), len, .. }))
-                if (p + p_len - from).abs() < EPS =>
-            {
-                f + len
+            (Some(prev), Some(Piece { from: Some(before), len, .. })) if join(&prev, &pass) != Join::Jump => {
+                before + len
             }
             _ => frames(from),
         });
@@ -46,12 +42,12 @@ pub fn pieces(s: &SoundCue, file_secs: f64, rate: f64) -> Vec<Piece> {
         pieces.push(Piece {
             from,
             len,
-            gain: 10f64.powf((pass.gain_db - loudest) / 20.0) as f32,
+            gain: db_to_gain((pass.gain_db - loudest) as f32),
             before: fade(pass.before),
             after: fade(pass.after),
             power: pass.power,
         });
-        prev = Some((pass.from, pass.len));
+        prev = Some(pass);
         at += len;
     }
     pieces

@@ -1024,6 +1024,7 @@ impl Runner {
 
 /// The cue's vamps in frames (sorted, inside start–end, overlaps dropped),
 /// or else its loop over the whole range, with its gap between passes.
+/// [`jq_show::check_timing`] warns of those it drops by the same rules.
 fn loop_regions(s: &SoundCue, start: usize, end: usize, frames: impl Fn(f64) -> usize) -> Vec<LoopRegion> {
     if s.vamps.is_empty() {
         let delay = match s.loop_gap {
@@ -1070,4 +1071,47 @@ pub(super) fn level_gain(
     trim_db: f64,
 ) -> f32 {
     limits.level(volume_db, normalize_db).map_or(0.0, |db| db_to_gain((db - trim_db) as f32))
+}
+
+#[cfg(test)]
+mod tests {
+    use jq_show::{TimingIssue, Vamp, check_timing};
+
+    use super::*;
+
+    /// What the inspector warns of ([`check_timing`]) and what plays are told apart by the same rules, though one counts
+    /// in seconds and the other in frames.
+    #[test]
+    fn the_vamps_without_a_warning_are_those_that_play() {
+        const RATE: f64 = 1000.0;
+        let vamp = |start, end| Vamp { start, end };
+        let vamps = [
+            vamp(6.0, 7.0),
+            vamp(0.0, 1.0),
+            vamp(1.5, 3.0),
+            vamp(3.0, 4.0),
+            vamp(3.5, 5.0),
+            vamp(5.0, 5.0),
+            vamp(9.0, 12.0),
+            vamp(10.0, 11.0),
+        ];
+        let sound = SoundCue { start: 1.0, end: Some(10.0), vamps: vamps.to_vec(), ..SoundCue::new("a.wav") };
+        let mut warned: Vec<usize> = check_timing(&sound, 20.0)
+            .into_iter()
+            .filter_map(|issue| match issue {
+                TimingIssue::VampEmpty { index }
+                | TimingIssue::VampBeforeStart { index }
+                | TimingIssue::VampPastEnd { index }
+                | TimingIssue::VampOverlap { index, .. } => Some(index),
+                _ => None,
+            })
+            .collect();
+        let frames = |secs| frames_of(secs, RATE);
+        warned.sort_unstable();
+        let playing = loop_regions(&sound, frames(sound.start), frames(10.0), frames);
+        let plays = |vamp: &Vamp| playing.iter().any(|region| region.start == frames(vamp.start));
+        let silent: Vec<usize> = (0..vamps.len()).filter(|&i| !plays(&vamps[i])).collect();
+        assert_eq!(silent, warned);
+        assert_eq!(silent, [1, 4, 5, 7]);
+    }
 }
