@@ -219,8 +219,9 @@
   well. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip `fed`; only
   `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). What begins to hear a sound in its middle
   takes it in from silence up (`begin`), or it would click at each echo. An effect with echoes that is blended in, or whose
-  dry and wet cross, leaves the signal until its echoes have gathered (`fx/fill.rs`): nothing an effect cue does may
-  dip, which `tests/effect_gaps.rs` holds for all orders. The reverb (`fx/reverb.rs`) is reflections of its own and 16
+  dry and wet cross, leaves the signal until its echoes have gathered (`fx/fill.rs`), at most until the sound is
+  followed by half a second of silence: nothing an effect cue does may dip, and nothing of the signal may pass where
+  nothing is blended in, which `tests/effect_gaps.rs` holds for all orders. The reverb (`fx/reverb.rs`) is reflections of its own and 16
   lines; `fx/tests/room.rs` measures what makes it a room (begin, density, decay by octave, ring, flutter, sides,
   level; `--nocapture` prints it), and `cargo run --release -p jq-engine --example rooms <folder>` renders sounds
   through the ready-made ones to listen to: do both after changes to it. The engine is optimised in development builds

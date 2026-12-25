@@ -143,3 +143,109 @@ fn the_signal_waits_for_the_room() {
     };
     assert!(first(true).unwrap() > 9600 && first(true) == first(false));
 }
+
+/// Rooms and echoes of which nothing but the effect is heard.
+fn only_effects() -> [EffectParams; 2] {
+    let echo = EffectKind::Delay { time: 0.3, feedback: 0.0, tone: 20_000.0, ping_pong: false };
+    [effect(1, room([6.0, 0.2, 0.5, 0.2]).into()), effect(1, echo.into())]
+}
+
+/// `sound` is what is heard without the effect of `with`: none of it is in there. (Of an echo it is known what is to be
+/// heard; of a room, that it has nothing in common with the sound that is made at the same time.)
+fn hears_no_signal(name: &str, kind: &EffectKind, with: &[f32], sound: &[f32]) {
+    if matches!(kind, EffectKind::Delay { .. }) {
+        let echo = (0.3 * HZ as f32) as usize;
+        let want = |i: usize| if i < echo { 0.0 } else { sound[i - echo] };
+        let other = with.iter().enumerate().position(|(i, &s)| (s - want(i)).abs() > 1e-6);
+        assert_eq!(other, None, "{name}: an echo alone");
+        return;
+    }
+    assert!(rms(with) > 0.01, "{name}: a room");
+    for (i, (with, sound)) in with.chunks(4800).zip(sound.chunks(4800)).enumerate() {
+        let power: f32 = sound.iter().map(|s| s * s).sum();
+        let alike: f32 = with.iter().zip(sound).map(|(with, sound)| with * sound).sum();
+        // (Noise is never quite unlike itself.)
+        assert!(alike.abs() <= 0.15 * power, "{name}: {} of the signal at {i}", alike / power);
+    }
+}
+
+/// Where nothing is blended in, only the effect is heard from the first frame on: at the start of a sound, one on a bus
+/// after silence, behind a jump and in a loop.
+#[test]
+fn nothing_of_the_signal_passes_an_effect_that_is_there_from_the_start() {
+    let second = HZ as usize;
+    let looped = LoopRegion { start: second / 2, end: second, repeats: Some(3), delay: second as i64 / 8 };
+    let play = |on_bus: bool, effects: &[EffectParams]| {
+        let (mut ctl, mut mix) = setup_hz(0);
+        ctl.set_matrix(pairs(1));
+        let voice = |loops: &[LoopRegion]| {
+            let mut p = VoiceParams::new(noise(2.0));
+            p.out = VoiceOut::Busses(Sends::to(0, 1.0));
+            p.loops = loops.into();
+            if !on_bus {
+                p.effects = effects.to_vec();
+            }
+            p
+        };
+        if on_bus {
+            ctl.set_effects(EffectTarget::Bus(0), effects).unwrap();
+            left(&mut mix, 1000);
+        }
+        let mut heard = Vec::new();
+        for (loops, jump, silence) in [(&[looped][..], None, 12), (&[], Some(1000), 1), (&[], None, 0)] {
+            let id = ctl.play(voice(loops)).unwrap();
+            heard.extend(left(&mut mix, second));
+            if let Some(to) = jump {
+                ctl.seek(id, to, 480).unwrap();
+            }
+            // To the end, and until the tail is gone or for only a while.
+            heard.extend(left(&mut mix, 3 * second + silence * second));
+        }
+        heard
+    };
+    for effect in only_effects() {
+        for on_bus in [false, true] {
+            let name = format!("{:?} on a bus {on_bus}", effect.settings.kind);
+            hears_no_signal(&name, &effect.settings.kind, &play(on_bus, &[effect]), &play(on_bus, &[]));
+        }
+    }
+}
+
+/// Nor where it was blended in, but the sound it was blended into is over: the next one has a beginning of its own.
+#[test]
+fn nothing_of_the_signal_passes_an_effect_blended_in_before_a_silence() {
+    let second = HZ as usize;
+    // Something else that rings, so that the bus does not rest.
+    let ringing = effect(
+        2,
+        EffectKind::Delay { time: 4.0, feedback: 0.9, tone: 9000.0, ping_pong: false }.mixed(1.0, 0.0),
+    );
+    for own in only_effects() {
+        for before in [second / 2, second / 2 + second] {
+            // (Switched on in the sound, half a second before its end, or in the silence behind it.)
+            let play = |effects: [EffectParams; 2], after: [EffectParams; 2]| {
+                let (mut ctl, mut mix) = setup_hz(0);
+                ctl.set_matrix(pairs(1));
+                let target = EffectTarget::Bus(0);
+                ctl.set_effects(target, &effects).unwrap();
+                let sound = || {
+                    let mut p = VoiceParams::new(noise(1.0));
+                    p.out = VoiceOut::Busses(Sends::to(0, 1.0));
+                    p
+                };
+                ctl.play(sound()).unwrap();
+                left(&mut mix, before);
+                ctl.set_effects(target, &after).unwrap();
+                left(&mut mix, 2 * second - before);
+                ctl.play(sound()).unwrap();
+                left(&mut mix, second)
+            };
+            let (none, with) = (off(&own), own);
+            let (heard, sound) =
+                (play([none, ringing], [with, ringing]), play([none, ringing], [none, ringing]));
+            let power: f32 = sound.iter().map(|s| s * s).sum();
+            let alike: f32 = heard.iter().zip(&sound).map(|(one, other)| one * other).sum();
+            assert!(alike.abs() < 0.05 * power, "{:?} {before}: {}", own.settings.kind, alike / power);
+        }
+    }
+}

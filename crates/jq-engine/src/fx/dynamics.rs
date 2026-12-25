@@ -7,7 +7,7 @@ use super::line::{Glide, flushed, per_frame};
 use super::settings::Values;
 
 #[inline]
-fn loudest([l, r]: Frame) -> f32 {
+pub(super) fn loudest([l, r]: Frame) -> f32 {
     l.abs().max(r.abs())
 }
 

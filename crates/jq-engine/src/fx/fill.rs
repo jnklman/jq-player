@@ -2,7 +2,8 @@
 //! made of and gather over time. So the signal itself stays until they are there, and gives way by just as much power as
 //! they bring: like a sound and its echoes, the two do not add up wave by wave.
 //!
-//! An effect that is there from the start of a sound has nothing to fill: its pre-delay is meant to be heard.
+//! An effect that is there from the start of a sound has nothing to fill: its pre-delay is meant to be heard. So has one
+//! that was blended in once a silence has followed (`Unit::listen`).
 
 use super::line::Glide;
 

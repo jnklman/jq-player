@@ -8,8 +8,8 @@ use super::settings::{EffectChange, EffectId, EffectPart, MAX_EFFECTS, NewEffect
 use super::tap::Tap;
 use super::unit::Unit;
 
-/// Below this (−90 dB) a tail counts as silence.
-const QUIET: f32 = 3.2e-5;
+/// Up to this (−90 dB) a sound or tail counts as silence.
+pub(super) const QUIET: f32 = 3.2e-5;
 
 /// Room for the effects of a chain and as many on their way out.
 const ROOM: usize = MAX_EFFECTS * 2;

@@ -5,8 +5,9 @@ use crate::controller::PARAM_SMOOTHING;
 use crate::meter::ChannelPeak;
 use crate::ramp::{Curve, Ramp};
 
+use super::chain::QUIET;
 use super::delay::Delay;
-use super::dynamics::{Compressor, Limiter};
+use super::dynamics::{Compressor, Limiter, loudest};
 use super::eq::Eq;
 use super::fill::{Fill, Onset};
 use super::line::Glide;
@@ -19,6 +20,9 @@ use super::tap::Tap;
 /// Frames for which the values of an effect are worked out at a time while they move; in between they go straight. They
 /// count from the start of a move, so the length of a block is never heard.
 const STEP: usize = 32;
+
+/// After so many seconds of silence what comes is another sound, not the same one after a rest.
+const PAUSE: f32 = 0.5;
 
 // It lies in the box of its `Unit`.
 #[allow(clippy::large_enum_variant)]
@@ -191,6 +195,9 @@ pub(super) struct Unit {
     wet: Glide,
     /// Of one whose echoes come later.
     fill: Fill,
+    /// Frames since such a one was given something to hear, up to `pause`; also while it is off.
+    quiet: u32,
+    pause: u32,
 }
 
 /// It lets something through now, or soon.
@@ -218,6 +225,8 @@ impl Unit {
             dry: Glide::default(),
             wet: Glide::default(),
             fill: Fill::none(),
+            quiet: 0,
+            pause: (PAUSE * rate) as u32,
         };
         unit.aim(&unit.course.values_in(0), 0);
         unit
@@ -315,10 +324,11 @@ impl Unit {
         }
     }
 
-    /// It begins to hear a sound in its middle, over `frames`.
+    /// It begins to hear a sound in its middle, if there is any, over `frames`.
     fn set_in(&mut self, frames: u32) {
         self.kind.begin(frames);
-        match self.kind.onset(&self.params.settings.kind).filter(|_| frames > 0) {
+        let sounds = frames > 0 && self.quiet < self.pause;
+        match self.kind.onset(&self.params.settings.kind).filter(|_| sounds) {
             Some(onset) => self.fill.begin(onset, frames),
             None => self.fill.end(),
         }
@@ -424,8 +434,23 @@ impl Unit {
         }
     }
 
+    /// Takes note of silence in what it is given: a sound that begins behind it is heard as the effect is set, however
+    /// little of one before had gathered yet.
+    fn listen(&mut self, frames: &[Frame]) {
+        if !self.kind.echoes() {
+            return;
+        }
+        for frame in frames {
+            self.quiet = if loudest(*frame) > QUIET { 0 } else { self.pause.min(self.quiet + 1) };
+            if self.quiet == self.pause {
+                self.fill.end();
+            }
+        }
+    }
+
     /// Lets time pass in which nothing sounds.
     pub(super) fn skip(&mut self, frames: usize) {
+        self.quiet = self.pause;
         let waited = self.wait.min(frames as u32);
         self.wait -= waited;
         self.presence.skip((frames as u32 - waited).into());
@@ -455,6 +480,7 @@ impl Unit {
 
     /// [`Unit::run`] without a tap; gives the most it took away, in dB.
     fn play(&mut self, frames: &mut [Frame], dry: &mut [Frame]) -> f32 {
+        self.listen(frames);
         let waited = (self.wait as usize).min(frames.len());
         self.wait -= waited as u32;
         if waited > 0 {
