@@ -25,7 +25,7 @@ use crate::parts;
 pub(super) struct Preview {
     pub(super) cue: CueId,
     /// Plays this version of the cue instead of the show's ([`Runner::preview_draft`]).
-    draft: Option<Box<SoundCue>>,
+    pub(super) draft: Option<Box<SoundCue>>,
     /// Empty for a live cue.
     pub(super) path: PathBuf,
     /// The input (its id) of a live cue.

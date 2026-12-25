@@ -6,11 +6,20 @@ use jq_show::{CueId, Effect, EffectKind, Show};
 /// A chain as the engine plays it. The engine tells effects apart within one chain only, as the show does.
 pub(crate) fn params(effects: &[Effect]) -> Vec<EffectParams> {
     let params = |effect: &Effect| EffectParams {
-        id: EffectId(effect.id.0.as_u64_pair().1),
+        id: engine_id(effect),
         on: !effect.off,
         settings: settings(&effect.kind),
     };
     effects.iter().map(params).collect()
+}
+
+fn engine_id(effect: &Effect) -> EffectId {
+    EffectId(effect.id.0.as_u64_pair().1)
+}
+
+/// The effect of a chain the engine calls `id`.
+pub(crate) fn named(effects: &[Effect], id: EffectId) -> Option<jq_show::EffectId> {
+    effects.iter().find(|effect| engine_id(effect) == id).map(|effect| effect.id)
 }
 
 /// The chain the show gives cue `id`; `None` without the cue.

@@ -588,3 +588,72 @@ fn a_preview_plays_the_effects_of_its_cue_and_their_tail() {
     assert_eq!(peak(&mut rig, 50), 0.0);
     assert!(rig.runner.preview_sound(id).unwrap().tail() > 3.0);
 }
+
+/// What each effect took away since the last call, in whole dB, the end after the most of it.
+fn reductions(rig: &mut Rig) -> Vec<(MeterOf, i32)> {
+    let mut taken = Vec::new();
+    while rig.runner.has_meters() {
+        let meters = rig.runner.take_meters().into_iter().filter(|meter| meter.of.is_reduction());
+        taken.extend(meters.map(|meter| (meter.of, meter.left.round() as i32)));
+    }
+    taken
+}
+
+#[test]
+fn what_a_limiter_takes_away_is_metered_until_it_is_gone() {
+    // The files are at −6 dB.
+    let limit = |ceiling_db| Effect::new(EffectKind::Limiter(Limiter { ceiling_db, release: 0.05 }));
+    let with = |mut cue: Cue, effects: Vec<Effect>| {
+        *cue.kind.effects_mut().unwrap() = effects;
+        cue
+    };
+    let (own, short, of_bus) = (limit(-9.0), limit(-9.0), limit(-15.0));
+    let first = with(sound("1", "len20000.wav"), vec![echoes(), own.clone()]);
+    let cues = vec![first, with(sound("2", "len300.wav"), vec![short.clone()])];
+    let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+    let mut show = Show { cues, ..Show::default() };
+    show.busses[0].effects = vec![of_bus.clone()];
+    let mut rig = Rig::on(show, 0.0);
+    let bus = MeterOf::BusEffect(Bus::MAIN.into(), of_bus.id);
+    let cue = MeterOf::CueEffect(ids[0], own.id);
+    rig.act(Action::StartCue(ids[0]));
+    rig.run(2000);
+    reductions(&mut rig);
+    rig.run(100);
+    let now = reductions(&mut rig);
+    assert_eq!(now.len(), 2, "{now:?}");
+    assert!(now.contains(&(bus.clone(), 6)), "{now:?}");
+    assert!(now.iter().any(|(of, db)| *of == cue && *db > 6), "{now:?}");
+    // Switched off, or out of the chain.
+    chain(&mut rig, "1", |effects| effects[1].off = true);
+    rig.run(300);
+    assert_eq!(reductions(&mut rig).iter().rfind(|(of, _)| *of == cue), Some(&(cue.clone(), 0)));
+    chain(&mut rig, "1", |effects| effects[1].off = false);
+    rig.run(300);
+    assert!(reductions(&mut rig).iter().any(|(of, db)| *of == cue && *db > 6));
+    chain(&mut rig, "1", |effects| effects.truncate(1));
+    assert_eq!(reductions(&mut rig), [(cue.clone(), 0)], "at once");
+    // With the voice, which another one of the cue follows.
+    chain(&mut rig, "1", |effects| effects.push(own.clone()));
+    rig.run(300);
+    reductions(&mut rig);
+    rig.act(Action::RestartCue(ids[0]));
+    rig.run(10);
+    let now = reductions(&mut rig);
+    assert!(now.iter().any(|(of, _)| *of == cue), "{now:?}");
+    rig.act(Action::StopAll);
+    rig.run(300);
+    let now = reductions(&mut rig);
+    assert_eq!(now.iter().rfind(|(of, _)| *of == cue), Some(&(cue, 0)));
+    assert_eq!(now.iter().rfind(|(of, _)| *of == bus), Some(&(bus, 0)));
+    assert!(!rig.runner.is_metering());
+    // That of a preview.
+    preview_on_main_pair(&mut rig);
+    rig.act(Action::Preview(ids[1]));
+    wait_preview_playing(&mut rig);
+    rig.run(200);
+    let of = MeterOf::CueEffect(ids[1], short.id);
+    assert!(reductions(&mut rig).contains(&(of.clone(), 3)));
+    rig.run(300);
+    assert_eq!(reductions(&mut rig).last(), Some(&(of, 0)));
+}

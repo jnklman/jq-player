@@ -157,6 +157,8 @@ pub struct Runner {
     tails: Vec<Active>,
     /// The engine had no room for the effects of a voice (see [`Runner::sync_effects`]).
     effects_behind: bool,
+    /// The cues whose compressors and limiters take something away, or did, each with the voice that is metered.
+    reduced: Vec<(CueId, VoiceId)>,
     timers: Vec<Timer>,
     fading: Vec<Fading>,
     notices: Vec<Notice>,
@@ -266,6 +268,7 @@ impl Runner {
             active: Vec::new(),
             tails: Vec::new(),
             effects_behind: false,
+            reduced: Vec::new(),
             timers: Vec::new(),
             fading: Vec::new(),
             notices: Vec::new(),
@@ -1143,7 +1146,8 @@ impl Runner {
                     }
                 }
                 // (What it gives back is freed here.)
-                Event::EffectsReplaced(_) | Event::Reduction { .. } => {}
+                Event::EffectsReplaced(_) => {}
+                Event::Reduction { target, effect, db } => self.reduction(target, effect, db),
             }
         }
 
@@ -1158,6 +1162,7 @@ impl Runner {
                 match *event {
                     Event::InputLive { slot, live } => self.inputs.delivers(InputEngine::Preview, slot, live),
                     Event::InputClosed { slot, .. } => self.inputs.closed(InputEngine::Preview, slot),
+                    Event::Reduction { target, effect, db } => self.reduction(target, effect, db),
                     _ => {}
                 }
                 self.preview_event(event, now);
@@ -1171,6 +1176,7 @@ impl Runner {
             if self.effects_behind {
                 self.sync_effects();
             }
+            self.end_gone_reductions();
         }
 
         // The earliest first: after a stall several are due.

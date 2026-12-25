@@ -163,7 +163,7 @@ impl LevelMeters {
         let (now, still) = (cx.background_executor().now(), cx.reduce_motion());
         let mut changed = false;
         for LevelMeter { of, left, right, down } in meters {
-            let clips = (left >= 1.0 || right >= 1.0) && !matches!(of, MeterOf::Key(_));
+            let clips = (left >= 1.0 || right >= 1.0) && !matches!(of, MeterOf::Key(_)) && !of.is_reduction();
             let reading = self.readings.entry(of).or_default();
             for (side, peak) in reading.sides.iter_mut().zip([left, right]) {
                 changed |= side.take(peak, still, now);

@@ -6,14 +6,16 @@
 use std::time::{Duration, Instant};
 
 use jq_engine::{Curve, EffectTarget, Held, VoiceId, gain_to_db};
-use jq_show::CueId;
+use jq_show::{CueId, Effect, Show};
 
 use super::Runner;
 use super::active::{Active, FadeLeft, Way};
 use super::ducks::ROOM_KEPT;
+use super::preview::Preview;
 use super::state::TailState;
 use crate::ducks::Way as DuckWay;
 use crate::effects::{self, Budget};
+use crate::meters::MeterOf;
 use crate::notice::{CueName, Notice};
 
 impl Runner {
@@ -162,6 +164,55 @@ impl Runner {
         for (cue, voice) in refused {
             self.tell_dry_reverbs(cue, voice);
         }
+        self.end_gone_meters();
+    }
+
+    /// A compressor or limiter takes `db` away.
+    pub(super) fn reduction(&mut self, target: EffectTarget, effect: jq_engine::EffectId, db: f32) {
+        let of = match target {
+            EffectTarget::Bus(slot) => {
+                let Some(bus) = self.slots.bus_in(slot).and_then(|id| self.show.bus(id)) else { return };
+                let Some(effect) = effects::named(&bus.effects, effect) else { return };
+                MeterOf::BusEffect(bus.id.clone(), effect)
+            }
+            EffectTarget::Voice(voice) => {
+                let voices = self.active.iter().chain(&self.tails).map(|a| (a.cue, Some(a.voice)));
+                let mut voices = voices.chain(self.preview.iter().map(|p| (p.cue, p.voice)));
+                let Some((cue, _)) = voices.find(|(_, of)| *of == Some(voice)) else { return };
+                // Only one voice of a cue has the meter.
+                if self.metered_voice(cue) != Some(voice) {
+                    return;
+                }
+                let Some(effect) = effects::named(effects_of(&self.show, self.preview.as_ref(), cue), effect)
+                else {
+                    return;
+                };
+                if !self.reduced.contains(&(cue, voice)) {
+                    self.end_gone_reductions();
+                    self.reduced.push((cue, voice));
+                }
+                MeterOf::CueEffect(cue, effect)
+            }
+        };
+        self.meters.add(&of, [db; 2]);
+    }
+
+    /// The voice of a cue whose reductions are metered: the one that runs, or else what rings on (the latest), or else
+    /// its preview.
+    fn metered_voice(&self, cue: CueId) -> Option<VoiceId> {
+        let latest = |voices: &[Active]| voices.iter().rfind(|a| a.cue == cue).map(|a| a.voice);
+        let preview = || self.preview.as_ref().filter(|p| p.cue == cue).and_then(|p| p.voice);
+        latest(&self.active).or_else(|| latest(&self.tails)).or_else(preview)
+    }
+
+    /// The reductions of voices that are gone, or that another voice of their cue came after, go to 0.
+    pub(super) fn end_gone_reductions(&mut self) {
+        let gone = |(cue, voice): &(CueId, VoiceId)| self.metered_voice(*cue) != Some(*voice);
+        if !self.reduced.iter().any(gone) {
+            return;
+        }
+        self.reduced = self.reduced.iter().copied().filter(|of| !gone(of)).collect();
+        self.end_gone_meters();
     }
 
     pub(super) fn reverb_budget(&self) -> Budget {
@@ -205,5 +256,13 @@ impl Runner {
             }
         }
         states
+    }
+}
+
+/// The effects of cue `id` as they are heard: those of the draft that is previewed, or the show's.
+pub(super) fn effects_of<'a>(show: &'a Show, preview: Option<&'a Preview>, id: CueId) -> &'a [Effect] {
+    match preview.filter(|p| p.cue == id).and_then(|p| p.draft.as_ref()) {
+        Some(draft) => &draft.effects,
+        None => show.cue(id).and_then(|cue| cue.kind.effects()).unwrap_or_default(),
     }
 }

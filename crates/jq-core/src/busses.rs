@@ -343,6 +343,14 @@ impl Slots {
         }
     }
 
+    /// The bus of the show in `slot`.
+    pub(crate) fn bus_in(&self, slot: usize) -> Option<&str> {
+        match &self.slots.get(slot)?.used {
+            Use::Bus(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// The gains of a voice that goes to `busses` ([`Show::heard_sends`]), with those in `live` in place of the cue's
     /// own. One without a slot gets none: silent is safer than heard in the wrong place.
     pub(crate) fn sends(&self, show: &Show, busses: &[BusSend], live: &[LiveSend]) -> Sends {

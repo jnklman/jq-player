@@ -3,9 +3,10 @@
 use std::time::{Duration, Instant};
 
 use jq_engine::{Curve, Held, PARAM_SMOOTHING, VoiceId, db_to_gain};
-use jq_show::{BusSend, CueId, EffectId, FadeCurve, SILENCE_DB, VolumeAction, VolumeCue};
+use jq_show::{BusSend, CueId, Effect, EffectId, FadeCurve, SILENCE_DB, VolumeAction, VolumeCue};
 
 use super::active::{BusMove, FadeLeft, Fading, Way, find_voice};
+use super::effects::effects_of;
 use super::{Runner, curve_from, secs, time_of};
 use crate::busses::{LiveSend, send_gain};
 use crate::faders::{self, BusLog, Done, Step};
@@ -56,11 +57,19 @@ impl Runner {
     /// The meters of what is gone go to 0.
     pub(super) fn end_gone_meters(&mut self) {
         let (slots, inputs, ducks) = (&self.slots, &self.inputs, &self.ducks);
+        let (show, preview, reduced) = (&self.show, self.preview.as_ref(), &self.reduced);
+        let has = |effects: &[Effect], id: EffectId| effects.iter().any(|effect| effect.id == id);
         self.meters.retain(|of| match of {
             MeterOf::Bus(bus) => slots.has(bus),
             MeterOf::Input(input) => inputs.has(input),
             MeterOf::Channel(_) => true,
             MeterOf::Key(cue) => ducks.listens_to(*cue),
+            MeterOf::CueEffect(cue, effect) => {
+                reduced.iter().any(|(of, _)| of == cue) && has(effects_of(show, preview, *cue), *effect)
+            }
+            MeterOf::BusEffect(bus, effect) => {
+                has(show.bus(bus).map_or(&[], |bus| &bus.effects), *effect) && slots.has(bus)
+            }
         });
     }
 
