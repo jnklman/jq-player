@@ -109,6 +109,12 @@ const VALUES: &[&str] = &[
     "preserve-pitch on",
     "normalized on",
     "bus \"Main\" + \"Foyer\" at -6",
+    "effects eq + telephone + \"Cave\"",
+    "eq on",
+    "delay off",
+    "reverb toggle",
+    "compressor 2 on",
+    "limiter on",
     "input \"Mic 1\"",
     "start-point 1:30",
     "start-fade file",
@@ -182,8 +188,9 @@ fn every_line_of_the_design_is_understood() {
 fn the_tables_are_consistent() {
     let mut seen = std::collections::HashSet::new();
     assert!(keys().all(|key| seen.insert(key)));
-    for (at, field) in Field::all().enumerate() {
-        assert_eq!(field as usize, at, "{}", field.name());
+    let mut names = std::collections::HashSet::new();
+    for field in Field::all() {
+        assert!(names.insert(field.name()) && Field::all().filter(|other| *other == field).count() == 1);
     }
     let show = all_types();
     for field in Field::all() {

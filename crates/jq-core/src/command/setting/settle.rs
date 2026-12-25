@@ -1,10 +1,11 @@
 //! From what was typed to what each cue gets: steps, toggles and names are settled against the show, and what a cue cannot take
 //! is refused.
 
-use jq_show::{Bus, Cue, CueId, CueKind, FadeCurve, Input, PlaylistCue, Show, sends_to};
+use jq_show::{Bus, Cue, CueId, CueKind, FadeCurve, Input, MAX_EFFECTS, PlaylistCue, Show, sends_to};
 
 use super::access::{SendRule, access, devices, level, of_item, on_off, stopwatches};
-use super::{Field, Given, Lengths, LibraryCurve, Setting};
+use super::effects::{chain, part_of};
+use super::{Field, Given, Lengths, LibraryChain, LibraryCurve, Setting};
 use crate::busses::bus_named;
 use crate::command::{Problem, Scene};
 use crate::osc::same_name;
@@ -41,21 +42,32 @@ pub struct Change {
 }
 
 /// Which of the cues a line names a property is for. Where a sound plays and what a volume cue fades are different
-/// things under one name ([`Field::Bus`]): with a sound or playlist cue among them it is for these only.
+/// things under one name ([`Field::Bus`]): with a sound or playlist cue among them it is for these only. So are the
+/// effects cues go through and those that an effect cue fades.
 #[derive(Clone, Copy)]
 pub(in crate::command) struct Takers {
     /// A cue that goes to busses is among them.
     sounds: bool,
+    /// One that has effects, or something in it.
+    chains: bool,
 }
 
 impl Takers {
     pub(in crate::command) fn among<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> Self {
-        Self { sounds: cues.into_iter().any(|cue| cue.kind.busses().is_some()) }
+        let none = Self { sounds: false, chains: false };
+        cues.into_iter().fold(none, |found, cue| Self {
+            sounds: found.sounds || cue.kind.busses().is_some(),
+            chains: found.chains || cue.is_sounding(),
+        })
     }
 
     /// Whether `field` is for `cue`, if it has it.
     pub(in crate::command) fn has(self, field: Field, cue: &Cue) -> bool {
-        field != Field::Bus || !self.sounds || cue.kind.busses().is_some()
+        match field {
+            Field::Bus => !self.sounds || cue.kind.busses().is_some(),
+            Field::Effect(..) => !self.chains || cue.is_sounding(),
+            _ => true,
+        }
     }
 }
 
@@ -130,6 +142,9 @@ pub(in crate::command) fn settle(
         if from.is_empty() {
             return Err(match (field, &setting.to) {
                 (Field::Bus, to) => bus_refused(to, &states),
+                (Field::Effects, Given::Chain(_) | Given::Among { add: true, .. }) => {
+                    Problem::TooManyEffects { max: MAX_EFFECTS }
+                }
                 (Field::Volume, Given::Word("none")) if states.iter().any(can_fade_sends) => {
                     Problem::FadesNothing
                 }
@@ -192,34 +207,50 @@ fn on_any(cue: &Cue, those: &Given) -> bool {
     those.iter().any(|send| sends_to(sends, &send.id))
 }
 
-/// What the level of `bus` is, silence as it is typed.
-pub(in crate::command) fn now_of_bus(bus: &Bus, show: &Show) -> Given {
-    Given::Number(if bus.level_db <= show.level_limits.of_busses().min_db {
-        f64::NEG_INFINITY
-    } else {
-        bus.level_db
-    })
+/// Reads `field` of `bus`, or sets it to `to` and reads it then; `None`: it has no such property, or it cannot be that.
+fn of_bus(field: Field, bus: &mut Bus, show: &Show, to: Option<&Given>) -> Option<Given> {
+    match field {
+        Field::Volume => level(&mut bus.level_db, show.level_limits.of_busses(), to),
+        Field::Effects => chain(&mut bus.effects, true, to),
+        Field::Effect(named, part) => part_of(&mut bus.effects, named, part, to),
+        _ => None,
+    }
 }
 
-/// What `settings` change on `bus`, and its level then.
+/// What `field` of `bus` is, as it is typed.
+pub(in crate::command) fn now_of_bus(field: Field, bus: &Bus, show: &Show) -> Option<Given> {
+    of_bus(field, &mut bus.clone(), show, None)
+}
+
+/// What `settings` change on `bus`, and how it is then.
 pub(in crate::command) fn settle_bus(
     settings: &[Setting],
     bus: &Bus,
-    show: &Show,
-) -> Result<(Vec<Change>, f64), Problem> {
+    scene: &Scene,
+) -> Result<(Vec<Change>, Bus), Problem> {
+    let show = scene.show;
     let (mut after, mut changes) = (bus.clone(), Vec::new());
     for setting in settings {
-        let from = now_of_bus(&after, show);
-        let to = level(&mut after.level_db, show.level_limits.of_busses(), Some(&setting.to))
-            .ok_or(Problem::CannotBe { field: setting.field })?;
+        let mut setting = setting.resolved(scene)?;
+        let field = setting.field;
+        let from = Some(now_of_bus(field, &after, show).ok_or(Problem::BusHasNot { field })?);
+        if setting.to == Given::Toggle {
+            setting.to = toggled(std::slice::from_ref(&from));
+        }
+        let to = of_bus(field, &mut after, show, Some(&setting.to)).ok_or(match (field, &setting.to) {
+            (_, Given::Among { add: false, .. }) => Problem::NotAmong { field },
+            (Field::Effects, _) => Problem::TooManyEffects { max: MAX_EFFECTS },
+            _ => Problem::CannotBe { field },
+        })?;
         let limited = match (&setting.to, &to) {
-            (Given::Number(typed), Given::Number(is)) if beyond(*typed, *is) => Some(*is),
+            (Given::Number(typed), Given::Number(is)) if field == Field::Volume && beyond(*typed, *is) => {
+                Some(*is)
+            }
             _ => None,
         };
-        let setting = setting.clone();
-        changes.push(Change { setting, from: Some(from), to: Some(to), skipped: Vec::new(), limited });
+        changes.push(Change { setting, from, to: Some(to), skipped: Vec::new(), limited });
     }
-    Ok((changes, after.level_db))
+    Ok((changes, after))
 }
 
 /// The bus called `typed`.
@@ -287,15 +318,39 @@ pub(in crate::command) fn names(field: Field, show: &Show) -> Vec<&String> {
     }
 }
 
+/// What of `all` is called `typed`, or `library/typed`; `names` gives the library's name and its own. Else none
+/// (`Err(None)`), or several, of which this names one.
+fn in_libraries<'a, T>(
+    all: &'a [T],
+    typed: &str,
+    names: impl Fn(&'a T) -> (&'a str, &'a str),
+) -> Result<&'a T, Option<(String, String)>> {
+    let full = |one: &'a T| {
+        let (library, name) = names(one);
+        format!("{library}/{name}")
+    };
+    let mut found = all.iter().filter(|one| same_name(names(one).1, typed));
+    match (found.next(), found.next()) {
+        (Some(one), None) => Ok(one),
+        (Some(one), Some(_)) => Err(Some((names(one).1.to_owned(), full(one)))),
+        (None, _) => all.iter().find(|one| same_name(&full(one), typed)).ok_or(None),
+    }
+}
+
 /// The curve called `typed`, or `library/typed`.
 pub(super) fn library_curve<'a>(all: &'a [LibraryCurve], typed: &str) -> Result<&'a FadeCurve, Problem> {
-    let full = |curve: &LibraryCurve| format!("{}/{}", curve.library, curve.name());
-    let mut found = all.iter().filter(|curve| same_name(curve.name(), typed));
-    match (found.next(), found.next()) {
-        (Some(one), None) => Ok(&one.curve),
-        (Some(one), Some(_)) => Err(Problem::SeveralCurves { name: one.name().to_owned(), typed: full(one) }),
-        (None, _) => (all.iter().find(|curve| same_name(&full(curve), typed)))
-            .map(|curve| &curve.curve)
-            .ok_or_else(|| Problem::NoCurve { name: typed.to_owned() }),
-    }
+    let found = in_libraries(all, typed, |curve| (&curve.library, curve.name()));
+    found.map(|curve| &curve.curve).map_err(|several| match several {
+        Some((name, typed)) => Problem::SeveralCurves { name, typed },
+        None => Problem::NoCurve { name: typed.to_owned() },
+    })
+}
+
+/// The chain of effects called `typed`, or `library/typed`.
+pub(super) fn library_chain<'a>(all: &'a [LibraryChain], typed: &str) -> Result<&'a LibraryChain, Problem> {
+    let found = in_libraries(all, typed, |chain| (&chain.library, &chain.name));
+    found.map_err(|several| match several {
+        Some((name, typed)) => Problem::SeveralChains { name, typed },
+        None => Problem::NoChain { name: typed.to_owned() },
+    })
 }

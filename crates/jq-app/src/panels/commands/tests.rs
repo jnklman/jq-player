@@ -4,11 +4,11 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, WindowHandle};
 use jq_backend::channel::Backend;
 use jq_backend::session::EditOp;
-use jq_core::BusState;
 use jq_core::command::{Done, Field, keys};
+use jq_core::{BusState, EffectState, EffectValueState};
 use jq_show::{
-    Bus, BusSend, ControlKind, CueKind, Input, LiveCue, PreviousKeyword, SoundCue, Targets, VolumeAction,
-    WaitCue,
+    Bus, BusSend, ControlKind, CueKind, Effect, EffectKind, EffectType, EffectValue, Input, LiveCue,
+    PreviousKeyword, SoundCue, Targets, VolumeAction, WaitCue,
 };
 
 use super::*;
@@ -547,9 +547,57 @@ fn lines_about_busses_are_worded(cx: &mut TestAppContext) {
     assert_eq!(press(window, "", &["enter"], cx).0, "cue 1 set bus 'Foyer'");
     assert!(requests.try_recv().is_err());
     let rows = text::help_rows(Some("bus"));
-    for typed in ["bus \"name\" live volume", "bus \"name\" mute", "bus \"name\" reset"] {
+    for typed in ["bus \"name\" live <property>", "bus \"name\" mute", "bus \"name\" reset"] {
         assert!(rows.iter().any(|(row, _)| row.starts_with(typed)), "{typed} in {rows:?}");
     }
+}
+
+/// Lines about effects name the effect and what of it, with its units, from how it is now or in the show.
+#[gpui_kit::test]
+fn lines_about_effects_are_worded(cx: &mut TestAppContext) {
+    let (window, store, _requests) = panel_with_busses(cx);
+    store.update(cx, |store, _| {
+        let effect = |kind| Effect::new(EffectKind::new(kind, false));
+        let mut view = store.show.as_ref().unwrap().view.clone();
+        let reverb = effect(EffectType::Reverb);
+        let id = reverb.id;
+        view.show.busses[1].effects = vec![effect(EffectType::Eq), reverb];
+        *view.show.cues[0].kind.effects_mut().unwrap() = vec![effect(EffectType::Reverb)];
+        let previous = Targets::Previous(PreviousKeyword::Previous);
+        view.show.cues.push(cue("6", "Far", CueKind::control(ControlKind::Effect, previous)));
+        store.show = Some(ShowModel::new(view));
+        // Its reverb is moved, the equalizer as saved.
+        let moved = EffectValueState { value: EffectValue::Mix, now: 0.6 };
+        let state = EffectState { id, off: true, share: 0.0, differs: true, values: vec![moved] };
+        store.state.busses[1].effects = vec![state];
+    });
+    for (line, says) in [
+        ("bus 'foyer' live reverb toggle", "Bus “Foyer”: Reverb off → on · only as it plays now"),
+        ("bus 'foyer' live eq off", "Bus “Foyer”: EQ on → off · only as it plays now"),
+        ("bus 'foyer' live reverb mix by -20", "Reverb Mix 60\u{a0}% → 40\u{a0}% · only as it plays now"),
+        ("bus 'foyer' live reverb mix by 90", "Reverb Mix 60\u{a0}% → 100\u{a0}% · only as it plays now"),
+        ("bus 'foyer' set eq band 2 freq 2.5k", "→ 2.5\u{a0}kHz · changes the show"),
+        ("bus 'foyer' remove effects eq", "Effects EQ · Reverb → Reverb · changes the show"),
+        ("cue 1 set reverb decay 4", "→ 4.0\u{a0}s · changes the show"),
+        ("cue 1 add effects eq + telephone", "changes the show"),
+        ("cue 6 set reverb mix 40", "cue 6 “Far”: Reverb Mix left as it is → 40\u{a0}% · changes the show"),
+        ("cue 6 set targets bus-effects 'foyer'", "→ effects of bus “Foyer” · changes the show"),
+    ] {
+        let (status, wrong) = status(window, line, cx);
+        assert!(!wrong && status.ends_with(says), "{line}: {status}");
+    }
+    for (line, says) in [
+        ("cue 1 set reverb mix 140 ", "Reverb Mix goes from 0\u{a0}% to 100\u{a0}%"),
+        ("cue 1 add effects 'Hall' ", "No library has a chain of effects called “Hall”"),
+        ("bus 'main' set reverb off ", "The bus has no such effect: Reverb"),
+        ("cue 1 set reverb mix loud ", "0\u{a0}% to 100\u{a0}%, or by and a step"),
+    ] {
+        let (status, _) = status(window, line, cx);
+        assert!(status.contains(says), "{line}: {status}");
+    }
+    let rows = text::help_rows(Some("eq"));
+    let band = "set eq band <number> freq <Hz>";
+    assert!(rows.iter().any(|(typed, _)| typed == band), "{rows:?}");
 }
 
 #[gpui_kit::test]
@@ -641,8 +689,8 @@ fn panels_open_and_close(cx: &mut TestAppContext) {
 #[test]
 fn every_command_is_explained() {
     for field in Field::all() {
-        let key = format!("command.field.{}", field.name().replace('-', "_"));
-        assert_ne!(translate(&key, &[]), key);
+        let text = text::field_text(field);
+        assert!(!text.is_empty() && !text.starts_with("command.field"), "{text}");
     }
     for key in keys() {
         let key = format!("command.about.{key}");

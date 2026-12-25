@@ -48,7 +48,9 @@ fn the_level_of_a_bus_is_set_in_the_show() {
     let set = |show: &Show, line: &str| {
         let plan = editing().check(show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
         assert!(plan.edits && plan.incoming.is_empty() && plan.cues.is_empty(), "{line}");
-        let Some(Edit::BusLevel { bus, level_db }) = plan.edit else { panic!("{line}") };
+        let Some(Edit::Bus { bus, level_db: Some(level_db), effects: None }) = plan.edit else {
+            panic!("{line}")
+        };
         assert_eq!(bus, "main");
         (level_db, plan.limited, plan.changes)
     };
@@ -98,8 +100,8 @@ fn wrong_lines_about_busses_are_refused() {
         ),
         ("bus 'Main' live volume - 3", Problem::StepSign { down: true }),
         ("bus 'Main' live volume -3 over -1", Problem::BelowZero),
-        ("bus 'Main' live volume -3 and volume -6", Problem::AndCommands),
-        ("bus 'Main' live volume -3 over 2 and volume -6", Problem::AndCommands),
+        ("bus 'Main' live volume -3 and volume -6", Problem::Twice { name: "volume" }),
+        ("bus 'Main' live volume -3 over 2 and volume -6", Problem::OverLast),
         ("bus 'Main' set volume -3 over 2", Problem::SetOver),
         ("bus 'Main' mute 1", Problem::Value { word: word("1"), expects: Expect::Mute }),
         ("bus 'Main' mute togle", Problem::Unknown { word: word("togle"), similar: Some("toggle") }),
@@ -205,11 +207,11 @@ fn the_busses_of_a_cue_are_typed_as_they_are_read() {
         ("cue sound set bus 'Main' at ", &["-inf"]),
         ("bus ", &["\"Main\"", "\"Foyer\""]),
         ("bus \"m", &["\"Main\""]),
-        ("bus 'Main' ", &["live", "mute", "reset", "set"]),
+        ("bus 'Main' ", &["live", "mute", "reset", "set", "add", "remove"]),
         ("bus 'Main' live ", &["volume"]),
         ("bus 'Main' live volume ", &["by", "-inf"]),
         ("bus 'Main' live volume 5 ", &["over"]),
-        ("bus 'Main' set volume 5 ", &[]),
+        ("bus 'Main' set volume 5 ", &["and"]),
         ("bus 'Main' mute ", &["on", "off", "toggle"]),
         ("cue sound set others-scope ", &["all", "bus", "board"]),
         ("cue fade set targets b", &["bus"]),

@@ -1,13 +1,17 @@
 //! How the values of properties are typed: each kind ([`Kind`]) one way everywhere.
 
-use jq_show::{FadeShape, ItemOverrides, Material, SILENCE_DB, color_value};
+use jq_show::{
+    EffectRef, EffectType, FadeShape, ItemOverrides, MAX_BANDS, Material, SILENCE_DB, color_value,
+};
 
 use super::complete::quoted;
 use super::parse::{Read, Reader, Typed, Want};
 use super::setting::{
-    DOMAINS, Field, Given, Kind, Leap, SHAPES, SendTo, Setting, Verb, both_ways, midi_trigger,
+    ChainPart, DOMAINS, Field, Given, Kind, Leap, READY, SHAPES, SendTo, Setting, Verb, both_ways,
+    midi_trigger,
 };
 use super::{Expect, MAX_SECS, Problem, switched};
+use crate::effects::typed::{EffectPart, number_in};
 
 /// How often a part can play at most, as typed.
 pub(super) const MAX_TIMES: u32 = 999;
@@ -104,6 +108,11 @@ impl Reader<'_> {
             let Some(field) = verb.fields().find(|field| self.takes(Want::Field(*field, verb))) else {
                 return self.fail();
             };
+            typed.open = Some(field);
+            let field = match field {
+                Field::Effect(effect, _) => self.part_of_effect(effect.kind, verb, typed)?,
+                field => field,
+            };
             if typed.settings.iter().any(|setting| setting.field == field) {
                 self.at -= 1;
                 return self.wrong(Problem::Twice { name: field.name() });
@@ -112,8 +121,7 @@ impl Reader<'_> {
             let to = self.value(field, verb)?;
             typed.open = None;
             typed.settings.push(Setting { field, to });
-            // Nothing can be joined to the one property of a bus.
-            if matches!(verb, Verb::BusLive | Verb::BusSet) || !self.and()? {
+            if !self.and()? {
                 break;
             }
         }
@@ -121,6 +129,88 @@ impl Reader<'_> {
             self.wrong(Problem::SetOver)
         } else {
             Ok(())
+        }
+    }
+
+    /// What follows the name of a kind of effect: which one of them, if it is not the first, and what of it, if it is not
+    /// just whether it is on: `2 mix`, `band 3 gain`.
+    fn part_of_effect(&mut self, kind: EffectType, verb: Verb, typed: &mut Typed) -> Read<Field> {
+        self.want(Want::Nth(kind));
+        let effect = EffectRef { kind, number: self.nth() };
+        typed.open = Some(Field::Effect(effect, EffectPart::Whole));
+        let band = if kind == EffectType::Eq && self.word("band", "effect.band") {
+            self.want(Want::Band(effect));
+            let start = self.at;
+            let band = self.index(Expect::Band)?;
+            if band > MAX_BANDS {
+                self.at = start;
+                return self.fail();
+            }
+            Some(band)
+        } else {
+            None
+        };
+        // What plays can only be moved, not made anew.
+        let live = matches!(verb, Verb::Live | Verb::BusLive);
+        let fits = |part: &EffectPart| !live || matches!(part, EffectPart::Value(_));
+        let parts = EffectPart::all(kind, band.unwrap_or_default());
+        for part in parts.into_iter().filter(|part| part.band() == band && !part.name().is_empty()) {
+            let field = Field::Effect(effect, part);
+            if fits(&part) && self.takes(Want::Field(field, verb)) {
+                typed.open = Some(field);
+                return Ok(field);
+            }
+        }
+        // By another name it has.
+        let word = self.plain().map(str::to_lowercase).unwrap_or_default();
+        if let Some(part) = EffectPart::named(kind, band, &word).filter(fits) {
+            self.at += 1;
+            typed.open = Some(Field::Effect(effect, part));
+            return Ok(Field::Effect(effect, part));
+        }
+        let whole = band.map_or(EffectPart::Whole, EffectPart::BandOn);
+        if live && band.is_some() {
+            return self.fail();
+        }
+        typed.open = Some(Field::Effect(effect, whole));
+        Ok(Field::Effect(effect, whole))
+    }
+
+    /// Which of its kind an effect is: the first if no number is next.
+    fn nth(&mut self) -> u32 {
+        let number = self.plain().and_then(number_in);
+        self.at += usize::from(number.is_some());
+        number.unwrap_or(1) as u32
+    }
+
+    /// `reverb + telephone + "My chain"`; what is taken out (`taken`) are single effects: `reverb 2 + eq`.
+    fn chain(&mut self, field: Field, taken: bool) -> Read<Given> {
+        let one = |reader: &mut Self| {
+            if let Some(kind) = EffectType::ALL.into_iter().find(|kind| reader.choice(field, kind.name())) {
+                if taken {
+                    reader.want(Want::Nth(kind));
+                }
+                let number = if taken { reader.nth() } else { 1 };
+                return Ok(ChainPart::Effect(EffectRef { kind, number }));
+            }
+            if taken {
+                return reader.fail();
+            }
+            if let Some((_, key)) = READY.iter().find(|(word, _)| reader.choice(field, word)) {
+                return Ok(ChainPart::Ready(key));
+            }
+            let name = reader.quoted(Expect::Value(field))?;
+            Ok(ChainPart::Own { name, effects: Vec::new() })
+        };
+        self.several(one).map(Given::Chain)
+    }
+
+    /// A number of a kind that has units, in the one it is kept in.
+    fn with_unit(&mut self, kind: Kind) -> Read<f64> {
+        match self.amount(kind.units(), number) {
+            Some((value, Some("khz" | "k"))) => Ok(value * 1000.0),
+            Some((value, _)) => Ok(value),
+            None => self.fail(),
         }
     }
 
@@ -158,6 +248,7 @@ impl Reader<'_> {
             Verb::Set => field.takes_none(),
             // As the playlist has it.
             Verb::Items => true,
+            Verb::BusSet => field.empties(),
             _ => false,
         };
         if empties && self.choice(field, "none") {
@@ -176,13 +267,14 @@ impl Reader<'_> {
             }
         }
         match verb {
-            Verb::Add | Verb::Remove => {
+            Verb::Add | Verb::Remove | Verb::BusAdd | Verb::BusRemove => {
+                let add = matches!(verb, Verb::Add | Verb::BusAdd);
                 let those = if kind == Kind::Targets {
                     Given::Picked(self.pick(false, false)?)
                 } else {
                     self.whole(field, verb)?
                 };
-                Ok(Given::Among { add: verb == Verb::Add, those: Box::new(those) })
+                Ok(Given::Among { add, those: Box::new(those) })
             }
             _ => self.whole(field, verb),
         }
@@ -193,7 +285,7 @@ impl Reader<'_> {
             return self.time(true, Expect::Step(field));
         }
         self.want(Want::Value(Expect::Step(field)));
-        self.amount(field.kind().units(), number).map_or_else(|| self.fail(), |(value, _)| Ok(value))
+        self.with_unit(field.kind())
     }
 
     /// A value that is neither `none` nor a step.
@@ -238,6 +330,7 @@ impl Reader<'_> {
             Kind::Name => self.quoted(Expect::Value(field)).map(Given::Name),
             Kind::Sends => self.sends(field, verb).map(Given::Sends),
             Kind::Curve => self.curve(field),
+            Kind::Chain => self.chain(field, matches!(verb, Verb::Remove | Verb::BusRemove)),
             Kind::Color => match self.plain().and_then(color) {
                 Some(color) => {
                     self.at += 1;
@@ -254,7 +347,12 @@ impl Reader<'_> {
             Kind::Nothing => self.fail(),
             Kind::Time => self.in_range(field, verb, |reader| reader.time(false, Expect::Value(field))),
             Kind::SignedTime => self.in_range(field, verb, |reader| reader.time(true, Expect::Value(field))),
-            kind @ (Kind::Pan | Kind::Decibels | Kind::Percent | Kind::Semitones) => {
+            kind @ (Kind::Pan
+            | Kind::Decibels
+            | Kind::Percent
+            | Kind::Semitones
+            | Kind::Frequency
+            | Kind::Factor) => {
                 if kind == Kind::Pan
                     && let Some((_, pan)) = PANS.iter().find(|(word, _)| self.choice(field, word))
                 {
@@ -264,10 +362,7 @@ impl Reader<'_> {
                 if field == Field::Volume && verb != Verb::Items && self.choice(field, "-inf") {
                     return Ok(Given::Number(f64::NEG_INFINITY));
                 }
-                self.in_range(field, verb, |reader| {
-                    let found = reader.amount(kind.units(), number);
-                    found.map_or_else(|| reader.fail(), |(value, _)| Ok(value))
-                })
+                self.in_range(field, verb, |reader| reader.with_unit(kind))
             }
         }
     }
@@ -407,6 +502,9 @@ impl Reader<'_> {
         }
         if self.choice(field, "bus-fader") {
             return self.quoted(Expect::Bus).map(Given::FaderName);
+        }
+        if self.choice(field, "bus-effects") {
+            return self.quoted(Expect::Bus).map(Given::BusEffectsName);
         }
         self.pick(false, false).map(Given::Picked)
     }

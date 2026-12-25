@@ -2,15 +2,19 @@
 //! program has for it.
 //! The rewritten lines are only offered; whoever typed the line sends it.
 
+use jq_show::{EffectRef, EffectType};
+
 use super::complete::quoted;
 use super::grammar::{FORMS, squash};
 use super::parse::{several, tokens};
 use super::pick::Who;
 use super::setting::{Field, Kind, Verb};
-use super::{What, parse};
+use super::{EffectPart, What, parse};
 
 /// Lines offered at most.
 const MOST: usize = 3;
+
+const EQ: Field = Field::Effect(EffectRef { kind: EffectType::Eq, number: 1 }, EffectPart::Whole);
 
 /// Other names of properties, hyphens left out.
 const FIELDS: &[(&str, Field)] = &[
@@ -30,6 +34,11 @@ const FIELDS: &[(&str, Field)] = &[
     ("busses", Field::Bus),
     ("send", Field::Bus),
     ("sends", Field::Bus),
+    ("effect", Field::Effects),
+    ("fx", Field::Effects),
+    ("chain", Field::Effects),
+    ("equalizer", EQ),
+    ("equaliser", EQ),
 ];
 
 /// Other words for `forever`, hyphens left out.
@@ -52,10 +61,10 @@ const VERBS: &[(&str, &str)] = &[
     ("unmute", "mute off"),
 ];
 
-/// The words of `line` with the names of busses in quotes: what follows `bus` or `bus-fader`, and `+` after such a name,
+/// The words of `line` with the names of busses in quotes: what follows `bus`, `bus-fader` or `bus-effects`, and `+` after such a name,
 /// up to a word that can come after it. The step of a send is typed with `at` too, not with `by`.
 fn busses_quoted(words: &[&str]) -> String {
-    const AFTER: &[&str] = &["at", "by", "and", "live", "mute", "reset", "set", "+"];
+    const AFTER: &[&str] = &["at", "by", "and", "live", "mute", "reset", "set", "add", "remove", "+"];
     let mut line: Vec<String> = Vec::new();
     let mut rest = words;
     let mut names = false;
@@ -63,8 +72,8 @@ fn busses_quoted(words: &[&str]) -> String {
         let plain = squash(word);
         line.push((*word).to_owned());
         rest = after;
-        names = matches!(plain.as_str(), "bus" | "busfader") || names && plain != "and";
-        let begins = matches!(plain.as_str(), "bus" | "busfader") || names && plain == "+";
+        names = matches!(plain.as_str(), "bus" | "busfader" | "buseffects") || names && plain != "and";
+        let begins = matches!(plain.as_str(), "bus" | "busfader" | "buseffects") || names && plain == "+";
         let end = after.iter().position(|word| AFTER.contains(&squash(word).as_str())).unwrap_or(after.len());
         if !begins || end == 0 || end == 1 && squash(after[0]) == "none" {
             continue;
@@ -93,7 +102,7 @@ fn value_quoted(field: Field, value: &[&str]) -> Option<String> {
         Kind::Time | Kind::Count if FOREVER.contains(&squash(value[0]).as_str()) => {
             Some(line(&[&["forever"], &value[1..]].concat()))
         }
-        Kind::Text | Kind::Name | Kind::Curve => Some(quoted(&value.join(" "))),
+        Kind::Text | Kind::Name | Kind::Curve | Kind::Chain => Some(quoted(&value.join(" "))),
         Kind::Sends => {
             let line = busses_quoted(&[&["bus"], value].concat());
             line.strip_prefix("bus ").map(str::to_owned)
@@ -289,6 +298,18 @@ fn rewrite_at(head: &[&str], before: &str, word: &str, rest: &[&str], found: &mu
         ("set" | "live", [property, sign @ ("+" | "-"), step @ ..]) => {
             let sign = if *sign == "-" { "-" } else { "" };
             found.push(line(&[&head, &verb, property, &format!("by {sign}{}", step.join(" "))]));
+        }
+        // `reverb mix + 5`.
+        ("set" | "live", [effect, part, ..])
+            if matches!(field(effect), Some(Field::Effect(..))) && squash(part) != "by" =>
+        {
+            if let Some(at) = rest.iter().position(|word| is_sign(Some(word))) {
+                let sign = if rest[at] == "-" { "-" } else { "" };
+                let step = format!("by {sign}{}", rest[at + 1..].join(" "));
+                found.push(line(&[&head, &verb, &rest[..at].join(" "), &step]));
+            }
+            let name = field(effect).map_or("", Field::name);
+            found.push(line(&[&head, &verb, name, &rest[1..].join(" ")]));
         }
         ("set" | "add" | "remove", [property, value @ ..]) if !value.is_empty() => {
             if let Some(field) = field(property) {

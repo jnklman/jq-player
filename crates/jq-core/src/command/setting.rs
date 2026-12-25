@@ -2,27 +2,31 @@
 //! `access.rs`, what each cue gets of what was typed in `settle.rs`; how a value is typed is in `value.rs`.
 
 use jq_show::{
-    Bus, ControlKind, Cue, CueId, CurveRef, DuckKey, Effect, ExitMode, FadeCurve, FadeDomain, FadeShape,
-    GroupMode, LoopLevel, Material, MscCommand, OthersAction, OthersEffect, OthersScope, PauseAction,
-    PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, SecondTrigger, Show, Shuffle, StartFade, StartStopAction,
-    StopwatchAction, TRANSPOSE_MAX, VolumeAction,
+    Bus, ControlKind, Cue, CueId, CurveRef, DuckKey, Effect, EffectRef, EffectType, ExitMode, FadeCurve,
+    FadeDomain, FadeShape, GroupMode, LoopLevel, Material, MscCommand, OthersAction, OthersEffect,
+    OthersScope, PauseAction, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, SecondTrigger, Show, Shuffle,
+    StartFade, StartStopAction, StopwatchAction, TRANSPOSE_MAX, VolumeAction,
 };
 
 use super::pick::Pick;
 use super::{Problem, Scene};
+use crate::effects::typed::EffectPart;
 use crate::osc::same_name;
 use crate::runner::stopwatch_named;
 
 mod access;
+mod effects;
 mod settle;
 
 use access::{access, devices, of_item};
 pub(super) use access::{midi_trigger, position};
+pub(super) use effects::played;
+pub use effects::{ChainPart, READY};
 pub use settle::{Change, changed, now};
 pub(super) use settle::{
     Takers, find_bus, names, now_of_bus, now_of_item, settle, settle_bus, settle_items, shared,
 };
-use settle::{input_named, library_curve};
+use settle::{input_named, library_chain, library_curve};
 
 /// A property of a cue, named as it is typed ([`Field::name`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,6 +57,11 @@ pub enum Field {
     /// The busses it goes to, each at a level; of a volume cue, those it fades the level of its targets to. Where a
     /// line names cues of both kinds, it is for those that sound.
     Bus,
+    /// A part of one of the effects a cue or a bus goes through; of an effect cue, where it takes that. Where a line names
+    /// cues of both kinds, it is for those that sound.
+    Effect(EffectRef, EffectPart),
+    /// All effects it goes through.
+    Effects,
     /// What a live cue plays.
     Input,
     /// Where its file begins to play, or (a start cue) its targets do.
@@ -133,6 +142,12 @@ pub enum Kind {
     Pan,
     Decibels,
     Percent,
+    /// Hz.
+    Frequency,
+    /// A ratio, or how narrow a band is.
+    Factor,
+    /// Effects and chains of them.
+    Chain,
     Semitones,
     Time,
     /// Also below 0.
@@ -159,12 +174,19 @@ pub(crate) enum Verb {
     Remove,
     /// [`Verb::Set`], of items of a playlist.
     Items,
-    /// [`Verb::Set`] and [`Verb::Live`] of a bus.
+    /// The same of a bus.
     BusSet,
     BusLive,
+    BusAdd,
+    BusRemove,
 }
 
-/// In the order of [`Field`].
+/// The first effect of a kind.
+const fn first(kind: EffectType) -> Field {
+    Field::Effect(EffectRef { kind, number: 1 }, EffectPart::Whole)
+}
+
+/// All of them; of the effects the first of each kind.
 const FIELDS: &[(Field, &str, Kind)] = {
     use Field as F;
     &[
@@ -188,6 +210,12 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::PreservePitch, "preserve-pitch", Kind::Switch),
         (F::Normalized, "normalized", Kind::Switch),
         (F::Bus, "bus", Kind::Sends),
+        (F::Effects, "effects", Kind::Chain),
+        (first(EffectType::Eq), "eq", Kind::Switch),
+        (first(EffectType::Delay), "delay", Kind::Switch),
+        (first(EffectType::Reverb), "reverb", Kind::Switch),
+        (first(EffectType::Compressor), "compressor", Kind::Switch),
+        (first(EffectType::Limiter), "limiter", Kind::Switch),
         (F::Input, "input", Kind::Name),
         (F::StartPoint, "start-point", Kind::Time),
         (F::StartFade, "start-fade", Kind::Words(&["here", "file"])),
@@ -238,6 +266,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
                 "exit-loop",
                 "reset",
                 "stopwatch",
+                "effects",
             ]),
         ),
         (F::Targets, "targets", Kind::Targets),
@@ -267,12 +296,25 @@ impl Field {
         FIELDS.iter().map(|(field, ..)| *field)
     }
 
+    /// The word its value follows: of a part of an effect the last one.
     pub fn name(self) -> &'static str {
-        FIELDS[self as usize].1
+        match self {
+            Self::Effect(_, EffectPart::BandOn(_)) => "band",
+            Self::Effect(effect, EffectPart::Whole) => effect.kind.name(),
+            Self::Effect(_, part) => part.name(),
+            field => field.listed().map_or("", |(_, name, _)| name),
+        }
     }
 
     pub fn kind(self) -> Kind {
-        FIELDS[self as usize].2
+        match self {
+            Self::Effect(_, part) => Kind::of(part),
+            field => field.listed().map_or(Kind::Nothing, |(.., kind)| kind),
+        }
+    }
+
+    fn listed(self) -> Option<(Self, &'static str, Kind)> {
+        FIELDS.iter().find(|(field, ..)| *field == self).copied()
     }
 
     /// Whether `none` empties it.
@@ -295,6 +337,7 @@ impl Field {
                 | F::Marks
                 | F::Parts
                 | F::Input
+                | F::Effects
                 | F::Duration
                 | F::Targets
                 | F::Stopwatch
@@ -303,9 +346,10 @@ impl Field {
         )
     }
 
-    /// Whether it can be set to `none`: what that empties, and what a volume cue can leave alone.
+    /// Whether it can be set to `none`: what that empties, and what a volume or effect cue can leave alone.
     pub(super) fn takes_none(self) -> bool {
-        self.empties() || matches!(self, Self::Volume | Self::Bus)
+        let faded = matches!(self, Self::Effect(_, EffectPart::Whole | EffectPart::Value(_)));
+        faded || self.empties() || matches!(self, Self::Volume | Self::Bus)
     }
 
     /// Whether it can be changed in show mode too: the flag, which has a command of its own.
@@ -314,8 +358,9 @@ impl Field {
     }
 
     /// The numbers it can be, as they are typed, where they end somewhere.
-    pub(super) fn range(self) -> Option<(f64, f64)> {
+    pub fn range(self) -> Option<(f64, f64)> {
         match self {
+            Self::Effect(_, EffectPart::Value(value)) => Some(effects::typed_range(value)),
             Self::Pan => Some((-100.0, 100.0)),
             Self::Rate => Some((RATE_MIN, RATE_MAX)),
             Self::Transpose => Some((-TRANSPOSE_MAX, TRANSPOSE_MAX)),
@@ -334,12 +379,30 @@ impl Field {
 }
 
 impl Kind {
+    /// What a part of an effect can be.
+    fn of(part: EffectPart) -> Self {
+        use jq_show::EffectValue as V;
+        match part {
+            EffectPart::Whole | EffectPart::BandOn(_) | EffectPart::PingPong => Self::Switch,
+            EffectPart::Shape(_) => Self::Words(&["low-cut", "low-shelf", "bell", "high-shelf", "high-cut"]),
+            EffectPart::Value(value) => match value {
+                V::BandGain { .. } | V::Threshold | V::Gain | V::Ceiling => Self::Decibels,
+                V::BandFreq { .. } | V::Tone => Self::Frequency,
+                V::BandQ { .. } | V::Ratio => Self::Factor,
+                V::Mix | V::Feedback => Self::Percent,
+                V::Time | V::Decay | V::PreDelay | V::Attack | V::Release => Self::Time,
+            },
+        }
+    }
+
     /// The units its numbers can have, but for times.
     pub(super) fn units(self) -> &'static [&'static str] {
         match self {
             Self::Decibels => &["db"],
             Self::Pan | Self::Percent => &["%"],
             Self::Semitones => &["st"],
+            Self::Frequency => &["khz", "k", "hz"],
+            Self::Factor => &[":1"],
             _ => &[],
         }
     }
@@ -358,6 +421,13 @@ impl Verb {
     /// What it can be done to.
     pub fn fields(self) -> impl Iterator<Item = Field> {
         use Field as F;
+        const EFFECTS: &[Field] = &[
+            first(EffectType::Eq),
+            first(EffectType::Delay),
+            first(EffectType::Reverb),
+            first(EffectType::Compressor),
+            first(EffectType::Limiter),
+        ];
         const LIVE: &[Field] = &[F::Volume, F::Pan, F::Rate, F::Transpose];
         const ITEMS: &[Field] = &[
             F::Volume,
@@ -371,18 +441,24 @@ impl Verb {
             F::EndPoint,
             F::Parts,
         ];
-        const LISTS: &[Field] = &[F::Marks, F::Vamps, F::Bus, F::Targets, F::Messages];
+        const LISTS: &[Field] = &[F::Marks, F::Vamps, F::Bus, F::Effects, F::Targets, F::Messages];
         let some = match self {
             Self::Set => None,
             Self::Live => Some(LIVE),
             Self::Items => Some(ITEMS),
-            Self::BusSet | Self::BusLive => Some(&[F::Volume][..]),
+            Self::BusSet => Some(&[F::Volume, F::Effects][..]),
+            Self::BusLive => Some(&[F::Volume][..]),
+            Self::BusAdd | Self::BusRemove => Some(&[F::Effects][..]),
             Self::Add | Self::Remove => Some(LISTS),
         };
         // Those have commands of their own.
         let own = |field: &Field| matches!(field, F::Flag | F::FlagNote | F::Armed);
         let all = Field::all().filter(move |field| some.is_none() && !own(field));
-        some.unwrap_or_default().iter().copied().chain(all)
+        let effects = match self {
+            Self::Live | Self::BusSet | Self::BusLive => EFFECTS,
+            _ => &[],
+        };
+        some.unwrap_or_default().iter().chain(effects).copied().chain(all)
     }
 }
 
@@ -433,6 +509,16 @@ pub enum Given {
         id: String,
         name: String,
     },
+    /// The effects of a bus themselves, as the target of an effect cue; as typed and as found.
+    BusEffectsName(String),
+    BusEffects {
+        id: String,
+        name: String,
+    },
+    /// What makes up a chain of effects, as typed.
+    Chain(Vec<ChainPart>),
+    /// The chain there is, without the ids of its effects.
+    Effects(Vec<Effect>),
     /// The busses a cue goes to, or a volume cue fades the level to.
     Sends(Vec<SendTo>),
     /// Without a domain it is of what has none (pan, rate) or, as typed, the shape's own (`curve_of`). A drawn one
@@ -536,6 +622,7 @@ const TYPES: Words<ControlKind> = &[
     ("exit-loop", ControlKind::ExitLoop),
     ("reset", ControlKind::Reset),
     ("stopwatch", ControlKind::Stopwatch),
+    ("effects", ControlKind::Effect),
 ];
 const MSC: Words<MscCommand> =
     &[("go", MscCommand::Go), ("stop", MscCommand::Stop), ("resume", MscCommand::Resume)];
@@ -574,6 +661,20 @@ impl Setting {
             Given::FaderName(typed) => {
                 let Bus { id, name, .. } = find_bus(show, typed)?.clone();
                 Given::Fader { id, name }
+            }
+            Given::BusEffectsName(typed) => {
+                let Bus { id, name, .. } = find_bus(show, typed)?.clone();
+                Given::BusEffects { id, name }
+            }
+            Given::Chain(parts) => {
+                let found = |part: &ChainPart| match part {
+                    ChainPart::Own { name, .. } => {
+                        let LibraryChain { name, effects, .. } = library_chain(scene.chains, name)?.clone();
+                        Ok(ChainPart::Own { name, effects })
+                    }
+                    part => Ok(part.clone()),
+                };
+                Given::Chain(parts.iter().map(found).collect::<Result<_, _>>()?)
             }
             Given::Sends(sends) => {
                 let found = |send: &SendTo| {
@@ -628,13 +729,14 @@ impl LibraryCurve {
 
     /// Its name as it is typed: with the library's before it where another library has one of the same name.
     pub fn typed(&self, all: &[Self]) -> String {
-        let same = |other: &&Self| same_name(other.name(), self.name());
-        if all.iter().filter(same).count() > 1 {
-            format!("{}/{}", self.library, self.name())
-        } else {
-            self.name().to_owned()
-        }
+        typed_name(&self.library, self.name(), all.iter().map(Self::name))
     }
+}
+
+/// `name` of something in `library`, with the library's name before it where it is in `all` more than once.
+fn typed_name<'a>(library: &str, name: &str, all: impl Iterator<Item = &'a str>) -> String {
+    let same = all.filter(|other| same_name(other, name)).count();
+    if same > 1 { format!("{library}/{name}") } else { name.to_owned() }
 }
 
 /// A chain of effects of a cue library, by which a command can name it.
@@ -645,6 +747,13 @@ pub struct LibraryChain {
     pub name: String,
     /// Without ids: a cue or bus that takes it gets copies.
     pub effects: Vec<Effect>,
+}
+
+impl LibraryChain {
+    /// Its name as it is typed, as [`LibraryCurve::typed`].
+    pub fn typed(&self, all: &[Self]) -> String {
+        typed_name(&self.library, &self.name, all.iter().map(|chain| chain.name.as_str()))
+    }
 }
 
 /// What `word` alone stands for as a curve, if anything.

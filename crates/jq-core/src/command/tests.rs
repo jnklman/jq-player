@@ -8,6 +8,7 @@ use crate::runner::{Action, Control};
 
 mod busses;
 mod edits;
+mod effects;
 mod lines;
 mod live;
 mod properties;
@@ -48,6 +49,7 @@ struct Now {
     undo: bool,
     clipboard: bool,
     curves: Vec<LibraryCurve>,
+    chains: Vec<LibraryChain>,
 }
 
 impl Now {
@@ -66,6 +68,7 @@ impl Now {
             redo: false,
             clipboard: self.clipboard,
             curves: &self.curves,
+            chains: &self.chains,
         })
     }
 
@@ -175,6 +178,16 @@ const LINES: &[(&str, &str)] = &[
     ("bus.mute", "bus \"Main\" mute toggle"),
     ("bus.reset", "bus \"Main\" reset"),
     ("bus.set", "bus \"Main\" set volume -3"),
+    ("bus.set", "bus \"Main\" set reverb 2 decay 4 and volume -3"),
+    ("bus.add", "bus \"Main\" add effects eq + telephone"),
+    ("bus.remove", "bus \"Main\" remove effects reverb 2"),
+    ("bus.live", "bus \"Main\" live reverb off"),
+    ("cue.set", "cue 1 set eq band 2 gain -3 and reverb mix 40"),
+    ("cue.set", "cue 1 set effects none"),
+    ("cue.add", "cue 1 add effects \"Cave\""),
+    ("cue.live", "cue 1 live reverb mix by 10 over 3"),
+    ("cue.set", "cue 4 set targets bus-effects \"Main\""),
+    ("insert", "insert effects"),
     ("cue.set", "cue 1 set bus \"Main\""),
     ("cue.add", "cue 1 add bus \"Foyer\" at -6"),
     ("cue.remove", "cue 1 remove bus \"Foyer\""),
@@ -312,6 +325,7 @@ fn all_types() -> Show {
         ("jump", control(ControlKind::Position)),
         ("exit", control(ControlKind::ExitLoop)),
         ("reset", control(ControlKind::Reset)),
+        ("fx", control(ControlKind::Effect)),
         ("watch", control(ControlKind::Stopwatch)),
         ("osc", CueKind::Osc(jq_show::OscCue::default())),
         ("midi", CueKind::Midi(jq_show::MidiCue::default())),
@@ -346,6 +360,12 @@ fn done(show: &mut Show, line: &str) -> Result<Plan, Problem> {
     let cues = match &plan.edit {
         Some(Edit::Set(settings)) => changed(settings, &plan.cues, show, &|_, _| Some(FILE_SECS)),
         Some(Edit::Items(cue)) => vec![(**cue).clone()],
+        Some(Edit::Bus { bus, level_db, effects }) => {
+            let bus = show.busses.iter_mut().find(|own| own.id == *bus).unwrap();
+            bus.level_db = level_db.unwrap_or(bus.level_db);
+            bus.effects = effects.clone().unwrap_or(std::mem::take(&mut bus.effects));
+            Vec::new()
+        }
         other => panic!("{line}: {other:?}"),
     };
     for cue in cues {

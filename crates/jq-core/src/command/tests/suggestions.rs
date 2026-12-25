@@ -101,6 +101,7 @@ fn suggestions_are_understood() {
         clipboard: true,
         playhead: Some(1),
         curves: library_curves(),
+        chains: Vec::new(),
     };
     let mut lines: Vec<String> = vec![String::new()];
     for (_, line) in LINES {

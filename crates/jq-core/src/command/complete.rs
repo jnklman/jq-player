@@ -2,14 +2,16 @@
 
 use std::collections::HashSet;
 
-use jq_show::{Cue, CueId, CueKind, GroupCue, Show};
+use jq_show::{Bus, Cue, CueId, CueKind, Effect, EffectKind, EffectRef, GroupCue, Show};
 
-use super::grammar::{FORMS, Form, SYNTAX, TOPICS, squash};
+use super::grammar::{Act, FORMS, Form, Part, SYNTAX, TOPICS, squash};
 use super::parse::{Want, is_osc, several, tokens, walk};
 use super::pick::{Who, meant};
-use super::setting::{Field, Given, Kind, SendTo, Setting, Takers, Verb, curve_word, names, now};
+use super::setting::{
+    Field, Given, Kind, SendTo, Setting, Takers, Verb, curve_word, find_bus, names, now, now_of_bus,
+};
 use super::value::{parts_typed, sends_typed};
-use super::{Expect, Problem, Scene, parse, plays_file, unavailable};
+use super::{EffectPart, Expect, Problem, Scene, parse, plays_file, unavailable};
 use crate::busses::bus_named;
 use crate::keys::ControlAction;
 
@@ -40,6 +42,8 @@ pub enum Meaning {
     Device,
     /// A curve of a library, whose name this is.
     Curve(String),
+    /// A chain of effects of one.
+    Chain(String),
     /// The panel of this action of the keys.
     Panel(ControlAction),
 }
@@ -101,7 +105,8 @@ fn kinds(cues: &[CueId], show: &Show) -> Vec<Cue> {
             )),
             _ => None,
         };
-        if !seen.insert((cue.kind.type_name(), trigger, own, fade)) {
+        let effects = cue.kind.effects().map(EffectRef::all);
+        if !seen.insert((cue.kind.type_name(), trigger, own, fade, effects)) {
             continue;
         }
         kinds.push(match &cue.kind {
@@ -190,14 +195,37 @@ pub fn complete(line: &str, scene: &Scene) -> Completion {
                 of_line = kinds.iter().map(after).collect();
             }
         }
+        let bus = typed.bus.as_ref().and_then(|name| find_bus(scene.show, name).ok());
         let before = completion.suggestions.len();
-        for want in walk.wants {
-            if let Want::Field(field, _) = want
+        // More than one thing can be said of an effect.
+        let is_said = |field: Field| {
+            !matches!(field, Field::Effect(_, EffectPart::Whole))
                 && typed.settings.iter().any(|setting| setting.field == field)
+        };
+        for want in walk.wants {
+            if matches!(want, Want::Field(field, _) if is_said(field)) {
+                continue;
+            }
+            // Of a bus there may be nothing left to join.
+            if let (Want::Word("and", _), Some(bus)) = (want, bus)
+                && let Some(verb) = form.parts.iter().find_map(|part| match part {
+                    Part::Settings(verb) => Some(*verb),
+                    _ => None,
+                })
+                && !verb.fields().any(|field| !is_said(field) && now_of_bus(field, bus, scene.show).is_some())
             {
                 continue;
             }
-            completion.want(want, &of_line, &begun, scene);
+            let first = completion.suggestions.len();
+            completion.want(want, &of_line, bus, &begun, scene);
+            // In show mode the effects of a bus are only switched.
+            if form.act == Some(Act::BusLive)
+                && !scene.edit
+                && matches!(want, Want::Field(Field::Effect(_, EffectPart::Value(_)), _))
+            {
+                let new = completion.suggestions.iter_mut().skip(first);
+                new.for_each(|suggestion| suggestion.off = Some(Problem::ShowMode));
+            }
         }
         if let Some(problem) = off(form, typed.bare) {
             let new = completion.suggestions.iter_mut().skip(before);
@@ -212,7 +240,7 @@ pub fn complete(line: &str, scene: &Scene) -> Completion {
     completion.suggestions.sort_by_key(|suggestion| match suggestion.meaning {
         _ if suggestion.off.is_some() => 2,
         // The words of a curve are the same everywhere, so they come before the names of the libraries.
-        Meaning::Word("thru" | "plus" | "minus" | "and") | Meaning::Curve(_) => 1,
+        Meaning::Word("thru" | "plus" | "minus" | "and") | Meaning::Curve(_) | Meaning::Chain(_) => 1,
         _ => 0,
     });
     // Nothing left to suggest for a word typed in full.
@@ -244,6 +272,17 @@ fn cue_number(number: &str) -> String {
     if odd { quoted(number) } else { number.to_owned() }
 }
 
+/// The chains of effects a line is about: those of `cues` and of what is in them, of an effect cue those of its targets,
+/// or that of `bus`.
+fn chains(cues: &[Cue], bus: Option<&Bus>, show: &Show) -> Vec<Vec<Effect>> {
+    let of = |cue: &Cue| match &cue.kind {
+        CueKind::Effect(_) => show.target_effects(cue).into_iter().map(<[Effect]>::to_vec).collect(),
+        CueKind::Group(group) => chains(&group.cues, None, show),
+        kind => kind.effects().map(<[Effect]>::to_vec).into_iter().collect(),
+    };
+    cues.iter().flat_map(of).chain(bus.map(|bus| bus.effects.clone())).collect()
+}
+
 impl Completion {
     fn add(&mut self, insert: String, meaning: Meaning) {
         if !self.suggestions.iter().any(|other| other.insert == insert) {
@@ -264,8 +303,8 @@ impl Completion {
         }
     }
 
-    /// What can stand for `want`; `cues`: one of each kind of those the line is about.
-    fn want(&mut self, want: Want, cues: &[Cue], begun: &Begun, scene: &Scene) {
+    /// What can stand for `want`; `cues`: one of each kind of those the line is about, `bus`: the one it is about.
+    fn want(&mut self, want: Want, cues: &[Cue], bus: Option<&Bus>, begun: &Begun, scene: &Scene) {
         let show = scene.show;
         match want {
             Want::Word(word, key) => self.word(word, Meaning::Word(key), begun),
@@ -275,8 +314,31 @@ impl Completion {
                     Verb::Items => true,
                     _ => now(field, cue, show).is_some(),
                 };
-                if cues.is_empty() || cues.iter().any(has) {
+                let fits = match bus {
+                    Some(bus) => now_of_bus(field, bus, show).is_some(),
+                    None => cues.is_empty() || cues.iter().any(has),
+                };
+                if fits {
                     self.word(field.name(), Meaning::Field(field), begun);
+                }
+            }
+            Want::Nth(kind) => {
+                let count = |chain: &Vec<Effect>| chain.iter().filter(|own| own.kind.of() == kind).count();
+                let most = chains(cues, bus, show).iter().map(count).max().unwrap_or_default();
+                for number in 2..=most {
+                    let field = Field::Effect(EffectRef { kind, number: number as u32 }, EffectPart::Whole);
+                    self.word(&number.to_string(), Meaning::Field(field), begun);
+                }
+            }
+            Want::Band(effect) => {
+                let bands = |chain: &Vec<Effect>| match effect.find(chain).map(|effect| &effect.kind) {
+                    Some(EffectKind::Eq(eq)) => eq.bands.len(),
+                    _ => 0,
+                };
+                let most = chains(cues, bus, show).iter().map(bands).max().unwrap_or_default();
+                for band in 1..=most {
+                    let field = Field::Effect(effect, EffectPart::BandOn(band));
+                    self.word(&band.to_string(), Meaning::Field(field), begun);
                 }
             }
             Want::Choice(field, word) => {
@@ -286,6 +348,7 @@ impl Completion {
                 let to = match word {
                     "bus" if field == Field::Targets => Given::Named { id, name },
                     "bus-fader" => Given::Fader { id, name },
+                    "bus-effects" => Given::BusEffects { id, name },
                     // No step is silence.
                     "-inf" if field == Field::Bus => {
                         let send = SendTo { id, name, level_db: Some(f64::NEG_INFINITY), step: false };
@@ -302,7 +365,7 @@ impl Completion {
                 let depends = matches!(
                     field.kind(),
                     Kind::Words(_) | Kind::Curve | Kind::Follow | Kind::Count | Kind::Targets | Kind::Sends
-                ) || field == Field::Volume && word == "none"
+                ) || matches!(field, Field::Volume | Field::Effect(..)) && word == "none"
                     || field == Field::Duration;
                 if !depends || cues.is_empty() || cues.iter().any(fits) {
                     self.word(word, Meaning::Choice(field, word), begun);
@@ -375,6 +438,11 @@ impl Completion {
                 if field.kind() == Kind::Curve {
                     for curve in scene.curves {
                         self.name(&curve.typed(scene.curves), Meaning::Curve(curve.library.clone()), begun);
+                    }
+                }
+                if field.kind() == Kind::Chain {
+                    for chain in scene.chains {
+                        self.name(&chain.typed(scene.chains), Meaning::Chain(chain.library.clone()), begun);
                     }
                 }
                 self.current(field, begun, show);

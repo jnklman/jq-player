@@ -15,7 +15,7 @@ mod pick;
 mod setting;
 mod value;
 
-use jq_show::{Bus, ControlKind, Cue, CueId, CueKind, LevelLimits, PlaylistCue, Show};
+use jq_show::{Bus, ControlKind, Cue, CueId, CueKind, Effect, EffectType, LevelLimits, PlaylistCue, Show};
 use rosc::OscType;
 
 pub use complete::{Completion, Meaning, Suggestion, complete};
@@ -27,10 +27,11 @@ use parse::{ModeSetting, PageName, Typed, tokens, walk};
 use pick::Pick;
 use setting::Verb;
 pub use setting::{
-    Change, DOMAINS, Field, Given, Kind, Leap, Lengths, LibraryChain, LibraryCurve, SHAPES, SendTo, Setting,
-    changed, now,
+    ChainPart, Change, DOMAINS, Field, Given, Kind, Leap, Lengths, LibraryChain, LibraryCurve, READY, SHAPES,
+    SendTo, Setting, changed, now,
 };
 
+pub use crate::effects::typed::EffectPart;
 use crate::keys::ControlAction;
 use crate::osc::{self, Incoming, Named, page_named};
 use crate::runner::{Action, Control, stopwatch_named};
@@ -80,6 +81,8 @@ pub enum Expect {
     SendLevel,
     /// What becomes of a bus's mute.
     Mute,
+    /// Which band of an equalizer.
+    Band,
     Watch,
     Page,
     Panel,
@@ -234,6 +237,23 @@ pub enum Problem {
         name: String,
         typed: String,
     },
+    /// The bus has no such effect.
+    BusHasNot {
+        field: Field,
+    },
+    /// A chain would have more effects than it can.
+    TooManyEffects {
+        max: usize,
+    },
+    /// No library has a chain of effects of this name.
+    NoChain {
+        name: String,
+    },
+    /// Several have; `typed` names one of them.
+    SeveralChains {
+        name: String,
+        typed: String,
+    },
     NoInput {
         name: String,
     },
@@ -298,6 +318,7 @@ pub struct Scene<'a> {
     pub clipboard: bool,
     /// Those of the cue libraries.
     pub curves: &'a [LibraryCurve],
+    pub chains: &'a [LibraryChain],
 }
 
 impl Scene<'_> {
@@ -426,10 +447,11 @@ pub enum ModeStep {
 pub enum Edit {
     /// Changes properties of the cues ([`changed`]).
     Set(Vec<Setting>),
-    /// The saved level of a bus (by its id).
-    BusLevel {
+    /// The saved level of a bus (by its id) and its effects, as far as the line is about them.
+    Bus {
         bus: String,
-        level_db: f64,
+        level_db: Option<f64>,
+        effects: Option<Vec<Effect>>,
     },
     /// Puts a playlist in the place of the one with its id: its items were changed, moved or deleted.
     Items(Box<Cue>),
@@ -553,7 +575,12 @@ impl Command {
                 if incoming.is_empty() {
                     return Err(Problem::Osc { address: address.clone() });
                 }
-                if !scene.edit && incoming.iter().any(|one| matches!(one, Incoming::Arm(..))) {
+                let for_editing = |one: &Incoming| match one {
+                    Incoming::Arm(..) => true,
+                    Incoming::Control(control) => control.is_for_editing(),
+                    _ => false,
+                };
+                if !scene.edit && incoming.iter().any(for_editing) {
                     return Err(Problem::ShowMode);
                 }
                 return Ok(Plan { incoming, ..Plan::default() });
@@ -587,9 +614,14 @@ impl Command {
             plan.bus = Some(setting::find_bus(show, name)?.clone());
         }
         if let (Some(Act::BusSet), Some(bus)) = (form.act, &plan.bus) {
-            let (changes, level_db) = setting::settle_bus(&typed.settings, bus, show)?;
+            let (changes, after) = setting::settle_bus(&typed.settings, bus, scene)?;
+            let is_level = |change: &Change| change.setting.field == Field::Volume;
             plan.limited = changes.iter().find_map(|change| change.limited);
-            plan.edit = Some(Edit::BusLevel { bus: bus.id.clone(), level_db });
+            plan.edit = Some(Edit::Bus {
+                bus: after.id,
+                level_db: changes.iter().any(is_level).then_some(after.level_db),
+                effects: changes.iter().any(|change| !is_level(change)).then_some(after.effects),
+            });
             (plan.changes, plan.edits) = (changes, true);
             return Ok(plan);
         }
@@ -714,12 +746,24 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
             for (setting, change) in typed.settings.iter().zip(&mut plan.changes) {
                 let field = setting.field;
                 let of_files = matches!(field, Field::Rate | Field::Transpose);
-                let has = |id: &&CueId| !of_files || show.cue(**id).is_some_and(plays_file);
+                let effect = matches!(field, Field::Effect(..));
+                let has = |id: &&CueId| {
+                    show.cue(**id).is_some_and(|cue| {
+                        (!of_files || plays_file(cue)) && (!effect || now(field, cue, show).is_some())
+                    })
+                };
                 let (having, others): (Vec<&CueId>, Vec<&CueId>) = cues.iter().partition(has);
                 if having.is_empty() {
                     return Err(Problem::NoneHas { field });
                 }
                 change.skipped = others.into_iter().copied().collect();
+                if let Field::Effect(effect, part) = field {
+                    let Some(to) = setting::played(part, &setting.to) else { continue };
+                    let fade = typed.over.unwrap_or(0.0);
+                    let moved = |cue: &&CueId| Control::CueEffect { cue: **cue, effect, to, fade };
+                    incoming.extend(having.iter().map(moved).map(Incoming::Control));
+                    continue;
+                }
                 let name = field.name();
                 let (value, verb) = match setting.to {
                     Given::Step(step) => (step, vec![name, "+"]),
@@ -740,7 +784,8 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
             incoming
         }
         Act::BusLive | Act::BusMute | Act::BusReset => {
-            let Some(bus) = plan.bus.as_ref().map(|bus| bus.id.clone()) else { return Ok(None) };
+            let Some(own) = plan.bus.clone() else { return Ok(None) };
+            let bus = own.id.clone();
             let controls = match act {
                 Act::BusMute => {
                     let muted = match typed.mute {
@@ -755,7 +800,16 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
                     plan.changes = live_changes(&typed.settings);
                     plan.limited = live_limit(&typed.settings, show.level_limits.of_busses());
                     let fade = typed.over.unwrap_or(0.0);
-                    let level = |setting: &Setting| {
+                    for Setting { field, .. } in &typed.settings {
+                        if setting::now_of_bus(*field, &own, show).is_none() {
+                            return Err(Problem::BusHasNot { field: *field });
+                        }
+                    }
+                    let moved = |setting: &Setting| {
+                        if let Field::Effect(effect, part) = setting.field {
+                            let to = setting::played(part, &setting.to)?;
+                            return Some(Control::BusEffect { bus: bus.clone(), effect, to, fade });
+                        }
                         let (db, relative) = match setting.to {
                             Given::Number(db) => (db, false),
                             Given::Step(step) => (step, true),
@@ -763,7 +817,11 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
                         };
                         Some(Control::BusLevel { bus: bus.clone(), db, fade, relative })
                     };
-                    typed.settings.iter().filter_map(level).collect()
+                    let controls: Vec<Control> = typed.settings.iter().filter_map(moved).collect();
+                    if !scene.edit && controls.iter().any(Control::is_for_editing) {
+                        return Err(Problem::ShowMode);
+                    }
+                    controls
                 }
             };
             controls.into_iter().map(Incoming::Control).collect()
@@ -1016,7 +1074,9 @@ pub fn present(line: &str, scene: &Scene) -> Option<Present> {
     let (field, form, typed) = walks.filter_map(open).next()?;
     if let Some(name) = &typed.bus {
         let bus = setting::find_bus(show, name).ok()?;
-        let now = Some(setting::now_of_bus(bus, show));
+        // As what stands before it in the line leaves it.
+        let after = setting::settle_bus(&typed.settings, bus, scene).map(|(_, after)| after);
+        let now = Some(setting::now_of_bus(field, after.as_ref().unwrap_or(bus), show)?);
         let live = form.act == Some(Act::BusLive);
         return Some(Present {
             field,
@@ -1092,9 +1152,11 @@ fn pieces(form: &Form) -> Vec<Piece> {
         Part::Page => vec![Piece::Value(Expect::Page)],
         Part::Panel => vec![Piece::Value(Expect::Panel)],
         Part::Type => vec![Piece::Value(Expect::Type)],
-        Part::Settings(Verb::BusLive | Verb::BusSet) => {
-            vec![Piece::Word("volume"), Piece::Value(Expect::Value(Field::Volume))]
+        Part::Settings(Verb::BusAdd) => {
+            vec![Piece::Word("effects"), Piece::Value(Expect::Value(Field::Effects))]
         }
+        // Not what can be added: only effects that are there.
+        Part::Settings(Verb::BusRemove) => vec![Piece::Word("effects"), Piece::Value(Expect::AnyValue)],
         Part::Settings(_) => vec![Piece::Value(Expect::Property), Piece::Value(Expect::AnyValue)],
         Part::Switch(field) => vec![Piece::Maybe(vec![Piece::Value(switched(field))])],
         Part::Modes => vec![Piece::Value(Expect::Mode)],
@@ -1105,6 +1167,23 @@ fn pieces(form: &Form) -> Vec<Piece> {
         Part::Must(opt) => option(opt),
     };
     form.parts.iter().flat_map(of).collect()
+}
+
+/// How the parts of an effect of `kind` are set, for [`help`]; of the bands of an equalizer the first stands for all.
+fn parts_of(kind: EffectType) -> impl Iterator<Item = (Vec<Piece>, About)> {
+    let parts = EffectPart::all(kind, 1).into_iter().filter(|part| *part != EffectPart::Whole);
+    parts.map(move |part| {
+        let field = Field::Effect(jq_show::EffectRef::first(kind), part);
+        let mut pieces = vec![Piece::Word("set"), Piece::Word(kind.name())];
+        if part.band().is_some() {
+            pieces.extend([Piece::Word("band"), Piece::Value(Expect::Band)]);
+        }
+        if !part.name().is_empty() {
+            pieces.push(Piece::Word(part.name()));
+        }
+        pieces.push(Piece::Value(Expect::Value(field)));
+        (pieces, About::Field(field))
+    })
 }
 
 /// What `help` lists: how each is typed, and what it is about. Without a `word` the topics; for one of them its
@@ -1135,6 +1214,12 @@ pub fn help(word: Option<&str>) -> Vec<(Vec<Piece>, About)> {
             let verb = Piece::Word("set");
             let value = Piece::Value(Expect::Value(field));
             rows.push((vec![verb, Piece::Word(field.name()), value], About::Field(field)));
+        }
+        // Of an effect by its name also what it can be set to.
+        if let Field::Effect(effect, _) = field
+            && field.name() == wanted
+        {
+            rows.extend(parts_of(effect.kind));
         }
     }
     for (word, example, key) in SYNTAX {

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use jq_core::Notice;
 use jq_core::command::{self, Command, Done, Field, Scene};
 use jq_core::error::Error;
-use jq_show::{CueId, CueKind, Show, with_inner};
+use jq_show::{CueId, CueKind, Effect, EffectId, Show, with_inner};
 
 use super::Session;
 use super::edit::EditOp;
@@ -21,7 +21,7 @@ impl Session {
         notices: &mut Vec<Notice>,
     ) -> (bool, Result<Result<Done, command::Problem>, Error>) {
         let runner = &self.runner;
-        let curves = self.libraries.curves();
+        let (curves, chains) = (self.libraries.curves(), self.libraries.chains());
         let scene = Scene {
             show: runner.show(),
             playhead: runner.playhead_cue(),
@@ -34,6 +34,7 @@ impl Session {
             redo: self.editor.can_redo(),
             clipboard: !self.clipboard.is_empty(),
             curves: &curves,
+            chains: &chains,
         };
         let mut plan = match command.check(&scene) {
             Ok(plan) => plan,
@@ -92,9 +93,9 @@ impl Session {
         let ids = cues.to_vec();
         let op = match edit {
             Edit::Set(settings) => self.set_op(settings, cues, notices),
-            // One that is there already changes nothing, not even how it plays now.
-            Edit::BusLevel { bus, level_db } if self.saved_level(bus) == Some(*level_db) => return Ok(()),
-            Edit::BusLevel { bus, level_db } => EditOp::SetBusLevel { bus: bus.clone(), level_db: *level_db },
+            Edit::Bus { bus, level_db, effects } => {
+                return self.bus_edit(bus, *level_db, effects.as_deref(), notices);
+            }
             Edit::Items(playlist) => {
                 let same = self.editor.show().cue(playlist.id) == Some(&**playlist);
                 EditOp::UpdateCues { cues: if same { Vec::new() } else { vec![(**playlist).clone()] } }
@@ -142,8 +143,44 @@ impl Session {
     }
 
     /// The level of a bus in the show.
-    fn saved_level(&self, bus: &str) -> Option<f64> {
-        self.editor.show().bus(bus).map(|bus| bus.level_db)
+    /// Sets the saved level and the effects of the bus `id`, as far as they are given and differ: what is there already
+    /// changes nothing, not even how it plays now.
+    fn bus_edit(
+        &mut self,
+        id: &str,
+        level_db: Option<f64>,
+        effects: Option<&[Effect]>,
+        notices: &mut Vec<Notice>,
+    ) -> Result<(), Error> {
+        let show = self.editor.show();
+        let Some(own) = show.bus(id) else { return Ok(()) };
+        let level_db = level_db.filter(|level_db| own.level_db != *level_db);
+        let effects = effects.filter(|effects| own.effects != *effects).map(<[Effect]>::to_vec);
+        // Those whose switch is another one: that takes the place of a live one.
+        let was_off = |id| own.effects.iter().find(|own| own.id == id).map(|own| own.off);
+        let new = effects.iter().flatten();
+        let switched = new.filter(|new| was_off(new.id).is_some_and(|off| off != new.off));
+        let switched: Vec<EffectId> = switched.map(|effect| effect.id).collect();
+        let bus = id.to_owned();
+        let op = match (level_db, effects) {
+            (None, None) => return Ok(()),
+            (Some(level_db), None) => EditOp::SetBusLevel { bus, level_db },
+            (None, Some(effects)) => EditOp::SetBusEffects { bus, effects },
+            // As one edit.
+            (Some(level_db), Some(effects)) => {
+                let mut busses = show.busses.clone();
+                if let Some(own) = busses.iter_mut().find(|own| own.id == id) {
+                    (own.level_db, own.effects) = (level_db, effects);
+                }
+                EditOp::SetBusses { busses }
+            }
+        };
+        self.edit(op, notices)?;
+        if level_db.is_some() {
+            self.runner.follow_saved_level(id);
+        }
+        switched.into_iter().for_each(|effect| self.runner.follow_saved_effect(id, effect));
+        Ok(())
     }
 
     /// The length of file `index` of cue `id` (a sound cue's, a playlist's items), where it is known.

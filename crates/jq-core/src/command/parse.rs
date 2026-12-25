@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use jq_show::{EffectRef, EffectType};
+
 use super::grammar::{self, FORMS, Form, Opt, PANELS, Part, TYPES, is_word, squash};
 use super::pick::{ItemTerm, Pick, Term, Who};
 use super::setting::{Field, Leap, Setting, Verb};
@@ -129,6 +131,10 @@ pub(super) enum Want {
         one: bool,
         listed: bool,
     },
+    /// Which effect of a kind, from 1.
+    Nth(EffectType),
+    /// Which band of an equalizer.
+    Band(EffectRef),
     /// What is no word of the grammar.
     Value(Expect),
 }
@@ -593,8 +599,7 @@ pub(super) fn walk(form: &'static Form, words: &[Token]) -> Walk {
     let whole = stop.is_none();
     let mut problem = stop.and_then(|stop| stop.0);
     if whole && reader.is("and") {
-        // (A bus has nothing another property could be joined to.)
-        let timed = typed.over.is_some() && !typed.settings.is_empty() && form.of_cues();
+        let timed = typed.over.is_some() && !typed.settings.is_empty();
         problem = Some(if timed { Problem::OverLast } else { Problem::AndCommands });
     }
     let wants = if reader.wants_at == reader.at { reader.wants } else { Vec::new() };

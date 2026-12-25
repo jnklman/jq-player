@@ -12,6 +12,7 @@ use jq_show::{
 };
 use rosc::OscType;
 
+use super::effects::{chain, faded, part_of};
 use super::settle::shared;
 use super::{
     DUCK_MODES, EXITS, FADES, Field, GO_TOS, Given, LEVELS, Leap, Lengths, MODES, MSC, ON_OFF, OTHERS,
@@ -92,7 +93,7 @@ pub(super) fn stopwatches(show: &Show) -> impl Iterator<Item = (&String, &String
 }
 
 /// One of the values of `all`, read or set.
-fn choice<T: Copy + PartialEq>(slot: &mut T, all: Words<T>, to: Option<&Given>) -> Option<Given> {
+pub(super) fn choice<T: Copy + PartialEq>(slot: &mut T, all: Words<T>, to: Option<&Given>) -> Option<Given> {
     if let Some(to) = to {
         let Given::Word(to) = to else { return None };
         *slot = all.iter().find(|(word, _)| word == to)?.1;
@@ -127,7 +128,12 @@ fn tidy(number: f64) -> f64 {
 }
 
 /// A number, read or set; `scale`: how much of what is typed one of what is kept is.
-fn amount(slot: &mut f64, (min, max): (f64, f64), scale: f64, to: Option<&Given>) -> Option<Given> {
+pub(super) fn amount(
+    slot: &mut f64,
+    (min, max): (f64, f64),
+    scale: f64,
+    to: Option<&Given>,
+) -> Option<Given> {
     let now = tidy(*slot * scale);
     let new = match to {
         None => return Some(Given::Number(now)),
@@ -172,7 +178,7 @@ pub(super) fn level(slot: &mut f64, limits: LevelLimits, to: Option<&Given>) -> 
 
 /// A number that may be missing, then typed `none`; `read` reads or sets one that is there. A step starts from `from`
 /// where it is missing, if there is something to go from.
-fn maybe(
+pub(super) fn maybe(
     slot: &mut Option<f64>,
     from: Option<f64>,
     to: Option<&Given>,
@@ -350,6 +356,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         Some(Given::Word("all")) => Some(Targets::All(AllKeyword::All)),
         Some(Given::Named { id, .. }) => Some(Targets::Bus { bus: id.clone() }),
         Some(Given::Fader { id, .. }) => Some(Targets::BusFader { bus_fader: id.clone() }),
+        Some(Given::BusEffects { id, .. }) => Some(Targets::BusEffects { bus_effects: id.clone() }),
         Some(Given::Cues(cues)) if cues.iter().all(acts_on) => Some(Targets::Cues(cues.clone())),
         Some(Given::Among { add, those }) => {
             let (Some(Targets::Cues(now)), Given::Cues(cues)) = (cue.kind.targets(), &**those) else {
@@ -379,8 +386,9 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         Targets::BusFader { bus_fader: bus } => {
             Given::Fader { id: bus.clone(), name: show.bus_name(bus).to_owned() }
         }
-        // Commands have no word for it yet.
-        Targets::BusEffects { .. } => return None,
+        Targets::BusEffects { bus_effects: bus } => {
+            Given::BusEffects { id: bus.clone(), name: show.bus_name(bus).to_owned() }
+        }
     })
 }
 
@@ -662,6 +670,7 @@ fn is_of_sounds(field: Field) -> bool {
             | F::FadeInCurve
             | F::FadeOutCurve
             | F::Normalized
+            | F::Effect(..)
     )
 }
 
@@ -781,6 +790,10 @@ pub(super) fn access(
         F::Exit => choice(&mut exit_of(cue)?.mode, EXITS, to),
         F::ExitLevel => choice(&mut exit_of(cue)?.level, LEVELS, to),
         F::ExitStop => choice(&mut exit_of(cue)?.stop, ON_OFF, to),
+        F::Effects => chain(cue.kind.effects_mut()?, false, to),
+        F::Effect(named, part) if cue.kind.can_have_effects() => {
+            part_of(cue.kind.effects_mut()?, named, part, to)
+        }
         _ => match &mut cue.kind {
             CueKind::Sound(sound) => {
                 let file_secs = || lengths(id, 0).unwrap_or(f64::INFINITY);
@@ -1203,6 +1216,9 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
         (F::Curve, CueKind::Volume(c)) => level_curve(&mut c.curve, to),
         (F::Curve, CueKind::Pan(c)) => plain_curve(&mut c.curve, to),
         (F::Curve, CueKind::Rate(c)) => plain_curve(&mut c.curve, to),
+        (F::Effect(named, part), CueKind::Effect(c)) => faded(c, named, part, to),
+        (F::Curve, CueKind::Effect(c)) => plain_curve(&mut c.curve, to),
+        (F::Duration, CueKind::Effect(c)) => time(&mut c.duration, to),
         (F::Duration, CueKind::Volume(c)) => maybe_time(&mut c.duration, to),
         (F::Duration, CueKind::Pan(c)) => time(&mut c.duration, to),
         (F::Duration, CueKind::Rate(c)) => time(&mut c.duration, to),

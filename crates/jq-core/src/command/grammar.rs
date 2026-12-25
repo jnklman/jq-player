@@ -81,7 +81,7 @@ pub(super) enum Act {
     BusLive,
     BusMute,
     BusReset,
-    /// The saved level of a bus.
+    /// The saved level and effects of a bus.
     BusSet,
     OpenPage,
     Delete,
@@ -289,7 +289,9 @@ impl Form {
     pub fn topic(&self) -> &'static str {
         match self.key {
             "cue.live" | "cue.reset" | "bus.live" | "bus.mute" | "bus.reset" => "levels",
-            "cue.set" | "cue.add" | "cue.remove" | "item.set" | "bus.set" => "properties",
+            "cue.set" | "cue.add" | "cue.remove" | "item.set" | "bus.set" | "bus.add" | "bus.remove" => {
+                "properties"
+            }
             "undo" | "redo" | "cue.copy" => "editing",
             _ => match self.effect {
                 Effect::Plays => "playback",
@@ -433,6 +435,8 @@ pub(super) const FORMS: &[Form] = &[
     Form::plays("bus.mute", &[BUS, Bus, Word("mute"), Mute], Act::BusMute),
     Form::plays("bus.reset", &[BUS, Bus, Word("reset")], Act::BusReset),
     Form::edits("bus.set", &[BUS, Bus, Word("set"), Settings(Verb::BusSet)], Act::BusSet),
+    Form::edits("bus.add", &[BUS, Bus, Word("add"), Settings(Verb::BusAdd)], Act::BusSet),
+    Form::edits("bus.remove", &[BUS, Bus, Word("remove"), Settings(Verb::BusRemove)], Act::BusSet),
     Form::osc("board.fade", &[BOARD, Word("fade")], "board/fade"),
     Form::osc("board.stop", &[BOARD, Word("stop")], "board/stop"),
     Form::program("page.open", &[PAGE, Page, Word("open")], Act::OpenPage),
@@ -523,6 +527,7 @@ pub(super) const TYPES: &[(&str, &str, NewCue)] = &[
     ("exit-loop", "insert.exit_loop", NewCue::Control(ControlKind::ExitLoop)),
     ("reset", "insert.reset", NewCue::Control(ControlKind::Reset)),
     ("stopwatch", "insert.stopwatch", NewCue::Control(ControlKind::Stopwatch)),
+    ("effects", "insert.effects", NewCue::Control(ControlKind::Effect)),
     ("library", "insert.library", NewCue::Library),
 ];
 
@@ -642,6 +647,7 @@ pub fn keys() -> impl Iterator<Item = &'static str> {
         "locked.off",
         "locked.toggle",
         "link.to",
+        "effect.band",
     ];
     let leads = FORMS.iter().flat_map(|form| form.parts).filter_map(|part| match part {
         Lead(_, key) => Some(*key),

@@ -1,5 +1,7 @@
 //! Lines of the command panel.
 
+use jq_show::{Effect, EffectKind, EffectType, EffectValue};
+
 use super::*;
 
 /// `set` writes a bus's level into the show as one undo step and never only plays; the other lines never write it.
@@ -89,6 +91,59 @@ fn commands_mix_the_busses() {
     drop(session);
     writer.flush_all();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A line about the level and the effects of a bus is one undo step; a saved switch takes the place of a live one, and
+/// a chain of a library is found by its name.
+#[test]
+fn commands_set_the_effects_of_busses_and_cues() {
+    let dir = tempdir("command-effects");
+    let (writer, _) = Writer::spawn();
+    let libraries = Libraries::load(Some(dir.join("libraries")), None, None);
+    let mut session = open_session_with(&dir, &writer, libraries, &mut Vec::new());
+    edit(&mut session, EditOp::SetBusses { busses: vec![Bus::new("main", "Main"), Bus::new("b", "Foyer")] })
+        .unwrap();
+    edit(&mut session, EditOp::AddPlaceholder { index: None, group: None }).unwrap();
+    let name = jq_library::Text(BTreeMap::from([("en".into(), "Mine".into())]));
+    let library = session.libraries.create(name, String::new()).unwrap();
+    let limiter = Effect::new(EffectKind::new(EffectType::Limiter, false));
+    session.libraries.save_chain(library, "Safe", &[limiter]).unwrap();
+    let run = |session: &mut Session, line: &str| {
+        let command = command::parse(line).unwrap().unwrap();
+        let (changed, done) = session.command(&command, &[], &mut Vec::new());
+        done.unwrap().map(|_| changed)
+    };
+    let show = |session: &Session| session.editor.show().clone();
+    assert_eq!(run(&mut session, "bus 'Foyer' add effects reverb + 'safe'"), Ok(true));
+    let before = show(&session);
+    assert_eq!(before.busses[1].effects.len(), 2);
+    assert_eq!(run(&mut session, "bus 'Foyer' set reverb decay 4 and volume -6"), Ok(true));
+    let after = show(&session);
+    assert_eq!(after.busses[1].level_db, -6.0);
+    assert_eq!(after.busses[1].effects[0].kind.value(EffectValue::Decay), Some(4.0));
+    assert_eq!(run(&mut session, "bus 'Foyer' set reverb decay 4 and volume -6"), Ok(false), "it is so");
+    run(&mut session, "undo").unwrap();
+    assert_eq!(show(&session), before, "one step");
+
+    let is_off =
+        |session: &Session| session.runner.state(Instant::now()).busses.swap_remove(1).effects[0].off;
+    assert_eq!(run(&mut session, "bus 'Foyer' live reverb off"), Ok(false));
+    assert!(is_off(&session) && show(&session) == before);
+    run(&mut session, "bus 'Foyer' live reverb on").unwrap();
+    assert_eq!(run(&mut session, "bus 'Foyer' set reverb off"), Ok(true));
+    assert!(is_off(&session), "as saved now");
+
+    session.settings.show_mode = true;
+    let saved = show(&session);
+    assert_eq!(run(&mut session, "bus 'Foyer' live reverb toggle"), Ok(false));
+    assert!(!is_off(&session));
+    for line in ["bus 'Foyer' live reverb mix 5", "bus 'Foyer' set reverb on", "cue 1 add effects 'safe'"] {
+        assert_eq!(run(&mut session, line), Err(command::Problem::ShowMode), "{line}");
+    }
+    assert_eq!(show(&session), saved);
+    session.settings.show_mode = false;
+    assert_eq!(run(&mut session, "cue 1 add effects 'safe' + echo"), Ok(true));
+    assert!(show(&session).cues[0].kind.effects().unwrap().len() >= 2);
 }
 
 /// What the command line does to the show is one undo step each; what it does comes back with the answer.

@@ -1,0 +1,299 @@
+//! Commands about effects: of cues, of busses, and what effect cues do to them.
+
+use jq_show::{Effect, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS, ValueFade};
+
+use super::*;
+use crate::osc;
+use crate::runner::EffectTo;
+
+fn library_chain(library: &str, name: &str, kinds: &[EffectType]) -> LibraryChain {
+    let effects = kinds.iter().map(|kind| Effect::new(EffectKind::new(*kind, false))).collect();
+    LibraryChain { library: library.into(), name: name.into(), effects }
+}
+
+/// "Cave" in two libraries, "Radio play" in one.
+fn with_chains() -> Now {
+    use EffectType::{Eq, Limiter, Reverb};
+    let chains = vec![
+        library_chain("House", "Cave", &[Reverb]),
+        library_chain("Mine", "Cave", &[Eq, Reverb]),
+        library_chain("Mine", "Radio play", &[Eq, Limiter]),
+    ];
+    Now { chains, ..with_scene() }
+}
+
+fn kinds(effects: &[Effect]) -> Vec<EffectType> {
+    effects.iter().map(|effect| effect.kind.of()).collect()
+}
+
+fn effects_of<'a>(show: &'a Show, number: &str) -> &'a [Effect] {
+    numbered(show, number).kind.effects().unwrap()
+}
+
+/// What `line` makes of `field`, of which it says something.
+fn becomes(show: &Show, line: &str) -> Given {
+    let plan = with_chains().check(show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+    plan.changes[0].to.clone().unwrap()
+}
+
+#[test]
+fn chains_are_put_together_and_taken_apart() {
+    use EffectType::{Compressor, Delay, Eq, Limiter, Reverb};
+    let mut show = all_types();
+    for (line, are) in [
+        ("set effects eq + reverb", &[Eq, Reverb][..]),
+        ("add effects reverb + limiter", &[Eq, Reverb, Reverb, Limiter]),
+        ("remove effects reverb 2 + eq", &[Reverb, Limiter]),
+        ("remove effects compressor + limiter", &[Reverb]),
+        ("set effects none", &[]),
+        ("add effects delay", &[Delay]),
+        ("set effects compressor", &[Compressor]),
+    ] {
+        done(&mut show, &format!("cue sound {line}")).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        assert_eq!(kinds(effects_of(&show, "sound")), are, "{line}");
+    }
+    // The ready-made ones and those of the libraries, by their names.
+    for (_, key) in READY {
+        let word = key.replace('_', "-");
+        let ready = jq_show::EFFECT_PRESETS.iter().find(|preset| preset.key == *key).expect(key);
+        let Given::Effects(effects) = becomes(&show, &format!("cue sound set effects {word}")) else {
+            panic!("{word}")
+        };
+        assert_eq!(kinds(&effects), kinds(&ready.effects(false)));
+    }
+    assert_eq!(READY.len(), jq_show::EFFECT_PRESETS.len());
+    let chain = |line: &str| match becomes(&show, line) {
+        Given::Effects(effects) => kinds(&effects),
+        other => panic!("{line}: {other:?}"),
+    };
+    assert_eq!(chain("cue sound set effects 'radio PLAY' + delay"), [Eq, Limiter, Delay]);
+    assert_eq!(chain("cue sound add effects 'mine/cave'"), [Compressor, Eq, Reverb]);
+    let wrong = |line: &str| with_chains().check(&show, line).unwrap_err();
+    let several = Problem::SeveralChains { name: "Cave".into(), typed: "House/Cave".into() };
+    assert_eq!(wrong("cue sound set effects 'cave'"), several);
+    assert_eq!(wrong("cue sound set effects 'Hall'"), Problem::NoChain { name: "Hall".into() });
+    assert_eq!(wrong("cue sound remove effects reverb"), Problem::NotAmong { field: Field::Effects });
+    assert_eq!(wrong("cue wait set effects eq"), Problem::NoneHas { field: Field::Effects });
+    let many = ["eq"; MAX_EFFECTS].join(" + ");
+    assert_eq!(wrong(&format!("cue sound add effects {many}")), Problem::TooManyEffects { max: MAX_EFFECTS });
+    assert!(matches!(wrong("cue sound remove effects 'Cave'"), Problem::Value { .. }));
+    assert_eq!(playing().check(&show, "cue sound add effects eq"), Err(Problem::ShowMode));
+}
+
+/// What stays of a chain that is set anew goes on sounding, so it stays the same effect.
+#[test]
+fn a_chain_set_again_keeps_its_effects() {
+    let mut show = all_types();
+    done(&mut show, "cue sound set effects eq + reverb").unwrap();
+    let before: Vec<_> = effects_of(&show, "sound").iter().map(|effect| effect.id).collect();
+    done(&mut show, "cue sound set effects eq + reverb + limiter").unwrap();
+    let after: Vec<_> = effects_of(&show, "sound").iter().map(|effect| effect.id).collect();
+    assert_eq!(after[..2], before);
+    // Two cues get effects of their own.
+    done(&mut show, "cue sound + list set effects reverb").unwrap();
+    assert_ne!(effects_of(&show, "sound")[0].id, effects_of(&show, "list")[0].id);
+}
+
+#[test]
+fn parts_of_effects_are_set_by_their_names() {
+    let mut show = all_types();
+    done(&mut show, "cue sound + list set effects eq + reverb + reverb + delay").unwrap();
+    let value = |show: &Show, at: usize, value| effects_of(show, "sound")[at].kind.value(value).unwrap();
+    for (line, at, of, is) in [
+        ("reverb mix 40", 1, EffectValue::Mix, 0.4),
+        ("reverb 2 decay 4", 2, EffectValue::Decay, 4.0),
+        ("reverb 2 decay by -1.5", 2, EffectValue::Decay, 2.5),
+        ("reverb 2 predelay 50ms", 2, EffectValue::PreDelay, 0.05),
+        ("eq band 2 gain -3 dB", 0, EffectValue::BandGain { band: 2 }, -3.0),
+        ("eq band 2 freq 2.5k", 0, EffectValue::BandFreq { band: 2 }, 2500.0),
+        ("eq 1 band 2 frequency 800 Hz", 0, EffectValue::BandFreq { band: 2 }, 800.0),
+        ("eq band 2 q 2", 0, EffectValue::BandQ { band: 2 }, 2.0),
+        ("delay time 350ms", 3, EffectValue::Time, 0.35),
+        ("delay feedback by 5", 3, EffectValue::Feedback, f64::NAN),
+    ] {
+        let before = value(&show, at, of);
+        done(&mut show, &format!("cue sound + wait set {line}"))
+            .unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        let is = if is.is_nan() { before + 0.05 } else { is };
+        assert!((value(&show, at, of) - is).abs() < 1e-9, "{line}: {}", value(&show, at, of));
+    }
+    let sound = |show: &Show| effects_of(show, "sound").to_vec();
+    done(&mut show, "cue sound set reverb off and eq band 1 off and eq band 1 shape bell").unwrap();
+    done(&mut show, "cue sound set delay ping-pong on and reverb 2 toggle").unwrap();
+    let after = sound(&show);
+    assert!(!after[0].off && after[1].off && after[2].off);
+    let (EffectKind::Eq(eq), EffectKind::Delay(delay)) = (&after[0].kind, &after[3].kind) else { panic!() };
+    assert!(eq.bands[0].off && eq.bands[0].shape == jq_show::BandShape::Bell && delay.ping_pong);
+    // Several are made alike.
+    done(&mut show, "cue sound + list set reverb toggle").unwrap();
+    assert!(!sound(&show)[1].off && !effects_of(&show, "list")[1].off);
+
+    let wrong = |line: &str| with_chains().check(&show, line).unwrap_err();
+    let part = |kind, part| Field::Effect(EffectRef::first(kind), part);
+    let mix = part(EffectType::Reverb, EffectPart::Value(EffectValue::Mix));
+    assert_eq!(wrong("cue sound set reverb mix 140"), Problem::Bounds { field: mix, min: 0.0, max: 100.0 });
+    assert!(matches!(wrong("cue sound set reverb 3 on"), Problem::NoneHas { .. }));
+    assert!(matches!(wrong("cue sound set limiter on"), Problem::NoneHas { .. }));
+    assert!(matches!(wrong("cue sound set eq band 9 gain 1"), Problem::Value { .. }));
+    assert!(matches!(wrong("cue sound set reverb ratio 3"), Problem::Value { .. }));
+    assert_eq!(
+        wrong("cue sound set reverb none"),
+        Problem::CannotBe { field: part(EffectType::Reverb, EffectPart::Whole) }
+    );
+    assert_eq!(wrong("cue sound set reverb mix 4 and reverb mix 5"), Problem::Twice { name: "mix" });
+}
+
+#[test]
+fn effects_of_busses_are_set_with_their_level_in_one_step() {
+    use EffectType::{Eq, Reverb};
+    let mut show = all_types();
+    done(&mut show, "bus 'Foyer' add effects eq + reverb").unwrap();
+    let foyer = |show: &Show| show.busses.iter().find(|bus| bus.id == "o2").unwrap().clone();
+    assert_eq!(kinds(&foyer(&show).effects), [Eq, Reverb]);
+    let plan = done(&mut show, "bus 'Foyer' set reverb decay 4 and eq off and volume -6").unwrap();
+    assert!(matches!(plan.edit, Some(Edit::Bus { level_db: Some(_), effects: Some(_), .. })));
+    let bus = foyer(&show);
+    assert_eq!((bus.level_db, bus.effects[0].off), (-6.0, true));
+    assert_eq!(bus.effects[1].kind.value(EffectValue::Decay), Some(4.0));
+    done(&mut show, "bus 'Foyer' set eq toggle").unwrap();
+    assert!(!foyer(&show).effects[0].off);
+    done(&mut show, "bus 'Foyer' remove effects eq").unwrap();
+    assert_eq!(kinds(&foyer(&show).effects), [Reverb]);
+    let wrong = |line: &str| with_chains().check(&show, line).unwrap_err();
+    let eq = Field::Effect(EffectRef::first(Eq), EffectPart::Whole);
+    assert_eq!(wrong("bus 'Foyer' set eq on"), Problem::BusHasNot { field: eq });
+    assert_eq!(wrong("bus 'Foyer' live eq on"), Problem::BusHasNot { field: eq });
+    assert_eq!(wrong("bus 'Main' remove effects eq"), Problem::NotAmong { field: Field::Effects });
+    done(&mut show, "bus 'Foyer' set effects none").unwrap();
+    assert!(foyer(&show).effects.is_empty());
+}
+
+/// What plays is moved as over OSC; in show mode the effects of a bus are only switched.
+#[test]
+fn effects_that_play_are_moved_as_over_osc() {
+    let mut show = all_types();
+    done(&mut show, "cue sound set effects reverb + eq").unwrap();
+    done(&mut show, "bus 'Main' set effects reverb").unwrap();
+    let at = show.cues.iter().position(|cue| cue.number == "sound").unwrap();
+    let play = Now { running: vec![at], ..Now::default() };
+    let edit = Now { running: vec![at], ..editing() };
+    for (line, osc, in_show_mode) in [
+        ("cue sound live reverb off", "/cue/sound/reverb 0", true),
+        ("cue sound live reverb toggle", "/cue/sound/reverb/toggle", true),
+        ("cue sound live reverb mix 40 over 2", "/cue/sound/reverb/mix 40 2", true),
+        ("cue sound live reverb mix by 10", "/cue/sound/reverb/mix/+ 10", true),
+        ("cue sound live eq band 2 gain -3", "/cue/sound/eq/band/2/gain -3", true),
+        ("bus 'Main' live reverb off", "/bus/main/reverb 0", true),
+        ("bus 'Main' live reverb decay 4 over 3", "/bus/main/reverb/decay 4 3", false),
+        ("bus 'Main' live reverb mix by -5", "/bus/main/reverb/mix/- 5", false),
+    ] {
+        let plan = edit.check(&show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        assert_eq!(plan.incoming, edit.check(&show, osc).unwrap().incoming, "{line}");
+        assert!(!plan.edits && !plan.incoming.is_empty(), "{line}");
+        for line in [line, osc] {
+            let refused = play.check(&show, line).err();
+            assert_eq!(refused, (!in_show_mode).then_some(Problem::ShowMode), "{line}");
+        }
+    }
+    for line in
+        ["cue sound live reverb none", "cue sound live eq band 2 off", "cue sound live eq band 1 shape bell"]
+    {
+        assert!(play.check(&show, line).is_err(), "{line}");
+    }
+    let plan = play.check(&show, "cue sound live reverb mix 40 and volume -6 over 2").unwrap();
+    assert_eq!(plan.incoming.len(), 2);
+    let osc::Incoming::Control(Control::CueEffect { to, fade, .. }) = &plan.incoming[0] else { panic!() };
+    assert_eq!(*to, EffectTo::Value { value: EffectValue::Mix, to: 0.4, relative: false });
+    assert_eq!(*fade, 2.0);
+    assert!(play.check(&show, "cue sound live limiter off").is_err(), "it has none");
+}
+
+/// An effect cue has the parts it moves; what it is set to leave alone is `none`.
+#[test]
+fn effect_cues_take_effects_to_values() {
+    let mut show = all_types();
+    done(&mut show, "cue sound + list set effects reverb + eq").unwrap();
+    done(&mut show, "cue fx set targets cue sound and duration 3 and curve s-curve").unwrap();
+    done(&mut show, "cue fx set reverb on and reverb mix 40 and eq band 2 gain -6").unwrap();
+    let fades = |show: &Show| match &numbered(show, "fx").kind {
+        CueKind::Effect(effect) => (effect.duration, effect.fades.clone()),
+        other => panic!("{other:?}"),
+    };
+    let (duration, are) = fades(&show);
+    assert_eq!((duration, are.len()), (3.0, 2));
+    assert_eq!((are[0].effect, are[0].on), (EffectRef::first(EffectType::Reverb), Some(true)));
+    assert_eq!(are[0].values, [ValueFade { value: EffectValue::Mix, to: 0.4 }]);
+    done(&mut show, "cue fx set reverb none and reverb mix none").unwrap();
+    assert_eq!(fades(&show).1.len(), 1, "what does nothing is no entry");
+    let whole = Field::Effect(EffectRef::first(EffectType::Reverb), EffectPart::Whole);
+    assert_eq!(now(whole, numbered(&show, "fx"), &show), Some(Given::Word("none")));
+    // With a cue that sounds among them the effects are what that goes through.
+    let plan = done(&mut show, "cue sound + fx set reverb off").unwrap();
+    assert_eq!(plan.changes[0].skipped, [numbered(&show, "fx").id]);
+    assert!(effects_of(&show, "sound")[0].off);
+    done(&mut show, "cue fx set targets bus-effects 'foyer'").unwrap();
+    let foyer = Given::BusEffects { id: "o2".into(), name: "Foyer".into() };
+    assert_eq!(now(Field::Targets, numbered(&show, "fx"), &show), Some(foyer));
+    assert!(done(&mut show, "cue fade set targets bus-effects 'foyer'").is_err());
+    assert!(matches!(
+        with_scene().check(&show, "insert effects").unwrap().edit,
+        Some(Edit::Ui(Ui::Add(NewCue::Control(ControlKind::Effect), _)))
+    ));
+}
+
+#[test]
+fn effects_are_suggested_as_far_as_they_are_there() {
+    let mut show = all_types();
+    done(&mut show, "cue sound set effects reverb + reverb + eq").unwrap();
+    done(&mut show, "bus 'Main' set effects reverb").unwrap();
+    let now = with_chains();
+    let next = |line: &str| now.next(&show, line);
+    let has = |line: &str, word: &str| next(line).iter().any(|next| next == word);
+    assert!(has("cue sound set ", "reverb") && !has("cue sound set ", "limiter"));
+    assert!(has("cue sound set ", "effects") && !has("cue wait set ", "effects"));
+    assert_eq!(
+        next("cue sound set reverb "),
+        ["2", "decay", "pre-delay", "tone", "mix", "on", "off", "toggle"]
+    );
+    assert_eq!(next("cue sound set eq band "), ["1", "2", "3", "4"]);
+    assert_eq!(next("cue sound live eq band 2 "), ["freq", "gain", "q"]);
+    assert!(has("cue sound set reverb mix 5 and ", "reverb"), "there is more to it");
+    assert!(has("bus 'Main' set ", "reverb") && !has("bus 'Main' set ", "eq"));
+    let chains = next("cue sound add effects ");
+    for word in ["eq", "limiter", "telephone", "\"House/Cave\"", "\"Mine/Cave\"", "\"Radio play\""] {
+        assert!(chains.iter().any(|next| next == word), "{word}: {chains:?}");
+    }
+    assert!(!has("cue sound remove effects ", "telephone"));
+    let off = |line: &str| {
+        let completion = Now::default().with(&show, |scene| complete(line, scene));
+        completion.suggestions.into_iter().map(|own| (own.insert, own.off)).collect::<Vec<_>>()
+    };
+    let bus = off("bus 'Main' live reverb ");
+    assert!(bus.contains(&("off".into(), None)) && bus.contains(&("mix".into(), Some(Problem::ShowMode))));
+}
+
+#[test]
+fn wrong_lines_about_effects_have_their_fixes() {
+    for (line, fixed) in [
+        ("cue sound set equalizer off", "cue sound set eq off"),
+        ("cue sound set reverb mix + 5", "cue sound set reverb mix by 5"),
+        ("cue sound set reverb mix - 5", "cue sound set reverb mix by -5"),
+        ("cue sound add fx eq", "cue sound add effects eq"),
+        ("bus Main live reverb off", "bus \"Main\" live reverb off"),
+        ("bus Main add effects eq", "bus \"Main\" add effects eq"),
+        ("cue sound add effects Radio play", "cue sound add effects \"Radio play\""),
+    ] {
+        let found = corrections(line);
+        assert!(found.iter().any(|found| found == fixed), "{line}: {found:?}");
+    }
+}
+
+#[test]
+fn help_lists_what_an_effect_can_be_set_to() {
+    let rows = help(Some("reverb"));
+    let text = format!("{rows:?}");
+    for part in ["decay", "pre-delay", "mix"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(format!("{:?}", help(Some("eq"))).contains("Band"));
+}

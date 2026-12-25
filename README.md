@@ -188,6 +188,7 @@ cues.
 | `stop-all`, `fade-all over 3`, `pause-all`, `resume-all`, `toggle-pause-all`, `panic`, `oops` | The whole show |
 | `goto next`, `previous`, `next-scene`, `previous-scene`, `running`, `cue 12` | Move the playhead |
 | `bus "Main" live volume -6 over 2`, `live volume by -3`, `bus "Main" mute`, `mute off`, `mute toggle`, `bus "Main" reset` | Move a bus's fader and mute it, only as it plays now; back to its saved level and effects and not muted |
+| `cue 1 live reverb off`, `cue 1 live eq band 2 gain -3 over 2`, `bus "Main" live reverb toggle` | Switch effects and move their values, only as they play now; in show mode those of a bus are only switched |
 | `stopwatch "Act 1" start`, `board fade`, `board stop`, `page 2 open`, `page next open`, `preview stop` | Stopwatches, soundboard, preview |
 
 **Editing** (in edit mode; each line is one step to undo)
@@ -197,13 +198,16 @@ cues.
 | `cue 1 set volume -6`, `set volume by -3`, `cue 1 set title "Heavy rain" and color #336699` | Set properties; `and` joins several, all or nothing |
 | `cue 1 flag`, `flag "check level"`, `flag off`, `flag toggle` | Flag a cue, also with a note, or take the flag away (also in show mode) |
 | `cue 1 thru 3 armed off`, `armed`, `armed toggle` | Disarm cues, so the show passes over them, and arm them again |
-| `cue 1 add marks 12.5`, `cue 4 remove targets cue 6` | Add to or take out of `marks`, `vamps`, `bus`, `targets`, `messages` |
+| `cue 1 add marks 12.5`, `cue 4 remove targets cue 6` | Add to or take out of `marks`, `vamps`, `bus`, `effects`, `targets`, `messages` |
 | `cue 1 set bus "Main"`, `cue 1 add bus "Foyer" at -6`, `cue 1 remove bus "Foyer"` | Send cues to a bus instead of those they are on, to one more at a level, or no longer to one (a cue stays on at least one) |
 | `cue 5 set bus "Foyer" at -10`, `add bus "Main" at -inf`, `remove bus "Main"`, `set volume none` | Of a volume cue: the busses it fades its targets' level to; `volume none` leaves the targets' own level alone (it has to fade something) |
 | `bus "Main" set volume -3` | The saved level of a bus |
+| `cue 1 set effects eq + reverb`, `cue 1 add effects telephone`, `remove effects reverb 2`, `set effects none`, `bus "Main" add effects "My hall"` | The effects of cues or of a bus: single ones, ready-made chains, or one of a cue library by its name |
+| `cue 1 set reverb mix 40`, `set reverb 2 decay by 1`, `set eq band 2 freq 2.5k and eq band 2 gain -3`, `bus "Main" set reverb off` | A value of an effect, or whether it is on |
+| `cue 6 set reverb mix 40 and eq off`, `set reverb mix none`, `set targets bus-effects "Main"` | Of an effect cue: where it takes effects, which it leaves alone (`none`), and those of a bus as its target |
 | `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
 | `cue 7 set input "Mic 1"`, `set duration 90`, `set duration forever` | What a live cue plays, and for how long: `forever` is until it is stopped |
-| `insert wait after cue 5`, `insert sound`, `insert live`, `insert library` | New cues |
+| `insert wait after cue 5`, `insert sound`, `insert live`, `insert effects`, `insert library` | New cues |
 | `cue 1 copy`, `cut`, `replace`, `swap`, `paste`, `paste linked after cue 1` | Clipboard |
 | `cue 1 thru 3 group`, `ungroup`, `link to cue 5`, `unlink`, `restore preset`, `detach preset`, `choose file` | Groups, links, library presets, files |
 | `cue 8 item 3 set volume -3`, `set parts 0 thru 30 + 45 thru 60`, `delete`, `move before item 1`, `choose file`, `cue 8 insert item after item 3` | Playlist items |
@@ -220,14 +224,14 @@ cues.
 | `clear` | Empty the list of commands done, and what ↑ brings back |
 
 - `set` writes the show and never only plays, so only in edit mode. `live` never changes the show and works in both
-  modes.
+  modes, except for the values of a bus's effects, which are locked in show mode.
 - `by` makes it a step: `volume -3` is −3 dB, `volume by -3` is 3 dB quieter. `over` goes for all of the line and comes
   last.
 - Text and names are in quotes, double or single, also a single word. `none` empties a property. Units may be left out:
   `-6`, `-6dB`, `-6 dB`; `2`, `2 s`, `20ms`, `1:30`. Upper and lower case and hyphens don't matter.
 - Every switch takes `toggle`; for several cues it is off if all are on, otherwise on.
 - Of several cues each takes the properties it has; the line says which are left out of which. With a sound or playlist
-  cue among them, `bus` is only for these, not for the volume cues.
+  cue among them, `bus` is only for these, not for the volume cues; so are effects, not for the effect cues.
 - The properties (where a cue has them):
   - every cue: `title`, `number`, `notes`, `script`, `color #336699`, `pre-wait`,
     `follow start|end|start by 2.5|end by -3|fade-in|fade-out|loop-exit|on|off`, `repeat`, `midi "note 1 60"` (also `cc`,
@@ -243,10 +247,18 @@ cues.
     `others`, `others-fade`, `others-curve`, `others-reduction`, `others-scope`, and for ducking `others-mode
     static|level`, `others-threshold`, `others-attack`, `others-hold`, `others-release`, `others-hysteresis`,
     `others-low-cut` (setting one of these makes a duck level-controlled)
+  - effects, of cues that sound and of busses: `effects` (several with `+`: `eq`, `delay`, `reverb`, `compressor`, `limiter`,
+    ready-made `telephone`, `old-radio`, `next-room`, `large-church`, `echo`, a stored chain `"My hall"`); each effect by its
+    name, a second one of its kind as `reverb 2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `tone`,
+    `mix`, `ping-pong`; reverb `decay`, `pre-delay`, `tone`, `mix`; compressor `threshold`, `ratio`, `attack`, `release`,
+    `gain`; limiter `ceiling`, `release`; `eq band 2` with `freq`, `gain`, `q`,
+    `shape low-cut|low-shelf|bell|high-shelf|high-cut` or `on|off`. `mix` and `feedback` are in percent, frequencies in Hz or
+    `2.5k`. `live` has the switch of an effect and its values, but not `ping-pong`, `shape` or the switch of a band
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers and `others`
-  - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|cue 5 + 6` (`bus`: the cues on it;
-    `bus-fader`: its fader, only for volume cues that `fade-to` or `fade-by`), `action` (volume:
+  - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|bus-effects "Main"|cue 5 + 6` (`bus`: the cues on
+    it; `bus-fader`: its fader, only for volume cues that `fade-to` or `fade-by`; `bus-effects`: its effects, only for effect
+    cues), `action` (volume:
     `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `bus "Foyer" at -10`
     (volume cues that `fade-to` or `fade-by`; for `fade-by`, `at` is the step), `duration`, `jump to 1:30`,
     `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`; a start cue: `start-point` (where it starts its
