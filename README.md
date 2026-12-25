@@ -231,7 +231,7 @@ cues.
   - sounds, playlists and groups: `volume`, `pan` (-100 to 100, `left`, `center`, `right`), `rate`, `transpose`,
     `preserve-pitch`, `normalized`, `bus "Main" + "Foyer" at -6`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`,
     `fade-in-curve`, `fade-out-curve`, `curve` (both; also of volume, pan and rate cues): `fader|db|amplitude` and
-    `linear|s-curve|ease-in|ease-out`, or a stored curve `"Slow burn"`,
+    `linear|s-curve|ease-in|ease-out` (also `slow-top`, but not for `curve`), or a stored curve `"Slow burn"`,
     `loop 3|forever|off`, `loop-gap`, `vamps 10 thru 20 + 1:00 thru 1:15`, `marks 4 + 8.5`,
     `parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` (sound cues and playlist items; replaces the parts, at full level and with automatic fades;
     marks, vamps, start and end move with their material as in the waveform; `none` plays the file as it is, from

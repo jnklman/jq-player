@@ -12,65 +12,6 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
-### Changed
-
-- Shows and cue libraries have a new file format. Shows of older versions are converted when they are opened: they count
-  as unsaved, their file stays as it is until you save, and the first save keeps a copy of it beside the show
-  (`Show.format-5.jqshow.bak`). If that copy cannot be made, nothing is saved. This is one way: 0.10 and older can open
-  neither shows nor libraries saved by this version, only the kept copy, once its name no longer ends in `.bak`.
-- A show has busses instead of outputs (show menu › "Busses"), up to 64, in an order you choose. Each output of an existing
-  show becomes a bus at 0 dB.
-- **Set the output channels of your shows again:** which channels an output played on is not taken over from older
-  versions. Every bus plays on channels 1/2 until you set it in Settings › "Output routing", once for each show and
-  computer.
-- Which channels of the audio device a bus plays on is set in a matrix (Settings › "Output routing")
-  instead of one channel pair: the left and the right of each bus go to any channels, each at a level of its own, also as mono on one
-  channel. As before, it is kept per computer and show. Below it, each channel has a
-  fader and a meter of what it plays, and there is an overall fader for the whole matrix. They are added to the
-  levels in the matrix. Crosspoints and faders are heard as you change them; "Apply" keeps them, closing without it takes
-  them back.
-- Ducking is now set on each cue only. The show has "Exclusive mode" (show menu) in place of its choice of what other
-  running cues do when a cue starts: a show that faded them out has it on, one whose default was ducking opens with it
-  off.
-- A ducking cue now lowers the others for as long as it runs, also those that start later: they begin at the lowered
-  level. Only what the same GO starts is left alone. Of two cues that would duck each other only one gives way: the one
-  that started first.
-- "All running cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the
-  place of the same choices by output. They reach every cue that shares any bus.
-- In the command line `output` is now `bus` (`cue 1 set bus "Main"`, `targets bus "Main"`, `others-scope bus`), and
-  `settings outputs open` is `settings busses open`; `settings output-routing open` opens the matrix. Lines noted down
-  with the old words no longer work.
-- The curves `s` and `db-s` of the command line are now typed as `s-curve` and `db s-curve`.
-- A cue on channels the audio device does not have no longer fails: it plays on silently, and a warning names it. The same
-  warning comes for a cue whose busses are all muted or silent.
-- A cue on a bus that the show does not have plays on the main bus, no longer on channels 1/2.
-- "Reset" also brings all busses back to their saved levels and unmutes them.
-- The fade curve "slow at the bottom" is gone. Fades that have it get the ease in or ease out that sounds the same; only
-  a volume cue with it that fades up to a level comes up a little differently.
-- Fading out a single running cue takes the time of FADE ALL, no longer the cue's own fade-out time. The trigger option
-  "Fade out (own fade-out time)" still uses that.
-- The settings are no longer kept for other versions of jQ Player: after an older or newer version has saved them, what
-  this one cannot read is back at its default. That goes for the exclusive mode offered for new shows too.
-- **Choose your MIDI input again** (Settings › "MIDI"): it is not taken over from older versions. The step of the volume keys
-  and the level of the signal that keeps the audio output awake are back at their defaults as well.
-- The cue list's context menu is tidied up: copy, cut, paste, duplicate and delete are a row of buttons at its top, and
-  below it shows only what the selected cues can do. Replacing or swapping with the clipboard is in the toolbar.
-- "Duplicate linked" is in the cue list's context menu for every cue that can be linked.
-- "Paste linked" has moved from the toolbar's link menu to its paste menu.
-- A right click beside the cues (below them or on the header) opens a menu of the list's own in edit mode: add, paste,
-  select all, renumber.
-- The soundboard's context menus are shorter: an empty cell's has "Add" and "Action" as submenus, a button's has the
-  same row of buttons at its top and leaves out what the button can't do.
-- The waveform dialog is tidied up: what changes the whole cue is always at the bottom left, what changes only the
-  selected part, vamp, mark or section beside it. Cue, parts, vamps and marks each have a labelled lane of their own.
-- The waveform dialog hides the source file above the timeline until the first split; "Show source file" shows it.
-- The tooltips of the waveform dialog are much shorter.
-- A click on the waveform sets the cursor; parts are selected and moved by their blocks in the "Parts" lane.
-- The inspector of cues that act on others shows what the cue does first and what it acts on below, as the action decides
-  which targets there are.
-- Long texts in the status column of the cue list go onto two lines instead of over the column's edge, also on the web
-  remote.
-
 ### Added
 
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking
@@ -132,6 +73,65 @@ different in the app, not how the code changed). The Release workflow turns
 - Commands take curves for the fade-in, the fade-out and the other cues, with a domain and a shape or the name of a
   preset: `cue 1 set fade-in-curve fader ease-out`, `cue 1 set curve "Slow burn"`.
 
+### Changed
+
+- Shows and cue libraries have a new file format. Shows of older versions are converted when they are opened: they count
+  as unsaved, their file stays as it is until you save, and the first save keeps a copy of it beside the show
+  (`Show.format-5.jqshow.bak`). If that copy cannot be made, nothing is saved. This is one way: 0.10 and older can open
+  neither shows nor libraries saved by this version, only the kept copy, once its name no longer ends in `.bak`.
+- A show has busses instead of outputs (show menu › "Busses"), up to 64, in an order you choose. Each output of an existing
+  show becomes a bus at 0 dB.
+- **Set the output channels of your shows again:** which channels an output played on is not taken over from older
+  versions. Every bus plays on channels 1/2 until you set it in Settings › "Output routing", once for each show and
+  computer.
+- Which channels of the audio device a bus plays on is set in a matrix (Settings › "Output routing")
+  instead of one channel pair: the left and the right of each bus go to any channels, each at a level of its own, also as mono on one
+  channel. As before, it is kept per computer and show. Below it, each channel has a
+  fader and a meter of what it plays, and there is an overall fader for the whole matrix. They are added to the
+  levels in the matrix. Crosspoints and faders are heard as you change them; "Apply" keeps them, closing without it takes
+  them back.
+- Ducking is now set on each cue only. The show has "Exclusive mode" (show menu) in place of its choice of what other
+  running cues do when a cue starts: a show that faded them out has it on, one whose default was ducking opens with it
+  off.
+- A ducking cue now lowers the others for as long as it runs, also those that start later: they begin at the lowered
+  level. Only what the same GO starts is left alone. Of two cues that would duck each other only one gives way: the one
+  that started first.
+- "All running cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the
+  place of the same choices by output. They reach every cue that shares any bus.
+- In the command line `output` is now `bus` (`cue 1 set bus "Main"`, `targets bus "Main"`, `others-scope bus`), and
+  `settings outputs open` is `settings busses open`; `settings output-routing open` opens the matrix. Lines noted down
+  with the old words no longer work.
+- The curves `s` and `db-s` of the command line are now typed as `s-curve` and `db s-curve`.
+- A cue on channels the audio device does not have no longer fails: it plays on silently, and a warning names it. The same
+  warning comes for a cue whose busses are all muted or silent.
+- A cue on a bus that the show does not have plays on the main bus, no longer on channels 1/2.
+- "Reset" also brings all busses back to their saved levels and unmutes them.
+- The fade curve "slow at the bottom" is gone. Fades that have it get the ease in or ease out that sounds the same; only
+  a volume cue with it that fades up to a level comes up a little differently.
+- Fading out a single running cue takes the time of FADE ALL, no longer the cue's own fade-out time. The trigger option
+  "Fade out (own fade-out time)" still uses that.
+- The settings are no longer kept for other versions of jQ Player: after an older or newer version has saved them, what
+  this one cannot read is back at its default. That goes for the exclusive mode offered for new shows too.
+- **Choose your MIDI input again** (Settings › "MIDI"): it is not taken over from older versions. The step of the volume keys
+  and the level of the signal that keeps the audio output awake are back at their defaults as well.
+- The cue list's context menu is tidied up: copy, cut, paste, duplicate and delete are a row of buttons at its top, and
+  below it shows only what the selected cues can do. Replacing or swapping with the clipboard is in the toolbar.
+- "Duplicate linked" is in the cue list's context menu for every cue that can be linked.
+- "Paste linked" has moved from the toolbar's link menu to its paste menu.
+- A right click beside the cues (below them or on the header) opens a menu of the list's own in edit mode: add, paste,
+  select all, renumber.
+- The soundboard's context menus are shorter: an empty cell's has "Add" and "Action" as submenus, a button's has the
+  same row of buttons at its top and leaves out what the button can't do.
+- The waveform dialog is tidied up: what changes the whole cue is always at the bottom left, what changes only the
+  selected part, vamp, mark or section beside it. Cue, parts, vamps and marks each have a labelled lane of their own.
+- The waveform dialog hides the source file above the timeline until the first split; "Show source file" shows it.
+- The tooltips of the waveform dialog are much shorter.
+- A click on the waveform sets the cursor; parts are selected and moved by their blocks in the "Parts" lane.
+- The inspector of cues that act on others shows what the cue does first and what it acts on below, as the action decides
+  which targets there are.
+- Long texts in the status column of the cue list go onto two lines instead of over the column's edge, also on the web
+  remote.
+
 ### Fixed
 
 - On Linux with PipeWire, a buffer size chosen in the settings takes effect also while other programs are playing on the
@@ -148,8 +148,8 @@ different in the app, not how the code changed). The Release workflow turns
   itself, not all the others.
 - A pause cue for a bus no longer holds playlists whose pre-wait still runs, as it never held other cues in theirs.
 - Stopwatches and soundboard pages with a space before or after their name are found by OSC and commands, as busses are.
-- A volume cue that a command turns to the fader of a bus fades over 3 s, as in the inspector, and `add marks` and
-  `remove marks` round marks to the millisecond and drop doubles, as the waveform dialog does.
+- `add marks` and `remove marks` on the command line round marks to the millisecond and drop doubles, as the waveform
+  dialog does.
 - Show files and cue libraries whose extension is in capitals (`Show.JQSHOW`) are opened from the file manager and found
   in the libraries folder too.
 - A slider pressed with the mouse no longer takes the keyboard: the keys go on doing what they do in the window. Tab still
@@ -161,7 +161,6 @@ different in the app, not how the code changed). The Release workflow turns
   does. Before, it became longer than the cue.
 - The web remote names a cue without a number by its title in quotes, or as untitled, as the program does. Before, a
   line such as "after …" could name nothing.
-- The web remote's chain arrow behind a scene cue shows when the next cue really starts, as the program's does.
 - The About dialog's list of libraries has its headings and notes in the chosen language; in English they were German.
 
 ## 0.10.0 – 2026-12-22
