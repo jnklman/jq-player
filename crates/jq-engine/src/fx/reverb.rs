@@ -5,8 +5,8 @@
 //! loses what its length stands for, so all of them fade alike at each frequency.
 
 use crate::bus::Frame;
+use crate::filter::Cuts;
 
-use super::eq::Cuts;
 use super::fill::Onset;
 use super::line::{Glide, Glides, Line, flushed, one_pole};
 use super::settings::{MAX_PRE_DELAY, Values};

@@ -1,6 +1,9 @@
 //! What effects make of a signal, reckoned from their settings alone, to draw it from: how an equalizer changes the
 //! level of each frequency, how loud a level comes out of a compressor or limiter, when echoes come and how loud, and
 //! how a room fades. All of it is what the engine does (tested against it in `jq-core`).
+//!
+//! The formulas are written a second time on purpose, beside those of the engine (`filter.rs`, `fx/`): neither crate knows
+//! the other, and as `jq-core` holds the two against each other, a mistake in either is found.
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 

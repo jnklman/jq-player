@@ -17,6 +17,7 @@ mod bus;
 mod controller;
 mod duck;
 mod edges;
+mod filter;
 mod fx;
 mod input;
 mod loops;
