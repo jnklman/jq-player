@@ -163,3 +163,16 @@ fn the_tail_of_a_bus_rings_after_its_cue_but_not_where_another_bus_comes() {
     rig.run(100);
     assert_eq!(levels(&mut rig, 20), [OFF; 4]);
 }
+
+#[test]
+fn a_show_is_not_quiet_while_a_bus_rings() {
+    let mut rig = playing(vec![echoes()]);
+    rig.act(Action::StopCue(id_of(&rig, "1")));
+    rig.run(100);
+    // Neither the cue nor a tail of its own is left.
+    let state = rig.runner.state(rig.now());
+    assert!(state.active.is_empty() && state.tails.is_empty() && rig.runner.is_idle());
+    assert!(!rig.runner.is_quiet());
+    rig.run(20_000);
+    assert!(rig.runner.is_quiet());
+}

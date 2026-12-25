@@ -329,6 +329,11 @@ impl Slots {
         }
     }
 
+    /// Whether a bus was heard by its last report, if only by the tail of its effects.
+    pub(crate) fn sound(&self) -> bool {
+        self.slots.iter().any(|slot| slot.sounds)
+    }
+
     /// The bus of the show in `slot`.
     pub(crate) fn bus_in(&self, slot: usize) -> Option<&str> {
         match &self.slots.get(slot)?.used {

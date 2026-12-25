@@ -584,9 +584,9 @@ impl Runner {
         self.active.is_empty() && self.timers.is_empty()
     }
 
-    /// Like [`Runner::is_idle`], and nothing rings on and no preview plays either.
+    /// Like [`Runner::is_idle`], and nothing rings on, of a cue or on a bus, and no preview plays either.
     pub fn is_quiet(&self) -> bool {
-        self.is_idle() && self.tails.is_empty() && self.preview.is_none()
+        self.is_idle() && self.tails.is_empty() && self.preview.is_none() && !self.slots.sound()
     }
 
     /// Whether the UI's state changes by itself although the show is quiet:
