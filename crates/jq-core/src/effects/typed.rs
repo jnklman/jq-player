@@ -84,7 +84,7 @@ impl EffectPart {
 }
 
 /// The values but those of bands, by their names.
-const VALUES: [(&str, EffectValue); 12] = [
+const VALUES: [(&str, EffectValue); 13] = [
     ("time", EffectValue::Time),
     ("feedback", EffectValue::Feedback),
     ("decay", EffectValue::Decay),
@@ -93,6 +93,7 @@ const VALUES: [(&str, EffectValue); 12] = [
     ("mix", EffectValue::Mix),
     ("threshold", EffectValue::Threshold),
     ("ratio", EffectValue::Ratio),
+    ("knee", EffectValue::Knee),
     ("attack", EffectValue::Attack),
     ("release", EffectValue::Release),
     ("gain", EffectValue::Gain),

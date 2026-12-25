@@ -24,7 +24,7 @@ impl ValueField {
         use EffectValue::*;
         let (scale, unit, step) = match value {
             BandFreq { .. } | Tone => (1.0, Some("Hz"), 1.0),
-            BandGain { .. } | Threshold | Gain | Ceiling => (1.0, Some("dB"), 0.1),
+            BandGain { .. } | Threshold | Knee | Gain | Ceiling => (1.0, Some("dB"), 0.1),
             BandQ { .. } => (1.0, None, 0.01),
             Ratio => (1.0, Some(": 1"), 0.1),
             Time | PreDelay | Release => (1000.0, Some("ms"), 1.0),
@@ -103,6 +103,7 @@ impl ValueField {
             BandFreq { .. } | Tone => format!("{} Hz", number(shown.round(), Some(0))),
             BandGain { .. } | Threshold | Gain | Ceiling => db(Some(shown)),
             BandQ { .. } => number(shown, Some(2)),
+            Knee => format!("{} dB", number(shown, Some(1))),
             Ratio => format!("{} : 1", number(shown, Some(1))),
             Time | PreDelay | Release | Attack if shown >= 1000.0 => {
                 format!("{} s", number((shown / 10.0).round() / 100.0, None))
@@ -135,6 +136,7 @@ pub fn value_label(value: EffectValue) -> String {
         Mix => t!("effects.value.mix"),
         Threshold => t!("effects.value.threshold"),
         Ratio => t!("effects.value.ratio"),
+        Knee => t!("effects.value.knee"),
         Attack => t!("effects.value.attack"),
         Release => t!("effects.value.release"),
         Gain => t!("effects.value.make_up"),
@@ -194,6 +196,7 @@ mod tests {
             (EffectValue::Time, 1.25, "1.25 s"),
             (EffectValue::Attack, 0.0001, "0.1 ms"),
             (EffectValue::Ratio, 4.0, "4.0 : 1"),
+            (EffectValue::Knee, 6.0, "6.0 dB"),
             (EffectValue::Mix, 0.3, "30 %"),
             (EffectValue::Decay, 2.2, "2.2 s"),
         ];

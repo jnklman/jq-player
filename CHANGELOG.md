@@ -20,7 +20,8 @@ different in the app, not how the code changed). The Release workflow turns
   whose points are pulled; its low and high cuts fall by 6 to 48 dB per octave, and a notch takes out a single frequency. Chains can be copied from cue to cue, and several cues with the same effects are edited
   together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
 - Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: grey what goes in, amber what
-  comes out, each switched on or off for this computer. Compressor and limiter have their curve, on which the threshold
+  comes out, each switched on or off for this computer. Compressor and limiter have their curve (with a
+  bend at the compressor's threshold that is as wide as you like), on which the threshold
   or ceiling is pulled and a dot rides at the level now, the levels in and out with the reduction between them, and the
   last five seconds. A delay draws its echoes on the left and right, a reverb how the room fades, both beside the level
   that comes out.

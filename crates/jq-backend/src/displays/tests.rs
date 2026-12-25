@@ -229,7 +229,14 @@ fn long_callbacks_do_not_make_it_flicker() {
 }
 
 fn compressor() -> EffectSettings {
-    EffectSettings::Compressor { threshold_db: -20.0, ratio: 4.0, attack: 0.001, release: 0.05, gain_db: 6.0 }
+    EffectSettings::Compressor {
+        threshold_db: -20.0,
+        ratio: 4.0,
+        knee_db: 6.0,
+        attack: 0.001,
+        release: 0.05,
+        gain_db: 6.0,
+    }
 }
 
 #[test]

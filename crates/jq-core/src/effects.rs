@@ -141,6 +141,7 @@ fn settings(kind: &EffectKind) -> EffectSettings {
         EffectKind::Compressor(compressor) => EffectSettings::Compressor {
             threshold_db: compressor.threshold_db as f32,
             ratio: compressor.ratio as f32,
+            knee_db: compressor.knee_db as f32,
             attack: compressor.attack as f32,
             release: compressor.release as f32,
             gain_db: compressor.gain_db as f32,
@@ -246,8 +247,11 @@ mod tests {
             attack: 0.001,
             ..Compressor::default()
         };
-        for own in [compressor(-20.0, 4.0, 4.0), compressor(-40.0, 20.0, 0.0), compressor(-6.0, 1.5, 12.0)] {
-            for around in [-15.0, -3.0, -2.0, 0.0, 1.0, 3.0, 5.0] {
+        for own in [compressor(-20.0, 4.0, 4.0), compressor(-40.0, 20.0, 0.0), compressor(-6.0, 1.5, 12.0)]
+            .into_iter()
+            .flat_map(|own| [6.0, 0.0, 24.0].map(|knee_db| Compressor { knee_db, ..own }))
+        {
+            for around in [-15.0, -11.0, -3.0, -2.0, 0.0, 1.0, 3.0, 5.0] {
                 let input = own.threshold_db + around;
                 let (drawn, played) = (own.output_db(input), settled_db(EffectKind::Compressor(own), input));
                 assert!((drawn - played).abs() < 0.02, "{own:?} at {input}: {drawn} and {played}");

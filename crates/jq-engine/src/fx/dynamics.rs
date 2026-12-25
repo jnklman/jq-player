@@ -6,9 +6,6 @@ use crate::ramp::{db_to_gain, gain_to_db};
 use super::line::{Glide, flushed, per_frame};
 use super::settings::Values;
 
-/// Width of the bend at the threshold, in dB.
-const KNEE: f32 = 6.0;
-
 #[inline]
 fn loudest([l, r]: Frame) -> f32 {
     l.abs().max(r.abs())
@@ -18,6 +15,8 @@ pub(super) struct Compressor {
     threshold: Glide,
     /// How much of what is above the threshold is taken away.
     slope: Glide,
+    /// Width of the bend at the threshold, in dB.
+    knee: Glide,
     gain: Glide,
     attack: f32,
     release: f32,
@@ -32,6 +31,7 @@ impl Compressor {
         Self {
             threshold: Glide::default(),
             slope: Glide::default(),
+            knee: Glide::default(),
             gain: Glide::default(),
             attack: 1.0,
             release: 1.0,
@@ -42,9 +42,10 @@ impl Compressor {
     }
 
     pub(super) fn aim(&mut self, values: &Values, frames: u32) {
-        let [threshold, ratio, attack, release, gain_db, ..] = *values;
+        let [threshold, ratio, attack, release, gain_db, knee, ..] = *values;
         self.threshold.aim(threshold, frames);
         self.slope.aim(1.0 - 1.0 / ratio, frames);
+        self.knee.aim(knee, frames);
         self.gain.aim(db_to_gain(gain_db), frames);
         (self.attack, self.release) = (per_frame(attack, self.rate), per_frame(release, self.rate));
     }
@@ -53,8 +54,15 @@ impl Compressor {
         self.most = 0.0;
         for frame in frames {
             let over = 20.0 * loudest(*frame).max(1e-6).log10() - self.threshold.next();
-            let bent = (over + KNEE / 2.0).clamp(0.0, KNEE);
-            let above = if over > KNEE / 2.0 { over } else { bent * bent / (2.0 * KNEE) };
+            let knee = self.knee.next();
+            let above = if over > knee / 2.0 {
+                over
+            } else if over > knee / -2.0 {
+                let bent = over + knee / 2.0;
+                bent * bent / (2.0 * knee)
+            } else {
+                0.0
+            };
             let wanted = above * self.slope.next();
             let share = if wanted > self.down { self.attack } else { self.release };
             self.down = flushed(self.down + share * (wanted - self.down));

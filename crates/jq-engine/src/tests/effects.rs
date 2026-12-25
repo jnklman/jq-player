@@ -27,7 +27,14 @@ pub(super) fn limiter(ceiling_db: f32) -> EffectSettings {
 }
 
 pub(super) fn compressor(threshold_db: f32) -> EffectSettings {
-    EffectSettings::Compressor { threshold_db, ratio: 4.0, attack: 0.005, release: 0.05, gain_db: 6.0 }
+    EffectSettings::Compressor {
+        threshold_db,
+        ratio: 4.0,
+        knee_db: 6.0,
+        attack: 0.005,
+        release: 0.05,
+        gain_db: 6.0,
+    }
 }
 
 /// Effects that are there but change nothing.
@@ -452,6 +459,11 @@ fn no_change_clicks() {
         EffectSettings::Eq(bands)
     };
     let off = |id, settings| EffectParams { on: false, ..effect(id, settings) };
+    let knee = |knee_db| {
+        let mut settings = compressor(-14.0);
+        settings.set(EffectPart::Knee, knee_db);
+        settings
+    };
     let changes: Vec<(&str, Vec<EffectParams>, Vec<EffectParams>)> = vec![
         ("eq gain", vec![effect(1, bell(300.0, -18.0))], vec![effect(1, bell(300.0, 12.0))]),
         ("eq frequency", vec![effect(1, bell(40.0, 3.0))], vec![effect(1, bell(9000.0, 3.0))]),
@@ -476,6 +488,7 @@ fn no_change_clicks() {
         ("reverb on", vec![off(1, reverb(2.0))], vec![effect(1, reverb(2.0))]),
         ("reverb off", vec![effect(1, reverb(2.0))], vec![off(1, reverb(2.0))]),
         ("compressor", vec![effect(1, compressor(0.0))], vec![effect(1, compressor(-40.0))]),
+        ("knee", vec![effect(1, knee(24.0))], vec![effect(1, knee(0.0))]),
         ("compressor off", vec![effect(1, compressor(-30.0))], vec![off(1, compressor(-30.0))]),
         ("limiter on", vec![off(1, limiter(-20.0))], vec![effect(1, limiter(-20.0))]),
         ("added", vec![], vec![effect(1, bell(300.0, 12.0)), effect(2, reverb(2.0))]),

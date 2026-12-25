@@ -389,7 +389,7 @@ impl Kind {
             }
             EffectPart::Slope(_) => Self::Words(&["6", "12", "18", "24", "36", "48"]),
             EffectPart::Value(value) => match value {
-                V::BandGain { .. } | V::Threshold | V::Gain | V::Ceiling => Self::Decibels,
+                V::BandGain { .. } | V::Threshold | V::Knee | V::Gain | V::Ceiling => Self::Decibels,
                 V::BandFreq { .. } | V::Tone => Self::Frequency,
                 V::BandQ { .. } | V::Ratio => Self::Factor,
                 V::Mix | V::Feedback => Self::Percent,

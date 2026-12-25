@@ -2536,6 +2536,7 @@ effects.value.tone = Klangfarbe
 effects.value.mix = Mix
 effects.value.threshold = Schwelle
 effects.value.ratio = Ratio
+effects.value.knee = Knee
 effects.value.attack = Attack
 effects.value.release = Release
 effects.value.make_up = Make-up-Gain

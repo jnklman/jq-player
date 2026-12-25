@@ -47,6 +47,7 @@ impl Part {
                 V::Mix => P::Mix,
                 V::Threshold => P::Threshold,
                 V::Ratio => P::Ratio,
+                V::Knee => P::Knee,
                 V::Attack => P::Attack,
                 V::Release => P::Release,
                 V::Gain => P::Gain,

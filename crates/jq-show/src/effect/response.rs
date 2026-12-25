@@ -87,14 +87,16 @@ pub fn dry_wet(mix: f64) -> (f64, f64) {
 }
 
 impl Compressor {
-    /// Width of the bend at the threshold, in dB.
-    pub const KNEE_DB: f64 = 6.0;
-
     /// What is taken away of a level that stays at `input_db` (dBFS), in dB; without the make-up gain.
     pub fn reduction_db(&self, input_db: f64) -> f64 {
-        let over = input_db - self.threshold_db;
-        let bent = (over + Self::KNEE_DB / 2.0).clamp(0.0, Self::KNEE_DB);
-        let above = if over > Self::KNEE_DB / 2.0 { over } else { bent * bent / (2.0 * Self::KNEE_DB) };
+        let (over, half) = (input_db - self.threshold_db, self.knee_db / 2.0);
+        let above = if over > half {
+            over
+        } else if over > -half {
+            (over + half).powi(2) / (2.0 * self.knee_db)
+        } else {
+            0.0
+        };
         above * (1.0 - 1.0 / self.ratio.max(1.0))
     }
 

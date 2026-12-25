@@ -22,8 +22,14 @@ fn delay(time: f32) -> EffectSettings {
 }
 
 const REVERB: EffectSettings = EffectSettings::Reverb { decay: 3.0, pre_delay: 0.05, tone: 6000.0, mix: 0.4 };
-const COMPRESSOR: EffectSettings =
-    EffectSettings::Compressor { threshold_db: -30.0, ratio: 4.0, attack: 0.01, release: 0.2, gain_db: 4.0 };
+const COMPRESSOR: EffectSettings = EffectSettings::Compressor {
+    threshold_db: -30.0,
+    ratio: 4.0,
+    knee_db: 6.0,
+    attack: 0.01,
+    release: 0.2,
+    gain_db: 4.0,
+};
 const LIMITER: EffectSettings = EffectSettings::Limiter { ceiling_db: -6.0, release: 0.1 };
 
 fn chain(settings: &[EffectSettings]) -> Vec<EffectParams> {

@@ -46,10 +46,11 @@ pub enum EffectSettings {
         tone: f32,
         mix: f32,
     },
-    /// `ratio` 1 … 20.
+    /// `ratio` 1 … 20, `knee_db` 0 … 24: how wide the bend at the threshold is.
     Compressor {
         threshold_db: f32,
         ratio: f32,
+        knee_db: f32,
         attack: f32,
         release: f32,
         gain_db: f32,
@@ -110,6 +111,7 @@ pub enum EffectPart {
     Mix,
     Threshold,
     Ratio,
+    Knee,
     Attack,
     Release,
     Gain,
@@ -133,6 +135,7 @@ impl EffectPart {
             Self::Tone | Self::Attack => 2,
             Self::Release => 3,
             Self::Mix | Self::Gain => 4,
+            Self::Knee => 5,
         }
     }
 
@@ -288,12 +291,13 @@ impl EffectSettings {
                 0.0,
                 sane(mix, 0.0, 1.0),
             ]),
-            Self::Compressor { threshold_db, ratio, attack, release, gain_db } => put(&[
+            Self::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db } => put(&[
                 sane(threshold_db, -60.0, 0.0),
                 sane(ratio, 1.0, 20.0),
                 sane(attack, 0.0001, 0.5),
                 sane(release, 0.005, 5.0),
                 sane(gain_db, 0.0, 24.0),
+                sane(knee_db, 0.0, 24.0),
             ]),
             Self::Limiter { ceiling_db, release } => {
                 put(&[sane(ceiling_db, -24.0, 0.0), 0.0, 0.0, sane(release, 0.005, 5.0)]);
@@ -316,7 +320,7 @@ impl EffectSettings {
             }
             Self::Delay { .. } => &[P::Time, P::Feedback, P::Tone, P::Mix],
             Self::Reverb { .. } => &[P::Decay, P::PreDelay, P::Tone, P::Mix],
-            Self::Compressor { .. } => &[P::Threshold, P::Ratio, P::Attack, P::Release, P::Gain],
+            Self::Compressor { .. } => &[P::Threshold, P::Ratio, P::Knee, P::Attack, P::Release, P::Gain],
             Self::Limiter { .. } => &[P::Ceiling, P::Release],
         };
         parts.iter().copied().find(|part| part.index() == index)
@@ -342,6 +346,7 @@ impl EffectSettings {
             (Self::Reverb { pre_delay, .. }, P::PreDelay) => pre_delay,
             (Self::Compressor { threshold_db, .. }, P::Threshold) => threshold_db,
             (Self::Compressor { ratio, .. }, P::Ratio) => ratio,
+            (Self::Compressor { knee_db, .. }, P::Knee) => knee_db,
             (Self::Compressor { attack, .. }, P::Attack) => attack,
             (Self::Compressor { release, .. } | Self::Limiter { release, .. }, P::Release) => release,
             (Self::Compressor { gain_db, .. }, P::Gain) => gain_db,

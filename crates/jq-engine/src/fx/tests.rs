@@ -30,7 +30,7 @@ fn reverb(decay: f32, pre_delay: f32, tone: f32, mix: f32) -> EffectSettings {
 }
 
 fn compressor(threshold_db: f32, ratio: f32, gain_db: f32) -> EffectSettings {
-    EffectSettings::Compressor { threshold_db, ratio, attack: 0.001, release: 0.05, gain_db }
+    EffectSettings::Compressor { threshold_db, ratio, knee_db: 6.0, attack: 0.001, release: 0.05, gain_db }
 }
 
 fn chain(rate: u32, settings: &[EffectSettings]) -> Chain {
@@ -279,7 +279,14 @@ fn nothing_grows_without_end_at_the_limits() {
         all.extend(wild.map(|x| eq(&[band(BandShape::Bell, x, x, x)])));
         all.extend(wild.map(|x| delay(x, x, true, x)));
         all.extend(wild.map(|x| reverb(x, x, x, x)));
-        all.extend(wild.map(|x| compressor(x, x, x)));
+        all.extend(wild.map(|x| EffectSettings::Compressor {
+            threshold_db: x,
+            ratio: x,
+            knee_db: x,
+            attack: x,
+            release: x,
+            gain_db: x,
+        }));
         all.extend(wild.map(|x| EffectSettings::Limiter { ceiling_db: x, release: x }));
         for settings in all {
             let heard = through(&mut chain(rate, &[settings]), noise(rate as usize / 4));
@@ -388,6 +395,21 @@ fn a_compressor_follows_its_curve() {
         let got = level(input, compressor(-20.0, 4.0, 0.0));
         assert!((got - want).abs() < 0.02, "{input}: {got}, not {want}");
     }
+    let bent = |knee_db| {
+        let (threshold_db, ratio, attack, release, gain_db) = (-20.0, 4.0, 0.001, 0.05, 0.0);
+        EffectSettings::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db }
+    };
+    for (knee_db, input, want) in [
+        (0.0, -20.1, -20.1),
+        (0.0, -20.0, -20.0),
+        (0.0, -19.0, -19.75),
+        (24.0, -33.0, -33.0),
+        (24.0, -20.0, -22.25),
+        (24.0, -8.0, -17.0),
+    ] {
+        let got = level(input, bent(knee_db));
+        assert!((got - want).abs() < 0.02, "a bend of {knee_db}, {input}: {got}, not {want}");
+    }
     assert!((level(0.0, compressor(-20.0, 4.0, 6.0)) + 9.0).abs() < 0.02, "its own gain on top");
     assert!((level(-3.0, compressor(-20.0, 1.0, 0.0)) + 3.0).abs() < 1e-3, "1:1 takes nothing away");
 }
@@ -398,6 +420,7 @@ fn a_compressor_takes_its_time() {
     let settings = EffectSettings::Compressor {
         threshold_db: -20.0,
         ratio: 20.0,
+        knee_db: 6.0,
         attack: 0.01,
         release: 0.1,
         gain_db: 0.0,
@@ -448,7 +471,7 @@ fn each_part_stands_for_one_value() {
         (EffectSettings::Eq([Some(full); MAX_BANDS]), 24),
         (delay(0.3, 0.2, true, 0.4), 4),
         (reverb(2.0, 0.05, 3000.0, 0.4), 4),
-        (compressor(-20.0, 3.0, 2.0), 5),
+        (compressor(-20.0, 3.0, 2.0), 6),
         (EffectSettings::Limiter { ceiling_db: -3.0, release: 0.1 }, 2),
     ];
     for (settings, count) in kinds {

@@ -295,6 +295,8 @@ pub struct Compressor {
     pub threshold_db: f64,
     /// To one part in so many of what lies above the threshold.
     pub ratio: f64,
+    /// Width of the bend at the threshold, dB; at 0 it sets in there at once.
+    pub knee_db: f64,
     /// Seconds of the way down.
     pub attack: f64,
     /// Seconds of the way back.
@@ -305,7 +307,7 @@ pub struct Compressor {
 
 impl Default for Compressor {
     fn default() -> Self {
-        Self { threshold_db: -20.0, ratio: 4.0, attack: 0.01, release: 0.2, gain_db: 4.0 }
+        Self { threshold_db: -20.0, ratio: 4.0, knee_db: 6.0, attack: 0.01, release: 0.2, gain_db: 4.0 }
     }
 }
 
@@ -349,6 +351,8 @@ pub enum EffectValue {
     #[serde(rename = "threshold_db")]
     Threshold,
     Ratio,
+    #[serde(rename = "knee_db")]
+    Knee,
     Attack,
     Release,
     #[serde(rename = "gain_db")]
@@ -372,6 +376,7 @@ impl EffectValue {
             Self::Mix => 0.0..=1.0,
             Self::Threshold => -60.0..=0.0,
             Self::Ratio => 1.0..=20.0,
+            Self::Knee => 0.0..=24.0,
             Self::Attack => 0.0001..=0.2,
             Self::Release => 0.01..=2.0,
             Self::Gain => 0.0..=24.0,
@@ -405,7 +410,10 @@ impl EffectValue {
             EffectType::Delay => matches!(self, Self::Time | Self::Feedback | Self::Tone | Self::Mix),
             EffectType::Reverb => matches!(self, Self::Decay | Self::PreDelay | Self::Tone | Self::Mix),
             EffectType::Compressor => {
-                matches!(self, Self::Threshold | Self::Ratio | Self::Attack | Self::Release | Self::Gain)
+                matches!(
+                    self,
+                    Self::Threshold | Self::Ratio | Self::Knee | Self::Attack | Self::Release | Self::Gain
+                )
             }
             EffectType::Limiter => matches!(self, Self::Ceiling | Self::Release),
         }
@@ -472,6 +480,7 @@ impl EffectKind {
             Self::Compressor(compressor) => vec![
                 (V::Threshold, &mut compressor.threshold_db),
                 (V::Ratio, &mut compressor.ratio),
+                (V::Knee, &mut compressor.knee_db),
                 (V::Attack, &mut compressor.attack),
                 (V::Release, &mut compressor.release),
                 (V::Gain, &mut compressor.gain_db),

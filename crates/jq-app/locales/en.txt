@@ -2538,6 +2538,7 @@ effects.value.tone = Tone
 effects.value.mix = Mix
 effects.value.threshold = Threshold
 effects.value.ratio = Ratio
+effects.value.knee = Knee
 effects.value.attack = Attack
 effects.value.release = Release
 effects.value.make_up = Make-up gain
