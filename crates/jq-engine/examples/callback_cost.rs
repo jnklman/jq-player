@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jq_engine::{
-    AudioBuffer, Band, BandShape, Controller, Curve, EffectId, EffectKind, EffectParams, EffectSettings,
-    EffectTarget, EngineConfig, Matrix, Mixer, Sends, VoiceId, VoiceOut, VoiceParams, engine, reverb_cost,
+    AudioBuffer, Band, BandShape, Controller, Curve, DuckSettings, EffectId, EffectKind, EffectParams,
+    EffectSettings, EffectTarget, EngineConfig, MAX_DUCKS, Matrix, Mixer, Sends, VoiceId, VoiceOut,
+    VoiceParams, engine, reverb_cost,
 };
 
 const VOICES: usize = 64;
@@ -154,6 +155,25 @@ fn main() {
         let taken = desk.run(10_000);
         desk.show(name, &taken);
     }
+
+    let mut desk = Desk::new(rate, frames, &[], 0);
+    for (slot, &voice) in desk.voices.iter().enumerate().take(MAX_DUCKS) {
+        let settings = DuckSettings {
+            gain: 0.5,
+            threshold: 0.1,
+            release_threshold: 0.05,
+            hold_frames: 4800,
+            attack_frames: 480,
+            attack_curve: Curve::S,
+            release_frames: 4800,
+            release_curve: Curve::S,
+            low_cut: true,
+        };
+        desk.controller.set_duck_slot(slot, settings).unwrap();
+        desk.controller.set_duck_links(voice, 1 << slot, 0).unwrap();
+    }
+    let taken = desk.run(10_000);
+    desk.show("... without effects, each ducking by its level", &taken);
 
     // As the program does with the effects of the chain that is open.
     let mut desk = Desk::new(rate, frames, &some, 0);

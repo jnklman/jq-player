@@ -11,11 +11,12 @@
 //!
 //! The slots and their buffers are made with the engine; nothing here allocates or frees on the audio thread.
 
-use std::f64::consts::TAU;
 use std::time::Duration;
 
 use crate::bits;
 use crate::bus::{BLOCK_FRAMES, Frame};
+use crate::filter::{Coefs, FLATTEST, SILENT, State, settle};
+use crate::fx::BandShape;
 use crate::ramp::{Curve, Ramp, between, progress};
 use crate::voice::{MAX_GAIN, sane_sample};
 
@@ -81,45 +82,24 @@ impl DuckSettings {
     };
 }
 
-/// One stage (12 dB per octave) of the low cut.
-#[derive(Clone, Copy)]
-struct Stage {
-    b0: f64,
-    a1: f64,
-    a2: f64,
-}
+/// The low cut: 24 dB per octave, so a rumble of 30 Hz at full scale stays under a threshold of −40 dB.
+struct LowCut([Coefs; 2]);
 
-/// The low cut: two stages that make a Butterworth filter of 24 dB per octave, so a rumble of 30 Hz at full scale stays
-/// under a threshold of −40 dB.
-#[derive(Clone, Copy)]
-struct LowCut([Stage; 2]);
-
-/// What the low cut remembers of a stereo signal, by stage and side.
-type CutMemory = [[[f64; 2]; 2]; 2];
+/// What the low cut remembers of a stereo signal.
+type CutMemory = [State; 2];
 
 impl LowCut {
     fn new(sample_rate: u32) -> Self {
         let rate = f64::from(sample_rate.max(1));
-        let (sin, cos) = (TAU * LOW_CUT.min(rate * 0.45) / rate).sin_cos();
-        Self([0.541_196_1, 1.306_563].map(|q| {
-            let alpha = sin / (2.0 * q);
-            let a0 = 1.0 + alpha;
-            Stage { b0: (1.0 + cos) / 2.0 / a0, a1: -2.0 * cos / a0, a2: (1.0 - alpha) / a0 }
-        }))
+        let [one, two, ..] = Coefs::band(BandShape::LowCut(4), LOW_CUT, 0.0, FLATTEST, rate);
+        Self([one, two])
     }
 
-    #[inline]
-    fn next(&self, memory: &mut CutMemory, frame: Frame) -> Frame {
-        let mut signal = frame.map(f64::from);
-        for (stage, memory) in self.0.iter().zip(memory) {
-            for (x, z) in signal.iter_mut().zip(memory) {
-                let y = stage.b0 * *x + z[0];
-                z[0] = -2.0 * stage.b0 * *x - stage.a1 * y + z[1];
-                z[1] = stage.b0 * *x - stage.a2 * y;
-                *x = y;
-            }
+    fn run(&self, memory: &mut CutMemory, frames: &mut [Frame]) {
+        for (stage, state) in self.0.iter().zip(memory) {
+            stage.run(state, frames);
+            settle(state);
         }
-        signal.map(|s| s as f32)
     }
 }
 
@@ -152,7 +132,7 @@ impl Slot {
         settings: DuckSettings::NONE,
         letting_go: false,
         key: [[0.0; 2]; BLOCK_FRAMES],
-        cut: [[[0.0; 2]; 2]; 2],
+        cut: [SILENT; 2],
         open: false,
         quiet: 0,
         opened: [false; BLOCK_FRAMES],
@@ -210,10 +190,14 @@ impl Slot {
         if self.letting_go {
             return;
         }
-        for (i, &frame) in self.key.iter().take(frames).enumerate() {
-            // The filter always runs, so switching it on is not heard as a jump.
-            let cut = low_cut.next(&mut self.cut, frame);
-            let [l, r] = if self.settings.low_cut { cut } else { frame };
+        let key = &self.key[..frames.min(BLOCK_FRAMES)];
+        // The filter always runs, so switching it on is not heard as a jump.
+        let mut cut = [[0.0; 2]; BLOCK_FRAMES];
+        let cut = &mut cut[..key.len()];
+        cut.copy_from_slice(key);
+        low_cut.run(&mut self.cut, cut);
+        let heard = if self.settings.low_cut { cut } else { key };
+        for (i, &[l, r]) in heard.iter().enumerate() {
             let level = l.abs().max(r.abs());
             self.peak = self.peak.max(level);
             if level >= if self.open { self.settings.release_threshold } else { self.settings.threshold } {
@@ -223,12 +207,6 @@ impl Slot {
                 self.open = self.quiet < self.settings.hold_frames;
             }
             self.opened[(at + i) % BLOCK_FRAMES] = self.open;
-        }
-        // What fades away in the filter would end in numbers so small that they are slow to work with.
-        for z in self.cut.as_flattened_mut().as_flattened_mut() {
-            if z.abs() < 1e-15 {
-                *z = 0.0;
-            }
         }
     }
 
