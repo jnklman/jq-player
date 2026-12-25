@@ -96,6 +96,36 @@ pub struct Layout {
     pub kept: Vec<Kept>,
     /// The mixer lists the effects of each bus under its strip.
     pub bus_effects: bool,
+    pub spectrum: SpectrumChoice,
+}
+
+/// Which spectra an equalizer shows behind its curve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpectrumChoice {
+    /// Of what goes into it.
+    pub before: bool,
+    /// Of what comes out.
+    pub after: bool,
+}
+
+impl Default for SpectrumChoice {
+    fn default() -> Self {
+        Self::BOTH
+    }
+}
+
+impl SpectrumChoice {
+    pub const BOTH: Self = Self { before: true, after: true };
+
+    pub fn any(self) -> bool {
+        self.before || self.after
+    }
+
+    /// As stored; both where nothing (known) is.
+    fn read(data: Option<&Value>) -> Self {
+        let on = |side: &str| data.and_then(|data| data.get(side)).and_then(Value::as_bool).unwrap_or(true);
+        Self { before: on("before"), after: on("after") }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +224,7 @@ pub fn default_layout(mode: Mode) -> Layout {
         windows: Vec::new(),
         kept: Vec::new(),
         bus_effects: true,
+        spectrum: SpectrumChoice::BOTH,
     };
     if mode == Mode::Edit {
         // Hidden as the operator would, so its place is kept.
@@ -421,7 +452,8 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
         }
     }
     let bus_effects = data.and_then(|data| data.get("bus_effects")).and_then(Value::as_bool).unwrap_or(true);
-    Layout { root, hidden, windows, kept, bus_effects }
+    let spectrum = SpectrumChoice::read(data.and_then(|data| data.get("spectrum")));
+    Layout { root, hidden, windows, kept, bus_effects, spectrum }
 }
 
 /// The tree without `id`; `None` if nothing is left.
@@ -682,6 +714,7 @@ impl Layout {
             "windows": self.windows.iter().map(window_json).collect::<Vec<_>>(),
             "kept": self.kept.iter().map(kept_json).collect::<Vec<_>>(),
             "bus_effects": self.bus_effects,
+            "spectrum": { "before": self.spectrum.before, "after": self.spectrum.after },
         })
     }
 }
@@ -895,6 +928,17 @@ mod tests {
         assert!(restore(Some(&both), Mode::Show).bus_effects);
         both["edit"].as_object_mut().unwrap().remove("bus_effects");
         assert!(restore(Some(&both), Mode::Edit).bus_effects);
+    }
+
+    /// The spectra an equalizer shows are kept; a layout stored before there were any shows both.
+    #[test]
+    fn the_spectra_chosen_stay_chosen() {
+        let mut layout = default_layout(Mode::Edit);
+        layout.spectrum = SpectrumChoice { before: false, after: true };
+        let mut both = stored_with(None, Mode::Edit, &layout);
+        assert_eq!(stored(&layout), layout);
+        both["edit"].as_object_mut().unwrap().remove("spectrum");
+        assert_eq!(restore(Some(&both), Mode::Edit).spectrum, SpectrumChoice::BOTH);
     }
 
     /// The same tree, but for rounding in the sizes.

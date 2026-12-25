@@ -32,7 +32,7 @@ use crate::effects::eq_plot::EqPlot;
 use crate::effects::values::{default_value, value_label};
 use crate::format::secs;
 use crate::i18n::t;
-use crate::meters::ReductionMeter;
+use crate::meters::{ReductionMeter, watch_displays};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
@@ -280,16 +280,29 @@ impl ChainView {
         FieldRow::new(label).child(line.children(mixed.then(|| hint(format!("({})", t!("field.mixed"))))))
     }
 
+    /// What names the effect to what listens to it; `None` for several cues, of which none is the one to be shown.
+    fn heard_of(&self, id: EffectId) -> Option<MeterOf> {
+        match &self.edited.as_ref()?.owner {
+            Owner::Cue(cue) => Some(MeterOf::CueEffect(*cue, id)),
+            Owner::Bus(bus) => Some(MeterOf::BusEffect(bus.clone(), id)),
+            Owner::Cues(_) => None,
+        }
+    }
+
+    /// The effects whose displays are open.
+    fn looked_at(&self, cx: &App) -> Vec<MeterOf> {
+        let spectrum = self.store.read(cx).layout.spectrum.any();
+        let open = self.chain().iter().filter(|effect| self.open.contains(&effect.id));
+        let drawn = open.filter(|effect| spectrum || effect.kind.of() != EffectType::Eq);
+        drawn.filter_map(|effect| self.heard_of(effect.id)).collect()
+    }
+
     /// What a compressor or limiter takes away; of one cue or a bus.
     fn reduction_row(&mut self, effect: &Effect, cx: &mut Context<Self>) -> Option<FieldRow> {
         if !matches!(effect.kind.of(), EffectType::Compressor | EffectType::Limiter) {
             return None;
         }
-        let of = match &self.edited.as_ref()?.owner {
-            Owner::Cue(cue) => MeterOf::CueEffect(*cue, effect.id),
-            Owner::Bus(bus) => MeterOf::BusEffect(bus.clone(), effect.id),
-            Owner::Cues(_) => return None,
-        };
+        let of = self.heard_of(effect.id)?;
         let made = of.clone();
         let meter =
             self.meters.entry(effect.id).or_insert_with(|| cx.new(|cx| ReductionMeter::new(made, cx)));
@@ -539,6 +552,7 @@ impl ChainView {
 impl Render for ChainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((edited, rows)) = self.edited.clone().zip(self.rows.clone()) else { return div() };
+        watch_displays(self.looked_at(cx), &self.store, window, cx);
         let chain = self.chain().to_vec();
         let same = alike(&edited.chains);
         let count = match (same, chain.len()) {

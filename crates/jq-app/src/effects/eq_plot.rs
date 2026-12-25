@@ -4,25 +4,33 @@
 //! With the keyboard the arrows move the selected band (Shift: further) and Delete removes it. A cut has no gain: its
 //! point stays on the line of 0 dB.
 //!
+//! Behind it, on the same frequencies but a scale of its own ([`SPECTRUM_DB`], the faint numbers at the right), lies
+//! the spectrum of what plays: grey what goes in, in the curve's colour what comes out ([`EqShown::spectrum`]).
+//!
 //! A band's shape and exact numbers are the business of whoever draws the plot ([`EqHooks`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, CursorStyle, DispatchPhase, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Role, ScrollEvent,
+    App, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, FontWeight, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollEvent,
     SharedString, TestSupportExt, Window, canvas, div, point, px, relative, rgb,
 };
+use jq_backend::displays::{Levels, Spectrum, freq_of};
+use jq_core::MeterOf;
 use jq_show::{BandShape, EffectValue, EqBand, Equalizer, MAX_BANDS};
 
 use super::values::{ValueField, shape_label, value_text};
 use crate::curve::editor::PLOT_CONTEXT;
-use crate::curve::plot::paint_line;
+use crate::curve::plot::{paint_area, paint_line};
 use crate::format::number;
 use crate::i18n::t;
+use crate::layout::SpectrumChoice;
+use crate::meters::{EffectDisplays, shared_displays};
 use crate::theme::{StyleExt, alpha, color, font, radius, text};
 use crate::widgets::{RUN_GAP, focus_outline, focus_visible, in_step_run, new_step_run};
 
@@ -31,6 +39,8 @@ const HEIGHT: f32 = 162.0;
 const NARROW: Pixels = px(260.0);
 /// Up to this gain, either way, is drawn: a little more than a band can have.
 const TOP_DB: f64 = 21.0;
+/// The top and the bottom of the spectrum's scale, in dB.
+const SPECTRUM_DB: (f32, f32) = (0.0, -90.0);
 const LOWEST: f64 = 20.0;
 const HIGHEST: f64 = 20_000.0;
 /// The sample rate the curve is drawn for; others differ only next to the upper end.
@@ -57,6 +67,12 @@ fn down(gain_db: f64) -> f64 {
 
 fn gain_at(down: f64) -> f64 {
     (0.5 - down) * 2.0 * TOP_DB
+}
+
+/// Where a level of the spectrum lies from top (0) to bottom (1).
+fn spectrum_down(db: f32) -> f32 {
+    let (top, bottom) = SPECTRUM_DB;
+    ((top - db) / (top - bottom)).clamp(0.0, 1.0)
 }
 
 /// Whether a plot drawn there has little room; one not drawn yet has enough.
@@ -115,6 +131,9 @@ pub struct EqShown {
     /// The effect is off.
     pub off: bool,
     pub locked: bool,
+    /// Whose signal is shown behind the curve; that of several cues is not.
+    pub of: Option<MeterOf>,
+    pub spectrum: SpectrumChoice,
 }
 
 /// A point being pulled: its band, how far beside its middle it was taken, and whether it has moved.
@@ -133,10 +152,20 @@ pub struct EqPlot {
     run: Option<(u64, Instant)>,
     focus: FocusHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    displays: Entity<EffectDisplays>,
+    /// What plays now.
+    heard: Option<Arc<Spectrum>>,
 }
 
 impl EqPlot {
     pub fn new(hooks: EqHooks, cx: &mut Context<Self>) -> Self {
+        let displays = shared_displays(cx);
+        cx.observe(&displays, |this, _, cx| {
+            if this.listen(cx) {
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             shown: EqShown::default(),
             hooks,
@@ -145,11 +174,22 @@ impl EqPlot {
             run: None,
             focus: cx.focus_handle().tab_stop(true),
             bounds: Rc::default(),
+            displays,
+            heard: None,
         }
     }
 
+    /// Takes what is heard now; whether it looks different.
+    fn listen(&mut self, cx: &App) -> bool {
+        let of = self.shown.of.as_ref().filter(|_| self.shown.spectrum.any());
+        let heard = of.and_then(|of| self.displays.read(cx).reading(of).spectrum);
+        let changed = heard != self.heard;
+        self.heard = heard;
+        changed
+    }
+
     /// Set each time the owner is drawn; what is being pulled stays under the pointer.
-    pub fn show(&mut self, mut shown: EqShown, hooks: EqHooks) {
+    pub fn show(&mut self, mut shown: EqShown, hooks: EqHooks, cx: &App) {
         self.hooks = hooks;
         if shown.locked {
             self.pull = None;
@@ -158,6 +198,7 @@ impl EqPlot {
             shown.eq = std::mem::take(&mut self.shown.eq);
         }
         self.shown = shown;
+        self.listen(cx);
     }
 
     fn place(&self, band: &EqBand) -> Point<Pixels> {
@@ -331,7 +372,7 @@ impl EqPlot {
     }
 
     /// The grid's lines and what they stand for, less of it in a `narrow` plot.
-    fn grid(narrow: bool) -> impl Iterator<Item = gpui_kit::AnyElement> {
+    fn grid(narrow: bool, spectrum: bool) -> impl Iterator<Item = gpui_kit::AnyElement> {
         let mark = || {
             div()
                 .absolute()
@@ -366,7 +407,12 @@ impl EqPlot {
                 label.map(|label| mark().left(x).ml(px(3.0)).bottom(px(2.0)).child(label).into_any_element());
             std::iter::once(line.bg(alpha(color::LINE_STRONG, 0.4)).into_any_element()).chain(label)
         });
-        gains.chain(freqs)
+        let levels = [-20.0, -40.0, -60.0].into_iter().filter(move |_| spectrum).map(move |level: f32| {
+            let label = format!("{level}").replace('-', "\u{2212}");
+            let y = relative(spectrum_down(level));
+            mark().right(px(3.0)).top(y).mt(px(-6.0)).opacity(0.7).child(label).into_any_element()
+        });
+        gains.chain(freqs).chain(levels)
     }
 
     /// The points, the selected one on top.
@@ -409,6 +455,7 @@ impl EqPlot {
         let (measured, entity, resized) = (self.bounds.clone(), cx.entity(), cx.entity());
         let (eq, now, off) = (self.shown.eq.clone(), self.shown.now.clone(), self.shown.off);
         let pulling = self.pull.is_some();
+        let (heard, choice) = (self.heard.clone(), self.shown.spectrum);
         canvas(
             move |bounds, _, cx| {
                 let before = measured.replace(bounds);
@@ -417,6 +464,9 @@ impl EqPlot {
                 }
             },
             move |bounds, _, window, _| {
+                if let Some(heard) = &heard {
+                    paint_spectrum(bounds, heard, choice, off, window);
+                }
                 let line = |eq: &Equalizer| -> Vec<Point<Pixels>> {
                     let steps = ((f32::from(bounds.size.width) / 2.0) as usize).clamp(8, 400);
                     let dot = |step| {
@@ -428,10 +478,11 @@ impl EqPlot {
                     (0..=steps).map(dot).collect()
                 };
                 let dots = line(&eq);
-                paint_change(bounds, &dots, off, window);
-                paint_line(&dots, 2.0, if off { color::DIM } else { color::PRIMARY }, window);
+                let colour = if off { color::DIM } else { color::PRIMARY };
+                paint_area(&dots, bounds.center().y, alpha(colour, 0.14), window);
+                paint_line(&dots, 2.0, rgb(colour), window);
                 if let Some(now) = &now {
-                    paint_line(&line(now), 1.5, color::GO, window);
+                    paint_line(&line(now), 1.5, rgb(color::GO), window);
                 }
                 let turned = entity.clone();
                 window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
@@ -468,17 +519,29 @@ impl EqPlot {
     }
 }
 
-/// What lies between the curve and 0 dB.
-fn paint_change(bounds: Bounds<Pixels>, dots: &[Point<Pixels>], off: bool, window: &mut Window) {
-    let (Some(first), Some(last)) = (dots.first(), dots.last()) else { return };
-    let middle = bounds.center().y;
-    let mut path = PathBuilder::fill();
-    path.move_to(point(first.x, middle));
-    dots.iter().for_each(|dot| path.line_to(*dot));
-    path.line_to(point(last.x, middle));
-    path.close();
-    if let Ok(path) = path.build() {
-        window.paint_path(path, alpha(if off { color::DIM } else { color::PRIMARY }, 0.14));
+/// The spectra asked for: what goes in as a grey area, what comes out as a line over a light one.
+fn paint_spectrum(
+    bounds: Bounds<Pixels>,
+    heard: &Spectrum,
+    choice: SpectrumChoice,
+    off: bool,
+    window: &mut Window,
+) {
+    let line = |levels: &Levels| -> Vec<Point<Pixels>> {
+        let Bounds { origin, size } = bounds;
+        let dots = levels.iter().enumerate().map(|(i, level)| {
+            let x = across(freq_of(i)) as f32;
+            point(origin.x + size.width * x, origin.y + size.height * spectrum_down(*level))
+        });
+        dots.collect()
+    };
+    if choice.before {
+        paint_area(&line(&heard.before), bounds.bottom(), alpha(color::DIM, 0.30), window);
+    }
+    if choice.after {
+        let (dots, colour) = (line(&heard.after), if off { color::DIM } else { color::PRIMARY });
+        paint_area(&dots, bounds.bottom(), alpha(colour, 0.08), window);
+        paint_line(&dots, 1.0, alpha(colour, 0.65), window);
     }
 }
 
@@ -525,14 +588,10 @@ impl Render for EqPlot {
             .h(px(HEIGHT))
             .rounded(radius::LG)
             .bg(rgb(color::CANVAS))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .overflow_hidden()
-                    .rounded(radius::LG)
-                    .children(Self::grid(narrow(self.bounds.get()))),
-            )
+            .child(div().absolute().inset_0().overflow_hidden().rounded(radius::LG).children(Self::grid(
+                narrow(self.bounds.get()),
+                self.shown.of.is_some() && self.shown.spectrum.any(),
+            )))
             .child(self.drawing(cx))
             .children(self.points())
             .children(read)

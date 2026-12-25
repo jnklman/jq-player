@@ -20,6 +20,8 @@ different in the app, not how the code changed). The Release workflow turns
   whose points are pulled; compressor and limiter show how much they take away. Chains can be copied from cue to cue, and
   several cues with the same effects are edited together. "FX" marks such cues in the cue list and on the soundboard,
   struck through while all their effects are off.
+- While something plays, the equalizer shows its spectrum behind the curve: grey what goes in, blue what comes out, each
+  switched on or off for this computer.
 - A reverb or an echo rings on after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
   with buttons to fade, pause and stop it.
 - Busses have effects of their own, on everything that goes to them, such as one reverb for several cues: "FX" on the

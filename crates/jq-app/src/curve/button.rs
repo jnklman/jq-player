@@ -97,7 +97,7 @@ pub fn thumbnail(shape: FadeShape, way: Way, width: f32, height: f32) -> impl In
                 point(bounds.origin.x + px(1.0), bounds.origin.y + px(1.5)),
                 size(bounds.size.width - px(2.0), bounds.size.height - px(3.0)),
             );
-            paint_line(&Frame { bounds: inner, way }.line(&shape), 1.5, color::FADE, window);
+            paint_line(&Frame { bounds: inner, way }.line(&shape), 1.5, rgb(color::FADE), window);
         },
     )
     .flex_none()

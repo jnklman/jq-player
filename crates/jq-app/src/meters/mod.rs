@@ -18,10 +18,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, FillMotion, Global, Task};
 use jq_core::{LevelMeter, MeterOf};
 
+mod displays;
 mod key;
 mod reduction;
 mod view;
 
+pub use displays::{EffectDisplays, shared_displays, watch_displays};
 pub use key::KeyMeter;
 pub use reduction::ReductionMeter;
 pub use view::{MeterView, WIDTH as METER_WIDTH};

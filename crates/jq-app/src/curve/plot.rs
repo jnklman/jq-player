@@ -1,6 +1,6 @@
 //! Drawing curves: the frame a curve lies in ([`Frame`]) and the lines, handles and points in it.
 
-use gpui_kit::{BorderStyle, PathBuilder};
+use gpui_kit::{BorderStyle, Hsla, PathBuilder};
 use gpui_kit::{Bounds, Pixels, Point, Window, fill, outline, point, px, rgb, size};
 use jq_show::{CurvePoint, FadeShape};
 
@@ -50,28 +50,32 @@ impl Frame {
 }
 
 /// A line through `dots`.
-pub fn paint_line(dots: &[Point<Pixels>], width: f32, colour: u32, window: &mut Window) {
+pub fn paint_line(dots: &[Point<Pixels>], width: f32, colour: impl Into<Hsla>, window: &mut Window) {
     let Some((first, rest)) = dots.split_first() else { return };
     let mut path = PathBuilder::stroke(px(width));
     path.move_to(*first);
     rest.iter().for_each(|dot| path.line_to(*dot));
     if let Ok(path) = path.build() {
-        window.paint_path(path, rgb(colour));
+        window.paint_path(path, colour.into());
+    }
+}
+
+/// What lies between the line through `dots` and the height `to`.
+pub fn paint_area(dots: &[Point<Pixels>], to: Pixels, colour: impl Into<Hsla>, window: &mut Window) {
+    let (Some(first), Some(last)) = (dots.first(), dots.last()) else { return };
+    let mut path = PathBuilder::fill();
+    path.move_to(point(first.x, to));
+    dots.iter().for_each(|dot| path.line_to(*dot));
+    path.line_to(point(last.x, to));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, colour.into());
     }
 }
 
 /// What lies under the line, down to the frame's bottom.
 pub fn paint_under(frame: &Frame, dots: &[Point<Pixels>], window: &mut Window) {
-    let (Some(first), Some(last)) = (dots.first(), dots.last()) else { return };
-    let bottom = frame.bounds.bottom();
-    let mut path = PathBuilder::fill();
-    path.move_to(point(first.x, bottom));
-    dots.iter().for_each(|dot| path.line_to(*dot));
-    path.line_to(point(last.x, bottom));
-    path.close();
-    if let Ok(path) = path.build() {
-        window.paint_path(path, alpha(color::FADE, 0.10));
-    }
+    paint_area(dots, frame.bounds.bottom(), alpha(color::FADE, 0.10), window);
 }
 
 fn around(middle: Point<Pixels>, side: f32) -> Bounds<Pixels> {
@@ -81,7 +85,7 @@ fn around(middle: Point<Pixels>, side: f32) -> Bounds<Pixels> {
 
 /// A handle: a thin line from its point to a small round tip.
 pub fn paint_handle(from: Point<Pixels>, tip: Point<Pixels>, window: &mut Window) {
-    paint_line(&[from, tip], 1.0, color::PRIMARY, window);
+    paint_line(&[from, tip], 1.0, rgb(color::PRIMARY), window);
     window.paint_quad(fill(around(tip, 8.0), rgb(color::PRIMARY)).corner_radii(px(4.0)));
 }
 

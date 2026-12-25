@@ -777,7 +777,7 @@ impl CurveEditor {
                 let frame = Frame { bounds: inner, way };
                 let line = frame.dots(&pose.line);
                 paint_under(&frame, &line, window);
-                paint_line(&line, 2.0, color::FADE, window);
+                paint_line(&line, 2.0, rgb(color::FADE), window);
                 for i in handles {
                     let point = &points[i];
                     let from = frame.place(point.x, point.y);
@@ -795,7 +795,7 @@ impl CurveEditor {
                 if let Some(x) = hovered.filter(|_| !pulling) {
                     let at = frame.place(x, pose.at(x));
                     let down = point(at.x, inner.bottom());
-                    paint_line(&[at, down], 1.0, color::DIM, window);
+                    paint_line(&[at, down], 1.0, rgb(color::DIM), window);
                 }
                 if pulling {
                     window.set_window_cursor_style(CursorStyle::ClosedHand);

@@ -19,7 +19,8 @@ use crate::effects::chain::new_band;
 use crate::effects::eq_plot::{EqHooks, EqPlot, EqShown, band_text};
 use crate::effects::values::shape_label;
 use crate::i18n::t;
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::layout::Layout;
+use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{Choice, Tip, TipExt, commit_typing, ghost, ghost_with, hint, outline, select_or};
 
 /// The bands of an equalizer.
@@ -83,6 +84,7 @@ impl ChainView {
             .gap(space(2.0))
             .py(space(2.0))
             .children(plot)
+            .children(self.heard_of(id).map(|_| self.spectrum_choice(cx)))
             .child(self.band_buttons(at, id, eq, selected, cx));
         let Some(band) = eq.bands.get(selected).copied() else {
             return (Vec::new(), Some(above.into_any_element()));
@@ -128,11 +130,67 @@ impl ChainView {
             selected: self.band(id, eq.bands.len()),
             off: effect.off,
             locked: self.locked(),
+            of: self.heard_of(id),
+            spectrum: self.store.read(cx).layout.spectrum,
         };
         let made = hooks.clone();
         let plot = self.plots.entry(id).or_insert_with(|| cx.new(|cx| EqPlot::new(made, cx)));
-        plot.update(cx, |plot, _| plot.show(shown, hooks));
+        plot.update(cx, |plot, cx| plot.show(shown, hooks, cx));
         plot.clone().into_any_element()
+    }
+
+    /// Which spectra lie behind the curve: two switches in their colours.
+    fn spectrum_choice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let choice = self.store.read(cx).layout.spectrum;
+        let switches = [
+            (
+                "spectrum-before",
+                t!("effects.before"),
+                t!("effects.spectrum_before"),
+                color::DIM,
+                choice.before,
+            ),
+            (
+                "spectrum-after",
+                t!("effects.after"),
+                t!("effects.spectrum_after"),
+                color::PRIMARY,
+                choice.after,
+            ),
+        ];
+        let switches = switches.into_iter().enumerate().map(|(i, (id, text, name, colour, on))| {
+            let store = self.store.clone();
+            let mark = div().size(px(8.0)).rounded(radius::XS).border_1().border_color(rgb(colour));
+            outline(id, true)
+                .min_h_0()
+                .h(space(5.5))
+                .px(space(1.5))
+                .rounded(radius::MD)
+                .toggled(on)
+                .accessibility_label(name)
+                .child(mark.when(on, |this| this.bg(alpha(colour, 0.6))))
+                .child(
+                    div()
+                        .text(text::XS)
+                        .text_color(rgb(if on { color::FG_2 } else { color::MUTED_FOREGROUND }))
+                        .child(text),
+                )
+                .on_click(move |_, _, cx| {
+                    let change = |layout: &mut Layout| {
+                        let of = &mut layout.spectrum;
+                        *(if i == 0 { &mut of.before } else { &mut of.after }) = !on;
+                        true
+                    };
+                    store.update(cx, |store, cx| store.change_layout(change, cx));
+                })
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(space(1.0))
+            .child(hint(t!("effects.spectrum")).mr_auto())
+            .children(switches)
+            .into_any_element()
     }
 
     /// A button for each band, "+" and "−", and whether the selected one is on.

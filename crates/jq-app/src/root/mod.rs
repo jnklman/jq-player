@@ -45,6 +45,7 @@ impl Root {
             mailbox,
             wake,
             wake_meters,
+            wake_displays,
             peaks,
             registry,
             writer,
@@ -83,6 +84,14 @@ impl Root {
             while wake_meters.recv().await.is_ok() {
                 let taken = peaks.take_meters();
                 meters.update(cx, |meters, cx| meters.receive(taken, cx));
+            }
+        })
+        .detach();
+        let (displays, shown) = (meters::shared_displays(cx), mailbox.clone());
+        cx.spawn(async move |_, cx| {
+            while wake_displays.recv().await.is_ok() {
+                let taken = shown.take_displays();
+                displays.update(cx, |displays, cx| displays.receive(taken, cx));
             }
         })
         .detach();
@@ -143,6 +152,7 @@ impl Root {
                 StoreEvent::ShowReplaced => {
                     dialogs::show_replaced(&this.base.dialogs, window, cx);
                     meters::shared_meters(cx).update(cx, |meters, cx| meters.clear(cx));
+                    meters::shared_displays(cx).update(cx, |displays, cx| displays.clear(cx));
                 }
                 _ => {}
             }),
