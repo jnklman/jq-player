@@ -1,0 +1,428 @@
+//! A show with effects that runs for hours while anything is done to it in any order: nothing may panic, get out of
+//! bounds or stay behind.
+
+use super::*;
+
+struct Dice(fastrand::Rng);
+
+impl Dice {
+    fn new(seed: u64) -> Self {
+        Self(fastrand::Rng::with_seed(seed))
+    }
+
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0.usize(..sides)
+    }
+
+    fn pick<T: Clone>(&mut self, of: &[T]) -> T {
+        of[self.roll(of.len())].clone()
+    }
+
+    fn secs(&mut self, most: f64) -> f64 {
+        if self.roll(4) == 0 { 0.0 } else { self.0.f64() * most }
+    }
+
+    /// Somewhere in its range, often at its ends.
+    fn value(&mut self, value: EffectValue) -> f64 {
+        let (min, max) = value.range().into_inner();
+        match self.roll(5) {
+            0 => min,
+            // (Echoes without end would never leave the show quiet.)
+            1 if value != EffectValue::Feedback => max,
+            _ => min + (max - min) * self.0.f64() * 0.9,
+        }
+    }
+
+    fn effect(&mut self) -> Effect {
+        let on_bus = self.roll(2) == 0;
+        let mut effect = Effect::new(EffectKind::new(self.pick(&EffectType::ALL), on_bus));
+        for (value, _) in effect.kind.values() {
+            if self.roll(2) == 0 {
+                let to = self.value(value);
+                effect.kind.set_value(value, to);
+            }
+        }
+        effect.off = self.roll(5) == 0;
+        effect
+    }
+
+    fn chain(&mut self) -> Vec<Effect> {
+        (0..self.roll(5)).map(|_| self.effect()).collect()
+    }
+
+    /// Another chain that has something of `chain`.
+    fn changed(&mut self, chain: &[Effect]) -> Vec<Effect> {
+        let mut chain = chain.to_vec();
+        match self.roll(6) {
+            0 => chain.reverse(),
+            1 if !chain.is_empty() => drop(chain.remove(self.roll(chain.len()))),
+            2 if chain.len() < MAX_EFFECTS => chain.insert(self.roll(chain.len() + 1), self.effect()),
+            3 => return self.chain(),
+            _ => {
+                for effect in &mut chain {
+                    effect.off ^= self.roll(4) == 0;
+                    for (value, _) in effect.kind.values() {
+                        if self.roll(3) == 0 {
+                            let to = self.value(value);
+                            effect.kind.set_value(value, to);
+                        }
+                    }
+                }
+            }
+        }
+        chain
+    }
+
+    fn fades(&mut self) -> Vec<EffectFade> {
+        let mut fades = Vec::new();
+        for kind in EffectType::ALL {
+            if self.roll(2) == 0 {
+                let values = EffectKind::new(kind, false).values();
+                let values = values.into_iter().filter(|_| self.0.bool()).collect::<Vec<_>>();
+                let values = values.into_iter().map(|(value, _)| ValueFade { value, to: self.value(value) });
+                let values = values.collect();
+                let on = self.pick(&[None, Some(true), Some(false)]);
+                fades.push(EffectFade { on, values, ..EffectFade::new(EffectRef::first(kind)) });
+            }
+        }
+        fades
+    }
+
+    fn targets(&mut self, cues: &[CueId]) -> Targets {
+        match self.roll(4) {
+            0 => Targets::All(AllKeyword::All),
+            1 => Targets::Bus { bus: self.pick(&BUSSES).into() },
+            2 => Targets::Previous(PreviousKeyword::Previous),
+            _ => Targets::Cues(vec![self.pick(cues)]),
+        }
+    }
+}
+
+const BUSSES: [&str; 4] = ["main", "a", "b", "c"];
+
+/// Sounds, playlists and a group, each with a follow, on busses with effects, and the cues that act on them.
+fn show(dice: &mut Dice) -> Show {
+    let follow = |dice: &mut Dice, cue: Cue| match dice.roll(5) {
+        0 => with_follow(cue, FollowWhen::End),
+        1 => with_follow(cue, FollowWhen::After { secs: dice.secs(1.0) }),
+        2 => with_follow(cue, FollowWhen::BeforeEnd { secs: 0.1 }),
+        3 => with_follow(cue, FollowWhen::AfterEnd { secs: 0.2 }),
+        _ => cue,
+    };
+    let sounding = |dice: &mut Dice, number: String| {
+        let files = ["len50.wav", "len300.wav", "len900.wav", "len2500.wav"];
+        let mut cue = match dice.roll(4) {
+            0 => {
+                playlist(&number, &[dice.pick(&files), dice.pick(&files)], dice.secs(0.2), dice.roll(3) == 0)
+            }
+            _ => sound(&number, dice.pick(&files)),
+        };
+        let effects = dice.chain();
+        let fade = dice.secs(0.3);
+        let speed = dice.pick(&[1.0, 1.0, 0.8, 1.5]);
+        let sends = vec![
+            BusSend { bus: dice.pick(&BUSSES[..2]).into(), level_db: -6.0 },
+            BusSend { bus: dice.pick(&BUSSES[2..]).into(), level_db: -12.0 },
+        ];
+        match &mut cue.kind {
+            CueKind::Sound(sound) => {
+                (sound.effects, sound.busses, sound.fade_out) = (effects, sends, fade);
+                (sound.speed.rate, sound.end_fade) = (speed, dice.roll(2) == 0);
+            }
+            CueKind::Playlist(list) => (list.effects, list.busses, list.fade_out) = (effects, sends, fade),
+            _ => unreachable!(),
+        }
+        cue.second_trigger = dice.pick(&[SecondTrigger::Restart, SecondTrigger::Stop, SecondTrigger::Pause]);
+        follow(dice, cue)
+    };
+    let mut cues: Vec<Cue> = (1..=8).map(|i| sounding(dice, i.to_string())).collect();
+    let inside = (1..=3).map(|i| sounding(dice, format!("9.{i}"))).collect();
+    cues.push(follow(dice, group_of("9", GroupMode::All, inside)));
+    let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+    for i in 10..24 {
+        let targets = dice.targets(&ids);
+        let secs = dice.secs(2.0);
+        let kind = match i % 7 {
+            0 => CueKind::Reset(ResetCue { targets, duration: secs }),
+            1 => {
+                let bus_effects = dice.pick(&BUSSES).into();
+                let fades = dice.fades();
+                let targets = Targets::BusEffects { bus_effects };
+                CueKind::Effect(EffectCue { fades, duration: secs, ..EffectCue::new(targets) })
+            }
+            2 | 3 => {
+                let fades = dice.fades();
+                CueKind::Effect(EffectCue { fades, duration: secs, ..EffectCue::new(targets) })
+            }
+            4 => CueKind::Pause(PauseCue { targets, action: PauseAction::Toggle }),
+            5 => {
+                fade("", targets, dice.pick(&[VolumeAction::FadeTo, VolumeAction::FadeOut]), Some(secs)).kind
+            }
+            _ => stop_cue("", targets).kind,
+        };
+        let cue = follow(dice, control(&i.to_string(), kind));
+        cues.insert(dice.roll(cues.len() + 1), cue);
+    }
+    let mut show = Show { cues, ..Show::default() };
+    show.busses = BUSSES.map(|id| Bus { effects: dice.chain(), ..Bus::new(id, id) }).to_vec();
+    show
+}
+
+/// Anything the operator can do.
+fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
+    let show = rig.runner.show().clone();
+    let cues: Vec<CueId> = show.cues.iter().map(|cue| cue.id).collect();
+    let cue = dice.pick(&cues);
+    let bus: String = dice.pick(&BUSSES).into();
+    let ms = dice.roll(1500) as u64;
+    let fade = dice.secs(1.0);
+    let to = match dice.roll(3) {
+        0 => EffectTo::On(dice.pick(&[None, Some(true), Some(false)])),
+        _ => {
+            let value =
+                dice.pick(&[EffectValue::Mix, EffectValue::Time, EffectValue::Decay, EffectValue::Gain]);
+            EffectTo::Value { value, to: dice.value(value), relative: dice.roll(3) == 0 }
+        }
+    };
+    let effect = EffectRef::first(dice.pick(&EffectType::ALL));
+    let now = rig.now();
+    let mut control = |control| rig.runner.control(control, now);
+    match dice.roll(44) {
+        0 => rig.act(Action::StopAll),
+        1 => rig.act(Action::Panic),
+        2 => rig.act(Action::FadeAll),
+        3 => rig.act(Action::ResetShow),
+        4 => rig.act(Action::Oops),
+        5 => rig.act(Action::LoadAt(cue, ms)),
+        6 => rig.act(Action::StartAt(cue, ms)),
+        7 => rig.act(Action::TogglePauseAll),
+        8 => rig.act(Action::ResumeAll),
+        9 | 10 => rig.act(Action::TogglePauseCue(cue)),
+        11 | 12 => rig.act(Action::StopCue(cue)),
+        13 => rig.act(Action::FadeCue(cue)),
+        14 => rig.act(Action::KeepCue(cue)),
+        15 => rig.act(Action::JumpForward(cue)),
+        16 => rig.act(Action::JumpEnd(cue)),
+        17 => rig.act(Action::NextItem(cue)),
+        18 => rig.act(Action::RestartCue(cue)),
+        19..22 => control(Control::CueEffect { cue, effect, to, fade }),
+        22..24 => control(Control::BusEffect { bus, effect, to, fade }),
+        24 => {
+            if let Some(effect) = show.bus(&bus).and_then(|bus| bus.effects.first()) {
+                control(Control::BusEffectOff { bus, effect: effect.id, off: None });
+            }
+        }
+        25 => control(Control::BusReset { bus: Some(bus) }),
+        26 => control(Control::Reset { cue, fade }),
+        27 => control(Control::Volume { cue, db: -6.0, fade, relative: true }),
+        28 => {
+            // Undone.
+            if let Some(before) = shows.pop() {
+                rig.runner.set_show(before);
+            }
+        }
+        29..31 => {
+            shows.push(show.clone());
+            let mut show = show;
+            match show.busses.iter().position(|own| own.id == bus) {
+                Some(0) => show.busses[0].effects = dice.changed(&show.busses[0].effects),
+                Some(i) if dice.roll(3) == 0 => drop(show.busses.remove(i)),
+                Some(i) => show.busses[i].effects = dice.changed(&show.busses[i].effects),
+                None => show.busses.push(Bus { effects: dice.chain(), ..Bus::new(bus.clone(), bus) }),
+            }
+            rig.runner.set_show(show);
+        }
+        31..34 => {
+            let mut edited = show.cue(cue).unwrap().clone();
+            if let Some(effects) = edited.kind.effects_mut() {
+                *effects = dice.changed(effects);
+                rig.runner.live_edit(edited);
+            }
+        }
+        34 => {
+            shows.push(show.clone());
+            let mut show = show;
+            show.cues.retain(|own| own.id != cue);
+            rig.runner.set_show(show);
+        }
+        35 => {
+            // The output is opened again.
+            let mut next = Rig::with(show, EngineConfig { reverb_cost: COST, ..EngineConfig::new(RATE, 2) });
+            next.ms = rig.ms;
+            next.t0 = rig.t0;
+            rig.runner.carry_over(&mut next.runner);
+            (rig.runner, rig.mixer) = (next.runner, next.mixer);
+        }
+        36 => {
+            // The control thread hangs, and the queues fill up.
+            let mut out = vec![0.0; 10 * 2];
+            (0..dice.roll(3000)).for_each(|_| rig.mixer.process(&mut out));
+        }
+        37 => {
+            // The audio thread does.
+            for _ in 0..dice.roll(400) {
+                let effect = EffectRef::first(dice.pick(&EffectType::ALL));
+                let to = EffectTo::On(None);
+                rig.runner.control(Control::CueEffect { cue: dice.pick(&cues), effect, to, fade }, now);
+                rig.act(Action::StartCue(dice.pick(&cues)));
+            }
+        }
+        38..41 => rig.act(Action::StartCue(cue)),
+        _ => rig.act(Action::Go),
+    }
+    if rig.runner.playhead_cue().is_none() {
+        rig.act(Action::SetPlayhead(cues[0]));
+    }
+}
+
+/// Three reverbs fit.
+const COST: f64 = 0.05;
+
+/// Everything is over, and as at the start.
+fn is_as_new(rig: &mut Rig, seed: u64) {
+    let state = rig.runner.state(rig.now());
+    assert!(
+        state.active.is_empty() && state.tails.is_empty() && state.fading.is_empty(),
+        "{seed}: {state:?}"
+    );
+    assert!(rig.runner.is_quiet(), "{seed}");
+    assert_eq!(rig.mixer.active_voices(), 0, "{seed}");
+    assert!(rig.render(500).iter().all(|&sample| sample == 0.0), "{seed}: something is still heard");
+    // As many reverbs fit as ever: none is counted that is gone.
+    let before = rig.runner.show().clone();
+    let mut show = before.clone();
+    let dry = |i: i32| sound(&format!("R{i}"), "len300.wav");
+    show.cues = (0..4).map(dry).collect();
+    for cue in &mut show.cues {
+        let reverb = Reverb { decay: 0.2, ..Reverb::default() };
+        *cue.kind.effects_mut().unwrap() = vec![Effect::new(EffectKind::Reverb(reverb))];
+    }
+    let ids: Vec<CueId> = show.cues.iter().map(|cue| cue.id).collect();
+    rig.runner.set_show(show);
+    rig.runner.take_notices();
+    for (i, id) in ids.into_iter().enumerate() {
+        rig.act(Action::StartCue(id));
+        let refused = rig.runner.take_notices();
+        let refused = refused.iter().filter(|notice| matches!(notice, Notice::TooManyReverbs { .. })).count();
+        assert_eq!(refused, usize::from(i == 3), "{seed}: reverb {i}");
+    }
+    rig.act(Action::StopAll);
+    rig.run(100);
+    rig.runner.set_show(before);
+}
+
+/// Plays `rounds` parts of a show of `seed`, each ended by STOP ALL or a fade of all. Seconds played.
+fn play(seed: u64, rounds: usize) -> f64 {
+    let mut dice = Dice::new(seed);
+    let show = show(&mut dice);
+    let config = EngineConfig { reverb_cost: COST, max_voices: 24, ..EngineConfig::new(RATE, 2) };
+    let mut rig = Rig::with(show, config);
+    let mut shows = Vec::new();
+    for _ in 0..rounds {
+        for _ in 0..40 {
+            for _ in 0..1 + dice.roll(3) {
+                meddle(&mut rig, &mut dice, &mut shows);
+            }
+            shows.truncate(5);
+            let ms = 10 * (1 + dice.roll(60) as u64);
+            let heard = rig.render(ms);
+            assert!(heard.iter().all(|sample| sample.is_finite() && sample.abs() <= 1.0), "{seed}");
+            let state = rig.runner.state(rig.now());
+            let effects = state.active.iter().flat_map(|cue| &cue.effects);
+            for effect in effects.chain(state.busses.iter().flat_map(|bus| &bus.effects)) {
+                let values = effect.values.iter();
+                let fit = values.clone().all(|value| {
+                    let (min, max) = value.value.range().into_inner();
+                    (min - max.abs() * 1e-3..=max + max.abs() * 1e-3).contains(&value.now)
+                });
+                assert!(fit && (0.0..=1.0).contains(&effect.share), "{seed}: {effect:?}");
+            }
+            rig.runner.take_meters();
+            rig.runner.take_notices();
+        }
+        // (What is left of a full queue is told first.)
+        rig.run(50);
+        rig.act(if dice.roll(2) == 0 { Action::StopAll } else { Action::FadeAll });
+        rig.run(6000);
+        is_as_new(&mut rig, seed);
+    }
+    rig.ms as f64 / 1000.0
+}
+
+/// What runs after each 10 ms of a show of `seed` without effect cues, `wet` or without its effects, whatever is started,
+/// stopped, paused and faded meanwhile.
+fn course(seed: u64, wet: bool) -> Vec<Vec<(String, Option<usize>)>> {
+    let mut dice = Dice::new(seed);
+    let mut show = show(&mut dice);
+    show.cues.retain(|cue| !matches!(cue.kind, CueKind::Effect(_)));
+    if !wet {
+        fn dry(cue: &mut Cue) {
+            if let Some(effects) = cue.kind.effects_mut() {
+                effects.clear();
+            }
+            if let CueKind::Group(group) = &mut cue.kind {
+                group.cues.iter_mut().for_each(dry);
+            }
+        }
+        show.cues.iter_mut().for_each(dry);
+        show.busses.iter_mut().for_each(|bus| bus.effects.clear());
+    }
+    let cues: Vec<CueId> = show.cues.iter().map(|cue| cue.id).collect();
+    let mut rig = Rig::with(show, EngineConfig { max_voices: 256, ..EngineConfig::new(RATE, 2) });
+    let mut course = Vec::new();
+    for _ in 0..60 {
+        let cue = dice.pick(&cues);
+        match dice.roll(12) {
+            0 => rig.act(Action::StopAll),
+            1 => rig.act(Action::FadeAll),
+            2 => rig.act(Action::StopCue(cue)),
+            3 => rig.act(Action::FadeCue(cue)),
+            4 => rig.act(Action::JumpEnd(cue)),
+            5 => rig.act(Action::NextItem(cue)),
+            6..9 => rig.act(Action::StartCue(cue)),
+            _ => rig.act(Action::Go),
+        }
+        for _ in 0..1 + dice.roll(60) {
+            rig.run(10);
+            let state = rig.runner.state(rig.now());
+            let running = state.active.iter().map(|cue| (cue.cue, cue.item.map(|item| item.index)));
+            let waiting = state.waiting.iter().map(|cue| (cue.cue, None));
+            let number = |cue| rig.runner.show().cue(cue).unwrap().number.clone();
+            let named = running.chain(waiting).map(|(cue, item)| (number(cue), item));
+            course.push(named.collect());
+        }
+    }
+    course
+}
+
+// (Seeds of which no cue ends in the very callback in which another starts it again: whether it is over by then is up to
+// the order of the engine's events, which a tail changes.)
+#[test]
+fn whatever_is_done_all_comes_when_it_would_without_effects() {
+    for seed in 0..40 {
+        let (wet, dry) = (course(seed, true), course(seed, false));
+        assert!(dry.iter().any(|running| !running.is_empty()), "{seed}");
+        let other = wet.iter().zip(&dry).position(|(wet, dry)| wet != dry);
+        assert_eq!(other.map(|at| (at, &wet[at], &dry[at])), None, "{seed}");
+    }
+}
+
+#[test]
+fn anything_done_in_any_order_leaves_nothing_behind() {
+    for seed in 0..12 {
+        play(seed, 2);
+    }
+}
+
+/// The same for many hours: `cargo test --release -p jq-core long_show -- --ignored --nocapture`.
+#[test]
+#[ignore = "takes minutes"]
+fn a_long_show_leaves_nothing_behind() {
+    let began = Instant::now();
+    let (mut played, mut seed) = (0.0, 1000);
+    while began.elapsed() < Duration::from_secs(150) {
+        played += play(seed, 20);
+        seed += 1;
+    }
+    println!("{:.1} h in {} shows", played / 3600.0, seed - 1000);
+}

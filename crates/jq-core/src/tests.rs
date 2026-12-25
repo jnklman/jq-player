@@ -17,6 +17,7 @@ mod groups;
 mod levels;
 mod live;
 mod load;
+mod long_run;
 mod loops;
 mod others;
 mod playlist;
