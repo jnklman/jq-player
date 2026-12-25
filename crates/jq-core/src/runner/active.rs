@@ -1,0 +1,516 @@
+//! What the runner keeps of what runs: the voices of cues ([`Active`]), fades ([`Fading`]) and timers ([`Timer`]).
+
+use std::time::{Duration, Instant};
+
+use jq_engine::{AudioBuffer, Held, LoopPass, LoopRegion, Sends, VoiceId, db_to_gain};
+use jq_show::{BusSend, CueId, CueKind, FollowWhen, Repeat, SILENCE_DB, Show, Speed};
+
+use super::playlist::item_offset_pan;
+use super::secs;
+use super::start::StartFrom;
+use super::state::ItemState;
+use crate::busses::LiveSend;
+use crate::ducks::Ducked;
+use crate::faders::Faders;
+
+pub(super) struct Fading {
+    pub(super) cue: CueId,
+    pub(super) started: Instant,
+    pub(super) duration: Duration,
+    pub(super) paused_at: Option<Instant>,
+    /// What a volume, pan, rate or reset cue moves; a pause holds those
+    /// moves, a stop ends them where they are.
+    pub(super) moves: Vec<Move>,
+    /// What a cue that fades a bus moves (it has no `moves`).
+    pub(super) bus: Option<BusMove>,
+    /// The GO it belongs to.
+    pub(super) go: u64,
+}
+
+impl Fading {
+    /// It still has something to move. A cue that waits has nothing, and runs its time.
+    pub(super) fn goes_on(&self, faders: &Faders, moved: impl Fn(&Move) -> bool) -> bool {
+        match &self.bus {
+            Some(bus) => !bus.is_over(faders),
+            None => self.moves.is_empty() || self.moves.iter().any(|m| !m.over && moved(m)),
+        }
+    }
+}
+
+/// The fader of a bus moved by a running cue.
+#[derive(Clone, Debug)]
+pub(super) struct BusMove {
+    pub(super) bus: String,
+    /// The number of the move (see [`Faders`]), or that of the fast-forward while `loaded`; `None`: it is over.
+    pub(super) id: Option<u64>,
+    /// Of a load that does not play yet: it moves nothing so far (see [`super::HeldEffects`]).
+    pub(super) loaded: bool,
+}
+
+impl BusMove {
+    /// Something newer moved the fader, or the bus is gone.
+    fn is_over(&self, faders: &Faders) -> bool {
+        self.id.is_none_or(|id| !self.loaded && faders.get(&self.bus).last.id != id)
+    }
+
+    /// The bus, if it moves its fader now.
+    pub(super) fn moving(&self, faders: &Faders) -> Option<&str> {
+        (!self.loaded && !self.is_over(faders)).then_some(&self.bus)
+    }
+}
+
+/// A voice's level, balance, speed or one of its sends moved by a running cue.
+#[derive(Clone, Copy)]
+pub(super) struct Move {
+    pub(super) voice: VoiceId,
+    pub(super) ramp: Held,
+    /// Something newer moves it now (see [`super::Runner::take_over`]).
+    pub(super) over: bool,
+}
+
+/// The cue that starts at another one's end, or some time after it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Next {
+    pub(super) cue: CueId,
+    pub(super) wait: Duration,
+}
+
+/// The cue after a group "at its end" (or later).
+#[derive(Clone, Copy)]
+pub(super) struct GroupFollow {
+    pub(super) group: CueId,
+    pub(super) next: Next,
+    pub(super) go: u64,
+    /// When the last thing in the group started or ended (as due, see
+    /// [`super::CATCH_UP`]): the group's end once nothing in it runs.
+    pub(super) last: Instant,
+}
+
+pub(super) struct Active {
+    pub(super) cue: CueId,
+    pub(super) voice: VoiceId,
+    /// Where it is heard ([`Show::heard_sends`]), as the cue says now, or said last if it is deleted.
+    pub(super) busses: Vec<BusSend>,
+    /// Sends a volume cue set, in place of those in `busses`; the next playlist item starts there. A send in a fade is
+    /// where that goes.
+    pub(super) live_sends: Vec<LiveSend>,
+    /// Both together as the engine was told: of a send in a fade, where that goes.
+    pub(super) sends: Sends,
+    /// The sends that move by themselves, or did.
+    pub(super) send_ways: Vec<SendWay>,
+    pub(super) fade_out: f64,
+    pub(super) start_frame: usize,
+    pub(super) end_frame: usize,
+    pub(super) loop_mode: Repeat,
+    pub(super) loops: Vec<LoopRegion>,
+    /// Loops that repeat until left (vamps, or an endless loop). A
+    /// counted loop is not one: it can be left early only while it has
+    /// passes left (see [`Active::counted_left`]).
+    pub(super) open_loops: usize,
+    /// Loops this voice was told to leave so far.
+    pub(super) exits: usize,
+    /// The counted loop over the range was left early: it ends after the
+    /// pass it is on, which is now its last.
+    pub(super) cut_short: bool,
+    pub(super) started: Option<Instant>,
+    /// The file's part at the start is still being read (see
+    /// [`jq_engine::VoiceParams::wait_frames`]); cleared once it plays.
+    pub(super) loading: bool,
+    pub(super) frame: usize,
+    pub(super) gain: f32,
+    pub(super) looping: bool,
+    /// The loop played through and the pass, as the engine last reported.
+    pub(super) pass: Option<LoopPass>,
+    /// In the silence after a pass: file frames until the next one.
+    pub(super) gap: Option<usize>,
+    /// The loops are the cue's vamps (else one loop over the range).
+    pub(super) vamps: bool,
+    /// Cue to fire when this one ends by itself.
+    pub(super) follow: Option<Next>,
+    /// Cue to fire at the engine's `NearEnd`, and the lead in seconds.
+    pub(super) near_end: Option<(CueId, f64)>,
+    /// Cues to fire when the voice leaves a loop an exit-loop cue released.
+    pub(super) on_exit: Vec<OnExit>,
+    /// What this voice plays, of a live cue.
+    pub(super) live: Option<LiveVoice>,
+    /// Playlist item this voice plays.
+    pub(super) item: Option<Item>,
+    /// Start the next playlist item when this one ends by itself.
+    pub(super) continues: bool,
+    /// It did until a stop or fade-out ended the playlist: kept after all
+    /// ([`Active::keep`]), it goes on.
+    pub(super) continued: bool,
+    /// Volume a "fade to" set (as a cue volume, before normalization and
+    /// limits); the next playlist item starts there.
+    pub(super) level: Option<f64>,
+    /// Pan a pan cue set; the next playlist item starts there.
+    pub(super) pan_set: Option<f64>,
+    /// `pan_set` came from relative steps only (keys, OSC `…/relative`): the next playlist item starts that far from
+    /// its own pan instead of at it.
+    pub(super) pan_offset: bool,
+    /// Balance as the engine last reported it.
+    pub(super) pan_now: f32,
+    /// Rate and transposition a rate cue set (each `None` = the cue's own);
+    /// the next playlist item starts there.
+    pub(super) speed_set: SpeedSet,
+    /// The rate of `speed_set` came from relative steps only: the next playlist item starts that far from its own
+    /// rate instead of at it.
+    pub(super) rate_offset: bool,
+    /// The cue's own speed settings as last applied (live edits compare
+    /// against it, like `pan`).
+    pub(super) speed: Speed,
+    /// Rate and pitch as the engine last reported them.
+    pub(super) rate_now: f32,
+    pub(super) pitch_now: f32,
+    /// The rate changed while playing: times are counted from the position
+    /// instead of the clock.
+    pub(super) speed_moved: bool,
+    /// When `frame` was right (see [`super::reported_at`]).
+    pub(super) frame_at: Option<Instant>,
+    /// Fading out to a stop (fade out, FADE ALL, panic, exclusive): a reset
+    /// leaves it alone, or it would undo the stop.
+    pub(super) stopping: bool,
+    /// The time left of that fade; `None` without one (or with the short
+    /// blend of a hard stop).
+    pub(super) fade_left: Option<FadeLeft>,
+    /// What was ended where it was and not moved since; the engine tells the
+    /// values ([`jq_engine::Event::Frozen`]).
+    pub(super) frozen: Vec<Held>,
+    /// Normalization offset of the file played (with the loudest part's
+    /// level, see [`super::normalize_of`]).
+    pub(super) normalize_db: f64,
+    /// The loudest part's level when the voice started: its arrangement
+    /// keeps it until the cue starts again, also through live edits.
+    pub(super) part_db: f64,
+    /// Level the voice was started with (see [`super::Runner::level_db`]); live
+    /// edits become a trim relative to it.
+    pub(super) base_db: f64,
+    pub(super) trim_db: f64,
+    pub(super) pan: f64,
+    /// The GO (or direct start) this voice goes back to; what one GO starts
+    /// is never "others" to itself (see [`super::Runner::affect_others`]).
+    pub(super) go: u64,
+    pub(super) paused_at: Option<Instant>,
+    /// Fading out as one of the others of an exclusive cue, which the next
+    /// one leaves alone.
+    pub(super) excluded: bool,
+    /// What the engine was told of how others duck it, and it them.
+    pub(super) ducked: Ducked,
+}
+
+/// Time left of a fade-out to a stop, or of the move of a send; it stands
+/// while the cue or the fade is paused.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FadeLeft {
+    /// Left at `since`, or all along while the fade stands (`None`).
+    pub(super) left: Duration,
+    pub(super) since: Option<Instant>,
+}
+
+impl FadeLeft {
+    pub(super) fn at(&self, now: Instant) -> Duration {
+        self.left.saturating_sub(self.since.map_or(Duration::ZERO, |at| now.saturating_duration_since(at)))
+    }
+
+    /// Lets the fade stand or go on.
+    pub(super) fn hold(&mut self, held: bool, now: Instant) {
+        if held != self.since.is_none() {
+            *self = Self { left: self.at(now), since: (!held).then_some(now) };
+        }
+    }
+}
+
+/// How the send of a voice to the bus in `slot` comes to its gain.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SendWay {
+    pub(super) slot: usize,
+    pub(super) way: Way,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Way {
+    /// It moves for this long.
+    Moves(FadeLeft),
+    /// The engine was told (then) to end the move where it was; [`jq_engine::Event::Frozen`] tells where.
+    Ends(Instant),
+}
+
+/// What the voice of a live cue plays.
+pub(super) struct LiveVoice {
+    /// The input's id. The cue may name another one by now, which it plays the next time.
+    pub(super) input: String,
+    /// The input had no slot in the engine, so nothing will ever be heard: the show has no such input, or too many.
+    pub(super) lost: bool,
+}
+
+impl Active {
+    /// The input (its id) that is to be heard with this voice.
+    pub(super) fn input(&self) -> Option<&str> {
+        self.live.as_ref().filter(|live| !live.lost).map(|live| live.input.as_str())
+    }
+
+    /// It has a rate, a position and loops to change: what comes in live has none.
+    pub(super) fn plays_file(&self) -> bool {
+        self.live.is_none()
+    }
+
+    /// It lasts until it is stopped: a live cue without a duration.
+    pub(super) fn is_endless(&self) -> bool {
+        self.live.is_some() && self.end_frame >= AudioBuffer::ENDLESS
+    }
+
+    pub(super) fn live_send(&self, bus: &str) -> Option<&LiveSend> {
+        self.live_sends.iter().find(|live| live.own.bus == bus)
+    }
+
+    pub(super) fn set_live_send(&mut self, live: LiveSend) {
+        self.live_sends.retain(|other| other.own.bus != live.own.bus);
+        self.live_sends.push(live);
+    }
+
+    /// The time the move of the send to `slot` has left; none if it stands.
+    pub(super) fn send_left(&self, slot: usize, now: Instant) -> Duration {
+        let left = self.send_ways.iter().find_map(|way| match way.way {
+            Way::Moves(left) if way.slot == slot => Some(left.at(now)),
+            _ => None,
+        });
+        left.unwrap_or_default()
+    }
+
+    /// The engine has still to tell where it ended the move of the send to `slot`.
+    pub(super) fn send_ends(&self, slot: usize) -> bool {
+        self.send_ways.iter().any(|way| way.slot == slot && matches!(way.way, Way::Ends(_)))
+    }
+
+    /// `None`: the send stands.
+    pub(super) fn set_send_way(&mut self, slot: usize, way: Option<Way>) {
+        self.send_ways.retain(|way| way.slot != slot);
+        self.send_ways.extend(way.map(|way| SendWay { slot, way }));
+    }
+
+    /// It is heard on the bus in `slot`, or may be: also on its way to silence there.
+    pub(super) fn uses_slot(&self, slot: usize, now: Instant) -> bool {
+        self.sends.gain(slot) > 0.0 || self.send_ends(slot) || !self.send_left(slot, now).is_zero()
+    }
+
+    /// The voice fades out to a stop over `d` from `now` on. A paused one
+    /// ends at once.
+    pub(super) fn fade_to_stop(&mut self, d: Duration, now: Instant) {
+        self.stopping = true;
+        self.fade_left =
+            (!d.is_zero() && self.paused_at.is_none()).then_some(FadeLeft { left: d, since: Some(now) });
+    }
+
+    /// Told to end at once: only the short blend of that is still heard.
+    pub(super) fn is_cut_off(&self) -> bool {
+        self.stopping && self.fade_left.is_none() && !self.continues
+    }
+
+    /// The fade-out to a stop is broken off: the voice plays on.
+    pub(super) fn keep(&mut self) {
+        (self.stopping, self.fade_left, self.excluded) = (false, None, false);
+        self.continues |= std::mem::take(&mut self.continued);
+    }
+
+    /// No next item follows any more.
+    pub(super) fn end_items(&mut self) {
+        self.continued |= std::mem::take(&mut self.continues);
+    }
+
+    /// The pass through the loop over the range, from 1.
+    fn range_pass(&self) -> u32 {
+        self.pass.map_or(1, |p| p.pass)
+    }
+
+    /// The counted loop over the range (vamps leave none) still has passes
+    /// to come after the one it is on, so an exit can end it early.
+    pub(super) fn counted_left(&self) -> bool {
+        !self.vamps
+            && !self.cut_short
+            && !self.loops.is_empty()
+            && matches!(self.loop_mode, Repeat::Times(n) if self.range_pass() < n)
+    }
+
+    /// Passes through the loop over the range still to come after this one.
+    pub(super) fn passes_left(&self) -> u32 {
+        match self.loop_mode {
+            Repeat::Times(n) if !self.vamps && !self.cut_short => n.max(1).saturating_sub(self.range_pass()),
+            _ => 0,
+        }
+    }
+}
+
+/// A playlist item playing.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Item {
+    /// Counted from the playlist's start, through all its passes.
+    pub(super) step: usize,
+    /// The file played (index into the list).
+    pub(super) file: usize,
+    /// Files in the list.
+    pub(super) count: usize,
+}
+
+impl Item {
+    pub(super) fn state(&self) -> ItemState {
+        ItemState { index: self.step % self.count.max(1), file: self.file, count: self.count }
+    }
+}
+
+/// An exit-loop cue's next cue, waiting for its target to leave the loop.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OnExit {
+    pub(super) exit: CueId,
+    pub(super) next: CueId,
+    /// Waits for the last loop (an exit from all loops).
+    pub(super) all: bool,
+    pub(super) go: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum TimerKind {
+    /// Pre-wait elapsed: fire the cue (`direct`: see [`super::Runner::trigger`];
+    /// `from`: see [`super::Runner::trigger_from`]).
+    Fire { direct: bool, from: Option<StartFrom> },
+    /// The owner reached its follow point: trigger the cue.
+    Follow,
+    /// The gap after a playlist item is over: start step `step` (see
+    /// [`Item::step`]).
+    Item { step: usize, carry: Carry },
+}
+
+/// What a playlist's next item takes over from the one before: what a cue (or a value sent) set, as that value; what
+/// relative steps moved, as that far from the item's own value. Its level is always the playlist's, below which each
+/// item keeps its own gain.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Carry {
+    /// See [`Active::level`].
+    pub(super) level: Option<f64>,
+    /// See [`Active::pan_set`].
+    pub(super) pan: Option<f64>,
+    /// Pan steps away from the item's own pan (see [`Active::pan_offset`]).
+    pub(super) pan_by: Option<f64>,
+    /// See [`Active::speed_set`]; without the rate where `rate_by` has it.
+    pub(super) speed: SpeedSet,
+    /// Rate steps away from the item's own rate (see [`Active::rate_offset`]).
+    pub(super) rate_by: Option<f64>,
+    /// See [`Active::live_sends`].
+    pub(super) sends: Vec<LiveSend>,
+}
+
+impl Active {
+    /// What the next item of its playlist takes over.
+    pub(super) fn carry(&self) -> Carry {
+        let (pan, pan_by) = match self.pan_set {
+            Some(pan) if self.pan_offset => (None, Some(pan - self.pan)),
+            pan => (pan, None),
+        };
+        let (rate, rate_by) = match self.speed_set.rate {
+            Some(rate) if self.rate_offset => (None, Some(rate - self.speed.rate)),
+            rate => (rate, None),
+        };
+        let speed = SpeedSet { rate, ..self.speed_set };
+        let sends = self.live_sends.clone();
+        Carry { level: self.level, pan, pan_by, speed, rate_by, sends }
+    }
+}
+
+/// Rate (percent) and transposition (semitones) set by a rate cue; `None`
+/// keeps the cue's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct SpeedSet {
+    pub(super) rate: Option<f64>,
+    pub(super) transpose: Option<f64>,
+}
+
+impl SpeedSet {
+    /// `speed` with what was set instead of its own values.
+    pub(super) fn over(self, speed: Speed) -> Speed {
+        Speed {
+            rate: self.rate.unwrap_or(speed.rate),
+            transpose: self.transpose.unwrap_or(speed.transpose),
+            ..speed
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Timer {
+    pub(super) at: Instant,
+    pub(super) cue: CueId,
+    pub(super) kind: TimerKind,
+    /// The cue the timer belongs to (for a follow: the cue followed), which
+    /// a pause holds it with.
+    pub(super) owner: CueId,
+    pub(super) go: u64,
+    /// Time left while paused.
+    pub(super) paused: Option<Duration>,
+    /// The go-to/start nesting it was set in, if it was due at once: it
+    /// fires in the same tick, so a loop of cues with no time between them
+    /// runs over the timers instead of recursion and is broken off the same
+    /// way (see [`super::start::GOTO_DEPTH`]).
+    pub(super) depth: u32,
+}
+
+impl Timer {
+    pub(super) fn new(at: Instant, cue: CueId, kind: TimerKind, owner: CueId, go: u64) -> Self {
+        Self { at, cue, kind, owner, go, paused: None, depth: 0 }
+    }
+}
+
+/// The cue's own volume, without what a volume cue set.
+pub(super) fn own_volume(show: &Show, a: &Active) -> f64 {
+    match show.cue(a.cue).map(|c| &c.kind) {
+        Some(CueKind::Sound(s)) => s.volume_db,
+        Some(CueKind::Live(l)) => l.volume_db,
+        Some(CueKind::Playlist(p)) => p.volume_db,
+        _ => 0.0,
+    }
+}
+
+/// The cue's (or playlist item's) own pan, without what a pan cue set.
+pub(super) fn own_pan(show: &Show, a: &Active) -> f64 {
+    match show.cue(a.cue).map(|c| &c.kind) {
+        Some(CueKind::Sound(s)) => s.pan,
+        Some(CueKind::Live(l)) => l.pan,
+        Some(CueKind::Playlist(p)) => item_offset_pan(p, item_file(a)).1,
+        _ => 0.0,
+    }
+}
+
+/// The envelope of the cue's own level (live edits are in the trim).
+pub(super) fn own_gain(a: &Active) -> f32 {
+    if a.base_db <= SILENCE_DB { 0.0 } else { db_to_gain(a.base_db as f32) }
+}
+
+/// The trim the fade envelope makes up for. A cue edited to silence has none
+/// (it would take +100 dB): its fade target plays once its volume is raised
+/// again, not that much over it.
+pub(super) fn envelope_trim_db(a: &Active) -> f64 {
+    if a.trim_db == SILENCE_DB - a.base_db { 0.0 } else { a.trim_db }
+}
+
+/// The playlist file a voice plays (0 for a sound cue's).
+pub(super) fn item_file(a: &Active) -> usize {
+    a.item.map_or(0, |item| item.file)
+}
+
+/// The next cue of `follow` if it waits for the end: to start then, or
+/// some time later.
+pub(super) fn at_end(follow: Option<(CueId, FollowWhen)>) -> Option<Next> {
+    match follow? {
+        (cue, FollowWhen::End) => Some(Next { cue, wait: Duration::ZERO }),
+        (cue, FollowWhen::AfterEnd { secs: wait }) => Some(Next { cue, wait: secs(wait) }),
+        _ => None,
+    }
+}
+
+/// Nothing follows the voice any more: neither the next cue nor the next
+/// playlist item.
+pub(super) fn cancel_follow(a: &mut Active) -> VoiceId {
+    a.follow = None;
+    a.near_end = None;
+    a.on_exit.clear();
+    a.end_items();
+    a.voice
+}
