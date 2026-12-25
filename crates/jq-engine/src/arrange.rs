@@ -301,7 +301,8 @@ impl Arrangement {
     /// Where cue frame `n` lies in the file; `None` in silence or out of
     /// range. In a crossfade this is the piece `n` belongs to, not the
     /// other side.
-    pub fn file_frame(&self, n: usize) -> Option<usize> {
+    #[cfg(test)]
+    pub(crate) fn file_frame(&self, n: usize) -> Option<usize> {
         let slot = &self.slots[self.index(n)?];
         slot.file_frame(&self.source, (n - slot.at) as isize)
     }

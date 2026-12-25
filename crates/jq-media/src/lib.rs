@@ -195,7 +195,7 @@ pub struct Waveform {
 }
 
 /// Longest stretch [`waveform_range`] decodes, in seconds.
-pub const RANGE_MAX_SECS: f64 = 120.0;
+pub(crate) const RANGE_MAX_SECS: f64 = 120.0;
 
 /// Like [`Peaks::overview`](peaks::Peaks::overview) for `from`–`to` seconds of the file only (at most
 /// [`RANGE_MAX_SECS`]), from every frame instead of blocks: the detail of a

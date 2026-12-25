@@ -46,7 +46,7 @@ fn loop_pins(l: &LoopRegion, margin: usize, crossfade: u32) -> impl Iterator<Ite
 pub const PARAM_SMOOTHING: Duration = Duration::from_millis(20);
 
 /// Blend of a pause and a resume, against clicks.
-pub const PAUSE_FADE: Duration = Duration::from_millis(10);
+pub(crate) const PAUSE_FADE: Duration = Duration::from_millis(10);
 
 /// Blend of a hard stop (stop, STOP ALL, a fade of 0 s), against clicks.
 const STOP_FADE: Duration = Duration::from_millis(10);
@@ -57,7 +57,7 @@ const STOP_FADE: Duration = Duration::from_millis(10);
 pub const END_BLEND: Duration = Duration::from_millis(10);
 
 /// Blend from direct (or varispeed) playback over to the stretcher.
-pub const SWITCH_FADE: Duration = Duration::from_millis(20);
+pub(crate) const SWITCH_FADE: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Copy, Debug)]
 pub struct EngineConfig {

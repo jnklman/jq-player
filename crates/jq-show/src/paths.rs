@@ -341,7 +341,7 @@ pub fn media_issues(show: &Show, states: &HashMap<String, FileState>) -> Vec<Med
 }
 
 /// Checks every media file of every cue below `media_dir`.
-pub fn check_media(show: &Show, media_dir: &Path) -> Vec<MediaIssue> {
+pub(crate) fn check_media(show: &Show, media_dir: &Path) -> Vec<MediaIssue> {
     let files = show.roots().flat_map(Cue::media_files).map(String::as_str);
     media_issues(show, &check_files(media_dir, files))
 }

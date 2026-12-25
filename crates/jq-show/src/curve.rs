@@ -220,7 +220,7 @@ fn points_at(points: &[CurvePoint], t: f64) -> f64 {
 }
 
 /// A cubic Bézier curve's value at `u` (0…1).
-pub fn bezier(a: f64, b: f64, c: f64, d: f64, u: f64) -> f64 {
+pub(crate) fn bezier(a: f64, b: f64, c: f64, d: f64, u: f64) -> f64 {
     let v = 1.0 - u;
     v * v * v * a + 3.0 * v * v * u * b + 3.0 * v * u * u * c + u * u * u * d
 }

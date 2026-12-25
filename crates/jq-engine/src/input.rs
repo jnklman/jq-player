@@ -33,7 +33,7 @@ use crate::voice::{sane_gain, sane_sample};
 pub const MAX_INPUTS: usize = 32;
 
 /// Blend of an input to silence and back where its signal has a gap. Short, as so much is always held in reserve.
-pub const INPUT_BLEND: Duration = Duration::from_millis(2);
+pub(crate) const INPUT_BLEND: Duration = Duration::from_millis(2);
 
 /// What is kept against late packets by [`InputSettings::new`].
 const LATE: Duration = Duration::from_millis(3);

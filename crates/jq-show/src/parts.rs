@@ -24,7 +24,7 @@ pub const MIN_FADE: f64 = 0.005;
 /// Length of a level fade between continuous parts when none is given.
 pub const DEFAULT_LEVEL_FADE: f64 = 0.3;
 /// Crossfades longer than this are equal power, shorter ones linear.
-pub const POWER_ABOVE: f64 = 0.010;
+pub(crate) const POWER_ABOVE: f64 = 0.010;
 /// The range of a part's level, dB.
 pub const PART_GAIN_MIN: f64 = -60.0;
 pub const PART_GAIN_MAX: f64 = 12.0;
@@ -137,7 +137,7 @@ impl Part {
     }
 
     /// Seconds one pass lasts in a file of `file_secs` seconds.
-    pub fn pass_len(&self, file_secs: f64) -> f64 {
+    pub(crate) fn pass_len(&self, file_secs: f64) -> f64 {
         match self.material {
             Material::Silence { silence } => silence.max(0.0),
             Material::File { .. } => self.range(file_secs).map_or(0.0, |(from, to)| to - from),
@@ -313,7 +313,7 @@ impl SoundCue {
 
     /// Where cue time `t` lies in the parts; `None` without parts or
     /// outside them (the cue's end belongs to its last pass).
-    pub fn locate(&self, t: f64, file_secs: f64) -> Option<Place> {
+    pub(crate) fn locate(&self, t: f64, file_secs: f64) -> Option<Place> {
         let spans = spans(&self.parts, file_secs);
         let (i, offset) = locate(&spans, t, true).or_else(|| locate(&spans, t, false))?;
         let span = spans[i];
@@ -995,7 +995,7 @@ impl SoundCue {
 /// The position cues of `show` that jump to an absolute time in cue `id` or
 /// to one of its marks by number (also through a group around it, or all
 /// cues). Edits of the cue's parts do not change them.
-pub fn position_cues_into(show: &Show, id: CueId) -> Vec<CueId> {
+pub(crate) fn position_cues_into(show: &Show, id: CueId) -> Vec<CueId> {
     let around = show.groups_around(id);
     show.all()
         .into_iter()

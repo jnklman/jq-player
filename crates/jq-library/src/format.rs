@@ -46,7 +46,7 @@ impl Text {
     }
 
     /// The text in each of its languages.
-    pub fn variants(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn variants(&self) -> impl Iterator<Item = &str> {
         self.0.values().map(String::as_str)
     }
 }

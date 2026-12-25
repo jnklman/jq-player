@@ -146,7 +146,7 @@ impl StreamDecoder {
         self.duration
     }
 
-    pub fn target_rate(&self) -> u32 {
+    pub(crate) fn target_rate(&self) -> u32 {
         self.target_rate
     }
 

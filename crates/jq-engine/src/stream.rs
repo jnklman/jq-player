@@ -27,9 +27,9 @@ pub const CHUNK_FRAMES: usize = 1 << 16;
 pub const GRACE: Duration = Duration::from_secs(2);
 /// Voices that can report their position per buffer; more voices on one
 /// buffer play, but the reader does not follow them.
-pub const POSITION_SLOTS: usize = 16;
+pub(crate) const POSITION_SLOTS: usize = 16;
 /// Marks a free position slot.
-pub const NO_POSITION: usize = usize::MAX;
+pub(crate) const NO_POSITION: usize = usize::MAX;
 
 type Chunk = Vec<f32>;
 
@@ -334,7 +334,7 @@ impl Drop for Retired {
 /// A stretch of a [`Route`]: cue frames `at..end` read the file from `file`
 /// on (cue frame `at` is file frame `file`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Leg {
+pub(crate) struct Leg {
     pub at: usize,
     pub end: usize,
     pub file: usize,
@@ -364,13 +364,14 @@ impl Route {
     /// `legs` in cue order, both their starts and their ends ascending (as
     /// an arrangement's are: a fade never reaches past half a piece); empty
     /// ones are dropped.
-    pub fn new(legs: impl IntoIterator<Item = Leg>) -> Self {
+    pub(crate) fn new(legs: impl IntoIterator<Item = Leg>) -> Self {
         let legs: Box<[Leg]> = legs.into_iter().filter(|l| l.at < l.end).collect();
         debug_assert!(legs.windows(2).all(|w| w[0].at <= w[1].at && w[0].end <= w[1].end), "{legs:?}");
         Self { legs }
     }
 
-    pub fn legs(&self) -> &[Leg] {
+    #[cfg(test)]
+    pub(crate) fn legs(&self) -> &[Leg] {
         &self.legs
     }
 

@@ -12,7 +12,7 @@ pub const BLOCK: usize = 256;
 
 /// Peak level below which a file counts as silent for trimming: −50 dBFS,
 /// above the noise floor of most recordings, below soft attacks and tails.
-pub const AUDIBLE: f32 = 0.003_162_3;
+pub(crate) const AUDIBLE: f32 = 0.003_162_3;
 
 /// Where the audible part of a file lies, in seconds.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]

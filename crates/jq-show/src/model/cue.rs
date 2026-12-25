@@ -291,7 +291,7 @@ impl Cue {
     }
 
     /// Whether a control cue can act on it: a sound, live or playlist cue, a group with one inside.
-    pub fn accepts_control_changes(&self) -> bool {
+    pub(crate) fn accepts_control_changes(&self) -> bool {
         match &self.kind {
             CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) => true,
             CueKind::Group(group) => group.cues.iter().any(Cue::accepts_control_changes),
@@ -359,7 +359,7 @@ impl Cue {
     /// script reference, notes, color, flag, being disarmed, hotkey, MIDI trigger, follow, repeat,
     /// second trigger (with its release), being kept loaded and the effect on others belong to
     /// the instance (its place in the list); the rest is shared.
-    pub fn copy_shared(&mut self, from: &Cue) {
+    pub(crate) fn copy_shared(&mut self, from: &Cue) {
         // Spelled out so a new field has to be sorted in here.
         let Cue {
             id: _,
@@ -389,7 +389,7 @@ impl Cue {
     }
 
     /// True if `other` has the same shared part.
-    pub fn shares_with(&self, other: &Cue) -> bool {
+    pub(crate) fn shares_with(&self, other: &Cue) -> bool {
         self.pre_wait == other.pre_wait && self.preset == other.preset && self.kind == other.kind
     }
 
@@ -543,7 +543,7 @@ impl CueKind {
     }
 
     /// Whether it changes its targets by a step from where they are, not to a value.
-    pub fn is_step(&self) -> bool {
+    pub(crate) fn is_step(&self) -> bool {
         match self {
             CueKind::Volume(c) => c.action == VolumeAction::FadeBy,
             CueKind::Pan(c) => c.relative,
