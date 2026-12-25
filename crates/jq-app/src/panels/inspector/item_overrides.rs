@@ -8,6 +8,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Render, SharedString, Subscription, TestSupportExt, Window, div,
 };
+use jq_show::paths::file_name;
 use jq_show::{
     CueId, CueKind, ItemOverrides, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, TRANSPOSE_MAX, TimingIssue,
 };
@@ -261,7 +262,7 @@ impl Render for OverridesPanel {
             return panel.test_support();
         };
         let own = item.overrides;
-        let file = item.file.rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+        let file = file_name(&item.file).to_owned();
         let mut cells: Vec<(Own, AnyElement)> = Vec::new();
         for (which, number_field) in &self.fields {
             let which = *which;

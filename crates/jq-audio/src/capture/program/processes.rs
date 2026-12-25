@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::direct::Stream;
-use super::{ProgramInfo, in_order, is_same};
+use super::{ProgramInfo, in_order, is_same_program};
 use crate::AudioError;
 
 /// Processes that only play for the program that has started them and say nothing about it: the one that shows web pages
@@ -67,12 +67,12 @@ impl Processes {
     /// The process to capture for the program `name`, `None` if it does not run.
     pub(super) fn find(&self, name: &str) -> Result<Option<u32>, AudioError> {
         let own = self.by_pid.get(&self.own);
-        if own.is_some_and(|own| is_same(&own.name, name)) {
+        if own.is_some_and(|own| is_same_program(&own.name, name)) {
             return Err(AudioError::ProgramOwn);
         }
-        let named = self.by_pid.values().filter(|process| is_same(&process.name, name));
+        let named = self.by_pid.values().filter(|process| is_same_program(&process.name, name));
         let topmost =
-            named.filter(|process| !self.ancestors(process).any(|above| is_same(&above.name, name)));
+            named.filter(|process| !self.ancestors(process).any(|above| is_same_program(&above.name, name)));
         let found =
             topmost.min_by_key(|process| ((self.started)(process.pid).unwrap_or(u64::MAX), process.pid));
         let Some(found) = found else { return Ok(None) };
@@ -100,7 +100,7 @@ impl Processes {
         title: impl Fn(u32) -> Option<String>,
     ) -> Vec<ProgramInfo> {
         let own = self.by_pid.get(&self.own).map(|own| own.name.to_lowercase());
-        let is_helper = |process: &Process| HELPERS.iter().any(|name| is_same(name, &process.name));
+        let is_helper = |process: &Process| HELPERS.iter().any(|name| is_same_program(name, &process.name));
         let mut programs = BTreeMap::<String, ProgramInfo>::new();
         for session in sessions {
             // (Sessions outlive their processes for a while.)

@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, CursorStyle, Div, ElementId, MouseButton, MouseDownEvent, Role, SharedString, TestSupportExt,
 };
-use jq_show::{FadeCurve, FadeCurves, Part, PlaylistCue, SoundCue, Vamp};
+use jq_show::{FadeCurve, FadeCurves, Part, PlaylistCue, SoundCue, Vamp, round_ms};
 
 use crate::curve::gain_at;
 use crate::theme::space;
@@ -81,6 +81,11 @@ impl Times {
         }
     }
 
+    /// Where it ends on a time line of `length` seconds: at its end, at most the time line's.
+    pub fn end_in(&self, length: f64) -> f64 {
+        self.end.unwrap_or(length).min(length)
+    }
+
     /// Start, end, vamps and marks are the same.
     pub fn same_positions(&self, other: &Self) -> bool {
         self.start == other.start
@@ -102,18 +107,14 @@ pub enum Handle {
     Mark(usize),
 }
 
-fn ms(secs: f64) -> f64 {
-    (secs * 1000.0).round() / 1000.0
-}
-
 /// Moves `handle` of `times` to `pos` seconds in a file `duration` long.
 pub fn drag_handle(times: &mut Times, handle: Handle, pos: f64, duration: f64) {
-    let last = times.end.unwrap_or(duration).min(duration);
+    let last = times.end_in(duration);
     match handle {
         Handle::Start => times.start = pos.min(last - MIN_LENGTH).max(0.0),
         Handle::End => times.end = Some(pos.max(times.start + MIN_LENGTH)),
-        Handle::FadeIn => times.fade_in = ms((pos.min(last) - times.start).max(0.0)),
-        Handle::FadeOut => times.fade_out = ms((last - pos.max(times.start)).max(0.0)),
+        Handle::FadeIn => times.fade_in = round_ms((pos.min(last) - times.start).max(0.0)),
+        Handle::FadeOut => times.fade_out = round_ms((last - pos.max(times.start)).max(0.0)),
         Handle::VampStart(i) => {
             if let Some(vamp) = times.vamps.get_mut(i) {
                 vamp.start = pos.min(vamp.end - MIN_LENGTH).max(0.0);
@@ -134,7 +135,7 @@ pub fn drag_handle(times: &mut Times, handle: Handle, pos: f64, duration: f64) {
 
 /// Where `handle` of `times` is, in seconds of a file `duration` long (where [`drag_handle`] puts it).
 pub fn handle_time(times: &Times, handle: Handle, duration: f64) -> f64 {
-    let last = times.end.unwrap_or(duration).min(duration);
+    let last = times.end_in(duration);
     match handle {
         Handle::Start => times.start,
         Handle::End => last,
@@ -186,7 +187,7 @@ pub fn trim_times(times: &Times, edge: Edge, audible: Audible, duration: f64) ->
     let mut next = times.clone();
     match edge {
         Edge::Start => {
-            let last = times.end.unwrap_or(duration).min(duration);
+            let last = times.end_in(duration);
             next.start = ((audible.start * 1000.0).floor() / 1000.0).min(last - MIN_LENGTH).max(0.0);
         }
         Edge::End => {
@@ -410,6 +411,8 @@ mod tests {
         t.start = 1.0;
         drag_handle(&mut t, Handle::FadeIn, 3.2345, 10.0);
         assert_eq!(t.fade_in, 2.235);
+        drag_handle(&mut t, Handle::FadeIn, 12.0, 10.0);
+        assert_eq!(t.fade_in, handle_time(&t, Handle::End, 10.0) - 1.0, "no longer than the cue");
         drag_handle(&mut t, Handle::FadeIn, 0.0, 10.0);
         assert_eq!(t.fade_in, 0.0);
         drag_handle(&mut t, Handle::FadeOut, 6.0, 10.0);

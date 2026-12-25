@@ -34,7 +34,9 @@ pub(crate) use device::held_input;
 pub use device::{InputDeviceInfo, list_input_devices};
 use feed::{Feed, Lines, Packets, feed};
 pub(crate) use program::OWN_NODES;
-pub use program::{DirectSound, ProgramInfo, ProgramOutput, list_programs, release_programs};
+pub use program::{
+    DirectSound, ProgramInfo, ProgramOutput, is_same_program, list_programs, release_programs,
+};
 
 /// Longest that dropping a [`Capture`] waits for the source to close, so that it can be opened again right away.
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(300);

@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, Stateful, Window, div, rgb};
 use jq_show::{FadeCurve, FadeCurves, round_ms};
 
-use super::{Look, WaveformDialog, card, end_of};
+use super::{Look, WaveformDialog, card};
 use crate::assets::Icon;
 use crate::curve::button::{CurveHooks, CurveSpec, Listen, curve_button, play};
 use crate::curve::{Way, floor_of};
@@ -134,7 +134,7 @@ impl WaveformDialog {
             )
         });
 
-        let plays = (duration > 0.0).then(|| (end_of(&times, duration) - times.start).max(0.0));
+        let plays = (duration > 0.0).then(|| (times.end_in(duration) - times.start).max(0.0));
         let note = plays.map(|secs| t!("wave.cue_plays", length = fmt_position(secs))).unwrap_or_default();
         let on = self.selection(cx) == Selection::Cue;
         let border = rgb(if on { color::PRIMARY } else { color::LINE }).into();

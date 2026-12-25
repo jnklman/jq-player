@@ -7,7 +7,7 @@ use gpui_kit::{Context, Div, Entity, Hsla, SharedString, Stateful, TestSupportEx
 use jq_show::parts::{DEFAULT_LEVEL_FADE, Join, MIN_FADE, PART_GAIN_MAX, PART_GAIN_MIN};
 use jq_show::{Material, round_ms};
 
-use super::{JOIN_LEAD, LOOP_LEAD, Look, WaveformDialog, card, column, end_at, end_of, start_at};
+use super::{JOIN_LEAD, LOOP_LEAD, Look, WaveformDialog, card, column};
 use crate::assets::Icon;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
@@ -15,7 +15,7 @@ use crate::keys::PlayerKey;
 use crate::theme::{color, space};
 use crate::waveform::parts::{self as part_edit, bounds, sound_of};
 use crate::waveform::selection::Selection;
-use crate::waveform::{Edge, Times};
+use crate::waveform::{Edge, Handle, Times};
 use crate::widgets::{NumberField, NumberSpec, Tip, TipExt, hint, outline};
 
 /// Widths of the fields (px), for all of a part to fit in a row: a time, one in the file, one with a "Here" button, a small number, a fade's milliseconds.
@@ -81,7 +81,6 @@ impl WaveformDialog {
         let here = self.here(cx)?;
         let on = !locked;
         let sound = self.item.is_none();
-        let duration = self.timeline.read(cx).duration(cx);
         let mut actions = vec![
             self.action(
                 "wf-start-here",
@@ -90,11 +89,7 @@ impl WaveformDialog {
                 t!("wave.start_here"),
                 Tip::new(t!("wave.set_start")).keys(PlayerKey::Start.name()),
                 on,
-                move |this, cx| {
-                    if let Some(at) = this.here(cx) {
-                        this.change(|times| start_at(times, at, duration), cx);
-                    }
-                },
+                |this, cx| this.put_here(Handle::Start, cx),
                 cx,
             ),
             self.action(
@@ -104,11 +99,7 @@ impl WaveformDialog {
                 t!("wave.end_here"),
                 Tip::new(t!("wave.set_end")).keys(PlayerKey::End.name()),
                 on,
-                |this, cx| {
-                    if let Some(at) = this.here(cx) {
-                        this.change(|times| end_at(times, at), cx);
-                    }
-                },
+                |this, cx| this.put_here(Handle::End, cx),
                 cx,
             ),
             self.action(
@@ -118,11 +109,7 @@ impl WaveformDialog {
                 t!("wave.fade_in_here"),
                 Tip::new(t!("wave.set_fade_in")),
                 on,
-                |this, cx| {
-                    if let Some(at) = this.here(cx) {
-                        this.change(|times| times.fade_in = round_ms((at - times.start).max(0.0)), cx);
-                    }
-                },
+                |this, cx| this.put_here(Handle::FadeIn, cx),
                 cx,
             ),
         ];
@@ -134,17 +121,7 @@ impl WaveformDialog {
                 t!("wave.fade_out_here"),
                 Tip::new(t!("wave.set_fade_out")),
                 on,
-                move |this, cx| {
-                    if let Some(at) = this.here(cx) {
-                        this.change(
-                            |times| {
-                                times.fade_out = round_ms((end_of(times, duration) - at).max(0.0));
-                                times.end_fade = true;
-                            },
-                            cx,
-                        );
-                    }
-                },
+                |this, cx| this.put_here(Handle::FadeOut, cx),
                 cx,
             ));
             actions.push(self.action(

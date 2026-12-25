@@ -16,8 +16,8 @@ mod watch;
 
 pub use capture::{
     Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels, DirectSound,
-    InputDevice, InputDeviceInfo, ProgramInfo, ProgramOutput, RouteId, list_input_devices, list_programs,
-    release_programs,
+    InputDevice, InputDeviceInfo, ProgramInfo, ProgramOutput, RouteId, is_same_program, list_input_devices,
+    list_programs, release_programs,
 };
 pub use devices::{
     DEFAULT_DEVICE, DefaultConfig, DeviceInfo, SILENT_DEVICE, default_host_name, host_names, list_devices,

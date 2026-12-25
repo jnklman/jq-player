@@ -617,7 +617,7 @@ impl Render for Timeline {
             spans: &spans,
             resolved: &resolved,
             file_duration,
-            end: times.end.unwrap_or(duration).min(duration),
+            end: times.end_in(duration),
             locked: shown.locked,
             pps,
             content: f64::from(self.content_width()),

@@ -54,7 +54,7 @@ use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PWSTR, Ref, implement
 
 use super::direct::{DirectSound, Found, ProgramOutput, direct_sound};
 use super::processes::{Process, Processes, Session};
-use super::{Feed, ProgramInfo, System, is_same};
+use super::{Feed, ProgramInfo, System, is_same_program};
 use crate::{AudioError, com, realtime};
 
 /// The first Windows that captures single programs (10, version 2004).
@@ -643,7 +643,7 @@ impl System for Windows {
         let is_other = path
             .as_deref()
             .and_then(|path| path.file_name())
-            .is_some_and(|file| !is_same(&file.to_string_lossy(), name));
+            .is_some_and(|file| !is_same_program(&file.to_string_lossy(), name));
         let held = Held { handle, path };
         (!is_other && !self.has_ended(&held)).then_some(held)
     }

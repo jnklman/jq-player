@@ -3,6 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, TestSupportExt, Window, div, px, rgb};
+use jq_show::paths::file_name;
 use jq_show::{CueKind, PlaylistCue, PlaylistItem, Shuffle};
 
 use super::edit::{CueEdit, Shared, patch};
@@ -137,7 +138,7 @@ fn items_group(
             let number = i + 1;
             let missing = info.and_then(|info| info.missing_items.get(i).copied()).unwrap_or(false);
             let timing = info.and_then(|info| info.item_timing.get(i).cloned()).unwrap_or_default();
-            let name = item.file.rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+            let name = file_name(&item.file).to_owned();
             let mark = if missing {
                 div()
                     .id(ElementId::NamedInteger("item-missing".into(), i as u64))

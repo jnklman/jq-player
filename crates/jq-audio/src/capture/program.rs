@@ -47,8 +47,7 @@ use crate::AudioError;
 pub(crate) const OWN_NODES: &str = "jq-player-input-";
 
 /// Whether two names are of the same executable.
-#[cfg(any(windows, target_os = "linux", test))]
-fn is_same(name: &str, other: &str) -> bool {
+pub fn is_same_program(name: &str, other: &str) -> bool {
     name.trim().to_lowercase() == other.trim().to_lowercase()
 }
 

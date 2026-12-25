@@ -1,7 +1,7 @@
 //! What an input can be patched to on this computer, from the devices and programs that are listed: the choices of the tab's
 //! selects and what choosing one makes of the patch.
 
-use jq_audio::{InputDeviceInfo, ProgramInfo};
+use jq_audio::{InputDeviceInfo, ProgramInfo, is_same_program};
 use jq_core::{InputPatch, InputPatches, InputSource, LocalSettings};
 
 use crate::audio_setup::known_name;
@@ -142,11 +142,6 @@ fn keep(
     {
         choices.push(Choice::new(current.clone(), label).under(heading));
     }
-}
-
-/// Whether two names are of the same executable.
-pub fn is_same_program(name: &str, other: &str) -> bool {
-    name.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
 /// The patch to the program `name`. Whether it is taken over belongs to the program, so it is as in one of `patches`

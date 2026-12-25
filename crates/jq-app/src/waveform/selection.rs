@@ -68,7 +68,7 @@ impl Selection {
     /// The stretch of the time line it covers, for zooming to it; none for a point or a stretch of the file.
     pub fn span(self, times: &Times, length: f64, file_secs: f64) -> Option<(f64, f64)> {
         match self {
-            Self::Cue => Some((times.start, times.end.unwrap_or(length).min(length))),
+            Self::Cue => Some((times.start, times.end_in(length))),
             Self::Section { from, to } => Some((from, to)),
             Self::Part(i) => parts::bounds(&times.parts, i, file_secs),
             Self::Vamp(i) => times.vamps.get(i).map(|vamp| (vamp.start, vamp.end)),

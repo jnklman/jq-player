@@ -14,14 +14,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, SharedString, TestSupportExt, Window, div, px, rgb,
 };
+use jq_audio::is_same_program;
 use jq_backend::session::InputState as LiveInput;
 use jq_core::{InputPatch, InputPatches, InputSource, InputStatus, MeterOf};
 use jq_show::Input;
 
 use self::lists::InputLists;
 use self::patch::{
-    SourceChoice, as_stereo, asio_output, channel_choices, is_asio, is_same_program, set_take_over,
-    source_choices, to_device, to_program, usable,
+    SourceChoice, as_stereo, asio_output, channel_choices, is_asio, set_take_over, source_choices, to_device,
+    to_program, usable,
 };
 use super::SettingsDialog;
 use super::search::{Panel, SettingsTab};

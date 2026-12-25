@@ -25,6 +25,11 @@ pub fn resolve(base: &Path, stored: &str) -> PathBuf {
         .fold(base.to_path_buf(), |acc, s| acc.join(s))
 }
 
+/// The name of the file at `stored`, a stored path or one of any system.
+pub fn file_name(stored: &str) -> &str {
+    stored.rsplit(['/', '\\']).next().unwrap_or_default()
+}
+
 /// `Path::canonicalize` without Windows' verbatim prefix (`\\?\C:\…`
 /// becomes `C:\…`, `\\?\UNC\server\share\…` becomes `\\server\share\…`), so
 /// paths stored in the show (a media folder or file outside it) stay
@@ -421,7 +426,7 @@ pub fn relink(show: &mut Show, media_dir: &Path, search_dir: &Path) -> (Vec<Reli
             if !missing.iter().any(|(c, stored)| *c == id && stored == file) {
                 continue;
             }
-            let name = file.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
+            let name = file_name(file).to_lowercase();
             let Some(found) = by_name.get(&name) else { continue };
             match relativize(media_dir, found) {
                 Some(rel) => {
@@ -654,6 +659,14 @@ pub(crate) mod tests {
         assert_eq!(without_verbatim(r"\\?\C:\Shows\COM1"), None);
         assert_eq!(without_verbatim(r"\\?\C:\Shows\Ende. "), None, "trailing space");
         assert_eq!(without_verbatim(r"\\?\C:\Shows\Console.wav").as_deref(), Some(r"C:\Shows\Console.wav"));
+    }
+
+    #[test]
+    fn the_file_name_is_what_follows_the_last_separator() {
+        for path in ["rain.wav", "fx/rain.wav", r"C:\Shows\media/fx\rain.wav"] {
+            assert_eq!(file_name(path), "rain.wav", "{path}");
+        }
+        assert_eq!(file_name("fx/"), "");
     }
 
     #[test]

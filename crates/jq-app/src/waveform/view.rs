@@ -215,7 +215,7 @@ impl Render for Waveform {
                 .collect();
             (spans, sound_of(&times).resolve(file_duration), colours)
         });
-        let end = times.end.unwrap_or(duration).min(duration);
+        let end = times.end_in(duration);
         let share =
             move |secs: f64| if duration > 0.0 { (secs / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
         let at = |secs: f64| relative(share(secs));

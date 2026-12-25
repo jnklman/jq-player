@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::direct::{DirectSound, ProgramOutput, Stream, direct_sound};
-use super::{OWN_NODES, ProgramInfo, in_order, is_same};
+use super::{OWN_NODES, ProgramInfo, in_order, is_same_program};
 use crate::AudioError;
 
 /// Properties of an object, as PipeWire has them.
@@ -119,7 +119,7 @@ fn title(props: &Props) -> Option<&str> {
 /// The name of the program these properties are of.
 fn program(props: &Props) -> Option<&str> {
     let binary = text(props, "application.process.binary").map(file_name)?;
-    if RUNNERS.iter().any(|runner| is_same(runner, binary)) { title(props) } else { Some(binary) }
+    if RUNNERS.iter().any(|runner| is_same_program(runner, binary)) { title(props) } else { Some(binary) }
 }
 
 impl Graph {
@@ -229,7 +229,7 @@ impl Graph {
 
     fn is_own(&self, node: &Node) -> bool {
         self.client_of(node).and_then(|client| number(client, "pipewire.sec.pid")) == Some(self.own.pid)
-            || self.program_of(node).is_some_and(|name| is_same(name, &self.own.name))
+            || self.program_of(node).is_some_and(|name| is_same_program(name, &self.own.name))
     }
 
     /// What programs play, but this one, each with the name of its program.
@@ -242,7 +242,7 @@ impl Graph {
 
     /// The streams the program `name` plays.
     pub(super) fn streams_of(&self, name: &str) -> BTreeSet<u32> {
-        self.playing().filter(|(_, _, of)| is_same(of, name)).map(|(id, ..)| id).collect()
+        self.playing().filter(|(_, _, of)| is_same_program(of, name)).map(|(id, ..)| id).collect()
     }
 
     /// Where the program `name` is heard past its capture: on the outputs its streams are linked to. The nodes that
@@ -285,18 +285,19 @@ impl Graph {
         name: &str,
         processes: impl FnOnce() -> BTreeSet<String>,
     ) -> Result<Option<String>, AudioError> {
-        if is_same(name, &self.own.name) {
+        if is_same_program(name, &self.own.name) {
             return Err(AudioError::ProgramOwn);
         }
-        let of_stream = self.playing().find(|(_, _, of)| is_same(of, name));
+        let of_stream = self.playing().find(|(_, _, of)| is_same_program(of, name));
         if let Some((_, node, of)) = of_stream {
             return Ok(Some(self.title_of(node).unwrap_or(of).to_owned()));
         }
-        let of_client = self.clients.values().find(|c| program(c).is_some_and(|of| is_same(of, name)));
+        let of_client =
+            self.clients.values().find(|c| program(c).is_some_and(|of| is_same_program(of, name)));
         if let Some(client) = of_client {
             return Ok(Some(title(client).unwrap_or(name).to_owned()));
         }
-        Ok(processes().into_iter().find(|process| is_same(process, name)))
+        Ok(processes().into_iter().find(|process| is_same_program(process, name)))
     }
 
     fn title_of<'a>(&'a self, node: &'a Node) -> Option<&'a str> {

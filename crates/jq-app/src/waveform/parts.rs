@@ -87,7 +87,7 @@ pub fn cut_out(sound: &mut SoundCue, from: f64, to: f64, file_secs: f64) -> (Ran
         (from.max(0.0), to.min(sound.cue_length(file_secs)), 0.0)
     } else {
         let start = sound.start.max(0.0);
-        (from.max(start), to.min(sound.end.unwrap_or(file_secs).min(file_secs)), start)
+        (from.max(start), to.min(sound.end_secs(file_secs)), start)
     };
     if to - from < MIN_PART {
         return (0..0, Remap::identity());

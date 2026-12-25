@@ -32,6 +32,7 @@ use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 use jq_core::Action;
 use jq_show::parts::moved_position_cues;
+use jq_show::paths::file_name;
 use jq_show::{Cue, CueId, CueKind, Material, Remap, SoundCue, Vamp, round_ms};
 
 use super::edit::{Draft, edit_footer_status, leave, send_edit};
@@ -46,7 +47,7 @@ use crate::waveform::parts::{self as part_edit, bounds, part_at};
 use crate::waveform::peaks::{Peaks, audible_range};
 use crate::waveform::selection::Selection;
 use crate::waveform::timeline::{SectionAction, Shown, Timeline, TimelineEvent};
-use crate::waveform::{Edge, Times, trim_times};
+use crate::waveform::{Edge, Handle, Times, drag_handle, trim_times};
 use crate::widgets::{
     DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, closer, commit_typing,
     destructive, dialog_body_filled, dialog_box, dialog_header_with, field, filled, ghost, hint, icon,
@@ -98,21 +99,6 @@ fn subject(cue: &Cue, item: Option<usize>) -> Option<SoundCue> {
         (CueKind::Playlist(playlist), Some(index)) => playlist.item(index),
         _ => None,
     }
-}
-
-/// Where a sound with `times` ends: its end, at most the file's (of `duration` seconds).
-fn end_of(times: &Times, duration: f64) -> f64 {
-    times.end.unwrap_or(duration).min(duration)
-}
-
-/// Puts the start at `at`, before the end (of a file of `duration` seconds).
-fn start_at(times: &mut Times, at: f64, duration: f64) {
-    times.start = at.min(end_of(times, duration) - 0.01);
-}
-
-/// Puts the end at `at`, after the start.
-fn end_at(times: &mut Times, at: f64) {
-    times.end = Some(at.max(times.start + 0.01));
 }
 
 /// Whether the waveform dialog can show `cue`: a sound cue whose file is there.
@@ -634,7 +620,7 @@ impl WaveformDialog {
 
     /// Where the sound ends: its end, else the file's.
     fn end(&self, cx: &App) -> f64 {
-        end_of(&self.shown(cx), self.timeline.read(cx).duration(cx))
+        self.shown(cx).end_in(self.timeline.read(cx).duration(cx))
     }
 
     /// A click handler running `f` once what a field still holds is in the draft, which would otherwise follow later
@@ -802,6 +788,20 @@ impl WaveformDialog {
         self.saving = true;
         let op = EditOp::UpdateCue { cue: Box::new(cue) };
         send_edit(&self.store, op, |this: &mut Self| this.saving = false, cx);
+    }
+
+    /// Puts `handle` where the cursor is (or the preview, while it plays), as dragging it there does; a fade-out put
+    /// there is on.
+    fn put_here(&mut self, handle: Handle, cx: &mut Context<Self>) {
+        let Some(at) = self.here(cx) else { return };
+        let duration = self.timeline.read(cx).duration(cx);
+        self.change(
+            |times| {
+                drag_handle(times, handle, at, duration);
+                times.end_fade |= handle == Handle::FadeOut;
+            },
+            cx,
+        );
     }
 
     /// A button of the cards under the timeline, `run` on a click; what a field still holds goes into the draft first.
@@ -978,7 +978,7 @@ impl DialogView for WaveformDialog {
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| t!("group.untitled"));
         let item = self.item.as_ref().map(|(index, file)| {
-            let name = file.rsplit(['/', '\\']).next().unwrap_or_default();
+            let name = file_name(file);
             format!(" · {}", t!("overrides.item", number = index + 1, file = name))
         });
         format!("{} · {title}{}", t!("wave.title", number = number), item.unwrap_or_default()).into()
@@ -1023,8 +1023,6 @@ impl DialogView for WaveformDialog {
     }
 
     fn player(&mut self, key: PlayerKey, _: &mut Window, cx: &mut Context<Self>) {
-        let duration = self.timeline.read(cx).duration(cx);
-        let here = self.here(cx);
         match key {
             PlayerKey::Play => {
                 if self.preview_set(cx) {
@@ -1032,16 +1030,8 @@ impl DialogView for WaveformDialog {
                 }
             }
             PlayerKey::Mark => self.mark_here(cx),
-            PlayerKey::Start | PlayerKey::End => {
-                let Some(at) = here else { return };
-                self.change(
-                    |times| match key {
-                        PlayerKey::Start => start_at(times, at, duration),
-                        _ => end_at(times, at),
-                    },
-                    cx,
-                );
-            }
+            PlayerKey::Start => self.put_here(Handle::Start, cx),
+            PlayerKey::End => self.put_here(Handle::End, cx),
             PlayerKey::Split => self.split_here(cx),
             PlayerKey::Vamp => self.make_vamp(cx),
             PlayerKey::Remove => self.remove_selected(cx),
