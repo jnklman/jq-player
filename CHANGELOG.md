@@ -40,6 +40,7 @@ different in the app, not how the code changed). The Release workflow turns
 - In the command line `output` is now `bus` (`cue 1 set bus "Main"`, `targets bus "Main"`, `others-scope bus`), and
   `settings outputs open` is `settings busses open`; `settings output-routing open` opens the matrix. Lines noted down
   with the old words no longer work.
+- The curves `s` and `db-s` of the command line are now typed as `s-curve` and `db s-curve`.
 - A cue on channels the audio device does not have no longer fails: it plays on silently, and a warning names it. The same
   warning comes for a cue whose busses are all muted or silent.
 - A cue on a bus that the show does not have plays on the main bus, no longer on channels 1/2.

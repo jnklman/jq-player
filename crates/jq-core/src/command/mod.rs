@@ -603,7 +603,7 @@ impl Command {
             return Ok(plan);
         }
         if form.sounding {
-            let sounds = |id: &CueId| show.cue(*id).is_some_and(|cue| sounds(cue, show));
+            let sounds = |id: &CueId| show.cue(*id).is_some_and(Cue::accepts_control_changes);
             (plan.cues, plan.silent) = plan.cues.into_iter().partition(sounds);
             if plan.cues.is_empty() {
                 return Err(Problem::NoLevel);
@@ -653,12 +653,6 @@ impl Command {
         plan.edit = Some(edit);
         Ok(plan)
     }
-}
-
-/// Whether `cue` sounds, or something in it.
-fn sounds(cue: &Cue, show: &Show) -> bool {
-    let itself = |cue: &Cue| cue.is_sounding() && !matches!(cue.kind, CueKind::Group(_));
-    itself(cue) || cue.descendants().into_iter().filter_map(|id| show.cue(id)).any(itself)
 }
 
 /// Whether `cue` plays files, or something in it: what has a position, loops and a speed. A live cue has not.

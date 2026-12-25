@@ -1,6 +1,6 @@
 //! How the values of properties are typed: each kind ([`Kind`]) one way everywhere.
 
-use jq_show::{FadeDomain, FadeShape, Material, SILENCE_DB};
+use jq_show::{FadeShape, Material, SILENCE_DB};
 
 use super::complete::quoted;
 use super::parse::{Read, Reader, Typed, Want};
@@ -309,16 +309,6 @@ impl Reader<'_> {
 
     /// `db ease-in`; either alone will do. Or the name of a library's curve.
     fn curve(&mut self, field: Field) -> Read<Given> {
-        // As they were called when these two were one word.
-        let old = match self.plain().map(str::to_lowercase).as_deref() {
-            Some("s") => Some((None, FadeShape::SCurve)),
-            Some("db-s" | "dbs") => Some((Some(FadeDomain::Decibel), FadeShape::SCurve)),
-            _ => None,
-        };
-        if let Some((domain, shape)) = old {
-            self.at += 1;
-            return Ok(Given::Curve { domain, shape, preset: None });
-        }
         let domain = DOMAINS.iter().find(|(word, _)| self.choice(field, word)).map(|(_, domain)| *domain);
         let both = both_ways(field);
         let mut shapes = SHAPES.iter().filter(|(_, shape)| both || *shape != FadeShape::SlowTop);

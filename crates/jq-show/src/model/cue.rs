@@ -309,8 +309,9 @@ impl Cue {
         matches!(&self.kind, CueKind::Sound(sound) if sound.is_placeholder())
     }
 
-    /// Whether a control cue can act on it: a sound, live or playlist cue, a group with one inside.
-    pub(crate) fn accepts_control_changes(&self) -> bool {
+    /// Whether something in it can sound, which a control cue can act on: a sound, live or playlist cue, a group with
+    /// one inside.
+    pub fn accepts_control_changes(&self) -> bool {
         match &self.kind {
             CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) => true,
             CueKind::Group(group) => group.cues.iter().any(Cue::accepts_control_changes),
