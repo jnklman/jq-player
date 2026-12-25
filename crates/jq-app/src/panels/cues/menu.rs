@@ -9,7 +9,7 @@ use gpui_kit::{App, ClipboardItem, Entity};
 use jq_core::CueName;
 use jq_show::{Cue, CueId, CueKind};
 
-use super::entries::{self, ctrl, paste_here, run};
+use super::entries::{self, ctrl, paste_by, run};
 use super::toolbar::{add_groups, duplicate_linked, link_selection, unlink};
 use crate::assets::Icon;
 use crate::commands;
@@ -50,13 +50,14 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
         .accessibility_label(t!("cuelist.title"))
         .min_width(space(72.0))
         .buttons(vec![
-            entries::copy(has_selection).on_click(run(store, commands::copy)),
-            entries::cut(has_selection).on_click(run(store, |store, cx| commands::remove(store, true, cx))),
-            paste_here(store, cx),
+            entries::copy(has_selection).on_click(run(store, commands::copy_cues)),
+            entries::cut(has_selection)
+                .on_click(run(store, |store, cx| commands::remove_cues(store, true, cx))),
+            paste_by(store, |store, cx| commands::paste_cues(store, false, cx), cx),
             entries::duplicate(has_selection, ctrl("D"))
-                .on_click(run(store, |store, cx| commands::duplicate(store, false, cx))),
+                .on_click(run(store, |store, cx| commands::duplicate_cues(store, false, cx))),
             entries::delete(has_selection)
-                .on_click(run(store, |store, cx| commands::remove(store, false, cx))),
+                .on_click(run(store, |store, cx| commands::remove_cues(store, false, cx))),
         ])
         .separator();
     let items = single.map(|cue| type_items(store, cue, cx)).unwrap_or_default();
@@ -112,7 +113,7 @@ pub fn list_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let has_cues = store.read(cx).show.as_ref().is_some_and(|show| !show.cues().is_empty());
     menu.accessibility_label(t!("cuelist.title"))
         .submenu_of(MenuItem::new(t!("cuemenu.add")).icon(Icon::Plus), add_submenu(store, Side::Below, cx))
-        .item(paste_here(store, cx))
+        .item(paste_by(store, |store, cx| commands::paste_cues(store, false, cx), cx))
         .separator()
         .item(
             MenuItem::new(t!("cuemenu.select_all"))

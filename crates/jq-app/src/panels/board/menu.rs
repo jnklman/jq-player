@@ -8,7 +8,7 @@ use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Place};
 use crate::i18n::t;
-use crate::panels::cues::entries::{self, ctrl, paste_here, run};
+use crate::panels::cues::entries::{self, ctrl, paste_by, run};
 use crate::panels::cues::menu::type_items;
 use crate::panels::cues::toolbar::add_groups_at;
 use crate::store::Store;
@@ -40,7 +40,7 @@ fn cell_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     )
     .submenu_of(action_trigger(), action_entries(store, at, cx))
     .separator()
-    .item(paste_here(store, cx))
+    .item(paste_by(store, |store, cx| board::paste(store, false, cx), cx))
 }
 
 /// What a button at `at` can hold, under the add menu's headings.
@@ -92,12 +92,12 @@ fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     };
     let (id, on) = (button.id, page.id);
     let mut menu = menu.min_width(space(72.0)).buttons(vec![
-        entries::copy(button.cue_id().is_some()).on_click(run(store, commands::copy)),
-        entries::cut(board::can_cut(now)).on_click(run(store, |store, cx| commands::remove(store, true, cx))),
-        paste_here(store, cx),
+        entries::copy(button.cue_id().is_some()).on_click(run(store, board::copy)),
+        entries::cut(board::can_cut(now)).on_click(run(store, |store, cx| board::remove(store, true, cx))),
+        paste_by(store, |store, cx| board::paste(store, false, cx), cx),
         entries::duplicate(true, ctrl("D"))
             .on_click(run(store, |store, cx| board::duplicate(store, false, cx))),
-        entries::delete(true).on_click(run(store, |store, cx| commands::remove(store, false, cx))),
+        entries::delete(true).on_click(run(store, |store, cx| board::remove(store, false, cx))),
     ]);
     match &button.content {
         ButtonContent::Cue(cue) => {

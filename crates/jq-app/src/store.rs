@@ -142,12 +142,32 @@ pub enum StoreEvent {
     CloseFind,
     /// The Menu key: the cue list, or the soundboard where something of it is selected, opens its context menu there.
     CueMenu,
+    /// A key that presses a focused button went up, wherever the focus is by now: a soundboard button it holds is let go.
+    ClickKeyUp(ClickKey),
     /// Open this dialog (the main view does, on the window's dialog host).
     OpenDialog(DialogKind),
     /// A question waits in [`Store::asked`] (the main view puts it on its dialog host).
     Ask,
     /// The open show was closed or another opened in its place: what belongs to the old one closes.
     ShowReplaced,
+}
+
+/// A key that presses the focused button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickKey {
+    Enter,
+    Space,
+}
+
+impl ClickKey {
+    /// The one GPUI calls `key`.
+    pub fn of(key: &str) -> Option<Self> {
+        match key {
+            "enter" => Some(Self::Enter),
+            "space" => Some(Self::Space),
+            _ => None,
+        }
+    }
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -803,10 +823,10 @@ impl Store {
         if self.open_groups.len() != before {
             self.open_revision += 1;
         }
-        if selection_follows(self.selection_mode()) && !following {
-            self.selection.select(self.state.playhead, SelectionMode::Separate, None);
-        }
         let revision = show.revision;
+        if !following {
+            self.follow_playhead();
+        }
         let (due, waiting): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.after_edit).into_iter().partition(|(wanted, _)| *wanted <= revision);
         self.after_edit = waiting;
@@ -1018,6 +1038,14 @@ impl Store {
             .detach();
     }
 
+    /// Selects the playhead's cue (none at the end of the list) where the selection follows it; not while the
+    /// soundboard has the selection.
+    pub(crate) fn follow_playhead(&mut self) {
+        if self.board.is_none() && selection_follows(self.selection_mode()) {
+            self.selection.select(self.state.playhead, SelectionMode::Separate, None);
+        }
+    }
+
     pub fn receive(&mut self, inbox: Inbox, cx: &mut Context<Self>) {
         let following = selection_follows(self.selection_mode());
         if let Some(show) = inbox.show {
@@ -1032,9 +1060,8 @@ impl Store {
             let playhead = self.state.playhead;
             // The selection follows the playhead: whenever it moves (or the mode is chosen), its cue is selected; past
             // the end, none is.
-            let now_following = selection_follows(self.selection_mode());
-            if now_following && (playhead != before || !following) {
-                self.selection.select(playhead, SelectionMode::Separate, None);
+            if playhead != before || !following {
+                self.follow_playhead();
             }
         }
         if let Some(remote) = inbox.remote {

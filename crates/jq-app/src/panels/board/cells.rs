@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, MouseButton, ScrollHandle,
-    TestSupportExt, TouchPressEvent, Window, canvas, div, point, px, rgb,
+    AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, KeyDownEvent, MouseButton,
+    ScrollHandle, TestSupportExt, TouchPressEvent, Window, canvas, div, point, px, rgb,
 };
 use jq_core::Action;
 use jq_core::press_of;
@@ -14,11 +14,12 @@ use jq_show::{BoardButton, BoardPage, ButtonId, Cell, PageId};
 
 use super::dragging::{Dragged, Dragging, Ghost, cell_size};
 use super::look::{self, ButtonLook, Face, LEAST, Scale};
+use super::presses::Presser;
 use super::{GAP, PAD, Soundboard};
 use crate::assets::Icon;
 use crate::board::{self, Pick};
 use crate::i18n::t;
-use crate::store::Store;
+use crate::store::{ClickKey, Store};
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
     LEDGE, Tip, TipExt, focus_handle, focus_outline, focus_visible, icon, ledge, outline, sunk,
@@ -107,19 +108,34 @@ impl Soundboard {
                     cx.listener(move |this, _, window, cx| {
                         // No focus from a press: the keys stay the window's.
                         window.prevent_default();
-                        this.press(None, id, does, release, cx);
+                        this.press(Presser::Mouse, id, does, release, cx);
                     }),
                 )
                 .on_touch_press(cx.listener(move |this, e: &TouchPressEvent, _, cx| {
-                    this.press(Some(e.id), id, does, release, cx);
+                    this.press(Presser::Finger(e.id), id, does, release, cx);
                 }))
-                // The pointer's press already started it.
+                // An accessibility client's click: the pointer's and the keys' presses already started it.
                 .on_click(move |e, _, cx| {
                     if let ClickEvent::Keyboard(_) = e {
                         store.read(cx).act(does);
                     }
                 });
-            return wrap.child(element).children(focused).into_any_element();
+            return wrap
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                    if this.press_key(e, id, does, release, cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }))
+                // Its release is no click.
+                .capture_key_up(|e, window, _| {
+                    if ClickKey::of(&e.keystroke.key).is_some() {
+                        window.prevent_default();
+                    }
+                })
+                .child(element)
+                .children(focused)
+                .into_any_element();
         }
         let select = |store: Entity<Store>| {
             move |_: &gpui_kit::MouseDownEvent, window: &mut Window, cx: &mut App| {

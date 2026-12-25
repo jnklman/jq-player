@@ -3,7 +3,8 @@
 //! goes through `EditOp::Board`.
 //!
 //! The soundboard and the cue list share one selection as far as the inspector and the keys go: selecting on the one
-//! takes it from the other (the list keeps its own where it follows the playhead).
+//! takes it from the other. Where the list's selection follows the playhead, it does so again once nothing is selected
+//! on the soundboard.
 //!
 //! Cues of the list dragged by their handles onto a cell become buttons there ([`ListDrag`]).
 
@@ -21,7 +22,7 @@ use crate::layout::Placement;
 use crate::model::ShowModel;
 use crate::panels::PanelId;
 use crate::panels::board::page_name;
-use crate::selection::{Selection, selection_follows};
+use crate::selection::Selection;
 use crate::store::{Scroll, Store, StoreEvent};
 
 /// Where new buttons go: this cell and the free ones after it.
@@ -268,13 +269,10 @@ impl Store {
         }
     }
 
-    /// Selects something of the soundboard.
+    /// Selects something of the soundboard, and nothing in the list.
     pub fn pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
         self.board = Some(pick);
-        // Following the playhead, the list's selection is the playhead's.
-        if !selection_follows(self.selection_mode()) {
-            self.selection = Selection::default();
-        }
+        self.selection = Selection::default();
         cx.notify();
     }
 
@@ -300,10 +298,12 @@ impl Store {
             self.board = None;
             return;
         };
-        self.board = self
-            .board
-            .filter(|_| show.mode() == crate::layout::Mode::Edit)
-            .and_then(|pick| settled(pick, old, &show.view.show));
+        let Some(pick) = self.board else { return };
+        self.board =
+            (show.mode() == crate::layout::Mode::Edit).then(|| settled(pick, old, &show.view.show)).flatten();
+        if self.board.is_none() {
+            self.follow_playhead();
+        }
     }
 
     /// Another page was opened (a key, MIDI, OSC, its tab): what is selected on the one before is not any more; a
@@ -315,8 +315,19 @@ impl Store {
                 (Some(Pick::Page(_)), Some(page)) => Some(Pick::Page(page)),
                 _ => None,
             };
+            if self.board.is_none() {
+                self.follow_playhead();
+            }
         }
     }
+}
+
+/// Where the soundboard's add menu and "Paste" put buttons: the selected cell, else the first free one of the open
+/// page.
+pub fn target_cell(store: &Store) -> BoardCell {
+    store
+        .picked_cell()
+        .unwrap_or_else(|| BoardCell { page: store.open_page().map(|page| page.id), cell: Cell::new(0, 0) })
 }
 
 /// Sends an edit of the soundboard; the first button it added is selected.
@@ -366,11 +377,19 @@ pub fn remove(store: &mut Store, cut: bool, cx: &mut Context<Store>) {
     store.edit(op, |_, _| {}, cx);
 }
 
-/// Pastes into the selected cell and the free ones after it; `linked`: as instances of the originals.
+/// Pastes into the [`target_cell`] and the free ones after it; `linked`: as instances of the originals.
 pub fn paste(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
-    if let Some(BoardCell { page, cell }) = store.picked_cell() {
-        let op = Box::new(EditOp::Paste { after: None, linked });
-        edit(store, EditOp::Board(BoardOp::Fill { page, cell, op }), cx);
+    let BoardCell { page, cell } = target_cell(store);
+    let op = Box::new(EditOp::Paste { after: None, linked });
+    edit(store, EditOp::Board(BoardOp::Fill { page, cell, op }), cx);
+}
+
+/// Replaces the selected button's own cue with the clipboard ([`can_cut`]: only that can go onto it); `swap` puts the
+/// cue there.
+pub fn paste_over(store: &mut Store, swap: bool, cx: &mut Context<Store>) {
+    if let Some(cue) = store.picked_button().and_then(|(_, button)| button.own_cue()) {
+        let ids = vec![cue.id];
+        edit(store, EditOp::PasteReplace { ids, swap }, cx);
     }
 }
 
@@ -648,6 +667,32 @@ pub(crate) mod tests {
             store.move_selection(Move::Start, false, cx);
             assert_eq!((store.board, store.target_cue()), (None, Some(listed)));
         });
+    }
+
+    /// With the selection following the playhead, a button still takes it from the list; the playhead moves on without
+    /// it, until nothing is selected on the soundboard.
+    #[gpui_kit::test]
+    fn a_button_takes_a_following_selection(cx: &mut TestAppContext) {
+        let show = board();
+        let (listed, button) = (show.cues[0].id, show.soundboard[0].buttons[0].id);
+        let (store, requests) = store(cx, show.clone());
+        store.update(cx, |store, cx| {
+            store.show.as_mut().unwrap().view.settings.selection_mode = jq_core::SelectionMode::Linked;
+            store.state.playhead = Some(listed);
+            store.follow_playhead();
+            assert_eq!(store.selected(), [listed]);
+            store.pick(Pick::Button(button), cx);
+            store.follow_playhead();
+            assert_eq!((store.selected(), store.board), (Vec::new(), Some(Pick::Button(button))));
+            // The list's toolbar has nothing to act on, but pastes into the list.
+            commands::remove_cues(store, false, cx);
+            commands::copy_cues(store, cx);
+            commands::paste_cues(store, false, cx);
+            store.page_opened(Some(show.soundboard[1].id));
+            assert_eq!((store.selected(), store.board), (vec![listed], None));
+        });
+        let sent = edits(&requests);
+        assert!(sent.len() == 1 && sent[0].starts_with("Paste"), "{sent:?}");
     }
 
     /// Opening another page leaves nothing selected that is out of sight; show mode ends the selection.

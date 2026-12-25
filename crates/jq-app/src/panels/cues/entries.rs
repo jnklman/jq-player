@@ -18,6 +18,7 @@ use crate::store::Store;
 use crate::theme::color;
 use crate::widgets::{
     Layered, Menu, MenuEntries, MenuExt, MenuItem, Tip, TipExt, button_group, grouped, icon, outline,
+    outline_icon,
 };
 
 /// "Ctrl + `key`", as a menu item shows its keys.
@@ -98,6 +99,69 @@ pub fn add_buttons(
     button_group(vec![sound.into_any_element(), volume.into_any_element(), more.into_any_element()])
 }
 
+/// A command of the store without further choices.
+pub type Command = fn(&mut Store, &mut Context<Store>);
+
+/// The clipboard buttons of a toolbar ([`clipboard_buttons`]): what each does, and whether it has something to do.
+pub struct Clipboard {
+    /// The ids of copy, cut, paste, more, duplicate and delete.
+    pub ids: [&'static str; 6],
+    pub copy: (bool, Command),
+    pub cut: (bool, Command),
+    pub paste: Command,
+    pub paste_linked: Command,
+    /// Whether what is selected can be replaced with the clipboard, read when the menu opens.
+    pub can_replace: fn(&Store) -> bool,
+    pub replace: Command,
+    pub swap: Command,
+    pub duplicate: (bool, Command),
+    pub delete: (bool, Command),
+}
+
+/// Copy, cut, paste with a menu of more ways to paste, duplicate and delete as one group.
+pub fn clipboard_buttons(store: &Entity<Store>, buttons: Clipboard, cx: &App) -> Layered {
+    let can_paste = store.read(cx).can_paste();
+    let [copy, cut, paste, more, duplicate, delete] = buttons.ids;
+    let button =
+        |at: usize, id: &'static str, glyph: Icon, label: String, keys: String, (enabled, command)| {
+            let store = store.clone();
+            let command: Command = command;
+            grouped(outline_icon(id, glyph, enabled), at, 6)
+                .accessibility_label(label.clone())
+                .with_tip(Tip::new(label).keys(keys))
+                .on_click(move |_, _, cx| store.update(cx, command))
+                .into_any_element()
+        };
+    let ways = {
+        let store = store.clone();
+        let Clipboard { paste_linked, can_replace, replace, swap, .. } = buttons;
+        grouped(outline_icon(more, Icon::CaretDown, can_paste), 3, 6)
+            .accessibility_label(t!("toolbar.more_paste"))
+            .with_tip(Tip::new(t!("toolbar.more_paste")))
+            .menu(Anchor::TopLeft, move |menu, _, cx| {
+                let over = |label: String, command: Command| {
+                    MenuItem::new(label).disabled(!can_replace(store.read(cx))).on_click(run(&store, command))
+                };
+                menu.accessibility_label(t!("toolbar.more_paste"))
+                    .item(
+                        MenuItem::new(t!("cuemenu.paste_linked"))
+                            .keys(ctrl_shift("V"))
+                            .on_click(run(&store, paste_linked)),
+                    )
+                    .item(over(t!("cuemenu.paste_replace"), replace))
+                    .item(over(t!("cuemenu.paste_swap"), swap))
+            })
+    };
+    button_group(vec![
+        button(0, copy, Icon::Copy, t!("cuemenu.copy"), ctrl("C"), buttons.copy),
+        button(1, cut, Icon::Scissors, t!("cuemenu.cut"), ctrl("X"), buttons.cut),
+        button(2, paste, Icon::Clipboard, t!("cuemenu.paste"), ctrl("V"), (can_paste, buttons.paste)),
+        ways.into_any_element(),
+        button(4, duplicate, Icon::RowsPlusBottom, t!("group.duplicate"), ctrl("D"), buttons.duplicate),
+        button(5, delete, Icon::Trash, t!("common.delete"), t!("key.delete"), buttons.delete),
+    ])
+}
+
 /// A group's caret: shows its cues under it or hides them (`toggle`), a ghost button with the caret pointing right
 /// (closed) or down (open). Its click is the caret's alone, never the row's.
 pub fn group_caret(
@@ -141,9 +205,9 @@ pub fn paste(enabled: bool) -> MenuItem {
     MenuItem::new(t!("cuemenu.paste")).icon(Icon::Clipboard).keys(ctrl("V")).disabled(!enabled)
 }
 
-/// "Paste" where the selection is: after the selected cues, on the soundboard's cell.
-pub fn paste_here(store: &Entity<Store>, cx: &App) -> MenuItem {
-    paste(store.read(cx).can_paste()).on_click(run(store, |store, cx| commands::paste(store, false, cx)))
+/// "Paste" by `command`: into the list, or onto the soundboard.
+pub fn paste_by(store: &Entity<Store>, command: Command, cx: &App) -> MenuItem {
+    paste(store.read(cx).can_paste()).on_click(run(store, command))
 }
 
 /// Saves the cue `id` as a preset of a library.

@@ -1,6 +1,6 @@
 //! The cue list's actions in its title row: in show mode the count of cues and scenes; in edit mode adding, the
-//! clipboard, links, grouping and renumbering. Both end with the "Go to" field and the selection mode. Every button
-//! goes through [`crate::commands`], so it does what its shortcut does. Sound and playlist cues are added from the
+//! clipboard, links, grouping and renumbering, all of the list only (the soundboard has its own). Both end with the "Go to" field and the selection mode. Every button
+//! goes through [`crate::commands`], so it does what its shortcut does in the list. Sound and playlist cues are added from the
 //! system's file picker ([`commands::add_files`]), cues from a cue library in the library dialog
 //! ([`commands::open_library`]).
 
@@ -18,7 +18,7 @@ use jq_core::SelectionMode;
 use jq_core::keys::ControlAction;
 use jq_show::ControlKind;
 
-use super::entries::{self, add_buttons, add_entries, ctrl, ctrl_shift};
+use super::entries::{self, Clipboard, add_buttons, add_entries, clipboard_buttons};
 use crate::assets::Icon;
 use crate::commands::{self, Add, Files, Place};
 use crate::cue::cue_label;
@@ -281,18 +281,13 @@ impl Toolbar {
             return Vec::new();
         };
         let has_selection = !store.selected().is_empty();
-        let can_paste = store.can_paste();
         let grouping = commands::grouping(store);
         let run = |command: fn(&mut Store, &mut Context<Store>)| {
             let store = self.store.clone();
             move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| store.update(cx, command)
         };
-        let square = |id: &'static str, glyph: Icon, label: String, keys: Option<String>, enabled: bool| {
-            let mut tip = Tip::new(label.clone());
-            if let Some(keys) = keys {
-                tip = tip.keys(keys);
-            }
-            outline_icon(id, glyph, enabled).accessibility_label(label).with_tip(tip)
+        let square = |id: &'static str, glyph: Icon, label: String, enabled: bool| {
+            outline_icon(id, glyph, enabled).accessibility_label(label.clone()).with_tip(Tip::new(label))
         };
 
         // Adding.
@@ -310,65 +305,22 @@ impl Toolbar {
             )
         };
 
-        // The clipboard.
-        let paste_more = {
-            let store = self.store.clone();
-            grouped(
-                outline_icon("paste-more", Icon::CaretDown, can_paste)
-                    .accessibility_label(t!("toolbar.more_paste"))
-                    .with_tip(Tip::new(t!("toolbar.more_paste"))),
-                3,
-                6,
-            )
-            .menu(Anchor::TopLeft, move |menu, _, cx| {
-                let has_selection = !store.read(cx).selected().is_empty();
-                let over =
-                    |swap: bool| entries::run(&store, move |store, cx| commands::paste_over(store, swap, cx));
-                let linked = entries::run(&store, |store, cx| commands::paste(store, true, cx));
-                menu.accessibility_label(t!("toolbar.more_paste"))
-                    .item(MenuItem::new(t!("cuemenu.paste_linked")).keys(ctrl_shift("V")).on_click(linked))
-                    .item(
-                        MenuItem::new(t!("cuemenu.paste_replace"))
-                            .disabled(!has_selection)
-                            .on_click(over(false)),
-                    )
-                    .item(
-                        MenuItem::new(t!("cuemenu.paste_swap")).disabled(!has_selection).on_click(over(true)),
-                    )
-            })
-        };
-        let clipboard = button_group(vec![
-            grouped(square("copy", Icon::Copy, t!("cuemenu.copy"), Some(ctrl("C")), has_selection), 0, 6)
-                .on_click(run(commands::copy))
-                .into_any_element(),
-            grouped(square("cut", Icon::Scissors, t!("cuemenu.cut"), Some(ctrl("X")), has_selection), 1, 6)
-                .on_click(run(|store, cx| commands::remove(store, true, cx)))
-                .into_any_element(),
-            grouped(square("paste", Icon::Clipboard, t!("cuemenu.paste"), Some(ctrl("V")), can_paste), 2, 6)
-                .on_click(run(|store, cx| commands::paste(store, false, cx)))
-                .into_any_element(),
-            paste_more.into_any_element(),
-            grouped(
-                square(
-                    "duplicate",
-                    Icon::RowsPlusBottom,
-                    t!("group.duplicate"),
-                    Some(ctrl("D")),
-                    has_selection,
-                ),
-                4,
-                6,
-            )
-            .on_click(run(|store, cx| commands::duplicate(store, false, cx)))
-            .into_any_element(),
-            grouped(
-                square("delete", Icon::Trash, t!("common.delete"), Some(t!("key.delete")), has_selection),
-                5,
-                6,
-            )
-            .on_click(run(|store, cx| commands::remove(store, false, cx)))
-            .into_any_element(),
-        ]);
+        let clipboard = clipboard_buttons(
+            &self.store,
+            Clipboard {
+                ids: ["copy", "cut", "paste", "paste-more", "duplicate", "delete"],
+                copy: (has_selection, commands::copy_cues),
+                cut: (has_selection, |store, cx| commands::remove_cues(store, true, cx)),
+                paste: |store, cx| commands::paste_cues(store, false, cx),
+                paste_linked: |store, cx| commands::paste_cues(store, true, cx),
+                can_replace: |store| !store.selected().is_empty(),
+                replace: |store, cx| commands::paste_over(store, false, cx),
+                swap: |store, cx| commands::paste_over(store, true, cx),
+                duplicate: (has_selection, |store, cx| commands::duplicate_cues(store, false, cx)),
+                delete: (has_selection, |store, cx| commands::remove_cues(store, false, cx)),
+            },
+            cx,
+        );
 
         // Links and groups.
         let link = {
@@ -386,13 +338,12 @@ impl Toolbar {
         let group_icon = if grouping.ungroup { Icon::SelectionSlash } else { Icon::SelectionPlus };
         let linking = button_group(vec![
             link.into_any_element(),
-            grouped(square("group", group_icon, group_label, None, grouping.enabled), 1, 2)
+            grouped(square("group", group_icon, group_label, grouping.enabled), 1, 2)
                 .on_click(run(commands::toggle_group))
                 .into_any_element(),
         ]);
-        let renumber =
-            square("renumber", Icon::ListNumbers, t!("cuemenu.renumber"), None, !show.cues().is_empty())
-                .on_click(run(commands::renumber));
+        let renumber = square("renumber", Icon::ListNumbers, t!("cuemenu.renumber"), !show.cues().is_empty())
+            .on_click(run(commands::renumber));
         vec![
             adding.into_any_element(),
             divider().into_any_element(),
@@ -446,7 +397,7 @@ pub(crate) fn link_selection(store: &Entity<Store>, cx: &App) -> MenuItem {
 /// Duplicates the selected cues, each copy linked to its original.
 pub(crate) fn duplicate_linked(store: &Entity<Store>, cx: &App) -> MenuItem {
     entries::duplicate_linked(commands::can_link(store.read(cx)))
-        .on_click(entries::run(store, |store, cx| commands::duplicate(store, true, cx)))
+        .on_click(entries::run(store, |store, cx| commands::duplicate_cues(store, true, cx)))
 }
 
 /// Unlinks the selected cues.

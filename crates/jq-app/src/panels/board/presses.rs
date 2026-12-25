@@ -1,20 +1,31 @@
-//! The presses on the soundboard's buttons in show mode, one per finger: what they start, and what is released when
-//! they end.
+//! The presses on the soundboard's buttons in show mode, one per finger and key: what they start, and what is released
+//! when they end.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, DispatchPhase, MouseButton, MouseUpEvent, TouchId, TouchPhase, TouchPressEvent, canvas,
+    App, Context, DispatchPhase, KeyDownEvent, MouseButton, MouseUpEvent, TouchId, TouchPhase,
+    TouchPressEvent, canvas,
 };
 use jq_core::Action;
 use jq_show::{ButtonId, CueId};
 
 use super::Soundboard;
+use crate::store::ClickKey;
+
+/// What presses a button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Presser {
+    /// The mouse, which the first finger is too.
+    Mouse,
+    Finger(TouchId),
+    /// On the focused button, until the key goes up ([`StoreEvent::ClickKeyUp`](crate::store::StoreEvent)).
+    Key(ClickKey),
+}
 
 /// A button pressed in show mode.
 #[derive(Clone, Copy)]
 pub(super) struct Pressed {
-    /// The finger that presses it; `None`: the mouse, which the first finger is too.
-    pub(super) finger: Option<TouchId>,
+    pub(super) by: Presser,
     pub(super) button: ButtonId,
     /// The cue to release when the press ends.
     pub(super) release: Option<CueId>,
@@ -25,21 +36,21 @@ impl Soundboard {
     /// says that it is gone, as for a key. `release`: the cue to release when the press ends.
     pub(super) fn press(
         &mut self,
-        finger: Option<TouchId>,
+        by: Presser,
         button: ButtonId,
         does: Action,
         release: Option<CueId>,
         cx: &mut Context<Self>,
     ) {
-        self.let_go(finger, cx);
+        self.let_go(by, cx);
         self.store.read(cx).act(does);
-        self.pressed.push(Pressed { finger, button, release });
+        self.pressed.push(Pressed { by, button, release });
         cx.notify();
     }
 
-    /// The press of `finger` ended. A cue that another finger still holds goes on.
-    fn let_go(&mut self, finger: Option<TouchId>, cx: &mut Context<Self>) {
-        let Some(at) = self.pressed.iter().position(|pressed| pressed.finger == finger) else {
+    /// The press of `by` ended. A cue that another press still holds goes on.
+    pub(super) fn let_go(&mut self, by: Presser, cx: &mut Context<Self>) {
+        let Some(at) = self.pressed.iter().position(|pressed| pressed.by == by) else {
             return;
         };
         let ended = self.pressed.remove(at);
@@ -48,6 +59,25 @@ impl Soundboard {
             self.store.read(cx).act(Action::ReleaseCue(cue));
         }
         cx.notify();
+    }
+
+    /// A key pressed on the focused button `button`: Enter and Space hold it as the mouse does. Whether it was one of
+    /// them.
+    pub(super) fn press_key(
+        &mut self,
+        e: &KeyDownEvent,
+        button: ButtonId,
+        does: Action,
+        release: Option<CueId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = ClickKey::of(&e.keystroke.key).filter(|_| !e.keystroke.modifiers.modified());
+        let Some(by) = key.map(Presser::Key) else { return false };
+        // A held key repeats; it presses once.
+        if !e.is_held && !self.pressed.iter().any(|pressed| pressed.by == by) {
+            self.press(by, button, does, release, cx);
+        }
+        true
     }
 
     /// Every press ended.
@@ -80,14 +110,14 @@ impl Soundboard {
             move |_, _, window, _| {
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                        let _ = this.update(cx, |this, cx| this.let_go(None, cx));
+                        let _ = this.update(cx, |this, cx| this.let_go(Presser::Mouse, cx));
                     }
                 });
                 window.on_mouse_event(move |e: &TouchPressEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture
                         && matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled)
                     {
-                        let _ = fingers.update(cx, |this, cx| this.let_go(Some(e.id), cx));
+                        let _ = fingers.update(cx, |this, cx| this.let_go(Presser::Finger(e.id), cx));
                     }
                 });
             },

@@ -553,7 +553,7 @@ impl WaveformDialog {
         let (from, to) = bounds(&times.parts, part, file)?;
         let mut fields = self.material_fields(item, part, file, locked, window, cx);
         let join = sound_of(times).join_into(part, file).map(|(kind, pass)| (kind, pass.before));
-        fields.extend(self.fade_fields(item, part, join, file, locked, window, cx));
+        fields.extend(self.fade_fields(item, part, join, locked, window, cx));
         let text = match join.map(|(kind, _)| kind) {
             _ if part == 0 => t!("wave.join_first"),
             Some(Join::Same) => t!("wave.join_same"),
@@ -801,7 +801,6 @@ impl WaveformDialog {
         item: jq_show::Part,
         part: usize,
         join: Option<(Join, f64)>,
-        file: f64,
         locked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -809,6 +808,7 @@ impl WaveformDialog {
         let Some((kind, before_split)) = join.filter(|(kind, _)| *kind != Join::Same) else {
             return Vec::new();
         };
+        let file = self.file_secs(cx);
         let (default, label) = match kind {
             Join::Level => (DEFAULT_LEVEL_FADE, t!("wave.level_fade_ms")),
             _ => (MIN_FADE, t!("wave.crossfade_ms")),

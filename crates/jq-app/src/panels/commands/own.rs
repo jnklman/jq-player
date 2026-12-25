@@ -20,8 +20,6 @@ pub fn run(ui: Ui, cues: &[CueId], store: &Entity<Store>, window: &mut Window, c
     match ui {
         Ui::Select => store.update(cx, |store, cx| commands::select_cues(store, cues, cx)),
         Ui::SelectAll => store.update(cx, |store, cx| {
-            // Not from the soundboard, which has the selection then.
-            store.select(None, cx);
             commands::select_every_cue(store, cx);
         }),
         Ui::SelectNone => store.update(cx, |store, cx| store.select(None, cx)),

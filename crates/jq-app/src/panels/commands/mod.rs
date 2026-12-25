@@ -287,6 +287,8 @@ impl CommandLine {
             _ => (None, Before::default()),
         };
         let store = self.store.read(cx);
+        let mut select =
+            plan.as_ref().and_then(|plan| commands::selection_after(store, plan.edit.as_ref()?, &plan.cues));
         let answer = match plan {
             Some(plan) if matches!(plan.edit, Some(Edit::Help(_))) => {
                 self.log(
@@ -328,6 +330,11 @@ impl CommandLine {
                                 commands::select_cues(store, &added, cx);
                             };
                             this.store.update(cx, |store, cx| store.when_shown(revision, select, cx));
+                        } else if let Some(select) = select.take() {
+                            let shown = |store: &mut Store, cx: &mut Context<Store>| {
+                                store.when_shown(done.revision, select, cx);
+                            };
+                            this.store.update(cx, shown);
                         }
                         this.log(Entry { line: line.trim().to_owned(), done, before }, cx);
                         this.scroll[0].scroll_to_bottom();

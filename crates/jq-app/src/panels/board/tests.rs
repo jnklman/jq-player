@@ -12,6 +12,7 @@ use jq_show::{BoardButton, CueId, Show};
 use super::dragging::{cell_at, with_moved};
 use super::*;
 use crate::board::tests::{board, edits, store as store_of};
+use crate::store::ClickKey;
 
 fn panel(
     cx: &mut TestAppContext,
@@ -243,6 +244,76 @@ fn several_fingers_press_several_buttons(cx: &mut TestAppContext) {
     send(cx, finger(6, TouchPhase::Started, b));
     window.update(cx, |board, _, cx| board.let_all_go(cx)).unwrap();
     assert_eq!(actions(&requests), [Action::ReleaseCue(cue), Action::ReleaseCue(other)]);
+}
+
+/// Enter and Space hold the focused button as the mouse does: its cue starts as the key goes down, a held key repeats
+/// nothing, and a cue with a release trigger is released as it goes up.
+#[gpui_kit::test]
+fn a_key_holds_the_focused_button(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestEventExt;
+    let mut show = board();
+    let cue = own_cue(&mut show);
+    cue.release_trigger = true;
+    let cue = cue.id;
+    let (window, store, requests) = panel(cx, show, true);
+    for (name, key) in [("enter", ClickKey::Enter), ("space", ClickKey::Space)] {
+        cx.update_window(window.into(), |_, window, cx| {
+            // The tabs come first.
+            let focused = |window: &Window| window.find(("board-button", 0usize)).focused() == Some(true);
+            for _ in 0..12 {
+                if focused(window) {
+                    break;
+                }
+                window.focus_next(cx);
+                window.render_frame(cx);
+            }
+            assert!(focused(window));
+            window.key_down(name, false, cx);
+            window.key_down(name, true, cx);
+        })
+        .unwrap();
+        assert_eq!(actions(&requests), [Action::StartCue(cue)], "{name}");
+        // The window tells of the key's release wherever the focus is.
+        cx.update_window(window.into(), |_, window, cx| window.key_up(name, cx)).unwrap();
+        store.update(cx, |_, cx| cx.emit(StoreEvent::ClickKeyUp(key)));
+        cx.run_until_parked();
+        assert_eq!(actions(&requests), [Action::ReleaseCue(cue)], "{name} is no click as well");
+    }
+}
+
+/// The edit mode's toolbar acts on the selected button, whatever the list's would do.
+#[gpui_kit::test]
+fn the_toolbar_acts_on_the_button(cx: &mut TestAppContext) {
+    let mut show = board();
+    let own = own_cue(&mut show).id;
+    let buttons: Vec<_> = show.soundboard[0].buttons.iter().map(|button| button.id).collect();
+    let (window, store, requests) = panel(cx, show, false);
+    store.update(cx, |store, _| store.show.as_mut().unwrap().view.can_paste = true);
+    let press_all = |cx: &mut TestAppContext| {
+        for id in ["board-copy", "board-cut", "board-paste", "board-duplicate", "board-delete"] {
+            crate::testing::click(window, id, cx);
+        }
+        edits(&requests).iter().map(|op| op.split([' ', '{']).next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(press_all(cx), ["Board(Fill"], "nothing selected: pasted into the first free cell");
+    store.update(cx, |store, cx| store.pick(Pick::Button(buttons[0]), cx));
+    let all = ["Copy", "Cut", "Board(Fill", "Duplicate", "Board(DeleteButtons"];
+    assert_eq!(press_all(cx), all);
+    store.update(cx, |store, cx| store.pick(Pick::Button(buttons[1]), cx));
+    assert_eq!(
+        press_all(cx),
+        ["Copy", "Board(Fill", "Board(AddLinks", "Board(DeleteButtons"],
+        "a link is not cut"
+    );
+    store.update(cx, |store, cx| {
+        store.pick(Pick::Button(buttons[0]), cx);
+        board::paste_over(store, true, cx);
+    });
+    let sent = edits(&requests);
+    assert!(
+        sent.len() == 1 && sent[0].contains("PasteReplace") && sent[0].contains(&format!("{own:?}")),
+        "{sent:?}"
+    );
 }
 
 /// Show mode: a button whose cue was deleted goes down and up again like any other; the show thread says

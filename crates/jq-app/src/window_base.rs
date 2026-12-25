@@ -29,7 +29,7 @@ use crate::notices::Notices;
 use crate::panels::PanelId;
 use crate::panels::commands::{BLANK, COMMAND_LINE};
 use crate::panels::cues::find::FIND_CUE;
-use crate::store::{Store, StoreEvent};
+use crate::store::{ClickKey, Store, StoreEvent};
 use crate::widgets::{self, DialogHost};
 use crate::workspace;
 
@@ -275,6 +275,8 @@ impl WindowBase {
             Key::Cut => commands::remove(store, true, cx),
             Key::Paste(linked) => commands::paste(store, linked, cx),
             Key::Duplicate(linked) => commands::duplicate(store, linked, cx),
+            // Not while the soundboard has the selection, which holds one button.
+            Key::SelectAll if store.board.is_some() => {}
             Key::SelectAll => commands::select_every_cue(store, cx),
             Key::Undo => commands::undo(store, false, cx),
             Key::Redo => commands::undo(store, true, cx),
@@ -322,7 +324,10 @@ impl WindowBase {
 
     /// A key went up: the cues its press started with a release trigger are released, whatever happened to the
     /// modifiers meanwhile. Capture phase, so nothing focused keeps it.
-    pub fn on_key_up(&self, store: &Entity<Store>, e: &KeyUpEvent, cx: &gpui_kit::App) {
+    pub fn on_key_up(&self, store: &Entity<Store>, e: &KeyUpEvent, cx: &mut gpui_kit::App) {
+        if let Some(key) = ClickKey::of(&e.keystroke.key) {
+            store.update(cx, |_, cx| cx.emit(StoreEvent::ClickKeyUp(key)));
+        }
         let cues = self.held.borrow_mut().remove(&Press::of(&e.keystroke).id());
         if let Some(cues) = cues {
             release(store, cues, cx);

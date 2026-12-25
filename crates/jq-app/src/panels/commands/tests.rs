@@ -286,6 +286,45 @@ fn a_line_under_way_holds_nothing_up(cx: &mut TestAppContext) {
     store.read_with(cx, |store, _| assert_eq!(store.notices.shown().len(), 1));
 }
 
+/// Deleting the selected cue selects the one in its place, as the key does; deleting another leaves the selection.
+#[gpui_kit::test]
+fn the_cue_after_a_deleted_one_is_selected(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    let cues: Vec<Cue> = store.update(cx, |store, _| {
+        let show = &mut store.show.as_mut().unwrap().view.show;
+        show.cues.push(cue("3", "Wind", CueKind::Wait(WaitCue { duration: 1.0 })));
+        show.cues.push(cue("4", "End", CueKind::Wait(WaitCue { duration: 1.0 })));
+        show.cues.clone()
+    });
+    let mut deleting = |line: &str, selected: usize, gone: &[usize]| {
+        store.update(cx, |store, cx| {
+            let mut view = store.show.as_ref().unwrap().view.clone();
+            view.show.cues.clone_from(&cues);
+            store.show = Some(ShowModel::new(view));
+            store.select(Some(cues[selected].id), cx);
+        });
+        while requests.try_recv().is_ok() {}
+        press(window, line, &["enter"], cx);
+        let Ok(Request::Command(command, _, reply)) = requests.try_recv() else { panic!("a command") };
+        let plan =
+            store.read_with(cx, |store, _| with_scene(store, |_, _, scene| command.check(scene)).unwrap());
+        store.update(cx, |store, cx| {
+            let mut view = store.show.as_ref().unwrap().view.clone();
+            let ids: Vec<CueId> = gone.iter().map(|&i| cues[i].id).collect();
+            view.show.cues.retain(|cue| !ids.contains(&cue.id));
+            store.set_show(Some(ShowModel::new(view)), cx);
+        });
+        reply.send(Ok(plan.map(|plan| Done { plan, ..Done::default() }))).unwrap();
+        cx.run_until_parked();
+        let now = store.read_with(cx, |store, _| store.selected());
+        now.iter().filter_map(|id| cues.iter().position(|cue| cue.id == *id)).collect::<Vec<_>>()
+    };
+    assert_eq!(deleting("cue 2 delete", 1, &[1]), [2]);
+    assert_eq!(deleting("cue 1 thru 3 delete", 1, &[0, 1, 2]), [3], "what is left in its place");
+    assert_eq!(deleting("cue 4 delete", 3, &[3]), [2], "else the last");
+    assert_eq!(deleting("cue 1 delete", 2, &[0]), [2], "another one: as it was");
+}
+
 /// Copies are selected once they are shown, as after the keys.
 #[gpui_kit::test]
 fn copies_are_selected(cx: &mut TestAppContext) {

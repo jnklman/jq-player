@@ -1,11 +1,11 @@
 //! The soundboard: the show's buttons on a grid, on pages. The tabs of the pages are above the grid, "Fade board" in the
-//! title row.
+//! title row, in edit mode after a toolbar of its own (add, clipboard).
 //!
 //! - Show mode: a press starts the button's cue or does its action at once, not on release (the GO lockout does not apply); a cue with a
 //!   release trigger is released when the press ends, wherever the pointer is then. A finger presses like the mouse;
 //!   where the grid scrolls, it presses when it has rested for a moment or lifts, and scrolls when it moves before.
 //!   Several fingers press and hold several buttons, each by itself, and reach the tabs and the title row's buttons
-//!   meanwhile. The tabs open their page.
+//!   meanwhile. Enter and Space hold the focused button in the same way. The tabs open their page.
 //! - Edit mode: a press selects a button or an empty cell, a tab its page, and the inspector shows it; the selected
 //!   button has a play button. A button is dragged by its grip to another cell (swapping with what is there) or onto a
 //!   tab (the first free cell of that page): a copy of it follows the pointer, and the grid shows it faded where it
@@ -29,17 +29,18 @@ use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, Bounds, Context, Entity, FontWeight, Pixels, Point, ScrollHandle, Subscription, Window,
-    WindowId, div, point, px,
+    Anchor, AnyElement, App, Bounds, Context, Entity, FontWeight, Pixels, Point, ScrollHandle, Subscription,
+    Window, WindowId, div, point, px,
 };
 use jq_core::Action;
 use jq_show::{BoardPage, ButtonId, Cell, PageId};
 
 use self::dragging::{Dragging, cell_size};
 use self::look::ButtonLook;
-use self::presses::Pressed;
+use self::presses::{Pressed, Presser};
 use super::PanelId;
 use super::cues::drag::{self, FileDrop};
+use super::cues::entries::{Clipboard, clipboard_buttons};
 use super::cues::status::is_running;
 use super::frame::{PanelFrame, inner_corner};
 use crate::assets::Icon;
@@ -68,7 +69,7 @@ pub struct Soundboard {
     /// The page whose tab was last scrolled into view.
     scrolled_tab: Option<PageId>,
     bar: HoverBar,
-    /// One per finger.
+    /// One per finger and key.
     pressed: Vec<Pressed>,
     /// A button being dragged (edit mode).
     dragging: Option<Dragging>,
@@ -96,11 +97,13 @@ impl Soundboard {
         let list_drag = board::list_drag(cx);
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
-            cx.subscribe(&store, |this, store, event, cx| {
-                if *event == StoreEvent::CueMenu && store.read(cx).board.is_some() {
+            cx.subscribe(&store, |this, store, event, cx| match *event {
+                StoreEvent::CueMenu if store.read(cx).board.is_some() => {
                     this.menu_key = true;
                     cx.notify();
                 }
+                StoreEvent::ClickKeyUp(key) => this.let_go(Presser::Key(key), cx),
+                _ => {}
             }),
             // The window lost the focus: nothing may tell when the press ends.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -156,7 +159,46 @@ impl Soundboard {
         }
     }
 
-    /// "Fade board" and "Stop board", and in edit mode the add menu for the selected cell, else the first free one.
+    /// The edit mode's buttons, all of the soundboard only: the add menu and the clipboard, for the selected button or
+    /// cell, else the first free one.
+    fn edit_buttons(&self, cx: &App) -> Vec<AnyElement> {
+        let store = self.store.clone();
+        let add = outline_icon("board-add", Icon::Plus, true)
+            .accessibility_label(t!("board.add"))
+            .with_tip(Tip::new(t!("board.add")))
+            .menu(Anchor::TopRight, move |menu, _, cx| {
+                let at = board::target_cell(store.read(cx));
+                menu::add_entries(menu.accessibility_label(t!("board.add")), &store, at, cx)
+            });
+        let button = self.store.read(cx).picked_button().map(|(_, button)| button);
+        let own = button.is_some_and(|button| button.own_cue().is_some());
+        let clipboard = clipboard_buttons(
+            &self.store,
+            Clipboard {
+                ids: [
+                    "board-copy",
+                    "board-cut",
+                    "board-paste",
+                    "board-paste-more",
+                    "board-duplicate",
+                    "board-delete",
+                ],
+                copy: (button.is_some_and(|button| button.cue_id().is_some()), board::copy),
+                cut: (own, |store, cx| board::remove(store, true, cx)),
+                paste: |store, cx| board::paste(store, false, cx),
+                paste_linked: |store, cx| board::paste(store, true, cx),
+                can_replace: board::can_cut,
+                replace: |store, cx| board::paste_over(store, false, cx),
+                swap: |store, cx| board::paste_over(store, true, cx),
+                duplicate: (button.is_some(), |store, cx| board::duplicate(store, false, cx)),
+                delete: (button.is_some(), |store, cx| board::remove(store, false, cx)),
+            },
+            cx,
+        );
+        vec![add.into_any_element(), clipboard.into_any_element()]
+    }
+
+    /// "Fade board" and "Stop board", in edit mode after its own buttons.
     fn actions(&self, cx: &App) -> impl IntoElement {
         let now = self.store.read(cx);
         let sounding = now
@@ -194,25 +236,18 @@ impl Soundboard {
             t!("board.stop_tip"),
             Action::StopBoard,
         );
-        let add = self.editing(cx).then(|| {
-            let store = self.store.clone();
-            outline_icon("board-add", Icon::Plus, true)
-                .accessibility_label(t!("board.add"))
-                .with_tip(Tip::new(t!("board.add")))
-                .menu(Anchor::TopRight, move |menu, _, cx| {
-                    let at = add_cell(store.read(cx));
-                    menu::add_entries(menu.accessibility_label(t!("board.add")), &store, at, cx)
-                })
-        });
-        div().flex().items_center().gap(space(1.5)).children(add).child(fade).child(stop)
+        let edit_buttons = if self.editing(cx) { self.edit_buttons(cx) } else { Vec::new() };
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(space(1.5))
+            // A narrow panel shows all of them, in several rows; in show mode the height is the grid's.
+            .when(!edit_buttons.is_empty(), |this| this.flex_wrap())
+            .children(edit_buttons)
+            .child(fade)
+            .child(stop)
     }
-}
-
-/// Where the add menu puts a button: the selected cell, else the first free one of the open page.
-fn add_cell(store: &Store) -> BoardCell {
-    store
-        .picked_cell()
-        .unwrap_or_else(|| BoardCell { page: store.open_page().map(|page| page.id), cell: Cell::new(0, 0) })
 }
 
 impl Render for Soundboard {

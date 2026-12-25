@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Entity, Task, Window};
 use jq_backend::session::{BoardOp, EditOp, Import};
+use jq_core::command;
 use jq_i18n::Lang;
 use jq_show::paths::title_of;
 use jq_show::{ControlKind, Cue, CueId, CueKind};
@@ -58,51 +59,95 @@ fn select_and_reveal(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) 
     }
 }
 
-/// Copies the selection onto the backend's clipboard.
+/// Copies the selection onto the backend's clipboard: the list's cues, or the selected soundboard button's.
 pub fn copy(store: &mut Store, cx: &mut Context<Store>) {
-    if store.board.is_some() {
-        return board::copy(store, cx);
-    }
+    if store.board.is_some() { board::copy(store, cx) } else { copy_cues(store, cx) }
+}
+
+/// [`copy`] of the list's selected cues.
+pub fn copy_cues(store: &mut Store, cx: &mut Context<Store>) {
     let ids = store.selected_outer();
     if !ids.is_empty() {
         store.edit(EditOp::Copy { ids }, |_, _| {}, cx);
     }
 }
 
-/// Cuts or deletes the selection; the cue taking the first one's place is selected.
+/// Cuts or deletes the selection, in the list or on the soundboard.
 pub fn remove(store: &mut Store, cut: bool, cx: &mut Context<Store>) {
-    if store.board.is_some() {
-        return board::remove(store, cut, cx);
-    }
+    if store.board.is_some() { board::remove(store, cut, cx) } else { remove_cues(store, cut, cx) }
+}
+
+/// Cuts or deletes the list's selected cues; the cue taking the first one's place is selected.
+pub fn remove_cues(store: &mut Store, cut: bool, cx: &mut Context<Store>) {
     let ids = store.selected_outer();
     let Some(&first) = ids.first() else {
         return;
     };
-    let at = store.show.as_ref().and_then(|show| show.view.show.place_of(first));
+    let next = place_once_gone(store, first, &ids);
     let op = if cut { EditOp::Cut { ids } } else { EditOp::Delete { ids } };
-    store.edit(
-        op,
-        move |store, cx| {
-            let Some((group, at)) = at else {
-                return;
-            };
-            // The cue now in its place in the same list; the group, if it has none left.
-            let next = store.show.as_ref().and_then(|show| {
-                let cues = show.view.show.list_of(group).unwrap_or_default();
-                cues.get(at.min(cues.len().saturating_sub(1))).map(|cue| cue.id).or(group)
-            });
-            store.select(next, cx);
-        },
-        cx,
-    );
+    store.edit(op, move |store, cx| select_at(store, next, cx), cx);
 }
 
-/// Pastes after the last selected cue (or at the end) and selects what was pasted; `linked` makes the copies instances
-/// of their originals.
+/// Where the cue comes that takes the place of `of` once `gone` are deleted, it or a group around it among them: the
+/// group it is in and its index there.
+fn place_once_gone(store: &Store, of: CueId, gone: &[CueId]) -> Option<(Option<CueId>, usize)> {
+    let show = &store.show.as_ref()?.view.show;
+    let outer = show.outermost(gone.to_vec());
+    let holder = outer.into_iter().find(|id| show.cue(*id).is_some_and(|cue| cue.holds(of)))?;
+    let (group, at) = show.place_of(holder)?;
+    let before = show.list_of(group)?.iter().take(at).filter(|cue| !gone.contains(&cue.id)).count();
+    Some((group, before))
+}
+
+/// Selects the cue at `place` ([`place_once_gone`]) or else the last of its list; the group, if it has none left.
+fn select_at(store: &mut Store, place: Option<(Option<CueId>, usize)>, cx: &mut Context<Store>) {
+    let Some((group, at)) = place else {
+        return;
+    };
+    let next = store.show.as_ref().and_then(|show| {
+        let cues = show.view.show.list_of(group).unwrap_or_default();
+        cues.get(at.min(cues.len().saturating_sub(1))).map(|cue| cue.id).or(group)
+    });
+    store.select(next, cx);
+}
+
+/// Changes the selection once the show has an edit.
+pub type Select = Box<dyn FnOnce(&mut Store, &mut Context<Store>)>;
+
+/// What a command that does `edit` to `cues` selects where it takes the selected cues out of the list, as the keys and
+/// buttons for the same do: after deleting or cutting the cue in their place, after ungrouping the cues that came out.
+/// `None` where the selection stays.
+pub fn selection_after(store: &Store, edit: &command::Edit, cues: &[CueId]) -> Option<Select> {
+    let selected = store.selection.selected.filter(|_| store.board.is_none())?;
+    let select: Select = match edit {
+        command::Edit::Delete | command::Edit::Cut => {
+            let next = place_once_gone(store, selected, cues)?;
+            Box::new(move |store, cx| select_at(store, Some(next), cx))
+        }
+        command::Edit::Ungroup => {
+            let picked = store.selected();
+            let groups: Vec<CueId> = cues.iter().copied().filter(|id| picked.contains(id)).collect();
+            let freed = freed_from(store, &groups);
+            Box::new(move |store, cx| select_and_reveal(store, &freed, cx))
+        }
+        _ => return None,
+    };
+    // Others that are selected too may still be there.
+    Some(Box::new(move |store, cx| {
+        if store.selection.selected.is_none() && store.board.is_none() {
+            select(store, cx);
+        }
+    }))
+}
+
+/// Pastes where the selection is, in the list or on the soundboard, and selects what was pasted; `linked` makes the
+/// copies instances of their originals.
 pub fn paste(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
-    if store.board.is_some() {
-        return board::paste(store, linked, cx);
-    }
+    if store.board.is_some() { board::paste(store, linked, cx) } else { paste_cues(store, linked, cx) }
+}
+
+/// [`paste`] into the list, after the last selected cue (or at the end).
+pub fn paste_cues(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     let after = store.selected_outer().last().copied();
     edit_and_select(store, EditOp::Paste { after, linked }, cx);
 }
@@ -128,12 +173,18 @@ fn select_added(store: &mut Store, before: &HashSet<CueId>, cx: &mut Context<Sto
     select_and_reveal(store, &added, cx);
 }
 
-/// Duplicates the selected cues and selects the copies: that of one cue goes right after it, those of several after the
-/// last of them. `linked`: the copies are instances of the originals; without a cue that can be linked nothing happens.
+/// Duplicates the selection, in the list or on the soundboard, and selects the copies.
 pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     if store.board.is_some() {
-        return board::duplicate(store, linked, cx);
+        board::duplicate(store, linked, cx);
+    } else {
+        duplicate_cues(store, linked, cx);
     }
+}
+
+/// [`duplicate`] of the list's selected cues: the copy of one cue goes right after it, those of several after the last
+/// of them. `linked`: the copies are instances of the originals; without a cue that can be linked nothing happens.
+pub fn duplicate_cues(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     if linked && !can_link(store) {
         return;
     }
@@ -448,6 +499,12 @@ pub fn grouping(store: &Store) -> Grouping {
     Grouping { ungroup: false, enabled }
 }
 
+/// The cues that come out of `groups` when they are dissolved.
+fn freed_from(store: &Store, groups: &[CueId]) -> Vec<CueId> {
+    let lists = groups.iter().filter_map(|&group| store.show.as_ref()?.view.show.list_of(Some(group)));
+    lists.flatten().map(|cue| cue.id).collect()
+}
+
 /// Groups the selection or dissolves the single group; what comes out is selected.
 pub fn toggle_group(store: &mut Store, cx: &mut Context<Store>) {
     let Grouping { ungroup, enabled } = grouping(store);
@@ -456,8 +513,7 @@ pub fn toggle_group(store: &mut Store, cx: &mut Context<Store>) {
     }
     let ids = store.selected_outer();
     if ungroup {
-        let freed = ids.iter().filter_map(|&group| store.show.as_ref()?.view.show.list_of(Some(group)));
-        let freed: Vec<CueId> = freed.flatten().map(|cue| cue.id).collect();
+        let freed = freed_from(store, &ids);
         store.edit(EditOp::Ungroup { ids }, move |store, cx| select_and_reveal(store, &freed, cx), cx);
         return;
     }
@@ -967,11 +1023,8 @@ pub fn replace_playlist_file(store: &Entity<Store>, id: CueId, item: usize, wind
     .detach();
 }
 
-/// Selects every cue of the main list; not while the soundboard has the selection, which holds one button.
+/// Selects every cue of the main list.
 pub fn select_every_cue(store: &mut Store, cx: &mut Context<Store>) {
-    if store.board.is_some() {
-        return;
-    }
     let ids: Vec<CueId> =
         store.show.as_ref().map_or_else(Vec::new, |show| show.cues().iter().map(|cue| cue.id).collect());
     store.select_all(&ids, cx);

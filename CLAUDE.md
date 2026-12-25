@@ -163,7 +163,8 @@
   link to a cue of the list or an action (`BoardAction`; such a button has no `cue_id`). `show.cues`, `index_of` and `ShowModel::position` are the main list only; what concerns
   every cue in no group (triggers, media, checks) goes over `Show::roots()`/`is_root`. Own cues have no number, so name
   a cue with `cue_label`. Edits are `EditOp::Board` (an add command goes into a cell inside `BoardOp::Fill`); the open
-  page is the program's, not the show's. In jq-app, `board.rs` has the selection and commands, `panels/board/` the panel
+  page is the program's, not the show's. List and soundboard are never both selected (`Store::pick`): each has a toolbar and commands of its own over
+  one clipboard, and only the keys go by which of them is selected (`commands::copy` and so on). In jq-app, `board.rs` has the selection and commands, `panels/board/` the panel
   and `panels/inspector/board.rs` the fields of links, empty cells and pages.
 
 - **Busses** (`Bus`, `BusSend`: `crates/jq-show/src/bus.rs`; the engine's part: `crates/jq-engine/src/bus.rs`): a
