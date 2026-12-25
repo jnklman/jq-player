@@ -187,3 +187,6 @@ cancelled there. Upstream accepts them everywhere. The answer is given again whe
 `SelectionNotify`, Wayland's read of the file list), since the app sees the drag only from then on. A drop Wayland
 delivers though the offer was refused last (the two crossed) ends as a drag that left (`DragState::handle_drop`):
 finishing a refused offer is a protocol error, which would end the program.
+
+`src/linux/x11/window.rs` (`WmSizeHints`): a window's least size is given to the window manager in device pixels.
+Upstream passes the logical size, so on a scaled display a window could be made smaller than the app allows.

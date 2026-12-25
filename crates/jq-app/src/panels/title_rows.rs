@@ -12,6 +12,7 @@ use super::cues::toolbar::FULL_ROW;
 use super::{PanelId, board, view};
 use crate::layout::Mode;
 use crate::model::{ShowModel, View};
+use crate::panel_windows::{self, view::PanelWindow};
 use crate::store::Store;
 use crate::theme::{StyleExt, font, text};
 
@@ -24,8 +25,8 @@ impl Render for Holder {
 }
 
 /// Where the buttons `ids` of panel `id` are at a width: from the left of the first to the right of the last, and
-/// whether they are in one row.
-fn row(id: PanelId, mode: Mode, width: f32, ids: &[&'static str]) -> (f32, f32, bool) {
+/// whether they are in one row; in the main window or in the panel's `own_window`.
+fn row(id: PanelId, mode: Mode, width: f32, own_window: bool, ids: &[&'static str]) -> (f32, f32, bool) {
     let mut cx = HeadlessAppContext::new(gpui_kit::platform::current_platform(true).text_system());
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -38,7 +39,11 @@ fn row(id: PanelId, mode: Mode, width: f32, ids: &[&'static str]) -> (f32, f32, 
     let store = cx.update(|cx| cx.new(|_| Store::new(Backend::new(requests), Some(ShowModel::new(show)))));
     let window = cx
         .open_window(size(px(width), px(400.0)), |window, cx| {
-            let view = view(id, &store, window, cx);
+            let view = if own_window {
+                cx.new(|cx| PanelWindow::new(store.clone(), id, window, cx)).into()
+            } else {
+                view(id, &store, window, cx)
+            };
             cx.new(|_| Holder(view))
         })
         .unwrap();
@@ -72,9 +77,15 @@ fn the_title_rows_buttons_fit() {
     for lang in [Lang::En, Lang::De] {
         crate::i18n::testing::speak(lang);
         for (id, mode, width, ids) in cases {
-            let (left, right, level) = row(id, mode, width, ids);
+            let (left, right, level) = row(id, mode, width, false, ids);
             // The titles end before 105 px.
             assert!(level && left > 105.0 && right < width - 8.0, "{lang:?} {id:?} {width}: {left}–{right}");
+        }
+        for (id, ids) in [(PanelId::Cues, &cues[..]), (PanelId::Soundboard, &edit[..])] {
+            let width = panel_windows::min_size(id).0;
+            let (left, right, level) = row(id, Mode::Edit, width, true, ids);
+            // The window's own buttons follow.
+            assert!(level && left > 105.0 && right < width - 100.0, "{lang:?} {id:?} window: {left}–{right}");
         }
     }
 }

@@ -63,6 +63,8 @@ const CONTROLS: [(ControlKind, &str, Icon); 9] = [
 /// The width (px) of the panel from which the edit mode's buttons fit in one row with the names of those that add cues;
 /// below, these are icons only.
 pub const FULL_ROW: f32 = 885.0;
+/// The width (px) of the row with icons only.
+pub const BRIEF_ROW: f32 = 700.0;
 
 /// What an entry of the add menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

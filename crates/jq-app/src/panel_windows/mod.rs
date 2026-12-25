@@ -14,7 +14,7 @@
 
 mod menu;
 mod platform;
-pub mod view;
+pub(crate) mod view;
 
 use std::collections::HashMap;
 
@@ -25,7 +25,8 @@ use gpui_kit::{
 };
 
 use crate::layout::Mode;
-use crate::panels::PanelId;
+use crate::panels::cues::toolbar;
+use crate::panels::{PanelId, board};
 use crate::store::Store;
 use view::PanelWindow;
 
@@ -193,10 +194,30 @@ fn initial_bounds(
     stored.unwrap_or_else(|| Bounds::centered(main_display, size(width, height), cx))
 }
 
-/// The least size of panel `id`'s window: as in the layout, in either mode, as it stays the same when the mode changes.
-fn min_size(id: PanelId) -> (f32, f32) {
+/// The width (px) panel `id`'s title row needs for its title and actions, without the window's own buttons, in the mode
+/// that needs more.
+fn title_row(id: PanelId) -> f32 {
+    match id {
+        PanelId::Cues => toolbar::BRIEF_ROW,
+        PanelId::Soundboard => board::BRIEF_ROW,
+        // The title and how many cues run and follow.
+        PanelId::Active => 270.0,
+        PanelId::Inspector => 230.0,
+        PanelId::Mixer => 240.0,
+        PanelId::Transport | PanelId::Playhead | PanelId::Stopwatches | PanelId::Commands => 120.0,
+    }
+}
+
+/// The least size of panel `id`'s window: as in the layout, with room for the window's buttons in the title row. The same
+/// in both modes, as it can't be changed while the window is open.
+pub(crate) fn min_size(id: PanelId) -> (f32, f32) {
     let (width, height) = id.min_size(Mode::Show);
-    (width, height.max(120.0))
+    let height = match id {
+        // In one row; a narrow window needs more for its rows and scrolls until it is higher.
+        PanelId::Transport => 190.0,
+        _ => height,
+    };
+    (width.max(title_row(id) + CHROME), height)
 }
 
 /// The title of panel `id`'s window (in the taskbar and the window switcher).

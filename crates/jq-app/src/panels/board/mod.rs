@@ -58,6 +58,8 @@ use crate::widgets::{
 /// "Fade board" and "Stop board" are only "Fade" and "Stop".
 pub const EDIT_ROW: f32 = 590.0;
 pub const SHOW_ROW: f32 = 390.0;
+/// The width (px) of the title row in edit mode with the short names.
+pub const BRIEF_ROW: f32 = 480.0;
 /// Between the cells, and around the grid.
 const GAP: f32 = 12.0;
 const PAD: f32 = 12.0;

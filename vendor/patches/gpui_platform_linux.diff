@@ -919,7 +919,7 @@ index 0000000..a32236d
 +    }
 +}
 diff --git a/src/linux/x11/window.rs b/src/linux/x11/window.rs
-index f86d609..2b25295 100644
+index f86d609..25ecf26 100644
 --- a/src/linux/x11/window.rs
 +++ b/src/linux/x11/window.rs
 @@ -54,6 +54,7 @@ x11rb::atom_manager! {
@@ -930,7 +930,19 @@ index f86d609..2b25295 100644
          WM_PROTOCOLS,
          WM_DELETE_WINDOW,
          WM_CHANGE_STATE,
-@@ -1214,6 +1215,20 @@ impl X11WindowStatePtr {
+@@ -790,8 +791,9 @@ impl X11WindowState {
+             let max_texture_size = renderer.max_texture_size();
+             let mut size_hints = WmSizeHints::new();
+             if let Some(size) = params.window_min_size {
+-                size_hints.min_size =
+-                    Some((f32::from(size.width) as i32, f32::from(size.height) as i32));
++                // jq-player patch: the hints are in device pixels.
++                let size = size.to_device_pixels(scale_factor);
++                size_hints.min_size = Some((size.width.0, size.height.0));
+             }
+             size_hints.max_size = Some((max_texture_size as i32, max_texture_size as i32));
+             check_reply(
+@@ -1214,6 +1216,20 @@ impl X11WindowStatePtr {
          }
      }
  
