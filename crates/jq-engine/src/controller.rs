@@ -11,13 +11,16 @@ use rtrb::{Consumer, Producer};
 use crate::bus::{MAX_BUSSES, Matrix, Sends, VoiceOut};
 use crate::duck::{DuckSettings, MIN_DUCK_HOLD};
 use crate::frames_of;
-use crate::fx::{Chain, EffectParams, EffectTarget, MAX_EFFECTS};
+use crate::fx::{
+    Chain, EffectChange, EffectId, EffectParams, EffectPart, EffectParts, EffectTarget, MAX_EFFECTS,
+    NewEffect,
+};
 use crate::input::InputReader;
 use crate::messages::{Command, Event, Held};
 use crate::mixer::EngineConfig;
 use crate::ramp::{Curve, Ramp};
 use crate::stream::StreamData;
-use crate::voice::{LoopExit, LoopRegion, VoiceId, VoiceParams};
+use crate::voice::{LoopExit, LoopRegion, VoiceId, VoiceParams, plain_curve};
 
 /// Voice ids are unique across all engines (main and preview), so voices of
 /// two engines on one streamed buffer never take each other's position slot.
@@ -97,22 +100,42 @@ pub struct Controller {
 /// An effect as the audio thread has it.
 #[derive(Clone, Copy)]
 struct Told {
+    /// Its values, or those they are on their way to.
     params: EffectParams,
-    /// Seconds of memory it has at least.
+    /// Seconds of memory it has.
     memory: f32,
+    /// The parts whose move was ended, as long as it is not known where.
+    asked: EffectParts,
 }
 
 impl Told {
     fn new(params: EffectParams) -> Self {
-        Self { params, memory: params.settings.memory() }
+        Self { params, memory: params.settings.memory(), asked: EffectParts::NONE }
     }
 
-    /// Whether it can be moved to `params` as it is.
-    fn can_become(&self, params: &EffectParams) -> bool {
-        self.params.id == params.id
-            && self.params.settings.same_kind(&params.settings)
-            && self.memory >= params.settings.memory()
+    /// Whether it can be moved to `params`.
+    fn is_same(&self, params: &EffectParams) -> bool {
+        self.params.id == params.id && self.params.settings.same_kind(&params.settings)
     }
+
+    /// `params` in the place of `before`, and what they have different, but for `moved`, which is on its way anew.
+    fn after(before: Option<&Self>, params: EffectParams, moved: EffectParts) -> (Self, EffectParts) {
+        let new = Self::new(params);
+        let Some(before) = before else { return (new, EffectParts::ALL) };
+        let changed = before.params.changes(&params).without(moved);
+        let asked = before.asked.without(changed).without(moved);
+        (Self { memory: before.memory.max(new.memory), asked, ..new }, changed)
+    }
+}
+
+/// How some parts of one effect go to their new values (see [`Controller::fade_effects`]).
+#[derive(Clone, Copy, Debug)]
+pub struct EffectMove {
+    pub effect: EffectId,
+    pub parts: EffectParts,
+    pub time: Duration,
+    /// In the plain domain, as for the pan.
+    pub curve: Curve,
 }
 
 /// The effects a chain has room for, each only once.
@@ -202,23 +225,38 @@ impl Controller {
     }
 
     fn chain_of(&self, effects: &[EffectParams]) -> Option<Box<Chain>> {
-        (!effects.is_empty()).then(|| Box::new(Chain::new(effects, self.config.sample_rate)))
+        (!effects.is_empty()).then(|| Box::new(Chain::new(effects.iter().copied(), self.config.sample_rate)))
     }
 
     /// Gives a voice or bus these effects, in this order (at most [`MAX_EFFECTS`],
     /// each [`crate::EffectId`] once; others are left out). It takes the whole list
     /// and sends only what differs from the last one, so it can be called as often
-    /// as anything may have changed.
+    /// as anything may have changed: what it leaves as it was goes on moving, or
+    /// stays held.
     ///
     /// Everything blends over [`PARAM_SMOOTHING`]: values, turning on and off,
     /// effects that come or go. The others keep what they hold, tail included; one
-    /// that changes its place among the rest begins anew, as does a delay whose
-    /// time needs more memory than it has. On a voice that is paused or not heard
-    /// yet, and on a silent bus, it takes effect at once.
+    /// that changes its place among the rest begins anew, with its values where
+    /// they were. On a voice that is paused or not heard yet, and on a silent bus,
+    /// it takes effect at once.
     ///
     /// On an error nothing has changed, and another try sends all of it. Without
     /// effect on a voice that is gone and for a bus from [`MAX_BUSSES`] on.
     pub fn set_effects(&mut self, target: EffectTarget, effects: &[EffectParams]) -> Result<(), EngineError> {
+        self.fade_effects(target, effects, &[])
+    }
+
+    /// As [`Controller::set_effects`], but the parts in `moves` go to their value in
+    /// `effects` along a curve and in a time of their own (an effect cue), from where they are
+    /// now, also if they were on their way there already or held. A paused voice's are there at
+    /// once; those of a bus take their time also while it is silent. Zero jumps, which can
+    /// click: a live change takes [`PARAM_SMOOTHING`].
+    pub fn fade_effects(
+        &mut self,
+        target: EffectTarget,
+        effects: &[EffectParams],
+        moves: &[EffectMove],
+    ) -> Result<(), EngineError> {
         let exists = match target {
             EffectTarget::Voice(_) => self.effects.contains_key(&target),
             EffectTarget::Bus(slot) => slot < MAX_BUSSES,
@@ -227,28 +265,132 @@ impl Controller {
             return Ok(());
         }
         let effects = distinct(effects);
-        let frames = self.frames(PARAM_SMOOTHING);
+        let smoothing = self.frames(PARAM_SMOOTHING);
         let told = self.effects.get(&target).map_or(&[][..], Vec::as_slice);
-        if told.len() == effects.len()
-            && told.iter().zip(&effects).all(|(told, effect)| told.can_become(effect))
-        {
-            let changed: Vec<usize> = (0..effects.len()).filter(|&i| told[i].params != effects[i]).collect();
-            // All of them or none.
-            if self.room() < changed.len() {
-                return Err(EngineError::QueueFull);
-            }
-            for i in changed {
-                self.send(Command::SetEffect { target, effect: effects[i], frames })?;
-                if let Some(told) = self.effects.get_mut(&target).and_then(|told| told.get_mut(i)) {
-                    told.params = effects[i];
+        let find = |id: EffectId| effects.iter().position(|effect| effect.id == id);
+        let moves: Vec<(usize, EffectMove)> = moves
+            .iter()
+            .filter(|step| !step.parts.is_empty())
+            .filter_map(|step| Some((find(step.effect)?, *step)))
+            .collect();
+        let moved = |i: usize| {
+            let of_it = moves.iter().filter(|(at, _)| *at == i);
+            of_it.fold(EffectParts::NONE, |parts, (_, step)| parts.and(step.parts))
+        };
+        let next: Vec<(Told, EffectParts)> = effects
+            .iter()
+            .enumerate()
+            .map(|(i, params)| {
+                let before = told.iter().find(|told| told.is_same(params));
+                Told::after(before, *params, moved(i))
+            })
+            .collect();
+
+        let stays = told.len() == next.len()
+            && told
+                .iter()
+                .zip(&next)
+                .all(|(told, (next, _))| told.is_same(&next.params) && told.memory >= next.memory);
+        let mut commands = Vec::new();
+        let mut change = |i: usize, parts, frames, curve, fade| {
+            let change = EffectChange::Set { params: effects[i], parts, frames, curve, fade };
+            commands.push(Command::ChangeEffect { target, effect: effects[i].id, change });
+        };
+        if stays {
+            for (i, (told, (next, changed))) in told.iter().zip(&next).enumerate() {
+                let other_kind_of_band = told.params.settings.shapes() != next.params.settings.shapes();
+                if !changed.is_empty() || other_kind_of_band {
+                    change(i, *changed, smoothing, Curve::LINEAR, false);
                 }
             }
+        }
+        for (i, step) in &moves {
+            change(*i, step.parts, self.frames(step.time), plain_curve(step.curve), true);
+        }
+        if !stays {
+            let units = next.iter().map(|(told, changed)| NewEffect {
+                params: told.params,
+                changed: *changed,
+                memory: told.memory,
+            });
+            let chain = Box::new(Chain::new(units, self.config.sample_rate));
+            commands.insert(0, Command::SetEffects { target, chain, frames: smoothing });
+        }
+        // All of them or none.
+        if self.room() < commands.len() {
+            return Err(EngineError::QueueFull);
+        }
+        for command in commands {
+            self.send(command)?;
+        }
+        self.effects.insert(target, next.into_iter().map(|(told, _)| told).collect());
+        Ok(())
+    }
+
+    /// Holds the moves of these parts of an effect where they are (a paused effect
+    /// cue), or lets them go on for the time they had left. A new value for a part
+    /// releases it. Nothing to hold is no error.
+    pub fn hold_effect(
+        &mut self,
+        target: EffectTarget,
+        effect: EffectId,
+        parts: EffectParts,
+        held: bool,
+    ) -> Result<(), EngineError> {
+        self.change_effect(target, effect, EffectChange::Hold { parts, held })
+    }
+
+    /// Ends the moves of these parts of an effect where they are (a stopped effect
+    /// cue), also held ones. They stay at the values reached, which
+    /// [`Event::EffectFrozen`] tells of each. Once that is polled, the value counts as
+    /// the last one set by [`Controller::set_effects`]; before, the end of the move does.
+    /// For [`crate::EffectPart::On`] it always does: a share between stays until
+    /// it is turned the other way or moved by [`Controller::fade_effects`].
+    pub fn freeze_effect(
+        &mut self,
+        target: EffectTarget,
+        effect: EffectId,
+        parts: EffectParts,
+    ) -> Result<(), EngineError> {
+        self.change_effect(target, effect, EffectChange::Freeze(parts))?;
+        if let Some(told) = self.told(target, effect) {
+            told.asked = told.asked.and(parts);
+        }
+        Ok(())
+    }
+
+    /// Puts a part of an effect where `ramp` is (a move part-way through goes on
+    /// from there, on its own curve), also of a paused voice, where it stands until
+    /// that plays on. The ramp counts in [`crate::EffectPart::scaled`] and is to end at the
+    /// value set last, or for [`crate::EffectPart::On`] may rest between.
+    pub fn set_effect_ramp(
+        &mut self,
+        target: EffectTarget,
+        effect: EffectId,
+        part: EffectPart,
+        ramp: Ramp,
+    ) -> Result<(), EngineError> {
+        self.change_effect(target, effect, EffectChange::Put { part, ramp })?;
+        if let Some(told) = self.told(target, effect) {
+            told.asked = told.asked.without(EffectParts::NONE.with(part));
+        }
+        Ok(())
+    }
+
+    fn change_effect(
+        &mut self,
+        target: EffectTarget,
+        effect: EffectId,
+        change: EffectChange,
+    ) -> Result<(), EngineError> {
+        if self.told(target, effect).is_none() {
             return Ok(());
         }
-        let chain = Box::new(Chain::new(&effects, self.config.sample_rate));
-        self.send(Command::SetEffects { target, chain, frames })?;
-        self.effects.insert(target, effects.into_iter().map(Told::new).collect());
-        Ok(())
+        self.send(Command::ChangeEffect { target, effect, change })
+    }
+
+    fn told(&mut self, target: EffectTarget, effect: EffectId) -> Option<&mut Told> {
+        self.effects.get_mut(&target)?.iter_mut().find(|told| told.params.id == effect)
     }
 
     /// Ramps a voice to `gain`; with `stop` it ends once the ramp is done.
@@ -598,6 +740,15 @@ impl Controller {
         self.send_matrix();
         let (events, claims, effects) = (&mut self.events, &mut self.claims, &mut self.effects);
         std::iter::from_fn(|| events.pop().ok()).inspect(|e| {
+            if let Event::EffectFrozen { target, effect, part, value } = e {
+                let told = effects
+                    .get_mut(target)
+                    .and_then(|told| told.iter_mut().find(|told| told.params.id == *effect));
+                if let Some(told) = told.filter(|told| told.asked.contains(*part)) {
+                    told.params.settings.set(*part, *value);
+                    told.asked = told.asked.without(EffectParts::NONE.with(*part));
+                }
+            }
             let (Event::Finished { id, buffer, .. } | Event::Rejected { id, buffer, .. }) = e else { return };
             effects.remove(&EffectTarget::Voice(*id));
             // A voice that is gone no longer holds its stream's loops.

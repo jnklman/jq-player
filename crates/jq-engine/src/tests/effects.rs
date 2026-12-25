@@ -3,30 +3,30 @@
 
 use super::*;
 
-fn effect(id: u64, settings: EffectSettings) -> EffectParams {
+pub(super) fn effect(id: u64, settings: EffectSettings) -> EffectParams {
     EffectParams { id: EffectId(id), on: true, settings }
 }
 
 /// Echoes after `time` seconds, each half as loud, with the signal itself.
-fn echo(time: f32) -> EffectSettings {
+pub(super) fn echo(time: f32) -> EffectSettings {
     EffectSettings::Delay { time, feedback: 0.5, tone: 20_000.0, ping_pong: false, mix: 0.5 }
 }
 
-fn bell(freq: f32, gain_db: f32) -> EffectSettings {
+pub(super) fn bell(freq: f32, gain_db: f32) -> EffectSettings {
     let mut bands = [None; MAX_BANDS];
     bands[0] = Some(Band { shape: BandShape::Bell, freq, gain_db, q: 1.0 });
     EffectSettings::Eq(bands)
 }
 
-fn reverb(decay: f32) -> EffectSettings {
+pub(super) fn reverb(decay: f32) -> EffectSettings {
     EffectSettings::Reverb { decay, pre_delay: 0.01, tone: 8000.0, mix: 0.5 }
 }
 
-fn limiter(ceiling_db: f32) -> EffectSettings {
+pub(super) fn limiter(ceiling_db: f32) -> EffectSettings {
     EffectSettings::Limiter { ceiling_db, release: 0.05 }
 }
 
-fn compressor(threshold_db: f32) -> EffectSettings {
+pub(super) fn compressor(threshold_db: f32) -> EffectSettings {
     EffectSettings::Compressor { threshold_db, ratio: 4.0, attack: 0.005, release: 0.05, gain_db: 6.0 }
 }
 
@@ -36,7 +36,7 @@ fn idle() -> Vec<EffectParams> {
 }
 
 /// A voice of `value` for `frames` frames, with these effects.
-fn with_effects(frames: usize, value: f32, effects: &[EffectParams]) -> VoiceParams {
+pub(super) fn with_effects(frames: usize, value: f32, effects: &[EffectParams]) -> VoiceParams {
     let mut p = VoiceParams::new(constant_buffer(frames, value));
     p.effects = effects.to_vec();
     p
@@ -64,10 +64,10 @@ fn ring_out(mix: &mut Mixer) -> Vec<f32> {
     heard
 }
 
-struct Dice(u32);
+pub(super) struct Dice(pub(super) u32);
 
 impl Dice {
-    fn roll(&mut self, sides: u32) -> u32 {
+    pub(super) fn roll(&mut self, sides: u32) -> u32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
@@ -436,7 +436,7 @@ fn every_tail_can_give_way_at_once() {
 }
 
 /// The largest step between two samples.
-fn steepest(heard: &[f32]) -> f32 {
+pub(super) fn steepest(heard: &[f32]) -> f32 {
     heard.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0, f32::max)
 }
 

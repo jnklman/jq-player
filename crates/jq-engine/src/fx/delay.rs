@@ -79,6 +79,11 @@ impl Delay {
         self.intake.aim(1.0, frames);
     }
 
+    /// Goes on with the memory of `other`, which is larger, and what it holds itself.
+    pub(super) fn grow(&mut self, other: &mut Self) {
+        self.line.grow(&mut other.line);
+    }
+
     pub(super) fn clear(&mut self) {
         self.line.clear();
         self.dull = [0.0; 2];

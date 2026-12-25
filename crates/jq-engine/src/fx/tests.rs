@@ -4,6 +4,7 @@ use std::f64::consts::TAU;
 
 use super::*;
 use crate::bus::Frame;
+use crate::ramp::Curve;
 
 const HZ: u32 = 48_000;
 
@@ -33,7 +34,7 @@ fn compressor(threshold_db: f32, ratio: f32, gain_db: f32) -> EffectSettings {
 
 fn chain(rate: u32, settings: &[EffectSettings]) -> Chain {
     let effects: Vec<_> = settings.iter().enumerate().map(|(i, &s)| effect(i as u64, s)).collect();
-    Chain::new(&effects, rate)
+    Chain::new(effects, rate)
 }
 
 /// `input` through `chain`, in blocks of 256.
@@ -141,7 +142,7 @@ fn what_is_off_or_flat_changes_no_bit() {
     ];
     let off: Vec<_> =
         all.iter().enumerate().map(|(i, &s)| EffectParams { on: false, ..effect(i as u64, s) }).collect();
-    let mut chain = Chain::new(&off, HZ);
+    let mut chain = Chain::new(off, HZ);
     assert_eq!(through(&mut chain, input.clone()), input);
     assert!(!chain.rings());
 }
@@ -350,8 +351,58 @@ fn a_chain_rings_on_when_its_way_gets_longer() {
     let mut chain = chain(1000, &[delay(0.1, 0.0, false, 0.5)]);
     chain.run(&mut [[1.0; 2]; 50]);
     chain.run(&mut [[0.0; 2]; 40]);
-    chain.set(effect(0, delay(0.4, 0.0, false, 0.5)), 20);
+    let params = effect(0, delay(0.4, 0.0, false, 0.5));
+    let parts = EffectParts::ALL;
+    chain.change(
+        params.id,
+        EffectChange::Set { params, parts, frames: 20, curve: Curve::LINEAR, fade: false },
+    );
     let heard = through(&mut chain, vec![[0.0; 2]; 256]);
     assert!(loudest(&heard[100..]) == 0.0 && chain.rings());
     assert!(loudest(&through(&mut chain, vec![[0.0; 2]; 256])) == 1.0);
+}
+
+/// Every number an effect has can be named, set and read by its part, and only those of its kind.
+#[test]
+fn each_part_stands_for_one_value() {
+    let full = Band { shape: BandShape::Bell, freq: 100.0, gain_db: 1.0, q: 2.0 };
+    let kinds = [
+        (EffectSettings::Eq([Some(full); MAX_BANDS]), 24),
+        (delay(0.3, 0.2, true, 0.4), 4),
+        (reverb(2.0, 0.05, 3000.0, 0.4), 4),
+        (compressor(-20.0, 3.0, 2.0), 5),
+        (EffectSettings::Limiter { ceiling_db: -3.0, release: 0.1 }, 2),
+    ];
+    for (settings, count) in kinds {
+        let mut every = EffectParts::ALL;
+        let parts: Vec<_> =
+            std::iter::from_fn(|| every.pop()).filter_map(|i| Some((i, settings.part_at(i)?))).collect();
+        assert_eq!(parts.len(), count + 1);
+        for (i, part) in parts {
+            assert!(EffectParts::NONE.with(part).has(i));
+            let mut other = settings;
+            other.set(part, 0.21);
+            if part == EffectPart::On {
+                assert_eq!(settings, other);
+                continue;
+            }
+            // (Brought into range where it is not.)
+            let changes = effect(0, settings).changes(&effect(0, other));
+            assert_eq!(changes, EffectParts::NONE.with(part), "{part:?}");
+            let scaled = part.scaled(0.21);
+            assert!((part.unscaled(scaled) - 0.21).abs() < 1e-6);
+            if other.values()[i] == scaled {
+                continue;
+            }
+            assert!(
+                matches!(part, EffectPart::BandFreq(_) | EffectPart::Tone | EffectPart::Threshold)
+                    || part == EffectPart::Ceiling
+                    || part == EffectPart::Ratio
+                    || part == EffectPart::PreDelay,
+                "{part:?}"
+            );
+        }
+    }
+    let beyond = EffectParts::NONE.with(EffectPart::BandQ(MAX_BANDS));
+    assert!(beyond.is_empty() && !beyond.contains(EffectPart::BandQ(MAX_BANDS)));
 }

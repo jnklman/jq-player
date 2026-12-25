@@ -90,7 +90,7 @@ impl Limiter {
     }
 
     pub(super) fn aim(&mut self, values: &Values, frames: u32) {
-        let [ceiling_db, release, ..] = *values;
+        let [ceiling_db, _, _, release, ..] = *values;
         self.ceiling.aim(db_to_gain(ceiling_db), frames);
         self.release = per_frame(release, self.rate);
     }

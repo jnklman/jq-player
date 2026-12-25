@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::buffer::AudioBuffer;
 use crate::bus::{Matrix, Sends};
 use crate::duck::DuckSettings;
-use crate::fx::{Chain, EffectId, EffectParams, EffectTarget, Effects};
+use crate::fx::{Chain, EffectChange, EffectId, EffectPart, EffectTarget, Effects};
 use crate::input::InputReader;
 use crate::ramp::{Curve, Ramp};
 use crate::voice::{LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams};
@@ -31,11 +31,11 @@ pub(crate) enum Command {
         chain: Box<Chain>,
         frames: u32,
     },
-    /// Moves one effect of a chain to other values, or turns it on or off.
-    SetEffect {
+    /// Changes one effect of a chain; without effect if it is not there.
+    ChangeEffect {
         target: EffectTarget,
-        effect: EffectParams,
-        frames: u32,
+        effect: EffectId,
+        change: EffectChange,
     },
     Ramp {
         id: VoiceId,
@@ -298,6 +298,17 @@ pub enum Event {
     BusFrozen {
         slot: usize,
         gain: f32,
+    },
+    /// A move of an effect was ended where it was ([`crate::Controller::freeze_effect`])
+    /// and stands at `value` from then on, in the unit of the setting; for
+    /// [`EffectPart::On`] that is how much of the effect is heard, 0 … 1. With the
+    /// queue full it comes later; not at all if a new move came first or the
+    /// effect is gone.
+    EffectFrozen {
+        target: EffectTarget,
+        effect: EffectId,
+        part: EffectPart,
+        value: f32,
     },
     /// The loudest sample of each side of a bus (linear, 1 = full scale, can be
     /// above) behind its fader and mute, before the matrix, since the bus's

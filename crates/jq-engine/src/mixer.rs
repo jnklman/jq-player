@@ -325,6 +325,17 @@ impl Mixer {
         }
 
         let room = self.room();
+        let of_voices = self.voices.iter_mut().flat_map(|v| {
+            let target = EffectTarget::Voice(v.id);
+            v.take_frozen_effects().map(move |frozen| (target, frozen))
+        });
+        let of_busses =
+            self.busses.take_frozen_effects().map(|(slot, frozen)| (EffectTarget::Bus(slot), frozen));
+        for (target, (effect, part, value)) in of_voices.chain(of_busses).take(room) {
+            let _ = self.events.push(Event::EffectFrozen { target, effect, part, value });
+        }
+
+        let room = self.room();
         let used = self.ducks.used();
         for slot in self.ducks.take_free().take(room) {
             let _ = self.events.push(Event::DuckFree { slot });
@@ -468,13 +479,13 @@ impl Mixer {
                 }
             }
             Command::SetEffects { target, chain, frames } => self.set_effects(target, chain, frames),
-            Command::SetEffect { target, effect, frames } => match target {
+            Command::ChangeEffect { target, effect, change } => match target {
                 EffectTarget::Voice(id) => {
                     if let Some(v) = self.voice(id) {
-                        v.set_effect(effect, frames);
+                        v.change_effect(effect, change);
                     }
                 }
-                EffectTarget::Bus(slot) => self.busses.set_effect(slot, effect, frames),
+                EffectTarget::Bus(slot) => self.busses.change_effect(slot, effect, change),
             },
             Command::Ramp { id, gain, frames, curve, stop } => {
                 if let Some(v) = self.voice(id) {

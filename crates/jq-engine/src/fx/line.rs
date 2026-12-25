@@ -104,6 +104,22 @@ impl<S: Sample> Line<S> {
         self.filled = 0;
     }
 
+    /// Changes places with `larger`, taking what it holds along.
+    pub(super) fn grow(&mut self, larger: &mut Self) {
+        let (held, length) = (self.filled, self.frames.len());
+        // (Not to happen: it stays as it is.)
+        if larger.frames.len() < length {
+            return;
+        }
+        let oldest = if self.at >= held { self.at - held } else { self.at + length - held };
+        let first = held.min(length - oldest);
+        larger.frames[..first].copy_from_slice(&self.frames[oldest..oldest + first]);
+        larger.frames[first..held].copy_from_slice(&self.frames[..held - first]);
+        larger.at = if held == larger.frames.len() { 0 } else { held };
+        larger.filled = held;
+        std::mem::swap(self, larger);
+    }
+
     /// What was written `back` frames ago, 1 being the last one.
     #[inline]
     pub(super) fn read(&self, back: usize) -> S {

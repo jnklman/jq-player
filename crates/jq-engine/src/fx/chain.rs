@@ -4,7 +4,7 @@ use crate::bus::{BLOCK_FRAMES, Frame};
 use crate::meter::peak_of;
 use crate::ramp::{Curve, Ramp};
 
-use super::settings::{EffectId, EffectParams, MAX_EFFECTS};
+use super::settings::{EffectChange, EffectId, EffectPart, MAX_EFFECTS, NewEffect};
 use super::unit::Unit;
 
 /// Below this (−90 dB) a tail counts as silence.
@@ -42,11 +42,10 @@ impl std::fmt::Debug for Chain {
 
 impl Chain {
     /// On the control thread: it allocates.
-    pub(crate) fn new(effects: &[EffectParams], sample_rate: u32) -> Self {
+    pub(crate) fn new<E: Into<NewEffect>>(effects: impl IntoIterator<Item = E>, sample_rate: u32) -> Self {
         let mut units = Vec::with_capacity(ROOM);
-        units.extend(
-            effects.iter().take(MAX_EFFECTS).map(|&params| Box::new(Unit::new(params, sample_rate as f32))),
-        );
+        let effects = effects.into_iter().take(MAX_EFFECTS).map(Into::into);
+        units.extend(effects.map(|effect| Box::new(Unit::new(effect, sample_rate as f32))));
         Self {
             units,
             spare: Vec::with_capacity(ROOM + MAX_EFFECTS),
@@ -57,9 +56,15 @@ impl Chain {
     }
 
     /// Takes over from `before` over `frames`. The effects both have go on with what they hold, those only one of them
-    /// has blend in or out; one that begins anew in another place (or with more memory) blends in once its old self is
-    /// gone, so it is never heard twice. `before` then holds what is to be freed.
+    /// has blend in or out; one that begins anew in another place blends in once its old self is gone, so it is never
+    /// heard twice, and its values go on from where they were. `before` then holds what is to be freed.
     pub(crate) fn take_over(&mut self, mut before: Option<&mut Self>, frames: u32) {
+        for unit in &mut self.units {
+            let before = before.as_deref().map_or(&[][..], |before| &before.units);
+            if let Some(same) = before.iter().find(|same| same.can_become(unit)) {
+                unit.follow(same, frames);
+            }
+        }
         let mut at = 0;
         while at < self.units.len() {
             let same = before
@@ -68,7 +73,9 @@ impl Chain {
             if let (Some(before), Some(same)) = (before.as_deref_mut(), same) {
                 at = self.let_go(before, same, at, frames);
                 let mut unit = before.units.remove(0);
-                unit.set(self.units[at].params, frames);
+                unit.grow(&mut self.units[at]);
+                let Unit { params, changed, .. } = *self.units[at];
+                unit.set(params, changed, (frames, Curve::LINEAR), false);
                 std::mem::swap(&mut unit, &mut self.units[at]);
                 before.spare.push(unit);
             } else {
@@ -102,12 +109,23 @@ impl Chain {
         at
     }
 
-    /// Moves one effect to `params` over `frames`.
-    pub(crate) fn set(&mut self, params: EffectParams, frames: u32) {
-        if let Some(unit) = self.units.iter_mut().find(|unit| unit.is(params.id)) {
-            unit.set(params, frames);
-            self.ring_on();
+    pub(crate) fn change(&mut self, id: EffectId, change: EffectChange) {
+        let Some(unit) = self.units.iter_mut().find(|unit| unit.is(id)) else { return };
+        match change {
+            EffectChange::Set { params, parts, frames, curve, fade } => {
+                unit.set(params, parts, (frames, curve), fade);
+            }
+            EffectChange::Hold { parts, held } => unit.hold(parts, held),
+            EffectChange::Freeze(parts) => unit.freeze(parts),
+            EffectChange::Put { part, ramp } => unit.put(part, ramp),
         }
+        self.ring_on();
+    }
+
+    /// What was ended where it was (see [`crate::Event::EffectFrozen`]). Each counts as told once the iterator gives
+    /// it.
+    pub(crate) fn take_frozen(&mut self) -> impl Iterator<Item = (EffectId, EffectPart, f32)> {
+        self.units.iter_mut().flat_map(|unit| unit.take_frozen())
     }
 
     /// Frames for which silence may come out of it before what it still holds does.

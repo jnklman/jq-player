@@ -32,11 +32,12 @@ mod voice;
 pub use arrange::{Arrangement, Join, Piece, join};
 pub use buffer::AudioBuffer;
 pub use bus::{Crosspoint, MAX_BUSSES, Matrix, Sends, Side, VoiceOut};
-pub use controller::{Controller, EngineError, PARAM_SMOOTHING, PAUSE_FADE};
+pub use controller::{Controller, EffectMove, EngineError, PARAM_SMOOTHING, PAUSE_FADE};
 pub use duck::{DuckSettings, MAX_DUCKS, MIN_DUCK_HOLD};
 pub use edges::Edges;
 pub use fx::{
-    Band, BandShape, EffectId, EffectParams, EffectSettings, EffectTarget, Effects, MAX_BANDS, MAX_EFFECTS,
+    Band, BandShape, EffectId, EffectParams, EffectPart, EffectParts, EffectSettings, EffectTarget, Effects,
+    MAX_BANDS, MAX_EFFECTS,
 };
 pub use input::{INPUT_BLEND, InputReader, InputSettings, InputWriter, MAX_INPUTS, input_queue};
 pub use loops::LoopState;

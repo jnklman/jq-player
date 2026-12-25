@@ -7,7 +7,7 @@ use jq_stretch::CHANNELS;
 use crate::buffer::AudioBuffer;
 use crate::bus::{Frame, SendRamps, Sends, VoiceOut};
 use crate::duck::{DuckLinks, Ducks, Link};
-use crate::fx::{Chain, EffectId, EffectParams};
+use crate::fx::{Chain, EffectChange, EffectId, EffectPart};
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
 use crate::resample::Resampler;
@@ -527,12 +527,18 @@ impl Voice {
         self.chain.replace(chain)
     }
 
-    /// Moves one of its effects over `frames`.
-    pub(crate) fn set_effect(&mut self, effect: EffectParams, frames: u32) {
-        let frames = self.now_if_unheard(frames);
-        if let Some(chain) = &mut self.chain {
-            chain.set(effect, frames);
+    pub(crate) fn change_effect(&mut self, effect: EffectId, mut change: EffectChange) {
+        if let EffectChange::Set { frames, fade, .. } = &mut change {
+            *frames = if *fade { self.now_if_paused(*frames) } else { self.now_if_unheard(*frames) };
         }
+        if let Some(chain) = &mut self.chain {
+            chain.change(effect, change);
+        }
+    }
+
+    /// See [`crate::Event::EffectFrozen`]. Each counts as told once the iterator gives it.
+    pub(crate) fn take_frozen_effects(&mut self) -> impl Iterator<Item = (EffectId, EffectPart, f32)> {
+        self.chain.as_mut().into_iter().flat_map(|chain| chain.take_frozen())
     }
 
     /// Effect and dB (see [`crate::Event::Reduction`]). Each counts as reported once the iterator gives it.

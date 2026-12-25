@@ -19,7 +19,10 @@ mod tests;
 use crate::voice::VoiceId;
 
 pub(crate) use chain::Chain;
-pub use settings::{Band, BandShape, EffectId, EffectParams, EffectSettings, MAX_BANDS, MAX_EFFECTS};
+pub use settings::{
+    Band, BandShape, EffectId, EffectParams, EffectPart, EffectParts, EffectSettings, MAX_BANDS, MAX_EFFECTS,
+};
+pub(crate) use settings::{EffectChange, NewEffect};
 
 /// Whose effects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

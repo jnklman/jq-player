@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::bits;
-use crate::fx::{Chain, EffectId, EffectParams};
+use crate::fx::{Chain, EffectChange, EffectId, EffectPart};
 use crate::meter::StereoPeak;
 use crate::ramp::{Curve, Ramp, between, progress};
 use crate::voice::{MAX_GAIN, sane_gain, sane_sample};
@@ -487,13 +487,28 @@ impl Busses {
         strip.chain.replace(chain)
     }
 
-    /// Moves one effect of the bus in `slot` over `frames`; at once if it was silent.
-    pub(crate) fn set_effect(&mut self, slot: usize, effect: EffectParams, frames: u32) {
+    pub(crate) fn change_effect(&mut self, slot: usize, effect: EffectId, mut change: EffectChange) {
         if let Some(strip) = self.strips.get_mut(slot)
             && let Some(chain) = &mut strip.chain
         {
-            chain.set(effect, if strip.fed { frames } else { 0 });
+            if let EffectChange::Set { frames, fade: false, .. } = &mut change
+                && !strip.fed
+            {
+                *frames = 0;
+            }
+            chain.change(effect, change);
         }
+    }
+
+    /// Slot and what was ended there (see [`crate::Event::EffectFrozen`]). Each counts as told once the iterator gives
+    /// it.
+    pub(crate) fn take_frozen_effects(
+        &mut self,
+    ) -> impl Iterator<Item = (usize, (EffectId, EffectPart, f32))> {
+        let chains = self.strips.iter_mut().enumerate();
+        chains
+            .filter_map(|(slot, strip)| strip.chain.as_mut().map(|chain| (slot, chain)))
+            .flat_map(|(slot, chain)| chain.take_frozen().map(move |frozen| (slot, frozen)))
     }
 
     /// Silences the tails of all effects (see [`Strip::silence`]).

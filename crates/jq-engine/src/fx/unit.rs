@@ -1,6 +1,7 @@
 //! One effect of a chain: its values, on their way from one setting to the next, and what it does to the signal.
 
 use crate::bus::Frame;
+use crate::controller::PARAM_SMOOTHING;
 use crate::meter::ChannelPeak;
 use crate::ramp::{Curve, Ramp};
 
@@ -8,7 +9,9 @@ use super::delay::Delay;
 use super::dynamics::{Compressor, Limiter};
 use super::eq::Eq;
 use super::reverb::Reverb;
-use super::settings::{EffectId, EffectParams, EffectSettings, VALUES, Values};
+use super::settings::{
+    EffectId, EffectParams, EffectPart, EffectParts, EffectSettings, NewEffect, VALUES, Values,
+};
 
 /// Frames for which the values of an effect are worked out at a time while they move; in between they go straight. They
 /// count from the start of a move, so the length of a block is never heard.
@@ -25,10 +28,10 @@ enum Kind {
 }
 
 impl Kind {
-    fn new(settings: &EffectSettings, rate: f32) -> Self {
+    fn new(settings: &EffectSettings, memory: f32, rate: f32) -> Self {
         match settings {
             EffectSettings::Eq(_) => Self::Eq(Eq::new(rate)),
-            EffectSettings::Delay { .. } => Self::Delay(Delay::new(rate, settings.memory())),
+            EffectSettings::Delay { .. } => Self::Delay(Delay::new(rate, memory)),
             EffectSettings::Reverb { .. } => Self::Reverb(Reverb::new(rate)),
             EffectSettings::Compressor { .. } => Self::Compressor(Compressor::new(rate)),
             EffectSettings::Limiter { .. } => Self::Limiter(Limiter::new(rate)),
@@ -74,18 +77,82 @@ impl Kind {
     }
 }
 
+/// Where the values of an effect and the share of it that is heard are, and how they go on.
+#[derive(Clone, Copy)]
+struct Course {
+    values: [Ramp; VALUES],
+    /// How much of it is heard in place of the signal without it: whether it is on.
+    share: Ramp,
+    /// What stands on its way (a paused effect cue) until it is let go or set anew.
+    held: EffectParts,
+    /// What was ended where it was, and is still to be told (see [`crate::Event::EffectFrozen`]).
+    frozen: EffectParts,
+}
+
+impl Course {
+    fn new(params: &EffectParams) -> Self {
+        Self {
+            values: params.settings.values().map(Ramp::constant),
+            share: Ramp::constant(f32::from(params.on)),
+            held: EffectParts::NONE,
+            frozen: EffectParts::NONE,
+        }
+    }
+
+    fn ramp(&mut self, index: usize) -> &mut Ramp {
+        self.values.get_mut(index).unwrap_or(&mut self.share)
+    }
+
+    /// Whether a value will be another one than now.
+    fn moves(&self) -> bool {
+        self.values.iter().enumerate().any(|(i, value)| !value.is_done() && !self.held.has(i))
+    }
+
+    /// The values in `frames` from now.
+    fn values_in(&self, frames: usize) -> Values {
+        std::array::from_fn(|i| {
+            let mut value = self.values[i];
+            if !self.held.has(i) {
+                value.skip(frames as u64);
+            }
+            value.value()
+        })
+    }
+
+    fn skip_values(&mut self, frames: usize) {
+        for (i, value) in self.values.iter_mut().enumerate() {
+            if !self.held.has(i) {
+                value.skip(frames as u64);
+            }
+        }
+    }
+
+    fn share_stands(&self) -> bool {
+        self.share.is_done() || self.held.contains(EffectPart::On)
+    }
+
+    fn skip_share(&mut self, frames: usize) {
+        if !self.share_stands() {
+            self.share.skip(frames as u64);
+        }
+    }
+}
+
 /// An effect as it runs.
 pub(super) struct Unit {
+    /// As it was set last; a move may still be on its way there, or have been ended before.
     pub(super) params: EffectParams,
+    /// What differs in `params` from what the chain before was given (of one that is to take over).
+    pub(super) changed: EffectParts,
     /// Seconds of memory it was made with.
     memory: f32,
-    values: [Ramp; VALUES],
+    course: Course,
     moving: bool,
-    /// Frames left of the step begun last, to whose end the values are ahead.
+    /// Frames left of the step begun last, to whose end the values glide.
     step_left: usize,
-    /// How much of it is heard in place of the signal without it.
-    share: Ramp,
-    /// Frames before `share` begins to move and it hears anything.
+    /// Its way into and out of the chain, whether or not it is on.
+    presence: Ramp,
+    /// Frames before `presence` begins to move and it hears anything.
     wait: u32,
     /// Taken out of the chain; it stays until it is blended out.
     leaving: bool,
@@ -93,42 +160,56 @@ pub(super) struct Unit {
     clean: bool,
     /// What it takes away, in dB.
     reduction: ChannelPeak,
+    /// Frames of a short blend, against clicks.
+    blend: u32,
     kind: Kind,
 }
 
+/// It lets something through now, or soon.
+fn is_open(ramp: &Ramp) -> bool {
+    !ramp.is_done() || ramp.value() > 0.0
+}
+
 impl Unit {
-    pub(super) fn new(params: EffectParams, rate: f32) -> Self {
+    pub(super) fn new(NewEffect { params, changed, memory }: NewEffect, rate: f32) -> Self {
         let mut unit = Self {
             params,
-            memory: params.settings.memory(),
-            values: params.settings.values().map(Ramp::constant),
+            changed,
+            memory,
+            course: Course::new(&params),
             moving: false,
             step_left: 0,
-            share: Ramp::constant(f32::from(params.on)),
+            presence: Ramp::constant(1.0),
             wait: 0,
             leaving: false,
             clean: true,
             reduction: ChannelPeak::default(),
-            kind: Kind::new(&params.settings, rate),
+            blend: (PARAM_SMOOTHING.as_secs_f32() * rate) as u32,
+            kind: Kind::new(&params.settings, memory, rate),
         };
-        unit.aim(0);
+        unit.aim(&unit.course.values_in(0), 0);
         unit
     }
 
-    fn aim(&mut self, frames: u32) {
-        let values: Values = std::array::from_fn(|i| self.values[i].value());
+    fn aim(&mut self, values: &Values, frames: u32) {
         match &mut self.kind {
-            Kind::Eq(eq) => eq.aim(&values, &self.params.settings.shapes(), frames),
-            Kind::Delay(delay) => delay.aim(&values, frames),
-            Kind::Reverb(reverb) => reverb.aim(&values, frames),
-            Kind::Compressor(compressor) => compressor.aim(&values, frames),
-            Kind::Limiter(limiter) => limiter.aim(&values, frames),
+            Kind::Eq(eq) => eq.aim(values, &self.params.settings.shapes(), frames),
+            Kind::Delay(delay) => delay.aim(values, frames),
+            Kind::Reverb(reverb) => reverb.aim(values, frames),
+            Kind::Compressor(compressor) => compressor.aim(values, frames),
+            Kind::Limiter(limiter) => limiter.aim(values, frames),
         }
+    }
+
+    /// After a change of its course: from where it is, over `frames`; what moves goes on with the next step.
+    fn turn(&mut self, frames: u32) {
+        (self.moving, self.step_left) = (self.course.moves(), 0);
+        self.aim(&self.course.values_in(0), frames);
     }
 
     /// It is heard, or still on its way out.
     pub(super) fn is_heard(&self) -> bool {
-        !self.share.is_done() || self.share.value() > 0.0
+        is_open(&self.presence) && is_open(&self.course.share)
     }
 
     pub(super) fn is(&self, id: EffectId) -> bool {
@@ -137,52 +218,123 @@ impl Unit {
 
     /// Whether it can go on in the place of `other`, with the settings of that.
     pub(super) fn can_become(&self, other: &Self) -> bool {
-        self.is(other.params.id)
-            && self.params.settings.same_kind(&other.params.settings)
-            && self.memory >= other.memory
+        self.is(other.params.id) && self.params.settings.same_kind(&other.params.settings)
     }
 
-    /// Moves to `params` over `frames`; at once what is not heard.
-    pub(super) fn set(&mut self, params: EffectParams, frames: u32) {
+    /// Takes the larger memory of `other`, with which it was not made, and keeps what it holds.
+    pub(super) fn grow(&mut self, other: &mut Self) {
+        if self.memory < other.memory
+            && let (Kind::Delay(delay), Kind::Delay(larger)) = (&mut self.kind, &mut other.kind)
+        {
+            delay.grow(larger);
+            std::mem::swap(&mut self.memory, &mut other.memory);
+        }
+    }
+
+    /// Begins where `other`, which it is to replace, is on its way, and goes on from there.
+    pub(super) fn follow(&mut self, other: &Self, frames: u32) {
+        let params = std::mem::replace(&mut self.params, other.params);
+        self.course = other.course;
+        self.set(params, self.changed, (frames, Curve::LINEAR), false);
+    }
+
+    /// Takes over `params`, of which only `parts` are moved, over `frames`: what is not heard at once, but for a `fade`,
+    /// which takes its time in any case.
+    pub(super) fn set(
+        &mut self,
+        params: EffectParams,
+        parts: EffectParts,
+        (frames, curve): (u32, Curve),
+        fade: bool,
+    ) {
         if !self.params.settings.same_kind(&params.settings) {
             return;
         }
         let was = self.params.settings.shapes();
         self.params = params;
-        let glide = if self.is_heard() { frames } else { 0 };
-        for (i, (value, to)) in self.values.iter_mut().zip(params.settings.values()).enumerate() {
-            if value.target() != to {
+        let glide = if fade || self.is_heard() { frames } else { 0 };
+        for (i, (value, to)) in self.course.values.iter_mut().zip(params.settings.values()).enumerate() {
+            if parts.has(i) {
                 // A band that was off has nothing to come from.
                 let new = matches!(params.settings, EffectSettings::Eq(_)) && was[i / 3].is_none();
-                let at_once = new || params.settings.blends_itself(i);
-                value.start(to, if at_once { 0 } else { glide }, Curve::LINEAR);
+                let at_once = new || (!fade && params.settings.blends_itself(i));
+                value.start(to, if at_once { 0 } else { glide }, curve);
             }
         }
-        self.moving = self.values.iter().any(|value| !value.is_done());
-        self.step_left = 0;
-        self.aim(glide);
-        let share = f32::from(params.on);
-        if self.share.target() != share {
+        self.course.held = self.course.held.without(parts);
+        self.course.frozen = self.course.frozen.without(parts);
+        self.turn(if self.is_heard() { glide.min(self.blend) } else { 0 });
+        if parts.contains(EffectPart::On) {
             if !self.is_heard() {
-                self.kind.begin(frames);
+                self.kind.begin(frames.min(self.blend));
             }
-            self.share.start(share, frames, Curve::LINEAR);
+            self.course.share.start(f32::from(params.on), frames, curve);
             self.rest_if_silent();
         }
+    }
+
+    /// Lets these parts stand where they are, or go on.
+    pub(super) fn hold(&mut self, parts: EffectParts, held: bool) {
+        let before = self.course.held;
+        self.course.held = if held { before.and(parts) } else { before.without(parts) };
+        self.turn(self.short());
+    }
+
+    /// Ends the moves of these parts where they are, which [`Unit::take_frozen`] tells.
+    pub(super) fn freeze(&mut self, parts: EffectParts) {
+        let mut each = parts;
+        while let Some(index) = each.pop() {
+            self.course.ramp(index).freeze();
+        }
+        self.course.held = self.course.held.without(parts);
+        self.course.frozen = self.course.frozen.and(parts);
+        self.turn(self.short());
+        self.rest_if_silent();
+    }
+
+    /// Puts a part where `ramp` is, to go on along that.
+    pub(super) fn put(&mut self, part: EffectPart, ramp: Ramp) {
+        let one = EffectParts::NONE.with(part);
+        let mut each = one;
+        let Some(index) = each.pop() else { return };
+        *self.course.ramp(index) = ramp;
+        self.course.held = self.course.held.without(one);
+        self.course.frozen = self.course.frozen.without(one);
+        self.turn(self.short());
+        self.rest_if_silent();
+    }
+
+    /// Frames of a change too small to be heard as one.
+    fn short(&self) -> u32 {
+        if self.is_heard() && !self.clean { STEP as u32 } else { 0 }
+    }
+
+    /// The parts ended where they were, and where that is, in the unit of the setting. Each counts as told once the
+    /// iterator gives it.
+    pub(super) fn take_frozen(&mut self) -> impl Iterator<Item = (EffectId, EffectPart, f32)> {
+        std::iter::from_fn(move || {
+            loop {
+                let index = self.course.frozen.pop()?;
+                if let Some(part) = self.params.settings.part_at(index).filter(|_| !self.leaving) {
+                    let value = part.unscaled(self.course.ramp(index).value());
+                    return Some((self.params.id, part, value));
+                }
+            }
+        })
     }
 
     /// Blends in a new effect of a chain that sounds, after `wait` frames.
     pub(super) fn enter(&mut self, frames: u32, wait: u32) {
         self.wait = wait;
         self.kind.begin(frames);
-        self.share = Ramp::constant(0.0);
-        self.share.start(f32::from(self.params.on), frames, Curve::LINEAR);
+        self.presence = Ramp::constant(0.0);
+        self.presence.start(1.0, frames, Curve::LINEAR);
     }
 
     pub(super) fn leave(&mut self, frames: u32) {
         if !self.leaving {
             (self.leaving, self.wait) = (true, 0);
-            self.share.start(0.0, frames, Curve::LINEAR);
+            self.presence.start(0.0, frames, Curve::LINEAR);
         }
     }
 
@@ -210,48 +362,57 @@ impl Unit {
     pub(super) fn skip(&mut self, frames: usize) {
         let waited = self.wait.min(frames as u32);
         self.wait -= waited;
-        self.share.skip((frames as u32 - waited).into());
+        self.presence.skip((frames as u32 - waited).into());
+        self.pass(frames);
         self.rest_if_silent();
-        if self.moving {
-            self.step(frames, 0);
-        }
     }
 
-    fn step(&mut self, frames: usize, glide: u32) {
-        self.values.iter_mut().for_each(|value| value.skip(frames as u64));
-        self.step_left = 0;
-        self.moving = self.values.iter().any(|value| !value.is_done());
-        self.aim(glide);
+    /// Lets its values and share go on for `frames` in which it hears nothing.
+    fn pass(&mut self, frames: usize) {
+        self.course.skip_share(frames);
+        if self.moving {
+            self.course.skip_values(frames);
+            self.turn(0);
+        }
     }
 
     /// `dry` is room for a copy of `frames`.
     pub(super) fn run(&mut self, frames: &mut [Frame], dry: &mut [Frame]) {
         let waited = (self.wait as usize).min(frames.len());
         self.wait -= waited as u32;
+        if waited > 0 {
+            self.pass(waited);
+        }
         let frames = &mut frames[waited..];
         if !self.is_heard() {
-            if self.moving {
-                self.step(frames.len(), 0);
-            }
+            self.presence.skip(frames.len() as u64);
+            self.pass(frames.len());
             return;
         }
         self.clean = false;
-        let blending = !self.share.is_done();
+        let (still, stands) = (self.presence.is_done(), self.course.share_stands());
+        let whole = still && stands && self.presence.value() * self.course.share.value() == 1.0;
         let dry = &mut dry[..frames.len()];
-        if blending {
+        if !whole {
             dry.copy_from_slice(frames);
         }
         let mut from = 0;
         while from < frames.len() {
             if self.moving && self.step_left == 0 {
-                self.step(STEP, STEP as u32);
+                self.aim(&self.course.values_in(STEP), STEP as u32);
                 self.step_left = STEP;
             }
             let rest = &mut frames[from..];
             let length = if self.step_left > 0 { self.step_left.min(rest.len()) } else { rest.len() };
             self.kind.run(&mut rest[..length]);
             self.reduction.take([self.kind.reduction()].iter());
+            if self.moving {
+                self.course.skip_values(length);
+            }
             self.step_left = self.step_left.saturating_sub(length);
+            if self.step_left == 0 {
+                self.moving = self.course.moves();
+            }
             from += length;
         }
         // Not to happen, but it would stay in the memory of the effect for ever.
@@ -259,9 +420,10 @@ impl Unit {
             self.clear();
             frames.fill([0.0; 2]);
         }
-        if blending {
+        if !whole {
+            let stood = self.course.share.value();
             for (frame, dry) in frames.iter_mut().zip(dry) {
-                let share = self.share.tick();
+                let share = self.presence.tick() * if stands { stood } else { self.course.share.tick() };
                 *frame = [dry[0] + (frame[0] - dry[0]) * share, dry[1] + (frame[1] - dry[1]) * share];
             }
             self.rest_if_silent();

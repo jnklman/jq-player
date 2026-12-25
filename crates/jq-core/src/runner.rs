@@ -1146,7 +1146,7 @@ impl Runner {
                     }
                 }
                 // (What it gives back is freed here.)
-                Event::EffectsReplaced(_) => {}
+                Event::EffectsReplaced(_) | Event::EffectFrozen { .. } => {}
                 Event::Reduction { target, effect, db } => self.reduction(target, effect, db),
             }
         }

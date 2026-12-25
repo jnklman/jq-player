@@ -84,7 +84,7 @@ impl Reverb {
     }
 
     pub(super) fn aim(&mut self, values: &Values, frames: u32) {
-        let [decay, pre_delay, tone, mix, ..] = *values;
+        let [decay, pre_delay, tone, _, mix, ..] = *values;
         let decay = decay.exp2() * self.rate;
         // −60 dB after the decay, however often a line has gone round by then.
         let gain = |length: usize| 10f32.powf(-3.0 * length as f32 / decay);
