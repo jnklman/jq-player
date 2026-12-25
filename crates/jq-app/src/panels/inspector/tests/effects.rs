@@ -229,6 +229,26 @@ fn a_band_is_pulled_on_the_curve(cx: &mut TestAppContext) {
     assert_eq!(bands(&chain_of(&applied(&rig, cx)[0][0])).len(), 3);
 }
 
+/// A key changes only what it is for: a frequency typed to the last digit stays when the gain is raised.
+#[gpui_kit::test]
+fn the_keys_leave_what_they_do_not_move(cx: &mut TestAppContext) {
+    let mut eq = effect(EffectType::Eq);
+    eq.kind.set_value(EffectValue::BandFreq { band: 2 }, 1234.0);
+    let rig = effects_of(vec![with_effects("1", &[eq])], cx);
+    let value = |cue: &Cue, value| chain_of(cue)[0].kind.value(value).unwrap();
+    in_window(&rig, cx, |window, cx| {
+        window.click(("eq-point", 1usize), cx);
+        window.press("up", cx);
+    });
+    let raised = &applied(&rig, cx)[0][0];
+    assert_eq!(value(raised, EffectValue::BandFreq { band: 2 }), 1234.0);
+    in_window(&rig, cx, |window, cx| window.press("right", cx));
+    let moved = &applied(&rig, cx)[0][0];
+    assert_eq!(value(moved, EffectValue::BandFreq { band: 2 }), 1310.0);
+    let gain = EffectValue::BandGain { band: 2 };
+    assert_eq!(value(moved, gain), value(raised, gain));
+}
+
 #[gpui_kit::test]
 fn bands_are_added_and_a_cut_has_no_gain(cx: &mut TestAppContext) {
     let rig = effects_of(vec![with_effects("1", &[effect(EffectType::Eq)])], cx);
