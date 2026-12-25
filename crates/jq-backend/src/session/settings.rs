@@ -203,17 +203,17 @@ impl Session {
         }
     }
 
-    /// See [`Runner::hear_matrix`]; the settings stay as they are.
+    /// See [`jq_core::Runner::hear_matrix`]; the settings stay as they are.
     pub fn hear_matrix(&mut self, matrix: Option<OutputMatrix>) {
         self.runner.hear_matrix(matrix);
     }
 
-    /// See [`Runner::hear_preview_level`]; the settings stay as they are.
+    /// See [`jq_core::Runner::hear_preview_level`]; the settings stay as they are.
     pub fn hear_preview_level(&mut self, db: Option<f64>) {
         self.runner.hear_preview_level(db);
     }
 
-    /// See [`Runner::hear_inputs`]; the settings stay as they are.
+    /// See [`jq_core::Runner::hear_inputs`]; the settings stay as they are.
     pub fn hear_inputs(&mut self, inputs: Option<InputPatches>) {
         self.captures.tried.clone_from(&inputs);
         self.runner.hear_inputs(inputs);
@@ -229,7 +229,7 @@ impl Session {
     }
 
     /// Which cues and busses new level limits would change (see
-    /// [`Show::clamp_levels`]), so the UI can warn first.
+    /// [`jq_show::Show::clamp_levels`]), so the UI can warn first.
     pub fn check_level_limits(&self, limits: LevelLimits) -> Result<LevelChanges, Error> {
         check_limits(limits)?;
         let mut show = self.editor.show().clone();

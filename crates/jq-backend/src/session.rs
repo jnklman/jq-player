@@ -107,7 +107,7 @@ pub struct Session {
     auto_normalize: HashSet<CueId>,
     /// Loudness measured since the view was last sent for it, and when that
     /// was: while a show's files are measured one by one, the view goes out
-    /// at most every [`MEASURED_INTERVAL`].
+    /// at most every `media::MEASURED_INTERVAL`.
     measured: (bool, Instant),
     issues: Vec<MediaIssue>,
     /// Looks at the media folder and the files in the background.
