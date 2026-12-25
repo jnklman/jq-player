@@ -2,12 +2,14 @@
 //! delays the signal.
 //!
 //! The control thread makes each chain with all its memory and frees it again; the audio thread only takes it over.
-//! What is changed while it sounds blends: values glide, an effect comes and goes against the signal without it.
+//! What is changed while it sounds blends: values glide, an effect comes and goes against the signal without it, and
+//! one whose echoes come later leaves no hole ([`fill`]).
 
 mod chain;
 mod delay;
 mod dynamics;
 mod eq;
+mod fill;
 mod line;
 mod reverb;
 mod settings;

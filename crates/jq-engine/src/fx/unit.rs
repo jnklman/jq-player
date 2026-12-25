@@ -8,6 +8,7 @@ use crate::ramp::{Curve, Ramp};
 use super::delay::Delay;
 use super::dynamics::{Compressor, Limiter};
 use super::eq::Eq;
+use super::fill::{Fill, Onset};
 use super::line::Glide;
 use super::reverb::Reverb;
 use super::settings::{
@@ -67,6 +68,24 @@ impl Kind {
             Self::Reverb(reverb) => reverb.begin(frames),
             Self::Eq(_) | Self::Compressor(_) | Self::Limiter(_) => {}
         }
+    }
+
+    /// How the echoes set in of one that makes any, on its way to `kind`.
+    fn onset(&self, kind: &EffectKind) -> Option<Onset> {
+        match (self, *kind) {
+            (Self::Delay(delay), EffectKind::Delay { time, ping_pong, .. }) => {
+                Some(delay.onset(time, ping_pong))
+            }
+            (Self::Reverb(reverb), EffectKind::Reverb { decay, pre_delay, .. }) => {
+                Some(reverb.onset(decay, pre_delay))
+            }
+            _ => None,
+        }
+    }
+
+    /// What it makes comes later than the signal and not in step with it.
+    fn echoes(&self) -> bool {
+        matches!(self, Self::Delay(_) | Self::Reverb(_))
     }
 
     /// The most the last run took away, in dB.
@@ -170,6 +189,8 @@ pub(super) struct Unit {
     /// Level of the signal itself beside what `kind` makes of it, and of that.
     dry: Glide,
     wet: Glide,
+    /// Of one whose echoes come later.
+    fill: Fill,
 }
 
 /// It lets something through now, or soon.
@@ -196,6 +217,7 @@ impl Unit {
             kind: Kind::new(&params.settings.kind, memory, rate),
             dry: Glide::default(),
             wet: Glide::default(),
+            fill: Fill::none(),
         };
         unit.aim(&unit.course.values_in(0), 0);
         unit
@@ -280,14 +302,32 @@ impl Unit {
         }
         self.course.held = self.course.held.without(parts);
         self.course.frozen = self.course.frozen.without(parts);
+        if parts.has(DRY) || parts.has(WET) {
+            self.cross();
+        }
         self.turn(if self.is_heard() { glide.min(self.blend) } else { 0 });
         if parts.contains(EffectPart::On) {
             if !self.is_heard() {
-                self.kind.begin(frames.min(self.blend));
+                self.set_in(frames.min(self.blend));
             }
             self.course.share.start(f32::from(params.on), frames, curve);
             self.rest_if_silent();
         }
+    }
+
+    /// It begins to hear a sound in its middle, over `frames`.
+    fn set_in(&mut self, frames: u32) {
+        self.kind.begin(frames);
+        match self.kind.onset(&self.params.settings.kind).filter(|_| frames > 0) {
+            Some(onset) => self.fill.begin(onset, frames),
+            None => self.fill.end(),
+        }
+    }
+
+    /// Its levels set off for where they go now.
+    fn cross(&mut self) {
+        let to = [DRY, WET].map(|i| self.course.values[i].target());
+        self.fill.cross(self.dry.now(), self.wet.now(), to, self.blend);
     }
 
     /// Lets these parts stand where they are, or go on.
@@ -305,6 +345,9 @@ impl Unit {
         }
         self.course.held = self.course.held.without(parts);
         self.course.frozen = self.course.frozen.and(parts);
+        if parts.has(DRY) || parts.has(WET) {
+            self.fill.stay(self.blend);
+        }
         self.turn(self.short());
         self.rest_if_silent();
     }
@@ -317,6 +360,9 @@ impl Unit {
         *self.course.ramp(index) = ramp;
         self.course.held = self.course.held.without(one);
         self.course.frozen = self.course.frozen.without(one);
+        if index == DRY || index == WET {
+            self.cross();
+        }
         self.turn(self.short());
         self.rest_if_silent();
     }
@@ -343,7 +389,7 @@ impl Unit {
     /// Blends in a new effect of a chain that sounds, after `wait` frames.
     pub(super) fn enter(&mut self, frames: u32, wait: u32) {
         self.wait = wait;
-        self.kind.begin(frames);
+        self.set_in(frames);
         self.presence = Ramp::constant(0.0);
         self.presence.start(1.0, frames, Curve::LINEAR);
     }
@@ -363,6 +409,7 @@ impl Unit {
     }
 
     pub(super) fn clear(&mut self) {
+        self.fill.end();
         if !std::mem::replace(&mut self.clean, true) {
             self.kind.clear();
         }
@@ -381,6 +428,7 @@ impl Unit {
         self.wait -= waited;
         self.presence.skip((frames as u32 - waited).into());
         self.pass(frames);
+        self.fill.end();
         self.rest_if_silent();
     }
 
@@ -419,10 +467,12 @@ impl Unit {
         self.clean = false;
         let (still, stands) = (self.presence.is_done(), self.course.share_stands());
         let whole = still && stands && self.presence.value() * self.course.share.value() == 1.0;
+        // Its echoes and the signal make room for each other.
+        let fills = self.kind.echoes() && !(whole && self.levels_rest() && self.fill.is_over());
         // Only what the effect makes of it, now and to the end.
         let pure = !self.moving && self.dry.rests_at(0.0) && self.wet.rests_at(1.0);
         let dry = &mut dry[..frames.len()];
-        if !(whole && pure) {
+        if fills || !(whole && pure) {
             dry.copy_from_slice(frames);
         }
         let (mut from, mut reduction) = (0, 0f32);
@@ -434,7 +484,14 @@ impl Unit {
             let rest = &mut frames[from..];
             let length = if self.step_left > 0 { self.step_left.min(rest.len()) } else { rest.len() };
             self.kind.run(&mut rest[..length]);
-            if !pure {
+            if fills {
+                let stood = self.course.share.value();
+                for (frame, own) in rest[..length].iter_mut().zip(&dry[from..]) {
+                    let share = self.presence.tick() * if stands { stood } else { self.course.share.tick() };
+                    let (dry, wet) = self.fill.levels(self.dry.next(), self.wet.next(), share);
+                    *frame = [own[0] * dry + frame[0] * wet, own[1] * dry + frame[1] * wet];
+                }
+            } else if !pure {
                 for (frame, own) in rest[..length].iter_mut().zip(&dry[from..]) {
                     let (dry, wet) = (self.dry.next(), self.wet.next());
                     *frame = [own[0] * dry + frame[0] * wet, own[1] * dry + frame[1] * wet];
@@ -457,7 +514,9 @@ impl Unit {
             self.clear();
             frames.fill([0.0; 2]);
         }
-        if !whole {
+        if fills {
+            self.rest_if_silent();
+        } else if !whole {
             let stood = self.course.share.value();
             for (frame, dry) in frames.iter_mut().zip(dry) {
                 let share = self.presence.tick() * if stands { stood } else { self.course.share.tick() };
@@ -466,6 +525,11 @@ impl Unit {
             self.rest_if_silent();
         }
         reduction
+    }
+
+    /// The levels stay as they are, and nothing holds one up.
+    fn levels_rest(&self) -> bool {
+        !self.moving && self.dry.is_done() && self.wet.is_done()
     }
 
     /// What it has taken away since the last report, in dB (see [`ChannelPeak::report`]); nothing once it is on its way

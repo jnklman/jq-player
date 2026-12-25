@@ -1,18 +1,18 @@
 //! Single values of an effect, and whether it is on, moving apart from the others, as an effect cue has them do.
 
-use super::effects::{Dice, bell, compressor, effect, limiter, steepest, with_effects};
+use super::effects::{Dice, bell, compressor, effect, limiter, room, steepest, with_effects};
 use super::*;
 
 const ID: EffectId = EffectId(1);
 
-/// A delay whose echoes come after the test: what is heard is the signal at the level `dry`.
+/// A delay whose echoes are not heard: only the signal is, at the level `dry`.
 fn dimmer(dry: f32, feedback: f32) -> EffectParams {
-    effect(1, EffectKind::Delay { time: 4.0, feedback, tone: 20_000.0, ping_pong: false }.mixed(dry, 1.0))
+    effect(1, EffectKind::Delay { time: 4.0, feedback, tone: 20_000.0, ping_pong: false }.mixed(dry, 0.0))
 }
 
 /// It lets nothing through while it is on.
 fn wall(on: bool) -> EffectParams {
-    EffectParams { on, ..dimmer(0.0, 0.0) }
+    EffectParams { on, ..effect(1, EffectSettings { dry: 0.0, wet: 0.0, ..limiter(0.0) }) }
 }
 
 fn step(parts: &[EffectPart], ms: u64, curve: Curve) -> EffectMove {
@@ -298,7 +298,7 @@ fn moves_of_a_silent_bus_take_their_time() {
 fn long_fades_of_times_do_not_click() {
     let delay =
         |time| EffectKind::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong: false }.mixed(1.0, 1.0);
-    let hall = |pre_delay| EffectKind::Reverb { decay: 1.0, pre_delay, tone: 5000.0 }.mixed(0.6, 1.0);
+    let hall = |pre_delay| room([1.0, pre_delay, 5000.0]).mixed(0.6, 1.0);
     let cases = [
         (EffectPart::Time, delay(0.1), delay(0.9)),
         (EffectPart::Time, delay(0.9), delay(0.02)),
@@ -392,7 +392,7 @@ fn no_answer_is_lost() {
 #[test]
 fn the_length_of_a_callback_is_not_heard_in_a_move() {
     let hall = |wet: f32, on| {
-        let settings = EffectKind::Reverb { decay: 0.5 + wet, pre_delay: wet * 0.1, tone: 9000.0 };
+        let settings = room([0.5 + wet, wet * 0.1, 9000.0]);
         EffectParams { on, ..effect(1, settings.mixed(1.0 - wet, wet)) }
     };
     let band = |freq, gain| effect(2, bell(freq, gain));

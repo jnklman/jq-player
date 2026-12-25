@@ -9,6 +9,7 @@ mod arrangements;
 mod basics;
 mod busses;
 mod ducks;
+mod effect_gaps;
 mod effect_moves;
 mod effects;
 mod fades;

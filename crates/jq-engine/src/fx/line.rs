@@ -22,6 +22,14 @@ impl Glide {
         }
     }
 
+    pub(super) fn now(&self) -> f32 {
+        self.now
+    }
+
+    pub(super) fn is_done(&self) -> bool {
+        self.left == 0
+    }
+
     /// At `value`.
     pub(super) fn at(value: f32) -> Self {
         Self { now: value, to: value, ..Self::default() }

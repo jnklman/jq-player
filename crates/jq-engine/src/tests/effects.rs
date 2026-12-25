@@ -19,7 +19,12 @@ pub(super) fn bell(freq: f32, gain_db: f32) -> EffectSettings {
 }
 
 pub(super) fn reverb(decay: f32) -> EffectSettings {
-    EffectKind::Reverb { decay, pre_delay: 0.01, tone: 8000.0 }.mixed(1.0, 1.0)
+    room([decay, 0.01, 8000.0]).mixed(1.0, 1.0)
+}
+
+/// A reverb of that decay, pre-delay and tone.
+pub(super) fn room([decay, pre_delay, tone]: [f32; 3]) -> EffectKind {
+    EffectKind::Reverb { decay, pre_delay, tone }
 }
 
 pub(super) fn limiter(ceiling_db: f32) -> EffectSettings {

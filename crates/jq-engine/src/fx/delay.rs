@@ -3,6 +3,7 @@
 
 use crate::bus::Frame;
 
+use super::fill::Onset;
 use super::line::{Glide, Line, Tap, flushed, one_pole};
 use super::settings::Values;
 
@@ -90,6 +91,13 @@ impl Delay {
             ]);
             *frame = echo;
         }
+    }
+
+    /// How its echoes set in, if it begins with a time of up to `time` seconds.
+    pub(super) fn onset(&self, time: f32, ping_pong: bool) -> Onset {
+        let first = self.tap.furthest().max((time * self.rate) as usize) as u32;
+        // (The first one of the right side is the second.)
+        Onset { first: if ping_pong { first * 2 } else { first }, keep: 0.0 }
     }
 
     /// Takes in what it hears from now on from silence up, over `frames`: what begins in the middle of a sound would

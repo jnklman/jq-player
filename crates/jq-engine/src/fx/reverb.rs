@@ -3,6 +3,7 @@
 
 use crate::bus::Frame;
 
+use super::fill::Onset;
 use super::line::{Glide, Line, Tap, flushed, one_pole};
 use super::settings::{MAX_PRE_DELAY, Values};
 
@@ -135,6 +136,15 @@ impl Reverb {
             let level = self.level.next();
             let side = |i: usize| back[i] - back[i + 2] + back[i + 4] - back[i + 6];
             *frame = [side(0) * level, side(1) * level];
+        }
+    }
+
+    /// How its echoes set in, if it begins with up to this decay and pre-delay (in seconds).
+    pub(super) fn onset(&self, decay: f32, pre_delay: f32) -> Onset {
+        let pre_delay = self.tap.furthest().max((pre_delay * self.rate) as usize);
+        Onset {
+            first: (pre_delay + self.echoes[0].length) as u32,
+            keep: 10f32.powf(-6.0 / (decay * self.rate)),
         }
     }
 
