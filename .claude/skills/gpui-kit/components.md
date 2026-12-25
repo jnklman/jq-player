@@ -19,7 +19,7 @@ are the public ones in the 1.0.0 source; grep the file before relying on a signa
 | `select` | `select::{Select, SelectState}` | Entity state; `.placeholder()`, `.title_prefix()`; built-in placeholder/empty texts are English only. |
 | `input` / `textarea` | `input::{Input, InputState}` | `InputState` is an Entity created in the owner (`cx.new(|cx| InputState::new(window, cx))`); subscribe to `InputEvent`. Key context `Input`. |
 | `slider` | `slider::Slider` | role/value/Increment/Decrement built in. |
-| `progress` | `progress::Progress` (`.value()`, `.color()`, `.loading()`, `.accessibility_label()`) | Track = fill colour at 20 %, eases to new values; the web's bar follows the playhead: jq-app's `widgets::progress`. |
+| `progress` | `progress::Progress` (`.value()`, `.color()`, `.loading()`, `.accessibility_label()`) | Track = fill colour at 20 %, eases to new values; the web's bar follows the playhead: jq-app's `widgets::progress_fill`. |
 | `scroll-area` | `scroll::Scrollable`, `ScrollableElement::overflow_y_scrollbar()` | Pairs a visible scrollbar with a scroll owner. |
 | `tabs` | `tab::{TabBar, Tab}` | Tab index is its id. |
 | toast (`sonner`) | `notification::Notification`, `window.push_notification(...)` | Root layer. |
@@ -62,7 +62,7 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
   but skip the delay for 300 ms" nor a fade-out beside the next tooltip.
 - `ToggleGroup` (styled): no sliding highlight, hover fills, re-click unchecks → `widgets::toggle_group`.
 - `Switch` (styled): single-colour thumb, spring, instant track colour → `widgets::switch`.
-- `Progress`: 20 % track, eased fill → `widgets::progress`.
+- `Progress`: 20 % track, eased fill → `widgets::progress_fill`.
 - `TitleBar`: fixed geometry/look and own caption buttons → header draws its own (`header/window_controls.rs`).
 - `Button` pressed state resets the foreground (`widgets::Button` keeps that) → `icon_button` drives the icon colour by a group hover.
 - Focus ring: gpui-component's `Button` draws its own (`focus_style`: a 3 px band at 50 % `ring`, or a 1 px line),

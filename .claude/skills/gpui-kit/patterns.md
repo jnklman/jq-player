@@ -154,7 +154,7 @@ to opt out) and never take focus from a click. Mouse-down on a tracked element f
 ## Tooltips, popups, overlays
 
 - jq-app: `element.with_tip(Tip::new(t!("...")).keys("Strg + S").side(Side::Bottom))` on a `Stateful<Div>` or
-  `Button`; the main view renders `widgets::tip_layer(window, cx)` as its last child.
+  `Button`; `window_base.rs` renders `widgets::tip_layer(window, cx)` over each window's content.
 - Placement: `Positioner::side(trigger_bounds).placement(Placement::Bottom).offset(px(6.0)).child(content)` inside
   `deferred(..).with_priority(n)`. Measure a trigger with an absolutely positioned `canvas` in its box.
 - Dialogs/sheets/notifications: `window.open_dialog(cx, |dialog, window, cx| dialog.title(..).child(..))`,

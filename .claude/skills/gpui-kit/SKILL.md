@@ -1,6 +1,6 @@
 ---
 name: gpui-kit
-description: How to work with GPUI through gpui-kit 1.0.0 (gpui 0.3.0, gpui-component, gpui-base) in this repository. Use for any work on crates/jq-app (the native frontend), and whenever writing or reviewing GPUI, gpui-component or gpui-base code - porting a region of the Svelte UI, building a widget, theming, keys/focus, animation, accessibility or UI tests.
+description: How to work with GPUI through gpui-kit 1.0.0 (gpui 0.3.0, gpui-component, gpui-base) in this repository. Use for any work on crates/jq-app (the native frontend), and whenever writing or reviewing GPUI, gpui-component or gpui-base code - building a widget, theming, keys/focus, animation, accessibility or UI tests.
 ---
 
 # gpui-kit in jq-app
