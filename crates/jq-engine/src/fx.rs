@@ -22,6 +22,7 @@ use crate::voice::VoiceId;
 pub(crate) use chain::Chain;
 pub use settings::{
     Band, BandShape, EffectId, EffectParams, EffectPart, EffectParts, EffectSettings, MAX_BANDS, MAX_EFFECTS,
+    MAX_ORDER,
 };
 pub(crate) use settings::{EffectChange, NewEffect};
 pub use tap::{ClosedTap, TapFrame, TapHandle, TapReader};

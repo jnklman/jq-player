@@ -12,6 +12,8 @@ pub enum EffectPart {
     BandOn(usize),
     /// The shape of a band.
     Shape(usize),
+    /// How steep a band is that is a cut.
+    Slope(usize),
     /// Whether an echo goes from side to side.
     PingPong,
 }
@@ -26,7 +28,7 @@ impl EffectPart {
             parts
                 .extend([BandFreq { band }, BandGain { band }, BandQ { band }].into_iter().filter_map(value));
             if kind == EffectType::Eq {
-                parts.extend([Self::Shape(band), Self::BandOn(band)]);
+                parts.extend([Self::Shape(band), Self::Slope(band), Self::BandOn(band)]);
             }
         }
         parts.extend(VALUES.into_iter().filter_map(|(_, of)| value(of)));
@@ -42,6 +44,7 @@ impl EffectPart {
         match self {
             Self::Whole | Self::BandOn(_) => "",
             Self::Shape(_) => "shape",
+            Self::Slope(_) => "slope",
             Self::PingPong => "ping-pong",
             Self::Value(EffectValue::BandFreq { .. }) => "freq",
             Self::Value(EffectValue::BandGain { .. }) => "gain",
@@ -52,7 +55,7 @@ impl EffectPart {
 
     pub fn band(self) -> Option<usize> {
         match self {
-            Self::BandOn(band) | Self::Shape(band) => Some(band),
+            Self::BandOn(band) | Self::Shape(band) | Self::Slope(band) => Some(band),
             Self::Value(value) => value.band(),
             Self::Whole | Self::PingPong => None,
         }

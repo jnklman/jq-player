@@ -148,7 +148,7 @@ fn the_gap_is_what_the_equalizer_does() {
             _ => jq_show::BandShape::Bell,
         };
         let [freq, gain_db, q] = [freq, gain_db, q].map(f64::from);
-        eq.bands.push(EqBand { shape, freq, gain_db, q, off: false });
+        eq.bands.push(EqBand { shape, freq, gain_db, q, ..EqBand::default() });
     }
     for rate in [44_100, 48_000, 96_000] {
         let mut rig = Rig::new(rate, noise(rate, 4.0), EffectSettings::Eq(settings), EffectType::Eq);

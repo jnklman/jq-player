@@ -2,43 +2,81 @@
 //! level of each frequency, how loud a level comes out of a compressor or limiter, when echoes come and how loud, and
 //! how a room fades. All of it is what the engine does (tested against it in `jq-core`).
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 use super::{BandShape, Compressor, Delay, EqBand, Equalizer, Limiter, Reverb};
 use crate::model::SILENCE_DB;
 
+/// What becomes of a frequency: how loud it is and how it is shifted, as a complex number.
+type Through = [f64; 2];
+
+fn after([re, im]: Through, [by_re, by_im]: Through) -> Through {
+    [re * by_re - im * by_im, re * by_im + im * by_re]
+}
+
+fn to_db([re, im]: Through) -> f64 {
+    (20.0 * re.hypot(im).log10()).max(SILENCE_DB)
+}
+
 impl EqBand {
     /// Gain in dB at `freq` (Hz) at a sample rate of `rate`; 0 for a band that is off. Never below [`SILENCE_DB`].
     pub fn response_db(&self, freq: f64, rate: f64) -> f64 {
+        to_db(self.through(freq, rate))
+    }
+
+    fn through(&self, freq: f64, rate: f64) -> Through {
         if self.off {
-            return 0.0;
+            return [1.0, 0.0];
         }
         // Where a frequency lies for a filter that works in samples.
         let warped = |freq: f64| (PI * freq.min(rate * 0.49) / rate).tan();
+        let x = warped(freq) / warped(self.freq);
+        // The output of a filter is that much of the input, of the filter's band and of its low part.
+        let filter = |at: f64, damping: f64, [input, band, low]: [f64; 3]| {
+            let x = x / at;
+            let (rest, turned) = (1.0 - x * x, x * damping);
+            let whole = rest * rest + turned * turned;
+            after([input * rest + low, x * (input * damping + band)], [rest / whole, -turned / whole])
+        };
         let root = 10f64.powf(self.gain_db / 40.0);
         let (gain, sqrt) = (root * root, root.sqrt());
-        // The output is that much of the input, of the filter's band and of its low part.
-        let (at, damping, [input, band, low]) = match self.shape {
-            BandShape::LowCut => (1.0, 1.0 / self.q, [1.0, -1.0 / self.q, -1.0]),
-            BandShape::HighCut => (1.0, 1.0 / self.q, [0.0, 0.0, 1.0]),
+        match self.shape {
+            BandShape::LowCut => self.cut(
+                |damping| filter(1.0, damping, [1.0, -damping, -1.0]),
+                filter(1.0, 2.0, [1.0, -1.0, -1.0]),
+            ),
+            BandShape::HighCut => {
+                self.cut(|damping| filter(1.0, damping, [0.0, 0.0, 1.0]), filter(1.0, 2.0, [0.0, 1.0, 1.0]))
+            }
             BandShape::Bell => {
                 let damping = 1.0 / (self.q * root);
-                (1.0, damping, [1.0, damping * (gain - 1.0), 0.0])
+                filter(1.0, damping, [1.0, damping * (gain - 1.0), 0.0])
             }
-            BandShape::LowShelf => (1.0 / sqrt, 1.0 / self.q, [1.0, (root - 1.0) / self.q, gain - 1.0]),
-            BandShape::HighShelf => (sqrt, 1.0 / self.q, [gain, (1.0 - root) * root / self.q, 1.0 - gain]),
-        };
-        let x = warped(freq) / (warped(self.freq) * at);
-        let rest = 1.0 - x * x;
-        let through = (input * rest + low).hypot(x * (input * damping + band));
-        (20.0 * (through / rest.hypot(x * damping)).log10()).max(SILENCE_DB)
+            BandShape::LowShelf => filter(1.0 / sqrt, 1.0 / self.q, [1.0, (root - 1.0) / self.q, gain - 1.0]),
+            BandShape::HighShelf => {
+                filter(sqrt, 1.0 / self.q, [gain, (1.0 - root) * root / self.q, 1.0 - gain])
+            }
+        }
+    }
+
+    /// The filters of a cut one after the other: `pair` is one of 12 dB per octave with that damping, `single` the one
+    /// of 6 dB in an odd order. At a Q of 0.71 they are as flat as can be together (Butterworth); it changes only the
+    /// one that rises most.
+    fn cut(&self, pair: impl Fn(f64) -> Through, single: Through) -> Through {
+        let order = self.slope.order();
+        let pairs = (0..order / 2).map(|i| {
+            let lean = (PI * f64::from(2 * i + 1) / f64::from(2 * order)).sin();
+            pair(if i == 0 { lean / (self.q * FRAC_1_SQRT_2) } else { 2.0 * lean })
+        });
+        let odd = (order % 2 == 1).then_some(single);
+        pairs.chain(odd).fold([1.0, 0.0], after)
     }
 }
 
 impl Equalizer {
-    /// Gain in dB of all its bands at `freq` (Hz) at a sample rate of `rate`.
+    /// Gain in dB of all its bands at `freq` (Hz) at a sample rate of `rate`. Never below [`SILENCE_DB`].
     pub fn response_db(&self, freq: f64, rate: f64) -> f64 {
-        self.bands.iter().map(|band| band.response_db(freq, rate)).sum()
+        to_db(self.bands.iter().map(|band| band.through(freq, rate)).fold([1.0, 0.0], after))
     }
 }
 

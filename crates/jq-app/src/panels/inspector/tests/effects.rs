@@ -5,7 +5,7 @@ use gpui_kit::{
     InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, point,
 };
 use jq_core::{EffectState, EffectValueState};
-use jq_show::{BandShape, Effect, EffectId, EffectKind, EffectType, EffectValue, LiveCue};
+use jq_show::{BandShape, Effect, EffectId, EffectKind, EffectType, EffectValue, LiveCue, Slope};
 
 use super::*;
 use crate::effects::chain::boosts;
@@ -266,8 +266,18 @@ fn bands_are_added_and_a_cut_has_no_gain(cx: &mut TestAppContext) {
     });
     let chain = chain_of(&applied(&rig, cx)[0][0]);
     let EffectKind::Eq(eq) = &chain[0].kind else { panic!() };
-    assert_eq!(eq.bands[4].shape, BandShape::LowCut);
-    assert!(!has(&rig, &t!("effects.value.gain"), cx));
+    assert_eq!((eq.bands[4].shape, eq.bands[4].slope), (BandShape::LowCut, Slope::Db12));
+    assert!(!has(&rig, &t!("effects.value.gain"), cx) && has(&rig, &t!("effects.value.q"), cx));
+    // The least steep one does not rise.
+    in_window(&rig, cx, |window, cx| {
+        window.click(ElementId::Name(format!("eq-slope-{}", chain[0].id.0).into()), cx);
+        window.render_frame(cx);
+        window.click(("menu-item", 0usize), cx);
+    });
+    let chain = chain_of(&applied(&rig, cx)[0][0]);
+    let EffectKind::Eq(eq) = &chain[0].kind else { panic!() };
+    assert_eq!(eq.bands[4].slope, Slope::Db6);
+    assert!(!has(&rig, &t!("effects.value.q"), cx));
 }
 
 /// Several cues with the same kinds in the same order are edited as one; else they can all be given one chain.

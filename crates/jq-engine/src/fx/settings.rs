@@ -8,6 +8,9 @@ pub const MAX_EFFECTS: usize = 8;
 /// Bands of one equalizer.
 pub const MAX_BANDS: usize = 8;
 
+/// The steepest cut: 48 dB per octave.
+pub const MAX_ORDER: u32 = 8;
+
 /// Tells the effects of a chain apart, so that a change reaches the right one while it sounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EffectId(pub u64);
@@ -66,17 +69,20 @@ pub struct Band {
     pub freq: f32,
     /// −18 … +18; without effect on a cut.
     pub gain_db: f32,
-    /// 0.1 … 10.
+    /// 0.1 … 10. Of a cut, how far it rises at its frequency: 0.71 makes the flattest one, however steep. Without effect
+    /// on one of the first order.
     pub q: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BandShape {
-    LowCut,
+    /// Of that order, 1 … [`MAX_ORDER`]: 6 dB per octave for each.
+    LowCut(u32),
     LowShelf,
     Bell,
     HighShelf,
-    HighCut,
+    /// As [`BandShape::LowCut`].
+    HighCut(u32),
 }
 
 /// Numbers of the kind with the most of them: three for each band.
@@ -346,7 +352,13 @@ impl EffectSettings {
     /// The bands' shapes; all `None` for another kind.
     pub(crate) fn shapes(&self) -> [Option<BandShape>; MAX_BANDS] {
         match self {
-            Self::Eq(bands) => bands.map(|band| band.map(|band| band.shape)),
+            Self::Eq(bands) => bands.map(|band| {
+                band.map(|band| match band.shape {
+                    BandShape::LowCut(order) => BandShape::LowCut(order.clamp(1, MAX_ORDER)),
+                    BandShape::HighCut(order) => BandShape::HighCut(order.clamp(1, MAX_ORDER)),
+                    shape => shape,
+                })
+            }),
             _ => [None; MAX_BANDS],
         }
     }

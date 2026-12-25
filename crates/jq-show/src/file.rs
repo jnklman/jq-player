@@ -1154,7 +1154,7 @@ mod tests {
     const FIELDS: &str = "
 action: action color hotkey label load_at midi_trigger open_page
 args: float int string
-bands: freq gain_db off q shape
+bands: freq gain_db off q shape slope
 busses: bus effects id level_db name
 buttons: action column cue id link row
 curve: domain points preset shape

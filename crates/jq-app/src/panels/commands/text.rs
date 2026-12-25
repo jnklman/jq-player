@@ -148,7 +148,7 @@ fn effect_now(named: EffectRef, part: EffectPart, saved: &[Effect], states: &[Ef
             Some(Given::Number(now / part.scale()))
         }
         // Those only change in the show.
-        EffectPart::BandOn(_) | EffectPart::Shape(_) | EffectPart::PingPong => None,
+        EffectPart::BandOn(_) | EffectPart::Shape(_) | EffectPart::Slope(_) | EffectPart::PingPong => None,
     }
 }
 
@@ -164,6 +164,7 @@ pub fn field_text(field: Field) -> String {
         let own = match part {
             EffectPart::Value(value) => Some(values::value_label(value)),
             EffectPart::Shape(_) => Some(t!("effects.shape")),
+            EffectPart::Slope(_) => Some(t!("effects.slope")),
             EffectPart::PingPong => Some(t!("effects.ping_pong")),
             EffectPart::Whole | EffectPart::BandOn(_) => None,
         };
@@ -292,6 +293,7 @@ fn choice_text(field: Field, word: &'static str) -> String {
     }
     match (field, word) {
         (F::Effect(_, EffectPart::Shape(_)), word) => shape_label(word),
+        (F::Effect(_, EffectPart::Slope(_)), word) => t!("effects.slope_is", db = word),
         (F::Effect(..), "none") => t!("command.choice.not_moved"),
         (F::Effects, "none") => t!("command.choice.none"),
         (F::Follow, "start") => t!("follow.start"),

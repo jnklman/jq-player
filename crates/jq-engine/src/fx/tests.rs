@@ -99,7 +99,7 @@ fn each_shape_of_the_equalizer_has_its_response() {
         (band(HighShelf, 500.0, -6.0, flat_q), vec![(20.0, 0.0), (500.0, -3.0), (15_000.0, -6.0)]),
         // (Their gain does not count.)
         (
-            band(LowCut, 500.0, 9.0, flat_q),
+            band(LowCut(2), 500.0, 9.0, flat_q),
             vec![
                 (500.0, butterworth(1.0)),
                 (250.0, butterworth(2.0)),
@@ -108,7 +108,7 @@ fn each_shape_of_the_equalizer_has_its_response() {
             ],
         ),
         (
-            band(HighCut, 500.0, 9.0, flat_q),
+            band(HighCut(2), 500.0, 9.0, flat_q),
             vec![
                 (500.0, butterworth(1.0)),
                 (1000.0, butterworth(2.0)),
@@ -116,12 +116,26 @@ fn each_shape_of_the_equalizer_has_its_response() {
                 (30.0, 0.0),
             ],
         ),
-        (band(LowCut, 500.0, 0.0, 4.0), vec![(500.0, db(4.0))]),
+        (band(LowCut(2), 500.0, 0.0, 4.0), vec![(500.0, db(4.0))]),
     ];
     for (band, points) in cases {
         for (freq, want) in points {
             let got = response(eq(&[band]), freq);
             assert!((got - want).abs() < 0.25, "{band:?} at {freq} Hz: {got}, not {want}");
+        }
+    }
+    // Whatever their order, cuts are as loud at their corner, and one octave on they are as flat as can be.
+    for order in 1..=MAX_ORDER {
+        let falls = |octaves: i32| -10.0 * (1.0 + 2f64.powi(2 * order as i32 * octaves)).log10();
+        for (shape, on) in [(LowCut(order), 0.5), (HighCut(order), 2.0)] {
+            for octaves in [-3, -1, 0, 1, 2] {
+                let got = response(eq(&[band(shape, 500.0, 0.0, flat_q)]), 500.0 * f64::powi(on, octaves));
+                let near = 0.05 + 0.05 * f64::from(order);
+                assert!((got - falls(octaves)).abs() < near, "{shape:?}, {octaves} octaves on: {got}");
+            }
+            let at_corner = response(eq(&[band(shape, 500.0, 0.0, 4.0)]), 500.0);
+            let want = if order == 1 { falls(0) } else { db(4.0) };
+            assert!((at_corner - want).abs() < 0.05, "{shape:?}: {at_corner}");
         }
     }
     let both = eq(&[band(Bell, 1000.0, 5.0, 2.0), band(Bell, 1000.0, 4.0, 2.0)]);
@@ -193,7 +207,7 @@ fn echoes_lose_their_treble_above_the_tone() {
 
 /// Time to −60 dB of what a reverb leaves below 1 kHz of an impulse, from its fall between 20 % and 60 % of `decay`.
 fn decay_time(rate: u32, decay: f32) -> f64 {
-    let cut = eq(&[band(BandShape::HighCut, 1000.0, 0.0, 0.7)]);
+    let cut = eq(&[band(BandShape::HighCut(2), 1000.0, 0.0, 0.7)]);
     let mut chain = chain(rate, &[reverb(decay, 0.0, 20_000.0, 1.0), cut]);
     let heard = through(&mut chain, impulse((decay * rate as f32 * 0.8) as usize));
     let window = (decay * 0.1 * rate as f32) as usize;
@@ -216,7 +230,7 @@ fn a_reverb_dies_away_in_its_time() {
 #[test]
 fn a_reverb_is_about_as_loud_as_what_it_hears() {
     // (Without treble, which it loses on the way.)
-    let cut = eq(&[band(BandShape::HighCut, 1000.0, 0.0, 0.7)]);
+    let cut = eq(&[band(BandShape::HighCut(2), 1000.0, 0.0, 0.7)]);
     for decay in [0.2, 0.5, 2.0, 8.0] {
         let input = through(&mut chain(HZ, &[cut]), noise((HZ as f32 * (decay * 1.5 + 0.5)) as usize));
         let heard = through(&mut chain(HZ, &[reverb(decay, 0.0, 20_000.0, 1.0)]), input.clone());
@@ -247,7 +261,9 @@ fn nothing_grows_without_end_at_the_limits() {
             delay(0.01, 0.95, true, 1.0),
             delay(4.0, 0.95, false, 1.0),
         ];
-        for shape in [BandShape::LowCut, BandShape::HighCut] {
+        for shape in
+            [1, 2, 8, 0, u32::MAX].into_iter().flat_map(|n| [BandShape::LowCut(n), BandShape::HighCut(n)])
+        {
             for freq in [20.0, 20_000.0] {
                 all.extend([0.1, 10.0].map(|q| eq(&[band(shape, freq, 0.0, q)])));
             }

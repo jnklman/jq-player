@@ -3,7 +3,7 @@
 
 use gpui_kit::SharedString;
 use gpui_kit::base::ValueMapping;
-use jq_show::{BandShape, EffectKind, EffectType, EffectValue};
+use jq_show::{BandShape, EffectKind, EffectType, EffectValue, Slope};
 
 use crate::format::{db, number};
 use crate::i18n::t;
@@ -151,6 +151,11 @@ pub fn shape_label(shape: BandShape) -> String {
         BandShape::HighShelf => t!("effects.shape.high_shelf"),
         BandShape::HighCut => t!("effects.shape.high_cut"),
     }
+}
+
+/// How steep a cut is.
+pub fn slope_label(slope: Slope) -> String {
+    t!("effects.slope_is", db = slope.db())
 }
 
 /// What a double click puts `value` back to: what a new effect of its kind has.

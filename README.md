@@ -41,7 +41,8 @@ in English and German.
 - **Mixer** panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
   show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level. The effects
   of each bus are listed below it and switched there in the same way.
-- **Effects** on sound, live and playlist cues and on busses: equalizer (drawn as a curve), compressor, reverb, delay and
+- **Effects** on sound, live and playlist cues and on busses: equalizer (drawn as a curve, with cuts of 6 to 48 dB
+  per octave), compressor, reverb, delay and
   limiter, up to eight in a chain, added singly or as a ready-made chain (telephone, large church, …). They are set in the
   inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do with
   what plays: the equalizer the spectrum before and after it, compressor and limiter their curve, levels, reduction and
@@ -259,8 +260,8 @@ cues.
     name, a second one of its kind as `reverb 2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `tone`,
     `mix`, `ping-pong`; reverb `decay`, `pre-delay`, `tone`, `mix`; compressor `threshold`, `ratio`, `attack`, `release`,
     `gain`; limiter `ceiling`, `release`; `eq band 2` with `freq`, `gain`, `q`,
-    `shape low-cut|low-shelf|bell|high-shelf|high-cut` or `on|off`. `mix` and `feedback` are in percent, frequencies in Hz or
-    `2.5k`. `live` has the switch of an effect and its values, but not `ping-pong`, `shape` or the switch of a band
+    `shape low-cut|low-shelf|bell|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or `on|off`. `mix` and `feedback` are in percent, frequencies in Hz or
+    `2.5k`. `live` has the switch of an effect and its values, but not `ping-pong`, `shape`, `slope` or the switch of a band
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers and `others`
   - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|bus-effects "Main"|cue 5 + 6` (`bus`: the cues on

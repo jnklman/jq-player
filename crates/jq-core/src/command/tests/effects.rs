@@ -119,11 +119,13 @@ fn parts_of_effects_are_set_by_their_names() {
     }
     let sound = |show: &Show| effects_of(show, "sound").to_vec();
     done(&mut show, "cue sound set reverb off and eq band 1 off and eq band 1 shape bell").unwrap();
+    done(&mut show, "cue sound set eq band 1 slope 24").unwrap();
     done(&mut show, "cue sound set delay ping-pong on and reverb 2 toggle").unwrap();
     let after = sound(&show);
     assert!(!after[0].off && after[1].off && after[2].off);
     let (EffectKind::Eq(eq), EffectKind::Delay(delay)) = (&after[0].kind, &after[3].kind) else { panic!() };
     assert!(eq.bands[0].off && eq.bands[0].shape == jq_show::BandShape::Bell && delay.ping_pong);
+    assert_eq!(eq.bands[0].slope, jq_show::Slope::Db24);
     // Several are made alike.
     done(&mut show, "cue sound + list set reverb toggle").unwrap();
     assert!(!sound(&show)[1].off && !effects_of(&show, "list")[1].off);
@@ -135,6 +137,7 @@ fn parts_of_effects_are_set_by_their_names() {
     assert!(matches!(wrong("cue sound set reverb 3 on"), Problem::NoneHas { .. }));
     assert!(matches!(wrong("cue sound set limiter on"), Problem::NoneHas { .. }));
     assert!(matches!(wrong("cue sound set eq band 9 gain 1"), Problem::Value { .. }));
+    assert!(matches!(wrong("cue sound set eq band 1 slope 20"), Problem::Value { .. }));
     assert!(matches!(wrong("cue sound set reverb ratio 3"), Problem::Value { .. }));
     assert_eq!(
         wrong("cue sound set reverb none"),
@@ -195,9 +198,12 @@ fn effects_that_play_are_moved_as_over_osc() {
             assert_eq!(refused, (!in_show_mode).then_some(Problem::ShowMode), "{line}");
         }
     }
-    for line in
-        ["cue sound live reverb none", "cue sound live eq band 2 off", "cue sound live eq band 1 shape bell"]
-    {
+    for line in [
+        "cue sound live reverb none",
+        "cue sound live eq band 2 off",
+        "cue sound live eq band 1 shape bell",
+        "cue sound live eq band 1 slope 24",
+    ] {
         assert!(play.check(&show, line).is_err(), "{line}");
     }
     let plan = play.check(&show, "cue sound live reverb mix 40 and volume -6 over 2").unwrap();

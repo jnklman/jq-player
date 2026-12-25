@@ -3,7 +3,7 @@
 
 use jq_show::{
     BandShape, EFFECT_PRESETS, Effect, EffectCue, EffectFade, EffectId, EffectKind, EffectRef, EffectValue,
-    MAX_EFFECTS, ValueFade, keep_effect_ids,
+    MAX_EFFECTS, Slope, ValueFade, keep_effect_ids,
 };
 
 use super::access::{amount, choice, maybe, on_off};
@@ -18,6 +18,16 @@ const SHAPES: Words<BandShape> = &[
     ("bell", BandShape::Bell),
     ("high-shelf", BandShape::HighShelf),
     ("high-cut", BandShape::HighCut),
+];
+
+/// How steep a cut is, in dB per octave.
+const SLOPES: Words<Slope> = &[
+    ("6", Slope::Db6),
+    ("12", Slope::Db12),
+    ("18", Slope::Db18),
+    ("24", Slope::Db24),
+    ("36", Slope::Db36),
+    ("48", Slope::Db48),
 ];
 
 /// The ready-made chains, by their keys ([`EFFECT_PRESETS`]).
@@ -140,11 +150,14 @@ pub(super) fn part_of(
             EffectKind::Delay(delay) => choice(&mut delay.ping_pong, ON_OFF, to),
             _ => None,
         },
-        EffectPart::BandOn(band) | EffectPart::Shape(band) => {
+        EffectPart::BandOn(band) | EffectPart::Shape(band) | EffectPart::Slope(band) => {
             let EffectKind::Eq(eq) = &mut effect.kind else { return None };
             let own = eq.bands.get_mut(band.checked_sub(1)?)?;
             if part == EffectPart::Shape(band) {
                 return choice(&mut own.shape, SHAPES, to);
+            }
+            if part == EffectPart::Slope(band) {
+                return choice(&mut own.slope, SLOPES, to);
             }
             let mut on = !own.off;
             let given = choice(&mut on, ON_OFF, to)?;
@@ -189,7 +202,9 @@ pub(super) fn faded(
             given
         }
         // What is chosen cannot be faded.
-        EffectPart::BandOn(_) | EffectPart::Shape(_) | EffectPart::PingPong => return None,
+        EffectPart::BandOn(_) | EffectPart::Shape(_) | EffectPart::Slope(_) | EffectPart::PingPong => {
+            return None;
+        }
     };
     if to.is_some() {
         match at {

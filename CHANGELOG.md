@@ -17,7 +17,7 @@ different in the app, not how the code changed). The Release workflow turns
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
   compressor, reverb, delay and limiter. They are added singly or as a ready-made chain (telephone, large church,
   echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
-  whose points are pulled. Chains can be copied from cue to cue, and several cues with the same effects are edited
+  whose points are pulled; its low and high cuts fall by 6 to 48 dB per octave. Chains can be copied from cue to cue, and several cues with the same effects are edited
   together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
 - Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: grey what goes in, amber what
   comes out, each switched on or off for this computer. Compressor and limiter have their curve, on which the threshold

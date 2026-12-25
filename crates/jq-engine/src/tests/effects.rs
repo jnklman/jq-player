@@ -458,10 +458,15 @@ fn no_change_clicks() {
         ("bands", vec![effect(1, bell(300.0, 9.0))], vec![effect(1, shape(BandShape::LowShelf, 500.0, 9.0))]),
         (
             "shape",
-            vec![effect(1, shape(BandShape::LowCut, 500.0, 0.0))],
+            vec![effect(1, shape(BandShape::LowCut(2), 500.0, 0.0))],
             vec![effect(1, shape(BandShape::HighShelf, 100.0, 9.0))],
         ),
-        ("cut", vec![effect(1, shape(BandShape::HighCut, 100.0, 0.0))], vec![effect(1, bell(300.0, 0.0))]),
+        (
+            "slope",
+            vec![effect(1, shape(BandShape::LowCut(1), 250.0, 0.0))],
+            vec![effect(1, shape(BandShape::LowCut(8), 250.0, 0.0))],
+        ),
+        ("cut", vec![effect(1, shape(BandShape::HighCut(2), 100.0, 0.0))], vec![effect(1, bell(300.0, 0.0))]),
         ("delay time", vec![effect(1, delay(0.1, false, 0.5))], vec![effect(1, delay(0.013, false, 0.5))]),
         ("longer delay", vec![effect(1, delay(0.1, false, 0.5))], vec![effect(1, delay(0.7, false, 0.5))]),
         ("ping-pong", vec![effect(1, delay(0.1, false, 0.5))], vec![effect(1, delay(0.1, true, 0.5))]),

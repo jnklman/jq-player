@@ -1,4 +1,4 @@
-//! The equalizer: up to [`MAX_BANDS`] state variable filters in a row.
+//! The equalizer: up to [`MAX_BANDS`] bands in a row, each a state variable filter, a steep cut up to four of them.
 //!
 //! This form (Simper's, trapezoidal) keeps its state whatever its values do, and all shapes share it: they differ only
 //! in how its parts are summed. So frequency, gain, Q and even the shape can glide while it sounds.
@@ -7,7 +7,10 @@ use std::f64::consts::PI;
 
 use crate::bus::Frame;
 
-use super::settings::{BandShape, MAX_BANDS, Values};
+use super::settings::{BandShape, MAX_BANDS, MAX_ORDER, Values};
+
+/// Filters of one band.
+const STAGES: usize = MAX_ORDER as usize / 2;
 
 /// The filter's frequency and damping, and how much of the input, band and low part make its output.
 #[derive(Clone, Copy, PartialEq)]
@@ -22,19 +25,44 @@ impl Coefs {
         self.0[2..] == Self::FLAT.0[2..]
     }
 
-    fn new(shape: BandShape, freq: f64, gain_db: f64, q: f64, rate: f64) -> Self {
+    /// Those of all filters of a band.
+    fn band(shape: BandShape, freq: f64, gain_db: f64, q: f64, rate: f64) -> [Self; STAGES] {
         let g = (PI * freq.min(rate * 0.49) / rate).tan();
         let a = 10f64.powf(gain_db / 40.0);
         let k = 1.0 / q;
-        Self(match shape {
-            BandShape::LowCut => [g, k, 1.0, -k, -1.0],
-            BandShape::HighCut => [g, k, 0.0, 0.0, 1.0],
+        // What is left of an odd order falls by 6 dB per octave: half of a filter that has its corner twice.
+        let single = |low: f64| [g, 2.0, f64::from(low < 0.0), low, low];
+        let one = match shape {
+            BandShape::LowCut(order) => {
+                return Self::cut(order, q, |k| [g, k, 1.0, -k, -1.0], single(-1.0));
+            }
+            BandShape::HighCut(order) => {
+                return Self::cut(order, q, |k| [g, k, 0.0, 0.0, 1.0], single(1.0));
+            }
             BandShape::Bell => {
                 let k = k / a;
                 [g, k, 1.0, k * (a * a - 1.0), 0.0]
             }
             BandShape::LowShelf => [g / a.sqrt(), k, 1.0, k * (a - 1.0), a * a - 1.0],
             BandShape::HighShelf => [g * a.sqrt(), k, a * a, k * (1.0 - a) * a, 1.0 - a * a],
+        };
+        let mut stages = [Self::FLAT; STAGES];
+        stages[0] = Self(one);
+        stages
+    }
+
+    /// The filters of a cut of `order`, of which `pair` makes those that fall by 12 dB per octave from their damping:
+    /// together as flat as can be (Butterworth) at a `q` of 0.71. That changes only the one that rises most, so all
+    /// orders pass their corner at the same level.
+    fn cut(order: u32, q: f64, pair: impl Fn(f64) -> [f64; 5], single: [f64; 5]) -> [Self; STAGES] {
+        std::array::from_fn(|i| match (order as usize).saturating_sub(2 * i) {
+            0 => Self::FLAT,
+            1 => Self(single),
+            _ => {
+                let lean = (PI * (2 * i + 1) as f64 / f64::from(2 * order)).sin();
+                let own = if i == 0 { q * ((PI / 4.0).sin() / lean) } else { 0.5 / lean };
+                Self(pair(1.0 / own))
+            }
         })
     }
 }
@@ -129,35 +157,40 @@ impl Filter {
 }
 
 pub(super) struct Eq {
-    filters: [Filter; MAX_BANDS],
+    bands: [[Filter; STAGES]; MAX_BANDS],
     rate: f64,
 }
 
 impl Eq {
     pub(super) fn new(rate: f32) -> Self {
-        Self { filters: [Filter::OFF; MAX_BANDS], rate: f64::from(rate) }
+        Self { bands: [[Filter::OFF; STAGES]; MAX_BANDS], rate: f64::from(rate) }
     }
 
     pub(super) fn aim(&mut self, values: &Values, shapes: &[Option<BandShape>; MAX_BANDS], frames: u32) {
         let bands = values.as_chunks::<3>().0.iter().zip(shapes);
-        for (filter, (values, &shape)) in self.filters.iter_mut().zip(bands) {
+        for (filters, (values, &shape)) in self.bands.iter_mut().zip(bands) {
             let [freq, gain_db, q] = values.map(f64::from);
-            let to = shape
-                .map_or(Coefs::FLAT, |shape| Coefs::new(shape, freq.exp2(), gain_db, q.exp2(), self.rate));
-            filter.aim(shape, to, frames);
+            let to = shape.map_or([Coefs::FLAT; STAGES], |shape| {
+                Coefs::band(shape, freq.exp2(), gain_db, q.exp2(), self.rate)
+            });
+            filters.iter_mut().zip(to).for_each(|(filter, to)| filter.aim(shape, to, frames));
         }
     }
 
     pub(super) fn run(&mut self, frames: &mut [Frame]) {
-        self.filters.iter_mut().for_each(|filter| filter.run(frames));
+        self.filters().for_each(|filter| filter.run(frames));
     }
 
     pub(super) fn clear(&mut self) {
-        self.filters.iter_mut().for_each(|filter| filter.state = [[0.0; 2]; 2]);
+        self.filters().for_each(|filter| filter.state = [[0.0; 2]; 2]);
+    }
+
+    fn filters(&mut self) -> impl Iterator<Item = &mut Filter> {
+        self.bands.as_flattened_mut().iter_mut()
     }
 
     /// One swing of the lowest frequency: ringing longer than that is heard on the way.
     pub(super) fn memory(&self) -> u32 {
-        if self.filters.iter().all(Filter::is_flat) { 0 } else { (self.rate / 20.0) as u32 }
+        if self.bands.as_flattened().iter().all(Filter::is_flat) { 0 } else { (self.rate / 20.0) as u32 }
     }
 }

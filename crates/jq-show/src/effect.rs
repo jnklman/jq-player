@@ -139,14 +139,32 @@ pub struct EqBand {
     pub freq: f64,
     /// Kept, but without effect on a cut ([`BandShape::has_gain`]).
     pub gain_db: f64,
+    /// Of a cut how far it rises at its frequency, 0.71 being the flattest, however steep it is; kept, but without
+    /// effect on the least steep one ([`EqBand::has_q`]).
     pub q: f64,
+    /// Kept, but without effect on a band that is no cut ([`BandShape::has_slope`]).
+    #[serde(skip_serializing_if = "omit_in_file")]
+    pub slope: Slope,
     #[serde(skip_serializing_if = "omit_in_file")]
     pub off: bool,
 }
 
 impl Default for EqBand {
     fn default() -> Self {
-        Self { shape: BandShape::Bell, freq: 1000.0, gain_db: 0.0, q: 1.0, off: false }
+        Self {
+            shape: BandShape::Bell,
+            freq: 1000.0,
+            gain_db: 0.0,
+            q: 1.0,
+            slope: Slope::default(),
+            off: false,
+        }
+    }
+}
+
+impl EqBand {
+    pub fn has_q(&self) -> bool {
+        !(self.shape.has_slope() && self.slope == Slope::Db6)
     }
 }
 
@@ -165,7 +183,61 @@ impl BandShape {
     pub const ALL: [Self; 5] = [Self::LowCut, Self::LowShelf, Self::Bell, Self::HighShelf, Self::HighCut];
 
     pub fn has_gain(self) -> bool {
-        !matches!(self, Self::LowCut | Self::HighCut)
+        !self.has_slope()
+    }
+
+    /// It is a cut, as steep as is chosen.
+    pub fn has_slope(self) -> bool {
+        matches!(self, Self::LowCut | Self::HighCut)
+    }
+}
+
+/// How steep a cut is, in dB per octave; in the file as that number. Another one there counts as the nearest of these.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "f64", into = "u32")]
+pub enum Slope {
+    Db6,
+    #[default]
+    Db12,
+    Db18,
+    Db24,
+    Db36,
+    Db48,
+}
+
+impl Slope {
+    /// All of them, the steepest last.
+    pub const ALL: [Self; 6] = [Self::Db6, Self::Db12, Self::Db18, Self::Db24, Self::Db36, Self::Db48];
+
+    /// dB per octave.
+    pub fn db(self) -> u32 {
+        match self {
+            Self::Db6 => 6,
+            Self::Db12 => 12,
+            Self::Db18 => 18,
+            Self::Db24 => 24,
+            Self::Db36 => 36,
+            Self::Db48 => 48,
+        }
+    }
+
+    /// The order of the filter that is so steep.
+    pub fn order(self) -> u32 {
+        self.db() / 6
+    }
+}
+
+impl From<f64> for Slope {
+    fn from(db: f64) -> Self {
+        let away = |slope: &Self| (f64::from(slope.db()) - db).abs();
+        let nearest = Self::ALL.into_iter().min_by(|one, other| away(one).total_cmp(&away(other)));
+        nearest.unwrap_or_default()
+    }
+}
+
+impl From<Slope> for u32 {
+    fn from(slope: Slope) -> Self {
+        slope.db()
     }
 }
 
@@ -250,7 +322,7 @@ impl Default for Limiter {
     }
 }
 
-/// One of the numbers an effect is set to, which can be faded; what is chosen (a band's shape, ping-pong) is none.
+/// One of the numbers an effect is set to, which can be faded; what is chosen (a band's shape and slope, ping-pong) is none.
 /// Bands are counted from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case")]

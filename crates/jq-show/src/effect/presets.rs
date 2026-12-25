@@ -39,7 +39,7 @@ pub const EFFECT_PRESETS: [EffectPreset; 5] = [
 ];
 
 fn eq(bands: &[(BandShape, f64, f64, f64)]) -> EffectKind {
-    let band = |&(shape, freq, gain_db, q)| EqBand { shape, freq, gain_db, q, off: false };
+    let band = |&(shape, freq, gain_db, q)| EqBand { shape, freq, gain_db, q, ..EqBand::default() };
     EffectKind::Eq(Equalizer { bands: bands.iter().map(band).collect() })
 }
 

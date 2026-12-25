@@ -7,7 +7,9 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, TestSupportExt, Window, div, rgb};
-use jq_show::{Cue, CueKind, Effect, EffectCue, EffectFade, EffectKind, EffectRef, EffectValue, ValueFade};
+use jq_show::{
+    Cue, CueKind, Effect, EffectCue, EffectFade, EffectKind, EffectRef, EffectValue, EqBand, ValueFade,
+};
 
 use super::edit::{Patch, Shared, patch};
 use super::effects::fields::ValueControl;
@@ -71,6 +73,9 @@ fn has_value(kind: &EffectKind, value: EffectValue) -> bool {
     match (kind, value) {
         (EffectKind::Eq(eq), EffectValue::BandGain { band }) => {
             eq.bands.get(band.wrapping_sub(1)).is_some_and(|band| band.shape.has_gain())
+        }
+        (EffectKind::Eq(eq), EffectValue::BandQ { band }) => {
+            eq.bands.get(band.wrapping_sub(1)).is_some_and(EqBand::has_q)
         }
         _ => true,
     }
@@ -390,7 +395,7 @@ fn remove_button(name: String, change: Patch, rows: &Rows) -> impl IntoElement +
 
 #[cfg(test)]
 mod tests {
-    use jq_show::{BandShape, ControlKind, EffectType, Targets};
+    use jq_show::{BandShape, ControlKind, EffectType, Slope, Targets};
 
     use super::*;
 
@@ -420,6 +425,8 @@ mod tests {
             eq.bands.truncate(bands);
             eq.bands[0].shape = BandShape::LowCut;
         }
+        let EffectKind::Eq(eq) = &mut long.kind else { panic!() };
+        eq.bands[0].slope = Slope::Db6;
         let listed = Listed { effect: EffectRef::first(EffectType::Eq), found: vec![short, long] };
         let values: Vec<_> = listed.values().into_iter().map(|(value, _)| value).collect();
         use EffectValue::*;

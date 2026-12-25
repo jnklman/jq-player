@@ -8,6 +8,7 @@ use crate::checks::{ValueIssue, check_values};
 use crate::edit::Editor;
 use crate::file::ShowFile;
 use crate::input::LiveCue;
+use crate::model::SILENCE_DB;
 use crate::model::{
     AllKeyword, ControlKind, CueId, GroupCue, PlaylistCue, SoundCue, TargetMode, Targets, VolumeAction,
     show_file_json,
@@ -91,7 +92,7 @@ fn every_value_has_a_range_its_default_is_in() {
 
 #[test]
 fn what_a_file_holds_is_brought_into_what_can_be_set() {
-    let band = json!({ "shape": "bell", "freq": 5, "gain_db": -40, "q": 0 });
+    let band = json!({ "shape": "bell", "freq": 5, "gain_db": -40, "q": 0, "slope": 26 });
     let twice = EffectId::new();
     let mut effects = vec![
         json!({ "id": twice, "kind": "eq", "bands": vec![band; 10] }),
@@ -131,7 +132,14 @@ fn what_a_file_holds_is_brought_into_what_can_be_set() {
         let ids: HashSet<_> = chain.iter().map(|effect| effect.id).collect();
         assert!(ids.len() == MAX_EFFECTS && !ids.contains(&EffectId::NONE));
         let EffectKind::Eq(eq) = &chain[0].kind else { panic!() };
-        let lowest = EqBand { shape: BandShape::Bell, freq: 20.0, gain_db: -18.0, q: 0.1, off: false };
+        let lowest = EqBand {
+            shape: BandShape::Bell,
+            freq: 20.0,
+            gain_db: -18.0,
+            q: 0.1,
+            slope: Slope::Db24,
+            off: false,
+        };
         assert_eq!(eq.bands, [lowest; MAX_BANDS]);
         let value = |i: usize, value| chain[i].kind.value(value).unwrap();
         assert_eq!((value(1, EffectValue::Time), value(1, EffectValue::Feedback)), (4.0, 0.95));
@@ -243,8 +251,9 @@ fn presets_are_chains_as_they_can_be_set() {
 fn the_response_is_that_of_the_shapes() {
     let rate = 48_000.0;
     let q = std::f64::consts::FRAC_1_SQRT_2;
-    let at =
-        |shape, gain_db, freq| EqBand { shape, freq: 500.0, gain_db, q, off: false }.response_db(freq, rate);
+    let at = |shape, gain_db, freq| {
+        EqBand { shape, freq: 500.0, gain_db, q, ..EqBand::default() }.response_db(freq, rate)
+    };
     for (shape, gain_db, freq, db) in [
         (BandShape::Bell, 12.0, 500.0, 12.0),
         (BandShape::Bell, -12.0, 500.0, -12.0),
@@ -260,7 +269,15 @@ fn the_response_is_that_of_the_shapes() {
         assert!((at(shape, gain_db, freq) - db).abs() < 0.05, "{shape:?} {gain_db} at {freq}");
     }
     assert!(at(BandShape::HighCut, 0.0, 30_000.0).is_finite());
-    let band = EqBand { shape: BandShape::Bell, freq: 500.0, gain_db: 6.0, q, off: false };
+    for slope in Slope::ALL {
+        for (shape, freqs) in [(BandShape::LowCut, [100.0, 50.0]), (BandShape::HighCut, [2000.0, 4000.0])] {
+            let cut = EqBand { shape, freq: 500.0, slope, q, ..EqBand::default() };
+            assert!((cut.response_db(500.0, rate) + 3.01).abs() < 0.01, "{slope:?}");
+            let [near, far] = freqs.map(|freq| cut.response_db(freq, 1e6));
+            assert!(far == SILENCE_DB || (near - far - f64::from(slope.db())).abs() < 0.5, "{slope:?}");
+        }
+    }
+    let band = EqBand { shape: BandShape::Bell, freq: 500.0, gain_db: 6.0, q, ..EqBand::default() };
     let eq = Equalizer { bands: vec![band, band, EqBand { off: true, ..band }] };
     assert!((eq.response_db(500.0, rate) - 12.0).abs() < 1e-9);
 }

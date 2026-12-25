@@ -385,6 +385,7 @@ impl Kind {
         match part {
             EffectPart::Whole | EffectPart::BandOn(_) | EffectPart::PingPong => Self::Switch,
             EffectPart::Shape(_) => Self::Words(&["low-cut", "low-shelf", "bell", "high-shelf", "high-cut"]),
+            EffectPart::Slope(_) => Self::Words(&["6", "12", "18", "24", "36", "48"]),
             EffectPart::Value(value) => match value {
                 V::BandGain { .. } | V::Threshold | V::Gain | V::Ceiling => Self::Decibels,
                 V::BandFreq { .. } | V::Tone => Self::Frequency,

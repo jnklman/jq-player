@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, SharedString, Window, div, px, rgb};
 use jq_core::EffectState;
 use jq_show::{
-    BandShape, Effect, EffectId, EffectKind, EffectType, EffectValue, EqBand, Equalizer, MAX_BANDS,
+    BandShape, Effect, EffectId, EffectKind, EffectType, EffectValue, EqBand, Equalizer, MAX_BANDS, Slope,
 };
 
 use super::super::edit::Shared;
@@ -17,7 +17,7 @@ use super::{ChainView, as_playing};
 use crate::assets::Icon;
 use crate::effects::chain::new_band;
 use crate::effects::eq_plot::{AFTER, BEFORE, EqHooks, EqPlot, EqShown, band_text};
-use crate::effects::values::shape_label;
+use crate::effects::values::{shape_label, slope_label};
 use crate::i18n::t;
 use crate::layout::Layout;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
@@ -80,10 +80,14 @@ impl ChainView {
             return (Vec::new(), Some(above.into_any_element()));
         };
         let mut fields = vec![self.shape_row(at, id, selected, band)];
+        fields.extend(band.shape.has_slope().then(|| self.slope_row(at, id, selected)));
         let number = selected + 1;
         let mut values = vec![EffectValue::BandFreq { band: number }];
         values.extend(band.shape.has_gain().then_some(EffectValue::BandGain { band: number }));
-        values.push(EffectValue::BandQ { band: number });
+        let has_q = self.shared(at, |effect| {
+            eq_of(&effect.kind).and_then(|eq| eq.bands.get(selected)).is_some_and(EqBand::has_q)
+        });
+        values.extend((has_q != Shared::Same(false)).then_some(EffectValue::BandQ { band: number }));
         let rows = values.into_iter().map(|value| self.value_row(at, effect, value, playing, window, cx));
         fields.extend(rows);
         (fields, Some(above.into_any_element()))
@@ -274,6 +278,34 @@ impl ChainView {
             choices,
             shape.shown().as_ref(),
             SharedString::default(),
+            self.locked(),
+            label.clone(),
+            choose,
+        );
+        FieldRow::new(label).child(select)
+    }
+
+    /// How steep the selected cut is; several cues may differ in it.
+    fn slope_row(&self, at: usize, id: EffectId, selected: usize) -> FieldRow {
+        let slope = self.shared(at, |effect| Some(eq_of(&effect.kind)?.bands.get(selected)?.slope));
+        let choices = Slope::ALL.map(|slope| Choice::new(slope, slope_label(slope))).into();
+        let label = SharedString::from(t!("effects.slope"));
+        let write = self.writer(at, EffectType::Eq);
+        let choose = move |slope: Slope, _: &mut Window, cx: &mut App| {
+            let change = move |kind: &mut EffectKind| {
+                if let EffectKind::Eq(eq) = kind
+                    && let Some(band) = eq.bands.get_mut(selected)
+                {
+                    band.slope = slope;
+                }
+            };
+            write(Rc::new(change), false, cx);
+        };
+        let select = select_or(
+            ElementId::Name(format!("eq-slope-{}", id.0).into()),
+            choices,
+            slope.shown().flatten().as_ref(),
+            t!("field.mixed").into(),
             self.locked(),
             label.clone(),
             choose,
