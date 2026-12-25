@@ -36,9 +36,7 @@ fn setup(channels: usize) -> (Controller, Mixer) {
 
 /// Renders `frames` frames and returns the left channel as played frame indices.
 fn played_frames(mixer: &mut Mixer, frames: usize) -> Vec<i32> {
-    let mut out = vec![0.0; frames * mixer.channels()];
-    mixer.process(&mut out);
-    out.chunks(mixer.channels()).map(|f| (f[0] * 1000.0).round() as i32).collect()
+    left(mixer, frames).into_iter().map(|sample| (sample * 1000.0).round() as i32).collect()
 }
 
 fn finished(ctl: &mut Controller) -> Vec<VoiceId> {
@@ -73,9 +71,7 @@ fn stream_buffer(chunks: usize, loaded: &[usize]) -> (Arc<AudioBuffer>, Arc<stre
 }
 
 fn left(mixer: &mut Mixer, frames: usize) -> Vec<f32> {
-    let mut out = vec![0.0; frames * mixer.channels()];
-    mixer.process(&mut out);
-    out.chunks(mixer.channels()).map(|f| f[0]).collect()
+    channel(mixer, 0, frames)
 }
 
 fn close(a: f32, b: f32) -> bool {
@@ -108,9 +104,7 @@ fn notifications(ctl: &mut Controller) -> String {
 
 /// Right channel of a constant 1.0 buffer: 1 − pan (for pan ≤ 0).
 fn right(mixer: &mut Mixer, frames: usize) -> Vec<f32> {
-    let mut out = vec![0.0; frames * mixer.channels()];
-    mixer.process(&mut out);
-    out.chunks(mixer.channels()).map(|f| f[1]).collect()
+    channel(mixer, 1, frames)
 }
 
 const HZ: u32 = 48_000;
