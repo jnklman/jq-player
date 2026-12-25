@@ -122,6 +122,10 @@ different in the app, not how the code changed). The Release workflow turns
 - The soundboard has a toolbar of its own in edit mode: add, copy, cut, paste, duplicate and delete for the selected
   button. The cue list's toolbar acts only on the cue list, and selecting a button takes the selection from the list; the
   clipboard is shared.
+- Every panel has a least size in which its content fits, also in a window of its own. In a narrow cue list the buttons
+  that add cues show only their icons, and the soundboard's "Fade board" and "Stop board" say only "Fade" and "Stop"
+  before their row would wrap. In a window too small for all panels the transport keeps its height and the others share
+  the rest.
 - Enter and Space hold the focused soundboard button as the mouse does: it starts as the key goes down and, with a release
   trigger, is released as it goes up.
 - The commands `delete`, `cut` and `ungroup` leave the same cue selected as the keys do.

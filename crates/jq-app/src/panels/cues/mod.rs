@@ -60,11 +60,12 @@ use self::places::{FILES, Places, scroll_delta};
 use self::rows::{Hooks, Phase};
 use self::toolbar::Toolbar;
 use super::PanelId;
-use super::frame::PanelFrame;
+use super::frame::{PanelFrame, in_panel_window};
 use crate::layout::Mode;
+use crate::panel_windows::CHROME;
 use crate::selection::Move;
 use crate::store::{Scroll, Store, StoreEvent};
-use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, context_menu, duration_for, pan};
+use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, context_menu, duration_for, measured_width, pan};
 use crate::{board, commands};
 
 /// The dragged row and the cover over the window: above menus, tooltips and notices.
@@ -92,6 +93,8 @@ impl Global for Scrolled {}
 pub struct CueList {
     store: Entity<Store>,
     toolbar: Entity<Toolbar>,
+    /// The panel's width as last drawn.
+    width: Option<Pixels>,
     list: VirtualListScrollHandle,
     /// The rows as of the show's revision and the store's open groups (`Store::open_revision`).
     rows: Option<((u64, u64), Rc<Rows>)>,
@@ -195,6 +198,7 @@ impl CueList {
         Self {
             store: store.clone(),
             toolbar,
+            width: None,
             list,
             rows: None,
             places: None,
@@ -677,6 +681,10 @@ impl Render for CueList {
         let editing = store.editing();
         let linked = store.selection_mode() == SelectionMode::Linked;
         let empty = store.show.as_ref().is_none_or(|show| show.cues().is_empty());
+        if let Some(width) = self.width {
+            let chrome = if in_panel_window(window, cx) { CHROME } else { 0.0 };
+            self.toolbar.update(cx, |toolbar, cx| toolbar.set_width(f32::from(width) - chrome, cx));
+        }
         let frame = PanelFrame::new(PanelId::Cues.title()).panel(PanelId::Cues).actions(self.toolbar.clone());
         let header = rows::header(window);
         // The context menu over the header, the rows and the empty list; in show mode, where the list has no menu of its
@@ -764,6 +772,7 @@ impl Render for CueList {
             .children(vertical)
             .children(self.bar.sideways_scrollbar(&self.sideways, now));
         frame
+            .child(div().relative().child(measured_width(|this: &mut Self| &mut this.width, cx)))
             .child(area.child(drop_area.child(sideways).child(bars).children(file_listeners).children(zone)))
             .children(self.find.clone())
             .into_any_element()

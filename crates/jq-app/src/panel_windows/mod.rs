@@ -24,6 +24,7 @@ use gpui_kit::{
     WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions, point, px, size,
 };
 
+use crate::layout::Mode;
 use crate::panels::PanelId;
 use crate::store::Store;
 use view::PanelWindow;
@@ -33,7 +34,8 @@ pub use platform::windows::hwnd;
 
 /// Size of a panel window without a stored one, logical pixels.
 pub const DEFAULT_SIZE: (f32, f32) = (480.0, 360.0);
-pub const MIN_SIZE: (f32, f32) = (200.0, 120.0);
+/// What the window menu and buttons at the end of a window's title row take beside the panel's own actions, about.
+pub const CHROME: f32 = 160.0;
 /// The part of a window at its top left (its title row) that must lie on a screen for a stored position to be used.
 const GRIP: (f32, f32) = (120.0, 32.0);
 
@@ -173,10 +175,15 @@ pub(crate) fn placed(rect: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Option
 
 /// Where panel window `rect` (as stored: `x`, `y`, `width`, `height`) opens: where it was if that is still on a
 /// screen, else in the middle of the main window's screen.
-fn initial_bounds(rect: [Option<f64>; 4], main_display: Option<DisplayId>, cx: &App) -> Bounds<Pixels> {
+fn initial_bounds(
+    rect: [Option<f64>; 4],
+    least: (f32, f32),
+    main_display: Option<DisplayId>,
+    cx: &App,
+) -> Bounds<Pixels> {
     let [x, y, width, height] = rect;
-    let width = px((width.unwrap_or(f64::from(DEFAULT_SIZE.0)) as f32).max(MIN_SIZE.0));
-    let height = px((height.unwrap_or(f64::from(DEFAULT_SIZE.1)) as f32).max(MIN_SIZE.1));
+    let width = px((width.unwrap_or(f64::from(DEFAULT_SIZE.0)) as f32).max(least.0));
+    let height = px((height.unwrap_or(f64::from(DEFAULT_SIZE.1)) as f32).max(least.1));
     let stored = match (x, y) {
         (Some(x), Some(y)) => {
             placed(Bounds::new(point(px(x as f32), px(y as f32)), size(width, height)), &screens(cx))
@@ -184,6 +191,12 @@ fn initial_bounds(rect: [Option<f64>; 4], main_display: Option<DisplayId>, cx: &
         _ => None,
     };
     stored.unwrap_or_else(|| Bounds::centered(main_display, size(width, height), cx))
+}
+
+/// The least size of panel `id`'s window: as in the layout, in either mode, as it stays the same when the mode changes.
+fn min_size(id: PanelId) -> (f32, f32) {
+    let (width, height) = id.min_size(Mode::Show);
+    (width, height.max(120.0))
 }
 
 /// The title of panel `id`'s window (in the taskbar and the window switcher).
@@ -199,8 +212,9 @@ fn create(
     cx: &mut App,
 ) {
     let rect = store.read(cx).layout.window(panel).map_or([None; 4], |window| window.rect);
+    let least = min_size(panel);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(initial_bounds(rect, main_display, cx))),
+        window_bounds: Some(WindowBounds::Windowed(initial_bounds(rect, least, main_display, cx))),
         // As the main window: no system title bar, the panel's title row is one.
         titlebar: Some(TitlebarOptions {
             title: Some(title(panel).into()),
@@ -209,7 +223,7 @@ fn create(
         }),
         window_decorations: Some(WindowDecorations::Client),
         app_owns_titlebar_drag: true,
-        window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
+        window_min_size: Some(size(px(least.0), px(least.1))),
         window_background: if overlay {
             WindowBackgroundAppearance::Transparent
         } else {

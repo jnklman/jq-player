@@ -16,6 +16,7 @@ use gpui_kit::{AnyView, App, AppContext, Entity, Window};
 use jq_core::keys::ControlAction;
 
 use crate::i18n::t;
+use crate::layout::Mode;
 use crate::store::Store;
 
 /// A panel of the main view.
@@ -95,12 +96,31 @@ impl PanelId {
         }
     }
 
-    /// Least width (px) the layout gives the panel where the window has room for it.
-    pub fn min_width(self) -> Option<f32> {
+    /// Least width and height (px, with the frame) the panel is of use at: the layout gives it that where the window has
+    /// room for it, and its own window gets no smaller (as in show mode). The transport's height is measured instead
+    /// ([`frame::PanelFrame::fit`]).
+    pub fn min_size(self, mode: Mode) -> (f32, f32) {
         match self {
-            // Wide enough for the rows' columns without scrolling sideways.
-            PanelId::Cues => Some(720.0),
-            _ => None,
+            // "PAUSE ALL" and "RESUME ALL" on one line.
+            PanelId::Transport => (420.0, 0.0),
+            // The rows' columns without scrolling sideways, two rows.
+            PanelId::Cues => (720.0, 200.0),
+            // One playlist with its title and its buttons in two rows.
+            PanelId::Active => (320.0, 220.0),
+            // Every tab, and some of the fields under them.
+            PanelId::Inspector => (390.0, 240.0),
+            PanelId::Playhead => (240.0, 120.0),
+            // A stopwatch with its buttons in one row under it.
+            PanelId::Stopwatches => (350.0, 175.0),
+            // The title row's buttons with their full names, two rows of the grid.
+            PanelId::Soundboard => match mode {
+                Mode::Edit => (board::EDIT_ROW + 10.0, 260.0),
+                Mode::Show => (board::SHOW_ROW + 10.0, 260.0),
+            },
+            // The title row; the name, level and mute of a strip beside its fader.
+            PanelId::Mixer => (250.0, 190.0),
+            // The field, what is wrong with it and a few suggestions.
+            PanelId::Commands => (320.0, 170.0),
         }
     }
 }
@@ -120,6 +140,9 @@ pub fn view(id: PanelId, store: &Entity<Store>, window: &mut Window, cx: &mut Ap
         PanelId::Inspector => cx.new(|cx| inspector::Inspector::new(store, window, cx)).into(),
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod title_rows;
 
 #[cfg(test)]
 mod tests {

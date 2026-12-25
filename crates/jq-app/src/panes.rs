@@ -1,16 +1,17 @@
 //! The sizes of a split's panes: a stored share per pane (percent of the split), each held at its least share
-//! ([`min_shares`]: high enough for the panels that need a height of their own, wide enough for those with a least
-//! width, 8 % otherwise), the result shown ([`validated`]) and moved by a divider ([`adjusted`]).
+//! ([`min_shares`]: enough for the panels' least sizes, [`PanelId::min_size`]), the result shown ([`validated`]) and
+//! moved by a divider ([`adjusted`]). Where the split is too small for all of that, the panels that keep their content's
+//! height (the transport) still get it, and the others share the rest.
 
 use std::collections::HashMap;
 
-use crate::layout::{Direction, Node};
+use crate::layout::{Direction, Mode, Node};
 use crate::panels::PanelId;
 
 /// Thickness (px) of a divider between panes.
 pub const HANDLE: f32 = 16.0;
 
-/// Smallest pane, in percent of its split.
+/// Smallest pane that needs nothing (or nothing known yet), in percent of its split.
 pub const MIN_SHARE: f64 = 8.0;
 
 /// What a divider moves by per arrow key in percent.
@@ -22,20 +23,48 @@ const EPSILON: f64 = 1e-9;
 /// The least height (px) of the panels that keep their content's height, as last measured.
 pub type FitHeights = HashMap<PanelId, f32>;
 
-/// Least size (px) of a part of the layout along `direction` (vertical: height, horizontal: width): parts stacked in
-/// that direction add up, side by side the largest counts.
-pub fn min_size(node: &Node, direction: Direction, fit: &FitHeights) -> f32 {
+/// What the panels' least sizes depend on.
+#[derive(Clone, Debug)]
+pub struct Needs {
+    pub fit: FitHeights,
+    pub mode: Mode,
+}
+
+/// What a part of the layout needs along a direction, px.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Need {
+    /// What it always gets: the heights of the panels that keep their content's.
+    pub must: f32,
+    /// What its panels are of use at, `must` included.
+    pub least: f32,
+}
+
+/// What a part of the layout needs along `direction` (vertical: height, horizontal: width): parts stacked in that
+/// direction add up, side by side the largest counts.
+pub fn need(node: &Node, direction: Direction, needs: &Needs) -> Need {
     match node {
-        Node::Panel(id) => match direction {
-            Direction::Vertical => fit.get(id).copied().unwrap_or(0.0),
-            Direction::Horizontal => id.min_width().unwrap_or(0.0),
-        },
+        Node::Panel(id) => {
+            let (width, height) = id.min_size(needs.mode);
+            match direction {
+                Direction::Vertical => {
+                    let must = needs.fit.get(id).copied().unwrap_or(0.0);
+                    Need { must, least: must.max(height) }
+                }
+                Direction::Horizontal => Need { must: 0.0, least: width },
+            }
+        }
         Node::Split { direction: own, children, .. } => {
-            let parts = children.iter().map(|child| min_size(child, direction, fit));
+            let parts = children.iter().map(|child| need(child, direction, needs));
             if *own == direction {
-                parts.sum::<f32>() + HANDLE * (children.len() - 1) as f32
+                let handles = HANDLE * (children.len() - 1) as f32;
+                let sum = parts
+                    .fold(Need::default(), |a, b| Need { must: a.must + b.must, least: a.least + b.least });
+                Need { must: sum.must + handles, least: sum.least + handles }
             } else {
-                parts.fold(0.0, f32::max)
+                parts.fold(Need::default(), |a, b| Need {
+                    must: a.must.max(b.must),
+                    least: a.least.max(b.least),
+                })
             }
         }
     }
@@ -46,22 +75,32 @@ pub fn room(size: f32, panes: usize) -> f32 {
     size - HANDLE * panes.saturating_sub(1) as f32
 }
 
+/// How much of the room that is too small for all least sizes is held for them, in proportion; the rest goes by the stored
+/// shares, so the dividers still move.
+const TIGHT: f32 = 0.7;
+
 /// Least share (percent) of each pane of a split `size` px long in its direction: enough for what its panels need where
-/// the split has room for it ([`MIN_SHARE`] for panes that need nothing), and never more than all of it together.
-pub fn min_shares(children: &[Node], direction: Direction, size: f32, fit: &FitHeights) -> Vec<f64> {
+/// the split has room for it ([`MIN_SHARE`] for panes that need nothing). With too little room all get what they must
+/// have and hold a part of the rest; without room for that either, it is shared out in proportion and the panels
+/// scroll. Never more than all of it together.
+pub fn min_shares(children: &[Node], direction: Direction, size: f32, needs: &Needs) -> Vec<f64> {
     let room = room(size, children.len());
     if room <= 0.0 {
         return vec![MIN_SHARE; children.len()];
     }
-    let shares: Vec<f64> = children
-        .iter()
-        .map(|child| {
-            let need = min_size(child, direction, fit);
-            if need > 0.0 { f64::from(need) * 100.0 / f64::from(room) } else { MIN_SHARE }
-        })
-        .collect();
+    let needs: Vec<Need> = children.iter().map(|child| need(child, direction, needs)).collect();
+    let must: f32 = needs.iter().map(|need| need.must).sum();
+    let least: f32 = needs.iter().map(|need| need.least).sum();
+    let share = |px: f32| if px > 0.0 { f64::from(px) * 100.0 / f64::from(room) } else { MIN_SHARE };
+    let shares: Vec<f64> = if least <= room {
+        needs.iter().map(|need| share(need.least)).collect()
+    } else if must < room {
+        let part = (room - must) / (least - must) * TIGHT;
+        needs.iter().map(|need| share(need.must + (need.least - need.must) * part)).collect()
+    } else {
+        needs.iter().map(|need| share(need.must)).collect()
+    };
     let total: f64 = shares.iter().sum();
-    // Too little room for all: shared out in proportion, the rest scrolls.
     if total > 100.0 { shares.iter().map(|share| share * 100.0 / total).collect() } else { shares }
 }
 
@@ -167,33 +206,52 @@ pub fn adjusted(layout: &[f64], mins: &[f64], handle: usize, delta: f64) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{Mode, default_layout, panel, split};
+    use crate::layout::{Mode, default_layout, panel};
 
     fn close(a: &[f64], b: &[f64]) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6)
     }
 
-    #[test]
-    fn the_transport_is_as_high_as_it_needs_and_the_cue_list_as_wide() {
-        let root = default_layout(Mode::Show).root;
-        let Node::Split { children, direction, .. } = &root else { panic!() };
-        let fit = FitHeights::from([(PanelId::Transport, 116.0)]);
-        // 500 px of room: the transport takes 116 of it, the rest only the divider between its stacked panels.
-        let mins = min_shares(children, *direction, 500.0 + HANDLE, &fit);
-        assert!(close(&mins, &[23.2, 3.2]), "{mins:?}");
-        assert!(close(&validated(&[0.0, 100.0], &mins), &[23.2, 76.8]));
-        // The cue list plus the divider to the panels beside it.
-        assert_eq!(min_size(&root, Direction::Horizontal, &fit), 720.0 + HANDLE);
-        assert_eq!(min_size(&root, Direction::Vertical, &fit), 116.0 + 2.0 * HANDLE);
+    fn needs(transport: f32) -> Needs {
+        Needs { fit: FitHeights::from([(PanelId::Transport, transport)]), mode: Mode::Show }
+    }
+
+    fn least(id: PanelId) -> (f32, f32) {
+        id.min_size(Mode::Show)
     }
 
     #[test]
-    fn without_room_for_all_the_least_shares_are_shared_out() {
-        let children = [panel(PanelId::Cues), panel(PanelId::Cues)];
-        let mins = min_shares(&children, Direction::Horizontal, 720.0 + HANDLE, &FitHeights::new());
+    fn every_pane_gets_what_its_panels_need() {
+        let root = default_layout(Mode::Show).root;
+        let Node::Split { children, direction, .. } = &root else { panic!() };
+        let needs = needs(116.0);
+        let beside = least(PanelId::Active).1 + least(PanelId::Playhead).1 + HANDLE;
+        // Of 1000 px the transport takes 116, however little it is stored with.
+        let mins = min_shares(children, *direction, 1000.0 + HANDLE, &needs);
+        assert!(close(&mins, &[11.6, f64::from(beside) / 10.0]), "{mins:?}");
+        assert!(close(&validated(&[0.0, 100.0], &mins), &[11.6, 88.4]));
+        let width = least(PanelId::Cues).0 + HANDLE + least(PanelId::Active).0;
+        assert_eq!(need(&root, Direction::Horizontal, &needs), Need { must: HANDLE, least: width });
+        let height = 116.0 + HANDLE + beside;
+        assert_eq!(
+            need(&root, Direction::Vertical, &needs),
+            Need { must: 116.0 + 2.0 * HANDLE, least: height }
+        );
+    }
+
+    /// Too small for everything: the transport is as high as ever, the others can still be moved by the dividers.
+    #[test]
+    fn without_room_for_all_the_transport_comes_first() {
+        let children = [panel(PanelId::Transport), panel(PanelId::Cues), panel(PanelId::Playhead)];
+        let mins = min_shares(&children, Direction::Vertical, 300.0 + 2.0 * HANDLE, &needs(120.0));
+        assert!(close(&mins[..1], &[40.0]), "{mins:?}");
+        let rest: f64 = mins[1..].iter().sum();
+        assert!(close(&[rest], &[60.0 * f64::from(TIGHT)]) && mins[1] > mins[2], "{mins:?}");
+        // Without room for the transports either they share it.
+        let children = [panel(PanelId::Transport), panel(PanelId::Transport)];
+        let mins = min_shares(&children, Direction::Vertical, 100.0 + HANDLE, &needs(120.0));
         assert!(close(&mins, &[50.0, 50.0]), "{mins:?}");
-        let none = min_shares(&children, Direction::Horizontal, 0.0, &FitHeights::new());
-        assert_eq!(none, [MIN_SHARE, MIN_SHARE]);
+        assert_eq!(min_shares(&children, Direction::Vertical, 0.0, &needs(120.0)), [MIN_SHARE, MIN_SHARE]);
     }
 
     #[test]
@@ -218,11 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn a_split_lays_out_what_its_parts_need() {
-        let stacked =
-            split(Direction::Vertical, [(panel(PanelId::Transport), 0.0), (panel(PanelId::Transport), 0.0)]);
-        let fit = FitHeights::from([(PanelId::Transport, 100.0)]);
-        assert_eq!(min_size(&stacked, Direction::Vertical, &fit), 200.0 + HANDLE);
+    fn the_room_of_a_split_is_without_its_dividers() {
         assert_eq!(room(116.0, 2), 100.0);
     }
 }

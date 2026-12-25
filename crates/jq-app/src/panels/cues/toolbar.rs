@@ -60,6 +60,10 @@ const CONTROLS: [(ControlKind, &str, Icon); 9] = [
     (ControlKind::Stopwatch, "control.stopwatch", Icon::Timer),
 ];
 
+/// The width (px) of the panel from which the edit mode's buttons fit in one row with the names of those that add cues;
+/// below, these are icons only.
+pub const FULL_ROW: f32 = 885.0;
+
 /// What an entry of the add menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Adds {
@@ -148,6 +152,8 @@ pub fn count_text(list: &[jq_show::Cue]) -> String {
 pub struct Toolbar {
     store: Entity<Store>,
     goto: Entity<InputState>,
+    /// The panel is too narrow for the buttons' names ([`FULL_ROW`]).
+    brief: bool,
     /// The number typed names no cue: the field is marked and says so until it changes or loses the focus.
     missing: bool,
     /// Where the field was drawn, for its message.
@@ -172,7 +178,23 @@ impl Toolbar {
                 }
             }),
         ];
-        Self { store, goto, missing: false, field: Rc::default(), _subscriptions: subscriptions }
+        Self {
+            store,
+            goto,
+            brief: false,
+            missing: false,
+            field: Rc::default(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Says how wide the panel is.
+    pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let brief = width < FULL_ROW;
+        if self.brief != brief {
+            self.brief = brief;
+            cx.notify();
+        }
     }
 
     fn on_input(
@@ -296,6 +318,7 @@ impl Toolbar {
             add_buttons(
                 ["add-sound", "add-volume", "add-more"],
                 true,
+                self.brief,
                 move |_, window, cx| commands::add_files(&sound, Files::Sounds, window, cx),
                 move |_, _, cx| {
                     volume.update(cx, |store, cx| commands::add(store, Add::Control(ControlKind::Volume), cx))

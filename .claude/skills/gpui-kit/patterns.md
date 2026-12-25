@@ -212,8 +212,10 @@ fn sends_undo(cx: &mut TestAppContext) {
 - `window.press("space", cx)`, `window.input("text", cx)`, `window.hover(id, cx)`, `window.scroll(id, delta, cx)`.
 - Final geometry with motion: `cx.update(|cx| cx.set_reduce_motion(true))`.
 - No text widths in the default test platform: assert structure (columns line up, ids exist), not text-driven widths.
-  Pixel tests: `HeadlessAppContext::with_platform(text_system, assets, || gpui_platform::current_headless_renderer())`
-  + `capture_screenshot` (Linux WGPU/macOS Metal) *(unverified here; needs `gpui_platform` test-support)*.
+  Real widths (Linux, macOS): `HeadlessAppContext::new(gpui_kit::platform::current_platform(true).text_system())` with
+  `theme::load_fonts`, see `panels/title_rows.rs`. Pictures: `HeadlessAppContext::with_platform(text_system,
+  Arc::new(Assets), gpui_kit::platform::current_headless_renderer)`, then `cx.capture_screenshot(window)` (done on Linux).
+  Draw a few frames first, as measured widths are known only from the second.
 
 ## Performance
 

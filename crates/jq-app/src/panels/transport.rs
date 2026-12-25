@@ -257,6 +257,7 @@ impl Transport {
                 if let Some((controls, foreground)) = &cue.controls {
                     top = top.child(
                         badge("next-controls", controls.clone(), *foreground)
+                            .flex_initial()
                             .with_tip(Tip::new(controls.clone()))
                             .test_support(),
                     );

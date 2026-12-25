@@ -689,6 +689,7 @@ impl GroupDialog {
         add_buttons(
             ["group-add-sound", "group-add-volume", "group-add-more"],
             !locked,
+            false,
             cx.listener(|this, _, window, cx| this.add(Adding::Files(commands::Files::Sounds), window, cx)),
             cx.listener(|this, _, window, cx| {
                 this.add(Adding::Cue(Add::Control(ControlKind::Volume)), window, cx)

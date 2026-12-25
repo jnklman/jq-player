@@ -145,9 +145,9 @@
   built by `fonts/build.py` from pinned upstream releases); texts come from the UI catalogs (`t!` in `src/i18n.rs`,
   never a hard-coded text; a key must exist in the English catalog); the data it reads are the backend's own types,
   named for the UI in `model.rs`; panels are `panels::PanelId`, each a view on `panels::frame::PanelFrame`,
-  placed by the stored layout (`layout.rs`; `LocalSettings.layout`, only via `Request::SetLayout`); shared state is the
-  `store::Store` entity, which views observe; GO and other actions are fire-and-forget (`Store::act`). One module
-  per region, tests for its logic (GPUI's headless test platform checks structure, not text widths; a store on a show,
+  placed by the stored layout (`layout.rs`; `LocalSettings.layout`, only via `Request::SetLayout`), none smaller
+  than its `PanelId::min_size` while there is room; shared state is the `store::Store` entity, which views
+  observe; GO and other actions are fire-and-forget (`Store::act`). One module per region, tests for its logic (GPUI's headless test platform checks structure, not text widths; a store on a show,
   clicks, the edits sent and folders of their own come from `src/testing.rs`).
   UI building blocks: gpui-component's (`gpui_kit::component`: button, toggle, switch, tooltip, kbd, icon, menu,
   popover, dialog, select, input, slider, scroll, table, list, tabs, notification, title bar, progress, …; source in

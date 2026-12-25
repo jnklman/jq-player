@@ -443,7 +443,13 @@ impl Rows<'_> {
             .when(jumps_in, |this| this.child(jumps))
             .when(active.item.is_some(), |this| this.child(self.next_item(id, &number, active.has_next)))
             .child(div().flex_1())
-            .children(self.cue_buttons(id, &number, active.paused, Some(FadeButton::of(active))));
+            // Together: in a narrow panel all three go below, not only the last.
+            .child(div().flex().gap(space(1.5)).children(self.cue_buttons(
+                id,
+                &number,
+                active.paused,
+                Some(FadeButton::of(active)),
+            )));
 
         row("running", id)
             .flex_col()

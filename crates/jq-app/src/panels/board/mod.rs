@@ -42,17 +42,22 @@ use super::PanelId;
 use super::cues::drag::{self, FileDrop};
 use super::cues::entries::{Clipboard, clipboard_buttons};
 use super::cues::status::is_running;
-use super::frame::{PanelFrame, inner_corner};
+use super::frame::{PanelFrame, in_panel_window, inner_corner};
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
 use crate::i18n::t;
+use crate::panel_windows::CHROME;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{color, space};
 use crate::widgets::{
     HoverBar, HoverBarExt, MenuExt, Tip, TipExt, clear_outline, clear_outline_content, context_menu,
-    outline_icon, scroll_scope, smooth_wheel,
+    measured_width, outline_icon, scroll_scope, smooth_wheel,
 };
 
+/// Widths (px) from which the title row has its buttons in one row with their full names, in edit and in show mode; below,
+/// "Fade board" and "Stop board" are only "Fade" and "Stop".
+pub const EDIT_ROW: f32 = 590.0;
+pub const SHOW_ROW: f32 = 390.0;
 /// Between the cells, and around the grid.
 const GAP: f32 = 12.0;
 const PAD: f32 = 12.0;
@@ -69,6 +74,8 @@ pub struct Soundboard {
     /// The page whose tab was last scrolled into view.
     scrolled_tab: Option<PageId>,
     bar: HoverBar,
+    /// The panel's width as last drawn.
+    width: Option<Pixels>,
     /// One per finger and key.
     pressed: Vec<Pressed>,
     /// A button being dragged (edit mode).
@@ -119,6 +126,7 @@ impl Soundboard {
         ];
         Self {
             store,
+            width: None,
             scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             scrolled_tab: None,
@@ -199,14 +207,25 @@ impl Soundboard {
     }
 
     /// "Fade board" and "Stop board", in edit mode after its own buttons.
-    fn actions(&self, cx: &App) -> impl IntoElement {
+    fn actions(&self, window: &Window, cx: &App) -> impl IntoElement {
+        let chrome = if in_panel_window(window, cx) { CHROME } else { 0.0 };
+        let full = chrome + if self.editing(cx) { EDIT_ROW } else { SHOW_ROW };
+        let short = self.width.is_some_and(|width| f32::from(width) < full);
+        // The full name is the accessible one either way.
+        let shown = |name: &String, brief: String| if short { brief } else { name.clone() };
         let now = self.store.read(cx);
         let sounding = now
             .show
             .as_ref()
             .is_some_and(|show| show.view.show.board_cues().any(|cue| is_running(cue, &now.state)));
         // As the buttons of the running cues.
-        let all = |id: &'static str, tint: u32, line: u32, name: String, tip: String, action: Action| {
+        let all = |id: &'static str,
+                   tint: u32,
+                   line: u32,
+                   name: String,
+                   brief: String,
+                   tip: String,
+                   action: Action| {
             let (store, pressed) = (self.store.clone(), self.store.clone());
             clear_outline(id, tint, line, sounding)
                 // Also while other fingers hold buttons, then as the finger comes down.
@@ -218,13 +237,14 @@ impl Soundboard {
                 .accessibility_label(name.clone())
                 .with_tip(Tip::new(tip))
                 .on_click(move |_, _, cx| store.read(cx).act(action))
-                .child(clear_outline_content().child(name))
+                .child(clear_outline_content().child(shown(&name, brief)))
         };
         let fade = all(
             "board-fade",
             color::FADE,
             color::FADE_LINE,
             t!("board.fade"),
+            t!("type.fade"),
             t!("board.fade_tip"),
             Action::FadeBoard,
         );
@@ -233,6 +253,7 @@ impl Soundboard {
             color::STOP_SOFT,
             color::STOP_LINE,
             t!("board.stop"),
+            t!("type.stop"),
             t!("board.stop_tip"),
             Action::StopBoard,
         );
@@ -242,7 +263,7 @@ impl Soundboard {
             .items_center()
             .justify_end()
             .gap(space(1.5))
-            // A narrow panel shows all of them, in several rows; in show mode the height is the grid's.
+            // Only where the window has no room for the panel's least width; in show mode the height is the grid's.
             .when(!edit_buttons.is_empty(), |this| this.flex_wrap())
             .children(edit_buttons)
             .child(fade)
@@ -315,12 +336,13 @@ impl Render for Soundboard {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .child(measured_width(|this: &mut Self| &mut this.width, cx))
             .children(tabs)
             .child(area.children(listeners).children(zone))
             .child(self.release_listener(cx));
         PanelFrame::new(PanelId::Soundboard.title())
             .panel(PanelId::Soundboard)
-            .actions(self.actions(cx))
+            .actions(self.actions(window, cx))
             .child(body)
     }
 }

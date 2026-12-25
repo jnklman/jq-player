@@ -24,7 +24,7 @@ use gpui_kit::{
 use crate::i18n::t;
 use crate::layout::{DOCK_SIZE, Direction, DropZone, Edge, Mode, Node, docked, moved};
 use crate::panels::PanelId;
-use crate::panes::{FitHeights, HANDLE, KEY_STEP, adjusted, min_shares, min_size, room, validated};
+use crate::panes::{FitHeights, HANDLE, KEY_STEP, Needs, adjusted, min_shares, need, room, validated};
 use crate::store::Store;
 use crate::theme::{alpha, color, radius, shadow, space};
 use crate::widgets::{colour_transition, eased, keyboard_input, primary};
@@ -144,7 +144,7 @@ struct Sizing {
     /// The shares shown.
     shares: Vec<f64>,
     mins: Vec<f64>,
-    /// What each pane needs (px), given as its least size where the split has room for all of it.
+    /// What each pane gets at least (px), where the split has room for it.
     needs: Option<Vec<f32>>,
     /// The split's length (px) as last drawn.
     size: Option<f32>,
@@ -170,18 +170,21 @@ fn sizing(
     sizes: &[f64],
     direction: Direction,
     size: Option<f32>,
-    fit: &FitHeights,
+    needs: &Needs,
 ) -> Sizing {
     let mins = size.map_or_else(
         || vec![crate::panes::MIN_SHARE; children.len()],
-        |size| min_shares(children, direction, size, fit),
+        |size| min_shares(children, direction, size, needs),
     );
     let shares = validated(sizes, &mins);
-    let needs: Vec<f32> = children.iter().map(|child| min_size(child, direction, fit)).collect();
-    // Where all of it fits, each pane gets at least what it needs within this frame already, so a window being
-    // resized does not show the shares of the last frame's size.
-    let fits = size.is_none_or(|size| needs.iter().sum::<f32>() <= room(size, children.len()));
-    Sizing { shares, mins, needs: fits.then_some(needs), size }
+    // What fits, each pane gets at least within this frame already, so a window being resized does not show the shares of
+    // the last frame's size.
+    let fits = |px: &Vec<f32>| size.is_none_or(|size| px.iter().sum::<f32>() <= room(size, children.len()));
+    let needs: Vec<_> = children.iter().map(|child| need(child, direction, needs)).collect();
+    let needs = Some(needs.iter().map(|need| need.least).collect())
+        .filter(fits)
+        .or_else(|| Some(needs.iter().map(|need| need.must).collect()).filter(fits));
+    Sizing { shares, mins, needs, size }
 }
 
 /// The nearest of the given edges and its distance.
@@ -314,8 +317,9 @@ impl Workspace {
         cx.notify();
     }
 
-    fn fit(cx: &App) -> FitHeights {
-        cx.try_global::<Arrange>().map(|arrange| arrange.fit.clone()).unwrap_or_default()
+    fn needs(&self, cx: &App) -> Needs {
+        let fit = cx.try_global::<Arrange>().map(|arrange| arrange.fit.clone()).unwrap_or_default();
+        Needs { fit, mode: self.mode.unwrap_or(Mode::Edit) }
     }
 
     /// The sizing of the split at `path` as it is drawn now.
@@ -326,7 +330,7 @@ impl Workspace {
         };
         let size =
             self.rects.borrow().splits.get(&(path.to_vec(), *direction)).map(|b| length(*b, *direction));
-        Some((*direction, sizing(children, sizes, *direction, size, &Self::fit(cx))))
+        Some((*direction, sizing(children, sizes, *direction, size, &self.needs(cx))))
     }
 
     fn press_divider(&mut self, path: Vec<usize>, handle: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -448,7 +452,7 @@ impl Workspace {
         &self,
         node: &Node,
         path: &mut Vec<usize>,
-        fit: &FitHeights,
+        needs: &Needs,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -470,7 +474,7 @@ impl Workspace {
                 let direction = *direction;
                 let key = (path.clone(), direction);
                 let size = self.rects.borrow().splits.get(&key).map(|bounds| length(*bounds, direction));
-                let sizing = sizing(children, sizes, direction, size, fit);
+                let sizing = sizing(children, sizes, direction, size, needs);
                 let split = match direction {
                     Direction::Horizontal => div().flex().flex_row(),
                     Direction::Vertical => div().flex().flex_col(),
@@ -497,7 +501,7 @@ impl Workspace {
                         Direction::Vertical => pane.min_h(px(need)),
                     });
                     path.push(i);
-                    split = split.child(pane.child(self.node(child, path, fit, window, cx)));
+                    split = split.child(pane.child(self.node(child, path, needs, window, cx)));
                     path.pop();
                 }
                 // A new size changes the least shares: drawn again with them.
@@ -724,7 +728,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = self.store.read(cx).layout.root.clone();
-        let fit = Self::fit(cx);
+        let needs = self.needs(cx);
         {
             let mut rects = self.rects.borrow_mut();
             // Refilled while drawn: a panel no longer shown has no place.
@@ -738,7 +742,7 @@ impl Render for Workspace {
             dividers.insert(key, focus);
         });
         self.dividers = dividers;
-        let tree = self.node(&root, &mut Vec::new(), &fit, window, cx);
+        let tree = self.node(&root, &mut Vec::new(), &needs, window, cx);
         let rects = self.rects.clone();
         let area = div()
             .relative()

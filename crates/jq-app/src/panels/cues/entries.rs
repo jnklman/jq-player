@@ -15,7 +15,7 @@ use crate::commands::{self, Add};
 use crate::i18n::t;
 use crate::keys::shortcut;
 use crate::store::Store;
-use crate::theme::color;
+use crate::theme::{color, space};
 use crate::widgets::{
     Layered, Menu, MenuEntries, MenuExt, MenuItem, Tip, TipExt, button_group, grouped, icon, outline,
     outline_icon,
@@ -72,10 +72,12 @@ pub fn add_entries<M: MenuEntries>(
 }
 
 /// The add buttons as one group: a sound cue, a volume cue, and "More" (the add menu `more`, opening on the `anchor`
-/// side), each with the cue list's icon in `muted_foreground`. `ids` names the three buttons.
+/// side), each with the cue list's icon in `muted_foreground`. `ids` names the three buttons; `brief` leaves out their
+/// names, which their tooltips then say.
 pub fn add_buttons(
     ids: [&'static str; 3],
     enabled: bool,
+    brief: bool,
     sound: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     volume: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     anchor: Anchor,
@@ -84,7 +86,15 @@ pub fn add_buttons(
     let muted =
         |glyph: Icon| div().flex().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(glyph, px(15.6)));
     let labelled = |id: &'static str, glyph: Icon, label: String| {
-        outline(id, enabled).labelled_with(muted(glyph), label)
+        if brief {
+            outline(id, enabled)
+                .min_h(space(8.0))
+                .px(space(2.0))
+                .accessibility_label(label)
+                .child(muted(glyph))
+        } else {
+            outline(id, enabled).labelled_with(muted(glyph), label)
+        }
     };
     let [sound_id, volume_id, more_id] = ids;
     let sound = grouped(labelled(sound_id, Icon::Waveform, t!("type.sound")), 0, 3)
@@ -95,6 +105,7 @@ pub fn add_buttons(
         .on_click(volume);
     let more = grouped(labelled(more_id, Icon::Plus, t!("toolbar.more")), 2, 3)
         .child(icon(Icon::CaretDown, px(15.6)))
+        .when(brief, |this| this.with_tip(Tip::new(t!("toolbar.more"))))
         .menu(anchor, more);
     button_group(vec![sound.into_any_element(), volume.into_any_element(), more.into_any_element()])
 }
