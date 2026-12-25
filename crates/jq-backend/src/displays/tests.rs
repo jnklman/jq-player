@@ -330,6 +330,11 @@ fn the_thread_works_while_something_is_watched() {
     assert!(handle.is_open());
 
     displays.watch(vec![a_key()]);
+    let until = Instant::now() + Duration::from_secs(10);
+    while handle.is_read() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!handle.is_read(), "nobody reads it any more");
     std::thread::sleep(LOOK * 6);
     taken(&told);
     rig.play();
