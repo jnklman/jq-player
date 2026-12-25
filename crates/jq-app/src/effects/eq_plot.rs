@@ -351,7 +351,10 @@ impl EqPlot {
         let Some(band) = self.shown.eq.bands.get_mut(selected).filter(|_| !locked) else { return };
         let before = *band;
         put(band, band.freq * f64::exp2(by_notes / 12.0), band.gain_db + by_db);
-        if by_notes != 0.0 && band.freq == before.freq {
+        if by_notes == 0.0 {
+            // As it was typed, not rounded as by a hand.
+            band.freq = before.freq;
+        } else if band.freq == before.freq {
             // A semitone is less than a step down there.
             put(band, before.freq + by_notes.signum(), before.gain_db);
         }
