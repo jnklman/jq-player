@@ -225,6 +225,17 @@
   stop cuts the tail as well. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip
   `fed`; only `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). What begins to hear a sound in its middle
   takes it in from silence up (`begin`), or it would click at each echo. `reverb_cost` measures a reverb on this machine.
+- **Effects in the show** (`crates/jq-show/src/effect.rs`, `effect/`): sound, live and playlist cues (`CueKind::effects`) and
+  busses have a chain of `Effect`s. Every number of one is an `EffectValue`, whose `range` is the one definition of what can be
+  set (within the engine's own limits); `mend_effects` brings a chain into it wherever one comes in from outside (file, edit,
+  library). A new kind or value goes into `EffectType`/`EffectValue`, `values_mut`, `is_of` and jq-core's `effects::params`,
+  which makes the engine's chain. An `EffectId` is unique only in its chain (linked cues and copies share them); a chain that
+  takes the place of another gets its ids by `keep_effect_ids`, so what sounds goes on. Across chains an effect goes by
+  `EffectRef`, its kind and which of that kind it is: so does the effect cue (`EffectCue`; `Targets::BusEffects` is the chain of
+  a bus itself, `Targets::Bus` the cues on it), which leaves targets without the effect alone. `Equalizer::response_db` is the
+  curve to draw, held against the engine's filters by a test in jq-core. A bus's chain is edited by `EditOp::SetBusEffects`, one
+  switch by `SetBusEffectOff`. The ready-made chains (`EFFECT_PRESETS`) are data with a key; a library's (`Library.chains`) have
+  no ids and are taken as a copy (`ChainPreset::copy`) without a note of where it came from.
 - **Live inputs** (`crates/jq-engine/src/input.rs`): 32 input slots, each fed by a capture thread through `input_queue` (its
   `InputWriter` may be used in a device's callback; the `InputReader` goes to `Controller::connect_input` and comes back
   in `Event::InputClosed`). A connected slot reads one block per `BLOCK_FRAMES` whether or not a voice uses it, and all
