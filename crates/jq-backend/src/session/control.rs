@@ -233,7 +233,7 @@ impl Session {
                     // A locked show keeps its edits; the rest of the reset happens all the same.
                     let _ = self.edit(EditOp::RevertToSaved, notices);
                     changed |= self.editor.revision() != before;
-                    self.runner.handle(jq_core::Action::ResetShow, Instant::now());
+                    self.act(jq_core::Action::ResetShow, now);
                 }
             }
         }

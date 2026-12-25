@@ -3,7 +3,7 @@
 use jq_show::{BoardAction, BoardButton, ButtonContent, CueId, PageId, PositionTo, StopwatchAction};
 use serde::Serialize;
 
-/// Control commands shared by keyboard, MIDI and (later) OSC.
+/// What needs no value but a cue, a page or a time: the same for keys, MIDI, OSC, commands, buttons and the web remote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "action", content = "cue", rename_all = "snake_case")]
 pub enum Action {

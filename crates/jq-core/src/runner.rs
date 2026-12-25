@@ -907,6 +907,7 @@ impl Runner {
                 }
             }
             Control::FadeCue { cue, time } => self.fade_cue(cue, Some(time.max(0.0)), now),
+            // Over a time each goes along the curve a new cue of its kind has.
             Control::Volume { cue, db, fade, relative } => {
                 let f = VolumeCue {
                     targets: Targets::Cues(vec![cue]),

@@ -380,7 +380,7 @@ pub fn select_cues(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) {
 pub fn link_source(store: &Store) -> Option<&Cue> {
     let cues = selected_cues(store);
     let source = cues.iter().copied().find(|cue| Some(cue.id) == store.selection.selected)?;
-    if matches!(source.kind, CueKind::Group(_) | CueKind::Scene(_)) || cues.len() < 2 {
+    if !source.can_link() || cues.len() < 2 {
         return None;
     }
     let kind = source.kind.type_name();

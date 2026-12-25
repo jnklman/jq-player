@@ -986,7 +986,7 @@ impl Store {
         }
     }
 
-    /// A request that has no answer (a stopwatch's action), fire and forget.
+    /// A request that has no answer (several actions at once), fire and forget.
     pub fn post(&self, request: Request) {
         let _ = self.backend.send(request);
     }
