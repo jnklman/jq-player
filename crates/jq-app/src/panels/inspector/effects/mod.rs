@@ -87,6 +87,11 @@ pub(super) fn chain_notes(chains: &[Vec<Effect>], normalized: bool, bus_effects:
     notes
 }
 
+/// The heading of a group of values.
+fn heading(told: String) -> FieldRow {
+    FieldRow::bare().child(hint(told).pt(space(1.5)))
+}
+
 /// `kind` with the values an effect cue has moved as they are now; `None` if none is.
 fn as_playing(kind: &EffectKind, playing: Option<&EffectState>) -> Option<EffectKind> {
     let playing = playing.filter(|playing| !playing.values.is_empty())?;
@@ -391,8 +396,7 @@ impl ChainView {
             EffectKind::Eq(eq) => {
                 let (mut fields, plot) = self.bands(at, effect, eq, playing, window, cx);
                 // Not of the band above them.
-                let whole = hint(t!("effects.all_bands")).pt(space(1.5));
-                fields.push(FieldRow::bare().child(whole));
+                fields.push(heading(t!("effects.all_bands")));
                 let levels = [EffectValue::Dry, EffectValue::Wet];
                 fields.extend(levels.map(|value| self.value_row(at, effect, value, playing, window, cx)));
                 (fields, plot)
@@ -404,6 +408,18 @@ impl ChainView {
                     (value, row)
                 });
                 let mut fields: Vec<_> = fields.collect();
+                if effect.kind.of() == EffectType::Reverb {
+                    // The room itself, what is heard of it, and how loud.
+                    for (first, title) in [
+                        (EffectValue::Decay, t!("effects.group.room")),
+                        (EffectValue::LowCut, t!("effects.group.filter")),
+                        (EffectValue::Dry, t!("effects.group.mix")),
+                    ] {
+                        if let Some(at) = fields.iter().position(|(value, _)| *value == first) {
+                            fields.insert(at, (first, heading(title)));
+                        }
+                    }
+                }
                 // Between how the echoes sound and how loud they are.
                 if effect.kind.of() == EffectType::Delay {
                     let row = self.ping_pong_row(at, effect, window, cx);
