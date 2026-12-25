@@ -290,10 +290,10 @@ impl Runner {
         Duration::from_secs(1) / self.engine.config().report_rate_hz.max(1)
     }
 
-    /// Lets the running cues (and what rings on of others) go to their busses as the show has it now, at most at its maximum level. One that is
-    /// deleted goes on where it went. A send whose level in the cue changed, or that is gone from it, takes the place of
-    /// what a volume cue made of it; the others stay as those have them. What there is no room for is sent by the next
-    /// [`Runner::tick`].
+    /// Lets the running cues (and what rings on of others) go to their busses as the show has it now, at most at its
+    /// maximum level. One that is deleted goes on where it went. A send whose level in the cue changed, or that is
+    /// gone from it, takes the place of what a volume cue made of it; the others stay as those have them. What there
+    /// is no room for is sent by the next [`Runner::tick`].
     pub(super) fn apply_sends(&mut self) {
         let mut changed = Vec::new();
         for a in self.active.iter_mut().chain(&mut self.tails) {

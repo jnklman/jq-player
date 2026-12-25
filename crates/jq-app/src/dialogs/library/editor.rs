@@ -1,9 +1,9 @@
 //! One of the operator's own libraries as a draft (opened by the settings' "Edit …", "New library" and "Copy to edit"):
 //! the language the texts are written in (more can be added), its name, author, description and website, its
-//! categories, network devices, chains of effects (name) and presets (order, title, category, description, search words, parameter labels and
-//! ranges). "Apply" stores it and keeps the dialog open; the revisions of what changed go up (the backend's `save`), so
-//! cues made from a changed preset offer the update. "Export …" (while nothing is changed) writes the stored library to
-//! a file. The cues of the presets are changed by saving a cue over them.
+//! categories, network devices, chains of effects (name) and presets (order, title, category, description, search
+//! words, parameter labels and ranges). "Apply" stores it and keeps the dialog open; the revisions of what changed go
+//! up (the backend's `save`), so cues made from a changed preset offer the update. "Export …" (while nothing is
+//! changed) writes the stored library to a file. The cues of the presets are changed by saving a cue over them.
 //!
 //! The libraries live in this process, so the library is there at once. A text field is made when first drawn, keyed by
 //! what it edits ([`Target`]); a language change fills every field with its text in that language, an empty one shows

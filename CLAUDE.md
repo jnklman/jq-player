@@ -198,11 +198,74 @@
   channel of the device as it goes out, with previews that play there, or of a key, what a cue ducks by) travel apart from `State` (`EventSink::meters`, a mailbox of their own in `bridge.rs`), or every panel would be drawn again
   at their rate; the web remote gets neither them nor the live levels.
 
-- **Effects in the program** beside the inspector: the mixer lists them (`panels/mixer/effects.rs`) from `BusState.effects`, which is
-  what is heard. `Plan` lays out all strips alike (list below or, in a low panel, beside the fader); `Layout::bus_effects` folds
-  the lists of all busses. A switch is `EditOp::SetBusEffectOff` in edit mode and `Control::BusEffectOff` in show mode; a live
-  one stays when the mode changes. What rings on after its cue is `RunState::tails`, a row of its own among the running cues,
-  without buttons where its cue runs again, as an action on a cue reaches both. `cue::effects_mark` is the "FX" of list and
+- **Effects in the engine** (`crates/jq-engine/src/fx.rs`, `fx/`): a voice and a bus can have a `Chain` of up to 8
+  `Unit`s (one effect each: a `Ramp` per value, worked out every 32 frames from the start of a move, and a share of
+  on/off), none of which delays the signal. `Controller::set_effects` takes the whole wanted list as often as anything
+  may have changed and sends only what differs: values as `Command::SetEffect`, anything else as a whole new chain
+  made on the control thread, which takes the running units over by id (`Chain::take_over`; one that moves begins anew
+  but for the way of its values, a delay that needs more memory keeps the ones before beside it and reads its echoes
+  there, as copying them would take too long) and goes back to be freed in `Event::EffectsReplaced`, `Finished` or
+  `Rejected`. With a chain a voice's block takes three passes (`Voice::render_chained`): the source, only as far as it
+  will be heard (`audible`), the effects, then the level (`mix`), so ducks hear it with its effects; without one
+  nothing changes. `idle_effects_change_nothing_whatever_is_done` holds the two against each other: anything new a
+  voice can do belongs in there. At the source's own end only the tail is left: `Event::SourceEnded` once, then
+  `Finished` when `Chain::rings` is over (`Finished` alone: stopped, or it never had effects); a stop cuts the tail as
+  well. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip `fed`; only
+  `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). What begins to hear a sound in its middle
+  takes it in from silence up (`begin`), or it would click at each echo. `reverb_cost` measures a reverb on this
+  machine; `cargo run --release -p jq-engine --example callback_cost [frames] [rate]` a callback with many chains and
+  all changes at once: run it after changes to what a callback does. Single values, and the share of on/off
+  (`EffectPart`), move over a time of their own, as sends do: `fade_effects` (the whole list with what moves how),
+  `hold_effect`, `freeze_effect` (answered by `Event::EffectFrozen`), `set_effect_ramp` for one part-way. A list whose
+  goal for a value is the same leaves its move alone, held or not; another goal ends it.
+- **Effects in the show** (`crates/jq-show/src/effect.rs`, `effect/`): sound, live and playlist cues
+  (`CueKind::effects`) and busses have a chain of `Effect`s. Every number of one is an `EffectValue`, whose `range` is
+  the one definition of what can be set (within the engine's own limits); `mend_effects` brings a chain into it
+  wherever one comes in from outside (file, edit, library). A new kind or value goes into `EffectType`/`EffectValue`,
+  `values_mut`, `is_of` and jq-core's `effects::params`, which makes the engine's chain. An `EffectId` is unique only
+  in its chain (linked cues and copies share them); a chain that takes the place of another gets its ids by
+  `keep_effect_ids`, so what sounds goes on. Across chains an effect goes by `EffectRef`, its kind and which of that
+  kind it is: so does the effect cue (`EffectCue`; `Targets::BusEffects` is the chain of a bus itself, `Targets::Bus`
+  the cues on it), which leaves targets without the effect alone. `Equalizer::response_db` is the curve to draw, held
+  against the engine's filters by a test in jq-core. A bus's chain is edited by `EditOp::SetBusEffects`, one switch by
+  `SetBusEffectOff`. The ready-made chains (`EFFECT_PRESETS`) are data with a key; a library's (`Library.chains`) have
+  no ids and are taken as a copy (`ChainPreset::copy`) without a note of where it came from (`Libraries::chains`,
+  `save_chain`).
+- **Effects while the show runs** (`crates/jq-core/src/runner/effects.rs`): a cue is over when what it plays is
+  (`Event::SourceEnded`, or `Finished` without one before it; `Runner::end_source` is the one place for what comes
+  then), whether or not its effects still ring. Its voice then moves from `Runner::active` to `tails`: whatever asks
+  what runs, waits or takes time asks `active` only, so timing is the same with and without effects, while whatever is
+  done to a sounding voice (stops, fades, pauses, levels, pans, sends, ducks, edits, busses in use) goes over both
+  (`find_voice`, `stop_tails`, `fade_tails`, `pause`); decide this for each new use of `active`. A fast-forward has no
+  tails. `Runner::is_quiet` also waits for the tails of busses. `crates/jq-core/src/tests/long_run.rs` does anything
+  in any order to a show with effects: what is new for the operator to do belongs in `meddle` (the long run is
+  ignored; run it after larger changes). The chain of a voice is what `Runner::sync_effects` works out and sends, call
+  it after whatever may change it; `Active::effects` is what the engine was told. Reverbs of cues may take 15 % of
+  real time together (`effects::Budget`, by `EngineConfig::reverb_cost`, 0 in tests); one too many is off in what the
+  engine is told and stays so (`Active::dry`), never a reason to hold up a GO. Chains of busses are sent by
+  `Slots::sync`. What effect cues and live switches (`Control::BusEffectOff`) make of a chain is `LiveEffects`
+  (`crates/jq-core/src/effects/live.rs`), over the saved one: of a voice in `Active::live_effects` (gone with the
+  voice, but for the next item of a playlist), of a bus in `Faders`, where it goes the way of a live level. An edit
+  drops it for the value that was edited. It knows the way of each value by the clock, `tell` alone brings the engine
+  in line with it, and what a call has no room for stays due. A cue's moves have a number (`Fading::chains`), by which
+  they are held, frozen or found taken over. It is told in `EffectState` (all effects of a bus, of a cue only those
+  that differ). `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
+  (`MeterOf::is_reduction`). A preview (`PreviewSound::effects`) has the cue's own chain and its tail; a remote
+  device's is as long as `PreviewSound::tail` says, at most `MAX_TAIL` more.
+- **Effects in the program**: how a value is shown and set (unit, step, slider's spread, name) is
+  `crates/jq-app/src/effects/values.rs` alone, what is said of and done to whole chains `chain.rs` beside it, the
+  equalizer's curve `eq_plot.rs`. A chain is edited by one view, `ChainView` (`panels/inspector/effects/`), which
+  knows neither cue nor show: it is given `Chains` (whose, how to write) each time the panel around it is drawn, by
+  `effects_tab.rs` for cues and `bus.rs` for a bus. It writes by place, as the ids of several cues differ, and tells
+  effects apart by id on screen. While a value of a bus is dragged only one edit is on its way (`BusBody::write`).
+  `Store::bus` is the bus in the inspector (`inspect_bus`): in edit mode there is no selection then, in show mode the
+  list keeps its own; whatever selects something takes it away. The effect cue lists its targets' effects
+  (`effect_fades.rs`). A reduction is a `ReductionMeter`, never a level meter. The mixer lists those of a bus
+  (`panels/mixer/effects.rs`) from `BusState.effects`, which is what is heard. `Plan` lays out all strips alike (list
+  below or, in a low panel, beside the fader); `Layout::bus_effects` folds the lists of all busses. A switch is
+  `EditOp::SetBusEffectOff` in edit mode and `Control::BusEffectOff` in show mode; a live one stays when the mode
+  changes. What rings on after its cue is `RunState::tails`, a row of its own among the running cues, without buttons
+  where its cue runs again, as an action on a cue reaches both. `cue::effects_mark` is the "FX" of list and
   soundboard, of what is saved.
 
 - **Ducking by level** (`crates/jq-engine/src/duck.rs`): 64 slots, each a detector and one gain. A voice carries two masks,
@@ -218,78 +281,22 @@
   slot (all 64 taken: it lowers all along until one is free). A new voice gets all of it in its `VoiceParams`, so it is at
   its level from the first frame. Edits reach running ducks (`follow_duck_edits`), a load ducks only once it plays
   (`Duck::held`), and nothing in a fast-forward ducks anything else in it, as that is one GO.
-
-- **Effects in the engine** (`crates/jq-engine/src/fx.rs`, `fx/`): a voice and a bus can have a `Chain` of up to 8 `Unit`s (one
-  effect each: a `Ramp` per value, worked out every 32 frames from the start of a move, and a share of on/off), none of which
-  delays the signal. `Controller::set_effects` takes the whole wanted list as often as anything may have changed and sends only
-  what differs: values as `Command::SetEffect`, anything else as a whole new chain made on the control thread, which takes the
-  running units over by id (`Chain::take_over`; one that moves begins anew but for the way of its values, a delay that needs more
-  memory keeps the ones before beside it and reads its echoes there, as copying them would take too long) and goes back to be freed in `Event::EffectsReplaced`, `Finished` or `Rejected`. With a chain a voice's block takes three passes
-  (`Voice::render_chained`): the source, only as far as it will be heard (`audible`), the effects, then the level (`mix`), so
-  ducks hear it with its effects; without one nothing changes. `idle_effects_change_nothing_whatever_is_done` holds the two
-  against each other: anything new a voice can do belongs in there. At the source's own end only the tail is left:
-  `Event::SourceEnded` once, then `Finished` when `Chain::rings` is over (`Finished` alone: stopped, or it never had effects); a
-  stop cuts the tail as well. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip
-  `fed`; only `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). What begins to hear a sound in its middle
-  takes it in from silence up (`begin`), or it would click at each echo. `reverb_cost` measures a reverb on this machine;
-  `cargo run --release -p jq-engine --example callback_cost [frames] [rate]` a callback with many chains and all changes at once:
-  run it after changes to what a callback does.
-  Single values, and the share of on/off (`EffectPart`), move over a time of their own, as sends do: `fade_effects` (the whole
-  list with what moves how), `hold_effect`, `freeze_effect` (answered by `Event::EffectFrozen`), `set_effect_ramp` for one
-  part-way. A list whose goal for a value is the same leaves its move alone, held or not; another goal ends it.
-- **Effects in the show** (`crates/jq-show/src/effect.rs`, `effect/`): sound, live and playlist cues (`CueKind::effects`) and
-  busses have a chain of `Effect`s. Every number of one is an `EffectValue`, whose `range` is the one definition of what can be
-  set (within the engine's own limits); `mend_effects` brings a chain into it wherever one comes in from outside (file, edit,
-  library). A new kind or value goes into `EffectType`/`EffectValue`, `values_mut`, `is_of` and jq-core's `effects::params`,
-  which makes the engine's chain. An `EffectId` is unique only in its chain (linked cues and copies share them); a chain that
-  takes the place of another gets its ids by `keep_effect_ids`, so what sounds goes on. Across chains an effect goes by
-  `EffectRef`, its kind and which of that kind it is: so does the effect cue (`EffectCue`; `Targets::BusEffects` is the chain of
-  a bus itself, `Targets::Bus` the cues on it), which leaves targets without the effect alone. `Equalizer::response_db` is the
-  curve to draw, held against the engine's filters by a test in jq-core. A bus's chain is edited by `EditOp::SetBusEffects`, one
-  switch by `SetBusEffectOff`. The ready-made chains (`EFFECT_PRESETS`) are data with a key; a library's (`Library.chains`) have
-  no ids and are taken as a copy (`ChainPreset::copy`) without a note of where it came from (`Libraries::chains`, `save_chain`).
-- **Effects while the show runs** (`crates/jq-core/src/runner/effects.rs`): a cue is over when what it plays is
-  (`Event::SourceEnded`, or `Finished` without one before it; `Runner::end_source` is the one place for what comes then), whether
-  or not its effects still ring. Its voice then moves from `Runner::active` to `tails`: whatever asks what runs, waits or takes
-  time asks `active` only, so timing is the same with and without effects, while whatever is done to a sounding voice (stops,
-  fades, pauses, levels, pans, sends, ducks, edits, busses in use) goes over both (`find_voice`, `stop_tails`, `fade_tails`,
-  `pause`); decide this for each new use of `active`. A fast-forward has no tails. `Runner::is_quiet`
-  also waits for the tails of busses. `crates/jq-core/src/tests/long_run.rs` does anything in any order to a show with effects:
-  what is new for the operator to do belongs in `meddle` (the long run is ignored; run it after larger changes). The chain of a voice is what
-  `Runner::sync_effects` works out and sends, call it after whatever may change it; `Active::effects` is what the engine was told.
-  Reverbs of cues may take 15 % of real time together (`effects::Budget`, by `EngineConfig::reverb_cost`, 0 in tests); one too many
-  is off in what the engine is told and stays so (`Active::dry`), never a reason to hold up a GO. Chains of busses are sent by
-  `Slots::sync`. What effect cues and live switches (`Control::BusEffectOff`) make of a chain is `LiveEffects`
-  (`crates/jq-core/src/effects/live.rs`), over the saved one: of a voice in `Active::live_effects` (gone with the voice, but for
-  the next item of a playlist), of a bus in `Faders`, where it goes the way of a live level. An edit drops it for the value that
-  was edited. It knows the way of each value by the clock, `tell` alone brings the engine in line with it, and what a call has no
-  room for stays due. A cue's moves have a number (`Fading::chains`), by which they are held, frozen or found taken over. It is
-  told in `EffectState` (all effects of a bus, of a cue only those that differ). `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
-  (`MeterOf::is_reduction`). A preview (`PreviewSound::effects`) has the cue's own chain and its tail; a remote device's is as long
-  as `PreviewSound::tail` says, at most `MAX_TAIL` more.
-- **Effects in the program**: how a value is shown and set (unit, step, slider's spread, name) is `crates/jq-app/src/effects/values.rs`
-  alone, what is said of and done to whole chains `chain.rs` beside it, the equalizer's curve `eq_plot.rs`. A chain is edited by
-  one view, `ChainView` (`panels/inspector/effects/`), which knows neither cue nor show: it is given `Chains` (whose, how to write)
-  each time the panel around it is drawn, by `effects_tab.rs` for cues and `bus.rs` for a bus. It writes by place, as the ids of
-  several cues differ, and tells effects apart by id on screen. While a value of a bus is dragged only one edit is on its way
-  (`BusBody::write`). `Store::bus` is the bus in the inspector (`inspect_bus`): in edit mode there is no selection then, in show
-  mode the list keeps its own; whatever selects something takes it away. The effect cue lists its targets' effects
-  (`effect_fades.rs`). A reduction is a `ReductionMeter`, never a level meter.
-- **Displays of effects**: only what somebody looks at is listened to. The inspector says what (`watch_displays` in jq-app's
-  `meters/displays.rs`, each time the chain is drawn: the open blocks of one cue or bus, while the window can be seen; of several
-  cues none) by `Request::WatchEffects`; the runner taps those effects (`runner/taps.rs`), the engine copies what goes in and
-  comes out in whole blocks into a queue (`fx/tap.rs`; dropped when it is full, and without a tap there is nothing to do). The
-  thread "jq-displays" (`crates/jq-backend/src/displays.rs`; FFT by `realfft`) works out spectra, levels and history, never the
-  show thread. They travel in a mailbox of their own (`DisplayFeed`, `Mailbox::take_displays`), not in `State` and never to the
-  web remote. What can be reckoned from the settings (curves, echoes, a room's fading) is `effect/response.rs` in jq-show, held
-  against the engine in jq-core's `effects.rs`: draw from it, never from a formula in the UI. The pictures are
-  `eq_plot.rs`, `dynamics_plot.rs` and `time_plot.rs` in jq-app's `effects/`; the levels in them are the meters' `Side`s.
+- **Displays of effects**: only what somebody looks at is listened to. The inspector says what (`watch_displays` in
+  jq-app's `meters/displays.rs`, each time the chain is drawn: the open blocks of one cue or bus, while the window can
+  be seen; of several cues none) by `Request::WatchEffects`; the runner taps those effects (`runner/taps.rs`), the
+  engine copies what goes in and comes out in whole blocks into a queue (`fx/tap.rs`; dropped when it is full, and
+  without a tap there is nothing to do). The thread "jq-displays" (`crates/jq-backend/src/displays.rs`; FFT by
+  `realfft`) works out spectra, levels and history, never the show thread. They travel in a mailbox of their own
+  (`DisplayFeed`, `Mailbox::take_displays`), not in `State` and never to the web remote. What can be reckoned from the
+  settings (curves, echoes, a room's fading) is `effect/response.rs` in jq-show, held against the engine in jq-core's
+  `effects.rs`: draw from it, never from a formula in the UI. The pictures are `eq_plot.rs`, `dynamics_plot.rs` and
+  `time_plot.rs` in jq-app's `effects/`; the levels in them are the meters' `Side`s.
 - **Effects by name** (commands, OSC): how an effect and its parts are called and in which unit they are typed is
-  `crates/jq-core/src/effects/typed.rs` (`EffectPart`) alone; a new value gets its name there. By hand they are moved by
-  `Control::CueEffect` and `BusEffect`, as an effect cue would, and taken back by the same resets. A value of a bus's effect is
-  not moved in show mode: whoever takes in a `Control` from outside asks `Control::is_for_editing`. In commands a part is
-  `Field::Effect` and the whole chain `Field::Effects` (`setting/effects.rs`), of cues and busses alike; `Edit::Bus` carries a
-  bus's level and effects as one undo step.
+  `crates/jq-core/src/effects/typed.rs` (`EffectPart`) alone; a new value gets its name there. By hand they are moved
+  by `Control::CueEffect` and `BusEffect`, as an effect cue would, and taken back by the same resets. A value of a
+  bus's effect is not moved in show mode: whoever takes in a `Control` from outside asks `Control::is_for_editing`. In
+  commands a part is `Field::Effect` and the whole chain `Field::Effects` (`setting/effects.rs`), of cues and busses
+  alike; `Edit::Bus` carries a bus's level and effects as one undo step.
 - **Live inputs** (`crates/jq-engine/src/input.rs`): 32 input slots, each fed by a capture thread through `input_queue` (its
   `InputWriter` may be used in a device's callback; the `InputReader` goes to `Controller::connect_input` and comes back
   in `Event::InputClosed`). A connected slot reads one block per `BLOCK_FRAMES` whether or not a voice uses it, and all

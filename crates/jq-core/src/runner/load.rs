@@ -511,10 +511,10 @@ impl Runner {
     }
 
     /// A start at a time: what the cues a fast-forward fired (`fired`, with when) do to the cues that ran already
-    /// (fading out the others; volume, pan, rate, effect and reset cues, stops, pauses, jumps and loop exits on them), done to
-    /// these now as far as it would have come by now: a fade over by now is done at once, one part-way takes the rest
-    /// of its time. As part of the GO `go`; the chains of the cues on the way are the fast-forward's, as are the ducks,
-    /// of which [`Runner::hand_over`] brings those that last.
+    /// (fading out the others; volume, pan, rate, effect and reset cues, stops, pauses, jumps and loop exits on
+    /// them), done to these now as far as it would have come by now: a fade over by now is done at once, one part-way
+    /// takes the rest of its time. As part of the GO `go`; the chains of the cues on the way are the fast-forward's,
+    /// as are the ducks, of which [`Runner::hand_over`] brings those that last.
     fn replay_on_live(&mut self, fired: &[(CueId, Instant)], go: u64, now: Instant) {
         for &(id, at) in fired {
             let Some(cue) = self.show.cue(id).cloned() else { continue };

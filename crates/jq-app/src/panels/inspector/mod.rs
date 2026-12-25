@@ -140,8 +140,8 @@ impl Inspector {
         self.follow(window, cx);
     }
 
-    /// The cues to inspect: the pinned cue; else none for a bus; else the own cue of the button selected on the soundboard; else the
-    /// selection of the main list if it has several, else the selected cue.
+    /// The cues to inspect: the pinned cue; else none for a bus; else the own cue of the button selected on the
+    /// soundboard; else the selection of the main list if it has several, else the selected cue.
     fn cues(&self, store: &Store) -> Vec<Cue> {
         let Some(show) = store.show.as_ref() else {
             return Vec::new();

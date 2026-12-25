@@ -1,6 +1,6 @@
 //! What the operator and the show do to the busses while it runs: a level over the saved one, mutes, and effects faded or
-//! switched on or off. It is never saved. How the engine gets there is up to [`crate::busses::Slots`]: here is only what is wanted, so however
-//! often a fader moves between two ticks, the engine is told once, of the last move.
+//! switched on or off. It is never saved. How the engine gets there is up to [`crate::busses::Slots`]: here is only
+//! what is wanted, so however often a fader moves between two ticks, the engine is told once, of the last move.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

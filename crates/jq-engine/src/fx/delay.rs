@@ -114,7 +114,8 @@ impl Delay {
             return;
         }
         if self.line.has_forgotten() {
-            // What comes before it is gone: it is reached from silence up, and what the others hold is no longer next to it.
+            // What comes before it is gone: it is reached from silence up, and what the others hold is no longer next
+            // to it.
             self.line.fade_oldest((FADE * self.rate) as usize);
             self.older.iter_mut().for_each(Line::clear);
         }

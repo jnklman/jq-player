@@ -1,6 +1,7 @@
 //! The rows of the running cues: a playing cue, a playlist between two items, a cue whose effects ring on, a cue in its
-//! pre-wait and a cue a chain starts next, with their buttons and meters. Every button is fire-and-forget through the store. What a row shows is
-//! worked out apart from drawing it ([`badges`], [`bar_fill`], [`speed_label`]), so it can be tested without a window.
+//! pre-wait and a cue a chain starts next, with their buttons and meters. Every button is fire-and-forget through the
+//! store. What a row shows is worked out apart from drawing it ([`badges`], [`bar_fill`], [`speed_label`]), so it can
+//! be tested without a window.
 
 use crate::widgets::{Button, layered};
 use gpui_kit::prelude::*;

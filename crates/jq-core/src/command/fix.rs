@@ -61,8 +61,8 @@ const VERBS: &[(&str, &str)] = &[
     ("unmute", "mute off"),
 ];
 
-/// The words of `line` with the names of busses in quotes: what follows `bus`, `bus-fader` or `bus-effects`, and `+` after such a name,
-/// up to a word that can come after it. The step of a send is typed with `at` too, not with `by`.
+/// The words of `line` with the names of busses in quotes: what follows `bus`, `bus-fader` or `bus-effects`, and `+`
+/// after such a name, up to a word that can come after it. The step of a send is typed with `at` too, not with `by`.
 fn busses_quoted(words: &[&str]) -> String {
     const AFTER: &[&str] = &["at", "by", "and", "live", "mute", "reset", "set", "add", "remove", "+"];
     let mut line: Vec<String> = Vec::new();

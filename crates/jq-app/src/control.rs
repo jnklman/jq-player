@@ -282,7 +282,8 @@ pub struct Sounding {
 }
 
 /// The sound and playlist cues that the control cue `cue` can act on by its targets, as the show has them saved: the
-/// chosen ones with what is in groups, the previous one, those of a bus, or all; none for the fader or the effects of a bus.
+/// chosen ones with what is in groups, the previous one, those of a bus, or all; none for the fader or the effects of
+/// a bus.
 pub fn sounding_targets(show: &ShowModel, cue: &Cue) -> Vec<Sounding> {
     let model = &show.view.show;
     let Some(targets) = cue.kind.targets() else { return Vec::new() };

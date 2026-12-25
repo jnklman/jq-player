@@ -912,8 +912,8 @@ impl Runner {
         voices
     }
 
-    /// Fades one cue out and stops it, or what rings on of it, over `time` seconds or else its own fade-out time (FADE ALL time if 0), along
-    /// the curve of FADE ALL.
+    /// Fades one cue out and stops it, or what rings on of it, over `time` seconds or else its own fade-out time
+    /// (FADE ALL time if 0), along the curve of FADE ALL.
     pub(super) fn fade_cue(&mut self, id: CueId, time: Option<f64>, now: Instant) {
         let hit = self.cue_hit(id);
         let ids = self.hit_cues(&hit);

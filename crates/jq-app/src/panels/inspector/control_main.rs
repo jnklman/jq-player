@@ -1,6 +1,6 @@
 //! The first tab of a control cue: what it does ([`super::effect`]), then what it acts on, as the action decides what
-//! can be picked there (only a fade to a level or by a step has the fader of a bus, only a stop all running cues); an effect cue has its
-//! targets first, then their effects ([`super::effect_fades`]), then the time it takes. A
+//! can be picked there (only a fade to a level or by a step has the fader of a bus, only a stop all running cues); an
+//! effect cue has its targets first, then their effects ([`super::effect_fades`]), then the time it takes. A
 //! stopwatch cue instead picks its stopwatch and what to do with it. The type is changed in the inspector's head.
 //!
 //! Chosen cues are picked in a bordered box: a filter field over a list of checkboxes (every cue the type can act on,

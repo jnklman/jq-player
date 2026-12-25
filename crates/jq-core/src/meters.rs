@@ -1,5 +1,6 @@
 //! The peaks of the busses, of the live inputs, of the device's channels and of what cues duck by, and what compressors
-//! and limiters take away, on their way from the engine to the frontend, by the bus, input or cue and not by the engine's slot, which can go from one to another.
+//! and limiters take away, on their way from the engine to the frontend, by the bus, input or cue and not by the
+//! engine's slot, which can go from one to another.
 
 use jq_show::{CueId, EffectId};
 
@@ -15,8 +16,8 @@ pub enum MeterOf {
     /// A running cue that ducks the others only while it sounds: the level compared with its threshold
     /// ([`jq_show::DuckKey`]), behind the low cut.
     Key(CueId),
-    /// An effect of a cue that plays, rings on or is previewed (of several voices the latest): not a level but what it takes
-    /// away, in dB above 0 ([`MeterOf::is_reduction`]).
+    /// An effect of a cue that plays, rings on or is previewed (of several voices the latest): not a level but what
+    /// it takes away, in dB above 0 ([`MeterOf::is_reduction`]).
     CueEffect(CueId, EffectId),
     /// The same of an effect of a bus (its id).
     BusEffect(String, EffectId),
@@ -30,7 +31,8 @@ impl MeterOf {
 }
 
 /// The loudest sample of each side (linear, 1 = full scale, can be above) since the last one; a channel, a key
-/// and a reduction (in dB) have the same for both. What falls silent, or is gone, sends 0 once; while nothing comes the meter stays as it is.
+/// and a reduction (in dB) have the same for both. What falls silent, or is gone, sends 0 once; while nothing comes
+/// the meter stays as it is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LevelMeter {
     pub of: MeterOf,

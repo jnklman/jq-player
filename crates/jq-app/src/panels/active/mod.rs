@@ -1,6 +1,6 @@
 //! Running cues: everything that runs, playing cues, playlists between items, cues whose effects ring on, pre-waits, and
-//! under each the cues its chain starts next ([`crate::running`]). The title row counts them; without any the panel says nothing is active. The
-//! list sticks to its bottom while rows are added, until the user scrolls up.
+//! under each the cues its chain starts next ([`crate::running`]). The title row counts them; without any the panel
+//! says nothing is active. The list sticks to its bottom while rows are added, until the user scrolls up.
 
 mod rows;
 

@@ -108,8 +108,8 @@ impl PanelId {
             // One playlist with its title and its buttons in two rows; as wide as the inspector, so the cue list beside them
             // keeps its width when the mode changes.
             PanelId::Active => (440.0, 220.0),
-            // Every tab, one of them with a dot, and room to scroll the fields: what stays above them takes 180 px, more with a preview, notices
-            // or a preset.
+            // Every tab, one of them with a dot, and room to scroll the fields: what stays above them takes 180 px,
+            // more with a preview, notices or a preset.
             PanelId::Inspector => (440.0, 400.0),
             PanelId::Playhead => (240.0, 120.0),
             // A stopwatch with its buttons in one row under it.

@@ -4,20 +4,15 @@
 //! 16-bit stereo WAV the device's browser plays with a plain `<audio>` element.
 //!
 //! The length is known before the first sample (the part of the cue, in
-//! cue time, at the cue's rate, and about as long as its effects ring on), so the WAV is served while it is rendered; a request
-//! for a part not rendered yet waits for it; the device hears how far it got
-//! ([`Report`]). A cue with parts plays its file arranged by them
-//! ([`PreviewSound::buffer`]): everything here counts in cue frames, and a
-//! streamed file's reader follows the arrangement. Rendering runs on a thread of its own, one preview at a
-//! time, as fast as it goes while no cue runs and else at most `PACE`
-//! times faster than real time, and reads the file itself: the show's
-//! buffers, its streams and its audio thread are never touched. A rendering
-//! goes into a file of its own in a folder of the app's cache (about 11 MB a
-//! minute), not into memory; there is one per device: a new one replaces it,
-//! and it is dropped after [`IDLE`] without a request. A dropped rendering's
-//! file is deleted, the whole folder when the program ends
-//! ([`Previews::clear`]) and, after a crash, when it starts again
-//! ([`Previews::new`]).
+//! cue time, at the cue's rate, and about as long as its effects ring on), so the WAV is served while it is rendered;
+//! a request for a part not rendered yet waits for it; the device hears how far it got ([`Report`]). A cue with parts
+//! plays its file arranged by them ([`PreviewSound::buffer`]): everything here counts in cue frames, and a streamed
+//! file's reader follows the arrangement. Rendering runs on a thread of its own, one preview at a time, as fast as it
+//! goes while no cue runs and else at most `PACE` times faster than real time, and reads the file itself: the show's
+//! buffers, its streams and its audio thread are never touched. A rendering goes into a file of its own in a folder
+//! of the app's cache (about 11 MB a minute), not into memory; there is one per device: a new one replaces it, and it
+//! is dropped after [`IDLE`] without a request. A dropped rendering's file is deleted, the whole folder when the
+//! program ends ([`Previews::clear`]) and, after a crash, when it starts again ([`Previews::new`]).
 
 use std::collections::HashMap;
 use std::fs::File;

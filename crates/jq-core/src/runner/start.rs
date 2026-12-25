@@ -561,9 +561,9 @@ impl Runner {
         self.notices.push(Notice::CueFailed { cue: CueName::of(cue), item: None, error });
     }
 
-    /// What control cue `cue` does to the cues that run: fades, pan, rate, effects and reset, stop, pause and jump (what starts
-    /// something, leaves a loop or moves the fader of a bus is not done here). It was started `late` ago and does it
-    /// as far as it would have come by now. Returns how long it still takes.
+    /// What control cue `cue` does to the cues that run: fades, pan, rate, effects and reset, stop, pause and jump
+    /// (what starts something, leaves a loop or moves the fader of a bus is not done here). It was started `late` ago
+    /// and does it as far as it would have come by now. Returns how long it still takes.
     pub(super) fn act_on_running(&mut self, cue: &Cue, now: Instant, go: u64, late: Duration) -> Duration {
         let Some(targets) = cue.kind.targets() else { return Duration::ZERO };
         let (id, hit) = (cue.id, self.hit(cue.id, targets));

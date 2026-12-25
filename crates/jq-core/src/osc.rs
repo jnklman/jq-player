@@ -600,8 +600,9 @@ fn is_like(pattern: &[Like], text: &str) -> bool {
 /// `flag "note"` (also `flagged`), `flag/toggle`, its effects (see `on_effect`), and QLab's `level` (see
 /// [`main_level`]).
 ///
-/// Volume, pan, rate, transpose, position and the values of effects also take steps: `…/+ step` (also `…/relative step`), `…/- step`, and
-/// `…/+/{step}` for a button, whose release is ignored. QLab's `/live` at the end is skipped: every change is live.
+/// Volume, pan, rate, transpose, position and the values of effects also take steps: `…/+ step` (also `…/relative
+/// step`), `…/- step`, and `…/+/{step}` for a button, whose release is ignored. QLab's `/live` at the end is skipped:
+/// every change is live.
 pub(crate) fn on_cue(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Incoming> {
     let verb = match verb {
         [rest @ .., "live"] if !rest.is_empty() => rest,
