@@ -1001,6 +1001,29 @@ fn a_cue_of_its_own_on_start_shows_its_settings(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// A fade longer than a show may have is brought down to the longest, not refused.
+#[gpui_kit::test]
+fn the_fade_of_the_other_cues_ends_at_its_longest(cx: &mut TestAppContext) {
+    let mut cue = sound("1", "Rain", "main");
+    let effect = jq_show::OthersAction::FadeOut;
+    cue.others = Some(jq_show::OthersEffect { effect, ..Default::default() });
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.within(row(t!("type.fade"))).click("number-field", cx);
+        window.render_frame(cx);
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("ctrl-a").unwrap(), cx);
+        window.input("700", cx);
+    })
+    .unwrap();
+    blur(window, cx);
+    let sent = updated(&rx);
+    let fade = sent.last().and_then(|cue| cue.others.as_ref()).map(|others| others.fade);
+    assert_eq!(fade, Some(*jq_show::OthersEffect::FADE_RANGE.end()));
+}
+
 /// A level-controlled duck has settings of its own in place of the fade; the mode gives it a key or takes it away.
 #[gpui_kit::test]
 fn the_mode_of_a_duck_decides_which_settings_it_shows(cx: &mut TestAppContext) {

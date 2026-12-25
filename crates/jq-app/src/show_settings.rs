@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, Subscription, WeakEntity, Window, div, font, px, rgb,
 };
-use jq_show::{Exclusive, FadeCurve, LevelLimits, Numbering, OthersScope, ShowPreset};
+use jq_show::{Exclusive, FadeCurve, LevelLimits, Numbering, OthersEffect, OthersScope, ShowPreset};
 
 use crate::curve::Way;
 use crate::curve::button::{CurveHooks, CurveSpec, curve_button};
@@ -71,12 +71,13 @@ impl Number {
     }
 
     fn spec(self) -> NumberSpec {
-        let (min, max, step) = match self {
-            Self::Fade => (Some(0.0), None, 0.5),
-            Self::MinDb | Self::MaxDb => (None, None, 1.0),
-            Self::Target => (Some(-40.0), Some(-6.0), 1.0),
+        let (range, step) = match self {
+            Self::Fade => (OthersEffect::FADE_RANGE, 0.5),
+            Self::MinDb | Self::MaxDb => (LevelLimits::RANGE, 1.0),
+            Self::Target => (ShowPreset::LOUDNESS_TARGETS, 1.0),
         };
-        NumberSpec { min, max, step, ..NumberSpec::default() }
+        let (min, max) = range.into_inner();
+        NumberSpec { min: Some(min), max: Some(max), step, ..NumberSpec::default() }
     }
 
     fn value(self, settings: &ShowPreset) -> f64 {

@@ -9,9 +9,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, SharedString, TestSupportExt, Window, div, rgb};
 use jq_show::{Cue, CueKind, SoundCue, Vamp, round_ms};
 
-use super::edit::{CueEdit, patch};
+use super::edit::{CueEdit, Shared, patch};
 use super::fades::fade_rows;
-use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, text_field};
+use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, count_row, number_control, number_row, text_field};
 use crate::assets::Icon;
 use crate::commands::replace_sound_file;
 use crate::dialogs::DialogKind;
@@ -25,7 +25,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, space, text};
 use crate::waveform::Times;
 use crate::waveform::view::{OnChange, OnExpand, Shown, Waveform};
-use crate::widgets::{NumberSpec, Tip, TipExt, commit_typing, ghost, hint, mark_list, outline, warning};
+use crate::widgets::{Tip, TipExt, commit_typing, ghost, hint, mark_list, outline, warning};
 
 fn sound(cue: &Cue) -> Option<&SoundCue> {
     match &cue.kind {
@@ -34,10 +34,17 @@ fn sound(cue: &Cue) -> Option<&SoundCue> {
     }
 }
 
+fn sound_mut(cue: &mut Cue) -> Option<&mut SoundCue> {
+    match &mut cue.kind {
+        CueKind::Sound(sound) => Some(sound),
+        _ => None,
+    }
+}
+
 /// Changes the edited sound cues with `change`.
 fn sound_patch(change: impl Fn(&mut SoundCue) + 'static) -> super::edit::Patch {
     patch(move |cue| {
-        if let CueKind::Sound(sound) = &mut cue.kind {
+        if let Some(sound) = sound_mut(cue) {
             change(sound);
         }
     })
@@ -196,47 +203,41 @@ fn range_group(
     cx: &mut App,
 ) -> FieldGroup {
     let start = edit.value(|cue| sound(cue).map(|sound| sound.start));
-    let end = edit.value(|cue| sound(cue).map(|sound| sound.end));
+    let end = edit.value(|cue| sound(cue).and_then(|sound| sound.end));
     // Within the cue's time line, once its length is known (one cue: several have no length in common).
     let length = info.and_then(|info| info.cue_length);
-    let mixed_start = start.is_mixed();
-    let mixed_end = end.is_mixed();
-    let mixed: SharedString = t!("field.mixed").into();
-
-    let start_field = number_field("number-range-start", t!("check.field.start").into(), window, cx);
-    let setter = rows.setter.clone();
-    start_field.update(cx, |field, cx| {
-        field.on_change(move |value, _, cx| {
-            if let Some(value) = value {
-                setter.set(sound_patch(move |sound| sound.start = value), false, cx);
-            }
-        });
-        let spec =
-            NumberSpec { min: Some(0.0), max: length, step: 0.1, integer: false, optional: mixed_start };
-        let placeholder = if mixed_start { mixed.clone() } else { SharedString::default() };
-        field.configure(spec, Some("s".into()), placeholder, window, cx);
-        field.show(start.shown().flatten(), rows.locked, window, cx);
-    });
-    let end_field = number_field("number-range-end", t!("overrides.end").into(), window, cx);
-    let setter = rows.setter.clone();
-    end_field.update(cx, |field, cx| {
-        field.on_change(move |value, _, cx| {
-            setter.set(sound_patch(move |sound| sound.end = value), false, cx)
-        });
-        let spec = NumberSpec { min: Some(0.0), max: length, step: 0.1, integer: false, optional: true };
-        let placeholder = if mixed_end { mixed.clone() } else { t!("overrides.file_end").into() };
-        field.configure(spec, Some("s".into()), placeholder, window, cx);
-        field.step_from(length);
-        field.show(end.shown().flatten().flatten(), rows.locked, window, cx);
-    });
+    let start_row = NumberRow {
+        unit: Some("s".into()),
+        min: Some(0.0),
+        max: length,
+        ..NumberRow::new("range-start", t!("check.field.start"))
+    };
+    let end_row = NumberRow {
+        key: "range-end".into(),
+        label: t!("overrides.end").into(),
+        optional: true,
+        placeholder: t!("overrides.file_end").into(),
+        origin: length,
+        ..start_row.clone()
+    };
+    let write_start = |cue: &mut Cue, secs: Option<f64>| {
+        if let (Some(sound), Some(secs)) = (sound_mut(cue), secs) {
+            sound.start = secs;
+        }
+    };
+    let write_end = |cue: &mut Cue, secs: Option<f64>| {
+        if let Some(sound) = sound_mut(cue) {
+            sound.end = secs;
+        }
+    };
     let fields = div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(space(2.0))
-        .child(div().w(space(28.0)).child(start_field))
+        .child(number_control(rows, start_row, start, write_start, window, cx))
         .child(hint(t!("sound_main.to")))
-        .child(div().w(space(28.0)).child(end_field));
+        .child(number_control(rows, end_row, end, write_end, window, cx));
     let warnings = info.map(|info| info.timing.iter().map(timing_text).map(warning).collect::<Vec<_>>());
     let range = FieldRow::new(t!("sound_main.range"))
         .field("range")
@@ -327,22 +328,19 @@ fn vamp_rows(
                 } else {
                     (format!("vamp-{i}-end"), t!("sound_main.vamp_end", number = number))
                 };
-                let field = number_field(&key, name.into(), window, cx);
-                let setter = rows.setter.clone();
+                let row = NumberRow {
+                    unit: Some("s".into()),
+                    min: Some(0.0),
+                    width: space(24.0),
+                    ..NumberRow::new(key, name)
+                };
                 let list = vamps.clone();
-                field.update(cx, |field, cx| {
-                    field.on_change(move |secs, _, cx| {
-                        if let Some(secs) = secs {
-                            let next = with_vamp_edge(&list, i, start, secs);
-                            setter.set(sound_patch(move |sound| sound.vamps = next.clone()), false, cx);
-                        }
-                    });
-                    let spec =
-                        NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: false };
-                    field.configure(spec, Some("s".into()), SharedString::default(), window, cx);
-                    field.show(Some(value), rows.locked, window, cx);
-                });
-                div().w(space(24.0)).child(field)
+                let write = move |cue: &mut Cue, secs: Option<f64>| {
+                    if let (Some(sound), Some(secs)) = (sound_mut(cue), secs) {
+                        sound.vamps = with_vamp_edge(&list, i, start, secs);
+                    }
+                };
+                number_control(rows, row, Shared::Same(Some(value)), write, window, cx)
             };
             let start = edge(true, vamp.start, window, cx);
             let end = edge(false, vamp.end, window, cx);

@@ -155,6 +155,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A slider pressed with the mouse no longer takes the keyboard: the keys go on doing what they do in the window. Tab still
   brings you to it.
 - Upper and lower case no longer count in any OSC address (`/Go`, `/playhead/nextScene`), as already in those of cues.
+- The fields for the fade of the other running cues, in the inspector and the show's settings, and those for the level limits
+  stop at what a show may have. Before, more was refused with an error.
 
 ## 0.10.0 – 2026-12-22
 

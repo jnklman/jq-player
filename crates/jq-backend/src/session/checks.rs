@@ -12,9 +12,6 @@ use jq_show::{
 
 use super::board;
 
-/// Range of the loudness target, LUFS.
-const LOUDNESS_TARGETS: std::ops::RangeInclusive<f64> = -40.0..=-6.0;
-
 /// Whether a new show can have these settings.
 pub(crate) fn check_preset(preset: &ShowPreset) -> Result<(), Error> {
     check_exclusive(&preset.exclusive)?;
@@ -23,10 +20,10 @@ pub(crate) fn check_preset(preset: &ShowPreset) -> Result<(), Error> {
 }
 
 pub(super) fn check_loudness_target(target: f64) -> Result<(), Error> {
-    if LOUDNESS_TARGETS.contains(&target) {
+    if ShowPreset::LOUDNESS_TARGETS.contains(&target) {
         return Ok(());
     }
-    let (min, max) = LOUDNESS_TARGETS.into_inner();
+    let (min, max) = ShowPreset::LOUDNESS_TARGETS.into_inner();
     Err(AppError::LoudnessRange { min, max }.into())
 }
 

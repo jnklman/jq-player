@@ -6,11 +6,11 @@ use jq_show::{Cue, CueKind, FadeCurve, FadeCurves};
 
 use super::curves::CurveField;
 use super::edit::{CueEdit, patch};
-use super::rows::{FieldRow, NumberRow, Rows, number_field, number_row, switch_line};
+use super::rows::{FieldRow, NumberRow, Rows, number_control, number_row, switch_line};
 use crate::curve::Way;
 use crate::i18n::t;
 use crate::theme::space;
-use crate::widgets::{NumberSpec, hint};
+use crate::widgets::hint;
 
 /// Fade-in, fade-out and their curves of a sound, live or playlist cue.
 fn fades(cue: &Cue) -> Option<(f64, f64, &FadeCurves)> {
@@ -138,21 +138,14 @@ pub fn fade_rows(
     // The fade-out field and, where the cues have one, the end fade beside it, wrapping under it where it is narrow.
     let label: SharedString = t!("check.field.fade_out").into();
     let fade_out = edit.value(|cue| fades(cue).map(|(_, fade_out, _)| fade_out));
-    let mixed = fade_out.is_mixed();
-    let field = number_field("number-fade_out", label.clone(), window, cx);
-    let setter = rows.setter.clone();
-    field.update(cx, |field, cx| {
-        field.on_change(move |secs, _, cx| {
-            if let Some(secs) = secs {
-                setter.set(patch(move |cue| set_fade_out(cue, secs)), false, cx);
-            }
-        });
-        let spec = NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: mixed };
-        let placeholder: SharedString =
-            if mixed { t!("field.mixed").into() } else { SharedString::default() };
-        field.configure(spec, Some("s".into()), placeholder, window, cx);
-        field.show(fade_out.shown().flatten(), rows.locked, window, cx);
-    });
+    let row =
+        NumberRow { unit: Some("s".into()), min: Some(0.0), ..NumberRow::new("fade_out", label.clone()) };
+    let write = |cue: &mut Cue, secs: Option<f64>| {
+        if let Some(secs) = secs {
+            set_fade_out(cue, secs);
+        }
+    };
+    let field = number_control(rows, row, fade_out, write, window, cx);
     let ends = edit.cues().iter().all(|cue| end_fade(cue).is_some());
     let end_fade = ends.then(|| {
         let setter = rows.setter.clone();
@@ -180,7 +173,7 @@ pub fn fade_rows(
                     .min_w_0()
                     .items_center()
                     .gap(space(2.0))
-                    .child(div().w(space(28.0)).flex_none().child(field))
+                    .child(field.flex_none())
                     .child(fade_out_curve().button(edit, rows, cx)),
             )
             .children(end_fade),

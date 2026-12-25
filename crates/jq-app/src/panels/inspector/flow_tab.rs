@@ -5,7 +5,7 @@ use gpui_kit::{App, Entity, SharedString, Window, div};
 use jq_show::{Cue, CueId, CueKind, FollowKind, FollowWhen, Repeat, SecondTrigger};
 
 use super::edit::{CueEdit, Patch, Shared, patch};
-use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, switch_row};
+use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, count_row, number_control, number_row, switch_row};
 use crate::cue::follow_kind_label;
 use crate::cue::picker_name;
 use crate::i18n::t;
@@ -13,7 +13,7 @@ use crate::model::{CueInfo, ShowModel};
 use crate::options::repeat_options;
 use crate::store::Store;
 use crate::theme::space;
-use crate::widgets::{Choice, NumberSpec, hint, select_or, warning, with_missing};
+use crate::widgets::{Choice, hint, select_or, warning, with_missing};
 
 /// Changes the follow point of every edited cue with `at`.
 fn set_at(at: impl Fn(&Cue) -> FollowWhen + 'static) -> Patch {
@@ -118,7 +118,7 @@ fn then_group(
     let points = cues.first().map(|cue| cue.kind.follow_points()).unwrap_or_default().iter();
     let offered = |point: &&FollowKind| cues.iter().all(|cue| cue.kind.follow_points().contains(point));
     let kind = edit.value(|cue| FollowKind::of(cue.shown_follow())).shown();
-    let secs = edit.value(|cue| cue.shown_follow().secs()).shown().flatten();
+    let secs = edit.value(|cue| cue.shown_follow().secs());
     let label: SharedString = t!("flow.point").into();
     let choices = points.filter(offered).map(|&point| Choice::new(point, follow_kind_label(point))).collect();
     let point = select_or(
@@ -144,31 +144,19 @@ fn then_group(
     };
     let (name, explain) = timed.unzip();
     let seconds = name.map(|name| {
-        let field = number_field("follow-secs", name.into(), window, cx);
-        let spec =
-            NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: secs.is_none() };
-        let placeholder: SharedString =
-            if secs.is_none() { t!("field.mixed").into() } else { SharedString::default() };
-        let setter = rows.setter.clone();
-        field.update(cx, |field, cx| {
-            field.on_change(move |value, _, cx| {
-                if let Some(secs) = value {
-                    setter.set(
-                        set_at(move |cue| match cue.follow.when {
-                            FollowWhen::After { .. } => FollowWhen::After { secs },
-                            FollowWhen::BeforeEnd { .. } => FollowWhen::BeforeEnd { secs },
-                            FollowWhen::AfterEnd { .. } => FollowWhen::AfterEnd { secs },
-                            at => at,
-                        }),
-                        false,
-                        cx,
-                    )
-                }
-            });
-            field.configure(spec, Some("s".into()), placeholder, window, cx);
-            field.show(secs, rows.locked, window, cx);
-        });
-        div().w(space(28.0)).child(field)
+        let number =
+            NumberRow { unit: Some("s".into()), min: Some(0.0), ..NumberRow::new("follow-secs", name) };
+        let write = |cue: &mut Cue, secs: Option<f64>| {
+            if let Some(secs) = secs {
+                cue.follow.when = match cue.follow.when {
+                    FollowWhen::After { .. } => FollowWhen::After { secs },
+                    FollowWhen::BeforeEnd { .. } => FollowWhen::BeforeEnd { secs },
+                    FollowWhen::AfterEnd { .. } => FollowWhen::AfterEnd { secs },
+                    at => at,
+                };
+            }
+        };
+        number_control(rows, number, secs, write, window, cx)
     });
     let line = div()
         .flex()

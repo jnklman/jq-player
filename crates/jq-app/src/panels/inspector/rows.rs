@@ -7,14 +7,15 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::Easing;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, ElementId, Entity, FontWeight, MouseButton,
-    Pixels, Role, SharedString, TestSupportExt, Window, canvas, div, px, rgb,
+    Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FontWeight,
+    MouseButton, Pixels, Role, SharedString, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_show::{Cue, Repeat};
 
@@ -496,10 +497,12 @@ pub fn toggle_row<T: Copy + PartialEq + 'static>(
     FieldRow::new(label).child(div().flex().child(group))
 }
 
-/// A number field's settings in a [`number_row`].
+/// A number field's settings in a [`number_row`] or [`number_control`].
 #[derive(Clone)]
 pub struct NumberRow {
-    pub key: &'static str,
+    /// Tells it apart from the other number fields.
+    pub key: SharedString,
+    /// The row's label and the field's accessible name.
     pub label: SharedString,
     pub unit: Option<SharedString>,
     pub step: f64,
@@ -509,14 +512,16 @@ pub struct NumberRow {
     /// Empty means `None` (the placeholder says what that stands for).
     pub optional: bool,
     pub placeholder: SharedString,
+    /// Where a step from the empty field starts when the placeholder says it in words ([`NumberField::step_from`]).
+    pub origin: Option<f64>,
     /// 112 px.
     pub width: Pixels,
 }
 
 impl NumberRow {
-    pub fn new(key: &'static str, label: impl Into<SharedString>) -> Self {
+    pub fn new(key: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         Self {
-            key,
+            key: key.into(),
             label: label.into(),
             unit: None,
             step: 0.1,
@@ -525,13 +530,19 @@ impl NumberRow {
             integer: false,
             optional: false,
             placeholder: SharedString::default(),
+            origin: None,
             width: space(28.0),
         }
     }
+
+    /// Within `range`, both ends included.
+    pub fn within(self, range: RangeInclusive<f64>) -> Self {
+        let (min, max) = range.into_inner();
+        Self { min: Some(min), max: Some(max), ..self }
+    }
 }
 
-/// A number field of the edited cues as a row; "mixed" (empty) when they differ, and an empty mixed
-/// field keeps each cue's value. The field lives as long as the inspector's body draws it.
+/// A [`number_control`] as a row.
 pub fn number_row(
     rows: &Rows,
     row: NumberRow,
@@ -540,6 +551,20 @@ pub fn number_row(
     window: &mut Window,
     cx: &mut App,
 ) -> FieldRow {
+    let label = row.label.clone();
+    FieldRow::new(label).child(number_control(rows, row, value, write, window, cx))
+}
+
+/// A number field of the edited cues; "mixed" (empty) when they differ, and an empty mixed field keeps each cue's
+/// value: `write` gets `None` only from an optional one. The field lives as long as the inspector's body draws it.
+pub fn number_control(
+    rows: &Rows,
+    row: NumberRow,
+    value: Shared<Option<f64>>,
+    write: impl Fn(&mut Cue, Option<f64>) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let mixed = value.is_mixed();
     let optional = row.optional;
     let spec = NumberSpec {
@@ -549,10 +574,10 @@ pub fn number_row(
         integer: row.integer,
         optional: optional || mixed,
     };
-    let placeholder = if mixed { t!("field.mixed").into() } else { row.placeholder.clone() };
+    let placeholder = if mixed { t!("field.mixed").into() } else { row.placeholder };
     let setter = rows.setter.clone();
     let write = Rc::new(write);
-    let field = number_field(&format!("number-{}", row.key), row.label.clone(), window, cx);
+    let field = number_field(&format!("number-{}", row.key), row.label, window, cx);
     field.update(cx, |field, cx| {
         field.on_change(move |number, _, cx| {
             // Mixed fields left empty keep each cue's value.
@@ -561,10 +586,11 @@ pub fn number_row(
                 setter.set(patch(move |cue| write(cue, number)), false, cx);
             }
         });
-        field.configure(spec, row.unit.clone(), placeholder, window, cx);
+        field.configure(spec, row.unit, placeholder, window, cx);
+        field.step_from(row.origin);
         field.show(value.shown().flatten(), rows.locked, window, cx);
     });
-    FieldRow::new(row.label).child(div().w(row.width).child(field))
+    div().w(row.width).child(field)
 }
 
 /// The number field `key` names, kept with the element tree (made the first time it is drawn).
@@ -636,29 +662,23 @@ pub fn count_row(
         .child(group)
         .when_some(tip, |this, tip| this.with_tip(Tip::new(tip)));
     let number = (kind == Some(CountKind::Times) && !disabled).then(|| {
-        let mixed = value.is_mixed();
-        let spec = NumberSpec { min: Some(2.0), max: None, step: 1.0, integer: true, optional: mixed };
-        let placeholder = if mixed { t!("field.mixed").into() } else { SharedString::default() };
-        let shown = match value {
-            Shared::Same(Repeat::Times(times)) => Some(f64::from(times)),
-            _ => None,
+        let number = NumberRow {
+            unit: Some(unit.into()),
+            step: 1.0,
+            min: Some(2.0),
+            integer: true,
+            ..NumberRow::new(format!("count-{key}"), t!("count.number", label = label))
         };
-        let name: SharedString = t!("count.number", label = label).into();
-        let field = number_field(&format!("count-number-{key}"), name, window, cx);
-        let setter = rows.setter.clone();
-        let unit: SharedString = unit.into();
-        field.update(cx, |field, cx| {
-            field.on_change(move |count, _, cx| {
-                if let Some(count) = count {
-                    let write = write.clone();
-                    let times = Repeat::Times(count.max(2.0) as u32);
-                    setter.set(patch(move |cue| write(cue, times)), false, cx);
-                }
-            });
-            field.configure(spec, Some(unit), placeholder, window, cx);
-            field.show(shown, rows.locked, window, cx);
-        });
-        div().w(space(28.0)).child(field)
+        let times = match value {
+            Shared::Same(Repeat::Times(times)) => Shared::Same(Some(f64::from(times))),
+            _ => Shared::Mixed,
+        };
+        let write = move |cue: &mut Cue, count: Option<f64>| {
+            if let Some(count) = count {
+                write(cue, Repeat::Times(count.max(2.0) as u32));
+            }
+        };
+        number_control(rows, number, times, write, window, cx)
     });
     // As tall as the number field even without it, so the row keeps its height when the field comes and goes.
     FieldRow::new(label.clone()).child(

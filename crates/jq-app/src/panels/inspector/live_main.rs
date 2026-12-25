@@ -7,9 +7,9 @@ use jq_backend::session::InputState;
 use jq_core::MeterOf;
 use jq_show::{Cue, CueKind, Input, LiveCue};
 
-use super::edit::{CueEdit, Patch, Shared, patch};
+use super::edit::{CueEdit, Patch, patch};
 use super::fades::fade_rows;
-use super::rows::{FieldGroup, FieldRow, Rows, number_field, select_row};
+use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, number_control, select_row};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::live_inputs::{TAKES_OVER, direct_line, is_mono, patched_to, state_text};
@@ -17,8 +17,7 @@ use crate::meters::MeterView;
 use crate::store::Store;
 use crate::theme::{space, text};
 use crate::widgets::{
-    Choice, NumberSpec, Toggle, ToggleLook, hint, link, outline, status_line, toggle_group_with, warning,
-    with_missing,
+    Choice, Toggle, ToggleLook, hint, link, outline, status_line, toggle_group_with, warning, with_missing,
 };
 
 /// The seconds a cue is first given that is to end by itself.
@@ -156,21 +155,18 @@ fn duration_row(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) 
         .aria_label(label.clone());
     let number = (ends == Some(true)).then(|| {
         let secs = edit.value(|cue| live(cue).and_then(|live| live.duration));
-        let mixed = secs == Shared::Mixed;
-        let field = number_field("number-live-duration", t!("live_main.duration_secs").into(), window, cx);
-        let setter = rows.setter.clone();
-        field.update(cx, |field, cx| {
-            field.on_change(move |secs, _, cx| {
-                if let Some(secs) = secs {
-                    setter.set(live_patch(move |live| live.duration = Some(secs)), false, cx);
-                }
-            });
-            let spec = NumberSpec { min: Some(0.1), max: None, step: 1.0, integer: false, optional: mixed };
-            let placeholder = if mixed { t!("field.mixed").into() } else { SharedString::default() };
-            field.configure(spec, Some("s".into()), placeholder, window, cx);
-            field.show(secs.shown().flatten(), rows.locked, window, cx);
-        });
-        div().w(space(28.0)).child(field)
+        let number = NumberRow {
+            unit: Some("s".into()),
+            step: 1.0,
+            min: Some(0.1),
+            ..NumberRow::new("live-duration", t!("live_main.duration_secs"))
+        };
+        let write = |cue: &mut Cue, secs: Option<f64>| {
+            if let (CueKind::Live(live), Some(secs)) = (&mut cue.kind, secs) {
+                live.duration = Some(secs);
+            }
+        };
+        number_control(rows, number, secs, write, window, cx)
     });
     // As tall as the number field even without it, so the row keeps its height when the field comes and goes.
     FieldRow::new(label).child(

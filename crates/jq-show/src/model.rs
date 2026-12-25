@@ -1,5 +1,7 @@
 //! The show as it is stored: a [`Show`] of [`Cue`]s, each type of cue with its settings.
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -206,6 +208,9 @@ impl Default for ShowPreset {
 }
 
 impl ShowPreset {
+    /// Range of the loudness target, LUFS.
+    pub const LOUDNESS_TARGETS: RangeInclusive<f64> = -40.0..=-6.0;
+
     /// The settings `show` has.
     pub fn of(show: &Show) -> Self {
         Self {

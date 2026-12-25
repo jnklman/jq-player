@@ -12,7 +12,9 @@ use jq_show::{Cue, CueId, DuckKey, Exclusive, OthersAction, OthersEffect, Others
 
 use super::curves::CurveField;
 use super::edit::{CueEdit, Shared, patch};
-use super::rows::{FieldGroup, FieldRow, Rows, number_field, switch_line, toggle_row};
+use super::rows::{
+    FieldGroup, FieldRow, NumberRow, Rows, number_control, number_row, switch_line, toggle_row,
+};
 use crate::cue::others_label;
 use crate::curve::{others_way, set_others_curve};
 use crate::format::db;
@@ -102,23 +104,6 @@ pub fn others_group(
     else {
         return group;
     };
-    // A change to the cue's own settings.
-    let set = |change: fn(&mut OthersEffect, f64)| {
-        let setter = rows.setter.clone();
-        move |value: Option<f64>, _: &mut Window, cx: &mut App| {
-            if let Some(value) = value {
-                setter.set(
-                    patch(move |cue| {
-                        if let Some(others) = cue.others.as_mut() {
-                            change(others, value);
-                        }
-                    }),
-                    false,
-                    cx,
-                )
-            }
-        }
-    };
     // (With a key the attack and release take the fade's place.)
     let key = others.key.filter(|_| others.effect == OthersAction::Duck);
     let curve = CurveField {
@@ -172,17 +157,19 @@ pub fn others_group(
     );
     group = group.row(scope.sub().own(true));
     if others.effect == OthersAction::Duck {
-        let duck_label: SharedString = t!("others_group.duck").into();
-        let duck = number_field("number-others-duck", duck_label.clone(), window, cx);
-        duck.update(cx, |field, cx| {
-            field.on_change(set(|others, duck| others.duck_db = duck));
-            let (min, max) = OthersEffect::DUCK_RANGE.into_inner();
-            let spec =
-                NumberSpec { min: Some(min), max: Some(max), step: 1.0, integer: false, optional: false };
-            field.configure(spec, Some("dB".into()), SharedString::default(), window, cx);
-            field.show(Some(others.duck_db), rows.locked, window, cx);
-        });
-        group = group.row(FieldRow::new(duck_label).sub().own(true).child(div().w(space(28.0)).child(duck)));
+        let duck = NumberRow {
+            unit: Some("dB".into()),
+            step: 1.0,
+            ..NumberRow::new("others-duck", t!("others_group.duck"))
+        };
+        let duck = duck.within(OthersEffect::DUCK_RANGE);
+        let write = |cue: &mut Cue, duck: Option<f64>| {
+            if let (Some(others), Some(duck)) = (cue.others.as_mut(), duck) {
+                others.duck_db = duck;
+            }
+        };
+        let duck = number_row(rows, duck, Shared::Same(Some(others.duck_db)), write, window, cx);
+        group = group.row(duck.sub().own(true));
         group = group.row(mode_row(others.key.is_some(), rows, window, cx));
     }
     let curve = curve.button(edit, rows, cx);
@@ -192,16 +179,15 @@ pub fn others_group(
             group.rows(key_rows(cue, key, curve, rows, store, window, cx))
         }
         _ => {
-            let fade_label: SharedString = t!("type.fade").into();
-            let fade = number_field("number-others-fade", fade_label.clone(), window, cx);
-            fade.update(cx, |field, cx| {
-                field.on_change(set(|others, fade| others.fade = fade));
-                let spec =
-                    NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: false };
-                field.configure(spec, Some("s".into()), SharedString::default(), window, cx);
-                field.show(Some(others.fade), rows.locked, window, cx);
-            });
-            let row = FieldRow::new(fade_label).sub().own(true).child(div().w(space(28.0)).child(fade));
+            let fade = NumberRow { unit: Some("s".into()), ..NumberRow::new("others-fade", t!("type.fade")) };
+            let fade = fade.within(OthersEffect::FADE_RANGE);
+            let write = |cue: &mut Cue, fade: Option<f64>| {
+                if let (Some(others), Some(fade)) = (cue.others.as_mut(), fade) {
+                    others.fade = fade;
+                }
+            };
+            let row = number_row(rows, fade, Shared::Same(Some(others.fade)), write, window, cx);
+            let row = row.sub().own(true);
             group.row(row.beside(curve))
         }
     }
@@ -319,21 +305,19 @@ fn key_row(
     cx: &mut App,
 ) -> FieldRow {
     let label: SharedString = label.into();
-    let field = number_field(&format!("number-others-{name}"), label.clone(), window, cx);
-    let setter = rows.setter.clone();
-    field.update(cx, |field, cx| {
-        field.on_change(move |value, _, cx| {
-            if let Some(value) = value {
-                setter.set(patch(move |cue| with_key(cue, |key| write(key, value))), false, cx)
-            }
-        });
-        let (min, max) = range.into_inner();
-        let spec = NumberSpec { min: Some(min), max: Some(max), step, integer: false, optional: false };
-        field.configure(spec, Some(unit.into()), SharedString::default(), window, cx);
-        field.show(Some(value), rows.locked, window, cx);
-    });
+    let number = NumberRow {
+        unit: Some(unit.into()),
+        step,
+        ..NumberRow::new(format!("others-{name}"), label.clone())
+    };
+    let write = move |cue: &mut Cue, value: Option<f64>| {
+        if let Some(value) = value {
+            with_key(cue, |key| write(key, value));
+        }
+    };
+    let field = number_control(rows, number.within(range), Shared::Same(Some(value)), write, window, cx);
     let id = ElementId::Name(format!("others-{name}-tip").into());
-    let control = div().id(id).w(space(28.0)).child(field).with_tip(Tip::new(tip)).test_support();
+    let control = field.id(id).with_tip(Tip::new(tip)).test_support();
     FieldRow::new(label).sub().own(true).child(control)
 }
 

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, SharedString, Window, div};
+use gpui_kit::{App, Entity, SharedString, Window};
 use jq_show::{
     Cue, CueKind, ExitLoop, FadeCurve, LoopLevel, PositionTo, RATE_MAX, RATE_MIN, RATE_STEP_MAX, StartFade,
     StartStopAction, StartStopCue, TRANSPOSE_MAX, VolumeAction, VolumeCue,
@@ -13,7 +13,9 @@ use jq_show::{
 use super::curves::CurveField;
 use super::edit::{CueEdit, Shared, patch, shared};
 use super::fade_levels::FadeLevels;
-use super::rows::{FieldRow, NumberRow, Rows, number_field, number_row, select_row, switch_line, toggle_row};
+use super::rows::{
+    FieldRow, NumberRow, Rows, number_control, number_row, select_row, switch_line, toggle_row,
+};
 use crate::control::{PositionKind, pan_label, position_choices, position_kind, position_of};
 use crate::curve::Way;
 use crate::format::db;
@@ -23,7 +25,6 @@ use crate::options::{
     exit_level_choices, exit_mode_choices, group_mode_choices, pause_action_choices, relative_choices,
     volume_action_choices,
 };
-use crate::theme::space;
 use crate::widgets::{NumberSpec, SliderField, SliderSpec, Toggle, hint, select};
 
 /// How a start cue's targets fade in where it starts them: from there (over their own fade-in time or the start
@@ -714,47 +715,35 @@ fn position_rows(
             } else {
                 ("position-by", t!("effect.secs_negative"), t!("effect.by"))
             };
-            let field = number_field(key, name.into(), window, cx);
-            let spec = NumberSpec {
+            let number = NumberRow {
+                unit: Some("s".into()),
                 min: absolute.then_some(0.0),
-                max: None,
-                step: 0.1,
-                integer: false,
-                optional: false,
+                ..NumberRow::new(key, name)
             };
-            let setter = setter.clone();
-            field.update(cx, |field, cx| {
-                field.on_change(move |secs, _, cx| {
-                    if let Some(secs) = secs {
-                        let to = if absolute {
-                            PositionTo::Absolute { secs }
-                        } else {
-                            PositionTo::Relative { secs }
-                        };
-                        setter.set(write_to(to), false, cx);
-                    }
-                });
-                field.configure(spec, Some("s".into()), SharedString::default(), window, cx);
-                field.show(Some(secs), rows.locked, window, cx);
-            });
-            let row = FieldRow::new(label).sub().child(div().w(space(28.0)).child(field));
+            let write = move |cue: &mut Cue, secs: Option<f64>| {
+                if let (CueKind::Position(control), Some(secs)) = (&mut cue.kind, secs) {
+                    control.to =
+                        if absolute { PositionTo::Absolute { secs } } else { PositionTo::Relative { secs } };
+                }
+            };
+            let field = number_control(rows, number, Shared::Same(Some(secs)), write, window, cx);
+            let row = FieldRow::new(label).sub().child(field);
             found.push(if absolute { row } else { row.child(hint(t!("effect.negative_back"))) });
         }
         PositionTo::Mark { index } => {
-            let label: SharedString = t!("effect.mark_no").into();
-            let field = number_field("position-mark", label.clone(), window, cx);
-            let spec = NumberSpec { min: Some(1.0), max: None, step: 1.0, integer: true, optional: false };
-            let setter = setter.clone();
-            field.update(cx, |field, cx| {
-                field.on_change(move |index, _, cx| {
-                    if let Some(index) = index {
-                        setter.set(write_to(PositionTo::Mark { index: index.max(1.0) as usize }), false, cx);
-                    }
-                });
-                field.configure(spec, None, SharedString::default(), window, cx);
-                field.show(Some(index as f64), rows.locked, window, cx);
-            });
-            found.push(FieldRow::new(label).sub().child(div().w(space(28.0)).child(field)));
+            let number = NumberRow {
+                step: 1.0,
+                min: Some(1.0),
+                integer: true,
+                ..NumberRow::new("position-mark", t!("effect.mark_no"))
+            };
+            let write = |cue: &mut Cue, index: Option<f64>| {
+                if let (CueKind::Position(control), Some(index)) = (&mut cue.kind, index) {
+                    control.to = PositionTo::Mark { index: index.max(1.0) as usize };
+                }
+            };
+            let index = Shared::Same(Some(index as f64));
+            found.push(number_row(rows, number, index, write, window, cx).sub());
         }
         PositionTo::NextMark | PositionTo::PreviousMark => {}
     }
