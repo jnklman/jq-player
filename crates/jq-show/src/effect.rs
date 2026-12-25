@@ -283,8 +283,14 @@ pub struct Reverb {
     pub decay: f64,
     /// Seconds until it begins.
     pub pre_delay: f64,
-    /// Above this it loses its treble, Hz.
-    pub tone: f64,
+    /// How far its walls are apart, 0 to 1.
+    pub size: f64,
+    /// By what share of the decay its treble ([`TREBLE`]) is gone sooner, 0 to below 1.
+    pub damping: f64,
+    /// Below this nothing of it is heard, Hz; off at the lowest it can be ([`EffectValue::is_off_at`]).
+    pub low_cut: f64,
+    /// Above this nothing of it is heard, Hz; off at the highest it can be.
+    pub high_cut: f64,
     /// Level of the signal itself beside the room, 0 to 1.
     pub dry: f64,
     /// Level of the room, 0 to 1; at 1 it is about as loud as what it hears.
@@ -293,7 +299,16 @@ pub struct Reverb {
 
 impl Default for Reverb {
     fn default() -> Self {
-        Self { decay: 2.2, pre_delay: 0.02, tone: 6000.0, dry: 1.0, wet: 0.3 }
+        Self {
+            decay: 2.2,
+            pre_delay: 0.02,
+            size: 0.5,
+            damping: 0.6,
+            low_cut: 20.0,
+            high_cut: 20_000.0,
+            dry: 1.0,
+            wet: 0.3,
+        }
     }
 }
 
@@ -373,6 +388,10 @@ pub enum EffectValue {
     Feedback,
     Decay,
     PreDelay,
+    Size,
+    Damping,
+    LowCut,
+    HighCut,
     Tone,
     #[serde(rename = "threshold_db")]
     Threshold,
@@ -400,6 +419,10 @@ impl EffectValue {
             Self::Feedback => 0.0..=0.95,
             Self::Decay => 0.2..=12.0,
             Self::PreDelay => 0.0..=0.2,
+            Self::Size => 0.0..=1.0,
+            Self::Damping => 0.0..=0.9,
+            Self::LowCut => 20.0..=2000.0,
+            Self::HighCut => 500.0..=20_000.0,
             Self::Tone => 500.0..=20_000.0,
             Self::Threshold => -60.0..=0.0,
             Self::Ratio => 1.0..=20.0,
@@ -420,7 +443,17 @@ impl EffectValue {
 
     /// Whether it is heard, and so moves in a fade, by even factors and not by even steps. The engine glides it alike.
     pub fn by_factors(self) -> bool {
-        matches!(self, Self::BandFreq { .. } | Self::BandQ { .. } | Self::Tone | Self::Decay)
+        use EffectValue::*;
+        matches!(self, BandFreq { .. } | BandQ { .. } | Tone | Decay | LowCut | HighCut)
+    }
+
+    /// Whether what it sets is not there at `value`: a cut at the end of its range.
+    pub fn is_off_at(self, value: f64) -> bool {
+        match self {
+            Self::LowCut => value <= *self.range().start(),
+            Self::HighCut => value >= *self.range().end(),
+            _ => false,
+        }
     }
 
     /// The band it is of, from 1.
@@ -437,7 +470,12 @@ impl EffectValue {
             _ if matches!(self, Self::Dry | Self::Wet) => true,
             EffectType::Eq => self.band().is_some_and(|band| (1..=MAX_BANDS).contains(&band)),
             EffectType::Delay => matches!(self, Self::Time | Self::Feedback | Self::Tone),
-            EffectType::Reverb => matches!(self, Self::Decay | Self::PreDelay | Self::Tone),
+            EffectType::Reverb => {
+                matches!(
+                    self,
+                    Self::Decay | Self::Size | Self::PreDelay | Self::Damping | Self::LowCut | Self::HighCut
+                )
+            }
             EffectType::Compressor => {
                 matches!(
                     self,
@@ -508,8 +546,11 @@ impl EffectKind {
             Self::Reverb(reverb) => (
                 vec![
                     (V::Decay, &mut reverb.decay),
+                    (V::Size, &mut reverb.size),
                     (V::PreDelay, &mut reverb.pre_delay),
-                    (V::Tone, &mut reverb.tone),
+                    (V::Damping, &mut reverb.damping),
+                    (V::LowCut, &mut reverb.low_cut),
+                    (V::HighCut, &mut reverb.high_cut),
                 ],
                 &mut reverb.dry,
                 &mut reverb.wet,

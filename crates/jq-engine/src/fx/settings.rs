@@ -43,22 +43,27 @@ impl From<EffectKind> for EffectSettings {
 
 /// The kind of an effect and its values.
 ///
-/// `tone` is the frequency above which the echoes lose their treble, in Hz. Times are in seconds.
+/// Times are in seconds, frequencies in Hz.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EffectKind {
     Eq([Option<Band>; MAX_BANDS]),
-    /// `time` 0.01 … 4, `feedback` 0 … 0.95.
+    /// `time` 0.01 … 4, `feedback` 0 … 0.95; above `tone` the echoes lose their treble.
     Delay {
         time: f32,
         feedback: f32,
         tone: f32,
         ping_pong: bool,
     },
-    /// `decay` is the time to −60 dB, 0.2 … 12, `pre_delay` 0 … 0.2.
+    /// `decay` is the time to −60 dB, 0.2 … 12, `pre_delay` 0 … 0.2, `size` (0 … 1) how far its walls are apart,
+    /// `damping` (0 … 0.95) by what share of the decay the treble is gone sooner. `low_cut` and `high_cut` act on all
+    /// that comes out of it and are off at 20 and 20000.
     Reverb {
         decay: f32,
         pre_delay: f32,
-        tone: f32,
+        size: f32,
+        damping: f32,
+        low_cut: f32,
+        high_cut: f32,
     },
     /// `ratio` 1 … 20, `knee_db` 0 … 24: how wide the bend at the threshold is.
     Compressor {
@@ -125,6 +130,10 @@ pub enum EffectPart {
     Feedback,
     Decay,
     PreDelay,
+    Size,
+    Damping,
+    LowCut,
+    HighCut,
     Tone,
     Threshold,
     Ratio,
@@ -151,10 +160,10 @@ impl EffectPart {
             Self::BandQ(band) => band * 3 + 2,
             Self::Time | Self::Decay | Self::Threshold | Self::Ceiling => 0,
             Self::Feedback | Self::PreDelay | Self::Ratio => 1,
-            Self::Tone | Self::Attack => 2,
-            Self::Release => 3,
-            Self::Gain => 4,
-            Self::Knee => 5,
+            Self::Tone | Self::Attack | Self::Size => 2,
+            Self::Release | Self::Damping => 3,
+            Self::Gain | Self::LowCut => 4,
+            Self::Knee | Self::HighCut => 5,
             Self::Dry => DRY,
             Self::Wet => WET,
         }
@@ -171,7 +180,8 @@ impl EffectPart {
     }
 
     fn by_factors(self) -> bool {
-        matches!(self, Self::BandFreq(_) | Self::BandQ(_) | Self::Tone | Self::Decay)
+        use EffectPart::*;
+        matches!(self, BandFreq(_) | BandQ(_) | Tone | Decay | LowCut | HighCut)
     }
 }
 
@@ -274,8 +284,12 @@ fn sane(value: f32, min: f32, max: f32) -> f32 {
     if value.is_nan() { min } else { value.clamp(min, max) }
 }
 
+/// The range of frequencies.
+pub(crate) const LOWEST_HZ: f32 = 20.0;
+pub(crate) const HIGHEST_HZ: f32 = 20_000.0;
+
 fn log_hz(freq: f32) -> f32 {
-    sane(freq, 20.0, 20_000.0).log2()
+    sane(freq, LOWEST_HZ, HIGHEST_HZ).log2()
 }
 
 /// The longest delay time and pre-delay.
@@ -312,9 +326,14 @@ impl EffectSettings {
                 log_hz(tone),
                 f32::from(ping_pong),
             ]),
-            EffectKind::Reverb { decay, pre_delay, tone } => {
-                put(&[sane(decay, 0.2, 12.0).log2(), sane(pre_delay, 0.0, MAX_PRE_DELAY), log_hz(tone)])
-            }
+            EffectKind::Reverb { decay, pre_delay, size, damping, low_cut, high_cut } => put(&[
+                sane(decay, 0.2, 12.0).log2(),
+                sane(pre_delay, 0.0, MAX_PRE_DELAY),
+                sane(size, 0.0, 1.0),
+                sane(damping, 0.0, 0.95),
+                log_hz(low_cut),
+                log_hz(high_cut),
+            ]),
             EffectKind::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db } => put(&[
                 sane(threshold_db, -60.0, 0.0),
                 sane(ratio, 1.0, 20.0),
@@ -346,7 +365,7 @@ impl EffectSettings {
                     .then(|| [P::BandFreq(band), P::BandGain(band), P::BandQ(band)][index % 3]);
             }
             EffectKind::Delay { .. } => &[P::Time, P::Feedback, P::Tone],
-            EffectKind::Reverb { .. } => &[P::Decay, P::PreDelay, P::Tone],
+            EffectKind::Reverb { .. } => &[P::Decay, P::PreDelay, P::Size, P::Damping, P::LowCut, P::HighCut],
             EffectKind::Compressor { .. } => {
                 &[P::Threshold, P::Ratio, P::Knee, P::Attack, P::Release, P::Gain]
             }
@@ -371,9 +390,13 @@ impl EffectSettings {
             }
             (EffectKind::Delay { time, .. }, P::Time) => time,
             (EffectKind::Delay { feedback, .. }, P::Feedback) => feedback,
-            (EffectKind::Delay { tone, .. } | EffectKind::Reverb { tone, .. }, P::Tone) => tone,
+            (EffectKind::Delay { tone, .. }, P::Tone) => tone,
             (EffectKind::Reverb { decay, .. }, P::Decay) => decay,
             (EffectKind::Reverb { pre_delay, .. }, P::PreDelay) => pre_delay,
+            (EffectKind::Reverb { size, .. }, P::Size) => size,
+            (EffectKind::Reverb { damping, .. }, P::Damping) => damping,
+            (EffectKind::Reverb { low_cut, .. }, P::LowCut) => low_cut,
+            (EffectKind::Reverb { high_cut, .. }, P::HighCut) => high_cut,
             (EffectKind::Compressor { threshold_db, .. }, P::Threshold) => threshold_db,
             (EffectKind::Compressor { ratio, .. }, P::Ratio) => ratio,
             (EffectKind::Compressor { knee_db, .. }, P::Knee) => knee_db,
@@ -402,10 +425,10 @@ impl EffectSettings {
         }
     }
 
-    /// Whether the value at `i` is a place in a delay line, which blends over to another by itself (see `Tap`): a short
-    /// glide on top would make it blend twice.
+    /// Whether the value at `i` says where delay lines are read, which blend over to another place by themselves (see
+    /// `Tap`): a short glide on top would make them blend twice.
     pub(crate) fn blends_itself(&self, i: usize) -> bool {
-        matches!((self.kind, i), (EffectKind::Delay { .. }, 0) | (EffectKind::Reverb { .. }, 1))
+        matches!((self.kind, i), (EffectKind::Delay { .. }, 0) | (EffectKind::Reverb { .. }, 1 | 2))
     }
 
     pub(crate) fn same_kind(&self, other: &Self) -> bool {

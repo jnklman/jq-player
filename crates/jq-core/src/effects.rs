@@ -140,7 +140,10 @@ fn settings(kind: &EffectKind) -> EffectSettings {
             Played::Reverb {
                 decay: reverb.decay as f32,
                 pre_delay: reverb.pre_delay as f32,
-                tone: reverb.tone as f32,
+                size: reverb.size as f32,
+                damping: reverb.damping as f32,
+                low_cut: reverb.low_cut as f32,
+                high_cut: reverb.high_cut as f32,
             },
         ),
         EffectKind::Compressor(compressor) => (
@@ -307,22 +310,36 @@ mod tests {
     /// The time a frequency takes to fall by 60 dB, by how it falls over a while.
     #[test]
     fn a_reverb_decays_as_it_is_drawn() {
-        for (decay, tone) in [(1.5, 4000.0), (2.5, 8000.0), (1.0, 20_000.0)] {
-            let reverb = Reverb { decay, tone, pre_delay: 0.05, dry: 0.0, wet: 1.0 };
+        for (decay, size, damping) in [(1.5, 0.5, 0.7), (2.5, 1.0, 0.4), (1.0, 0.2, 0.0), (0.6, 0.1, 0.5)] {
+            let (pre_delay, dry, wet) = (0.05, 0.0, 1.0);
+            let reverb = Reverb { decay, size, damping, pre_delay, dry, wet, ..Reverb::default() };
             let heard = click_through(&[Effect::new(EffectKind::Reverb(reverb))]);
             assert!(heard[..2400].iter().all(|sample| *sample == 0.0), "the pre-delay");
-            for freq in [500.0, 2000.0, jq_show::TREBLE] {
+            for (freq, wide) in [(60.0, 0.02), (500.0, 0.005), (2000.0, 0.005), (jq_show::TREBLE, 0.005)] {
                 let drawn = reverb.decay_at(freq);
-                // Many frequencies about it, as each by itself comes and goes.
+                // Many frequencies about it, as each by itself comes and goes; in the bass there are fewer.
                 let level = |from: f64| {
                     let part = &heard[(from * f64::from(RATE)) as usize..][..4800];
-                    let power = (-20..20).map(|i| level_db(part, freq * (1.0 + f64::from(i) * 0.005)));
+                    let power = (-20..20).map(|i| level_db(part, freq * (1.0 + f64::from(i) * wide)));
                     10.0 * (power.map(|db| 10f64.powf(db / 10.0)).sum::<f64>()).log10()
                 };
-                let (first, span) = (0.15, (drawn * 0.5).min(0.6));
+                let (first, span) = (0.15, (drawn * 0.5).min(0.7));
                 let played = 60.0 * span / (level(first) - level(first + span));
                 assert!((played / drawn - 1.0).abs() < 0.15, "{reverb:?} at {freq}: {drawn} and {played}");
             }
+        }
+    }
+
+    #[test]
+    fn a_reverb_is_cut_as_it_is_drawn() {
+        let open = Reverb { pre_delay: 0.0, dry: 0.0, wet: 1.0, ..Reverb::default() };
+        let cut = Reverb { low_cut: 300.0, high_cut: 5000.0, ..open.clone() };
+        let of = |reverb: &Reverb| click_through(&[Effect::new(EffectKind::Reverb(reverb.clone()))]);
+        let (all, left) = (of(&open), of(&cut));
+        for freq in [100.0, 300.0, 1000.0, 5000.0, jq_show::TREBLE] {
+            let (drawn, heard) = (cut.cut_at(freq), level_db(&left, freq) - level_db(&all, freq));
+            assert!((20.0 * drawn.log10() - heard).abs() < 0.5, "{freq}: {drawn} and {heard} dB");
+            assert_eq!(open.cut_at(freq), 1.0);
         }
     }
 

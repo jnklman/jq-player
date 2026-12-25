@@ -4,7 +4,7 @@
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
-use super::{BandShape, Compressor, Delay, EqBand, Equalizer, Limiter, Reverb};
+use super::{BandShape, Compressor, Delay, EffectValue, EqBand, Equalizer, Limiter, Reverb};
 use crate::model::SILENCE_DB;
 
 /// What becomes of a frequency: how loud it is and how it is shifted, as a complex number.
@@ -157,12 +157,47 @@ impl Delay {
 }
 
 impl Reverb {
-    /// Seconds from one round through the room to the next, on average.
-    const ROUND: f64 = 0.0443;
+    /// Seconds from one round through the largest room to the next, on average, and how much of that it is in the
+    /// smallest.
+    const ROUND: f64 = 0.0916;
+    const SMALLEST: f64 = 0.2;
+    /// Below about this (Hz) it fades in that share of its time.
+    const BASS: f64 = 150.0;
+    const BASS_TIME: f64 = 0.8;
 
-    /// Seconds until `freq` (Hz) is 60 dB quieter: sooner than [`Reverb::decay`] above the tone.
+    /// What its cuts leave of `freq` (Hz), 0 … 1; as at 48 kHz.
+    pub fn cut_at(&self, freq: f64) -> f64 {
+        let cut = |value: EffectValue, shape: BandShape, at: f64| {
+            let band =
+                EqBand { shape, freq: at, q: FRAC_1_SQRT_2, off: value.is_off_at(at), ..EqBand::default() };
+            10f64.powf(band.response_db(freq, 48_000.0) / 20.0)
+        };
+        cut(EffectValue::LowCut, BandShape::LowCut, self.low_cut)
+            * cut(EffectValue::HighCut, BandShape::HighCut, self.high_cut)
+    }
+
+    /// Seconds until `freq` (Hz) is 60 dB quieter: sooner than [`Reverb::decay`] in the treble by the damping, and
+    /// always a little in the bass.
     pub fn decay_at(&self, freq: f64) -> f64 {
-        let lost = -20.0 * round_at(self.tone, freq).log10() / Self::ROUND;
-        60.0 / (60.0 / self.decay + lost)
+        let round = Self::ROUND * (Self::SMALLEST + (1.0 - Self::SMALLEST) * self.size);
+        // What is left after one round of what falls by 60 dB in that time.
+        let left = |decay: f64| 10f64.powf(-3.0 * round / decay);
+        let turn = TAU / 48_000.0;
+        let through = |kept: f64| -> Through {
+            // A low-pass that keeps so much of what it holds.
+            let (sin, cos) = (turn * freq).sin_cos();
+            let (re, im) = (1.0 - kept * cos, kept * sin);
+            let whole = re * re + im * im;
+            [(1.0 - kept) * re / whole, -(1.0 - kept) * im / whole]
+        };
+
+        // As dull as it takes to have the treble fall in its time.
+        let power = (left(self.decay * (1.0 - self.damping)) / left(self.decay)).powi(2);
+        let (a, b) = (1.0 - power, 1.0 - power * (turn * TREBLE).cos());
+        let treble = through(a / (b + (b * b - a * a).max(0.0).sqrt()));
+        let [re, im] = through((-turn * Self::BASS).exp());
+        let lean = 1.0 - left(self.decay * Self::BASS_TIME) / left(self.decay);
+        let [re, im] = after(treble, [1.0 - lean * re, -lean * im]);
+        60.0 / (60.0 / self.decay - 20.0 * re.hypot(im).log10() / round)
     }
 }

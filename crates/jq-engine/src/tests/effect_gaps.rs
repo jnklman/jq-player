@@ -55,7 +55,7 @@ fn dip(heard: &[f32]) -> f32 {
 
 #[test]
 fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
-    let hall = |levels: (f32, f32)| effect(1, room([1.2, 0.15, 6000.0]).mixed(levels.0, levels.1));
+    let hall = |levels: (f32, f32)| effect(1, room([1.2, 0.15, 1.0, 0.5]).mixed(levels.0, levels.1));
     let echo = |ping_pong, levels: (f32, f32)| {
         let kind = EffectKind::Delay { time: 0.3, feedback: 0.4, tone: 9000.0, ping_pong };
         effect(2, kind.mixed(levels.0, levels.1))
@@ -78,7 +78,7 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
     for (i, (chain, everywhere)) in chains.iter().enumerate() {
         let silent: Vec<_> = chain.iter().map(off).collect();
         // (A delay still has what a room before it gave.)
-        let most = if chain.len() == 1 { 1.0 } else { 5.0 };
+        let most = if chain.len() == 1 { 1.0 } else { 3.0 };
         for on_bus in [true, false].into_iter().take(1 + usize::from(*everywhere)) {
             check(&format!("{i} on a bus {on_bus}, added"), most, heard(on_bus, &[], chain, &[]));
             check(&format!("{i} on a bus {on_bus}, switched on"), most, heard(on_bus, &silent, chain, &[]));
@@ -102,12 +102,23 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
             check(&format!("back in {ms} ms"), 1.0, heard(true, &wet, &dry, &moves(&dry, &levels, ms)));
         }
     }
+    for (from, to) in [(0.0, 1.0), (1.0, 0.0)] {
+        for ms in [20, 2000] {
+            let of = |size| [effect(1, room([1.2, 0.02, size, 0.5]).into())];
+            let size = moves(&of(to), &[EffectPart::Size], ms);
+            // (For 50 ms the lines are read at two places, which do not add up wave by wave.)
+            check(&format!("size to {to} in {ms} ms"), 3.5, heard(false, &of(from), &of(to), &size));
+            let of = |decay| [effect(1, room([0.3 + 5.0 * decay, 0.02, 0.5, 0.5]).into())];
+            let decay = moves(&of(to), &[EffectPart::Decay], ms);
+            check(&format!("decay to {to} in {ms} ms"), 2.5, heard(false, &of(from), &of(to), &decay));
+        }
+    }
 }
 
 /// While nothing of the room is there yet, the signal stays exactly as it is.
 #[test]
 fn the_signal_waits_for_the_room() {
-    let hall = [effect(1, room([2.0, 0.2, 6000.0]).into())];
+    let hall = [effect(1, room([2.0, 0.2, 0.5, 0.5]).into())];
     let (with, without) = (heard(true, &[off(&hall[0])], &hall, &[]), heard(true, &[], &[], &[]));
     let (start, there) = (HZ as usize, HZ as usize + 9600);
     assert_eq!(with[..there], without[..there]);

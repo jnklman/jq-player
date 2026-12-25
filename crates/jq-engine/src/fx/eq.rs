@@ -1,13 +1,14 @@
 //! The equalizer: up to [`MAX_BANDS`] bands in a row, each a state variable filter, a steep cut up to four of them.
 //!
 //! This form (Simper's, trapezoidal) keeps its state whatever its values do, and all shapes share it: they differ only
-//! in how its parts are summed. So frequency, gain, Q and even the shape can glide while it sounds.
+//! in how its parts are summed. So frequency, gain, Q and even the shape can glide while it sounds. [`Cuts`] are two of
+//! them for what other effects make.
 
 use std::f64::consts::PI;
 
 use crate::bus::Frame;
 
-use super::settings::{BandShape, MAX_BANDS, MAX_ORDER, Values};
+use super::settings::{BandShape, HIGHEST_HZ, LOWEST_HZ, MAX_BANDS, MAX_ORDER, Values};
 
 /// Filters of one band.
 const STAGES: usize = MAX_ORDER as usize / 2;
@@ -193,5 +194,47 @@ impl Eq {
     /// One swing of the lowest frequency: ringing longer than that is heard on the way.
     pub(super) fn memory(&self) -> u32 {
         if self.bands.as_flattened().iter().all(Filter::is_flat) { 0 } else { (self.rate / 20.0) as u32 }
+    }
+}
+
+/// A low and a high cut of 12 dB per octave, each of which passes everything unchanged at the end of its range.
+pub(super) struct Cuts {
+    filters: [Filter; 2],
+    /// Frames in which one comes in or goes.
+    blend: u32,
+    rate: f64,
+}
+
+impl Cuts {
+    pub(super) fn new(rate: f32, blend: u32) -> Self {
+        Self { filters: [Filter::OFF; 2], blend, rate: f64::from(rate) }
+    }
+
+    /// To frequencies given as the logarithm to base 2.
+    pub(super) fn aim(&mut self, low: f32, high: f32, frames: u32) {
+        let (low_off, high_off) = (low <= LOWEST_HZ.log2(), high >= HIGHEST_HZ.log2());
+        let cuts = [(BandShape::LowCut(2), low, low_off), (BandShape::HighCut(2), high, high_off)];
+        for (filter, (shape, freq, off)) in self.filters.iter_mut().zip(cuts) {
+            let q = std::f64::consts::FRAC_1_SQRT_2;
+            let mut to = Coefs::band(shape, f64::from(freq).exp2(), 0.0, q, self.rate)[0];
+            // The same filter, of which nothing is heard: only how its parts are summed changes on the way there.
+            let flat = Coefs([to.0[0], to.0[1], 1.0, 0.0, 0.0]);
+            if off {
+                to = flat;
+            } else if filter.is_flat() {
+                filter.now = flat;
+            }
+            let shape = (!off).then_some(shape);
+            let turns = frames > 0 && shape != filter.shape;
+            filter.aim(shape, to, if turns { self.blend } else { frames });
+        }
+    }
+
+    pub(super) fn run(&mut self, frames: &mut [Frame]) {
+        self.filters.iter_mut().for_each(|filter| filter.run(frames));
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.filters.iter_mut().for_each(|filter| filter.state = [[0.0; 2]; 2]);
     }
 }

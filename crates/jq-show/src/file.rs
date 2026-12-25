@@ -1160,7 +1160,7 @@ buttons: action column cue id link row
 curve: domain points preset shape
 devices: host id name port template
 effect: curve duration fades targets
-effects: attack bands ceiling_db decay dry feedback gain_db id kind knee_db off ping_pong pre_delay ratio release threshold_db time tone wet
+effects: attack bands ceiling_db damping decay dry feedback gain_db high_cut id kind knee_db low_cut off ping_pong pre_delay ratio release size threshold_db time tone wet
 exclusive: curve fade on scope
 exit: level mode stop
 exit_loop: level mode stop targets

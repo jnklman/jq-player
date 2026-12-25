@@ -7,6 +7,8 @@ use super::*;
 use crate::bus::Frame;
 use crate::ramp::Curve;
 
+mod room;
+
 const HZ: u32 = 48_000;
 
 fn effect(id: u64, settings: EffectSettings) -> EffectParams {
@@ -25,8 +27,13 @@ fn delay(time: f32, feedback: f32, ping_pong: bool, (dry, wet): (f32, f32)) -> E
     EffectKind::Delay { time, feedback, tone: 20_000.0, ping_pong }.mixed(dry, wet)
 }
 
-fn reverb(decay: f32, pre_delay: f32, tone: f32, (dry, wet): (f32, f32)) -> EffectSettings {
-    EffectKind::Reverb { decay, pre_delay, tone }.mixed(dry, wet)
+/// One that is `damping` duller, half as large as can be.
+fn reverb(decay: f32, pre_delay: f32, damping: f32, (dry, wet): (f32, f32)) -> EffectSettings {
+    room([decay, pre_delay, 0.5, damping], [20.0, 20_000.0]).mixed(dry, wet)
+}
+
+fn room([decay, pre_delay, size, damping]: [f32; 4], [low_cut, high_cut]: [f32; 2]) -> EffectKind {
+    EffectKind::Reverb { decay, pre_delay, size, damping, low_cut, high_cut }
 }
 
 fn compressor(threshold_db: f32, ratio: f32, gain_db: f32) -> EffectSettings {
@@ -154,7 +161,7 @@ fn what_is_off_or_flat_changes_no_bit() {
     let all = [
         eq(&[band(Bell, 700.0, 9.0, 1.0)]),
         delay(0.02, 0.5, true, (1.0, 1.0)),
-        reverb(2.0, 0.0, 9000.0, (1.0, 1.0)),
+        reverb(2.0, 0.0, 0.4, (1.0, 1.0)),
         compressor(-30.0, 8.0, 6.0),
         EffectKind::Limiter { ceiling_db: -12.0, release: 0.1 }.into(),
     ];
@@ -172,7 +179,7 @@ fn the_signal_and_the_effect_have_levels_of_their_own() {
     for own in [
         eq(&[band(BandShape::LowCut(3), 700.0, 0.0, 1.0)]),
         delay(0.02, 0.5, true, (0.0, 1.0)),
-        reverb(2.0, 0.0, 9000.0, (0.0, 1.0)),
+        reverb(2.0, 0.0, 0.4, (0.0, 1.0)),
         compressor(-30.0, 8.0, 6.0),
         EffectKind::Limiter { ceiling_db: -12.0, release: 0.1 }.into(),
     ] {
@@ -235,7 +242,7 @@ fn echoes_lose_their_treble_above_the_tone() {
 /// Time to −60 dB of what a reverb leaves below 1 kHz of an impulse, from its fall between 20 % and 60 % of `decay`.
 fn decay_time(rate: u32, decay: f32) -> f64 {
     let cut = eq(&[band(BandShape::HighCut(2), 1000.0, 0.0, 0.7)]);
-    let mut chain = chain(rate, &[reverb(decay, 0.0, 20_000.0, (0.0, 1.0)), cut]);
+    let mut chain = chain(rate, &[reverb(decay, 0.0, 0.0, (0.0, 1.0)), cut]);
     let heard = through(&mut chain, impulse((decay * rate as f32 * 0.8) as usize));
     let window = (decay * 0.1 * rate as f32) as usize;
     let at = |share: f32| db(rms(&heard[(share * decay * rate as f32) as usize..][..window]));
@@ -256,11 +263,11 @@ fn a_reverb_dies_away_in_its_time() {
 
 #[test]
 fn a_reverb_is_about_as_loud_as_what_it_hears() {
-    // (Without treble, which it loses on the way.)
+    // (Without treble and bass, which it loses on the way.)
     let cut = eq(&[band(BandShape::HighCut(2), 1000.0, 0.0, 0.7)]);
     for decay in [0.2, 0.5, 2.0, 8.0] {
         let input = through(&mut chain(HZ, &[cut]), noise((HZ as f32 * (decay * 1.5 + 0.5)) as usize));
-        let heard = through(&mut chain(HZ, &[reverb(decay, 0.0, 20_000.0, (0.0, 1.0))]), input.clone());
+        let heard = through(&mut chain(HZ, &[reverb(decay, 0.0, 0.0, (0.0, 1.0))]), input.clone());
         let last = heard.len() - HZ as usize / 2;
         let level = db(rms(&heard[last..]) / rms(&input[last..]));
         assert!(level.abs() < 2.0, "{decay} s: {level} dB");
@@ -270,10 +277,8 @@ fn a_reverb_is_about_as_loud_as_what_it_hears() {
 #[test]
 fn a_reverb_waits_for_its_pre_delay() {
     let first = |pre_delay| {
-        let heard = through(
-            &mut chain(HZ, &[reverb(1.0, pre_delay, 20_000.0, (0.0, 1.0))]),
-            impulse(HZ as usize / 2),
-        );
+        let heard =
+            through(&mut chain(HZ, &[reverb(1.0, pre_delay, 0.0, (0.0, 1.0))]), impulse(HZ as usize / 2));
         heard.iter().position(|frame| frame[0] != 0.0).unwrap()
     };
     assert_eq!(first(0.1) - first(0.0), 4800);
@@ -284,9 +289,9 @@ fn nothing_grows_without_end_at_the_limits() {
     let wild = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, 1e9];
     for rate in [44_100, 48_000, 96_000, 192_000] {
         let mut all = vec![
-            reverb(12.0, 0.2, 20_000.0, (0.0, 1.0)),
-            reverb(12.0, 0.0, 20.0, (0.0, 1.0)),
-            reverb(0.2, 0.2, 20.0, (1.0, 1.0)),
+            reverb(12.0, 0.2, 0.0, (0.0, 1.0)),
+            reverb(12.0, 0.0, 0.95, (0.0, 1.0)),
+            reverb(0.2, 0.2, 0.95, (1.0, 1.0)),
             delay(0.01, 0.95, true, (0.0, 1.0)),
             delay(4.0, 0.95, false, (0.0, 1.0)),
         ];
@@ -304,7 +309,7 @@ fn nothing_grows_without_end_at_the_limits() {
         }
         all.extend(wild.map(|x| eq(&[band(BandShape::Bell, x, x, x)])));
         all.extend(wild.map(|x| delay(x, x, true, (x, x))));
-        all.extend(wild.map(|x| reverb(x, x, x, (x, x))));
+        all.extend(wild.map(|x| room([x; 4], [x; 2]).mixed(x, x)));
         all.extend(wild.map(|x| {
             let compressor = EffectKind::Compressor {
                 threshold_db: x,
@@ -385,7 +390,7 @@ fn a_delay_goes_on_from_memory_to_memory() {
 
 #[test]
 fn a_number_that_is_none_leaves_no_trace() {
-    let mut chain = chain(HZ, &[reverb(5.0, 0.0, 9000.0, (0.0, 1.0))]);
+    let mut chain = chain(HZ, &[room([5.0, 0.0, 0.0, 0.4], [20.0, 20_000.0]).into()]);
     let mut input = noise(1024);
     input[300] = [f32::NAN; 2];
     let heard = through(&mut chain, input);
@@ -500,7 +505,7 @@ fn each_part_stands_for_one_value() {
     let kinds = [
         (EffectKind::Eq([Some(full); MAX_BANDS]).into(), 26),
         (delay(0.3, 0.2, true, (1.0, 0.8)), 5),
-        (reverb(2.0, 0.05, 3000.0, (1.0, 0.8)), 5),
+        (room([2.0, 0.05, 0.5, 0.7], [100.0, 9000.0]).mixed(1.0, 0.8), 8),
         (compressor(-20.0, 3.0, 2.0), 8),
         (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 4),
     ];
@@ -527,6 +532,7 @@ fn each_part_stands_for_one_value() {
             }
             assert!(
                 matches!(part, EffectPart::BandFreq(_) | EffectPart::Tone | EffectPart::Threshold)
+                    || matches!(part, EffectPart::LowCut | EffectPart::HighCut)
                     || part == EffectPart::Ceiling
                     || part == EffectPart::Ratio
                     || part == EffectPart::PreDelay,

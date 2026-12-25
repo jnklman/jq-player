@@ -145,7 +145,9 @@ pub(crate) fn measure(sample_rate: u32) -> (usize, u32) {
 ///
 /// Allocates and takes a few milliseconds: for deciding, on the control thread, how many cues may have one.
 pub fn reverb_cost(sample_rate: u32) -> f64 {
-    let settings = EffectKind::Reverb { decay: 2.0, pre_delay: 0.02, tone: 8000.0 }.mixed(1.0, 1.0);
+    let (decay, pre_delay, size, damping) = (2.0, 0.02, 1.0, 0.5);
+    let room = EffectKind::Reverb { decay, pre_delay, size, damping, low_cut: 100.0, high_cut: 9000.0 };
+    let settings = room.mixed(1.0, 1.0);
     let mut chain = Chain::new([EffectParams { id: EffectId(0), on: true, settings }], sample_rate);
     let sound: [Frame; BLOCK_FRAMES] = std::array::from_fn(|i| [(i as f32 * 0.013).sin() * 0.3; 2]);
     // The quickest of a few runs of 50 ms: the others were interrupted.

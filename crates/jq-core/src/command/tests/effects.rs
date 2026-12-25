@@ -259,7 +259,20 @@ fn effects_are_suggested_as_far_as_they_are_there() {
     assert!(has("cue sound set ", "effects") && !has("cue wait set ", "effects"));
     assert_eq!(
         next("cue sound set reverb "),
-        ["2", "decay", "pre-delay", "tone", "dry", "wet", "on", "off", "toggle"]
+        [
+            "2",
+            "decay",
+            "size",
+            "pre-delay",
+            "damping",
+            "low-cut",
+            "high-cut",
+            "dry",
+            "wet",
+            "on",
+            "off",
+            "toggle"
+        ]
     );
     assert_eq!(next("cue sound set eq band "), ["1", "2", "3", "4"]);
     assert_eq!(next("cue sound live eq band 2 "), ["freq", "gain", "q"]);

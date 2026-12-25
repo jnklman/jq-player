@@ -21,8 +21,15 @@ fn delay(time: f32) -> EffectSettings {
     EffectKind::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong: true }.mixed(1.0, 0.8)
 }
 
-const REVERB: EffectSettings =
-    EffectKind::Reverb { decay: 3.0, pre_delay: 0.05, tone: 6000.0 }.mixed(1.0, 0.8);
+const REVERB: EffectSettings = EffectKind::Reverb {
+    decay: 3.0,
+    pre_delay: 0.05,
+    size: 0.7,
+    damping: 0.6,
+    low_cut: 100.0,
+    high_cut: 9000.0,
+}
+.mixed(1.0, 0.8);
 const COMPRESSOR: EffectSettings = EffectKind::Compressor {
     threshold_db: -30.0,
     ratio: 4.0,

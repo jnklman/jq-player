@@ -1,7 +1,7 @@
 //! What a delay or reverb makes of one short sound, over the time after it: the sound itself at the left, then the
 //! echoes as bars, the left side up and the right one down, or the room as it fades, down to 60 dB below. Pale is all
-//! of it, strong what is left of the treble ([`TREBLE`]), which the tone takes away. At the right the level that comes
-//! out now ([`TimeShown::of`]).
+//! of it, strong what is left of the treble ([`TREBLE`]), which the tone of a delay takes away; in a room it fades
+//! sooner by the damping, and begins lower by the cuts. At the right the level that comes out now ([`TimeShown::of`]).
 //!
 //! It is reckoned from the settings; while an effect cue moves them, from what plays, in the colour of that.
 
@@ -146,17 +146,17 @@ fn paint_room(bounds: Bounds<Pixels>, reverb: &Reverb, span: f64, colour: u32, w
         let x = (at / span) as f32;
         point(bounds.origin.x + bounds.size.width * x, bounds.bottom() - bounds.size.height * share)
     };
-    let start = height(reverb.wet);
-    if start > 0.0 {
-        let mut tail = |decay: f64, strength: f32| {
+    let mut tail = |level: f64, decay: f64, strength: f32| {
+        let start = height(level);
+        if start > 0.0 {
             // A straight line in dB, to the bottom of the picture.
             let over = decay * f64::from(start);
             let line = [place(reverb.pre_delay, start), place(reverb.pre_delay + over, 0.0)];
             paint_area(&line, bounds.bottom(), alpha(colour, strength), window);
-        };
-        tail(reverb.decay_at(0.0), 0.30);
-        tail(reverb.decay_at(TREBLE), 0.65);
-    }
+        }
+    };
+    tail(reverb.wet, reverb.decay, 0.30);
+    tail(reverb.wet * reverb.cut_at(TREBLE), reverb.decay_at(TREBLE), 0.65);
     paint_bar(bounds, 0.0, 1.0 - height(reverb.dry), 1.0, rgb(color::FG_2).into(), window);
 }
 

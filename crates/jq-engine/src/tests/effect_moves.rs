@@ -298,7 +298,7 @@ fn moves_of_a_silent_bus_take_their_time() {
 fn long_fades_of_times_do_not_click() {
     let delay =
         |time| EffectKind::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong: false }.mixed(1.0, 1.0);
-    let hall = |pre_delay| room([1.0, pre_delay, 5000.0]).mixed(0.6, 1.0);
+    let hall = |pre_delay| room([1.0, pre_delay, 0.5, 0.5]).mixed(0.6, 1.0);
     let cases = [
         (EffectPart::Time, delay(0.1), delay(0.9)),
         (EffectPart::Time, delay(0.9), delay(0.02)),
@@ -392,7 +392,7 @@ fn no_answer_is_lost() {
 #[test]
 fn the_length_of_a_callback_is_not_heard_in_a_move() {
     let hall = |wet: f32, on| {
-        let settings = room([0.5 + wet, wet * 0.1, 9000.0]);
+        let settings = room([0.5 + wet, wet * 0.1, 0.8 - wet / 2.0, 0.2 + wet / 2.0]);
         EffectParams { on, ..effect(1, settings.mixed(1.0 - wet, wet)) }
     };
     let band = |freq, gain| effect(2, bell(freq, gain));

@@ -26,6 +26,10 @@ opt-level = 3
 [profile.dev.package.jq-media]
 opt-level = 3
 
+# The audio callback as well: a single reverb took a fifth of the time there is for it, more than cues may have.
+[profile.dev.package.jq-engine]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1
 lto = true

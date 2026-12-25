@@ -23,14 +23,14 @@ impl ValueField {
     pub fn of(value: EffectValue) -> Self {
         use EffectValue::*;
         let (scale, unit, step) = match value {
-            BandFreq { .. } | Tone => (1.0, Some("Hz"), 1.0),
+            BandFreq { .. } | Tone | LowCut | HighCut => (1.0, Some("Hz"), 1.0),
             BandGain { .. } | Threshold | Knee | Gain | Ceiling => (1.0, Some("dB"), 0.1),
             BandQ { .. } => (1.0, None, 0.01),
             Ratio => (1.0, Some(": 1"), 0.1),
             Time | PreDelay | Release => (1000.0, Some("ms"), 1.0),
             Attack => (1000.0, Some("ms"), 0.1),
             Decay => (1.0, Some("s"), 0.1),
-            Feedback | Dry | Wet => (100.0, Some("%"), 1.0),
+            Feedback | Size | Damping | Dry | Wet => (100.0, Some("%"), 1.0),
         };
         Self { value, scale, unit, step }
     }
@@ -97,10 +97,11 @@ impl ValueField {
         use EffectValue::*;
         let shown = self.shown(value);
         match self.value {
-            BandFreq { .. } | Tone if shown >= 1000.0 => {
+            LowCut | HighCut if self.value.is_off_at(value) => t!("effects.is_off"),
+            BandFreq { .. } | Tone | LowCut | HighCut if shown >= 1000.0 => {
                 format!("{} kHz", number((shown / 10.0).round() / 100.0, None))
             }
-            BandFreq { .. } | Tone => format!("{} Hz", number(shown.round(), Some(0))),
+            BandFreq { .. } | Tone | LowCut | HighCut => format!("{} Hz", number(shown.round(), Some(0))),
             BandGain { .. } | Threshold | Gain | Ceiling => db(Some(shown)),
             BandQ { .. } => number(shown, Some(2)),
             Knee => format!("{} dB", number(shown, Some(1))),
@@ -111,7 +112,7 @@ impl ValueField {
             Attack if shown < 10.0 => format!("{} ms", number(shown, Some(1))),
             Time | PreDelay | Release | Attack => format!("{} ms", number(shown.round(), Some(0))),
             Decay => format!("{} s", number(shown, Some(1))),
-            Feedback | Dry | Wet => format!("{} %", number(shown.round(), Some(0))),
+            Feedback | Size | Damping | Dry | Wet => format!("{} %", number(shown.round(), Some(0))),
         }
     }
 }
@@ -132,6 +133,10 @@ pub fn value_label(value: EffectValue) -> String {
         Feedback => t!("effects.value.feedback"),
         Decay => t!("effects.value.decay"),
         PreDelay => t!("effects.value.pre_delay"),
+        Size => t!("effects.value.size"),
+        Damping => t!("effects.value.damping"),
+        LowCut => t!("effects.shape.low_cut"),
+        HighCut => t!("effects.shape.high_cut"),
         Tone => t!("effects.value.tone"),
         Dry => t!("effects.value.dry"),
         Wet => t!("effects.value.wet"),
@@ -200,6 +205,11 @@ mod tests {
             (EffectValue::Knee, 6.0, "6.0 dB"),
             (EffectValue::Wet, 0.3, "30 %"),
             (EffectValue::Decay, 2.2, "2.2 s"),
+            (EffectValue::Damping, 0.6, "60 %"),
+            (EffectValue::LowCut, 20.0, "off"),
+            (EffectValue::LowCut, 120.0, "120 Hz"),
+            (EffectValue::HighCut, 9000.0, "9 kHz"),
+            (EffectValue::HighCut, 20_000.0, "off"),
         ];
         for (value, now, text) in texts {
             assert_eq!(value_text(value, now), text, "{value:?}");

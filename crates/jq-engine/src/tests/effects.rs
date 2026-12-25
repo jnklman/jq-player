@@ -19,12 +19,12 @@ pub(super) fn bell(freq: f32, gain_db: f32) -> EffectSettings {
 }
 
 pub(super) fn reverb(decay: f32) -> EffectSettings {
-    room([decay, 0.01, 8000.0]).mixed(1.0, 1.0)
+    room([decay, 0.01, 0.5, 0.4]).mixed(1.0, 1.0)
 }
 
-/// A reverb of that decay, pre-delay and tone.
-pub(super) fn room([decay, pre_delay, tone]: [f32; 3]) -> EffectKind {
-    EffectKind::Reverb { decay, pre_delay, tone }
+/// A reverb of that decay, pre-delay, size and damping.
+pub(super) fn room([decay, pre_delay, size, damping]: [f32; 4]) -> EffectKind {
+    EffectKind::Reverb { decay, pre_delay, size, damping, low_cut: 20.0, high_cut: 20_000.0 }
 }
 
 pub(super) fn limiter(ceiling_db: f32) -> EffectSettings {
@@ -472,6 +472,8 @@ fn no_change_clicks() {
         settings.set(EffectPart::Knee, knee_db);
         settings
     };
+    // (The first reflections of a louder room may add up with the sine.)
+    let quiet = EffectSettings { wet: 0.1, ..reverb(1.0) };
     let changes: Vec<(&str, Vec<EffectParams>, Vec<EffectParams>)> = vec![
         ("eq gain", vec![effect(1, bell(300.0, -18.0))], vec![effect(1, bell(300.0, 12.0))]),
         ("eq frequency", vec![effect(1, bell(40.0, 3.0))], vec![effect(1, bell(9000.0, 3.0))]),
@@ -525,8 +527,8 @@ fn no_change_clicks() {
         ),
         (
             "turned round",
-            vec![effect(1, bell(300.0, 12.0)), effect(2, compressor(-30.0)), effect(3, reverb(1.0))],
-            vec![effect(3, reverb(1.0)), effect(2, compressor(-30.0)), effect(1, bell(300.0, 12.0))],
+            vec![effect(1, bell(300.0, 12.0)), effect(2, compressor(-30.0)), effect(3, quiet)],
+            vec![effect(3, quiet), effect(2, compressor(-30.0)), effect(1, bell(300.0, 12.0))],
         ),
         ("delay added", vec![], vec![effect(1, delay(0.05, false, (1.0, 1.0)))]),
         (

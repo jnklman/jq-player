@@ -50,6 +50,65 @@ impl Glide {
     }
 }
 
+/// Several values moving together, each in a straight line.
+#[derive(Clone, Copy)]
+pub(super) struct Glides<const N: usize> {
+    now: [f32; N],
+    to: [f32; N],
+    step: [f32; N],
+    left: u32,
+}
+
+impl<const N: usize> Default for Glides<N> {
+    fn default() -> Self {
+        Self { now: [0.0; N], to: [0.0; N], step: [0.0; N], left: 0 }
+    }
+}
+
+impl<const N: usize> Glides<N> {
+    pub(super) fn aim(&mut self, to: [f32; N], frames: u32) {
+        (self.to, self.left) = (to, frames);
+        if frames == 0 {
+            self.now = to;
+        } else {
+            self.step = std::array::from_fn(|i| (to[i] - self.now[i]) / frames as f32);
+        }
+    }
+
+    /// Frames until they are there.
+    pub(super) fn left(&self) -> usize {
+        self.left as usize
+    }
+
+    /// Goes on by `frames`, at most those left while it moves: what the first of them has, and how much more each next.
+    pub(super) fn pass(&mut self, frames: usize) -> ([f32; N], [f32; N]) {
+        if self.left == 0 {
+            return (self.now, [0.0; N]);
+        }
+        let first = std::array::from_fn(|i| self.now[i] + self.step[i]);
+        self.left = self.left.saturating_sub(frames as u32);
+        self.now = if self.left == 0 {
+            self.to
+        } else {
+            std::array::from_fn(|i| self.now[i] + self.step[i] * frames as f32)
+        };
+        (first, self.step)
+    }
+
+    #[inline]
+    pub(super) fn next(&mut self) -> &[f32; N] {
+        if self.left > 0 {
+            self.left -= 1;
+            if self.left == 0 {
+                self.now = self.to;
+            } else {
+                self.now.iter_mut().zip(&self.step).for_each(|(now, step)| *now += step);
+            }
+        }
+        &self.now
+    }
+}
+
 /// The share a one-pole low-pass at `hz` takes over per frame.
 pub(super) fn one_pole(hz: f32, rate: f32) -> f32 {
     1.0 - (-std::f32::consts::TAU * hz / rate).exp()
@@ -135,6 +194,39 @@ impl<S: Sample> Line<S> {
         }
         let at = if self.at >= back { self.at - back } else { self.at + self.frames.len() - back };
         self.frames.get(at).copied().unwrap_or(S::ZERO)
+    }
+
+    /// Fills `out` with what was written from `back` frames ago on: as [`Line::read`] with one less for each.
+    #[inline]
+    pub(super) fn read_on(&self, back: usize, out: &mut [S]) {
+        let length = self.frames.len();
+        if back > self.filled || back < out.len() {
+            for (i, sample) in out.iter_mut().enumerate() {
+                *sample = self.read(back.saturating_sub(i));
+            }
+            return;
+        }
+        let from = if self.at >= back { self.at - back } else { self.at + length - back };
+        let first = out.len().min(length - from);
+        let (one, other) = out.split_at_mut(first);
+        one.copy_from_slice(&self.frames[from..from + first]);
+        other.copy_from_slice(&self.frames[..other.len()]);
+    }
+
+    /// [`Line::write`] for each of `samples`.
+    #[inline]
+    pub(super) fn write_on(&mut self, samples: &[S]) {
+        for part in samples.chunks(self.frames.len().max(1)) {
+            let first = part.len().min(self.frames.len() - self.at);
+            let (one, other) = part.split_at(first);
+            let flush = |to: &mut [S], from: &[S]| {
+                to.iter_mut().zip(from).for_each(|(to, sample)| *to = sample.flushed());
+            };
+            flush(&mut self.frames[self.at..], one);
+            flush(&mut self.frames, other);
+            self.at = (self.at + part.len()) % self.frames.len().max(1);
+            self.filled = (self.filled + part.len()).min(self.frames.len());
+        }
     }
 
     #[inline]
