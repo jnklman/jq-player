@@ -8,7 +8,7 @@ use jq_show::{CueKind, PlaylistCue, PlaylistItem, Shuffle};
 use super::edit::{CueEdit, Shared, patch};
 use super::fades::fade_rows;
 use super::item_overrides::item_overrides;
-use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, number_row, select_row, small_button, switch_row};
+use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, number_row, select_row, switch_row};
 use crate::assets::Icon;
 use crate::commands::{add_to_playlist, replace_playlist_file};
 use crate::dialogs::DialogKind;
@@ -16,8 +16,8 @@ use crate::i18n::t;
 use crate::model::CueInfo;
 use crate::options::shuffle_choices;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font, radius, space, text};
-use crate::widgets::{Side, Tip, TipExt, ghost, ghost_with, icon};
+use crate::theme::{StyleExt, color, font, space, text};
+use crate::widgets::{Side, Tip, TipExt, ghost, ghost_with, icon, outline};
 
 fn playlist(cue: &jq_show::Cue) -> Option<&PlaylistCue> {
     match &cue.kind {
@@ -127,11 +127,7 @@ fn items_group(
     let count = list.items.len();
     let icon_button = |key: &str, at: usize, glyph: Icon, label: String, enabled: bool| {
         ghost(ElementId::NamedInteger(key.to_owned().into(), at as u64), enabled && !rows.locked)
-            .size(space(7.0))
-            .flex_none()
-            .rounded(radius::MD)
-            .accessibility_label(label)
-            .child(div().flex().child(icon(glyph, px(19.2))))
+            .with_icon(glyph, 19.2, label)
     };
     let lines: Vec<_> = list
         .items
@@ -186,11 +182,7 @@ fn items_group(
                     }
                 };
                 ghost_with(ElementId::NamedInteger("item-waveform".into(), i as u64), !missing, tint)
-                    .size(space(7.0))
-                    .flex_none()
-                    .rounded(radius::MD)
-                    .accessibility_label(t!("playlist.item_waveform", number = number))
-                    .child(div().flex().child(icon(Icon::Waveform, px(19.2))))
+                    .with_icon(Icon::Waveform, 19.2, t!("playlist.item_waveform", number = number))
                     .with_tip(Tip::new(tip))
                     .on_click(move |_, _, cx| {
                         store.update(cx, |store, cx| store.open_dialog(DialogKind::ItemWaveform(id, i), cx))
@@ -268,7 +260,8 @@ fn items_group(
         })
         .collect();
     let store = store.clone();
-    let add = small_button("playlist-add", t!("playlist.add_item"), !rows.locked)
+    let add = outline("playlist-add", !rows.locked)
+        .small(t!("playlist.add_item"))
         .on_click(move |_, window, cx| add_to_playlist(&store, id, None, window, cx));
     FieldGroup::new(title)
         .aside(t!("status.items", count = count))

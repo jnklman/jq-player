@@ -32,10 +32,10 @@ use crate::format::{db, device_detail};
 use crate::i18n::t;
 use crate::live_inputs::{TAKES_OVER, direct_line, running_on, state_text};
 use crate::meters::{METER_WIDTH, MeterView};
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
     Button, Choice, NumberSpec, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, field, ghost, hint,
-    icon, link, select, status_line, toggle_group_with, with_missing,
+    link, select, status_line, toggle_group_with, with_missing,
 };
 
 /// The gain moves in steps of this many dB.
@@ -244,13 +244,7 @@ pub fn inputs_tab(
 
 /// A small button with an icon, named and explained by `label`.
 fn tool(id: (&'static str, usize), glyph: Icon, size: f32, enabled: bool, label: String) -> Button {
-    ghost(id, enabled)
-        .size(space(7.0))
-        .flex_none()
-        .rounded(radius::MD)
-        .accessibility_label(label.clone())
-        .with_tip(Tip::new(label))
-        .child(div().flex().child(icon(glyph, px(size))))
+    ghost(id, enabled).with_icon(glyph, size, label.clone()).with_tip(Tip::new(label))
 }
 
 /// An input: its name, its patch, its state, and at the right its meter.

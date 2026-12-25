@@ -9,7 +9,7 @@ use jq_show::{Cue, CueKind, Input, LiveCue};
 
 use super::edit::{CueEdit, Patch, Shared, patch};
 use super::fades::fade_rows;
-use super::rows::{FieldGroup, FieldRow, Rows, number_field, select_row, small_button, warning};
+use super::rows::{FieldGroup, FieldRow, Rows, number_field, select_row, warning};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::live_inputs::{TAKES_OVER, direct_line, is_mono, patched_to, state_text};
@@ -17,7 +17,7 @@ use crate::meters::MeterView;
 use crate::store::Store;
 use crate::theme::{space, text};
 use crate::widgets::{
-    Choice, NumberSpec, Toggle, ToggleLook, hint, link, status_line, toggle_group_with, with_missing,
+    Choice, NumberSpec, Toggle, ToggleLook, hint, link, outline, status_line, toggle_group_with, with_missing,
 };
 
 /// The seconds a cue is first given that is to end by itself.
@@ -83,7 +83,7 @@ fn input_group(
     let inputs = show.view.show.inputs.clone();
     if inputs.is_empty() {
         let set_up =
-            small_button("open-inputs", t!("inputs.set_up"), true).on_click(open(DialogKind::Inputs, store));
+            outline("open-inputs", true).small(t!("inputs.set_up")).on_click(open(DialogKind::Inputs, store));
         let row = FieldRow::new(t!("live_main.input"))
             .field("input")
             .child(hint(t!("live_main.no_inputs")))

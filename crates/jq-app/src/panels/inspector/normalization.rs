@@ -7,13 +7,13 @@ use jq_backend::session::EditOp;
 use jq_show::{Cue, CueKind};
 
 use super::edit::patch;
-use super::rows::{FieldRow, Rows, small_button, warning};
+use super::rows::{FieldRow, Rows, warning};
 use crate::format::{db, lufs};
 use crate::i18n::t;
 use crate::model::CueInfo;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, radius, space, text};
-use crate::widgets::{ghost, outline_content};
+use crate::theme::{StyleExt, color, space, text};
+use crate::widgets::{ghost, outline};
 
 /// The row for `cue` (a sound or playlist cue); `target` is the show's loudness target.
 pub fn normalization(
@@ -77,7 +77,7 @@ pub fn normalization(
     let stale = info.is_some_and(|info| info.normalize_stale).then(|| warning(t!("normalization.stale")));
 
     let label = if normalized { t!("normalization.recalculate") } else { t!("normalization.normalize") };
-    let normalize = small_button("normalize-cue", label, measured > 0 && !rows.locked).on_click({
+    let normalize = outline("normalize-cue", measured > 0 && !rows.locked).small(label).on_click({
         let (store, id) = (store.clone(), cue.id);
         move |_, _: &mut Window, cx| {
             store.update(cx, |store, cx| store.edit(EditOp::Normalize { ids: vec![id] }, |_, _| {}, cx));
@@ -85,12 +85,8 @@ pub fn normalization(
     });
     let label = t!("normalization.remove");
     let setter = rows.setter.clone();
-    let remove = ghost("normalize-remove", normalized && !rows.locked)
-        .accessibility_label(label.clone())
-        .min_h(space(7.0))
-        .px(space(2.5))
-        .rounded(radius::MD)
-        .on_click(move |_, _, cx| {
+    let remove =
+        ghost("normalize-remove", normalized && !rows.locked).small(label).on_click(move |_, _, cx| {
             setter.set(
                 patch(|cue| match &mut cue.kind {
                     CueKind::Sound(sound) => sound.normalize_db = None,
@@ -102,8 +98,7 @@ pub fn normalization(
                 false,
                 cx,
             )
-        })
-        .child(outline_content().text(text::XS).child(label));
+        });
     let buttons = div().flex().flex_wrap().gap(space(1.5)).child(normalize).child(remove);
     FieldRow::new(t!("normalization.loudness")).field("normalize").child(lines).children(stale).child(buttons)
 }

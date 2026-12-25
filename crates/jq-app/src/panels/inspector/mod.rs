@@ -64,7 +64,7 @@ use crate::keys::bound_keys;
 use crate::layout::Mode;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{Tip, TipExt, icon, outline, outline_content};
+use crate::widgets::{Tip, TipExt, icon, outline};
 
 pub struct Inspector {
     store: Entity<Store>,
@@ -228,10 +228,9 @@ impl Inspector {
             let store = self.store.clone();
             let id = cue.id;
             outline("preview", true)
-                .accessibility_label(label.clone())
+                .labelled_with(icon(glyph, px(size)), label)
                 .toggled(playing)
                 .on_click(move |_, _, cx| store.read(cx).act(Action::Preview(id)))
-                .child(outline_content().child(icon(glyph, px(size))).child(label))
                 .with_tip(tip)
         });
         // As tall as the Preview button with or without it, so the head keeps its height when the selection moves

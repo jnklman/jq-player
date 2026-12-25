@@ -49,8 +49,8 @@ use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, alpha, color, radius, shadow, space, text};
 use crate::widgets::{
     HoverBar, HoverBarExt, LEDGE, MenuExt, Tip, TipExt, clear_outline, clear_outline_content, context_menu,
-    focus_handle, focus_outline, focus_visible, icon, ledge, outline, outline_content, outline_icon,
-    parse_hex, scroll_scope, smooth_wheel, sunk,
+    focus_handle, focus_outline, focus_visible, icon, ledge, outline, outline_icon, parse_hex, scroll_scope,
+    smooth_wheel, sunk,
 };
 
 /// Between the cells, and around the grid.
@@ -929,11 +929,8 @@ impl Soundboard {
             .when(editing, |this| {
                 this.child(
                     outline("board-first-page", true)
-                        .accessibility_label(t!("board.add_page"))
-                        .on_click(move |_, _, cx| store.update(cx, board::add_page))
-                        .child(
-                            outline_content().child(icon(Icon::Plus, px(14.0))).child(t!("board.add_page")),
-                        ),
+                        .labelled_with(icon(Icon::Plus, px(14.0)), t!("board.add_page"))
+                        .on_click(move |_, _, cx| store.update(cx, board::add_page)),
                 )
             })
             .test_support()

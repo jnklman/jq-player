@@ -16,7 +16,6 @@ use gpui_kit::{
 use jq_backend::session::EditOp;
 use jq_show::{CueId, PresetRef};
 
-use super::rows::small_button;
 use crate::assets::Icon;
 use crate::dialogs::library::{ParamsEvent, PresetParams};
 use crate::i18n::{t, translate};
@@ -24,7 +23,7 @@ use crate::library::{localized, param_values, problem_count};
 use crate::model::PresetState;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
-use crate::widgets::{Tip, TipExt, ghost, icon, primary};
+use crate::widgets::{Tip, TipExt, ghost, icon, outline, primary};
 
 pub struct PresetBox {
     store: Entity<Store>,
@@ -191,12 +190,12 @@ impl PresetBox {
                 _ => None,
             };
             let form = preset.as_ref().filter(|preset| !preset.params.is_empty()).map(|_| {
-                let apply =
-                    small_button("preset-apply", t!("preset.apply_params"), !locked && changed && valid)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let params = this.params.read(cx).values().clone();
-                            this.edit(EditOp::SetPresetParams { id: cue, params }, cx);
-                        }));
+                let apply = outline("preset-apply", !locked && changed && valid)
+                    .small(t!("preset.apply_params"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let params = this.params.read(cx).values().clone();
+                        this.edit(EditOp::SetPresetParams { id: cue, params }, cx);
+                    }));
                 div()
                     .flex()
                     .flex_col()
@@ -209,16 +208,16 @@ impl PresetBox {
                     let name = field_name(field);
                     let only = field.clone();
                     let reset = ghost(("preset-reset-field", i), !locked)
-                        .accessibility_label(t!("preset.reset_field_named", field = name.clone()))
-                        .size(space(7.0))
-                        .flex_none()
-                        .rounded(radius::MD)
+                        .with_icon(
+                            Icon::ArrowCounterClockwise,
+                            16.0,
+                            t!("preset.reset_field_named", field = name.clone()),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let op =
                                 EditOp::ResetToPreset { ids: vec![cue], fields: Some(vec![only.clone()]) };
                             this.edit(op, cx);
                         }))
-                        .child(div().flex().child(icon(Icon::ArrowCounterClockwise, px(16.0))))
                         .with_tip(Tip::new(t!("preset.reset_field")));
                     div()
                         .flex()
@@ -243,20 +242,17 @@ impl PresetBox {
                 let label = t!("preset.update", revision = revision);
                 Some(
                     primary("preset-update")
-                        .min_h(space(7.0))
-                        .px(space(2.5))
-                        .rounded(radius::MD)
-                        .accessibility_label(label.clone())
+                        .small(label)
                         .disabled(locked)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.edit(EditOp::ResetToPreset { ids: vec![cue], fields: None }, cx)
                         }))
-                        .child(crate::widgets::outline_content().text(text::XS).child(label))
                         .into_any_element(),
                 )
             } else {
                 (!modified.is_empty()).then(|| {
-                    small_button("preset-reset-all", t!("preset.reset_all"), !locked)
+                    outline("preset-reset-all", !locked)
+                        .small(t!("preset.reset_all"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.edit(EditOp::ResetToPreset { ids: vec![cue], fields: None }, cx)
                         }))
@@ -265,14 +261,10 @@ impl PresetBox {
             };
             let detach_label = t!("preset.detach");
             let detach = ghost("preset-detach", !locked)
-                .accessibility_label(detach_label.clone())
-                .min_h(space(7.0))
-                .px(space(2.5))
-                .rounded(radius::MD)
+                .small(detach_label)
                 .on_click(
                     cx.listener(move |this, _, _, cx| this.edit(EditOp::DetachPreset { ids: vec![cue] }, cx)),
                 )
-                .child(crate::widgets::outline_content().text(text::XS).child(detach_label))
                 .with_tip(Tip::new(t!("preset.detach_tip")));
             content
                 .child(div().text_color(muted).child(format!(

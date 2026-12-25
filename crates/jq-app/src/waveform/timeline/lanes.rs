@@ -23,7 +23,6 @@ use crate::waveform::selection::Selection;
 use crate::waveform::{Edge, Handle, Times, grip};
 use crate::widgets::{
     Button, Tip, TipExt, filled, focus_handle, focus_outline, focus_visible, ghost_with, icon,
-    outline_content,
 };
 
 /// Width of an edge's handle in a lane, and how much further than that it is grabbed on each side.
@@ -528,12 +527,10 @@ impl Timeline {
         }
         let button = |button: Button, glyph: Icon, label: String, does: SectionAction| {
             button
+                .labelled_with(icon(glyph, px(14.0)), label)
                 .min_h(space(7.5))
-                .px(space(3.0))
                 .rounded(radius::MD)
-                .accessibility_label(label.clone())
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(TimelineEvent::Section(does))))
-                .child(outline_content().child(icon(glyph, px(14.0))).child(label))
         };
         let (glyph, play) = if shown.previewing {
             (Icon::StopFill, t!("type.stop"))

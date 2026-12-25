@@ -14,9 +14,7 @@ use crate::cue::cue_label;
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::space;
-use crate::widgets::{
-    DialogView, closing_header, dialog_box, dialog_footer, hint, outline_content, primary, text_input,
-};
+use crate::widgets::{DialogView, closing_header, dialog_box, dialog_footer, hint, primary, text_input};
 
 /// The key context around the field of a flag's note, by which the window's keys know it.
 pub const FLAG_NOTE: &str = "FlagNote";
@@ -122,11 +120,8 @@ impl Render for FlagNoteDialog {
             .children(name.map(hint));
         let footer = dialog_footer().child(
             primary("flag-note-save")
-                .min_h(space(8.0))
-                .px(space(3.0))
-                .accessibility_label(t!("common.save"))
-                .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
-                .child(outline_content().child(t!("common.save"))),
+                .labelled(t!("common.save"))
+                .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
         );
         dialog_box("flag-note-dialog", px(WIDTH), window)
             .child(closing_header(t!("header_cue.flag_note"), &self.close, cx))

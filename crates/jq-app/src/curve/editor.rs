@@ -34,8 +34,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
     Button, Choice, NumberField, NumberSpec, Tip, TipExt, Toggle, ToggleLook, focus_outline, focus_visible,
-    ghost, hint, icon, outline, outline_content, primary, scrolling_panel, select, text_input,
-    toggle_group_with,
+    ghost, hint, outline, primary, scrolling_panel, select, text_input, toggle_group_with,
 };
 
 /// The popover's width.
@@ -664,11 +663,8 @@ impl CurveEditor {
         });
         let label = if replaces { t!("curve.replace") } else { t!("curve.store_button") };
         let store = primary("curve-store-now")
-            .min_h(space(8.0))
-            .px(space(3.0))
-            .accessibility_label(label.clone())
+            .labelled(label)
             .disabled(name.is_empty())
-            .child(outline_content().child(label))
             .on_click(cx.listener(|this, _, window, cx| this.store_preset(window, cx)));
         let cancel = small("curve-store-cancel", t!("common.cancel"), true).on_click(cx.listener(
             |this, _, window, cx| {
@@ -897,10 +893,12 @@ impl CurveEditor {
         let look = ToggleLook { small: true, disabled: false };
         let kind = toggle_group_with("curve-corner", kinds, Some(point.corner), look, choose, window, cx);
         // Beside the numbers there is no room for words.
-        let add = glyph("curve-add", Icon::Plus, room, t!("curve.add_point"))
+        let add = ghost("curve-add", room)
+            .with_icon(Icon::Plus, 14.0, t!("curve.add_point"))
             .on_click(on_add)
             .with_tip(Tip::new(t!("curve.add_point")));
-        let remove = glyph("curve-remove", Icon::Trash, true, t!("curve.remove_point"))
+        let remove = ghost("curve-remove", true)
+            .with_icon(Icon::Trash, 14.0, t!("curve.remove_point"))
             .on_click(cx.listener(|this, _, _, cx| this.remove_point(cx)))
             .with_tip(Tip::new(t!("curve.remove_point")));
         row.child(div().flex_none().w(px(92.0)).child(self.time.clone()))
@@ -938,24 +936,9 @@ impl CurveEditor {
     }
 }
 
-/// A small quiet button with a word on it.
+/// A small quiet button with a word on it, a little narrower than others.
 fn small(id: &'static str, label: String, enabled: bool) -> Button {
-    let label: SharedString = label.into();
-    ghost(id, enabled)
-        .min_h(space(7.0))
-        .px(space(2.0))
-        .rounded(radius::MD)
-        .accessibility_label(label.clone())
-        .child(outline_content().text(text::XS).child(label))
-}
-
-/// A small quiet button with an icon on it.
-fn glyph(id: &'static str, glyph: Icon, enabled: bool, label: String) -> Button {
-    ghost(id, enabled)
-        .size(space(7.0))
-        .rounded(radius::MD)
-        .accessibility_label(label)
-        .child(div().flex().child(icon(glyph, px(14.0))))
+    ghost(id, enabled).small(label).px(space(2.0))
 }
 
 impl Render for CurveEditor {

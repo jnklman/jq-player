@@ -57,7 +57,7 @@ use gpui_kit::{
 };
 
 use super::menu::shadow_2xl;
-use super::{HoverBar, HoverBarExt, ghost, icon, reveal, smooth_wheel};
+use super::{HoverBar, HoverBarExt, ghost, reveal, smooth_wheel};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::keys::PlayerKey;
@@ -624,13 +624,7 @@ pub fn dialog_header_with(title: impl IntoElement) -> Div {
 /// The × of an edit dialog (a small ghost icon button), named "Close"; `focus` is the dialog's
 /// [`DialogView::initial_focus`]. The caller makes a click request the close.
 pub fn close_button(focus: &FocusHandle) -> Button {
-    ghost("dialog-close", true)
-        .track_focus(focus)
-        .size(space(7.0))
-        .flex_none()
-        .rounded(radius::MD)
-        .accessibility_label(t!("common.close"))
-        .child(div().flex().child(icon(Icon::X, px(19.2))))
+    ghost("dialog-close", true).with_icon(Icon::X, 19.2, t!("common.close")).track_focus(focus)
 }
 
 /// The [`close_button`] of the dialog `V`: it asks the dialog to close.

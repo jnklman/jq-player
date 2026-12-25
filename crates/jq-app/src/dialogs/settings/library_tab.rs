@@ -17,7 +17,6 @@ use jq_core::error::AppError;
 
 use super::SettingsDialog;
 use super::search::{Badge, Panel};
-use super::tabs::small;
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::errors::error_text;
@@ -197,7 +196,8 @@ fn library_row(
         );
         if library.own {
             controls.push(
-                small(outline(id("edit"), true), t!("library_tab.edit"))
+                outline(id("edit"), true)
+                    .small(t!("library_tab.edit"))
                     .on_click(on(store, move |store, _, cx| edit(store, library_id, cx)))
                     .into_any_element(),
             );
@@ -208,7 +208,7 @@ fn library_row(
                     .id(id("copy-tip"))
                     .flex()
                     .with_tip(Tip::new(t!("library_tab.copy_tip")))
-                    .child(small(ghost(id("copy"), true), t!("library_tab.copy")).on_click(on(
+                    .child(ghost(id("copy"), true).small(t!("library_tab.copy")).on_click(on(
                         store,
                         move |store, _, cx| {
                             if let Some(copy) = copy_library(store, library_id, &name, cx) {
@@ -221,7 +221,8 @@ fn library_row(
         }
         let english = library.name.get("en").to_owned();
         controls.push(
-            small(ghost(id("export"), true), t!("library_tab.export"))
+            ghost(id("export"), true)
+                .small(t!("library_tab.export"))
                 .on_click(on(store, move |store, window, cx| {
                     export_library(store, library_id, &english, window, cx)
                 }))
@@ -231,7 +232,8 @@ fn library_row(
     if library.source == Source::Installed {
         let summary = library.clone();
         controls.push(
-            small(ghost(id("remove"), true), t!("library_tab.remove"))
+            ghost(id("remove"), true)
+                .small(t!("library_tab.remove"))
                 .on_click(on(store, move |store, _, cx| remove_library(store, &summary, cx)))
                 .into_any_element(),
         );
@@ -278,7 +280,7 @@ pub fn library_tab(
     panel.group(Some(t!("library_tab.add")));
     let marker = this.fields.library_anchor.marker(list.len(), this.scroll.clone());
     panel.row(t!("library_tab.new"), t!("library_tab.new_keywords"), || {
-        let new = small(outline("library-new", true), t!("library_tab.new_button")).on_click(on(
+        let new = outline("library-new", true).small(t!("library_tab.new_button")).on_click(on(
             &store,
             |store, _, cx| {
                 if let Some(made) = new_library(store, cx) {
@@ -302,15 +304,18 @@ pub fn library_tab(
             .flex_wrap()
             .gap(space(2.0))
             .child(
-                small(outline("library-import", true), t!("library_tab.import_button"))
+                outline("library-import", true)
+                    .small(t!("library_tab.import_button"))
                     .on_click(on(&store, |store, window, cx| pick_library_file(store, window, cx))),
             )
             .child(
-                small(ghost("library-open-folder", true), t!("library_tab.open_folder"))
+                ghost("library-open-folder", true)
+                    .small(t!("library_tab.open_folder"))
                     .on_click(on(&store, |store, _, cx| open_library_folder(store, cx))),
             )
             .child(
-                small(ghost("library-rescan", true), t!("library_tab.rescan"))
+                ghost("library-rescan", true)
+                    .small(t!("library_tab.rescan"))
                     .on_click(on(&store, |store, _, cx| rescan(store, cx))),
             );
         div()

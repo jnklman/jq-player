@@ -50,7 +50,7 @@ use crate::waveform::{Edge, Times, trim_times};
 use crate::widgets::{
     DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, closer, commit_typing,
     destructive, dialog_body_filled, dialog_box, dialog_header_with, field, filled, ghost, hint, icon,
-    outline, outline_content, step_run, with_mark,
+    outline, step_run, with_mark,
 };
 
 /// "Last 5 s" plays from this many seconds before the end.
@@ -820,21 +820,15 @@ impl WaveformDialog {
         let button_id = SharedString::from(format!("{id}-button"));
         let button = match look {
             Look::Plain => outline(button_id, enabled),
-            Look::Vamp => filled(button_id, color::VAMP, color::CANVAS)
-                .min_h(space(8.0))
-                .px(space(3.0))
-                .disabled(!enabled),
+            Look::Vamp => filled(button_id, color::VAMP, color::CANVAS).disabled(!enabled),
             Look::Danger => destructive(button_id, enabled),
         };
-        let content =
-            outline_content().children(glyph.map(|glyph| icon(glyph, px(14.0)))).child(label.clone());
+        let button = match glyph {
+            Some(glyph) => button.labelled_with(icon(glyph, px(14.0)), label),
+            None => button.labelled(label),
+        };
         // The tooltip also explains a disabled button, so it sits on a wrapper.
-        div()
-            .id(id)
-            .flex()
-            .flex_none()
-            .with_tip(tip)
-            .child(button.accessibility_label(label).on_click(Self::on_press(run, cx)).child(content))
+        div().id(id).flex().flex_none().with_tip(tip).child(button.on_click(Self::on_press(run, cx)))
     }
 
     /// A number field in seconds (to the millisecond, in steps of 0.01, optional, up to `max`) whose value goes to

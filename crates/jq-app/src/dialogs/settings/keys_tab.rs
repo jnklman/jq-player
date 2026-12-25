@@ -31,7 +31,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     KeyCapture, NumberEvent, NumberField, NumberSpec, Tip, TipExt, Toggle, ToggleLook, ghost, icon, kbd,
-    learning_note, midi_label, outline_content, primary, table_caption, toggle_group_with,
+    learning_note, midi_label, primary, table_caption, toggle_group_with,
 };
 
 /// Which actions the table shows (not while searching, which shows all).
@@ -315,39 +315,6 @@ fn columns(cells: [AnyElement; 5]) -> Div {
         .child(div().flex().flex_none().w(space(7.0)).child(reset))
 }
 
-/// The small ghost button with a text (`space(7)` high, `text::XS`).
-fn ghost_text(id: impl Into<ElementId>, label: String) -> crate::widgets::Button {
-    let label: SharedString = label.into();
-    ghost(id, true)
-        .min_h(space(7.0))
-        .px(space(2.5))
-        .rounded(radius::MD)
-        .accessibility_label(label.clone())
-        .child(outline_content().text(text::XS).child(label))
-}
-
-/// The small primary button (`space(7)` high, `text::XS`).
-fn primary_small(id: impl Into<ElementId>, label: String, enabled: bool) -> crate::widgets::Button {
-    let label: SharedString = label.into();
-    primary(id)
-        .min_h(space(7.0))
-        .px(space(2.5))
-        .rounded(radius::MD)
-        .accessibility_label(label.clone())
-        .disabled(!enabled)
-        .child(outline_content().text(text::XS).child(label))
-}
-
-/// The 24 px ghost icon button.
-fn ghost_icon(id: impl Into<ElementId>, glyph: Icon, label: String) -> crate::widgets::Button {
-    ghost(id, true)
-        .size(space(6.0))
-        .flex_none()
-        .rounded(radius::MD)
-        .accessibility_label(label)
-        .child(icon(glyph, px(14.0 * 1.2)))
-}
-
 /// Whether the filter shows `action`.
 fn shown(
     action: ControlAction,
@@ -405,7 +372,8 @@ pub fn keys_tab(
             cx,
         )
         .aria_label(SharedString::from(t!("shortcuts.filter")));
-        let reset = primary_small("shortcuts-reset-all", t!("shortcuts.keys_default"), true)
+        let reset = primary("shortcuts-reset-all")
+            .small(t!("shortcuts.keys_default"))
             .on_click(cx.listener(|this, _, _, cx| this.reset_all_keys(cx)));
         div()
             .flex()
@@ -677,15 +645,19 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
                 .child(t!("actions.scope.keys_only")),
         ),
         Some(_) if row.learning => cell.child(learning_note(id("learning"), cx)).child(
-            ghost_text(id("learn-cancel"), t!("common.cancel"))
+            ghost(id("learn-cancel"), true)
+                .small(t!("common.cancel"))
                 .on_click(cx.listener(move |this, _, _, cx| this.learn(action, false, cx))),
         ),
         Some(Some(trigger)) => cell.child(midi_label(id("midi"), &trigger)).child(
-            ghost_icon(id("unbind"), Icon::X, t!("shortcuts.remove_midi", label = row.name.as_str()))
+            ghost(id("unbind"), true)
+                .with_small_icon(Icon::X, t!("shortcuts.remove_midi", label = row.name.as_str()))
                 .on_click(cx.listener(move |this, _, _, cx| this.unbind(action, cx))),
         ),
         Some(None) => {
-            let learn = primary_small(id("learn"), t!("trigger.learn"), row.can_learn)
+            let learn = primary(id("learn"))
+                .small(t!("trigger.learn"))
+                .disabled(!row.can_learn)
                 .on_click(cx.listener(move |this, _, _, cx| this.learn(action, true, cx)));
             let wrap = div().id(id("learn-wrap")).flex().child(learn);
             let wrap = if row.can_learn { wrap } else { wrap.with_tip(Tip::new(t!("shortcuts.learn_tip"))) };
@@ -699,12 +671,12 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
             .id(id("reset-wrap"))
             .flex()
             .child(
-                ghost_icon(
-                    id("reset"),
-                    Icon::ArrowCounterClockwiseRegular,
-                    t!("shortcuts.default_keys_of", label = row.name.as_str()),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.reset_keys(action, cx))),
+                ghost(id("reset"), true)
+                    .with_small_icon(
+                        Icon::ArrowCounterClockwiseRegular,
+                        t!("shortcuts.default_keys_of", label = row.name.as_str()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.reset_keys(action, cx))),
             )
             .with_tip(Tip::new(t!("shortcuts.default_keys")))
             .into_any_element()

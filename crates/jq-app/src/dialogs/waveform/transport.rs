@@ -10,7 +10,7 @@ use crate::assets::Icon;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, radius, space, text};
-use crate::widgets::{Button, Tip, TipExt, ghost, ghost_with, icon, outline, outline_content, primary};
+use crate::widgets::{Button, Tip, TipExt, ghost, ghost_with, icon, outline, primary};
 
 impl WaveformDialog {
     pub(super) fn transport(&self, duration: f64, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -29,22 +29,16 @@ impl WaveformDialog {
         };
         let play = div().id("wave-play-tip").flex().with_tip(play_tip).child(
             primary("wave-play")
-                .min_h(space(8.0))
+                .labelled_with(small(glyph), label)
                 .px(space(3.5))
-                .accessibility_label(label.clone())
                 .toggled(preview.is_some())
                 .disabled(!audible)
-                .on_click(Self::on_press(Self::toggle_play, cx))
-                .child(outline_content().child(small(glyph)).child(label)),
+                .on_click(Self::on_press(Self::toggle_play, cx)),
         );
         let tipped =
             |id: &'static str, tip: Tip, button: Button| div().id(id).flex().with_tip(tip).child(button);
         let quiet = |id: &'static str, enabled: bool, glyph: Icon, label: String| {
-            ghost_with(id, enabled, color::FG_2)
-                .min_h(space(8.0))
-                .px(space(3.0))
-                .accessibility_label(label.clone())
-                .child(outline_content().child(small(glyph)).child(label))
+            ghost_with(id, enabled, color::FG_2).labelled_with(small(glyph), label)
         };
         let from_start = tipped(
             "wave-from-start-tip",
@@ -98,7 +92,7 @@ impl WaveformDialog {
                 "wave-file-lane-tip",
                 Tip::new(t!("wave.file_lane_tip")),
                 outline("wave-file-lane", duration > 0.0)
-                    .accessibility_label(t!("wave.file_lane"))
+                    .labelled(t!("wave.file_lane"))
                     .toggled(file_lane)
                     .when(file_lane, |this| this.bg(rgb(color::SELECTED)).border_color(rgb(color::PRIMARY)))
                     .on_click(Self::on_press(
@@ -106,8 +100,7 @@ impl WaveformDialog {
                             timeline.update(cx, |timeline, cx| timeline.show_file_lane(!file_lane, cx))
                         },
                         cx,
-                    ))
-                    .child(outline_content().child(t!("wave.file_lane"))),
+                    )),
             )
             .mr(space(2.0))
         };

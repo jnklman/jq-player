@@ -31,7 +31,7 @@ use gpui_kit::{Corners, Edges};
 use jq_show::LevelLimits;
 
 use super::controls::{EASE_IN_OUT, focus_outline, focus_visible, ghost, scrim};
-use super::{NumberField, NumberSpec, Tip, TipExt, commit_typing, icon, pinned, reveal_focus};
+use super::{NumberField, NumberSpec, Tip, TipExt, commit_typing, pinned, reveal_focus};
 use crate::assets::Icon;
 use crate::fader::{FADER_STEP_DB, db_to_fader, fader_to_db};
 use crate::i18n::t;
@@ -458,14 +458,10 @@ impl Render for SliderField {
         // A 24 px ghost icon button, the icon 1.2 em of `text::SM`. Never disabled: a locked value can still be read as
         // a number.
         let button = ghost("slider-mode", true)
-            .size(space(6.0))
-            .rounded(radius::MD)
+            .with_small_icon(glyph, label.clone())
             .ml_auto()
-            .flex_none()
-            .accessibility_label(label.clone())
             .toggled(self.typing)
             .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))
-            .child(icon(glyph, px(14.0 * 1.2)))
             .with_tip(Tip::new(label));
         let control = if self.typing {
             div().w(space(28.0)).child(self.number.clone()).into_any_element()

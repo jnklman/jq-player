@@ -17,7 +17,6 @@ use crate::store::Store;
 use crate::theme::color;
 use crate::widgets::{
     Layered, Menu, MenuEntries, MenuExt, MenuItem, Tip, TipExt, button_group, grouped, icon, outline,
-    outline_content,
 };
 
 /// "Ctrl + `key`", as a menu item shows its keys.
@@ -74,9 +73,7 @@ pub fn add_buttons(
     let muted =
         |glyph: Icon| div().flex().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(glyph, px(15.6)));
     let labelled = |id: &'static str, glyph: Icon, label: String| {
-        outline(id, enabled)
-            .accessibility_label(label.clone())
-            .child(outline_content().child(muted(glyph)).child(label))
+        outline(id, enabled).labelled_with(muted(glyph), label)
     };
     let [sound_id, volume_id, more_id] = ids;
     let sound = grouped(labelled(sound_id, Icon::Waveform, t!("type.sound")), 0, 3)

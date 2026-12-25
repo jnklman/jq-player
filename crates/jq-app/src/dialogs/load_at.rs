@@ -18,8 +18,8 @@ use crate::input::parse_time;
 use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{
-    DialogView, closing_header, dialog_box, dialog_footer, field, hint, outline, outline_content, primary,
-    text_input, time_only,
+    DialogView, closing_header, dialog_box, dialog_footer, field, hint, outline, primary, text_input,
+    time_only,
 };
 
 /// The dialog's width.
@@ -96,18 +96,14 @@ impl Render for LoadAtDialog {
         let footer = dialog_footer()
             .child(
                 outline("load-at-start", valid)
-                    .accessibility_label(start.clone())
-                    .on_click(cx.listener(|this, _, window, cx| this.send(true, window, cx)))
-                    .child(outline_content().child(start)),
+                    .labelled(start)
+                    .on_click(cx.listener(|this, _, window, cx| this.send(true, window, cx))),
             )
             .child(
                 primary("load-at-load")
-                    .min_h(space(8.0))
-                    .px(space(3.0))
-                    .accessibility_label(load.clone())
+                    .labelled(load)
                     .disabled(!valid)
-                    .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)))
-                    .child(outline_content().child(load)),
+                    .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx))),
             );
         dialog_box("load-at-dialog", px(WIDTH), window)
             .child(closing_header(t!("load_at.title"), &self.close, cx))

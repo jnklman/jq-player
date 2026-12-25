@@ -32,8 +32,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, DialogHost, DialogView, HoverBar, NumberEvent, NumberField, NumberSpec, Tip, TipExt,
-    closing_header, dialog_body, dialog_box, field, ghost, hint, icon, outline_content, select,
-    show_placeholder, text_area, text_input,
+    closing_header, dialog_body, dialog_box, field, ghost, hint, icon, select, show_placeholder, text_area,
+    text_input,
 };
 
 /// The dialog's width.
@@ -153,32 +153,6 @@ fn heading(title: String) -> gpui_kit::Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(color::FG_2))
         .child(title)
-}
-
-/// A 28 px ghost icon button with `glyph`, named `label`.
-fn icon_button(
-    id: impl Into<gpui_kit::ElementId>,
-    glyph: Icon,
-    enabled: bool,
-    label: String,
-) -> crate::widgets::Button {
-    ghost(id, enabled)
-        .size(space(7.0))
-        .flex_none()
-        .rounded(radius::MD)
-        .accessibility_label(label)
-        .child(div().flex().child(icon(glyph, px(16.0))))
-}
-
-/// A small ghost button (`space(7)` high, `text::XS`).
-fn small_ghost(id: &'static str, enabled: bool, label: String) -> crate::widgets::Button {
-    let label: SharedString = label.into();
-    ghost(id, enabled)
-        .min_h(space(7.0))
-        .px(space(2.5))
-        .rounded(radius::MD)
-        .accessibility_label(label.clone())
-        .child(outline_content().text(text::XS).child(label))
 }
 
 impl LibraryEditorDialog {
@@ -648,13 +622,9 @@ impl LibraryEditorDialog {
                     .gap(space(2.0))
                     .child(field.flex_1().min_w_0())
                     .child(
-                        icon_button(
-                            ("library-remove-category", index),
-                            Icon::X,
-                            true,
-                            t!("library_edit.remove_category", name = name),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_category(index, cx))),
+                        ghost(("library-remove-category", index), true)
+                            .with_icon(Icon::X, 16.0, t!("library_edit.remove_category", name = name))
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_category(index, cx))),
                     )
                     .into_any_element(),
             );
@@ -669,7 +639,8 @@ impl LibraryEditorDialog {
             .child(
                 heading(t!("library_edit.categories")).child(
                     div().ml_auto().child(
-                        small_ghost("library-add-category", true, t!("library_edit.add_category"))
+                        ghost("library-add-category", true)
+                            .small(t!("library_edit.add_category"))
                             .on_click(cx.listener(|this, _, _, cx| this.add_category(cx))),
                     ),
                 ),
@@ -700,13 +671,9 @@ impl LibraryEditorDialog {
             let port_label = t!("devices.port");
             let port =
                 self.number(Number::Port(id), port_label.clone(), spec, f64::from(port), false, window, cx);
-            let remove = icon_button(
-                ("library-remove-device", index),
-                Icon::X,
-                !in_use,
-                t!("library_edit.remove_device", name = name),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.remove_device(index, cx)));
+            let remove = ghost(("library-remove-device", index), !in_use)
+                .with_icon(Icon::X, 16.0, t!("library_edit.remove_device", name = name))
+                .on_click(cx.listener(move |this, _, _, cx| this.remove_device(index, cx)));
             rows.push(
                 div()
                     .flex()
@@ -786,31 +753,23 @@ impl LibraryEditorDialog {
                 .py(space(1.0))
                 .child(summary)
                 .child(
-                    icon_button(
-                        ("library-preset-up", index),
-                        Icon::ArrowUp,
-                        index > 0,
-                        t!("library_edit.move_up", title = named.as_str()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.move_preset(index, false, cx))),
+                    ghost(("library-preset-up", index), index > 0)
+                        .with_icon(Icon::ArrowUp, 16.0, t!("library_edit.move_up", title = named.as_str()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.move_preset(index, false, cx))),
                 )
                 .child(
-                    icon_button(
-                        ("library-preset-down", index),
-                        Icon::ArrowDown,
-                        index + 1 < count,
-                        t!("library_edit.move_down", title = named.as_str()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.move_preset(index, true, cx))),
+                    ghost(("library-preset-down", index), index + 1 < count)
+                        .with_icon(
+                            Icon::ArrowDown,
+                            16.0,
+                            t!("library_edit.move_down", title = named.as_str()),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.move_preset(index, true, cx))),
                 )
                 .child(
-                    icon_button(
-                        ("library-preset-remove", index),
-                        Icon::X,
-                        true,
-                        t!("library_edit.remove_preset", title = named.as_str()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove_preset(index, cx))),
+                    ghost(("library-preset-remove", index), true)
+                        .with_icon(Icon::X, 16.0, t!("library_edit.remove_preset", title = named.as_str()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_preset(index, cx))),
                 );
             let body = expanded.then(|| self.preset_body(preset, &draft, window, cx));
             rows.push(
@@ -999,7 +958,8 @@ impl Render for LibraryEditorDialog {
         let english = self.draft.as_ref().map(|draft| draft.name.get("en").to_owned()).unwrap_or_default();
         let export = {
             let (store, id) = (self.store.clone(), self.id);
-            small_ghost("library-export", self.draft.is_some() && !draft.dirty, t!("library_tab.export"))
+            ghost("library-export", self.draft.is_some() && !draft.dirty)
+                .small(t!("library_tab.export"))
                 .on_click(move |_, window, cx| export_library(&store, id, &english, window, cx))
                 .into_any_element()
         };

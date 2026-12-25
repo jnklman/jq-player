@@ -20,7 +20,7 @@ use jq_show::{
 
 use super::goto::cue_choices;
 use super::header::color_swatch;
-use super::rows::{FieldGroup, FieldRow, Rows, Setter, groups, number_field, small_button, warning};
+use super::rows::{FieldGroup, FieldRow, Rows, Setter, groups, number_field, warning};
 use super::trigger_tab::{Keys, keys_row, learning, midi_learn, shared_with};
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
@@ -342,7 +342,8 @@ impl BoardBody {
         );
         let store = self.store.clone();
         let listed = own.cue;
-        let show_in_list = small_button("board-show-in-list", t!("board.show_in_list"), cue.is_some())
+        let show_in_list = outline("board-show-in-list", cue.is_some())
+            .small(t!("board.show_in_list"))
             .on_click(move |_, _, cx| store.update(cx, |store, cx| store.show_cue(listed, cx)));
         let starts = FieldRow::new(t!("board.starts"))
             .child(target)

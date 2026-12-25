@@ -9,7 +9,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Pixels, Render, ScrollHandle,
-    SharedString, Subscription, TestSupportExt, WeakEntity, Window, div, px,
+    SharedString, Subscription, TestSupportExt, WeakEntity, Window, div,
 };
 use jq_backend::session::EditOp;
 use jq_show::Show;
@@ -18,10 +18,10 @@ use super::DialogKind;
 use super::edit::{Draft, after_typing, edit_footer, leave, send_edit, send_edit_then};
 use crate::assets::Icon;
 use crate::store::Store;
-use crate::theme::{radius, space};
+use crate::theme::space;
 use crate::widgets::{
     DialogHost, DialogView, HoverBar, Tip, TipExt, closing_header, dialog_body, dialog_box, ghost, hint,
-    icon, outline, outline_content,
+    outline,
 };
 
 /// What a [`RowsDialog`] says and the ids of its elements.
@@ -246,14 +246,10 @@ impl<R: DraftRow> RowsDialog<R> {
             };
             let label = R::move_label(&name, up)?;
             let button = ghost((button, i), !locked && i != end)
-                .size(space(7.0))
-                .flex_none()
-                .rounded(radius::MD)
+                .with_icon(sign, 14.0, label.clone())
                 .track_focus(focus)
-                .accessibility_label(label.clone())
                 .with_tip(Tip::new(label))
-                .on_click(cx.listener(move |this, _, window, cx| this.shift(&id, up, window, cx)))
-                .child(div().flex().child(icon(sign, px(14.0))));
+                .on_click(cx.listener(move |this, _, window, cx| this.shift(&id, up, window, cx)));
             Some(button.into_any_element())
         };
         [true, false].into_iter().filter_map(button).collect()
@@ -263,21 +259,19 @@ impl<R: DraftRow> RowsDialog<R> {
     fn below(&self, look: &Look, draft: Draft, cx: &mut Context<Self>) -> AnyElement {
         let full = R::full(&self.rows);
         let add = outline(look.add, !draft.locked && full.is_none())
-            .accessibility_label(look.add_label.clone())
-            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
-            .child(outline_content().child(look.add_label.clone()));
+            .labelled(look.add_label.clone())
+            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         // The tooltip explains the disabled button, so it sits on a wrapper.
         let add =
             div().id("add-wrap").flex().when_some(full, |this, why| this.with_tip(Tip::new(why))).child(add);
         let onward = R::onward().map(|onward| {
             let to = onward.to;
             let ready = can_go_on(draft);
-            let button = outline(onward.id, ready)
-                .accessibility_label(onward.label.clone())
-                .on_click(cx.listener(move |_, _, window, cx| {
+            let button = outline(onward.id, ready).labelled(onward.label).on_click(cx.listener(
+                move |_, _, window, cx| {
                     after_typing(window, cx, move |this, _, cx| this.go_on(to, cx));
-                }))
-                .child(outline_content().child(onward.label));
+                },
+            ));
             div()
                 .id("onward-wrap")
                 .flex()
@@ -301,12 +295,8 @@ impl<R: DraftRow> RowsDialog<R> {
         let id = row.id().to_owned();
         let stays = row.stays();
         let remove = ghost((look.remove, i), !locked && stays.is_none())
-            .size(space(7.0))
-            .flex_none()
-            .rounded(radius::MD)
-            .accessibility_label(R::remove_label(&name))
-            .on_click(cx.listener(move |this, _, _, cx| this.remove(&id, cx)))
-            .child(div().flex().child(icon(Icon::X, px(19.2))));
+            .with_icon(Icon::X, 19.2, R::remove_label(&name))
+            .on_click(cx.listener(move |this, _, _, cx| this.remove(&id, cx)));
         // The tooltip explains the disabled button, so it sits on a wrapper.
         let remove = div()
             .id(("remove-wrap", i))

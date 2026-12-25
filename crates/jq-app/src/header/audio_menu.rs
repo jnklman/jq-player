@@ -25,10 +25,10 @@ use crate::format::device_detail;
 use crate::i18n::t;
 use crate::model::View;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    Tip, TipExt, digits_only, field, ghost, hint, icon, outline, outline_content, popover_panel,
-    scrolling_panel, select, show_placeholder, text_input,
+    Tip, TipExt, digits_only, field, ghost, hint, icon, outline, popover_panel, scrolling_panel, select,
+    show_placeholder, text_input,
 };
 
 pub struct AudioMenu {
@@ -290,13 +290,9 @@ impl Render for AudioMenu {
         );
         let reload_enabled = !disabled && !self.setup.loading;
         let reload = ghost("reload-devices", reload_enabled)
-            .accessibility_label(t!("device.reload"))
-            .size(space(7.0))
-            .flex_none()
-            .rounded(radius::MD)
+            .with_icon(Icon::ArrowClockwise, 19.2, t!("device.reload"))
             .with_tip(Tip::new(t!("device.reload_tip")))
-            .on_click(cx.listener(|this, _, _, cx| this.load_devices(cx)))
-            .child(icon(Icon::ArrowClockwise, px(19.2)));
+            .on_click(cx.listener(|this, _, _, cx| this.load_devices(cx)));
         let menu = cx.entity().downgrade();
         let buffer = select(
             "audio-buffer",
@@ -348,26 +344,18 @@ impl Render for AudioMenu {
 
         let retry = view.audio_error.is_some().then(|| {
             outline("audio-retry", !locks.locked)
-                .accessibility_label(t!("header.audio_retry"))
-                .min_h(space(7.0))
-                .px(space(2.5))
-                .rounded(radius::MD)
+                .small(t!("header.audio_retry"))
                 .on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
-                .child(outline_content().text(text::XS).child(t!("header.audio_retry")))
         });
         // Closes the menu and opens the settings dialog at the device tab.
-        let more = ghost("audio-more", true)
-            .accessibility_label(t!("header.audio_more"))
-            .min_h(space(7.0))
-            .px(space(2.5))
-            .rounded(radius::MD)
-            .on_click(cx.listener(|this, _, _, cx| {
+        let more = ghost("audio-more", true).small(t!("header.audio_more")).on_click(cx.listener(
+            |this, _, _, cx| {
                 cx.emit(DismissEvent);
                 let tab = Some(crate::dialogs::settings::SettingsTab::Device);
                 this.store
                     .update(cx, |store, cx| store.open_dialog(crate::dialogs::DialogKind::Settings(tab), cx));
-            }))
-            .child(outline_content().text(text::XS).child(t!("header.audio_more")));
+            },
+        ));
 
         let content = lock_note.into_iter().map(IntoElement::into_any_element).chain([
             device.into_any_element(),

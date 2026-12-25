@@ -28,9 +28,7 @@ use gpui_kit::{
 
 use super::controls::{field_focus_visible, focus_outline_bordered};
 use super::resize_grip::{Resizable, resize_grip};
-use super::{
-    HoverBar, HoverBarExt, Tip, TipExt, grouped, icon, layered, outline, sends_on_blur, smooth_wheel,
-};
+use super::{HoverBar, HoverBarExt, Tip, TipExt, grouped, layered, outline, sends_on_blur, smooth_wheel};
 use super::{reveal_focus, text_menu};
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -251,12 +249,9 @@ impl RichTextField {
             let this = cx.entity().downgrade();
             // A 28 px icon button in `text::BASE`; the group rounds its last button's outer corners.
             let button = outline(id, !self.disabled)
-                .size(space(7.0))
+                .with_icon(glyph, 19.2, name.clone())
                 .p_0()
-                .rounded(radius::MD)
                 .when(at + 1 == count, |this| this.rounded_r(radius::LG))
-                .child(icon(glyph, px(19.2)))
-                .accessibility_label(name.clone())
                 .on_click(move |_, window, cx| {
                     let _ = this.update(cx, |field, cx| field.apply(format, window, cx));
                 });

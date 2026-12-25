@@ -10,10 +10,9 @@ use gpui_kit::{
 };
 
 use crate::i18n::t;
-use crate::theme::space;
 use crate::widgets::{
     DialogHost, DialogView, destructive, dialog_box, dialog_description, dialog_footer, dialog_header,
-    fit_buttons, outline, outline_content, primary,
+    fit_buttons, outline, primary,
 };
 
 /// An answer to choose.
@@ -164,15 +163,14 @@ impl Render for Question {
                 let button = if answer.danger {
                     destructive(id, true)
                 } else if answer.focus {
-                    primary(id).min_h(space(8.0)).px(space(3.0))
+                    primary(id)
                 } else {
                     outline(id, true)
                 };
                 button
+                    .labelled(answer.label.clone())
                     .track_focus(&self.focus[i])
-                    .accessibility_label(answer.label.clone())
                     .on_click(cx.listener(move |this, _, window, cx| this.answer(i, window, cx)))
-                    .child(outline_content().child(answer.label.clone()))
             })
             .collect();
         let width =

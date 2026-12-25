@@ -29,7 +29,7 @@ use crate::theme::{StyleExt, alpha, color, font, space, text};
 use crate::update::{UpdateState, Updater};
 use crate::widgets::{
     DialogView, HoverBar, baseline, closing_header, dialog_body, dialog_box, dialog_footer, ghost, hint,
-    icon, outline, outline_content, primary, tracked,
+    icon, outline, primary, tracked,
 };
 
 /// Where the source code is.
@@ -140,12 +140,9 @@ impl AboutDialog {
         let busy = matches!(state, UpdateState::Checking | UpdateState::Installing(_));
         let label = if *state == UpdateState::Checking { t!("update.checking") } else { t!("update.check") };
         outline("about-update-check", !busy)
+            .labelled(label)
             .flex_none()
-            .min_h(space(8.0))
-            .px(space(3.0))
-            .accessibility_label(label.clone())
             .on_click(cx.listener(|_, _, _, cx| crate::update::check(cx).detach()))
-            .child(outline_content().child(label))
     }
 
     /// The update's status line above the head (`role="status"`), while there is something to say.
@@ -200,12 +197,9 @@ impl AboutDialog {
         let install = matches!(state, UpdateState::Available(_)).then(|| {
             let store = self.store.clone();
             primary("about-update-install")
+                .labelled(t!("update.install"))
                 .flex_none()
-                .min_h(space(8.0))
-                .px(space(3.0))
-                .accessibility_label(t!("update.install"))
                 .on_click(move |_, _, cx| crate::update::install(&store, cx))
-                .child(outline_content().child(t!("update.install")))
         });
         Some(
             div()
@@ -358,12 +352,9 @@ impl AboutDialog {
         let open = self.tab == tab;
         let button = if open { primary(id) } else { ghost(id, true) };
         button
-            .min_h(space(8.0))
-            .px(space(3.0))
+            .labelled(label)
             .toggled(open)
-            .accessibility_label(label.clone())
             .on_click(cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)))
-            .child(outline_content().child(label))
             .into_any_element()
     }
 
@@ -554,11 +545,8 @@ impl Render for AboutDialog {
             .child(
                 dialog_footer().child(
                     primary("about-done")
-                        .min_h(space(8.0))
-                        .px(space(3.0))
-                        .accessibility_label(t!("common.close"))
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx)))
-                        .child(outline_content().child(t!("common.close"))),
+                        .labelled(t!("common.close"))
+                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
                 ),
             )
             .test_support()

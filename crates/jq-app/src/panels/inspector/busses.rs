@@ -23,13 +23,11 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, ElementId, Entity, Role, SharedString, TestSupportExt, Window, div, px, rgb,
-};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Role, SharedString, TestSupportExt, Window, div, rgb};
 use jq_show::{Bus, BusSend, Cue, CueKind, LevelLimits, SILENCE_DB, VolumeAction, VolumeCue, sends_to};
 
 use super::edit::{CueEdit, Patch, Shared, patch};
-use super::rows::{FieldGroup, FieldRow, Rows, number_field, small_button, warning};
+use super::rows::{FieldGroup, FieldRow, Rows, number_field, warning};
 use super::sound_tab::level_slider;
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
@@ -37,9 +35,9 @@ use crate::fader::round_fader_db;
 use crate::format::db;
 use crate::i18n::t;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font, radius, space, text};
+use crate::theme::{StyleExt, color, font, space, text};
 use crate::widgets::{
-    Choice, NumberSpec, Tip, TipExt, commit_typing, ghost, hint, icon, link, select_or, with_missing,
+    Choice, NumberSpec, Tip, TipExt, commit_typing, ghost, hint, link, outline, select_or, with_missing,
 };
 
 /// The travel of a send's slider, whatever the show's limits: its bottom is silence.
@@ -519,7 +517,7 @@ pub(super) fn add_button(
 ) -> impl IntoElement + use<> {
     let setter = rows.setter.clone();
     let enabled = !rows.locked && change.is_some();
-    let button = small_button(id, label, enabled).on_click(move |_, window, cx| {
+    let button = outline(id, enabled).small(label).on_click(move |_, window, cx| {
         commit_typing(window, cx);
         if let Some(change) = change.clone() {
             setter.set(change, false, cx);
@@ -538,18 +536,14 @@ pub(super) fn remove_button(
 ) -> AnyElement {
     let setter = rows.setter.clone();
     let button = ghost("send-remove", !rows.locked && change.is_some())
-        .size(space(7.0))
-        .flex_none()
-        .rounded(radius::MD)
-        .accessibility_label(name)
+        .with_icon(Icon::X, 19.2, name)
         .on_click(move |_, window, cx| {
             // What is typed in another line stays.
             commit_typing(window, cx);
             if let Some(change) = change.clone() {
                 setter.set(change, false, cx);
             }
-        })
-        .child(div().flex().child(icon(Icon::X, px(19.2))));
+        });
     // The tooltip explains the disabled button too, so it sits on a wrapper.
     div()
         .id("send-remove-wrap")

@@ -7,12 +7,12 @@ use jq_show::{CueKind, NetDevice, OscMessage};
 
 use super::edit::patch;
 use super::midi_fields::remove_button;
-use super::rows::{FieldGroup, FieldRow, Rows, Setter, small_button, text_field};
+use super::rows::{FieldGroup, FieldRow, Rows, Setter, text_field};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{space, text};
-use crate::widgets::{Choice, commit_typing, hint, link, select};
+use crate::widgets::{Choice, commit_typing, hint, link, outline, select};
 
 /// The devices to send to: none, then each as "name (host:port)".
 pub fn device_choices(devices: &[NetDevice]) -> Vec<Choice<String>> {
@@ -135,7 +135,7 @@ pub fn osc_fields(
         })
         .collect();
     let setter = rows.setter.clone();
-    let add = small_button("osc-add", t!("midi_fields.add"), !rows.locked).on_click(move |_, _, cx| {
+    let add = outline("osc-add", !rows.locked).small(t!("midi_fields.add")).on_click(move |_, _, cx| {
         setter.set(
             patch(|cue| {
                 if let CueKind::Osc(osc) = &mut cue.kind {

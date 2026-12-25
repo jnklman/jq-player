@@ -29,7 +29,7 @@ use gpui_kit::{Corners, Edges};
 
 use super::controls::{focus_outline, focus_visible, scrim};
 use super::popover::scrolling_panel;
-use super::{field, hint, outline, outline_content, text_input};
+use super::{field, hint, outline, text_input};
 use jq_show::color_value;
 
 use crate::i18n::t;
@@ -591,9 +591,8 @@ impl Render for ColorField {
                     .bg(chosen.filter(|_| !unset).unwrap_or_else(|| rgb(color::PANEL).into())),
             );
         let none = outline("color-none", !self.disabled && (self.mixed || self.shown().is_some()))
-            .accessibility_label(t!("keycapture.none"))
-            .on_click(cx.listener(|this, _, window, cx| this.send(None, window, cx)))
-            .child(outline_content().child(t!("keycapture.none")));
+            .labelled(t!("keycapture.none"))
+            .on_click(cx.listener(|this, _, window, cx| this.send(None, window, cx)));
         let row = div()
             .flex()
             .items_center()

@@ -1,7 +1,6 @@
 //! The show's stopwatches as the header, the stopwatches panel and the stopwatches dialog show them, and how a new one
 //! is named. They run in the backend; the UI only shows their times and sends start, stop, restart and reset.
 
-use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Entity, Window, px};
 use jq_core::Control;
 use jq_show::{MAX_COUNTDOWN, StopwatchAction};
@@ -11,8 +10,7 @@ use crate::format::{countdown, watch_time};
 use crate::i18n::t;
 use crate::model::{RunState, View};
 use crate::store::Store;
-use crate::theme::space;
-use crate::widgets::{Button, ghost, icon, outline, outline_content};
+use crate::widgets::{Button, ghost, icon, outline};
 
 /// Start time of a new countdown: 15 minutes, an interval.
 pub const DEFAULT_COUNTDOWN: f64 = 900.0;
@@ -73,23 +71,14 @@ pub fn watch_buttons(key: usize, id: &str, running: bool, store: &Entity<Store>)
     };
     [
         outline(("watch-toggle", key), true)
-            .accessibility_label(label.clone())
-            .on_click(send(action))
-            .child(outline_content().child(icon(glyph, px(14.0))).child(label)),
+            .labelled_with(icon(glyph, px(14.0)), label)
+            .on_click(send(action)),
         outline(("watch-restart", key), true)
-            .accessibility_label(t!("stopwatches.restart"))
-            .on_click(send(StopwatchAction::Restart))
-            .child(outline_content().child(t!("stopwatches.restart"))),
+            .labelled(t!("stopwatches.restart"))
+            .on_click(send(StopwatchAction::Restart)),
         ghost(("watch-reset", key), true)
-            .accessibility_label(t!("common.reset"))
-            .min_h(space(8.0))
-            .px(space(3.0))
-            .on_click(send(StopwatchAction::Reset))
-            .child(
-                outline_content()
-                    .child(icon(Icon::ArrowCounterClockwise, px(14.0)))
-                    .child(t!("common.reset")),
-            ),
+            .labelled_with(icon(Icon::ArrowCounterClockwise, px(14.0)), t!("common.reset"))
+            .on_click(send(StopwatchAction::Reset)),
     ]
 }
 

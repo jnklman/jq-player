@@ -44,7 +44,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     DialogView, HoverBar, Tip, TipExt, button, closing_header, dialog_box, focus_outline, ghost, hint, icon,
-    keyboard_input, link, outline_content, primary, scroll_area, show_placeholder, text_input,
+    keyboard_input, link, primary, scroll_area, show_placeholder, text_input,
 };
 pub use params::{ParamsEvent, PresetParams};
 
@@ -724,15 +724,12 @@ impl LibraryDialog {
             None
         };
         let insert = primary("library-insert")
-            .min_h(space(8.0))
-            .px(space(3.0))
-            .accessibility_label(t!("library.insert"))
+            .labelled(t!("library.insert"))
             .disabled(problems > 0 || locked || self.inserting)
             .on_click(cx.listener(|_, _, window, cx| {
                 // With a number still being typed.
                 after_typing(window, cx, |this, _, cx| this.insert(cx));
-            }))
-            .child(outline_content().child(t!("library.insert")));
+            }));
         div()
             .flex()
             .flex_col()

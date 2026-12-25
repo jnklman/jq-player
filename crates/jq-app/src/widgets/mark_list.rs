@@ -6,13 +6,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, SharedString, Window, div, px};
+use gpui_kit::{App, Div, ElementId, SharedString, Window, div};
 use jq_show::{round_ms, tidy_marks};
 
-use super::{NumberField, NumberSpec, Tip, TipExt, commit_typing, ghost, icon, outline, outline_content};
+use super::{NumberField, NumberSpec, Tip, TipExt, commit_typing, ghost, outline};
 use crate::assets::Icon;
 use crate::i18n::t;
-use crate::theme::{radius, space};
+use crate::theme::space;
 
 /// `marks` with one more at `at`.
 pub fn with_mark(marks: &[f64], at: f64) -> Vec<f64> {
@@ -72,10 +72,7 @@ pub fn mark_list(
             let sent = latest.clone();
             let changed = on_change.clone();
             let remove = ghost(ElementId::Name(format!("{key}-mark-remove-{i}").into()), !disabled)
-                .size(space(7.0))
-                .flex_none()
-                .rounded(radius::MD)
-                .accessibility_label(t!("marks.remove", number = i + 1))
+                .with_icon(Icon::X, 19.2, t!("marks.remove", number = i + 1))
                 .on_click(move |_, window, cx| {
                     commit_typing(window, cx);
                     let mut left = sent.borrow().clone();
@@ -85,13 +82,12 @@ pub fn mark_list(
                         None => left.clone_from(&rest),
                     }
                     changed(left, window, cx);
-                })
-                .child(div().flex().child(icon(Icon::X, px(19.2))));
+                });
             div().flex().items_center().gap(space(0.5)).child(div().w(space(24.0)).child(field)).child(remove)
         })
         .collect();
     let add = outline(ElementId::Name(format!("{key}-mark-add").into()), !disabled && next.is_some())
-        .accessibility_label(t!("marks.add"))
+        .labelled(t!("marks.add"))
         .on_click(move |_, window, cx| {
             if let Some(next) = next {
                 commit_typing(window, cx);
@@ -99,7 +95,6 @@ pub fn mark_list(
                 on_change(list, window, cx);
             }
         })
-        .child(outline_content().child(t!("marks.add")))
         .with_tip(next_tip);
     div().flex().flex_wrap().items_center().gap(space(1.5)).children(items).child(add)
 }

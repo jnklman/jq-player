@@ -101,8 +101,8 @@ pub fn pill_button(id: impl Into<ElementId>, glyph: Icon) -> Button {
 }
 
 /// The app's plain grey button, bordered in `input` on `secondary`, `accent` while hovered; with only an icon see
-/// [`outline_icon`]. Disabled at [`DISABLED`] (drawn by [`Button`]). Its icons are 1.2 em. Text and icons go into one
-/// [`outline_content`].
+/// [`outline_icon`]. Disabled at [`DISABLED`] (drawn by [`Button`]). Its icons are 1.2 em. What it says is given with
+/// [`Button::labelled`] or [`Button::small`], anything else as one [`outline_content`].
 pub fn outline(id: impl Into<ElementId>, enabled: bool) -> Button {
     outline_in(id, enabled, color::FOREGROUND)
 }
@@ -137,8 +137,8 @@ pub fn destructive(id: impl Into<ElementId>, enabled: bool) -> Button {
 }
 
 /// The ghost button: no fill or edge, `muted_foreground`, `foreground` on `accent` while hovered; disabled at
-/// [`DISABLED`]. The caller gives the size (as a rule at least `space(8)` high with `space(3)` padding; small:
-/// `space(7)` with `space(2.5)` and [`radius::MD`]) and one child (see [`outline_content`]).
+/// [`DISABLED`]. Its size comes with what it shows: [`Button::labelled`], [`Button::small`], [`Button::with_icon`] or
+/// [`Button::with_small_icon`]; else the caller gives the size and one child (see [`outline_content`]).
 pub fn ghost(id: impl Into<ElementId>, enabled: bool) -> Button {
     ghost_with(id, enabled, color::MUTED_FOREGROUND)
 }
@@ -162,8 +162,8 @@ pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32) -> B
         .cursor_pointer()
 }
 
-/// The primary button: semibold `primary_foreground` on `primary` (85 % while hovered); the caller gives the size and
-/// one child.
+/// The primary button: semibold `primary_foreground` on `primary` (85 % while hovered); its size
+/// comes with what it shows, as a [`ghost`] button's.
 pub fn primary(id: impl Into<ElementId>) -> Button {
     filled(id, color::PRIMARY, color::PRIMARY_FOREGROUND)
 }

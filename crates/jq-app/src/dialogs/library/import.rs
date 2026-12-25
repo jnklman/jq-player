@@ -26,7 +26,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     DialogView, HoverBar, closing_header, dialog_body, dialog_box, dialog_footer, hint, icon, outline,
-    outline_content, primary,
+    primary,
 };
 
 /// The dialog's width.
@@ -440,18 +440,14 @@ impl Render for LibraryImportDialog {
                     .child(hint(self.file_name()).mr_auto().min_w_0().flex_1().truncate())
                     .child(
                         outline("library-import-cancel", true)
-                            .accessibility_label(t!("common.cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx)))
-                            .child(outline_content().child(t!("common.cancel"))),
+                            .labelled(t!("common.cancel"))
+                            .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
                     )
                     .child(
                         primary("library-import-install")
-                            .min_h(space(8.0))
-                            .px(space(3.0))
+                            .labelled(label)
                             .disabled(!can_install)
-                            .accessibility_label(label.clone())
-                            .on_click(cx.listener(|this, _, _, cx| this.install(cx)))
-                            .child(outline_content().child(label)),
+                            .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
                     ),
             )
             .test_support()

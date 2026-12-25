@@ -10,7 +10,6 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::widgets::Button;
 use gpui_kit::base::Easing;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -24,10 +23,10 @@ use crate::assets::Icon;
 use crate::i18n::t;
 use crate::options::{CountKind, count_kind, count_of};
 use crate::store::Store;
-use crate::theme::{StyleExt, alpha, color, radius, space, text};
+use crate::theme::{StyleExt, alpha, color, space, text};
 use crate::widgets::{
-    Choice, NumberField, NumberSpec, SliderField, TextField, Tip, TipExt, Toggle, ToggleLook, icon, outline,
-    outline_content, select_or, switch, toggle_group_with,
+    Choice, NumberField, NumberSpec, SliderField, TextField, Tip, TipExt, Toggle, ToggleLook, icon,
+    select_or, switch, toggle_group_with,
 };
 
 /// The width of the label column.
@@ -475,17 +474,6 @@ pub fn switch_line(
         })
         .test_support()
         .into_any_element()
-}
-
-/// The small outline button of a row: `space(7)` high, `text::XS`.
-pub fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool) -> Button {
-    let label: SharedString = label.into();
-    outline(id, enabled)
-        .accessibility_label(label.clone())
-        .min_h(space(7.0))
-        .px(space(2.5))
-        .rounded(radius::MD)
-        .child(outline_content().text(text::XS).child(label))
 }
 
 /// A short hint in a colour of warning (`text::XS`, `stop_soft`): a target that is gone.

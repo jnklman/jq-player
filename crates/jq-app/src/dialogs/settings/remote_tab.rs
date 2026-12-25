@@ -17,7 +17,7 @@ use jq_core::keys::KeyBinding;
 
 use super::SettingsDialog;
 use super::search::Panel;
-use super::tabs::{live_input, show_live, small, status_bar, with_hints};
+use super::tabs::{live_input, show_live, status_bar, with_hints};
 use crate::assets::Icon;
 use crate::audio_setup::positive_or_none;
 use crate::i18n::t;
@@ -316,15 +316,18 @@ pub fn remote_tab(
                     .items_center()
                     .gap(space(2.0))
                     .child(
-                        small(primary(button_id("view")), t!("remote_tab.let_view"))
+                        primary(button_id("view"))
+                            .small(t!("remote_tab.let_view"))
                             .on_click(call(|registry, id| registry.set_role(id, ClientRole::View))),
                     )
                     .child(
-                        small(primary(button_id("control")), t!("remote_tab.let_control"))
+                        primary(button_id("control"))
+                            .small(t!("remote_tab.let_control"))
                             .on_click(call(|registry, id| registry.set_role(id, ClientRole::Control))),
                     )
                     .child(
-                        small(destructive(button_id("decline"), true), t!("remote_tab.decline"))
+                        destructive(button_id("decline"), true)
+                            .small(t!("remote_tab.decline"))
                             .on_click(call(|registry, id| registry.remove(id))),
                     )
                     .into_any_element();
@@ -377,7 +380,7 @@ pub fn remote_tab(
             };
             let remove = {
                 let (store, id) = (store.clone(), client.id.clone());
-                small(destructive(element("remove"), true), t!("remote_tab.remove")).on_click(
+                destructive(element("remove"), true).small(t!("remote_tab.remove")).on_click(
                     move |_, _, cx| {
                         store
                             .update(cx, |store, cx| store.change_remote(|registry| registry.remove(&id), cx));

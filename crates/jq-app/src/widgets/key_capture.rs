@@ -22,8 +22,8 @@ use gpui_kit::{Corners, Edges};
 use jq_show::Chord;
 
 use super::controls::{focus_outline_bordered, scrim};
+use super::ghost;
 use super::{field_focus_visible, layered, reveal_focus};
-use super::{ghost, icon};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::keys::{Press, chord_of, key_parts};
@@ -268,11 +268,7 @@ impl Render for KeyCapture {
         let clear = (self.clearable && self.value.is_some() && !recording).then(|| {
             // A 24 px ghost icon button, the icon 1.2 em of `text::SM`.
             ghost("key-capture-clear", enabled)
-                .size(space(6.0))
-                .flex_none()
-                .rounded(radius::MD)
-                .accessibility_label(t!("keycapture.remove", label = self.label.to_string()))
-                .child(icon(Icon::X, px(14.0 * 1.2)))
+                .with_small_icon(Icon::X, t!("keycapture.remove", label = self.label.to_string()))
                 .on_click(cx.listener(|this, _, window, cx| this.change(None, window, cx)))
         });
         div()

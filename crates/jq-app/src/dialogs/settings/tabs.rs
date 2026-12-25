@@ -3,9 +3,7 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, px, rgb,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, rgb};
 use jq_core::error::{AppError, Error};
 use jq_core::peaks::CACHE_LIMIT;
 use jq_core::{EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, PRELOAD_RANGE, WatchMode, WheelMode};
@@ -29,26 +27,15 @@ use crate::model::View;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::waveform::peaks::Peaks;
 use crate::widgets::{
-    Button, Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Status, Tip, TipExt,
-    checkbox, digits_only, fill_bar, ghost, hint, icon, link, outline, outline_content, select,
-    show_placeholder, status_dot, stepping, text_input,
+    Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Status, Tip, TipExt,
+    checkbox, digits_only, fill_bar, ghost, hint, link, outline, select, show_placeholder, status_dot,
+    stepping, text_input,
 };
 
 /// The languages offered, each named in itself, so it can be found in any.
 const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("de", "Deutsch")];
 /// The selects' greatest width, in spacing steps (360 px).
 pub(super) const SELECT_WIDTH: f32 = 90.0;
-
-/// A small button: `space(7)` high, `text::XS`.
-pub(super) fn small(button: Button, label: String) -> Button {
-    let label: SharedString = label.into();
-    button
-        .min_h(space(7.0))
-        .px(space(2.5))
-        .rounded(radius::MD)
-        .accessibility_label(label.clone())
-        .child(outline_content().text(text::XS).child(label))
-}
 
 /// A seconds field of the flow tab.
 #[derive(Clone, Copy)]
@@ -501,13 +488,9 @@ fn device_tab(
             cx,
         );
         let reload = ghost("settings-reload-devices", !this.setup.loading)
-            .accessibility_label(t!("device.reload"))
-            .size(space(7.0))
-            .flex_none()
-            .rounded(radius::MD)
+            .with_icon(crate::assets::Icon::ArrowClockwise, 19.2, t!("device.reload"))
             .with_tip(Tip::new(t!("device.reload_tip")))
-            .on_click(cx.listener(|this, _, _, cx| this.load_devices(cx)))
-            .child(icon(crate::assets::Icon::ArrowClockwise, px(16.0)));
+            .on_click(cx.listener(|this, _, _, cx| this.load_devices(cx)));
         div()
             .flex()
             .w_full()
@@ -864,12 +847,8 @@ fn media_tab(
         let shown = t!("media_tab.cache_size", size = size_text, max = megabytes(CACHE_LIMIT));
         let fraction = size.unwrap_or(0) as f64 / CACHE_LIMIT as f64;
         let clear = outline("settings-clear-peaks", !clearing && size != Some(0))
-            .accessibility_label(t!("media_tab.clear"))
-            .min_h(space(7.0))
-            .px(space(2.5))
-            .rounded(radius::MD)
-            .on_click(cx.listener(|this, _, _, cx| clear_peak_cache(this, cx)))
-            .child(outline_content().text(text::XS).child(t!("media_tab.clear")));
+            .small(t!("media_tab.clear"))
+            .on_click(cx.listener(|this, _, _, cx| clear_peak_cache(this, cx)));
         div()
             .flex()
             .flex_col()

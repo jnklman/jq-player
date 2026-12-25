@@ -6,14 +6,13 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Entity, SharedString, TestSupportExt, Window, div, px, rgb};
+use gpui_kit::{App, ElementId, Entity, SharedString, TestSupportExt, Window, div, rgb};
 use jq_show::{Cue, CueKind, SoundCue, Vamp, round_ms};
 
 use super::edit::{CueEdit, patch};
 use super::fades::fade_rows;
 use super::rows::{
-    FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, small_button, text_field,
-    warning,
+    FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, text_field, warning,
 };
 use crate::assets::Icon;
 use crate::commands::replace_sound_file;
@@ -25,12 +24,10 @@ use crate::options::{CountKind, loop_kind, loop_options};
 use crate::problems::timing_text;
 use crate::sound_times::{next_mark_at, next_vamp, with_vamp_edge};
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font, radius, space, text};
+use crate::theme::{StyleExt, color, font, space, text};
 use crate::waveform::Times;
 use crate::waveform::view::{OnChange, OnExpand, Shown, Waveform};
-use crate::widgets::{
-    NumberSpec, Tip, TipExt, commit_typing, ghost, hint, icon, mark_list, outline, outline_content,
-};
+use crate::widgets::{NumberSpec, Tip, TipExt, commit_typing, ghost, hint, mark_list, outline};
 
 fn sound(cue: &Cue) -> Option<&SoundCue> {
     match &cue.kind {
@@ -91,10 +88,7 @@ fn file_group(
     let row = FieldRow::bare().field("file");
     if cue.is_placeholder() {
         let label = t!("cuemenu.choose_file");
-        let choose = outline("sound-choose-file", !rows.locked)
-            .accessibility_label(label.clone())
-            .on_click(replace)
-            .child(outline_content().child(label));
+        let choose = outline("sound-choose-file", !rows.locked).labelled(label).on_click(replace);
         let line = div()
             .flex()
             .items_center()
@@ -129,12 +123,7 @@ fn file_group(
                 .with_tip(Tip::new(sound.file.clone()))
                 .test_support(),
         )
-        .child(
-            outline("sound-replace", !rows.locked)
-                .accessibility_label(label.clone())
-                .on_click(replace)
-                .child(outline_content().child(label)),
-        );
+        .child(outline("sound-replace", !rows.locked).labelled(label).on_click(replace));
     let info = info.cloned().unwrap_or_default();
     let waveform =
         (!info.missing && !info.importing).then(|| waveform(cue, sound, &info, rows, store, window, cx));
@@ -364,10 +353,7 @@ fn vamp_rows(
             let rest: Vec<Vamp> =
                 vamps.iter().enumerate().filter(|(at, _)| *at != i).map(|(_, vamp)| *vamp).collect();
             let remove = ghost(ElementId::NamedInteger("vamp-remove".into(), i as u64), !rows.locked)
-                .size(space(7.0))
-                .flex_none()
-                .rounded(radius::MD)
-                .accessibility_label(t!("sound_main.vamp_remove", number = number))
+                .with_icon(Icon::X, 19.2, t!("sound_main.vamp_remove", number = number))
                 .on_click(move |_, window, cx| {
                     // What is typed in another vamp stays, also where it sorts them anew.
                     commit_typing(window, cx);
@@ -380,8 +366,7 @@ fn vamp_rows(
                         }
                     });
                     setter.set(remove, false, cx)
-                })
-                .child(div().flex().child(icon(Icon::X, px(19.2))));
+                });
             div()
                 .flex()
                 .items_center()
@@ -402,7 +387,7 @@ fn vamp_rows(
         .collect();
     let room = next_vamp(&vamps, sound.start, play_end).is_some();
     let setter = rows.setter.clone();
-    let add = small_button("vamp-add", t!("sound_main.add_vamp"), !rows.locked && room).on_click(
+    let add = outline("vamp-add", !rows.locked && room).small(t!("sound_main.add_vamp")).on_click(
         move |_, window, cx| {
             // After the last one as it is typed.
             commit_typing(window, cx);

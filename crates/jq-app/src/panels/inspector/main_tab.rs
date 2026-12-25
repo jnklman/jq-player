@@ -27,8 +27,7 @@ use super::tabs::{has_audio, plays_media};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::store::Store;
-use crate::theme::{StyleExt, radius, space, text};
-use crate::widgets::{outline, outline_content};
+use crate::widgets::outline;
 
 /// The tab's groups for the edited cues.
 pub fn main_tab(
@@ -132,12 +131,8 @@ fn group_fields(
     let label = t!("group_fields.edit", count = inner.cues.len());
     let store = store.clone();
     let edit_group = outline("edit-group", !rows.locked)
+        .small(label)
         .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_dialog(DialogKind::Group(id), cx)))
-        .accessibility_label(label.clone())
-        .min_h(space(7.0))
-        .px(space(2.5))
-        .rounded(radius::MD)
-        .font_weight(FontWeight::NORMAL)
-        .child(outline_content().text(text::XS).child(label));
+        .font_weight(FontWeight::NORMAL);
     group.row(FieldRow::new(t!("control_main.cues")).child(div().flex().child(edit_group)))
 }

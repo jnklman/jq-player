@@ -17,7 +17,7 @@ use crate::i18n::t;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
     Choice, DialogView, HoverBar, Tip, TipExt, dialog_body, dialog_box, dialog_description, dialog_footer,
-    dialog_header, hint, outline, outline_content, primary, select,
+    dialog_header, hint, outline, primary, select,
 };
 
 /// The dialog's width.
@@ -191,13 +191,12 @@ impl Render for ClashDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let for_all = (self.clashes.len() > 1).then(|| {
             let buttons = choices().into_iter().map(|(choice, label)| {
-                outline(SharedString::from(format!("clash-all-{choice:?}")), true)
-                    .accessibility_label(label.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                outline(SharedString::from(format!("clash-all-{choice:?}")), true).labelled(label).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         set_all(&mut this.choices, &this.clashes, choice);
                         cx.notify();
-                    }))
-                    .child(outline_content().child(label))
+                    }),
+                )
             });
             div()
                 .flex()
@@ -220,22 +219,15 @@ impl Render for ClashDialog {
         let footer = dialog_footer()
             .child(
                 outline("clash-cancel", true)
-                    .accessibility_label(t!("common.cancel"))
-                    .on_click(cx.listener(|this, _, window, cx| this.answer(None, window, cx)))
-                    .child(outline_content().child(t!("common.cancel"))),
+                    .labelled(t!("common.cancel"))
+                    .on_click(cx.listener(|this, _, window, cx| this.answer(None, window, cx))),
             )
-            .child(
-                primary("clash-apply")
-                    .track_focus(&self.accept)
-                    .min_h(space(8.0))
-                    .px(space(3.0))
-                    .accessibility_label(t!("common.apply"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let answer = answer_of(&this.choices, &this.clashes);
-                        this.answer(Some(answer), window, cx);
-                    }))
-                    .child(outline_content().child(t!("common.apply"))),
-            );
+            .child(primary("clash-apply").labelled(t!("common.apply")).track_focus(&self.accept).on_click(
+                cx.listener(|this, _, window, cx| {
+                    let answer = answer_of(&this.choices, &this.clashes);
+                    this.answer(Some(answer), window, cx);
+                }),
+            ));
         dialog_box("clash-dialog", WIDTH, window)
             .child(dialog_header(t!("clash.title")))
             .child(dialog_description(t!("clash.text", count = self.clashes.len())).pb_0())

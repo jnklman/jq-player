@@ -1,16 +1,16 @@
 //! The messages of a MIDI cue, each in a box of its kind and values, and "+ Message".
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, SharedString, Window, div, px};
+use gpui_kit::{App, ElementId, SharedString, Window, div};
 use jq_show::{CueKind, MidiMessage, MscCommand};
 
 use super::edit::patch;
-use super::rows::{FieldGroup, FieldRow, Rows, Setter, number_field, small_button, text_field};
+use super::rows::{FieldGroup, FieldRow, Rows, Setter, number_field, text_field};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::midi::{MidiKind, kind_of, midi_kinds, midi_message_of, msc_commands};
 use crate::theme::{color, radius, space};
-use crate::widgets::{NumberSpec, Tip, TipExt, commit_typing, field, ghost, icon, select};
+use crate::widgets::{NumberSpec, Tip, TipExt, commit_typing, field, ghost, outline, select};
 
 /// Changes the message `at` of the edited MIDI cue.
 fn set_message(setter: &Setter, at: usize, change: impl Fn(&mut MidiMessage) + 'static, cx: &mut App) {
@@ -43,7 +43,7 @@ pub fn midi_fields(
         messages.iter().enumerate().map(|(i, message)| message_box(i, message, rows, window, cx)).collect();
     let last = messages.last().cloned();
     let setter = rows.setter.clone();
-    let add = small_button("midi-add", t!("midi_fields.add"), !rows.locked).on_click(move |_, _, cx| {
+    let add = outline("midi-add", !rows.locked).small(t!("midi_fields.add")).on_click(move |_, _, cx| {
         let added = midi_message_of(MidiKind::ProgramChange, last.as_ref());
         setter.set(
             patch(move |cue| {
@@ -361,10 +361,5 @@ fn msc_text(
 
 /// The ghost × that removes message `at`, 28 px.
 pub fn remove_button(id: impl Into<ElementId>, at: usize, locked: bool) -> crate::widgets::Button {
-    ghost(id, !locked)
-        .size(space(7.0))
-        .flex_none()
-        .rounded(radius::MD)
-        .accessibility_label(t!("midi_fields.remove", number = at + 1))
-        .child(icon(Icon::X, px(16.0 * 1.2)))
+    ghost(id, !locked).with_icon(Icon::X, 19.2, t!("midi_fields.remove", number = at + 1))
 }

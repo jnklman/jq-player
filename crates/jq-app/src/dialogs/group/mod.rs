@@ -783,13 +783,11 @@ impl GroupDialog {
             .on_click(cx.listener(|this, _, _, cx| this.shift(1, cx)))
             .child(outline_content().child(icon(Icon::CaretDown, px(16.0))));
         let duplicate = outline("group-duplicate", picked)
-            .accessibility_label(t!("group.duplicate"))
-            .on_click(cx.listener(|this, _, window, cx| this.duplicate(window, cx)))
-            .child(outline_content().child(t!("group.duplicate")));
+            .labelled(t!("group.duplicate"))
+            .on_click(cx.listener(|this, _, window, cx| this.duplicate(window, cx)));
         let delete = destructive("group-delete", picked)
-            .accessibility_label(t!("common.delete"))
-            .on_click(cx.listener(|this, _, _, cx| this.remove(false, cx)))
-            .child(outline_content().child(t!("common.delete")));
+            .labelled(t!("common.delete"))
+            .on_click(cx.listener(|this, _, _, cx| this.remove(false, cx)));
         div().flex().gap(space(1.5)).child(up).child(down).child(duplicate).child(delete)
     }
 
@@ -1015,11 +1013,8 @@ impl Render for GroupDialog {
             .child(
                 dialog_footer().child(
                     primary("group-done")
-                        .min_h(space(8.0))
-                        .px(space(3.0))
-                        .accessibility_label(t!("common.done"))
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx)))
-                        .child(outline_content().child(t!("common.done"))),
+                        .labelled(t!("common.done"))
+                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
                 ),
             )
             .test_support()

@@ -389,15 +389,14 @@ impl Render for ShowMenu {
         let level_limits = self.fields.limits(lock("limits-lock", None), window);
 
         let ids: Vec<_> = show.roots().map(|cue| cue.id).collect();
-        let normalization =
-            self.fields.normalization(&settings, locked, lock("normalization-lock", None), window, cx).child(
-                outline("normalize-all", !locked)
-                    .accessibility_label(t!("showmenu.normalize_all"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit(EditOp::Normalize { ids: ids.clone() }, cx);
-                    }))
-                    .child(outline_content().child(t!("showmenu.normalize_all"))),
-            );
+        let normalization = self
+            .fields
+            .normalization(&settings, locked, lock("normalization-lock", None), window, cx)
+            .child(outline("normalize-all", !locked).labelled(t!("showmenu.normalize_all")).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.edit(EditOp::Normalize { ids: ids.clone() }, cx);
+                }),
+            ));
 
         let clean = div().border_t_1().border_color(rgb(color::LINE)).pt(space(2.0)).child(
             div().flex().flex_col().mx(space(-2.0)).child(

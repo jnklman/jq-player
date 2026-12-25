@@ -13,10 +13,7 @@ use jq_backend::session::EditOp;
 use super::question::{Unsaved, ask_unsaved};
 use crate::i18n::t;
 use crate::store::Store;
-use crate::theme::space;
-use crate::widgets::{
-    DialogHost, Tip, TipExt, commit_typing_in_place, dialog_footer, outline, outline_content, primary,
-};
+use crate::widgets::{DialogHost, Tip, TipExt, commit_typing_in_place, dialog_footer, outline, primary};
 
 /// The state of a dialog's draft.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -140,12 +137,9 @@ pub fn edit_footer_status<V: 'static>(
 ) -> Div {
     let enabled = draft.can_apply();
     let apply = primary("dialog-apply")
-        .min_h(space(8.0))
-        .px(space(3.0))
-        .accessibility_label(label.clone())
+        .labelled(label)
         .disabled(!enabled)
-        .on_click(cx.listener(move |_, _, window, cx| after_typing(window, cx, apply)))
-        .child(outline_content().child(label));
+        .on_click(cx.listener(move |_, _, window, cx| after_typing(window, cx, apply)));
     // The tooltip explains the disabled button, so it sits on a wrapper.
     let apply = div()
         .id("dialog-apply-wrap")
@@ -157,9 +151,8 @@ pub fn edit_footer_status<V: 'static>(
         .children(status.map(|status| div().mr_auto().flex().items_center().child(status)))
         .child(
             outline("dialog-cancel", true)
-                .accessibility_label(cancel_label.clone())
-                .on_click(cx.listener(move |this, _, window, cx| cancel(this, window, cx)))
-                .child(outline_content().child(cancel_label)),
+                .labelled(cancel_label)
+                .on_click(cx.listener(move |this, _, window, cx| cancel(this, window, cx))),
         )
         .child(apply)
 }

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, TestSupportExt, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, TestSupportExt, Window, div};
 use jq_backend::backend::Request;
 use jq_backend::session::LearnTarget;
 use jq_show::{
@@ -14,7 +14,7 @@ use jq_show::{
 
 use super::edit::{CueEdit, patch};
 use super::effect::exit_loop_fields;
-use super::rows::{FieldGroup, FieldRow, Rows, own_mark, small_button, switch_row};
+use super::rows::{FieldGroup, FieldRow, Rows, own_mark, switch_row};
 use super::tabs::plays_media;
 use crate::assets::Icon;
 use crate::board::action_name;
@@ -22,10 +22,10 @@ use crate::cue::{cue_label, second_trigger_label};
 use crate::i18n::t;
 use crate::panels::board::page_name;
 use crate::store::Store;
-use crate::theme::{StyleExt, radius, space, text};
+use crate::theme::{StyleExt, space, text};
 use crate::widgets::{
-    Choice, KeyCapture, Tip, TipExt, ghost, hint, icon, learning_note, midi_label, outline_content,
-    select_or, table_caption,
+    Choice, KeyCapture, Tip, TipExt, ghost, hint, learning_note, midi_label, outline, select_or,
+    table_caption,
 };
 
 /// The second triggers in the order the select offers them, an exit with its defaults.
@@ -255,11 +255,7 @@ fn midi_cell(keys: &Keys, store: &Entity<Store>, cx: &App) -> AnyElement {
         let store = store.clone();
         let cancel_label: SharedString = t!("common.cancel").into();
         let cancel = ghost("midi-learn-cancel", enabled)
-            .min_h(space(7.0))
-            .px(space(2.5))
-            .rounded(radius::MD)
-            .accessibility_label(cancel_label.clone())
-            .child(outline_content().text(text::XS).child(cancel_label))
+            .small(cancel_label)
             .on_click(move |_, _, cx| midi_learn(&store, None, cx));
         return cell.child(press).child(cancel).into_any_element();
     }
@@ -268,16 +264,13 @@ fn midi_cell(keys: &Keys, store: &Entity<Store>, cx: &App) -> AnyElement {
         let forget = keys.forget_midi.clone();
         // A 24 px ghost icon button.
         let remove = ghost("midi-trigger-remove", enabled)
-            .size(space(6.0))
-            .flex_none()
-            .rounded(radius::MD)
-            .accessibility_label(t!("trigger.remove_midi"))
-            .child(icon(Icon::X, px(14.0 * 1.2)))
+            .with_small_icon(Icon::X, t!("trigger.remove_midi"))
             .on_click(move |_, _, cx| forget(cx));
         return cell.child(shown).child(remove).into_any_element();
     }
     let store = store.clone();
-    let learn = small_button("midi-learn", t!("trigger.learn"), enabled && port)
+    let learn = outline("midi-learn", enabled && port)
+        .small(t!("trigger.learn"))
         .on_click(move |_, _, cx| midi_learn(&store, Some(target), cx));
     let wrap = div().id("midi-learn-wrap").flex().child(learn);
     let wrap = if port { wrap } else { wrap.with_tip(Tip::new(t!("trigger.no_midi_input"))) };

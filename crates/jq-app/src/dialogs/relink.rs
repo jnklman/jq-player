@@ -17,8 +17,7 @@ use crate::media::{self, MissingFile, missing_files};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, closing_header, dialog_body, dialog_box, dialog_footer, icon, outline,
-    outline_content, primary,
+    DialogView, HoverBar, closing_header, dialog_body, dialog_box, dialog_footer, icon, outline, primary,
 };
 
 /// The dialog's width.
@@ -141,10 +140,9 @@ impl RelinkDialog {
             )
             .child(
                 outline(("relink-choose", i), can_relink && self.busy.is_none())
+                    .labelled_with(icon(Icon::Link, px(16.0)), label)
                     .flex_none()
-                    .accessibility_label(label.clone())
-                    .on_click(cx.listener(move |this, _, window, cx| this.choose(path.clone(), window, cx)))
-                    .child(outline_content().child(icon(Icon::Link, px(16.0))).child(label)),
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose(path.clone(), window, cx))),
             )
             .test_support()
     }
@@ -201,11 +199,8 @@ impl Render for RelinkDialog {
             .child(
                 dialog_footer().child(
                     primary("relink-done")
-                        .min_h(space(8.0))
-                        .px(space(3.0))
-                        .accessibility_label(t!("common.close"))
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx)))
-                        .child(outline_content().child(t!("common.close"))),
+                        .labelled(t!("common.close"))
+                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
                 ),
             )
             .test_support()

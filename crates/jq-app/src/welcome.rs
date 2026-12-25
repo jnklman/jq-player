@@ -21,8 +21,8 @@ use crate::shows;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    Look, Tip, TipExt, baseline, button, ghost, icon, ledge_button, link, native_scrollbar, primary,
-    scroll_scope, smooth_wheel, tracked,
+    Look, Tip, TipExt, baseline, button, ghost, ledge_button, link, native_scrollbar, primary, scroll_scope,
+    smooth_wheel, tracked,
 };
 
 /// The panel's width.
@@ -193,14 +193,10 @@ impl Welcome {
                             ),
                     );
                 let remove = ghost(("welcome-forget", at), true)
-                    .accessibility_label(remove_label)
-                    .flex_none()
-                    .size(space(7.0))
-                    .rounded(radius::MD)
+                    .with_icon(Icon::X, 14.0, remove_label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.store.update(cx, |store, cx| store.forget_show(&remove_path, cx))
                     }))
-                    .child(div().flex().child(icon(Icon::X, px(14.0))))
                     .with_tip(Tip::new(t!("recent.remove")));
                 div()
                     .flex()

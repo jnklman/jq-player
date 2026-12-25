@@ -27,14 +27,15 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::component::{ActiveTheme, Colorize, Disableable, GlobalState, Selectable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, App, ClickEvent, Corners, Edges, ElementId, FocusHandle, Hsla, Interactivity,
-    MouseButton, Pixels, Refineable, Role, SharedString, StyleRefinement, TestSupportExt, Window, accesskit,
-    div, relative, rgb,
+    AbsoluteLength, AnyElement, App, ClickEvent, Corners, Div, Edges, ElementId, FocusHandle, Hsla,
+    Interactivity, MouseButton, Pixels, Refineable, Role, SharedString, StyleRefinement, TestSupportExt,
+    Window, accesskit, div, px, relative, rgb,
 };
 
 use super::controls::{focus_visible, ring_corners, ring_frame};
-use super::{layered, reveal_focus, ring};
-use crate::theme::DISABLED;
+use super::{icon, layered, outline_content, reveal_focus, ring};
+use crate::assets::Icon;
+use crate::theme::{DISABLED, StyleExt, radius, space, text};
 
 type HoverHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -188,6 +189,50 @@ impl Button {
     pub fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.base = self.base.tab_stop(tab_stop);
         self
+    }
+
+    /// A button of ordinary size that says `label`, which is its accessible name too: at least `space(8)` high with
+    /// `space(3)` padding, 13 px text.
+    pub fn labelled(self, label: impl Into<SharedString>) -> Self {
+        self.labelled_content(label.into(), |label| outline_content().child(label))
+    }
+
+    /// A [`Button::labelled`] button with `glyph` before its text.
+    pub fn labelled_with(self, glyph: impl IntoElement, label: impl Into<SharedString>) -> Self {
+        self.labelled_content(label.into(), |label| outline_content().child(glyph).child(label))
+    }
+
+    fn labelled_content(self, label: SharedString, content: impl FnOnce(SharedString) -> Div) -> Self {
+        self.min_h(space(8.0)).px(space(3.0)).accessibility_label(label.clone()).child(content(label))
+    }
+
+    /// The small button that says `label`, which is its accessible name too: at least `space(7)` high with `space(2.5)`
+    /// padding, `text::XS`.
+    pub fn small(self, label: impl Into<SharedString>) -> Self {
+        let label = label.into();
+        self.min_h(space(7.0))
+            .px(space(2.5))
+            .rounded(radius::MD)
+            .accessibility_label(label.clone())
+            .child(outline_content().text(text::XS).child(label))
+    }
+
+    /// The square button of 28 px with only `glyph`, `size` px large, named `label`.
+    pub fn with_icon(self, glyph: Icon, size: f32, label: impl Into<SharedString>) -> Self {
+        self.square(space(7.0), glyph, size, label.into())
+    }
+
+    /// The square button of 24 px with only `glyph`, 1.2 em of `text::SM`, named `label`.
+    pub fn with_small_icon(self, glyph: Icon, label: impl Into<SharedString>) -> Self {
+        self.square(space(6.0), glyph, 14.0 * 1.2, label.into())
+    }
+
+    fn square(self, side: Pixels, glyph: Icon, size: f32, label: SharedString) -> Self {
+        self.size(side)
+            .flex_none()
+            .rounded(radius::MD)
+            .accessibility_label(label)
+            .child(div().flex().child(icon(glyph, px(size))))
     }
 }
 

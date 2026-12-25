@@ -13,10 +13,9 @@ use jq_backend::backend::Request;
 
 use crate::i18n::t;
 use crate::store::Store;
-use crate::theme::space;
 use crate::widgets::{
     DIALOG_WIDTH, DialogView, destructive, dialog_box, dialog_description, dialog_footer, dialog_header,
-    outline_content, primary,
+    primary,
 };
 
 pub struct RecoveryDialog {
@@ -111,20 +110,16 @@ impl Render for RecoveryDialog {
                 dialog_footer()
                     .child(
                         destructive("recovery-discard", enabled)
+                            .labelled(t!("unsaved.discard"))
                             .track_focus(&self.discard)
-                            .accessibility_label(t!("unsaved.discard"))
-                            .on_click(cx.listener(|this, _, _, cx| this.decide(false, cx)))
-                            .child(outline_content().child(t!("unsaved.discard"))),
+                            .on_click(cx.listener(|this, _, _, cx| this.decide(false, cx))),
                     )
                     .child(
                         primary("recovery-restore")
-                            .min_h(space(8.0))
-                            .px(space(3.0))
+                            .labelled(t!("recovery.restore"))
                             .disabled(!enabled)
                             .track_focus(&self.restore)
-                            .accessibility_label(t!("recovery.restore"))
-                            .on_click(cx.listener(|this, _, _, cx| this.decide(true, cx)))
-                            .child(outline_content().child(t!("recovery.restore"))),
+                            .on_click(cx.listener(|this, _, _, cx| this.decide(true, cx))),
                     ),
             )
             .test_support()

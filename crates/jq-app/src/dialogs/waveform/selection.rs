@@ -16,7 +16,7 @@ use crate::theme::{color, space};
 use crate::waveform::parts::{self as part_edit, bounds, sound_of};
 use crate::waveform::selection::Selection;
 use crate::waveform::{Edge, Times};
-use crate::widgets::{NumberField, NumberSpec, Tip, TipExt, hint, outline, outline_content};
+use crate::widgets::{NumberField, NumberSpec, Tip, TipExt, hint, outline};
 
 /// Widths of the fields (px), for all of a part to fit in a row: a time, one in the file, one with a "Here" button, a small number, a fade's milliseconds.
 const TIME: f32 = 112.0;
@@ -420,6 +420,7 @@ impl WaveformDialog {
         };
         div().id((id, 0usize)).flex().flex_none().with_tip(Tip::new(tip)).child(
             outline(id, !locked && self.here(cx).is_some())
+                .labelled(t!("wave.here"))
                 .px(space(2.0))
                 .accessibility_label(label)
                 .on_click(Self::on_press(
@@ -429,8 +430,7 @@ impl WaveformDialog {
                         }
                     },
                     cx,
-                ))
-                .child(outline_content().child(t!("wave.here"))),
+                )),
         )
     }
 

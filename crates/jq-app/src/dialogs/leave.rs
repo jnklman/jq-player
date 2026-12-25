@@ -17,8 +17,7 @@ use crate::shows::{LeaveKind, Leaving, Proceed};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    DialogView, destructive, dialog_box, dialog_footer, dialog_header, fit_buttons, outline, outline_content,
-    primary,
+    DialogView, destructive, dialog_box, dialog_footer, dialog_header, fit_buttons, outline, primary,
 };
 
 pub struct LeaveDialog {
@@ -144,25 +143,17 @@ impl Render for LeaveDialog {
         let enabled = !self.busy;
         let cancel_label = t!("common.cancel");
         let cancel_button = outline("leave-cancel", enabled)
+            .labelled(cancel_label.clone())
             .track_focus(&self.cancel)
-            .accessibility_label(cancel_label.clone())
-            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
-            .child(outline_content().child(cancel_label.clone()));
+            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
         let choices = self.choices();
         let labels = [(cancel_label.as_str(), false)].into_iter();
         let width =
             fit_buttons(labels.chain(choices.iter().map(|(label, _, main)| (label.as_str(), *main))), window);
         let choices = choices.into_iter().enumerate().map(|(i, (label, save, main))| {
             let id = ("leave-choice", i);
-            let button = if main {
-                primary(id).min_h(space(8.0)).px(space(3.0)).disabled(!enabled)
-            } else {
-                destructive(id, enabled)
-            };
-            button
-                .accessibility_label(label.clone())
-                .on_click(cx.listener(move |this, _, _, cx| this.leave(save, cx)))
-                .child(outline_content().child(label))
+            let button = if main { primary(id).disabled(!enabled) } else { destructive(id, enabled) };
+            button.labelled(label).on_click(cx.listener(move |this, _, _, cx| this.leave(save, cx)))
         });
         // The reasons, one per line, 13 px in `fg_2`.
         let reasons = div()
