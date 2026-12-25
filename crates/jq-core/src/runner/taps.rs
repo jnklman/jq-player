@@ -68,6 +68,8 @@ impl Runner {
         let mut tapped = std::mem::take(&mut self.taps.tapped);
         tapped.retain(|tap| {
             let stays = places.iter().any(|(of, (place, _))| (of, place) == (&tap.of, &tap.place));
+            // (Whoever looked away and back again between two ticks has let go of the reader.)
+            let stays = stays && tap.handle.is_read();
             tap.handle.is_open() && (stays || self.untap(tap.place).is_err())
         });
         for (of, (place, kind)) in places {

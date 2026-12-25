@@ -26,13 +26,22 @@ pub(crate) struct Tap {
     _open: Arc<()>,
 }
 
-/// Tells whether a tap is still somewhere in the engine.
+/// Tells what has become of the two ends of a tap.
 #[derive(Clone, Debug)]
-pub struct TapHandle(Weak<()>);
+pub struct TapHandle {
+    tap: Weak<()>,
+    reader: Weak<()>,
+}
 
 impl TapHandle {
+    /// The tap is still somewhere in the engine.
     pub fn is_open(&self) -> bool {
-        self.0.strong_count() > 0
+        self.tap.strong_count() > 0
+    }
+
+    /// Its reader is still there.
+    pub fn is_read(&self) -> bool {
+        self.reader.strong_count() > 0
     }
 }
 
@@ -52,6 +61,8 @@ pub struct TapReader {
     frames: Consumer<TapFrame>,
     sample_rate: u32,
     handle: TapHandle,
+    /// For [`TapHandle`]; freed with the reader.
+    _reads: Arc<()>,
 }
 
 impl TapReader {
@@ -83,9 +94,10 @@ impl TapReader {
 /// A tap with room for half a second.
 pub(crate) fn tap(sample_rate: u32) -> (Box<Tap>, TapReader) {
     let (writer, frames) = RingBuffer::new((sample_rate / 2).max(1) as usize);
-    let open = Arc::new(());
-    let handle = TapHandle(Arc::downgrade(&open));
-    (Box::new(Tap { frames: writer, _open: open }), TapReader { frames, sample_rate, handle })
+    let (open, reads) = (Arc::new(()), Arc::new(()));
+    let handle = TapHandle { tap: Arc::downgrade(&open), reader: Arc::downgrade(&reads) };
+    let reader = TapReader { frames, sample_rate, handle, _reads: reads };
+    (Box::new(Tap { frames: writer, _open: open }), reader)
 }
 
 impl Tap {

@@ -73,6 +73,22 @@ fn a_watched_effect_is_tapped_while_it_is_heard() {
     assert!(rig.runner.take_taps().is_empty());
 }
 
+/// Looked away from and back at between two ticks, the reader is gone but not what is watched: there is another tap.
+#[test]
+fn a_reader_let_go_of_is_replaced() {
+    let mut rig = Rig::new(vec![cue("1", limiting())]);
+    let one = first(&rig, "1");
+    rig.runner.watch_effects(&[one]);
+    rig.act(Action::Go);
+    rig.run(50);
+    drop(tap(&mut rig).reader);
+    rig.run(50);
+    let mut again = tap(&mut rig).reader;
+    assert!(!read(&mut again).is_empty());
+    rig.run(50);
+    assert!(rig.runner.take_taps().is_empty(), "once");
+}
+
 /// Taken out and put back, switched off, among others: it is tapped as long as it is there.
 #[test]
 fn a_tap_follows_the_edits_of_its_chain() {
