@@ -1,6 +1,8 @@
 //! What the runner is told to do: an [`Action`] of a key, a button or a MIDI control, a [`Control`] with values.
 
-use jq_show::{BoardAction, BoardButton, ButtonContent, CueId, PageId, PositionTo, StopwatchAction};
+use jq_show::{
+    BoardAction, BoardButton, ButtonContent, CueId, EffectId, PageId, PositionTo, StopwatchAction,
+};
 use serde::Serialize;
 
 /// What needs no value but a cue, a page or a time: the same for keys, MIDI, OSC, commands, buttons and the web remote.
@@ -207,7 +209,13 @@ pub enum Control {
         bus: String,
         muted: Option<bool>,
     },
-    /// A bus (by its id), or all, back to the saved level and unmuted.
+    /// Switches an effect of a bus (by its id) off or on, live only, over the saved switch; `None` toggles.
+    BusEffectOff {
+        bus: String,
+        effect: EffectId,
+        off: Option<bool>,
+    },
+    /// A bus (by its id), or all, back to the saved level and effects, and unmuted.
     BusReset {
         bus: Option<String>,
     },

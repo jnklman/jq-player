@@ -1,5 +1,5 @@
-//! The show's busses in the engine: which of its slots each has, and what the engine was told of them (fader, mute and
-//! the matrix onto the device's channels).
+//! The show's busses in the engine: which of its slots each has, and what the engine was told of them (fader, mute,
+//! effects and the matrix onto the device's channels).
 //!
 //! [`Slots::sync`] compares what the engine was told with what the show and the settings say and sends only what
 //! differs, so it can be called whenever anything may have changed. What the engine's queue had no room for still
@@ -15,11 +15,12 @@
 use std::time::{Duration, Instant};
 
 use jq_engine::{
-    Controller, Crosspoint, Curve, EngineError, MAX_BUSSES, Matrix, PARAM_SMOOTHING, Ramp, Sends, Side,
-    db_to_gain,
+    Controller, Crosspoint, Curve, EffectParams, EffectTarget, EngineError, MAX_BUSSES, Matrix,
+    PARAM_SMOOTHING, Ramp, Sends, Side, db_to_gain,
 };
 use jq_show::{Bus, BusSend, SILENCE_DB, Show};
 
+use crate::effects;
 use crate::faders::{Faders, Move};
 use crate::osc::same_name;
 use crate::runner::time_of;
@@ -77,6 +78,8 @@ struct Slot {
     leads_in: Option<Instant>,
     /// Whether the engine was told to mute it.
     muted: bool,
+    /// Its effects as the engine was told.
+    effects: Vec<EffectParams>,
     /// The engine's last report of it was of a signal.
     sounds: bool,
     /// The next report still has the sound of the bus before in it.
@@ -208,6 +211,20 @@ impl Slot {
         Ok(())
     }
 
+    /// Gives this slot (`index`) these effects.
+    fn set_effects(
+        &mut self,
+        engine: &mut Controller,
+        index: usize,
+        effects: Vec<EffectParams>,
+    ) -> Result<(), EngineError> {
+        if self.effects != effects {
+            engine.set_effects(EffectTarget::Bus(index), &effects)?;
+            self.effects = effects;
+        }
+        Ok(())
+    }
+
     /// It has come to where its fade starts, which is to be sent.
     fn led_in(&self, now: Instant) -> bool {
         self.leads_in.is_some_and(|since| now.saturating_duration_since(since) >= PARAM_SMOOTHING)
@@ -241,6 +258,7 @@ impl Slots {
             frozen: false,
             leads_in: None,
             muted: false,
+            effects: Vec::new(),
             sounds: false,
             stale: false,
         };
@@ -395,6 +413,12 @@ impl Slots {
         let limits = show.level_limits.of_busses();
         let max = db_to_gain(limits.max_db as f32);
         let mut result = Ok(());
+        // Nothing of the bus before rings where the next one plays.
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            if matches!(slot.used, Use::Clearing | Use::Free) {
+                result = result.and(slot.set_effects(engine, i, Vec::new()));
+            }
+        }
         for (id, saved) in busses {
             let (slot, fresh) = match self.slot_of(id) {
                 Some(slot) => (slot, false),
@@ -418,6 +442,8 @@ impl Slots {
                     Err(e) => result = result.and(Err(e)),
                 }
             }
+            let effects = show.bus(id).map_or_else(Vec::new, |bus| chain(bus, faders));
+            result = result.and(told.set_effects(engine, slot, effects));
         }
         self.behind = result.is_err();
 
@@ -441,6 +467,15 @@ impl Slots {
         }
         result
     }
+}
+
+/// The effects of a bus as they are heard now.
+fn chain(bus: &Bus, faders: &Faders) -> Vec<EffectParams> {
+    let mut chain = effects::params(&bus.effects);
+    for (params, effect) in chain.iter_mut().zip(&bus.effects) {
+        params.on = !faders.is_effect_off(&bus.id, effect);
+    }
+    chain
 }
 
 /// `route` at the level it is heard at; the engine plays none louder than +24 dB.

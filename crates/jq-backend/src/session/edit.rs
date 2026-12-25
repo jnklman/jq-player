@@ -659,7 +659,9 @@ impl Session {
                 let mut effects = bus.effects.clone();
                 let own = effects.iter_mut().find(|own| own.id == effect);
                 own.ok_or(AppError::EffectNotFound)?.off = off;
-                return self.set_bus_effects(&id, effects);
+                self.set_bus_effects(&id, effects)?;
+                self.runner.follow_saved_effect(&id, effect);
+                return Ok(());
             }
             EditOp::AddPlaylist { paths, index, import, group } => {
                 let files = self.store_all(&paths, &import, notices)?;

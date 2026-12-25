@@ -142,7 +142,13 @@ mod tests {
             sent
         };
         assert!(sent(&state));
-        let bus = jq_core::BusState { id: "main".into(), level_db: -3.0, muted: true, differs: true };
+        let bus = jq_core::BusState {
+            id: "main".into(),
+            level_db: -3.0,
+            muted: true,
+            differs: true,
+            ..Default::default()
+        };
         state.run.busses.push(bus);
         assert!(!sent(&state));
         state.run.go_rejected = 1;

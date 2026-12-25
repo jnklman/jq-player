@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use jq_engine::{Curve, Held, PARAM_SMOOTHING, VoiceId, db_to_gain};
-use jq_show::{BusSend, CueId, FadeCurve, SILENCE_DB, VolumeAction, VolumeCue};
+use jq_show::{BusSend, CueId, EffectId, FadeCurve, SILENCE_DB, VolumeAction, VolumeCue};
 
 use super::active::{BusMove, FadeLeft, Fading, Way, find_voice};
 use super::{Runner, curve_from, secs, time_of};
@@ -229,6 +229,14 @@ impl Runner {
     /// The saved level of a bus was set, if only to what it was: it takes the place of a live one.
     pub fn follow_saved_level(&mut self, bus: &str) {
         self.faders.set_level(bus, None, None);
+    }
+
+    /// The saved switch of an effect of a bus was set, if only to what it was: it takes the place of a live one.
+    pub fn follow_saved_effect(&mut self, bus: &str, effect: EffectId) {
+        let effects = self.show.bus(bus).map_or(&[][..], |bus| &bus.effects);
+        if let Some(effect) = effects.iter().find(|own| own.id == effect) {
+            self.faders.switch_effect(bus, effect, None);
+        }
     }
 
     /// Whether [`Runner::take_meters`] has something new.

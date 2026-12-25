@@ -300,6 +300,16 @@ fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
     assert_eq!(is_off(&session), [false, true]);
     edit(&mut session, EditOp::Undo).unwrap();
     assert_eq!(is_off(&session), [false, false]);
+    // It takes the place of a live switch, also if that changes nothing saved.
+    let live = |session: &mut Session| {
+        let state = session.runner.state(Instant::now()).busses[0].effects[1].clone();
+        (state.off, state.differs)
+    };
+    let off = jq_core::Control::BusEffectOff { bus: main(), effect: made[1].id, off: Some(true) };
+    session.runner.control(off, Instant::now());
+    assert_eq!((live(&mut session), is_off(&session)), ((true, true), vec![false, false]));
+    edit(&mut session, switch("main", made[1].id, false)).unwrap();
+    assert_eq!(live(&mut session), (false, false));
 
     // What cannot be is brought into what can, also with the list of busses.
     let same = vec![Effect { id: made[0].id, ..made[1].clone() }; jq_show::MAX_EFFECTS + 1];

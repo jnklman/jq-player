@@ -51,8 +51,8 @@ use playlist::item_offset_pan;
 use preview::Preview;
 pub use preview::{NoPreview, PreviewSound};
 pub use state::{
-    ActiveState, BusState, FadeOut, FadingState, FollowState, GapState, ItemState, LiveState, LoopGapState,
-    PassState, PreviewState, RepeatState, State, StopwatchState, TailState, WaitingState,
+    ActiveState, BusEffectState, BusState, FadeOut, FadingState, FollowState, GapState, ItemState, LiveState,
+    LoopGapState, PassState, PreviewState, RepeatState, State, StopwatchState, TailState, WaitingState,
 };
 use state::{carried_on, reported_at};
 use targets::JUMP_CROSSFADE;
@@ -494,7 +494,7 @@ impl Runner {
     /// panic, the orders drawn for shuffled playlists to come and the files
     /// being imported. Only while idle: running cues are not handed over, but for those that fade a bus.
     /// The busses `next` has set up itself, from the show and the settings; if it is the same show they get their live
-    /// levels and mutes, and a running fade goes on for the time it had left, with its cue (or stands, paused with
+    /// levels, mutes and switched effects, and a running fade goes on for the time it had left, with its cue (or stands, paused with
     /// it). Meters still up go to 0. The inputs have new routes ([`Runner::input_routes`]), as `next` has another engine;
     /// what is known of their devices goes on.
     pub fn carry_over(&mut self, next: &mut Runner) {
@@ -905,7 +905,13 @@ impl Runner {
     /// the next [`Runner::tick`], or before anything else is done, so of many moves in a row it only gets the last.
     pub fn control(&mut self, control: Control, now: Instant) {
         self.now = now;
-        if !matches!(control, Control::BusLevel { .. } | Control::BusMute { .. } | Control::BusReset { .. }) {
+        if !matches!(
+            control,
+            Control::BusLevel { .. }
+                | Control::BusMute { .. }
+                | Control::BusEffectOff { .. }
+                | Control::BusReset { .. }
+        ) {
             self.flush_busses();
         }
         match control {
@@ -915,6 +921,13 @@ impl Runner {
                 if self.show.bus(&bus).is_some() {
                     let muted = muted.unwrap_or_else(|| !self.faders.get(&bus).muted);
                     self.faders.set_muted(&bus, muted);
+                }
+            }
+            Control::BusEffectOff { bus, effect, off } => {
+                let effects = self.show.bus(&bus).map_or(&[][..], |bus| &bus.effects);
+                if let Some(effect) = effects.iter().find(|own| own.id == effect) {
+                    let off = off.unwrap_or_else(|| !self.faders.is_effect_off(&bus, effect));
+                    self.faders.switch_effect(&bus, effect, Some(off));
                 }
             }
             Control::BusReset { bus } => self.faders.reset(bus.as_deref()),

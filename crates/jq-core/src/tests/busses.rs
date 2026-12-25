@@ -6,6 +6,7 @@ use jq_engine::{END_BLEND, VoiceOut, VoiceParams, db_to_gain};
 
 use super::*;
 
+mod effects;
 mod fades;
 mod live;
 mod loads;

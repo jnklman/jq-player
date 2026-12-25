@@ -120,7 +120,13 @@ impl Rig {
         self.store.update(cx, |store, cx| {
             store.state.busses = busses
                 .iter()
-                .map(|&(id, level_db, muted, differs)| BusState { id: id.into(), level_db, muted, differs })
+                .map(|&(id, level_db, muted, differs)| BusState {
+                    id: id.into(),
+                    level_db,
+                    muted,
+                    differs,
+                    ..BusState::default()
+                })
                 .collect();
             cx.notify();
         });

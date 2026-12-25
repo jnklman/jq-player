@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use jq_engine::gain_to_db;
-use jq_show::{BusSend, CueId, CueKind, PageId, Repeat, SILENCE_DB, Show};
+use jq_show::{BusSend, CueId, CueKind, EffectId, PageId, Repeat, SILENCE_DB, Show};
 use serde::Serialize;
 
 use super::active::{Active, GroupFollow, Item, Timer, TimerKind};
@@ -72,6 +72,17 @@ pub struct BusState {
     pub level_db: f64,
     pub muted: bool,
     /// That is not the saved level, or a fade is under way.
+    pub differs: bool,
+    /// Its effects, in their order.
+    pub effects: Vec<BusEffectState>,
+}
+
+/// An effect of a bus as it is heard now.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BusEffectState {
+    pub id: EffectId,
+    pub off: bool,
+    /// It was switched live, over what is saved.
     pub differs: bool,
 }
 
@@ -286,6 +297,12 @@ impl Runner {
                 level_db: fade.map_or(level, |(gain, _)| f64::from(gain_to_db(gain)).max(SILENCE_DB)),
                 muted: fader.muted,
                 differs: fade.is_some() || level != limits.level(bus.level_db, 0.0).unwrap_or(SILENCE_DB),
+                effects: (bus.effects.iter())
+                    .map(|effect| {
+                        let off = self.faders.is_effect_off(&bus.id, effect);
+                        BusEffectState { id: effect.id, off, differs: off != effect.off }
+                    })
+                    .collect(),
             }
         };
         self.show.busses.iter().map(state).collect()

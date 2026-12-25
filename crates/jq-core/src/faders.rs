@@ -1,12 +1,12 @@
-//! What the operator and the show do to the busses' faders while it runs: a level over the saved one, and mutes. It is
-//! never saved. How the engine gets there is up to [`crate::busses::Slots`]: here is only what is wanted, so however
+//! What the operator and the show do to the busses while it runs: a level over the saved one, mutes, and effects switched
+//! on or off. It is never saved. How the engine gets there is up to [`crate::busses::Slots`]: here is only what is wanted, so however
 //! often a fader moves between two ticks, the engine is told once, of the last move.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use jq_engine::{Curve, Ramp, db_to_gain, gain_to_db};
-use jq_show::{LevelLimits, SILENCE_DB, Show};
+use jq_show::{Effect, EffectId, LevelLimits, SILENCE_DB, Show};
 
 /// A level a fader is sent to: in dB, or that much above (below) the one it stands at or is going to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +76,8 @@ impl Fader {
 #[derive(Default)]
 pub(crate) struct Faders {
     busses: HashMap<String, Fader>,
+    /// The effects switched live, by bus: whether each is off, in place of what is saved.
+    switched: HashMap<(String, EffectId), bool>,
     last_move: u64,
     /// Something is to be told to the engine.
     pub(crate) changed: bool,
@@ -129,12 +131,28 @@ impl Faders {
         self.changed = true;
     }
 
-    /// The saved level, unmuted: of one bus, or of all.
+    /// Whether an effect of a bus is off now.
+    pub(crate) fn is_effect_off(&self, bus: &str, effect: &Effect) -> bool {
+        self.switched.get(&(bus.to_owned(), effect.id)).copied().unwrap_or(effect.off)
+    }
+
+    /// Switches an effect of a bus off or on; back to the saved state, `None` or the same, nothing lies over that.
+    pub(crate) fn switch_effect(&mut self, bus: &str, effect: &Effect, off: Option<bool>) {
+        let key = (bus.to_owned(), effect.id);
+        match off.filter(|off| *off != effect.off) {
+            Some(off) => self.switched.insert(key, off),
+            None => self.switched.remove(&key),
+        };
+        self.changed = true;
+    }
+
+    /// The saved level and effects, unmuted: of one bus, or of all.
     pub(crate) fn reset(&mut self, bus: Option<&str>) {
         let last = self.next_move(Move::default());
         for (_, fader) in self.busses.iter_mut().filter(|(id, _)| bus.is_none_or(|bus| bus == *id)) {
             *fader = Fader { last, ..Fader::default() };
         }
+        self.switched.retain(|(id, _), _| bus.is_some_and(|bus| bus != id));
     }
 
     fn next_move(&mut self, way: Move) -> Move {
@@ -145,11 +163,19 @@ impl Faders {
 
     /// The show was edited: a level saved anew takes the place of the live one, and what was done to a bus that is
     /// gone is forgotten. A saved level that only new limits (or undoing them) moved was not edited: the live one
-    /// stays, within these limits too.
+    /// stays, within these limits too. An effect switched live goes the same way: saved switched anew, or gone, it is as
+    /// saved.
     pub(crate) fn follow_edit(&mut self, before: &Show, after: &Show) {
         let (old, new) = (before.level_limits.of_busses(), after.level_limits.of_busses());
         let alike = |limits: LevelLimits, a: f64, b: f64| limits.level(a, 0.0) == limits.level(b, 0.0);
         self.busses.retain(|id, _| after.bus(id).is_some());
+        let saved_off = |show: &Show, bus: &str, effect: EffectId| {
+            show.bus(bus)?.effects.iter().find(|own| own.id == effect).map(|own| own.off)
+        };
+        self.switched.retain(|(bus, effect), _| {
+            let now = saved_off(after, bus, *effect);
+            now.is_some() && now == saved_off(before, bus, *effect)
+        });
         let edited = |id: &str| match (before.bus(id), after.bus(id)) {
             (Some(was), Some(is)) => {
                 let (was, is) = (was.level_db, is.level_db);
@@ -182,6 +208,7 @@ impl Faders {
             };
             carried.busses.insert(id.clone(), Fader { last, ..*fader });
         }
+        carried.switched = self.switched.clone();
         carried
     }
 }

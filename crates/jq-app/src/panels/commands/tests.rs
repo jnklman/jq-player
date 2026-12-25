@@ -459,7 +459,13 @@ fn panel_with_busses(
             view.show.cues.push(cue(number, "", CueKind::Volume(volume.clone())));
         }
         store.show = Some(ShowModel::new(view));
-        let state = |id: &str, level_db, muted| BusState { id: id.into(), level_db, muted, differs: muted };
+        let state = |id: &str, level_db, muted| BusState {
+            id: id.into(),
+            level_db,
+            muted,
+            differs: muted,
+            ..BusState::default()
+        };
         store.state.busses = vec![state("main", 0.0, false), state("b", -20.0, true)];
     });
     (window, store, requests)
