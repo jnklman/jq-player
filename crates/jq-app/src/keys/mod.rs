@@ -98,7 +98,7 @@ pub enum Key {
     Act(Action),
     /// Sent on every repeat of a held key too ([`repeating`]).
     Step(Action),
-    /// An action on the selected cues ([`Store::act_on_selected`]).
+    /// An action on the selected cues ([`crate::store::Store::act_on_selected`]).
     Selected(ControlAction),
     /// Moves the selection (or, following it, the playhead); `extend` moves the end of a range.
     Move(Move, bool),
