@@ -21,6 +21,7 @@ use super::search::{Badge, Panel, SettingsTab};
 use crate::audio_setup::{AudioSetup, ListsDevices, MIN_CHANNELS, channels_text, typed_channels};
 use crate::curve::button::{CurveHooks, CurveSpec, curve_button};
 use crate::curve::{Way, floor_of};
+use crate::dialogs::DialogKind;
 use crate::errors::detail_text;
 use crate::format::{db, default_config, device_detail, megabytes};
 use crate::i18n::t;
@@ -366,6 +367,24 @@ pub(super) fn draft_checkbox(
 /// A control with hints under it.
 pub(super) fn with_hints(control: AnyElement, hints: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     div().flex().flex_col().gap(space(1.5)).child(control).children(hints).into_any_element()
+}
+
+/// Starts the group of the show's busses or inputs: a list that belongs to the show and has a dialog of its own (`kind`),
+/// which the link `set_up` at the title's right opens over the settings.
+pub(super) fn list_group(
+    this: &SettingsDialog,
+    panel: &mut Panel,
+    title: String,
+    (id, set_up): (&'static str, String),
+    kind: DialogKind,
+) {
+    panel.group_with(Some(title), Some(Badge::Show), None);
+    panel.aside(|| {
+        let store = this.store.clone();
+        link(id, set_up, text::XS, true)
+            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_dialog(kind, cx)))
+            .into_any_element()
+    });
 }
 
 /// A status bar: a [`status_dot`] and the text (`text::XS`, `fg_2`) in a box on `panel_2`, bordered in `stop_line` on a

@@ -1079,7 +1079,7 @@ impl Session {
     /// Notes the names of the inputs' devices and programs, as [`Session::remember_device_names`] does for the outputs.
     fn remember_input_names(&mut self) {
         let set: HashSet<String> =
-            self.settings.inputs.values().filter_map(|patch| patch.source.name_key()).collect();
+            self.settings.input_routing.values().filter_map(|patch| patch.source.name_key()).collect();
         let mut names = self.captures.names().clone();
         names.retain(|key, _| set.contains(key));
         if names != self.settings.input_names {
@@ -1794,7 +1794,7 @@ impl Session {
         if settings.remote.port == 0 {
             return Err(AppError::RemotePort.into());
         }
-        let mut routes = settings.routing.values().flatten();
+        let mut routes = settings.output_routing.values().flatten();
         let levels = &settings.output_levels;
         if routes.clone().any(|route| route.channel == 0)
             || levels.channels.contains_key(&0)
@@ -1807,7 +1807,7 @@ impl Session {
         if routes.any(|route| !settable(route.db)) || over.any(|db| !settable(db)) {
             return Err(AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB }.into());
         }
-        check_patches(self.editor.show(), &settings.inputs)?;
+        check_patches(self.editor.show(), &settings.input_routing)?;
         if settings.channels.is_some_and(|c| c < 2) {
             return Err(AppError::MinChannels.into());
         }
@@ -2168,7 +2168,7 @@ impl Session {
     /// devices are only probed when they change; one that cannot be found
     /// passes, opening it reports the error.
     fn check_channels(&self, settings: &LocalSettings) -> Result<(), Error> {
-        let routing_changed = settings.routing != self.settings.routing
+        let routing_changed = settings.output_routing != self.settings.output_routing
             || (&settings.preview_device, settings.preview_channel)
                 != (&self.settings.preview_device, self.settings.preview_channel);
         let main = if self.audio_error.is_some() || settings.audio_differs(&self.settings) {
@@ -4587,7 +4587,7 @@ pub(crate) mod tests {
         assert_eq!(ShowFile::load(&dir.join("Show.jqshow")).unwrap().show.id, old);
         writer.flush_all();
         let of = |id: uuid::Uuid| LocalSettings::load(&dir.join("settings.json"), &id.to_string()).unwrap();
-        assert_eq!((of(new).routing, of(new).osc_hosts), (of(old).routing, of(old).osc_hosts));
+        assert_eq!((of(new).output_routing, of(new).osc_hosts), (of(old).output_routing, of(old).osc_hosts));
         assert_eq!(of(new).pair_of("main"), Some(3));
 
         // From now on each has its own.
@@ -4917,13 +4917,13 @@ pub(crate) mod tests {
             change(&mut settings);
             let mut notices = Vec::new();
             session.set_settings(settings, &mut notices)?;
-            assert_eq!(session.runner.settings().routing, session.settings.routing);
+            assert_eq!(session.runner.settings().output_routing, session.settings.output_routing);
             Ok::<_, Error>(notices)
         };
         let route = |channel, db| Route { side: BusSide::Left, channel, db };
         let main = |routes: Vec<Route>| {
             move |settings: &mut LocalSettings| {
-                settings.routing.insert(Bus::MAIN.into(), routes.clone());
+                settings.output_routing.insert(Bus::MAIN.into(), routes.clone());
             }
         };
         assert_eq!(set(&main(vec![route(2, -6.0)])), Ok(vec![]));
@@ -4946,7 +4946,7 @@ pub(crate) mod tests {
             assert_eq!(set(&main(vec![route(1, db)])), Err(refused.into()), "{db}");
         }
         // Set for a bigger device: it stays, and what is silent is named.
-        session.settings.routing.insert(Bus::MAIN.into(), vec![route(1, 0.0), route(8, 0.0)]);
+        session.settings.output_routing.insert(Bus::MAIN.into(), vec![route(1, 0.0), route(8, 0.0)]);
         let mut notices = Vec::new();
         let settings = LocalSettings { fade_all: 2.0, ..session.settings.clone() };
         session.set_settings(settings, &mut notices).unwrap();

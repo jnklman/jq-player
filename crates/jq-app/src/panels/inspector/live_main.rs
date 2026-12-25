@@ -93,7 +93,7 @@ fn input_group(
     let value = edit.value(|cue| live(cue).map(|live| live.input.clone()).unwrap_or_default());
     let current = value.clone().shown();
     let input = current.as_ref().and_then(|id| inputs.iter().find(|input| input.id == *id)).cloned();
-    let patched = input.as_ref().and_then(|input| show.view.settings.inputs.get(&input.id));
+    let patched = input.as_ref().and_then(|input| show.view.settings.input_routing.get(&input.id));
     let mono = patched.is_some_and(is_mono);
     let state = input.as_ref().map_or_else(Vec::new, |input| match patched {
         None => vec![warning(t!("live_main.not_patched")).into_any_element()],

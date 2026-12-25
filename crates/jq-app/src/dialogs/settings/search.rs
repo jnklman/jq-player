@@ -295,6 +295,16 @@ impl<'a> Panel<'a> {
         });
     }
 
+    /// Puts a control at the right of the current group's title row, left out while searching.
+    pub fn aside(&mut self, build: impl FnOnce() -> AnyElement) {
+        if self.open
+            && !self.search.active()
+            && let Some(group) = self.groups.last_mut()
+        {
+            group.aside = Some(build());
+        }
+    }
+
     /// What the current group says while it has no rows; not shown while searching.
     pub fn empty(&mut self, text_: String) {
         if self.open

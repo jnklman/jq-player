@@ -115,7 +115,7 @@ fn sends_bus_levels_and_crosspoints_add_up() {
     let show = show_of(vec![cue], &[("main", -3.0), ("foyer", 2.0), ("side", 0.0)]);
     let mut settings = on_pairs(&[("side", 5)]);
     let crosspoint = |side, channel, db| Route { side, channel, db };
-    settings.routing.insert(
+    settings.output_routing.insert(
         "foyer".into(),
         vec![
             crosspoint(BusSide::Left, 3, -10.0),
@@ -310,7 +310,7 @@ fn new_routing_is_heard_at_once_and_reordered_busses_keep_playing() {
     for first in [1, 3, 1] {
         route(&mut rig, |settings| settings.set_pair("main", first));
     }
-    route(&mut rig, |settings| settings.routing.insert("foyer".into(), Vec::new()).map_or((), drop));
+    route(&mut rig, |settings| settings.output_routing.insert("foyer".into(), Vec::new()).map_or((), drop));
     assert_eq!(levels(&mut rig, 100), [0.0, 0.0, OFF, OFF]);
 }
 
@@ -439,7 +439,7 @@ fn a_cue_that_reaches_no_channel_plays_on_and_is_named() {
     ];
     let busses = [("main", 0.0), ("far", 0.0), ("off", SILENCE_DB), ("nowhere", 0.0), ("half", 0.0)];
     let mut settings = on_pairs(&[("far", 3), ("half", 2)]);
-    settings.routing.insert("nowhere".into(), Vec::new());
+    settings.output_routing.insert("nowhere".into(), Vec::new());
     let mut rig = rig_with(show_of(cues, &busses), settings, 2);
     rig.act(Action::Go);
     rig.run(50);
@@ -482,7 +482,7 @@ fn a_preview_goes_past_the_busses() {
     let cue = on_busses("1", &[send("main", -20.0)]);
     let id = cue.id;
     let mut settings = on_pairs(&[]);
-    settings.routing.insert("main".into(), Vec::new());
+    settings.output_routing.insert("main".into(), Vec::new());
     settings.preview_channel = Some(3);
     let mut rig = rig_with(show_of(vec![cue], &[("main", SILENCE_DB)]), settings, 4);
     rig.act(Action::Preview(id));

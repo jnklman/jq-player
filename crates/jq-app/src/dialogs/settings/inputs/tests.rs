@@ -42,7 +42,7 @@ fn on_device(device: &str, channels: &[u16]) -> InputPatch {
 fn view() -> View {
     let mut view = View::default();
     view.show.inputs = vec![Input::new("mic", "Lectern"), Input::new("line", "Projector")];
-    view.settings.inputs = [("mic".to_owned(), on_device("desk", &[1]))].into();
+    view.settings.input_routing = [("mic".to_owned(), on_device("desk", &[1]))].into();
     view
 }
 
@@ -161,7 +161,7 @@ fn list(
 }
 
 fn patch(window: Dialog, id: &str, cx: &mut TestAppContext) -> Option<InputPatch> {
-    window.update(cx, |dialog, _, _| dialog.draft.inputs.get(id).cloned()).unwrap()
+    window.update(cx, |dialog, _, _| dialog.draft.input_routing.get(id).cloned()).unwrap()
 }
 
 /// Opening the settings for something else opens no input; the inputs' tab opens those patched, for their meters, and
@@ -215,8 +215,8 @@ fn a_patch_is_tried_until_applied(cx: &mut TestAppContext) {
     let applied = sent(&rx, None, None);
     assert!(applied.edits.is_empty());
     assert_eq!(applied.settings.len(), 1);
-    assert_eq!(applied.settings[0].inputs["line"], chosen);
-    assert_eq!(applied.settings[0].inputs["mic"], on_device("desk", &[1]));
+    assert_eq!(applied.settings[0].input_routing["line"], chosen);
+    assert_eq!(applied.settings[0].input_routing["mic"], on_device("desk", &[1]));
 }
 
 /// While the devices are looked for the select waits, with the stored one's last known name; one that is not found
@@ -239,7 +239,7 @@ fn a_missing_device_stays_chosen(cx: &mut TestAppContext) {
         .update(cx, |dialog, _, cx| {
             let view = &dialog.store.read(cx).show.as_ref().unwrap().view;
             let listed = dialog.fields.inputs.lists.devices(Some("WASAPI"));
-            let current = SourceChoice::of(dialog.draft.inputs.get("mic"));
+            let current = SourceChoice::of(dialog.draft.input_routing.get("mic"));
             let usable = usable(listed.unwrap(), Some("WASAPI"), None);
             let choices = source_choices(&current, listed, &usable, &[], false, false, view);
             choices.iter().map(|choice| choice.label.to_string()).collect::<Vec<_>>()
@@ -258,7 +258,7 @@ fn a_missing_device_stays_chosen(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn another_host_offers_its_devices(cx: &mut TestAppContext) {
     let mut view = view();
-    view.settings.inputs.get_mut("mic").unwrap().gain_db = 20.0;
+    view.settings.input_routing.get_mut("mic").unwrap().gain_db = 20.0;
     let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
     list(window, &rx, vec![device("desk", 2)], cx);
     assert!(named(window, &t!("inputs.host_of", input = "Lectern"), cx), "there are several");
@@ -319,8 +319,8 @@ fn the_rows_follow_the_show(cx: &mut TestAppContext) {
     click(window, "dialog-apply", cx);
     let applied = sent(&rx, None, None);
     assert!(applied.edits.is_empty(), "the list is edited in its own dialog");
-    assert_eq!(applied.settings[0].inputs["new"], on_device("desk", &[1]));
-    assert_eq!(applied.settings[0].inputs["mic"], on_device("desk", &[1]), "for an undo");
+    assert_eq!(applied.settings[0].input_routing["new"], on_device("desk", &[1]));
+    assert_eq!(applied.settings[0].input_routing["mic"], on_device("desk", &[1]), "for an undo");
     // Undone.
     set_inputs(window, view().show.inputs, cx);
     assert_eq!(patch(window, "mic", cx), Some(on_device("desk", &[1])));
@@ -337,7 +337,7 @@ fn show_mode_does_not_lock_the_patch(cx: &mut TestAppContext) {
     window.update(cx, |dialog, _, cx| set_channels(dialog, "mic", vec![2], cx)).unwrap();
     click(window, "dialog-apply", cx);
     let applied = sent(&rx, None, None);
-    assert_eq!(applied.settings[0].inputs["mic"], on_device("desk", &[2]));
+    assert_eq!(applied.settings[0].input_routing["mic"], on_device("desk", &[2]));
 }
 
 /// With inputs and without any, a button leads to their dialog.
@@ -371,7 +371,7 @@ fn a_program_stays_patched(cx: &mut TestAppContext) {
         gain_db: -3.0,
     };
     let mut view = view();
-    view.settings.inputs.insert("line".into(), program.clone());
+    view.settings.input_routing.insert("line".into(), program.clone());
     let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
     let shown = list(window, &rx, vec![device("desk", 2)], cx);
     assert_eq!(shown.heard[0].as_ref().unwrap()["line"], program);
@@ -381,7 +381,7 @@ fn a_program_stays_patched(cx: &mut TestAppContext) {
     assert!(!found(window, ("input-channels", 1usize), cx));
     window.update(cx, |dialog, _, cx| set_channels(dialog, "mic", vec![2], cx)).unwrap();
     click(window, "dialog-apply", cx);
-    assert_eq!(sent(&rx, None, None).settings[0].inputs["line"], program);
+    assert_eq!(sent(&rx, None, None).settings[0].input_routing["line"], program);
 }
 
 /// A program is patched with its gain only, whatever the host; the devices stay on offer. The list is asked for once,
@@ -389,7 +389,7 @@ fn a_program_stays_patched(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_program_is_patched_and_tried(cx: &mut TestAppContext) {
     let mut view = view();
-    view.settings.inputs.get_mut("mic").unwrap().gain_db = 6.0;
+    view.settings.input_routing.get_mut("mic").unwrap().gain_db = 6.0;
     let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
     assert_eq!(list(window, &rx, vec![device("desk", 2)], cx).programs, 1);
     let choose = |source: SourceChoice, cx: &mut TestAppContext| {
@@ -433,7 +433,7 @@ fn a_program_is_copied_or_taken_over(cx: &mut TestAppContext) {
     let program = |take_over| InputPatch::new(InputSource::Program { name: "player.exe".into(), take_over });
     for takes_over in [false, true] {
         let mut view = view();
-        view.settings.inputs =
+        view.settings.input_routing =
             [("mic".to_owned(), program(false)), ("line".to_owned(), program(false))].into();
         let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
         window
@@ -537,7 +537,7 @@ fn the_state_of_each_input_shows(cx: &mut TestAppContext) {
 fn where_a_program_is_also_heard_shows(cx: &mut TestAppContext) {
     let mut view = view();
     let program = InputPatch::new(InputSource::Program { name: "player.exe".into(), take_over: false });
-    view.settings.inputs = [("mic".to_owned(), program)].into();
+    view.settings.input_routing = [("mic".to_owned(), program)].into();
     let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
     list(window, &rx, vec![device("desk", 2)], cx);
     let speakers = || DirectSound::Elsewhere(vec!["Speakers".into()]);
@@ -637,7 +637,7 @@ fn the_rows_fit_a_narrow_dialog(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn stereo_has_a_channel_for_each_side(cx: &mut TestAppContext) {
     let mut view = view();
-    view.settings.inputs.insert("mic".into(), on_device("desk", &[2, 5]));
+    view.settings.input_routing.insert("mic".into(), on_device("desk", &[2, 5]));
     let (window, rx) = dialog(cx, view, SettingsTab::Inputs);
     list(window, &rx, vec![device("desk", 8)], cx);
     cx.simulate_window_resize(window.into(), gpui_kit::size(px(640.0), px(800.0)));
@@ -653,7 +653,7 @@ fn stereo_has_a_channel_for_each_side(cx: &mut TestAppContext) {
         window.click(("input-swap", 0usize), cx);
     })
     .unwrap();
-    let swapped = window.read_with(cx, |dialog, _| dialog.draft.inputs["mic"].clone()).unwrap();
+    let swapped = window.read_with(cx, |dialog, _| dialog.draft.input_routing["mic"].clone()).unwrap();
     assert_eq!(swapped, on_device("desk", &[5, 2]));
 }
 

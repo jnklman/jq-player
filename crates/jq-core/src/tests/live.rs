@@ -60,8 +60,11 @@ impl Live {
         let config = EngineConfig { report_rate_hz: 100, ..EngineConfig::new(RATE, 4) };
         let (ctl, mixer) = engine(config);
         let loader = Arc::new(FakeLoader::default());
-        let mut settings =
-            LocalSettings { go_lockout: 0.0, inputs: patches(&["mic", "line"]), ..LocalSettings::default() };
+        let mut settings = LocalSettings {
+            go_lockout: 0.0,
+            input_routing: patches(&["mic", "line"]),
+            ..LocalSettings::default()
+        };
         settings.set_pair(Bus::MAIN, 1);
         settings.set_pair("aux", 3);
         let runner = Runner::new(show, PathBuf::from("media"), settings, ctl, loader.clone());
@@ -128,7 +131,7 @@ impl Live {
     }
 
     fn patch(&mut self, inputs: InputPatches) {
-        let settings = LocalSettings { inputs, ..self.runner.settings().clone() };
+        let settings = LocalSettings { input_routing: inputs, ..self.runner.settings().clone() };
         self.runner.set_settings(settings);
     }
 }

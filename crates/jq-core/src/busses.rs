@@ -427,7 +427,7 @@ impl Slots {
 
         let (routing, levels) = match &self.tried {
             Some(tried) => (&tried.routing, &tried.levels),
-            None => (&settings.routing, &settings.output_levels),
+            None => (&settings.output_routing, &settings.output_levels),
         };
         let points: Vec<Crosspoint> = (self.slots.iter().enumerate())
             .filter_map(|(i, slot)| match &slot.used {

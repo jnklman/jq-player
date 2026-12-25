@@ -84,7 +84,7 @@ fn full_view() -> ShowView {
         last_show: Some("/secret/show.jqshow".into()),
         audio_dir: Some("/secret".into()),
         layout: Some(json!({ "panels": "secret" })),
-        inputs: [("secret".to_owned(), InputPatch::new(program))].into(),
+        input_routing: [("secret".to_owned(), InputPatch::new(program))].into(),
         input_names: [("program:secret.exe".to_owned(), "secret desk".to_owned())].into(),
         osc_hosts: [("desk".to_owned(), "secret.example".to_owned())].into(),
         remote: RemoteSettings { enabled: true, ..RemoteSettings::default() },

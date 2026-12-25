@@ -1,7 +1,7 @@
 //! The show's inputs, which its live cues play ([`RowsDialog`], `EditOp::SetInputs`). A row per input with its name; its
 //! order is that of the settings and of the inspector's select. "+ Input" adds "Input n", up to [`MAX_INPUTS`]. Every
 //! input needs a name; removing one still used by cues is refused by the backend (a notice) and the dialog stays. A
-//! button applies the changes and leads on to the settings, where the inputs are patched.
+//! button applies the changes and leads on to the settings, where the inputs get their sources.
 
 use jq_backend::session::EditOp;
 use jq_show::{Input, MAX_INPUTS, Show};
@@ -59,9 +59,9 @@ impl Named for Input {
 
     fn onward() -> Onward {
         Onward {
-            id: "input-patch",
-            label: t!("inputs.patch_open"),
-            tip: t!("inputs.patch_tip"),
+            id: "input-routing",
+            label: t!("inputs.routing"),
+            tip: t!("inputs.routing_tip"),
             to: DialogKind::Settings(Some(SettingsTab::Inputs)),
         }
     }
@@ -239,9 +239,9 @@ mod tests {
             .unwrap();
     }
 
-    /// The button to the patch applies the changes first, and the settings wait for the show to have them.
+    /// The button to the sources applies the changes first, and the settings wait for the show to have them.
     #[gpui_kit::test]
-    fn leads_on_to_the_patch(cx: &mut TestAppContext) {
+    fn leads_on_to_the_sources(cx: &mut TestAppContext) {
         let (window, rx) = dialog(cx, &[("mic", "Lectern")], false);
         let store = window.update(cx, |dialog, _, _| dialog.store.clone()).unwrap();
         let opened = Rc::new(RefCell::new(Vec::new()));
@@ -253,12 +253,12 @@ mod tests {
                 }
             })
         });
-        let patch = DialogKind::Settings(Some(SettingsTab::Inputs));
-        click(window, "input-patch", cx);
+        let routing = DialogKind::Settings(Some(SettingsTab::Inputs));
+        click(window, "input-routing", cx);
         cx.run_until_parked();
-        assert_eq!((opened.take(), sent(&rx, None).len()), (vec![patch], 0), "nothing to apply");
+        assert_eq!((opened.take(), sent(&rx, None).len()), (vec![routing], 0), "nothing to apply");
         click(window, "input-add", cx);
-        click(window, "input-patch", cx);
+        click(window, "input-routing", cx);
         assert_eq!(sent(&rx, Some(Ok(1))).len(), 1);
         cx.run_until_parked();
         assert_eq!(opened.take(), []);
@@ -267,7 +267,7 @@ mod tests {
             show.revision = 1;
             store.set_show(Some(show), cx);
         });
-        assert_eq!(opened.take(), [patch]);
+        assert_eq!(opened.take(), [routing]);
     }
 
     #[gpui_kit::test]

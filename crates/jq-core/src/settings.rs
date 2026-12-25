@@ -136,12 +136,12 @@ pub struct OutputMatrix {
 
 impl OutputMatrix {
     pub fn of(settings: &LocalSettings) -> Self {
-        Self { routing: settings.routing.clone(), levels: settings.output_levels.clone() }
+        Self { routing: settings.output_routing.clone(), levels: settings.output_levels.clone() }
     }
 
     /// Whether it is that of `settings`.
     pub fn is_of(&self, settings: &LocalSettings) -> bool {
-        self.routing == settings.routing && self.levels == settings.output_levels
+        self.routing == settings.output_routing && self.levels == settings.output_levels
     }
 }
 
@@ -244,12 +244,12 @@ pub struct LocalSettings {
     pub channels: Option<u16>,
     /// Bus id → where it plays on the device ([`LocalSettings::routes`]).
     /// [`crate::Runner::hear_matrix`] tries another, with its levels.
-    pub routing: Routing,
+    pub output_routing: Routing,
     /// The levels of the matrix as a whole and of the device's channels.
     pub output_levels: OutputLevels,
     /// Input id → what it is on this computer and its gain.
-    pub inputs: InputPatches,
-    /// Display names of the devices and programs of `inputs` ([`InputSource::name_key`]), as
+    pub input_routing: InputPatches,
+    /// Display names of the devices and programs of `input_routing` ([`InputSource::name_key`]), as
     /// [`LocalSettings::device_names`]. Set by the backend, not by `set_settings`.
     pub input_names: BTreeMap<String, String>,
     /// FADE ALL time in seconds.
@@ -523,9 +523,9 @@ impl Default for LocalSettings {
             host: None,
             device: None,
             channels: None,
-            routing: Routing::new(),
+            output_routing: Routing::new(),
             output_levels: OutputLevels::default(),
-            inputs: InputPatches::new(),
+            input_routing: InputPatches::new(),
             input_names: BTreeMap::new(),
             fade_all: 5.0,
             fade_all_curve: FadeCurve::FADE_OUT,
@@ -584,7 +584,7 @@ impl Default for LocalSettings {
 struct ShowSettings {
     /// `None` until the routing is changed: it is that of `outputs` then.
     #[serde(skip_serializing_if = "Option::is_none")]
-    routing: Option<Routing>,
+    output_routing: Option<Routing>,
     /// Bus id → first channel of its stereo pair (1-based): the routing as
     /// programs up to 0.10 have it. Only read, and kept for them as it is.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -592,7 +592,7 @@ struct ShowSettings {
     #[serde(skip_serializing_if = "OutputLevels::is_default")]
     output_levels: OutputLevels,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    inputs: InputPatches,
+    input_routing: InputPatches,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     input_names: BTreeMap<String, String>,
     osc_hosts: BTreeMap<String, String>,
@@ -600,7 +600,7 @@ struct ShowSettings {
 
 impl ShowSettings {
     fn routing(&self) -> Routing {
-        self.routing.clone().unwrap_or_else(|| {
+        self.output_routing.clone().unwrap_or_else(|| {
             let pairs = self.outputs.iter();
             pairs.map(|(bus, &first)| (bus.clone(), Route::pair(first.max(1)).to_vec())).collect()
         })
@@ -609,14 +609,14 @@ impl ShowSettings {
     /// Takes out of the matrix and the inputs what cannot be set, or any change of the settings would be refused along
     /// with it.
     fn mend(&mut self) {
-        for routes in self.routing.iter_mut().flat_map(BTreeMap::values_mut) {
+        for routes in self.output_routing.iter_mut().flat_map(BTreeMap::values_mut) {
             routes.retain(|route| route.channel >= 1);
             for route in routes {
                 route.db = route.db.clamp(SILENCE_DB, Route::MAX_DB);
             }
         }
         self.output_levels.mend();
-        self.inputs.retain(|_, patch| patch.mend());
+        self.input_routing.retain(|_, patch| patch.mend());
     }
 }
 
@@ -693,9 +693,9 @@ impl SettingsFile {
         let mut json = serde_json::to_value(&self.general).expect("settings serialize");
         let map = json.as_object_mut().expect("settings are an object");
         // Only per show.
-        map.remove("routing");
+        map.remove("output_routing");
         map.remove("output_levels");
-        map.remove("inputs");
+        map.remove("input_routing");
         map.remove("input_names");
         map.remove("osc_hosts");
         // Per session.
@@ -810,9 +810,9 @@ impl SettingsFile {
     fn settings(self, show: &str) -> LocalSettings {
         let of_show = self.shows.get(show).cloned().unwrap_or_default();
         LocalSettings {
-            routing: of_show.routing(),
+            output_routing: of_show.routing(),
             output_levels: of_show.output_levels,
-            inputs: of_show.inputs,
+            input_routing: of_show.input_routing,
             input_names: of_show.input_names,
             osc_hosts: of_show.osc_hosts,
             ..self.general
@@ -841,11 +841,11 @@ impl LocalSettings {
             }
         };
         let of_show = file.shows.entry(show.to_owned()).or_default();
-        if of_show.routing() != self.routing {
-            of_show.routing = Some(self.routing.clone());
+        if of_show.routing() != self.output_routing {
+            of_show.output_routing = Some(self.output_routing.clone());
         }
         of_show.output_levels = self.output_levels.clone();
-        of_show.inputs = self.inputs.clone();
+        of_show.input_routing = self.input_routing.clone();
         of_show.input_names = self.input_names.clone();
         of_show.osc_hosts = self.osc_hosts.clone();
         file.general = self.clone();
@@ -885,7 +885,7 @@ impl LocalSettings {
     /// reach up to (at least stereo).
     pub fn needed_channels(&self) -> u16 {
         let preview = if self.preview_device.is_none() { self.preview_channel } else { None };
-        let routes = self.routing.values().flatten().filter(|route| !route.is_silent());
+        let routes = self.output_routing.values().flatten().filter(|route| !route.is_silent());
         let preview = preview.map(|first| first.saturating_add(1));
         let last = routes.map(|route| route.channel).chain(preview).max().unwrap_or(2);
         u16::try_from(last).unwrap_or(u16::MAX).max(2)
@@ -898,7 +898,7 @@ impl LocalSettings {
 
     /// Where a bus plays on the device: channels 1/2 unless set.
     pub fn routes(&self, bus: &str) -> &[Route] {
-        routes_of(&self.routing, bus)
+        routes_of(&self.output_routing, bus)
     }
 
     /// The first channel (1-based) of the pair a bus plays on, left and right
@@ -914,7 +914,7 @@ impl LocalSettings {
     /// changes if it plays there already.
     pub fn set_pair(&mut self, bus: &str, first: usize) {
         if self.pair_of(bus) != Some(first) {
-            self.routing.insert(bus.to_owned(), Route::pair(first).to_vec());
+            self.output_routing.insert(bus.to_owned(), Route::pair(first).to_vec());
         }
     }
 }
@@ -1015,7 +1015,7 @@ mod tests {
         assert_eq!(s.keys[0].action, crate::keys::ControlAction::Go);
         assert!(s.remote.enabled);
         assert_eq!(s.remote.port, DEFAULT_REMOTE_PORT);
-        assert_eq!(s.routing, pairs(&[("main", 3)]));
+        assert_eq!(s.output_routing, pairs(&[("main", 3)]));
 
         // Saved with another setting changed: what this version could not read stays as it was.
         LocalSettings { end_warning: 5.0, ..s.clone() }.save(&path, "a").unwrap();
@@ -1147,12 +1147,12 @@ mod tests {
 
         let b = LocalSettings::load(&path, "b").unwrap();
         assert_eq!(b.device.as_deref(), Some("Interface"));
-        assert!(b.routing.is_empty() && b.osc_hosts.is_empty());
+        assert!(b.output_routing.is_empty() && b.osc_hosts.is_empty());
         assert!(!b.show_mode, "show mode is not saved");
         assert_eq!(b.layout, a.layout, "the layout is the same for every show");
         assert_eq!(b.selection_mode, SelectionMode::PlayheadFollows);
 
-        let b = LocalSettings { fade_all: 2.0, routing: pairs(&[("main", 5)]), ..b };
+        let b = LocalSettings { fade_all: 2.0, output_routing: pairs(&[("main", 5)]), ..b };
         b.save(&path, "b").unwrap();
         let a = LocalSettings::load(&path, "a").unwrap();
         assert_eq!((a.fade_all, a.pair_of("main")), (2.0, Some(3)));
@@ -1179,7 +1179,7 @@ mod tests {
         } });
         std::fs::write(&path, old.to_string()).unwrap();
         let mut a = LocalSettings::load(&path, "a").unwrap();
-        assert_eq!(a.routing, pairs(&[("main", 3), ("foyer", 1), ("odd", 1)]));
+        assert_eq!(a.output_routing, pairs(&[("main", 3), ("foyer", 1), ("odd", 1)]));
         assert_eq!((a.pair_of("main"), a.pair_of("new"), a.needed_channels()), (Some(3), Some(1), 4));
 
         // Something else is changed: the older program's entry goes on counting for both.
@@ -1188,31 +1188,31 @@ mod tests {
         assert_eq!(json_of(&path)["shows"], old["shows"]);
 
         let foyer = vec![Route { side: BusSide::Left, channel: 5, db: -6.0 }];
-        a.routing.insert("foyer".into(), foyer);
-        a.routing.insert("main".into(), Vec::new());
+        a.output_routing.insert("foyer".into(), foyer);
+        a.output_routing.insert("main".into(), Vec::new());
         a.save(&path, "a").unwrap();
         let saved = json_of(&path);
         assert_eq!(saved["shows"]["a"]["outputs"], old["shows"]["a"]["outputs"]);
         assert_eq!(saved["shows"]["b"], old["shows"]["b"]);
         assert_eq!(
-            saved["shows"]["a"]["routing"]["foyer"],
+            saved["shows"]["a"]["output_routing"]["foyer"],
             serde_json::json!([{ "side": "left", "channel": 5, "db": -6.0 }])
         );
         let read = LocalSettings::load(&path, "a").unwrap();
         assert_eq!(read, a);
         assert!(read.routes("main").is_empty(), "nowhere, not the default");
-        assert_eq!(LocalSettings::load(&path, "b").unwrap().routing, pairs(&[("main", 7)]));
+        assert_eq!(LocalSettings::load(&path, "b").unwrap().output_routing, pairs(&[("main", 7)]));
 
         // Back to what the older program has: stored all the same.
-        a.routing = pairs(&[("main", 3), ("foyer", 1), ("odd", 1)]);
+        a.output_routing = pairs(&[("main", 3), ("foyer", 1), ("odd", 1)]);
         a.save(&path, "a").unwrap();
-        assert_eq!(LocalSettings::load(&path, "a").unwrap().routing, a.routing);
+        assert_eq!(LocalSettings::load(&path, "a").unwrap().output_routing, a.output_routing);
     }
 
     #[test]
     fn routing_a_newer_version_wrote_or_a_hand_broke_is_read_as_far_as_it_goes() {
         let path = tempdir("newer-routing").join("settings.json");
-        let file = serde_json::json!({ "shows": { "a": { "routing": {
+        let file = serde_json::json!({ "shows": { "a": { "output_routing": {
             "main": [
                 { "side": "left", "channel": 1, "db": 0.0, "delay": 3 },
                 { "side": "centre", "channel": 3, "db": 0.0 },
@@ -1228,15 +1228,19 @@ mod tests {
         assert_eq!(a.pair_of("main"), None);
         a.fade_all = 2.0;
         a.save(&path, "a").unwrap();
-        assert_eq!(json_of(&path)["shows"]["a"]["routing"], file["shows"]["a"]["routing"], "kept");
+        assert_eq!(
+            json_of(&path)["shows"]["a"]["output_routing"],
+            file["shows"]["a"]["output_routing"],
+            "kept"
+        );
 
         // Routing of a form not known at all: the pairs count, until it is changed here.
-        let file = serde_json::json!({ "shows": { "a": { "routing": 5, "outputs": { "main": 3 } } } });
+        let file = serde_json::json!({ "shows": { "a": { "output_routing": 5, "outputs": { "main": 3 } } } });
         std::fs::write(&path, file.to_string()).unwrap();
         let mut a = LocalSettings::load(&path, "a").unwrap();
         assert_eq!(a.pair_of("main"), Some(3));
         a.save(&path, "a").unwrap();
-        assert_eq!(json_of(&path)["shows"]["a"]["routing"], 5);
+        assert_eq!(json_of(&path)["shows"]["a"]["output_routing"], 5);
         a.set_pair("main", 5);
         a.save(&path, "a").unwrap();
         assert_eq!(LocalSettings::load(&path, "a").unwrap().pair_of("main"), Some(5));
@@ -1277,7 +1281,7 @@ mod tests {
         let path = tempdir("inputs").join("settings.json");
         let mut a = LocalSettings::default();
         a.save(&path, "a").unwrap();
-        assert!(json_of(&path)["shows"]["a"].get("inputs").is_none());
+        assert!(json_of(&path)["shows"]["a"].get("input_routing").is_none());
         let device = |channels: &[u16]| InputSource::Device {
             host: None,
             device: Some("Desk".into()),
@@ -1285,19 +1289,19 @@ mod tests {
         };
         let mic = InputPatch { source: device(&[3]), gain_db: 12.0 };
         let program = InputSource::Program { name: "player.exe".into(), take_over: true };
-        a.inputs = [("mic".to_owned(), mic), ("music".to_owned(), InputPatch::new(program))].into();
+        a.input_routing = [("mic".to_owned(), mic), ("music".to_owned(), InputPatch::new(program))].into();
         a.input_names = [("Desk".to_owned(), "Mixing desk".to_owned())].into();
         a.save(&path, "a").unwrap();
         assert_eq!(LocalSettings::load(&path, "a").unwrap(), a);
-        assert!(LocalSettings::load(&path, "b").unwrap().inputs.is_empty());
+        assert!(LocalSettings::load(&path, "b").unwrap().input_routing.is_empty());
         let saved = json_of(&path);
-        assert!(saved.get("inputs").is_none() && saved.get("input_names").is_none(), "only per show");
+        assert!(saved.get("input_routing").is_none() && saved.get("input_names").is_none(), "only per show");
         assert_eq!(
-            saved["shows"]["a"]["inputs"]["music"],
+            saved["shows"]["a"]["input_routing"]["music"],
             serde_json::json!({ "source": { "kind": "program", "name": "player.exe", "take_over": true }, "gain_db": 0.0 })
         );
 
-        let file = serde_json::json!({ "shows": { "a": { "inputs": {
+        let file = serde_json::json!({ "shows": { "a": { "input_routing": {
             "loud": { "source": { "kind": "device", "device": "Desk", "channels": [0, 1, 2, 3] }, "gain_db": 90.0 },
             "nowhere": { "source": { "kind": "device", "channels": [0] } },
             "nobody": { "source": { "kind": "program", "name": " " } },
@@ -1310,10 +1314,14 @@ mod tests {
             ("loud".to_owned(), InputPatch { source: device(&[1, 2]), gain_db: 40.0 }),
             ("odd".to_owned(), InputPatch::new(device(&[2]))),
         ];
-        assert_eq!(read.inputs, expected.into());
+        assert_eq!(read.input_routing, expected.into());
         read.fade_all = 2.0;
         read.save(&path, "a").unwrap();
-        assert_eq!(json_of(&path)["shows"]["a"]["inputs"], file["shows"]["a"]["inputs"], "kept");
+        assert_eq!(
+            json_of(&path)["shows"]["a"]["input_routing"],
+            file["shows"]["a"]["input_routing"],
+            "kept"
+        );
         assert_eq!(InputPatch { source: device(&[1]), gain_db: f64::NAN }.gain(), 0.0);
     }
 
@@ -1349,16 +1357,16 @@ mod tests {
     fn a_pair_is_two_crosspoints_at_0_db() {
         let mut s = LocalSettings::default();
         s.set_pair("main", 1);
-        assert!(s.routing.is_empty(), "there already");
+        assert!(s.output_routing.is_empty(), "there already");
         s.set_pair("main", 3);
-        s.routing.get_mut("main").unwrap().reverse();
+        s.output_routing.get_mut("main").unwrap().reverse();
         assert_eq!((s.pair_of("main"), s.needed_channels()), (Some(3), 4));
         let right = Route { side: BusSide::Right, channel: 9, db: SILENCE_DB };
-        s.routing.get_mut("main").unwrap().push(right);
+        s.output_routing.get_mut("main").unwrap().push(right);
         assert_eq!((s.pair_of("main"), s.needed_channels()), (None, 4), "a silent one needs no channel");
-        s.routing.insert("main".into(), vec![Route { db: -1.0, ..right }]);
+        s.output_routing.insert("main".into(), vec![Route { db: -1.0, ..right }]);
         assert_eq!((s.pair_of("main"), s.needed_channels()), (None, 9));
-        s.routing.insert("main".into(), Vec::new());
+        s.output_routing.insert("main".into(), Vec::new());
         assert_eq!((s.pair_of("main"), s.needed_channels()), (None, 2));
         s.set_pair("main", usize::MAX);
         assert_eq!(s.needed_channels(), u16::MAX);

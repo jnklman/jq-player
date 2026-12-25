@@ -1556,7 +1556,7 @@ impl Runner {
         let playing = self.active.iter().filter_map(Active::input);
         let previewed = self.preview.as_ref().and_then(|p| p.input.as_deref());
         let (engine, preview) = (&mut self.engine, self.preview_engine.as_mut());
-        self.inputs.sync(&self.settings.inputs, playing, previewed, engine, preview);
+        self.inputs.sync(&self.settings.input_routing, playing, previewed, engine, preview);
         self.end_gone_meters();
     }
 
@@ -1591,7 +1591,7 @@ impl Runner {
     /// all is well, or it is still being opened. Not that a program plays nothing at the moment or is muted, which is
     /// normal until its cue starts; of a running cue that is told by [`LiveState::dry`] and the notices.
     pub fn input_problem(&self, input: &str) -> Option<InputProblem> {
-        let settings = &self.settings.inputs;
+        let settings = &self.settings.input_routing;
         let problem = self.inputs.problem(&self.show, input, settings)?;
         let is_quiet = matches!(problem, InputProblem::Silent | InputProblem::Muted);
         let waits = is_quiet && self.inputs.is_program(input, settings);
@@ -1613,7 +1613,7 @@ impl Runner {
     fn tell_dry(&mut self, id: CueId) {
         let Some(cue) = self.show.cue(id) else { return };
         let CueKind::Live(live) = &cue.kind else { return };
-        let (settings, input) = (&self.settings.inputs, live.input.clone());
+        let (settings, input) = (&self.settings.input_routing, live.input.clone());
         // First what the show says: it has no such input, or too many.
         let problem = (self.inputs.problem(&self.show, &input, settings))
             .or_else(|| self.inputs.heard_problem(&input, settings));
@@ -1636,7 +1636,7 @@ impl Runner {
         self.sync_inputs();
         let playing = self.active.iter().filter(|a| !a.stopping).filter_map(Active::input);
         let playing: Vec<&str> = playing.collect();
-        for (input, problem) in self.inputs.news(&playing, &self.settings.inputs, self.now) {
+        for (input, problem) in self.inputs.news(&playing, &self.settings.input_routing, self.now) {
             let input = self.show.input_name(&input).to_owned();
             self.notices.push(match problem {
                 Some(why) => Notice::InputLost { input, why },
@@ -2266,9 +2266,9 @@ impl Runner {
 
     pub fn set_settings(&mut self, settings: LocalSettings) {
         let replan = settings.preload_memory_mb != self.settings.preload_memory_mb;
-        let reroute = settings.routing != self.settings.routing
+        let reroute = settings.output_routing != self.settings.output_routing
             || settings.output_levels != self.settings.output_levels;
-        let repatch = settings.inputs != self.settings.inputs;
+        let repatch = settings.input_routing != self.settings.input_routing;
         let preview_moved = settings.preview_level != self.settings.preview_level;
         self.settings = settings;
         if preview_moved {
@@ -4045,7 +4045,7 @@ impl Runner {
                     }),
                     live: a.live.as_ref().map(|live| LiveState {
                         dry: live.lost
-                            || self.inputs.heard_problem(&live.input, &self.settings.inputs).is_some(),
+                            || self.inputs.heard_problem(&live.input, &self.settings.input_routing).is_some(),
                     }),
                 }
             })
@@ -6101,7 +6101,7 @@ impl Runner {
     }
 
     fn tell_dry_preview(&mut self, id: CueId, input: &str) {
-        let settings = &self.settings.inputs;
+        let settings = &self.settings.input_routing;
         let problem = (self.inputs.problem(&self.show, input, settings))
             .or_else(|| self.inputs.heard_problem(input, settings));
         if let (Some(why), Some(cue)) = (problem, self.show.cue(id)) {

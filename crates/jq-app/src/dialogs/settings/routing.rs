@@ -12,9 +12,10 @@ use super::SettingsDialog;
 use super::crosspoints::Columns;
 use super::matrix::{MatrixFields, matrix, missing_text};
 use super::outputs::{LIMITS, OutputFaders};
-use super::search::{Badge, Panel};
-use super::tabs::{SELECT_WIDTH, draft_select, live_input, show_live, with_hints};
+use super::search::Panel;
+use super::tabs::{SELECT_WIDTH, draft_select, list_group, live_input, show_live, with_hints};
 use crate::audio_setup::{AudioSetup, PreviewMode, positive_or_none, preview_overlaps};
+use crate::dialogs::DialogKind;
 use crate::errors::detail_text;
 use crate::fader::round_fader_db;
 use crate::format::db;
@@ -138,7 +139,9 @@ pub fn routing_tab(
     let missing = draft.preview_device.as_deref().map(|device| AudioSetup::missing_label(view, device));
     let mode = PreviewMode::of(&draft);
 
-    panel.group_with(Some(t!("busses.title")), Some(Badge::Show), None);
+    panel.description(t!("routing.description"));
+    let set_up = ("open-busses", t!("busses.set_up"));
+    list_group(this, panel, t!("busses.title"), set_up, DialogKind::Busses);
     if busses.is_empty() {
         panel.empty(t!("routing.no_busses"));
     } else {

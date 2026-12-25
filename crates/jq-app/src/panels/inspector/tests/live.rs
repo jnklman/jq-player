@@ -21,7 +21,7 @@ fn live(number: &str, input: &str, duration: Option<f64>) -> Cue {
 pub(super) fn with_mic(view: &mut View) {
     view.show.inputs = vec![Input::new("mic", "Lectern"), Input::new("line", "Line")];
     let source = InputSource::Device { host: None, device: Some("Desk".into()), channels: vec![1] };
-    view.settings.inputs.insert("mic".into(), InputPatch::new(source));
+    view.settings.input_routing.insert("mic".into(), InputPatch::new(source));
 }
 
 fn lives(rx: &Receiver<Request>) -> Vec<LiveCue> {
@@ -88,7 +88,7 @@ fn a_program_that_is_heard_twice_says_so_below_its_state(cx: &mut TestAppContext
     let with_program = |view: &mut View| {
         with_mic(view);
         let source = InputSource::Program { name: "player.exe".into(), take_over: false };
-        view.settings.inputs.insert("mic".into(), InputPatch::new(source));
+        view.settings.input_routing.insert("mic".into(), InputPatch::new(source));
     };
     let (window, store, _rx) = harness(vec![cue], with_program, cx);
     select(&store, &[id], cx);

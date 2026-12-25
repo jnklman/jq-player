@@ -203,7 +203,7 @@ pub fn open(
         DialogKind::SaveAs if opening || locked => {}
         DialogKind::SaveAs => open_once(host, window, cx, |window, cx| SaveAsDialog::new(own, window, cx)),
         DialogKind::Settings(tab) => {
-            // The dialog of the inputs lies over the settings when it was opened there, and leads back to them.
+            // The dialog of the busses or inputs lies over the settings when it was opened there, and leads back to them.
             if let (Some(open), Some(tab)) = (host.read(cx).find::<SettingsDialog>(), tab) {
                 open.update(cx, |dialog, cx| dialog.open_tab(tab, window, cx));
                 return;

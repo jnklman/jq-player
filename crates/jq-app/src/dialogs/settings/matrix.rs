@@ -540,11 +540,11 @@ pub fn matrix(
         .flex_col()
         .gap(space(2.5))
         .py(space(2.5))
-        .child(hint(t!("routing.matrix_hint")))
-        .child(hint(t!("routing.outputs_hint")))
         .child(table)
         .children(missing)
         .children(unknown)
+        .child(hint(t!("routing.matrix_hint")))
+        .child(hint(t!("routing.outputs_hint")))
         .into_any_element()
 }
 

@@ -119,7 +119,7 @@ pub fn set_level(
         channel,
         db,
     });
-    draft.routing.insert(bus.to_owned(), routes.collect());
+    draft.output_routing.insert(bus.to_owned(), routes.collect());
     keep_if_same(draft, initial, bus);
 }
 
@@ -132,13 +132,13 @@ pub fn set_pair(draft: &mut LocalSettings, initial: &LocalSettings, bus: &str, f
 /// Lays both sides of a bus onto one channel, and nowhere else.
 pub fn set_mono(draft: &mut LocalSettings, initial: &LocalSettings, bus: &str, channel: usize) {
     let routes = SIDES.map(|side| Route { side, channel, db: MONO_DB });
-    draft.routing.insert(bus.to_owned(), routes.to_vec());
+    draft.output_routing.insert(bus.to_owned(), routes.to_vec());
     keep_if_same(draft, initial, bus);
 }
 
 /// Takes a bus off every channel.
 pub fn clear(draft: &mut LocalSettings, initial: &LocalSettings, bus: &str) {
-    draft.routing.insert(bus.to_owned(), Vec::new());
+    draft.output_routing.insert(bus.to_owned(), Vec::new());
     keep_if_same(draft, initial, bus);
 }
 
@@ -155,9 +155,9 @@ fn keep_if_same(draft: &mut LocalSettings, initial: &LocalSettings, bus: &str) {
     if heard(draft.routes(bus)) != heard(initial.routes(bus)) {
         return;
     }
-    match initial.routing.get(bus) {
-        Some(routes) => draft.routing.insert(bus.to_owned(), routes.clone()),
-        None => draft.routing.remove(bus),
+    match initial.output_routing.get(bus) {
+        Some(routes) => draft.output_routing.insert(bus.to_owned(), routes.clone()),
+        None => draft.output_routing.remove(bus),
     };
 }
 
@@ -199,7 +199,7 @@ mod tests {
             route(BusSide::Left, 9, SILENCE_DB),
             route(BusSide::Left, 3, 0.0),
         ];
-        initial.routing.insert("main".into(), odd);
+        initial.output_routing.insert("main".into(), odd);
         assert_eq!(level(&initial, "main", BusSide::Left, 3), Some(0.0), "the last of two counts");
         let mut draft = initial.clone();
         clear(&mut draft, &initial, "main");
@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(channels(&Columns::new(&draft, &view, Some(4))), [1, 2, 3, 4]);
         assert_eq!(channels(&Columns::new(&draft, &view, Some(1))), [1, 2], "at least two");
         assert_eq!(channels(&Columns::new(&draft, &view, None)), [1, 2]);
-        draft.routing.insert(
+        draft.output_routing.insert(
             "main".into(),
             vec![
                 route(BusSide::Left, 9, 0.0),
@@ -233,7 +233,7 @@ mod tests {
             ],
         );
         // One the show does not have.
-        draft.routing.insert("old".into(), Route::pair(20).to_vec());
+        draft.output_routing.insert("old".into(), Route::pair(20).to_vec());
         let columns = Columns::new(&draft, &view, Some(4));
         assert_eq!((channels(&columns), columns.missing()), (vec![1, 2, 3, 4, 7, 9], vec![7, 9]));
         assert_eq!(columns.existing().collect::<Vec<_>>(), [1, 2, 3, 4]);
@@ -246,7 +246,7 @@ mod tests {
         draft.preview_device = Some("phones".into());
         assert!(!Columns::new(&draft, &view, Some(4)).previews(3));
         // A channel out of all reason, from a file edited by hand.
-        draft.routing.insert("main".into(), vec![route(BusSide::Left, usize::MAX, 0.0)]);
+        draft.output_routing.insert("main".into(), vec![route(BusSide::Left, usize::MAX, 0.0)]);
         let columns = Columns::new(&draft, &view, None);
         assert_eq!((columns.count(), columns.channel(MOST)), (MOST + 1, usize::MAX));
     }

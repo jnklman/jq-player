@@ -343,7 +343,7 @@ pub fn fits(first: usize, limit: Option<u16>) -> bool {
 /// The busses and the preview pair differ from the ones in use.
 pub fn routing_changed(draft: &LocalSettings, view: &View) -> bool {
     let current = &view.settings;
-    draft.routing != current.routing
+    draft.output_routing != current.output_routing
         || draft.preview_device != current.preview_device
         || draft.preview_channel != current.preview_channel
 }
@@ -507,7 +507,7 @@ mod tests {
         // The open default device has 2 channels: the pair 3/4 is not there.
         assert!(!setup.busses_fit(&draft, &view));
         assert!(!setup.channels_valid(&draft, &view));
-        view.settings.routing = draft.routing.clone();
+        view.settings.output_routing = draft.output_routing.clone();
         assert!(setup.channels_valid(&draft, &view), "unchanged routing stays as it is");
         draft.preview_channel = Some(4);
         assert_eq!(PreviewMode::of(&draft), PreviewMode::Main);
@@ -517,11 +517,11 @@ mod tests {
         assert!(!preview_overlaps(&draft, &view));
         // Crosspoints one by one: a silent one plays nowhere.
         let route = |channel, db| Route { side: BusSide::Left, channel, db };
-        draft.routing.insert("main".into(), vec![route(1, -6.0), route(6, jq_show::SILENCE_DB)]);
+        draft.output_routing.insert("main".into(), vec![route(1, -6.0), route(6, jq_show::SILENCE_DB)]);
         assert!(setup.busses_fit(&draft, &view) && !preview_overlaps(&draft, &view));
-        draft.routing.insert("main".into(), vec![route(1, 0.0), route(6, -6.0)]);
+        draft.output_routing.insert("main".into(), vec![route(1, 0.0), route(6, -6.0)]);
         assert!(!setup.busses_fit(&draft, &view) && preview_overlaps(&draft, &view));
-        draft.routing.insert("main".into(), Vec::new());
+        draft.output_routing.insert("main".into(), Vec::new());
         assert!(setup.busses_fit(&draft, &view) && !preview_overlaps(&draft, &view));
     }
 }

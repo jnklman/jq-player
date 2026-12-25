@@ -9,8 +9,9 @@ use jq_core::{OutputLevel, OutputLevels, OutputMatrix};
 use super::super::SettingsTab;
 use super::super::outputs::OutputFaders;
 use super::*;
+use crate::dialogs::DialogKind;
 use crate::model::{ShowModel, View};
-use crate::store::Store;
+use crate::store::{Store, StoreEvent};
 use crate::widgets::{DialogView, FaderEvent, LevelStrip};
 
 /// The settings at the matrix of `busses` on a device set to `channels`, routed as `settings` says.
@@ -141,6 +142,24 @@ fn a_click_switches_a_crosspoint(cx: &mut TestAppContext) {
         panic!("one change: {sent:?}");
     };
     assert_eq!(settings.routes("main").to_vec(), [Route { side: RIGHT, channel: 2, db: 0.0 }]);
+}
+
+/// The link beside the title leads to the dialog of the busses.
+#[gpui_kit::test]
+fn a_link_leads_to_the_list(cx: &mut TestAppContext) {
+    let (window, _rx) = matrix_with(cx, two_busses(), Some(4), |_| {});
+    let store = window.update(cx, |dialog, _, _| dialog.store.clone()).unwrap();
+    let opened = std::rc::Rc::new(std::cell::Cell::new(None));
+    let _subscription = cx.update(|cx| {
+        let opened = opened.clone();
+        cx.subscribe(&store, move |_, event: &StoreEvent, _| {
+            if let StoreEvent::OpenDialog(kind) = event {
+                opened.set(Some(*kind));
+            }
+        })
+    });
+    click(window, cx, "open-busses");
+    assert_eq!(opened.get(), Some(DialogKind::Busses));
 }
 
 /// Arrows, Home and End move between the crosspoints, no further than the edge; Space switches, Delete switches off.
@@ -321,7 +340,7 @@ fn the_menu_of_a_bus_routes_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn missing_and_preview_channels_are_marked(cx: &mut TestAppContext) {
     let (window, rx) = matrix_with(cx, two_busses(), Some(4), |settings| {
-        settings.routing.insert("foyer".into(), Route::pair(7).to_vec());
+        settings.output_routing.insert("foyer".into(), Route::pair(7).to_vec());
         settings.preview_channel = Some(3);
     });
     let missing = t!("routing.is_missing");
@@ -343,7 +362,7 @@ fn missing_and_preview_channels_are_marked(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn unknown_channels(cx: &mut TestAppContext) {
     let (window, _rx) = matrix_with(cx, two_busses(), None, |settings| {
-        settings.routing.insert("foyer".into(), Route::pair(5).to_vec());
+        settings.output_routing.insert("foyer".into(), Route::pair(5).to_vec());
     });
     assert!(there(window, cx, "matrix-channel-4") && there(window, cx, "matrix-channel-6"));
     assert!(!there(window, cx, "matrix-channel-7") && !there(window, cx, "matrix-missing"));

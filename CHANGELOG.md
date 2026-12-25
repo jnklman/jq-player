@@ -35,8 +35,8 @@ different in the app, not how the code changed). The Release workflow turns
 - "All running cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the
   place of the same choices by output. They reach every cue that shares any bus.
 - In the command line `output` is now `bus` (`cue 1 set bus "Main"`, `targets bus "Main"`, `others-scope bus`), and
-  `settings outputs open` is `settings busses open`. Lines noted down with the old words no longer work, but the corrected
-  line is offered.
+  `settings outputs open` is `settings busses open`; `settings output-routing open` opens the matrix. Lines noted down
+  with the old words no longer work, but the corrected line is offered.
 - A cue on channels the audio device does not have no longer fails: it plays on silently, and a warning names it. The same
   warning comes for a cue whose busses are all muted or silent.
 - A cue on a bus that the show does not have plays on the main bus, no longer on channels 1/2.
@@ -69,7 +69,7 @@ different in the app, not how the code changed). The Release workflow turns
   like a sound cue, until they are stopped or for a set time. The inspector shows the input's state and level, and a
   running cue whose input has no signal says so in red. Until it is stopped it is tinted purple with a full bar, like a
   cue in a loop.
-- Inputs of the show ("Inputs" in the show menu, beside the busses). Settings › "Input routing" patches each to a device,
+- Inputs of the show ("Inputs" in the show menu, beside the busses). Settings › "Input routing" sets each to a device,
   channels and a gain on each computer: mono, or stereo with any channel for left and right.
 - On Windows (10 version 2004 or later) and on Linux with PipeWire an input can be the audio of another program, such as a
   browser or a music player: a copy, in stereo, which is picked up again when the program is restarted. On Linux the
@@ -78,7 +78,7 @@ different in the app, not how the code changed). The Release workflow turns
   inspector, in Settings › "Input routing", and once when a live cue plays it. Other outputs it is heard on are named
   there too, as is a program that is silent because it is muted in the system's volume mixer.
 - Commands for live cues: `insert live`, `cue 7 set input "Mic 1"`, `set duration forever` (until stopped),
-  `settings inputs open` and `settings patch open`.
+  `settings inputs open` and `settings input-routing open`.
 - A live cue saved as a preset leaves its input out: a cue made from it takes the show's input if there is only one.
 - The web remote shows live cues like the program, also that one has no signal.
 - The web remote's cue list shows the bar of a looping cue in purple, like the program.

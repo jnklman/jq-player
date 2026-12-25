@@ -211,7 +211,7 @@ impl Rig {
     }
 
     fn patch(&mut self, inputs: impl Into<InputPatches>) {
-        let settings = LocalSettings { inputs: inputs.into(), ..self.settings.clone() };
+        let settings = LocalSettings { input_routing: inputs.into(), ..self.settings.clone() };
         self.set_settings(settings, &mut Vec::new()).unwrap();
     }
 
@@ -674,7 +674,7 @@ fn an_asio_output_is_opened_again_for_its_inputs_once_and_when_nothing_plays() {
         device: Some("asio:none such".into()),
         channels: vec![1],
     });
-    rig.settings.inputs = [("mic".to_owned(), mic)].into();
+    rig.settings.input_routing = [("mic".to_owned(), mic)].into();
     let settings = rig.settings.clone();
     rig.runner.set_settings(settings);
     rig.settings.show_mode = true;
@@ -720,7 +720,7 @@ fn only_inputs_in_use_or_tried_count() {
         cues: vec![Cue::new(CueKind::Live(LiveCue::new("mic")))],
         ..Show::default()
     };
-    let settings = LocalSettings { inputs: patches.clone(), ..LocalSettings::default() };
+    let settings = LocalSettings { input_routing: patches.clone(), ..LocalSettings::default() };
     let sources: Vec<_> = wanted_sources(&show, &settings, None).collect();
     assert_eq!(sources, [&patches["mic"].source]);
     let tried: InputPatches = [("line".to_owned(), device("c", &[1]))].into();
@@ -761,7 +761,8 @@ fn the_shows_inputs_are_checked_and_undone() {
 fn patches_are_checked_before_they_are_set() {
     let mut rig = Rig::new("inputs-patched", &[]);
     let mut set = |patch: InputPatch| {
-        let settings = LocalSettings { inputs: [("mic".to_owned(), patch)].into(), ..rig.settings.clone() };
+        let settings =
+            LocalSettings { input_routing: [("mic".to_owned(), patch)].into(), ..rig.settings.clone() };
         rig.set_settings(settings, &mut Vec::new())
     };
     let input = || "Lectern".to_owned();

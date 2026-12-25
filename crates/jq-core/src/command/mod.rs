@@ -393,10 +393,12 @@ pub enum Ui {
     Groups(bool),
     Find,
     Settings,
+    Busses,
+    /// The settings of where the show's busses play on this computer.
+    OutputRouting,
     Inputs,
     /// The settings of what the show's inputs are on this computer.
-    Patch,
-    Busses,
+    InputRouting,
     Devices,
     Stopwatches,
     New,

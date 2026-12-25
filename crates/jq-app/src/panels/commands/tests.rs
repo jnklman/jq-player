@@ -563,8 +563,10 @@ fn the_ui_does_its_own_commands(cx: &mut TestAppContext) {
         })
     });
     press(window, "settings inputs open", &["enter"], cx);
-    press(window, "settings patch open", &["enter"], cx);
-    assert_eq!(opened.take(), [DialogKind::Inputs, DialogKind::Settings(Some(SettingsTab::Inputs))]);
+    press(window, "settings input-routing open", &["enter"], cx);
+    press(window, "settings output-routing open", &["enter"], cx);
+    let tab = |tab| DialogKind::Settings(Some(tab));
+    assert_eq!(opened.take(), [DialogKind::Inputs, tab(SettingsTab::Inputs), tab(SettingsTab::Routing)]);
     drop(seen);
 }
 

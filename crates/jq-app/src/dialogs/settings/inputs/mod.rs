@@ -2,7 +2,7 @@
 //! gain), with a meter behind the gain and how it is doing. The patches are part of the settings draft and in effect as it
 //! is there ([`heard`]).
 //!
-//! The list itself belongs to the show and has a dialog of its own (`dialogs/inputs.rs`), which a button opens over the
+//! The list itself belongs to the show and has a dialog of its own (`dialogs/inputs.rs`), which a link opens over the
 //! settings; the rows here follow it.
 //!
 //! What the lists say of a host's devices and of programs is in `lists.rs`, what can be chosen from them in `patch.rs`.
@@ -24,7 +24,8 @@ use self::patch::{
     source_choices, to_device, to_program, usable,
 };
 use super::SettingsDialog;
-use super::search::{Badge, Panel, SettingsTab};
+use super::search::{Panel, SettingsTab};
+use super::tabs::list_group;
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::format::{db, device_detail};
@@ -34,7 +35,7 @@ use crate::meters::{METER_WIDTH, MeterView};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     Button, Choice, NumberSpec, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, field, ghost, hint,
-    icon, link, outline, outline_content, select, status_line, toggle_group_with, with_missing,
+    icon, link, select, status_line, toggle_group_with, with_missing,
 };
 
 /// The gain moves in steps of this many dB.
@@ -72,12 +73,12 @@ impl Default for InputsFields {
 /// What the inputs are tried as in place of the settings: the draft's patches, while they differ or the tab is open. Not
 /// of inputs the show does not have.
 pub fn heard(this: &SettingsDialog, cx: &App) -> Option<InputPatches> {
-    let differs = this.draft.inputs != this.initial.inputs;
+    let differs = this.draft.input_routing != this.initial.input_routing;
     if !differs && this.tab != SettingsTab::Inputs {
         return None;
     }
     let show = &this.store.read(cx).show.as_ref()?.view.show;
-    let patches: InputPatches = (this.draft.inputs.iter())
+    let patches: InputPatches = (this.draft.input_routing.iter())
         .filter(|(id, _)| show.input(id).is_some())
         .map(|(id, patch)| (id.clone(), patch.clone()))
         .collect();
@@ -90,7 +91,7 @@ pub fn list_devices(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>)
         return;
     }
     let fields = &this.fields.inputs;
-    let hosts = fields.rows.iter().map(|row| host_of(row, this.draft.inputs.get(&row.input.id)));
+    let hosts = fields.rows.iter().map(|row| host_of(row, this.draft.input_routing.get(&row.input.id)));
     if let Some(host) = fields.lists.missing(hosts) {
         lists::load(this, host, cx);
     }
@@ -119,7 +120,7 @@ fn new_row(input: Input, window: &mut Window, cx: &mut Context<SettingsDialog>) 
     gain.update(cx, |slider, cx| {
         let set = move |level: f64, cx: &mut App| {
             let _ = dialog.update(cx, |this, cx| {
-                if let Some(patch) = this.draft.inputs.get_mut(&id) {
+                if let Some(patch) = this.draft.input_routing.get_mut(&id) {
                     patch.gain_db = level.clamp(min, max);
                 }
                 cx.notify();
@@ -156,9 +157,9 @@ pub fn follow_show(this: &mut SettingsDialog, window: &mut Window, cx: &mut Cont
         this.fields.inputs.rows.push(row);
     }
     for InputRow { input, .. } in before {
-        match this.initial.inputs.get(&input.id) {
-            Some(patch) => this.draft.inputs.insert(input.id, patch.clone()),
-            None => this.draft.inputs.remove(&input.id),
+        match this.initial.input_routing.get(&input.id) {
+            Some(patch) => this.draft.input_routing.insert(input.id, patch.clone()),
+            None => this.draft.input_routing.remove(&input.id),
         };
     }
 }
@@ -172,7 +173,7 @@ fn set_source(
     let Some(row) = this.fields.inputs.rows.get_mut(index) else {
         return;
     };
-    let before = this.draft.inputs.get(&row.input.id);
+    let before = this.draft.input_routing.get(&row.input.id);
     let host = host_of(row, before).map(str::to_owned);
     match source {
         SourceChoice::Device(Some(device)) => {
@@ -184,19 +185,19 @@ fn set_source(
             let row = &this.fields.inputs.rows[index];
             let gain_db = before.map_or(row.gain_db, |patch| patch.gain_db);
             let patch = to_device(before, host, device, count, gain_db);
-            this.draft.inputs.insert(row.input.id.clone(), patch);
+            this.draft.input_routing.insert(row.input.id.clone(), patch);
         }
         SourceChoice::NotPatched => {
             row.gain_db = before.map_or(row.gain_db, |patch| patch.gain_db);
             row.host = host;
-            this.draft.inputs.remove(&row.input.id);
+            this.draft.input_routing.remove(&row.input.id);
         }
         SourceChoice::Program(name) => {
             let gain_db = before.map_or(row.gain_db, |patch| patch.gain_db);
             // Its devices stay on offer.
             row.host = host;
-            let patch = to_program(before, this.draft.inputs.values(), name, gain_db);
-            this.draft.inputs.insert(row.input.id.clone(), patch);
+            let patch = to_program(before, this.draft.input_routing.values(), name, gain_db);
+            this.draft.input_routing.insert(row.input.id.clone(), patch);
         }
         // Only a stored one is a choice, which is chosen already.
         SourceChoice::Device(None) => {}
@@ -213,7 +214,7 @@ fn set_host(this: &mut SettingsDialog, index: usize, host: String, cx: &mut Cont
 }
 
 fn set_channels(this: &mut SettingsDialog, id: &str, to: Vec<u16>, cx: &mut Context<SettingsDialog>) {
-    if let Some(patch) = this.draft.inputs.get_mut(id)
+    if let Some(patch) = this.draft.input_routing.get_mut(id)
         && let InputSource::Device { channels, .. } = &mut patch.source
     {
         *channels = to;
@@ -227,8 +228,9 @@ pub fn inputs_tab(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
-    panel.description(t!("inputs.open_hint"));
-    panel.group_with(Some(t!("inputs.patch")), Some(Badge::Show), None);
+    panel.description(t!("inputs.description"));
+    let set_up = ("open-inputs", t!("inputs.set_up"));
+    list_group(this, panel, t!("inputs.title"), set_up, DialogKind::Inputs);
     let names: Vec<SharedString> =
         this.fields.inputs.rows.iter().map(|row| row.input.name.clone().into()).collect();
     if names.is_empty() {
@@ -238,16 +240,6 @@ pub fn inputs_tab(
         panel
             .plain_row(name.to_string(), t!("inputs.keywords"), || input_row(this, index, &name, window, cx));
     }
-    panel.below(|| {
-        let store = this.store.clone();
-        let set_up = outline("open-inputs", true)
-            .accessibility_label(t!("inputs.set_up"))
-            .on_click(move |_, _, cx| {
-                store.update(cx, |store, cx| store.open_dialog(DialogKind::Inputs, cx));
-            })
-            .child(outline_content().child(t!("inputs.set_up")));
-        div().flex().child(set_up).into_any_element()
-    });
 }
 
 /// A small button with an icon, named and explained by `label`.
@@ -319,7 +311,7 @@ fn source_fields(
     };
     let fields = &this.fields.inputs;
     let row = &fields.rows[index];
-    let patch = this.draft.inputs.get(&row.input.id);
+    let patch = this.draft.input_routing.get(&row.input.id);
     let current = SourceChoice::of(patch);
     let of_program = matches!(current, SourceChoice::Program(_));
     let host = host_of(row, patch);
@@ -382,7 +374,7 @@ fn source_fields(
         .on_click(cx.listener(move |this, _, _, cx| {
             let fields = &this.fields.inputs;
             let Some(row) = fields.rows.get(index) else { return };
-            let host = host_of(row, this.draft.inputs.get(&row.input.id));
+            let host = host_of(row, this.draft.input_routing.get(&row.input.id));
             let host = fields.lists.name_of(host).map(str::to_owned);
             lists::load(this, host, cx);
             lists::load_programs(this, cx);
@@ -425,7 +417,7 @@ fn channel_fields(
 ) -> Option<AnyElement> {
     let fields = &this.fields.inputs;
     let row = &fields.rows[index];
-    let patch = this.draft.inputs.get(&row.input.id)?;
+    let patch = this.draft.input_routing.get(&row.input.id)?;
     let gain_db = patch.gain();
     row.gain.update(cx, |slider, cx| {
         slider.set_name(t!("inputs.gain_of", input = name), cx);
@@ -478,7 +470,7 @@ fn mode_control(
         ToggleLook::default(),
         move |to, _, cx| {
             let _ = this.update(cx, |this, cx| {
-                set_take_over(&mut this.draft.inputs, &program, to);
+                set_take_over(&mut this.draft.input_routing, &program, to);
                 cx.notify();
             });
         },
@@ -580,7 +572,7 @@ fn state_lines(
     name: &SharedString,
     cx: &App,
 ) -> Option<AnyElement> {
-    let patch = this.draft.inputs.get(id)?;
+    let patch = this.draft.input_routing.get(id)?;
     let tried = this.tried.inputs.as_ref().is_some_and(|tried| tried.contains_key(id));
     let known = store_state(this, id, cx);
     let state = known.cloned().or_else(|| tried.then(LiveInput::default))?;

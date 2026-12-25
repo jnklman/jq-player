@@ -141,7 +141,7 @@ in English and German.
 A show is a folder (`<name>.jqshow` plus `media/`) with relative paths and can be copied to another
 computer. Imported files are copied into the media folder (or linked). Missing files and changes
 on disk are detected; "Relink", "Save as" (copy or link media) and "Clean up media folder" help keep
-it tidy. Machine-specific settings (audio device, routing matrix, input patch, keys, MIDI/OSC, language) live
+it tidy. Machine-specific settings (audio device, output routing, input routing, keys, MIDI/OSC, language) live
 in the app's config folder (`~/.config/jq-player/`, `%APPDATA%\jq-player\`), not in
 the show.
 
@@ -212,7 +212,7 @@ cues.
 | `cue 1 thru 5 select`, `cue * select`, `deselect`, `select targets`, `open waveform`, `find` | Selection and cue list |
 | `show save`, `save-as`, `new`, `open`, `close`, `reset`, `revert` | The show |
 | `show set mode show`, `mode edit`, `mode toggle`, `locked on` | Show mode and its lock |
-| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings inputs open`, `settings busses open`, `settings patch open` | Panels and dialogs |
+| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings busses open`, `settings output-routing open`, `settings inputs open`, `settings input-routing open` | Panels and dialogs |
 | `clear` | Empty the list of commands done, and what ↑ brings back |
 
 - `set` writes the show and never only plays, so only in edit mode. `live` never changes the show and works in both

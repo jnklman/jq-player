@@ -861,7 +861,8 @@ const LINES: &[(&str, &str)] = &[
     ("fullscreen", "fullscreen toggle"),
     ("settings.open", "settings open"),
     ("settings.inputs", "settings inputs open"),
-    ("settings.patch", "settings patch open"),
+    ("settings.output_routing", "settings output-routing open"),
+    ("settings.input_routing", "settings input-routing open"),
     ("settings.busses", "settings busses open"),
     ("settings.devices", "settings devices open"),
     ("settings.stopwatches", "settings stopwatches open"),
@@ -1174,7 +1175,8 @@ fn wrong_lines_are_corrected() {
         ("fullscreen", &["fullscreen toggle"]),
         ("settings busses", &["settings busses open"]),
         ("settings inputs", &["settings inputs open"]),
-        ("settings patch", &["settings patch open"]),
+        ("settings output-routing", &["settings output-routing open"]),
+        ("settings input-routing", &["settings input-routing open"]),
         ("add live after 5", &["insert live after cue 5"]),
         ("cue 1 set input Mic 1", &["cue 1 set input \"Mic 1\""]),
         ("cue 1 input Mic 1", &["cue 1 set input \"Mic 1\""]),
@@ -2253,7 +2255,8 @@ fn live_cues_are_inserted_and_their_inputs_set_up() {
     // The patch is also for show mode, where the inputs are locked.
     assert_eq!(ui(&editing(), "settings inputs open"), Ui::Inputs);
     assert_eq!(playing().check(&show, "settings inputs open"), Err(Problem::ShowMode));
-    assert_eq!(ui(&playing(), "settings patch open"), Ui::Patch);
+    assert_eq!(ui(&playing(), "settings input-routing open"), Ui::InputRouting);
+    assert_eq!(ui(&playing(), "settings output-routing open"), Ui::OutputRouting);
 }
 
 #[test]

@@ -454,22 +454,27 @@ pub(super) const FORMS: &[Form] = &[
     Form::program("groups.close", &[GROUPS, Word("close")], Act::Ui(Ui::Groups(false))),
     Form::program("settings.open", &[SETTINGS, Word("open")], Act::Ui(Ui::Settings)),
     Form::program(
+        "settings.busses",
+        &[SETTINGS, Lead("busses", "in.settings.busses"), Word("open")],
+        Act::Ui(Ui::Busses),
+    )
+    .not_in_show_mode(),
+    Form::program(
+        "settings.output_routing",
+        &[SETTINGS, Lead("output-routing", "in.settings.output_routing"), Word("open")],
+        Act::Ui(Ui::OutputRouting),
+    ),
+    Form::program(
         "settings.inputs",
         &[SETTINGS, Lead("inputs", "in.settings.inputs"), Word("open")],
         Act::Ui(Ui::Inputs),
     )
     .not_in_show_mode(),
     Form::program(
-        "settings.patch",
-        &[SETTINGS, Lead("patch", "in.settings.patch"), Word("open")],
-        Act::Ui(Ui::Patch),
+        "settings.input_routing",
+        &[SETTINGS, Lead("input-routing", "in.settings.input_routing"), Word("open")],
+        Act::Ui(Ui::InputRouting),
     ),
-    Form::program(
-        "settings.busses",
-        &[SETTINGS, Lead("busses", "in.settings.busses"), Word("open")],
-        Act::Ui(Ui::Busses),
-    )
-    .not_in_show_mode(),
     Form::program(
         "settings.devices",
         &[SETTINGS, Lead("devices", "in.settings.devices"), Word("open")],

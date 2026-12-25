@@ -184,7 +184,7 @@ pub(super) fn wanted_sources<'a>(
     settings: &'a LocalSettings,
     tried: Option<&'a InputPatches>,
 ) -> impl Iterator<Item = &'a InputSource> {
-    let patches = tried.unwrap_or(&settings.inputs);
+    let patches = tried.unwrap_or(&settings.input_routing);
     let used = show.used_inputs().into_iter().filter_map(|id| patches.get(id));
     used.chain(tried.into_iter().flat_map(|tried| tried.values())).map(|patch| &patch.source)
 }

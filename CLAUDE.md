@@ -176,7 +176,7 @@
   cue's own (`Active::live_sends`, dropped when that send is edited), `Active::sends` is what the engine was told (of a
   fade, where it goes), and a level becomes a gain only through `send_gain`, as equal gains are not sent again. In the
   inspector they are `fade_levels.rs`, with the lines of `busses.rs`. A fast-forward (`load_at`) moves no fader: it
-  records what its cues do (`BusLog`) and that is done once the load plays. The matrix is `LocalSettings.routing`, per computer and
+  records what its cues do (`BusLog`) and that is done once the load plays. The matrix is `LocalSettings.output_routing`, per computer and
   show, never in the show file (a bus without an entry plays on 1/2, one with an empty list nowhere). Over it lie the
   levels of the device's channels and of the whole matrix (`LocalSettings.output_levels`, kept the same way), which
   `Slots` works into the crosspoints' gains (`OutputLevels::heard`), so the engine knows nothing of them; previews don't
@@ -265,7 +265,7 @@
 
 - **Live cues** (`LiveCue`, `Show::inputs`: `crates/jq-show/src/input.rs`; the engine's part: `crates/jq-engine/src/input.rs`):
   a cue plays an input of the show, whose device or program (`InputSource`) and gain are per computer and show
-  (`LocalSettings.inputs`), never in the show file. It plays as a sound cue without a file (`inputs::as_sound`), so a new
+  (`LocalSettings.input_routing`), never in the show file. It plays as a sound cue without a file (`inputs::as_sound`), so a new
   setting of sound cues has to be sorted in there. It has no media files: ask `Cue::makes_sound` or `is_sounding`, not
   `media_files`, whether something is heard, and it has no rate, position or loops (`Active::plays_file`). Without a
   duration it lasts `AudioBuffer::ENDLESS` frames (`Active::is_endless`): no remaining time, no progress, and no follow point

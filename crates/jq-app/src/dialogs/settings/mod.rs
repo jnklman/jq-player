@@ -172,8 +172,9 @@ impl SettingsDialog {
     fn hear(&mut self, cx: &App) {
         let (draft, initial) = (&self.draft, &self.initial);
         let open = (&draft.host, &draft.device) == (&initial.host, &initial.device);
-        let differs =
-            open && (&draft.routing, &draft.output_levels) != (&initial.routing, &initial.output_levels);
+        let differs = open
+            && (&draft.output_routing, &draft.output_levels)
+                != (&initial.output_routing, &initial.output_levels);
         let known = match &self.tried.matrix {
             Some(tried) => differs && tried.is_of(draft),
             None => !differs,
