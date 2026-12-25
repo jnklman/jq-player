@@ -272,6 +272,7 @@ impl Store {
     /// Selects something of the soundboard, and nothing in the list.
     pub fn pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
         self.board = Some(pick);
+        self.bus = None;
         self.selection = Selection::default();
         cx.notify();
     }

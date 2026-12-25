@@ -31,18 +31,32 @@ pub fn fold_button(
     window: &mut Window,
     cx: &mut App,
 ) -> BaseButton {
-    let (id, label) = (id.into(), label.into());
+    let label = label.into();
+    fold_row(id, label.clone(), label, open, on_click, window, cx)
+        .text(text::XS)
+        .text_color(rgb(color::MUTED_FOREGROUND))
+}
+
+/// A [`fold_button`] named `name` that shows `content` beside its caret, in the text around it.
+pub fn fold_row(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    content: impl IntoElement,
+    open: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> BaseButton {
+    let id = id.into();
     let caret = fold_caret(id.clone(), open, window, cx);
     clickable(BaseButton::new(id))
-        .accessibility_label(label.clone())
+        .accessibility_label(name.into())
         .aria_expanded(open)
         .on_click(on_click)
         .flex()
         .items_center()
         .justify_start()
         .gap(space(1.5))
-        .text(text::XS)
-        .text_color(rgb(color::MUTED_FOREGROUND))
         .child(div().flex().flex_none().child(caret))
-        .child(label)
+        .child(content)
 }

@@ -148,7 +148,7 @@ fn action_choices(show: &ShowModel, own: Option<PageId>) -> Vec<Choice<BoardActi
 }
 
 /// The box of the head, over the fields.
-fn head() -> Div {
+pub(super) fn head() -> Div {
     div()
         .flex()
         .flex_col()

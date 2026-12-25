@@ -1,0 +1,224 @@
+//! The values of effects as the fields show and set them. The show has seconds, shares of 1, Hz and dB; what is shown
+//! and typed is in the unit people use for it (375 ms, 30 %), and a slider spreads evenly over what is heard evenly.
+
+use gpui_kit::SharedString;
+use gpui_kit::base::ValueMapping;
+use jq_show::{BandShape, EffectKind, EffectType, EffectValue};
+
+use crate::format::{db, number};
+use crate::i18n::t;
+use crate::widgets::{NumberSpec, SliderSpec};
+
+/// How a value is shown and set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ValueField {
+    value: EffectValue,
+    /// What is shown is that many times the value.
+    scale: f64,
+    unit: Option<&'static str>,
+    step: f64,
+}
+
+impl ValueField {
+    pub fn of(value: EffectValue) -> Self {
+        use EffectValue::*;
+        let (scale, unit, step) = match value {
+            BandFreq { .. } | Tone => (1.0, Some("Hz"), 1.0),
+            BandGain { .. } | Threshold | Gain | Ceiling => (1.0, Some("dB"), 0.1),
+            BandQ { .. } => (1.0, None, 0.01),
+            Ratio => (1.0, Some(": 1"), 0.1),
+            Time | PreDelay | Release => (1000.0, Some("ms"), 1.0),
+            Attack => (1000.0, Some("ms"), 0.1),
+            Decay => (1.0, Some("s"), 0.1),
+            Feedback | Mix => (100.0, Some("%"), 1.0),
+        };
+        Self { value, scale, unit, step }
+    }
+
+    pub fn unit(&self) -> Option<SharedString> {
+        self.unit.map(Into::into)
+    }
+
+    /// The number shown for `value`, without the noise of the conversion.
+    pub fn shown(&self, value: f64) -> f64 {
+        (value * self.scale * 1e6).round() / 1e6
+    }
+
+    /// The value the number `shown` stands for, within its range.
+    pub fn saved(&self, shown: f64) -> f64 {
+        self.value.clamp(shown / self.scale)
+    }
+
+    fn range(&self) -> (f64, f64) {
+        let (min, max) = self.value.range().into_inner();
+        (self.shown(min), self.shown(max))
+    }
+
+    /// Whether the slider goes by even factors: what is heard so, and times, whose small values matter most.
+    fn by_factors(&self) -> bool {
+        use EffectValue::*;
+        self.value.by_factors() || matches!(self.value, Time | Attack | Release | Ratio)
+    }
+
+    /// The slider; a double click goes back to `reset` (a value).
+    pub fn slider(&self, reset: f64) -> SliderSpec {
+        let (min, max) = self.range();
+        SliderSpec { min, max, step: self.step, reset: Some(self.shown(reset)) }
+    }
+
+    /// Where a number lies on the slider, where it does not spread evenly.
+    pub fn mapping(&self) -> Option<ValueMapping> {
+        let (min, max) = self.range();
+        self.by_factors().then(|| {
+            let span = (max / min).ln();
+            ValueMapping::custom(
+                move |shown| ((f64::from(shown).max(min) / min).ln() / span) as f32,
+                move |place| (min * (f64::from(place) * span).exp()) as f32,
+            )
+        })
+    }
+
+    pub fn number(&self) -> NumberSpec {
+        let (min, max) = self.range();
+        NumberSpec { min: Some(min), max: Some(max), step: self.step, integer: false, optional: false }
+    }
+
+    /// The number a drag that stands at `shown` means: three digits are as fine as a frequency or a time is set by hand.
+    pub fn dragged(&self, shown: f64) -> f64 {
+        if !self.by_factors() || shown <= 0.0 {
+            return shown;
+        }
+        let step = 10f64.powf(shown.log10().floor() - 2.0).max(self.step);
+        ((shown / step).round() * step * 1e6).round() / 1e6
+    }
+
+    /// The value with its unit, as read beside a slider or in a line: "2.5 kHz", "375 ms", "4.0 : 1".
+    pub fn text(&self, value: f64) -> String {
+        use EffectValue::*;
+        let shown = self.shown(value);
+        match self.value {
+            BandFreq { .. } | Tone if shown >= 1000.0 => {
+                format!("{} kHz", number((shown / 10.0).round() / 100.0, None))
+            }
+            BandFreq { .. } | Tone => format!("{} Hz", number(shown.round(), Some(0))),
+            BandGain { .. } | Threshold | Gain | Ceiling => db(Some(shown)),
+            BandQ { .. } => number(shown, Some(2)),
+            Ratio => format!("{} : 1", number(shown, Some(1))),
+            Time | PreDelay | Release | Attack if shown >= 1000.0 => {
+                format!("{} s", number((shown / 10.0).round() / 100.0, None))
+            }
+            Attack if shown < 10.0 => format!("{} ms", number(shown, Some(1))),
+            Time | PreDelay | Release | Attack => format!("{} ms", number(shown.round(), Some(0))),
+            Decay => format!("{} s", number(shown, Some(1))),
+            Feedback | Mix => format!("{} %", number(shown.round(), Some(0))),
+        }
+    }
+}
+
+/// `value` of an effect with its unit ([`ValueField::text`]).
+pub fn value_text(value: EffectValue, now: f64) -> String {
+    ValueField::of(value).text(now)
+}
+
+/// What a value is called in its effect; those of a band without the band.
+pub fn value_label(value: EffectValue) -> String {
+    use EffectValue::*;
+    match value {
+        BandFreq { .. } => t!("effects.value.freq"),
+        BandGain { .. } => t!("effects.value.gain"),
+        BandQ { .. } => t!("effects.value.q"),
+        Time => t!("effects.value.time"),
+        Feedback => t!("effects.value.feedback"),
+        Decay => t!("effects.value.decay"),
+        PreDelay => t!("effects.value.pre_delay"),
+        Tone => t!("effects.value.tone"),
+        Mix => t!("effects.value.mix"),
+        Threshold => t!("effects.value.threshold"),
+        Ratio => t!("effects.value.ratio"),
+        Attack => t!("effects.value.attack"),
+        Release => t!("effects.value.release"),
+        Gain => t!("effects.value.make_up"),
+        Ceiling => t!("effects.value.ceiling"),
+    }
+}
+
+/// What a band does.
+pub fn shape_label(shape: BandShape) -> String {
+    match shape {
+        BandShape::LowCut => t!("effects.shape.low_cut"),
+        BandShape::LowShelf => t!("effects.shape.low_shelf"),
+        BandShape::Bell => t!("effects.shape.bell"),
+        BandShape::HighShelf => t!("effects.shape.high_shelf"),
+        BandShape::HighCut => t!("effects.shape.high_cut"),
+    }
+}
+
+/// What a double click puts `value` back to: what a new effect of its kind has.
+pub fn default_value(kind: EffectType, on_bus: bool, value: EffectValue, shape: Option<BandShape>) -> f64 {
+    let bell = shape.is_none_or(|shape| shape == BandShape::Bell);
+    match value {
+        EffectValue::BandGain { .. } => 0.0,
+        EffectValue::BandQ { .. } => {
+            if bell {
+                1.0
+            } else {
+                0.7
+            }
+        }
+        // A band beyond those a new equalizer has starts in the middle.
+        _ => EffectKind::new(kind, on_bus).value(value).unwrap_or(1000.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jq_i18n::Lang;
+
+    use super::*;
+
+    #[test]
+    fn values_are_read_in_their_units() {
+        crate::i18n::testing::speak(Lang::En);
+        let texts = [
+            (EffectValue::BandFreq { band: 1 }, 120.4, "120 Hz"),
+            (EffectValue::Tone, 2500.0, "2.5 kHz"),
+            (EffectValue::BandGain { band: 2 }, -3.0, "\u{2212}3.0 dB"),
+            (EffectValue::BandQ { band: 1 }, 0.7, "0.70"),
+            (EffectValue::Time, 0.375, "375 ms"),
+            (EffectValue::Time, 1.25, "1.25 s"),
+            (EffectValue::Attack, 0.0001, "0.1 ms"),
+            (EffectValue::Ratio, 4.0, "4.0 : 1"),
+            (EffectValue::Mix, 0.3, "30 %"),
+            (EffectValue::Decay, 2.2, "2.2 s"),
+        ];
+        for (value, now, text) in texts {
+            assert_eq!(value_text(value, now), text, "{value:?}");
+        }
+        crate::i18n::testing::speak(Lang::De);
+        assert_eq!(value_text(EffectValue::Tone, 2500.0), "2,5 kHz");
+    }
+
+    /// What is typed comes back as the same number, and nothing leaves its range.
+    #[test]
+    fn a_number_comes_back_as_it_was_typed() {
+        for kind in EffectType::ALL {
+            for (value, _) in EffectKind::new(kind, false).values() {
+                let field = ValueField::of(value);
+                let (min, max) = field.range();
+                for shown in [min, max, field.dragged((min + max) / 3.0)] {
+                    assert!((field.shown(field.saved(shown)) - shown).abs() < 1e-4, "{value:?}: {shown}");
+                }
+                assert_eq!(field.saved(max * 2.0 + 1.0), *value.range().end(), "{value:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_drag_lands_on_three_digits() {
+        let freq = ValueField::of(EffectValue::BandFreq { band: 1 });
+        assert_eq!(freq.dragged(12_345.0), 12_300.0);
+        assert_eq!(freq.dragged(23.4), 23.0);
+        assert_eq!(ValueField::of(EffectValue::Decay).dragged(2.234), 2.2);
+        assert_eq!(ValueField::of(EffectValue::Mix).dragged(33.0), 33.0);
+    }
+}

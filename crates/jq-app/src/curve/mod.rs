@@ -6,7 +6,7 @@ pub mod button;
 mod edit;
 pub mod editor;
 mod morph;
-mod plot;
+pub mod plot;
 mod presets;
 
 use gpui_kit::{App, Entity};

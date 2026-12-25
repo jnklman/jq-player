@@ -1,0 +1,180 @@
+//! Whole chains of effects: what is said of them, and what is done to them in one go.
+
+use jq_show::{BandShape, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, MAX_EFFECTS};
+
+use super::values::value_text;
+use crate::control::effect_label;
+use crate::format::joined;
+use crate::i18n::{t, translate};
+
+/// The same settings as effects of their own.
+pub fn copies(chain: &[Effect]) -> Vec<Effect> {
+    chain.iter().map(Effect::copy).collect()
+}
+
+/// Whether the chains hold the same kinds of effects in the same order, so that they can be edited as one.
+pub fn alike(chains: &[Vec<Effect>]) -> bool {
+    let kinds = |chain: &Vec<Effect>| chain.iter().map(|effect| effect.kind.of()).collect::<Vec<_>>();
+    chains.windows(2).all(|pair| kinds(&pair[0]) == kinds(&pair[1]))
+}
+
+/// Takes the effect at `from` to the place `to` (counted without it).
+pub fn move_effect(chain: &mut Vec<Effect>, from: usize, to: usize) {
+    if from < chain.len() {
+        let effect = chain.remove(from);
+        chain.insert(to.min(chain.len()), effect);
+    }
+}
+
+/// Whether `more` effects still fit.
+pub fn fits(chain: &[Effect], more: usize) -> bool {
+    chain.len() + more <= MAX_EFFECTS
+}
+
+/// The effects of a chain in a line: "EQ · Reverb"; "no effects" for an empty one.
+pub fn chain_text(chain: &[Effect]) -> String {
+    if chain.is_empty() {
+        return t!("effects.none_short");
+    }
+    joined(chain.iter().map(|effect| effect_label(effect.kind.of())))
+}
+
+/// What matters most of an effect, beside its name: "4 bands", "375 ms, 30 %".
+pub fn summary(kind: &EffectKind) -> String {
+    let values: &[EffectValue] = match kind {
+        EffectKind::Eq(eq) => return t!("effects.bands", count = eq.bands.len()),
+        EffectKind::Delay(_) => &[EffectValue::Time, EffectValue::Mix],
+        EffectKind::Reverb(_) => &[EffectValue::Decay, EffectValue::Mix],
+        EffectKind::Compressor(_) => &[EffectValue::Threshold, EffectValue::Ratio],
+        EffectKind::Limiter(_) => &[EffectValue::Ceiling],
+    };
+    let texts = values.iter().filter_map(|&value| Some(value_text(value, kind.value(value)?)));
+    texts.collect::<Vec<_>>().join(", ")
+}
+
+/// What a kind of effect is for.
+pub fn kind_hint(kind: EffectType) -> String {
+    match kind {
+        EffectType::Eq => t!("effects.about.eq"),
+        EffectType::Delay => t!("effects.about.delay"),
+        EffectType::Reverb => t!("effects.about.reverb"),
+        EffectType::Compressor => t!("effects.about.compressor"),
+        EffectType::Limiter => t!("effects.about.limiter"),
+    }
+}
+
+/// The name of a ready-made chain ([`jq_show::EFFECT_PRESETS`]) by its key.
+pub fn preset_label(key: &str) -> String {
+    translate(&format!("effects.preset.{key}"), &[])
+}
+
+/// About how long (s) the chain rings on after the last sound, until its echoes are 60 dB down.
+pub fn tail_secs(chain: &[Effect]) -> f64 {
+    let tail = |effect: &Effect| match &effect.kind {
+        EffectKind::Delay(delay) if delay.feedback > 0.0 => {
+            delay.time * (60.0 / (-20.0 * delay.feedback.log10())).max(1.0)
+        }
+        EffectKind::Delay(delay) => delay.time,
+        EffectKind::Reverb(reverb) => reverb.decay + reverb.pre_delay,
+        _ => 0.0,
+    };
+    chain.iter().filter(|effect| !effect.off).map(tail).sum()
+}
+
+/// Whether the chain can make what goes through it louder than it was.
+pub fn boosts(chain: &[Effect]) -> bool {
+    let lifts = |band: &EqBand| !band.off && band.shape.has_gain() && band.gain_db > 0.0;
+    chain.iter().filter(|effect| !effect.off).any(|effect| match &effect.kind {
+        EffectKind::Eq(eq) => eq.bands.iter().any(lifts),
+        EffectKind::Compressor(compressor) => compressor.gain_db > 0.0,
+        _ => false,
+    })
+}
+
+/// A new band for `eq`: a flat bell where there is most room between those it has.
+pub fn new_band(eq: &Equalizer) -> EqBand {
+    let range = EffectValue::BandFreq { band: 1 }.range();
+    let mut places: Vec<f64> = eq.bands.iter().map(|band| band.freq).collect();
+    places.extend([*range.start(), *range.end()]);
+    places.sort_by(f64::total_cmp);
+    let widest = places.windows(2).max_by(|one, other| (one[1] / one[0]).total_cmp(&(other[1] / other[0])));
+    let freq = widest.map_or(1000.0, |gap| (gap[0] * gap[1]).sqrt().round());
+    EqBand { shape: BandShape::Bell, freq, ..EqBand::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use jq_i18n::Lang;
+    use jq_show::{Delay, EFFECT_PRESETS, Reverb};
+
+    use super::*;
+
+    fn chain(kinds: &[EffectType]) -> Vec<Effect> {
+        kinds.iter().map(|&kind| Effect::new(EffectKind::new(kind, false))).collect()
+    }
+
+    #[test]
+    fn chains_with_the_same_kinds_in_order_are_alike() {
+        use EffectType::*;
+        assert!(alike(&[chain(&[Eq, Reverb]), chain(&[Eq, Reverb])]));
+        assert!(!alike(&[chain(&[Eq, Reverb]), chain(&[Reverb, Eq])]));
+        assert!(!alike(&[chain(&[Eq]), chain(&[])]));
+        assert!(alike(&[chain(&[]), chain(&[])]));
+    }
+
+    #[test]
+    fn an_effect_moves_to_its_place() {
+        use EffectType::*;
+        let kinds = |chain: &[Effect]| chain.iter().map(|effect| effect.kind.of()).collect::<Vec<_>>();
+        let mut moved = chain(&[Eq, Delay, Reverb]);
+        move_effect(&mut moved, 0, 2);
+        assert_eq!(kinds(&moved), [Delay, Reverb, Eq]);
+        move_effect(&mut moved, 2, 1);
+        assert_eq!(kinds(&moved), [Delay, Eq, Reverb]);
+        move_effect(&mut moved, 7, 0);
+        assert_eq!(kinds(&moved), [Delay, Eq, Reverb], "none there");
+    }
+
+    #[test]
+    fn a_tail_is_as_long_as_its_echoes() {
+        let delay =
+            |feedback| Effect::new(EffectKind::Delay(Delay { time: 0.5, feedback, ..Delay::default() }));
+        assert_eq!(tail_secs(&[delay(0.0)]), 0.5);
+        // Each echo is 6 dB lower, so ten of them.
+        assert!((tail_secs(&[delay(0.5)]) - 4.98).abs() < 0.01);
+        let mut reverb =
+            Effect::new(EffectKind::Reverb(Reverb { decay: 2.0, pre_delay: 0.1, ..Reverb::default() }));
+        assert_eq!(tail_secs(std::slice::from_ref(&reverb)), 2.1);
+        reverb.off = true;
+        assert_eq!(tail_secs(&[reverb]), 0.0);
+        assert_eq!(tail_secs(&chain(&[EffectType::Eq, EffectType::Limiter])), 0.0);
+    }
+
+    #[test]
+    fn a_boost_is_a_lifted_band_or_make_up_gain() {
+        let mut chain = chain(&[EffectType::Eq, EffectType::Limiter]);
+        assert!(!boosts(&chain), "flat");
+        chain[0].kind.set_value(EffectValue::BandGain { band: 2 }, 3.0);
+        assert!(boosts(&chain));
+        chain[0].off = true;
+        assert!(!boosts(&chain));
+        assert!(boosts(&self::chain(&[EffectType::Compressor])));
+    }
+
+    #[test]
+    fn a_new_band_goes_where_there_is_room() {
+        let band = new_band(&Equalizer::default());
+        assert_eq!((band.shape, band.freq, band.gain_db), (BandShape::Bell, 49.0, 0.0));
+        assert_eq!(new_band(&Equalizer { bands: Vec::new() }).freq, 632.0);
+    }
+
+    #[test]
+    fn every_ready_made_chain_has_a_name() {
+        for lang in [Lang::En, Lang::De] {
+            crate::i18n::testing::speak(lang);
+            for preset in EFFECT_PRESETS {
+                assert!(!preset_label(preset.key).contains('.'), "{lang:?} {}", preset.key);
+            }
+        }
+    }
+}

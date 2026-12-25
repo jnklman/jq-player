@@ -28,9 +28,10 @@ use crate::dialogs::DialogKind;
 use crate::dialogs::clash::{Choices, Clash};
 use crate::dialogs::flag_note::Noting;
 use crate::dialogs::question::Ask;
-use crate::layout::{self, Layout, Mode};
+use crate::layout::{self, Layout, Mode, Placement};
 use crate::model::{ListRow, RunState, ShowModel};
 use crate::notices::Shelf;
+use crate::panels::PanelId;
 use crate::panels::commands::Entry;
 use crate::selection::{Move, Selection, keys_move_playhead, selection_follows};
 use crate::shows::Leaving;
@@ -70,6 +71,10 @@ pub struct Store {
     /// What is selected on the soundboard (edit mode); while something is, the list's selection is not the one the
     /// inspector and the keys go by.
     pub board: Option<Pick>,
+    /// The bus in the inspector, by its id ([`Store::inspect_bus`]); never together with a selection of the soundboard.
+    pub bus: Option<String>,
+    /// The chain of effects copied last, to paste on a cue or a bus.
+    pub copied_effects: Option<Vec<jq_show::Effect>>,
     /// Waiting for the view of the revision a command answered with.
     after_edit: Vec<(u64, AfterEdit)>,
     /// Questions waiting for the main view to put them on screen.
@@ -206,6 +211,8 @@ impl Store {
             open_groups: HashSet::new(),
             open_revision: 0,
             board: None,
+            bus: None,
+            copied_effects: None,
             after_edit: Vec::new(),
             asked: Vec::new(),
             opening: false,
@@ -455,7 +462,7 @@ impl Store {
 
     /// Selects one cue or none.
     pub fn select(&mut self, id: Option<CueId>, cx: &mut Context<Self>) {
-        self.board = None;
+        self.deselect();
         let action = self.selection.select(id, self.selection_mode(), self.state.playhead);
         self.send_action(self.playhead_at(action));
         cx.notify();
@@ -463,21 +470,21 @@ impl Store {
 
     /// Selects these cues, the first the selected one.
     pub fn select_all(&mut self, ids: &[CueId], cx: &mut Context<Self>) {
-        self.board = None;
+        self.deselect();
         self.selection.select_all(ids);
         cx.notify();
     }
 
     /// Ctrl-click.
     pub fn toggle_selected(&mut self, id: CueId, cx: &mut Context<Self>) {
-        self.board = None;
+        self.deselect();
         self.selection.toggle(id);
         cx.notify();
     }
 
     /// Shift-click.
     pub fn extend_selection(&mut self, to: CueId, cx: &mut Context<Self>) {
-        self.board = None;
+        self.deselect();
         let mode = self.selection_mode();
         if self.show.is_none() {
             return;
@@ -492,7 +499,7 @@ impl Store {
 
     /// Selects a scene marker with its cues.
     pub fn select_scene(&mut self, id: CueId, cx: &mut Context<Self>) {
-        self.board = None;
+        self.deselect();
         if self.show.is_some() {
             let rows = self.shown_cues();
             let mut selection = self.selection.clone();
@@ -504,7 +511,7 @@ impl Store {
 
     /// The selection keys; the row the selection reaches scrolls into view.
     pub fn move_selection(&mut self, to: Move, extend: bool, cx: &mut Context<Self>) {
-        self.board = None;
+        self.deselect();
         let mode = self.selection_mode();
         let following = !extend && keys_move_playhead(mode);
         let past_end = following && matches!(to, Move::By(by) if by > 0) && self.at_the_end();
@@ -610,7 +617,7 @@ impl Store {
         self.act(Action::SetPlayhead(top));
         if selection_follows(self.selection_mode()) {
             // Here too, as the playhead may be there already and only the selection elsewhere.
-            self.board = None;
+            self.deselect();
             self.selection.select(stands, SelectionMode::Separate, None);
         }
         cx.emit(StoreEvent::Reveal(stands.unwrap_or(top), Scroll::Instant));
@@ -812,6 +819,7 @@ impl Store {
         }
         let old = std::mem::replace(&mut self.show, model);
         self.settle_pick(old.as_ref().map(|old| &old.view.show));
+        self.settle_bus();
         let Some(show) = self.show.as_ref() else {
             self.selection = Selection::default();
             self.after_edit.clear();
@@ -920,6 +928,7 @@ impl Store {
     pub fn show_replaced(&mut self, cx: &mut Context<Self>) {
         self.asked.retain(|asked| matches!(asked, Asked::Leave(_)));
         self.commands.clear();
+        self.bus = None;
         cx.emit(StoreEvent::ShowReplaced);
     }
 
@@ -1038,10 +1047,50 @@ impl Store {
             .detach();
     }
 
+    /// Nothing of the soundboard is selected and no bus is in the inspector any more, as something else is selected.
+    fn deselect(&mut self) {
+        self.board = None;
+        self.bus = None;
+    }
+
+    /// Shows the bus `id` in the inspector, which is switched on if it is off; once more takes it away again. As the
+    /// soundboard's selection it is there instead of the list's, so that no key acts on cues that are not shown; in show
+    /// mode, where nothing is edited, the list keeps its own.
+    pub fn inspect_bus(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.bus.as_deref() == Some(id) {
+            self.bus = None;
+            self.follow_playhead();
+        } else {
+            self.board = None;
+            self.bus = Some(id.to_owned());
+            self.settle_bus();
+            if self.layout.placement(PanelId::Inspector) == Placement::Hidden {
+                self.change_layout(|layout| layout.toggle(PanelId::Inspector), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The show or its mode changed: a bus that is gone is not in the inspector any more, and while one is there in edit
+    /// mode no cue is selected.
+    fn settle_bus(&mut self) {
+        let Some(id) = &self.bus else { return };
+        let there = self.show.as_ref().is_some_and(|show| show.view.show.bus(id).is_some());
+        if !there {
+            self.bus = None;
+            self.follow_playhead();
+        } else if self.editing() {
+            self.selection = Selection::default();
+        } else if self.selection.selected.is_none() {
+            self.follow_playhead();
+        }
+    }
+
     /// Selects the playhead's cue (none at the end of the list) where the selection follows it; not while the
-    /// soundboard has the selection.
+    /// soundboard has the selection, or a bus that is edited the inspector.
     pub(crate) fn follow_playhead(&mut self) {
-        if self.board.is_none() && selection_follows(self.selection_mode()) {
+        let elsewhere = self.board.is_some() || (self.bus.is_some() && self.editing());
+        if !elsewhere && selection_follows(self.selection_mode()) {
             self.selection.select(self.state.playhead, SelectionMode::Separate, None);
         }
     }

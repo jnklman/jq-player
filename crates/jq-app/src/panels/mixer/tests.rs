@@ -516,19 +516,22 @@ fn a_drag_takes_no_focus(cx: &mut TestAppContext) {
     assert_eq!(rig.sent(cx), []);
 }
 
-/// The mute is in the middle under the fader and the level, and muting does not move it.
+/// "FX" and the mute are side by side in the middle under the fader and the level, and muting does not move it.
 #[gpui_kit::test]
 fn the_mute_stays_where_it_is(cx: &mut TestAppContext) {
     let rig = rig(&["main"], true, cx);
     let place = |cx: &mut TestAppContext| {
         rig.act(cx, |window, _| {
             let strip = window.find(("bus-strip", 0usize)).bounds();
-            (strip, window.within(("bus-strip", 0usize)).find("mute").bounds())
+            let scope = window.within(("bus-strip", 0usize));
+            (strip, scope.find("mute").bounds(), scope.find("effects").bounds())
         })
     };
-    let (strip, mute) = place(cx);
+    let (strip, mute, effects) = place(cx);
     // (The line on the strip's right is part of it.)
-    assert!((mute.center().x - strip.center().x).abs() <= px(1.0), "{mute:?} in {strip:?}");
+    let middle = (effects.left() + mute.right()) / 2.0;
+    assert!((middle - strip.center().x).abs() <= px(1.0), "{effects:?}, {mute:?} in {strip:?}");
+    assert!(effects.right() < mute.left() && effects.size == mute.size);
     assert_eq!(mute.size.height, space(7.0));
     for (muted, differs) in [(true, false), (true, true), (false, true)] {
         rig.state(&[("main", -5.0, muted, differs)], cx);
@@ -689,4 +692,23 @@ fn the_title_row_leads_to_the_busses_and_their_channels(cx: &mut TestAppContext)
     rig.act(cx, |window, cx| window.click("mixer-routing", cx));
     let kinds = [DialogKind::Busses, DialogKind::Settings(Some(SettingsTab::Routing))];
     assert_eq!(opened.take(), kinds.map(StoreEvent::OpenDialog));
+}
+
+/// "FX" opens the bus in the inspector, tells how many effects are on, and closes it again.
+#[gpui_kit::test]
+fn a_strip_opens_the_effects_of_its_bus(cx: &mut TestAppContext) {
+    use jq_show::{Effect, EffectKind, EffectType};
+    let rig = rig(&["main", "b"], false, cx);
+    rig.change(cx, |view| {
+        let effect = |kind| Effect::new(EffectKind::new(kind, true));
+        view.show.busses[1].effects = vec![effect(EffectType::Reverb), effect(EffectType::Limiter)];
+        view.show.busses[1].effects[0].off = true;
+    });
+    let press = |cx: &mut TestAppContext| {
+        rig.act(cx, |window, cx| window.within(("bus-strip", 1usize)).click("effects", cx));
+        let checked = rig.act(cx, |window, _| window.within(("bus-strip", 1usize)).find("effects").checked());
+        (rig.store.read_with(cx, |store, _| store.bus.clone()), checked)
+    };
+    assert_eq!(press(cx), (Some("b".into()), Some(true)));
+    assert_eq!(press(cx), (None, Some(false)));
 }

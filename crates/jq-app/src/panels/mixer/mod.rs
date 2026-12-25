@@ -7,6 +7,7 @@
 //!   level, one edit and one undo step. Quick steps of the keys are one step too. A double click goes to 0 dB.
 //! - Show mode: a fader moves the bus live and nothing is saved. A double click goes back to the saved level.
 //! - A mute is live in both modes.
+//! - "FX" opens the bus with its effects in the inspector ([`Store::inspect_bus`]).
 //!
 //! A drag whose end is not seen (the window loses the keyboard, the mode changes, the panel goes, the button came up
 //! unnoticed) must not leave a level behind that was only tried: in edit mode the bus goes back to where it was; in show
@@ -322,7 +323,7 @@ impl Mixer {
             outline("mute", true)
         };
         let (store, id) = (self.store.clone(), bus.id.clone());
-        div().flex_none().flex().w_full().child(
+        div().flex_none().flex().flex_1().min_w_0().child(
             button
                 .w_full()
                 .h(space(7.0))
@@ -337,6 +338,42 @@ impl Mixer {
                     store.read(cx).control(Control::BusMute { bus: id.clone(), muted });
                 })
                 .child(icon(glyph, px(16.8))),
+        )
+    }
+
+    /// Opens the bus in the inspector, or closes it there; it tells how many of its effects are on, green.
+    fn effects_button(&self, bus: &Bus, cx: &gpui_kit::App) -> impl IntoElement + use<> {
+        let store = self.store.read(cx);
+        let state = store.state.busses.iter().find(|state| state.id == bus.id);
+        let off = |effect: &jq_show::Effect| {
+            let now = state.and_then(|state| state.effects.iter().find(|now| now.id == effect.id));
+            now.map_or(effect.off, |now| now.off)
+        };
+        let on = bus.effects.iter().filter(|effect| !off(effect)).count();
+        let open = store.bus.as_deref() == Some(&bus.id);
+        let count = (on > 0).then(|| div().text_color(rgb(color::GO)).child(on.to_string()));
+        let (store, id) = (self.store.clone(), bus.id.clone());
+        div().flex_none().flex().flex_1().min_w_0().child(
+            outline("effects", true)
+                .w_full()
+                .h(space(7.0))
+                .min_h_0()
+                .p_0()
+                .rounded(radius::MD)
+                .toggled(open)
+                .accessibility_label(t!("mixer.effects", bus = &bus.name))
+                .with_tip(Tip::new(t!("mixer.effects_tip", count = on)))
+                .on_click(move |_, _, cx| store.update(cx, |store, cx| store.inspect_bus(&id, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(space(1.0))
+                        .text(text::XS)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t!("mixer.fx"))
+                        .children(count),
+                ),
         )
     }
 
@@ -359,6 +396,8 @@ impl Mixer {
         let state = self.store.read(cx).state.busses.iter().find(|state| state.id == bus.id);
         let muted = state.is_some_and(|state| state.muted);
         let mute = self.mute_button(bus, muted);
+        let effects = self.effects_button(bus, cx);
+        let buttons = div().flex_none().flex().w_full().gap(space(1.0)).child(effects).child(mute);
         let name = div()
             .id("name")
             .flex_none()
@@ -394,10 +433,10 @@ impl Mixer {
                 .child(name)
                 .child(controls.flex_1().min_h_0())
                 .child(number)
-                .child(mute)
+                .child(buttons)
         } else {
             let beside = div().flex().flex_1().min_w_0().flex_col().gap(space(2.0));
-            frame.child(beside.child(name).child(number).child(mute)).child(controls.h_full())
+            frame.child(beside.child(name).child(number).child(buttons)).child(controls.h_full())
         };
         frame.test_support().into_any_element()
     }
@@ -405,7 +444,11 @@ impl Mixer {
     /// All back to the saved levels, the busses, their channels.
     fn actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let busses = &self.store.read(cx).state.busses;
-        let moved = busses.iter().any(|bus| bus.muted || (bus.differs && !self.on_its_way(&bus.id, cx)));
+        let moved = busses.iter().any(|bus| {
+            bus.muted
+                || (bus.differs && !self.on_its_way(&bus.id, cx))
+                || bus.effects.iter().any(|effect| effect.differs)
+        });
         let open = |id: &'static str, glyph: Icon, name: String, tip: String, kind: DialogKind| {
             let store = self.store.clone();
             outline_icon(id, glyph, true)

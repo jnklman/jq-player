@@ -1,0 +1,133 @@
+//! What is done with a whole chain: "+ Effect" with the kinds and the ready-made chains, copying and pasting it between
+//! cues and busses, and one chain for several cues whose chains are not alike.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{Anchor, AnyElement, Context, Role, SharedString, TestSupportExt, WeakEntity, div};
+use jq_show::{EFFECT_PRESETS, Effect, EffectKind, EffectType, MAX_EFFECTS};
+
+use super::{ChainView, Chains, Owner};
+use crate::assets::Icon;
+use crate::control::effect_label;
+use crate::effects::chain::{chain_text, copies, kind_hint, preset_label};
+use crate::i18n::t;
+use crate::theme::space;
+use crate::widgets::{MenuExt, MenuItem, Tip, TipExt, commit_typing, ghost, hint, outline};
+
+/// An entry that does `act` with the view.
+fn entry(
+    label: String,
+    this: &WeakEntity<ChainView>,
+    act: impl Fn(&mut ChainView, &mut Context<ChainView>) + 'static,
+) -> MenuItem {
+    let this = this.clone();
+    MenuItem::new(label).on_click(move |window, cx| {
+        commit_typing(window, cx);
+        let _ = this.update(cx, |this, cx| act(this, cx));
+    })
+}
+
+impl ChainView {
+    /// "+ Effect"; with a full chain it says why there is none to add.
+    pub(super) fn add_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let full = !self.fits(1);
+        let button = outline("effect-add", !self.locked() && !full)
+            .small_with(Icon::Plus, 14.0, t!("effects.add"))
+            .menu(Anchor::TopLeft, move |menu, _, cx| {
+                let Some(view) = this.upgrade() else { return menu };
+                let view = view.read(cx);
+                let on_bus = view.on_bus();
+                let menu = menu.accessibility_label(t!("effects.add"));
+                let menu = EffectType::ALL.into_iter().fold(menu, |menu, kind| {
+                    let add = move |this: &mut ChainView, cx: &mut Context<ChainView>| {
+                        this.add(vec![Effect::new(EffectKind::new(kind, on_bus))], cx);
+                    };
+                    menu.item(entry(effect_label(kind), &this, add).hint(kind_hint(kind)))
+                });
+                let menu = menu.separator().heading(t!("effects.presets"));
+                EFFECT_PRESETS.into_iter().fold(menu, |menu, preset| {
+                    let effects = preset.effects(on_bus);
+                    let (told, fits) = (chain_text(&effects), view.fits(effects.len()));
+                    let add = move |this: &mut ChainView, cx: &mut Context<ChainView>| {
+                        this.add(copies(&effects), cx);
+                    };
+                    menu.item(entry(preset_label(preset.key), &this, add).hint(told).disabled(!fits))
+                })
+            });
+        let why = full.then(|| {
+            let why = t!("effects.full", max = MAX_EFFECTS);
+            let name = SharedString::from(why.clone());
+            hint(why).id("effects-full").role(Role::Label).aria_label(name).test_support()
+        });
+        div().flex().flex_wrap().items_center().gap(space(2.0)).child(button).children(why).into_any_element()
+    }
+
+    /// Copying, pasting and removing the whole chain.
+    pub(super) fn chain_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        ghost("effects-menu", true)
+            .with_small_icon(Icon::Clipboard, t!("effects.chain_menu"))
+            .with_tip(Tip::new(t!("effects.chain_menu")))
+            .menu(Anchor::TopRight, move |menu, _, cx| {
+                let Some(view) = this.upgrade() else { return menu };
+                let view = view.read(cx);
+                let locked = view.locked();
+                let edited = view.edited.as_ref();
+                let one = edited.is_some_and(|edited| edited.chains.len() == 1) && !view.chain().is_empty();
+                let some = edited.is_some_and(|edited| edited.chains.iter().any(|chain| !chain.is_empty()));
+                let copied = view.store.read(cx).copied_effects.clone();
+                let told = copied.as_deref().map(chain_text).unwrap_or_default();
+                let copy = entry(t!("effects.copy"), &this, |this, cx| {
+                    let chain = this.chain().to_vec();
+                    this.store.update(cx, |store, _| store.copied_effects = Some(chain));
+                });
+                let can_paste = copied.is_some() && !locked;
+                let paste = entry(t!("effects.paste"), &this, move |this, cx| {
+                    if let Some(copied) = &copied {
+                        this.replace(copies(copied), cx);
+                    }
+                });
+                let clear = entry(t!("effects.remove_all"), &this, |this, cx| this.replace(Vec::new(), cx));
+                menu.accessibility_label(t!("effects.chain_menu"))
+                    .item(copy.icon(Icon::Copy).disabled(!one))
+                    .item(paste.icon(Icon::Clipboard).hint(told).disabled(!can_paste))
+                    .separator()
+                    .item(clear.icon(Icon::Trash).destructive().disabled(!some || locked))
+            })
+    }
+
+    /// Several cues whose chains are not alike: they can all be given one of them.
+    pub(super) fn unlike(&self, edited: &Chains, cx: &mut Context<Self>) -> AnyElement {
+        let mut offered: Vec<(String, Vec<Effect>)> = Vec::new();
+        if let Owner::Cues(names) = &edited.owner {
+            for (name, chain) in names.iter().zip(&edited.chains) {
+                offered.push((name.clone(), chain.clone()));
+            }
+        }
+        let this = cx.entity().downgrade();
+        let button = outline("effects-unify", !self.locked()).small(t!("effects.unify")).menu(
+            Anchor::TopLeft,
+            move |menu, _, _| {
+                let menu = menu.accessibility_label(t!("effects.unify")).heading(t!("effects.unify_from"));
+                offered.iter().fold(menu, |menu, (name, chain)| {
+                    let chain = chain.clone();
+                    let told = chain_text(&chain);
+                    let give = move |this: &mut ChainView, cx: &mut Context<ChainView>| {
+                        this.replace(copies(&chain), cx);
+                    };
+                    menu.item(entry(t!("effects.unify_cue", cue = name), &this, give).hint(told))
+                })
+            },
+        );
+        let why = t!("effects.unlike");
+        let name = SharedString::from(why.clone());
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(space(2.0))
+            .child(hint(why).id("effects-unlike").role(Role::Label).aria_label(name).test_support())
+            .child(button)
+            .into_any_element()
+    }
+}

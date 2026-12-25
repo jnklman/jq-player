@@ -19,9 +19,11 @@ use gpui_kit::{App, Context, Entity, FillMotion, Global, Task};
 use jq_core::{LevelMeter, MeterOf};
 
 mod key;
+mod reduction;
 mod view;
 
 pub use key::KeyMeter;
+pub use reduction::ReductionMeter;
 pub use view::{MeterView, WIDTH as METER_WIDTH};
 
 /// The bottom and the top of a meter (dBFS): 0 dB with an over range above it.
@@ -78,9 +80,8 @@ impl Side {
         self.line.map(|(share, _)| share)
     }
 
-    /// Takes a peak; whether anything looks different for it.
-    fn take(&mut self, peak: f32, still: bool, now: Instant) -> bool {
-        let share = share(peak);
+    /// Takes the share of a peak; whether anything looks different for it.
+    fn take(&mut self, share: f32, still: bool, now: Instant) -> bool {
         let before = *self;
         if still {
             (self.fall, self.still) = (None, share);
@@ -164,9 +165,12 @@ impl LevelMeters {
         let mut changed = false;
         for LevelMeter { of, left, right, down } in meters {
             let clips = (left >= 1.0 || right >= 1.0) && !matches!(of, MeterOf::Key(_)) && !of.is_reduction();
+            // What is taken away is told in dB, and shown as it was told: it rises as slowly as it falls.
+            let reduces = of.is_reduction();
             let reading = self.readings.entry(of).or_default();
             for (side, peak) in reading.sides.iter_mut().zip([left, right]) {
-                changed |= side.take(peak, still, now);
+                let share = if reduces { reduction::share_of(peak) } else { share(peak) };
+                changed |= side.take(share, still || reduces, now);
             }
             changed |= clips && !reading.clipped || down != reading.down;
             reading.down = down;

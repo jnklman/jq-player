@@ -55,7 +55,7 @@ pub use dialog::{
 pub use fader::{FADER, Fader, FaderEvent, fader_keeps};
 pub use fields::{field, hint, section_heading, warning};
 pub use focus_scroll::{reveal, reveal_focus, scroll_scope, track_focus_moves};
-pub use fold::{fold_button, fold_caret};
+pub use fold::{fold_button, fold_caret, fold_row};
 pub use inline_icon::text_with_icon;
 pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
 use layer::ring;

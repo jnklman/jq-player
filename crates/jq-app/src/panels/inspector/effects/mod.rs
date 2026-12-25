@@ -1,0 +1,584 @@
+//! The effects of the edited cues or of a bus: the chain from top to bottom, each effect a block that folds open, with
+//! a switch, a handle to drag it to another place (Alt+Up and Alt+Down do the same) and a remove button; below them
+//! "+ Effect" with the kinds and ready-made chains, and what is worth knowing of the whole.
+//!
+//! The view knows neither cues nor busses: it is given their chains and a way to write into them ([`Chains`]). Effects
+//! are told apart by their id on the screen, and by their place when writing, as several cues have ids of their own.
+//! Several cues can be edited together if their chains hold the same kinds in the same order ([`chain::alike`]);
+//! otherwise they can only all be given the same chain.
+
+mod bands;
+pub(super) mod fields;
+mod menus;
+mod reorder;
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, ElementId, Entity, KeyDownEvent, MouseButton, MouseDownEvent, SharedString,
+    TestSupportExt, Window, canvas, div, px, rgb,
+};
+use jq_core::{EffectState, MeterOf};
+use jq_show::{CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS};
+
+use super::edit::Shared;
+use super::rows::{FieldGroup, FieldRow, Rows};
+use crate::assets::Icon;
+use crate::control::effect_name;
+use crate::effects::chain::{self, alike, boosts, summary, tail_secs};
+use crate::effects::eq_plot::EqPlot;
+use crate::effects::values::{default_value, value_label};
+use crate::format::secs;
+use crate::i18n::t;
+use crate::meters::ReductionMeter;
+use crate::store::Store;
+use crate::theme::{StyleExt, color, radius, space, text};
+use crate::widgets::{
+    Tip, TipExt, commit_typing, focus_handle, focus_outline, focus_visible, fold_row, ghost, ghost_with,
+    hint, icon, switch,
+};
+use fields::{ValueControl, now_line, now_value};
+use reorder::{Blocks, Reorder};
+
+/// A change to a chain; made to each of several.
+pub(super) type Change = Rc<dyn Fn(&mut Vec<Effect>)>;
+
+/// A change to the settings of one effect.
+type ChangeKind = Rc<dyn Fn(&mut EffectKind)>;
+
+/// Writes a change into the edited chains; the flag says that a value is still being dragged. It may not reach back
+/// into the view.
+pub(super) type Write = Rc<dyn Fn(Change, bool, &mut App)>;
+
+/// Whose chains are edited.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Owner {
+    Cue(CueId),
+    /// Several, with their names.
+    Cues(Vec<String>),
+    Bus(String),
+}
+
+/// What the view edits, as of now.
+#[derive(Clone)]
+pub(super) struct Chains {
+    pub owner: Owner,
+    /// As the fields show them: one, or one for each of several cues.
+    pub chains: Vec<Vec<Effect>>,
+    pub write: Write,
+    /// Things to say below the chain ([`chain_notes`]).
+    pub notes: Vec<String>,
+}
+
+/// What is to be said of a chain of cues or of a bus, where it matters: `normalized` cues play at a level worked out
+/// from the file, `bus_effects` says that a bus they go to has effects.
+pub(super) fn chain_notes(chains: &[Vec<Effect>], normalized: bool, bus_effects: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if normalized && chains.iter().any(|chain| boosts(chain)) {
+        notes.push(t!("effects.note_level"));
+    }
+    if bus_effects {
+        notes.push(t!("effects.note_preview"));
+    }
+    notes
+}
+
+pub(super) struct ChainView {
+    store: Entity<Store>,
+    edited: Option<Chains>,
+    /// How the rows are drawn, from whoever draws the view.
+    rows: Option<Rows>,
+    /// The effects folded open.
+    open: HashSet<EffectId>,
+    /// The band selected in each equalizer, by its place; the first unless said otherwise.
+    bands: HashMap<EffectId, usize>,
+    plots: HashMap<EffectId, Entity<EqPlot>>,
+    meters: HashMap<EffectId, Entity<ReductionMeter>>,
+    blocks: Blocks,
+    reorder: Option<Reorder>,
+}
+
+impl ChainView {
+    pub(super) fn new(store: Entity<Store>) -> Self {
+        Self {
+            store,
+            edited: None,
+            rows: None,
+            open: HashSet::new(),
+            bands: HashMap::new(),
+            plots: HashMap::new(),
+            meters: HashMap::new(),
+            blocks: Blocks::default(),
+            reorder: None,
+        }
+    }
+
+    /// Set each time the panel around it is drawn. The first effect of a chain starts open.
+    pub(super) fn show(&mut self, edited: Chains, rows: Rows) {
+        if self.edited.is_none()
+            && let Some(first) = edited.chains.first().and_then(|chain| chain.first())
+        {
+            self.open.insert(first.id);
+        }
+        let ids: HashSet<EffectId> = edited.chains.iter().flatten().map(|effect| effect.id).collect();
+        self.plots.retain(|id, _| ids.contains(id));
+        self.meters.retain(|id, _| ids.contains(id));
+        if rows.locked || self.reorder.as_ref().is_some_and(|_| edited.chains.len() != 1) {
+            self.reorder = None;
+        }
+        (self.edited, self.rows) = (Some(edited), Some(rows));
+    }
+
+    /// The chain shown: of several, the first one, with the ids that tell its effects apart.
+    fn chain(&self) -> &[Effect] {
+        self.edited.as_ref().and_then(|edited| edited.chains.first()).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn locked(&self) -> bool {
+        self.rows.as_ref().is_none_or(|rows| rows.locked)
+    }
+
+    fn several(&self) -> bool {
+        self.edited.as_ref().is_some_and(|edited| edited.chains.len() > 1)
+    }
+
+    fn on_bus(&self) -> bool {
+        self.edited.as_ref().is_some_and(|edited| matches!(edited.owner, Owner::Bus(_)))
+    }
+
+    /// Whether more effects fit, in every chain.
+    fn fits(&self, more: usize) -> bool {
+        self.edited.as_ref().is_some_and(|edited| edited.chains.iter().all(|own| chain::fits(own, more)))
+    }
+
+    fn write(&self, change: impl Fn(&mut Vec<Effect>) + 'static, cx: &mut App) {
+        if let Some(edited) = self.edited.as_ref().filter(|_| !self.locked()) {
+            (edited.write.clone())(Rc::new(change), false, cx);
+        }
+    }
+
+    /// Adds effects at the end; the first of them opens. Each of several cues gets them.
+    fn add(&mut self, effects: Vec<Effect>, cx: &mut Context<Self>) {
+        if !self.fits(effects.len()) {
+            return;
+        }
+        self.open.extend(effects.first().map(|effect| effect.id));
+        self.write(move |chain| chain.extend(effects.iter().cloned()), cx);
+        cx.notify();
+    }
+
+    /// Puts `effects` in place of what is there.
+    fn replace(&mut self, effects: Vec<Effect>, cx: &mut Context<Self>) {
+        self.open.extend(effects.first().map(|effect| effect.id));
+        self.write(move |chain| chain.clone_from(&effects), cx);
+        cx.notify();
+    }
+
+    fn move_to(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from != to && to < self.chain().len() {
+            self.write(move |own| chain::move_effect(own, from, to), cx);
+            cx.notify();
+        }
+    }
+
+    /// What the owner's effects do now where that is not what is saved.
+    fn playing(&self, cx: &App) -> Vec<EffectState> {
+        let state = &self.store.read(cx).state;
+        match self.edited.as_ref().map(|edited| &edited.owner) {
+            Some(Owner::Cue(cue)) => state.active(*cue).map(|active| active.effects.clone()),
+            Some(Owner::Bus(id)) => {
+                let bus = state.busses.iter().find(|bus| bus.id == *id);
+                bus.map(|bus| bus.effects.iter().filter(|effect| effect.differs).cloned().collect())
+            }
+            _ => None,
+        }
+        .unwrap_or_default()
+    }
+
+    /// What `read` finds in the effect at `at` of every chain.
+    fn shared<T: PartialEq>(&self, at: usize, read: impl Fn(&Effect) -> T) -> Shared<T> {
+        let chains = self.edited.iter().flat_map(|edited| &edited.chains);
+        let mut found = chains.filter_map(|chain| chain.get(at)).map(read);
+        match found.next() {
+            Some(first) if found.all(|other| other == first) => Shared::Same(first),
+            _ => Shared::Mixed,
+        }
+    }
+
+    /// Writes into the settings of the effect at `at`, if it is of that kind (still).
+    fn writer(&self, at: usize, kind: EffectType) -> impl Fn(ChangeKind, bool, &mut App) + use<> {
+        let write = self.edited.as_ref().filter(|_| !self.locked()).map(|edited| edited.write.clone());
+        move |change, live, cx| {
+            let Some(write) = &write else { return };
+            let change = move |chain: &mut Vec<Effect>| {
+                if let Some(effect) = chain.get_mut(at).filter(|effect| effect.kind.of() == kind) {
+                    change(&mut effect.kind);
+                }
+            };
+            write(Rc::new(change), live, cx);
+        }
+    }
+
+    /// The row of a value of the effect at `at`.
+    #[allow(clippy::too_many_arguments)]
+    fn value_row(
+        &self,
+        at: usize,
+        effect: &Effect,
+        value: EffectValue,
+        playing: Option<&EffectState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> FieldRow {
+        let kind = effect.kind.of();
+        let shape = match (&effect.kind, value.band()) {
+            (EffectKind::Eq(eq), Some(band)) => eq.bands.get(band - 1).map(|band| band.shape),
+            _ => None,
+        };
+        let label = value_label(value);
+        let control = ValueControl {
+            key: format!("effect-{}-{value:?}", effect.id.0),
+            name: label.clone(),
+            value,
+            now: match self.shared(at, |effect| effect.kind.value(value)) {
+                Shared::Same(Some(now)) => Shared::Same(now),
+                _ => Shared::Mixed,
+            },
+            reset: default_value(kind, self.on_bus(), value, shape),
+            several: self.several(),
+            locked: self.locked(),
+        };
+        let write = self.writer(at, kind);
+        let write = move |to: f64, live: bool, cx: &mut App| {
+            write(Rc::new(move |kind| _ = kind.set_value(value, to)), live, cx);
+        };
+        let control = control.draw(Rc::new(write), window, cx);
+        let now = playing.and_then(|playing| playing.values.iter().find(|moved| moved.value == value));
+        FieldRow::new(label).child(control).children(now.map(|moved| now_value(value, moved.now)))
+    }
+
+    /// The echoes from side to side.
+    fn ping_pong_row(&self, at: usize, effect: &Effect, window: &mut Window, cx: &mut App) -> FieldRow {
+        let on = self.shared(at, |effect| matches!(&effect.kind, EffectKind::Delay(own) if own.ping_pong));
+        let mixed = on.is_mixed();
+        let write = self.writer(at, EffectType::Delay);
+        let label = t!("effects.ping_pong");
+        let toggle = move |next: bool, _: &mut Window, cx: &mut App| {
+            let change = move |kind: &mut EffectKind| {
+                if let EffectKind::Delay(delay) = kind {
+                    delay.ping_pong = next;
+                }
+            };
+            write(Rc::new(change), false, cx);
+        };
+        let id = format!("effect-{}-ping-pong", effect.id.0);
+        let control = switch(id, on == Shared::Same(true), false, label.clone().into(), toggle, window, cx)
+            .disabled(self.locked());
+        let line = div().flex().min_h(space(8.0)).items_center().gap(space(2.0)).child(control);
+        FieldRow::new(label).child(line.children(mixed.then(|| hint(format!("({})", t!("field.mixed"))))))
+    }
+
+    /// What a compressor or limiter takes away; of one cue or a bus.
+    fn reduction_row(&mut self, effect: &Effect, cx: &mut Context<Self>) -> Option<FieldRow> {
+        if !matches!(effect.kind.of(), EffectType::Compressor | EffectType::Limiter) {
+            return None;
+        }
+        let of = match &self.edited.as_ref()?.owner {
+            Owner::Cue(cue) => MeterOf::CueEffect(*cue, effect.id),
+            Owner::Bus(bus) => MeterOf::BusEffect(bus.clone(), effect.id),
+            Owner::Cues(_) => return None,
+        };
+        let made = of.clone();
+        let meter =
+            self.meters.entry(effect.id).or_insert_with(|| cx.new(|cx| ReductionMeter::new(made, cx)));
+        meter.update(cx, |meter, cx| meter.set(of, cx));
+        Some(FieldRow::new(t!("effects.reduction")).child(meter.clone()))
+    }
+
+    /// The rows of an effect folded open.
+    fn body(
+        &mut self,
+        at: usize,
+        effect: &Effect,
+        playing: Option<&EffectState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let rows = self.rows.clone()?;
+        let (mut fields, plot) = match &effect.kind {
+            EffectKind::Eq(eq) => self.bands(at, effect, eq, playing, window, cx),
+            kind => {
+                let values = kind.values();
+                let fields = values.into_iter().map(|(value, _)| {
+                    let row = self.value_row(at, effect, value, playing, window, cx);
+                    (value, row)
+                });
+                let mut fields: Vec<_> = fields.collect();
+                // Between how the echoes sound and how loud they are.
+                if effect.kind.of() == EffectType::Delay {
+                    let row = self.ping_pong_row(at, effect, window, cx);
+                    let last = fields.len().saturating_sub(1);
+                    fields.insert(last, (EffectValue::Mix, row));
+                }
+                (fields.into_iter().map(|(_, row)| row).collect(), None)
+            }
+        };
+        fields.extend(self.reduction_row(effect, cx));
+        let count = fields.len();
+        let fields =
+            fields.into_iter().enumerate().map(|(i, row)| row.render(i + 1 == count, None, &rows, cx));
+        let fields: Vec<_> = fields.collect();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .px(space(3.0))
+                .pb(space(1.0))
+                .border_t_1()
+                .border_color(rgb(color::LINE))
+                .children(plot)
+                .children(fields)
+                .into_any_element(),
+        )
+    }
+
+    /// The effect at `at`: its head and, folded open, its fields.
+    fn block(
+        &mut self,
+        at: usize,
+        effect: &Effect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (id, key) = (effect.id, effect.id.0);
+        let (locked, count) = (self.locked(), self.chain().len());
+        let kind = effect.kind.of();
+        let name = EffectRef::of(self.chain(), id).map(effect_name).unwrap_or_default();
+        let off = self.shared(at, |effect| effect.off);
+        let on = off != Shared::Same(true);
+        let open = self.open.contains(&id);
+        let playing = self.playing(cx).into_iter().find(|playing| playing.id == id);
+        let this = cx.entity().downgrade();
+
+        let power = ghost_with("effect-power", !locked, if on { color::GO } else { color::DIM })
+            .with_icon(Icon::Power, 16.0, t!("effects.on", effect = &name))
+            .toggled(on)
+            .with_tip(Tip::new(if on { t!("effects.turn_off") } else { t!("effects.turn_on") }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                commit_typing(window, cx);
+                let change = move |chain: &mut Vec<Effect>| {
+                    if let Some(effect) = chain.get_mut(at) {
+                        effect.off = on;
+                    }
+                };
+                this.write(change, cx);
+            }));
+        let told = if off.is_mixed() { t!("field.mixed") } else { summary(&effect.kind) };
+        let label = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_baseline()
+            .gap(space(2.0))
+            .text(text::arbitrary(13.0))
+            .text_color(rgb(if on { color::FG } else { color::MUTED_FOREGROUND }))
+            .child(div().flex_none().child(name.clone()))
+            .children((!self.several()).then(|| {
+                div().min_w_0().truncate().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(told)
+            }));
+        let focus = focus_handle(format!("effect-{key}-fold"), window, cx);
+        let ring = focus_visible(&focus, window, cx);
+        // A click takes the focus, so that Alt+Up and Alt+Down move this effect.
+        let pressed = focus.clone();
+        let fold = move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+            commit_typing(window, cx);
+            pressed.focus(window, cx);
+            let _ = this.update(cx, |this, cx| {
+                if !this.open.remove(&id) {
+                    this.open.insert(id);
+                }
+                cx.notify();
+            });
+        };
+        let fold = fold_row(
+            ElementId::Name(format!("effect-{key}-fold").into()),
+            name.clone(),
+            label,
+            open,
+            fold,
+            window,
+            cx,
+        )
+        .track_focus(&focus)
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h(space(9.0))
+        .rounded(radius::MD)
+        .when(ring, |this| this.child(focus_outline(radius::MD, -2.0)));
+        let handle = (!locked && count > 1).then(|| {
+            div()
+                .id("effect-handle")
+                .flex()
+                .flex_none()
+                .text_color(rgb(color::DIM))
+                .cursor_grab()
+                .touch_drag()
+                .hover(|style| style.text_color(rgb(color::FG_2)))
+                .child(icon(Icon::DotsSixVertical, px(16.8)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        commit_typing(window, cx);
+                        window.prevent_default();
+                        this.reorder = Some(Reorder::new(at, e.position.y));
+                        cx.notify();
+                    }),
+                )
+                .with_tip(Tip::new(t!("effects.drag")))
+                .test_support()
+        });
+        let remove = ghost("effect-remove", !locked)
+            .with_icon(Icon::Trash, 16.0, t!("effects.remove", effect = &name))
+            .with_tip(Tip::new(t!("effects.remove", effect = &name)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                commit_typing(window, cx);
+                let change = move |chain: &mut Vec<Effect>| {
+                    if at < chain.len() && chain[at].kind.of() == kind {
+                        chain.remove(at);
+                    }
+                };
+                this.write(change, cx);
+            }));
+        // Switched otherwise than saved, by the operator or an effect cue.
+        let switched = playing.as_ref().filter(|playing| playing.off != effect.off).map(|playing| {
+            let now = if playing.off { t!("effects.is_off") } else { t!("effects.is_on") };
+            div().flex_none().child(now_line("effect-now-on".to_owned(), now))
+        });
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(space(1.0))
+            .px(space(2.0))
+            .children(handle)
+            .child(power)
+            .child(fold)
+            .children(switched)
+            .child(remove);
+        let body = if open { self.body(at, effect, playing.as_ref(), window, cx) } else { None };
+        let blocks = self.blocks.clone();
+        let place = canvas(
+            move |bounds, _, _| {
+                let mut blocks = blocks.borrow_mut();
+                blocks.resize(count, Default::default());
+                blocks[at] = bounds;
+            },
+            |_, _, _, _| {},
+        );
+        let moving = self.reorder.as_ref().and_then(Reorder::moving) == Some(at);
+        div()
+            .id(ElementId::Name(format!("effect-{key}").into()))
+            .role(gpui_kit::Role::Group)
+            .aria_label(SharedString::from(name))
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                let modifiers = &e.keystroke.modifiers;
+                if !modifiers.alt || modifiers.control || modifiers.shift || modifiers.platform {
+                    return;
+                }
+                let to = match e.keystroke.key.as_str() {
+                    "up" => at.checked_sub(1),
+                    "down" => Some(at + 1),
+                    _ => return,
+                };
+                cx.stop_propagation();
+                if let Some(to) = to.filter(|_| !this.locked()) {
+                    this.move_to(at, to, cx);
+                }
+            }))
+            .relative()
+            .flex()
+            .flex_col()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(rgb(color::LINE))
+            .bg(rgb(color::PANEL_2))
+            .when(moving, |this| this.opacity(0.5))
+            .child(place.absolute().inset_0())
+            .child(head)
+            .children(body)
+            .test_support()
+            .into_any_element()
+    }
+
+    /// How long the chain rings on, and the notes; nothing without effects.
+    fn below(&self) -> Vec<AnyElement> {
+        let Some(edited) = &self.edited else { return Vec::new() };
+        let mut told = Vec::new();
+        if let [chain] = edited.chains.as_slice()
+            && !chain.is_empty()
+        {
+            let tail = tail_secs(chain);
+            told.push(match (tail > 0.05, self.on_bus()) {
+                (false, _) => t!("effects.no_tail"),
+                (true, false) => t!("effects.tail", time = secs(tail)),
+                (true, true) => t!("effects.tail_bus", time = secs(tail)),
+            });
+        }
+        told.extend(edited.notes.iter().cloned());
+        let line = |(i, told): (usize, String)| {
+            let id = ElementId::NamedInteger("effects-note".into(), i as u64);
+            let name = SharedString::from(told.clone());
+            hint(told).id(id).role(gpui_kit::Role::Label).aria_label(name).test_support().into_any_element()
+        };
+        told.into_iter().enumerate().map(line).collect()
+    }
+}
+
+impl Render for ChainView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some((edited, rows)) = self.edited.clone().zip(self.rows.clone()) else { return div() };
+        let chain = self.chain().to_vec();
+        let same = alike(&edited.chains);
+        let count = match (same, chain.len()) {
+            (true, 1..) => t!("effects.count", count = chain.len(), max = MAX_EFFECTS),
+            _ => String::new(),
+        };
+        let title = FieldGroup::new(t!("inspector.tab.effects")).aside(count).aside(self.chain_menu(cx));
+        let title = title.render(true, &rows, cx);
+        let content = div().flex().flex_col().gap(space(2.0)).pt(space(2.0));
+        let content = if !same {
+            content.child(self.unlike(&edited, cx))
+        } else {
+            let blocks: Vec<AnyElement> =
+                chain.iter().enumerate().map(|(at, effect)| self.block(at, effect, window, cx)).collect();
+            let none = chain.is_empty().then(|| {
+                let none = match &edited.owner {
+                    Owner::Cue(_) => t!("effects.none"),
+                    Owner::Cues(_) => t!("effects.none_cues"),
+                    Owner::Bus(_) => t!("effects.none_bus"),
+                };
+                hint(none.clone())
+                    .id("effects-none")
+                    .role(gpui_kit::Role::Label)
+                    .aria_label(SharedString::from(none))
+                    .test_support()
+            });
+            content
+                .children(none)
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .gap(space(1.5))
+                        .children(blocks)
+                        .children(self.reorder_line()),
+                )
+                .child(self.add_menu(cx))
+                .children(self.below())
+        };
+        div().flex().flex_col().child(title).child(content).children(self.reorder_listeners(cx))
+    }
+}

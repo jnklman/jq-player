@@ -24,11 +24,12 @@ use jq_backend::session::EditOp;
 use jq_show::{Cue, CueId};
 
 use super::edit::{CueEdit, Outcome, Patch};
+use super::effects::ChainView;
 use super::rows::{Places, Reveal, Rows, Setter, groups};
 use super::tabs::{
     InspectorTab, Notice, TabDef, inspector_tabs, notices_of, problem_tabs, shown_tab, tab_bar,
 };
-use super::{flow_tab, main_tab, notes_tab, notices, sound_tab, trigger_tab};
+use super::{effects_tab, flow_tab, main_tab, notes_tab, notices, sound_tab, trigger_tab};
 use crate::commands;
 use crate::cue::linked_cues;
 use crate::i18n::t;
@@ -82,6 +83,8 @@ pub struct InspectorBody {
     learning_for: Option<CueId>,
     /// Where a cue made from a library preset came from, made once one is shown.
     preset_box: Option<Entity<super::preset_box::PresetBox>>,
+    /// The effects of the cues, made once their tab is shown.
+    chain: Option<Entity<ChainView>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -151,6 +154,7 @@ impl InspectorBody {
             glider: Glider::default(),
             learning_for: None,
             preset_box: None,
+            chain: None,
             _subscriptions: subscriptions,
         };
         body.sync_texts(window, cx);
@@ -493,6 +497,13 @@ impl Render for InspectorBody {
                 let info = self.info(cx);
                 let found = sound_tab::sound_tab(&self.edit, &rows, &self.store, info.as_ref(), window, cx);
                 groups(found, &rows, cx)
+            }
+            InspectorTab::Effects => {
+                let store = self.store.clone();
+                let view = self.chain.get_or_insert_with(|| cx.new(|_| ChainView::new(store)));
+                let chains = effects_tab::chains(&self.edit, &rows, cx);
+                view.update(cx, |view, _| view.show(chains, rows.clone()));
+                vec![view.clone().into_any_element()]
             }
             InspectorTab::Flow => {
                 let info = self.info(cx);

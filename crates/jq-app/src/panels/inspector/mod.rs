@@ -7,18 +7,21 @@
 //! the focus as it goes and commits to the cue it was made for.
 //!
 //! What is selected on the soundboard and is no cue (a button that starts one of the list, an empty cell, a page) has
-//! fields of its own ([`board`]).
+//! fields of its own ([`board`]), and so has a bus opened from the mixer ([`bus`]).
 //!
 //! There is no boundary that keeps a failing field from taking the panel with it: a panic in GPUI takes the process
 //! down, so the code must not panic.
 
 mod board;
 mod body;
+mod bus;
 mod busses;
 mod control_main;
 mod curves;
 mod edit;
 mod effect;
+mod effects;
+mod effects_tab;
 mod fade_levels;
 mod fades;
 mod flow_tab;
@@ -54,6 +57,7 @@ use jq_show::{Cue, CueId, CueKind};
 
 use board::BoardBody;
 pub use body::InspectorBody;
+use bus::BusBody;
 pub use tabs::InspectorTab;
 
 use super::PanelId;
@@ -71,6 +75,8 @@ pub struct Inspector {
     body: Option<Entity<InspectorBody>>,
     /// Instead of `body`: what is selected on the soundboard and is no cue of its own.
     board: Option<Entity<BoardBody>>,
+    /// Instead of either: the bus opened from the mixer.
+    bus: Option<Entity<BusBody>>,
     /// The key of the cues the body was made for.
     key: String,
     /// The body that went last frame, until its fields have committed.
@@ -112,6 +118,7 @@ impl Inspector {
             store,
             body: None,
             board: None,
+            bus: None,
             key: String::new(),
             retired: None,
             remembered: if pinned.is_some() {
@@ -132,7 +139,7 @@ impl Inspector {
         self.follow(window, cx);
     }
 
-    /// The cues to inspect: the pinned cue; else the own cue of the button selected on the soundboard; else the
+    /// The cues to inspect: the pinned cue; else none for a bus; else the own cue of the button selected on the soundboard; else the
     /// selection of the main list if it has several, else the selected cue.
     fn cues(&self, store: &Store) -> Vec<Cue> {
         let Some(show) = store.show.as_ref() else {
@@ -140,6 +147,9 @@ impl Inspector {
         };
         if let Some(id) = self.pinned {
             return show.cue(id).cloned().into_iter().collect();
+        }
+        if store.bus.is_some() {
+            return Vec::new();
         }
         if store.board.is_some() {
             let own = store.picked_button().and_then(|(_, button)| button.own_cue());
@@ -160,14 +170,23 @@ impl Inspector {
         let cues = self.cues(self.store.read(cx));
         // What of the soundboard is no cue.
         let pick = self.store.read(cx).board.filter(|_| self.pinned.is_none() && cues.is_empty());
-        let key = pick.map_or_else(|| edit::key_of(&cues), |pick| format!("{pick:?}"));
+        let bus = self.store.read(cx).bus.clone().filter(|_| self.pinned.is_none());
+        let key = match (&bus, pick) {
+            (Some(bus), _) => format!("bus {bus}"),
+            (None, Some(pick)) => format!("{pick:?}"),
+            (None, None) => edit::key_of(&cues),
+        };
         if key == self.key {
             return;
         }
         self.key = key;
         let body = self.body.take().map(Entity::into_any);
-        self.retired = body.or(self.board.take().map(Entity::into_any));
-        if let Some(pick) = pick {
+        let board = self.board.take().map(Entity::into_any);
+        self.retired = body.or(board).or(self.bus.take().map(Entity::into_any));
+        if let Some(bus) = bus {
+            let store = self.store.clone();
+            self.bus = Some(cx.new(|cx| BusBody::new(store, bus, cx)));
+        } else if let Some(pick) = pick {
             let store = self.store.clone();
             self.board = Some(cx.new(|cx| BoardBody::new(store, pick, cx)));
         }
@@ -256,7 +275,8 @@ impl Render for Inspector {
             .as_ref()
             .is_some_and(|show| show.mode() == Mode::Edit && !show.pages().is_empty());
         let empty = if buttons { t!("inspector.click_cue_or_button") } else { t!("inspector.click_cue") };
-        let shown = self.body.clone().map(AnyView::from).or(self.board.clone().map(AnyView::from));
+        let board = self.board.clone().map(AnyView::from);
+        let shown = self.body.clone().map(AnyView::from).or(board).or(self.bus.clone().map(AnyView::from));
         let content = match shown {
             Some(body) => div().flex().flex_col().flex_1().min_h_0().child(body),
             // 13 px in `muted_foreground`, `space(4)` around it.

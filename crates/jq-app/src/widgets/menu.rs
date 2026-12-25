@@ -93,7 +93,7 @@ impl MenuItem {
         self
     }
 
-    /// A short note at the right of a submenu's trigger (`text::XS`, `muted_foreground`).
+    /// A short note at the right (`text::XS`, `muted_foreground`): of a submenu's trigger, or of an item without keys.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into()).filter(|hint| !hint.is_empty());
         self
@@ -690,6 +690,10 @@ impl Menu {
                 .text_color(if selected { rgb(color::FOREGROUND) } else { muted })
                 .child(line)
         });
+        let hint = item.hint.clone().filter(|_| keys.is_none()).map(|hint| {
+            let colour = if selected { rgb(color::FOREGROUND) } else { muted };
+            div().flex_none().ml_auto().pl(space(2.0)).text(text::XS).text_color(colour).child(hint)
+        });
         let id: ElementId = match target {
             Target::Main(ix) => ("menu-item", ix).into(),
             Target::Button(_, j) => ("menu-button", j).into(),
@@ -740,6 +744,7 @@ impl Menu {
                         .child(item.label.clone()),
                 )
                 .children(keys)
+                .children(hint)
                 .when(item.checked == Some(true), |this| {
                     this.child(
                         div()

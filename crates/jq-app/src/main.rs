@@ -20,6 +20,7 @@ mod cue;
 mod curve;
 mod dialogs;
 mod draft_history;
+mod effects;
 mod errors;
 mod fader;
 mod footer;

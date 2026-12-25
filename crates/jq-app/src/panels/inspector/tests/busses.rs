@@ -3,7 +3,7 @@
 mod fade_levels;
 
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point};
-use jq_show::{Bus, BusSend, SILENCE_DB, Targets};
+use jq_show::{BusSend, SILENCE_DB, Targets};
 
 use super::*;
 use crate::dialogs::DialogKind;
@@ -19,50 +19,6 @@ fn on(number: &str, busses: &[BusSend]) -> Cue {
     let mut cue = sound(number, "Rain", "main");
     *cue.kind.busses_mut().unwrap() = busses.to_vec();
     cue
-}
-
-/// The inspector with what it has sent so far.
-struct Rig {
-    window: WindowHandle<Inspector>,
-    store: Entity<Store>,
-    rx: Receiver<Request>,
-    sent: std::cell::RefCell<Vec<Sent>>,
-}
-
-enum Sent {
-    Edit(Box<EditOp>),
-    Live(Box<Cue>),
-}
-
-impl Rig {
-    /// Lets the tasks run. The requests are taken out of the queue first, which drops their reply channels: the task
-    /// that waits for a reply blocks its thread, which in a test is this one, so it would wait for itself forever.
-    fn settle(&self, cx: &mut TestAppContext) {
-        self.sent.borrow_mut().extend(self.rx.try_iter().filter_map(|request| match request {
-            Request::Edit(op, _) | Request::EditInRun(op, ..) => Some(Sent::Edit(op)),
-            Request::LiveCue(cue) => Some(Sent::Live(cue)),
-            _ => None,
-        }));
-        cx.run_until_parked();
-    }
-
-    /// What was sent since the last call.
-    fn sent(&self, cx: &mut TestAppContext) -> Vec<Sent> {
-        self.settle(cx);
-        self.sent.take()
-    }
-}
-
-/// `cues`, all of them selected, in a show with the busses `ids` (named in capitals).
-fn rig(cues: Vec<Cue>, ids: &[&str], cx: &mut TestAppContext) -> Rig {
-    let busses = ids.iter().map(|id| Bus::new(*id, id.to_uppercase())).collect();
-    let selected: Vec<_> = cues.iter().map(|cue| cue.id).collect();
-    let (window, store, rx) = harness(cues, |view| view.show.busses = busses, cx);
-    // A closing menu would lie over what is below it for a while.
-    cx.update(|cx| cx.set_reduce_motion(true));
-    select(&store, &selected, cx);
-    frame(window, cx);
-    Rig { window, store, rx, sent: Default::default() }
 }
 
 /// The changed cues' sends, one entry per edit sent; the show takes them, as the backend's answer.
@@ -90,17 +46,6 @@ fn taken(rig: &Rig, cx: &mut TestAppContext) -> Vec<Vec<Vec<BusSend>>> {
     cx.run_until_parked();
     frame(rig.window, cx);
     found
-}
-
-fn in_window<T>(rig: &Rig, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App) -> T) -> T {
-    let done = cx
-        .update_window(rig.window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            act(window, cx)
-        })
-        .unwrap();
-    rig.settle(cx);
-    done
 }
 
 fn line(at: usize) -> ElementId {

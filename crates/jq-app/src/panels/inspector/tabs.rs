@@ -28,6 +28,7 @@ pub enum InspectorTab {
     #[default]
     Main,
     Sound,
+    Effects,
     Flow,
     Trigger,
     Notes,
@@ -39,6 +40,7 @@ impl InspectorTab {
         match self {
             InspectorTab::Main => "main",
             InspectorTab::Sound => "sound",
+            InspectorTab::Effects => "effects",
             InspectorTab::Flow => "flow",
             InspectorTab::Trigger => "trigger",
             InspectorTab::Notes => "notes",
@@ -118,6 +120,9 @@ pub fn inspector_tabs(cues: &[Cue], top_level: bool) -> Vec<TabDef> {
     }
     if cues.iter().all(has_audio) {
         tabs.push(tab(InspectorTab::Sound, t!("inspector.tab.sound")));
+    }
+    if cues.iter().all(|cue| cue.kind.can_have_effects()) {
+        tabs.push(tab(InspectorTab::Effects, t!("inspector.tab.effects")));
     }
     tabs.push(tab(InspectorTab::Flow, t!("inspector.tab.flow")));
     // Hotkey and MIDI trigger: one top-level cue; the second trigger: cues with media.
@@ -350,11 +355,11 @@ mod tests {
 
     #[test]
     fn every_type_has_its_tabs_in_order() {
-        assert_eq!(ids(&inspector_tabs(&[sound()], true)), [Main, Sound, Flow, Trigger, Notes]);
+        assert_eq!(ids(&inspector_tabs(&[sound()], true)), [Main, Sound, Effects, Flow, Trigger, Notes]);
         let wait = cue(CueKind::Wait(WaitCue { duration: 1.0 }));
         assert_eq!(
             ids(&inspector_tabs(&[sound()], false)),
-            [Main, Sound, Flow, Trigger, Notes],
+            [Main, Sound, Effects, Flow, Trigger, Notes],
             "second trigger"
         );
         assert_eq!(
@@ -370,14 +375,20 @@ mod tests {
         // Several: a sound and a playlist share playback and sound; a wait and a group only the flow.
         let playlist =
             cue(CueKind::Playlist(serde_json::from_value(serde_json::json!({ "items": [] })).unwrap()));
-        assert_eq!(ids(&inspector_tabs(&[sound(), playlist], true)), [Main, Sound, Flow, Trigger, Notes]);
+        assert_eq!(
+            ids(&inspector_tabs(&[sound(), playlist], true)),
+            [Main, Sound, Effects, Flow, Trigger, Notes]
+        );
         assert_eq!(ids(&inspector_tabs(&[wait.clone(), group], true)), [Flow, Notes]);
         // A live cue has those of a sound cue, alone and with one.
         let live = cue(CueKind::Live(jq_show::LiveCue::new("mic")));
         let tabs = inspector_tabs(std::slice::from_ref(&live), true);
-        assert_eq!(ids(&tabs), [Main, Sound, Flow, Trigger, Notes]);
+        assert_eq!(ids(&tabs), [Main, Sound, Effects, Flow, Trigger, Notes]);
         assert_eq!(tabs[0].label, t!("inspector.tab.playback"));
-        assert_eq!(ids(&inspector_tabs(&[live, sound()], true)), [Main, Sound, Flow, Trigger, Notes]);
+        assert_eq!(
+            ids(&inspector_tabs(&[live, sound()], true)),
+            [Main, Sound, Effects, Flow, Trigger, Notes]
+        );
         // Two waits share their type's fields; no trigger tab for several cues without media.
         assert_eq!(ids(&inspector_tabs(&[wait.clone(), wait], true)), [Main, Flow, Notes]);
     }
