@@ -28,11 +28,13 @@ use super::rows::{FieldGroup, FieldRow, Rows};
 use crate::assets::Icon;
 use crate::control::effect_name;
 use crate::effects::chain::{self, alike, boosts, summary, tail_secs};
+use crate::effects::dynamics_plot::{DynamicsPlot, DynamicsShown, WriteLine, line_value};
 use crate::effects::eq_plot::EqPlot;
+use crate::effects::time_plot::{TimePlot, TimeShown, has_time};
 use crate::effects::values::{default_value, value_label};
 use crate::format::secs;
 use crate::i18n::t;
-use crate::meters::{ReductionMeter, watch_displays};
+use crate::meters::watch_displays;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
@@ -85,6 +87,16 @@ pub(super) fn chain_notes(chains: &[Vec<Effect>], normalized: bool, bus_effects:
     notes
 }
 
+/// `kind` with the values an effect cue has moved as they are now; `None` if none is.
+fn as_playing(kind: &EffectKind, playing: Option<&EffectState>) -> Option<EffectKind> {
+    let playing = playing.filter(|playing| !playing.values.is_empty())?;
+    let mut kind = kind.clone();
+    for moved in &playing.values {
+        kind.set_value(moved.value, moved.now);
+    }
+    Some(kind)
+}
+
 pub(super) struct ChainView {
     store: Entity<Store>,
     edited: Option<Chains>,
@@ -95,7 +107,8 @@ pub(super) struct ChainView {
     /// The band selected in each equalizer, by its place; the first unless said otherwise.
     bands: HashMap<EffectId, usize>,
     plots: HashMap<EffectId, Entity<EqPlot>>,
-    meters: HashMap<EffectId, Entity<ReductionMeter>>,
+    dynamics: HashMap<EffectId, Entity<DynamicsPlot>>,
+    times: HashMap<EffectId, Entity<TimePlot>>,
     blocks: Blocks,
     reorder: Option<Reorder>,
 }
@@ -109,7 +122,8 @@ impl ChainView {
             open: HashSet::new(),
             bands: HashMap::new(),
             plots: HashMap::new(),
-            meters: HashMap::new(),
+            dynamics: HashMap::new(),
+            times: HashMap::new(),
             blocks: Blocks::default(),
             reorder: None,
         }
@@ -124,7 +138,8 @@ impl ChainView {
         }
         let ids: HashSet<EffectId> = edited.chains.iter().flatten().map(|effect| effect.id).collect();
         self.plots.retain(|id, _| ids.contains(id));
-        self.meters.retain(|id, _| ids.contains(id));
+        self.dynamics.retain(|id, _| ids.contains(id));
+        self.times.retain(|id, _| ids.contains(id));
         if rows.locked || self.reorder.as_ref().is_some_and(|_| edited.chains.len() != 1) {
             self.reorder = None;
         }
@@ -297,17 +312,60 @@ impl ChainView {
         drawn.filter_map(|effect| self.heard_of(effect.id)).collect()
     }
 
-    /// What a compressor or limiter takes away; of one cue or a bus.
-    fn reduction_row(&mut self, effect: &Effect, cx: &mut Context<Self>) -> Option<FieldRow> {
-        if !matches!(effect.kind.of(), EffectType::Compressor | EffectType::Limiter) {
+    /// The picture of what a compressor or limiter does; none of several cues whose settings differ.
+    fn dynamics_plot(
+        &mut self,
+        at: usize,
+        effect: &Effect,
+        playing: Option<&EffectState>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        line_value(&effect.kind)?;
+        if self.shared(at, |effect| effect.kind.clone()).is_mixed() {
             return None;
         }
-        let of = self.heard_of(effect.id)?;
-        let made = of.clone();
-        let meter =
-            self.meters.entry(effect.id).or_insert_with(|| cx.new(|cx| ReductionMeter::new(made, cx)));
-        meter.update(cx, |meter, cx| meter.set(of, cx));
-        Some(FieldRow::new(t!("effects.reduction")).child(meter.clone()))
+        let shown = DynamicsShown {
+            kind: effect.kind.clone(),
+            now: as_playing(&effect.kind, playing),
+            off: effect.off,
+            locked: self.locked(),
+            of: self.heard_of(effect.id),
+        };
+        let (write, several) = (self.writer(at, effect.kind.of()), self.several());
+        let write: WriteLine = Rc::new(move |value, to, live, cx| {
+            // Several cues are written only where the pull ends.
+            if !(live && several) {
+                write(Rc::new(move |kind| _ = kind.set_value(value, to)), live, cx);
+            }
+        });
+        let made = (shown.clone(), write.clone());
+        let plot = self.dynamics.entry(effect.id);
+        let plot = plot.or_insert_with(|| cx.new(|cx| DynamicsPlot::new(made.0, made.1, cx))).clone();
+        plot.update(cx, |plot, cx| plot.show(shown, write, cx));
+        Some(div().py(space(2.0)).child(plot).into_any_element())
+    }
+
+    /// The picture of the echoes of a delay or of a reverb's room; none of several cues whose settings differ.
+    fn time_plot(
+        &mut self,
+        at: usize,
+        effect: &Effect,
+        playing: Option<&EffectState>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !has_time(&effect.kind) || self.shared(at, |effect| effect.kind.clone()).is_mixed() {
+            return None;
+        }
+        let shown = TimeShown {
+            kind: effect.kind.clone(),
+            now: as_playing(&effect.kind, playing),
+            off: effect.off,
+            of: self.heard_of(effect.id),
+        };
+        let made = shown.clone();
+        let plot = self.times.entry(effect.id).or_insert_with(|| cx.new(|cx| TimePlot::new(made, cx)));
+        plot.update(cx, |plot, cx| plot.show(shown, cx));
+        Some(div().py(space(2.0)).child(plot.clone()).into_any_element())
     }
 
     /// The rows of an effect folded open.
@@ -320,7 +378,7 @@ impl ChainView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let rows = self.rows.clone()?;
-        let (mut fields, plot) = match &effect.kind {
+        let (fields, plot) = match &effect.kind {
             EffectKind::Eq(eq) => self.bands(at, effect, eq, playing, window, cx),
             kind => {
                 let values = kind.values();
@@ -335,10 +393,11 @@ impl ChainView {
                     let last = fields.len().saturating_sub(1);
                     fields.insert(last, (EffectValue::Mix, row));
                 }
-                (fields.into_iter().map(|(_, row)| row).collect(), None)
+                let dynamics = self.dynamics_plot(at, effect, playing, cx);
+                let plot = dynamics.or_else(|| self.time_plot(at, effect, playing, cx));
+                (fields.into_iter().map(|(_, row)| row).collect(), plot)
             }
         };
-        fields.extend(self.reduction_row(effect, cx));
         let count = fields.len();
         let fields =
             fields.into_iter().enumerate().map(|(i, row)| row.render(i + 1 == count, None, &rows, cx));

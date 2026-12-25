@@ -23,10 +23,10 @@ mod key;
 mod reduction;
 mod view;
 
-pub use displays::{EffectDisplays, shared_displays, watch_displays};
+pub use displays::{EffectDisplays, EffectReading, shared_displays, watch_displays};
 pub use key::KeyMeter;
-pub use reduction::ReductionMeter;
-pub use view::{MeterView, WIDTH as METER_WIDTH};
+pub use reduction::{ReductionMeter, share_of as taken_share};
+pub use view::{MeterView, WIDTH as METER_WIDTH, paint_pair};
 
 /// The bottom and the top of a meter (dBFS): 0 dB with an over range above it.
 pub const FLOOR_DB: f32 = -60.0;
@@ -62,7 +62,7 @@ pub struct Side {
 
 impl Side {
     /// The bar at `now`, as a share of the meter.
-    fn at(&self, now: Instant) -> f32 {
+    pub fn at(&self, now: Instant) -> f32 {
         match self.fall {
             Some(_) => self.motion(now).at(now),
             None => self.still,

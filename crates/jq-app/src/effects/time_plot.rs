@@ -1,0 +1,303 @@
+//! What a delay or reverb makes of one short sound, over the time after it: the sound itself at the left, then the
+//! echoes as bars, the left side up and the right one down, or the room as it fades, down to 60 dB below. Pale is all
+//! of it, strong what is left of the treble ([`TREBLE`]), which the tone takes away. At the right the level that comes
+//! out now ([`TimeShown::of`]).
+//!
+//! It is reckoned from the settings; while an effect cue moves them, from what plays, in the colour of that.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Entity, Pixels, Role, SharedString, TestSupportExt, Window, canvas,
+    div, fill, point, px, relative, rgb, size,
+};
+use jq_core::MeterOf;
+use jq_show::{Delay, EffectKind, Reverb, TREBLE, dry_wet};
+
+use super::dynamics_plot::{FOOT, foot};
+use crate::curve::plot::paint_area;
+use crate::format::number;
+use crate::i18n::t;
+use crate::meters::{EffectDisplays, METER_WIDTH, Side, paint_pair, shared_displays};
+use crate::theme::{StyleExt, alpha, color, font, radius, space};
+
+const HEIGHT: f32 = 90.0;
+/// How far down (dB) below the sound itself is drawn.
+const DEEP_DB: f64 = 60.0;
+/// Echoes quieter than that (dB), or beyond that many, need no room.
+const QUIET_DB: f64 = 40.0;
+const MOST_ECHOES: usize = 16;
+/// The width of a bar.
+const BAR: f32 = 4.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeShown {
+    /// A delay or reverb.
+    pub kind: EffectKind,
+    /// As it plays now, where an effect cue has moved it.
+    pub now: Option<EffectKind>,
+    /// The effect is off.
+    pub off: bool,
+    /// Whose level is shown; that of several cues is not.
+    pub of: Option<MeterOf>,
+}
+
+/// Whether `kind` is drawn here.
+pub fn has_time(kind: &EffectKind) -> bool {
+    matches!(kind, EffectKind::Delay(_) | EffectKind::Reverb(_))
+}
+
+/// How high a level (1 is the sound itself) is drawn, 0 … 1.
+fn height(level: f64) -> f32 {
+    if level > 0.0 { (1.0 + 20.0 * level.log10() / DEEP_DB).clamp(0.0, 1.0) as f32 } else { 0.0 }
+}
+
+/// The seconds drawn where `needed` have to be seen: they double, so that what is pulled moves instead of the scale.
+fn span(needed: f64) -> f64 {
+    let mut span = 0.25;
+    while span < needed {
+        span *= 2.0;
+    }
+    span
+}
+
+/// The seconds after which the echoes hardly matter.
+fn echoes_need(delay: &Delay) -> f64 {
+    let quiet = 10f64.powf(-QUIET_DB / 20.0);
+    let heard = |sides: [f64; 2]| sides[0].max(sides[1]) > quiet;
+    let echoes = delay.echoes().take(MOST_ECHOES).take_while(|echo| heard(echo.sides));
+    echoes.last().map_or(delay.time, |echo| echo.at) * 1.05
+}
+
+fn needed(kind: &EffectKind) -> f64 {
+    match kind {
+        EffectKind::Delay(delay) => echoes_need(delay),
+        EffectKind::Reverb(reverb) => {
+            reverb.pre_delay + reverb.decay * f64::from(height(dry_wet(reverb.mix).1))
+        }
+        _ => 0.0,
+    }
+}
+
+pub struct TimePlot {
+    shown: TimeShown,
+    displays: Entity<EffectDisplays>,
+    /// What comes out now.
+    level: [Side; 2],
+}
+
+impl TimePlot {
+    pub fn new(shown: TimeShown, cx: &mut Context<Self>) -> Self {
+        let displays = shared_displays(cx);
+        cx.observe(&displays, |this, _, cx| {
+            if this.listen(cx) {
+                cx.notify();
+            }
+        })
+        .detach();
+        Self { shown, displays, level: Default::default() }
+    }
+
+    /// Takes what is heard now; whether it looks different.
+    fn listen(&mut self, cx: &App) -> bool {
+        let of = self.shown.of.as_ref();
+        let level = of.map(|of| self.displays.read(cx).reading(of).output).unwrap_or_default();
+        std::mem::replace(&mut self.level, level) != level
+    }
+
+    /// Set each time the owner is drawn.
+    pub fn show(&mut self, shown: TimeShown, cx: &App) {
+        self.shown = shown;
+        self.listen(cx);
+    }
+}
+
+fn paint_bar(
+    bounds: Bounds<Pixels>,
+    x: f32,
+    top: f32,
+    bottom: f32,
+    colour: gpui_kit::Hsla,
+    window: &mut Window,
+) {
+    let left = (bounds.origin.x + bounds.size.width * x).min(bounds.right() - px(BAR));
+    let bar = Bounds {
+        origin: point(left, bounds.origin.y + bounds.size.height * top),
+        size: size(px(BAR), bounds.size.height * (bottom - top)),
+    };
+    window.paint_quad(fill(bar, colour));
+}
+
+fn paint_echoes(bounds: Bounds<Pixels>, delay: &Delay, span: f64, colour: u32, window: &mut Window) {
+    // Left up and right down from the middle.
+    let mut bar = |at: f64, sides: [f64; 2], colour: gpui_kit::Hsla| {
+        let [left, right] = sides.map(|level| height(level) / 2.0);
+        paint_bar(bounds, (at / span) as f32, 0.5 - left, 0.5 + right, colour, window);
+    };
+    let dry = dry_wet(delay.mix).0;
+    bar(0.0, [dry; 2], rgb(color::FG_2).into());
+    for echo in delay.echoes().take_while(|echo| echo.at <= span) {
+        if echo.sides.iter().all(|side| height(*side) <= 0.0) {
+            break;
+        }
+        bar(echo.at, echo.sides, alpha(colour, 0.35));
+        bar(echo.at, echo.sides.map(|side| side * echo.treble), rgb(colour).into());
+    }
+}
+
+fn paint_room(bounds: Bounds<Pixels>, reverb: &Reverb, span: f64, colour: u32, window: &mut Window) {
+    let (dry, wet) = dry_wet(reverb.mix);
+    let place = |at: f64, share: f32| {
+        let x = (at / span) as f32;
+        point(bounds.origin.x + bounds.size.width * x, bounds.bottom() - bounds.size.height * share)
+    };
+    let start = height(wet);
+    if start > 0.0 {
+        let mut tail = |decay: f64, strength: f32| {
+            // A straight line in dB, to the bottom of the picture.
+            let over = decay * f64::from(start);
+            let line = [place(reverb.pre_delay, start), place(reverb.pre_delay + over, 0.0)];
+            paint_area(&line, bounds.bottom(), alpha(colour, strength), window);
+        };
+        tail(reverb.decay_at(0.0), 0.30);
+        tail(reverb.decay_at(TREBLE), 0.65);
+    }
+    paint_bar(bounds, 0.0, 1.0 - height(dry), 1.0, rgb(color::FG_2).into(), window);
+}
+
+/// Lines at the quarters of `span`, with their times.
+fn grid(span: f64) -> impl Iterator<Item = AnyElement> {
+    (1..4).flat_map(move |quarter| {
+        let share = quarter as f32 / 4.0;
+        let at = span * f64::from(share);
+        let told = if at < 1.0 {
+            format!("{} ms", number((at * 1000.0).round(), Some(0)))
+        } else {
+            format!("{} s", number(at, None))
+        };
+        let line = div().absolute().top_0().bottom_0().left(relative(share)).w(px(1.0));
+        let label = div()
+            .absolute()
+            .left(relative(share))
+            .ml(px(3.0))
+            .bottom(px(2.0))
+            .text_size(px(10.0))
+            .line_height(px(12.0))
+            .font_family(font::MONO)
+            .text_color(rgb(color::DIM))
+            .whitespace_nowrap()
+            .child(told);
+        [line.bg(alpha(color::LINE_STRONG, 0.4)).into_any_element(), label.into_any_element()]
+    })
+}
+
+/// "L" above and "R" below the middle.
+fn sides() -> impl Iterator<Item = AnyElement> {
+    let name = |told: String| {
+        div()
+            .absolute()
+            .right(px(4.0))
+            .text_size(px(10.0))
+            .line_height(px(12.0))
+            .mono()
+            .text_color(rgb(color::DIM))
+            .child(told)
+    };
+    let middle = div().absolute().left_0().right_0().top(relative(0.5)).h(px(1.0));
+    [
+        middle.bg(rgb(color::LINE_STRONG)).into_any_element(),
+        name(t!("effects.left")).top(px(2.0)).into_any_element(),
+        name(t!("effects.right")).bottom(px(2.0)).into_any_element(),
+    ]
+    .into_iter()
+}
+
+impl Render for TimePlot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (moved, off) = (self.shown.now.is_some(), self.shown.off);
+        let kind = self.shown.now.as_ref().unwrap_or(&self.shown.kind).clone();
+        let colour = match (off, moved) {
+            (true, _) => color::DIM,
+            (false, true) => color::GO,
+            (false, false) => color::PRIMARY,
+        };
+        let is_delay = matches!(kind, EffectKind::Delay(_));
+        let span = span(needed(&kind));
+        let drawing = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| match &kind {
+                EffectKind::Delay(delay) => paint_echoes(bounds, delay, span, colour, window),
+                EffectKind::Reverb(reverb) => paint_room(bounds, reverb, span, colour, window),
+                _ => {}
+            },
+        );
+        let name = if is_delay { t!("effects.delay_plot") } else { t!("effects.reverb_plot") };
+        let plot = div()
+            .id("time-plot")
+            .role(Role::Group)
+            .aria_label(SharedString::from(name))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .rounded(radius::LG)
+            .overflow_hidden()
+            .bg(rgb(color::CANVAS))
+            .children(grid(span))
+            .when(is_delay, |this| this.children(sides()))
+            .child(drawing.absolute().inset_0())
+            .test_support();
+        let level = self.level;
+        let meter = self.shown.of.is_some().then(|| {
+            let bars = canvas(
+                |_, _, _| {},
+                move |bounds, _, window, cx| {
+                    paint_pair(bounds, &level, window, cx.background_executor().now());
+                },
+            );
+            div()
+                .id("time-level")
+                .flex()
+                .flex_col()
+                .flex_none()
+                .items_center()
+                .h_full()
+                .child(bars.w(px(METER_WIDTH)).flex_1())
+                .child(foot(t!("effects.out")))
+                .test_support()
+        });
+        div().flex().h(px(HEIGHT + FOOT)).gap(space(2.0)).child(plot).children(meter)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jq_show::EffectValue;
+
+    use super::*;
+
+    #[test]
+    fn the_scale_doubles_until_all_is_seen() {
+        assert_eq!([0.1, 0.25, 0.3, 3.0, 17.0].map(span), [0.25, 0.25, 0.5, 4.0, 32.0]);
+        assert_eq!((height(1.0), height(0.001), height(0.0)), (1.0, 0.0, 0.0));
+        assert!((height(0.1) - 2.0 / 3.0).abs() < 1e-6);
+    }
+
+    /// Without feedback one echo has to be seen, with much of it no more than there is room for; without any level the
+    /// time still shows.
+    #[test]
+    fn a_delay_needs_as_long_as_its_echoes_are_heard() {
+        let delay = |feedback: f64, mix: f64| {
+            let mut kind = EffectKind::new(jq_show::EffectType::Delay, false);
+            for (value, to) in
+                [(EffectValue::Time, 0.5), (EffectValue::Feedback, feedback), (EffectValue::Mix, mix)]
+            {
+                kind.set_value(value, to);
+            }
+            needed(&kind) / 1.05
+        };
+        assert!((delay(0.0, 0.5) - 0.5).abs() < 1e-9);
+        assert!((delay(0.9, 0.5) - 8.0).abs() < 1e-9);
+        assert!(delay(0.5, 0.5) > 2.9 && delay(0.5, 0.5) < 4.0);
+        assert!((delay(0.5, 0.0) - 0.5).abs() < 0.03);
+    }
+}

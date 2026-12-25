@@ -43,7 +43,9 @@ in English and German.
   of each bus are listed below it and switched there in the same way.
 - **Effects** on sound, live and playlist cues and on busses: equalizer (drawn as a curve), compressor, reverb, delay and
   limiter, up to eight in a chain, added singly or as a ready-made chain (telephone, large church, …). They are set in the
-  inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. A reverb or an echo rings on
+  inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do with
+  what plays: the equalizer the spectrum before and after it, compressor and limiter their curve, levels, reduction and
+  the last seconds, delay and reverb their echoes and their fading. A reverb or an echo rings on
   after the end of its cue, and the running cues show it until it is over; stopping the cue cuts it, while what is on a
   bus rings on until STOP ALL. Effect cues move values over a time, commands and OSC do it by hand.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate

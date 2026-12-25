@@ -187,6 +187,15 @@ pub(super) fn paint_side(
     }
 }
 
+/// Paints left and right standing beside each other, [`WIDTH`] wide, from `bounds`' left on.
+pub fn paint_pair(bounds: Bounds<Pixels>, sides: &[Side; 2], window: &mut Window, now: std::time::Instant) {
+    for (i, side) in sides.iter().enumerate() {
+        let origin = point(bounds.origin.x + px(i as f32 * (BAR + GAP)), bounds.origin.y);
+        let bar = Bounds { origin, size: size(px(BAR), bounds.size.height) };
+        paint_side(bar, side, false, window, now);
+    }
+}
+
 impl Render for MeterView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(bars) = self.across {

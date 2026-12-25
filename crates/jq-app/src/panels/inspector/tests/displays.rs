@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
-use jq_backend::displays::{EffectDisplay, POINTS, Shown, Spectrum};
-use jq_core::MeterOf;
-use jq_show::EffectType;
+use gpui_kit::point;
+use jq_backend::displays::{Dynamics, EffectDisplay, HISTORY, Moment, POINTS, Shown, Spectrum};
+use jq_core::{EffectState, EffectValueState, MeterOf};
+use jq_show::{EffectType, EffectValue};
 
-use super::effects::{effect, effects_of, fold, with_effects};
+use super::effects::{applied, chain_of, down, effect, effects_of, fold, let_go, moved, with_effects};
 use super::*;
 use crate::layout::SpectrumChoice;
 use crate::meters::shared_displays;
+use crate::model::Active;
 
 fn told(cx: &mut TestAppContext) -> Vec<MeterOf> {
     cx.update(shared_displays).read_with(cx, |displays, _| displays.told().to_vec())
@@ -64,4 +66,101 @@ fn the_spectra_are_chosen(cx: &mut TestAppContext) {
     assert!(!chosen(cx).any() && told(cx).is_empty());
     click(&rig, "spectrum-before", cx);
     assert_eq!((chosen(cx), told(cx).len()), (SpectrumChoice { before: true, after: false }, 1));
+}
+
+/// The threshold is pulled across and a ceiling up and down: heard as it goes, one edit where it ends, locked in the
+/// show.
+#[gpui_kit::test]
+fn a_threshold_and_a_ceiling_are_pulled(cx: &mut TestAppContext) {
+    let lines = [
+        (EffectType::Compressor, EffectValue::Threshold, point(px(-20.0), px(0.0))),
+        (EffectType::Limiter, EffectValue::Ceiling, point(px(0.0), px(20.0))),
+    ];
+    for (kind, value, by) in lines {
+        let dynamics = effect(kind);
+        let before = dynamics.kind.value(value).unwrap();
+        let rig = effects_of(vec![with_effects("1", std::slice::from_ref(&dynamics))], cx);
+        let from = in_window(&rig, cx, |window, _| window.find("dynamics-point").bounds().center());
+        let pull = |rig: &Rig, cx: &mut TestAppContext| {
+            down(rig, from, cx);
+            in_window(rig, cx, |window, cx| moved(window, from + by, cx));
+            let live = rig.sent(cx);
+            in_window(rig, cx, |window, cx| let_go(window, from + by, cx));
+            live
+        };
+        let live = pull(&rig, cx);
+        assert!(matches!(live.as_slice(), [Sent::Live(_)]), "{kind:?}: {}", live.len());
+        let sent = applied(&rig, cx);
+        assert_eq!(sent.len(), 1);
+        let after = chain_of(&sent[0][0])[0].kind.value(value).unwrap();
+        // 20 of 132 px of 66 dB.
+        assert!((before - after - 10.0).abs() < 0.3, "{kind:?}: {before} to {after}");
+
+        rig.store.update(cx, |store, cx| {
+            let mut view = store.show.as_ref().unwrap().view.clone();
+            view.settings.show_mode = true;
+            store.show = Some(ShowModel::new(view));
+            cx.notify();
+        });
+        frame(rig.window, cx);
+        assert!(pull(&rig, cx).is_empty() && rig.sent(cx).is_empty(), "locked");
+    }
+}
+
+/// Of several cues there is the curve alone, if they have the same; what one plays is drawn beside its own.
+#[gpui_kit::test]
+fn only_one_cue_has_levels_beside_the_curve(cx: &mut TestAppContext) {
+    let (one, mut two) = (effect(EffectType::Compressor), effect(EffectType::Compressor));
+    let of = one.id;
+    let cues = vec![with_effects("1", &[one]), with_effects("2", std::slice::from_ref(&two))];
+    let cue = cues[0].id;
+    let there = |rig: &Rig, cx: &mut TestAppContext| {
+        in_window(rig, cx, |window, cx| {
+            window.render_frame(cx);
+            ["dynamics-plot", "dynamics-history", "reduction-meter"].map(|id| window.try_find(id).is_some())
+        })
+    };
+    let rig = effects_of(cues.clone(), cx);
+    assert_eq!(there(&rig, cx), [true, false, false]);
+    select(&rig.store, &[cue], cx);
+    assert_eq!(there(&rig, cx), [true; 3]);
+    let history = vec![Moment { level_db: -12.0, reduction_db: 6.0 }; HISTORY];
+    let dynamics = Dynamics { input: [0.5, 0.4], output: [0.3, 0.2], history };
+    let shown = Some(Shown::Dynamics(Arc::new(dynamics)));
+    cx.update(shared_displays).update(cx, |displays, cx| {
+        displays.receive(vec![EffectDisplay { of: MeterOf::CueEffect(cue, of), shown }], cx);
+    });
+    assert_eq!(there(&rig, cx), [true; 3]);
+
+    two.kind.set_value(EffectValue::Ratio, 9.0);
+    let rig = effects_of(vec![cues[0].clone(), with_effects("2", &[two])], cx);
+    assert_eq!(there(&rig, cx), [false; 3], "unlike ones have no curve in common");
+}
+
+/// Echoes and rooms are drawn from the settings, or from what plays; the level is that of one cue.
+#[gpui_kit::test]
+fn echoes_and_rooms_are_drawn(cx: &mut TestAppContext) {
+    for kind in [EffectType::Delay, EffectType::Reverb] {
+        let one = effect(kind);
+        let cues = vec![with_effects("1", std::slice::from_ref(&one)), with_effects("2", &[effect(kind)])];
+        let cue = cues[0].id;
+        let rig = effects_of(cues, cx);
+        let there = |rig: &Rig, cx: &mut TestAppContext| {
+            in_window(rig, cx, |window, cx| {
+                window.render_frame(cx);
+                ["time-plot", "time-level"].map(|id| window.try_find(id).is_some())
+            })
+        };
+        assert_eq!(there(&rig, cx), [true, false]);
+        select(&rig.store, &[cue], cx);
+        assert_eq!(there(&rig, cx), [true; 2]);
+        // Moved to where nothing of the effect is heard: nothing to draw but the sound itself.
+        rig.store.update(cx, |store, cx| {
+            let values = vec![EffectValueState { value: EffectValue::Mix, now: 0.0 }];
+            let state = EffectState { id: one.id, off: false, share: 1.0, differs: true, values };
+            store.state.active = vec![Active { cue, effects: vec![state], ..Active::default() }];
+            cx.notify();
+        });
+        assert_eq!(there(&rig, cx), [true; 2]);
+    }
 }

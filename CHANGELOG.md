@@ -17,11 +17,13 @@ different in the app, not how the code changed). The Release workflow turns
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
   compressor, reverb, delay and limiter. They are added singly or as a ready-made chain (telephone, large church,
   echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
-  whose points are pulled; compressor and limiter show how much they take away. Chains can be copied from cue to cue, and
-  several cues with the same effects are edited together. "FX" marks such cues in the cue list and on the soundboard,
-  struck through while all their effects are off.
-- While something plays, the equalizer shows its spectrum behind the curve: grey what goes in, blue what comes out, each
-  switched on or off for this computer.
+  whose points are pulled. Chains can be copied from cue to cue, and several cues with the same effects are edited
+  together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
+- Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: grey what goes in, blue what
+  comes out, each switched on or off for this computer. Compressor and limiter have their curve, on which the threshold
+  or ceiling is pulled and a dot rides at the level now, the levels in and out with the reduction between them, and the
+  last five seconds. A delay draws its echoes on the left and right, a reverb how the room fades, both beside the level
+  that comes out.
 - A reverb or an echo rings on after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
   with buttons to fade, pause and stop it.
 - Busses have effects of their own, on everything that goes to them, such as one reverb for several cues: "FX" on the

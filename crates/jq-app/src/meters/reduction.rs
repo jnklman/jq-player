@@ -1,25 +1,24 @@
-//! What a compressor or limiter takes away: a bar from the left, up to [`MOST_DB`], and the number beside it. It shows
-//! each report as it came, with the most of the last second as a line; nothing while the effect takes nothing away.
-//! [`ReductionMeter::slim`] is the bar alone, for the foot of a row.
+//! What a compressor or limiter takes away, up to [`MOST_DB`]: a bar that falls from the top as on a desk, with the most
+//! of the last second as a line and the number below ([`ReductionMeter::new`]), or a slim one from the left for
+//! the foot of a row ([`ReductionMeter::slim`]). It shows each report as it came; nothing while the effect takes nothing
+//! away.
 //!
 //! A view of its own like [`super::MeterView`], so a report draws nothing else again.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Bounds, Context, Entity, Role, TestSupportExt, Window, canvas, div, fill, point, px, relative, rgb, size,
-};
+use gpui_kit::{Context, Entity, Role, TestSupportExt, Window, div, px, relative, rgb};
 use jq_core::MeterOf;
 
 use super::{LevelMeters, Reading, shared_meters};
-use crate::format::db;
+use crate::format::number;
 use crate::i18n::t;
-use crate::theme::{StyleExt, alpha, color, radius, space, text};
+use crate::theme::{StyleExt, alpha, color, space};
 
 /// As much as the meter shows, in dB.
 const MOST_DB: f32 = 24.0;
 
 /// The share of the meter that `db` taken away fills.
-pub(super) fn share_of(db: f32) -> f32 {
+pub fn share_of(db: f32) -> f32 {
     (db / MOST_DB).clamp(0.0, 1.0)
 }
 
@@ -27,11 +26,11 @@ pub struct ReductionMeter {
     of: MeterOf,
     meters: Entity<LevelMeters>,
     shown: Reading,
-    slim: bool,
+    standing: bool,
 }
 
 impl ReductionMeter {
-    /// Of an effect of a cue or bus ([`MeterOf::is_reduction`]).
+    /// Of an effect of a cue or bus ([`MeterOf::is_reduction`]), as high as there is room.
     pub fn new(of: MeterOf, cx: &mut Context<Self>) -> Self {
         let meters = shared_meters(cx);
         cx.observe(&meters, |this, meters, cx| {
@@ -43,12 +42,12 @@ impl ReductionMeter {
         })
         .detach();
         let shown = meters.read(cx).reading(&of);
-        Self { of, meters, shown, slim: false }
+        Self { of, meters, shown, standing: true }
     }
 
     /// Only the bar, 2 px high and without a track.
     pub fn slim(mut self) -> Self {
-        self.slim = true;
+        self.standing = false;
         self
     }
 
@@ -70,18 +69,7 @@ impl ReductionMeter {
 impl Render for ReductionMeter {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let side = self.shown.sides[0];
-        let line = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                if let Some(most) = side.line() {
-                    let x = (bounds.size.width * most - px(2.0)).max(px(0.0));
-                    let at = point(bounds.origin.x + x, bounds.origin.y);
-                    let line = Bounds { origin: at, size: size(px(2.0), bounds.size.height) };
-                    window.paint_quad(fill(line, rgb(color::FADE)));
-                }
-            },
-        );
-        if self.slim {
+        if !self.standing {
             return div()
                 .id("reduction-meter")
                 .w_full()
@@ -89,35 +77,41 @@ impl Render for ReductionMeter {
                 .child(div().h_full().w(relative(side.still)).bg(rgb(color::FADE)))
                 .test_support();
         }
+        // Less than is shown is none.
+        let taken = if self.db() < 0.05 { String::new() } else { number(-f64::from(self.db()), Some(1)) };
+        let most = side.line().map(|most| {
+            let line = div().absolute().left_0().right_0().top(relative(most)).mt(px(-2.0)).h(px(2.0));
+            line.bg(rgb(color::FADE))
+        });
         let bar = div()
             .relative()
             .flex_1()
-            .min_w_0()
-            .h(px(6.0))
-            .rounded(radius::XS)
+            .w(px(10.0))
             .overflow_hidden()
             .bg(alpha(color::FADE, 0.14))
-            .child(div().h_full().w(relative(side.still)).bg(rgb(color::FADE)))
-            .child(line.absolute().inset_0());
+            .child(div().w_full().h(relative(side.still)).bg(rgb(color::FADE)))
+            .children(most);
         div()
             .id("reduction-meter")
             .role(Role::Group)
             .aria_label(t!("effects.reduction"))
             .flex()
-            .w_full()
-            .min_h(space(8.0))
+            .flex_col()
+            .flex_none()
             .items_center()
-            .gap(space(2.0))
+            .h_full()
+            .w(space(9.0))
             .child(bar)
             .child(
                 div()
-                    .flex_none()
-                    .w(space(16.0))
-                    .text_right()
-                    .text(text::XS)
+                    .h(px(14.0))
+                    .pt(px(2.0))
+                    .text_size(px(10.0))
+                    .line_height(px(12.0))
                     .mono()
-                    .text_color(rgb(color::MUTED_FOREGROUND))
-                    .child(db(Some(f64::from(-self.db())))),
+                    .text_color(rgb(color::FADE))
+                    .whitespace_nowrap()
+                    .child(taken),
             )
             .test_support()
     }

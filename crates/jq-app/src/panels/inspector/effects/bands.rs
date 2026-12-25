@@ -13,7 +13,7 @@ use jq_show::{
 
 use super::super::edit::Shared;
 use super::super::rows::FieldRow;
-use super::ChainView;
+use super::{ChainView, as_playing};
 use crate::assets::Icon;
 use crate::effects::chain::new_band;
 use crate::effects::eq_plot::{EqHooks, EqPlot, EqShown, band_text};
@@ -29,16 +29,6 @@ fn eq_of(kind: &EffectKind) -> Option<&Equalizer> {
         EffectKind::Eq(eq) => Some(eq),
         _ => None,
     }
-}
-
-/// `eq` with the values an effect cue has moved as they are now; `None` if none is.
-fn as_playing(eq: &Equalizer, playing: Option<&EffectState>) -> Option<Equalizer> {
-    let playing = playing.filter(|playing| !playing.values.is_empty())?;
-    let mut kind = EffectKind::Eq(eq.clone());
-    for moved in &playing.values {
-        kind.set_value(moved.value, moved.now);
-    }
-    eq_of(&kind).cloned()
 }
 
 impl ChainView {
@@ -126,7 +116,7 @@ impl ChainView {
         };
         let shown = EqShown {
             eq: eq.clone(),
-            now: as_playing(eq, playing),
+            now: as_playing(&effect.kind, playing).as_ref().and_then(eq_of).cloned(),
             selected: self.band(id, eq.bands.len()),
             off: effect.off,
             locked: self.locked(),
