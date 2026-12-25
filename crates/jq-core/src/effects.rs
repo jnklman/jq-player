@@ -333,8 +333,8 @@ mod tests {
     #[test]
     fn a_reverb_is_cut_as_it_is_drawn() {
         let open = Reverb { pre_delay: 0.0, dry: 0.0, wet: 1.0, ..Reverb::default() };
-        let cut = Reverb { low_cut: 300.0, high_cut: 5000.0, ..open.clone() };
-        let of = |reverb: &Reverb| click_through(&[Effect::new(EffectKind::Reverb(reverb.clone()))]);
+        let cut = Reverb { low_cut: 300.0, high_cut: 5000.0, ..open };
+        let of = |reverb: &Reverb| click_through(&[Effect::new(EffectKind::Reverb(*reverb))]);
         let (all, left) = (of(&open), of(&cut));
         for freq in [100.0, 300.0, 1000.0, 5000.0, jq_show::TREBLE] {
             let (drawn, heard) = (cut.cut_at(freq), level_db(&left, freq) - level_db(&all, freq));
