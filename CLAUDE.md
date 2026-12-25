@@ -8,6 +8,8 @@
   no I/O, no `println!`, no panics from indexing errors. Communication only through the
   `rtrb` queues; buffers are handed back via `Event::Finished` and freed in the control thread.
 - The engine knows no cues, only voices. Cue logic belongs in a separate layer above it.
+- What a cue can have or be read as (follow points, targets, loops) is a method in `jq-show`, asked by the runner, commands,
+  checks and the UI alike; the UI adds only the wording.
 - Engine behaviour (loops, fades, leaving loops) is tested sample-accurately in `crates/jq-engine/src/tests/`;
   new engine features need a test there.
 - **Localisation (German/English):** No text is hard-coded. Backend: `t!("key", name = value)`

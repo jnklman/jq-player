@@ -90,7 +90,7 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
 - No container queries → measure the panel with an absolute `canvas` in prepaint, keep the width in the view and
   `cx.notify()` when it changed (layout follows one frame later); see `panels/transport.rs`.
 - Sticky rows: no `position: sticky` → the cue list draws the stuck scene marker as a copy over the list, placed from
-  the scroll offset each render (`panels/cues/mod.rs`, `Places::stuck`); the header sits outside the scroller.
+  the scroll offset each render (`panels/cues/places.rs`, `Places::stuck`); the header sits outside the scroller.
 - `Tooltip` has no `keepOpen` → `widgets::pinned(bounds, &tip)` draws one at measured bounds while the caller wants
   (the "Go to" field's error).
 - `ButtonGroup`: none → `widgets::grouped(button, at, count)` squares the inner corners and drops the inner left

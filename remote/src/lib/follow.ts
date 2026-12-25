@@ -8,8 +8,8 @@ import { fmtNumber, t } from './i18n/index.svelte';
 const INSTANT: Cue['type'][] = ['osc', 'midi', 'exit_loop', 'goto', 'start_stop', 'pause', 'position', 'stopwatch'];
 
 /**
- * The point as the backend reads it for the cue's type (runner.rs `effective_at`); "before_fade_out" stays as it
- * is while the cue has an end fade.
+ * The point as the backend reads it for the cue's type (`effective_at` in `runner/start.rs`); "before_fade_out"
+ * stays as it is while the cue has an end fade.
  */
 export function effectiveWhen(cue: Cue): FollowWhen {
   const at = cue.follow.when;

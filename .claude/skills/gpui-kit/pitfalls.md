@@ -161,7 +161,7 @@
 - A `ScrollDelta::Lines` notch is multiplied by the line height of the scrolling element; to control the step (or
   animate it) take `ScrollEvent` in capture phase from a canvas and `stop_propagation`. Smooth scrolling = a position
   eased over time and applied to the scroll handle each frame (`window.request_animation_frame()` while it runs); see
-  `panels/cues/glide.rs`. Detect the user moving the list meanwhile by comparing with what was last applied.
+  `widgets/smooth.rs`. Detect the user moving the list meanwhile by comparing with what was last applied.
 
 ## Lifetimes
 

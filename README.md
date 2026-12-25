@@ -356,8 +356,8 @@ what is selected (section, part, vamp or mark), Ctrl+D duplicates the selected p
 | `crates/jq-media` | Decoding (symphonia, Opus via libopus), resampling, streaming readers, waveform peaks, loudness. |
 | `crates/jq-show` | Show model, show folders, media handling, editing with undo/redo. |
 | `crates/jq-library` | Cue libraries (`.jqlibrary`): format, presets with parameters, inserting, resetting and updating cues, authoring. |
-| `crates/jq-core` | Show controller (`Runner`) with all cue logic, preload cache, OSC, MIDI mappings, peak cache, file watching, machine settings. |
-| `crates/jq-audio` | Device output via cpal with device-loss recovery. |
+| `crates/jq-core` | Show controller (`Runner`) with all cue logic, preload cache, OSC, MIDI mappings, command line, peak cache, file watching, machine settings. |
+| `crates/jq-audio` | Device output via cpal with device-loss recovery; captures of input devices and programs for live cues. |
 | `crates/jq-midi` | MIDI in/out via midir. |
 | `crates/jq-i18n` | Backend texts (`t!`) and language setting. |
 | `crates/jq-backend` | The show thread, independent of the frontend: session (open show, devices, settings), request queue, background writes and jobs, cue libraries (bundled ones in `libraries`), web remote server (`src/remote`). A frontend receives its events through `EventSink`. |
