@@ -150,7 +150,7 @@ pub enum Kind {
 
 /// What is done to properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verb {
+pub(crate) enum Verb {
     Set,
     Live,
     Add,

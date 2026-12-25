@@ -92,7 +92,7 @@ struct Ready {
     hold: Hold,
 }
 
-pub struct BufferCache {
+pub(crate) struct BufferCache {
     loader: Arc<dyn MediaLoader>,
     sample_rate: u32,
     ready: HashMap<PathBuf, Ready>,

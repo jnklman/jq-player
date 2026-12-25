@@ -25,9 +25,9 @@ use grammar::{ALL, Act, FORMS, Form, Opt, Part, SYNTAX, SYNTAX_TOPIC, TOPICS, TY
 pub use parse::parse;
 use parse::{ModeSetting, PageName, Typed, tokens, walk};
 use pick::Pick;
+use setting::Verb;
 pub use setting::{
-    Change, DOMAINS, Field, Given, Kind, Leap, Lengths, LibraryCurve, SHAPES, SendTo, Setting, Verb, changed,
-    now,
+    Change, DOMAINS, Field, Given, Kind, Leap, Lengths, LibraryCurve, SHAPES, SendTo, Setting, changed, now,
 };
 
 use crate::keys::ControlAction;

@@ -141,7 +141,7 @@ pub fn encode(message: &OscMessage) -> Result<Vec<u8>, Detail> {
 
 /// `host:port` of a show device, with this machine's override from
 /// `local.settings`. `None` if the show has no such device.
-pub fn device_target(show: &Show, settings: &LocalSettings, device: &str) -> Option<String> {
+pub(crate) fn device_target(show: &Show, settings: &LocalSettings, device: &str) -> Option<String> {
     if let Some(target) = settings.osc_hosts.get(device) {
         return Some(target.clone());
     }
@@ -413,7 +413,7 @@ pub(crate) fn cues_named(show: &Show, named: &Named, name: &str, listed: bool) -
 }
 
 /// Whether two cue numbers are the same: upper and lower case do not count.
-pub fn same_number(one: &str, other: &str) -> bool {
+pub(crate) fn same_number(one: &str, other: &str) -> bool {
     one == other || one.to_lowercase() == other.to_lowercase()
 }
 

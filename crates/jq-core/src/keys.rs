@@ -190,7 +190,7 @@ pub struct KeyBinding {
 pub const PANIC_KEY: &str = "Escape";
 
 /// Keys per action at most (a fixed key such as [`PANIC_KEY`] does not count).
-pub const KEYS_PER_ACTION: usize = 2;
+pub(crate) const KEYS_PER_ACTION: usize = 2;
 
 /// The keys of a new machine.
 pub fn default_keys() -> Vec<KeyBinding> {
@@ -200,7 +200,7 @@ pub fn default_keys() -> Vec<KeyBinding> {
 }
 
 /// The newest round of `added_default_keys`; the settings file keeps which one it knows.
-pub const KEYS_ROUND: u32 = 2;
+pub(crate) const KEYS_ROUND: u32 = 2;
 
 /// The default keys of actions that came later, each with its round: a machine whose settings are from before gets
 /// them once ([`add_new_defaults`]).
@@ -224,7 +224,7 @@ fn added_default_keys() -> Vec<(u32, KeyBinding)> {
 
 /// Adds to `keys`, whose settings know the rounds up to `known`, the default keys of the later ones, where the key is
 /// free and the action has none.
-pub fn add_new_defaults(keys: &mut Vec<KeyBinding>, known: u32) {
+pub(crate) fn add_new_defaults(keys: &mut Vec<KeyBinding>, known: u32) {
     for (round, binding) in added_default_keys() {
         let taken = keys.iter().any(|own| own.action == binding.action || own.chord.same(&binding.chord));
         if round > known && !taken {

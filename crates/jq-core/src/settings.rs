@@ -430,7 +430,7 @@ pub struct RemoteSettings {
 }
 
 /// Port of the remote-control server unless set otherwise.
-pub const DEFAULT_REMOTE_PORT: u16 = 8642;
+pub(crate) const DEFAULT_REMOTE_PORT: u16 = 8642;
 
 impl Default for RemoteSettings {
     fn default() -> Self {

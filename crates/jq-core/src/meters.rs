@@ -103,7 +103,7 @@ impl Meters {
     }
 
     /// Whether a meter is up, or will be: its end is still to come.
-    pub fn is_up(&self) -> bool {
+    pub(crate) fn is_up(&self) -> bool {
         !self.0.is_empty()
     }
 
