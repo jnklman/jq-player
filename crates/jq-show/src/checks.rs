@@ -7,8 +7,8 @@ use serde::Serialize;
 use crate::bus::{BusSend, MAX_BUSSES};
 use crate::input::MAX_INPUTS;
 use crate::model::{
-    Cue, CueKind, LevelLimits, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show, TRANSPOSE_MAX,
-    VolumeAction, VolumeCue,
+    Cue, CueKind, LevelLimits, PAN_RANGE, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show,
+    TRANSPOSE_MAX, VolumeAction, VolumeCue,
 };
 
 /// A time field a hand-edited show file can hold a negative value in.
@@ -119,7 +119,7 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
                     }
                 }
                 speed_issues(o.rate.unwrap_or(100.0), o.transpose.unwrap_or(0.0), item, &mut issues);
-                if o.pan.is_some_and(|pan| !(-1.0..=1.0).contains(&pan)) {
+                if o.pan.is_some_and(|pan| !PAN_RANGE.contains(&pan)) {
                     issues.push(ValueIssue::PanRange { item });
                 }
             }
@@ -167,7 +167,7 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
         }
         _ => None,
     };
-    if pan.is_some_and(|pan| !(-1.0..=1.0).contains(&pan)) {
+    if pan.is_some_and(|pan| !PAN_RANGE.contains(&pan)) {
         issues.push(ValueIssue::PanRange { item: None });
     }
     for send in cue.kind.busses().unwrap_or_default() {

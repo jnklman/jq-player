@@ -6,8 +6,8 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window};
 use jq_show::{
-    Cue, CueKind, ExitLoop, FadeCurve, LoopLevel, PositionTo, RATE_MAX, RATE_MIN, RATE_STEP_MAX, StartFade,
-    StartStopAction, StartStopCue, TRANSPOSE_MAX, VolumeAction, VolumeCue,
+    Cue, CueKind, ExitLoop, FadeCurve, LoopLevel, PAN_RANGE, PositionTo, RATE_MAX, RATE_MIN, RATE_STEP_MAX,
+    StartFade, StartStopAction, StartStopCue, TRANSPOSE_MAX, VolumeAction, VolumeCue,
 };
 
 use super::curves::CurveField;
@@ -20,7 +20,6 @@ use crate::control::{PositionKind, pan_label, position_choices, position_kind, p
 use crate::curve::Way;
 use crate::format::db;
 use crate::i18n::t;
-use crate::input::clamp;
 use crate::options::{
     exit_level_choices, exit_mode_choices, group_mode_choices, pause_action_choices, relative_choices,
     volume_action_choices,
@@ -443,7 +442,7 @@ fn pan_rows(
     let write_pan = |pan: f64| {
         patch(move |cue| {
             if let CueKind::Pan(control) = &mut cue.kind {
-                control.pan = clamp(pan, Some(-1.0), Some(1.0));
+                control.pan = pan.clamp(*PAN_RANGE.start(), *PAN_RANGE.end());
             }
         })
     };
@@ -503,8 +502,7 @@ fn pan_rows(
             Some(FieldRow::new(label).child(slider))
         }
         (Some(false), None) => {
-            let row =
-                NumberRow { min: Some(-1.0), max: Some(1.0), ..NumberRow::new("pan", t!("control.pan")) };
+            let row = NumberRow::new("pan", t!("control.pan")).within(PAN_RANGE);
             let value = edit.value(|cue| read(cue).map(|control| control.pan));
             Some(number_row(
                 rows,

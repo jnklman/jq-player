@@ -4,7 +4,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, TestSupportExt, Window};
-use jq_show::{Cue, CueKind, LevelLimits, RATE_MAX, RATE_MIN, SILENCE_DB, Speed, TRANSPOSE_MAX};
+use jq_show::{Cue, CueKind, LevelLimits, PAN_RANGE, RATE_MAX, RATE_MIN, SILENCE_DB, Speed, TRANSPOSE_MAX};
 
 use super::edit::{CueEdit, Patch, patch};
 use super::normalization::normalization;
@@ -14,7 +14,6 @@ use crate::cue::{rate_label, transpose_label};
 use crate::fader::round_fader_db;
 use crate::format::db;
 use crate::i18n::t;
-use crate::input::clamp;
 use crate::model::CueInfo;
 use crate::store::Store;
 use crate::widgets::{NumberSpec, SliderField, SliderSpec, hint, warning};
@@ -114,7 +113,7 @@ fn level_group(
             window,
             cx,
         );
-        let pan = NumberRow { min: Some(-1.0), max: Some(1.0), ..NumberRow::new("pan", t!("control.pan")) };
+        let pan = NumberRow::new("pan", t!("control.pan")).within(PAN_RANGE);
         let pan = number_row(
             rows,
             pan,
@@ -173,7 +172,8 @@ fn level_group(
 
     let label: SharedString = t!("control.pan").into();
     let slider = keyed_slider("sound-pan-slider", label.clone(), (-1.0, 1.0, 0.01, 0.0), window, cx);
-    let write = |pan: f64| level_pan_patch(move |_, own| *own = clamp(pan, Some(-1.0), Some(1.0)));
+    let write =
+        |pan: f64| level_pan_patch(move |_, own| *own = pan.clamp(*PAN_RANGE.start(), *PAN_RANGE.end()));
     slider.update(cx, |slider, cx| {
         setter.slide(slider, |pan| pan, write, cx);
         slider.format(pan_label);

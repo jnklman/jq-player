@@ -12,19 +12,27 @@ use crate::midi::{MidiKind, kind_of, midi_kinds, midi_message_of, msc_commands};
 use crate::theme::{color, radius, space};
 use crate::widgets::{NumberSpec, Tip, TipExt, commit_typing, field, ghost, outline, select};
 
-/// Changes the message `at` of the edited MIDI cue.
-fn set_message(setter: &Setter, at: usize, change: impl Fn(&mut MidiMessage) + 'static, cx: &mut App) {
+/// Changes the messages of the edited MIDI cue.
+fn change_messages(setter: &Setter, change: impl Fn(&mut Vec<MidiMessage>) + 'static, cx: &mut App) {
     setter.set(
         patch(move |cue| {
-            if let CueKind::Midi(midi) = &mut cue.kind
-                && let Some(message) = midi.messages.get_mut(at)
-            {
-                change(message);
+            if let CueKind::Midi(midi) = &mut cue.kind {
+                change(&mut midi.messages);
             }
         }),
         false,
         cx,
     );
+}
+
+/// Changes the message `at` of the edited MIDI cue.
+fn set_message(setter: &Setter, at: usize, change: impl Fn(&mut MidiMessage) + 'static, cx: &mut App) {
+    let change = move |messages: &mut Vec<MidiMessage>| {
+        if let Some(message) = messages.get_mut(at) {
+            change(message);
+        }
+    };
+    change_messages(setter, change, cx);
 }
 
 /// The group for one MIDI cue's `messages`; `out` is the open MIDI output's name.
@@ -45,15 +53,7 @@ pub fn midi_fields(
     let setter = rows.setter.clone();
     let add = outline("midi-add", !rows.locked).small(t!("midi_fields.add")).on_click(move |_, _, cx| {
         let added = midi_message_of(MidiKind::ProgramChange, last.as_ref());
-        setter.set(
-            patch(move |cue| {
-                if let CueKind::Midi(midi) = &mut cue.kind {
-                    midi.messages.push(added.clone());
-                }
-            }),
-            false,
-            cx,
-        )
+        change_messages(&setter, move |messages| messages.push(added.clone()), cx)
     });
     FieldGroup::new(t!("inspector.tab.messages"))
         .aside(aside)
@@ -299,17 +299,12 @@ fn message_box(
         .on_click(move |_, window, cx| {
             // What is typed in another message belongs to it, not to the one that takes its place.
             commit_typing(window, cx);
-            setter.set(
-                patch(move |cue| {
-                    if let CueKind::Midi(midi) = &mut cue.kind
-                        && at < midi.messages.len()
-                    {
-                        midi.messages.remove(at);
-                    }
-                }),
-                false,
-                cx,
-            )
+            let remove = move |messages: &mut Vec<MidiMessage>| {
+                if at < messages.len() {
+                    messages.remove(at);
+                }
+            };
+            change_messages(&setter, remove, cx)
         });
     div()
         .flex()

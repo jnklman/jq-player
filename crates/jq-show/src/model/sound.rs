@@ -136,6 +136,8 @@ pub fn tidy_marks(marks: impl IntoIterator<Item = f64>) -> Vec<f64> {
     marks
 }
 
+/// A pan, from left to right.
+pub const PAN_RANGE: RangeInclusive<f64> = -1.0..=1.0;
 /// Lowest and highest rate a cue plays at, percent.
 pub const RATE_MIN: f64 = 50.0;
 pub const RATE_MAX: f64 = 150.0;

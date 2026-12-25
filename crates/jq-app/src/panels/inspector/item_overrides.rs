@@ -10,13 +10,13 @@ use gpui_kit::{
 };
 use jq_show::paths::file_name;
 use jq_show::{
-    CueId, CueKind, ItemOverrides, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, TRANSPOSE_MAX, TimingIssue,
+    CueId, CueKind, ItemOverrides, PAN_RANGE, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, TRANSPOSE_MAX,
+    TimingIssue,
 };
 
-use super::edit::patch;
+use super::edit::{Patch, patch};
 use super::rows::Setter;
 use crate::assets::Icon;
-use crate::cue::with_item;
 use crate::format::number;
 use crate::i18n::t;
 use crate::layout::Mode;
@@ -28,30 +28,15 @@ use crate::widgets::{
     popover_panel, select, warning,
 };
 
-/// Writes `value` with `change` into the own settings of item `at` of the edited playlist (no `change`: all of them
-/// back to the playlist's).
-fn set_item(
-    setter: &Setter,
-    at: usize,
-    change: Option<fn(&mut ItemOverrides, Option<f64>)>,
-    value: Option<f64>,
-    cx: &mut App,
-) {
-    setter.set(
-        patch(move |cue| {
-            if let CueKind::Playlist(playlist) = &mut cue.kind {
-                let write = |own: &mut ItemOverrides| {
-                    if let Some(change) = change {
-                        change(own, value);
-                    }
-                };
-                let write: Option<&dyn Fn(&mut ItemOverrides)> = change.is_some().then_some(&write);
-                playlist.items = with_item(&playlist.items, at, write);
-            }
-        }),
-        false,
-        cx,
-    );
+/// Changes the own settings of item `at` of a playlist; nothing without such an item.
+fn item_patch(at: usize, change: impl Fn(&mut ItemOverrides) + 'static) -> Patch {
+    patch(move |cue| {
+        if let CueKind::Playlist(playlist) = &mut cue.kind
+            && let Some(item) = playlist.items.get_mut(at)
+        {
+            change(&mut item.overrides);
+        }
+    })
 }
 
 /// The button's tooltip: the item's timing warnings, else whether it has settings of its own.
@@ -142,7 +127,10 @@ impl Own {
                 let (min, max) = ItemOverrides::GAIN_RANGE.into_inner();
                 (0.5, Some(min), Some(max))
             }
-            Own::Pan => (0.1, Some(-1.0), Some(1.0)),
+            Own::Pan => {
+                let (min, max) = PAN_RANGE.into_inner();
+                (0.1, Some(min), Some(max))
+            }
             Own::Rate => (1.0, Some(RATE_MIN), Some(RATE_MAX)),
             Own::Transpose => (0.5, Some(-TRANSPOSE_MAX), Some(TRANSPOSE_MAX)),
             Own::FadeIn | Own::FadeOut => (0.5, Some(0.0), None),
@@ -226,7 +214,10 @@ impl OverridesPanel {
                 let field = cx.new(|cx| NumberField::new(which.label(), which.spec(None), window, cx));
                 let setter = setter.clone();
                 field.update(cx, |field, _| {
-                    field.on_change(move |value, _, cx| set_item(&setter, at, Some(which.write()), value, cx))
+                    field.on_change(move |value, _, cx| {
+                        let write = which.write();
+                        setter.set(item_patch(at, move |own| write(own, value)), false, cx)
+                    })
                 });
                 (which, field)
             })
@@ -313,16 +304,7 @@ impl Render for OverridesPanel {
             locked,
             t!("overrides.pitch"),
             move |keep: Option<bool>, _, cx| {
-                setter.set(
-                    patch(move |cue| {
-                        if let CueKind::Playlist(playlist) = &mut cue.kind {
-                            let write = |own: &mut ItemOverrides| own.preserve_pitch = keep;
-                            playlist.items = with_item(&playlist.items, at, Some(&write));
-                        }
-                    }),
-                    false,
-                    cx,
-                )
+                setter.set(item_patch(at, move |own| own.preserve_pitch = keep), false, cx)
             },
         );
         lines.push(field(t!("overrides.pitch"), pitch).into_any_element());
@@ -332,7 +314,7 @@ impl Render for OverridesPanel {
             .on_click(move |_, window, cx| {
                 // A text still being typed is taken back too.
                 commit_typing(window, cx);
-                set_item(&setter, at, None, None, cx)
+                setter.set(item_patch(at, |own| *own = ItemOverrides::default()), false, cx)
             });
         panel
             .child(div().flex().flex_col().gap(space(0.5)).child(
@@ -350,6 +332,8 @@ impl Render for OverridesPanel {
 
 #[cfg(test)]
 mod tests {
+    use jq_show::Cue;
+
     use super::*;
 
     #[test]
@@ -380,5 +364,27 @@ mod tests {
         assert_eq!(Own::End.spec(None).max, None, "not yet read");
         assert_eq!(Own::FadeIn.spec(Some(30.0)).max, None);
         assert_eq!(Own::FadeOut.spec(Some(30.0)).max, None);
+    }
+
+    #[test]
+    fn an_item_has_settings_of_its_own_or_not() {
+        let playlist = PlaylistCue::new(vec!["a.wav".into(), "b.wav".into()]);
+        let mut cue = Cue::new(CueKind::Playlist(playlist));
+        let items = |cue: &Cue| match &cue.kind {
+            CueKind::Playlist(playlist) => playlist.items.clone(),
+            _ => Vec::new(),
+        };
+        let before = items(&cue);
+        assert!(!before[0].has_overrides());
+        item_patch(0, |own| own.gain_db = 0.0)(&mut cue);
+        assert!(!items(&cue)[0].has_overrides(), "a gain of 0 is the playlist's");
+        item_patch(1, |own| own.rate = Some(90.0))(&mut cue);
+        let changed = items(&cue);
+        assert!(!changed[0].has_overrides() && changed[1].has_overrides());
+        assert_eq!(changed[1].file, "b.wav");
+        item_patch(1, |own| *own = ItemOverrides::default())(&mut cue);
+        assert_eq!(items(&cue), before);
+        item_patch(5, |own| own.rate = Some(90.0))(&mut cue);
+        assert_eq!(items(&cue), before, "no such item");
     }
 }

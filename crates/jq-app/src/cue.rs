@@ -2,10 +2,7 @@
 //! the type's colour, the chain arrows' labels, rate and transposition.
 
 use jq_core::CueName;
-use jq_show::{
-    Cue, CueKind, FollowKind, FollowWhen, ItemOverrides, OthersAction, PlaylistItem, SecondTrigger, Speed,
-    StartStopAction,
-};
+use jq_show::{Cue, CueKind, FollowKind, FollowWhen, OthersAction, SecondTrigger, Speed, StartStopAction};
 
 use crate::format::number;
 use crate::i18n::t;
@@ -115,22 +112,6 @@ pub fn others_label(effect: OthersAction) -> String {
         OthersAction::FadeOut => t!("others.fade_out"),
         OthersAction::Duck => t!("others.duck"),
     }
-}
-
-/// The playlist's items with `change` made to item `at`'s own settings; `None`: all of them back to the playlist's.
-pub fn with_item(
-    items: &[PlaylistItem],
-    at: usize,
-    change: Option<&dyn Fn(&mut ItemOverrides)>,
-) -> Vec<PlaylistItem> {
-    let mut items = items.to_vec();
-    if let Some(item) = items.get_mut(at) {
-        match change {
-            Some(change) => change(&mut item.overrides),
-            None => item.overrides = ItemOverrides::default(),
-        }
-    }
-    items
 }
 
 /// The other cues linked with `cue`, in list order (`all` with groups' cues).
@@ -335,21 +316,6 @@ mod tests {
         assert_eq!(vamp_spans(&music, None), vec![(0.2, 0.3)]);
         let pass = Pass { pass: 2, count: None, vamp: None };
         assert!(pass_label(&pass).contains("2/∞"));
-    }
-
-    #[test]
-    fn an_item_has_settings_of_its_own_or_not() {
-        let items = vec![PlaylistItem::new("a.wav"), PlaylistItem::new("b.wav")];
-        assert!(!items[0].has_overrides());
-        let mut zero = items[0].clone();
-        zero.overrides.gain_db = 0.0;
-        assert!(!zero.has_overrides(), "a gain of 0 is the playlist's");
-        let changed = with_item(&items, 1, Some(&|own: &mut ItemOverrides| own.rate = Some(90.0)));
-        assert!(!changed[0].has_overrides() && changed[1].has_overrides());
-        assert_eq!(changed[1].file, "b.wav");
-        let reset = with_item(&changed, 1, None);
-        assert_eq!(reset, items);
-        assert_eq!(with_item(&items, 5, None), items, "no such item");
     }
 
     #[test]

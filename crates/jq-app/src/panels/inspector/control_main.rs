@@ -19,7 +19,7 @@ use super::effect::effect_rows;
 use super::rows::{FieldGroup, FieldRow, Rows};
 use crate::assets::Icon;
 use crate::control::{previous_of, target_mode_label};
-use crate::cue::cue_label;
+use crate::cue::picker_name;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::model::ShowModel;
@@ -174,13 +174,7 @@ fn target_group(
     };
     let busses = bus_choices(&show.view.show);
     let first_bus = busses.first().map(|bus| bus.value.clone());
-    let previous = previous_of(show, cue).map(|previous| {
-        if previous.number.is_empty() {
-            cue_label(previous)
-        } else {
-            format!("{} \u{2013} {}", previous.number, previous.title)
-        }
-    });
+    let previous = previous_of(show, cue).map(picker_name);
     let candidates: Vec<Cue> = candidates(show, cue, kind).into_iter().cloned().collect();
     let on_button = show.view.show.board_cues().any(|own| own.id == cue.id);
     let modes = cue

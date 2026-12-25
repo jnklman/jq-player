@@ -24,19 +24,27 @@ pub fn device_choices(devices: &[NetDevice]) -> Vec<Choice<String>> {
         .collect()
 }
 
-/// Changes the message `at` of the edited OSC cue.
-fn set_message(setter: &Setter, at: usize, change: impl Fn(&mut OscMessage) + 'static, cx: &mut App) {
+/// Changes the messages of the edited OSC cue.
+fn change_messages(setter: &Setter, change: impl Fn(&mut Vec<OscMessage>) + 'static, cx: &mut App) {
     setter.set(
         patch(move |cue| {
-            if let CueKind::Osc(osc) = &mut cue.kind
-                && let Some(message) = osc.messages.get_mut(at)
-            {
-                change(message);
+            if let CueKind::Osc(osc) = &mut cue.kind {
+                change(&mut osc.messages);
             }
         }),
         false,
         cx,
     );
+}
+
+/// Changes the message `at` of the edited OSC cue.
+fn set_message(setter: &Setter, at: usize, change: impl Fn(&mut OscMessage) + 'static, cx: &mut App) {
+    let change = move |messages: &mut Vec<OscMessage>| {
+        if let Some(message) = messages.get_mut(at) {
+            change(message);
+        }
+    };
+    change_messages(setter, change, cx);
 }
 
 /// The device group and the messages group of one OSC cue.
@@ -113,17 +121,12 @@ pub fn osc_fields(
                     .on_click(move |_, window, cx| {
                         // What is typed in another message belongs to it, not to the one that takes its place.
                         commit_typing(window, cx);
-                        setter.set(
-                            patch(move |cue| {
-                                if let CueKind::Osc(osc) = &mut cue.kind
-                                    && i < osc.messages.len()
-                                {
-                                    osc.messages.remove(i);
-                                }
-                            }),
-                            false,
-                            cx,
-                        )
+                        let remove = move |messages: &mut Vec<OscMessage>| {
+                            if i < messages.len() {
+                                messages.remove(i);
+                            }
+                        };
+                        change_messages(&setter, remove, cx)
                     });
             div()
                 .flex()
@@ -136,15 +139,10 @@ pub fn osc_fields(
         .collect();
     let setter = rows.setter.clone();
     let add = outline("osc-add", !rows.locked).small(t!("midi_fields.add")).on_click(move |_, _, cx| {
-        setter.set(
-            patch(|cue| {
-                if let CueKind::Osc(osc) = &mut cue.kind {
-                    osc.messages.push(OscMessage { address: "/".into(), args: Vec::new() });
-                }
-            }),
-            false,
-            cx,
-        )
+        let add = |messages: &mut Vec<OscMessage>| {
+            messages.push(OscMessage { address: "/".into(), args: Vec::new() });
+        };
+        change_messages(&setter, add, cx)
     });
     let messages_group = FieldGroup::new(t!("inspector.tab.messages")).row(
         FieldRow::bare().child(hint(t!("osc_fields.hint"))).children(lines).child(div().flex().child(add)),
