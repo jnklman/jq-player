@@ -14,9 +14,7 @@
   import { tw } from '../lib/ui';
   import PanelFrame from './layout/PanelFrame.svelte';
 
-  // GO, the next cue and the global stops, as a panel like any other: it can
-  // be moved, taken into a window of its own (e.g. as an overlay above
-  // another program) or switched off.
+  // GO, the next cue and the global stops.
 
   // `compact`: one low row of buttons, so the soundboard has the room on a small screen.
   let { compact = false }: { compact?: boolean } = $props();

@@ -45,6 +45,12 @@ describe('show events', () => {
     await backend.emit('show', { revision: stale, view: view([sound('old')]) });
     expect(ui.view?.show.cues[0].id).toBe('new');
   });
+
+  it('takes the same revision again, as `getShow` reports it', async () => {
+    await loadShow(view([sound('a')]));
+    await backend.emit('show', { revision: backend.revision, view: view([sound('b')]) });
+    expect(ui.view?.show.cues.map((cue) => cue.id)).toEqual(['b']);
+  });
 });
 
 describe('notices', () => {

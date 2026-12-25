@@ -145,7 +145,7 @@ export interface StartStopFields {
   targets: Targets;
   action: 'start' | 'stop';
   /** Start: sound cues play from here (seconds in the file, within start–end) instead of their start. */
-  from?: number | null;
+  from: number | null;
 }
 
 /** toggle: pauses all targets if anything of them still plays, else resumes them. */
@@ -581,7 +581,7 @@ export interface ShowView {
   name: string;
   show: Show;
   settings: LocalSettings;
-  /** Sound, playlist and group cues have an entry, others only with `target_missing` or `repeat_blocked`. */
+  /** Sound, playlist and group cues have an entry, others only where there is something to say of them. */
   cue_info: Record<CueId, CueInfo>;
 }
 
@@ -782,7 +782,7 @@ export const api = {
    * global actions (`REMOTE_ACTIONS` in `src/keys.ts`) and by the rules of `settings.keys`, else refused
    * with the reason. null = the host's again. */
   setOwnKeys: (keys: KeyBinding[] | null) => invoke<void>('set_own_keys', { keys }),
-  /** If the host lets the device preview (`RemoteClient.preview`): a sound cue rendered as the
+  /** If the host lets the device preview (`ui.remote.preview`): a sound cue rendered as the
    * host's preview plays it (part, level, balance, speed, pitch; no fades, loops or other cues), at most 20 minutes.
    * Refused while cues run if the host's remote setting `preview_idle_only` is on. A new one replaces the device's last. */
   localPreview: (cue: CueId) => invoke<LocalPreview>('local_preview', { cue }),

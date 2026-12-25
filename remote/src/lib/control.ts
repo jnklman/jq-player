@@ -1,5 +1,5 @@
 // Control cues (start/stop, pause, volume, pan, rate, position, loop exit,
-// reset, stopwatch): names, the add menu and what the cue list shows of them.
+// reset, stopwatch): names and what the cue list shows of them.
 
 import type { ControlCue, ControlKind, Cue, PositionTo, Show, StopwatchCue, Targets, VolumeFields } from './api';
 import { fmtDb, fmtSecs, fmtTime } from './format';

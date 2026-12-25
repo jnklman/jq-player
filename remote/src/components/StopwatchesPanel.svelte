@@ -12,8 +12,7 @@
   import { empty } from '../lib/ui';
   import PanelFrame from './layout/PanelFrame.svelte';
 
-  // The show's stopwatches and countdowns large, e.g. as an overlay on the
-  // second screen; the header shows them small. They run in the backend, also without the UI.
+  // The show's stopwatches and countdowns large. They run in the backend, also without the UI.
   // A row wraps the buttons under the time where both don't fit: the column is at least as wide as the time, while
   // the name (`w-0 min-w-full`) takes the column's width without widening it and is truncated.
   const watches = $derived(watchViews());

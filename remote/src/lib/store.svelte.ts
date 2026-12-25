@@ -19,7 +19,6 @@ import {
 } from './api';
 import { errorText, isCommandError } from './errors';
 import { setLanguage, t } from './i18n/index.svelte';
-import { Revisions } from './revision';
 
 /** A failure shown to the operator: a command's error, worded when shown (so it follows the language), or the text of
  * another failure. */
@@ -90,13 +89,13 @@ export function globalKeys(): KeyBinding[] {
   return ui.remote?.keys ?? ui.view?.settings.keys ?? [];
 }
 
-// The revision of `ui.view` (see `Revision`).
-let revisions = new Revisions();
+/** The revision of `ui.view` (see `Revision`); 0 before the first. */
+let shownRevision = 0;
 
 /** Forgets the revision shown, for a backend that counts from the start again (the remote page's host restarted):
- * its views would all look older. Callers waiting for a revision go on at their timeout. */
-export function resetRevisions() {
-  revisions = new Revisions();
+ * its views would all look older. */
+export function resetRevision() {
+  shownRevision = 0;
 }
 
 /** Asks for the current view (and state) again, e.g. after a connection was lost. */
@@ -105,9 +104,11 @@ export async function reloadShow() {
   if (shown) showView(shown);
 }
 
-/** Shows a view from the backend unless a newer one is shown already (a late `getShow` answer). */
+/** Shows a view from the backend unless a newer one is shown already (a late `getShow` answer); the same revision again,
+ * as `getShow` reports it, is taken. */
 function showView({ revision, view: next }: ShowEvent) {
-  if (!revisions.accept(revision)) return;
+  if (revision < shownRevision) return;
+  shownRevision = revision;
   ui.view = next;
 }
 

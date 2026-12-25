@@ -102,16 +102,6 @@ export function labels<K extends string>(keys: Record<K, TextKey>): Record<K, st
   return result;
 }
 
-/** Choices for a select whose labels follow the language: `value` → key of the label, in this order. */
-export function options<T extends string>(keys: Record<T, TextKey>): { value: T; label: string }[] {
-  return (Object.keys(keys) as T[]).map((value) => ({
-    value,
-    get label() {
-      return t(keys[value]);
-    },
-  }));
-}
-
 /** Formatters of `fmtNumber` by language and digits; a plain cache, nothing reacts to it. */
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const numberFormats = new Map<string, Intl.NumberFormat>();

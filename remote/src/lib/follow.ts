@@ -1,5 +1,4 @@
-// Follow points (when the next cue starts) as the inspector offers them and
-// the cue list's chain arrows show them.
+// Follow points (when the next cue starts) as the cue list's chain arrows show them.
 
 import type { Cue, FollowWhen } from './api';
 import { fmtNumber, t } from './i18n/index.svelte';

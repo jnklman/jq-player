@@ -1,15 +1,14 @@
 // Simple formatting of a cue's detail text, kept as plain text with
 // Markdown-like markers: **bold**, *italic*, __underlined__, ~~struck~~.
 // The text stays readable as it is (cue list, show file); the playhead cue
-// shows it formatted, the editor (richTextEditor.ts) with faint markers. Markers only pair up within a line; an unpaired one
-// stays literal text.
+// shows it formatted. Markers only pair up within a line; an unpaired one stays literal text.
 
 import { tw } from './ui';
 
 export type Format = 'bold' | 'italic' | 'underline' | 'strike';
 
 /** The marker of each format, longest first per character, as the parser tries them. */
-export const MARKERS: Record<Format, string> = {
+const MARKERS: Record<Format, string> = {
   bold: '**',
   underline: '__',
   strike: '~~',

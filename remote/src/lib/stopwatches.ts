@@ -1,4 +1,4 @@
-// The show's stopwatches and countdowns as the header and the panel show them.
+// The show's stopwatches and countdowns as the panel shows them.
 
 import type { Stopwatch } from './api';
 import { fmtClock, fmtCountdown } from './format';
