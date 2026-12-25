@@ -26,7 +26,7 @@ use jq_show::{BandShape, EffectValue, EqBand, Equalizer, MAX_BANDS};
 
 use super::values::{ValueField, shape_label, slope_label, value_text};
 use crate::curve::editor::PLOT_CONTEXT;
-use crate::curve::plot::{paint_area, paint_line};
+use crate::curve::plot::{SmoothLine, paint_area, paint_line};
 use crate::format::number;
 use crate::i18n::t;
 use crate::layout::SpectrumChoice;
@@ -533,7 +533,7 @@ impl EqPlot {
 }
 
 /// The spectra asked for: what goes in as a grey area, what comes out as a line in a colour of its own over a light
-/// one, both under the curve.
+/// one, both smooth and under the curve.
 fn paint_spectrum(
     bounds: Bounds<Pixels>,
     heard: &Spectrum,
@@ -541,21 +541,21 @@ fn paint_spectrum(
     off: bool,
     window: &mut Window,
 ) {
-    let line = |levels: &Levels| -> Vec<Point<Pixels>> {
+    let line = |levels: &Levels| {
         let Bounds { origin, size } = bounds;
         let dots = levels.iter().enumerate().map(|(i, level)| {
             let x = across(freq_of(i)) as f32;
             point(origin.x + size.width * x, origin.y + size.height * spectrum_down(*level))
         });
-        dots.collect()
+        SmoothLine::through(&dots.collect::<Vec<_>>())
     };
-    if choice.before {
-        paint_area(&line(&heard.before), bounds.bottom(), alpha(BEFORE, 0.38), window);
+    if let Some(before) = choice.before.then(|| line(&heard.before)).flatten() {
+        before.paint_area(bounds.bottom(), alpha(BEFORE, 0.38), window);
     }
-    if choice.after {
-        let (dots, colour) = (line(&heard.after), if off { color::DIM } else { AFTER });
-        paint_area(&dots, bounds.bottom(), alpha(colour, 0.10), window);
-        paint_line(&dots, 1.0, alpha(colour, 0.90), window);
+    if let Some(after) = choice.after.then(|| line(&heard.after)).flatten() {
+        let colour = if off { color::DIM } else { AFTER };
+        after.paint_area(bounds.bottom(), alpha(colour, 0.10), window);
+        after.paint(1.0, alpha(colour, 0.90), window);
     }
 }
 
