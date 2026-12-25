@@ -610,6 +610,9 @@ fn closing_a_show_closes_its_inputs_on_another_thread() {
 #[test]
 fn a_new_output_gets_new_readers() {
     let mut rig = Rig::new("inputs-reopened", &["mic"]);
+    // Of a host of its own: the system's default one may be ALSA, whose inputs leave their card for a new output.
+    let source = InputSource::Device { host: Some("Desk".into()), device: None, channels: vec![1] };
+    rig.patch([("mic".to_owned(), InputPatch::new(source))]);
     rig.tick(10);
     rig.world(0, World::run);
     rig.tick(50);
