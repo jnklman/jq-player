@@ -130,6 +130,23 @@ fn a_sine_stands_where_it_is() {
     }
 }
 
+/// A sine between the bins at the low end, where they are further apart than the bands, is one smooth hump: down its
+/// sides the steps from band to band change little by little.
+#[test]
+fn a_low_sine_has_no_ridges() {
+    for freq in [30.0, 34.0, 37.0, 41.0, 44.0, 47.0, 52.0, 60.0] {
+        let mut rig = Rig::new(48_000, sine(48_000, freq), FLAT, EffectType::Eq);
+        let levels = spectrum(rig.run(60)).before;
+        let top = levels.iter().copied().fold(f32::MIN, f32::max);
+        for (i, near) in
+            levels.windows(3).enumerate().filter(|(_, near)| near.iter().all(|level| *level > top - 30.0))
+        {
+            let bend = near[0] - 2.0 * near[1] + near[2];
+            assert!(bend.abs() < 5.0, "{freq}: {bend} at {}", freq_of(i + 1));
+        }
+    }
+}
+
 /// What lies between before and after is the curve of the equalizer.
 #[test]
 fn the_gap_is_what_the_equalizer_does() {

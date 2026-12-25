@@ -71,10 +71,17 @@ struct Length {
     power: Vec<f32>,
 }
 
-/// How much of what lies about bin 0 up to `to` bins from it belongs to it: levels go straight from bin to bin.
-fn slope_until(to: f64) -> f64 {
-    let to = to.clamp(-1.0, 1.0);
-    if to < 0.0 { (1.0 + to).powi(2) / 2.0 } else { 1.0 - (1.0 - to).powi(2) / 2.0 }
+/// How much of what lies about bin 0 up to `to` bins from it belongs to it. The levels between the bins follow a smooth
+/// curve (a cubic B-spline): at the low end several bands share a bin, and with straight lines from bin to bin each bin
+/// would be an edge in the picture.
+fn share_until(to: f64) -> f64 {
+    let far = to.abs().min(2.0);
+    let half = if far < 1.0 {
+        far * (2.0 / 3.0 - far.powi(2) / 3.0 + far.powi(3) / 8.0)
+    } else {
+        0.5 - (2.0 - far).powi(4) / 24.0
+    };
+    0.5 + half.copysign(to)
 }
 
 impl Length {
@@ -92,9 +99,9 @@ impl Length {
             if share <= 0.0 || high > (bins - 1) as f64 {
                 return Share { first: 0, weights: Vec::new() };
             }
-            let first = low.floor() as usize;
-            let bins = first..=high.ceil() as usize;
-            let weight = |bin: usize| slope_until(high - bin as f64) - slope_until(low - bin as f64);
+            let first = (low.floor() as usize).saturating_sub(1);
+            let bins = first..=high.ceil() as usize + 1;
+            let weight = |bin: usize| share_until(high - bin as f64) - share_until(low - bin as f64);
             Share { first, weights: bins.map(|bin| (weight(bin) * share * scale) as f32).collect() }
         };
         Self {
@@ -226,5 +233,23 @@ impl Analyser {
                 if level.is_finite() { level.max(SILENT_DB) } else { SILENT_DB }
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Wherever a band lies between the bins, it gets as much of even noise as it is wide.
+    #[test]
+    fn the_bins_share_everything() {
+        assert_eq!((share_until(-2.0), share_until(0.0), share_until(5.0)), (0.0, 0.5, 1.0));
+        for step in 0..40 {
+            let (low, high) = (f64::from(step) / 40.0, f64::from(step) / 13.0 + 0.3);
+            let sum: f64 = (-3..8)
+                .map(|bin| share_until(high - f64::from(bin)) - share_until(low - f64::from(bin)))
+                .sum();
+            assert!((sum - (high - low)).abs() < 1e-12, "{low} to {high}: {sum}");
+        }
     }
 }
