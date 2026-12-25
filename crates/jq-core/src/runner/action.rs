@@ -237,13 +237,6 @@ pub enum Control {
     },
 }
 
-impl Control {
-    /// Whether it is refused in show mode: there the effects of busses can be switched, but keep their values.
-    pub fn is_for_editing(&self) -> bool {
-        matches!(self, Self::BusEffect { to: EffectTo::Value { .. }, .. })
-    }
-}
-
 /// What a [`Control`] makes of an effect.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EffectTo {

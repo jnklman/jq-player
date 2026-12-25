@@ -181,22 +181,21 @@ fn effects_that_play_are_moved_as_over_osc() {
     let at = show.cues.iter().position(|cue| cue.number == "sound").unwrap();
     let play = Now { running: vec![at], ..Now::default() };
     let edit = Now { running: vec![at], ..editing() };
-    for (line, osc, in_show_mode) in [
-        ("cue sound live reverb off", "/cue/sound/reverb 0", true),
-        ("cue sound live reverb toggle", "/cue/sound/reverb/toggle", true),
-        ("cue sound live reverb wet 40 over 2", "/cue/sound/reverb/wet 40 2", true),
-        ("cue sound live reverb wet by 10", "/cue/sound/reverb/wet/+ 10", true),
-        ("cue sound live eq band 2 gain -3", "/cue/sound/eq/band/2/gain -3", true),
-        ("bus 'Main' live reverb off", "/bus/main/reverb 0", true),
-        ("bus 'Main' live reverb decay 4 over 3", "/bus/main/reverb/decay 4 3", false),
-        ("bus 'Main' live reverb wet by -5", "/bus/main/reverb/wet/- 5", false),
+    for (line, osc) in [
+        ("cue sound live reverb off", "/cue/sound/reverb 0"),
+        ("cue sound live reverb toggle", "/cue/sound/reverb/toggle"),
+        ("cue sound live reverb wet 40 over 2", "/cue/sound/reverb/wet 40 2"),
+        ("cue sound live reverb wet by 10", "/cue/sound/reverb/wet/+ 10"),
+        ("cue sound live eq band 2 gain -3", "/cue/sound/eq/band/2/gain -3"),
+        ("bus 'Main' live reverb off", "/bus/main/reverb 0"),
+        ("bus 'Main' live reverb decay 4 over 3", "/bus/main/reverb/decay 4 3"),
+        ("bus 'Main' live reverb wet by -5", "/bus/main/reverb/wet/- 5"),
     ] {
         let plan = edit.check(&show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
         assert_eq!(plan.incoming, edit.check(&show, osc).unwrap().incoming, "{line}");
         assert!(!plan.edits && !plan.incoming.is_empty(), "{line}");
         for line in [line, osc] {
-            let refused = play.check(&show, line).err();
-            assert_eq!(refused, (!in_show_mode).then_some(Problem::ShowMode), "{line}");
+            assert_eq!(play.check(&show, line).unwrap().incoming, plan.incoming, "in show mode: {line}");
         }
     }
     for line in [
@@ -277,7 +276,7 @@ fn effects_are_suggested_as_far_as_they_are_there() {
         completion.suggestions.into_iter().map(|own| (own.insert, own.off)).collect::<Vec<_>>()
     };
     let bus = off("bus 'Main' live reverb ");
-    assert!(bus.contains(&("off".into(), None)) && bus.contains(&("wet".into(), Some(Problem::ShowMode))));
+    assert!(bus.contains(&("off".into(), None)) && bus.contains(&("wet".into(), None)));
 }
 
 #[test]

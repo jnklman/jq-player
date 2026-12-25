@@ -42,8 +42,7 @@ different in the app, not how the code changed). The Release workflow turns
   `cue 7 add effects telephone` (or a chain of your own by its name), and for effect cues `insert effects`,
   `cue 8 set reverb wet 40` and `set targets bus-effects "Main"`. Several properties of a bus can be joined with `and`.
 - OSC addresses for effects: `/cue/{no}/reverb 0`, `/cue/{no}/reverb/wet 40 3`, `/bus/{name}/eq/toggle` and so on switch
-  effects of running cues and of busses and move their values, only as they play now. In show mode the effects of a bus
-  can only be switched, by command and OSC alike.
+  effects of running cues and of busses and move their values, only as they play now, also in show mode.
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking
   like a sound cue, until they are stopped or for a set time. The inspector shows the input's state and level, and a
   running cue whose input has no signal says so in red. Until it is stopped it is tinted purple with a full bar, like a

@@ -575,12 +575,7 @@ impl Command {
                 if incoming.is_empty() {
                     return Err(Problem::Osc { address: address.clone() });
                 }
-                let for_editing = |one: &Incoming| match one {
-                    Incoming::Arm(..) => true,
-                    Incoming::Control(control) => control.is_for_editing(),
-                    _ => false,
-                };
-                if !scene.edit && incoming.iter().any(for_editing) {
+                if !scene.edit && incoming.iter().any(|one| matches!(one, Incoming::Arm(..))) {
                     return Err(Problem::ShowMode);
                 }
                 return Ok(Plan { incoming, ..Plan::default() });
@@ -817,11 +812,7 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
                         };
                         Some(Control::BusLevel { bus: bus.clone(), db, fade, relative })
                     };
-                    let controls: Vec<Control> = typed.settings.iter().filter_map(moved).collect();
-                    if !scene.edit && controls.iter().any(Control::is_for_editing) {
-                        return Err(Problem::ShowMode);
-                    }
-                    controls
+                    typed.settings.iter().filter_map(moved).collect()
                 }
             };
             controls.into_iter().map(Incoming::Control).collect()

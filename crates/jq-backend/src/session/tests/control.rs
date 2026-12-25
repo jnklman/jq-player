@@ -300,10 +300,9 @@ fn osc_arms_and_disarms_cues() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// In show mode the effects of a bus can be switched from outside, but keep their values; toggling makes several cues
-/// alike.
+/// Also in show mode, and nothing of it is saved; toggling makes several cues alike.
 #[test]
-fn osc_moves_effects_as_far_as_show_mode_lets_it() {
+fn osc_moves_effects_in_both_modes() {
     let dir = tempdir("osc-effects");
     let (writer, _notices) = Writer::spawn();
     let mut session = open_session(&dir, &writer);
@@ -330,12 +329,12 @@ fn osc_moves_effects_as_far_as_show_mode_lets_it() {
     session.settings.show_mode = true;
     let name = session.editor.show().busses[0].name.clone();
     let on_bus = |rest: &str| format!("/bus/{}/limiter{rest}", name.replace(' ', "?"));
-    assert!(!send(&mut session, &on_bus("/ceiling -9")));
-    assert_eq!(bus(&session), (false, None), "its values are for edit mode");
-    send(&mut session, &on_bus("/toggle"));
-    assert_eq!(bus(&session), (true, None));
-    session.settings.show_mode = false;
     let revision = session.editor.revision();
+    assert!(!send(&mut session, &on_bus("/ceiling -6")));
+    assert_eq!(bus(&session), (false, Some(-6.0)));
+    send(&mut session, &on_bus("/toggle"));
+    assert_eq!(bus(&session), (true, Some(-6.0)));
+    session.settings.show_mode = false;
     send(&mut session, &on_bus("/ceiling -9"));
     assert_eq!(bus(&session), (true, Some(-9.0)));
 

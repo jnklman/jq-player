@@ -295,9 +295,8 @@
   `time_plot.rs` in jq-app's `effects/`; the levels in them are the meters' `Side`s.
 - **Effects by name** (commands, OSC): how an effect and its parts are called and in which unit they are typed is
   `crates/jq-core/src/effects/typed.rs` (`EffectPart`) alone; a new value gets its name there. By hand they are moved
-  by `Control::CueEffect` and `BusEffect`, as an effect cue would, and taken back by the same resets. A value of a
-  bus's effect is not moved in show mode: whoever takes in a `Control` from outside asks `Control::is_for_editing`. In
-  commands a part is `Field::Effect` and the whole chain `Field::Effects` (`setting/effects.rs`), of cues and busses
+  by `Control::CueEffect` and `BusEffect`, as an effect cue would, and taken back by the same resets, in both
+  modes. In commands a part is `Field::Effect` and the whole chain `Field::Effects` (`setting/effects.rs`), of cues and busses
   alike; `Edit::Bus` carries a bus's level and effects as one undo step.
 - **Live inputs** (`crates/jq-engine/src/input.rs`): 32 input slots, each fed by a capture thread through `input_queue` (its
   `InputWriter` may be used in a device's callback; the `InputReader` goes to `Controller::connect_input` and comes back

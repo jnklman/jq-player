@@ -198,18 +198,12 @@ impl Session {
         }
     }
 
-    /// Does what OSC messages or a command ask for. Whether the show changed; an error if arming, or what is only for edit
-    /// mode, was refused.
+    /// Does what OSC messages or a command ask for. Whether the show changed; an error if arming was refused.
     pub(super) fn run_incoming(
         &mut self,
         incoming: Vec<osc::Incoming>,
         notices: &mut Vec<Notice>,
     ) -> Result<bool, Error> {
-        let for_editing =
-            |one: &osc::Incoming| matches!(one, osc::Incoming::Control(control) if control.is_for_editing());
-        if self.settings.show_mode && incoming.iter().any(for_editing) {
-            return Err(AppError::ShowModeLocked.into());
-        }
         let mut changed = false;
         let mut armed = Vec::new();
         // Toggling makes several cues alike: armed, unless all are. A scene marker is never disarmed.

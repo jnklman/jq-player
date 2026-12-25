@@ -195,7 +195,7 @@ cues.
 | `stop-all`, `fade-all over 3`, `pause-all`, `resume-all`, `toggle-pause-all`, `panic`, `oops` | The whole show |
 | `goto next`, `previous`, `next-scene`, `previous-scene`, `running`, `cue 12` | Move the playhead |
 | `bus "Main" live volume -6 over 2`, `live volume by -3`, `bus "Main" mute`, `mute off`, `mute toggle`, `bus "Main" reset` | Move a bus's fader and mute it, only as it plays now; back to its saved level and effects and not muted |
-| `cue 1 live reverb off`, `cue 1 live eq band 2 gain -3 over 2`, `bus "Main" live reverb toggle` | Switch effects and move their values, only as they play now; in show mode those of a bus are only switched |
+| `cue 1 live reverb off`, `cue 1 live eq band 2 gain -3 over 2`, `bus "Main" live reverb toggle` | Switch effects and move their values, only as they play now |
 | `stopwatch "Act 1" start`, `board fade`, `board stop`, `page 2 open`, `page next open`, `preview stop` | Stopwatches, soundboard, preview |
 
 **Editing** (in edit mode; each line is one step to undo)
@@ -231,7 +231,7 @@ cues.
 | `clear` | Empty the list of commands done, and what ↑ brings back |
 
 - `set` writes the show and never only plays, so only in edit mode. `live` never changes the show and works in both
-  modes, except for the values of a bus's effects, which are locked in show mode.
+  modes.
 - `by` makes it a step: `volume -3` is −3 dB, `volume by -3` is 3 dB quieter. `over` goes for all of the line and comes
   last.
 - Text and names are in quotes, double or single, also a single word. `none` empties a property. Units may be left out:
@@ -312,7 +312,7 @@ cues.
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/bus/{name}/volume dB [s]`, `/bus/{name}/volume/+ step [s]`, `/bus/{name}/volume/- step [s]` | Move a bus's fader, only as it plays now, also over that many seconds; `-inf` is silence |
   | `/bus/{name}/mute 1` or `0`, `/bus/{name}/mute/toggle` | Mute a bus or open it again |
-  | `/bus/{name}/{effect} 1` or `0` `[s]`, `/bus/{name}/{effect}/toggle`, `/bus/{name}/{effect}/{value} n [s]` | The same with the effects of a bus as with those of a cue, until the bus is reset; in show mode only on and off |
+  | `/bus/{name}/{effect} 1` or `0` `[s]`, `/bus/{name}/{effect}/toggle`, `/bus/{name}/{effect}/{value} n [s]` | The same with the effects of a bus as with those of a cue, until the bus is reset |
   | `/bus/{name}/reset` | Bring a bus back to its saved level and effects, not muted |
   | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |
   | `/board/fade`, `/board/stop` | Fade or stop what the soundboard plays |

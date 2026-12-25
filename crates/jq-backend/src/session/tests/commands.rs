@@ -137,7 +137,10 @@ fn commands_set_the_effects_of_busses_and_cues() {
     let saved = show(&session);
     assert_eq!(run(&mut session, "bus 'Foyer' live reverb toggle"), Ok(false));
     assert!(!is_off(&session));
-    for line in ["bus 'Foyer' live reverb wet 5", "bus 'Foyer' set reverb on", "cue 1 add effects 'safe'"] {
+    assert_eq!(run(&mut session, "bus 'Foyer' live reverb wet 5"), Ok(false));
+    let live = session.runner.state(Instant::now()).busses.swap_remove(1).effects.swap_remove(0);
+    assert_eq!(live.values.iter().map(|value| value.value).collect::<Vec<_>>(), [EffectValue::Wet]);
+    for line in ["bus 'Foyer' set reverb on", "cue 1 add effects 'safe'"] {
         assert_eq!(run(&mut session, line), Err(command::Problem::ShowMode), "{line}");
     }
     assert_eq!(show(&session), saved);

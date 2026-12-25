@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use jq_show::{Bus, Cue, CueId, CueKind, Effect, EffectKind, EffectRef, GroupCue, Show};
 
-use super::grammar::{Act, FORMS, Form, Part, SYNTAX, TOPICS, squash};
+use super::grammar::{FORMS, Form, Part, SYNTAX, TOPICS, squash};
 use super::parse::{Want, is_osc, several, tokens, walk};
 use super::pick::{Who, meant};
 use super::setting::{
@@ -216,16 +216,7 @@ pub fn complete(line: &str, scene: &Scene) -> Completion {
             {
                 continue;
             }
-            let first = completion.suggestions.len();
             completion.want(want, &of_line, bus, &begun, scene);
-            // In show mode the effects of a bus are only switched.
-            if form.act == Some(Act::BusLive)
-                && !scene.edit
-                && matches!(want, Want::Field(Field::Effect(_, EffectPart::Value(_)), _))
-            {
-                let new = completion.suggestions.iter_mut().skip(first);
-                new.for_each(|suggestion| suggestion.off = Some(Problem::ShowMode));
-            }
         }
         if let Some(problem) = off(form, typed.bare) {
             let new = completion.suggestions.iter_mut().skip(before);
