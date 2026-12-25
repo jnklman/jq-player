@@ -429,7 +429,7 @@ impl Libraries {
         if path.extension().is_none_or(|ext| ext != jq_library::EXTENSION) {
             path.as_mut_os_string().push(format!(".{}", jq_library::EXTENSION));
         }
-        jq_show::write_atomic(&path, &library_json(&library)).map_err(|e| {
+        jq_show::files::write_atomic(&path, &library_json(&library)).map_err(|e| {
             AppError::LibraryIo { path: path.display().to_string(), error: e.to_string() }.into()
         })
     }
@@ -452,7 +452,7 @@ impl Libraries {
     fn write_file(&self, id: Uuid, bytes: &[u8]) -> Result<(), Error> {
         let dir = self.dir.as_ref().ok_or(AppError::NoLibraryFolder)?;
         std::fs::create_dir_all(dir)
-            .and_then(|()| jq_show::write_atomic(&library_file(dir, id), bytes))
+            .and_then(|()| jq_show::files::write_atomic(&library_file(dir, id), bytes))
             .map_err(|e| folder_error(dir, &e))?;
         self.reread();
         Ok(())
@@ -542,7 +542,7 @@ impl Libraries {
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            jq_show::write_atomic(&path, &text).map_err(|e| jq_core::Notice::SettingsNotSaved {
+            jq_show::files::write_atomic(&path, &text).map_err(|e| jq_core::Notice::SettingsNotSaved {
                 error: format!("{}: {e}", path.display()).into(),
             })
         });
@@ -617,7 +617,7 @@ fn library_json(library: &Library) -> Vec<u8> {
 fn read_prefs(path: &Path) -> Option<Prefs> {
     let prefs = std::fs::read(path).ok().and_then(|text| serde_json::from_slice(&text).ok());
     if prefs.is_none() {
-        jq_show::keep_backup(path);
+        jq_show::files::keep_backup(path);
     }
     prefs
 }

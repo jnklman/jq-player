@@ -298,7 +298,7 @@ impl Session {
         session.open_preview(notices);
         session.recovery = session.file.load_autosave().unwrap_or_else(|e| {
             // The next autosave or save takes its place.
-            let backup = jq_show::keep_backup(&session.file.autosave_path());
+            let backup = jq_show::files::keep_backup(&session.file.autosave_path());
             let backup = backup.map(|path| path.display().to_string());
             notices.push(Notice::AutosaveUnreadable { error: e.to_string().into(), backup });
             None

@@ -670,7 +670,7 @@ impl SettingsFile {
             map.remove(key);
         }
         let text = serde_json::to_vec_pretty(&json).expect("settings serialize");
-        jq_show::write_with_folder(path, &text)
+        jq_show::files::write_with_folder(path, &text)
     }
 }
 
@@ -726,7 +726,7 @@ impl LocalSettings {
         let mut file = match SettingsFile::read(path) {
             Ok(file) => file.unwrap_or_default(),
             Err(_) => {
-                jq_show::keep_backup(path);
+                jq_show::files::keep_backup(path);
                 SettingsFile::default()
             }
         };

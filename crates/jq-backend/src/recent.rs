@@ -39,7 +39,7 @@ impl RecentShows {
         };
         let shows = match std::fs::read(&path) {
             Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|_| {
-                jq_show::keep_backup(&path);
+                jq_show::files::keep_backup(&path);
                 Vec::new()
             }),
             Err(_) => Vec::new(),
@@ -92,7 +92,7 @@ impl RecentShows {
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            jq_show::write_atomic(&path, &text).map_err(|e| failed(e.to_string()))
+            jq_show::files::write_atomic(&path, &text).map_err(|e| failed(e.to_string()))
         });
     }
 }

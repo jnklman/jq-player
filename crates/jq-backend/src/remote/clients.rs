@@ -429,7 +429,7 @@ pub fn load(path: &std::path::Path) -> Vec<StoredClient> {
         .and_then(|text| serde_json::from_str::<File>(&text).ok())
         .map(|file| file.clients)
         .unwrap_or_else(|| {
-            jq_show::keep_backup(path);
+            jq_show::files::keep_backup(path);
             Vec::new()
         })
 }
@@ -438,7 +438,7 @@ pub fn load(path: &std::path::Path) -> Vec<StoredClient> {
 pub fn save(path: &std::path::Path, clients: &[StoredClient]) -> Result<(), String> {
     let text =
         serde_json::to_vec_pretty(&serde_json::json!({ "clients": clients })).map_err(|e| e.to_string())?;
-    jq_show::write_with_folder(path, &text)
+    jq_show::files::write_with_folder(path, &text)
 }
 
 #[cfg(test)]
