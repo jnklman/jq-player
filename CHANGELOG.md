@@ -15,20 +15,19 @@ different in the app, not how the code changed). The Release workflow turns
 ### Added
 
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
-  compressor, reverb, delay and limiter. They are added singly or as a ready-made chain (telephone, large church,
-  echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
-  whose points are pulled; its low and high cuts fall by 6 to 48 dB per octave, and a notch takes out a single
-  frequency. The reverb is a room with a decay, a size, a pre-delay and a damping of its treble, and cuts its bass and
-  treble if wanted. Every effect but the limiter has a level for the signal without it (dry) and with it (wet). Chains can be copied from cue
-  to cue, and several cues with the same effects are edited together. A button sets an effect back to its default
+  compressor, reverb, delay and limiter. They are added singly or as a preset (telephone, large church, echo, …),
+  dragged into order, switched off to compare, and heard while they are changed. The equalizer is parametric, with bands
+  dragged on its frequency response: bell, shelves, notch, and low and high cuts of 6 to 48 dB per octave. The reverb
+  has decay, size, pre-delay, damping, low cut and high cut. Every effect but the limiter has a dry and a wet level.
+  Chains can be copied from cue to cue, and several cues with the same effects are edited together. A button sets an effect back to its default
   values. "FX" marks cues with effects in the cue list and on the soundboard, struck through while all their effects are
   off.
-- Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: grey what goes in, amber what
-  comes out, each switched on or off for this computer. Compressor and limiter have their curve (with a
-  bend at the compressor's threshold that is as wide as you like), on which the threshold or ceiling is pulled and a
-  dot rides at the level now, the levels in and out with the reduction between them, and the last five seconds. A delay draws its echoes on the left and right, a reverb how the room fades and how much sooner its treble, both beside the level
-  that comes out.
-- A reverb or an echo rings on after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
+- Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: pre EQ in grey, post EQ in
+  amber, each switched on or off for this computer. Compressor and limiter have their transfer curve (the compressor's
+  with a knee of 0 to 24 dB), on which the threshold or ceiling is dragged and a dot rides at the level now, the levels
+  in and out with the gain reduction between them, and the last five seconds. A delay draws its echoes on the left and
+  right, a reverb its decay and that of its treble, both beside the level that comes out.
+- A reverb or an echo rings out after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
   with buttons to fade, pause and stop it.
 - Busses have effects of their own, on everything that goes to them, such as one reverb for several cues: "FX" on the
   strip in the mixer opens the bus in the inspector, with its name and its chain. The strip lists the effects,
@@ -37,7 +36,7 @@ different in the app, not how the code changed). The Release workflow turns
 - Effect cues fade effects of running cues, or of a bus, to other values and blend them in or out, over a time and with a
   curve: the rain moves behind a window, the hall grows larger. What is blended in leaves no gap: the signal stays until
   the echoes are there. They change nothing that is saved.
-- Chains of effects of your own: "Store as preset…" in the menu of the tab "Effects" keeps one in a cue library, from
+- Effect chains of your own: "Store as preset…" in the menu of the tab "Effects" keeps one in a cue library, from
   where "+ Effect" adds it to any cue or bus, in any show. The library's "Edit …" renames and removes them, and they are
   exported and installed with it.
 - Commands for effects: `cue 7 set reverb wet 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`,

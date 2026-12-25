@@ -41,13 +41,14 @@ in English and German.
 - **Mixer** panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
   show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level. The effects
   of each bus are listed below it and switched there in the same way.
-- **Effects** on sound, live and playlist cues and on busses: equalizer (drawn as a curve, with cuts of 6 to 48 dB
-  per octave), compressor, reverb (with the size of its room, the damping of its treble and cuts for what is heard of it), delay and limiter, all but the limiter with a dry and a wet level, up to eight in a chain, added
-  singly or as a ready-made chain (telephone, large church, …). They are set in the inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do with
-  what plays: the equalizer the spectrum before and after it, compressor and limiter their curve, levels, reduction and
-  the last seconds, delay and reverb their echoes and their fading. A reverb or an echo rings on
-  after the end of its cue, and the running cues show it until it is over; stopping the cue cuts it, while what is on a
-  bus rings on until STOP ALL. Effect cues move values over a time, commands and OSC do it by hand.
+- **Effects** on sound, live and playlist cues and on busses: parametric equalizer (with low and high cuts of 6 to 48 dB
+  per octave), compressor, reverb (with size, pre-delay, damping, low cut and high cut), delay and limiter, all but the
+  limiter with a dry and a wet level, up to eight in a chain, added singly or as a preset (telephone, large church, …).
+  They are set in the inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show
+  what they do with what plays: the equalizer the spectrum pre and post EQ, compressor and limiter their transfer curve,
+  levels, gain reduction and the last seconds, the delay its echoes and the reverb its decay. A reverb or an echo rings
+  out after the end of its cue, and the running cues show it until it is over; stopping the cue cuts it, while the tail on a
+  bus is only cut by STOP ALL. Effect cues move values over a time, commands and OSC do it by hand.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
   layouts for edit and show mode.
 - Keep-alive (no sleep or screen saver while a show is open), focus warning, autosave with crash
@@ -87,7 +88,7 @@ in English and German.
 - **Fade curves:** every fade has a curve editor: even on the fader, in dB or in amplitude, linear, S-curve, ease in, ease
   out, or drawn by hand with points and handles. Curves can be stored as presets in your own libraries; a cue keeps the
   curve itself and offers an update when its preset has changed.
-- **Chains of effects** are stored in your own libraries as well ("Store as preset…" in the inspector's tab "Effects") and
+- **Effect chains** are stored in your own libraries as well ("Store as preset…" in the inspector's tab "Effects") and
   added to any cue or bus from "+ Effect". A cue holds a copy, which later changes in the library leave alone.
 
 ### Cue types
@@ -209,7 +210,7 @@ cues.
 | `cue 1 set bus "Main"`, `cue 1 add bus "Foyer" at -6`, `cue 1 remove bus "Foyer"` | Send cues to a bus instead of those they are on, to one more at a level, or no longer to one (a cue stays on at least one) |
 | `cue 5 set bus "Foyer" at -10`, `add bus "Main" at -inf`, `remove bus "Main"`, `set volume none` | Of a volume cue: the busses it fades its targets' level to; `volume none` leaves the targets' own level alone (it has to fade something) |
 | `bus "Main" set volume -3` | The saved level of a bus |
-| `cue 1 set effects eq + reverb`, `cue 1 add effects telephone`, `remove effects reverb 2`, `set effects none`, `bus "Main" add effects "My hall"` | The effects of cues or of a bus: single ones, ready-made chains, or one of a cue library by its name |
+| `cue 1 set effects eq + reverb`, `cue 1 add effects telephone`, `remove effects reverb 2`, `set effects none`, `bus "Main" add effects "My hall"` | The effects of cues or of a bus: single ones, presets, or a chain of a cue library by its name |
 | `cue 1 set reverb wet 40`, `set reverb 2 decay by 1`, `set eq band 2 freq 2.5k and eq band 2 gain -3`, `bus "Main" set reverb off` | A value of an effect, or whether it is on |
 | `cue 6 set reverb wet 40 and eq off`, `set reverb wet none`, `set targets bus-effects "Main"` | Of an effect cue: where it takes effects, which it leaves alone (`none`), and those of a bus as its target |
 | `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
@@ -255,7 +256,7 @@ cues.
     static|level`, `others-threshold`, `others-attack`, `others-hold`, `others-release`, `others-hysteresis`,
     `others-low-cut` (setting one of these makes a duck level-controlled)
   - effects, of cues that sound and of busses: `effects` (several with `+`: `eq`, `delay`, `reverb`, `compressor`, `limiter`,
-    ready-made `telephone`, `old-radio`, `next-room`, `large-church`, `echo`, a stored chain `"My hall"`); each effect by its
+    the presets `telephone`, `old-radio`, `next-room`, `large-church`, `echo`, a stored chain `"My hall"`); each effect by its
     name, a second one of its kind as `reverb 2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `high-cut`,
     `ping-pong`; reverb `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut`; compressor `threshold`, `ratio`, `knee`, `attack`, `release`,
     `gain`; limiter `ceiling`, `release`; `eq band 2` with `freq`, `gain`, `q`,

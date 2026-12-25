@@ -119,5 +119,5 @@ fn the_fades_follow_the_language(cx: &mut TestAppContext) {
     let texts = crate::i18n::testing::follows_the_language(cx, move |window, cx| {
         Inspector::new(store.clone(), window, cx)
     });
-    assert!(texts.iter().any(|text| text.contains("Nachhallzeit")), "{texts:?}");
+    assert!(texts.iter().any(|text| text.contains("Decay")), "{texts:?}");
 }

@@ -588,7 +588,7 @@ fn lines_about_effects_are_worded(cx: &mut TestAppContext) {
     }
     for (line, says) in [
         ("cue 1 set reverb wet 140 ", "Reverb Wet goes from 0\u{a0}% to 100\u{a0}%"),
-        ("cue 1 add effects 'Hall' ", "No library has a chain of effects called “Hall”"),
+        ("cue 1 add effects 'Hall' ", "No library has an effect chain called “Hall”"),
         ("bus 'main' set reverb off ", "The bus has no such effect: Reverb"),
         ("cue 1 set reverb wet loud ", "0\u{a0}% to 100\u{a0}%, or by and a step"),
     ] {
