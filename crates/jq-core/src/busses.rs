@@ -21,14 +21,14 @@ use jq_engine::{
 use jq_show::{Bus, BusSend, SILENCE_DB, Show};
 
 use crate::faders::{Faders, Move};
+use crate::osc::same_name;
 use crate::runner::time_of;
 use crate::settings::{BusSide, LocalSettings, OutputLevels, OutputMatrix, Route, routes_of};
 
 /// The bus with this name, in any case, wherever a bus is named (OSC, commands): the first that has it, or else the one
 /// with it as its id, by which one that was renamed is still found.
 pub(crate) fn bus_named<'a>(show: &'a Show, name: &str) -> Option<&'a Bus> {
-    let lower = name.trim().to_lowercase();
-    let named = show.busses.iter().find(|bus| bus.name.trim().to_lowercase() == lower);
+    let named = show.busses.iter().find(|bus| same_name(&bus.name, name));
     named.or_else(|| show.bus(name))
 }
 

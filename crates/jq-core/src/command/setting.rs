@@ -10,12 +10,14 @@ use jq_show::{
 
 use super::pick::Pick;
 use super::{Problem, Scene};
+use crate::osc::same_name;
+use crate::runner::stopwatch_named;
 
 mod access;
 mod settle;
 
 pub(super) use access::{ITEM_GAINS, midi_trigger, position};
-use access::{access, devices, of_item, stopwatches};
+use access::{access, devices, of_item};
 pub use settle::{Change, changed, now};
 pub(super) use settle::{
     Takers, find_bus, names, now_of_bus, now_of_item, settle, settle_bus, settle_items, shared,
@@ -550,13 +552,13 @@ impl Setting {
                     let to = Given::Curve { domain: Some(domain), shape, preset };
                     return Ok(Self { field: self.field, to });
                 }
-                let is = |text: &str| text.trim().to_lowercase() == typed.trim().to_lowercase();
                 let (id, name) = match self.field {
-                    Field::Device => {
-                        devices(show).find(|(_, name)| is(name)).ok_or(Problem::NoDevice { name })?
-                    }
+                    Field::Device => devices(show)
+                        .find(|(_, name)| same_name(name, typed))
+                        .ok_or(Problem::NoDevice { name })?,
                     Field::Stopwatch => {
-                        stopwatches(show).find(|(_, name)| is(name)).ok_or(Problem::NoStopwatch { name })?
+                        let watch = stopwatch_named(show, typed).ok_or(Problem::NoStopwatch { name })?;
+                        (&watch.id, &watch.name)
                     }
                     Field::Input => {
                         let input = input_named(show, typed).ok_or(Problem::NoInput { name })?;
@@ -626,17 +628,13 @@ impl LibraryCurve {
 
     /// Its name as it is typed: with the library's before it where another library has one of the same name.
     pub fn typed(&self, all: &[Self]) -> String {
-        let same = |other: &&Self| alike(other.name(), self.name());
+        let same = |other: &&Self| same_name(other.name(), self.name());
         if all.iter().filter(same).count() > 1 {
             format!("{}/{}", self.library, self.name())
         } else {
             self.name().to_owned()
         }
     }
-}
-
-fn alike(one: &str, other: &str) -> bool {
-    one.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
 /// What `word` alone stands for as a curve, if anything.

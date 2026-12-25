@@ -412,8 +412,10 @@ pub(crate) fn cues_named(show: &Show, named: &Named, name: &str, listed: bool) -
     cues
 }
 
-/// Whether two cue numbers are the same: upper and lower case do not count.
-pub(crate) fn same_number(one: &str, other: &str) -> bool {
+/// Whether two names, or numbers of cues, are the same for whoever types or sends one: upper and lower case do not
+/// count, nor do spaces around them.
+pub(crate) fn same_name(one: &str, other: &str) -> bool {
+    let (one, other) = (one.trim(), other.trim());
     one == other || one.to_lowercase() == other.to_lowercase()
 }
 
@@ -426,7 +428,7 @@ pub(crate) fn numbered<'a>(cues: impl Iterator<Item = &'a Cue> + Clone, number: 
     }
     let cues = cues.filter(|cue| !cue.is_scene());
     let exact = cues.clone().find(|cue| cue.number.trim() == number);
-    exact.or_else(|| cues.into_iter().find(|cue| same_number(cue.number.trim(), number)))
+    exact.or_else(|| cues.into_iter().find(|cue| same_name(&cue.number, number)))
 }
 
 /// The cue with that number, wherever a number is given ("Go to", OSC, MSC, commands): in the main list, or else inside
@@ -780,8 +782,7 @@ pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscTyp
 /// A soundboard page by its number, counted from 1, or else by its name in any case.
 pub(crate) fn page_named<'a>(show: &'a Show, name: &str) -> Option<&'a BoardPage> {
     let numbered = name.parse::<usize>().ok().and_then(|number| show.soundboard.get(number.checked_sub(1)?));
-    let lower = name.to_lowercase();
-    numbered.or_else(|| show.soundboard.iter().find(|page| page.name.to_lowercase() == lower))
+    numbered.or_else(|| show.soundboard.iter().find(|page| same_name(&page.name, name)))
 }
 
 /// An IPv4 address, or a range of them (`192.168.1.0/24`), OSC may come from.
@@ -907,7 +908,7 @@ impl Drop for OscListener {
 mod tests {
     use std::sync::mpsc;
 
-    use jq_show::{Cue, CueKind, NetDevice, WaitCue};
+    use jq_show::{BoardPage, Cue, CueKind, NetDevice, Stopwatch, WaitCue};
 
     use super::*;
 
@@ -927,6 +928,31 @@ mod tests {
         let mut all = super::incoming(show, &named, address, args);
         assert!(all.len() <= 1, "{all:?}");
         all.pop()
+    }
+
+    #[test]
+    fn names_are_found_in_any_case_and_with_spaces_around_them() {
+        use crate::busses::bus_named;
+        use crate::runner::stopwatch_named;
+
+        let mut show = Show::default();
+        show.busses[0].name = "Foyer ".into();
+        let watch = |id: &str, name: &str| Stopwatch { id: id.into(), name: name.into(), countdown: None };
+        // The second has the first one's name as its id: a name goes before an id.
+        show.stopwatches = vec![watch("a", "Act 1 "), watch("b", "a")];
+        let page = |name: &str| BoardPage::new(name.into());
+        show.soundboard = vec![page("Music"), page(" Rain")];
+
+        for name in ["foyer", " FOYER"] {
+            assert_eq!(bus_named(&show, name).map(|bus| &bus.id), Some(&show.busses[0].id), "{name}");
+        }
+        for (name, id) in [("act 1", "a"), (" Act 1", "a"), ("A", "b"), ("b", "b")] {
+            assert_eq!(stopwatch_named(&show, name).map(|watch| watch.id.as_str()), Some(id), "{name}");
+        }
+        for (name, at) in [("rain", 1), ("RAIN ", 1), ("2", 1), ("music", 0)] {
+            assert_eq!(page_named(&show, name).map(|page| page.id), Some(show.soundboard[at].id), "{name}");
+        }
+        assert!(bus_named(&show, "hall").is_none() && stopwatch_named(&show, "c").is_none());
     }
 
     #[test]

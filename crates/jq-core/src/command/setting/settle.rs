@@ -4,10 +4,10 @@
 use jq_show::{Bus, Cue, CueId, CueKind, FadeCurve, Input, PlaylistCue, Show, sends_to};
 
 use super::access::{SendRule, access, devices, level, of_item, on_off, stopwatches};
-use super::{Field, Given, Lengths, LibraryCurve, Setting, alike};
+use super::{Field, Given, Lengths, LibraryCurve, Setting};
 use crate::busses::bus_named;
 use crate::command::{Problem, Scene};
-use crate::osc::same_number;
+use crate::osc::same_name;
 
 /// What `field` is on `cue`; `None` if it has no such property.
 pub fn now(field: Field, cue: &Cue, show: &Show) -> Option<Given> {
@@ -104,7 +104,7 @@ pub(in crate::command) fn settle(
         if let (Field::Number, Given::Text(number)) = (field, &setting.to) {
             let [cue] = cues else { return Err(Problem::OneCue { count: cues.len() }) };
             let mut others = show.all().into_iter().filter(|other| other.id != *cue);
-            if others.any(|other| same_number(&other.number, number)) {
+            if others.any(|other| same_name(&other.number, number)) {
                 return Err(Problem::NumberTaken { number: number.clone() });
             }
         }
@@ -229,7 +229,7 @@ pub(in crate::command) fn find_bus<'a>(show: &'a Show, typed: &str) -> Result<&'
 
 /// The input called `typed`, found as [`bus_named`] finds a bus.
 pub(super) fn input_named<'a>(show: &'a Show, typed: &str) -> Option<&'a Input> {
-    show.inputs.iter().find(|input| alike(&input.name, typed)).or_else(|| show.input(typed))
+    show.inputs.iter().find(|input| same_name(&input.name, typed)).or_else(|| show.input(typed))
 }
 
 /// Those of `cues` that `settings` (as `settle` found them) change, as they are then.
@@ -290,11 +290,11 @@ pub(in crate::command) fn names(field: Field, show: &Show) -> Vec<&String> {
 /// The curve called `typed`, or `library/typed`.
 pub(super) fn library_curve<'a>(all: &'a [LibraryCurve], typed: &str) -> Result<&'a FadeCurve, Problem> {
     let full = |curve: &LibraryCurve| format!("{}/{}", curve.library, curve.name());
-    let mut found = all.iter().filter(|curve| alike(curve.name(), typed));
+    let mut found = all.iter().filter(|curve| same_name(curve.name(), typed));
     match (found.next(), found.next()) {
         (Some(one), None) => Ok(&one.curve),
         (Some(one), Some(_)) => Err(Problem::SeveralCurves { name: one.name().to_owned(), typed: full(one) }),
-        (None, _) => (all.iter().find(|curve| alike(&full(curve), typed)))
+        (None, _) => (all.iter().find(|curve| same_name(&full(curve), typed)))
             .map(|curve| &curve.curve)
             .ok_or_else(|| Problem::NoCurve { name: typed.to_owned() }),
     }

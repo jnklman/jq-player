@@ -23,7 +23,7 @@ use crate::meters::{LevelMeter, MeterOf, Meters};
 use crate::midi::MidiSink;
 use crate::notice::{CueName, Notice};
 use crate::order::Order;
-use crate::osc::OscOut;
+use crate::osc::{OscOut, same_name};
 use crate::preload::PreloadState;
 use crate::settings::LocalSettings;
 use crate::watch::Stamps;
@@ -1317,10 +1317,10 @@ fn normalize_of(s: &SoundCue) -> f64 {
     s.normalize_db.unwrap_or(0.0) + s.loudest_part_db()
 }
 
-/// The stopwatch a remote control means: by its id or its name, ignoring case.
+/// The stopwatch a remote control means, found as [`crate::busses::bus_named`] finds a bus.
 pub(crate) fn stopwatch_named<'a>(show: &'a Show, name: &str) -> Option<&'a Stopwatch> {
-    let lower = name.to_lowercase();
-    show.stopwatches.iter().find(|w| w.id == name || w.name.to_lowercase() == lower)
+    let named = show.stopwatches.iter().find(|watch| same_name(&watch.name, name));
+    named.or_else(|| show.stopwatch(name))
 }
 
 /// Whether dropping `events` frees a buffer: one of a voice that is gone, which neither the cache nor another voice holds.
