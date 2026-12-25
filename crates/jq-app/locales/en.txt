@@ -2551,7 +2551,6 @@ effects.value.make_up = Make-up gain
 effects.value.ceiling = Ceiling
 effects.value.dry = Dry
 effects.value.wet = Wet
-effects.dry_unlimited = Above 0 % the ceiling no longer holds.
 effects.shape = Type
 effects.shape.low_cut = Low cut
 effects.shape.low_shelf = Low shelf

@@ -172,7 +172,7 @@ fn what_is_off_or_flat_changes_no_bit() {
     assert!(!chain.rings());
 }
 
-/// Of every kind: without the signal itself it is the effect alone, bit for bit, and else the sum of both.
+/// Of every kind but the limiter: without the signal itself it is the effect alone, bit for bit, and else the sum of both.
 #[test]
 fn the_signal_and_the_effect_have_levels_of_their_own() {
     let input = noise(5000);
@@ -181,7 +181,6 @@ fn the_signal_and_the_effect_have_levels_of_their_own() {
         delay(0.02, 0.5, true, (0.0, 1.0)),
         reverb(2.0, 0.0, 0.4, (0.0, 1.0)),
         compressor(-30.0, 8.0, 6.0),
-        EffectKind::Limiter { ceiling_db: -12.0, release: 0.1 }.into(),
     ] {
         let heard = |dry, wet| through(&mut chain(HZ, &[own.kind.mixed(dry, wet)]), input.clone());
         assert_eq!(own, own.kind.into());
@@ -195,6 +194,22 @@ fn the_signal_and_the_effect_have_levels_of_their_own() {
             }
         }
     }
+}
+
+/// Beside the signal itself its ceiling would not hold: whatever is asked for, there is only the limited signal.
+#[test]
+fn a_limiter_has_no_levels() {
+    let kind = EffectKind::Limiter { ceiling_db: -12.0, release: 0.1 };
+    let heard = |settings| through(&mut chain(HZ, &[settings]), noise(5000));
+    let limited = heard(kind.into());
+    for (dry, wet) in [(1.0, 1.0), (1.0, 0.0), (0.0, 0.0), (0.4, 0.7)] {
+        assert_eq!(heard(kind.mixed(dry, wet)), limited, "{dry} {wet}");
+    }
+    let mut chain = chain(HZ, &[kind.into()]);
+    for part in [EffectPart::Dry, EffectPart::Wet] {
+        chain.change(EffectId(0), EffectChange::Put { part, ramp: crate::ramp::Ramp::constant(0.5) });
+    }
+    assert_eq!(through(&mut chain, noise(5000)), limited);
 }
 
 /// The frames that are not silent, with their left and right.
@@ -507,7 +522,7 @@ fn each_part_stands_for_one_value() {
         (delay(0.3, 0.2, true, (1.0, 0.8)), 5),
         (room([2.0, 0.05, 0.5, 0.7], [100.0, 9000.0]).mixed(1.0, 0.8), 8),
         (compressor(-20.0, 3.0, 2.0), 8),
-        (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 4),
+        (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 2),
     ];
     for (settings, count) in kinds {
         let mut every = EffectParts::ALL;

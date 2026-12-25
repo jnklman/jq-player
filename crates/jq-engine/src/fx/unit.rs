@@ -356,7 +356,9 @@ impl Unit {
     pub(super) fn put(&mut self, part: EffectPart, ramp: Ramp) {
         let one = EffectParts::NONE.with(part);
         let mut each = one;
-        let Some(index) = each.pop() else { return };
+        let Some(index) = each.pop().filter(|&index| self.params.settings.part_at(index).is_some()) else {
+            return;
+        };
         *self.course.ramp(index) = ramp;
         self.course.held = self.course.held.without(one);
         self.course.frozen = self.course.frozen.without(one);

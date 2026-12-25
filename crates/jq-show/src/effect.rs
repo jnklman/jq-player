@@ -98,7 +98,7 @@ impl EffectType {
 }
 
 /// An effect's kind with its settings; the `kind` field selects the variant. A setting missing in the file has its
-/// default. Every kind has the levels `dry` and `wet` ([`Equalizer::dry`]).
+/// default. Every kind but the limiter has the levels `dry` and `wet` ([`Equalizer::dry`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EffectKind {
@@ -349,7 +349,7 @@ impl Default for Compressor {
     }
 }
 
-/// Lets nothing be louder than its ceiling.
+/// Lets nothing be louder than its ceiling: so it has no level for the signal itself, beside which that would not hold.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Limiter {
@@ -357,15 +357,11 @@ pub struct Limiter {
     pub ceiling_db: f64,
     /// Seconds of the way back.
     pub release: f64,
-    /// Level of the signal itself beside the limited one, 0 to 1: above 0 the ceiling holds no longer.
-    pub dry: f64,
-    /// Level of the limited signal, 0 to 1.
-    pub wet: f64,
 }
 
 impl Default for Limiter {
     fn default() -> Self {
-        Self { ceiling_db: -1.0, release: 0.1, dry: 0.0, wet: 1.0 }
+        Self { ceiling_db: -1.0, release: 0.1 }
     }
 }
 
@@ -467,7 +463,7 @@ impl EffectValue {
     /// Whether effects of this kind have it (an equalizer: if it has as many bands).
     pub fn is_of(self, kind: EffectType) -> bool {
         match kind {
-            _ if matches!(self, Self::Dry | Self::Wet) => true,
+            _ if matches!(self, Self::Dry | Self::Wet) => kind != EffectType::Limiter,
             EffectType::Eq => self.band().is_some_and(|band| (1..=MAX_BANDS).contains(&band)),
             EffectType::Delay => matches!(self, Self::Time | Self::Feedback | Self::Tone),
             EffectType::Reverb => {
@@ -567,11 +563,9 @@ impl EffectKind {
                 &mut compressor.dry,
                 &mut compressor.wet,
             ),
-            Self::Limiter(limiter) => (
-                vec![(V::Ceiling, &mut limiter.ceiling_db), (V::Release, &mut limiter.release)],
-                &mut limiter.dry,
-                &mut limiter.wet,
-            ),
+            Self::Limiter(limiter) => {
+                return vec![(V::Ceiling, &mut limiter.ceiling_db), (V::Release, &mut limiter.release)];
+            }
         };
         values.extend([(V::Dry, dry), (V::Wet, wet)]);
         values

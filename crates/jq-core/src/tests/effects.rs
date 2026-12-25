@@ -604,9 +604,7 @@ fn reductions(rig: &mut Rig) -> Vec<(MeterOf, i32)> {
 #[test]
 fn what_a_limiter_takes_away_is_metered_until_it_is_gone() {
     // The files are at −6 dB.
-    let limit = |ceiling_db| {
-        Effect::new(EffectKind::Limiter(Limiter { ceiling_db, release: 0.05, ..Limiter::default() }))
-    };
+    let limit = |ceiling_db| Effect::new(EffectKind::Limiter(Limiter { ceiling_db, release: 0.05 }));
     let with = |mut cue: Cue, effects: Vec<Effect>| {
         *cue.kind.effects_mut().unwrap() = effects;
         cue

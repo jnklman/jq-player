@@ -2549,7 +2549,6 @@ effects.value.make_up = Make-up-Gain
 effects.value.ceiling = Obergrenze
 effects.value.dry = Dry
 effects.value.wet = Wet
-effects.dry_unlimited = Über 0 % gilt die Obergrenze nicht mehr.
 effects.shape = Typ
 effects.shape.low_cut = Low Cut
 effects.shape.low_shelf = Low Shelf

@@ -112,9 +112,9 @@ impl Compressor {
 }
 
 impl Limiter {
-    /// How loud a level of `input_db` comes out (dBFS), with the signal itself beside it.
+    /// How loud a level of `input_db` comes out (dBFS).
     pub fn output_db(&self, input_db: f64) -> f64 {
-        together(input_db, self.dry, input_db.min(self.ceiling_db), self.wet)
+        input_db.min(self.ceiling_db)
     }
 }
 

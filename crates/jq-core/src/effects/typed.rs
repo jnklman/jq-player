@@ -145,6 +145,16 @@ pub(crate) fn addressed<'v, 'a>(words: &'v [&'a str]) -> Option<(EffectRef, Effe
 mod tests {
     use super::*;
 
+    /// So neither a command nor an OSC address reaches them.
+    #[test]
+    fn a_limiter_has_neither_dry_nor_wet() {
+        for level in ["dry", "wet"] {
+            assert_eq!(EffectPart::named(EffectType::Limiter, None, level), None);
+            assert!(addressed(&["limiter", level]).is_none());
+            assert!(addressed(&["compressor", level]).is_some());
+        }
+    }
+
     #[test]
     fn every_value_has_a_name_of_its_own() {
         for kind in EffectType::ALL {

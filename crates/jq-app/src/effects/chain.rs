@@ -90,8 +90,7 @@ pub fn boosts(chain: &[Effect]) -> bool {
     chain.iter().filter(|effect| !effect.off).any(|effect| match &effect.kind {
         EffectKind::Eq(eq) => (eq.wet > 0.0 && eq.bands.iter().any(lifts)) || doubled(eq.dry, eq.wet),
         EffectKind::Compressor(own) => (own.wet > 0.0 && own.gain_db > 0.0) || doubled(own.dry, own.wet),
-        EffectKind::Limiter(limiter) => doubled(limiter.dry, limiter.wet),
-        EffectKind::Delay(_) | EffectKind::Reverb(_) => false,
+        EffectKind::Delay(_) | EffectKind::Reverb(_) | EffectKind::Limiter(_) => false,
     })
 }
 
@@ -164,8 +163,9 @@ mod tests {
         assert!(!boosts(&chain));
         assert!(boosts(&self::chain(&[EffectType::Compressor])));
         assert!(!boosts(&chain[1..]));
-        chain[1].kind.set_value(EffectValue::Dry, 0.5);
-        assert!(boosts(&chain[1..]), "the signal beside the limited one");
+        (chain[0].off, chain[0].kind) =
+            (false, EffectKind::Eq(Equalizer { dry: 0.5, ..Equalizer::default() }));
+        assert!(boosts(&chain), "the signal beside the effect");
     }
 
     #[test]

@@ -19,7 +19,7 @@ different in the app, not how the code changed). The Release workflow turns
   echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
   whose points are pulled; its low and high cuts fall by 6 to 48 dB per octave, and a notch takes out a single
   frequency. The reverb is a room with a decay, a size, a pre-delay and a damping of its treble, and cuts its bass and
-  treble if wanted. Every effect has a level for the signal without it (dry) and with it (wet). Chains can be copied from cue
+  treble if wanted. Every effect but the limiter has a level for the signal without it (dry) and with it (wet). Chains can be copied from cue
   to cue, and several cues with the same effects are edited together. A button sets an effect back to its default
   values. "FX" marks cues with effects in the cue list and on the soundboard, struck through while all their effects are
   off.

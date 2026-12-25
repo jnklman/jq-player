@@ -25,6 +25,8 @@ pub struct EffectParams {
 }
 
 /// What an effect does ([`EffectKind`]) and how much of it is heard. Values out of range are brought into it.
+///
+/// A limiter has no levels: what is set there counts for nothing, as beside the signal itself its ceiling would not hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectSettings {
     pub kind: EffectKind,
@@ -110,7 +112,7 @@ pub enum BandShape {
 /// Numbers of the kind with the most of them: three for each band, and the levels without and with the effect.
 pub(crate) const VALUES: usize = WET + 1;
 
-/// Where in [`Values`] the levels are that every kind has.
+/// Where in [`Values`] the levels are; of a limiter always 0 and 1.
 pub(crate) const DRY: usize = MAX_BANDS * 3;
 pub(crate) const WET: usize = DRY + 1;
 
@@ -304,9 +306,15 @@ impl EffectKind {
 }
 
 impl EffectSettings {
+    /// Whether [`EffectSettings::dry`] and [`EffectSettings::wet`] count.
+    fn has_levels(&self) -> bool {
+        !matches!(self.kind, EffectKind::Limiter { .. })
+    }
+
     pub(crate) fn values(&self) -> Values {
         let mut values = [0.0; VALUES];
-        (values[DRY], values[WET]) = (sane(self.dry, 0.0, 1.0), sane(self.wet, 0.0, 1.0));
+        (values[DRY], values[WET]) =
+            if self.has_levels() { (sane(self.dry, 0.0, 1.0), sane(self.wet, 0.0, 1.0)) } else { (0.0, 1.0) };
         let mut put = |list: &[f32]| values[..list.len()].copy_from_slice(list);
         match self.kind {
             EffectKind::Eq(bands) => {
@@ -354,8 +362,8 @@ impl EffectSettings {
         use EffectPart as P;
         match index {
             VALUES => return Some(P::On),
-            DRY => return Some(P::Dry),
-            WET => return Some(P::Wet),
+            DRY => return self.has_levels().then_some(P::Dry),
+            WET => return self.has_levels().then_some(P::Wet),
             _ => {}
         }
         let parts: &[P] = match self.kind {
@@ -378,6 +386,7 @@ impl EffectSettings {
     pub(crate) fn set(&mut self, part: EffectPart, to: f32) {
         use EffectPart as P;
         let number = match (&mut self.kind, part) {
+            (EffectKind::Limiter { .. }, P::Dry | P::Wet) => return,
             (_, P::Dry) => &mut self.dry,
             (_, P::Wet) => &mut self.wet,
             (EffectKind::Eq(bands), P::BandFreq(band) | P::BandGain(band) | P::BandQ(band)) => {

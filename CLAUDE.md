@@ -206,7 +206,7 @@
   `Unit`s (one effect each: a `Ramp` per value, worked out every 32 frames from the start of a move, and a share of
   on/off), none of which delays the signal. An effect (`EffectKind`) gives only what it makes of the signal;
   `EffectSettings` adds the levels `dry` and `wet`, which `Unit::play` alone mixes, and at 0 and 1 not at all, so the
-  signal stays bit-exact. `Controller::set_effects` takes the whole wanted list as often as anything
+  signal stays bit-exact; a limiter has none, or its ceiling would not hold. `Controller::set_effects` takes the whole wanted list as often as anything
   may have changed and sends only what differs: values as `Command::SetEffect`, anything else as a whole new chain
   made on the control thread, which takes the running units over by id (`Chain::take_over`; one that moves begins anew
   but for the way of its values, a delay that needs more memory keeps the ones before beside it and reads its echoes

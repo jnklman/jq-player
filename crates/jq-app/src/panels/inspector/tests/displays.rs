@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::point;
+use gpui_kit::test::TestQueryExt;
 use jq_backend::displays::{Dynamics, EffectDisplay, HISTORY, Moment, POINTS, Shown, Spectrum};
 use jq_core::{EffectState, EffectValueState, MeterOf};
 use jq_show::{EffectType, EffectValue};
@@ -80,6 +81,9 @@ fn a_threshold_and_a_ceiling_are_pulled(cx: &mut TestAppContext) {
         let dynamics = effect(kind);
         let before = dynamics.kind.value(value).unwrap();
         let rig = effects_of(vec![with_effects("1", std::slice::from_ref(&dynamics))], cx);
+        // (A limiter has no signal beside it that would pass its ceiling.)
+        let dry = in_window(&rig, cx, |window, _| window.find_all_by_label(&t!("effects.value.dry")).len());
+        assert_eq!(dry > 0, kind == EffectType::Compressor);
         let from = in_window(&rig, cx, |window, _| window.find("dynamics-point").bounds().center());
         let pull = |rig: &Rig, cx: &mut TestAppContext| {
             down(rig, from, cx);

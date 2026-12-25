@@ -67,7 +67,8 @@ fn new_effects_change_little_and_a_room_or_echo_on_a_bus_is_all_that_is_heard() 
             if matches!(kind, EffectType::Delay | EffectType::Reverb) { [1.0, 0.3] } else { [0.0, 1.0] };
         for (on_bus, levels) in [(false, on_cue), (true, [0.0, 1.0])] {
             let made = EffectKind::new(kind, on_bus);
-            let own = [EffectValue::Dry, EffectValue::Wet].map(|value| made.value(value).unwrap());
+            let own = [EffectValue::Dry, EffectValue::Wet].map(|value| made.value(value));
+            let levels = levels.map(|level| (kind != EffectType::Limiter).then_some(level));
             assert_eq!(own, levels, "{kind:?}, on a bus: {on_bus}");
         }
     }
@@ -85,7 +86,9 @@ fn every_value_has_a_range_its_default_is_in() {
                 assert_eq!(own.value(value), Some(set), "{kind:?} {value:?}");
             }
             let others = EffectType::ALL.into_iter().filter(|other| !value.is_of(*other));
-            assert_eq!(others.clone().count() == 0, matches!(value, EffectValue::Dry | EffectValue::Wet));
+            if matches!(value, EffectValue::Dry | EffectValue::Wet) {
+                assert_eq!(others.clone().collect::<Vec<_>>(), [EffectType::Limiter]);
+            }
             for other in others {
                 assert!(!EffectKind::new(other, false).set_value(value, number));
             }
@@ -97,13 +100,25 @@ fn every_value_has_a_range_its_default_is_in() {
 }
 
 #[test]
+fn an_effect_cue_fades_no_levels_of_a_limiter() {
+    let limiter = EffectRef::first(EffectType::Limiter);
+    let mut cue = EffectCue::new(Targets::Cues(Vec::new()));
+    cue.fades = vec![fade(
+        limiter,
+        &[(EffectValue::Wet, 0.5), (EffectValue::Ceiling, -6.0), (EffectValue::Dry, 1.0)],
+    )];
+    cue.mend();
+    assert_eq!(cue.fades, [fade(limiter, &[(EffectValue::Ceiling, -6.0)])]);
+}
+
+#[test]
 fn what_a_file_holds_is_brought_into_what_can_be_set() {
     let band = json!({ "shape": "bell", "freq": 5, "gain_db": -40, "q": 0, "slope": 26 });
     let twice = EffectId::new();
     let mut effects = vec![
         json!({ "id": twice, "kind": "eq", "bands": vec![band; 10] }),
         json!({ "id": twice, "kind": "delay", "time": 60, "feedback": 2 }),
-        json!({ "kind": "limiter", "ceiling_db": 3 }),
+        json!({ "kind": "limiter", "ceiling_db": 3, "dry": 1 }),
     ];
     effects.extend(vec![json!({ "kind": "reverb" }); 7]);
     let own = |id: CueId| json!({ "id": id, "type": "sound", "file": "a.wav", "effects": effects });

@@ -160,7 +160,7 @@ fn settings(kind: &EffectKind) -> EffectSettings {
         ),
         EffectKind::Limiter(limiter) => {
             let (ceiling_db, release) = (limiter.ceiling_db as f32, limiter.release as f32);
-            (limiter.dry, limiter.wet, Played::Limiter { ceiling_db, release })
+            return Played::Limiter { ceiling_db, release }.into();
         }
     };
     played.mixed(dry as f32, wet as f32)
@@ -275,13 +275,10 @@ mod tests {
                 assert!((drawn - played).abs() < 0.02, "{own:?} at {input}: {drawn} and {played}");
             }
         }
-        for (dry, wet) in [(0.0, 1.0), (0.5, 1.0)] {
-            let limiter = Limiter { ceiling_db: -9.0, dry, wet, ..Limiter::default() };
-            for input in [-30.0, -9.5, -9.0, -3.0, 0.0] {
-                let (drawn, played) =
-                    (limiter.output_db(input), settled_db(EffectKind::Limiter(limiter), input));
-                assert!((drawn - played).abs() < 0.02, "{limiter:?} at {input}: {drawn} and {played}");
-            }
+        let limiter = Limiter { ceiling_db: -9.0, ..Limiter::default() };
+        for input in [-30.0, -9.5, -9.0, -3.0, 0.0] {
+            let (drawn, played) = (limiter.output_db(input), settled_db(EffectKind::Limiter(limiter), input));
+            assert!((drawn - played).abs() < 0.02, "{limiter:?} at {input}: {drawn} and {played}");
         }
     }
 

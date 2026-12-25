@@ -12,7 +12,7 @@ fn dimmer(dry: f32, feedback: f32) -> EffectParams {
 
 /// It lets nothing through while it is on.
 fn wall(on: bool) -> EffectParams {
-    EffectParams { on, ..effect(1, EffectSettings { dry: 0.0, wet: 0.0, ..limiter(0.0) }) }
+    EffectParams { on, ..effect(1, EffectSettings { dry: 0.0, wet: 0.0, ..bell(1000.0, 0.0) }) }
 }
 
 fn step(parts: &[EffectPart], ms: u64, curve: Curve) -> EffectMove {

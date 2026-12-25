@@ -277,15 +277,7 @@ impl ChainView {
         let control = control.draw(Rc::new(write), window, cx);
         let now = playing.and_then(|playing| playing.values.iter().find(|moved| moved.value == value));
         let now = now.map(|moved| now_value(value, moved.now));
-        // The signal itself passes a limiter unlimited.
-        let some = |effect: &Effect| effect.kind.value(value).is_some_and(|dry| dry > 0.0);
-        let unlimited = kind == EffectType::Limiter && value == EffectValue::Dry;
-        let unlimited = (unlimited && self.shared(at, some) != Shared::Same(false)).then(|| {
-            let told = t!("effects.dry_unlimited");
-            let name = SharedString::from(told.clone());
-            hint(told).id("effect-unlimited").role(gpui_kit::Role::Label).aria_label(name).test_support()
-        });
-        FieldRow::new(label).child(control).children(now).children(unlimited)
+        FieldRow::new(label).child(control).children(now)
     }
 
     /// The echoes from side to side.

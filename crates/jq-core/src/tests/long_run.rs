@@ -412,7 +412,10 @@ fn course(seed: u64, wet: bool) -> Vec<Vec<(String, Option<usize>)>> {
             let waiting = state.waiting.iter().map(|cue| (cue.cue, None));
             let number = |cue| rig.runner.show().cue(cue).unwrap().number.clone();
             let named = running.chain(waiting).map(|(cue, item)| (number(cue), item));
-            course.push(named.collect());
+            // (Of those that begin in the same callback, which comes first is up to the order of the engine's events.)
+            let mut named: Vec<_> = named.collect();
+            named.sort();
+            course.push(named);
         }
     }
     course

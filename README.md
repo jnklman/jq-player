@@ -42,7 +42,7 @@ in English and German.
   show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level. The effects
   of each bus are listed below it and switched there in the same way.
 - **Effects** on sound, live and playlist cues and on busses: equalizer (drawn as a curve, with cuts of 6 to 48 dB
-  per octave), compressor, reverb (with the size of its room, the damping of its treble and cuts for what is heard of it), delay and limiter, each with a dry and a wet level, up to eight in a chain, added
+  per octave), compressor, reverb (with the size of its room, the damping of its treble and cuts for what is heard of it), delay and limiter, all but the limiter with a dry and a wet level, up to eight in a chain, added
   singly or as a ready-made chain (telephone, large church, …). They are set in the inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do with
   what plays: the equalizer the spectrum before and after it, compressor and limiter their curve, levels, reduction and
   the last seconds, delay and reverb their echoes and their fading. A reverb or an echo rings on
@@ -260,7 +260,7 @@ cues.
     `ping-pong`; reverb `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut`; compressor `threshold`, `ratio`, `knee`, `attack`, `release`,
     `gain`; limiter `ceiling`, `release`; `eq band 2` with `freq`, `gain`, `q`,
     `shape low-cut|low-shelf|bell|notch|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or
-    `on|off`. Every effect has `dry` and `wet`, the levels of the signal without and with it. These, `feedback`, `size` and `damping` are in
+    `on|off`. Every effect but the limiter has `dry` and `wet`, the levels of the signal without and with it. These, `feedback`, `size` and `damping` are in
     percent, frequencies in Hz or `2.5k`; the cuts of a reverb are off at 20 Hz and 20 kHz. `live` has the switch of an effect and its values, but not `ping-pong`, `shape`, `slope` or the switch of a band
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers and `others`
@@ -307,7 +307,7 @@ cues.
   | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
   | `/cue/{no}/{effect} 1` or `0` `[s]`, `/cue/{no}/{effect}/toggle` | Switch an effect of a running cue on or off, only as it plays now, also blended over that many seconds; `{effect}` is `eq`, `delay`, `reverb`, `compressor` or `limiter`, the second of its kind `reverb/2` (`/cue/7/reverb/2/toggle`). `toggle` with several cues switches them off if all are on, otherwise on |
-  | `/cue/{no}/{effect}/{value} n [s]`, `/cue/{no}/{effect}/{value}/+ step [s]` | Change a value of an effect of a running cue: `dry`, `wet` of any; `time`, `feedback`, `tone` of a delay; `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut` of a reverb; `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` of a compressor; `ceiling`, `release` of a limiter; `band/{n}/freq`, `gain`, `q` of an equalizer (`/cue/7/eq/band/3/gain -6 2`). Dry, wet, feedback, size and damping are in percent, times in seconds |
+  | `/cue/{no}/{effect}/{value} n [s]`, `/cue/{no}/{effect}/{value}/+ step [s]` | Change a value of an effect of a running cue: `dry`, `wet` of any but a limiter; `time`, `feedback`, `tone` of a delay; `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut` of a reverb; `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` of a compressor; `ceiling`, `release` of a limiter; `band/{n}/freq`, `gain`, `q` of an equalizer (`/cue/7/eq/band/3/gain -6 2`). Dry, wet, feedback, size and damping are in percent, times in seconds |
   | `/cue/{no}/loadAt s`, `/cue/{no}/startAt s`, `/loadAt s`, `/startAt s` | Load a cue of the main list (without a number: the one at the playhead) as if its GO had been that many seconds ago, held paused until its next GO, or start it so at once |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/bus/{name}/volume dB [s]`, `/bus/{name}/volume/+ step [s]`, `/bus/{name}/volume/- step [s]` | Move a bus's fader, only as it plays now, also over that many seconds; `-inf` is silence |
