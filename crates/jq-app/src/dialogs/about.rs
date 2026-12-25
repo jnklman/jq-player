@@ -50,7 +50,6 @@ pub struct Licenses {
 #[derive(Deserialize)]
 struct Section {
     id: String,
-    title: String,
     packages: Vec<Package>,
 }
 
@@ -60,8 +59,37 @@ struct Package {
     version: String,
     license: Option<String>,
     repository: Option<String>,
-    note: Option<String>,
+    note: Option<Note>,
     texts: Vec<usize>,
+}
+
+/// What `licenses.json` notes about a package.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Note {
+    Asio,
+    JqSans,
+    /// It came without a licence file.
+    StandardText,
+}
+
+impl Note {
+    fn text(self) -> String {
+        match self {
+            Note::Asio => t!("about.note_asio"),
+            Note::JqSans => t!("about.note_jq_sans"),
+            Note::StandardText => t!("about.note_standard_text"),
+        }
+    }
+}
+
+/// The heading of the section `id` of `licenses.json`.
+fn section_title(id: &str) -> String {
+    match id {
+        "rust" => t!("about.section_rust"),
+        "npm" => t!("about.section_npm"),
+        _ => t!("about.section_other"),
+    }
 }
 
 static LICENSES: OnceLock<Option<Licenses>> = OnceLock::new();
@@ -363,7 +391,7 @@ impl AboutDialog {
         for (s, section) in licenses.sections.iter().enumerate() {
             // Semibold `text::XS` capitals in `muted_foreground`, tracked wide.
             let (size, line) = (text::XS.size, text::XS.line);
-            let title = section.title.to_uppercase();
+            let title = section_title(&section.id).to_uppercase();
             children.push(
                 div()
                     .id(SharedString::from(format!("about-section-{}", section.id)))
@@ -447,7 +475,7 @@ impl AboutDialog {
                         SelectableText::new("about-repository", SharedString::from(repository.clone())),
                     )
                 }))
-                .children(package.note.as_ref().map(|note| hint(note.clone())))
+                .children(package.note.map(|note| hint(note.text())))
                 .children(package.texts.iter().enumerate().map(|(i, &text_)| {
                     Self::pre(("about-package-text", i), licenses.texts.get(text_).map_or("", String::as_str))
                 }))
