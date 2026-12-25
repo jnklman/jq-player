@@ -20,7 +20,7 @@ mod written;
 pub use control::{
     AllKeyword, ExitLoop, ExitLoopCue, ExitMode, GoToCue, LoopLevel, MAX_COUNTDOWN, PanCue, PauseAction,
     PauseCue, PositionCue, PositionTo, PreviousKeyword, RateCue, ResetCue, StartFade, StartStopAction,
-    StartStopCue, Stopwatch, StopwatchAction, StopwatchCue, Targets, VolumeAction, VolumeCue,
+    StartStopCue, Stopwatch, StopwatchAction, StopwatchCue, TargetMode, Targets, VolumeAction, VolumeCue,
 };
 pub use cue::{
     Chord, ControlKind, Cue, CueKind, GroupCue, GroupMode, MidiTrigger, ParamValue, PresetRef, SceneCue,

@@ -139,7 +139,7 @@ pub(super) fn target_missing(show: &Show, cue: &Cue) -> bool {
 /// (which starts only chosen cues), or start cues starting themselves.
 pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
     let mut problems = Vec::new();
-    let starts = matches!(&cue.kind, CueKind::StartStop(c) if c.action == StartStopAction::Start);
+    let starts = cue.kind.starts();
     match &cue.kind {
         CueKind::Stopwatch(w) => match &w.stopwatch {
             None => problems.push(CueProblem::NoStopwatch),
@@ -185,8 +185,7 @@ pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
 /// True if starting the start cue `cue` starts it again at once, directly
 /// or through other start cues (none of them with a pre-wait in between).
 pub(super) fn starts_itself(show: &Show, cue: &Cue) -> bool {
-    let is_start = |c: &Cue| matches!(&c.kind, CueKind::StartStop(s) if s.action == StartStopAction::Start);
-    if !is_start(cue) || cue.pre_wait > 0.0 {
+    if !cue.kind.starts() || cue.pre_wait > 0.0 {
         return false;
     }
     let mut seen = HashSet::new();
@@ -197,7 +196,7 @@ pub(super) fn starts_itself(show: &Show, cue: &Cue) -> bool {
             if target == cue.id {
                 return true;
             }
-            if show.cue(target).is_some_and(|t| is_start(t) && t.pre_wait <= 0.0) && seen.insert(target) {
+            if show.cue(target).is_some_and(|t| t.kind.starts() && t.pre_wait <= 0.0) && seen.insert(target) {
                 stack.push(target);
             }
         }

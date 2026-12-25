@@ -378,7 +378,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
     }
     let kind = cue.kind.control_kind()?;
     // It cannot start whatever runs.
-    let starts = matches!(&cue.kind, CueKind::StartStop(c) if c.action == StartStopAction::Start);
+    let starts = cue.kind.starts();
     // Only what goes to a level or by a step can move a fader.
     let fades = matches!(&cue.kind, CueKind::Volume(c) if c.action != VolumeAction::FadeOut);
     let targets = cue.kind.targets_mut()?;

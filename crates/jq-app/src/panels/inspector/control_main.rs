@@ -12,13 +12,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ElementId, Entity, MouseButton, ScrollHandle, SharedString, TestSupportExt, Window, div, px, rgb,
 };
-use jq_show::{ControlKind, Cue, CueId, CueKind, StopwatchAction, Targets};
+use jq_show::{ControlKind, Cue, CueId, CueKind, StopwatchAction, TargetMode, Targets};
 
 use super::edit::{CueEdit, patch};
 use super::effect::effect_rows;
 use super::rows::{FieldGroup, FieldRow, Rows, warning};
 use crate::assets::Icon;
-use crate::control::{TargetMode, pick_by, previous_of, target_mode, target_mode_label, target_modes};
+use crate::control::{previous_of, target_mode_label};
 use crate::cue::cue_label;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
@@ -183,7 +183,9 @@ fn target_group(
     });
     let candidates: Vec<Cue> = candidates(show, cue, kind).into_iter().cloned().collect();
     let on_button = show.view.show.board_cues().any(|own| own.id == cue.id);
-    let modes = target_modes(&cue.kind, on_button)
+    let modes = cue
+        .kind
+        .target_modes(on_button)
         .into_iter()
         .map(|mode| Choice::new(mode, target_mode_label(mode)))
         .collect();
@@ -191,12 +193,12 @@ fn target_group(
     let mode_select = select(
         "select-targets",
         modes,
-        &target_mode(&targets),
+        &TargetMode::of(&targets),
         rows.locked,
         t!("control_main.target"),
         move |mode: TargetMode, _, cx| {
             let first_bus = first_bus.clone();
-            setter.set(patch(move |cue| pick_by(&mut cue.kind, mode, first_bus.as_deref())), false, cx)
+            setter.set(patch(move |cue| cue.kind.pick_targets_by(mode, first_bus.as_deref())), false, cx)
         },
     );
     let previous = matches!(targets, Targets::Previous(_)).then_some(previous).flatten();

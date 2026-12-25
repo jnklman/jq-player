@@ -11,6 +11,7 @@ use jq_show::{Material, Part, Pass, Remap, SoundCue, Vamp};
 use super::{Edge, Times};
 use crate::format::position as fmt_position;
 use crate::i18n::t;
+use crate::input::round_ms;
 use crate::theme::color;
 
 /// The shortest part an edge can be dragged to, seconds.
@@ -364,10 +365,6 @@ pub fn trimmed(
             }
         },
     }
-}
-
-fn round_ms(secs: f64) -> f64 {
-    (secs * 1000.0).round() / 1000.0
 }
 
 /// Where the colours of the parts lie along the file: a part takes the colour of its middle's place.

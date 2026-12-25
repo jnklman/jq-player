@@ -5,11 +5,12 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 use super::CueId;
+use super::cue::CueKind;
 use super::sound::default_rate;
 use super::written::{
     default_plain_curve, omit_default_crossfade_ms, omit_default_plain_curve, omit_in_file,
 };
-use crate::bus::BusSend;
+use crate::bus::{Bus, BusSend};
 use crate::curve::FadeCurve;
 
 /// Fades its targets to a level, by a step, or out and stops them; or the
@@ -146,6 +147,83 @@ impl Targets {
         match self {
             Self::Bus { bus: id } | Self::BusFader { bus_fader: id } => Some(id),
             Self::Previous(_) | Self::All(_) | Self::Cues(_) => None,
+        }
+    }
+}
+
+/// How a control cue picks its targets: the kinds of [`Targets`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetMode {
+    Previous,
+    Cues,
+    All,
+    /// The cues that go to a bus.
+    Bus,
+    /// The fader of a bus itself.
+    BusFader,
+}
+
+impl TargetMode {
+    pub fn of(targets: &Targets) -> Self {
+        match targets {
+            Targets::Previous(_) => Self::Previous,
+            Targets::All(_) => Self::All,
+            Targets::Cues(_) => Self::Cues,
+            Targets::Bus { .. } => Self::Bus,
+            Targets::BusFader { .. } => Self::BusFader,
+        }
+    }
+
+    /// Targets picked this way: no cues yet, or `bus`.
+    fn targets(self, bus: String) -> Targets {
+        match self {
+            Self::Previous => Targets::Previous(PreviousKeyword::Previous),
+            Self::All => Targets::All(AllKeyword::All),
+            Self::Cues => Targets::Cues(Vec::new()),
+            Self::Bus => Targets::Bus { bus },
+            Self::BusFader => Targets::BusFader { bus_fader: bus },
+        }
+    }
+}
+
+/// How long a cue takes to fade a bus until told otherwise, in seconds.
+const BUS_FADE: f64 = 3.0;
+
+impl CueKind {
+    /// Whether it is a start/stop cue that starts its targets.
+    pub fn starts(&self) -> bool {
+        matches!(self, Self::StartStop(control) if control.action == StartStopAction::Start)
+    }
+
+    /// The ways a control cue can pick its targets: a start cue only the previous cue with sound or chosen cues, which
+    /// it can start; every other one also all running cues or those of a bus. Only a fade to a level or by a step also
+    /// moves the fader of a bus.
+    /// `on_button`: it stands on a button of the soundboard, where no cue comes before it; only one that has that
+    /// target all the same (linked with a cue of the list) still shows it.
+    pub fn target_modes(&self, on_button: bool) -> Vec<TargetMode> {
+        let mut modes = vec![TargetMode::Previous, TargetMode::Cues];
+        if !self.starts() {
+            modes.extend([TargetMode::All, TargetMode::Bus]);
+        }
+        if matches!(self, Self::Volume(control) if control.action != VolumeAction::FadeOut) {
+            modes.push(TargetMode::BusFader);
+        }
+        if on_button && !matches!(self.targets(), Some(Targets::Previous(_))) {
+            modes.retain(|mode| *mode != TargetMode::Previous);
+        }
+        modes
+    }
+
+    /// Lets a control cue pick its targets in another way: it starts with no cues yet, or the bus it had, else the
+    /// first ("main" without one). A fade of a bus gets a time: a bus has none of its own that would stand in; and it
+    /// has no sends to fade.
+    pub fn pick_targets_by(&mut self, mode: TargetMode, first_bus: Option<&str>) {
+        let Some(targets) = self.targets_mut() else { return };
+        let bus = targets.bus().or(first_bus).unwrap_or(Bus::MAIN).to_owned();
+        *targets = mode.targets(bus);
+        if let (TargetMode::BusFader, Self::Volume(control)) = (mode, self) {
+            control.duration.get_or_insert(BUS_FADE);
+            control.settle_sends();
         }
     }
 }

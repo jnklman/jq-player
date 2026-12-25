@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::{
-    AllKeyword, Chord, Cue, CueId, CueKind, MidiTrigger, Show, StartStopAction, Targets, new_id, omit_in_file,
+    AllKeyword, Chord, Cue, CueId, CueKind, MidiTrigger, Show, Targets, new_id, omit_in_file,
 };
 
 new_id! {
@@ -539,7 +539,7 @@ impl Show {
 /// The targets of a control cue on a button, which has no entry before it: what would act on that one acts on
 /// everything that runs, and a start cue, which cannot start that, has its cues yet to be chosen.
 fn without_previous(cue: &mut Cue) {
-    let starts = matches!(&cue.kind, CueKind::StartStop(control) if control.action == StartStopAction::Start);
+    let starts = cue.kind.starts();
     if let Some(targets @ Targets::Previous(_)) = cue.kind.targets_mut() {
         *targets = if starts { Targets::Cues(Vec::new()) } else { Targets::All(AllKeyword::All) };
     }
@@ -549,7 +549,9 @@ fn without_previous(cue: &mut Cue) {
 mod tests {
     use super::*;
     use crate::edit::Editor;
-    use crate::model::{ControlKind, GoToCue, GroupCue, PreviousKeyword, ResetCue, SoundCue};
+    use crate::model::{
+        ControlKind, GoToCue, GroupCue, PreviousKeyword, ResetCue, SoundCue, StartStopAction,
+    };
 
     fn sound(file: &str) -> Cue {
         Cue::new(CueKind::Sound(SoundCue::new(file)))

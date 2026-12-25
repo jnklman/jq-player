@@ -914,3 +914,87 @@ fn follow_points_keep_their_seconds() {
     }
     assert_eq!(music.loop_cues().len(), 1);
 }
+
+/// A start cue can only start the previous cue or chosen cues; a stop cue also stops all or those of a bus.
+#[test]
+fn only_a_start_needs_chosen_cues() {
+    let start_stop =
+        |action| CueKind::StartStop(StartStopCue::new(Targets::Previous(PreviousKeyword::Previous), action));
+    assert_eq!(
+        start_stop(StartStopAction::Start).target_modes(false),
+        [TargetMode::Previous, TargetMode::Cues]
+    );
+    let all = [TargetMode::Previous, TargetMode::Cues, TargetMode::All, TargetMode::Bus];
+    assert_eq!(start_stop(StartStopAction::Stop).target_modes(false), all);
+}
+#[test]
+fn only_fades_to_a_level_or_by_a_step_offer_the_fader_of_a_bus() {
+    let offers = |kind: &CueKind| kind.target_modes(false).contains(&TargetMode::BusFader);
+    let others = [
+        ControlKind::StartStop,
+        ControlKind::Pause,
+        ControlKind::Pan,
+        ControlKind::Rate,
+        ControlKind::Position,
+        ControlKind::ExitLoop,
+        ControlKind::Reset,
+        ControlKind::Stopwatch,
+    ];
+    for kind in others {
+        assert!(!offers(&CueKind::control(kind, Targets::All(AllKeyword::All))), "{kind:?}");
+    }
+    for (action, offered) in
+        [(VolumeAction::FadeOut, false), (VolumeAction::FadeTo, true), (VolumeAction::FadeBy, true)]
+    {
+        let mut kind = CueKind::control(ControlKind::Volume, Targets::All(AllKeyword::All));
+        let CueKind::Volume(control) = &mut kind else { panic!() };
+        control.action = action;
+        assert_eq!(offers(&kind), offered, "{action:?}");
+    }
+}
+#[test]
+fn a_fade_of_a_bus_keeps_the_bus_and_gets_a_time() {
+    let mut fade = CueKind::control(ControlKind::Volume, Targets::Bus { bus: "foyer".into() });
+    let duration = |kind: &CueKind| match kind {
+        CueKind::Volume(control) => control.duration,
+        _ => panic!(),
+    };
+    fade.pick_targets_by(TargetMode::BusFader, Some("main"));
+    assert_eq!(fade.targets(), Some(&Targets::BusFader { bus_fader: "foyer".into() }));
+    assert_eq!(duration(&fade), Some(3.0));
+    if let CueKind::Volume(control) = &mut fade {
+        control.duration = Some(0.5);
+    }
+    fade.pick_targets_by(TargetMode::Bus, Some("main"));
+    assert_eq!(fade.targets(), Some(&Targets::Bus { bus: "foyer".into() }));
+    fade.pick_targets_by(TargetMode::All, Some("main"));
+    fade.pick_targets_by(TargetMode::BusFader, Some("main"));
+    assert_eq!(fade.targets(), Some(&Targets::BusFader { bus_fader: "main".into() }));
+    assert_eq!(duration(&fade), Some(0.5));
+}
+
+#[test]
+fn a_fade_of_a_bus_drops_the_sends() {
+    let mut fade = CueKind::control(ControlKind::Volume, Targets::All(AllKeyword::All));
+    if let CueKind::Volume(control) = &mut fade {
+        control.set_action(VolumeAction::FadeTo);
+        (control.sends, control.keep_level) = (vec![BusSend::new("foyer")], true);
+    }
+    let left = |kind: &CueKind| match kind {
+        CueKind::Volume(control) => (control.sends.len(), control.keep_level),
+        _ => panic!(),
+    };
+    fade.pick_targets_by(TargetMode::Bus, Some("main"));
+    assert_eq!(left(&fade), (1, true));
+    fade.pick_targets_by(TargetMode::BusFader, Some("main"));
+    assert_eq!(left(&fade), (0, false));
+}
+#[test]
+fn a_button_offers_no_previous_cue() {
+    let pause = |targets| CueKind::control(ControlKind::Pause, targets);
+    let on_button = |targets| pause(targets).target_modes(true);
+    let some = [TargetMode::Cues, TargetMode::All, TargetMode::Bus];
+    assert_eq!(on_button(Targets::All(AllKeyword::All)), some);
+    let previous = on_button(Targets::Previous(PreviousKeyword::Previous));
+    assert_eq!(previous[0], TargetMode::Previous, "what it has is shown");
+}
