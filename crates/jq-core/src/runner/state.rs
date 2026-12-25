@@ -4,12 +4,13 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use jq_engine::gain_to_db;
-use jq_show::{BusSend, CueId, CueKind, EffectId, PageId, Repeat, SILENCE_DB, Show};
+use jq_show::{BusSend, CueId, CueKind, Effect, EffectId, EffectValue, PageId, Repeat, SILENCE_DB, Show};
 use serde::Serialize;
 
 use super::active::{Active, GroupFollow, Item, Timer, TimerKind};
 use super::start::LOOP_CROSSFADE;
 use super::{Runner, secs};
+use crate::effects::live::LiveEffects;
 use crate::order::step_file;
 
 /// Longest a reported position is carried on without a newer one (a stalled
@@ -74,16 +75,45 @@ pub struct BusState {
     /// That is not the saved level, or a fade is under way.
     pub differs: bool,
     /// Its effects, in their order.
-    pub effects: Vec<BusEffectState>,
+    pub effects: Vec<EffectState>,
 }
 
-/// An effect of a bus as it is heard now.
+/// An effect of a bus or a running cue as it is heard now.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct BusEffectState {
+pub struct EffectState {
     pub id: EffectId,
+    /// It is off, or on its way there.
     pub off: bool,
-    /// It was switched live, over what is saved.
+    /// How much of it is heard, 0 … 1: between them while it is faded in or out, or where such a fade was ended.
+    pub share: f64,
+    /// It is not as saved, or on its way: switched live, or moved by an effect cue.
     pub differs: bool,
+    /// The values that are not as saved, or on their way.
+    pub values: Vec<EffectValueState>,
+}
+
+/// A value of an effect as it is now.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct EffectValueState {
+    #[serde(flatten)]
+    pub value: EffectValue,
+    pub now: f64,
+}
+
+/// `effect` with what lies over it. `dry`: there is no room for it.
+fn effect_state(effect: &Effect, live: Option<&LiveEffects>, dry: bool, now: Instant) -> EffectState {
+    let heard = live.and_then(|live| live.heard(effect.id, now));
+    let off = live.and_then(|live| live.is_off(effect.id)).unwrap_or(effect.off);
+    let differs = heard.is_some();
+    let heard = heard.unwrap_or_default();
+    let share = heard.share.unwrap_or(if off { 0.0 } else { 1.0 });
+    EffectState {
+        id: effect.id,
+        off,
+        share: if dry { 0.0 } else { share },
+        differs,
+        values: heard.values.into_iter().map(|(value, now)| EffectValueState { value, now }).collect(),
+    }
 }
 
 /// In whole seconds, as shown: the state only changes (and goes out to the
@@ -176,6 +206,8 @@ pub struct ActiveState {
     /// It is a live cue: its `elapsed` time is all it has of a position, and `remaining` and `progress` only count if
     /// it has a duration.
     pub live: Option<LiveState>,
+    /// Those of its effects that are not as saved ([`EffectState::differs`]).
+    pub effects: Vec<EffectState>,
 }
 
 /// What a running live cue plays.
@@ -219,6 +251,7 @@ impl Default for ActiveState {
             loading: false,
             fading_out: None,
             live: None,
+            effects: Vec::new(),
         }
     }
 }
@@ -298,10 +331,7 @@ impl Runner {
                 muted: fader.muted,
                 differs: fade.is_some() || level != limits.level(bus.level_db, 0.0).unwrap_or(SILENCE_DB),
                 effects: (bus.effects.iter())
-                    .map(|effect| {
-                        let off = self.faders.is_effect_off(&bus.id, effect);
-                        BusEffectState { id: effect.id, off, differs: off != effect.off }
-                    })
+                    .map(|effect| effect_state(effect, self.faders.effects(&bus.id), false, now))
                     .collect(),
             }
         };
@@ -507,6 +537,10 @@ impl Runner {
                         dry: live.lost
                             || self.inputs.heard_problem(&live.input, &self.settings.input_routing).is_some(),
                     }),
+                    effects: (a.chain.iter())
+                        .map(|effect| effect_state(effect, Some(&a.live_effects), a.lacks(effect.id), now))
+                        .filter(|effect| effect.differs)
+                        .collect(),
                 }
             })
             .collect();

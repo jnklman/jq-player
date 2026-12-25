@@ -1,12 +1,14 @@
-//! What the operator and the show do to the busses while it runs: a level over the saved one, mutes, and effects switched
-//! on or off. It is never saved. How the engine gets there is up to [`crate::busses::Slots`]: here is only what is wanted, so however
+//! What the operator and the show do to the busses while it runs: a level over the saved one, mutes, and effects faded or
+//! switched on or off. It is never saved. How the engine gets there is up to [`crate::busses::Slots`]: here is only what is wanted, so however
 //! often a fader moves between two ticks, the engine is told once, of the last move.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jq_engine::{Curve, Ramp, db_to_gain, gain_to_db};
-use jq_show::{Effect, EffectId, LevelLimits, SILENCE_DB, Show};
+use jq_show::{Effect, LevelLimits, SILENCE_DB, Show};
+
+use crate::effects::live::{self, Fade, LiveEffects, Part};
 
 /// A level a fader is sent to: in dB, or that much above (below) the one it stands at or is going to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,8 +78,8 @@ impl Fader {
 #[derive(Default)]
 pub(crate) struct Faders {
     busses: HashMap<String, Fader>,
-    /// The effects switched live, by bus: whether each is off, in place of what is saved.
-    switched: HashMap<(String, EffectId), bool>,
+    /// What lies over the saved effects, by bus.
+    effects: HashMap<String, LiveEffects>,
     last_move: u64,
     /// Something is to be told to the engine.
     pub(crate) changed: bool,
@@ -131,19 +133,31 @@ impl Faders {
         self.changed = true;
     }
 
+    /// What lies over the saved effects of a bus.
+    pub(crate) fn effects(&self, bus: &str) -> Option<&LiveEffects> {
+        self.effects.get(bus)
+    }
+
+    /// The same to be changed, which the engine is to be told.
+    pub(crate) fn effects_mut(&mut self, bus: &str) -> &mut LiveEffects {
+        self.changed = true;
+        self.effects.entry(bus.to_owned()).or_default()
+    }
+
     /// Whether an effect of a bus is off now.
     pub(crate) fn is_effect_off(&self, bus: &str, effect: &Effect) -> bool {
-        self.switched.get(&(bus.to_owned(), effect.id)).copied().unwrap_or(effect.off)
+        self.effects(bus).and_then(|live| live.is_off(effect.id)).unwrap_or(effect.off)
     }
 
     /// Switches an effect of a bus off or on; back to the saved state, `None` or the same, nothing lies over that.
-    pub(crate) fn switch_effect(&mut self, bus: &str, effect: &Effect, off: Option<bool>) {
-        let key = (bus.to_owned(), effect.id);
+    pub(crate) fn switch_effect(&mut self, bus: &str, effect: &Effect, off: Option<bool>, now: Instant) {
+        let live = self.effects_mut(bus);
         match off.filter(|off| *off != effect.off) {
-            Some(off) => self.switched.insert(key, off),
-            None => self.switched.remove(&key),
-        };
-        self.changed = true;
+            Some(off) => {
+                live.start(effect, Part::On, if off { 0.0 } else { 1.0 }, Fade::SMOOTH, now);
+            }
+            None => live.drop_part(effect.id, Part::On),
+        }
     }
 
     /// The saved level and effects, unmuted: of one bus, or of all.
@@ -152,7 +166,8 @@ impl Faders {
         for (_, fader) in self.busses.iter_mut().filter(|(id, _)| bus.is_none_or(|bus| bus == *id)) {
             *fader = Fader { last, ..Fader::default() };
         }
-        self.switched.retain(|(id, _), _| bus.is_some_and(|bus| bus != id));
+        let hit = self.effects.iter_mut().filter(|(id, _)| bus.is_none_or(|bus| bus == *id));
+        hit.for_each(|(_, live)| live.clear());
     }
 
     fn next_move(&mut self, way: Move) -> Move {
@@ -163,18 +178,17 @@ impl Faders {
 
     /// The show was edited: a level saved anew takes the place of the live one, and what was done to a bus that is
     /// gone is forgotten. A saved level that only new limits (or undoing them) moved was not edited: the live one
-    /// stays, within these limits too. An effect switched live goes the same way: saved switched anew, or gone, it is as
-    /// saved.
+    /// stays, within these limits too. What lies over a value of an effect goes the same way.
     pub(crate) fn follow_edit(&mut self, before: &Show, after: &Show) {
         let (old, new) = (before.level_limits.of_busses(), after.level_limits.of_busses());
         let alike = |limits: LevelLimits, a: f64, b: f64| limits.level(a, 0.0) == limits.level(b, 0.0);
         self.busses.retain(|id, _| after.bus(id).is_some());
-        let saved_off = |show: &Show, bus: &str, effect: EffectId| {
-            show.bus(bus)?.effects.iter().find(|own| own.id == effect).map(|own| own.off)
-        };
-        self.switched.retain(|(bus, effect), _| {
-            let now = saved_off(after, bus, *effect);
-            now.is_some() && now == saved_off(before, bus, *effect)
+        self.effects.retain(|id, live| {
+            let bus = after.bus(id);
+            bus.is_some_and(|bus| {
+                live.drop_edited(&bus.effects);
+                true
+            })
         });
         let edited = |id: &str| match (before.bus(id), after.bus(id)) {
             (Some(was), Some(is)) => {
@@ -192,7 +206,13 @@ impl Faders {
 
     /// For a new engine, whose faders have not moved yet: each jumps to where it was. `fade`: where a bus's fader is
     /// in a fade still running, and what is left of its time. The moves keep their numbers, by which cues know theirs.
-    pub(crate) fn carried(&self, show: &Show, fade: impl Fn(&str, &Move) -> Option<(f32, Duration)>) -> Self {
+    /// `now` is the time here and there.
+    pub(crate) fn carried(
+        &self,
+        show: &Show,
+        fade: impl Fn(&str, &Move) -> Option<(f32, Duration)>,
+        now: (Instant, Instant),
+    ) -> Self {
         let limits = show.level_limits.of_busses();
         let mut carried = Self { last_move: self.last_move, changed: true, ..Self::default() };
         for (id, fader) in &self.busses {
@@ -208,7 +228,8 @@ impl Faders {
             };
             carried.busses.insert(id.clone(), Fader { last, ..*fader });
         }
-        carried.switched = self.switched.clone();
+        let effects = self.effects.iter().filter(|(id, _)| show.bus(id).is_some());
+        carried.effects = effects.map(|(id, live)| (id.clone(), live.moved_over(now.0, now.1))).collect();
         carried
     }
 }
@@ -229,6 +250,10 @@ pub(crate) enum Done {
 #[derive(Debug, Default)]
 pub(crate) struct BusLog {
     steps: Vec<(String, u64, Done)>,
+    /// What was done to effects, and when by the clock of the fast-forward.
+    effects: Vec<(String, Instant, live::Done)>,
+    /// That clock at the end.
+    ended: Option<Instant>,
     /// The frame the fast-forward ended at.
     pub(crate) end: u64,
 }
@@ -247,6 +272,39 @@ pub(crate) struct Played {
 impl BusLog {
     pub(crate) fn note(&mut self, bus: &str, frame: u64, done: Done) {
         self.steps.push((bus.to_owned(), frame, done));
+    }
+
+    pub(crate) fn note_effect(&mut self, bus: &str, at: Instant, done: live::Done) {
+        self.effects.push((bus.to_owned(), at, done));
+    }
+
+    /// The fast-forward is over, by its clocks.
+    pub(crate) fn finish(&mut self, frame: u64, now: Instant) {
+        (self.end, self.ended) = (frame, Some(now));
+    }
+
+    /// The cue that made the move `id` of effects was ended after the fast-forward, before it plays.
+    pub(crate) fn end_effects(&mut self, bus: &str, id: u64) {
+        if let Some(ended) = self.ended {
+            self.note_effect(bus, ended, live::Done::Frozen(id));
+        }
+    }
+
+    /// The busses whose effects something was done to, each once.
+    pub(crate) fn effect_busses(&self) -> Vec<String> {
+        let mut busses: Vec<String> = Vec::new();
+        for (bus, ..) in &self.effects {
+            if !busses.contains(bus) {
+                busses.push(bus.clone());
+            }
+        }
+        busses
+    }
+
+    /// What was done to the effects of `bus`, and how long before the end.
+    pub(crate) fn effects_of(&self, bus: &str) -> Vec<(Duration, live::Done)> {
+        let ago = |at: Instant| self.ended.map_or(Duration::ZERO, |end| end.saturating_duration_since(at));
+        self.effects.iter().filter(|(id, ..)| id == bus).map(|&(_, at, done)| (ago(at), done)).collect()
     }
 
     /// The cue that made the move `id` was ended after the fast-forward, before it plays.

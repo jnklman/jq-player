@@ -53,7 +53,7 @@ impl Runner {
             let a = self.active.remove(i);
             self.send(|e| e.stop(a.voice));
             let Some(item) = a.item else { return };
-            self.next_items_from(id, item.step + 1, a.carry(), a.go, Some(now), now);
+            self.next_items_from(id, item.step + 1, a.carry(now), a.go, Some(now), now);
             return;
         }
         let a = &mut self.active[i];
@@ -154,8 +154,8 @@ impl Runner {
             let follow = self.follow_of(&cue).filter(|_| last);
             let near_end = near_end(follow);
             let lead = near_end.map(|(_, lead)| lead);
-            let (name, live) = (CueName::of(&cue), &carry.sends);
-            match self.start_sound(id, &item, &name, carry.level, speed, live, go, lead, None, paused) {
+            let (name, kept) = (CueName::of(&cue), &carry.kept);
+            match self.start_sound(id, &item, &name, carry.level, speed, kept, go, lead, None, paused) {
                 Ok(()) => {
                     if let Some(a) = self.active.last_mut() {
                         (a.item, a.continues) = (Some(Item { step, file, count }), !last);

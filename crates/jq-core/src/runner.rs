@@ -44,15 +44,18 @@ mod state;
 mod targets;
 
 pub use action::{Action, Control, press_of};
-use active::{Active, Fading, GroupFollow, SpeedSet, Timer, TimerKind, cancel_follow, find_voice, item_file};
+use active::{
+    Active, ChainOf, Fading, GroupFollow, SpeedSet, Timer, TimerKind, cancel_follow, find_voice, item_file,
+};
 use busses::LostSend;
 use load::{HeldEffects, PendingMove};
 use playlist::item_offset_pan;
 use preview::Preview;
 pub use preview::{NoPreview, PreviewSound};
 pub use state::{
-    ActiveState, BusEffectState, BusState, FadeOut, FadingState, FollowState, GapState, ItemState, LiveState,
-    LoopGapState, PassState, PreviewState, RepeatState, State, StopwatchState, TailState, WaitingState,
+    ActiveState, BusState, EffectState, EffectValueState, FadeOut, FadingState, FollowState, GapState,
+    ItemState, LiveState, LoopGapState, PassState, PreviewState, RepeatState, State, StopwatchState,
+    TailState, WaitingState,
 };
 use state::{carried_on, reported_at};
 use targets::JUMP_CROSSFADE;
@@ -157,6 +160,9 @@ pub struct Runner {
     tails: Vec<Active>,
     /// The engine had no room for the effects of a voice (see [`Runner::sync_effects`]).
     effects_behind: bool,
+    /// The number of the last move of effects a cue made, also in a fast-forward (see
+    /// [`crate::effects::live::LiveEffects`]).
+    last_effect_move: u64,
     /// The cues whose compressors and limiters take something away, or did, each with the voice that is metered.
     reduced: Vec<(CueId, VoiceId)>,
     timers: Vec<Timer>,
@@ -268,6 +274,7 @@ impl Runner {
             active: Vec::new(),
             tails: Vec::new(),
             effects_behind: false,
+            last_effect_move: 0,
             reduced: Vec::new(),
             timers: Vec::new(),
             fading: Vec::new(),
@@ -497,7 +504,7 @@ impl Runner {
     /// panic, the orders drawn for shuffled playlists to come and the files
     /// being imported. Only while idle: running cues are not handed over, but for those that fade a bus.
     /// The busses `next` has set up itself, from the show and the settings; if it is the same show they get their live
-    /// levels, mutes and switched effects, and a running fade goes on for the time it had left, with its cue (or stands, paused with
+    /// levels, mutes and effects, and a running fade goes on for the time it had left, with its cue (or stands, paused with
     /// it). Meters still up go to 0. The inputs have new routes ([`Runner::input_routes`]), as `next` has another engine;
     /// what is known of their devices goes on.
     pub fn carry_over(&mut self, next: &mut Runner) {
@@ -511,13 +518,22 @@ impl Runner {
             next.sync_inputs();
             self.faders.follow_edit(&self.show, &next.show);
             let (slots, now) = (&self.slots, self.now);
-            next.faders = self.faders.carried(&next.show, |bus, last| slots.fade(bus, last, now));
+            let fade = |bus: &str, last: &_| slots.fade(bus, last, now);
+            next.faders = self.faders.carried(&next.show, fade, (now, next.now));
+            next.last_effect_move = next.last_effect_move.max(self.last_effect_move);
             next.sync_busses();
             let (from, to) = (self.now, next.now);
             let there = |at: Instant| to.checked_sub(from.saturating_duration_since(at)).unwrap_or(to);
             // (Their moves keep their numbers.) What a load holds is not handed over.
             for mut f in std::mem::take(&mut self.fading) {
-                let goes_on = f.bus.as_ref().is_some_and(|bus| bus.moving(&next.faders).is_some());
+                f.chains.retain(|chain| match &chain.of {
+                    ChainOf::Bus(bus) => {
+                        !chain.loaded && next.faders.effects(bus).is_some_and(|live| live.has(chain.id))
+                    }
+                    ChainOf::Voice(_) => false,
+                });
+                let fades = f.bus.as_ref().is_some_and(|bus| bus.moving(&next.faders).is_some());
+                let goes_on = fades || !f.chains.is_empty();
                 if goes_on && next.show.cue(f.cue).is_some() {
                     (f.started, f.paused_at) = (there(f.started), f.paused_at.map(there));
                     next.fading.push(f);
@@ -839,7 +855,7 @@ impl Runner {
         self.end_ducks();
     }
 
-    /// Takes out the running cues that move something or wait; the busses and sends they fade stay where they are.
+    /// Takes out the running cues that move something or wait; the busses, sends and effects they fade stay where they are.
     fn end_fadings(&mut self, which: impl Fn(&Fading) -> bool) -> Vec<Fading> {
         let (ended, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.fading).into_iter().partition(which);
         self.fading = kept;
@@ -851,6 +867,8 @@ impl Runner {
                 self.freeze_send(m.voice, slot);
             }
         }
+        let chains: Vec<_> = ended.iter().flat_map(|f| &f.chains).cloned().collect();
+        self.freeze_effects(&chains);
         ended
     }
 
@@ -930,7 +948,7 @@ impl Runner {
                 let effects = self.show.bus(&bus).map_or(&[][..], |bus| &bus.effects);
                 if let Some(effect) = effects.iter().find(|own| own.id == effect) {
                     let off = off.unwrap_or_else(|| !self.faders.is_effect_off(&bus, effect));
-                    self.faders.switch_effect(&bus, effect, Some(off));
+                    self.faders.switch_effect(&bus, effect, Some(off), now);
                 }
             }
             Control::BusReset { bus } => self.faders.reset(bus.as_deref()),
@@ -1117,7 +1135,7 @@ impl Runner {
                     self.notices.push(Notice::TooManyVoices);
                     // Like a broken cue, a rejected one must not break the chain.
                     if let Some(i) = self.active.iter().position(|a| a.voice == id) {
-                        let ended = self.active.remove(i).end();
+                        let ended = self.active.remove(i).end(now);
                         self.note_in_groups(ended.cue, now);
                         self.follow_ended(&ended, now);
                         // The next item would be rejected as well.
@@ -1146,7 +1164,10 @@ impl Runner {
                     }
                 }
                 // (What it gives back is freed here.)
-                Event::EffectsReplaced(_) | Event::EffectFrozen { .. } => {}
+                Event::EffectsReplaced(_) => {}
+                Event::EffectFrozen { target, effect, part, value } => {
+                    self.effect_frozen(target, effect, part, value);
+                }
                 Event::Reduction { target, effect, db } => self.reduction(target, effect, db),
             }
         }
@@ -1216,7 +1237,7 @@ impl Runner {
         self.fading.retain(|f| {
             let end = f.started + f.duration;
             let runs = f.paused_at.is_some() || now < end;
-            let moves = f.goes_on(faders, |m| active.iter().any(|a| a.voice == m.voice));
+            let moves = f.goes_on(faders, |voice| active.iter().find(|a| a.voice == voice));
             if !(runs && moves) {
                 ended.push((f.cue, if runs { now } else { end }));
             }

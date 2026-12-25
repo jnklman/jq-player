@@ -104,7 +104,7 @@ struct Told {
     params: EffectParams,
     /// Seconds of memory it has.
     memory: f32,
-    /// The parts whose move was ended, as long as it is not known where.
+    /// The parts whose move was ended, of which the engine tells where.
     asked: EffectParts,
 }
 
@@ -746,7 +746,6 @@ impl Controller {
                     .and_then(|told| told.iter_mut().find(|told| told.params.id == *effect));
                 if let Some(told) = told.filter(|told| told.asked.contains(*part)) {
                     told.params.settings.set(*part, *value);
-                    told.asked = told.asked.without(EffectParts::NONE.with(*part));
                 }
             }
             let (Event::Finished { id, buffer, .. } | Event::Rejected { id, buffer, .. }) = e else { return };

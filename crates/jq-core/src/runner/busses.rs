@@ -43,7 +43,7 @@ impl Runner {
         let known = self.slots.is_behind();
         let (active, tails, now) = (&self.active, &self.tails, self.now);
         let in_use = |slot| active.iter().chain(tails).any(|a| a.uses_slot(slot, now));
-        let (show, faders, settings) = (&self.show, &self.faders, &self.settings);
+        let (show, faders, settings) = (&self.show, &mut self.faders, &self.settings);
         let synced = self.slots.sync(show, faders, settings, &mut self.engine, self.now, in_use);
         self.faders.changed = false;
         self.end_gone_meters();
@@ -126,7 +126,7 @@ impl Runner {
             return Duration::ZERO;
         };
         let duration = secs(duration);
-        self.fading_for(id, now, go, duration, Vec::new());
+        self.fading_for(id, now, go, duration, Vec::new(), Vec::new());
         if !duration.is_zero()
             && let Some(fading) = self.fading.last_mut()
         {
@@ -195,7 +195,7 @@ impl Runner {
     }
 
     /// Does to the busses what the cues on the way of the load `go` did to them, from where they stand now. The fades
-    /// still under way among `fading`, which came from the load, move them from now on.
+    /// still under way among `fading`, which came from the load, move them from now on. So with their effects.
     pub(super) fn play_bus_log(&mut self, log: &BusLog, go: u64, fading: &mut [Fading]) {
         let limits = self.show.level_limits.of_busses();
         for id in log.busses() {
@@ -205,12 +205,7 @@ impl Runner {
                 let level = fader.level(saved, limits);
                 let played = log.play(&id, gain, level, limits, |time| self.engine.frames(time));
                 let left = time_of(played.ramp.left(), self.engine.config().sample_rate);
-                // What plays on the bus already must not click; what the load starts is at its level at once.
-                let sounds = self.slots.slot_of(&id).is_some_and(|slot| {
-                    let voices = self.active.iter().chain(&self.tails);
-                    let mut playing = voices.filter(|a| a.go != go && a.paused_at.is_none());
-                    playing.any(|a| a.uses_slot(slot, self.now))
-                });
+                let sounds = self.sounds_beside(&id, go);
                 let stands = fading.iter().any(|f| {
                     f.paused_at.is_some() && f.bus.as_ref().is_some_and(|b| b.loaded && b.bus == id)
                 });
@@ -233,6 +228,26 @@ impl Runner {
                 (bus.id, bus.loaded) = (number, false);
             }
         }
+        for id in log.effect_busses() {
+            let sounds = self.sounds_beside(&id, go);
+            if let Some(bus) = self.show.bus(&id) {
+                let (steps, live) = (log.effects_of(&id), self.faders.effects_mut(&id));
+                live.replay(&bus.effects, &steps, sounds, self.now);
+            }
+        }
+        for chain in fading.iter_mut().flat_map(|f| &mut f.chains) {
+            chain.loaded = false;
+        }
+    }
+
+    /// Something plays on a bus already that is none of the load `go`: it must not click, while what the load starts is
+    /// at its level at once.
+    fn sounds_beside(&self, bus: &str, go: u64) -> bool {
+        self.slots.slot_of(bus).is_some_and(|slot| {
+            let voices = self.active.iter().chain(&self.tails);
+            let mut playing = voices.filter(|a| a.go != go && a.paused_at.is_none());
+            playing.any(|a| a.uses_slot(slot, self.now))
+        })
     }
 
     /// The saved level of a bus was set, if only to what it was: it takes the place of a live one.
@@ -244,7 +259,7 @@ impl Runner {
     pub fn follow_saved_effect(&mut self, bus: &str, effect: EffectId) {
         let effects = self.show.bus(bus).map_or(&[][..], |bus| &bus.effects);
         if let Some(effect) = effects.iter().find(|own| own.id == effect) {
-            self.faders.switch_effect(bus, effect, None);
+            self.faders.switch_effect(bus, effect, None, self.now);
         }
     }
 

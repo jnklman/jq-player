@@ -1,19 +1,21 @@
 //! The effects of running cues, and what rings on of them: a cue is over when what it plays is, whether or not the
 //! tail of its effects is still heard. What follows it starts then, as without effects, and its voice goes on as one of
 //! the runner's `tails`. Those obey stops, fades and pauses of their cue, volume, pan and reset cues, ducks and edits,
-//! but no question of what runs or takes its time counts them.
+//! but no question of what runs or takes its time counts them. And what effect cues do to the effects of cues and busses.
 
 use std::time::{Duration, Instant};
 
-use jq_engine::{Curve, EffectTarget, Held, VoiceId, gain_to_db};
-use jq_show::{CueId, Effect, Show};
+use jq_engine::{Curve, EffectPart, EffectTarget, Held, PARAM_SMOOTHING, VoiceId, gain_to_db};
+use jq_show::{CueId, Effect, EffectCue, EffectFade, Show, ValueFade};
 
-use super::Runner;
-use super::active::{Active, FadeLeft, Way};
+use super::active::{Active, ChainMove, ChainOf, FadeLeft, Way, find_voice};
 use super::ducks::ROOM_KEPT;
 use super::preview::Preview;
 use super::state::TailState;
+use super::targets::Hit;
+use super::{Runner, engine_shape, secs};
 use crate::ducks::Way as DuckWay;
+use crate::effects::live::{self, Fade, Part};
 use crate::effects::{self, Budget};
 use crate::meters::MeterOf;
 use crate::notice::{CueName, Notice};
@@ -23,7 +25,7 @@ impl Runner {
     /// `rings` the tail of its effects goes on.
     pub(super) fn end_source(&mut self, i: usize, rings: bool, now: Instant) {
         let mut a = self.active.remove(i);
-        let ended = a.end();
+        let ended = a.end(now);
         if rings {
             a.rings = true;
             let fed = a.ducked.feeds != 0;
@@ -94,6 +96,7 @@ impl Runner {
         let voices: Vec<VoiceId> = hit
             .map(|a| {
                 a.paused_at = pause.then_some(now);
+                a.stand_effects(now);
                 if let Some(left) = &mut a.fade_left {
                     left.hold(pause, now);
                 }
@@ -118,8 +121,9 @@ impl Runner {
             || (!self.is_paused(ids) && self.tails.iter().filter(hit).any(|a| a.paused_at.is_none()))
     }
 
-    /// Lets the running cues, and what rings on of others, have the effects the show gives them now. One that is
-    /// deleted keeps those it has. What there is no room for is sent by the next [`Runner::tick`].
+    /// Lets the running cues, and what rings on of others, have the effects the show gives them now, with what effect
+    /// cues made of them; a value that was edited is as the show has it. One that is deleted keeps those it has. What
+    /// there is no room for is sent by the next [`Runner::tick`].
     pub(super) fn sync_effects(&mut self) {
         // (What a fast-forward leaves gets them in `hand_over`.)
         if self.forward.is_some() {
@@ -128,14 +132,21 @@ impl Runner {
         let known = std::mem::take(&mut self.effects_behind);
         let mut failed = None;
         let mut waits = false;
-        let (budget, mut reverbs) = (self.reverb_budget(), self.reverbs_running());
+        let (budget, mut reverbs, now) = (self.reverb_budget(), self.reverbs_running(), self.now);
         let mut refused = Vec::new();
         for a in self.active.iter_mut().chain(&mut self.tails).filter(|a| !a.is_cut_off()) {
-            let Some(mut wanted) = effects::chain_of(&self.show, a.cue) else { continue };
-            let others = reverbs - effects::reverbs(&a.effects);
+            if let Some(cue) = self.show.cue(a.cue) {
+                let saved = cue.kind.effects().unwrap_or_default();
+                if a.chain != saved {
+                    a.chain = saved.to_vec();
+                    a.live_effects.drop_edited(saved);
+                }
+            }
+            let mut wanted = effects::params(&a.live_effects.over(&a.chain));
+            let others = reverbs - a.reverbs(now);
             let dry = budget.fit(&mut wanted, &a.effects, &a.dry, others);
             let newly_dry = dry.iter().any(|id| !a.dry.contains(id)).then_some((a.cue, a.voice));
-            if wanted == a.effects {
+            if wanted == a.effects && !a.live_effects.is_due() {
                 a.dry = dry;
                 refused.extend(newly_dry);
                 continue;
@@ -144,11 +155,12 @@ impl Runner {
                 waits = true;
                 break;
             }
-            match self.engine.set_effects(EffectTarget::Voice(a.voice), &wanted) {
+            let (target, engine) = (EffectTarget::Voice(a.voice), &mut self.engine);
+            match a.live_effects.tell(engine, target, wanted, &mut a.effects, now) {
                 Ok(()) => {
-                    reverbs = others + effects::reverbs(&wanted);
+                    a.dry = dry;
+                    reverbs = others + a.reverbs(now);
                     refused.extend(newly_dry);
-                    (a.effects, a.dry) = (wanted, dry);
                 }
                 Err(e) => failed = Some(e),
             }
@@ -215,6 +227,187 @@ impl Runner {
         self.end_gone_meters();
     }
 
+    /// An effect cue moves the effects of the voices `hit` has to its values over `duration`, with a short smoothing at
+    /// least; what one does not have is passed over. Returns how long that takes, and the chains it moves.
+    pub(super) fn apply_effects(
+        &mut self,
+        hit: &Hit,
+        cue: &EffectCue,
+        duration: Duration,
+    ) -> (Duration, Vec<ChainMove>) {
+        let (fade, now) = (self.effect_fade(cue, duration), self.clock());
+        let (mut chains, mut plays) = (Vec::new(), false);
+        for a in self.active.iter_mut().chain(&mut self.tails) {
+            if a.is_cut_off() || !hit.hits(a.cue, &a.busses) {
+                continue;
+            }
+            // (The engine does it at once on a paused voice.)
+            let fade = if a.paused_at.is_some() { Fade { time: Duration::ZERO, ..fade } } else { fade };
+            let mut moved = false;
+            for (effect, part, to) in steps_of(cue, &a.chain) {
+                if part == Part::On && to > 0.5 {
+                    // Tried anew if there was no room for it.
+                    a.dry.retain(|id| *id != effects::id_of(effect.id));
+                }
+                moved |= a.live_effects.start(effect, part, to, fade, now);
+            }
+            if moved {
+                plays |= a.paused_at.is_none() && !a.rings;
+                chains.push(ChainMove { of: ChainOf::Voice(a.voice), id: fade.id, loaded: false });
+            }
+        }
+        self.sync_effects();
+        (if plays { duration } else { Duration::ZERO }, chains)
+    }
+
+    /// The way an effect cue moves something, with a number of its own.
+    fn effect_fade(&mut self, cue: &EffectCue, duration: Duration) -> Fade {
+        self.last_effect_move += 1;
+        let curve = Curve::amplitude(engine_shape(&cue.curve.shape));
+        Fade { id: self.last_effect_move, time: duration.max(PARAM_SMOOTHING), curve }
+    }
+
+    /// Brings the effects of a voice back to its cue's own, for a reset cue; whether anything lay over them.
+    pub(super) fn reset_effects(&mut self, voices: &[VoiceId], duration: Duration) -> Vec<ChainMove> {
+        self.last_effect_move += 1;
+        let fade = Fade { id: self.last_effect_move, time: duration.max(PARAM_SMOOTHING), curve: Curve::S };
+        let now = self.clock();
+        let mut chains = Vec::new();
+        for &voice in voices {
+            let Some(a) = find_voice(&mut self.active, &mut self.tails, voice) else { continue };
+            let fade = if a.paused_at.is_some() { Fade { time: Duration::ZERO, ..fade } } else { fade };
+            let chain = std::mem::take(&mut a.chain);
+            if a.live_effects.back(&chain, fade, now) {
+                chains.push(ChainMove { of: ChainOf::Voice(voice), id: fade.id, loaded: false });
+            }
+            a.chain = chain;
+        }
+        if !chains.is_empty() {
+            self.sync_effects();
+        }
+        chains
+    }
+
+    /// An effect cue moves the effects of `bus` itself: returns how long it takes. None for a bus that is gone or has
+    /// none of these effects, so the chain goes on.
+    pub(super) fn fade_bus_effects(
+        &mut self,
+        id: CueId,
+        bus: &str,
+        cue: &EffectCue,
+        now: Instant,
+        go: u64,
+    ) -> Duration {
+        let duration = secs(cue.duration);
+        let fade = self.effect_fade(cue, duration);
+        let Some(saved) = self.show.bus(bus) else { return Duration::ZERO };
+        let clock = self.clock();
+        let mut moved = false;
+        for (effect, part, to) in steps_of(cue, &saved.effects) {
+            if self.faders.effects_mut(bus).start(effect, part, to, fade, clock) {
+                moved = true;
+                if self.forward.is_some() {
+                    self.bus_log.note_effect(bus, clock, live::Done::Moved(effect.id, part, to, fade));
+                }
+            }
+        }
+        if !moved {
+            return Duration::ZERO;
+        }
+        let chain = ChainMove { of: ChainOf::Bus(bus.to_owned()), id: fade.id, loaded: false };
+        self.fading_for(id, now, go, duration, Vec::new(), vec![chain]);
+        self.flush_busses();
+        duration
+    }
+
+    /// The effects moved by cues that are paused stand, the others go on; so do those of paused voices.
+    pub(super) fn hold_effects(&mut self) {
+        let now = self.clock();
+        let mut on_voices = false;
+        for f in &self.fading {
+            let held = f.paused_at.is_some();
+            for chain in f.chains.iter().filter(|chain| !chain.loaded) {
+                match &chain.of {
+                    ChainOf::Voice(voice) => {
+                        if let Some(a) = find_voice(&mut self.active, &mut self.tails, *voice) {
+                            on_voices |= a.live_effects.hold(chain.id, held, now);
+                        }
+                    }
+                    ChainOf::Bus(bus) => {
+                        let stands = |live: &live::LiveEffects| live.has(chain.id);
+                        if self.faders.effects(bus).is_some_and(stands)
+                            && self.faders.effects_mut(bus).hold(chain.id, held, now)
+                            && self.forward.is_some()
+                        {
+                            self.bus_log.note_effect(bus, now, live::Done::Held(chain.id, held));
+                        }
+                    }
+                }
+            }
+        }
+        self.active.iter_mut().chain(&mut self.tails).for_each(|a| a.stand_effects(now));
+        if on_voices {
+            self.sync_effects();
+        }
+        self.flush_busses();
+    }
+
+    /// Cues that moved effects were ended: these stay where they are.
+    pub(super) fn freeze_effects(&mut self, ended: &[ChainMove]) {
+        if ended.is_empty() {
+            return;
+        }
+        let (now, ask) = (self.clock(), self.forward.is_none());
+        for chain in ended {
+            match &chain.of {
+                ChainOf::Voice(voice) => {
+                    if let Some(a) = find_voice(&mut self.active, &mut self.tails, *voice) {
+                        a.live_effects.freeze(chain.id, ask, now);
+                    }
+                }
+                ChainOf::Bus(bus) if chain.loaded => {
+                    if let Some(held) = &mut self.held_effects {
+                        held.busses.end_effects(bus, chain.id);
+                    }
+                }
+                ChainOf::Bus(bus) => {
+                    if !self.faders.effects(bus).is_some_and(|live| live.has(chain.id)) {
+                        continue;
+                    }
+                    self.faders.effects_mut(bus).freeze(chain.id, ask, now);
+                    if !ask {
+                        self.bus_log.note_effect(bus, now, live::Done::Frozen(chain.id));
+                    }
+                }
+            }
+        }
+        self.sync_effects();
+        self.flush_busses();
+    }
+
+    /// The engine ended the move of a part of an effect at `value`.
+    pub(super) fn effect_frozen(
+        &mut self,
+        target: EffectTarget,
+        effect: jq_engine::EffectId,
+        part: EffectPart,
+        value: f32,
+    ) {
+        match target {
+            EffectTarget::Voice(voice) => {
+                if let Some(a) = find_voice(&mut self.active, &mut self.tails, voice) {
+                    a.live_effects.ended_at(effect, part, value);
+                    self.sync_effects();
+                }
+            }
+            EffectTarget::Bus(slot) => {
+                if let Some(bus) = self.slots.bus_in(slot) {
+                    self.faders.effects_mut(bus).ended_at(effect, part, value);
+                }
+            }
+        }
+    }
+
     pub(super) fn reverb_budget(&self) -> Budget {
         Budget { cost: self.engine.config().reverb_cost }
     }
@@ -222,7 +415,7 @@ impl Runner {
     /// The reverbs of all cues that are heard. (What is cut off has only its last moment.)
     pub(super) fn reverbs_running(&self) -> usize {
         let heard = self.active.iter().chain(&self.tails).filter(|a| !a.is_cut_off());
-        heard.map(|a| effects::reverbs(&a.effects)).sum()
+        heard.map(|a| a.reverbs(self.now)).sum()
     }
 
     /// Tells that `voice` of cue `id` plays without a reverb there was no room for, if so.
@@ -257,6 +450,17 @@ impl Runner {
         }
         states
     }
+}
+
+/// What an effect cue does in the chain `effects`: which effect goes where.
+fn steps_of<'a>(cue: &EffectCue, effects: &'a [Effect]) -> Vec<(&'a Effect, Part, f64)> {
+    let of = |fade: &EffectFade| {
+        let effect = fade.effect.find(effects)?;
+        let on = fade.on.map(|on| (effect, Part::On, f64::from(u8::from(on))));
+        let to = |step: &ValueFade| (effect, Part::Value(step.value), step.value.clamp(step.to));
+        Some(on.into_iter().chain(fade.values.iter().map(to)).collect::<Vec<_>>())
+    };
+    cue.fades.iter().filter_map(of).flatten().collect()
 }
 
 /// The effects of cue `id` as they are heard: those of the draft that is previewed, or the show's.

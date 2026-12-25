@@ -9,8 +9,8 @@ use jq_show::{
 };
 
 use super::active::{
-    Active, Move, SpeedSet, Timer, TimerKind, Way, cancel_follow, envelope_trim_db, find_voice, own_gain,
-    own_pan, own_volume,
+    Active, ChainMove, Move, SpeedSet, Timer, TimerKind, Way, cancel_follow, envelope_trim_db, find_voice,
+    own_gain, own_pan, own_volume,
 };
 use super::busses::{SendTold, send_step};
 use super::start::{GOTO_DEPTH, LOOP_CROSSFADE, StartFrom, level_gain};
@@ -132,6 +132,7 @@ impl Runner {
             self.release_held_ducks();
         }
         self.hold_busses();
+        self.hold_effects();
         for &v in &voices {
             self.send(|e| if pause { e.pause(v) } else { e.resume(v) });
         }
@@ -422,8 +423,8 @@ impl Runner {
                 || self.group_follows.iter().any(|f| inside.contains(&f.group))
                 // A fade ends with the voices it moves.
                 || self.fading.iter().any(|f| {
-                    let moved = |m: &Move| self.active.iter().any(|a| a.voice == m.voice && plays_on(a));
-                    inside.contains(&f.cue) && f.goes_on(&self.faders, moved)
+                    let plays = |voice| self.active.iter().find(|a| a.voice == voice && plays_on(a));
+                    inside.contains(&f.cue) && f.goes_on(&self.faders, plays)
                 });
             if !goes_on {
                 self.group_follows.retain(|f| f.group != group);
@@ -748,9 +749,9 @@ impl Runner {
     }
 
     /// Brings the level and pan of the hit cues, and what was moved of their
-    /// speed and sends, back to their cues' own over `d`; cues fading out to a stop are left alone. Returns the
-    /// voices it moves.
-    pub(super) fn apply_reset(&mut self, hit: &Hit, d: Duration) -> Vec<(VoiceId, Held)> {
+    /// speed, sends and effects, back to their cues' own over `d`; cues fading out to a stop are left alone. Returns the
+    /// voices it moves, and those whose effects it moves.
+    pub(super) fn apply_reset(&mut self, hit: &Hit, d: Duration) -> (Vec<(VoiceId, Held)>, Vec<ChainMove>) {
         self.warn_stopping(hit, FadingIgnores::Reset);
         let show = &self.show;
         /// Where a voice goes back to: gain, pan, rate and pitch if a rate
@@ -786,6 +787,8 @@ impl Runner {
             .collect();
         let d = d.max(PARAM_SMOOTHING);
         let c = self.smooth();
+        let voices: Vec<VoiceId> = targets.iter().map(|(voice, ..)| *voice).collect();
+        let chains = self.reset_effects(&voices, d);
         let mut moved = Vec::new();
         for (v, gain, pan, speed, sends) in targets {
             self.take_over(v, Held::Gain);
@@ -803,7 +806,7 @@ impl Runner {
                 moved.push((v, Held::Send(slot)));
             }
         }
-        moved
+        (moved, chains)
     }
 
     /// Jumps within the hit cues' voices; a playlist only relative, within

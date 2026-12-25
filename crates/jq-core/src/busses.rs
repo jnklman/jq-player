@@ -20,7 +20,7 @@ use jq_engine::{
 };
 use jq_show::{Bus, BusSend, SILENCE_DB, Show};
 
-use crate::effects;
+use crate::effects::{self, live::LiveEffects};
 use crate::faders::{Faders, Move};
 use crate::osc::same_name;
 use crate::runner::time_of;
@@ -211,20 +211,6 @@ impl Slot {
         Ok(())
     }
 
-    /// Gives this slot (`index`) these effects.
-    fn set_effects(
-        &mut self,
-        engine: &mut Controller,
-        index: usize,
-        effects: Vec<EffectParams>,
-    ) -> Result<(), EngineError> {
-        if self.effects != effects {
-            engine.set_effects(EffectTarget::Bus(index), &effects)?;
-            self.effects = effects;
-        }
-        Ok(())
-    }
-
     /// It has come to where its fade starts, which is to be sent.
     fn led_in(&self, now: Instant) -> bool {
         self.leads_in.is_some_and(|since| now.saturating_duration_since(since) >= PARAM_SMOOTHING)
@@ -399,7 +385,7 @@ impl Slots {
     pub(crate) fn sync(
         &mut self,
         show: &Show,
-        faders: &Faders,
+        faders: &mut Faders,
         settings: &LocalSettings,
         engine: &mut Controller,
         now: Instant,
@@ -424,7 +410,9 @@ impl Slots {
         // Nothing of the bus before rings where the next one plays.
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if matches!(slot.used, Use::Clearing | Use::Free) {
-                result = result.and(slot.set_effects(engine, i, Vec::new()));
+                let nothing = &mut LiveEffects::default();
+                let target = EffectTarget::Bus(i);
+                result = result.and(nothing.tell(engine, target, Vec::new(), &mut slot.effects, now));
             }
         }
         for (id, saved) in busses {
@@ -450,8 +438,14 @@ impl Slots {
                     Err(e) => result = result.and(Err(e)),
                 }
             }
-            let effects = show.bus(id).map_or_else(Vec::new, |bus| chain(bus, faders));
-            result = result.and(told.set_effects(engine, slot, effects));
+            let saved = show.bus(id).map_or(&[][..], |bus| &bus.effects);
+            let live = faders.effects_mut(id);
+            if fresh {
+                live.anew(now);
+            }
+            let wanted = effects::params(&live.over(saved));
+            let target = EffectTarget::Bus(slot);
+            result = result.and(live.tell(engine, target, wanted, &mut told.effects, now));
         }
         self.behind = result.is_err();
 
@@ -475,15 +469,6 @@ impl Slots {
         }
         result
     }
-}
-
-/// The effects of a bus as they are heard now.
-fn chain(bus: &Bus, faders: &Faders) -> Vec<EffectParams> {
-    let mut chain = effects::params(&bus.effects);
-    for (params, effect) in chain.iter_mut().zip(&bus.effects) {
-        params.on = !faders.is_effect_off(&bus.id, effect);
-    }
-    chain
 }
 
 /// `route` at the level it is heard at; the engine plays none louder than +24 dB.

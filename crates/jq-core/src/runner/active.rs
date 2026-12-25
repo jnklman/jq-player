@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use jq_engine::{
     AudioBuffer, EffectId, EffectParams, Held, LoopPass, LoopRegion, Sends, VoiceId, db_to_gain,
 };
-use jq_show::{BusSend, CueId, CueKind, FollowWhen, Repeat, SILENCE_DB, Show, Speed};
+use jq_show::{BusSend, CueId, CueKind, Effect, FollowWhen, Repeat, SILENCE_DB, Show, Speed};
 
 use super::playlist::item_offset_pan;
 use super::start::StartFrom;
@@ -13,6 +13,7 @@ use super::state::ItemState;
 use super::{MAX_SECS, secs};
 use crate::busses::LiveSend;
 use crate::ducks::Ducked;
+use crate::effects::{self, live::LiveEffects};
 use crate::faders::Faders;
 
 pub(super) struct Fading {
@@ -25,18 +26,44 @@ pub(super) struct Fading {
     pub(super) moves: Vec<Move>,
     /// What a cue that fades a bus moves (it has no `moves`).
     pub(super) bus: Option<BusMove>,
+    /// The chains in which an effect or reset cue moves effects.
+    pub(super) chains: Vec<ChainMove>,
     /// The GO it belongs to.
     pub(super) go: u64,
 }
 
 impl Fading {
-    /// It still has something to move. A cue that waits has nothing, and runs its time.
-    pub(super) fn goes_on(&self, faders: &Faders, moved: impl Fn(&Move) -> bool) -> bool {
+    /// It still has something to move. A cue that waits has nothing, and runs its time. `voice` gives those that count.
+    pub(super) fn goes_on<'a>(&self, faders: &Faders, voice: impl Fn(VoiceId) -> Option<&'a Active>) -> bool {
+        let moves = |chain: &ChainMove| match &chain.of {
+            ChainOf::Voice(id) => voice(*id).is_some_and(|a| a.live_effects.has(chain.id)),
+            ChainOf::Bus(bus) => chain.loaded || faders.effects(bus).is_some_and(|live| live.has(chain.id)),
+        };
         match &self.bus {
             Some(bus) => !bus.is_over(faders),
-            None => self.moves.is_empty() || self.moves.iter().any(|m| !m.over && moved(m)),
+            None => {
+                (self.moves.is_empty() && self.chains.is_empty())
+                    || self.moves.iter().any(|m| !m.over && voice(m.voice).is_some())
+                    || self.chains.iter().any(moves)
+            }
         }
     }
+}
+
+/// Effects of one chain moved by a running cue.
+#[derive(Clone, Debug)]
+pub(super) struct ChainMove {
+    pub(super) of: ChainOf,
+    /// The number of the move (see [`crate::effects::live::LiveEffects`]).
+    pub(super) id: u64,
+    /// As [`BusMove::loaded`].
+    pub(super) loaded: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum ChainOf {
+    Voice(VoiceId),
+    Bus(String),
 }
 
 /// The fader of a bus moved by a running cue.
@@ -198,7 +225,11 @@ pub(super) struct Active {
     pub(super) excluded: bool,
     /// What the engine was told of how others duck it, and it them.
     pub(super) ducked: Ducked,
-    /// Its chain of effects as the engine was told (see [`super::Runner::sync_effects`]).
+    /// Its chain of effects as the cue has it now, or had it last if it is deleted.
+    pub(super) chain: Vec<Effect>,
+    /// What effect cues made of it; the next playlist item starts there.
+    pub(super) live_effects: LiveEffects,
+    /// Both together as the engine was told (see [`super::Runner::sync_effects`]).
     pub(super) effects: Vec<EffectParams>,
     /// The reverbs in it (the engine's ids) that are off as there was no room for them (see [`crate::effects::Budget`]).
     pub(super) dry: Vec<EffectId>,
@@ -266,6 +297,24 @@ pub(super) struct LiveVoice {
 }
 
 impl Active {
+    /// The reverbs of its chain that run, also one that is still fading out.
+    pub(super) fn reverbs(&self, now: Instant) -> usize {
+        let fades = |effect: &&EffectParams| {
+            !effect.on && effects::has_reverb(effect) && self.live_effects.fades_off(effect.id, now)
+        };
+        effects::reverbs(&self.effects) + self.effects.iter().filter(fades).count()
+    }
+
+    /// It plays without this effect, as there was no room for it.
+    pub(super) fn lacks(&self, effect: jq_show::EffectId) -> bool {
+        self.dry.contains(&effects::id_of(effect))
+    }
+
+    /// Lets what moves of its effects stand while it is paused.
+    pub(super) fn stand_effects(&mut self, now: Instant) {
+        self.live_effects.stand(self.paused_at.is_some(), now);
+    }
+
     /// The input (its id) that is to be heard with this voice.
     pub(super) fn input(&self) -> Option<&str> {
         self.live.as_ref().filter(|live| !live.lost).map(|live| live.input.as_str())
@@ -334,9 +383,9 @@ impl Active {
     }
 
     /// What it plays is over: gives what is to be done then, which is left out of it.
-    pub(super) fn end(&mut self) -> Ended {
+    pub(super) fn end(&mut self, now: Instant) -> Ended {
         let step = self.item.filter(|_| self.continues).map(|item| item.step + 1);
-        let next = step.map(|step| (step, self.carry()));
+        let next = step.map(|step| (step, self.carry(now)));
         (self.continues, self.continued) = (false, false);
         Ended {
             cue: self.cue,
@@ -436,13 +485,21 @@ pub(super) struct Carry {
     pub(super) speed: SpeedSet,
     /// Rate steps away from the item's own rate (see [`Active::rate_offset`]).
     pub(super) rate_by: Option<f64>,
+    pub(super) kept: Kept,
+}
+
+/// What cues made of a voice's sends and effects, for the next playlist item.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Kept {
     /// See [`Active::live_sends`].
     pub(super) sends: Vec<LiveSend>,
+    /// See [`Active::live_effects`].
+    pub(super) effects: LiveEffects,
 }
 
 impl Active {
     /// What the next item of its playlist takes over.
-    pub(super) fn carry(&self) -> Carry {
+    pub(super) fn carry(&self, now: Instant) -> Carry {
         let (pan, pan_by) = match self.pan_set {
             Some(pan) if self.pan_offset => (None, Some(pan - self.pan)),
             pan => (pan, None),
@@ -452,8 +509,8 @@ impl Active {
             rate => (rate, None),
         };
         let speed = SpeedSet { rate, ..self.speed_set };
-        let sends = self.live_sends.clone();
-        Carry { level: self.level, pan, pan_by, speed, rate_by, sends }
+        let kept = Kept { sends: self.live_sends.clone(), effects: self.live_effects.carried(now) };
+        Carry { level: self.level, pan, pan_by, speed, rate_by, kept }
     }
 }
 

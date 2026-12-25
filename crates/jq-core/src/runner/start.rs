@@ -17,8 +17,8 @@ use jq_show::{
 
 use super::action::Action;
 use super::active::{
-    Active, Carry, Ended, Fading, GroupFollow, LiveVoice, Move, Next, OnExit, SpeedSet, Timer, TimerKind,
-    at_end, cancel_follow, near_end,
+    Active, Carry, ChainMove, Ended, Fading, GroupFollow, Kept, LiveVoice, Move, Next, OnExit, SpeedSet,
+    Timer, TimerKind, at_end, cancel_follow, near_end,
 };
 use super::standby::ready_at;
 use super::state::gap_busses;
@@ -426,7 +426,8 @@ impl Runner {
             }
             CueKind::Sound(s) => {
                 let (name, speed) = (CueName::of(&cue), SpeedSet::default());
-                let started = self.start_sound(id, s, &name, None, speed, &[], go, lead, from, None);
+                let started =
+                    self.start_sound(id, s, &name, None, speed, &Kept::default(), go, lead, from, None);
                 ended = !self.voice_started(&cue, started.map(|()| true), end_next, near_end);
             }
             CueKind::Live(live) => {
@@ -437,7 +438,10 @@ impl Runner {
                 let duration = self.fade_bus(id, bus, f, now, go);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
-            // (Nothing is faded yet by an effect cue, which is over at once.)
+            CueKind::Effect(f) if let Some(bus) = f.fades_bus() => {
+                let duration = self.fade_bus_effects(id, bus, f, now, go);
+                self.follow_at_end(id, now, duration, end_next, near_end, go);
+            }
             CueKind::Volume(_)
             | CueKind::Pan(_)
             | CueKind::Rate(_)
@@ -510,7 +514,7 @@ impl Runner {
                 if duration.is_zero() {
                     ended = true;
                 } else {
-                    self.fading_for(id, now, go, duration, Vec::new());
+                    self.fading_for(id, now, go, duration, Vec::new(), Vec::new());
                     self.follow_at_end(id, now, duration, end_next, near_end, go);
                 }
             }
@@ -557,14 +561,20 @@ impl Runner {
         self.notices.push(Notice::CueFailed { cue: CueName::of(cue), item: None, error });
     }
 
-    /// What control cue `cue` does to the cues that run: fades, pan, rate and reset, stop, pause and jump (what starts
+    /// What control cue `cue` does to the cues that run: fades, pan, rate, effects and reset, stop, pause and jump (what starts
     /// something, leaves a loop or moves the fader of a bus is not done here). It was started `late` ago and does it
     /// as far as it would have come by now. Returns how long it still takes.
     pub(super) fn act_on_running(&mut self, cue: &Cue, now: Instant, go: u64, late: Duration) -> Duration {
         let Some(targets) = cue.kind.targets() else { return Duration::ZERO };
         let (id, hit) = (cue.id, self.hit(cue.id, targets));
         let left = |duration: f64| secs(duration).saturating_sub(late);
+        let mut chains = Vec::new();
         let (duration, moves) = match &cue.kind {
+            CueKind::Effect(f) => {
+                let (duration, moved) = self.apply_effects(&hit, f, left(f.duration));
+                chains = moved;
+                (duration, Vec::new())
+            }
             CueKind::Volume(f) => self.apply_volume(&hit, f, Some(id), now, late),
             CueKind::Pan(p) => {
                 let duration = left(p.duration);
@@ -578,7 +588,9 @@ impl Runner {
             }
             CueKind::Reset(r) => {
                 let duration = left(r.duration);
-                (duration, self.apply_reset(&hit, duration))
+                let (moves, moved) = self.apply_reset(&hit, duration);
+                chains = moved;
+                (duration, moves)
             }
             CueKind::StartStop(_) => {
                 self.stop_hit(&hit, Some(id));
@@ -600,12 +612,12 @@ impl Runner {
             }
             _ => return Duration::ZERO,
         };
-        // (A volume cue has seen to it itself.)
+        // (Volume and effect cues have seen to it themselves.)
         let duration = match &cue.kind {
-            CueKind::Volume(_) => duration,
+            CueKind::Volume(_) | CueKind::Effect(_) => duration,
             _ => self.moving(&moves, duration),
         };
-        self.fading_for(id, now, go, duration, moves);
+        self.fading_for(id, now, go, duration, moves, chains);
         duration
     }
 
@@ -618,8 +630,8 @@ impl Runner {
         if playing { duration } else { Duration::ZERO }
     }
 
-    /// Shows a cue with a duration (volume, pan, rate, reset, wait) as
-    /// running for it; a pause holds the moves of `voices`.
+    /// Shows a cue with a duration (volume, pan, rate, effects, reset, wait) as
+    /// running for it; a pause holds the moves of `voices` and `chains`.
     pub(super) fn fading_for(
         &mut self,
         cue: CueId,
@@ -627,10 +639,20 @@ impl Runner {
         go: u64,
         duration: Duration,
         voices: Vec<(VoiceId, Held)>,
+        chains: Vec<ChainMove>,
     ) {
         if !duration.is_zero() {
             let moves = voices.into_iter().map(|(voice, ramp)| Move { voice, ramp, over: false }).collect();
-            self.fading.push(Fading { cue, started: now, duration, paused_at: None, moves, bus: None, go });
+            self.fading.push(Fading {
+                cue,
+                started: now,
+                duration,
+                paused_at: None,
+                moves,
+                bus: None,
+                chains,
+                go,
+            });
         }
     }
 
@@ -772,8 +794,8 @@ impl Runner {
 
     /// Plays a sound cue (or playlist item) as part of GO `go`, at `volume`
     /// and with `speed_set` (a rate cue's, for the next playlist item)
-    /// instead of its own if given, with `live_sends` (a volume cue's, also
-    /// for that) in place of those of its sends that are still the same, from `from` (seconds in cue time, within
+    /// instead of its own if given, with `kept` (what cues made of sends and effects, also
+    /// for that) in place of those of its own that are still the same, from `from` (seconds in cue time, within
     /// start–end) instead of its start; the engine reports when `near_end`
     /// seconds (real time) are left.
     #[allow(clippy::too_many_arguments)]
@@ -784,7 +806,7 @@ impl Runner {
         name: &CueName,
         volume: Option<f64>,
         speed_set: SpeedSet,
-        live_sends: &[LiveSend],
+        kept: &Kept,
         go: u64,
         near_end: Option<f64>,
         from: Option<StartFrom>,
@@ -804,7 +826,7 @@ impl Runner {
             self.notices.push(Notice::NotPreloaded { cue: name.clone() });
         }
 
-        self.start_voice(id, s, buffer, path, volume, speed_set, live_sends, go, near_end, from, paused)
+        self.start_voice(id, s, buffer, path, volume, speed_set, kept, go, near_end, from, paused)
     }
 
     /// Plays a live cue as part of GO `go`, at once, whatever its input does: a voice on a slot nothing comes from is
@@ -826,7 +848,7 @@ impl Runner {
         let buffer = AudioBuffer::live(self.engine.config().sample_rate, slot, AudioBuffer::ENDLESS);
         let (s, buffer) = (inputs::as_sound(live), Arc::new(buffer));
         let (speed, path) = (SpeedSet::default(), PathBuf::new());
-        self.start_voice(id, &s, buffer, path, None, speed, &[], go, near_end, from, None)?;
+        self.start_voice(id, &s, buffer, path, None, speed, &Kept::default(), go, near_end, from, None)?;
         if let Some(a) = self.active.last_mut() {
             a.live = Some(LiveVoice { input: live.input.clone(), lost: slot == inputs::NO_SLOT });
         }
@@ -844,7 +866,7 @@ impl Runner {
         path: PathBuf,
         volume: Option<f64>,
         speed_set: SpeedSet,
-        live_sends: &[LiveSend],
+        kept: &Kept,
         go: u64,
         near_end: Option<f64>,
         from: Option<StartFrom>,
@@ -888,7 +910,7 @@ impl Runner {
         p.loop_crossfade_frames = self.engine.frames(LOOP_CROSSFADE);
         let busses = self.show.heard_sends(&s.busses);
         let live_sends: Vec<LiveSend> =
-            live_sends.iter().filter(|live| busses.contains(&live.own)).cloned().collect();
+            kept.sends.iter().filter(|live| busses.contains(&live.own)).cloned().collect();
         let sends = self.slots.sends(&self.show, &busses, &live_sends);
         p.out = VoiceOut::Busses(sends);
         p.notify_before_end = near_end.map(frames);
@@ -901,7 +923,9 @@ impl Runner {
         // Ducked from its first frame on by what runs already.
         let ducked = self.ducks.wanted(id, go, &busses, Ducked::default());
         (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
-        p.effects = effects::params(&s.effects);
+        let mut live_effects = kept.effects.clone();
+        live_effects.keep_unedited(&s.effects);
+        p.effects = effects::params(&live_effects.over(&s.effects));
         // (What a fast-forward leaves is asked in `hand_over`.)
         let dry = match self.forward {
             Some(_) => Vec::new(),
@@ -976,10 +1000,15 @@ impl Runner {
             paused_at: paused,
             excluded: false,
             ducked,
+            chain: s.effects.clone(),
+            live_effects,
             effects,
             dry,
             rings: false,
         });
+        if self.active.last().is_some_and(|a| a.live_effects.is_due()) {
+            self.sync_effects();
+        }
         self.tell_dry_reverbs(id, voice);
         Ok(())
     }

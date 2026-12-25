@@ -9,7 +9,7 @@ use jq_engine::{AudioBuffer, Controller, Curve, Held, VoiceId};
 use jq_i18n::Detail;
 use jq_show::{CueId, CueKind, OthersAction, StartStopAction, StopwatchAction};
 
-use super::active::{Active, Fading, GroupFollow, Timer, TimerKind, Way};
+use super::active::{Active, ChainOf, Fading, GroupFollow, Timer, TimerKind, Way};
 use super::standby::ready_at;
 use super::start::START_WAIT;
 use super::{Runner, frames_of, secs, time_of};
@@ -86,6 +86,7 @@ impl Aside {
             if let Some(left) = &mut a.fade_left {
                 left.since = left.since.map(|at| at + by);
             }
+            a.live_effects.shift(by);
             for way in &mut a.send_ways {
                 match &mut way.way {
                     Way::Moves(left) => left.since = left.since.map(|at| at + by),
@@ -296,12 +297,15 @@ impl Runner {
         let virtual_engine = self.forward.take().expect("set above");
         let mut fired = std::mem::take(&mut self.fired);
         let mut busses = std::mem::take(&mut self.bus_log);
-        busses.end = virtual_engine.clock();
+        busses.finish(virtual_engine.clock(), until);
         let mut played = Aside::take(self);
         for f in &mut played.fading {
             if let Some(bus) = &mut f.bus {
                 bus.id = bus.id.filter(|id| played.faders.get(&bus.bus).last.id == *id);
                 bus.loaded = true;
+            }
+            for chain in &mut f.chains {
+                chain.loaded = matches!(chain.of, ChainOf::Bus(_));
             }
         }
         if let Some((by, mark, passes)) = skip.skipped {
@@ -350,6 +354,7 @@ impl Runner {
         if start {
             // A cue on the way may have paused one that fades a bus.
             self.hold_busses();
+            self.hold_effects();
             for (watch, action, at) in watches {
                 self.stopwatch(&watch, action, at);
             }
@@ -388,6 +393,9 @@ impl Runner {
             let loading = !ready_at(&p.buffer, p.start);
             let (frame, paused) = (p.start, p.paused);
             let of = played.active.iter().find(|a| a.voice == h.id);
+            if let Some(a) = of {
+                p.effects = effects::params(&a.live_effects.over(&a.chain));
+            }
             let ducked =
                 of.map_or(Ducked::default(), |a| self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked));
             (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
@@ -425,6 +433,7 @@ impl Runner {
             if let Some(a) = played.active.iter_mut().find(|a| a.voice == h.id) {
                 (a.voice, a.frame, a.loading, a.pass, a.frame_at) = (voice, frame, loading, h.pass, None);
                 (a.ducked, a.effects, a.dry) = (ducked, effects, dry);
+                a.live_effects.anew(self.now);
             }
             voices.insert(h.id, voice);
         }
@@ -436,8 +445,17 @@ impl Runner {
                     m.voice = *v;
                 }
             }
+            for chain in &mut f.chains {
+                if let ChainOf::Voice(voice) = &mut chain.of
+                    && let Some(v) = voices.get(voice)
+                {
+                    *voice = *v;
+                }
+            }
         }
         played.join(self);
+        // Part-way where they move.
+        self.sync_effects();
         for (id, voice) in started {
             self.tell_dry_reverbs(id, voice);
             self.tell_unheard(id);
@@ -493,7 +511,7 @@ impl Runner {
     }
 
     /// A start at a time: what the cues a fast-forward fired (`fired`, with when) do to the cues that ran already
-    /// (fading out the others; volume, pan, rate and reset cues, stops, pauses, jumps and loop exits on them), done to
+    /// (fading out the others; volume, pan, rate, effect and reset cues, stops, pauses, jumps and loop exits on them), done to
     /// these now as far as it would have come by now: a fade over by now is done at once, one part-way takes the rest
     /// of its time. As part of the GO `go`; the chains of the cues on the way are the fast-forward's, as are the ducks,
     /// of which [`Runner::hand_over`] brings those that last.
@@ -511,6 +529,7 @@ impl Runner {
             match &cue.kind {
                 // See `play_bus_log`.
                 CueKind::Volume(f) if f.fades_bus().is_some() => {}
+                CueKind::Effect(f) if f.fades_bus().is_some() => {}
                 // The fast-forward has started them.
                 CueKind::StartStop(c) if c.action == StartStopAction::Start => {}
                 CueKind::ExitLoop(d) => {
