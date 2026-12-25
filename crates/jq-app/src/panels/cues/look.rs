@@ -10,7 +10,7 @@ use super::status::{
     row_running,
 };
 use crate::assets::Icon;
-use crate::cue::{cue_label, linked_cues, second_trigger_label, vamp_spans};
+use crate::cue::{EffectsMark, cue_label, effects_mark, linked_cues, second_trigger_label, vamp_spans};
 use crate::cue::{type_color, type_label};
 use crate::format::midi_trigger;
 use crate::i18n::t;
@@ -157,6 +157,7 @@ pub enum Background {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Badge {
     Icon(Icon, String),
+    Effects(EffectsMark),
     /// Repeat: "×3" or the passes so far.
     Repeat(String),
     Warning(String),
@@ -339,6 +340,7 @@ impl CueLook {
             let names: Vec<String> = linked_cues(cue, &all).into_iter().map(cue_label).collect();
             badges.push(Badge::Icon(Icon::LinkSimple, t!("cuerow.linked_with", cues = names.join(", "))));
         }
+        badges.extend(effects_mark(cue).map(Badge::Effects));
         if cue.second_trigger != jq_show::SecondTrigger::Ignore {
             let action = second_trigger_label(&cue.second_trigger);
             badges.push(Badge::Icon(Icon::Repeat, t!("cuerow.second_trigger", action = action)));
@@ -495,6 +497,25 @@ mod tests {
         let looks = [0, 1, 2].map(|i| CueLook::of(i, &now));
         assert_eq!(looks.each_ref().map(|look| look.done), [true, false, false]);
         assert_eq!(looks.each_ref().map(|look| look.queued), [false, true, false]);
+    }
+
+    /// Struck through only while every effect is off; the tip says which are.
+    #[test]
+    fn a_cue_with_effects_is_marked() {
+        use jq_show::{Effect, EffectKind, EffectType};
+        let effect = |kind, off| Effect { off, ..Effect::new(EffectKind::new(kind, false)) };
+        let mark = |effects: Vec<Effect>| {
+            let sound = jq_show::LiveCue { effects, ..jq_show::LiveCue::new("mic") };
+            effects_mark(&Cue::new(CueKind::Live(sound)))
+        };
+        assert_eq!(mark(Vec::new()), None);
+        let on = mark(vec![effect(EffectType::Eq, false), effect(EffectType::Reverb, false)]).unwrap();
+        assert_eq!((on.on, on.tip), (true, t!("cuerow.effects", effects = "EQ · Reverb")));
+        let half = mark(vec![effect(EffectType::Eq, true), effect(EffectType::Reverb, false)]).unwrap();
+        assert!(half.on && half.tip.contains(&t!("cuerow.effects_off", effects = "EQ")));
+        let off = mark(vec![effect(EffectType::Eq, true)]).unwrap();
+        assert_eq!((off.on, off.tip), (false, t!("cuerow.effects_off", effects = "EQ")));
+        assert_eq!(effects_mark(&Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 }))), None);
     }
 
     /// An open group's cues follow it, one deeper; the last ends it; chains run only between cues of one list.

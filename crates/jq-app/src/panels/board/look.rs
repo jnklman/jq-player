@@ -7,7 +7,7 @@ use jq_show::{BoardAction, BoardButton, ButtonAction, ButtonContent, CueId};
 
 use crate::assets::Icon;
 use crate::board::action_name;
-use crate::cue::type_title;
+use crate::cue::{EffectsMark, effects_mark, type_title};
 use crate::format;
 use crate::i18n::t;
 use crate::keys::key_text;
@@ -47,6 +47,8 @@ pub struct ButtonLook {
     pub color: Option<String>,
     /// What tells it from one with a cue of its own.
     pub mark: Option<Icon>,
+    /// Its cue has effects.
+    pub effects: Option<EffectsMark>,
     pub hotkey: Option<String>,
     /// The line under the title: the time left while it plays, else what it is set to.
     pub status: String,
@@ -114,6 +116,7 @@ impl ButtonLook {
             title: if title.is_empty() { type_title(&cue.kind) } else { title },
             color: own_color.or_else(|| cue.color.clone()),
             mark,
+            effects: effects_mark(cue),
             hotkey,
             status: text,
             info: status.info,
@@ -262,6 +265,11 @@ pub fn content(look: &ButtonLook, face: &Face, scale: Scale, play: bool, grip: b
             (!look.warnings.is_empty() || look.bad)
                 .then(|| mark(Icon::WarningFill, rgb(color::STOP_SOFT).into())),
         )
+        // The time left needs the room while it plays.
+        .children(look.effects.as_ref().filter(|_| look.doing == Doing::Nothing).map(|effects| {
+            let off = |this: Div| this.text_color(alpha(color::FG, 0.5)).line_through();
+            div().flex_none().when(!effects.on, off).child(t!("mixer.fx"))
+        }))
         .child(div().min_w_0().truncate().child(look.status.clone()));
     let key = look.hotkey.clone().filter(|_| !play).map(|key| {
         div()
@@ -399,6 +407,24 @@ mod tests {
         show.cues.clear();
         let gone = look(&show, false);
         assert_eq!((gone.bad, gone.title), (true, t!("board.cue_deleted")));
+    }
+
+    #[test]
+    fn a_button_marks_the_effects_of_its_cue() {
+        use jq_show::{Effect, EffectKind, EffectType};
+        let mut show = board();
+        let ButtonContent::Cue(cue) = &mut show.soundboard[0].buttons[0].content else { panic!("a cue") };
+        let mut reverb = Effect::new(EffectKind::new(EffectType::Reverb, false));
+        *cue.kind.effects_mut().unwrap() = vec![reverb.clone()];
+        let look = |show: &jq_show::Show| {
+            ButtonLook::of(&show.soundboard[0].buttons[0], &model(show.clone()), &RunState::default())
+        };
+        assert!(look(&show).effects.is_some_and(|mark| mark.on));
+        reverb.off = true;
+        let ButtonContent::Cue(cue) = &mut show.soundboard[0].buttons[0].content else { panic!("a cue") };
+        *cue.kind.effects_mut().unwrap() = vec![reverb];
+        assert!(look(&show).effects.is_some_and(|mark| !mark.on));
+        assert_eq!(look(&board()).effects, None);
     }
 
     #[test]

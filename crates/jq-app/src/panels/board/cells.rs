@@ -90,13 +90,15 @@ impl Soundboard {
             .children(look::content(look, &face, scale, selected, editing));
         // Beside the button, which clips what is in it.
         let focused = ring.then(|| focus_outline(radius::LG, 1.0));
-        // What its warning sign stands for.
+        // What its warning sign stands for, and its "FX" (not in the show, where a pointer rests on a button to press it).
+        let mut told = look.warnings.clone();
+        told.extend(look.effects.as_ref().filter(|_| editing).map(|effects| effects.tip.clone()));
         let wrap = div()
             .id(("board-cell", index))
             .relative()
             .size_full()
             .when(dragged, |this| this.rounded(radius::LG).bg(alpha(color::PRIMARY, 0.1)))
-            .when(!look.warnings.is_empty(), |this| this.with_tip(Tip::new(look.warnings.join("\n"))));
+            .when(!told.is_empty(), |this| this.with_tip(Tip::new(told.join("\n"))));
         if !editing {
             let store = self.store.clone();
             let element = element

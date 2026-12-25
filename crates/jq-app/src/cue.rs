@@ -2,10 +2,13 @@
 //! the type's colour, the chain arrows' labels, rate and transposition.
 
 use jq_core::CueName;
-use jq_show::{Cue, CueKind, FollowKind, FollowWhen, OthersAction, SecondTrigger, Speed, StartStopAction};
+use jq_show::{
+    Cue, CueKind, Effect, FollowKind, FollowWhen, OthersAction, SecondTrigger, Speed, StartStopAction,
+};
 
+use crate::effects::chain::chain_text;
 use crate::format::number;
-use crate::i18n::t;
+use crate::i18n::{t, translate};
 use crate::model::{CueInfo, Pass};
 use crate::theme::color;
 
@@ -137,6 +140,27 @@ pub fn second_trigger_label(trigger: &SecondTrigger) -> String {
         SecondTrigger::ExitLoop { .. } => t!("second_trigger.exit_loop"),
         SecondTrigger::NextItem => t!("second_trigger.next_item"),
     }
+}
+
+/// The "FX" that marks a cue with effects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectsMark {
+    /// At least one of them is on; else the mark is struck through.
+    pub on: bool,
+    /// Which effects they are.
+    pub tip: String,
+}
+
+/// The mark of a cue with effects, as they are saved.
+pub fn effects_mark(cue: &Cue) -> Option<EffectsMark> {
+    let effects = cue.kind.effects().filter(|effects| !effects.is_empty())?;
+    let (on, off): (Vec<Effect>, Vec<Effect>) = effects.iter().cloned().partition(|effect| !effect.off);
+    let told = |key: &str, chain: &[Effect]| {
+        (!chain.is_empty()).then(|| translate(key, &[("effects", &chain_text(chain))]))
+    };
+    let lines = [told("cuerow.effects", &on), told("cuerow.effects_off", &off)];
+    let tip = lines.into_iter().flatten().collect::<Vec<_>>().join("\n");
+    Some(EffectsMark { on: !on.is_empty(), tip })
 }
 
 /// A vamp region as a fraction of the played range: `(left, width)`.

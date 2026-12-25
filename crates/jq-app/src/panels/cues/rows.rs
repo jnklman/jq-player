@@ -222,6 +222,16 @@ fn badge(i: usize, badge: &Badge) -> AnyElement {
             .child(icon(*glyph, px(14.0)))
             .with_tip(Tip::new(tip.clone()))
             .into_any_element(),
+        Badge::Effects(mark) => div()
+            .id(id)
+            .flex_none()
+            .text(text::XS)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(if mark.on { color::FG_2 } else { color::DIM }))
+            .when(!mark.on, |this| this.line_through())
+            .child(t!("mixer.fx"))
+            .with_tip(Tip::new(mark.tip.clone()))
+            .into_any_element(),
         Badge::Warning(tip) => div()
             .id(id)
             .flex()
