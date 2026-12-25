@@ -153,7 +153,7 @@ pub struct Started {
     /// How the last new show was created, for a new one before any show is open.
     pub new_show: NewShowOptions,
     /// The remote devices' rendered previews, deleted when the program ends.
-    pub previews: Arc<remote::render::Previews>,
+    pub previews: Arc<remote::Previews>,
 }
 
 /// Starts the show thread like the app's setup does, and opens the show given on the command line (`cli`) or the last
@@ -172,9 +172,8 @@ pub fn start(cli: Option<PathBuf>) -> Started {
     // What a crash left behind and peaks of files long gone; off the start's path.
     let cleaning = peaks.clone();
     let _ = std::thread::Builder::new().name("jq-peaks-clean".into()).spawn(move || cleaning.clean_up());
-    let previews = Arc::new(remote::render::Previews::new(
-        cache.unwrap_or_else(std::env::temp_dir).join(remote::PREVIEWS_DIR),
-    ));
+    let previews =
+        Arc::new(remote::Previews::new(cache.unwrap_or_else(std::env::temp_dir).join(remote::PREVIEWS_DIR)));
     let (writer, writes) = Writer::spawn();
     let hub = Hub::default();
     let (mailbox, wake, wake_meters) = Mailbox::new();
@@ -195,46 +194,20 @@ pub fn start(cli: Option<PathBuf>) -> Started {
     };
     // The devices let in, kept in the config folder; changes go to the UI.
     let registry = {
-        let file = config.as_deref().unwrap_or(std::path::Path::new(".")).join(remote::CLIENTS_FILE);
-        let stored = remote::clients::load(&file);
-        let changed = {
-            let mailbox = mailbox.clone();
-            move |status: &remote::RemoteStatus| {
-                let status = status.clone();
-                mailbox.put(|inbox| inbox.remote = Some(status));
-            }
+        let mailbox = mailbox.clone();
+        let changed = move |status: &remote::RemoteStatus| {
+            let status = status.clone();
+            mailbox.put(|inbox| inbox.remote = Some(status));
         };
-        let store = {
-            let writer = writer.clone();
-            move |clients: Vec<remote::clients::StoredClient>| {
-                let path = file.clone();
-                writer.submit(Some(jq_backend::writer::Key::new(path.clone(), "remote")), move || {
-                    remote::clients::save(&path, &clients)
-                        .map_err(|e| Notice::RemoteClientsNotSaved { error: e.into() })
-                });
-            }
-        };
-        let joined = {
-            let notify = notify.clone();
-            move |name: &str| notify(Notice::RemoteJoinRequest { name: name.to_owned() })
-        };
-        remote::Registry::new(stored, changed, store, joined)
+        let folder = config.as_deref().unwrap_or(std::path::Path::new("."));
+        remote::Registry::kept_in(folder, &writer, changed, notify.clone())
     };
     let remote = {
         let hub = hub.clone();
         let registry = registry.clone();
         let previews = previews.clone();
         move |backend| {
-            let shared = remote::server::Shared {
-                backend,
-                hub,
-                registry,
-                assets: Arc::new(web_asset),
-                instance: jq_backend::random::random_hex(8),
-                language: Arc::new(language::current),
-                previews,
-                limits: remote::connections::Limits::default(),
-            };
+            let shared = remote::Shared::new(backend, hub, registry, Arc::new(web_asset), previews);
             remote::Remote::new(shared, notify)
         }
     };
@@ -292,9 +265,9 @@ struct WebDist;
 
 /// A file of the web remote's page (`index.html`, `assets/…`): in a development build from the Vite dev server
 /// first, which has the current page; else from the built page.
-fn web_asset(path: &str) -> Option<remote::server::Asset> {
+fn web_asset(path: &str) -> Option<remote::Asset> {
     #[cfg(debug_assertions)]
-    if let Some(asset) = remote::server::dev_server_asset(path) {
+    if let Some(asset) = remote::dev_server_asset(path) {
         return Some(asset);
     }
     // Only files inside the folder.
@@ -302,7 +275,7 @@ fn web_asset(path: &str) -> Option<remote::server::Asset> {
         return None;
     }
     let file = WebDist::get(path)?;
-    Some(remote::server::Asset { bytes: file.data.into_owned(), mime: mime_of(path).to_owned() })
+    Some(remote::Asset { bytes: file.data.into_owned(), mime: mime_of(path).to_owned() })
 }
 
 /// The type of a web file by its extension.

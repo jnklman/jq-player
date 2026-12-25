@@ -8,11 +8,11 @@
 pub mod backend;
 pub mod channel;
 pub mod clean_media;
-pub mod jobs;
+mod jobs;
 pub mod language;
 pub mod library;
-pub mod midi_out;
-pub mod new_show;
+mod midi_out;
+mod new_show;
 pub mod random;
 pub mod recent;
 pub mod remote;

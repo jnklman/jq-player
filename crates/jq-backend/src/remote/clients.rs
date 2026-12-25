@@ -8,6 +8,7 @@
 //! after a restart; requests not answered yet are forgotten.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,10 +18,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
+use super::Notify;
 use super::boards::{self, BoardChange, OwnBoard};
 use super::protocol::{Role, check_remote_keys};
 use crate::error::{AppError, Error};
 use crate::random::{hex, random_hex};
+use crate::writer::{Key, Writer};
+
+/// The let-in devices, in the program's config folder.
+const FILE: &str = "remote-clients.json";
 
 /// At most this many join requests in [`JOIN_WINDOW`], and this many waiting
 /// for an answer: a stray script on the network must not flood the host.
@@ -167,6 +173,30 @@ struct Shared {
 }
 
 impl Registry {
+    /// The devices kept in `folder` (see [`load`]), written there by `writer` when they change; `notify` is told of
+    /// those that ask to join.
+    pub fn kept_in(
+        folder: &Path,
+        writer: &Writer,
+        changed: impl Fn(&RemoteStatus) + Send + Sync + 'static,
+        notify: Notify,
+    ) -> Self {
+        let file = folder.join(FILE);
+        let stored = load(&file);
+        let store = {
+            let writer = writer.clone();
+            move |clients: Vec<StoredClient>| {
+                let path = file.clone();
+                writer.submit(Some(Key::new(path.clone(), "remote")), move || {
+                    save(&path, &clients).map_err(|e| Notice::RemoteClientsNotSaved { error: e.into() })
+                });
+            }
+        };
+        let joined = move |name: &str| notify(Notice::RemoteJoinRequest { name: name.to_owned() });
+        Self::new(stored, changed, store, joined)
+    }
+
+    /// With `stored` devices let in; `store` is given those to be kept when they change.
     pub fn new(
         stored: Vec<StoredClient>,
         changed: impl Fn(&RemoteStatus) + Send + Sync + 'static,
@@ -416,10 +446,10 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The let-in devices kept in `path` (`remote-clients.json`); none if it is
+/// The let-in devices kept in `path` ([`FILE`]); none if it is
 /// missing or unreadable. Of an unreadable file a copy is kept, as the next
 /// change overwrites it.
-pub fn load(path: &std::path::Path) -> Vec<StoredClient> {
+fn load(path: &Path) -> Vec<StoredClient> {
     #[derive(Deserialize)]
     struct File {
         clients: Vec<StoredClient>,
@@ -435,7 +465,7 @@ pub fn load(path: &std::path::Path) -> Vec<StoredClient> {
 }
 
 /// Writes the let-in devices to `path`.
-pub fn save(path: &std::path::Path, clients: &[StoredClient]) -> Result<(), String> {
+fn save(path: &Path, clients: &[StoredClient]) -> Result<(), String> {
     let text =
         serde_json::to_vec_pretty(&serde_json::json!({ "clients": clients })).map_err(|e| e.to_string())?;
     jq_show::files::write_with_folder(path, &text)

@@ -121,7 +121,7 @@ fn copy_url(this: &mut SettingsDialog, url: String, cx: &mut Context<SettingsDia
 }
 
 /// When a device was last there.
-fn seen(client: &remote::clients::ClientInfo) -> String {
+fn seen(client: &remote::ClientInfo) -> String {
     if client.connected > 0 {
         t!("remote_tab.connected", count = client.connected)
     } else {

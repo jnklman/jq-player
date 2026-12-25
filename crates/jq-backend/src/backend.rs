@@ -1003,18 +1003,10 @@ mod tests {
         let ((shows_tx, shows), (states_tx, states)) = (mpsc::channel(), mpsc::channel());
         let (meters_tx, meters) = mpsc::channel();
         let sink = TestSink { shows: shows_tx, states: states_tx, meters: meters_tx };
-        let previews = Arc::new(remote::render::Previews::new(dir.join("previews")));
+        let previews = Arc::new(remote::Previews::new(dir.join("previews")));
         let tx = spawn(sink, services, writes, move |backend| {
-            let shared = remote::server::Shared {
-                backend,
-                hub: Hub::default(),
-                registry: Registry::detached(),
-                assets: Arc::new(|_: &str| None),
-                instance: String::new(),
-                language: Arc::new(language::current),
-                previews,
-                limits: remote::connections::Limits::default(),
-            };
+            let assets = Arc::new(|_: &str| None);
+            let shared = remote::Shared::new(backend, Hub::default(), Registry::detached(), assets, previews);
             Remote::new(shared, Arc::new(|_| {}))
         });
         let (backend, dir) = (Backend::new(tx), dir.to_owned());

@@ -10,14 +10,14 @@
 //! - [`clients`]: the devices and their roles; kept in `remote-clients.json`.
 
 mod boards;
-pub mod clients;
-pub mod connections;
+mod clients;
+mod connections;
 mod holds;
-pub mod hub;
+mod hub;
 pub mod protocol;
-pub mod render;
-pub mod server;
-pub mod view;
+pub(crate) mod render;
+mod server;
+mod view;
 
 use std::sync::Arc;
 
@@ -25,12 +25,11 @@ use jq_core::{Notice, RemoteSettings};
 
 use crate::error::Error;
 
-pub use clients::{Registry, RemoteStatus};
+pub use clients::{ClientInfo, Registry, RemoteStatus};
 pub use hub::Hub;
-use server::{Server, Shared};
-
-/// File of the let-in devices, in the app's config folder.
-pub const CLIENTS_FILE: &str = "remote-clients.json";
+pub use render::Previews;
+use server::Server;
+pub use server::{Asset, Shared, dev_server_asset};
 
 /// Folder of the devices' rendered previews, in the app's cache folder;
 /// emptied when the program starts and ends.

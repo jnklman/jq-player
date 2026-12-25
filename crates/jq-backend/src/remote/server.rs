@@ -31,7 +31,8 @@ use super::view;
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
 use crate::error::{AppError, Error};
-use crate::language::LanguageInfo;
+use crate::language::{self, LanguageInfo};
+use crate::random::random_hex;
 
 /// Name of the cookie holding a device's token.
 const COOKIE: &str = "jq_remote";
@@ -109,6 +110,27 @@ pub struct Shared {
     /// by the app, which clears them when it ends).
     pub previews: Arc<Previews>,
     pub limits: Limits,
+}
+
+impl Shared {
+    pub fn new(
+        backend: Backend,
+        hub: Hub,
+        registry: Registry,
+        assets: Assets,
+        previews: Arc<Previews>,
+    ) -> Self {
+        Self {
+            backend,
+            hub,
+            registry,
+            assets,
+            instance: random_hex(8),
+            language: Arc::new(language::current),
+            previews,
+            limits: Limits::default(),
+        }
+    }
 }
 
 /// A running server; dropping it stops it.
