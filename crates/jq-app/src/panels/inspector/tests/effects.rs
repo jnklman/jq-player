@@ -301,6 +301,34 @@ fn several_cues_are_edited_together_if_their_chains_are_alike(cx: &mut TestAppCo
     );
 }
 
+/// What is reset is as newly added, but keeps its id and its switch; where nothing differs there is nothing to reset.
+#[gpui_kit::test]
+fn an_effect_is_set_back_to_its_defaults(cx: &mut TestAppContext) {
+    use EffectType::*;
+    let reset = t!("effects.reset", effect = t!("fx.reverb"));
+    let (mut first, second) = (effect(Reverb), effect(Reverb));
+    let rig = effects_of(
+        vec![with_effects("1", &[first.clone()]), with_effects("2", std::slice::from_ref(&second))],
+        cx,
+    );
+    press(&rig, &reset, cx);
+    assert!(rig.sent(cx).is_empty(), "both have the defaults");
+    // Only one of them differs.
+    first.kind.set_value(EffectValue::Decay, 9.0);
+    first.off = true;
+    let rig = effects_of(
+        vec![with_effects("1", &[first.clone()]), with_effects("2", std::slice::from_ref(&second))],
+        cx,
+    );
+    press(&rig, &reset, cx);
+    let sent = applied(&rig, cx);
+    assert_eq!(sent.len(), 1, "one edit");
+    let chains: Vec<_> = sent[0].iter().map(chain_of).collect();
+    let as_new = Effect { kind: EffectKind::new(Reverb, false), ..first };
+    assert_eq!(chains[0], [as_new]);
+    assert!(chains[1..].iter().all(|chain| *chain == [second.clone()]));
+}
+
 #[gpui_kit::test]
 fn unlike_chains_can_be_made_alike(cx: &mut TestAppContext) {
     use EffectType::*;

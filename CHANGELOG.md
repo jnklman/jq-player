@@ -19,12 +19,13 @@ different in the app, not how the code changed). The Release workflow turns
   echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
   whose points are pulled; its low and high cuts fall by 6 to 48 dB per octave, and a notch takes out a single
   frequency. Every effect has a level for the signal without it (dry) and with it (wet). Chains can be copied from cue
-  to cue, and several cues with the same effects are edited together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
+  to cue, and several cues with the same effects are edited together. A button sets an effect back to its default
+  values. "FX" marks cues with effects in the cue list and on the soundboard, struck through while all their effects are
+  off.
 - Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: grey what goes in, amber what
   comes out, each switched on or off for this computer. Compressor and limiter have their curve (with a
-  bend at the compressor's threshold that is as wide as you like), on which the threshold
-  or ceiling is pulled and a dot rides at the level now, the levels in and out with the reduction between them, and the
-  last five seconds. A delay draws its echoes on the left and right, a reverb how the room fades, both beside the level
+  bend at the compressor's threshold that is as wide as you like), on which the threshold or ceiling is pulled and a
+  dot rides at the level now, the levels in and out with the reduction between them, and the last five seconds. A delay draws its echoes on the left and right, a reverb how the room fades, both beside the level
   that comes out.
 - A reverb or an echo rings on after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
   with buttons to fade, pause and stop it.

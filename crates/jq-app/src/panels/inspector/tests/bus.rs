@@ -41,6 +41,21 @@ fn sent(rig: &Rig, cx: &mut TestAppContext) -> Vec<Vec<Effect>> {
     rig.sent(cx).into_iter().map(chain).collect()
 }
 
+/// On a bus the defaults are those of a bus.
+#[gpui_kit::test]
+fn an_effect_of_a_bus_is_set_back_to_the_defaults_there(cx: &mut TestAppContext) {
+    let own = effect(EffectType::Reverb);
+    let as_new = Effect { kind: EffectKind::new(EffectType::Reverb, true), ..own.clone() };
+    assert_ne!(own, as_new);
+    let rig = on_bus(&[own], cx);
+    let reset = t!("effects.reset", effect = t!("fx.reverb"));
+    press(&rig, &reset, cx);
+    assert_eq!(sent(&rig, cx), [vec![as_new.clone()]]);
+    let rig = on_bus(&[as_new], cx);
+    press(&rig, &reset, cx);
+    assert!(sent(&rig, cx).is_empty());
+}
+
 #[gpui_kit::test]
 fn a_bus_takes_the_place_of_the_selected_cue(cx: &mut TestAppContext) {
     let rig = on_bus(&[], cx);

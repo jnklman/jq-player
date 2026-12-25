@@ -1,6 +1,6 @@
 //! The effects of the edited cues or of a bus: the chain from top to bottom, each effect a block that folds open, with
-//! a switch, a handle to drag it to another place (Alt+Up and Alt+Down do the same) and a remove button; below them
-//! "+ Effect" with the kinds and ready-made chains, and what is worth knowing of the whole.
+//! a switch, a handle to drag it to another place (Alt+Up and Alt+Down do the same), a button that sets it back to its
+//! defaults and one that removes it; below them "+ Effect" with the kinds and ready-made chains, and what is worth knowing of the whole.
 //!
 //! The view knows neither cues nor busses: it is given their chains and a way to write into them ([`Chains`]). Effects
 //! are told apart by their id on the screen, and by their place when writing, as several cues have ids of their own.
@@ -529,6 +529,17 @@ impl ChainView {
                 .with_tip(Tip::new(t!("effects.drag")))
                 .test_support()
         });
+        // As it is when newly added here; it keeps its place and its switch.
+        let on_bus = self.on_bus();
+        let differs = self.shared(at, |own| own.kind == EffectKind::new(kind, on_bus)) != Shared::Same(true);
+        let write = self.writer(at, kind);
+        let reset = ghost("effect-reset", !locked && differs)
+            .with_icon(Icon::ArrowCounterClockwise, 16.0, t!("effects.reset", effect = &name))
+            .with_tip(Tip::new(t!("effects.reset_tip")))
+            .on_click(move |_, window, cx| {
+                commit_typing(window, cx);
+                write(Rc::new(move |own| *own = EffectKind::new(kind, on_bus)), false, cx);
+            });
         let remove = ghost("effect-remove", !locked)
             .with_icon(Icon::Trash, 16.0, t!("effects.remove", effect = &name))
             .with_tip(Tip::new(t!("effects.remove", effect = &name)))
@@ -555,6 +566,7 @@ impl ChainView {
             .child(power)
             .child(fold)
             .children(switched)
+            .child(reset)
             .child(remove);
         let body = if open { self.body(at, effect, playing.as_ref(), window, cx) } else { None };
         let blocks = self.blocks.clone();
