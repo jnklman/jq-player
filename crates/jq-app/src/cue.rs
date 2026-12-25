@@ -63,6 +63,7 @@ pub fn type_label(cue: &Cue) -> String {
         CueKind::Pause(_) => t!("type.pause"),
         CueKind::Pan(_) => t!("type.pan"),
         CueKind::Rate(_) => t!("type.rate"),
+        CueKind::Effect(_) => t!("type.effect"),
         CueKind::Position(_) => t!("type.position"),
     }
 }
@@ -84,6 +85,7 @@ pub fn type_title(kind: &CueKind) -> String {
         CueKind::Volume(_) => t!("type_title.volume"),
         CueKind::Pan(_) => t!("type_title.pan"),
         CueKind::Rate(_) => t!("type_title.rate"),
+        CueKind::Effect(_) => t!("type_title.effect"),
         CueKind::Position(_) => t!("type_title.position"),
         CueKind::ExitLoop(_) => t!("type_title.exit_loop"),
         CueKind::Reset(_) => t!("type_title.reset"),
@@ -99,7 +101,9 @@ pub fn type_color(kind: &CueKind) -> u32 {
         CueKind::Osc(_) | CueKind::Midi(_) | CueKind::StartStop(_) => color::GO,
         CueKind::Group(_) | CueKind::Scene(_) => color::FG,
         CueKind::Pause(_) => color::PAUSE,
-        CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Reset(_) => color::FADE,
+        CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Effect(_) | CueKind::Reset(_) => {
+            color::FADE
+        }
         CueKind::Position(_) => color::PROGRESS,
         CueKind::ExitLoop(_) => color::VAMP,
     }

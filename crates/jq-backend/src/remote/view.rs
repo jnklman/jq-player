@@ -13,9 +13,9 @@ use std::collections::HashMap;
 use jq_core::keys::KeyBinding;
 use jq_core::{EscapeMode, FollowState, LocalSettings, PassState, StopwatchState, WaitingState};
 use jq_show::{
-    BoardAction, BoardButton, ButtonContent, ButtonId, Cell, CueId, CueKind, ExitMode, Follow, GroupMode,
-    LevelLimits, LoopLevel, MscCommand, PageId, PauseAction, PositionTo, Repeat, StartStopAction, Stopwatch,
-    StopwatchAction, Targets, Vamp, VolumeAction,
+    BoardAction, BoardButton, ButtonContent, ButtonId, Cell, CueId, CueKind, EffectRef, ExitMode, Follow,
+    GroupMode, LevelLimits, LoopLevel, MscCommand, PageId, PauseAction, PositionTo, Repeat, StartStopAction,
+    Stopwatch, StopwatchAction, Targets, Vamp, VolumeAction,
 };
 use serde::Serialize;
 
@@ -249,6 +249,12 @@ enum Kind<'a> {
         mode: ExitMode,
         level: LoopLevel,
     },
+    Effect {
+        targets: &'a Targets,
+        /// Those it changes.
+        effects: Vec<EffectRef>,
+        duration: f64,
+    },
     Reset {
         targets: &'a Targets,
         duration: f64,
@@ -469,6 +475,11 @@ impl<'a> Kind<'a> {
             CueKind::Position(cue) => Self::Position { targets: &cue.targets, to: &cue.to },
             CueKind::ExitLoop(cue) => {
                 Self::ExitLoop { targets: &cue.targets, mode: cue.exit.mode, level: cue.exit.level }
+            }
+            CueKind::Effect(cue) => {
+                let changed = cue.fades.iter().filter(|fade| !fade.changes_nothing());
+                let effects = changed.map(|fade| fade.effect).collect();
+                Self::Effect { targets: &cue.targets, effects, duration: cue.duration }
             }
             CueKind::Reset(cue) => Self::Reset { targets: &cue.targets, duration: cue.duration },
             CueKind::Stopwatch(cue) => {

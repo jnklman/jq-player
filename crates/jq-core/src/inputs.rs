@@ -89,8 +89,8 @@ pub enum InputProblem {
     NoSignal,
 }
 
-/// The live cue as a sound cue of no file, which its voice is started as: the same level, pan, busses and fades, and an
-/// end if it has one.
+/// The live cue as a sound cue of no file, which its voice is started as: the same level, pan, busses, fades
+/// and effects, and an end if it has one.
 pub(crate) fn as_sound(live: &LiveCue) -> SoundCue {
     SoundCue {
         busses: live.busses.clone(),
@@ -101,6 +101,7 @@ pub(crate) fn as_sound(live: &LiveCue) -> SoundCue {
         fade_out: live.fade_out,
         end_fade: live.end_fade_secs() > 0.0,
         curves: live.curves.clone(),
+        effects: live.effects.clone(),
         ..SoundCue::placeholder()
     }
 }

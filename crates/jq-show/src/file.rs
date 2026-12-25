@@ -325,6 +325,7 @@ fn read_show(path: &Path) -> Result<(Show, Option<u32>), ShowFileError> {
     show.separate_ids();
     show.mend_board();
     show.mend_busses();
+    show.mend_effects();
     show.settle_targets();
     Ok((show, converted))
 }
@@ -354,6 +355,7 @@ mod tests {
     use crate::board::*;
     use crate::bus::*;
     use crate::curve::*;
+    use crate::effect::*;
     use crate::input::*;
     use crate::model::show_file_json;
     use crate::model::*;
@@ -683,6 +685,22 @@ mod tests {
                 crossfade_ms: 0.0,
             })));
         }
+        for targets in [first.clone(), Targets::BusEffects { bus_effects: "foyer".into() }] {
+            let fade = |kind, on, value, to| EffectFade {
+                on,
+                values: vec![ValueFade { value, to }],
+                ..EffectFade::new(EffectRef { kind, number: 2 })
+            };
+            show.cues.push(Cue::new(CueKind::Effect(EffectCue {
+                fades: vec![
+                    fade(EffectType::Reverb, Some(true), EffectValue::Mix, 0.5),
+                    fade(EffectType::Eq, None, EffectValue::BandFreq { band: 2 }, 800.0),
+                ],
+                duration: 3.0,
+                curve: FadeCurve::LINEAR,
+                ..EffectCue::new(targets)
+            })));
+        }
         show.cues.push(Cue::new(CueKind::Reset(ResetCue { targets: first, duration: 2.0 })));
         show.stopwatches.push(Stopwatch { id: "show".into(), name: "Vorstellung".into(), countdown: None });
         show.stopwatches.push(Stopwatch { id: "pause".into(), name: "Pause".into(), countdown: Some(900.0) });
@@ -692,6 +710,14 @@ mod tests {
             stopwatch: Some("show".into()),
             action: StopwatchAction::Restart,
         })));
+        let chain = || -> Vec<Effect> {
+            EffectType::ALL.iter().map(|&kind| Effect::new(EffectKind::new(kind, false))).collect()
+        };
+        show.busses[1].effects = chain();
+        for effects in show.cues.iter_mut().filter_map(|cue| cue.kind.effects_mut()) {
+            *effects = chain();
+            effects[1].off = true;
+        }
         show.cues[1].repeat = Repeat::Forever;
         show.cues[0].second_trigger = SecondTrigger::ExitLoop { exit: ExitLoop::default() };
         let library = uuid::Uuid::new_v4();
@@ -1128,15 +1154,19 @@ mod tests {
     const FIELDS: &str = "
 action: action color hotkey label load_at midi_trigger open_page
 args: float int string
-busses: bus id level_db name
+bands: freq gain_db off q shape
+busses: bus effects id level_db name
 buttons: action column cue id link row
 curve: domain points preset shape
 devices: host id name port template
+effect: curve duration fades targets
+effects: attack bands ceiling_db decay feedback gain_db id kind mix off ping_pong pre_delay ratio release threshold_db time tone
 exclusive: curve fade on scope
 exit: level mode stop
 exit_loop: level mode stop targets
 fade_in_curve: domain points preset shape
 fade_out_curve: domain shape
+fades: kind number on values
 follow: active when
 goto: start target
 group: cues mode
@@ -1146,7 +1176,7 @@ items: fade_in file gain_db normalize_db parts
 key: attack hold hysteresis_db low_cut release threshold_db
 level_limits: max_db min_db
 link: color cue hotkey label midi_trigger
-live: busses duration end_fade fade_in fade_in_curve fade_out fade_out_curve input pan volume_db
+live: busses duration effects end_fade fade_in fade_in_curve fade_out fade_out_curve input pan volume_db
 load_at: cue secs start
 messages: address args channel command cue device kind list program
 midi: messages
@@ -1156,7 +1186,7 @@ others: curve duck_db effect fade key scope
 pan: curve duration pan relative targets
 parts: fade fade_before from gain_db silence times to
 pause: action targets
-playlist: busses fade_in fade_in_curve fade_out fade_out_curve gap items loop pan preserve_pitch rate shuffle transpose volume_db
+playlist: busses effects fade_in fade_in_curve fade_out fade_out_curve gap items loop pan preserve_pitch rate shuffle transpose volume_db
 points: after before corner x y
 position: crossfade_ms targets to
 preset: library name preset
@@ -1166,13 +1196,14 @@ scene: color disarmed flag follow hotkey id keep_loaded midi_trigger notes numbe
 second_trigger: action exit
 sends: bus level_db
 show: busses cues devices exclusive format id inputs level_limits loudness_target media_root name normalize_on_import numbering show_mode_locked soundboard stopwatches version
-sound: busses end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
+sound: busses effects end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
 stopwatch: action stopwatch
 stopwatches: countdown id name
-targets: bus bus_fader
+targets: bus bus_effects bus_fader
 to: index kind secs
+values: band to value
 vamps: end start
 volume: action curve duration keep_level sends targets volume_db
 wait: duration

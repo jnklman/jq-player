@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use super::control::{
     ExitLoop, ExitLoopCue, GoToCue, PanCue, PauseAction, PauseCue, PositionCue, PositionTo, PreviousKeyword,
-    RateCue, ResetCue, StartStopAction, StartStopCue, StopwatchAction, StopwatchCue, Targets, VolumeAction,
-    VolumeCue, default_crossfade_ms,
+    RateCue, ResetCue, StartStopAction, StartStopCue, StopwatchAction, StopwatchCue, TargetMode, Targets,
+    VolumeAction, VolumeCue, default_crossfade_ms,
 };
 use super::follow::{Follow, FollowKind, FollowWhen, Repeat};
 use super::message::{MidiCue, OscCue};
@@ -17,6 +17,7 @@ use super::sound::{PlaylistCue, SoundCue, default_rate};
 use super::written::{default_plain_curve, omit_in_file};
 use super::{CueId, LinkId};
 use crate::curve::{FadeCurve, FadeShape};
+use crate::effect::EffectCue;
 use crate::input::LiveCue;
 
 /// A key with its modifiers, by its physical position: `code` is the
@@ -520,6 +521,7 @@ pub enum CueKind {
     Pause(PauseCue),
     Pan(PanCue),
     Rate(RateCue),
+    Effect(EffectCue),
     Position(PositionCue),
     Reset(ResetCue),
     Stopwatch(StopwatchCue),
@@ -544,6 +546,7 @@ impl CueKind {
             CueKind::Pause(_) => "pause",
             CueKind::Pan(_) => "pan",
             CueKind::Rate(_) => "rate",
+            CueKind::Effect(_) => "effect",
             CueKind::Position(_) => "position",
             CueKind::Reset(_) => "reset",
             CueKind::Stopwatch(_) => "stopwatch",
@@ -566,6 +569,7 @@ impl CueKind {
             CueKind::Pause(c) => Some(&c.targets),
             CueKind::Pan(c) => Some(&c.targets),
             CueKind::Rate(c) => Some(&c.targets),
+            CueKind::Effect(c) => Some(&c.targets),
             CueKind::Position(c) => Some(&c.targets),
             CueKind::Reset(c) => Some(&c.targets),
             _ => None,
@@ -595,6 +599,7 @@ impl CueKind {
             | CueKind::Volume(_)
             | CueKind::Pan(_)
             | CueKind::Rate(_)
+            | CueKind::Effect(_)
             | CueKind::Reset(_) => &[Start, After, BeforeEnd, End, AfterEnd],
             CueKind::ExitLoop(_) => &[Start, After, LoopExit],
             // Over as soon as they fire.
@@ -636,6 +641,7 @@ impl CueKind {
             CueKind::Pause(c) => Some(&mut c.targets),
             CueKind::Pan(c) => Some(&mut c.targets),
             CueKind::Rate(c) => Some(&mut c.targets),
+            CueKind::Effect(c) => Some(&mut c.targets),
             CueKind::Position(c) => Some(&mut c.targets),
             CueKind::Reset(c) => Some(&mut c.targets),
             _ => None,
@@ -681,6 +687,7 @@ impl CueKind {
                 duration: 0.0,
                 curve: default_plain_curve(),
             }),
+            ControlKind::Effect => CueKind::Effect(EffectCue::new(targets)),
             ControlKind::Position => CueKind::Position(PositionCue {
                 targets,
                 to: PositionTo::Absolute { secs: 0.0 },
@@ -702,6 +709,7 @@ impl CueKind {
             CueKind::Volume(_) => ControlKind::Volume,
             CueKind::Pan(_) => ControlKind::Pan,
             CueKind::Rate(_) => ControlKind::Rate,
+            CueKind::Effect(_) => ControlKind::Effect,
             CueKind::Position(_) => ControlKind::Position,
             CueKind::ExitLoop(_) => ControlKind::ExitLoop,
             CueKind::Reset(_) => ControlKind::Reset,
@@ -713,7 +721,7 @@ impl CueKind {
     /// The same cue as control type `kind`: targets, duration and curve
     /// carry over where both types have them. "All" and a bus become
     /// the previous entry for a start cue, which cannot start those; the
-    /// fader of a bus becomes the cues on it for the types that cannot move it.
+    /// fader or the effects of a bus become what the type can change of it.
     pub fn convert(&self, kind: ControlKind) -> Option<CueKind> {
         self.control_kind()?;
         let targets = self.targets().cloned().unwrap_or(Targets::Previous(PreviousKeyword::Previous));
@@ -721,12 +729,15 @@ impl CueKind {
             CueKind::Volume(v) => v.duration,
             CueKind::Pan(p) => Some(p.duration),
             CueKind::Rate(r) => Some(r.duration),
+            CueKind::Effect(e) => Some(e.duration),
             CueKind::Reset(r) => Some(r.duration),
             _ => None,
         };
         let curve = match self {
             CueKind::Volume(v) => Some(v.curve.clone()),
-            CueKind::Pan(PanCue { curve, .. }) | CueKind::Rate(RateCue { curve, .. }) => Some(curve.clone()),
+            CueKind::Pan(PanCue { curve, .. })
+            | CueKind::Rate(RateCue { curve, .. })
+            | CueKind::Effect(EffectCue { curve, .. }) => Some(curve.clone()),
             _ => None,
         };
         let mut out = CueKind::control(kind, targets);
@@ -738,7 +749,8 @@ impl CueKind {
                 }
             }
             CueKind::Pan(PanCue { duration: d, curve: c, .. })
-            | CueKind::Rate(RateCue { duration: d, curve: c, .. }) => {
+            | CueKind::Rate(RateCue { duration: d, curve: c, .. })
+            | CueKind::Effect(EffectCue { duration: d, curve: c, .. }) => {
                 *d = duration.unwrap_or(0.0);
                 *c = match curve {
                     // Slow at a level says nothing here.
@@ -759,18 +771,20 @@ impl CueKind {
         Some(out)
     }
 
-    /// Replaces the fader of a bus as target by the cues on that bus where the cue cannot move a fader: only a volume
-    /// cue does, to a level or by a step ([`VolumeCue::fades_bus`]). One that does, or that fades out, fades no sends
-    /// ([`VolumeCue::settle_sends`]).
+    /// Replaces the fader or the effects of a bus as target by what the cue can change of that bus: a volume cue its
+    /// fader, to a level or by a step ([`VolumeCue::fades_bus`]), an effect cue its effects, any other the cues on it.
+    /// A volume cue that moves a fader, or that fades out, fades no sends ([`VolumeCue::settle_sends`]).
     pub(crate) fn settle_bus_fader(&mut self) {
+        let mode = match self {
+            CueKind::Volume(volume) if volume.action != VolumeAction::FadeOut => TargetMode::BusFader,
+            CueKind::Effect(_) => TargetMode::BusEffects,
+            _ => TargetMode::Bus,
+        };
+        if let Some(targets) = self.targets_mut() {
+            targets.settle_bus(mode);
+        }
         if let CueKind::Volume(volume) = self {
             volume.settle_sends();
-            if volume.action != VolumeAction::FadeOut {
-                return;
-            }
-        }
-        if let Some(targets) = self.targets_mut() {
-            targets.fader_to_cues();
         }
     }
 }
@@ -794,6 +808,7 @@ pub enum ControlKind {
     Volume,
     Pan,
     Rate,
+    Effect,
     Position,
     ExitLoop,
     Reset,
@@ -811,7 +826,7 @@ impl ControlKind {
             Self::Rate | Self::Position => {
                 matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
             }
-            Self::Volume | Self::Pan | Self::Reset | Self::Stopwatch => cue.is_sounding(),
+            Self::Volume | Self::Pan | Self::Effect | Self::Reset | Self::Stopwatch => cue.is_sounding(),
         }
     }
 }

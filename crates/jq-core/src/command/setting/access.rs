@@ -379,6 +379,8 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         Targets::BusFader { bus_fader: bus } => {
             Given::Fader { id: bus.clone(), name: show.bus_name(bus).to_owned() }
         }
+        // Commands have no word for it yet.
+        Targets::BusEffects { .. } => return None,
     })
 }
 

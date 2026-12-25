@@ -159,12 +159,14 @@ impl Show {
 
     /// The cues the targets of control cue `id` name: the chosen ones (also
     /// deleted ones), or the nearest one before it that it can act on (a fade
-    /// cue in between is passed over); none for "all", a bus or its fader.
+    /// cue in between is passed over); none for "all", a bus, its fader or its effects.
     pub fn chosen_targets(&self, id: CueId, targets: &Targets) -> Vec<CueId> {
         match targets {
             Targets::Cues(ids) => ids.clone(),
             Targets::Previous(_) => self.previous_control_target_before(id).into_iter().collect(),
-            Targets::All(_) | Targets::Bus { .. } | Targets::BusFader { .. } => Vec::new(),
+            Targets::All(_) | Targets::Bus { .. } | Targets::BusFader { .. } | Targets::BusEffects { .. } => {
+                Vec::new()
+            }
         }
     }
 

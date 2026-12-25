@@ -112,15 +112,15 @@ export interface Vamp {
 /**
  * What a control cue acts on: cue ids (a group: everything in it), "all" running cues, the nearest previous sibling
  * that can receive changes (a sound, playlist, or group containing one), every running cue that goes to one bus, or
- * (a volume cue that fades to a level or by a step) the fader of a bus itself.
+ * (a volume cue that fades to a level or by a step) the fader of a bus itself, or (an effect cue) its effects.
  * "all" means all, also the control cue's own group. A start cue starts only chosen cues (or the previous target);
  * "all" and a bus start nothing.
  */
-export type Targets = CueId[] | 'all' | 'previous' | { bus: string } | { bus_fader: string };
+export type Targets = CueId[] | 'all' | 'previous' | { bus: string } | { bus_fader: string } | { bus_effects: string };
 
 /** The control cue types. */
 export type ControlKind =
-  'start_stop' | 'pause' | 'volume' | 'pan' | 'rate' | 'position' | 'exit_loop' | 'reset' | 'stopwatch';
+  'start_stop' | 'pause' | 'volume' | 'pan' | 'rate' | 'effect' | 'position' | 'exit_loop' | 'reset' | 'stopwatch';
 
 export type VolumeAction = 'fade_to' | 'fade_by' | 'fade_out';
 
@@ -200,6 +200,23 @@ export interface PositionFields {
   type: 'position';
   targets: Targets;
   to: PositionTo;
+}
+
+export type EffectType = 'eq' | 'delay' | 'reverb' | 'compressor' | 'limiter';
+
+/** An effect of whatever chain by its kind and which of them it is (from 1; absent = the first). */
+export interface EffectRef {
+  kind: EffectType;
+  number?: number;
+}
+
+/** Fades values of effects of its targets, or switches them, over `duration`. */
+export interface EffectFields {
+  type: 'effect';
+  targets: Targets;
+  /** Those it changes. */
+  effects: EffectRef[];
+  duration: number;
 }
 
 /** Brings level, pan, rate and transposition of its targets back to their cues' own (fade_to, pan and rate cues
@@ -318,6 +335,7 @@ export type PauseCue = CueBase & PauseFields;
 export type PanCue = CueBase & PanFields;
 export type RateCue = CueBase & RateFields;
 export type PositionCue = CueBase & PositionFields;
+export type EffectCue = CueBase & EffectFields;
 export type ResetCue = CueBase & ResetFields;
 export type StopwatchCue = CueBase & StopwatchFields;
 export type WaitCue = CueBase & WaitFields;
@@ -337,6 +355,7 @@ export type Cue =
   | PanCue
   | RateCue
   | PositionCue
+  | EffectCue
   | ResetCue
   | StopwatchCue
   | WaitCue
@@ -347,7 +366,8 @@ export type Cue =
   | GoToCue
   | SceneCue;
 /** Cues with `targets`. */
-export type ControlCue = VolumeCue | ExitLoopCue | StartStopCue | PauseCue | PanCue | RateCue | PositionCue | ResetCue;
+export type ControlCue =
+  VolumeCue | ExitLoopCue | StartStopCue | PauseCue | PanCue | RateCue | EffectCue | PositionCue | ResetCue;
 
 export interface Show {
   busses: Bus[];

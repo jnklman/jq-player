@@ -443,6 +443,7 @@ impl Session {
                 let mut kind_value = CueKind::control(kind, targets);
                 match &mut kind_value {
                     CueKind::Volume(v) => v.duration = Some(VolumeCue::FADE),
+                    CueKind::Effect(e) => e.duration = VolumeCue::FADE,
                     CueKind::Stopwatch(w) => w.stopwatch = show.stopwatches.first().map(|w| w.id.clone()),
                     _ => {}
                 }
@@ -993,6 +994,7 @@ pub(super) fn control_title(kind: ControlKind) -> String {
         ControlKind::Volume => t!("session.control.fade_out"),
         ControlKind::Pan => t!("session.control.pan"),
         ControlKind::Rate => t!("session.control.rate"),
+        ControlKind::Effect => t!("session.control.effect"),
         ControlKind::Position => t!("session.control.position"),
         ControlKind::ExitLoop => t!("session.control.exit_loop"),
         ControlKind::Reset => t!("session.control.reset"),

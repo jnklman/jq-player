@@ -4,6 +4,7 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
+use crate::effect::Effect;
 use crate::model::{Cue, CueKind, LevelLimits, SILENCE_DB, Show, VolumeAction, omit_in_file};
 
 /// Most busses a show can have. The engine has as many (checked in `jq-core`, which knows both).
@@ -19,15 +20,18 @@ pub struct Bus {
     /// show's limits, [`SILENCE_DB`] for silence.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub level_db: f64,
+    /// What the sum goes through before the fader, in this order; at most [`MAX_EFFECTS`](crate::MAX_EFFECTS).
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub effects: Vec<Effect>,
 }
 
 impl Bus {
     /// The id of the bus every show has, which new cues go to.
     pub const MAIN: &str = "main";
 
-    /// A bus at 0 dB.
+    /// A bus at 0 dB without effects.
     pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
-        Self { id: id.into(), name: name.into(), level_db: 0.0 }
+        Self { id: id.into(), name: name.into(), level_db: 0.0, effects: Vec::new() }
     }
 }
 
@@ -176,6 +180,10 @@ impl Show {
     /// The bus with this id.
     pub fn bus(&self, id: &str) -> Option<&Bus> {
         self.busses.iter().find(|bus| bus.id == id)
+    }
+
+    pub fn bus_mut(&mut self, id: &str) -> Option<&mut Bus> {
+        self.busses.iter_mut().find(|bus| bus.id == id)
     }
 
     /// The busses that are mixed, by id, with their levels: the show's, each once, up to [`MAX_BUSSES`], the main bus

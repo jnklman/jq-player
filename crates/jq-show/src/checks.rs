@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use crate::bus::{BusSend, MAX_BUSSES};
+use crate::effect::{EffectCue, EffectFade, EffectRef};
 use crate::input::MAX_INPUTS;
 use crate::model::{
     Cue, CueKind, LevelLimits, PAN_RANGE, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show,
@@ -66,6 +67,14 @@ pub enum ValueIssue {
     /// The show has more than the `max` inputs that can be played, and
     /// `input` (its name) is one too many: the cue runs in silence.
     InputBeyondLimit { input: String, max: usize },
+    /// An effect cue that names no change of any effect.
+    ChangesNoEffect,
+    /// No target of an effect cue (nor the bus whose effects it fades) goes
+    /// through `effect`: nothing changes there.
+    EffectMissing { effect: EffectRef },
+    /// The equalizer `effect` of an effect cue's targets has no band `band`
+    /// (from 1).
+    EffectBandMissing { effect: EffectRef, band: usize },
     /// "Next item" on a second trigger of a cue that is no playlist.
     NextItemOnlyPlaylist,
 }
@@ -148,6 +157,11 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
             negative(p.duration, TimeField::Duration);
             Some(p.pan)
         }
+        CueKind::Effect(e) => {
+            negative(e.duration, TimeField::Duration);
+            effect_issues(cue, e, show, &mut issues);
+            None
+        }
         CueKind::Reset(r) => {
             negative(r.duration, TimeField::Duration);
             None
@@ -216,6 +230,34 @@ fn fade_issues(fade: &VolumeCue, show: &Show, issues: &mut Vec<ValueIssue>) {
                 VolumeAction::FadeTo | VolumeAction::FadeOut => send_range(send, show),
             });
         }
+    }
+}
+
+/// What an effect cue changes that none of its targets has. Without targets there is nothing to compare: that is reported
+/// as such.
+fn effect_issues(cue: &Cue, fade: &EffectCue, show: &Show, issues: &mut Vec<ValueIssue>) {
+    if fade.changes_nothing() {
+        issues.push(ValueIssue::ChangesNoEffect);
+    }
+    let chains = show.target_effects(cue);
+    if chains.is_empty() {
+        return;
+    }
+    for EffectFade { effect, values, .. } in &fade.fades {
+        let effect = *effect;
+        let found: Vec<_> = chains.iter().filter_map(|chain| effect.find(chain)).collect();
+        if found.is_empty() {
+            issues.push(ValueIssue::EffectMissing { effect });
+            continue;
+        }
+        let mut missing: Vec<usize> = values
+            .iter()
+            .filter(|fade| !found.iter().any(|effect| effect.kind.value(fade.value).is_some()))
+            .filter_map(|fade| fade.value.band())
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        issues.extend(missing.into_iter().map(|band| ValueIssue::EffectBandMissing { effect, band }));
     }
 }
 

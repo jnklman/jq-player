@@ -18,7 +18,7 @@ describe('types', () => {
     expect(typeLabel(control('c', 'volume'))).toBe('Fade');
     expect(typeLabel(control('d', 'stopwatch'))).toBe('Clock');
     expect(typeLabel(sound('s'))).toBe('Sound');
-    for (const kind of ['exit_loop', 'reset', 'pause', 'pan', 'rate', 'position'] as const) {
+    for (const kind of ['exit_loop', 'reset', 'pause', 'pan', 'rate', 'effect', 'position'] as const) {
       expect(typeLabel(control(kind, kind))).not.toBe('');
     }
     for (const cue of [playlist('p', 0), wait('w'), group('g', []), scene('s')]) {
@@ -87,6 +87,16 @@ describe('controlStatus', () => {
     expect(status(control('x', 'exit_loop', { mode: 'immediate' })).info).toBe('immediately');
     expect(status(control('x', 'reset')).info).toBe('at once');
     expect(status(control('x', 'reset', { duration: 4 })).info).toBe('in 4.0 s');
+  });
+
+  it('names the effects an effect cue changes', () => {
+    const effect = (extra: object) => status(control('x', 'effect', { duration: 0, ...extra }));
+    const [eq, reverb] = [{ kind: 'eq' }, { kind: 'reverb', number: 2 }];
+    const on = { targets: { bus_effects: 'monitor' }, effects: [eq, reverb] };
+    expect(effect(on)).toMatchObject({ text: '→ effects: Monitor', info: 'EQ, Reverb 2' });
+    expect(effect({ ...on, duration: 2 }).info).toBe('EQ, Reverb 2 in 2.0 s');
+    expect(effect({ effects: [eq, reverb, { kind: 'delay' }] }).info).toBe('3 effects');
+    expect(effect({ effects: [] }).info).toBe('no change');
   });
 
   it('says which levels a volume cue fades, the cue level first', () => {

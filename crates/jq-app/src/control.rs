@@ -1,8 +1,9 @@
 //! How control cues are named: what a control cue acts on and does ("→ 3 Musik", "to −10,0 dB in 3,0 s").
 
 use jq_show::{
-    BusSend, ControlKind, Cue, CueKind, ExitMode, LoopLevel, PauseAction, PositionTo, Show, StartStopAction,
-    StopwatchAction, TargetMode, Targets, VolumeAction, VolumeCue, sends_to, with_inner,
+    BusSend, ControlKind, Cue, CueKind, EffectCue, EffectRef, EffectType, ExitMode, LoopLevel, PauseAction,
+    PositionTo, Show, StartStopAction, StopwatchAction, TargetMode, Targets, VolumeAction, VolumeCue,
+    sends_to, with_inner,
 };
 
 use crate::cue::{rate_label, rate_step_label, transpose_label};
@@ -12,7 +13,7 @@ use crate::i18n::t;
 use crate::model::ShowModel;
 use crate::widgets::Choice;
 
-/// The control types in the order the inspector's type select offers them.
+/// The control types in the order the inspector's type select offers them (effect cues are not made here yet).
 pub const CONTROL_KINDS: [ControlKind; 9] = [
     ControlKind::StartStop,
     ControlKind::Pause,
@@ -33,6 +34,7 @@ pub fn control_label(kind: ControlKind) -> String {
         ControlKind::Volume => t!("control.volume"),
         ControlKind::Pan => t!("control.pan"),
         ControlKind::Rate => t!("control.rate"),
+        ControlKind::Effect => t!("control.effect"),
         ControlKind::Position => t!("control.position"),
         ControlKind::ExitLoop => t!("control.exit_loop"),
         ControlKind::Reset => t!("control.reset"),
@@ -48,7 +50,25 @@ pub fn target_mode_label(mode: TargetMode) -> String {
         TargetMode::All => t!("target_mode.all"),
         TargetMode::Bus => t!("target_mode.bus"),
         TargetMode::BusFader => t!("target_mode.bus_fader"),
+        TargetMode::BusEffects => t!("target_mode.bus_effects"),
     }
+}
+
+/// The name of a kind of effect.
+pub fn effect_label(kind: EffectType) -> String {
+    match kind {
+        EffectType::Eq => t!("fx.eq"),
+        EffectType::Delay => t!("fx.delay"),
+        EffectType::Reverb => t!("fx.reverb"),
+        EffectType::Compressor => t!("fx.compressor"),
+        EffectType::Limiter => t!("fx.limiter"),
+    }
+}
+
+/// An effect by its place in a chain: "Reverb", "Reverb 2".
+pub fn effect_name(effect: EffectRef) -> String {
+    let label = effect_label(effect.kind);
+    if effect.number > 1 { format!("{label} {}", effect.number) } else { label }
 }
 
 /// Where a position cue jumps, by kind (the kinds of `PositionTo`).
@@ -177,6 +197,7 @@ pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Opti
             };
             (&control.targets, Some(format!("{what}{}", within(control.duration))))
         }
+        CueKind::Effect(control) => (&control.targets, Some(effects_info(control))),
         CueKind::Position(control) => (&control.targets, Some(position_info(control.to))),
         CueKind::ExitLoop(control) => {
             let mode = match control.exit.mode {
@@ -239,6 +260,18 @@ fn volume_info(control: &VolumeCue, show: &Show) -> String {
     }
 }
 
+/// What an effect cue does: "Reverb, EQ 2 in 3,0 s", the effects it changes; only how many where there are more than two.
+fn effects_info(control: &EffectCue) -> String {
+    let changed = control.fades.iter().filter(|fade| !fade.changes_nothing());
+    let names: Vec<String> = changed.map(|fade| effect_name(fade.effect)).collect();
+    let what = match names.len() {
+        0 => return t!("control.no_change"),
+        1 | 2 => names.join(", "),
+        count => t!("control.effects", count = count),
+    };
+    format!("{what}{}", within(control.duration))
+}
+
 /// What a volume cue can fade of a cue with sound.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sounding {
@@ -248,12 +281,12 @@ pub struct Sounding {
 }
 
 /// The sound and playlist cues that the control cue `cue` can act on by its targets, as the show has them saved: the
-/// chosen ones with what is in groups, the previous one, those of a bus, or all; none for the fader of a bus.
+/// chosen ones with what is in groups, the previous one, those of a bus, or all; none for the fader or the effects of a bus.
 pub fn sounding_targets(show: &ShowModel, cue: &Cue) -> Vec<Sounding> {
     let model = &show.view.show;
     let Some(targets) = cue.kind.targets() else { return Vec::new() };
     let (found, bus) = match targets {
-        Targets::BusFader { .. } => return Vec::new(),
+        Targets::BusFader { .. } | Targets::BusEffects { .. } => return Vec::new(),
         Targets::All(_) => (model.all(), None),
         Targets::Bus { bus } => (model.all(), Some(bus)),
         Targets::Previous(_) | Targets::Cues(_) => {
@@ -313,6 +346,9 @@ fn targets_text(targets: &Targets, previous: Option<&Cue>, model: &ShowModel, sh
         },
         Targets::Bus { bus } => (format!("→ {}", show.bus_name(bus)), false),
         Targets::BusFader { bus_fader } => (t!("target.bus_fader", bus = show.bus_name(bus_fader)), false),
+        Targets::BusEffects { bus_effects } => {
+            (t!("target.bus_effects", bus = show.bus_name(bus_effects)), false)
+        }
         Targets::Cues(ids) => {
             let named: Vec<&Cue> = ids.iter().filter_map(|&id| model.cue(id)).collect();
             match named.as_slice() {
@@ -457,6 +493,28 @@ mod tests {
         crate::i18n::testing::speak(Lang::De);
         assert_eq!(info(both), "auf \u{2212}6,0 dB, Foyer auf \u{2212}∞ dB in 3,0 s");
         assert_eq!(info(three), "3 Pegel in 3,0 s");
+    }
+
+    #[test]
+    fn an_effect_cue_names_what_it_changes() {
+        crate::i18n::testing::speak(jq_i18n::Lang::En);
+        let info = |fades: serde_json::Value, duration: f64| {
+            let cue = serde_json::json!({ "id": jq_show::CueId::new(), "type": "effect",
+                "targets": { "bus_effects": "main" }, "fades": fades, "duration": duration });
+            let cue: Cue = serde_json::from_value(cue).unwrap();
+            let show = model(vec![cue.clone()]);
+            let status = control_status(&show, &cue, false).unwrap();
+            let bus = show.view.show.bus_name("main");
+            assert_eq!((status.text, status.bad), (format!("→ effects: {bus}"), false));
+            status.info.unwrap()
+        };
+        let on = |kind: &str, number: u32| serde_json::json!({ "kind": kind, "number": number, "on": true });
+        let two = serde_json::json!([on("eq", 1), on("reverb", 2), { "kind": "delay" }]);
+        assert_eq!(info(two.clone(), 0.0), "EQ, Reverb 2");
+        assert_eq!(info(two, 3.0), "EQ, Reverb 2 in 3.0 s");
+        let three = serde_json::json!([on("eq", 1), on("reverb", 1), on("limiter", 1)]);
+        assert_eq!(info(three, 0.0), "3 effects");
+        assert_eq!(info(serde_json::json!([]), 3.0), "no change");
     }
 
     /// Told apart from one that acts on the cues of the bus.

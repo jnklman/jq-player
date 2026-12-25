@@ -90,6 +90,9 @@ impl Watch {
 
 // Every bus of a show has a place in the engine.
 const _: () = assert!(jq_show::MAX_BUSSES == jq_engine::MAX_BUSSES);
+// And every effect of a chain, and every band of an equalizer.
+const _: () = assert!(jq_show::MAX_EFFECTS == jq_engine::MAX_EFFECTS);
+const _: () = assert!(jq_show::MAX_BANDS == jq_engine::MAX_BANDS);
 
 /// The engine's form of a show curve's shape; a drawn one is worked out for the audio thread here.
 fn engine_shape(shape: &FadeShape) -> Shape {

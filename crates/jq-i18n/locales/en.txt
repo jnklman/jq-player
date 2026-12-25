@@ -26,6 +26,7 @@ session.control.pause = Pause
 session.control.fade_out = Fade-out
 session.control.pan = Pan
 session.control.rate = Rate
+session.control.effect = Effects
 session.control.position = Position
 session.control.exit_loop = Exit loop
 session.control.reset = Reset

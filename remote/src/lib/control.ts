@@ -1,7 +1,18 @@
-// Control cues (start/stop, pause, volume, pan, rate, position, loop exit,
+// Control cues (start/stop, pause, volume, pan, rate, effect, position, loop exit,
 // reset, stopwatch): names and what the cue list shows of them.
 
-import type { ControlCue, ControlKind, Cue, PositionTo, Show, StopwatchCue, Targets, VolumeFields } from './api';
+import type {
+  ControlCue,
+  ControlKind,
+  Cue,
+  EffectFields,
+  EffectType,
+  PositionTo,
+  Show,
+  StopwatchCue,
+  Targets,
+  VolumeFields,
+} from './api';
 import { fmtDb, fmtSecs, fmtTime } from './format';
 import { labels, t, type TextKey } from './i18n/index.svelte';
 import { rateLabel, rateStepLabel, transposeLabel } from './speed';
@@ -15,6 +26,7 @@ export const controlLabels = labels<ControlKind>({
   volume: 'control.volume',
   pan: 'control.pan',
   rate: 'control.rate',
+  effect: 'control.effect',
   position: 'control.position',
   exit_loop: 'control.exit_loop',
   reset: 'control.reset',
@@ -56,6 +68,7 @@ const otherLabels = labels({
   pause: 'type.pause',
   pan: 'type.pan',
   rate: 'type.rate',
+  effect: 'type.effect',
   position: 'type.position',
 });
 
@@ -75,6 +88,7 @@ export const typeTitles = labels<Cue['type']>({
   volume: 'type_title.volume',
   pan: 'type_title.pan',
   rate: 'type_title.rate',
+  effect: 'type_title.effect',
   position: 'type_title.position',
   exit_loop: 'type_title.exit_loop',
   reset: 'type_title.reset',
@@ -96,6 +110,7 @@ export const typeColors: Record<Cue['type'], string> = {
   volume: 'text-fade',
   pan: 'text-fade',
   rate: 'text-fade',
+  effect: 'text-fade',
   position: 'text-progress',
   exit_loop: 'text-vamp',
   reset: 'text-fade',
@@ -140,6 +155,7 @@ function targetsText(targets: Targets, previous: Cue | undefined, all: Cue[], sh
   }
   if (!Array.isArray(targets)) {
     if ('bus_fader' in targets) return { text: t('target.bus_fader', { bus: busName(targets.bus_fader, show) }) };
+    if ('bus_effects' in targets) return { text: t('target.bus_effects', { bus: busName(targets.bus_effects, show) }) };
     return { text: `→ ${busName(targets.bus, show)}` };
   }
   const named = targets.map((id) => all.find((cue) => cue.id === id)).filter((cue) => cue !== undefined);
@@ -184,6 +200,24 @@ function volumeInfo(cue: VolumeFields, show: Show): string {
   return cue.duration != null ? `${what} ${t('control.in', { time: fmtSecs(cue.duration) })}` : what;
 }
 
+const effectLabels = labels<EffectType>({
+  eq: 'fx.eq',
+  delay: 'fx.delay',
+  reverb: 'fx.reverb',
+  compressor: 'fx.compressor',
+  limiter: 'fx.limiter',
+});
+
+/** "Reverb, EQ 2 in 3.0 s", the effects an effect cue changes; only how many where there are more than two. */
+function effectsInfo(cue: EffectFields): string {
+  const count = cue.effects.length;
+  if (count === 0) return t('control.no_change');
+  const names = cue.effects.map(({ kind, number }) =>
+    number ? `${effectLabels[kind]} ${number}` : effectLabels[kind],
+  );
+  return `${count > 2 ? t('control.effects', { count }) : names.join(', ')}${within(cue.duration)}`;
+}
+
 /** What the cue list shows for a control cue that is not running. */
 export function controlStatus(
   cue: AnyControl,
@@ -225,6 +259,8 @@ export function controlStatus(
         return positionInfo(cue.to);
       case 'exit_loop':
         return `${t(exitKeys[cue.mode])}${cue.level === 'all' ? t('control.exit_all') : ''}`;
+      case 'effect':
+        return effectsInfo(cue);
       case 'reset':
         return cue.duration > 0 ? t('control.in', { time: fmtSecs(cue.duration) }) : t('control.at_once');
     }

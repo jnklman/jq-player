@@ -12,6 +12,8 @@ use super::written::{
 };
 use crate::bus::{Bus, BusSend};
 use crate::curve::FadeCurve;
+#[cfg(doc)]
+use crate::effect::EffectCue;
 
 /// Fades its targets to a level, by a step, or out and stops them; or the
 /// fader of a bus ([`Targets::BusFader`]) to a level or by a step. To a level
@@ -69,7 +71,7 @@ impl VolumeCue {
         }
         self.action = action;
         if action == VolumeAction::FadeOut {
-            self.targets.fader_to_cues();
+            self.targets.settle_bus(TargetMode::Bus);
         }
         self.settle_sends();
     }
@@ -116,7 +118,7 @@ impl VolumeCue {
 }
 
 /// What a control cue acts on: `"previous"`, `"all"`, `["<cue id>", …]`,
-/// `{"bus": "<bus id>"}` or `{"bus_fader": "<bus id>"}`. A group as target
+/// `{"bus": "<bus id>"}`, `{"bus_fader": "<bus id>"}` or `{"bus_effects": "<bus id>"}`. A group as target
 /// means everything in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -135,6 +137,10 @@ pub enum Targets {
     BusFader {
         bus_fader: String,
     },
+    /// The effects of this bus itself: only for an effect cue ([`EffectCue::fades_bus`]).
+    BusEffects {
+        bus_effects: String,
+    },
 }
 
 impl Targets {
@@ -143,17 +149,20 @@ impl Targets {
         matches!(self, Self::Previous(_) | Self::Cues(_))
     }
 
-    /// Takes the cues on a bus in place of its fader, for a cue that cannot move that.
-    pub(crate) fn fader_to_cues(&mut self) {
-        if let Self::BusFader { bus_fader } = self {
-            *self = Self::Bus { bus: std::mem::take(bus_fader) };
+    /// Names what `mode` does of the bus where a bus itself (its fader or its effects) is named and a cue cannot change
+    /// that of it: the cues on it, its fader or its effects.
+    pub(crate) fn settle_bus(&mut self, mode: TargetMode) {
+        if let Self::BusFader { bus_fader: id } | Self::BusEffects { bus_effects: id } = self {
+            *self = mode.targets(std::mem::take(id));
         }
     }
 
-    /// The bus (its id) they name, for its cues or its fader.
+    /// The bus (its id) they name, for its cues, its fader or its effects.
     pub fn bus(&self) -> Option<&str> {
         match self {
-            Self::Bus { bus: id } | Self::BusFader { bus_fader: id } => Some(id),
+            Self::Bus { bus: id }
+            | Self::BusFader { bus_fader: id }
+            | Self::BusEffects { bus_effects: id } => Some(id),
             Self::Previous(_) | Self::All(_) | Self::Cues(_) => None,
         }
     }
@@ -169,6 +178,8 @@ pub enum TargetMode {
     Bus,
     /// The fader of a bus itself.
     BusFader,
+    /// The effects of a bus itself.
+    BusEffects,
 }
 
 impl TargetMode {
@@ -179,6 +190,7 @@ impl TargetMode {
             Targets::Cues(_) => Self::Cues,
             Targets::Bus { .. } => Self::Bus,
             Targets::BusFader { .. } => Self::BusFader,
+            Targets::BusEffects { .. } => Self::BusEffects,
         }
     }
 
@@ -190,6 +202,7 @@ impl TargetMode {
             Self::Cues => Targets::Cues(Vec::new()),
             Self::Bus => Targets::Bus { bus },
             Self::BusFader => Targets::BusFader { bus_fader: bus },
+            Self::BusEffects => Targets::BusEffects { bus_effects: bus },
         }
     }
 }
@@ -202,7 +215,7 @@ impl CueKind {
 
     /// The ways a control cue can pick its targets: a start cue only the previous cue with sound or chosen cues, which
     /// it can start; every other one also all running cues or those of a bus. Only a fade to a level or by a step also
-    /// moves the fader of a bus.
+    /// moves the fader of a bus, and only an effect cue changes its effects.
     /// `on_button`: it stands on a button of the soundboard, where no cue comes before it; only one that has that
     /// target all the same (linked with a cue of the list) still shows it.
     pub fn target_modes(&self, on_button: bool) -> Vec<TargetMode> {
@@ -212,6 +225,9 @@ impl CueKind {
         }
         if matches!(self, Self::Volume(control) if control.action != VolumeAction::FadeOut) {
             modes.push(TargetMode::BusFader);
+        }
+        if matches!(self, Self::Effect(_)) {
+            modes.push(TargetMode::BusEffects);
         }
         if on_button && !matches!(self.targets(), Some(Targets::Previous(_))) {
             modes.retain(|mode| *mode != TargetMode::Previous);

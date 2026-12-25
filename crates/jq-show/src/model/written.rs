@@ -50,12 +50,12 @@ pub(crate) fn writing_file() -> bool {
     WRITING_FILE.get()
 }
 
-/// The curve of a pan or rate cue without one in the file.
-pub(super) fn default_plain_curve() -> FadeCurve {
+/// The curve of a pan, rate or effect cue without one in the file.
+pub(crate) fn default_plain_curve() -> FadeCurve {
     FadeCurve::S_CURVE
 }
 
-pub(super) fn omit_default_plain_curve(curve: &FadeCurve) -> bool {
+pub(crate) fn omit_default_plain_curve(curve: &FadeCurve) -> bool {
     WRITING_FILE.get() && *curve == default_plain_curve()
 }
 

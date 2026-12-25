@@ -437,7 +437,12 @@ impl Runner {
                 let duration = self.fade_bus(id, bus, f, now, go);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
-            CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Reset(_) => {
+            // (Nothing is faded yet by an effect cue, which is over at once.)
+            CueKind::Volume(_)
+            | CueKind::Pan(_)
+            | CueKind::Rate(_)
+            | CueKind::Effect(_)
+            | CueKind::Reset(_) => {
                 let duration = self.act_on_running(&cue, now, go, Duration::ZERO);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }

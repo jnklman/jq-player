@@ -43,7 +43,10 @@ use written::{
     default_busses, default_loudness_target, default_media_root, omit_default_busses,
     omit_default_loudness_target, omit_default_media_root,
 };
-pub(crate) use written::{omit_default_sends, omit_in_file, omit_one, show_file_json, writing_file};
+pub(crate) use written::{
+    default_plain_curve, omit_default_plain_curve, omit_default_sends, omit_in_file, omit_one,
+    show_file_json, writing_file,
+};
 
 pub const FORMAT: &str = "jqshow";
 /// Version of the show file, raised when a minor or major release adds

@@ -44,6 +44,9 @@ fn cues() -> Vec<jq_show::Cue> {
         { "type": "rate", "targets": "all", "rate": 90.0, "transpose": 1.0, "duration": 1.0 },
         { "type": "position", "targets": "all", "to": { "kind": "mark", "index": 1 } },
         { "type": "exit_loop", "targets": "all" },
+        { "type": "effect", "targets": { "bus_effects": "main" }, "duration": 1.0, "fades": [
+            { "kind": "reverb", "number": 2, "on": true, "values": [{ "value": "mix", "to": 0.5 }] },
+            { "kind": "eq" }] },
         { "type": "reset", "targets": "all", "duration": 1.0 },
         { "type": "stopwatch", "stopwatch": "w", "action": "start" },
     ]);
@@ -246,6 +249,9 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[position].to[mark].index
         view.show.cues[exit_loop].type view.show.cues[exit_loop].targets view.show.cues[exit_loop].mode
         view.show.cues[exit_loop].level
+        view.show.cues[effect].type view.show.cues[effect].targets.bus_effects
+        view.show.cues[effect].effects[reverb].kind view.show.cues[effect].effects[reverb].number
+        view.show.cues[effect].duration
         view.show.cues[reset].type view.show.cues[reset].targets view.show.cues[reset].duration
         view.show.cues[stopwatch].type view.show.cues[stopwatch].stopwatch view.show.cues[stopwatch].action",
     );

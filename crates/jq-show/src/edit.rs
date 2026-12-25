@@ -160,7 +160,7 @@ impl Editor {
 
     /// Replaces several cues (each wherever it is) as one undo step; changes
     /// nothing unless all of them exist. Each still goes to a bus, and to none
-    /// twice ([`Cue::mend_busses`]).
+    /// twice ([`Cue::mend_busses`]), and has effects as they can be ([`Cue::mend_effects`]).
     pub fn update_all(&mut self, cues: Vec<Cue>) -> bool {
         if cues.iter().any(|c| self.show.cue(c.id).is_none()) {
             return false;
@@ -170,6 +170,7 @@ impl Editor {
                 if let Some(c) = s.cue_mut(cue.id) {
                     cue.link = c.link;
                     cue.mend_busses();
+                    cue.mend_effects();
                     *c = cue;
                 }
             }

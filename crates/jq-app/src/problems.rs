@@ -4,6 +4,7 @@ use jq_backend::session::{CueProblem, Problem};
 use jq_core::InputProblem;
 use jq_show::{TimeField, TimingIssue, ValueIssue};
 
+use crate::control::effect_name;
 use crate::cue::cue_name;
 use crate::errors::detail_text;
 use crate::format::secs;
@@ -75,6 +76,11 @@ fn value_issue_text(issue: &ValueIssue) -> String {
         V::FadeBusUnknown { bus } => t!("value.fade_bus_unknown", bus = bus),
         V::SendStepRange { bus, max } => t!("value.send_step_range", bus = bus, max = max),
         V::FadesNothing => t!("value.fades_nothing"),
+        V::ChangesNoEffect => t!("value.changes_no_effect"),
+        V::EffectMissing { effect } => t!("value.effect_missing", effect = effect_name(*effect)),
+        V::EffectBandMissing { effect, band } => {
+            t!("value.effect_band_missing", effect = effect_name(*effect), band = band)
+        }
         V::BusRange { bus, min, max } => t!("value.bus_range", bus = bus, min = min, max = max),
         V::InputUnknown { input } if input.is_empty() => t!("value.no_input"),
         V::InputUnknown { input } => t!("value.input_unknown", input = input),
@@ -152,7 +158,7 @@ fn cue_problem_text(problem: &CueProblem) -> String {
 #[cfg(test)]
 mod tests {
     use jq_core::keys::ControlAction;
-    use jq_show::Chord;
+    use jq_show::{Chord, EffectRef, EffectType};
 
     use super::*;
 
@@ -182,6 +188,12 @@ mod tests {
             |input: &str| problem_text(&Problem::Value(ValueIssue::InputUnknown { input: input.into() }));
         assert!(unknown("mic").contains("mic"));
         assert_eq!(unknown(""), t!("value.no_input"));
+        let reverb = EffectRef { kind: EffectType::Reverb, number: 2 };
+        let missing = problem_text(&Problem::Value(ValueIssue::EffectMissing { effect: reverb }));
+        assert!(missing.contains(&format!("{} 2", t!("fx.reverb"))), "{missing}");
+        let eq = EffectRef::first(EffectType::Eq);
+        let band = problem_text(&Problem::Value(ValueIssue::EffectBandMissing { effect: eq, band: 6 }));
+        assert!(band.contains(&t!("fx.eq")) && band.contains('6'), "{band}");
         // Counted from 1 in the text.
         assert!(timing_text(&TimingIssue::VampOverlap { index: 0, other: 1 }).contains('2'));
         assert!(timing_text(&TimingIssue::PartPastFile { index: 2 }).contains('3'));

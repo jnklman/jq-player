@@ -88,6 +88,7 @@ export function control(id: CueId, kind: ControlKind, extra: object = {}): Cue {
     volume: { targets: 'previous', action: 'fade_to', volume_db: -10, keep_level: false, sends: [], duration: 3 },
     pan: { targets: 'previous', pan: 0, relative: false, duration: 0 },
     rate: { targets: 'previous', rate: 100, transpose: null, relative: false, duration: 0 },
+    effect: { targets: 'previous', effects: [], duration: 0 },
     position: { targets: 'previous', to: { kind: 'absolute', secs: 0 } },
     exit_loop: { targets: 'previous', mode: 'loop_end', level: 'innermost' },
     reset: { targets: 'previous', duration: 0 },

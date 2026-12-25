@@ -203,7 +203,9 @@ fn target_group(
     let group = group.row(acts_on);
     match targets {
         Targets::Cues(chosen) => group.row(chosen_row(&chosen, &candidates, rows, window, cx)),
-        Targets::Bus { bus } | Targets::BusFader { bus_fader: bus } => {
+        Targets::Bus { bus }
+        | Targets::BusFader { bus_fader: bus }
+        | Targets::BusEffects { bus_effects: bus } => {
             let label: SharedString = t!("field.bus").into();
             let bus_select = select(
                 "select-target-bus",
@@ -212,8 +214,11 @@ fn target_group(
                 rows.locked,
                 label.clone(),
                 rows.setter.write(|cue, bus: &String| {
-                    if let Some(Targets::Bus { bus: id } | Targets::BusFader { bus_fader: id }) =
-                        cue.kind.targets_mut()
+                    if let Some(
+                        Targets::Bus { bus: id }
+                        | Targets::BusFader { bus_fader: id }
+                        | Targets::BusEffects { bus_effects: id },
+                    ) = cue.kind.targets_mut()
                     {
                         id.clone_from(bus);
                     }

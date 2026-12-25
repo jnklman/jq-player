@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bus::{BusSend, default_sends};
 use crate::curve::FadeCurves;
+use crate::effect::Effect;
 use crate::model::{Cue, CueKind, Show, omit_default_sends, omit_in_file};
 
 /// Most inputs a show can have. The engine has as many (checked in `jq-core`, which knows both).
@@ -56,6 +57,9 @@ pub struct LiveCue {
     /// Of the fade-in and the fade-out.
     #[serde(flatten)]
     pub curves: FadeCurves,
+    /// What it goes through before its level, in this order; at most [`MAX_EFFECTS`](crate::MAX_EFFECTS).
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub effects: Vec<Effect>,
 }
 
 impl LiveCue {
@@ -71,6 +75,7 @@ impl LiveCue {
             fade_out: 0.0,
             end_fade: false,
             curves: FadeCurves::default(),
+            effects: Vec::new(),
         }
     }
 
