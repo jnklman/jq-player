@@ -39,7 +39,7 @@ use self::look::{ButtonLook, Face, LEAST, Scale};
 use super::PanelId;
 use super::cues::drag::{self, FileDrag, FileDrop};
 use super::cues::status::is_running;
-use super::frame::{PanelFrame, in_panel_window};
+use super::frame::{PanelFrame, inner_corner};
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Place};
@@ -1053,7 +1053,7 @@ impl Render for Soundboard {
         let listeners =
             editing.then(|| self.files.listeners(|this: &mut Self| &mut this.files, Self::files_dropped, cx));
         let files = self.files.drag.is_some();
-        let bottom = (!in_panel_window(window, cx)).then_some(radius::XL - px(1.0));
+        let bottom = inner_corner(window, cx);
         let zone = drag::drop_zone("board", files, self.files.over().is_some(), bottom, None, window, cx);
         let open_at = std::mem::take(&mut self.menu_key).then(|| self.menu_point(cx));
         let menu_store = self.store.clone();

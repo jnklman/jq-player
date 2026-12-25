@@ -61,6 +61,12 @@ pub fn in_panel_window(window: &Window, cx: &App) -> bool {
         .is_some_and(|chromes| chromes.0.contains_key(&window.window_handle().window_id()))
 }
 
+/// The radius of the panel's bottom corners inside its border, for what fills the panel to its edges; `None` where they
+/// are square (in a panel window).
+pub fn inner_corner(window: &Window, cx: &App) -> Option<Pixels> {
+    (!in_panel_window(window, cx)).then_some(radius::XL - px(1.0))
+}
+
 /// The scroll area of a frame with `fit`, kept between frames.
 #[derive(Default)]
 struct FitScroll {

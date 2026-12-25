@@ -18,10 +18,10 @@ use super::places::row_height;
 use super::rows::{self, CueLook, Nesting, Phase, Rows, SceneLook};
 use super::{CueList, DRAG_PRIORITY};
 use crate::board;
-use crate::commands::{self, Place};
+use crate::commands;
 use crate::i18n::t;
 use crate::layout::Mode;
-use crate::panels::frame::in_panel_window;
+use crate::panels::frame::{in_panel_window, inner_corner};
 
 /// Rows being moved by a handle (see [`drag`]).
 pub(super) struct RowDrag {
@@ -344,7 +344,7 @@ impl CueList {
         self.store.read(cx).show.as_ref()?;
         let (_, rows) = self.rows.as_ref()?;
         let order = self.base_order(rows);
-        let y = f32::from(at.y - self.rows_bounds.get().origin.y) + self.scrolled();
+        let y = f32::from(at.y - self.rows_bounds.get().origin.y) - f32::from(self.list.offset().y);
         let (slot, level) =
             drag::slot_and_level(order.iter().map(|&i| row_height(&rows.cues[i])), CUE_ROW, y);
         let stay: Vec<Spot> = order.iter().map(|&i| spot(rows, i)).collect();
@@ -399,10 +399,7 @@ impl CueList {
                 let _ = this.update(cx, |this, cx| this.files_landed(drop, cx));
             }
         };
-        let place = match target.group {
-            Some(group) => Place::in_group(group, target.index),
-            None => Place::at(target.index),
-        };
+        let place = commands::place_in(target.group, target.index);
         let added = commands::add_dropped_audio(&self.store, files.paths, place, shown, cx);
         cx.spawn(async move |_, cx| {
             added.await;
@@ -554,13 +551,12 @@ impl CueList {
         .size_0()
     }
 
-    /// While audio files are over the window, the outline and the hint, the outline's bottom corners rounded (11 px)
-    /// but in a panel window.
+    /// While audio files are over the window, the outline and the hint, the outline's bottom corners those of the panel.
     pub(super) fn drop_zone(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         // Not under a dialog of the window (the group dialog takes the files there).
         let shown =
             self.files.drag.is_some() && (in_panel_window(window, cx) || !crate::widgets::dialog_open(cx));
-        let bottom = (!in_panel_window(window, cx)).then_some(px(11.0));
+        let bottom = inner_corner(window, cx);
         drag::drop_zone("cue-list", shown, self.files.over().is_some(), bottom, None, window, cx)
     }
 }

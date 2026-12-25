@@ -311,12 +311,10 @@ fn next_in_list(i: usize, rows: &Rows) -> Option<usize> {
 /// The arrow from row `from` down into row `to` (see [`arrow_below`]).
 fn arrow_between(from: usize, to: usize, now: &Context) -> Option<Arrow> {
     let cues = now.cues();
-    let (source, target) = (cues.get(from)?, cues.get(to)?);
-    if source.is_scene() || target.is_scene() || !now.rows.same_list(from, to) {
+    if cues.get(from)?.is_scene() || cues.get(to)?.is_scene() || !now.rows.same_list(from, to) {
         return None;
     }
-    chain_arrow(source, Some(target))
-        .map(|label| Arrow { label, waiting: chain_waiting(now.state, Some(source.id), Some(target.id)) })
+    now.chain_to(from, Some(to))
 }
 
 /// What a cue's row shows.
@@ -528,11 +526,8 @@ impl CueLook {
 /// Whether the chain of an open group comes out of a portal into row `i`, and whether it waits: the row follows the
 /// group's cues directly, in the group's list.
 fn portal_from(i: usize, now: &Context) -> Option<bool> {
-    let rows = now.rows;
-    let group = group_above(i, rows)?;
-    let (from, to) = (&rows.cues[group], &rows.cues[i]);
-    chain_arrow(from, Some(to))?;
-    Some(chain_waiting(now.state, Some(from.id), Some(to.id)))
+    let group = group_above(i, now.rows)?;
+    now.chain_to(group, Some(i)).map(|arrow| arrow.waiting)
 }
 
 /// The open group whose cues row `i` follows directly, in the group's list.
