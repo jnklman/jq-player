@@ -173,7 +173,8 @@ impl Controller {
         self.send(Command::Ramp { id, gain, frames, curve, stop })
     }
 
-    /// See [`Command::SetEnvelope`].
+    /// Puts the fade envelope where `ramp` is (a fade part-way through goes on from there, on its own curve); with `stop`
+    /// the voice ends once it is done.
     pub fn set_envelope(&mut self, id: VoiceId, ramp: Ramp, stop: bool) -> Result<(), EngineError> {
         self.send(Command::SetEnvelope { id, ramp, stop })
     }
@@ -336,7 +337,7 @@ impl Controller {
     /// Connects a live input to the input slot `slot`, in place of the one
     /// before, which is blended out (2 ms) and comes back in
     /// [`Event::InputClosed`]. The slot reads from now on, whether or not a voice
-    /// plays it ([`AudioBuffer::live`]), and voices on it go on through the
+    /// plays it ([`crate::AudioBuffer::live`]), and voices on it go on through the
     /// change. [`Event::InputLive`] tells whether anything comes.
     ///
     /// Connections in quick succession skip those in between, which come back
@@ -389,7 +390,8 @@ impl Controller {
         self.send(Command::MoveSend { id, slot, gain, frames, curve })
     }
 
-    /// See [`Command::SetSendRamp`].
+    /// Puts the voice's send to the bus in `slot` where `ramp` is (a move part-way through goes on from there, on its own
+    /// curve), also of a paused voice, where it stands until that plays on.
     pub fn set_send_ramp(&mut self, id: VoiceId, slot: usize, ramp: Ramp) -> Result<(), EngineError> {
         self.send(Command::SetSendRamp { id, slot, ramp })
     }

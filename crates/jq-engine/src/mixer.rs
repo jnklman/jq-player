@@ -201,8 +201,35 @@ impl Mixer {
             self.ducks.finish_block(length);
             self.busses.finish_block(block, channels);
         }
+        self.voices.iter_mut().for_each(|v| v.end(frames, &ctx));
+        for (channel, peak) in self.channel_peaks.iter_mut().enumerate() {
+            peak.take(out.iter().skip(channel).step_by(channels));
+        }
+        // NaN (a bad float file) would pass the clamp: silence instead.
+        for s in out.iter_mut() {
+            *s = if s.is_nan() { 0.0 } else { s.clamp(-1.0, 1.0) };
+        }
+
+        self.tell_of_voices();
+        self.remove_finished();
+        self.hand_back();
+        self.since_report += frames;
+        // A control thread that has not polled for a while must not lose a
+        // `Finished` (whose buffer would then be freed here) to reports.
+        if self.since_report >= self.report_every && self.events.slots() > self.reserve + self.voices.len() {
+            self.since_report = 0;
+            self.report();
+        }
+    }
+
+    /// Events the queue has room for beside those that must not be lost.
+    fn room(&self) -> usize {
+        self.events.slots().saturating_sub(self.reserve)
+    }
+
+    /// What happened to the voices in this callback.
+    fn tell_of_voices(&mut self) {
         for v in &mut self.voices {
-            v.end(frames, &ctx);
             if v.take_no_stretcher() {
                 let _ = self.events.push(Event::NoStretcher(v.id));
             }
@@ -217,14 +244,10 @@ impl Mixer {
                 let _ = self.events.push(Event::NearEnd(v.id));
             }
         }
-        for (channel, peak) in self.channel_peaks.iter_mut().enumerate() {
-            peak.take(out.iter().skip(channel).step_by(channels));
-        }
-        // NaN (a bad float file) would pass the clamp: silence instead.
-        for s in out.iter_mut() {
-            *s = if s.is_nan() { 0.0 } else { s.clamp(-1.0, 1.0) };
-        }
+    }
 
+    /// Sends the voices back that have ended.
+    fn remove_finished(&mut self) {
         let mut i = 0;
         while i < self.voices.len() {
             // With the event queue full (a control thread that has not polled
@@ -249,8 +272,12 @@ impl Mixer {
                 i += 1;
             }
         }
+    }
 
-        while self.events.slots() > self.reserve
+    /// Sends back what is no longer in use, and tells what the control thread waits for: of all that comes later while
+    /// the queue is full.
+    fn hand_back(&mut self) {
+        while self.room() > 0
             && let Some((slot, input)) = self.inputs.take_given_up()
         {
             let _ = self.events.push(Event::InputClosed { slot, input });
@@ -262,12 +289,12 @@ impl Mixer {
             let _ = self.old_matrices.push(matrix);
         }
 
-        let room = self.events.slots().saturating_sub(self.reserve);
+        let room = self.room();
         for (slot, gain) in self.busses.take_frozen().take(room) {
             let _ = self.events.push(Event::BusFrozen { slot, gain });
         }
 
-        let room = self.events.slots().saturating_sub(self.reserve);
+        let room = self.room();
         let used = self.ducks.used();
         for slot in self.ducks.take_free().take(room) {
             let _ = self.events.push(Event::DuckFree { slot });
@@ -276,47 +303,44 @@ impl Mixer {
             self.voices.iter_mut().for_each(|v| v.links.keep(self.ducks.used()));
         }
 
-        let room = self.events.slots().saturating_sub(self.reserve);
+        let room = self.room();
         for (slot, live) in self.inputs.take_news().take(room) {
             let _ = self.events.push(Event::InputLive { slot, live });
         }
+    }
 
-        self.since_report += frames;
-        // A control thread that has not polled for a while must not lose a
-        // `Finished` (whose buffer would then be freed here) to reports.
-        if self.since_report >= self.report_every && self.events.slots() > self.reserve + self.voices.len() {
-            self.since_report = 0;
-            for v in &self.voices {
-                let _ = self.events.push(Event::Position {
-                    id: v.id,
-                    frame: v.position(),
-                    gain: v.gain(&self.ducks),
-                    looping: v.is_looping(),
-                    pass: v.loop_pass(),
-                    gap: v.loop_gap(),
-                    pan: v.pan(),
-                    rate: v.speed().0,
-                    pitch: v.speed().1,
-                });
-            }
-            let room = self.events.slots().saturating_sub(self.reserve);
-            for (slot, [left, right]) in self.busses.take_peaks().take(room) {
-                let _ = self.events.push(Event::BusPeak { slot, left, right });
-            }
-            let room = self.events.slots().saturating_sub(self.reserve);
-            let due = self.channel_peaks.iter_mut().enumerate();
-            let due = due.filter_map(|(channel, peak)| peak.report().map(|peak| (channel, peak)));
-            for (channel, peak) in due.take(room) {
-                let _ = self.events.push(Event::ChannelPeak { channel, peak });
-            }
-            let room = self.events.slots().saturating_sub(self.reserve);
-            for (slot, level, down) in self.ducks.take_levels().take(room) {
-                let _ = self.events.push(Event::DuckLevel { slot, level, down });
-            }
-            let room = self.events.slots().saturating_sub(self.reserve);
-            for (slot, [left, right]) in self.inputs.take_peaks().take(room) {
-                let _ = self.events.push(Event::InputPeak { slot, left, right });
-            }
+    /// Positions, peaks and duck levels.
+    fn report(&mut self) {
+        for v in &self.voices {
+            let _ = self.events.push(Event::Position {
+                id: v.id,
+                frame: v.position(),
+                gain: v.gain(&self.ducks),
+                looping: v.is_looping(),
+                pass: v.loop_pass(),
+                gap: v.loop_gap(),
+                pan: v.pan(),
+                rate: v.speed().0,
+                pitch: v.speed().1,
+            });
+        }
+        let room = self.room();
+        for (slot, [left, right]) in self.busses.take_peaks().take(room) {
+            let _ = self.events.push(Event::BusPeak { slot, left, right });
+        }
+        let room = self.room();
+        let due = self.channel_peaks.iter_mut().enumerate();
+        let due = due.filter_map(|(channel, peak)| peak.report().map(|peak| (channel, peak)));
+        for (channel, peak) in due.take(room) {
+            let _ = self.events.push(Event::ChannelPeak { channel, peak });
+        }
+        let room = self.room();
+        for (slot, level, down) in self.ducks.take_levels().take(room) {
+            let _ = self.events.push(Event::DuckLevel { slot, level, down });
+        }
+        let room = self.room();
+        for (slot, [left, right]) in self.inputs.take_peaks().take(room) {
+            let _ = self.events.push(Event::InputPeak { slot, left, right });
         }
     }
 
@@ -402,7 +426,7 @@ impl Mixer {
             }
             Command::Freeze { id, ramp } => {
                 // The answer leaves the events that must not be lost their room.
-                let room = self.events.slots() > self.reserve;
+                let room = self.room() > 0;
                 let Some(v) = self.voice(id) else { return };
                 let frozen = match ramp {
                     Held::Gain => v.freeze_envelope(),

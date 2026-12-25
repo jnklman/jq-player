@@ -194,7 +194,7 @@ pub(crate) enum Command {
     },
 }
 
-/// Which of a voice's moves [`Command::Hold`] holds and [`Command::Freeze`] ends.
+/// A kind of move of a voice, to be held where it is or ended there ([`crate::Controller::freeze`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     /// The fade envelope.
@@ -241,7 +241,7 @@ pub enum Event {
         rate: f32,
         pitch: f32,
     },
-    /// A move was ended where it was ([`Controller::freeze`]), with the
+    /// A move was ended where it was ([`crate::Controller::freeze`]), with the
     /// voice's values from then on: the fade envelope (without trim and
     /// duck), balance, rate and pitch, and the gain of the send that was ended
     /// (without the maximum; 0 for [`Held`] of another kind).
@@ -254,7 +254,7 @@ pub enum Event {
         pitch: f32,
         send: f32,
     },
-    /// A bus's fader was ended where it was ([`Controller::freeze_bus`]) and
+    /// A bus's fader was ended where it was ([`crate::Controller::freeze_bus`]) and
     /// stands at `gain` (linear, without the mute) from then on. With the
     /// queue full it comes later; not at all if a new move came first.
     BusFrozen {
@@ -292,7 +292,7 @@ pub enum Event {
         level: f32,
         down: bool,
     },
-    /// A duck slot let go ([`Controller::release_duck_slot`]) is back at 0 dB and
+    /// A duck slot let go ([`crate::Controller::release_duck_slot`]) is back at 0 dB and
     /// free. No voice feeds or obeys it any more. With the queue full it comes
     /// later.
     DuckFree {
@@ -307,7 +307,7 @@ pub enum Event {
         right: f32,
     },
     /// Whether an input slot delivers. Told once after each
-    /// [`Controller::connect_input`] (live with the first frames, dry if none
+    /// [`crate::Controller::connect_input`] (live with the first frames, dry if none
     /// came within half a second) and then when that changes: dry at once, live
     /// again only after half a second without a gap, so an input that keeps
     /// breaking off is dry all along. An input that delivers silence is live.
@@ -328,7 +328,7 @@ pub enum Event {
     /// The voice is within [`VoiceParams::notify_before_end`] of its end
     /// (sent once, before `Finished` of a voice that ends by itself).
     NearEnd(VoiceId),
-    /// The voice left a loop released by [`Controller::exit_loop`]; `last`:
+    /// The voice left a loop released by [`crate::Controller::exit_loop`]; `last`:
     /// no other released loop is still ahead.
     LoopExited {
         id: VoiceId,
