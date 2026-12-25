@@ -212,6 +212,19 @@
   its level from the first frame. Edits reach running ducks (`follow_duck_edits`), a load ducks only once it plays
   (`Duck::held`), and nothing in a fast-forward ducks anything else in it, as that is one GO.
 
+- **Effects in the engine** (`crates/jq-engine/src/fx.rs`, `fx/`): a voice and a bus can have a `Chain` of up to 8 `Unit`s (one
+  effect each: a `Ramp` per value, worked out every 32 frames from the start of a move, and a share of on/off), none of which
+  delays the signal. `Controller::set_effects` takes the whole wanted list as often as anything may have changed and sends only
+  what differs: values as `Command::SetEffect`, anything else as a whole new chain made on the control thread, which takes the
+  running units over by id (`Chain::take_over`; one that moves, or a delay that needs more memory, begins anew) and goes back to
+  be freed in `Event::EffectsReplaced`, `Finished` or `Rejected`. With a chain a voice's block takes three passes
+  (`Voice::render_chained`): the source, only as far as it will be heard (`audible`), the effects, then the level (`mix`), so
+  ducks hear it with its effects; without one nothing changes. `idle_effects_change_nothing_whatever_is_done` holds the two
+  against each other: anything new a voice can do belongs in there. At the source's own end only the tail is left:
+  `Event::SourceEnded` once, then `Finished` when `Chain::rings` is over (`Finished` alone: stopped, or it never had effects); a
+  stop cuts the tail as well. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip
+  `fed`; only `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). What begins to hear a sound in its middle
+  takes it in from silence up (`begin`), or it would click at each echo. `reverb_cost` measures a reverb on this machine.
 - **Live inputs** (`crates/jq-engine/src/input.rs`): 32 input slots, each fed by a capture thread through `input_queue` (its
   `InputWriter` may be used in a device's callback; the `InputReader` goes to `Controller::connect_input` and comes back
   in `Event::InputClosed`). A connected slot reads one block per `BLOCK_FRAMES` whether or not a voice uses it, and all

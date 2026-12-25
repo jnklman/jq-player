@@ -42,6 +42,7 @@ pub use input::{INPUT_BLEND, InputReader, InputSettings, InputWriter, MAX_INPUTS
 pub use loops::LoopState;
 pub use messages::{Event, Held};
 pub use mixer::{END_BLEND, EngineConfig, Mixer, SWITCH_FADE, engine};
+pub use pool::reverb_cost;
 pub use ramp::{Curve, Domain, Ramp, Shape, TAPER, Table, db_to_gain, fader_db, fader_position, gain_to_db};
 pub use voice::{
     LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,

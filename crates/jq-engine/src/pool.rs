@@ -1,10 +1,15 @@
-//! Stretchers for voices whose pitch does not follow their rate ("keep
-//! pitch", transposition). They are made on the control thread when the
-//! engine is created and lent to voices in the audio thread, so nothing is
-//! allocated or freed there.
+//! What costs a noticeable share of the processor, and how much of it on this machine: stretchers, and the reverb.
+//!
+//! Stretchers are for voices whose pitch does not follow their rate ("keep pitch", transposition). They are made on the
+//! control thread when the engine is created and lent to voices in the audio thread, so nothing is allocated or freed
+//! there.
+
+use std::time::Instant;
 
 use jq_stretch::{CHANNELS, Stretcher};
 
+use crate::bus::{BLOCK_FRAMES, Frame};
+use crate::fx::{Chain, EffectId, EffectParams, EffectSettings};
 use crate::voice::{LoopPass, MAX_RATE, Pending};
 
 /// Output frames the stretcher computes at a time.
@@ -136,6 +141,28 @@ pub(crate) fn measure(sample_rate: u32) -> (usize, u32) {
     (pool_size_for(cost), prime_ratio_for(cost))
 }
 
+/// Share of real time (0.01 = 1 %) one reverb takes on this machine, whatever its values.
+///
+/// Allocates and takes a few milliseconds: for deciding, on the control thread, how many cues may have one.
+pub fn reverb_cost(sample_rate: u32) -> f64 {
+    let settings = EffectSettings::Reverb { decay: 2.0, pre_delay: 0.02, tone: 8000.0, mix: 0.5 };
+    let mut chain = Chain::new(&[EffectParams { id: EffectId(0), on: true, settings }], sample_rate);
+    let sound: [Frame; BLOCK_FRAMES] = std::array::from_fn(|i| [(i as f32 * 0.013).sin() * 0.3; 2]);
+    // The quickest of a few runs of 50 ms: the others were interrupted.
+    let blocks = (sample_rate as usize / 20).div_ceil(BLOCK_FRAMES);
+    let quickest = (0..5).map(|_| {
+        let start = Instant::now();
+        for _ in 0..blocks {
+            let mut block = sound;
+            chain.run(&mut block);
+            std::hint::black_box(&block);
+        }
+        start.elapsed().as_secs_f64()
+    });
+    let audio = (blocks * BLOCK_FRAMES) as f64 / f64::from(sample_rate.max(1));
+    quickest.fold(f64::INFINITY, f64::min) / audio
+}
+
 /// How many voices may be stretched at once: together at most a quarter of
 /// the CPU's real time.
 fn pool_size_for(cost: f64) -> usize {
@@ -157,6 +184,14 @@ fn prime_ratio_for(cost: f64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reverb_costs_something_but_not_all_there_is() {
+        let cost = reverb_cost(48_000);
+        println!("{:.2} %", cost * 100.0);
+        // (Without optimizations it is many times dearer.)
+        assert!(cost > 0.0 && cost < 1.0, "{cost}");
+    }
 
     #[test]
     fn pool_and_pre_roll_follow_the_cost() {
