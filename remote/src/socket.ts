@@ -189,9 +189,9 @@ export class RemoteSocket implements Transport {
           connected: true,
           role: frame.role,
           unknown: false,
-          keys: frame.keys ?? null,
-          preview: frame.preview ?? false,
-          boards: frame.boards ?? [],
+          keys: frame.keys,
+          preview: frame.preview,
+          boards: frame.boards,
         });
         this.#options.onHello(restarted);
         break;
@@ -200,7 +200,7 @@ export class RemoteSocket implements Transport {
         this.#setStatus({ role: frame.role });
         break;
       case 'options':
-        this.#setStatus({ keys: frame.keys ?? null, preview: frame.preview ?? false, boards: frame.boards ?? [] });
+        this.#setStatus({ keys: frame.keys, preview: frame.preview, boards: frame.boards });
         break;
       case 'event':
         this.#handlers.get(frame.name)?.forEach((handler) => handler(frame.payload));

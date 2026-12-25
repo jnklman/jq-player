@@ -37,7 +37,16 @@ class MockSocket {
   }
 }
 
-const hello = (instance = 'run-1', role = 'view') => ({ type: 'hello', instance, client: 'c1', name: 'Tablet', role });
+const hello = (instance = 'run-1', role = 'view') => ({
+  type: 'hello',
+  instance,
+  client: 'c1',
+  name: 'Tablet',
+  role,
+  keys: null,
+  preview: false,
+  boards: [],
+});
 
 function setup(me: () => Promise<Identity | null> = async () => ({ id: 'c1', name: 'Tablet', role: 'view' })) {
   const statuses: SocketStatus[] = [];
@@ -98,8 +107,8 @@ describe('RemoteSocket', () => {
     MockSocket.last.frame({ type: 'role', role: 'control' });
     expect(statuses.at(-1)?.role).toBe('control');
     const keys = [{ chord: { code: 'F1', ctrl: false, shift: false, alt: false, label: '' }, action: 'go' }];
-    MockSocket.last.frame({ type: 'options', keys, preview: true });
-    expect(statuses.at(-1)).toMatchObject({ keys, preview: true });
+    MockSocket.last.frame({ type: 'options', keys, preview: true, boards: [] });
+    expect(statuses.at(-1)).toMatchObject({ keys, preview: true, boards: [] });
   });
 
   it('counts the connection as lost when the pings stop, and reconnects', async () => {
