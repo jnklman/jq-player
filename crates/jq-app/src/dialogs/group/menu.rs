@@ -46,7 +46,7 @@ pub(super) fn context_menu(menu: Menu, dialog: &WeakEntity<GroupDialog>, cx: &Ap
     let this = entity.read(cx);
     let picked = this.picked(cx);
     let has_picked = !this.picked_outer(cx).is_empty();
-    let can_paste = this.can_paste(cx);
+    let can_paste = this.store.read(cx).can_paste();
     let grouping = this.grouping(cx);
     let end = Place::in_group(this.group, this.cues(cx).len());
     let (above, below) = match picked {

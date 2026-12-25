@@ -5,12 +5,13 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, ClickEvent, Context, ElementId, Window, div, px, rgb};
+use gpui_kit::{Anchor, App, ClickEvent, Context, ElementId, Entity, Window, div, px, rgb};
 use jq_core::keys::ControlAction;
+use jq_show::CueId;
 
 use super::toolbar::{AddEntry, Adds};
 use crate::assets::Icon;
-use crate::commands::Add;
+use crate::commands::{self, Add};
 use crate::i18n::t;
 use crate::keys::shortcut;
 use crate::store::Store;
@@ -27,6 +28,15 @@ pub fn ctrl(key: &str) -> String {
 /// "Ctrl + Shift + `key`".
 pub fn ctrl_shift(key: &str) -> String {
     format!("{} + {} + {key}", t!("key.ctrl"), t!("key.shift"))
+}
+
+/// A command without further choices, as an entry's click.
+pub fn run(
+    store: &Entity<Store>,
+    command: impl Fn(&mut Store, &mut Context<Store>) + 'static,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let store = store.clone();
+    move |_, cx| store.update(cx, |store, cx| command(store, cx))
 }
 
 /// The add entries of `groups` under their headings, separated, each with its icon, in a menu or a submenu. A cue that
@@ -129,6 +139,18 @@ pub fn cut(enabled: bool) -> MenuItem {
 
 pub fn paste(enabled: bool) -> MenuItem {
     MenuItem::new(t!("cuemenu.paste")).icon(Icon::Clipboard).keys(ctrl("V")).disabled(!enabled)
+}
+
+/// "Paste" where the selection is: after the selected cues, on the soundboard's cell.
+pub fn paste_here(store: &Entity<Store>, cx: &App) -> MenuItem {
+    paste(store.read(cx).can_paste()).on_click(run(store, |store, cx| commands::paste(store, false, cx)))
+}
+
+/// Saves the cue `id` as a preset of a library.
+pub fn save_preset(store: &Entity<Store>, id: CueId) -> MenuItem {
+    MenuItem::new(t!("cuemenu.save_preset"))
+        .icon(Icon::Books)
+        .on_click(run(store, move |store, cx| commands::save_preset_from(store, id, cx)))
 }
 
 /// "Duplicate"; `keys`: its shortcut where the list has one.

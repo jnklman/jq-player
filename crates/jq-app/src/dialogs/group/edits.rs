@@ -114,7 +114,7 @@ impl GroupDialog {
     /// Pastes the clipboard after the last picked cue, in its list (else at the end of the group); what comes is
     /// picked.
     pub(super) fn paste(&mut self, cx: &mut Context<Self>) {
-        if self.locked(cx) || !self.can_paste(cx) {
+        if self.locked(cx) || !self.store.read(cx).can_paste() {
             return;
         }
         let op = match self.picked_outer(cx).last() {
@@ -123,10 +123,6 @@ impl GroupDialog {
         };
         let picked = self.pick_new(cx);
         self.store.update(cx, |store, cx| store.edit(op, picked, cx));
-    }
-
-    pub(super) fn can_paste(&self, cx: &App) -> bool {
-        self.store.read(cx).show.as_ref().is_some_and(|show| show.view.can_paste)
     }
 
     /// What grouping offers for the picked cues: a single group is dissolved, cues of one list grouped as far as groups

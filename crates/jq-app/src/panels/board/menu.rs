@@ -1,16 +1,15 @@
 //! The soundboard's context menu in edit mode, for what is selected: what an empty cell can hold, a button's actions, a
 //! page's. The add entries also open from the panel's add button.
 
-use gpui_kit::{App, Context, Entity, Window};
+use gpui_kit::{App, Entity};
 use jq_show::{ButtonContent, PageId};
 
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Place};
 use crate::i18n::t;
-use crate::panels::cues::entries;
-use crate::panels::cues::entries::ctrl;
-use crate::panels::cues::menu::type_actions;
+use crate::panels::cues::entries::{self, ctrl, paste_here, run};
+use crate::panels::cues::menu::type_items;
 use crate::panels::cues::toolbar::add_groups_at;
 use crate::store::Store;
 use crate::theme::space;
@@ -31,20 +30,6 @@ pub fn board_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     }
 }
 
-/// A command without further choices.
-fn run(
-    store: &Entity<Store>,
-    command: impl Fn(&mut Store, &mut Context<Store>) + 'static,
-) -> impl Fn(&mut Window, &mut App) + 'static {
-    let store = store.clone();
-    move |_, cx| store.update(cx, |store, cx| command(store, cx))
-}
-
-fn paste_item(store: &Entity<Store>, cx: &App) -> MenuItem {
-    let can_paste = store.read(cx).show.as_ref().is_some_and(|show| show.view.can_paste);
-    entries::paste(can_paste).on_click(run(store, |store, cx| commands::paste(store, false, cx)))
-}
-
 fn cell_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let Some(at) = store.read(cx).picked_cell() else {
         return menu;
@@ -55,7 +40,7 @@ fn cell_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     )
     .submenu_of(action_trigger(), action_entries(store, at, cx))
     .separator()
-    .item(paste_item(store, cx))
+    .item(paste_here(store, cx))
 }
 
 /// What a button at `at` can hold, under the add menu's headings.
@@ -98,7 +83,8 @@ fn action_entries(store: &Entity<Store>, at: BoardCell, cx: &App) -> SubMenu {
     actions
 }
 
-/// A button's menu, the clipboard, duplicating and deleting as a row of buttons at its top: what it can't do (arming an action, saving a cue that is no preset) is left out.
+/// A button's menu, the clipboard, duplicating and deleting as a row of buttons at its top: what it can't do (arming
+/// an action, saving a cue that is no preset) is left out.
 fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let now = store.read(cx);
     let (Some(show), Some((page, button))) = (now.show.as_ref(), now.picked_button()) else {
@@ -108,13 +94,18 @@ fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let mut menu = menu.min_width(space(72.0)).buttons(vec![
         entries::copy(button.cue_id().is_some()).on_click(run(store, commands::copy)),
         entries::cut(board::can_cut(now)).on_click(run(store, |store, cx| commands::remove(store, true, cx))),
-        paste_item(store, cx),
+        paste_here(store, cx),
         entries::duplicate(true, ctrl("D"))
             .on_click(run(store, |store, cx| board::duplicate(store, false, cx))),
         entries::delete(true).on_click(run(store, |store, cx| commands::remove(store, false, cx))),
     ]);
     match &button.content {
-        ButtonContent::Cue(cue) => menu = type_actions(menu, store, cue, cx),
+        ButtonContent::Cue(cue) => {
+            let items = type_items(store, cue, cx);
+            if !items.is_empty() {
+                menu = items.into_iter().fold(menu.separator(), Menu::item);
+            }
+        }
         ButtonContent::Link(link) => {
             let cue = link.cue;
             menu = menu.separator().item(
@@ -162,12 +153,7 @@ fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
         menu = menu.submenu_of(MenuItem::new(t!("board.move_to_page")).icon(Icon::SquaresFour), pages);
     }
     if let Some(cue) = preset {
-        let id = cue.id;
-        menu = menu.item(
-            MenuItem::new(t!("cuemenu.save_preset"))
-                .icon(Icon::Books)
-                .on_click(run(store, move |store, cx| commands::save_preset_from(store, id, cx))),
-        );
+        menu = menu.item(entries::save_preset(store, cue.id));
     }
     menu
 }

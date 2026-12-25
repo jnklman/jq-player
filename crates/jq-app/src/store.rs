@@ -163,6 +163,11 @@ impl Store {
         self.show.as_ref().is_some_and(|show| show.mode() == Mode::Show)
     }
 
+    /// Whether there are cues on the backend's clipboard.
+    pub fn can_paste(&self) -> bool {
+        self.show.as_ref().is_some_and(|show| show.view.can_paste)
+    }
+
     pub fn new(backend: Backend, show: Option<ShowModel>) -> Self {
         let layout = Self::layout_of(show.as_ref());
         let layout_seen = Self::layout_key(show.as_ref());

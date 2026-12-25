@@ -5,11 +5,11 @@
 //! What changes the show goes through [`crate::commands`], as the toolbar's buttons and the keys do. In show mode
 //! ([`show_menu`]): the few entries that change nothing that plays, for one cue or, the flags, for the selected ones.
 
-use gpui_kit::{App, ClipboardItem, Context, Entity, Window};
+use gpui_kit::{App, ClipboardItem, Entity};
 use jq_core::CueName;
 use jq_show::{Cue, CueId, CueKind};
 
-use super::entries::{self, ctrl};
+use super::entries::{self, ctrl, paste_here, run};
 use super::toolbar::{add_groups, duplicate_linked, link_selection, unlink};
 use crate::assets::Icon;
 use crate::commands;
@@ -52,22 +52,16 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
         .buttons(vec![
             entries::copy(has_selection).on_click(run(store, commands::copy)),
             entries::cut(has_selection).on_click(run(store, |store, cx| commands::remove(store, true, cx))),
-            paste(store, cx),
-            entries::duplicate(now.selection.selected.is_some(), ctrl("D"))
+            paste_here(store, cx),
+            entries::duplicate(has_selection, ctrl("D"))
                 .on_click(run(store, |store, cx| commands::duplicate(store, false, cx))),
             entries::delete(has_selection)
                 .on_click(run(store, |store, cx| commands::remove(store, false, cx))),
         ])
         .separator();
-    if let Some(cue) = single
-        && let Some(action) = type_action(store, cue, cx)
-    {
-        menu = menu.item(action);
-        // A placeholder's file is its type's action.
-        if matches!(cue.kind, CueKind::Sound(_)) && !cue.is_placeholder() {
-            menu = menu.item(sound_file(store, cue));
-        }
-        menu = menu.separator();
+    let items = single.map(|cue| type_items(store, cue, cx)).unwrap_or_default();
+    if !items.is_empty() {
+        menu = items.into_iter().fold(menu, Menu::item).separator();
     }
     menu = menu
         .submenu_of(entries::add_above(in_list), add_submenu(store, Side::Above, cx))
@@ -104,16 +98,10 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
         );
     }
     if let Some(cue) = single {
-        let id = cue.id;
         if crate::preset_draft::can_save_as_preset(Some(cue)) {
-            let store = store.clone();
-            menu = menu.item(MenuItem::new(t!("cuemenu.save_preset")).icon(Icon::Books).on_click(
-                move |_, cx| {
-                    store.update(cx, |store, cx| commands::save_preset_from(store, id, cx));
-                },
-            ));
+            menu = menu.item(entries::save_preset(store, cue.id));
         }
-        menu = menu.item(copy_id(Some(id)));
+        menu = menu.item(copy_id(Some(cue.id)));
     }
     menu
 }
@@ -124,7 +112,7 @@ pub fn list_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let has_cues = store.read(cx).show.as_ref().is_some_and(|show| !show.cues().is_empty());
     menu.accessibility_label(t!("cuelist.title"))
         .submenu_of(MenuItem::new(t!("cuemenu.add")).icon(Icon::Plus), add_submenu(store, Side::Below, cx))
-        .item(paste(store, cx))
+        .item(paste_here(store, cx))
         .separator()
         .item(
             MenuItem::new(t!("cuemenu.select_all"))
@@ -139,20 +127,6 @@ pub fn list_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
                 .disabled(!has_cues)
                 .on_click(run(store, commands::renumber)),
         )
-}
-
-/// A command without further choices.
-fn run(
-    store: &Entity<Store>,
-    command: fn(&mut Store, &mut Context<Store>),
-) -> impl Fn(&mut Window, &mut App) + 'static {
-    let store = store.clone();
-    move |_, cx| store.update(cx, command)
-}
-
-fn paste(store: &Entity<Store>, cx: &App) -> MenuItem {
-    let can_paste = store.read(cx).show.as_ref().is_some_and(|show| show.view.can_paste);
-    entries::paste(can_paste).on_click(run(store, |store, cx| commands::paste(store, false, cx)))
 }
 
 /// The menu in show mode, for the cue `pointed` at, or else (the Menu key) the selected one, named at its top: the
@@ -284,18 +258,12 @@ fn sound_file(store: &Entity<Store>, cue: &Cue) -> MenuItem {
         .on_click(move |window, cx| commands::replace_sound_file(&store, &cue, window, cx))
 }
 
-/// What the type of a soundboard button's own `cue` offers ([`type_action`], and replacing a sound's file), under a
-/// separator.
-pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: &Cue, cx: &App) -> Menu {
-    let Some(action) = type_action(store, cue, cx) else {
-        return menu;
-    };
-    let menu = menu.separator().item(action);
-    if matches!(cue.kind, CueKind::Sound(_)) && !cue.is_placeholder() {
-        menu.item(sound_file(store, cue))
-    } else {
-        menu
-    }
+/// What the type of `cue` offers, in the list or on a soundboard button: its main action ([`type_action`]) and, of a
+/// sound cue with a file, replacing it. (A placeholder's file is its main action.)
+pub fn type_items(store: &Entity<Store>, cue: &Cue, cx: &App) -> Vec<MenuItem> {
+    let has_file = matches!(cue.kind, CueKind::Sound(_)) && !cue.is_placeholder();
+    let replace = has_file.then(|| sound_file(store, cue));
+    type_action(store, cue, cx).into_iter().chain(replace).collect()
 }
 
 /// The add menu for a place beside the selection, taken when an entry is chosen.

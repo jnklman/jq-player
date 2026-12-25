@@ -281,8 +281,7 @@ impl Toolbar {
             return Vec::new();
         };
         let has_selection = !store.selected().is_empty();
-        let can_paste = show.view.can_paste;
-        let has_selected = store.selection.selected.is_some();
+        let can_paste = store.can_paste();
         let grouping = commands::grouping(store);
         let run = |command: fn(&mut Store, &mut Context<Store>)| {
             let store = self.store.clone();
@@ -323,18 +322,9 @@ impl Toolbar {
             )
             .menu(Anchor::TopLeft, move |menu, _, cx| {
                 let has_selection = !store.read(cx).selected().is_empty();
-                let over = |swap: bool| {
-                    let store = store.clone();
-                    move |_: &mut Window, cx: &mut App| {
-                        store.update(cx, |store, cx| commands::paste_over(store, swap, cx))
-                    }
-                };
-                let linked = {
-                    let store = store.clone();
-                    move |_: &mut Window, cx: &mut App| {
-                        store.update(cx, |store, cx| commands::paste(store, true, cx))
-                    }
-                };
+                let over =
+                    |swap: bool| entries::run(&store, move |store, cx| commands::paste_over(store, swap, cx));
+                let linked = entries::run(&store, |store, cx| commands::paste(store, true, cx));
                 menu.accessibility_label(t!("toolbar.more_paste"))
                     .item(MenuItem::new(t!("cuemenu.paste_linked")).keys(ctrl_shift("V")).on_click(linked))
                     .item(
@@ -364,7 +354,7 @@ impl Toolbar {
                     Icon::RowsPlusBottom,
                     t!("group.duplicate"),
                     Some(ctrl("D")),
-                    has_selected,
+                    has_selection,
                 ),
                 4,
                 6,
@@ -384,7 +374,7 @@ impl Toolbar {
         let link = {
             let store = self.store.clone();
             grouped(
-                outline_icon("link", Icon::LinkSimple, has_selected)
+                outline_icon("link", Icon::LinkSimple, has_selection)
                     .accessibility_label(t!("cuemenu.link"))
                     .with_tip(Tip::new(t!("cuemenu.link"))),
                 0,
@@ -448,28 +438,22 @@ pub(crate) fn link_selection(store: &Entity<Store>, cx: &App) -> MenuItem {
         .selected
         .and_then(|id| now.show.as_ref()?.cue(id))
         .map_or_else(|| "–".to_owned(), cue_label);
-    let can = commands::link_source(now).is_some();
-    let store = store.clone();
     MenuItem::new(t!("cuemenu.link_selection", cue = source))
-        .disabled(!can)
-        .on_click(move |_, cx| store.update(cx, commands::link))
+        .disabled(commands::link_source(now).is_none())
+        .on_click(entries::run(store, commands::link))
 }
 
 /// Duplicates the selected cues, each copy linked to its original.
 pub(crate) fn duplicate_linked(store: &Entity<Store>, cx: &App) -> MenuItem {
-    let can = commands::can_link(store.read(cx));
-    let store = store.clone();
-    entries::duplicate_linked(can)
-        .on_click(move |_, cx| store.update(cx, |store, cx| commands::duplicate(store, true, cx)))
+    entries::duplicate_linked(commands::can_link(store.read(cx)))
+        .on_click(entries::run(store, |store, cx| commands::duplicate(store, true, cx)))
 }
 
 /// Unlinks the selected cues.
 pub(crate) fn unlink(store: &Entity<Store>, cx: &App) -> MenuItem {
-    let can = commands::any_linked(store.read(cx));
-    let store = store.clone();
     MenuItem::new(t!("cuemenu.unlink"))
-        .disabled(!can)
-        .on_click(move |_, cx| store.update(cx, commands::unlink))
+        .disabled(!commands::any_linked(store.read(cx)))
+        .on_click(entries::run(store, commands::unlink))
 }
 
 impl Render for Toolbar {
@@ -564,7 +548,7 @@ mod tests {
 
     /// The add menu has all its groups and entries, also those that pick files or open a dialog.
     #[test]
-    fn add_menu_has_every_entry_of_the_web_ui() {
+    fn the_add_menu_has_all_its_entries() {
         let groups = add_groups();
         let counts: Vec<usize> = groups.iter().map(|(_, entries)| entries.len()).collect();
         assert_eq!(counts, [4, 8, 5, 2, 1]);
