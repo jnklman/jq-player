@@ -198,6 +198,13 @@
   channel of the device as it goes out, with previews that play there, or of a key, what a cue ducks by) travel apart from `State` (`EventSink::meters`, a mailbox of their own in `bridge.rs`), or every panel would be drawn again
   at their rate; the web remote gets neither them nor the live levels.
 
+- **Effects in the program** beside the inspector: the mixer lists them (`panels/mixer/effects.rs`) from `BusState.effects`, which is
+  what is heard. `Plan` lays out all strips alike (list below or, in a low panel, beside the fader); `Layout::bus_effects` folds
+  the lists of all busses. A switch is `EditOp::SetBusEffectOff` in edit mode and `Control::BusEffectOff` in show mode; a live
+  one stays when the mode changes. What rings on after its cue is `RunState::tails`, a row of its own among the running cues,
+  without buttons where its cue runs again, as an action on a cue reaches both. `cue::effects_mark` is the "FX" of list and
+  soundboard, of what is saved.
+
 - **Ducking by level** (`crates/jq-engine/src/duck.rs`): 64 slots, each a detector and one gain. A voice carries two masks,
   the slots it `feeds` (heard summed, before its pan and any duck) and those it `obeys` (the strongest counts, its own
   `set_duck` among them). A slot acts exactly `BLOCK_FRAMES` after what it hears, so neither the order of the voices nor

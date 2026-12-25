@@ -312,6 +312,32 @@ fn a_chain_is_copied_to_another_cue(cx: &mut TestAppContext) {
     assert!(pasted.iter().zip(&chain).all(|(new, old)| new.kind == old.kind && new.id != old.id));
 }
 
+/// A soundboard button's own cue has its chain in the inspector as one of the list has.
+#[gpui_kit::test]
+fn a_cue_of_the_soundboard_has_effects(cx: &mut TestAppContext) {
+    let mut show = crate::board::tests::board();
+    let button = show.soundboard[0].buttons[0].clone();
+    let id = button.cue_id().unwrap();
+    *show.cue_mut(id).unwrap().kind.effects_mut().unwrap() = vec![effect(EffectType::Eq)];
+    let (window, store, rx) = harness(Vec::new(), |view| view.show = show.clone(), cx);
+    let rig = Rig { window, store, rx, sent: Default::default() };
+    cx.update(|cx| cx.set_reduce_motion(true));
+    rig.store.update(cx, |store, cx| store.pick(crate::board::Pick::Button(button.id), cx));
+    cx.run_until_parked();
+    in_window(&rig, cx, |window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-effects", cx);
+        window.render_frame(cx);
+    });
+    press(&rig, &t!("effects.on", effect = t!("fx.eq")), cx);
+    let sent = applied(&rig, cx);
+    assert_eq!(sent[0][0].id, id);
+    assert!(chain_of(&sent[0][0])[0].off);
+    press(&rig, &t!("effects.add"), cx);
+    press(&rig, &t!("fx.limiter"), cx);
+    assert_eq!(kinds(&chain_of(&applied(&rig, cx)[0][0])), [EffectType::Eq, EffectType::Limiter]);
+}
+
 #[gpui_kit::test]
 fn show_mode_locks_the_chain(cx: &mut TestAppContext) {
     let rig = effects_of(vec![with_effects("1", &[effect(EffectType::Eq), effect(EffectType::Reverb)])], cx);

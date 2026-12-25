@@ -488,7 +488,7 @@ fn lines_about_busses_are_worded(cx: &mut TestAppContext) {
         ("bus 'foyer' mute off", "Bus “Foyer”: Unmute"),
         ("bus 'foyer' mute toggle", "Bus “Foyer”: Unmute"),
         ("bus 'main' mute toggle", "Bus “Main”: Mute"),
-        ("bus 'foyer' reset", "Bus “Foyer”: Back to the saved level, no longer muted"),
+        ("bus 'foyer' reset", "Bus “Foyer”: Back to the saved level and effects, no longer muted"),
         ("bus 'foyer' set volume -6", "Bus “Foyer”: Level −3.0\u{a0}dB → −6.0\u{a0}dB · changes the show"),
         ("bus 'foyer' set volume", "Bus “Foyer”: Level is −3.0\u{a0}dB · dB, or by and a step"),
         ("bus 'foyer' live volume", "Bus “Foyer”: Level is −20.0\u{a0}dB · dB, or by and a step"),

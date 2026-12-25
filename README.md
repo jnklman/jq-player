@@ -39,7 +39,10 @@ in English and German.
 - **Stopwatches and countdowns** of the show in the header and in a panel of their own, controlled
   by click, cue or OSC.
 - **Mixer** panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
-  show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level.
+  show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level. The effects
+  of each bus are listed below it and switched there in the same way.
+- **Effects** on cues and on busses: equalizer, compressor, reverb, delay and limiter, up to eight in a chain. A reverb or
+  an echo rings on after the end of its cue; the running cues show it until it is over.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
   layouts for edit and show mode.
 - Keep-alive (no sleep or screen saver while a show is open), focus warning, autosave with crash
@@ -90,6 +93,7 @@ in English and German.
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
 | **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. A volume cue can also fade how loud its targets go to single busses, with their own level or instead of it, or the fader of a bus: only as it plays now, what is saved stays. Paused, it holds the fade; stopped, it leaves things where they are. |
+| **Effects** | Move effects of running cues, or of a bus, to other values over a time, or blend them in and out: only as they play now. |
 | **Position** | Jump within running cues: to a time, by a time, or to a mark. |
 | **Exit loop** | Release the vamp or loop of a running cue: at the loop end, the next mark or at once. A counted loop ("loop ×5") ends after the pass it is on. |
 | **GoTo** | Move the playhead to another cue, optionally starting it. |
@@ -183,7 +187,7 @@ cues.
 | `cue 1 live volume -6 over 3`, `cue 1 reset over 3` | Change only how it plays now (`volume`, `pan`, `rate`, `transpose`); back to its own |
 | `stop-all`, `fade-all over 3`, `pause-all`, `resume-all`, `toggle-pause-all`, `panic`, `oops` | The whole show |
 | `goto next`, `previous`, `next-scene`, `previous-scene`, `running`, `cue 12` | Move the playhead |
-| `bus "Main" live volume -6 over 2`, `live volume by -3`, `bus "Main" mute`, `mute off`, `mute toggle`, `bus "Main" reset` | Move a bus's fader and mute it, only as it plays now; back to its saved level and not muted |
+| `bus "Main" live volume -6 over 2`, `live volume by -3`, `bus "Main" mute`, `mute off`, `mute toggle`, `bus "Main" reset` | Move a bus's fader and mute it, only as it plays now; back to its saved level and effects and not muted |
 | `stopwatch "Act 1" start`, `board fade`, `board stop`, `page 2 open`, `page next open`, `preview stop` | Stopwatches, soundboard, preview |
 
 **Editing** (in edit mode; each line is one step to undo)
@@ -265,7 +269,7 @@ cues.
   | `/go`, `/stop` (also `/hardStop`), `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle` (also `/togglePause`) | Global transport |
   | `/fade/{s}`, `/cue/{no}/fade/{s}` | FADE ALL, or fade out one cue, over that many seconds |
   | `/oops` | Take back the last GO: fade out what it started, playhead back to its cue (again: stop at once) |
-  | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset, busses back to their saved levels and not muted; `edits` also undoes the changes since the show was last saved (one undo step) |
+  | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset, busses back to their saved levels and effects and not muted; `edits` also undoes the changes since the show was last saved (one undo step) |
   | `/go/{no}`, `/cue/{no}/go` (or `/go` with `{no}` as a string) | Playhead to the cue, then GO |
   | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`, `/playbackPosition/…`) | Move or set the playhead; for a cue inside a group to the group |
   | `/playhead/nextscene`, `/playhead/previousscene` | Playhead to the next scene, or to the start of this one |
@@ -286,7 +290,7 @@ cues.
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/bus/{name}/volume dB [s]`, `/bus/{name}/volume/+ step [s]`, `/bus/{name}/volume/- step [s]` | Move a bus's fader, only as it plays now, also over that many seconds; `-inf` is silence |
   | `/bus/{name}/mute 1` or `0`, `/bus/{name}/mute/toggle` | Mute a bus or open it again |
-  | `/bus/{name}/reset` | Bring a bus back to its saved level, not muted |
+  | `/bus/{name}/reset` | Bring a bus back to its saved level and effects, not muted |
   | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |
   | `/board/fade`, `/board/stop` | Fade or stop what the soundboard plays |
   | `/board/page/next`, `/board/page/previous`, `/board/page/{page}` | Turn the program's soundboard page |

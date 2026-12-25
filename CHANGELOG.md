@@ -123,7 +123,7 @@ different in the app, not how the code changed). The Release workflow turns
 - A cue on channels the audio device does not have no longer fails: it plays on silently, and a warning names it. The same
   warning comes for a cue whose busses are all muted or silent.
 - A cue on a bus that the show does not have plays on the main bus, no longer on channels 1/2.
-- "Reset" also brings all busses back to their saved levels and unmutes them.
+- "Reset" also brings all busses back to their saved levels and effects and unmutes them.
 - The fade curve "slow at the bottom" is gone. Fades that have it get the ease in or ease out that sounds the same; only
   a volume cue with it that fades up to a level comes up a little differently.
 - Fading out a single running cue takes the time of FADE ALL, no longer the cue's own fade-out time. The trigger option

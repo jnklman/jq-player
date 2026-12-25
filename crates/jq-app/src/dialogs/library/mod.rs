@@ -772,6 +772,7 @@ pub(crate) fn type_icon(kind: &str) -> Option<Icon> {
         "volume" => Icon::SpeakerHigh,
         "pan" => Icon::ArrowsLeftRight,
         "rate" => Icon::Gauge,
+        "effect" => Icon::SlidersHorizontal,
         "position" => Icon::SkipForward,
         "exit_loop" => Icon::SignOut,
         "reset" => Icon::ArrowCounterClockwise,
@@ -968,6 +969,27 @@ mod tests {
 
     fn picked(window: WindowHandle<LibraryDialog>, cx: &mut TestAppContext) -> Option<String> {
         window.update(cx, |dialog, _, _| dialog.picked.as_ref().map(|key| key.preset.clone())).unwrap()
+    }
+
+    /// A preset of any control cue has an icon of its own type.
+    #[test]
+    fn every_control_cue_has_an_icon() {
+        use jq_show::{ControlKind, CueKind, Targets};
+        for kind in [
+            ControlKind::StartStop,
+            ControlKind::Pause,
+            ControlKind::Volume,
+            ControlKind::Pan,
+            ControlKind::Rate,
+            ControlKind::Effect,
+            ControlKind::Position,
+            ControlKind::ExitLoop,
+            ControlKind::Reset,
+            ControlKind::Stopwatch,
+        ] {
+            let name = CueKind::control(kind, Targets::Cues(Vec::new())).type_name();
+            assert!(type_icon(name).is_some(), "{name}");
+        }
     }
 
     /// Every bundled preset is listed (nothing used recently: all of them), the first picked with its title on the
