@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::buffer::AudioBuffer;
 use crate::bus::VoiceOut;
+use crate::fx::EffectParams;
 use crate::ramp::Curve;
 
 /// Upper bound for levels and the live trim (+24 dB), so a bad value cannot
@@ -187,6 +188,10 @@ pub struct VoiceParams {
     /// it, from its first frame on (see [`crate::Controller::set_duck_links`]).
     pub feeds: u64,
     pub obeys: u64,
+    /// Its effects, in order, from its first frame on: behind rate and pitch and
+    /// the file's fades and end blend, before everything else that makes its
+    /// level (see [`crate::Controller::set_effects`]).
+    pub effects: Vec<EffectParams>,
 }
 
 impl VoiceParams {
@@ -218,6 +223,7 @@ impl VoiceParams {
             pass: 1,
             feeds: 0,
             obeys: 0,
+            effects: Vec::new(),
         }
     }
 

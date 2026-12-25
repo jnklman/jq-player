@@ -7,6 +7,7 @@ use jq_stretch::CHANNELS;
 use crate::buffer::AudioBuffer;
 use crate::bus::{Frame, SendRamps, Sends, VoiceOut};
 use crate::duck::{DuckLinks, Ducks, Link};
+use crate::fx::{Chain, EffectId, EffectParams};
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
 use crate::resample::Resampler;
@@ -131,6 +132,15 @@ struct SpeedMove {
     curve: Curve,
 }
 
+/// How far the source of a voice with effects may be read in a block, before its level is worked out.
+#[derive(Clone, Copy)]
+struct Reading {
+    /// Frames until nothing more is heard.
+    limit: usize,
+    /// The frame at which a loop exit stops the voice.
+    stop_at: Option<usize>,
+}
+
 pub(crate) struct Voice {
     pub(crate) id: VoiceId,
     /// Position slot in a streamed buffer; `None` in memory or if all were taken.
@@ -210,6 +220,15 @@ pub(crate) struct Voice {
     /// Output frames played in this callback.
     played: i64,
     finished: bool,
+    /// Its effects, before its level. With them a block takes three passes: the source, the effects, the level.
+    pub(crate) chain: Option<Box<Chain>>,
+    reading: Reading,
+    /// With effects: what it plays is over, only their tail is heard.
+    source_ended: bool,
+    /// [`crate::Event::SourceEnded`] is sent.
+    source_end_sent: bool,
+    /// A tail that had to make room for a new voice: it does not count for the limit any more.
+    pub(crate) gave_way: bool,
     notify_before_end: Option<usize>,
     near_end_sent: bool,
     /// Waiting for the start chunk of a stream, at most `wait_left` frames more.
@@ -237,6 +256,7 @@ impl Voice {
         id: VoiceId,
         p: VoiceParams,
         slot: Option<usize>,
+        chain: Option<Box<Chain>>,
         stop_frames: u32,
         switch_frames: u32,
         pool: &mut Vec<StretchUnit>,
@@ -286,7 +306,12 @@ impl Voice {
             },
             playing: false,
             played: 0,
-            finished: p.start >= end,
+            finished: p.start >= end && chain.is_none(),
+            reading: Reading { limit: 0, stop_at: None },
+            source_ended: p.start >= end && chain.is_some(),
+            source_end_sent: false,
+            gave_way: false,
+            chain,
             notify_before_end: p.notify_before_end,
             near_end_sent: false,
             waiting: p.wait_frames > 0 && !p.buffer.is_ready_at(p.start),
@@ -297,6 +322,9 @@ impl Voice {
             loops: p.loops,
             marks: p.marks,
         };
+        if voice.source_ended {
+            return voice;
+        }
         if pitch != rate {
             match pool.pop() {
                 Some(unit) => voice.begin_switch(unit, true, false),
@@ -472,6 +500,51 @@ impl Voice {
         due
     }
 
+    /// Whether what it plays is over and only its effects' tail is left.
+    pub(crate) fn is_tail(&self) -> bool {
+        self.source_ended && !self.finished
+    }
+
+    /// Whether [`crate::Event::SourceEnded`] is still to be sent.
+    pub(crate) fn owes_source_end(&self) -> bool {
+        self.source_ended && !self.source_end_sent
+    }
+
+    pub(crate) fn source_end_told(&mut self) {
+        self.source_end_sent = true;
+    }
+
+    /// Ends the voice at once, for a new one to take its place.
+    pub(crate) fn give_way(&mut self) {
+        self.gave_way = true;
+        self.stop();
+    }
+
+    /// Takes another chain, which takes over from the one before over `frames`; gives back what is to be freed.
+    pub(crate) fn set_effects(&mut self, mut chain: Box<Chain>, frames: u32) -> Option<Box<Chain>> {
+        let frames = self.now_if_unheard(frames);
+        chain.take_over(self.chain.as_deref_mut(), frames);
+        self.chain.replace(chain)
+    }
+
+    /// Moves one of its effects over `frames`.
+    pub(crate) fn set_effect(&mut self, effect: EffectParams, frames: u32) {
+        let frames = self.now_if_unheard(frames);
+        if let Some(chain) = &mut self.chain {
+            chain.set(effect, frames);
+        }
+    }
+
+    /// Effect and dB (see [`crate::Event::Reduction`]). Each counts as reported once the iterator gives it.
+    pub(crate) fn take_reductions(&mut self) -> impl Iterator<Item = (EffectId, f32)> {
+        self.chain.as_mut().into_iter().flat_map(|chain| chain.take_reductions())
+    }
+
+    /// None of `frames` while nothing is heard of its effects, so there is nothing to blend from.
+    fn now_if_unheard(&self, frames: u32) -> u32 {
+        if self.clock == 0 || self.silent() { 0 } else { frames }
+    }
+
     /// Waits for the chunk at the position while `wait_left` lasts; true
     /// while it still does. Paused, the wait stands still too.
     fn wait_for_data(&mut self, frames: usize) -> bool {
@@ -585,7 +658,7 @@ impl Voice {
         curve: Curve,
         pool: &mut Vec<StretchUnit>,
     ) {
-        if self.live.is_some() {
+        if self.live.is_some() || self.source_ended {
             return;
         }
         let mut m = SpeedMove {
@@ -691,6 +764,11 @@ impl Voice {
         if self.stopping {
             return;
         }
+        if self.silent()
+            && let Some(chain) = &mut self.chain
+        {
+            chain.begin(frames);
+        }
         (self.paused, self.outdated) = (false, false);
         self.hold.start(1.0, frames, Curve::LINEAR);
     }
@@ -737,7 +815,7 @@ impl Voice {
         if self.near_end_sent || self.stopping || self.stop_after_ramp || self.paused || self.starting() {
             return false;
         }
-        let due = self.finished || self.remaining().is_some_and(|left| left <= lead);
+        let due = self.finished || self.source_ended || self.remaining().is_some_and(|left| left <= lead);
         self.near_end_sent = due;
         due
     }
@@ -786,6 +864,9 @@ impl Voice {
     /// With `all`, every loop after the one left is released as well; with
     /// `stop` the voice ends at the exit (after the stop blend).
     pub(crate) fn exit_loop(&mut self, exit: LoopExit, all: bool, stop: bool) {
+        if self.source_ended {
+            return;
+        }
         self.feed.head.exit_loop(&self.loops, &self.marks, exit, all, stop);
         self.restart_switch();
     }
@@ -793,8 +874,11 @@ impl Voice {
     /// Moves playback to `to` (rehearsal jumps, position cues). Loops
     /// before it count as passed; with `rearm`, those from it on hold again
     /// even if released before. The fade-in and end fade are heard as they
-    /// are at `to`.
+    /// are at `to`. Too late once only the tail of the effects is left.
     pub(crate) fn seek(&mut self, to: usize, crossfade: u32, rearm: bool) {
+        if self.source_ended {
+            return;
+        }
         let to = to.min(self.feed.head.loops.end);
         // A paused voice, or one not heard yet, has nothing to crossfade from.
         let unheard = self.waiting || self.starting();
@@ -806,6 +890,10 @@ impl Voice {
         let silent = self.silent();
         if silent {
             self.feed.resampler.restart();
+            // The old place does not ring into the new one.
+            if let Some(chain) = &mut self.chain {
+                chain.clear();
+            }
         } else {
             // The head may deliver again after its end.
             self.feed.resampler.resume_delivery();
@@ -969,6 +1057,12 @@ impl Voice {
         if let Some(sw) = self.switch.as_mut() {
             sw.feed.head.limit(self.buffer.frames());
         }
+        if self.source_ended {
+            // (Also paused, where nothing would run it out.)
+            self.finished |= !self.chain.as_ref().is_some_and(|chain| chain.rings());
+            self.playing = !self.finished;
+            return;
+        }
         if self.wait_for_data(frames) {
             // The reader loads what it waits for (a seek may have moved that).
             self.report_position();
@@ -1003,13 +1097,138 @@ impl Voice {
         if !self.playing {
             return 0;
         }
-        let frames = match self.path {
-            _ if self.live.is_some() => self.render_live(out, levels, links, input),
-            Path::Direct if self.switch.is_none() => self.render_direct(out, levels, links),
-            _ => self.render_through(out, levels, links, ctx),
+        let frames = if self.chain.is_some() {
+            self.render_chained(out, levels, links, input, ctx)
+        } else {
+            self.render_source::<false>(out, levels, links, input, ctx)
         };
         self.played += frames as i64;
         frames
+    }
+
+    /// What the voice plays, at its level; with effects (`CHAINED`) as it is, for them to take (see
+    /// [`Voice::render_chained`]).
+    fn render_source<const CHAINED: bool>(
+        &mut self,
+        out: &mut [Frame],
+        levels: &mut [f32],
+        links: &mut [Link],
+        input: Option<&[Frame]>,
+        ctx: &Context,
+    ) -> usize {
+        match self.path {
+            _ if self.live.is_some() => self.render_live::<CHAINED>(out, levels, links, input),
+            Path::Direct if self.switch.is_none() => self.render_direct::<CHAINED>(out, levels, links),
+            _ => self.render_through::<CHAINED>(out, levels, links, ctx),
+        }
+    }
+
+    /// A block with effects: first the source, no further than it is heard, then the effects, then the level. What the
+    /// source leaves of the block once it is over is silence, for the tail.
+    fn render_chained(
+        &mut self,
+        out: &mut [Frame],
+        levels: &mut [f32],
+        links: &mut [Link],
+        input: Option<&[Frame]>,
+        ctx: &Context,
+    ) -> usize {
+        self.reading = Reading { limit: self.audible(out.len()), stop_at: None };
+        let read =
+            if self.source_ended { 0 } else { self.render_source::<true>(out, levels, links, input, ctx) };
+        let mut frames = read;
+        if self.source_ended {
+            frames = self.reading.limit.clamp(read, out.len());
+            self.clock += (frames - read) as i64;
+            if !self.speed_held {
+                self.rate.skip((frames - read) as u64);
+                self.pitch.skip((frames - read) as u64);
+            }
+        }
+        let out = &mut out[..frames];
+        for frame in &mut out[..read] {
+            *frame = frame.map(sane_sample);
+        }
+        out[read..].fill([0.0; 2]);
+        if let Some(chain) = &mut self.chain {
+            chain.run(out);
+        }
+        let mut played = 0;
+        for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {
+            if self.finished {
+                break;
+            }
+            if self.reading.stop_at == Some(played) {
+                self.stop();
+            }
+            let [l, r] = *frame;
+            (*frame, *level) = self.mix(l, r, link);
+            played += 1;
+        }
+        if self.source_ended && !self.chain.as_ref().is_some_and(|chain| chain.rings()) {
+            self.finished = true;
+        }
+        played
+    }
+
+    /// How many of the next `frames` are heard before a pause, a stop or a fade to one is done, as [`Voice::mix`] will
+    /// find.
+    fn audible(&self, frames: usize) -> usize {
+        let mut left = u32::try_from(frames).unwrap_or(u32::MAX);
+        if self.paused {
+            left = left.min(self.hold.left());
+        }
+        if self.stopping {
+            left = left.min(self.hold.left().max(1));
+        }
+        if self.stop_after_ramp && (self.gain.is_done() || !self.envelope_held) {
+            left = left.min(self.gain.left().max(1));
+        }
+        left as usize
+    }
+
+    /// Whether nothing is read after `played` frames of a block: the voice is over or silent, or with effects will be by
+    /// then.
+    #[inline]
+    fn is_read_out<const CHAINED: bool>(&self, played: usize) -> bool {
+        if CHAINED {
+            self.source_ended || self.finished || played >= self.reading.limit
+        } else {
+            self.finished || self.silent()
+        }
+    }
+
+    /// What it plays is over, and with it the voice, but for the tail of its effects.
+    #[inline]
+    fn end_source<const CHAINED: bool>(&mut self, played: usize) {
+        if CHAINED {
+            // (An exit to stop at just there.)
+            self.stop_if_requested::<CHAINED>(played);
+            self.source_ended = true;
+            self.switch = None;
+        } else {
+            self.finished = true;
+        }
+    }
+
+    /// The next frame of the source: at its level, or only counted if the effects come first.
+    #[inline]
+    fn take_frame<const CHAINED: bool>(
+        &mut self,
+        l: f32,
+        r: f32,
+        (frame, level, link): (&mut Frame, &mut f32, &mut Link),
+    ) {
+        if !self.speed_held {
+            self.rate.tick();
+            self.pitch.tick();
+        }
+        if CHAINED {
+            *frame = [l, r];
+        } else {
+            (*frame, *level) = self.mix(l, r, link);
+        }
+        self.clock += 1;
     }
 
     /// What comes once per callback of `frames`, after its blocks.
@@ -1019,6 +1238,8 @@ impl Voice {
         }
         if self.path != Path::Stretched {
             self.collect_exits(self.feed.head);
+        } else if self.source_ended {
+            self.deliver_pending_until(i64::MAX);
         }
         if let Some(sw) = self.switch.as_mut()
             && sw.fade_left.is_none()
@@ -1037,22 +1258,30 @@ impl Voice {
         }
     }
 
-    /// Stops the voice if its head has left a loop that ends it.
+    /// Stops the voice if its head has left a loop that ends it, `played` frames into the block. With effects this
+    /// waits for the level, and the source is read as far as the blend goes.
     #[inline]
-    fn stop_if_requested(&mut self) {
-        if std::mem::take(&mut self.feed.head.loops.stop_request) {
+    fn stop_if_requested<const CHAINED: bool>(&mut self, played: usize) {
+        if !std::mem::take(&mut self.feed.head.loops.stop_request) {
+            return;
+        }
+        if !CHAINED {
             self.stop();
+        } else if !self.stopping && self.reading.stop_at.is_none() {
+            self.reading.stop_at = Some(played);
+            // (In place of a pause that is blending, as `stop` does it.)
+            self.reading.limit = played + self.stop_frames.max(1) as usize;
         }
     }
 
     /// Before the next frame straight from the head; false at its end, where the voice is finished.
     #[inline]
-    fn prepare_direct(&mut self) -> bool {
+    fn prepare_direct<const CHAINED: bool>(&mut self, played: usize) -> bool {
         if !self.feed.head.prepare(&self.loops) {
-            self.finished = true;
+            self.end_source::<CHAINED>(played);
             return false;
         }
-        self.stop_if_requested();
+        self.stop_if_requested::<CHAINED>(played);
         true
     }
 
@@ -1068,21 +1297,25 @@ impl Voice {
     /// Direct playback: per frame exactly what the engine did before rates
     /// existed (the bit-identical path), keeping the resampler's frames up
     /// to date for a later switch.
-    fn render_direct(&mut self, out: &mut [Frame], levels: &mut [f32], links: &mut [Link]) -> usize {
+    fn render_direct<const CHAINED: bool>(
+        &mut self,
+        out: &mut [Frame],
+        levels: &mut [f32],
+        links: &mut [Link],
+    ) -> usize {
         let mut played = 0;
         for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {
-            if self.finished || self.silent() {
+            if self.is_read_out::<CHAINED>(played) {
                 break;
             }
-            if !self.prepare_direct() {
+            if !self.prepare_direct::<CHAINED>(played) {
                 break;
             }
             let head = &self.feed.head;
             let left = (!head.loops.loop_ahead(&self.loops)).then(|| head.loops.end.saturating_sub(head.pos));
             let blend = self.end_blend(left);
             let (l, r) = self.read_direct();
-            (*frame, *level) = self.mix(l * blend, r * blend, link);
-            self.clock += 1;
+            self.take_frame::<CHAINED>(l * blend, r * blend, (frame, level, link));
             played += 1;
         }
         played
@@ -1090,7 +1323,7 @@ impl Voice {
 
     /// A live input: the block of its slot, from the first frame on, as every voice begins with a block and only ever
     /// leaves off within one. Only the time elapsed is counted, so nothing of the input is ever kept.
-    fn render_live(
+    fn render_live<const CHAINED: bool>(
         &mut self,
         out: &mut [Frame],
         levels: &mut [f32],
@@ -1099,26 +1332,25 @@ impl Voice {
     ) -> usize {
         let mut played = 0;
         for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {
-            if self.finished || self.silent() {
+            if self.is_read_out::<CHAINED>(played) {
                 break;
             }
             if !self.feed.head.prepare(&self.loops) {
-                self.finished = true;
+                self.end_source::<CHAINED>(played);
                 break;
             }
             let head = &mut self.feed.head;
             let left = head.loops.end.saturating_sub(head.pos);
             let edge = head.pass() * self.end_blend(Some(left));
             let [l, r] = input.and_then(|input| input.get(played)).copied().unwrap_or_default();
-            (*frame, *level) = self.mix(l * edge, r * edge, link);
-            self.clock += 1;
+            self.take_frame::<CHAINED>(l * edge, r * edge, (frame, level, link));
             played += 1;
         }
         played
     }
 
     /// Resampled or stretched playback, and the way over to the stretcher.
-    fn render_through(
+    fn render_through<const CHAINED: bool>(
         &mut self,
         out: &mut [Frame],
         levels: &mut [f32],
@@ -1127,7 +1359,7 @@ impl Voice {
     ) -> usize {
         let mut played = 0;
         for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {
-            if self.finished || self.silent() {
+            if self.is_read_out::<CHAINED>(played) {
                 break;
             }
             let left = if self.end_blend > 0 { self.remaining() } else { None };
@@ -1135,7 +1367,7 @@ impl Voice {
             let (mut l, mut r) = match self.path {
                 Path::Stretched => {
                     if self.end_heard_at.is_some_and(|at| self.clock >= at) {
-                        self.finished = true;
+                        self.end_source::<CHAINED>(played);
                         break;
                     }
                     let frame = self.stretched_frame(ctx.table, false);
@@ -1146,7 +1378,7 @@ impl Voice {
                 }
                 Path::Direct => {
                     // While switching.
-                    if !self.prepare_direct() {
+                    if !self.prepare_direct::<CHAINED>(played) {
                         break;
                     }
                     self.read_direct()
@@ -1155,11 +1387,11 @@ impl Voice {
                     let rate = self.rate.value() as f64;
                     match self.feed.pull(&self.buffer, &self.loops, ctx.table, rate) {
                         Some(frame) => {
-                            self.stop_if_requested();
+                            self.stop_if_requested::<CHAINED>(played);
                             frame
                         }
                         None => {
-                            self.finished = true;
+                            self.end_source::<CHAINED>(played);
                             break;
                         }
                     }
@@ -1177,8 +1409,7 @@ impl Voice {
                     sw.fade_left = Some(left - 1);
                 }
             }
-            (*frame, *level) = self.mix(l * blend, r * blend, link);
-            self.clock += 1;
+            self.take_frame::<CHAINED>(l * blend, r * blend, (frame, level, link));
             played += 1;
             self.finish_switch();
         }
@@ -1192,10 +1423,6 @@ impl Voice {
     /// it obeys. Those it feeds hear it before pan and any duck.
     #[inline]
     fn mix(&mut self, l: f32, r: f32, link: &mut Link) -> (Frame, f32) {
-        if !self.speed_held {
-            self.rate.tick();
-            self.pitch.tick();
-        }
         let envelope = if self.envelope_held { self.gain.value() } else { self.gain.tick() };
         let level = envelope * self.trim.tick();
         let own = self.duck.tick();

@@ -9,6 +9,7 @@ use crate::bus::{BLOCK_FRAMES, Busses, Frame, Matrix};
 use crate::controller::Controller;
 use crate::duck::{Ducks, Link};
 use crate::frames_of;
+use crate::fx::{Chain, EffectTarget, Effects};
 use crate::input::Inputs;
 use crate::messages::{Command, Event, Held};
 use crate::meter::ChannelPeak;
@@ -33,7 +34,9 @@ pub struct EngineConfig {
     pub sample_rate: u32,
     /// Channels per frame of the device stream.
     pub channels: usize,
-    /// Upper bound of simultaneous voices; memory is reserved up front.
+    /// Upper bound of simultaneous voices; memory is reserved up front. Once it
+    /// is reached, a new voice takes the place of the oldest of which only the
+    /// tail of its effects is left.
     pub max_voices: usize,
     /// How often positions and the peaks of busses are sent, per second.
     pub report_rate_hz: u32,
@@ -72,22 +75,25 @@ impl EngineConfig {
 pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
     let queue = 1024.max(config.max_voices * 4);
     let (cmd_tx, cmd_rx) = RingBuffer::new(queue);
-    // Beside the mixer's `reserve` (4 per voice and 16) it has room for many
+    // Beside the mixer's `reserve` (6 per voice and 16) it has room for many
     // reports of all voices and busses: with 64 of each 29, a second's worth.
     // So many of each channel beside them. (With every input in use as well 23.)
-    let (evt_tx, evt_rx) = RingBuffer::new(queue * 4 + config.channels * 29);
+    let (evt_tx, evt_rx) = RingBuffer::new(queue * 4 + config.max_voices * 2 + config.channels * 29);
     // One matrix is on its way at a time, so the one before always has room.
     let (old_tx, old_rx) = RingBuffer::new(1);
     let report_every = (config.sample_rate / config.report_rate_hz.max(1)).max(1) as usize;
     let controller = Controller::new(config, cmd_tx, evt_rx, old_rx);
     let mixer = Mixer {
-        voices: Vec::with_capacity(config.max_voices),
+        // Beside them the tails whose place they took, for their last blend.
+        voices: Vec::with_capacity(config.max_voices * 2),
+        max_voices: config.max_voices,
         commands: cmd_rx,
         events: evt_tx,
-        // Every voice can start, finish, reach its end mark and leave a loop
-        // in one callback, and a few more be rejected; reports (positions,
-        // peaks, frozen values) never take that room.
-        reserve: config.max_voices * 4 + 16,
+        // Every voice can start, finish, reach its end mark and the end of what
+        // it plays and leave a loop in one callback, a tail end in whose place
+        // it came, and a few more be rejected; reports (positions, peaks,
+        // frozen values) never take that room.
+        reserve: config.max_voices * 6 + 16,
         channels: config.channels,
         channel_peaks: vec![ChannelPeak::default(); config.channels].into(),
         report_every,
@@ -112,10 +118,11 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
 /// that go past them) into the device buffer. Never allocates, locks or blocks.
 pub struct Mixer {
     voices: Vec<Voice>,
+    max_voices: usize,
     commands: Consumer<Command>,
     events: Producer<Event>,
-    /// Event slots kept free for `Started`, `Finished`, `Rejected`, `NearEnd`
-    /// and `LoopExited`: reports are only sent beyond them.
+    /// Event slots kept free for `Started`, `Finished`, `Rejected`, `NearEnd`,
+    /// `SourceEnded`, `LoopExited` and `EffectsReplaced`: reports are only sent beyond them.
     reserve: usize,
     channels: usize,
     /// By channel of the device.
@@ -243,6 +250,15 @@ impl Mixer {
             if v.take_near_end() {
                 let _ = self.events.push(Event::NearEnd(v.id));
             }
+            if v.owes_source_end() {
+                // The tail needs it no more.
+                if let Some(unit) = v.stretch.take() {
+                    self.pool.push(unit);
+                }
+                if self.events.push(Event::SourceEnded(v.id)).is_ok() {
+                    v.source_end_told();
+                }
+            }
         }
     }
 
@@ -254,7 +270,8 @@ impl Mixer {
             // for very long), a finished voice waits silently for the next
             // callback, so its buffer is never freed here and its stream
             // slot comes back.
-            if self.voices[i].is_finished() && self.events.slots() > 0 {
+            let voice = &self.voices[i];
+            if voice.is_finished() && !voice.owes_source_end() && self.events.slots() > 0 {
                 let mut v = self.voices.swap_remove(i);
                 if let Some(unit) = v.stretch.take() {
                     self.pool.push(unit);
@@ -267,6 +284,7 @@ impl Mixer {
                     buffer: v.buffer,
                     loops: v.loops,
                     marks: v.marks,
+                    effects: v.chain.map(Effects),
                 });
             } else {
                 i += 1;
@@ -342,43 +360,110 @@ impl Mixer {
         for (slot, [left, right]) in self.inputs.take_peaks().take(room) {
             let _ = self.events.push(Event::InputPeak { slot, left, right });
         }
+        let room = self.room();
+        let of_voices = self.voices.iter_mut().flat_map(|v| {
+            let target = EffectTarget::Voice(v.id);
+            v.take_reductions().map(move |(effect, db)| (target, effect, db))
+        });
+        let of_busses =
+            self.busses.take_reductions().map(|(slot, effect, db)| (EffectTarget::Bus(slot), effect, db));
+        for (target, effect, db) in of_voices.chain(of_busses).take(room) {
+            let _ = self.events.push(Event::Reduction { target, effect, db });
+        }
     }
 
     /// The next command, if it can be carried out: a Play to be rejected waits
     /// for room in the event queue, like a finished voice, as its buffer
-    /// would be freed here otherwise. So does another connection of an input
-    /// while many given up could not be sent.
+    /// would be freed here otherwise. So do other effects, for those they
+    /// replace, and another connection of an input while many given up could not
+    /// be sent.
     fn next_command(&mut self) -> Option<Command> {
         if !self.inputs.can_connect() && matches!(self.commands.peek(), Ok(Command::ConnectInput { .. })) {
             return None;
         }
-        if self.voices.len() == self.voices.capacity()
-            && self.events.slots() == 0
-            && matches!(self.commands.peek(), Ok(Command::Play { .. }))
-        {
-            return None;
+        if self.events.slots() == 0 {
+            let needs_one = match self.commands.peek() {
+                Ok(Command::Play { .. }) => !self.has_place(),
+                Ok(Command::SetEffects { .. }) => true,
+                _ => false,
+            };
+            if needs_one {
+                return None;
+            }
         }
         self.commands.pop().ok()
     }
 
+    /// Whether as many voices play as may, leaving out the tails that gave way.
+    fn is_full(&self) -> bool {
+        self.voices.iter().filter(|v| !v.gave_way).count() >= self.max_voices
+    }
+
+    /// The voice begun first of those of which only the tail is left.
+    fn oldest_tail(&self) -> Option<usize> {
+        let tails = self.voices.iter().enumerate().filter(|(_, v)| v.is_tail() && !v.gave_way);
+        tails.min_by_key(|(_, v)| v.id).map(|(i, _)| i)
+    }
+
+    /// Whether another voice can play, if need be in the place of a tail.
+    fn has_place(&self) -> bool {
+        self.voices.len() < self.voices.capacity() && (!self.is_full() || self.oldest_tail().is_some())
+    }
+
+    /// Changes the effects of a voice or bus over; what is not needed (any more) goes back.
+    fn set_effects(&mut self, target: EffectTarget, chain: Box<Chain>, frames: u32) {
+        let replaced = match target {
+            EffectTarget::Voice(id) => match self.voice(id) {
+                Some(v) => v.set_effects(chain, frames),
+                None => Some(chain),
+            },
+            EffectTarget::Bus(slot) => self.busses.set_effects(slot, chain, frames),
+        };
+        if let Some(replaced) = replaced {
+            let _ = self.events.push(Event::EffectsReplaced(Effects(replaced)));
+        }
+    }
+
     fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::Play { id, mut params, slot } => {
-                if self.voices.len() == self.voices.capacity() {
+            Command::Play { id, mut params, slot, chain } => {
+                if !self.has_place() {
                     let _ = self.events.push(Event::Rejected {
                         id,
                         buffer: params.buffer,
                         loops: params.loops,
                         marks: params.marks,
+                        effects: chain.map(Effects),
                     });
                 } else {
+                    if self.is_full()
+                        && let Some(tail) = self.oldest_tail()
+                    {
+                        self.voices[tail].give_way();
+                    }
                     params.feeds &= self.ducks.used();
                     params.obeys &= self.ducks.used();
-                    let v =
-                        Voice::new(id, params, slot, self.stop_frames, self.switch_frames, &mut self.pool);
+                    let v = Voice::new(
+                        id,
+                        params,
+                        slot,
+                        chain,
+                        self.stop_frames,
+                        self.switch_frames,
+                        &mut self.pool,
+                    );
                     self.voices.push(v);
                 }
             }
+            Command::SetEffects { target, chain, frames } => self.set_effects(target, chain, frames),
+            Command::SetEffect { target, effect, frames } => match target {
+                EffectTarget::Voice(id) => {
+                    if let Some(v) = self.voice(id) {
+                        v.set_effect(effect, frames);
+                    }
+                }
+                EffectTarget::Bus(slot) => self.busses.set_effect(slot, effect, frames),
+            },
             Command::Ramp { id, gain, frames, curve, stop } => {
                 if let Some(v) = self.voice(id) {
                     v.ramp(gain, frames, curve, stop);
@@ -394,10 +479,14 @@ impl Mixer {
                     v.stop();
                 }
             }
-            Command::StopAll => self.voices.iter_mut().for_each(Voice::stop),
+            Command::StopAll => {
+                self.voices.iter_mut().for_each(Voice::stop);
+                self.busses.silence_effects(None, self.stop_frames);
+            }
             // Paused voices end at once (see `Voice::ramp`).
             Command::FadeAll { frames, curve } => {
                 self.voices.iter_mut().for_each(|v| v.ramp(0.0, frames, curve, true));
+                self.busses.silence_effects(Some(frames.max(self.stop_frames)), self.stop_frames);
             }
             Command::ExitLoop { id, exit, all, stop } => {
                 if let Some(v) = self.voice(id) {

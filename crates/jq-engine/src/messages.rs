@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::buffer::AudioBuffer;
 use crate::bus::{Matrix, Sends};
 use crate::duck::DuckSettings;
+use crate::fx::{Chain, EffectId, EffectParams, EffectTarget, Effects};
 use crate::input::InputReader;
 use crate::ramp::{Curve, Ramp};
 use crate::voice::{LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams};
@@ -20,6 +21,21 @@ pub(crate) enum Command {
         params: VoiceParams,
         /// Position slot claimed in a streamed buffer.
         slot: Option<usize>,
+        /// Made of the effects in `params`, which are taken out of there.
+        chain: Option<Box<Chain>>,
+    },
+    /// Changes over to another chain, which takes over the effects both have.
+    /// The one before comes back in [`Event::EffectsReplaced`].
+    SetEffects {
+        target: EffectTarget,
+        chain: Box<Chain>,
+        frames: u32,
+    },
+    /// Moves one effect of a chain to other values, or turns it on or off.
+    SetEffect {
+        target: EffectTarget,
+        effect: EffectParams,
+        frames: u32,
     },
     Ramp {
         id: VoiceId,
@@ -210,20 +226,42 @@ pub enum Held {
 #[derive(Debug)]
 pub enum Event {
     Started(VoiceId),
-    /// The buffer (and loops, marks) travel back so they are freed outside
-    /// the audio thread.
+    /// What a voice with effects plays has come to its own end (also at a stop
+    /// that a loop exit asked for just there); only their tail is heard from
+    /// then on, until [`Event::Finished`]. Sent once, before that and after a
+    /// [`Event::NearEnd`]; with the queue full both come later. A voice that
+    /// never had effects sends none, nor does one that is stopped or faded out
+    /// before its end.
+    SourceEnded(VoiceId),
+    /// The voice is gone. The buffer (and loops, marks, effects) travel back so
+    /// they are freed outside the audio thread.
     Finished {
         id: VoiceId,
         buffer: Arc<AudioBuffer>,
         loops: Arc<[LoopRegion]>,
         marks: Arc<[usize]>,
+        effects: Option<Effects>,
     },
-    /// The voice limit was reached; the voice never played.
+    /// The voice limit was reached, with no tail whose place it could take; the
+    /// voice never played.
     Rejected {
         id: VoiceId,
         buffer: Arc<AudioBuffer>,
         loops: Arc<[LoopRegion]>,
         marks: Arc<[usize]>,
+        effects: Option<Effects>,
+    },
+    /// Effects no longer in use after [`crate::Controller::set_effects`], on
+    /// their way to be freed.
+    EffectsReplaced(Effects),
+    /// The most a compressor or limiter took away (in dB, above 0; without the
+    /// compressor's own gain) since its last report. Sent as [`Event::BusPeak`],
+    /// with a last 0; an effect taken out or of a voice that is gone sends none
+    /// any more.
+    Reduction {
+        target: EffectTarget,
+        effect: EffectId,
+        db: f32,
     },
     Position {
         id: VoiceId,

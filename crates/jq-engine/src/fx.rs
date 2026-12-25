@@ -16,9 +16,19 @@ mod unit;
 #[cfg(test)]
 mod tests;
 
+use crate::voice::VoiceId;
+
 pub(crate) use chain::Chain;
 pub use settings::{Band, BandShape, EffectId, EffectParams, EffectSettings, MAX_BANDS, MAX_EFFECTS};
 
+/// Whose effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EffectTarget {
+    Voice(VoiceId),
+    /// The bus in this slot.
+    Bus(usize),
+}
+
 /// What the audio thread has no more use for, on its way to be freed.
 #[derive(Debug)]
-pub struct Effects(pub(crate) Box<Chain>);
+pub struct Effects(#[expect(dead_code, reason = "it is only there to be dropped")] pub(crate) Box<Chain>);

@@ -607,6 +607,7 @@ impl VirtualVoice {
             buffer: self.params.buffer.clone(),
             loops: self.params.loops.clone(),
             marks: self.params.marks.clone(),
+            effects: None,
         });
     }
 

@@ -6,7 +6,8 @@
 //! into stereo busses, each with a fader and a mute, which a matrix lays onto
 //! the device's channels; a voice can also go straight to the device. Duck
 //! slots listen to some voices and lower others while those sound; input
-//! slots bring in live signals, which a voice can play in place of a buffer. The
+//! slots bring in live signals, which a voice can play in place of a buffer. Voices
+//! and busses can have effects, whose tail outlasts what is played. The
 //! [`Controller`] talks to the [`Mixer`] in the audio callback only through
 //! lock-free queues.
 
@@ -16,8 +17,6 @@ mod bus;
 mod controller;
 mod duck;
 mod edges;
-// (Voices and busses get their effects next.)
-#[allow(dead_code, unused_imports)]
 mod fx;
 mod input;
 mod loops;
@@ -36,6 +35,9 @@ pub use bus::{Crosspoint, MAX_BUSSES, Matrix, Sends, Side, VoiceOut};
 pub use controller::{Controller, EngineError, PARAM_SMOOTHING, PAUSE_FADE};
 pub use duck::{DuckSettings, MAX_DUCKS, MIN_DUCK_HOLD};
 pub use edges::Edges;
+pub use fx::{
+    Band, BandShape, EffectId, EffectParams, EffectSettings, EffectTarget, Effects, MAX_BANDS, MAX_EFFECTS,
+};
 pub use input::{INPUT_BLEND, InputReader, InputSettings, InputWriter, MAX_INPUTS, input_queue};
 pub use loops::LoopState;
 pub use messages::{Event, Held};

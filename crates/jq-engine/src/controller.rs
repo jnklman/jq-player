@@ -1,5 +1,6 @@
 //! The control thread's half of the engine.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -7,9 +8,10 @@ use std::time::Duration;
 use jq_i18n::{Detail, RegionProblem};
 use rtrb::{Consumer, Producer};
 
-use crate::bus::{Matrix, Sends, VoiceOut};
+use crate::bus::{MAX_BUSSES, Matrix, Sends, VoiceOut};
 use crate::duck::{DuckSettings, MIN_DUCK_HOLD};
 use crate::frames_of;
+use crate::fx::{Chain, EffectParams, EffectTarget, MAX_EFFECTS};
 use crate::input::InputReader;
 use crate::messages::{Command, Event, Held};
 use crate::mixer::EngineConfig;
@@ -88,6 +90,40 @@ pub struct Controller {
     old_matrices: Consumer<Box<Matrix>>,
     /// The newest matrix set since, sent once that is done.
     next_matrix: Option<Matrix>,
+    /// The effects each voice (as long as it is there) and bus was told last.
+    effects: HashMap<EffectTarget, Vec<Told>>,
+}
+
+/// An effect as the audio thread has it.
+#[derive(Clone, Copy)]
+struct Told {
+    params: EffectParams,
+    /// Seconds of memory it has at least.
+    memory: f32,
+}
+
+impl Told {
+    fn new(params: EffectParams) -> Self {
+        Self { params, memory: params.settings.memory() }
+    }
+
+    /// Whether it can be moved to `params` as it is.
+    fn can_become(&self, params: &EffectParams) -> bool {
+        self.params.id == params.id
+            && self.params.settings.same_kind(&params.settings)
+            && self.memory >= params.settings.memory()
+    }
+}
+
+/// The effects a chain has room for, each only once.
+fn distinct(effects: &[EffectParams]) -> Vec<EffectParams> {
+    let mut distinct: Vec<EffectParams> = Vec::with_capacity(effects.len().min(MAX_EFFECTS));
+    for effect in effects {
+        if distinct.len() < MAX_EFFECTS && distinct.iter().all(|known| known.id != effect.id) {
+            distinct.push(*effect);
+        }
+    }
+    distinct
 }
 
 impl Drop for Controller {
@@ -115,6 +151,7 @@ impl Controller {
             matrix_sent: false,
             old_matrices,
             next_matrix: None,
+            effects: HashMap::new(),
         }
     }
 
@@ -127,8 +164,11 @@ impl Controller {
     }
 
     pub fn play(&mut self, params: VoiceParams) -> Result<VoiceId, EngineError> {
-        let params = params.plain_if_live();
+        let mut params = params.plain_if_live();
         self.validate(&params)?;
+        // (Taken out, so that nothing is left in them to free on the audio thread.)
+        let effects = distinct(&std::mem::take(&mut params.effects));
+        let chain = self.chain_of(&effects);
         let id = VoiceId(NEXT_VOICE.fetch_add(1, Ordering::Relaxed));
         let stream = params.buffer.stream().cloned();
         let slot = stream.as_ref().and_then(|s| s.claim_slot(id.0));
@@ -148,7 +188,7 @@ impl Controller {
             stream.set_pins(slot, pins);
             stream.report_position(slot, params.start);
         }
-        if let Err(e) = self.send(Command::Play { id, params, slot }) {
+        if let Err(e) = self.send(Command::Play { id, params, slot, chain }) {
             if let Some(stream) = stream {
                 stream.release_slot(id.0);
             }
@@ -157,7 +197,58 @@ impl Controller {
         if let (Some(stream), Some(_)) = (stream, slot) {
             self.claims.push((id, stream));
         }
+        self.effects.insert(EffectTarget::Voice(id), effects.into_iter().map(Told::new).collect());
         Ok(id)
+    }
+
+    fn chain_of(&self, effects: &[EffectParams]) -> Option<Box<Chain>> {
+        (!effects.is_empty()).then(|| Box::new(Chain::new(effects, self.config.sample_rate)))
+    }
+
+    /// Gives a voice or bus these effects, in this order (at most [`MAX_EFFECTS`],
+    /// each [`crate::EffectId`] once; others are left out). It takes the whole list
+    /// and sends only what differs from the last one, so it can be called as often
+    /// as anything may have changed.
+    ///
+    /// Everything blends over [`PARAM_SMOOTHING`]: values, turning on and off,
+    /// effects that come or go. The others keep what they hold, tail included; one
+    /// that changes its place among the rest begins anew, as does a delay whose
+    /// time needs more memory than it has. On a voice that is paused or not heard
+    /// yet, and on a silent bus, it takes effect at once.
+    ///
+    /// On an error nothing has changed, and another try sends all of it. Without
+    /// effect on a voice that is gone and for a bus from [`MAX_BUSSES`] on.
+    pub fn set_effects(&mut self, target: EffectTarget, effects: &[EffectParams]) -> Result<(), EngineError> {
+        let exists = match target {
+            EffectTarget::Voice(_) => self.effects.contains_key(&target),
+            EffectTarget::Bus(slot) => slot < MAX_BUSSES,
+        };
+        if !exists {
+            return Ok(());
+        }
+        let effects = distinct(effects);
+        let frames = self.frames(PARAM_SMOOTHING);
+        let told = self.effects.get(&target).map_or(&[][..], Vec::as_slice);
+        if told.len() == effects.len()
+            && told.iter().zip(&effects).all(|(told, effect)| told.can_become(effect))
+        {
+            let changed: Vec<usize> = (0..effects.len()).filter(|&i| told[i].params != effects[i]).collect();
+            // All of them or none.
+            if self.room() < changed.len() {
+                return Err(EngineError::QueueFull);
+            }
+            for i in changed {
+                self.send(Command::SetEffect { target, effect: effects[i], frames })?;
+                if let Some(told) = self.effects.get_mut(&target).and_then(|told| told.get_mut(i)) {
+                    told.params = effects[i];
+                }
+            }
+            return Ok(());
+        }
+        let chain = Box::new(Chain::new(&effects, self.config.sample_rate));
+        self.send(Command::SetEffects { target, chain, frames })?;
+        self.effects.insert(target, effects.into_iter().map(Told::new).collect());
+        Ok(())
     }
 
     /// Ramps a voice to `gain`; with `stop` it ends once the ramp is done.
@@ -226,15 +317,21 @@ impl Controller {
         self.send(Command::SetPan { id, pan, frames, curve })
     }
 
-    /// Ends a voice after `STOP_FADE` (a paused one at once).
+    /// Ends a voice after `STOP_FADE` (a paused one at once), with the tail of its
+    /// effects; that of a bus's effects rings on.
     pub fn stop(&mut self, id: VoiceId) -> Result<(), EngineError> {
         self.send(Command::Stop(id))
     }
 
+    /// Ends all voices as [`Controller::stop`] does, and with them the tails of
+    /// the busses' effects.
     pub fn stop_all(&mut self) -> Result<(), EngineError> {
         self.send(Command::StopAll)
     }
 
+    /// Fades all voices out and ends them. The tails of a bus's effects are
+    /// silenced after `d` (over `STOP_FADE`), unless a voice started since still
+    /// plays into it then.
     pub fn fade_all(&mut self, d: Duration, curve: Curve) -> Result<(), EngineError> {
         let frames = self.frames(d);
         self.send(Command::FadeAll { frames, curve })
@@ -499,12 +596,12 @@ impl Controller {
     /// [`Controller::set_matrix`]).
     pub fn poll_events(&mut self) -> impl Iterator<Item = Event> + '_ {
         self.send_matrix();
-        let (events, claims) = (&mut self.events, &mut self.claims);
+        let (events, claims, effects) = (&mut self.events, &mut self.claims, &mut self.effects);
         std::iter::from_fn(|| events.pop().ok()).inspect(|e| {
+            let (Event::Finished { id, buffer, .. } | Event::Rejected { id, buffer, .. }) = e else { return };
+            effects.remove(&EffectTarget::Voice(*id));
             // A voice that is gone no longer holds its stream's loops.
-            if let Event::Finished { id, buffer, .. } | Event::Rejected { id, buffer, .. } = e
-                && let Some(stream) = buffer.stream()
-            {
+            if let Some(stream) = buffer.stream() {
                 stream.release_slot(id.0);
                 claims.retain(|(claim, _)| claim != id);
             }

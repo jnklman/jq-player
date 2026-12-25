@@ -1105,6 +1105,8 @@ impl Runner {
                     let e = a.on_exit.remove(i);
                     self.fire_on_exit(e, now);
                 }
+                // (No voice or bus is given effects.)
+                Event::SourceEnded(_) | Event::EffectsReplaced(_) | Event::Reduction { .. } => {}
             }
         }
 
