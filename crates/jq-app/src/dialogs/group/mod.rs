@@ -471,6 +471,114 @@ impl GroupDialog {
         }
     }
 
+    /// The list of the rows with the one standing for dragged files, taking audio files (not while locked) and a right
+    /// click.
+    fn list(
+        &self,
+        rows: &[Row],
+        locked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let files_at = self.files_at;
+        // The rows fill the list (it scrolls): the last one lies on its bottom edge.
+        let fills = self.scroll.max_offset().y > px(0.0);
+        let mut shown: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let first = i == 0 && files_at != Some(0);
+                let last = fills && i + 1 == rows.len() && files_at != Some(rows.len());
+                self.row(i, row, first, last, cx).into_any_element()
+            })
+            .collect();
+        let look = match (&self.dropped, &self.files.drag) {
+            (Some((_, look, _)), _) => Some(look.clone()),
+            (None, Some(files)) => Some(files.look()),
+            (None, None) => None,
+        };
+        if let (Some(at), Some(look)) = (files_at, look) {
+            let at = at.min(shown.len());
+            let depth = rows.get(at).map_or(0, |row| row.depth);
+            let row = files::files_row(&look, depth, at == 0, fills && at == shown.len());
+            shown.insert(at, row.into_any_element());
+        }
+        let list_content = div().id("group-cues").role(Role::ListBox).flex().flex_col().map(|this| {
+            if shown.is_empty() {
+                this.child(
+                    div()
+                        .id("group-empty")
+                        .p(space(4.0))
+                        .text(text::arbitrary(13.0))
+                        .text_color(rgb(color::MUTED_FOREGROUND))
+                        .child(t!("group.empty"))
+                        .test_support(),
+                )
+            } else {
+                this.children(shown)
+            }
+        });
+        let measured = self.list_bounds.clone();
+        let line = self.drag_line(self.list_bounds.get().top());
+        let list = div()
+            .id("group-list")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(rgb(color::LINE))
+            .overflow_hidden()
+            .child(dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, list_content, cx))
+            .child(canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {}).absolute().inset_0())
+            .children(line)
+            .when(self.drag.is_some(), |this| this.child(self.drag_listeners(cx)));
+        // Dropped audio files (not while locked): the outline and the hint while they are over the window.
+        let list = if locked {
+            list
+        } else {
+            let (shown, over) = (self.files.drag.is_some(), self.files.over().is_some());
+            let zone =
+                drag::drop_zone("group-list", shown, over, None, Some(radius::LG - px(1.0)), window, cx);
+            let listeners = self.files.listeners(|this: &mut Self| &mut this.files, Self::files_dropped, cx);
+            FileDrop::watch(list, |this: &mut Self| &mut this.files, cx).child(listeners).children(zone)
+        };
+        // The context menu over the list, also where it has no rows.
+        let dialog = cx.entity().downgrade();
+        context_menu("group-menu", move |menu, _, cx| menu::context_menu(menu, &dialog, cx))
+            .enabled(!locked)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(list)
+    }
+
+    /// The right side: the inspector of the picked cue, or that one is to be picked.
+    fn inspector_side(&self) -> impl IntoElement + use<> {
+        div().key_context(INSPECTOR_CONTEXT).flex().flex_col().flex_1().min_w_0().map(|this| {
+            match &self.inspector {
+                Some(inspector) => this.child(inspector.clone()),
+                None => this.child(
+                    div()
+                        .id("group-select-left")
+                        .flex_1()
+                        .rounded(radius::XL)
+                        .border_1()
+                        .border_color(rgb(color::LINE))
+                        .bg(rgb(color::PANEL))
+                        .p(space(4.0))
+                        .text(text::arbitrary(13.0))
+                        .text_color(rgb(color::MUTED_FOREGROUND))
+                        .child(t!("group.select_left"))
+                        .test_support(),
+                ),
+            }
+        })
+    }
+
     /// A cue of the list (an option): title and type, after the caret of a group (where the cue list has the number:
     /// soundboard cues have none), indented by the open groups around it with a line beside it for each; on
     /// `selected` when picked, else on `hover` while hovered.
@@ -635,7 +743,6 @@ impl Render for GroupDialog {
         self.edge_scroll(window);
         self.row_bounds.borrow_mut().truncate(rows.len());
         self.files_at = if locked { None } else { self.files_index() };
-        let files_at = self.files_at;
 
         let title = div().flex().items_baseline().child(self.label(cx).to_string()).child(
             div()
@@ -644,79 +751,6 @@ impl Render for GroupDialog {
                 .text_color(rgb(color::MUTED_FOREGROUND))
                 .child(if all { t!("status.simultaneous") } else { t!("status.sequential") }),
         );
-        // The rows fill the list (it scrolls): the last one lies on its bottom edge.
-        let fills = self.scroll.max_offset().y > px(0.0);
-        let mut shown: Vec<_> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, row)| {
-                let first = i == 0 && files_at != Some(0);
-                let last = fills && i + 1 == rows.len() && files_at != Some(rows.len());
-                self.row(i, row, first, last, cx).into_any_element()
-            })
-            .collect();
-        let look = match (&self.dropped, &self.files.drag) {
-            (Some((_, look, _)), _) => Some(look.clone()),
-            (None, Some(files)) => Some(files.look()),
-            (None, None) => None,
-        };
-        if let (Some(at), Some(look)) = (files_at, look) {
-            let at = at.min(shown.len());
-            let depth = rows.get(at).map_or(0, |row| row.depth);
-            let row = files::files_row(&look, depth, at == 0, fills && at == shown.len());
-            shown.insert(at, row.into_any_element());
-        }
-        let list_content = div().id("group-cues").role(Role::ListBox).flex().flex_col().map(|this| {
-            if shown.is_empty() {
-                this.child(
-                    div()
-                        .id("group-empty")
-                        .p(space(4.0))
-                        .text(text::arbitrary(13.0))
-                        .text_color(rgb(color::MUTED_FOREGROUND))
-                        .child(t!("group.empty"))
-                        .test_support(),
-                )
-            } else {
-                this.children(shown)
-            }
-        });
-        let measured = self.list_bounds.clone();
-        let line = self.drag_line(self.list_bounds.get().top());
-        let list = div()
-            .id("group-list")
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .rounded(radius::LG)
-            .border_1()
-            .border_color(rgb(color::LINE))
-            .overflow_hidden()
-            .child(dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, list_content, cx))
-            .child(canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {}).absolute().inset_0())
-            .children(line)
-            .when(self.drag.is_some(), |this| this.child(self.drag_listeners(cx)));
-        // Dropped audio files (not while locked): the outline and the hint while they are over the window.
-        let list = if locked {
-            list
-        } else {
-            let (shown, over) = (self.files.drag.is_some(), self.files.over().is_some());
-            let zone =
-                drag::drop_zone("group-list", shown, over, None, Some(radius::LG - px(1.0)), window, cx);
-            let listeners = self.files.listeners(|this: &mut Self| &mut this.files, Self::files_dropped, cx);
-            FileDrop::watch(list, |this: &mut Self| &mut this.files, cx).child(listeners).children(zone)
-        };
-        // The context menu over the list, also where it has no rows.
-        let dialog = cx.entity().downgrade();
-        let list = context_menu("group-menu", move |menu, _, cx| menu::context_menu(menu, &dialog, cx))
-            .enabled(!locked)
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(list);
         let left = div()
             .id("group-left")
             .role(Role::Group)
@@ -727,35 +761,24 @@ impl Render for GroupDialog {
             .flex_none()
             .gap(space(2.0))
             .child(self.adding(locked, cx))
-            .child(list)
+            .child(self.list(&rows, locked, window, cx))
             .child(self.buttons(locked, cx))
             .child(hint(if all { t!("group.hint_all") } else { t!("group.hint_sequence") }));
-        let right =
-            div().key_context(INSPECTOR_CONTEXT).flex().flex_col().flex_1().min_w_0().map(|this| match &self
-                .inspector
-            {
-                Some(inspector) => this.child(inspector.clone()),
-                None => this.child(
-                    div()
-                        .id("group-select-left")
-                        .flex_1()
-                        .rounded(radius::XL)
-                        .border_1()
-                        .border_color(rgb(color::LINE))
-                        .bg(rgb(color::PANEL))
-                        .p(space(4.0))
-                        .text(text::arbitrary(13.0))
-                        .text_color(rgb(color::MUTED_FOREGROUND))
-                        .child(t!("group.select_left"))
-                        .test_support(),
-                ),
-            });
         // Its own focus takes a press no control takes (see [`DialogView::own_focus`]).
         tall_dialog_box("group-dialog", px(WIDTH), px(HEIGHT), window)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(dialog_header_with(title).child(closer(&self.close, cx)))
-            .child(div().flex().flex_1().min_h_0().gap(space(4.0)).p(space(4.0)).child(left).child(right))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(space(4.0))
+                    .p(space(4.0))
+                    .child(left)
+                    .child(self.inspector_side()),
+            )
             .child(
                 dialog_footer().child(
                     primary("group-done")
