@@ -13,8 +13,8 @@ use std::time::Duration;
 use gpui_kit::base::Easing;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FontWeight,
-    MouseButton, Pixels, Role, SharedString, TestSupportExt, Window, canvas, div, px, rgb,
+    Animation, AnimationExt, AnyElement, App, Bounds, Context, ElementId, Entity, FontWeight, MouseButton,
+    Pixels, Role, SharedString, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_show::{Cue, Repeat};
 
@@ -474,11 +474,6 @@ pub fn switch_line(
         })
         .test_support()
         .into_any_element()
-}
-
-/// A short hint in a colour of warning (`text::XS`, `stop_soft`): a target that is gone.
-pub fn warning(text_: impl Into<SharedString>) -> Div {
-    div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(text_.into())
 }
 
 /// A row with a single-choice toggle group of `items`

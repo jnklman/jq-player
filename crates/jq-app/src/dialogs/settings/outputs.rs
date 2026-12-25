@@ -20,8 +20,8 @@ use super::SettingsDialog;
 use super::crosspoints::Columns;
 use super::matrix::{COLUMN, NAMES};
 use crate::i18n::t;
-use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{FaderEvent, LevelStrip, StripLevel, StripLook, scroll_scope};
+use crate::theme::{color, space};
+use crate::widgets::{FaderEvent, LevelStrip, StripLevel, StripLook, hint, scroll_scope};
 
 /// The height of a fader with its meter.
 const FADER_HEIGHT: f32 = 150.0;
@@ -134,7 +134,7 @@ impl OutputFaders {
             .pl(space(3.0))
             .border_r_1()
             .border_color(rgb(color::LINE))
-            .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(t!("routing.overall")))
+            .child(hint(t!("routing.overall")))
             .child(
                 div()
                     .flex()

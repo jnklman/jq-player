@@ -24,11 +24,11 @@ use jq_show::{
 
 use super::busses::{LevelControl, Scale, SendLines, Sends, add_button, line_of, remove_button, some_cues};
 use super::edit::{CueEdit, Patch, Shared, patch, shared};
-use super::rows::{FieldRow, Rows, warning};
+use super::rows::{FieldRow, Rows};
 use crate::control::{Sounding, sounding_targets};
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::hint;
+use crate::widgets::{hint, warning};
 
 /// The volume cue in `cue`.
 fn volume(cue: &Cue) -> Option<&VolumeCue> {

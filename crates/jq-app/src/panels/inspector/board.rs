@@ -20,7 +20,7 @@ use jq_show::{
 
 use super::goto::cue_choices;
 use super::header::color_swatch;
-use super::rows::{FieldGroup, FieldRow, Rows, Setter, groups, number_field, warning};
+use super::rows::{FieldGroup, FieldRow, Rows, Setter, groups, number_field};
 use super::trigger_tab::{Keys, keys_row, learning, midi_learn, shared_with};
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
@@ -35,7 +35,7 @@ use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
     Choice, ColorField, HoverBar, MenuExt, NumberSpec, PopoverExt, TextField, Toggle, ToggleLook, badge,
     hint, icon, measured_width, outline, outline_content, parse_hex, scroll_area, select, select_or,
-    toggle_group_with, with_missing,
+    toggle_group_with, warning, with_missing,
 };
 
 /// The panel's padding on both sides together.
@@ -823,9 +823,7 @@ impl BoardBody {
                     .child(t!("board.empty_cell", column = at.cell.column + 1, row = at.cell.row + 1))
                     .test_support(),
             )
-            .children(
-                place.map(|place| div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(place)),
-            )
+            .children(place.map(hint))
             .into_any_element()
     }
 }

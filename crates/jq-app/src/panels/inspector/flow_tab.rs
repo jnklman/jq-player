@@ -5,9 +5,7 @@ use gpui_kit::{App, Entity, SharedString, Window, div};
 use jq_show::{Cue, CueId, CueKind, FollowKind, FollowWhen, Repeat, SecondTrigger};
 
 use super::edit::{CueEdit, Patch, Shared, patch};
-use super::rows::{
-    FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, switch_row, warning,
-};
+use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, switch_row};
 use crate::cue::follow_kind_label;
 use crate::cue::picker_name;
 use crate::i18n::t;
@@ -15,7 +13,7 @@ use crate::model::{CueInfo, ShowModel};
 use crate::options::repeat_options;
 use crate::store::Store;
 use crate::theme::space;
-use crate::widgets::{Choice, NumberSpec, hint, select_or, with_missing};
+use crate::widgets::{Choice, NumberSpec, hint, select_or, warning, with_missing};
 
 /// Changes the follow point of every edited cue with `at`.
 fn set_at(at: impl Fn(&Cue) -> FollowWhen + 'static) -> Patch {

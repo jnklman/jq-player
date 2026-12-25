@@ -6,13 +6,12 @@
 //! notice.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
-    FontWeight, Render, Role, ScrollHandle, SharedString, TestSupportExt, Window, div, px, radians, rgb,
+    AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, FontWeight, Render, Role,
+    ScrollHandle, SharedString, TestSupportExt, Window, div, px, rgb,
 };
 use jq_backend::library::{Comparison, Inspection};
 use jq_library::Library;
@@ -25,8 +24,8 @@ use crate::library::{Values, localized, param_values, preset_title};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, closing_header, dialog_body, dialog_box, dialog_footer, hint, icon, outline,
-    primary,
+    DialogView, HoverBar, closing_header, dialog_body, dialog_footer, hint, icon, outline, primary, spinner,
+    tall_dialog_box,
 };
 
 /// The dialog's width.
@@ -194,18 +193,6 @@ impl LibraryImportDialog {
 
     /// "Reading the library …" with its turning circle (still with reduced motion).
     fn reading(cx: &App) -> AnyElement {
-        let spinner = icon(Icon::CircleNotch, px(16.0));
-        let spinner = if cx.reduce_motion() {
-            spinner.into_any_element()
-        } else {
-            spinner
-                .with_animation(
-                    "library-import-spin",
-                    Animation::new(Duration::from_secs(1)).repeat(),
-                    |icon, progress| icon.rotate(radians(progress * std::f32::consts::TAU)),
-                )
-                .into_any_element()
-        };
         div()
             .id("library-import-reading")
             .flex()
@@ -214,7 +201,7 @@ impl LibraryImportDialog {
             .p(space(4.0))
             .text(text::arbitrary(13.0))
             .text_color(rgb(color::MUTED_FOREGROUND))
-            .child(spinner)
+            .child(spinner("library-import-spin", color::MUTED_FOREGROUND, cx))
             .child(t!("library.reading"))
             .test_support()
             .into_any_element()
@@ -429,9 +416,7 @@ impl Render for LibraryImportDialog {
             cx,
         )
         .flex_1();
-        let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
-        dialog_box("library-import-dialog", px(WIDTH), window)
-            .h(height)
+        tall_dialog_box("library-import-dialog", px(WIDTH), px(HEIGHT), window)
             .child(closing_header(t!("library.import_title"), &self.close, cx))
             .child(body)
             .child(

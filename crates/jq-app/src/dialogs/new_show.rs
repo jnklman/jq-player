@@ -9,27 +9,25 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::base::Button as BaseButton;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
-    Render, ScrollHandle, SharedString, Subscription, TestSupportExt, Window, div, px, radians, rgb,
+    AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Render,
+    ScrollHandle, SharedString, Subscription, TestSupportExt, Window, div, px,
 };
 use jq_core::{NewShowOptions, SaveAsOptions};
 use jq_show::{SHOW_FILE_EXTENSION, ShowPreset};
 
 use super::edit::{Draft, edit_footer_with};
-use crate::assets::Icon;
 use crate::i18n::t;
 use crate::pick::{self, Pick};
 use crate::show_settings::{Change, SettingsFields, SettingsOwner};
 use crate::shows;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, space, text};
+use crate::theme::space;
 use crate::widgets::{
-    DialogView, HoverBar, Toggle, closing_header, commit_typing, dialog_body, dialog_box, field,
-    folder_input, hint, icon, text_input, toggle_group,
+    DialogView, HoverBar, Toggle, closing_header, commit_typing, dialog_body, dialog_box, field, fold_button,
+    folder_input, hint, text_input, toggle_group,
 };
 
 /// The dialogs' width.
@@ -283,34 +281,23 @@ impl NewShowDialog {
 
     /// The row that unfolds the show's settings; folded, it says if they are not the usual ones, as those remembered
     /// from the last new show would otherwise apply unseen.
-    fn more(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn more(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.more;
         let changed = !open && self.options.show != ShowPreset::default();
         let label = if changed { t!("shows.more_changed") } else { t!("shows.more") };
-        let caret = icon(Icon::CaretRight, px(12.0)).rotate(radians(if open {
-            std::f32::consts::FRAC_PI_2
-        } else {
-            0.0
-        }));
-        BaseButton::new("show-more")
-            .accessibility_label(label.clone())
-            .aria_expanded(open)
-            .on_click(cx.listener(|this, _, window, cx| {
+        fold_button(
+            "show-more",
+            label,
+            open,
+            cx.listener(|this, _, window, cx| {
                 // Folded away, a field could no longer send what was typed.
                 commit_typing(window, cx);
                 this.more = !this.more;
                 cx.notify();
-            }))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .flex()
-            .items_center()
-            .justify_start()
-            .gap(space(1.5))
-            .cursor_pointer()
-            .text(text::XS)
-            .text_color(rgb(color::MUTED_FOREGROUND))
-            .child(div().flex().flex_none().child(caret))
-            .child(label)
+            }),
+            window,
+            cx,
+        )
     }
 }
 
@@ -345,7 +332,7 @@ impl Render for NewShowDialog {
             .p(space(4.0))
             .child(place)
             .child(media)
-            .child(self.more(cx))
+            .child(self.more(window, cx))
             .when(self.more, |this| {
                 this.child(self.fields.cue_start(&settings, false, None, window, cx))
                     .child(self.fields.numbering(&settings, false, None, window, cx))

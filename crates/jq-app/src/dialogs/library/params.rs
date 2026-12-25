@@ -5,14 +5,14 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, EventEmitter, Render, Subscription, Window, div, rgb};
+use gpui_kit::{AnyElement, Context, Entity, EventEmitter, Render, Subscription, Window, div};
 use jq_library::{ParamKind, Preset};
 use jq_show::ParamValue;
 
 use crate::i18n::t;
 use crate::library::{self, Values, localized, param_problem, problem_text};
-use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{Choice, NumberEvent, NumberField, NumberSpec, field, hint, text_input};
+use crate::theme::space;
+use crate::widgets::{Choice, NumberEvent, NumberField, NumberSpec, field, hint, text_input, warning};
 
 /// What the form says to its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,9 +268,7 @@ impl Render for PresetParams {
                 .gap(space(1.0))
                 .min_w_0()
                 .child(field(label, self.control(at, window, cx)))
-                .children(problem.map(|problem| {
-                    div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(problem_text(&problem))
-                }))
+                .children(problem.map(|problem| warning(problem_text(&problem))))
                 .into_any_element();
             if wide {
                 if !row.is_empty() {

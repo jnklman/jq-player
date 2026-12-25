@@ -1,8 +1,16 @@
-//! How something is doing: a dot in the colour of its state, and a line with the dot and a text.
+//! How something is doing: a dot in the colour of its state, a line with the dot and a text, and a circle that turns
+//! while something is worked on.
+
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{BoxShadow, Div, ElementId, Role, SharedString, Stateful, div, point, px, rgb};
+use gpui_kit::{
+    Animation, AnimationExt, AnyElement, App, BoxShadow, Div, ElementId, Role, SharedString, Stateful, div,
+    point, px, radians, rgb,
+};
 
+use super::icon;
+use crate::assets::Icon;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 
 /// The state a [`status_dot`] shows.
@@ -31,6 +39,18 @@ pub fn status_dot(status: Status) -> impl IntoElement {
         spread_radius: px(3.0),
         inset: false,
     }])
+}
+
+/// A 16 px circle that turns while something is worked on, `id` its animation's; it stands still with reduced motion.
+pub fn spinner(id: &'static str, colour: u32, cx: &App) -> AnyElement {
+    let circle = icon(Icon::CircleNotch, px(16.0)).text_color(rgb(colour));
+    if cx.reduce_motion() {
+        return circle.into_any_element();
+    }
+    let turn = Animation::new(Duration::from_secs(1)).repeat();
+    circle
+        .with_animation(id, turn, |circle, progress| circle.rotate(radians(progress * std::f32::consts::TAU)))
+        .into_any_element()
 }
 
 /// A [`status_dot`] with what it stands for beside it (`text::XS`), in the colour of a warning or a failure.

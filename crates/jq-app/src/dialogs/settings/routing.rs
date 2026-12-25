@@ -21,7 +21,7 @@ use crate::fader::round_fader_db;
 use crate::format::db;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{Choice, NumberSpec, SliderField, stepping, text_input, with_missing};
+use crate::widgets::{Choice, NumberSpec, SliderField, stepping, text_input, warning, with_missing};
 
 /// The routing tab's fields: the preview's first channel and level, what the matrix keeps, the faders under it.
 pub struct RoutingFields {
@@ -115,11 +115,6 @@ fn preview_pair(
         .into_any_element()
 }
 
-/// A line in `text::XS`, `stop_soft`.
-fn warning(text_: String) -> AnyElement {
-    div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(text_).into_any_element()
-}
-
 pub fn routing_tab(
     this: &mut SettingsDialog,
     panel: &mut Panel,
@@ -171,7 +166,7 @@ pub fn routing_tab(
             },
             cx,
         );
-        with_hints(select, preview_error.map(warning))
+        with_hints(select, preview_error.map(|error| warning(error).into_any_element()))
     });
     if mode == PreviewMode::Device {
         panel.row(t!("midi_fields.device"), t!("routing.preview_keywords"), || {
@@ -197,7 +192,7 @@ pub fn routing_tab(
             let input = this.fields.routing.preview.clone();
             let first = draft.preview_channel.unwrap_or(1);
             let pair = preview_pair(&input, first, preview_limit, window, cx);
-            with_hints(pair, overlaps.then(|| warning(t!("routing.overlap"))))
+            with_hints(pair, overlaps.then(|| warning(t!("routing.overlap")).into_any_element()))
         });
         panel.row(t!("routing.preview_level_row"), t!("routing.preview_level_keywords"), || {
             let (slider, level) = (this.fields.routing.preview_level.clone(), draft.preview_level_db);

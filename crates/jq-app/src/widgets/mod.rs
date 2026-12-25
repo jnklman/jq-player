@@ -8,6 +8,7 @@ mod dialog;
 mod fader;
 mod fields;
 mod focus_scroll;
+mod fold;
 mod inline_icon;
 mod key_capture;
 mod layer;
@@ -44,15 +45,16 @@ pub use controls::{
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, closer, closing_header,
     dialog_body, dialog_body_filled, dialog_box, dialog_description, dialog_footer, dialog_header,
-    dialog_header_with, fit_buttons,
+    dialog_header_with, fit_buttons, tall_dialog_box,
 };
 pub use fader::{FADER, Fader, FaderEvent, fader_keeps};
 pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, TextField, address_only, checkbox, checkbox_with,
-    decibels_only, digits_only, field, folder_input, hint, new_step_run, select, select_or, set_step_run,
-    show_placeholder, step_run, stepping, text_input, time_only, with_missing,
+    decibels_only, digits_only, field, folder_input, hint, new_step_run, section_heading, select, select_or,
+    set_step_run, show_placeholder, step_run, stepping, text_input, time_only, warning, with_missing,
 };
 pub use focus_scroll::{reveal, reveal_focus, scroll_scope, track_focus_moves};
+pub use fold::{fold_button, fold_caret};
 pub use inline_icon::text_with_icon;
 pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
 use layer::ring;
@@ -73,7 +75,7 @@ pub use rich_text_field::{RichTextField, bind_keys as rich_text_keys};
 pub use scroll::{HoverBar, HoverBarExt, StickToBottom, native_scrollbar, scroll_area, style_scrollbars};
 pub use slider::{SliderField, SliderSpec};
 pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, pan, smooth_wheel};
-pub use status::{Status, status_dot, status_line};
+pub use status::{Status, spinner, status_dot, status_line};
 pub use text_menu::text_menu;
 pub use textarea::{text_area, text_area_state};
 pub use tooltip::{Side, Tip, TipExt, hide as hide_tips, layer as tip_layer, pinned};

@@ -14,9 +14,8 @@ use std::collections::{BTreeMap, HashMap};
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, FontWeight, MouseButton,
-    Render, ScrollHandle, SharedString, Subscription, TestSupportExt, WeakEntity, Window, div, px, radians,
-    rgb,
+    AnyElement, App, Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle, MouseButton,
+    Render, ScrollHandle, SharedString, Subscription, TestSupportExt, WeakEntity, Window, div, px, rgb,
 };
 use jq_library::{Library, ParamKind, Text};
 use uuid::Uuid;
@@ -32,8 +31,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, DialogHost, DialogView, HoverBar, NumberEvent, NumberField, NumberSpec, Tip, TipExt,
-    closing_header, dialog_body, dialog_box, field, ghost, hint, icon, select, show_placeholder, text_area,
-    text_input,
+    closing_header, dialog_body, field, fold_caret, ghost, hint, section_heading, select, show_placeholder,
+    tall_dialog_box, text_area, text_input,
 };
 
 /// The dialog's width.
@@ -139,20 +138,6 @@ fn used_devices(library: &Library) -> Vec<String> {
     let mut used = Vec::new();
     library.presets.iter().for_each(|preset| walk(&preset.cue, &mut used));
     used
-}
-
-/// A section's heading: semibold `text::XS` in `fg_2`, a `line` under it.
-fn heading(title: String) -> gpui_kit::Div {
-    div()
-        .flex()
-        .items_center()
-        .border_b_1()
-        .border_color(rgb(color::LINE))
-        .pb(space(1.5))
-        .text(text::XS)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(color::FG_2))
-        .child(title)
 }
 
 impl LibraryEditorDialog {
@@ -590,7 +575,7 @@ impl LibraryEditorDialog {
             .flex()
             .flex_col()
             .gap(space(3.0))
-            .child(heading(t!("library_edit.details")))
+            .child(section_heading(t!("library_edit.details")))
             .child(
                 div().flex().gap(space(3.0)).child(name.flex_1().min_w_0()).child(author.flex_1().min_w_0()),
             )
@@ -637,7 +622,7 @@ impl LibraryEditorDialog {
             .flex_col()
             .gap(space(2.0))
             .child(
-                heading(t!("library_edit.categories")).child(
+                section_heading(t!("library_edit.categories")).child(
                     div().ml_auto().child(
                         ghost("library-add-category", true)
                             .small(t!("library_edit.add_category"))
@@ -698,7 +683,7 @@ impl LibraryEditorDialog {
             .flex()
             .flex_col()
             .gap(space(2.0))
-            .child(heading(t!("library_edit.devices")))
+            .child(section_heading(t!("library_edit.devices")))
             .child(hint(t!("library_edit.devices_hint")))
             .children(rows)
             .into_any_element()
@@ -715,11 +700,7 @@ impl LibraryEditorDialog {
             let title = preset_title_in(preset, &self.lang);
             let named = preset_title_in(preset, lang());
             let id = preset.id.clone();
-            let caret = icon(Icon::CaretRight, px(12.0)).rotate(radians(if expanded {
-                std::f32::consts::FRAC_PI_2
-            } else {
-                0.0
-            }));
+            let caret = fold_caret(ElementId::Name(preset.id.clone().into()), expanded, window, cx);
             let summary = BaseButton::new(("library-preset-toggle", index))
                 .accessibility_label(title.clone())
                 .aria_expanded(expanded)
@@ -790,7 +771,7 @@ impl LibraryEditorDialog {
             .flex()
             .flex_col()
             .gap(space(1.0))
-            .child(heading(t!("library_edit.presets", count = count)))
+            .child(section_heading(t!("library_edit.presets", count = count)))
             .children(rows)
             .into_any_element()
     }
@@ -965,10 +946,8 @@ impl Render for LibraryEditorDialog {
         };
         let body =
             dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, content, cx).flex_1();
-        let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
         let title = self.label(cx);
-        dialog_box("library-editor-dialog", px(WIDTH), window)
-            .h(height)
+        tall_dialog_box("library-editor-dialog", px(WIDTH), px(HEIGHT), window)
             .child(closing_header(title, &self.close, cx))
             .child(body)
             .child(edit_footer_status(

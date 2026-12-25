@@ -50,8 +50,8 @@ use crate::waveform::timeline::{SectionAction, Shown, Timeline, TimelineEvent};
 use crate::waveform::{Edge, Handle, Times, drag_handle, trim_times};
 use crate::widgets::{
     DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, closer, commit_typing,
-    destructive, dialog_body_filled, dialog_box, dialog_header_with, field, filled, ghost, hint, icon,
-    outline, step_run, with_mark,
+    destructive, dialog_body_filled, dialog_header_with, field, filled, ghost, hint, icon, outline, step_run,
+    tall_dialog_box, with_mark,
 };
 
 /// "Last 5 s" plays from this many seconds before the end.
@@ -1133,12 +1133,10 @@ impl Render for WaveformDialog {
             .children(rate_hint)
             .children(warnings);
         let body = dialog_body_filled(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, content, cx);
-        let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
         let status = Some(self.footer_status(locked, cx));
         let done = t!("common.done");
-        dialog_box("waveform-dialog", px(WIDTH), window)
+        tall_dialog_box("waveform-dialog", px(WIDTH), px(HEIGHT), window)
             .track_focus(&self.focus)
-            .h(height)
             .child(dialog_header_with(header_title).child(closer(&self.close, cx)))
             .child(div().flex_none().px(space(4.0)).py(space(3.0)).child(self.transport(duration, cx)))
             .child(body)

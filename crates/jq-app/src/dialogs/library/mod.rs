@@ -43,8 +43,8 @@ use crate::library::{
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, Tip, TipExt, button, closing_header, dialog_box, focus_outline, ghost, hint, icon,
-    keyboard_input, link, primary, scroll_area, show_placeholder, text_input,
+    DialogView, HoverBar, Tip, TipExt, button, closing_header, focus_outline, ghost, hint, icon,
+    keyboard_input, link, primary, scroll_area, show_placeholder, tall_dialog_box, text_input,
 };
 pub use params::{ParamsEvent, PresetParams};
 
@@ -904,10 +904,8 @@ impl Render for LibraryDialog {
         let picked = self.picked_in(&list).map(|(_, entry)| entry.clone());
         let nav = self.nav(&shown, searching, cx);
         let aside = self.aside(picked.as_ref(), cx);
-        let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
-        dialog_box("library-dialog", px(WIDTH), window)
+        tall_dialog_box("library-dialog", px(WIDTH), px(HEIGHT), window)
             .track_focus(&self.focus)
-            .h(height)
             .on_key_down(cx.listener(Self::on_key))
             .child(closing_header(t!("library.title"), &self.close, cx))
             .child(

@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, FontWeight, Role, SharedString, TestSupportExt, div, 
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
-use crate::widgets::{Tip, TipExt, hint};
+use crate::widgets::{Tip, TipExt, hint, section_heading};
 
 /// A tab of the settings dialog.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -444,19 +444,10 @@ fn group(group: Group) -> impl IntoElement {
     let count = group.rows.len();
     let (badge_, scope, aside) = (group.badge, group.scope, group.aside);
     let title = group.title.map(|title| {
-        div()
-            .flex()
+        section_heading(title)
             .flex_wrap()
-            .items_center()
             .gap_x(space(2.0))
             .gap_y(space(1.0))
-            .border_b_1()
-            .border_color(rgb(color::LINE))
-            .pb(space(1.5))
-            .text(text::XS)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(color::FG_2))
-            .child(title)
             .children(badge_.map(badge))
             .children(scope.map(|scope| {
                 div().font_weight(FontWeight::NORMAL).text_color(rgb(color::MUTED_FOREGROUND)).child(scope)

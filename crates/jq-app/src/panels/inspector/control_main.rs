@@ -16,7 +16,7 @@ use jq_show::{ControlKind, Cue, CueId, CueKind, StopwatchAction, TargetMode, Tar
 
 use super::edit::{CueEdit, patch};
 use super::effect::effect_rows;
-use super::rows::{FieldGroup, FieldRow, Rows, warning};
+use super::rows::{FieldGroup, FieldRow, Rows};
 use crate::assets::Icon;
 use crate::control::{previous_of, target_mode_label};
 use crate::cue::cue_label;
@@ -28,7 +28,7 @@ use crate::store::Store;
 use crate::theme::{color, font, radius, space, text};
 use crate::widgets::{
     Choice, HoverBar, checkbox_with, hint, icon, link, scroll_scope, select, show_placeholder, smooth_wheel,
-    text_input, with_missing,
+    text_input, warning, with_missing,
 };
 
 /// Words of `filter` each found in a cue's "number title", ignoring case.

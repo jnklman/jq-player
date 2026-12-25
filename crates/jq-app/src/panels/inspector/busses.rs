@@ -27,7 +27,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, Role, SharedString, TestSuppo
 use jq_show::{Bus, BusSend, Cue, CueKind, LevelLimits, SILENCE_DB, VolumeAction, VolumeCue, sends_to};
 
 use super::edit::{CueEdit, Patch, Shared, patch};
-use super::rows::{FieldGroup, FieldRow, Rows, number_field, warning};
+use super::rows::{FieldGroup, FieldRow, Rows, number_field};
 use super::sound_tab::level_slider;
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
@@ -37,7 +37,8 @@ use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, space, text};
 use crate::widgets::{
-    Choice, NumberSpec, Tip, TipExt, commit_typing, ghost, hint, link, outline, select_or, with_missing,
+    Choice, NumberSpec, Tip, TipExt, commit_typing, ghost, hint, link, outline, select_or, warning,
+    with_missing,
 };
 
 /// The travel of a send's slider, whatever the show's limits: its bottom is silence.

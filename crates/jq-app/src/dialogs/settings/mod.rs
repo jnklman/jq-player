@@ -43,8 +43,8 @@ use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    DialogHost, DialogView, HoverBar, HoverBarExt, Tip, TipExt, closing_header, dialog_box, icon,
-    icon_button, kbd, show_placeholder, smooth_wheel, text_input,
+    DialogHost, DialogView, HoverBar, HoverBarExt, Tip, TipExt, closing_header, icon, icon_button, kbd,
+    show_placeholder, smooth_wheel, tall_dialog_box, text_input,
 };
 
 /// The dialog's width.
@@ -648,11 +648,9 @@ impl Render for SettingsDialog {
                 this.child(t!("settings.machine_only"))
             }
         });
-        let height = HEIGHT.min(window.viewport_size().height - space(8.0));
         // Its own focus takes a press no control takes (see [`DialogView::own_focus`]).
-        dialog_box("settings-dialog", WIDTH, window)
+        tall_dialog_box("settings-dialog", WIDTH, HEIGHT, window)
             .track_focus(&self.focus)
-            .h(height)
             .on_key_down(cx.listener(Self::on_key))
             .child(closing_header(t!("header.settings"), &self.close, cx))
             .child(div().flex().flex_1().min_h_0().child(nav).child(content))

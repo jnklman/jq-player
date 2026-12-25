@@ -29,7 +29,7 @@ use crate::waveform::peaks::Peaks;
 use crate::widgets::{
     Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Status, Tip, TipExt,
     checkbox, digits_only, fill_bar, ghost, hint, link, outline, select, show_placeholder, status_dot,
-    stepping, text_input,
+    stepping, text_input, warning,
 };
 
 /// The languages offered, each named in itself, so it can be found in any.
@@ -513,10 +513,7 @@ fn device_tab(
         show_live(input, channels_text(draft.channels), window, cx);
         let note = if this.setup.too_many_channels(&draft, &view) {
             let count = this.setup.main_max(&draft, &view).unwrap_or(0);
-            div()
-                .text(text::XS)
-                .text_color(rgb(color::STOP_SOFT))
-                .child(t!("device.only_channels", count = count))
+            warning(t!("device.only_channels", count = count))
         } else {
             let known = this
                 .setup
@@ -656,18 +653,15 @@ fn show_tab(
                     field.configure(which.spec(), None, word.unwrap_or_default().into(), window, cx);
                     field.show(shown, false, window, cx);
                 });
-                let control =
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space(2.0))
-                        .child(div().w(space(24.0)).child(field))
-                        // No unit after a word.
-                        .children(shown.map(|_| {
-                            div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child("s")
-                        }))
-                        .children(curve)
-                        .into_any_element();
+                let control = div()
+                    .flex()
+                    .items_center()
+                    .gap(space(2.0))
+                    .child(div().w(space(24.0)).child(field))
+                    // No unit after a word.
+                    .children(shown.map(|_| hint("s")))
+                    .children(curve)
+                    .into_any_element();
                 with_hints(control, note.map(|note| hint(note).into_any_element()))
             });
         };
@@ -828,7 +822,7 @@ fn media_tab(
             .items_center()
             .gap(space(2.0))
             .child(div().w(space(24.0)).child(field))
-            .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child("MB"))
+            .child(hint("MB"))
             .into_any_element();
         let preload = this.store.read(cx).state.preload;
         let needed = (preload.needed_mb > 0).then(|| {

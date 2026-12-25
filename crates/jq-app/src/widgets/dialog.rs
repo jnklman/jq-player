@@ -573,6 +573,16 @@ pub fn dialog_box(id: impl Into<ElementId>, width: Pixels, window: &Window) -> S
         .text_color(rgb(color::FOREGROUND))
 }
 
+/// A [`dialog_box`] with room for a lot, whatever it holds at the moment: `height` high, at most the window less 32 px.
+pub fn tall_dialog_box(
+    id: impl Into<ElementId>,
+    width: Pixels,
+    height: Pixels,
+    window: &Window,
+) -> Stateful<Div> {
+    dialog_box(id, width, window).h(height.min(window.viewport_size().height - space(4.0) * 2.0))
+}
+
 /// The width of a question whose footer holds buttons with these labels (semibold: the primary one's): [`WIDTH`],
 /// or wider where the buttons need it to stay in one row, as long German labels ("Ohne Speichern beenden",
 /// "Speichern und beenden") would wrap the last one to a row of its own. Its text wraps inside that width; a

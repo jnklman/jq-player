@@ -14,7 +14,7 @@ use jq_show::{
 };
 
 use super::edit::patch;
-use super::rows::{Setter, warning};
+use super::rows::Setter;
 use crate::assets::Icon;
 use crate::cue::with_item;
 use crate::format::number;
@@ -25,7 +25,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
     Choice, NumberField, NumberSpec, PopoverExt, Tip, TipExt, commit_typing, field, ghost_with, outline,
-    popover_panel, select,
+    popover_panel, select, warning,
 };
 
 /// Writes `value` with `change` into the own settings of item `at` of the edited playlist (no `change`: all of them

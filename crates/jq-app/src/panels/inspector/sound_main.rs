@@ -11,9 +11,7 @@ use jq_show::{Cue, CueKind, SoundCue, Vamp, round_ms};
 
 use super::edit::{CueEdit, patch};
 use super::fades::fade_rows;
-use super::rows::{
-    FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, text_field, warning,
-};
+use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, text_field};
 use crate::assets::Icon;
 use crate::commands::replace_sound_file;
 use crate::dialogs::DialogKind;
@@ -27,7 +25,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, space, text};
 use crate::waveform::Times;
 use crate::waveform::view::{OnChange, OnExpand, Shown, Waveform};
-use crate::widgets::{NumberSpec, Tip, TipExt, commit_typing, ghost, hint, mark_list, outline};
+use crate::widgets::{NumberSpec, Tip, TipExt, commit_typing, ghost, hint, mark_list, outline, warning};
 
 fn sound(cue: &Cue) -> Option<&SoundCue> {
     match &cue.kind {

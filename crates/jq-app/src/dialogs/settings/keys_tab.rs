@@ -5,14 +5,12 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
-use gpui_kit::base::Button as BaseButton;
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, FontWeight, MouseButton,
-    Pixels, Role, SharedString, Subscription, TestSupportExt, Window, canvas, div, px, radians, rgb,
+    AnyElement, Bounds, Context, Div, ElementId, Entity, FontWeight, Pixels, Role, SharedString,
+    Subscription, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::LearnTarget;
@@ -30,8 +28,8 @@ use crate::keys::{action_name, key_text};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    KeyCapture, NumberEvent, NumberField, NumberSpec, Tip, TipExt, Toggle, ToggleLook, ghost, icon, kbd,
-    learning_note, midi_label, primary, table_caption, toggle_group_with,
+    KeyCapture, NumberEvent, NumberField, NumberSpec, Tip, TipExt, Toggle, ToggleLook, fold_button, ghost,
+    kbd, learning_note, midi_label, primary, table_caption, toggle_group_with,
 };
 
 /// Which actions the table shows (not while searching, which shows all).
@@ -134,8 +132,6 @@ pub struct KeysFields {
     pub(super) notes: HashMap<ControlAction, Note>,
     /// The reserved keys are shown.
     fixed_open: bool,
-    /// The reserved keys were opened or closed here (the caret turns then, not when the tab is first shown).
-    fixed_toggled: bool,
     /// Where the table head and the table's bottom were drawn, in the scrolled content's own coordinates (as if not
     /// scrolled), for the head that sticks to the top.
     head: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -195,7 +191,6 @@ impl KeysFields {
             filter: Filter::All,
             notes: HashMap::new(),
             fixed_open: false,
-            fixed_toggled: false,
             head: Rc::default(),
             table_bottom: Rc::default(),
         }
@@ -502,8 +497,8 @@ pub fn keys_tab(
         });
     }
 
-    let (open, toggled) = (this.fields.keys.fixed_open, this.fields.keys.fixed_toggled);
-    panel.below(|| fixed_keys(open, toggled, &fixed, cx));
+    let open = this.fields.keys.fixed_open;
+    panel.below(|| fixed_keys(open, &fixed, window, cx));
 }
 
 /// The table head on `card`, a `line` under it: the captions over the columns.
@@ -714,43 +709,23 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
 
 /// The reserved keys, a box that unfolds (bordered in `line` on `panel_2`): the summary (`text::XS`,
 /// `muted_foreground`) with its caret, open the keys as key caps below it.
-fn fixed_keys(open: bool, toggled: bool, fixed: &[Chord], cx: &mut Context<SettingsDialog>) -> AnyElement {
-    // The caret turns a quarter: 150 ms, `cubic-bezier(0.4, 0, 0.2, 1)`; also with reduced motion.
-    let quarter = std::f32::consts::FRAC_PI_2;
-    let caret = icon(Icon::CaretRight, px(12.0));
-    let caret = if toggled && !cx.reduce_motion() {
-        let easing = |progress: f32| {
-            gpui_kit::base::Easing::CubicBezier { x1: 0.4, y1: 0.0, x2: 0.2, y2: 1.0 }.sample(progress)
-        };
-        caret
-            .with_animation(
-                ElementId::Name(format!("shortcuts-fixed-caret-{open}").into()),
-                Animation::new(Duration::from_millis(150)).with_easing(easing),
-                move |caret, progress| {
-                    caret.rotate(radians(quarter * if open { progress } else { 1.0 - progress }))
-                },
-            )
-            .into_any_element()
-    } else {
-        caret.rotate(radians(if open { quarter } else { 0.0 })).into_any_element()
-    };
-    let summary = BaseButton::new("shortcuts-fixed")
-        .accessibility_label(t!("shortcuts.fixed_keys"))
-        .aria_expanded(open)
-        .on_click(cx.listener(|this, _, _, cx| {
+fn fixed_keys(
+    open: bool,
+    fixed: &[Chord],
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let summary = fold_button(
+        "shortcuts-fixed",
+        t!("shortcuts.fixed_keys"),
+        open,
+        cx.listener(|this, _, _, cx| {
             this.fields.keys.fixed_open = !this.fields.keys.fixed_open;
-            this.fields.keys.fixed_toggled = true;
             cx.notify();
-        }))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .flex()
-        .items_center()
-        .gap(space(1.5))
-        .cursor_pointer()
-        .text(text::XS)
-        .text_color(rgb(color::MUTED_FOREGROUND))
-        .child(div().flex().flex_none().child(caret))
-        .child(t!("shortcuts.fixed_keys"));
+        }),
+        window,
+        cx,
+    );
     let keys = open.then(|| {
         div()
             .flex()

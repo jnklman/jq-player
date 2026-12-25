@@ -46,6 +46,25 @@ pub fn hint(text_: impl Into<SharedString>) -> Div {
     div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(text_.into())
 }
 
+/// What is wrong, under the field it is about (`text::XS`, `stop_soft`).
+pub fn warning(text_: impl Into<SharedString>) -> Div {
+    div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(text_.into())
+}
+
+/// The heading of a section of a form: semibold `text::XS` in `fg_2`, a `line` under it.
+pub fn section_heading(title: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .border_b_1()
+        .border_color(rgb(color::LINE))
+        .pb(space(1.5))
+        .text(text::XS)
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .text_color(rgb(color::FG_2))
+        .child(title.into())
+}
+
 /// A checkbox with its label, the whole row one control: a 16 px box bordered in `input` on `background`, checked
 /// filled with `primary` and a 12 px check; disabled with the box faded (under a [`scrim`]) to [`DISABLED`](crate::theme::DISABLED) and the
 /// label as it is, the not-allowed cursor over both. gpui-base's `Checkbox` gives it role, state, name, focus and

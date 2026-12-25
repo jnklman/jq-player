@@ -53,7 +53,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
     DialogView, HoverBar, KEY_CAPTURE, button, closer, commit_typing, context_menu, destructive, dialog_body,
-    dialog_box, dialog_footer, dialog_header_with, hint, icon, outline, outline_content, primary,
+    dialog_footer, dialog_header_with, hint, icon, outline, outline_content, primary, tall_dialog_box,
 };
 
 /// The dialog's width.
@@ -739,7 +739,7 @@ impl GroupDialog {
                 .text(text::arbitrary(13.0))
                 .child(div().flex().flex_none().size(px(CARET)).children(caret))
                 .child(div().min_w_0().flex_grow(1.0).truncate().child(title))
-                .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(type_label(cue))),
+                .child(hint(type_label(cue))),
         );
         let measured = self.row_bounds.clone();
         let dragged = self.drag.as_ref().is_some_and(|drag| drag.started && drag.hidden.contains(&id));
@@ -846,7 +846,7 @@ fn files_row(look: &FilesLook, depth: usize, first: bool, last: bool) -> impl In
                 .opacity(content)
                 .child(div().flex_none().size(px(CARET)))
                 .child(div().min_w_0().flex_grow(1.0).truncate().child(look.title.clone()))
-                .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(t!("type.sound"))),
+                .child(hint(t!("type.sound"))),
         )
         .children(rails(depth))
         .children(look.count.as_deref().map(drag_count))
@@ -1002,11 +1002,9 @@ impl Render for GroupDialog {
                         .test_support(),
                 ),
             });
-        let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
         // Its own focus takes a press no control takes (see [`DialogView::own_focus`]).
-        dialog_box("group-dialog", px(WIDTH), window)
+        tall_dialog_box("group-dialog", px(WIDTH), px(HEIGHT), window)
             .track_focus(&self.focus)
-            .h(height)
             .on_key_down(cx.listener(Self::on_key))
             .child(dialog_header_with(title).child(closer(&self.close, cx)))
             .child(div().flex().flex_1().min_h_0().gap(space(4.0)).p(space(4.0)).child(left).child(right))

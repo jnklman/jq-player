@@ -35,8 +35,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, DialogHost, DialogView, HoverBar, NumberEvent, NumberField, NumberSpec, button, checkbox,
-    checkbox_with, closing_header, dialog_body, dialog_box, field, hint, select, show_placeholder, text_area,
-    text_input,
+    checkbox_with, closing_header, dialog_body, field, hint, section_heading, select, show_placeholder,
+    tall_dialog_box, text_area, text_input,
 };
 
 /// The dialog's width.
@@ -716,17 +716,7 @@ impl SavePresetDialog {
             .flex()
             .flex_col()
             .gap(space(2.0))
-            .child(
-                // A section's heading: semibold `text::XS` in `fg_2`, a `line` under it.
-                div()
-                    .border_b_1()
-                    .border_color(rgb(color::LINE))
-                    .pb(space(1.5))
-                    .text(text::XS)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(rgb(color::FG_2))
-                    .child(t!("save_preset.params")),
-            )
+            .child(section_heading(t!("save_preset.params")))
             .child(body)
             .into_any_element()
     }
@@ -815,10 +805,8 @@ impl Render for SavePresetDialog {
             .when(first_library, |this| this.child(hint(t!("save_preset.first_library"))));
         let body =
             dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, content, cx).flex_1();
-        let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
         let title = self.label(cx);
-        dialog_box("save-preset-dialog", px(WIDTH), window)
-            .h(height)
+        tall_dialog_box("save-preset-dialog", px(WIDTH), px(HEIGHT), window)
             .child(closing_header(title, &self.close, cx))
             .child(body)
             .child(edit_footer_with(draft, t!("save_preset.save"), problem, Self::cancel, Self::apply, cx))

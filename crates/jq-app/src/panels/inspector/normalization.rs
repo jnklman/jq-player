@@ -7,13 +7,13 @@ use jq_backend::session::EditOp;
 use jq_show::{Cue, CueKind};
 
 use super::edit::patch;
-use super::rows::{FieldRow, Rows, warning};
+use super::rows::{FieldRow, Rows};
 use crate::format::{db, lufs};
 use crate::i18n::t;
 use crate::model::CueInfo;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{ghost, outline};
+use crate::widgets::{ghost, outline, warning};
 
 /// The row for `cue` (a sound or playlist cue); `target` is the show's loudness target.
 pub fn normalization(

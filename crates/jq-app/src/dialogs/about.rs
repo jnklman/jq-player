@@ -9,15 +9,14 @@
 //! "Install and restart", the download's progress, or why it failed.
 
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, Font, FontWeight,
-    InteractiveText, MouseButton, Pixels, Render, Role, ScrollHandle, SharedString, StyledText, Subscription,
-    TestSupportExt, TextRun, UnderlineStyle, Window, div, img, px, radians, rgb,
+    AnyElement, App, Context, DismissEvent, Entity, EventEmitter, Font, FontWeight, InteractiveText,
+    MouseButton, Render, Role, ScrollHandle, SharedString, StyledText, Subscription, TestSupportExt, TextRun,
+    UnderlineStyle, Window, div, img, px, rgb,
 };
 use serde::Deserialize;
 
@@ -28,8 +27,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, space, text};
 use crate::update::{UpdateState, Updater};
 use crate::widgets::{
-    DialogView, HoverBar, baseline, closing_header, dialog_body, dialog_box, dialog_footer, ghost, hint,
-    icon, outline, primary, tracked,
+    DialogView, HoverBar, baseline, closing_header, dialog_body, dialog_footer, ghost, hint, icon, outline,
+    primary, spinner, tall_dialog_box, tracked,
 };
 
 /// Where the source code is.
@@ -148,20 +147,7 @@ impl AboutDialog {
     /// The update's status line above the head (`role="status"`), while there is something to say.
     fn update_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.updater.read(cx).state.clone();
-        let spinner = |cx: &App| {
-            let spinner = icon(Icon::CircleNotch, px(16.0)).text_color(rgb(color::PRIMARY));
-            if cx.reduce_motion() {
-                spinner.into_any_element()
-            } else {
-                spinner
-                    .with_animation(
-                        "about-update-spin",
-                        Animation::new(Duration::from_secs(1)).repeat(),
-                        |icon, progress| icon.rotate(radians(progress * std::f32::consts::TAU)),
-                    )
-                    .into_any_element()
-            }
-        };
+        let spinner = |cx: &App| spinner("about-update-spin", color::PRIMARY, cx);
         let (symbol, message, failed) = match &state {
             UpdateState::Idle => return None,
             UpdateState::Checking => (spinner(cx), t!("update.checking"), false),
@@ -535,9 +521,7 @@ impl Render for AboutDialog {
         };
         let body =
             dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, content, cx).flex_1();
-        let height: Pixels = px(HEIGHT).min(window.viewport_size().height - space(4.0) * 2.0);
-        dialog_box("about-dialog", px(WIDTH), window)
-            .h(height)
+        tall_dialog_box("about-dialog", px(WIDTH), px(HEIGHT), window)
             .child(closing_header(t!("about.title"), &self.close, cx))
             .children(self.update_line(cx))
             .child(head)

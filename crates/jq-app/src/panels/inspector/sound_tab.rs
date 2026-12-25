@@ -8,7 +8,7 @@ use jq_show::{Cue, CueKind, LevelLimits, RATE_MAX, RATE_MIN, SILENCE_DB, Speed, 
 
 use super::edit::{CueEdit, Patch, patch};
 use super::normalization::normalization;
-use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, number_row, switch_row, warning};
+use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, number_row, switch_row};
 use crate::control::pan_label;
 use crate::cue::{rate_label, transpose_label};
 use crate::fader::round_fader_db;
@@ -17,7 +17,7 @@ use crate::i18n::t;
 use crate::input::clamp;
 use crate::model::CueInfo;
 use crate::store::Store;
-use crate::widgets::{NumberSpec, SliderField, SliderSpec, hint};
+use crate::widgets::{NumberSpec, SliderField, SliderSpec, hint, warning};
 
 /// Level and pan of a cue that sounds.
 fn level_pan(cue: &Cue) -> Option<(f64, f64)> {
