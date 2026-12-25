@@ -12,7 +12,7 @@
 //! The same thread registers for default device changes; the callback only
 //! counts them (see [`default_changes`]). That replaces cpal's callbacks for
 //! its virtual default device (issue #1402, see `concrete_default` in
-//! the crate root) and goes once that is fixed; the enumerator part goes once
+//! `devices.rs`) and goes once that is fixed; the enumerator part goes once
 //! #1302 is. Elsewhere all of this is a no-op.
 
 use std::sync::Once;

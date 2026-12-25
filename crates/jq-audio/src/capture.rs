@@ -21,10 +21,8 @@ use std::time::{Duration, Instant};
 use jq_engine::{InputReader, InputSettings, input_queue};
 use jq_i18n::Detail;
 
-use crate::{
-    AudioError, CHECK_INTERVAL, DEFAULT_CHANGED, OutputSpec, RETRY_INTERVAL, TAKEN_BACK, Watch, asio,
-    failure_detail, lock, realtime,
-};
+use crate::watch::{CHECK_INTERVAL, DEFAULT_CHANGED, RETRY_INTERVAL, TAKEN_BACK, Watch, failure_detail};
+use crate::{AudioError, OutputSpec, asio, lock, realtime};
 
 mod device;
 mod feed;

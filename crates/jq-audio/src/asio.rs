@@ -17,9 +17,12 @@ use std::time::Duration;
 
 use cpal::Device;
 
-use crate::{AudioError, Pulse, TAKEN_BACK, describe, device_id, lock};
+use crate::devices::{describe, device_id};
+use crate::watch::{Pulse, TAKEN_BACK};
+use crate::{AudioError, lock};
 
-/// How long an output waits for the captures to leave the driver; they look every [`crate::CHECK_INTERVAL`].
+/// How long an output waits for the captures to leave the driver; they look every
+/// [`CHECK_INTERVAL`](crate::watch::CHECK_INTERVAL).
 const LEAVE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Whether these settings name an ASIO device.

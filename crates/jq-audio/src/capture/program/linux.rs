@@ -52,7 +52,8 @@ use super::{OWN_NODES, ProgramInfo};
 use crate::capture::feed::InputPulse;
 use crate::capture::{CaptureInfo, Feed, Opened, Source, Wiring};
 use crate::pipewire_default::{Init, node_name};
-use crate::{AudioError, failure_code, lock};
+use crate::watch::failure_code;
+use crate::{AudioError, lock};
 
 const CHANNELS: u16 = 2;
 /// Gives up when the server does not answer in time.

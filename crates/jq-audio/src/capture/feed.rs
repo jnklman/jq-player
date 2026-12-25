@@ -13,7 +13,7 @@ use jq_engine::InputWriter;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::{Channels, RouteId};
-use crate::{DEFAULT_CHANGED, INPUT_DENIED, Pulse, failure_code, is_denied};
+use crate::watch::{DEFAULT_CHANGED, INPUT_DENIED, Pulse, failure_code, is_denied};
 
 /// Lines a feed can have: more than an engine and one for previews have input slots.
 const MAX_LINES: usize = 128;

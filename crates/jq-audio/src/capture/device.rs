@@ -19,10 +19,12 @@ use cpal::{
 };
 
 use super::{CaptureInfo, Feed, InputDevice, Opened, Source, Wiring};
-use crate::{
-    AudioError, DEFAULT_BUFFER_FRAMES, Held, HeldDevice, add_held, alsa_listed, asio, com, concrete_default,
-    describe, described, device_id, host_for, pick_host, realtime,
+use crate::devices::{
+    DEFAULT_BUFFER_FRAMES, Held, HeldDevice, add_held, alsa_listed, concrete_default, describe, described,
+    device_id, host_for, pick_host,
 };
+use crate::watch::is_denied;
+use crate::{AudioError, asio, com, realtime};
 
 /// What WASAPI keeps for a late capture thread.
 const KEPT: Duration = Duration::from_millis(100);
@@ -325,7 +327,7 @@ fn try_sizes<T>(
 }
 
 fn input_error(e: cpal::Error) -> AudioError {
-    if crate::is_denied(&e) { AudioError::InputDenied } else { e.into() }
+    if is_denied(&e) { AudioError::InputDenied } else { e.into() }
 }
 
 fn build(

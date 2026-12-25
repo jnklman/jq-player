@@ -70,7 +70,7 @@ const LOOK: Duration = Duration::from_millis(1_500);
 /// A volume (0 to 1) from which on down nothing is heard, below -80 dB.
 const INAUDIBLE: f32 = 0.000_1;
 
-/// The mark of a stream that the system has ended, see [`crate::failure_code`].
+/// The mark of a stream that the system has ended, see [`failure_code`](crate::watch::failure_code).
 const INVALIDATED: u8 = 2;
 
 fn refused(e: windows::core::Error) -> AudioError {
