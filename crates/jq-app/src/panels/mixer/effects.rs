@@ -1,4 +1,4 @@
-//! The effects of a bus under its strip, in the order of its chain: each a row that switches it on or off, in the show in
+//! The effects of a bus in its strip, in the order of its chain: each a row that switches it on or off, in the show in
 //! edit mode, live in show mode. The row tells what is heard now: how much of an effect that is faded in or out, a dot
 //! where that is not what is saved, and at its foot what a compressor or limiter takes away.
 
@@ -21,7 +21,7 @@ use crate::widgets::{HoverBar, Tip, TipExt, ghost_with, icon, scroll_area};
 /// The height of a row, and of the one that folds the list.
 pub const ROW: f32 = 24.0;
 pub const FOLD: f32 = 20.0;
-/// The width of a list beside its strip.
+/// The width of a list beside the column with the row that folds it.
 pub const BESIDE: f32 = 116.0;
 
 /// An effect as its row shows it.
@@ -110,10 +110,13 @@ impl EffectList {
         let look = Look::of(&name, effect, now);
         let (id, on) = (effect.id, look.on);
         let share = look.share.map(|share| {
-            div().flex_none().mono().text_color(rgb(color::FADE)).child(format!("{share}\u{202f}%"))
+            div().flex_none().ml_auto().mono().text_color(rgb(color::FADE)).child(format!("{share}\u{202f}%"))
         });
-        let dot = (look.differs && look.share.is_none())
-            .then(|| div().flex_none().size(px(6.0)).rounded(radius::FULL).bg(rgb(color::FADE)));
+        // At the corner of the switch: beside the name there is no room for it.
+        let dot = (look.differs && look.share.is_none()).then(|| {
+            let dot = div().absolute().top(px(-2.0)).right(px(-2.0)).size(px(6.0));
+            dot.rounded(radius::FULL).bg(rgb(color::FADE))
+        });
         // The number stays where the name is cut off, or two of a kind would look alike.
         let number = (named.number > 1).then(|| div().flex_none().child(named.number.to_string()));
         let content = div()
@@ -127,18 +130,18 @@ impl EffectList {
                 div()
                     .flex()
                     .flex_none()
+                    .relative()
                     .text_color(rgb(if on { color::GO } else { color::DIM }))
-                    .child(icon(Icon::Power, px(12.0))),
+                    .child(icon(Icon::Power, px(12.0)))
+                    .children(dot),
             )
             .child(div().min_w_0().truncate().child(effect_label(named.kind)))
             .children(number)
-            .child(div().flex_1())
-            .children(share)
-            .children(dot);
+            .children(share);
         let button = ghost_with("effect-switch", true, if on { color::FG } else { color::MUTED_FOREGROUND })
             .w_full()
             .h(px(ROW))
-            .px(space(1.0))
+            .px(space(0.5))
             .rounded(radius::SM)
             .ring_offset(-2.0)
             .toggled(on)
@@ -154,7 +157,7 @@ impl EffectList {
             .w_full()
             .child(button)
             .children(meter.map(|meter| {
-                div().absolute().bottom_0().left(space(1.0)).right(space(1.0)).h(px(2.0)).child(meter)
+                div().absolute().bottom_0().left(space(0.5)).right(space(0.5)).h(px(2.0)).child(meter)
             }))
             .test_support()
     }

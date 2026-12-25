@@ -56,8 +56,8 @@ use crate::widgets::{
 use effects::EffectList;
 
 /// The width of a strip whose parts are stacked, and of one that has them beside the fader.
-const STACKED: f32 = 110.0;
-const BESIDE: f32 = 184.0;
+const STACKED: f32 = 118.0;
+const BESIDE: f32 = 192.0;
 /// The least height (px) of the strips that stacks their parts, without effects.
 const LOW: f32 = 250.0;
 /// How high (px) a strip is with the name, the level, the buttons and the row that folds the effects beside the fader.
