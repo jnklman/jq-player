@@ -45,7 +45,7 @@ pub struct OscMessage {
 }
 
 /// Stored tagged, `{"int": 1}`, `{"float": 1.0}`, `{"string": "go"}`, so a
-/// float 1.0 stays a float even through JavaScript.
+/// float 1.0 stays apart from an int 1 even where the number is written `1`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OscArg {

@@ -17,7 +17,7 @@
   import TooltipContent from './tooltip-content.svelte';
   import TooltipTrigger from './tooltip-trigger.svelte';
 
-  // Tooltips instead of `title`, so they look the same in every webview.
+  // Tooltips instead of `title`, so they look the same in every browser.
   // By default the trigger is a <button> taking the props (style it with
   // `buttonVariants`); for any other element pass a `child` snippet and
   // spread its `props` onto that element:

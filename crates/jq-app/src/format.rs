@@ -176,19 +176,19 @@ pub fn midi_message(message: &MidiMessage) -> String {
     }
 }
 
-/// `clock`: the time of day as `toLocaleTimeString(…, { hour12: false })` writes it in both languages, "20:02:42".
+/// The time of day on a 24-hour clock, the same in both languages: "20:02:42".
 pub fn time_of_day(now: civil::Time) -> String {
     format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second())
 }
 
-/// A moment (milliseconds since 1970) in local time as `Date.toLocaleString` writes it in the language:
+/// A moment (milliseconds since 1970) in local time as date and time are written in the language:
 /// "12/7/2026, 2:03:22 PM", "7.12.2026, 14:03:22".
 pub fn date_time(millis: u64) -> String {
     local(millis).map_or_else(String::new, |at| date_time_in(crate::i18n::language(), at))
 }
 
-/// A moment (milliseconds since 1970) in local time as `toLocaleString(…, { dateStyle: 'medium', timeStyle: 'short' })`
-/// writes it in the language: "Dec 7, 2026, 2:03 PM", "07.12.2026, 14:03".
+/// A moment (milliseconds since 1970) in local time in the language, with a shorter date and no seconds:
+/// "Dec 7, 2026, 2:03 PM", "07.12.2026, 14:03".
 pub fn date_time_short(millis: u64) -> String {
     local(millis).map_or_else(String::new, |at| date_time_short_in(crate::i18n::language(), at))
 }

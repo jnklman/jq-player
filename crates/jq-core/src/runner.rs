@@ -1,6 +1,7 @@
 //! Show controller: cue list, playhead and the cue logic on top of the engine.
-//! Keyboard, MIDI, OSC and buttons all end up as an [`Action`]. What the [`Runner`] does is divided among the modules below;
-//! here are its own state, the actions, the tick that carries everything on, and changes to the show and settings.
+//! Keyboard, MIDI, OSC and buttons all end up as an [`Action`]. What the [`Runner`] does is divided among the
+//! modules below; here are its own state, what each action does, the tick that carries everything on, and changes
+//! to the show and settings.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

@@ -53,7 +53,7 @@ what it means or by the character the layout gives it, and its modifiers leave o
 a key press or release: the key as the web's `KeyboardEvent.code` (`KeyY`, `Numpad1`, `NumpadEnter`, as Chromium names
 them) with every modifier held. A key listener asks `physical_key(&keystroke)`; it answers only for the keystroke being
 dispatched, so a keystroke GPUI replays later (after a pending multi-key binding) has none. jq-app matches key bindings
-and cue hotkeys by it, as the web UI's `sameChord` does (`crates/jq-app/src/keys.rs`). A thread-local, not a field:
+and cue hotkeys by it, as the remote page's `sameChord` does (`crates/jq-app/src/keys/`). A thread-local, not a field:
 a field of `Keystroke` or the key events would break their struct literals in gpui-component, gpui-base and gpui-kit,
 which would then have to be vendored too. `Keystroke`, the key events and GPUI's binding matching are unchanged.
 
@@ -64,7 +64,7 @@ jq-app asks the system there.
 
 A fill whose edge moves without a redraw (`Window::paint_moving_fill` with a `FillMotion`, in `src/window.rs` and
 `src/scene.rs`), for progress bars (`crates/jq-app/src/widgets/bar.rs`), which fill from the left, and level meters
-(`crates/jq-app/src/panels/mixer/meter.rs`), which fill from the bottom (`upward`): redrawing the window at
+(`crates/jq-app/src/meters/view.rs`), which fill from the bottom (`upward`): redrawing the window at
 the display's rate costs far more than presenting it. The scene keeps the fills as it keeps its animated sprites, moves
 their edges in `Scene::advance_animations` right before each present and asks for the next one when the fastest edge
 has moved a quarter of a device pixel. A fill is one rounded quad with a gradient to transparent across the pixel its edge lies in,
@@ -136,7 +136,7 @@ button is down. A cursor that a press brings (jq-app's bus fader pressed beside 
 
 `src/events.rs` (`parse_immutable`): `VK_PAUSE` is named `pause` and `VK_SCROLL` `scrolllock`. Keys without a name
 there are named by the character they type, and these type none, so their presses were dropped; jq-app binds them
-(`crates/jq-app/src/keys.rs`).
+(`crates/jq-app/src/keys/`).
 
 `src/events.rs` (`physical_key_code`, `handle_keydown_msg`, `handle_keyup_msg`, `handle_syskeyup_msg`): the physical
 key of each key message (`gpui`'s `physical_key`, above), from its scan code and extended-key flag (`lparam`), so

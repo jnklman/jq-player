@@ -96,8 +96,7 @@ pub struct ClientInfo {
     pub preview: bool,
 }
 
-/// The server's state and the devices, for the host (`remote` event and
-/// `get_remote`).
+/// The server's state and the devices, for the program.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RemoteStatus {
     /// Port the server listens on; `None` = off.

@@ -450,7 +450,7 @@ mod tests {
         for buckets in [1, 7, 19, 20, 100] {
             let overview = built.overview(buckets);
             assert!((overview.duration - 0.625).abs() < 1e-9);
-            // Per block of the samples, as before peaks were kept.
+            // What the samples give, taken per block as the built peaks are.
             let blocks: Vec<f32> = samples
                 .chunks(peaks::BLOCK * 2)
                 .map(|block| block.iter().fold(0.0f32, |max, sample| max.max(sample.abs())))
@@ -655,7 +655,7 @@ mod tests {
         let path = dir.join("tone.wav");
         write_test_wav(&path, 48_000, 1, &tone(CHUNK_FRAMES * 8));
         let whole = decode_file(&path, 48_000).unwrap();
-        // Frame / rate in seconds used to round some of these one frame early.
+        // Seeking by frame / rate in seconds would land some of these one frame early.
         for chunk in 1..8 {
             let frame = chunk * CHUNK_FRAMES;
             let mut decoder = stream::StreamDecoder::open(&path, Some(48_000)).unwrap();

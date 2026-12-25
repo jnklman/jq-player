@@ -358,7 +358,7 @@ fn cue_of(number: &str, kind: serde_json::Value) -> Cue {
     cue
 }
 
-/// The cues sent with `update_cue`, in order.
+/// The cues sent with `EditOp::UpdateCue`, in order.
 fn updated(rx: &Receiver<Request>) -> Vec<Cue> {
     edits(rx)
         .into_iter()

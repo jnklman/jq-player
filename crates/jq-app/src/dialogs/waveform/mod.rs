@@ -7,7 +7,7 @@
 //! cue as a whole ([`cue`]) and at the right what is selected on the timeline with its times and what can be done with it
 //! ([`selection`]). A section dragged across the waveform becomes a vamp or a part, or is silenced or removed.
 //!
-//! Edits stay in the dialog's draft until "Done" applies them as one undo step (`update_cue`); meanwhile undo and redo
+//! Edits stay in the dialog's draft until "Done" applies them as one undo step (`EditOp::UpdateCue`); meanwhile undo and redo
 //! step through the draft ([`DraftHistory`]) and Space works the player instead of GO (where GO does not win:
 //! `crate::keys`). I, O and M set the start, the end and a mark where it plays or the cursor is; S splits the part there,
 //! V makes a vamp of the selected section or part, Delete removes what is selected, Ctrl+D and Alt+Left/Right copy and

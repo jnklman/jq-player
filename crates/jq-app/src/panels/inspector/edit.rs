@@ -3,8 +3,8 @@
 //! values differ.
 //!
 //! The model only decides; what it asks for ([`Outcome`]) the inspector's body sends: one cue's change as
-//! `update_cue` (a refusal puts the draft back, [`CueEdit::refused`]), several cues' as `update_cues`, a change
-//! while a slider is dragged as `live_cue` (running cues follow, no undo step). What a drag has changed so far is
+//! `EditOp::UpdateCue` (a refusal puts the draft back, [`CueEdit::refused`]), several cues' as `EditOp::UpdateCues`,
+//! a change while a slider is dragged as `Request::LiveCue` (running cues follow, no undo step). What a drag has changed so far is
 //! kept across show events until the drag ends, so the thumb does not jump back and the drag's end does not commit
 //! the old value.
 
@@ -58,11 +58,11 @@ pub fn key_of<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> String {
 /// What a [`CueEdit::set`] asks the inspector to send.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
-    /// The draft as one edit (`update_cue`); a refusal calls [`CueEdit::refused`].
+    /// The draft as one edit (`EditOp::UpdateCue`); a refusal calls [`CueEdit::refused`].
     Update(Box<Cue>),
-    /// The draft while a slider is dragged (`live_cue`): running cues follow, no undo step.
+    /// The draft while a slider is dragged (`Request::LiveCue`): running cues follow, no undo step.
     Live(Box<Cue>),
-    /// The changed cues as one edit (`update_cues`); a refusal calls [`CueEdit::refused`].
+    /// The changed cues as one edit (`EditOp::UpdateCues`); a refusal calls [`CueEdit::refused`].
     UpdateAll(Vec<Cue>),
 }
 

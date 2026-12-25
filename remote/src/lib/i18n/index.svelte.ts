@@ -1,5 +1,6 @@
-// Localisation of the UI. The texts live in `en.ts` (the master: its keys define `MessageKey`) and `de.ts` (must have
-// every key). English is the fallback for a language that is not offered and for a text missing in one.
+// Localisation of the page. The texts are in `en.ts` (its keys define `MessageKey`) and `de.ts`, generated from the
+// UI's catalogs by `scripts/catalogs.mjs`. English is the fallback for a language that is not offered and for a text
+// missing in one.
 //
 // `t(key, params)` reads the reactive `i18n.locale`, so a text in a template or a `$derived` follows a change of the
 // language by itself. Constants outside of components hold keys or lazy labels (`labels`), never finished texts.

@@ -66,7 +66,7 @@ fn idle_stream_reader_sleeps() {
     let data = buf.stream().unwrap().clone();
     wait("start loaded", || buf.is_ready_at(0));
 
-    // Armed but not playing: the reader sleeps (it used to look every 10 ms).
+    // Armed but not playing: the reader sleeps.
     std::thread::sleep(Duration::from_millis(50));
     let before = reader_wakeups();
     std::thread::sleep(Duration::from_millis(500));

@@ -768,7 +768,7 @@ mod tests {
             compact.contains(r#""args":[{"int":1},{"float":0.5},{"float":1.0},{"string":"x"}]"#),
             "ints, floats and strings stay apart: {json}"
         );
-        // From JavaScript a float 1.0 arrives as 1.
+        // A float written as a whole number.
         let arg: OscArg = serde_json::from_str(r#"{"float": 1}"#).unwrap();
         assert_eq!(arg, OscArg::Float(1.0));
         assert_eq!(serde_json::from_str::<Show>(&json).unwrap(), show);

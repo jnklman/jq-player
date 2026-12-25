@@ -71,7 +71,7 @@ pub struct Asset {
 /// Looks up a file of the remote page by its path (`index.html`, `assets/…`).
 pub type Assets = Arc<dyn Fn(&str) -> Option<Asset> + Send + Sync>;
 
-/// Port of the Vite dev server (`devUrl`), which has the current page in a
+/// Port of the Vite dev server (`remote/vite.config.js`), which has the current page in a
 /// development build.
 pub const DEV_SERVER_PORT: u16 = 1420;
 

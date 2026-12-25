@@ -1,4 +1,4 @@
-//! The show's network devices, the targets of OSC cues ([`RowsDialog`], `set_devices`). A row per device: its name,
+//! The show's network devices, the targets of OSC cues ([`RowsDialog`], `EditOp::SetDevices`). A row per device: its name,
 //! address (mono) and port; "+ Device" adds a lighting desk at 192.168.1.20:8000. Every device needs an address and a
 //! whole port from 1 to 65535.
 

@@ -1,5 +1,5 @@
 //! The autosave found after a crash: asked while the show has a recovery not yet decided on, whether to restore it or
-//! discard it (`recover_autosave`). A question with no ×; neither Esc nor the overlay answers it. Both buttons stay
+//! discard it (`Request::Recover`). A question with no ×; neither Esc nor the overlay answers it. Both buttons stay
 //! disabled from the choice until the show no longer has the recovery, when the dialog closes itself (a refusal is an
 //! error notice and lets choose again). The focus starts on the first button, "Discard".
 

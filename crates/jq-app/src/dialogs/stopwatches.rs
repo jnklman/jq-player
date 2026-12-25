@@ -1,4 +1,4 @@
-//! The show's stopwatches ([`RowsDialog`], `set_stopwatches`). A row per stopwatch: its name, whether it counts up or
+//! The show's stopwatches ([`RowsDialog`], `EditOp::SetStopwatches`). A row per stopwatch: its name, whether it counts up or
 //! down, and a countdown's start (typed as minutes, `m:ss` or `h:mm:ss`; anything unreadable, 0 or longer than 100 h
 //! puts the old one back); "+ Stopwatch" adds one named "Show", "Break", "Act" or "Stopwatch n". Every stopwatch needs a
 //! name.

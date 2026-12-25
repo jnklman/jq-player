@@ -310,7 +310,7 @@ fn default_device(host: &Host) -> Result<Device, AudioError> {
 /// virtual one: cpal's notification callbacks for that one put threads of
 /// Windows' pool into an STA, and once the default has changed, activating
 /// it fails with RPC_E_CHANGED_MODE until restart (cpal issue #1402, open in
-/// 0.18.2; a process with an MTA, as with the webview, is affected). The
+/// 0.18.2; a process with an MTA is affected). The
 /// concrete device opens the way a chosen one does, and the supervisor
 /// follows the default itself (`com::default_changes`, `com::default_input_changes`).
 ///

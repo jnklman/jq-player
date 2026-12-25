@@ -1,6 +1,6 @@
 //! The missing media files, each relinked on its own (opened by the footer's "Relink …"): a row per missing file with
 //! its stored path, the cues using it and "Choose file …", which picks one audio file (so a file from outside the media
-//! folder is offered to be copied in) and replaces the path in every cue using it (`relink_file`). The list follows the
+//! folder is offered to be copied in) and replaces the path in every cue using it (`EditOp::RelinkFile`). The list follows the
 //! show: a relinked file leaves it, and with none left the text says so. Choosing works only in edit mode and not while
 //! files are searched for, one file at a time ("Linking …" on its button meanwhile).
 

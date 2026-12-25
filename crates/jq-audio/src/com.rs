@@ -72,7 +72,7 @@ mod imp {
                 std::thread::park();
             }
         });
-        // Without the thread, cpal creates the enumerator as before.
+        // Without the thread, cpal creates the enumerator itself.
         if spawned.is_ok() {
             let _ = rx.recv();
         }

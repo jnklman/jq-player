@@ -116,7 +116,7 @@ export interface Vamp {
  */
 export type Targets = CueId[] | 'all' | 'previous' | { bus: string } | { bus_fader: string };
 
-/** The control cue types (`add_control`, `set_cue_type`). */
+/** The control cue types. */
 export type ControlKind =
   'start_stop' | 'pause' | 'volume' | 'pan' | 'rate' | 'position' | 'exit_loop' | 'reset' | 'stopwatch';
 

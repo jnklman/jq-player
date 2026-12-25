@@ -62,7 +62,7 @@ x11rb = "0.13"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = { version = "0.18", default-features = false }
 
-# What the keys type on the keyboard layout (`key_labels.rs`, as the Tauri app's); overlay
+# What the keys type on the keyboard layout (`key_labels.rs`); overlay
 # panel windows kept above other programs (`panel_windows/platform.rs`); the named pipe of `single_instance.rs`; the
 # installer the updater runs (`update/install.rs`).
 [target.'cfg(windows)'.dependencies]

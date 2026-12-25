@@ -87,7 +87,7 @@ impl Feed {
 /// How the voice is heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Path {
-    /// Straight from the head, at rate 1 (bit-exact as before rates existed).
+    /// Straight from the head, at rate 1 (bit-exact).
     Direct,
     /// Through the varispeed interpolation.
     Resampled,

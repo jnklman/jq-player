@@ -1,7 +1,7 @@
 //! The start screen while no show is open: the app's name and icon, "Open show …" in GO's look, "Create new
 //! show …" (its dialog asks for the rest), the shows opened last and the link to About. A strip at the top is the title
 //! bar with the window's buttons. On start it asks once whether to open the last show, if the start offers it
-//! (`startup_show`: the settings ask, the last start crashed with it, or it could not be opened).
+//! (`startup::plan`: the settings ask, the last start crashed with it, or it could not be opened).
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
