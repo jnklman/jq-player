@@ -33,7 +33,7 @@ pub use preload::PreloadState;
 pub use runner::{
     Action, ActiveState, BusState, Control, FadeOut, FadingState, FollowState, GapState, ItemState,
     LiveState, LoopGapState, NoPreview, PassState, PreviewSound, PreviewState, RepeatState, Runner, State,
-    StopwatchState, WaitingState, press_of,
+    StopwatchState, TailState, WaitingState, press_of,
 };
 pub use settings::{
     BusSide, EscapeMode, InputPatch, InputPatches, InputSource, KEEP_ALIVE_RANGE, LocalSettings,

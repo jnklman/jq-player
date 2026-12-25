@@ -11,7 +11,7 @@ use crate::notice::Notice;
 
 /// Commands the engine's queue keeps room for when the ducks of many voices change at once, so that the cues started
 /// meanwhile play; the rest of the voices is told by the next tick.
-const ROOM_KEPT: usize = 512;
+pub(super) const ROOM_KEPT: usize = 512;
 
 impl Runner {
     /// Ducks whose cue no longer runs end.
@@ -72,8 +72,12 @@ impl Runner {
         let known = std::mem::take(&mut self.ducks.behind);
         let mut failed = self.ducks.slots.tell(&mut self.engine).err();
         let mut waits = false;
-        for a in &mut self.active {
-            let wanted = self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked);
+        for a in self.active.iter_mut().chain(&mut self.tails) {
+            let mut wanted = self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked);
+            if a.rings {
+                // It lowers nothing any more, but is lowered.
+                wanted.feeds = 0;
+            }
             if wanted != a.ducked && self.engine.room() < ROOM_KEPT {
                 waits = true;
                 break;
@@ -101,7 +105,7 @@ impl Runner {
     /// The engine has a duck slot free again.
     pub(super) fn duck_slot_free(&mut self, slot: usize) {
         // (It has already taken it out of the voices' links.)
-        for a in &mut self.active {
+        for a in self.active.iter_mut().chain(&mut self.tails) {
             a.ducked.feeds &= !(1 << slot);
             a.ducked.obeys &= !(1 << slot);
         }

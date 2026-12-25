@@ -17,8 +17,8 @@ use jq_show::{
 
 use super::action::Action;
 use super::active::{
-    Active, Carry, Fading, GroupFollow, LiveVoice, Move, Next, OnExit, SpeedSet, Timer, TimerKind, at_end,
-    cancel_follow, near_end,
+    Active, Carry, Ended, Fading, GroupFollow, LiveVoice, Move, Next, OnExit, SpeedSet, Timer, TimerKind,
+    at_end, cancel_follow, near_end,
 };
 use super::standby::ready_at;
 use super::state::gap_busses;
@@ -27,7 +27,7 @@ use crate::busses::LiveSend;
 use crate::ducks::{Ducked, Reach};
 use crate::inputs::{self, InputEngine};
 use crate::notice::{CueName, Notice};
-use crate::{midi, osc, parts};
+use crate::{effects, midi, osc, parts};
 
 pub(super) const LOOP_CROSSFADE: Duration = Duration::from_millis(5);
 /// Longest a streamed cue waits for the part it starts with before it plays
@@ -131,17 +131,17 @@ impl Runner {
         }
     }
 
-    /// A voice that ended by itself (or never started) starts what still
+    /// A voice whose sound ended by itself (or never started) starts what still
     /// waits for it: its follow, and a near end or loop exit it never
     /// reported (it was jumped past), so the chain does not break.
-    pub(super) fn follow_ended(&mut self, a: &Active, now: Instant) {
-        if let Some(next) = a.follow {
-            self.start_next(a.cue, next, now, now, a.go);
+    pub(super) fn follow_ended(&mut self, ended: &Ended, now: Instant) {
+        if let Some(next) = ended.follow {
+            self.start_next(ended.cue, next, now, now, ended.go);
         }
-        if let Some((next, _)) = a.near_end {
-            self.trigger(next, now, false, a.go);
+        if let Some((next, _)) = ended.near_end {
+            self.trigger(next, now, false, ended.go);
         }
-        for &e in &a.on_exit {
+        for &e in &ended.on_exit {
             self.fire_on_exit(e, now);
         }
     }
@@ -732,7 +732,7 @@ impl Runner {
         self.sync_ducks(way);
     }
 
-    /// Fades out and stops the others that run, over the effect's time.
+    /// Fades out and stops the others that run or ring on, over the effect's time.
     pub(super) fn fade_others(&mut self, cue: &Cue, effect: &OthersEffect, now: Instant, go: u64) {
         let reach = Reach::of(&self.show, cue, effect.scope);
         let hit =
@@ -765,6 +765,8 @@ impl Runner {
             self.take_over(v, Held::Gain);
             self.send(|e| e.fade_out(v, fade, c));
         }
+        // What of the others only rings on goes with them, but has nothing left to break off.
+        self.fade_tails(|a| hit(&a.busses, a.go, a.cue), |_| fade, c, now);
         self.end_cut_ducks(Some(cue.id), &cues);
     }
 
@@ -899,6 +901,8 @@ impl Runner {
         // Ducked from its first frame on by what runs already.
         let ducked = self.ducks.wanted(id, go, &busses, Ducked::default());
         (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
+        p.effects = effects::params(&s.effects);
+        let effects = p.effects.clone();
 
         // A fast-forward's voice starts when its time has got to, from where it plays (see `Event::Started`).
         let mut started = None;
@@ -967,6 +971,8 @@ impl Runner {
             paused_at: paused,
             excluded: false,
             ducked,
+            effects,
+            rings: false,
         });
         Ok(())
     }

@@ -25,6 +25,9 @@ const READ_LATE: f64 = 0.04;
 pub struct State {
     pub playhead: Option<CueId>,
     pub active: Vec<ActiveState>,
+    /// Cues of which the tail of their effects rings on, whether or not they run again: [`crate::Action::StopCue`] ends it,
+    /// [`crate::Action::FadeCue`] fades it out.
+    pub tails: Vec<TailState>,
     /// Cues waiting for their pre-wait to elapse.
     pub waiting: Vec<WaitingState>,
     /// Fade cues whose fade, and wait cues whose wait, is still in progress.
@@ -48,6 +51,17 @@ pub struct State {
     pub page: Option<PageId>,
     /// The show's busses, in its order. Their meters come apart from the state ([`Runner::take_meters`]).
     pub busses: Vec<BusState>,
+}
+
+/// What rings on of a cue whose sound is over: the tails of its effects, all of them together.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TailState {
+    pub cue: CueId,
+    /// What the cue's fades have brought its level to, dB.
+    pub level_db: f32,
+    pub paused: bool,
+    /// Fading out to a stop: the seconds left.
+    pub fading_out: Option<f64>,
 }
 
 /// A bus as it is mixed now.
@@ -548,12 +562,13 @@ impl Runner {
         State {
             playhead: self.playhead_cue(),
             active,
+            tails: self.tail_states(now),
             waiting,
             fading,
             gaps,
             preview,
             go_rejected: self.go_rejected,
-            any_paused: self.is_paused(None),
+            any_paused: self.is_paused(None) || self.tails.iter().any(|a| a.paused_at.is_some()),
             repeat: self.playhead.and_then(|i| match self.show.cues[i].repeat {
                 Repeat::Off => None,
                 Repeat::Times(n) => Some(RepeatState { done: self.repeat_done, count: Some(n) }),

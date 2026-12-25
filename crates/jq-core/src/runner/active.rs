@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use jq_engine::{AudioBuffer, Held, LoopPass, LoopRegion, Sends, VoiceId, db_to_gain};
+use jq_engine::{AudioBuffer, EffectParams, Held, LoopPass, LoopRegion, Sends, VoiceId, db_to_gain};
 use jq_show::{BusSend, CueId, CueKind, FollowWhen, Repeat, SILENCE_DB, Show, Speed};
 
 use super::playlist::item_offset_pan;
@@ -196,6 +196,24 @@ pub(super) struct Active {
     pub(super) excluded: bool,
     /// What the engine was told of how others duck it, and it them.
     pub(super) ducked: Ducked,
+    /// Its chain of effects as the engine was told (see [`super::Runner::sync_effects`]).
+    pub(super) effects: Vec<EffectParams>,
+    /// What it plays is over and only the tail of its effects is left: it is one of the [`super::Runner`]'s `tails`.
+    pub(super) rings: bool,
+}
+
+/// What a voice leaves to be done once what it plays is over.
+pub(super) struct Ended {
+    pub(super) cue: CueId,
+    pub(super) go: u64,
+    /// See [`Active::follow`].
+    pub(super) follow: Option<Next>,
+    /// See [`Active::near_end`].
+    pub(super) near_end: Option<(CueId, f64)>,
+    /// See [`Active::on_exit`].
+    pub(super) on_exit: Vec<OnExit>,
+    /// The step of the playlist's next item, and what that takes over.
+    pub(super) next: Option<(usize, Carry)>,
 }
 
 /// Time left of a fade-out to a stop, or of the move of a send; it stands
@@ -304,6 +322,26 @@ impl Active {
     /// Told to end at once: only the short blend of that is still heard.
     pub(super) fn is_cut_off(&self) -> bool {
         self.stopping && self.fade_left.is_none() && !self.continues
+    }
+
+    /// It is told to end at once.
+    pub(super) fn cut_off(&mut self) {
+        (self.stopping, self.fade_left) = (true, None);
+    }
+
+    /// What it plays is over: gives what is to be done then, which is left out of it.
+    pub(super) fn end(&mut self) -> Ended {
+        let step = self.item.filter(|_| self.continues).map(|item| item.step + 1);
+        let next = step.map(|step| (step, self.carry()));
+        (self.continues, self.continued) = (false, false);
+        Ended {
+            cue: self.cue,
+            go: self.go,
+            follow: self.follow.take(),
+            near_end: self.near_end.take(),
+            on_exit: std::mem::take(&mut self.on_exit),
+            next,
+        }
     }
 
     /// The fade-out to a stop is broken off: the voice plays on.
@@ -461,6 +499,15 @@ impl Timer {
     pub(super) fn left(&self, now: Instant) -> f64 {
         self.paused.unwrap_or_else(|| self.at.saturating_duration_since(now)).as_secs_f64()
     }
+}
+
+/// The voice, whether what it plays goes on or only rings on.
+pub(super) fn find_voice<'a>(
+    active: &'a mut [Active],
+    tails: &'a mut [Active],
+    voice: VoiceId,
+) -> Option<&'a mut Active> {
+    active.iter_mut().chain(tails).find(|a| a.voice == voice)
 }
 
 /// The cue's own volume, without what a volume cue set.

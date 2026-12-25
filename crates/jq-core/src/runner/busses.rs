@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use jq_engine::{Curve, Held, PARAM_SMOOTHING, VoiceId, db_to_gain};
 use jq_show::{BusSend, CueId, FadeCurve, SILENCE_DB, VolumeAction, VolumeCue};
 
-use super::active::{BusMove, FadeLeft, Fading, Way};
+use super::active::{BusMove, FadeLeft, Fading, Way, find_voice};
 use super::{Runner, curve_from, secs, time_of};
 use crate::busses::{LiveSend, send_gain};
 use crate::faders::{self, BusLog, Done, Step};
@@ -40,8 +40,8 @@ impl Runner {
     pub(super) fn sync_busses(&mut self) {
         // Told once; [`Runner::tick`] tries again.
         let known = self.slots.is_behind();
-        let (active, now) = (&self.active, self.now);
-        let in_use = |slot| active.iter().any(|a| a.uses_slot(slot, now));
+        let (active, tails, now) = (&self.active, &self.tails, self.now);
+        let in_use = |slot| active.iter().chain(tails).any(|a| a.uses_slot(slot, now));
         let (show, faders, settings) = (&self.show, &self.faders, &self.settings);
         let synced = self.slots.sync(show, faders, settings, &mut self.engine, self.now, in_use);
         self.faders.changed = false;
@@ -198,7 +198,8 @@ impl Runner {
                 let left = time_of(played.ramp.left(), self.engine.config().sample_rate);
                 // What plays on the bus already must not click; what the load starts is at its level at once.
                 let sounds = self.slots.slot_of(&id).is_some_and(|slot| {
-                    let mut playing = self.active.iter().filter(|a| a.go != go && a.paused_at.is_none());
+                    let voices = self.active.iter().chain(&self.tails);
+                    let mut playing = voices.filter(|a| a.go != go && a.paused_at.is_none());
                     playing.any(|a| a.uses_slot(slot, self.now))
                 });
                 let stands = fading.iter().any(|f| {
@@ -257,13 +258,13 @@ impl Runner {
         Duration::from_secs(1) / self.engine.config().report_rate_hz.max(1)
     }
 
-    /// Lets the running cues go to their busses as the show has it now, at most at its maximum level. One that is
+    /// Lets the running cues (and what rings on of others) go to their busses as the show has it now, at most at its maximum level. One that is
     /// deleted goes on where it went. A send whose level in the cue changed, or that is gone from it, takes the place of
     /// what a volume cue made of it; the others stay as those have them. What there is no room for is sent by the next
     /// [`Runner::tick`].
     pub(super) fn apply_sends(&mut self) {
         let mut changed = Vec::new();
-        for a in &mut self.active {
+        for a in self.active.iter_mut().chain(&mut self.tails) {
             let Some(busses) = self.show.cue(a.cue).and_then(|cue| cue.kind.busses()) else { continue };
             let heard = self.show.heard_sends(busses);
             for old in a.busses.iter().filter(|old| !heard.contains(old)) {
@@ -283,7 +284,7 @@ impl Runner {
         let mut failed = None;
         let mut waits = false;
         let max = db_to_gain(self.show.level_limits.max_db as f32);
-        for a in &mut self.active {
+        for a in self.active.iter_mut().chain(&mut self.tails) {
             let sends = match self.show.cue(a.cue).and_then(|cue| cue.kind.busses()) {
                 Some(_) => self.slots.sends(&self.show, &a.busses, &a.live_sends),
                 None => a.sends.with_max(max),
@@ -315,7 +316,7 @@ impl Runner {
     pub(super) fn move_send(&mut self, voice: VoiceId, slot: usize, gain: f32, d: Duration, curve: Curve) {
         self.take_over(voice, Held::Send(slot));
         let now = self.clock();
-        let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) else { return };
+        let Some(a) = find_voice(&mut self.active, &mut self.tails, voice) else { return };
         a.sends = a.sends.with(slot, gain);
         let left = FadeLeft { left: d.max(PARAM_SMOOTHING), since: Some(now) };
         a.set_send_way(slot, a.paused_at.is_none().then_some(Way::Moves(left)));
@@ -325,14 +326,14 @@ impl Runner {
     /// Ends the move of a voice's send where it is, which the engine tells ([`Runner::send_frozen`]).
     pub(super) fn freeze_send(&mut self, voice: VoiceId, slot: usize) {
         let now = self.clock();
-        let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) else { return };
+        let Some(a) = find_voice(&mut self.active, &mut self.tails, voice) else { return };
         a.set_send_way(slot, Some(Way::Ends(now)));
         self.tell_send(voice, slot, SendTold::Freeze);
     }
 
     /// The engine ended the move of a voice's send at `gain`: that is its live level, unless it is the cue's own.
     pub(super) fn send_frozen(&mut self, voice: VoiceId, slot: usize, gain: f32) {
-        let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) else { return };
+        let Some(a) = find_voice(&mut self.active, &mut self.tails, voice) else { return };
         // Moved again meanwhile: that move's value counts.
         if !a.send_ends(slot) {
             return;
@@ -379,7 +380,7 @@ impl Runner {
             None => &mut self.engine,
         };
         // (The engine knows no voice that has ended.)
-        let Some(a) = self.active.iter().find(|a| a.voice == voice) else { return Ok(()) };
+        let Some(a) = self.active.iter().chain(&self.tails).find(|a| a.voice == voice) else { return Ok(()) };
         match send.told {
             SendTold::Move(gain, curve) => {
                 voices.send_to(voice, slot, gain, a.send_left(slot, now).max(PARAM_SMOOTHING), curve)
@@ -399,7 +400,7 @@ impl Runner {
             }
         }
         let mut unanswered = Vec::new();
-        for a in &self.active {
+        for a in self.active.iter().chain(&self.tails) {
             unanswered.extend(a.send_ways.iter().filter_map(|way| match way.way {
                 Way::Ends(asked) if self.now.saturating_duration_since(asked) >= FREEZE_ANSWER => {
                     Some((a.voice, way.slot))
@@ -416,12 +417,13 @@ impl Runner {
     /// removed busses that no voice uses any more.
     pub(super) fn tend_busses(&mut self) {
         self.tend_sends();
-        let active = &self.active;
-        let waits = !active.is_empty() && self.busses_wait.is_some_and(|until| self.now < until);
+        let (active, tails) = (&self.active, &self.tails);
+        let waits = !(active.is_empty() && tails.is_empty())
+            && self.busses_wait.is_some_and(|until| self.now < until);
         if !waits {
             self.busses_wait = None;
         }
-        let in_use = |slot| active.iter().any(|a| a.uses_slot(slot, self.now));
+        let in_use = |slot| active.iter().chain(tails).any(|a| a.uses_slot(slot, self.now));
         let due = self.slots.is_due(&self.engine, self.now, in_use) || (self.faders.changed && !waits);
         if due {
             self.sync_busses();

@@ -12,6 +12,7 @@ mod busses;
 mod chains;
 mod devices;
 mod ducking;
+mod effects;
 mod groups;
 mod levels;
 mod live;

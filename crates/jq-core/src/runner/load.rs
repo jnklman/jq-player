@@ -30,6 +30,8 @@ const MAX_FORWARD_STEPS: usize = 1_000_000;
 /// What runs, set aside while a fast-forward plays (see [`Runner::load_at`]), or what the fast-forward left running.
 struct Aside {
     active: Vec<Active>,
+    /// (Nothing rings on in a fast-forward.)
+    tails: Vec<Active>,
     timers: Vec<Timer>,
     fading: Vec<Fading>,
     group_follows: Vec<GroupFollow>,
@@ -48,6 +50,7 @@ impl Aside {
     fn take(r: &mut Runner) -> Self {
         Self {
             active: std::mem::take(&mut r.active),
+            tails: std::mem::take(&mut r.tails),
             timers: std::mem::take(&mut r.timers),
             fading: std::mem::take(&mut r.fading),
             group_follows: std::mem::take(&mut r.group_follows),
@@ -66,6 +69,7 @@ impl Aside {
     fn put_back(self, r: &mut Runner) {
         (r.active, r.timers, r.fading, r.group_follows, r.orders, r.notices) =
             (self.active, self.timers, self.fading, self.group_follows, self.orders, self.notices);
+        r.tails = self.tails;
         r.ducks.put_back(self.ducks);
         r.faders = self.faders;
         (r.playhead, r.last_list_go, r.repeat_done, r.endless) =

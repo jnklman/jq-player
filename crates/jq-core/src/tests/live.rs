@@ -867,3 +867,22 @@ fn a_preview_device_takes_the_input_in_while_it_plays_it() {
     rig.run(20);
     assert_eq!(rig.runner.input_routes().count(), 1);
 }
+
+/// A live cue that is over rings on without its input, which another cue may have.
+#[test]
+fn a_live_cue_rings_on_without_its_input() {
+    let effect =
+        Effect::new(EffectKind::Delay(Delay { time: 0.1, feedback: 0.8, mix: 0.5, ..Delay::default() }));
+    let cue = live_with("1", "mic", |live| (live.duration, live.effects) = (Some(0.3), vec![effect]));
+    let mut rig = Live::new(vec![cue, live("2", "line")]);
+    rig.act(Action::Go);
+    rig.run(350);
+    assert!(rig.active().is_empty());
+    assert_eq!(rig.runner.state(rig.now()).tails.len(), 1);
+    let mut show = rig.runner.show().clone();
+    show.inputs.remove(0);
+    rig.runner.set_show(show);
+    rig.run(50);
+    assert!(rig.runner.input_routes().all(|route| route.input != "mic"));
+    assert!(rig.run(20)[0] > 0.05, "still heard");
+}

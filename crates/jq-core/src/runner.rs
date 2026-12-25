@@ -33,6 +33,7 @@ mod action;
 mod active;
 mod busses;
 mod ducks;
+mod effects;
 mod inputs;
 mod load;
 mod playlist;
@@ -43,7 +44,7 @@ mod state;
 mod targets;
 
 pub use action::{Action, Control, press_of};
-use active::{Active, Fading, GroupFollow, SpeedSet, Timer, TimerKind, cancel_follow, item_file};
+use active::{Active, Fading, GroupFollow, SpeedSet, Timer, TimerKind, cancel_follow, find_voice, item_file};
 use busses::LostSend;
 use load::{HeldEffects, PendingMove};
 use playlist::item_offset_pan;
@@ -51,7 +52,7 @@ use preview::Preview;
 pub use preview::{NoPreview, PreviewSound};
 pub use state::{
     ActiveState, BusState, FadeOut, FadingState, FollowState, GapState, ItemState, LiveState, LoopGapState,
-    PassState, PreviewState, RepeatState, State, StopwatchState, WaitingState,
+    PassState, PreviewState, RepeatState, State, StopwatchState, TailState, WaitingState,
 };
 use state::{carried_on, reported_at};
 use targets::JUMP_CROSSFADE;
@@ -151,6 +152,11 @@ pub struct Runner {
     /// The buttons' own cues started so far, the latest first.
     played: Vec<CueId>,
     active: Vec<Active>,
+    /// What rings on: voices whose sound has come to its end while the tail of their effects is still heard, the latest
+    /// last (see [`effects`]).
+    tails: Vec<Active>,
+    /// The engine had no room for the effects of a voice (see [`Runner::sync_effects`]).
+    effects_behind: bool,
     timers: Vec<Timer>,
     fading: Vec<Fading>,
     notices: Vec<Notice>,
@@ -258,6 +264,8 @@ impl Runner {
             page_turned: None,
             played: Vec::new(),
             active: Vec::new(),
+            tails: Vec::new(),
+            effects_behind: false,
             timers: Vec::new(),
             fading: Vec::new(),
             notices: Vec::new(),
@@ -394,13 +402,13 @@ impl Runner {
     }
 
     /// Lets running sound, live and playlist cues follow edits to their volume,
-    /// normalization, pan, speed and busses, so levels can be set while listening (ducking as well, see
-    /// [`Runner::follow_duck_edits`]). Other fields apply on the next GO, also a live cue's input.
+    /// normalization, pan, speed, busses and effects, so they can be set while listening (ducking as well, see
+    /// [`Runner::follow_duck_edits`]), and what rings on. Other fields apply on the next GO, also a live cue's input.
     fn apply_live_edits(&mut self) {
         let mut trims = Vec::new();
         let mut pans = Vec::new();
         let mut speeds = Vec::new();
-        for a in &mut self.active {
+        for a in self.active.iter_mut().chain(&mut self.tails) {
             // Rate, pitch and transposition of sound and playlist cues; a
             // value changed on the cue replaces what a rate cue set.
             let own = match self.show.cue(a.cue).map(|c| &c.kind) {
@@ -462,6 +470,7 @@ impl Runner {
             self.send(|e| e.set_speed(v, rate, pitch));
         }
         self.apply_sends();
+        self.sync_effects();
     }
 
     /// After the show folder moved; files are armed again from there.
@@ -551,14 +560,14 @@ impl Runner {
         }
     }
 
-    /// True if no cue is running or waiting for its pre-wait.
+    /// True if no cue is running or waiting for its pre-wait. What rings on does not count.
     pub fn is_idle(&self) -> bool {
         self.active.is_empty() && self.timers.is_empty()
     }
 
-    /// Like [`Runner::is_idle`], and no preview plays either.
+    /// Like [`Runner::is_idle`], and nothing rings on and no preview plays either.
     pub fn is_quiet(&self) -> bool {
-        self.is_idle() && self.preview.is_none()
+        self.is_idle() && self.tails.is_empty() && self.preview.is_none()
     }
 
     /// Whether the UI's state changes by itself although the show is quiet:
@@ -688,6 +697,7 @@ impl Runner {
                 let running = |cue: &&Cue| {
                     let tree = self.with_descendants(cue.id);
                     self.active.iter().any(|a| tree.contains(&a.cue) && !a.stopping)
+                        || self.tails.iter().any(|a| tree.contains(&a.cue) && !a.stopping)
                         || self.timers.iter().any(|t| tree.contains(&t.cue))
                 };
                 let ids: Vec<CueId> = self.show.board_cues().filter(running).map(|cue| cue.id).collect();
@@ -742,15 +752,15 @@ impl Runner {
             Action::StopPreview => self.stop_preview(),
             // What follows it does not start any more: the operator broke off the chain.
             Action::StopCue(id) => self.stop_hit(&self.cue_hit(id), None),
-            Action::PauseCue(id) => self.set_paused(Some(&self.with_descendants(id)), true, now),
-            Action::ResumeCue(id) => self.set_paused(Some(&self.with_descendants(id)), false, now),
+            Action::PauseCue(id) => self.pause(Some(&self.with_descendants(id)), true, now),
+            Action::ResumeCue(id) => self.pause(Some(&self.with_descendants(id)), false, now),
             Action::TogglePauseCue(id) => {
                 let ids = self.with_descendants(id);
-                self.set_paused(Some(&ids), self.is_playing(Some(&ids)), now);
+                self.pause(Some(&ids), self.toggle_pauses(Some(&ids)), now);
             }
-            Action::PauseAll => self.set_paused(None, true, now),
-            Action::ResumeAll => self.set_paused(None, false, now),
-            Action::TogglePauseAll => self.set_paused(None, self.is_playing(None), now),
+            Action::PauseAll => self.pause(None, true, now),
+            Action::ResumeAll => self.pause(None, false, now),
+            Action::TogglePauseAll => self.pause(None, self.toggle_pauses(None), now),
             Action::RestartCue(id) => {
                 self.remove_now(&self.with_descendants(id));
                 let go = self.new_go(id, true);
@@ -819,6 +829,7 @@ impl Runner {
             self.send(|e| e.stop(v));
         }
         self.active.retain(|a| a.go != go);
+        self.stop_tails(|a| a.go == go);
         self.timers.retain(|t| t.go != go);
         self.end_fadings(|f| f.go == go);
         self.group_follows.retain(|f| f.go != go);
@@ -878,6 +889,12 @@ impl Runner {
             for id in fading {
                 self.fade_cue(id, Some(fade), now);
             }
+        }
+        // What of it only rings on, whether or not its cue runs.
+        if self.oops_until.is_none() {
+            self.stop_tails(|a| a.go == go);
+        } else {
+            self.fade_tails(|a| a.go == go, |_| secs(fade), self.curve(&self.settings.fade_all_curve), now);
         }
         if let Some(i) = self.show.index_of(cue) {
             self.set_playhead(i);
@@ -965,6 +982,7 @@ impl Runner {
         let voices: Vec<VoiceId> =
             self.active.iter().filter(|a| ids.contains(&a.cue)).map(|a| a.voice).collect();
         self.active.retain(|a| !ids.contains(&a.cue));
+        self.stop_tails(|a| ids.contains(&a.cue));
         for v in voices {
             self.send(|e| e.stop(v));
         }
@@ -1025,7 +1043,7 @@ impl Runner {
                 }
                 Event::Position { id, frame, gain, looping, pass, gap, pan, rate, pitch } => {
                     let per_sec = self.engine.config().sample_rate as f64 * (rate as f64).max(0.01);
-                    if let Some(a) = self.active.iter_mut().find(|a| a.voice == id) {
+                    if let Some(a) = find_voice(&mut self.active, &mut self.tails, id) {
                         let expected = (a.paused_at.is_none() && gap.is_none())
                             .then(|| a.frame as f64 + carried_on(a.frame_at, now) * per_sec);
                         let at = reported_at(expected, frame, per_sec, now);
@@ -1073,12 +1091,9 @@ impl Runner {
                 Event::Finished { id, .. } => {
                     self.preview_event(&event, now);
                     if let Some(i) = self.active.iter().position(|a| a.voice == id) {
-                        let a = self.active.remove(i);
-                        self.note_in_groups(a.cue, now);
-                        self.follow_ended(&a, now);
-                        if let (true, Some(item)) = (a.continues, a.item) {
-                            self.next_item(a.cue, item.step + 1, a.carry(), now, a.go);
-                        }
+                        self.end_source(i, false, now);
+                    } else {
+                        self.end_tail(id);
                     }
                 }
                 Event::Rejected { id, .. } => {
@@ -1086,12 +1101,12 @@ impl Runner {
                     self.notices.push(Notice::TooManyVoices);
                     // Like a broken cue, a rejected one must not break the chain.
                     if let Some(i) = self.active.iter().position(|a| a.voice == id) {
-                        let a = self.active.remove(i);
-                        self.note_in_groups(a.cue, now);
-                        self.follow_ended(&a, now);
+                        let ended = self.active.remove(i).end();
+                        self.note_in_groups(ended.cue, now);
+                        self.follow_ended(&ended, now);
                         // The next item would be rejected as well.
-                        if a.continues {
-                            self.playlist_over(a.cue, now, a.go);
+                        if ended.next.is_some() {
+                            self.playlist_over(ended.cue, now, ended.go);
                         }
                     }
                 }
@@ -1108,8 +1123,14 @@ impl Runner {
                     let e = a.on_exit.remove(i);
                     self.fire_on_exit(e, now);
                 }
-                // (No voice or bus is given effects.)
-                Event::SourceEnded(_) | Event::EffectsReplaced(_) | Event::Reduction { .. } => {}
+                Event::SourceEnded(id) => {
+                    self.preview_event(&event, now);
+                    if let Some(i) = self.active.iter().position(|a| a.voice == id) {
+                        self.end_source(i, true, now);
+                    }
+                }
+                // (What it gives back is freed here.)
+                Event::EffectsReplaced(_) | Event::Reduction { .. } => {}
             }
         }
 
@@ -1134,6 +1155,9 @@ impl Runner {
             // aside in one.
             self.tend_busses();
             self.tend_inputs();
+            if self.effects_behind {
+                self.sync_effects();
+            }
         }
 
         // The earliest first: after a stall several are due.
@@ -1269,6 +1293,7 @@ impl Runner {
     /// Ends everything at once, with what it would still start.
     fn stop_all(&mut self) {
         self.cancel_all();
+        self.tails.iter_mut().for_each(Active::cut_off);
         self.send(|e| e.stop_all());
         self.end_ducks_of(|_| true);
     }

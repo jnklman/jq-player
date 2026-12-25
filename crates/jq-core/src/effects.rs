@@ -4,7 +4,6 @@ use jq_engine::{Band, BandShape, EffectId, EffectParams, EffectSettings};
 use jq_show::{Effect, EffectKind};
 
 /// A chain as the engine plays it. The engine tells effects apart within one chain only, as the show does.
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing plays effects yet"))]
 pub(crate) fn params(effects: &[Effect]) -> Vec<EffectParams> {
     let params = |effect: &Effect| EffectParams {
         id: EffectId(effect.id.0.as_u64_pair().1),
