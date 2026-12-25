@@ -216,8 +216,8 @@
   effect each: a `Ramp` per value, worked out every 32 frames from the start of a move, and a share of on/off), none of which
   delays the signal. `Controller::set_effects` takes the whole wanted list as often as anything may have changed and sends only
   what differs: values as `Command::SetEffect`, anything else as a whole new chain made on the control thread, which takes the
-  running units over by id (`Chain::take_over`; one that moves, or a delay that needs more memory, begins anew) and goes back to
-  be freed in `Event::EffectsReplaced`, `Finished` or `Rejected`. With a chain a voice's block takes three passes
+  running units over by id (`Chain::take_over`; one that moves begins anew but for the way of its values, a delay that needs more
+  memory takes its echoes along) and goes back to be freed in `Event::EffectsReplaced`, `Finished` or `Rejected`. With a chain a voice's block takes three passes
   (`Voice::render_chained`): the source, only as far as it will be heard (`audible`), the effects, then the level (`mix`), so
   ducks hear it with its effects; without one nothing changes. `idle_effects_change_nothing_whatever_is_done` holds the two
   against each other: anything new a voice can do belongs in there. At the source's own end only the tail is left:
@@ -225,6 +225,9 @@
   stop cuts the tail as well. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip
   `fed`; only `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). What begins to hear a sound in its middle
   takes it in from silence up (`begin`), or it would click at each echo. `reverb_cost` measures a reverb on this machine.
+  Single values, and the share of on/off (`EffectPart`), move over a time of their own, as sends do: `fade_effects` (the whole
+  list with what moves how), `hold_effect`, `freeze_effect` (answered by `Event::EffectFrozen`), `set_effect_ramp` for one
+  part-way. A list whose goal for a value is the same leaves its move alone, held or not; another goal ends it.
 - **Effects in the show** (`crates/jq-show/src/effect.rs`, `effect/`): sound, live and playlist cues (`CueKind::effects`) and
   busses have a chain of `Effect`s. Every number of one is an `EffectValue`, whose `range` is the one definition of what can be
   set (within the engine's own limits); `mend_effects` brings a chain into it wherever one comes in from outside (file, edit,
@@ -245,8 +248,12 @@
   `Runner::sync_effects` works out and sends, call it after whatever may change it; `Active::effects` is what the engine was told.
   Reverbs of cues may take 15 % of real time together (`effects::Budget`, by `EngineConfig::reverb_cost`, 0 in tests); one too many
   is off in what the engine is told and stays so (`Active::dry`), never a reason to hold up a GO. Chains of busses are sent by
-  `Slots::sync`; their live switches (`Control::BusEffectOff`) lie over the saved ones in `Faders`, go the way of a live level and
-  are told in `BusState::effects`. `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
+  `Slots::sync`. What effect cues and live switches (`Control::BusEffectOff`) make of a chain is `LiveEffects`
+  (`crates/jq-core/src/effects/live.rs`), over the saved one: of a voice in `Active::live_effects` (gone with the voice, but for
+  the next item of a playlist), of a bus in `Faders`, where it goes the way of a live level. An edit drops it for the value that
+  was edited. It knows the way of each value by the clock, `tell` alone brings the engine in line with it, and what a call has no
+  room for stays due. A cue's moves have a number (`Fading::chains`), by which they are held, frozen or found taken over. It is
+  told in `EffectState` (all effects of a bus, of a cue only those that differ). `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
   (`MeterOf::is_reduction`). A preview (`PreviewSound::effects`) has the cue's own chain and its tail; a remote device's is as long
   as `PreviewSound::tail` says, at most `MAX_TAIL` more.
 - **Live inputs** (`crates/jq-engine/src/input.rs`): 32 input slots, each fed by a capture thread through `input_queue` (its

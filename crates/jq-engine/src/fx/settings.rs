@@ -128,7 +128,7 @@ impl EffectPart {
         }
     }
 
-    /// `value` (in the unit of the setting) as a [`Ramp`](crate::Ramp) of it moves: in even steps of what is heard.
+    /// `value` (in the unit of the setting) as a [`Ramp`] of it moves: in even steps of what is heard.
     pub fn scaled(self, value: f32) -> f32 {
         if self.by_factors() { value.max(f32::MIN_POSITIVE).log2() } else { value }
     }
