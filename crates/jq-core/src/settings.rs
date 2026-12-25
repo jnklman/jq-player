@@ -582,34 +582,23 @@ impl Default for LocalSettings {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct ShowSettings {
-    /// `None` until the routing is changed: it is that of `outputs` then.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    output_routing: Option<Routing>,
-    /// Bus id → first channel of its stereo pair (1-based): the routing as
-    /// programs up to 0.10 have it. Only read, and kept for them as it is.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    outputs: BTreeMap<String, usize>,
+    output_routing: Routing,
     #[serde(skip_serializing_if = "OutputLevels::is_default")]
     output_levels: OutputLevels,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     input_routing: InputPatches,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     input_names: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     osc_hosts: BTreeMap<String, String>,
 }
 
 impl ShowSettings {
-    fn routing(&self) -> Routing {
-        self.output_routing.clone().unwrap_or_else(|| {
-            let pairs = self.outputs.iter();
-            pairs.map(|(bus, &first)| (bus.clone(), Route::pair(first.max(1)).to_vec())).collect()
-        })
-    }
-
     /// Takes out of the matrix and the inputs what cannot be set, or any change of the settings would be refused along
     /// with it.
     fn mend(&mut self) {
-        for routes in self.output_routing.iter_mut().flat_map(BTreeMap::values_mut) {
+        for routes in self.output_routing.values_mut() {
             routes.retain(|route| route.channel >= 1);
             for route in routes {
                 route.db = route.db.clamp(SILENCE_DB, Route::MAX_DB);
@@ -623,34 +612,18 @@ impl ShowSettings {
 /// The machine's settings file: the general settings at the top level, each
 /// show's [`ShowSettings`] under `shows`, keyed by show id.
 ///
-/// The file may come from a newer version of the program (the same machine
-/// runs several). What this one does not know is kept: a field it does not
-/// know stays in the file as it is, and a value it cannot read (a choice added
-/// later, such as a new action of a shortcut) is the default here but stays in
-/// the file until that setting is changed. A shortcut or MIDI binding that
-/// cannot be read is left out here and stays in the file until the list is
-/// changed.
-#[derive(Debug, Default)]
+/// A value that cannot be read costs only itself: it is the default (a
+/// shortcut or MIDI binding is left out), and the next change of any setting
+/// writes the file without it.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct SettingsFile {
+    #[serde(flatten)]
     general: LocalSettings,
     shows: BTreeMap<String, ShowSettings>,
     /// Set while a show opened at startup has not yet run for a while; still
     /// set on the next start means it crashed the app.
-    startup_pending: bool,
-    /// The file as it was read (`Null` = none): what is written goes over it.
-    raw: Value,
-    /// What this program read from it, as it would write it: a value equal to
-    /// it in what is written is unchanged, and `raw`'s is kept.
-    read_as: Value,
-}
-
-/// What this program reads of the settings file.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Stored {
-    #[serde(flatten)]
-    general: LocalSettings,
-    shows: BTreeMap<String, ShowSettings>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     startup_pending: bool,
 }
 
@@ -664,101 +637,41 @@ impl SettingsFile {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(error(&e)),
         };
-        let raw: Value = serde_json::from_str(&text).map_err(|e| error(&e))?;
-        let mut readable = raw.clone();
-        read_exclusive(&mut readable);
-        readable_part(&mut readable, &|value| Stored::deserialize(value).is_ok());
-        let Stored { mut general, mut shows, startup_pending } =
-            Stored::deserialize(&readable).map_err(|e| error(&e))?;
-        // Fewer than two channels cannot be set, and any change of the settings would be refused along with them: the
-        // device's default instead.
-        general.channels = general.channels.filter(|&channels| channels >= 2);
-        general.preview_level = general.preview_level.clamp(SILENCE_DB, Route::MAX_DB);
-        // A key reserved since it was bound (Left and Right, for groups) does nothing, and any change of the settings
-        // would be refused along with it: the binding goes.
-        general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
-        // What is no address likewise.
-        general.osc_allowed.retain(|entry| entry.parse::<SenderRange>().is_ok());
-        shows.values_mut().for_each(ShowSettings::mend);
-        let mut file = Self { general, shows, startup_pending, raw, read_as: Value::Null };
-        file.read_as = file.to_value();
-        // The default keys that came since; after `read_as`, so they are written with the next change.
-        add_new_defaults(&mut file.general.keys, file.general.keys_round);
-        file.general.keys_round = file.general.keys_round.max(KEYS_ROUND);
+        let mut json: Value = serde_json::from_str(&text).map_err(|e| error(&e))?;
+        readable_part(&mut json, &|value| Self::deserialize(value).is_ok());
+        let mut file = Self::deserialize(&json).map_err(|e| error(&e))?;
+        file.mend();
         Ok(Some(file))
     }
 
-    /// What this program has to write, without what it keeps of the file.
-    fn to_value(&self) -> Value {
-        let mut json = serde_json::to_value(&self.general).expect("settings serialize");
-        let map = json.as_object_mut().expect("settings are an object");
-        // Only per show.
-        map.remove("output_routing");
-        map.remove("output_levels");
-        map.remove("input_routing");
-        map.remove("input_names");
-        map.remove("osc_hosts");
-        // Per session.
-        map.remove("show_mode");
-        map.insert("shows".into(), serde_json::to_value(&self.shows).expect("settings serialize"));
-        if self.startup_pending {
-            map.insert("startup_pending".into(), true.into());
-        }
-        write_exclusive(&mut json);
-        json
+    /// Takes out what cannot be set, or any change of the settings would be
+    /// refused along with it, and adds the default keys that came since.
+    fn mend(&mut self) {
+        let general = &mut self.general;
+        // Fewer than two channels cannot be set: the device's default instead.
+        general.channels = general.channels.filter(|&channels| channels >= 2);
+        general.preview_level = general.preview_level.clamp(SILENCE_DB, Route::MAX_DB);
+        // Keys the program keeps for itself.
+        general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
+        // What is no address.
+        general.osc_allowed.retain(|entry| entry.parse::<SenderRange>().is_ok());
+        add_new_defaults(&mut general.keys, general.keys_round);
+        general.keys_round = general.keys_round.max(KEYS_ROUND);
+        self.shows.values_mut().for_each(ShowSettings::mend);
     }
 
     fn write(&self, path: &Path) -> Result<(), String> {
-        let mut json = self.raw.clone();
-        let new = self.to_value();
-        write_over(&mut json, &self.read_as, &new);
-        // A curve belongs to its effect: an installed program's duck curve does not become the exclusive mode's.
-        let effect = "/new_show/show/others/effect";
-        if new.pointer(effect) != self.read_as.pointer(effect)
-            && new.pointer("/new_show/show/others/curve").is_none()
-            && let Some(others) = json.pointer_mut("/new_show/show/others").and_then(Value::as_object_mut)
+        let mut json = serde_json::to_value(self).expect("settings serialize");
+        let map = json.as_object_mut().expect("settings are an object");
+        // The first five are only per show, the last is per session.
+        for key in
+            ["output_routing", "output_levels", "input_routing", "input_names", "osc_hosts", "show_mode"]
         {
-            others.remove("curve");
+            map.remove(key);
         }
         let text = serde_json::to_vec_pretty(&json).expect("settings serialize");
         jq_show::write_with_folder(path, &text)
     }
-}
-
-/// The settings of the last new show as its exclusive mode is stored: as the effect on the other cues, which installed
-/// programs read, so under their names.
-const STORED_SHOW: &str = "/new_show/show";
-
-/// The exclusive mode of the last new show as stored, turned into this program's. An effect that is not fading the
-/// others out (a duck among them, whose curve goes) is off.
-fn read_exclusive(settings: &mut Value) {
-    let Some(show) = settings.pointer_mut(STORED_SHOW).and_then(Value::as_object_mut) else { return };
-    if !show.get("others").is_some_and(Value::is_object) {
-        return;
-    }
-    let Some(Value::Object(mut others)) = show.remove("others") else { return };
-    let on = others.remove("effect").is_some_and(|effect| effect == "fade_stop" || effect == "fade_out");
-    others.remove("duck_db");
-    if !on {
-        others.remove("curve");
-    }
-    if others.get("scope").is_some_and(|scope| scope == "output") {
-        others.insert("scope".into(), "bus".into());
-    }
-    others.insert("on".into(), on.into());
-    show.insert("exclusive".into(), others.into());
-}
-
-/// The exclusive mode of the last new show in the form it is stored in.
-fn write_exclusive(settings: &mut Value) {
-    let Some(show) = settings.pointer_mut(STORED_SHOW).and_then(Value::as_object_mut) else { return };
-    let Some(Value::Object(mut others)) = show.remove("exclusive") else { return };
-    let on = others.remove("on").is_some_and(|on| on == true);
-    others.insert("effect".into(), if on { "fade_stop" } else { "none" }.into());
-    if others.get("scope").is_some_and(|scope| scope == "bus") {
-        others.insert("scope".into(), "output".into());
-    }
-    show.insert("others".into(), others.into());
 }
 
 /// Leaves of `value` only what can be read: `fits` says whether a value in
@@ -783,34 +696,11 @@ fn readable_part(value: &mut Value, fits: &dyn Fn(&Value) -> bool) -> bool {
     fits(value)
 }
 
-/// Puts `new` into `file`, read as `old`: a field of `file` neither of them
-/// has stays, and so does a value that is the same in `old` and `new`; a field
-/// `new` no longer has goes.
-fn write_over(file: &mut Value, old: &Value, new: &Value) {
-    match (file, old, new) {
-        (Value::Object(file), Value::Object(old), Value::Object(new)) => {
-            for (key, value) in new {
-                match (file.get_mut(key), old.get(key)) {
-                    (Some(field), Some(was)) => write_over(field, was, value),
-                    _ => {
-                        file.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-            for key in old.keys().filter(|key| !new.contains_key(*key)) {
-                file.remove(key);
-            }
-        }
-        (file, old, new) if old != new => *file = new.clone(),
-        _ => {}
-    }
-}
-
 impl SettingsFile {
     fn settings(self, show: &str) -> LocalSettings {
         let of_show = self.shows.get(show).cloned().unwrap_or_default();
         LocalSettings {
-            output_routing: of_show.routing(),
+            output_routing: of_show.output_routing,
             output_levels: of_show.output_levels,
             input_routing: of_show.input_routing,
             input_names: of_show.input_names,
@@ -840,14 +730,14 @@ impl LocalSettings {
                 SettingsFile::default()
             }
         };
-        let of_show = file.shows.entry(show.to_owned()).or_default();
-        if of_show.routing() != self.output_routing {
-            of_show.output_routing = Some(self.output_routing.clone());
-        }
-        of_show.output_levels = self.output_levels.clone();
-        of_show.input_routing = self.input_routing.clone();
-        of_show.input_names = self.input_names.clone();
-        of_show.osc_hosts = self.osc_hosts.clone();
+        let of_show = ShowSettings {
+            output_routing: self.output_routing.clone(),
+            output_levels: self.output_levels.clone(),
+            input_routing: self.input_routing.clone(),
+            input_names: self.input_names.clone(),
+            osc_hosts: self.osc_hosts.clone(),
+        };
+        file.shows.insert(show.to_owned(), of_show);
         file.general = self.clone();
         file.write(path)
     }
@@ -996,16 +886,16 @@ mod tests {
     }
 
     #[test]
-    fn what_a_newer_version_wrote_is_the_default_and_kept() {
-        let path = tempdir("newer").join("settings.json");
+    fn a_value_that_cannot_be_read_costs_only_itself() {
+        let path = tempdir("unreadable-values").join("settings.json");
         let file = serde_json::json!({
             "fade_all": 2.0,
             "wheel": "sideways",
             "keys": [binding("KeyQ", "go"), binding("KeyW", "time_travel")],
             "keys_round": KEYS_ROUND,
             "remote": { "enabled": true, "port": "auto", "colour": "red" },
-            "shows": { "a": { "outputs": { "main": 3, "side": "far" } } },
-            "future": { "setting": [1, 2] },
+            "shows": { "a": { "osc_hosts": { "desk": "10.0.0.5:8000", "haze": 5 } }, "b": 7 },
+            "unknown": { "setting": [1, 2] },
         });
         std::fs::write(&path, file.to_string()).unwrap();
 
@@ -1015,111 +905,42 @@ mod tests {
         assert_eq!(s.keys[0].action, crate::keys::ControlAction::Go);
         assert!(s.remote.enabled);
         assert_eq!(s.remote.port, DEFAULT_REMOTE_PORT);
-        assert_eq!(s.output_routing, pairs(&[("main", 3)]));
+        assert_eq!(s.osc_hosts, BTreeMap::from([("desk".into(), "10.0.0.5:8000".into())]));
 
-        // Saved with another setting changed: what this version could not read stays as it was.
-        LocalSettings { end_warning: 5.0, ..s.clone() }.save(&path, "a").unwrap();
-        let read = |path: &Path| -> serde_json::Value {
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-        };
-        let saved = read(&path);
-        for key in ["wheel", "keys", "future"] {
-            assert_eq!(saved[key], file[key], "{key}");
-        }
-        assert_eq!(saved["remote"]["port"], "auto");
-        assert_eq!(saved["remote"]["colour"], "red");
-        assert_eq!(saved["shows"]["a"]["outputs"]["side"], "far");
-        assert_eq!(saved["end_warning"], 5.0);
-        assert_eq!(saved["go_lockout"], 0.3, "the settings this version knows are all written");
-
-        // Changed, they are written as they are now.
-        let s = LocalSettings::load(&path, "a").unwrap();
-        let changed = LocalSettings {
-            wheel: WheelMode::Playhead,
-            keys: Vec::new(),
-            remote: RemoteSettings { port: 9000, ..s.remote },
-            ..s
-        };
+        let changed = LocalSettings { end_warning: 5.0, ..s };
         changed.save(&path, "a").unwrap();
-        let saved = read(&path);
-        assert_eq!(saved["wheel"], "playhead");
-        assert_eq!(saved["keys"], serde_json::json!([]));
-        assert_eq!(saved["remote"]["port"], 9000);
-        assert_eq!(saved["remote"]["colour"], "red", "a field this version does not know stays");
-        assert_eq!(saved["future"], file["future"]);
+        let saved = json_of(&path);
+        assert_eq!((&saved["wheel"], &saved["end_warning"]), (&"scroll".into(), &5.0.into()));
+        assert!(saved.get("unknown").is_none() && saved["remote"].get("colour").is_none());
         assert_eq!(LocalSettings::load(&path, "a").unwrap(), changed);
     }
 
-    /// The exclusive mode is stored as the effect on others, which earlier programs read, under their names.
+    /// The last new show's options are stored as they are, its exclusive mode too.
     #[test]
-    fn the_last_new_shows_exclusive_mode_is_stored_as_an_effect() {
-        use jq_show::{FadeCurve, OthersScope};
-        let path = tempdir("exclusive").join("settings.json");
-        let stored = |path: &Path| -> serde_json::Value {
-            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            saved["new_show"]["show"].clone()
-        };
-        let others = r#"{ "effect": "fade_stop", "duck_db": -7.0, "fade": 3.0, "scope": "output" }"#;
-        std::fs::write(&path, format!(r#"{{ "new_show": {{ "show": {{ "others": {others} }} }} }}"#))
-            .unwrap();
-        let mut s = LocalSettings::load(&path, "a").unwrap();
-        let read = &s.new_show.show.exclusive;
-        assert_eq!((read.on, read.fade, read.scope), (true, 3.0, OthersScope::Bus));
-        s.end_warning = 5.0;
+    fn the_last_new_shows_options_are_stored() {
+        use jq_show::{Exclusive, OthersScope};
+        let path = tempdir("new-show").join("settings.json");
+        let exclusive =
+            Exclusive { on: true, fade: 3.0, scope: OthersScope::Bus, curve: Some(FadeCurve::LINEAR) };
+        let mut s = LocalSettings::default();
+        s.new_show.create_folder = false;
+        s.new_show.show.exclusive = exclusive;
         s.save(&path, "a").unwrap();
-        let saved = stored(&path);
-        assert!(saved.get("exclusive").is_none(), "{saved}");
-        assert_eq!(saved["others"]["effect"], "fade_stop");
-        assert_eq!(saved["others"]["scope"], "output");
-        assert_eq!(saved["others"]["duck_db"], -7.0, "what only they use stays");
-
-        s.new_show.show.exclusive.on = false;
-        s.new_show.show.exclusive.scope = OthersScope::All;
-        s.new_show.show.exclusive.curve = Some(FadeCurve::LINEAR);
-        s.save(&path, "a").unwrap();
-        let saved = stored(&path);
-        assert_eq!((&saved["others"]["effect"], &saved["others"]["scope"]), (&"none".into(), &"all".into()));
-        assert!(!LocalSettings::load(&path, "a").unwrap().new_show.show.exclusive.on);
-        s.new_show.show.exclusive.on = true;
-        s.save(&path, "a").unwrap();
-        assert_eq!(stored(&path)["others"]["effect"], "fade_stop");
+        assert_eq!(json_of(&path)["new_show"]["show"]["exclusive"]["scope"], "bus");
         assert_eq!(LocalSettings::load(&path, "a").unwrap(), s);
     }
 
-    /// An installed program's duck reads as off, and stays stored as long as the mode is not changed.
     #[test]
-    fn a_stored_duck_reads_as_off() {
-        let path = tempdir("duck").join("settings.json");
-        let others =
-            r#"{ "effect": "duck", "fade": 1.0, "curve": { "domain": "decibel", "shape": "s_curve" } }"#;
-        std::fs::write(&path, format!(r#"{{ "new_show": {{ "show": {{ "others": {others} }} }} }}"#))
-            .unwrap();
-        let stored = |path: &Path| -> serde_json::Value {
-            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            saved["new_show"]["show"]["others"].clone()
-        };
-        let mut s = LocalSettings::load(&path, "a").unwrap();
-        let read = &s.new_show.show.exclusive;
-        assert_eq!((read.on, read.fade, &read.curve), (false, 1.0, &None));
-        s.end_warning = 5.0;
+    fn a_pending_startup_leaves_the_settings_alone() {
+        let path = tempdir("pending-settings").join("settings.json");
+        let mut s = LocalSettings { fade_all: 2.0, ..LocalSettings::default() };
+        s.set_pair("main", 3);
         s.save(&path, "a").unwrap();
-        assert_eq!(stored(&path)["effect"], "duck");
-        s.new_show.show.exclusive.on = true;
-        s.save(&path, "a").unwrap();
-        let saved = stored(&path);
-        assert_eq!(saved["effect"], "fade_stop");
-        assert!(saved.get("curve").is_none(), "{saved}");
-    }
-
-    #[test]
-    fn pending_startup_keeps_what_a_newer_version_wrote() {
-        let path = tempdir("newer-pending").join("settings.json");
-        std::fs::write(&path, r#"{ "wheel": "sideways", "future": 1 }"#).unwrap();
+        let before = json_of(&path);
         Startup::set_pending(&path, true).unwrap();
+        assert_eq!(json_of(&path)["startup_pending"], true);
         Startup::set_pending(&path, false).unwrap();
-        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!((&saved["wheel"], &saved["future"]), (&"sideways".into(), &1.into()));
-        assert!(saved.get("startup_pending").is_none());
+        assert_eq!(json_of(&path), before);
     }
 
     #[test]
@@ -1168,50 +989,9 @@ mod tests {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     }
 
-    /// The pairs of a program up to 0.10 are read as crosspoints at 0 dB, and stay in the file for it. Another show's
-    /// entry is not touched by it.
     #[test]
-    fn output_pairs_of_older_programs_become_routing() {
-        let path = tempdir("outputs").join("settings.json");
-        let old = serde_json::json!({ "shows": {
-            "a": { "outputs": { "main": 3, "foyer": 1, "odd": 0 }, "osc_hosts": { "desk": "10.0.0.5:8000" } },
-            "b": { "outputs": { "main": 7 }, "osc_hosts": {} },
-        } });
-        std::fs::write(&path, old.to_string()).unwrap();
-        let mut a = LocalSettings::load(&path, "a").unwrap();
-        assert_eq!(a.output_routing, pairs(&[("main", 3), ("foyer", 1), ("odd", 1)]));
-        assert_eq!((a.pair_of("main"), a.pair_of("new"), a.needed_channels()), (Some(3), Some(1), 4));
-
-        // Something else is changed: the older program's entry goes on counting for both.
-        a.fade_all = 2.0;
-        a.save(&path, "a").unwrap();
-        assert_eq!(json_of(&path)["shows"], old["shows"]);
-
-        let foyer = vec![Route { side: BusSide::Left, channel: 5, db: -6.0 }];
-        a.output_routing.insert("foyer".into(), foyer);
-        a.output_routing.insert("main".into(), Vec::new());
-        a.save(&path, "a").unwrap();
-        let saved = json_of(&path);
-        assert_eq!(saved["shows"]["a"]["outputs"], old["shows"]["a"]["outputs"]);
-        assert_eq!(saved["shows"]["b"], old["shows"]["b"]);
-        assert_eq!(
-            saved["shows"]["a"]["output_routing"]["foyer"],
-            serde_json::json!([{ "side": "left", "channel": 5, "db": -6.0 }])
-        );
-        let read = LocalSettings::load(&path, "a").unwrap();
-        assert_eq!(read, a);
-        assert!(read.routes("main").is_empty(), "nowhere, not the default");
-        assert_eq!(LocalSettings::load(&path, "b").unwrap().output_routing, pairs(&[("main", 7)]));
-
-        // Back to what the older program has: stored all the same.
-        a.output_routing = pairs(&[("main", 3), ("foyer", 1), ("odd", 1)]);
-        a.save(&path, "a").unwrap();
-        assert_eq!(LocalSettings::load(&path, "a").unwrap().output_routing, a.output_routing);
-    }
-
-    #[test]
-    fn routing_a_newer_version_wrote_or_a_hand_broke_is_read_as_far_as_it_goes() {
-        let path = tempdir("newer-routing").join("settings.json");
+    fn routing_a_hand_broke_is_read_as_far_as_it_goes() {
+        let path = tempdir("broken-routing").join("settings.json");
         let file = serde_json::json!({ "shows": { "a": { "output_routing": {
             "main": [
                 { "side": "left", "channel": 1, "db": 0.0, "delay": 3 },
@@ -1220,30 +1000,22 @@ mod tests {
                 { "side": "right", "channel": 2, "db": 40.0 },
             ],
             "foyer": "everywhere",
+            "nowhere": [],
         } } } });
         std::fs::write(&path, file.to_string()).unwrap();
         let mut a = LocalSettings::load(&path, "a").unwrap();
         let left = Route { side: BusSide::Left, channel: 1, db: 0.0 };
         assert_eq!(a.routes("main"), [left, Route { side: BusSide::Right, channel: 2, db: 12.0 }]);
         assert_eq!(a.pair_of("main"), None);
-        a.fade_all = 2.0;
+        assert_eq!(a.pair_of("foyer"), Some(1), "the default");
+        assert!(a.routes("nowhere").is_empty(), "nowhere, not the default");
+        a.set_pair("foyer", 5);
         a.save(&path, "a").unwrap();
-        assert_eq!(
-            json_of(&path)["shows"]["a"]["output_routing"],
-            file["shows"]["a"]["output_routing"],
-            "kept"
-        );
+        assert_eq!(LocalSettings::load(&path, "a").unwrap(), a);
 
-        // Routing of a form not known at all: the pairs count, until it is changed here.
-        let file = serde_json::json!({ "shows": { "a": { "output_routing": 5, "outputs": { "main": 3 } } } });
-        std::fs::write(&path, file.to_string()).unwrap();
-        let mut a = LocalSettings::load(&path, "a").unwrap();
-        assert_eq!(a.pair_of("main"), Some(3));
-        a.save(&path, "a").unwrap();
-        assert_eq!(json_of(&path)["shows"]["a"]["output_routing"], 5);
-        a.set_pair("main", 5);
-        a.save(&path, "a").unwrap();
-        assert_eq!(LocalSettings::load(&path, "a").unwrap().pair_of("main"), Some(5));
+        // No routing at all: every bus is on its default.
+        std::fs::write(&path, r#"{ "shows": { "a": { "output_routing": 5 } } }"#).unwrap();
+        assert!(LocalSettings::load(&path, "a").unwrap().output_routing.is_empty());
     }
 
     /// The levels of the matrix are kept per show, not at all while at 0 dB, and read as far as they can be set.
@@ -1317,11 +1089,7 @@ mod tests {
         assert_eq!(read.input_routing, expected.into());
         read.fade_all = 2.0;
         read.save(&path, "a").unwrap();
-        assert_eq!(
-            json_of(&path)["shows"]["a"]["input_routing"],
-            file["shows"]["a"]["input_routing"],
-            "kept"
-        );
+        assert_eq!(LocalSettings::load(&path, "a").unwrap(), read);
         assert_eq!(InputPatch { source: device(&[1]), gain_db: f64::NAN }.gain(), 0.0);
     }
 

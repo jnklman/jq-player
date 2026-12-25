@@ -18,8 +18,11 @@ different in the app, not how the code changed). The Release workflow turns
   as unsaved, their file stays as it is until you save, and the first save keeps a copy of it beside the show
   (`Show.format-5.jqshow.bak`). If that copy cannot be made, nothing is saved. This is one way: 0.10 and older can open
   neither shows nor libraries saved by this version, only the kept copy, once its name no longer ends in `.bak`.
-- A show has busses instead of outputs (show menu › "Busses"), up to 64, in an order you choose. Existing shows keep their
-  routing: each output becomes a bus at 0 dB on the same channels.
+- A show has busses instead of outputs (show menu › "Busses"), up to 64, in an order you choose. Each output of an existing
+  show becomes a bus at 0 dB.
+- **Set the output channels of your shows again:** which channels an output played on is not taken over from older
+  versions. Every bus plays on channels 1/2 until you set it in Settings › "Output routing", once for each show and
+  computer.
 - Which channels of the audio device a bus plays on is set in a matrix (Settings › "Output routing")
   instead of one channel pair: the left and the right of each bus go to any channels, each at a level of its own, also as mono on one
   channel. As before, it is kept per computer and show. Below it, each channel has a
@@ -45,6 +48,8 @@ different in the app, not how the code changed). The Release workflow turns
   a volume cue with it that fades up to a level comes up a little differently.
 - Fading out a single running cue takes the time of FADE ALL, no longer the cue's own fade-out time. The trigger option
   "Fade out (own fade-out time)" still uses that.
+- The settings are no longer kept for other versions of jQ Player: after an older or newer version has saved them, what
+  this one cannot read is back at its default. That goes for the exclusive mode offered for new shows too.
 - The cue list's context menu is tidied up: copy, cut, paste, duplicate and delete are a row of buttons at its top, and
   below it shows only what the selected cues can do. Replacing or swapping with the clipboard is in the toolbar.
 - "Duplicate linked" is in the cue list's context menu for every cue that can be linked.

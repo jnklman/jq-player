@@ -83,6 +83,11 @@
   `.jqlibrary` files (`VERSION`, `BASE_VERSION` and `needed_version` in `crates/jq-library/src/format.rs`; older ones
   are converted with the same module each time they are read).
 
+- **Files per computer** (`settings.json`, `remote-clients.json`, `libraries.json`, `recent-shows.json`, …): only their
+  present form is read, without old keys or conversions; a renamed setting is back at its default (a changelog line if
+  users notice). What cannot be read costs only itself in the settings and never stops the program (`SettingsFile` in
+  `crates/jq-core/src/settings.rs`); a file that cannot be read at all is copied to `.bak` before it is written over.
+
 - **Changelog:** `CHANGELOG.md` (English only, shown on GitHub, not in the app). Every change users
   notice gets a line under `## Unreleased` (`### Added`/`### Changed`/`### Removed`/`### Fixed`) in the
   same commit, written for users, not about the code. The Release workflow refuses an empty "Unreleased"
