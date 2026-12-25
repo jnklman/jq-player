@@ -224,14 +224,16 @@
   delays the signal. `Controller::set_effects` takes the whole wanted list as often as anything may have changed and sends only
   what differs: values as `Command::SetEffect`, anything else as a whole new chain made on the control thread, which takes the
   running units over by id (`Chain::take_over`; one that moves begins anew but for the way of its values, a delay that needs more
-  memory takes its echoes along) and goes back to be freed in `Event::EffectsReplaced`, `Finished` or `Rejected`. With a chain a voice's block takes three passes
+  memory keeps the ones before beside it and reads its echoes there, as copying them would take too long) and goes back to be freed in `Event::EffectsReplaced`, `Finished` or `Rejected`. With a chain a voice's block takes three passes
   (`Voice::render_chained`): the source, only as far as it will be heard (`audible`), the effects, then the level (`mix`), so
   ducks hear it with its effects; without one nothing changes. `idle_effects_change_nothing_whatever_is_done` holds the two
   against each other: anything new a voice can do belongs in there. At the source's own end only the tail is left:
   `Event::SourceEnded` once, then `Finished` when `Chain::rings` is over (`Finished` alone: stopped, or it never had effects); a
   stop cuts the tail as well. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip
   `fed`; only `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). What begins to hear a sound in its middle
-  takes it in from silence up (`begin`), or it would click at each echo. `reverb_cost` measures a reverb on this machine.
+  takes it in from silence up (`begin`), or it would click at each echo. `reverb_cost` measures a reverb on this machine;
+  `cargo run --release -p jq-engine --example callback_cost [frames] [rate]` a callback with many chains and all changes at once:
+  run it after changes to what a callback does.
   Single values, and the share of on/off (`EffectPart`), move over a time of their own, as sends do: `fade_effects` (the whole
   list with what moves how), `hold_effect`, `freeze_effect` (answered by `Event::EffectFrozen`), `set_effect_ramp` for one
   part-way. A list whose goal for a value is the same leaves its move alone, held or not; another goal ends it.
@@ -251,7 +253,9 @@
   or not its effects still ring. Its voice then moves from `Runner::active` to `tails`: whatever asks what runs, waits or takes
   time asks `active` only, so timing is the same with and without effects, while whatever is done to a sounding voice (stops,
   fades, pauses, levels, pans, sends, ducks, edits, busses in use) goes over both (`find_voice`, `stop_tails`, `fade_tails`,
-  `pause`); decide this for each new use of `active`. A fast-forward has no tails. The chain of a voice is what
+  `pause`); decide this for each new use of `active`. A fast-forward has no tails. `Runner::is_quiet`
+  also waits for the tails of busses. `crates/jq-core/src/tests/long_run.rs` does anything in any order to a show with effects:
+  what is new for the operator to do belongs in `meddle` (the long run is ignored; run it after larger changes). The chain of a voice is what
   `Runner::sync_effects` works out and sends, call it after whatever may change it; `Active::effects` is what the engine was told.
   Reverbs of cues may take 15 % of real time together (`effects::Budget`, by `EngineConfig::reverb_cost`, 0 in tests); one too many
   is off in what the engine is told and stays so (`Active::dry`), never a reason to hold up a GO. Chains of busses are sent by
