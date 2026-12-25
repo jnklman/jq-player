@@ -3,7 +3,7 @@
 // or works on a selection. Only while the device may operate the show (`canControl`), and not while a key field
 // records.
 
-import { type Action, api, type Chord, type ControlAction, type KeyBinding } from './lib/api';
+import { type Action, api, type Chord, type KeyBinding } from './lib/api';
 import { chordOf, isPanicKey, keyCapture, sameChord } from './lib/keys.svelte';
 import { canControl, escapeCloses, globalKeys, ui } from './lib/store.svelte';
 
@@ -24,7 +24,7 @@ export const REMOTE_ACTIONS = [
   'scene_prev',
   'playhead_to_running',
   'reset_show',
-] as const satisfies readonly ControlAction[];
+] as const;
 
 export type RemoteAction = (typeof REMOTE_ACTIONS)[number];
 
@@ -33,9 +33,6 @@ const REPEATING: readonly RemoteAction[] = ['playhead_next', 'playhead_prev', 's
 
 /** Keys per action at most (`KEYS_PER_ACTION` in `crates/jq-core/src/keys.rs`; Esc for panic does not count). */
 export const KEYS_PER_ACTION = 2;
-
-const isRemoteAction = (action: ControlAction): action is RemoteAction =>
-  (REMOTE_ACTIONS as readonly ControlAction[]).includes(action);
 
 /** The host's keys of the actions the remote page carries out (it sends no others): where the device's own keys start
  * from. */
@@ -61,7 +58,7 @@ export function withKey(keys: KeyBinding[], action: RemoteAction, index: number,
   const unique = own.filter((key, at) => own.findIndex((other) => sameChord(other, key)) === at);
   const others = keys.filter((binding) => binding.action !== action && !(chord && sameChord(binding.chord, chord)));
   const all = [...others, ...unique.slice(0, KEYS_PER_ACTION).map((key) => ({ chord: key, action }))];
-  const order = (binding: KeyBinding) => (REMOTE_ACTIONS as readonly ControlAction[]).indexOf(binding.action);
+  const order = (binding: KeyBinding) => REMOTE_ACTIONS.indexOf(binding.action);
   return all.sort((a, b) => order(a) - order(b));
 }
 
@@ -70,8 +67,7 @@ export function remoteAction(e: KeyboardEvent): RemoteAction | null {
   const chord = chordOf(e);
   if (!chord) return null;
   const bound = globalKeys().find((binding) => sameChord(binding.chord, chord))?.action;
-  if (bound && isRemoteAction(bound)) return bound;
-  return isPanicKey(chord) ? 'panic' : null;
+  return bound ?? (isPanicKey(chord) ? 'panic' : null);
 }
 
 /** Handles a key press on the page; returns whether it did something. */

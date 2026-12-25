@@ -2,7 +2,7 @@
 //! system (a device, file or network error) that is shown as it is. The
 //! backend's layers build these instead of texts; the UI has the wording
 //! (`detail_text` in `crates/jq-app/src/errors.rs`, which names every kind).
-//! The remote page gets them as JSON (`{ "kind": …, … }` or a string; its
+//! The remote page gets those that reach a device as JSON (`{ "kind": …, … }` or a string; its
 //! `remote/src/lib/errors.ts`, with `Detail` in its `lib/api.ts`).
 
 use std::fmt;

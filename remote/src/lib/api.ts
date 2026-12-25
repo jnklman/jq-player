@@ -7,6 +7,7 @@
 // Show and state mirror crates/jq-backend/src/remote/view.rs, which sends nothing but what stands here: a field the page
 // needs besides is added there, here and in that file's tests. No paths, file names or device names reach the page.
 
+import type { RemoteAction } from '../keys';
 import { invoke, listen, type UnlistenFn } from './transport';
 
 export type CueId = string;
@@ -491,61 +492,11 @@ export interface Chord {
   label: string;
 }
 
-/**
- * Global actions for keys and MIDI. The ones from `preview` on work on the selected cues: keys only (the UI sends the
- * matching `Action` with the selection). `focus_goto` and `load_at_cue` are the UI's own (keys only, too): they
- * focus the "Go to" field or ask for a time, and send nothing.
- */
-export type ControlAction =
-  | 'go'
-  | 'stop_all'
-  | 'panic'
-  | 'oops'
-  | 'reset_show'
-  | 'fade_all'
-  | 'pause_all'
-  | 'resume_all'
-  | 'toggle_pause_all'
-  | 'playhead_next'
-  | 'playhead_prev'
-  | 'scene_next'
-  | 'scene_prev'
-  | 'playhead_to_running'
-  | 'page_next'
-  | 'page_prev'
-  | 'stop_preview'
-  | 'preview'
-  | 'toggle_pause_cue'
-  | 'stop_cue'
-  | 'fade_cue'
-  | 'restart_cue'
-  | 'exit_loop_cue'
-  | 'next_item'
-  | 'keep_cue'
-  | 'cancel_follow_cue'
-  | 'jump_back'
-  | 'jump_forward'
-  | 'jump_end'
-  | 'volume_up'
-  | 'volume_down'
-  | 'pan_left'
-  | 'pan_right'
-  | 'rate_up'
-  | 'rate_down'
-  | 'focus_goto'
-  | 'load_at_cue';
-
 export interface KeyBinding {
   chord: Chord;
-  action: ControlAction;
+  /** The page is only given keys for what it carries out. */
+  action: RemoteAction;
 }
-
-/**
- * A device name (and description) the program gives itself: the silent output that stands in when no device opens,
- * and PipeWire's default output. `deviceName` (lib/format.ts) words them; any other is the system's.
- */
-export const SILENT_DEVICE = '@silent';
-export const DEFAULT_DEVICE = '@default';
 
 export interface CueInfo {
   /** Seconds a sound cue's time line lasts (its parts end to end, else its file), which its start, end and vamps
@@ -568,123 +519,15 @@ export interface CueInfo {
   target_missing: boolean;
 }
 
-/** A setting a number is checked for. */
-export type CheckedSetting =
-  'fade_all' | 'end_warning' | 'panic_fade' | 'go_lockout' | 'volume_step' | 'pan_step' | 'rate_step';
-
 /**
- * Why a command failed (a command's rejection; `lib/errors.ts` words it), or a `Detail` of one. `error` fields that are
- * `string` hold a system's text, `path` only a file's name (the server leaves out its folder).
+ * Why a command of the page failed (its rejection; `lib/errors.ts` words it), or a `Detail` of one: those of
+ * `jq_core::error` that can reach a device. `error` fields that are `string` hold a system's text, `path` only a
+ * file's name (the server leaves out its folder).
  */
 export type CommandError =
-  // The app and its show thread
   | { kind: 'no_show' }
   | { kind: 'no_reply' }
   | { kind: 'thread_ended' }
-  | { kind: 'writer_panicked' }
-  | { kind: 'peak_cache_not_cleared'; error: string }
-  | { kind: 'media_dir_not_found'; path: string }
-  // Cue libraries
-  | { kind: 'library_file'; path: string; error: LibraryError }
-  | { kind: 'library_io'; path: string; error: string }
-  | { kind: 'no_library_folder' }
-  | { kind: 'library_not_found' }
-  | { kind: 'preset_not_found' }
-  | { kind: 'library_built_in' }
-  | { kind: 'preset'; error: LibraryError }
-  | { kind: 'not_from_preset' }
-  | { kind: 'library_not_own' }
-  // Editing and the show's folders
-  | { kind: 'show_mode_locked' }
-  | { kind: 'media_dir_busy_cue' }
-  | { kind: 'media_dir_busy_files' }
-  | { kind: 'decide_recovery' }
-  | { kind: 'media_dir_unreachable'; error: string }
-  | { kind: 'not_a_folder'; path: string }
-  | { kind: 'show_dir_unreachable'; error: string }
-  | { kind: 'media_dir_not_storable'; path: string }
-  | { kind: 'media_dir_has_show' }
-  | { kind: 'name_empty' }
-  | { kind: 'save_as_busy_cue' }
-  | { kind: 'save_as_busy_files' }
-  | { kind: 'save_as_changed' }
-  | { kind: 'media_not_copied'; error: Detail }
-  | { kind: 'convert_control_only' }
-  | { kind: 'countdown_range'; name: string }
-  | { kind: 'stopwatch_id'; id: string }
-  | { kind: 'stopwatch_name' }
-  | { kind: 'device_id'; id: string }
-  | { kind: 'device_address'; name: string }
-  | { kind: 'playlist_not_found' }
-  | { kind: 'item_not_found' }
-  | { kind: 'sound_not_found' }
-  | { kind: 'file_unused' }
-  | { kind: 'loudness_range'; min: number; max: number }
-  | { kind: 'search_running' }
-  | { kind: 'invalid_file_name' }
-  | { kind: 'no_group_in_group' }
-  | { kind: 'group_not_found' }
-  | { kind: 'bus_id'; id: string }
-  | { kind: 'bus_name' }
-  | { kind: 'bus_not_found' }
-  | { kind: 'main_bus' }
-  | { kind: 'too_many_busses'; max: number }
-  | { kind: 'bus_level'; bus: string; min: number; max: number }
-  | { kind: 'bus_in_use'; bus: string; cue: CueName }
-  | { kind: 'input_id'; id: string }
-  | { kind: 'input_name' }
-  | { kind: 'too_many_inputs'; max: number }
-  | { kind: 'input_in_use'; input: string; cue: CueName }
-  | { kind: 'level_limits'; min: number; max: number }
-  | { kind: 'level_gap' }
-  | { kind: 'next_item_playlist_only' }
-  | { kind: 'scene_main_only' }
-  | { kind: 'goto_top_level' }
-  | { kind: 'others_fade'; max: number }
-  | { kind: 'others_duck' }
-  | { kind: 'others_key' }
-  | { kind: 'hotkey_main_only' }
-  // The soundboard
-  | { kind: 'not_on_board' }
-  | { kind: 'board_full'; free: number; wanted: number }
-  | { kind: 'button_not_found' }
-  | { kind: 'page_not_found' }
-  | { kind: 'hotkey_fixed'; key: Chord }
-  | { kind: 'hotkey_global'; key: Chord; action: ControlAction }
-  | { kind: 'midi_main_only' }
-  | { kind: 'midi_global'; action: ControlAction }
-  | { kind: 'no_midi_input' }
-  | { kind: 'keyboard_only'; action: ControlAction }
-  // Settings
-  | { kind: 'setting_negative'; setting: CheckedSetting }
-  | { kind: 'setting_positive'; setting: CheckedSetting }
-  | { kind: 'jump_times' }
-  | { kind: 'keep_alive_level'; min: number; max: number }
-  | { kind: 'preload_memory'; min: number; max: number }
-  | { kind: 'msc_device' }
-  | { kind: 'buffer_size'; min: number; max: number }
-  | { kind: 'osc_port' }
-  | { kind: 'osc_sender'; entry: string }
-  | { kind: 'remote_port' }
-  | { kind: 'channels_from_one' }
-  | { kind: 'route_level'; min: number; max: number }
-  | { kind: 'min_channels' }
-  | { kind: 'input_channels'; input: string }
-  | { kind: 'input_gain'; input: string; min: number; max: number }
-  | { kind: 'input_program'; input: string }
-  | { kind: 'settings_show_mode_locked' }
-  | { kind: 'audio_device_busy' }
-  | { kind: 'device_too_few_channels'; name: string; max: number; channels: number }
-  /** A bus (its name; `null`: the preview) on channels the device `name` lacks: it is set to (`set`) or has `limit`. */
-  | {
-      kind: 'channels_missing';
-      bus: string | null;
-      /** From 1. */
-      missing: number[];
-      name: string;
-      limit: number;
-      set: boolean;
-    }
   // Web remote
   /** The device's role does not allow the call, or no device may make it. */
   | { kind: 'remote_not_allowed' }
@@ -692,88 +535,18 @@ export type CommandError =
   | { kind: 'remote_crashed' }
   | { kind: 'remote_too_many_requests' }
   | { kind: 'remote_name_missing' }
-  | { kind: 'remote_bad_role' }
   | { kind: 'remote_unknown_client' }
-  /** Previews only while no cue runs (the host's remote setting `preview_idle_only`). */
+  // Previews
+  /** Only while no cue runs (the host's remote setting `preview_idle_only`). */
   | { kind: 'remote_preview_busy' }
-  | { kind: 'remote_preview_slow' }
-  /** A device's own keys are only for the actions of the whole show. */
-  | { kind: 'remote_key_action'; action: ControlAction }
   | { kind: 'preview_not_sound' }
   | { kind: 'preview_placeholder' }
-  // Updates
-  | { kind: 'update_check_failed'; error: Detail }
-  | { kind: 'update_install_failed'; error: Detail }
-  | { kind: 'update_busy' }
-  | { kind: 'update_locked' }
-  | { kind: 'update_unsaved' }
-  | { kind: 'update_none_pending' }
-  | { kind: 'update_writes_pending' }
-  | { kind: 'update_portable' }
-  | { kind: 'update_not_bundled' }
-  // Show edits and show files
-  | { kind: 'cue_not_found' }
-  | { kind: 'link_needs_two' }
-  | { kind: 'link_not_groups' }
-  | { kind: 'link_same_type' }
-  | { kind: 'nothing_selected' }
-  | { kind: 'group_main_only' }
-  | { kind: 'group_not_scenes' }
-  | { kind: 'group_not_nested' }
-  | { kind: 'file_io'; path: string; error: string }
-  | { kind: 'file_invalid'; path: string; error: string }
-  | { kind: 'file_wrong_format'; path: string; found: string }
-  | { kind: 'file_too_new'; path: string; found: number; current: number }
-  | { kind: 'original_not_kept'; path: string; error: string }
-  | { kind: 'invalid_name'; name: string }
-  | { kind: 'exists'; path: string }
-  // Key bindings
-  | { kind: 'key_missing'; action: ControlAction }
+  // A device's own keys
+  | { kind: 'key_missing'; action: RemoteAction }
   | { kind: 'key_fixed'; key: Chord }
-  | { kind: 'key_taken'; key: Chord; action: ControlAction }
-  | { kind: 'too_many_keys'; action: ControlAction; max: number }
-  | LayerMessage;
-
-/** What the backend's layers (audio, engine, media files, MIDI, OSC, playback) say, worded by `lib/errors.ts`. */
-export type LayerMessage =
-  // Audio devices
-  | { kind: 'audio_host_unavailable'; name: string; available: string }
-  | { kind: 'audio_no_default_device' }
-  | { kind: 'audio_device_not_found'; name: string }
-  | { kind: 'audio_unsupported_format'; format: string }
-  | { kind: 'audio_cpal'; error: string }
-  | { kind: 'audio_stopped' }
-  | { kind: 'audio_channels' }
-  | { kind: 'audio_xruns'; count: number }
-  | { kind: 'audio_device_gone' }
-  | { kind: 'audio_stream_invalidated' }
-  | { kind: 'audio_host_lost' }
-  | { kind: 'audio_default_changed' }
-  | { kind: 'audio_no_data' }
-  | { kind: 'audio_lost_recovering'; reason: Detail }
-  | { kind: 'audio_lost_last_attempt'; reason: Detail; error: Detail }
-  | { kind: 'audio_no_default_input' }
-  | { kind: 'audio_input_not_found'; name: string }
-  | { kind: 'audio_input_denied' }
-  | { kind: 'audio_input_channel'; channel: number; channels: number }
-  | { kind: 'audio_asio_inputs_closed' }
-  | { kind: 'audio_asio_other_driver'; name: string }
-  | { kind: 'audio_asio_output_down' }
-  | { kind: 'audio_no_program_capture' }
-  | { kind: 'audio_program_capture_too_old' }
-  | { kind: 'audio_program_not_running'; name: string }
-  | { kind: 'audio_program_own' }
-  | { kind: 'audio_program_parent'; name: string }
-  | { kind: 'audio_program_capture'; error: string }
-  // Audio engine
-  | { kind: 'engine_queue_full' }
-  | { kind: 'engine_sample_rate_mismatch'; buffer: number; engine: number }
-  | {
-      kind: 'engine_invalid_region';
-      problem: 'start_after_end' | 'loop_backwards' | 'loop_past_end' | 'loops_unordered' | 'marks_unsorted';
-    }
-  | { kind: 'engine_output_channel'; first: number; second: number; channels: number }
-  // Media files
+  | { kind: 'key_taken'; key: Chord; action: RemoteAction }
+  | { kind: 'too_many_keys'; action: RemoteAction; max: number }
+  // The file of a preview that cannot be read
   | { kind: 'media_file'; path: string; reason: Detail }
   | { kind: 'media_no_audio_track' }
   | { kind: 'media_unsupported_codec'; codec: string }
@@ -785,39 +558,7 @@ export type LayerMessage =
   | { kind: 'media_corrupt' }
   | { kind: 'media_seek_failed' }
   | { kind: 'media_too_large' }
-  | { kind: 'media_decode_error' }
-  | { kind: 'copy_no_file_name' }
-  | { kind: 'copy_cancelled' }
-  | { kind: 'outside_media' }
-  // MIDI
-  | { kind: 'midi_unavailable'; error: string }
-  | { kind: 'midi_no_input'; name: string }
-  | { kind: 'midi_input_error'; name: string; error: string }
-  | { kind: 'midi_no_output'; name: string }
-  | { kind: 'midi_output_error'; name: string; error: string }
-  | { kind: 'midi_output_hangs'; name: string }
-  | { kind: 'midi_msc_no_cue'; number: string }
-  | {
-      kind: 'midi_out_of_range';
-      what: 'program' | 'controller' | 'value' | 'note' | 'velocity' | 'msc_device';
-      value: number;
-    }
-  | { kind: 'midi_bad_channel'; channel: number }
-  | { kind: 'midi_msc_cue_digits'; text: string }
-  // OSC
-  | { kind: 'osc_sender_stopped'; target: string }
-  | { kind: 'osc_address_not_found'; target: string }
-  | { kind: 'osc_address_slash'; address: string }
-  | { kind: 'osc_encode_failed'; error: string }
-  // Playback
-  | { kind: 'runner_still_copying' }
-  | { kind: 'runner_file_not_loadable'; error: Detail }
-  | { kind: 'runner_no_osc_device' }
-  | { kind: 'runner_osc_device_missing'; device: string }
-  /** The device (by name) has no address yet (added by a library preset). */
-  | { kind: 'runner_osc_no_address'; device: string }
-  | { kind: 'runner_osc_unavailable' }
-  | { kind: 'runner_no_midi_output' };
+  | { kind: 'media_decode_error' };
 
 /** What the UI words (`errorText`): a message of a kind, or a system's text shown as it is. */
 export type Detail = string | CommandError;
@@ -958,9 +699,7 @@ export interface RuntimeState {
   stopwatches: { id: string; elapsed: number; remaining: number | null; running: boolean }[];
 }
 
-/** How an error names a cue (`cueName` in lib/format.ts builds the label). */
-export type CueName = { number: string; title: string };
-
+/** What the page sends with `action`; the program knows more (`jq_core::Action`). */
 export type Action =
   | { action: 'go' }
   | { action: 'stop_all' }
@@ -1007,83 +746,14 @@ export type Action =
    * then the gap runs; in the gap, the next item starts at once. Paused, the next item starts at once (no fade, no
    * gap) and stays paused at its start. Nothing on the last item (without repeat). */
   | { action: 'next_item'; cue: CueId }
-  /** Plays a sound cue on the preview output, or stops it if it is playing there; never touches the show. */
-  | { action: 'preview'; cue: CueId }
-  | { action: 'stop_preview' }
-  /** Holds a running cue (a group: all of it) with its pre-wait and playlist gap; resume plays on. */
-  | { action: 'pause_cue'; cue: CueId }
-  | { action: 'resume_cue'; cue: CueId }
   /** Pauses if anything of the cue still plays, else resumes. */
   | { action: 'toggle_pause_cue'; cue: CueId }
   | { action: 'pause_all' }
   | { action: 'resume_all' }
   /** Pauses everything if anything still plays, else resumes everything. */
   | { action: 'toggle_pause_all' }
-  /** Stops a cue and starts it again from the top. */
-  | { action: 'restart_cue'; cue: CueId }
-  /** Leaves the innermost loop or vamp of a cue at its end. */
-  | { action: 'exit_loop_cue'; cue: CueId }
-  /** The cue's hotkey or MIDI control was released: fires its second trigger if it has `release_trigger`. */
-  | { action: 'release_cue'; cue: CueId }
   /** Breaks off what a running cue (a group: anything in it) would still start by its follow points; it plays on. */
-  | { action: 'cancel_follow'; cue: CueId }
-  /** Moves a running cue's level, pan or rate by the host's settings `volume_step` / `pan_step` / `rate_step`. */
-  | { action: 'volume_up'; cue: CueId }
-  | { action: 'volume_down'; cue: CueId }
-  | { action: 'pan_left'; cue: CueId }
-  | { action: 'pan_right'; cue: CueId }
-  | { action: 'rate_up'; cue: CueId }
-  | { action: 'rate_down'; cue: CueId };
-
-/** What is wrong with a library file or a preset's parameters; worded by `lib/errors.ts`. */
-export type LibraryError =
-  | { kind: 'too_large'; max: number }
-  | { kind: 'invalid'; error: string }
-  | { kind: 'wrong_format'; found: string }
-  | { kind: 'too_new'; found: number; current: number }
-  | { kind: 'duplicate'; part: 'preset' | 'param' | 'category' | 'device'; id: string }
-  | { kind: 'unknown_category'; preset: string; category: string }
-  | { kind: 'param'; preset: string; param: string; problem: ParamProblem }
-  | { kind: 'template'; preset: string; error: TemplateError }
-  | { kind: 'cue'; preset: string; problem: PresetCueProblem }
-  /** The library has no name in any language. */
-  | { kind: 'no_name' }
-  /** A preset has no title in any language. */
-  | { kind: 'no_title'; preset: string }
-  /** Saving a cue as a preset: the draft does not fit the cue. */
-  | { kind: 'draft'; problem: DraftProblem };
-
-export type DraftProblem =
-  | { kind: 'no_value'; pointer: string }
-  | { kind: 'no_segment'; pointer: string; segment: number }
-  | { kind: 'taken'; pointer: string }
-  | { kind: 'no_preset'; preset: string };
-
-export type ParamProblem =
-  | { kind: 'range' }
-  | { kind: 'map' }
-  | { kind: 'pattern' }
-  | { kind: 'choices' }
-  | { kind: 'wrong_type' }
-  | { kind: 'out_of_range'; min: number; max: number }
-  | { kind: 'required' }
-  | { kind: 'too_long'; max: number }
-  | { kind: 'no_match' }
-  | { kind: 'not_a_choice' };
-
-export type TemplateError =
-  | { kind: 'syntax'; text: string }
-  | { kind: 'unknown_param'; param: string }
-  | { kind: 'no_label'; param: string }
-  | { kind: 'not_a_number'; param: string };
-
-export type PresetCueProblem =
-  | { kind: 'invalid'; error: string }
-  | { kind: 'media' }
-  | { kind: 'stopwatch' }
-  | { kind: 'trigger' }
-  | { kind: 'outside_target' }
-  | { kind: 'unknown_device'; device: string };
+  | { action: 'cancel_follow'; cue: CueId };
 
 /** The language setting and what it resolves to; the language in use is always one of the offered. */
 export interface LanguageInfo {

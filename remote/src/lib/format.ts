@@ -1,13 +1,7 @@
 // Display formatting; numbers follow the language (decimal comma in German, point in English).
 
-import { type CueName, DEFAULT_DEVICE, type LevelLimits, SILENT_DEVICE } from './api';
-import { fmtNumber, i18n, t } from './i18n/index.svelte';
-
-/** How a message names a cue: number and title, else the one it has. */
-export function cueName({ number, title }: CueName): string {
-  if (number && title) return t('notice.cue_both', { number, title });
-  return number || t('cue.quoted', { title: title || t('cue.untitled') });
-}
+import type { LevelLimits } from './api';
+import { fmtNumber, i18n } from './i18n/index.svelte';
 
 export function fmtTime(secs: number | null | undefined): string {
   if (secs == null || !isFinite(secs)) return '∞';
@@ -64,12 +58,6 @@ export function meterPercent(db: number | null | undefined, limits: LevelLimits)
   if (db == null || !isFinite(db) || db <= limits.min_db) return 0;
   const range = limits.max_db - limits.min_db;
   return Math.max(0, Math.min(100, ((db - limits.min_db) / range) * 100));
-}
-
-/** A device's name; the program's own (`SILENT_DEVICE`, `DEFAULT_DEVICE`) in the current language. */
-export function deviceName(name: string): string {
-  if (name === SILENT_DEVICE) return t('device_name.silent');
-  return name === DEFAULT_DEVICE ? t('device_name.default') : name;
 }
 
 export function clock(date: Date): string {

@@ -2,7 +2,8 @@
 // (`KeyboardEvent.code`) plus modifiers. Matching ignores the label; the
 // label shown comes from the current keyboard layout where it can be asked.
 
-import { type Chord, type ControlAction, type KeyBinding } from './api';
+import type { RemoteAction } from '../keys';
+import { type Chord, type KeyBinding } from './api';
 import { labels, t } from './i18n/index.svelte';
 
 /** Keys that only modify another one; pressed alone they make no chord. */
@@ -126,7 +127,7 @@ export function keyText(chord: Chord): string {
 }
 
 /** The keys bound to the first of `actions` that has any, e.g. "Leertaste / F1"; "" if none has. Panic always has Esc. */
-export function boundKeys(keys: KeyBinding[], ...actions: ControlAction[]): string {
+export function boundKeys(keys: KeyBinding[], ...actions: RemoteAction[]): string {
   for (const action of actions) {
     const own = keys.filter((binding) => binding.action === action).map((binding) => keyText(binding.chord));
     if (action === 'panic') own.unshift(keyText(PANIC_KEY));
@@ -135,8 +136,8 @@ export function boundKeys(keys: KeyBinding[], ...actions: ControlAction[]): stri
   return '';
 }
 
-/** Names of the global actions (as the backend's `action.*` texts). */
-export const ACTION_NAMES = labels<ControlAction>({
+/** Names of the actions keys are bound to (as the program's `action.*` texts). */
+export const ACTION_NAMES = labels<RemoteAction>({
   go: 'action.go',
   stop_all: 'action.stop_all',
   panic: 'action.panic',
@@ -151,27 +152,4 @@ export const ACTION_NAMES = labels<ControlAction>({
   scene_next: 'action.scene_next',
   scene_prev: 'action.scene_prev',
   playhead_to_running: 'action.playhead_to_running',
-  page_next: 'action.page_next',
-  page_prev: 'action.page_prev',
-  stop_preview: 'action.stop_preview',
-  preview: 'action.preview',
-  toggle_pause_cue: 'action.toggle_pause_cue',
-  stop_cue: 'action.stop_cue',
-  fade_cue: 'action.fade_cue',
-  restart_cue: 'action.restart_cue',
-  exit_loop_cue: 'action.exit_loop_cue',
-  next_item: 'action.next_item',
-  keep_cue: 'action.keep_cue',
-  cancel_follow_cue: 'action.cancel_follow_cue',
-  jump_back: 'action.jump_back',
-  jump_forward: 'action.jump_forward',
-  jump_end: 'action.jump_end',
-  volume_up: 'action.volume_up',
-  volume_down: 'action.volume_down',
-  pan_left: 'action.pan_left',
-  pan_right: 'action.pan_right',
-  rate_up: 'action.rate_up',
-  rate_down: 'action.rate_down',
-  focus_goto: 'action.focus_goto',
-  load_at_cue: 'action.load_at_cue',
 });

@@ -1,9 +1,9 @@
 //! Why a command failed, as the UI gets it and words it
 //! (`crates/jq-app/src/errors.rs`). It lives here, below the backend whose
 //! commands fail with it, because a [`Notice`](crate::Notice) can carry one.
-//! The remote page gets it as JSON (`{ kind, …data }`; its
-//! `remote/src/lib/errors.ts`, with `CommandError` in its `lib/api.ts`); keep
-//! that in step. What comes from the layers below is a [`Detail`]: a message
+//! The remote page gets it as JSON (`{ kind, …data }`) and words those that can
+//! reach a device (its `remote/src/lib/errors.ts`, with `CommandError` in its
+//! `lib/api.ts`); keep those in step. What comes from the layers below is a [`Detail`]: a message
 //! of theirs, or a system's text as it is.
 
 use jq_i18n::Detail;
