@@ -18,7 +18,7 @@ import {
   type ShowView,
 } from './api';
 import { errorText, isCommandError } from './errors';
-import { setLanguage } from './i18n/index.svelte';
+import { setLanguage, t } from './i18n/index.svelte';
 import { Revisions } from './revision';
 
 /** A failure shown to the operator: a command's error, worded when shown (so it follows the language), or the text of
@@ -227,9 +227,9 @@ export function boardPageOf(id: CueId): string | undefined {
   return index.pages.get(id);
 }
 
-/** What labels call the cue: its number, or its title if it has none. */
-export function cueName(cue: Cue): string {
-  return cue.number || cue.title;
+/** How texts name the cue, as the program does (`cue_label` in jq-app): its number, without one its title in quotes. */
+export function cueLabel(cue: Cue): string {
+  return cue.number || t('cue.quoted', { title: cue.title || t('cue.untitled') });
 }
 
 /** The list holding cue `id`: the main list or a group's; empty if there is no such cue. */

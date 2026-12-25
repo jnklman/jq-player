@@ -159,6 +159,8 @@ different in the app, not how the code changed). The Release workflow turns
   stop at what a show may have. Before, more was refused with an error.
 - In the waveform dialog, setting the fade-in to the cursor behind the cue's end makes it last until the end, as dragging it
   does. Before, it became longer than the cue.
+- The web remote names a cue without a number by its title in quotes, or as untitled, as the program does. Before, a
+  line such as "after …" could name nothing.
 
 ## 0.10.0 – 2026-12-22
 

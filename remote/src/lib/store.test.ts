@@ -9,6 +9,7 @@ import {
   attempt,
   besideNotices,
   cueById,
+  cueLabel,
   dismiss,
   fadingFor,
   gapFor,
@@ -21,6 +22,14 @@ import {
   ui,
   waitingFor,
 } from './store.svelte';
+
+describe('cueLabel', () => {
+  it('is the number, without one the title in quotes', () => {
+    expect(cueLabel(sound('a', { number: '4', title: 'Rain' }))).toBe('4');
+    expect(cueLabel(sound('a', { number: '', title: 'Rain' }))).toBe('“Rain”');
+    expect(cueLabel(sound('a', { number: '', title: '' }))).toBe('“untitled”');
+  });
+});
 
 describe('show events', () => {
   it('takes the view of a show event and the runtime state', async () => {

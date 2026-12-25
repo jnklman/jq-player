@@ -4,7 +4,7 @@
   import { fmtTime } from '../../lib/format';
   import { t } from '../../lib/i18n/index.svelte';
   import type { PreWait } from '../../lib/running';
-  import { cueById, cueName } from '../../lib/store.svelte';
+  import { cueById, cueLabel } from '../../lib/store.svelte';
   import CueButtons from './CueButtons.svelte';
   import CueNumber from './CueNumber.svelte';
 
@@ -12,7 +12,7 @@
   let { wait, nested }: { wait: PreWait; nested: boolean } = $props();
 
   const cue = $derived(cueById(wait.cue));
-  const name = $derived(cue && cueName(cue));
+  const name = $derived(cue && cueLabel(cue));
 </script>
 
 <div

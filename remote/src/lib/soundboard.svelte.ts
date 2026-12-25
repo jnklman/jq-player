@@ -23,7 +23,7 @@ import {
   activeFor,
   attempt,
   cueById,
-  cueName,
+  cueLabel,
   cues,
   gapFor,
   isRunning,
@@ -198,7 +198,7 @@ function actionLook(button: SoundboardButton, action: BoardAction): ButtonLook {
   if (typeof action === 'object' && 'load_at' in action) {
     const cue = loadable(action.load_at.cue);
     bad = !cue;
-    const point = cue && { cue: cueName(cue), time: fmtTime(action.load_at.secs) };
+    const point = cue && { cue: cueLabel(cue), time: fmtTime(action.load_at.secs) };
     name = point ? t(action.load_at.start ? 'board.start_at' : 'board.load_at', point) : t('board.cue_deleted');
     color ??= cue?.color ?? null;
   } else if (typeof action === 'object') {

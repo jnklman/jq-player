@@ -4,7 +4,7 @@
   import type { GapState } from '../../lib/api';
   import { fmtTime } from '../../lib/format';
   import { t } from '../../lib/i18n/index.svelte';
-  import { cueById, cueName } from '../../lib/store.svelte';
+  import { cueById, cueLabel } from '../../lib/store.svelte';
   import CueButtons from './CueButtons.svelte';
   import CueNumber from './CueNumber.svelte';
   import NextItemButton from './NextItemButton.svelte';
@@ -13,7 +13,7 @@
   let { gap }: { gap: GapState } = $props();
 
   const cue = $derived(cueById(gap.cue));
-  const name = $derived(cue && cueName(cue));
+  const name = $derived(cue && cueLabel(cue));
 </script>
 
 <div class={['flex items-center gap-2.5 border-b border-line px-4 py-3', gap.paused && 'bg-row-paused']}>

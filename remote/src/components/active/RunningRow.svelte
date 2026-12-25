@@ -10,7 +10,7 @@
   import { fmtDb, fmtRunning, fmtTime, meterPercent, nearEnd } from '../../lib/format';
   import { fmtNumber, t } from '../../lib/i18n/index.svelte';
   import { rateLabel, transposeLabel } from '../../lib/speed';
-  import { canControl, cueById, cueName, ui } from '../../lib/store.svelte';
+  import { canControl, cueById, cueLabel, ui } from '../../lib/store.svelte';
   import { bar, tw } from '../../lib/ui';
   import Numbers from '../Numbers.svelte';
   import CueButtons from './CueButtons.svelte';
@@ -22,7 +22,7 @@
   let { running }: { running: ActiveState } = $props();
 
   const cue = $derived(cueById(running.cue));
-  const name = $derived(cue && cueName(cue));
+  const name = $derived(cue && cueLabel(cue));
   const warn = $derived(!!running.fading_out || nearEnd(running.remaining, ui.view?.settings.end_warning ?? 10));
   // Until it is stopped, a live cue has no position to jump from, also while it fades out and has a time left.
   const jumps = $derived(cue?.type !== 'live' || cue.duration !== null);
