@@ -7,8 +7,9 @@ use gpui_kit::{App, Context, Role, TestSupportExt, Window, div, px, rgb};
 use super::{GroupDialog, INDENT, PADDING, cues_of, rails};
 use crate::commands::{self, Place};
 use crate::i18n::t;
+use crate::panels::cues::chains::CARET;
 use crate::panels::cues::drag::{self, FileDrag, FilesLook};
-use crate::panels::cues::rows::{CARET, drag_count};
+use crate::panels::cues::rows::drag_count;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::hint;
 

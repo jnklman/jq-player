@@ -14,8 +14,9 @@ use jq_show::CueId;
 
 use super::drag::{self, FileDrag, Spot, Target};
 use super::grid::{CUE_ROW, HEADER};
+use super::look::{CueLook, Nesting, Rows, SceneLook};
 use super::places::row_height;
-use super::rows::{self, CueLook, Nesting, Phase, Rows, SceneLook};
+use super::rows::{self, Phase};
 use super::{CueList, DRAG_PRIORITY};
 use crate::board;
 use crate::commands;
@@ -489,7 +490,7 @@ impl CueList {
             let mut look = CueLook::of(i, &now);
             look.nesting = Nesting { group: look.nesting.group, ..Nesting::default() };
             look.as_closed(i, &now);
-            let chains = rows::floating_chains(i, &look, &phase, &now);
+            let chains = super::chains::floating_chains(i, &look, &phase, &now);
             (
                 rows::cue_row("floating".into(), &look, true, &phase, &self.hooks).into_any_element(),
                 Some(chains),

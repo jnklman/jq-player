@@ -13,8 +13,8 @@ use jq_core::{Action, SelectionMode};
 use jq_show::{Cue, CueId, CueKind, GroupCue, SceneCue, Show, WaitCue};
 
 use super::grid::{CUE_ROW, Col, HEADER, MIN_WIDTH, SCENE_ROW};
+use super::look::Rows;
 use super::places::Places;
-use super::rows::Rows;
 use super::*;
 use crate::i18n::t;
 use crate::model::{Active, ShowModel, View};

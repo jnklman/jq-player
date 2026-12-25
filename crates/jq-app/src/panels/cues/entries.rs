@@ -107,7 +107,7 @@ pub fn group_caret(
 ) -> impl IntoElement {
     let label = if open { t!("cuemenu.close_group") } else { t!("cuemenu.open_group") };
     crate::widgets::ghost(id, true)
-        .size(px(super::rows::CARET))
+        .size(px(super::chains::CARET))
         .flex_none()
         .rounded(crate::theme::radius::SM)
         .accessibility_label(label.clone())

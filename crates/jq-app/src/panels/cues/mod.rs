@@ -23,10 +23,12 @@
 //! The header stays above the scrolling rows instead of sticking inside them. Narrower than the rows' least width
 //! (a panel window), header and rows scroll sideways together, under a scrollbar of their own.
 
+pub mod chains;
 pub mod drag;
 pub mod entries;
 pub mod find;
 pub mod grid;
+mod look;
 pub mod menu;
 mod moving;
 mod places;
@@ -52,9 +54,10 @@ use jq_show::CueId;
 use self::drag::{FileDrop, FilesLook, Target};
 use self::find::FindBar;
 use self::grid::{BOTTOM, CUE_ROW, HEADER, MIN_WIDTH};
+use self::look::{CueLook, Rows, SceneLook};
 use self::moving::RowDrag;
 use self::places::{FILES, Places, scroll_delta};
-use self::rows::{CueLook, Hooks, Phase, Rows, SceneLook};
+use self::rows::{Hooks, Phase};
 use self::toolbar::Toolbar;
 use super::PanelId;
 use super::frame::PanelFrame;
@@ -420,10 +423,10 @@ impl CueList {
         places: &'a Places,
         editing: bool,
         cx: &App,
-    ) -> Option<rows::Context<'a>> {
+    ) -> Option<look::Context<'a>> {
         let show = store.show.as_ref()?;
         let rows = &places.rows;
-        Some(rows::Context {
+        Some(look::Context {
             show,
             state: &store.state,
             editing,
@@ -467,7 +470,7 @@ impl CueList {
                 look.number = commands::new_number(context.show, target.group, target.index);
             }
             let incoming = above.filter(|_| same_list).and_then(|above| {
-                Some((rows::arrow_below(above, &context)?, self.shifts.offset(list[above].id, now)))
+                Some((look::arrow_below(above, &context)?, self.shifts.offset(list[above].id, now)))
             });
             return rows::files_row(&look, incoming, nesting).into_any_element();
         }
@@ -504,7 +507,7 @@ impl CueList {
             if places.reordered {
                 look.incoming = above
                     .filter(|_| same_list && !shown_above.is_some_and(|above| above.opens))
-                    .and_then(|above| rows::arrow_shown(above, &context));
+                    .and_then(|above| look::arrow_shown(above, &context));
                 look.incoming_content = above.map_or(1.0, |above| self.phase(list[above].id).content());
                 // The chains past scene markers as shown: into this row through the marker shown above it, and
                 // from it to the marker shown below.
@@ -522,7 +525,7 @@ impl CueList {
                     .neighbour(at, false)
                     .filter(|_| shown_above.is_some_and(|above| above.depth > nesting.depth))
                     .filter(|&group| places.shown[group].is_some_and(|place| places.nesting[place].opens))
-                    .and_then(|group| rows::arrow_shown(group, &context))
+                    .and_then(|group| look::arrow_shown(group, &context))
                     .map(|arrow| arrow.waiting);
             }
             look.incoming_shift = above.map_or(0.0, |above| {

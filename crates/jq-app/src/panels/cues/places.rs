@@ -8,7 +8,8 @@ use gpui_kit::{Pixels, Size, px, size};
 use jq_show::{Cue, CueId};
 
 use super::grid::{BOTTOM, CUE_ROW, SCENE_ROW};
-use super::rows::{self, Nesting, Rows};
+use super::look::{Context, Nesting, Rows};
+use super::rows;
 
 /// A row's height.
 pub(super) fn row_height(cue: &Cue) -> f32 {
@@ -139,7 +140,7 @@ impl Places {
     }
 
     /// Whether a chain runs past the scene marker at place `at` as shown, and whether its next cue waits.
-    pub(super) fn through(&self, at: usize, now: &rows::Context) -> Option<bool> {
+    pub(super) fn through(&self, at: usize, now: &Context) -> Option<bool> {
         now.chain_past(self.neighbour(at, false), self.neighbour(at, true))
     }
 
