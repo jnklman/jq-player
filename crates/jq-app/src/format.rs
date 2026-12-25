@@ -8,6 +8,12 @@ use jq_show::{LevelLimits, MidiMessage, MidiTrigger};
 use crate::i18n::t;
 use crate::midi::msc_name;
 
+/// `parts` in one line with a dot between them, leaving out empty ones.
+pub fn joined(parts: impl IntoIterator<Item = String>) -> String {
+    let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    parts.join(" · ")
+}
+
 /// `value` in the current language, with `digits` decimals (as many as needed if `None`), no grouping.
 pub fn number(value: f64, digits: Option<usize>) -> String {
     number_in(crate::i18n::language(), value, digits)

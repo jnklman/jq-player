@@ -5,7 +5,7 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, rgb};
+use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, rgb};
 use jq_show::SILENCE_DB;
 
 use super::SettingsDialog;
@@ -13,7 +13,7 @@ use super::crosspoints::Columns;
 use super::matrix::{MatrixFields, matrix, missing_text};
 use super::outputs::{LIMITS, OutputFaders};
 use super::search::Panel;
-use super::tabs::{SELECT_WIDTH, draft_select, list_group, live_input, show_live, with_hints};
+use super::tabs::{SELECT_WIDTH, draft_select, list_group, live_input, short_field, show_live, with_hints};
 use crate::audio_setup::{AudioSetup, PreviewMode, positive_or_none, preview_overlaps};
 use crate::dialogs::DialogKind;
 use crate::errors::detail_text;
@@ -21,7 +21,7 @@ use crate::fader::round_fader_db;
 use crate::format::db;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{Choice, NumberSpec, SliderField, stepping, text_input, warning, with_missing};
+use crate::widgets::{Choice, NumberSpec, SliderField, warning, with_missing};
 
 /// The routing tab's fields: the preview's first channel and level, what the matrix keeps, the faders under it.
 pub struct RoutingFields {
@@ -104,13 +104,12 @@ fn preview_pair(
         (missing_text(&missing, limit), color::STOP_SOFT)
     };
     let most = limit.map(|limit| u32::from(limit).saturating_sub(1));
-    let field = text_input(input, false).aria_label(SharedString::from(t!("routing.preview_first_channel")));
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(space(2.5))
-        .child(div().w(space(24.0)).child(stepping(input, 1, most, field)))
+        .child(short_field(input, t!("routing.preview_first_channel"), 1, most))
         .child(div().text(text::XS).text_color(rgb(colour)).child(note))
         .into_any_element()
 }

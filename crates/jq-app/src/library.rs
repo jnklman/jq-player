@@ -31,6 +31,20 @@ pub fn localized(text: &Text) -> String {
     text.get(lang()).to_owned()
 }
 
+/// What is said of a library beside its name, wherever one is shown: author, revision, how many presets and curves.
+pub fn facts(author: &str, revision: u32, presets: usize, curves: usize) -> Vec<String> {
+    let mut facts = Vec::new();
+    if !author.is_empty() {
+        facts.push(t!("library.by", author = author));
+    }
+    facts.push(t!("library.revision", revision = revision));
+    facts.push(t!("library.preset_count", count = presets));
+    if curves > 0 {
+        facts.push(t!("library.curve_count", count = curves));
+    }
+    facts
+}
+
 /// The ids of the libraries offered when adding cues: readable, in use, enabled.
 pub fn offered_ids(view: Option<&LibrariesView>) -> Vec<Uuid> {
     view.map_or_else(Vec::new, |view| {

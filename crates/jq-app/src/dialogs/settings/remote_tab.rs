@@ -8,8 +8,8 @@ use std::time::Duration;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, Image, ImageFormat, Role, SharedString, Subscription, Window,
-    div, img, rgb,
+    ClipboardItem, Context, Entity, Image, ImageFormat, Role, SharedString, Subscription, Window, div, img,
+    rgb,
 };
 use jq_backend::remote::protocol::Role as ClientRole;
 use jq_backend::remote::{self, RemoteAddress};
@@ -17,7 +17,7 @@ use jq_core::keys::KeyBinding;
 
 use super::SettingsDialog;
 use super::search::Panel;
-use super::tabs::{live_input, show_live, status_bar, with_hints};
+use super::tabs::{draft_checkbox, live_input, short_field, show_live, status_bar, with_hints};
 use crate::assets::Icon;
 use crate::audio_setup::positive_or_none;
 use crate::i18n::t;
@@ -25,8 +25,7 @@ use crate::keys::{action_name, key_text};
 use crate::notices::notice_text;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    Choice, Status, Tip, TipExt, checkbox, checkbox_with, destructive, hint, icon_button, primary, select,
-    stepping, text_input,
+    Choice, Status, Tip, TipExt, checkbox_with, destructive, hint, icon_button, primary, select,
 };
 
 /// What the tab keeps between frames: the port field and where the server is found.
@@ -144,27 +143,6 @@ fn own_keys(keys: &[KeyBinding]) -> String {
     t!("remote_tab.own_keys", keys = list.join(" · "))
 }
 
-/// A checkbox that writes into the draft's remote settings.
-fn draft_check(
-    id: &'static str,
-    checked: bool,
-    label: String,
-    write: impl Fn(&mut jq_core::RemoteSettings, bool) + 'static,
-    cx: &mut Context<SettingsDialog>,
-) -> AnyElement {
-    let this = cx.weak_entity();
-    div()
-        .pt(space(1.5))
-        .flex()
-        .child(checkbox(id, checked, false, label, move |checked, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                write(&mut this.draft.remote, checked);
-                cx.notify();
-            });
-        }))
-        .into_any_element()
-}
-
 pub fn remote_tab(
     this: &mut SettingsDialog,
     panel: &mut Panel,
@@ -188,11 +166,11 @@ pub fn remote_tab(
 
     panel.group(Some(t!("remote_tab.server")));
     panel.row(t!("remote_tab.enabled"), t!("remote_tab.enabled_keywords"), || {
-        let check = draft_check(
+        let check = draft_checkbox(
             "remote-enabled",
             draft.enabled,
             t!("remote_tab.enable"),
-            |remote, on| remote.enabled = on,
+            |draft, on| draft.remote.enabled = on,
             cx,
         );
         with_hints(check, [hint(t!("remote_tab.enable_hint")).into_any_element()])
@@ -200,15 +178,7 @@ pub fn remote_tab(
     panel.row(t!("midi_tab.port"), t!("remote_tab.port_keywords"), || {
         let input = &this.fields.remote.port;
         show_live(input, draft.port.to_string(), window, cx);
-        div()
-            .w(space(24.0))
-            .child(stepping(
-                input,
-                1,
-                Some(65535),
-                text_input(input, false).aria_label(SharedString::from(t!("remote_tab.port_label"))),
-            ))
-            .into_any_element()
+        short_field(input, t!("remote_tab.port_label"), 1, Some(65535)).into_any_element()
     });
     if !this.fields.remote.addresses.is_empty() {
         let addresses = this.fields.remote.addresses.clone();
@@ -284,11 +254,11 @@ pub fn remote_tab(
         });
     }
     panel.row(t!("remote_tab.preview"), t!("remote_tab.preview_keywords"), || {
-        let check = draft_check(
+        let check = draft_checkbox(
             "remote-preview-idle",
             draft.preview_idle_only,
             t!("remote_tab.preview_idle_only"),
-            |remote, on| remote.preview_idle_only = on,
+            |draft, on| draft.remote.preview_idle_only = on,
             cx,
         );
         with_hints(check, [hint(t!("remote_tab.preview_hint")).into_any_element()])

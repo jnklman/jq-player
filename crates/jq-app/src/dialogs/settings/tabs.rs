@@ -351,6 +351,17 @@ pub(super) fn draft_checkbox(
         .into_any_element()
 }
 
+/// A short field for a whole number over `min..=max`.
+pub(super) fn short_field(
+    input: &Entity<InputState>,
+    label: String,
+    min: u32,
+    max: Option<u32>,
+) -> gpui_kit::Div {
+    let field = text_input(input, false).aria_label(SharedString::from(label));
+    div().w(space(24.0)).child(stepping(input, min, max, field))
+}
+
 /// A control with hints under it.
 pub(super) fn with_hints(control: AnyElement, hints: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     div().flex().flex_col().gap(space(1.5)).child(control).children(hints).into_any_element()
@@ -532,12 +543,12 @@ fn device_tab(
             .flex_wrap()
             .items_center()
             .gap(space(2.5))
-            .child(div().w(space(24.0)).child(stepping(
+            .child(short_field(
                 input,
+                label,
                 u32::from(MIN_CHANNELS),
                 this.setup.main_max(&draft, &view).map(u32::from),
-                text_input(input, false).aria_label(SharedString::from(label)),
-            )))
+            ))
             .child(note)
             .into_any_element()
     });

@@ -35,6 +35,7 @@ use uuid::Uuid;
 use super::edit::after_typing;
 use crate::assets::Icon;
 use crate::commands::{self, Place};
+use crate::format::joined;
 use crate::i18n::t;
 use crate::library::{
     Entry, Values, entries_for, entries_of, loaded, localized, offered_ids, param_values, preset_title,
@@ -519,12 +520,10 @@ impl LibraryDialog {
         let star_shown = favorite || hovered || reached(&star_focus);
         let remove_shown = hovered || reached(&remove_focus);
         let star_label = if favorite { t!("library.unfavorite") } else { t!("library.favorite") };
-        let origin =
-            [if plain { String::new() } else { localized(&entry.library.name) }, entry.category_name()]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
+        let origin = joined([
+            if plain { String::new() } else { localized(&entry.library.name) },
+            entry.category_name(),
+        ]);
         let muted = rgb(color::MUTED_FOREGROUND);
         // Only the picked row's star is a Tab stop: it follows the list.
         let star = ghost(("library-star", at), true)
@@ -657,11 +656,7 @@ impl LibraryDialog {
         let preset = entry.preset();
         let locked = self.locked(cx);
         let problems = problem_count(preset, &values);
-        let origin = [localized(&entry.library.name), entry.category_name()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let origin = joined([localized(&entry.library.name), entry.category_name()]);
         let description = localized(&preset.description);
         let device = preset
             .cue

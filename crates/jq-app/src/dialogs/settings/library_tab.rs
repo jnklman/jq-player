@@ -20,9 +20,10 @@ use super::search::{Badge, Panel};
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::errors::error_text;
+use crate::format::joined;
 use crate::i18n::t;
 use crate::library::{
-    copy_library, export_library, localized, new_library, open_library_folder, pick_library_file,
+    copy_library, export_library, facts, localized, new_library, open_library_folder, pick_library_file,
     remove_library,
 };
 use crate::store::Store;
@@ -85,17 +86,9 @@ fn rescan(store: &Entity<Store>, cx: &mut App) {
 
 /// A row's facts: author, revision, how many presets and curves, and languages.
 fn meta(library: &LibrarySummary) -> String {
-    [
-        (!library.author.is_empty()).then(|| t!("library.by", author = library.author.as_str())),
-        Some(t!("library.revision", revision = library.revision)),
-        Some(t!("library.preset_count", count = library.presets)),
-        (library.curves > 0).then(|| t!("library.curve_count", count = library.curves)),
-        (!library.languages.is_empty()).then(|| library.languages.join(", ").to_uppercase()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ")
+    let mut parts = facts(&library.author, library.revision, library.presets, library.curves);
+    parts.push(library.languages.join(", ").to_uppercase());
+    joined(parts)
 }
 
 /// Opens library `id` to edit.

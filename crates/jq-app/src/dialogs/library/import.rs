@@ -19,8 +19,9 @@ use jq_library::Library;
 use super::type_icon;
 use crate::assets::Icon;
 use crate::errors::error_text;
+use crate::format::joined;
 use crate::i18n::t;
-use crate::library::{Values, localized, param_values, preset_title};
+use crate::library::{Values, facts, localized, param_values, preset_title};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
@@ -210,24 +211,10 @@ impl LibraryImportDialog {
     /// The library's head and its presets by category.
     fn contents(inspection: &Inspection) -> Vec<AnyElement> {
         let library = &inspection.library;
-        let meta = [
-            (!library.author.is_empty()).then(|| t!("library.by", author = library.author.as_str())),
-            Some(t!("library.revision", revision = library.revision)),
-            Some(t!("library.preset_count", count = library.presets.len())),
-            (!library.curves.is_empty()).then(|| t!("library.curve_count", count = library.curves.len())),
-            (!library.devices.is_empty()).then(|| {
-                library
-                    .devices
-                    .iter()
-                    .map(|device| format!("{} :{}", localized(&device.name), device.port))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            }),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let mut meta = facts(&library.author, library.revision, library.presets.len(), library.curves.len());
+        let devices = library.devices.iter();
+        let devices = devices.map(|device| format!("{} :{}", localized(&device.name), device.port));
+        meta.push(devices.collect::<Vec<_>>().join(", "));
         let description = localized(&library.description);
         let (comparison, older) = match inspection.comparison {
             Comparison::New => (t!("library.compare.new"), false),
@@ -268,7 +255,7 @@ impl LibraryImportDialog {
                                     .child(localized(&library.name))
                                     .test_support(),
                             )
-                            .child(hint(meta)),
+                            .child(hint(joined(meta))),
                     ),
             )
             .when(!description.is_empty(), |this| {

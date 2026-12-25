@@ -11,14 +11,14 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscr
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
 use super::tabs::{
-    SELECT_WIDTH, draft_checkbox, draft_select, live_input, show_live, status_bar, with_hints,
+    SELECT_WIDTH, draft_checkbox, draft_select, live_input, short_field, show_live, status_bar, with_hints,
 };
 use crate::audio_setup::positive_or_none;
 use crate::errors::detail_text;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, space, text};
 use crate::widgets::{
-    Choice, Status, address_only, hint, kbd, link, show_placeholder, stepping, text_input, with_missing,
+    Choice, Status, address_only, hint, kbd, link, show_placeholder, text_input, with_missing,
 };
 
 /// The addresses OSC takes (`jq_core::osc::incoming`; the README says what each does), shown as they are typed, with
@@ -225,19 +225,6 @@ fn port_choices(ports: &[String], none: String, current: Option<&String>) -> Vec
     with_missing(choices, current.filter(|port| !port.is_empty()), label)
 }
 
-/// A short number field over `min..=max`.
-fn short_field(input: &Entity<InputState>, label: String, (min, max): (u32, u32)) -> AnyElement {
-    div()
-        .w(space(24.0))
-        .child(stepping(
-            input,
-            min,
-            Some(max),
-            text_input(input, false).aria_label(SharedString::from(label)),
-        ))
-        .into_any_element()
-}
-
 /// A text in `stop_soft`.
 fn failed(text_: String) -> AnyElement {
     div().text_color(rgb(color::STOP_SOFT)).child(text_).into_any_element()
@@ -324,7 +311,7 @@ pub fn midi_tab(
         show_placeholder(input, t!("common.off"), window, cx);
         show_live(input, number_text(draft.msc_device), window, cx);
         with_hints(
-            short_field(input, t!("midi_tab.msc_id"), (0, 126)),
+            short_field(input, t!("midi_tab.msc_id"), 0, Some(126)).into_any_element(),
             [hint(t!("midi_tab.msc_hint")).into_any_element()],
         )
     });
@@ -378,13 +365,13 @@ pub fn osc_tab(
         let input = &this.fields.ports.osc_listen;
         show_placeholder(input, t!("common.off"), window, cx);
         show_live(input, number_text(draft.osc_listen), window, cx);
-        short_field(input, t!("osc_tab.port_label"), (1, 65535))
+        short_field(input, t!("osc_tab.port_label"), 1, Some(65535)).into_any_element()
     });
     panel.row(t!("osc_tab.text_port"), t!("osc_tab.text_port_keywords"), || {
         let input = &this.fields.ports.osc_text_listen;
         show_placeholder(input, t!("common.off"), window, cx);
         show_live(input, number_text(draft.osc_text_listen), window, cx);
-        short_field(input, t!("osc_tab.text_port_label"), (1, 65535))
+        short_field(input, t!("osc_tab.text_port_label"), 1, Some(65535)).into_any_element()
     });
     panel.row(t!("osc_tab.senders"), t!("osc_tab.senders_keywords"), || {
         let check = draft_checkbox(
