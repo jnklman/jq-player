@@ -389,8 +389,8 @@ fn kept_json(kept: &Kept) -> Value {
     })
 }
 
-/// Checks stored data: drops unknown or repeated panels, repairs sizes and adds known panels that are neither
-/// placed nor hidden (e.g. new ones).
+/// Checks stored data: drops unknown or repeated panels, repairs sizes and hides panels it does not have (new ones), so
+/// the layout keeps its shape.
 fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
     let mut seen = Vec::new();
     let Some(root) = data.and_then(|data| check(data.get("root")?, &mut seen)).and_then(tidy) else {
@@ -412,15 +412,9 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
             windows.push(window);
         }
     }
-    let mut root = root;
     for id in PanelId::ALL {
         if !seen.contains(&id) && !hidden.contains(&id) && !windows.iter().any(|window| window.panel == id) {
-            // A layout stored before there was a soundboard, a mixer or a command line keeps its shape.
-            if matches!(id, PanelId::Soundboard | PanelId::Mixer | PanelId::Commands) {
-                hidden.push(id);
-            } else {
-                root = added(root, id);
-            }
+            hidden.push(id);
         }
     }
     let there = root.panels();
@@ -794,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_and_repeated_panels_are_dropped_and_missing_ones_added() {
+    fn unknown_and_repeated_panels_are_dropped_and_missing_ones_hidden() {
         let stored = json!({ "edit": {
             "root": { "type": "split", "direction": "horizontal", "sizes": [1, 1, 2], "children": [
                 { "type": "panel", "panel": "cues" }, { "type": "panel", "panel": "gone" },
@@ -809,22 +803,19 @@ mod tests {
                 PanelId::Active,
                 PanelId::Inspector,
                 PanelId::Playhead,
-                // Hidden where the stored layout does not know it yet.
+                // Those the stored layout does not have.
+                PanelId::Stopwatches,
                 PanelId::Soundboard,
                 PanelId::Mixer,
                 PanelId::Commands,
             ]
         );
-        // The lone cue list plus the stopwatches, added at the right.
-        assert_eq!(
-            layout.root,
-            split(Direction::Horizontal, [(panel(PanelId::Cues), 70.0), (panel(PanelId::Stopwatches), 30.0)])
-        );
+        assert_eq!(layout.root, panel(PanelId::Cues), "the lone cue list");
     }
 
-    /// A layout stored before there was a mixer keeps its shape: the mixer is hidden, and switched on from the menu.
+    /// A layout stored before there was a panel keeps its shape: the panel is hidden, and switched on from the menu.
     #[test]
-    fn a_layout_from_before_the_mixer_keeps_its_shape() {
+    fn a_layout_without_a_new_panel_keeps_its_shape() {
         for mode in [Mode::Edit, Mode::Show] {
             let mut before = default_layout(mode);
             before.hidden.retain(|id| *id != PanelId::Mixer);
