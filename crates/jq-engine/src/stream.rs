@@ -199,19 +199,16 @@ impl StreamData {
         }
     }
 
-    /// Where the voices holding a slot play. (A mixer whose controller is
-    /// gone already may still report for a slot given back.)
-    pub fn positions(&self) -> impl Iterator<Item = usize> + '_ {
-        let owned = self.owners.iter().map(|o| o.load(Ordering::Acquire) != 0);
-        owned
-            .zip(&self.positions)
-            .filter(|(owned, _)| *owned)
-            .map(|(_, p)| p.load(Ordering::Relaxed))
-            .filter(|&p| p != NO_POSITION)
+    /// The positions of [`Self::followed`] alone.
+    #[cfg(test)]
+    pub(crate) fn positions(&self) -> impl Iterator<Item = usize> {
+        self.followed().into_iter().map(|(position, _)| position)
     }
 
     /// Where the voices holding a slot play, each with its route if it has
-    /// one (then the position is a cue frame). Reader thread (allocates).
+    /// one (then the position is a cue frame). (A mixer whose controller is
+    /// gone already may still report for a slot given back.) Reader thread
+    /// (allocates).
     pub fn followed(&self) -> Vec<(usize, Option<Arc<Route>>)> {
         let routes = self.routes.lock().map(|r| r.clone()).unwrap_or_else(|_| std::array::from_fn(|_| None));
         let owned = self.owners.iter().map(|o| o.load(Ordering::Acquire) != 0);

@@ -5,7 +5,7 @@ use jq_show::{MidiMessage, MscCommand};
 use crate::i18n::t;
 use crate::widgets::Choice;
 
-/// The kind of a [`MidiMessage`] (`MidiMessage['kind']`).
+/// The kind of a [`MidiMessage`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MidiKind {
     ProgramChange,

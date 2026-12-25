@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::direct::Stream;
-use super::{ProgramInfo, is_same};
+use super::{ProgramInfo, in_order, is_same};
 use crate::AudioError;
 
 /// Processes that only play for the program that has started them and say nothing about it: the one that shows web pages
@@ -123,8 +123,6 @@ impl Processes {
             });
             entry.playing |= session.playing;
         }
-        let mut programs: Vec<_> = programs.into_values().collect();
-        programs.sort_by_cached_key(|program| (!program.playing, program.title.to_lowercase()));
-        programs
+        in_order(programs.into_values().collect())
     }
 }

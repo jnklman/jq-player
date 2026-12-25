@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::direct::{DirectSound, ProgramOutput, Stream, direct_sound};
-use super::{OWN_NODES, ProgramInfo, is_same};
+use super::{OWN_NODES, ProgramInfo, in_order, is_same};
 use crate::AudioError;
 
 /// Properties of an object, as PipeWire has them.
@@ -314,9 +314,7 @@ impl Graph {
             });
             entry.playing |= node.running;
         }
-        let mut programs: Vec<_> = programs.into_values().collect();
-        programs.sort_by_cached_key(|program| (!program.playing, program.title.to_lowercase()));
-        programs
+        in_order(programs.into_values().collect())
     }
 
     /// The ports of a node for the left and the right side: front left and right where it has them, whatever other

@@ -3,9 +3,13 @@
 //! send through an output port.
 
 use jq_i18n::Detail;
-use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use midir::{Ignore, InitError, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
 const CLIENT_NAME: &str = "jQ Player";
+
+fn unavailable(e: InitError) -> Detail {
+    Detail::MidiUnavailable { error: e.to_string() }
+}
 
 /// An open input port; dropping it closes the port.
 pub struct MidiIn {
@@ -16,8 +20,7 @@ pub struct MidiIn {
 impl MidiIn {
     /// Opens the input port `wanted` (see `find_port`); every message is passed to `on_message`.
     pub fn connect(wanted: &str, mut on_message: impl FnMut(&[u8]) + Send + 'static) -> Result<Self, Detail> {
-        let mut input =
-            MidiInput::new(CLIENT_NAME).map_err(|e| Detail::MidiUnavailable { error: e.to_string() })?;
+        let mut input = MidiInput::new(CLIENT_NAME).map_err(unavailable)?;
         // Clock and active sensing would only wake the show thread; SysEx
         // carries MIDI Show Control.
         input.ignore(Ignore::TimeAndActiveSense);
@@ -44,8 +47,7 @@ pub struct MidiOut {
 impl MidiOut {
     /// Opens the output port `wanted` (see `find_port`).
     pub fn connect(wanted: &str) -> Result<Self, Detail> {
-        let output =
-            MidiOutput::new(CLIENT_NAME).map_err(|e| Detail::MidiUnavailable { error: e.to_string() })?;
+        let output = MidiOutput::new(CLIENT_NAME).map_err(unavailable)?;
         let ports = output.ports().into_iter().filter_map(|p| Some((output.port_name(&p).ok()?, p)));
         let (name, port) =
             find_port(ports, wanted).ok_or_else(|| Detail::MidiNoOutput { name: wanted.to_owned() })?;
@@ -85,14 +87,13 @@ fn find_port<P>(ports: impl Iterator<Item = (String, P)>, wanted: &str) -> Optio
 
 /// Names of all MIDI output ports.
 pub fn output_ports() -> Result<Vec<String>, Detail> {
-    let output =
-        MidiOutput::new(CLIENT_NAME).map_err(|e| Detail::MidiUnavailable { error: e.to_string() })?;
+    let output = MidiOutput::new(CLIENT_NAME).map_err(unavailable)?;
     Ok(output.ports().iter().filter_map(|p| output.port_name(p).ok()).collect())
 }
 
 /// Names of all MIDI input ports.
 pub fn input_ports() -> Result<Vec<String>, Detail> {
-    let input = MidiInput::new(CLIENT_NAME).map_err(|e| Detail::MidiUnavailable { error: e.to_string() })?;
+    let input = MidiInput::new(CLIENT_NAME).map_err(unavailable)?;
     Ok(input.ports().iter().filter_map(|p| input.port_name(p).ok()).collect())
 }
 

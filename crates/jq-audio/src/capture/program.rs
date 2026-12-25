@@ -63,6 +63,13 @@ pub struct ProgramInfo {
     pub playing: bool,
 }
 
+/// As they are listed: those that play first, then by title.
+#[cfg(any(windows, target_os = "linux", test))]
+fn in_order(mut programs: Vec<ProgramInfo>) -> Vec<ProgramInfo> {
+    programs.sort_by_cached_key(|program| (!program.playing, program.title.to_lowercase()));
+    programs
+}
+
 /// The programs that have an audio stream open, those that play first; `None` if programs cannot be captured on this
 /// system. Slow, so not for the show thread.
 pub fn list_programs() -> Result<Option<Vec<ProgramInfo>>, AudioError> {
