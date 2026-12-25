@@ -17,25 +17,26 @@ different in the app, not how the code changed). The Release workflow turns
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
   compressor, reverb, delay and limiter. They are added singly or as a ready-made chain (telephone, large church,
   echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
-  whose points are pulled; compressor and limiter show how much they take away. A reverb or an echo rings on after the
-  end of the cue; a stop cuts it. Chains can be copied from cue to cue, and several cues with the same effects are edited
-  together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
-- Chains of effects of your own: "Store as preset…" in the menu of the tab "Effects" keeps one in a cue library, from
-  where "+ Effect" adds it to any cue or bus, in any show. The library's "Edit …" renames and removes them, and they are
-  exported and installed with it.
-- The running cues show what rings on after its cue is over, in purple, with buttons to fade, pause and stop it.
+  whose points are pulled; compressor and limiter show how much they take away. Chains can be copied from cue to cue, and
+  several cues with the same effects are edited together. "FX" marks such cues in the cue list and on the soundboard,
+  struck through while all their effects are off.
+- A reverb or an echo rings on after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
+  with buttons to fade, pause and stop it.
 - Busses have effects of their own, on everything that goes to them, such as one reverb for several cues: "FX" on the
-  strip in the mixer opens the bus in the inspector, with its name and its chain. Below it the strip lists the effects,
+  strip in the mixer opens the bus in the inspector, with its name and its chain. The strip lists the effects,
   each with a switch: in edit mode it is saved in the show, in show mode it only changes what is heard now, until "Reset
   all". The lists fold away. Previews play without the effects of busses.
 - Effect cues fade effects of running cues, or of a bus, to other values and blend them in or out, over a time and with a
   curve: the rain moves behind a window, the hall grows larger. They change nothing that is saved.
+- Chains of effects of your own: "Store as preset…" in the menu of the tab "Effects" keeps one in a cue library, from
+  where "+ Effect" adds it to any cue or bus, in any show. The library's "Edit …" renames and removes them, and they are
+  exported and installed with it.
+- Commands for effects: `cue 7 set reverb mix 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`,
+  `cue 7 add effects telephone` (or a chain of your own by its name), and for effect cues `insert effects`,
+  `cue 8 set reverb mix 40` and `set targets bus-effects "Main"`. Several properties of a bus can be joined with `and`.
 - OSC addresses for effects: `/cue/{no}/reverb 0`, `/cue/{no}/reverb/mix 40 3`, `/bus/{name}/eq/toggle` and so on switch
   effects of running cues and of busses and move their values, only as they play now. In show mode the effects of a bus
-  can only be switched.
-- Commands for effects: `cue 7 set reverb mix 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`,
-  `cue 7 add effects telephone` (also a chain of your own by its name), and for effect cues `insert effects`,
-  `cue 8 set reverb mix 40` and `targets bus-effects "Main"`. Several properties of a bus can now be joined with `and`.
+  can only be switched, by command and OSC alike.
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking
   like a sound cue, until they are stopped or for a set time. The inspector shows the input's state and level, and a
   running cue whose input has no signal says so in red. Until it is stopped it is tinted purple with a full bar, like a

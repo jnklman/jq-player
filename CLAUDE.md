@@ -245,7 +245,7 @@
   a bus itself, `Targets::Bus` the cues on it), which leaves targets without the effect alone. `Equalizer::response_db` is the
   curve to draw, held against the engine's filters by a test in jq-core. A bus's chain is edited by `EditOp::SetBusEffects`, one
   switch by `SetBusEffectOff`. The ready-made chains (`EFFECT_PRESETS`) are data with a key; a library's (`Library.chains`) have
-  no ids and are taken as a copy (`ChainPreset::copy`) without a note of where it came from.
+  no ids and are taken as a copy (`ChainPreset::copy`) without a note of where it came from (`Libraries::chains`, `save_chain`).
 - **Effects while the show runs** (`crates/jq-core/src/runner/effects.rs`): a cue is over when what it plays is
   (`Event::SourceEnded`, or `Finished` without one before it; `Runner::end_source` is the one place for what comes then), whether
   or not its effects still ring. Its voice then moves from `Runner::active` to `tails`: whatever asks what runs, waits or takes
@@ -271,6 +271,12 @@
   (`BusBody::write`). `Store::bus` is the bus in the inspector (`inspect_bus`): in edit mode there is no selection then, in show
   mode the list keeps its own; whatever selects something takes it away. The effect cue lists its targets' effects
   (`effect_fades.rs`). A reduction is a `ReductionMeter`, never a level meter.
+- **Effects by name** (commands, OSC): how an effect and its parts are called and in which unit they are typed is
+  `crates/jq-core/src/effects/typed.rs` (`EffectPart`) alone; a new value gets its name there. By hand they are moved by
+  `Control::CueEffect` and `BusEffect`, as an effect cue would, and taken back by the same resets. A value of a bus's effect is
+  not moved in show mode: whoever takes in a `Control` from outside asks `Control::is_for_editing`. In commands a part is
+  `Field::Effect` and the whole chain `Field::Effects` (`setting/effects.rs`), of cues and busses alike; `Edit::Bus` carries a
+  bus's level and effects as one undo step.
 - **Live inputs** (`crates/jq-engine/src/input.rs`): 32 input slots, each fed by a capture thread through `input_queue` (its
   `InputWriter` may be used in a device's callback; the `InputReader` goes to `Controller::connect_input` and comes back
   in `Event::InputClosed`). A connected slot reads one block per `BLOCK_FRAMES` whether or not a voice uses it, and all
@@ -369,8 +375,8 @@
   it; the flag and arming have verbs of their own (`flag`, `armed`) and are no properties of `set`. Toggling several cues makes them
   alike everywhere (keys, menus, OSC, commands): off if all are on, otherwise on. One line is one
   undo step, all or nothing. A cue's settings are `Field`s in `setting.rs`: `access` in `setting/access.rs` is the one
-  reader and writer of each (`bus` is two things: where a cue sounds, and what a volume cue fades; `Takers` decides
-  between them in one line); a new setting of a cue gets a `Field`, a row in `FIELDS` and a name
+  reader and writer of each (`bus` and effects are two things: what a cue has, and what a volume or effect cue
+  fades; `Takers` decides between them in one line); a new setting of a cue gets a `Field`, a row in `FIELDS` and a name
   `command.field.{name}`, a new kind of value its spelling in `value.rs`. `Command::check` says what a line does at the moment; the panel shows
   it, the show thread (`Session::command`) checks again and does it. What a wrong line was probably meant to be is
   `fix.rs`: only lines that parse, and only offered, never done. Its words are not translated, its problems are typed

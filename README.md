@@ -41,8 +41,11 @@ in English and German.
 - **Mixer** panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
   show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level. The effects
   of each bus are listed below it and switched there in the same way.
-- **Effects** on cues and on busses: equalizer, compressor, reverb, delay and limiter, up to eight in a chain. A reverb or
-  an echo rings on after the end of its cue; the running cues show it until it is over.
+- **Effects** on sound, live and playlist cues and on busses: equalizer (drawn as a curve), compressor, reverb, delay and
+  limiter, up to eight in a chain, added singly or as a ready-made chain (telephone, large church, …). They are set in the
+  inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. A reverb or an echo rings on
+  after the end of its cue, and the running cues show it until it is over; stopping the cue cuts it, while what is on a
+  bus rings on until STOP ALL. Effect cues move values over a time, commands and OSC do it by hand.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
   layouts for edit and show mode.
 - Keep-alive (no sleep or screen saver while a show is open), focus warning, autosave with crash
@@ -82,6 +85,8 @@ in English and German.
 - **Fade curves:** every fade has a curve editor: even on the fader, in dB or in amplitude, linear, S-curve, ease in, ease
   out, or drawn by hand with points and handles. Curves can be stored as presets in your own libraries; a cue keeps the
   curve itself and offers an update when its preset has changed.
+- **Chains of effects** are stored in your own libraries as well ("Store as preset…" in the inspector's tab "Effects") and
+  added to any cue or bus from "+ Effect". A cue holds a copy, which later changes in the library leave alone.
 
 ### Cue types
 
