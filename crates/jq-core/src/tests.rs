@@ -24,6 +24,7 @@ mod playlist;
 mod preview;
 mod standby;
 mod stopping;
+mod taps;
 mod transport;
 
 const RATE: u32 = 1000;

@@ -212,7 +212,7 @@ impl Runner {
 
     /// The voice of a cue whose reductions are metered: the one that runs, or else what rings on (the latest), or else
     /// its preview.
-    fn metered_voice(&self, cue: CueId) -> Option<VoiceId> {
+    pub(super) fn metered_voice(&self, cue: CueId) -> Option<VoiceId> {
         let latest = |voices: &[Active]| voices.iter().rfind(|a| a.cue == cue).map(|a| a.voice);
         let preview = || self.preview.as_ref().filter(|p| p.cue == cue).and_then(|p| p.voice);
         latest(&self.active).or_else(|| latest(&self.tails)).or_else(preview)

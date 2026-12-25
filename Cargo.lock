@@ -4711,6 +4711,7 @@ dependencies = [
  "jq-show",
  "keepawake",
  "qrcode",
+ "realfft",
  "serde",
  "serde_json",
  "sha2",

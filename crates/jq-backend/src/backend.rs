@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use jq_core::command::{self, Command, Done};
 use jq_core::keys::ControlAction;
 use jq_core::{
-    Action, InputPatches, LevelMeter, LocalSettings, NewShowOptions, Notice, OutputMatrix, PeakCache,
-    SaveAsOptions, SelectionMode, Startup, State,
+    Action, InputPatches, LevelMeter, LocalSettings, MeterOf, NewShowOptions, Notice, OutputMatrix,
+    PeakCache, SaveAsOptions, SelectionMode, Startup, State,
 };
 use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, Vamp};
 
@@ -22,6 +22,7 @@ use jq_audio::ProgramInfo;
 use jq_core::error::{AppError, Error};
 
 use crate::channel::Backend;
+use crate::displays::{DisplayFeed, Displays};
 use crate::language::{self, LanguageInfo};
 use crate::library;
 use crate::new_show;
@@ -108,6 +109,8 @@ pub struct Services {
     pub hub: Hub,
     /// Opens the audio inputs of live cues.
     pub inputs: Arc<dyn InputOpener>,
+    /// Takes what the displays of effects show ([`Request::WatchEffects`]).
+    pub displays: DisplayFeed,
 }
 
 /// The machine's settings file in the app's config folder (`.` without one).
@@ -212,6 +215,9 @@ pub enum Request {
     ListInputs(Option<String>, Reply<InputDevices>),
     /// The programs whose sound an input can take, in the same way; `None` where the system cannot do that.
     ListPrograms(Reply<Option<Vec<ProgramInfo>>>),
+    /// Shows what goes through these effects ([`MeterOf::CueEffect`], [`MeterOf::BusEffect`]) and no others, until
+    /// another such request, also in another show and on another device ([`Services::displays`]).
+    WatchEffects(Vec<MeterOf>),
     SetSelectionMode(SelectionMode, Reply),
     RescanMedia(Reply),
     /// Which cues new level limits would change; changes nothing.
@@ -310,6 +316,8 @@ fn run<S: EventSink>(
     // stand for up to `IDLE_POLL`.
     let mut state_pending = false;
     let mut last_meters = Instant::now();
+    // The effects looked at, and what works out what they show.
+    let (mut watched, mut displays) = (Vec::new(), Displays::new(out.services.displays.clone()));
     let (mut media, mut autosave) = (Every::new(MEDIA_INTERVAL), Every::new(AUTOSAVE_INTERVAL));
     let mut internal_errors = Every::new(INTERNAL_ERROR_INTERVAL);
     // Requests waiting for a save to end, and since when.
@@ -343,6 +351,11 @@ fn run<S: EventSink>(
         };
         let now = Instant::now();
         for r in requests {
+            if let Request::WatchEffects(of) = r {
+                displays.watch(of.clone());
+                watched = of;
+                continue;
+            }
             // Those that may have to wait keep their order.
             let behind = may_wait(&r) && !waiting.is_empty();
             if behind || must_wait(session.as_ref(), &r, Duration::ZERO) {
@@ -369,7 +382,9 @@ fn run<S: EventSink>(
             state_pending = false;
             if let Some(s) = session.as_mut() {
                 let now = Instant::now();
+                s.runner.watch_effects(&watched);
                 s.runner.tick(now);
+                s.runner.take_taps().into_iter().for_each(|tap| displays.tap(tap));
                 view_changed |= s.input_tick(now, &mut notices);
                 let since = now.saturating_duration_since(last_meters);
                 if s.runner.has_meters() && since >= s.runner.report_interval() {
@@ -749,6 +764,8 @@ fn handle<S: EventSink>(
                 Ok(())
             });
         }
+        // (Taken before, in `run`: it concerns no show.)
+        Request::WatchEffects(_) => {}
     }
 }
 
@@ -903,6 +920,7 @@ fn emit_state<S: EventSink>(out: &Out<S>, session: &Session, state: &RuntimeStat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::displays::EffectDisplay;
     use crate::remote::{self, Registry};
     use crate::testing::tempdir;
 
@@ -937,6 +955,7 @@ mod tests {
         shows: Receiver<ShowEvent>,
         states: Receiver<RuntimeState>,
         meters: Receiver<(Instant, Vec<LevelMeter>)>,
+        displays: Receiver<Vec<EffectDisplay>>,
         hub: Hub,
         writer: Writer,
         recent: Arc<RecentShows>,
@@ -951,6 +970,21 @@ mod tests {
                 Box::new(NewShowOptions { dir: Some(self.dir.clone()), ..NewShowOptions::default() });
             self.backend.send(Request::New { name: name.into(), options, reply }).unwrap();
             answer
+        }
+
+        /// A show with one sound cue of half a second, open. Of `sample` 1 is −90 dB: nobody hears the test on this
+        /// machine's device.
+        fn with_sound(&self, sample: impl Fn(usize) -> i16) -> Cue {
+            self.with_waits(0);
+            let frames = remote::render::RATE as usize / 2;
+            let mut wav = remote::render::wav_header(frames).to_vec();
+            (0..frames).for_each(|i| wav.extend([sample(i).to_le_bytes(); 2].as_flattened()));
+            let file = self.dir.join("quiet.wav");
+            std::fs::write(&file, wav).unwrap();
+            let import = crate::session::Import { copy_outside: false, ..Default::default() };
+            let add = EditOp::AddSounds { paths: vec![file], index: None, import, group: None };
+            self.backend.ask_blocking(|reply| Request::Edit(Box::new(add), reply), PATIENCE).unwrap();
+            self.shows.try_iter().last().unwrap().view.unwrap().show.cues[0].clone()
         }
 
         /// A show with `count` wait cues, open; their ids.
@@ -968,6 +1002,7 @@ mod tests {
     fn running(dir: &std::path::Path) -> Running {
         let (writer, writes) = Writer::spawn();
         let recent = Arc::new(RecentShows::default());
+        let (displays_tx, displays) = mpsc::channel();
         let services = Services {
             settings_file: dir.join("settings.json"),
             peaks: Arc::new(PeakCache::disabled()),
@@ -976,6 +1011,7 @@ mod tests {
             recent: recent.clone(),
             hub: Hub::default(),
             inputs: Arc::new(crate::session::FakeInputs::default()),
+            displays: Arc::new(move |shown| drop(displays_tx.send(shown))),
         };
         let hub = services.hub.clone();
         let ((shows_tx, shows), (states_tx, states)) = (mpsc::channel(), mpsc::channel());
@@ -988,7 +1024,7 @@ mod tests {
             Remote::new(shared, Arc::new(|_| {}))
         });
         let (backend, dir) = (Backend::new(tx), dir.to_owned());
-        Running { backend, shows, states, meters, hub, writer, recent, dir }
+        Running { backend, shows, states, meters, displays, hub, writer, recent, dir }
     }
 
     /// The playhead moved by the operator is in the next state at once, not at the next state interval, so a held
@@ -1099,17 +1135,7 @@ mod tests {
     fn meters_are_sent_in_their_time_and_come_to_rest() {
         let dir = tempdir("meters");
         let running = running(&dir);
-        running.with_waits(0);
-        // −90 dB: nobody hears the test on this machine's device.
-        let frames = remote::render::RATE as usize / 2;
-        let mut wav = remote::render::wav_header(frames).to_vec();
-        (0..frames * 2).for_each(|_| wav.extend_from_slice(&1i16.to_le_bytes()));
-        let file = dir.join("quiet.wav");
-        std::fs::write(&file, wav).unwrap();
-        let import = crate::session::Import { copy_outside: false, ..Default::default() };
-        let add = EditOp::AddSounds { paths: vec![file], index: None, import, group: None };
-        running.backend.ask_blocking(|reply| Request::Edit(Box::new(add), reply), PATIENCE).unwrap();
-        let cue = running.shows.try_iter().last().unwrap().view.unwrap().show.cues[0].id;
+        let cue = running.with_sound(|_| 1).id;
         let play = || running.backend.send(Request::Action(Action::StartCue(cue))).unwrap();
         let next = || {
             let (at, meters) = running.meters.recv_timeout(PATIENCE).unwrap();
@@ -1132,6 +1158,33 @@ mod tests {
         running.backend.ask_blocking(Request::CloseShow, PATIENCE).unwrap();
         let last = running.meters.try_iter().last().unwrap().1;
         assert_eq!((last[0].left, last[0].right), (0.0, 0.0));
+        drop(running);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What goes through an effect is shown while somebody looks at it and it is heard; with the show closed it falls.
+    #[test]
+    fn what_goes_through_a_watched_effect_is_shown() {
+        let dir = tempdir("displays");
+        let running = running(&dir);
+        let mut cue = running.with_sound(|i| if i / 24 % 2 == 0 { 1 } else { -1 });
+        let eq = jq_show::Effect::new(jq_show::EffectKind::new(jq_show::EffectType::Eq, false));
+        let of = MeterOf::CueEffect(cue.id, eq.id);
+        *cue.kind.effects_mut().unwrap() = vec![eq];
+        let id = cue.id;
+        let update = Box::new(EditOp::UpdateCue { cue: Box::new(cue) });
+        running.backend.ask_blocking(|reply| Request::Edit(update, reply), PATIENCE).unwrap();
+        let play = || running.backend.send(Request::Action(Action::StartCue(id))).unwrap();
+        play();
+        assert!(running.displays.recv_timeout(Duration::from_millis(300)).is_err(), "nobody looks");
+
+        running.backend.send(Request::WatchEffects(vec![of.clone()])).unwrap();
+        play();
+        let shown = running.displays.recv_timeout(PATIENCE).unwrap();
+        assert!(shown.len() == 1 && shown[0].of == of && shown[0].shown.is_some(), "{shown:?}");
+        running.backend.ask_blocking(Request::CloseShow, PATIENCE).unwrap();
+        while running.displays.recv_timeout(PATIENCE).unwrap()[0].shown.is_some() {}
+        assert!(running.displays.recv_timeout(Duration::from_millis(300)).is_err(), "and that is all");
         drop(running);
         let _ = std::fs::remove_dir_all(dir);
     }

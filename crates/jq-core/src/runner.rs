@@ -41,6 +41,7 @@ mod preview;
 mod standby;
 mod start;
 mod state;
+mod taps;
 mod targets;
 
 pub use action::{Action, Control, EffectTo, press_of};
@@ -58,6 +59,8 @@ pub use state::{
     TailState, WaitingState,
 };
 use state::{carried_on, reported_at};
+pub use taps::EffectTap;
+use taps::Taps;
 use targets::JUMP_CROSSFADE;
 
 /// Longest time a show value is taken as (about 115 days): anything longer
@@ -165,6 +168,8 @@ pub struct Runner {
     last_effect_move: u64,
     /// The cues whose compressors and limiters take something away, or did, each with the voice that is metered.
     reduced: Vec<(CueId, VoiceId)>,
+    /// The effects somebody looks at.
+    taps: Taps,
     timers: Vec<Timer>,
     fading: Vec<Fading>,
     notices: Vec<Notice>,
@@ -276,6 +281,7 @@ impl Runner {
             effects_behind: false,
             last_effect_move: 0,
             reduced: Vec::new(),
+            taps: Taps::default(),
             timers: Vec::new(),
             fading: Vec::new(),
             notices: Vec::new(),
@@ -1269,6 +1275,9 @@ impl Runner {
         if !self.pending_moves.is_empty() {
             let active = &self.active;
             self.pending_moves.retain(|(v, _)| active.iter().any(|a| a.voice == *v));
+        }
+        if self.forward.is_none() {
+            self.sync_taps();
         }
     }
 

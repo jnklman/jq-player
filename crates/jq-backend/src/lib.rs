@@ -8,6 +8,7 @@
 pub mod backend;
 pub mod channel;
 pub mod clean_media;
+pub mod displays;
 mod jobs;
 mod keepalive;
 pub mod language;

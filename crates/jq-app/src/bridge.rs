@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use jq_backend::backend::{self, EventSink, RuntimeState, Services, ShowEvent};
 use jq_backend::channel::Backend;
+use jq_backend::displays::EffectDisplay;
 use jq_backend::language::{self, LanguageInfo};
 use jq_backend::library::{Libraries, LibrariesView};
 use jq_backend::recent::RecentShows;
@@ -46,15 +47,33 @@ pub struct Mailbox {
     /// The peaks for the meters, apart from the inbox: they wake only what draws the meters.
     meters: Mutex<Meters>,
     wake_meters: async_channel::Sender<()>,
+    /// The newest of each display of an effect, apart as well.
+    displays: Mutex<Vec<EffectDisplay>>,
+    wake_displays: async_channel::Sender<()>,
+}
+
+/// What tells that something is in a [`Mailbox`]: in the inbox, among the meters and among the displays.
+struct Woken {
+    inbox: async_channel::Receiver<()>,
+    meters: async_channel::Receiver<()>,
+    displays: async_channel::Receiver<()>,
 }
 
 impl Mailbox {
-    /// An empty mailbox with what tells that something is in it: in the inbox, and among the meters.
-    fn new() -> (Self, async_channel::Receiver<()>, async_channel::Receiver<()>) {
-        let (wake, woken) = async_channel::bounded(1);
-        let (wake_meters, meters_woken) = async_channel::bounded(1);
-        let mailbox = Self { inbox: Mutex::default(), wake, meters: Mutex::default(), wake_meters };
-        (mailbox, woken, meters_woken)
+    /// An empty one.
+    fn new() -> (Self, Woken) {
+        let (wake, inbox) = async_channel::bounded(1);
+        let (wake_meters, meters) = async_channel::bounded(1);
+        let (wake_displays, displays) = async_channel::bounded(1);
+        let mailbox = Self {
+            inbox: Mutex::default(),
+            wake,
+            meters: Mutex::default(),
+            wake_meters,
+            displays: Mutex::default(),
+            wake_displays,
+        };
+        (mailbox, Woken { inbox, meters, displays })
     }
 
     pub fn take(&self) -> Inbox {
@@ -79,6 +98,23 @@ impl Mailbox {
             let _ = self.wake_meters.try_send(());
         }
         taken
+    }
+
+    /// What came for the displays since the last call, the newest of each.
+    pub fn take_displays(&self) -> Vec<EffectDisplay> {
+        self.displays.lock().map(|mut displays| std::mem::take(&mut *displays)).unwrap_or_default()
+    }
+
+    fn put_displays(&self, new: Vec<EffectDisplay>) {
+        let Ok(mut displays) = self.displays.lock() else { return };
+        for display in new {
+            match displays.iter_mut().find(|known| known.of == display.of) {
+                Some(known) => *known = display,
+                None => displays.push(display),
+            }
+        }
+        drop(displays);
+        let _ = self.wake_displays.try_send(());
     }
 
     fn put_meters(&self, new: &[LevelMeter]) {
@@ -134,6 +170,8 @@ pub struct Started {
     pub wake: async_channel::Receiver<()>,
     /// Wakes for [`Mailbox::take_meters`].
     pub wake_meters: async_channel::Receiver<()>,
+    /// Wakes for [`Mailbox::take_displays`].
+    pub wake_displays: async_channel::Receiver<()>,
     /// The peak cache the show thread uses too (waveforms).
     pub peaks: Arc<PeakCache>,
     /// The web remote's devices.
@@ -176,7 +214,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         Arc::new(remote::Previews::new(cache.unwrap_or_else(std::env::temp_dir).join(remote::PREVIEWS_DIR)));
     let (writer, writes) = Writer::spawn();
     let hub = Hub::default();
-    let (mailbox, wake, wake_meters) = Mailbox::new();
+    let (mailbox, woken) = Mailbox::new();
     let mailbox = Arc::new(mailbox);
     // Before the show thread, whose sessions insert cues from them; changes go to the UI.
     let changed: jq_backend::library::OnChange = {
@@ -220,6 +258,10 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         recent: recent.clone(),
         hub,
         inputs: Arc::new(jq_backend::session::SystemInputs),
+        displays: {
+            let mailbox = mailbox.clone();
+            Arc::new(move |shown| mailbox.put_displays(shown))
+        },
     };
     let tx = backend::spawn(Sink(mailbox.clone()), services, writes, remote);
     let plan = startup::plan(&settings_file, &writer, &tx, cli).unwrap_or_else(|e| {
@@ -241,8 +283,9 @@ pub fn start(cli: Option<PathBuf>) -> Started {
     Started {
         backend: Backend::new(tx),
         mailbox,
-        wake,
-        wake_meters,
+        wake: woken.inbox,
+        wake_meters: woken.meters,
+        wake_displays: woken.displays,
         peaks,
         registry,
         writer,
@@ -301,7 +344,7 @@ mod tests {
     /// itself. Nothing of it touches the inbox.
     #[test]
     fn meters_are_merged_and_their_end_is_told_after_the_peak() {
-        let (mailbox, woken, meters_woken) = Mailbox::new();
+        let (mailbox, Woken { inbox: woken, meters: meters_woken, .. }) = Mailbox::new();
         let sink = Sink(Arc::new(mailbox));
         let meter = |left: f32, right: f32| LevelMeter {
             of: jq_core::MeterOf::Bus("main".into()),
@@ -322,6 +365,23 @@ mod tests {
         assert!(meters_woken.try_recv().is_err());
         assert_eq!(sink.0.take_meters(), []);
         assert!(woken.try_recv().is_err(), "the store is not woken");
+    }
+
+    /// Of a display only the newest counts, also if that is that nothing is heard any more.
+    #[test]
+    fn displays_the_program_has_not_taken_are_replaced() {
+        let (mailbox, woken) = Mailbox::new();
+        let of = |bus: &str| jq_core::MeterOf::Bus(bus.into());
+        let display = |bus: &str, level: Option<f32>| EffectDisplay {
+            of: of(bus),
+            shown: level.map(|level| jq_backend::displays::Shown::Level([level; 2])),
+        };
+        mailbox.put_displays(vec![display("one", Some(0.5)), display("two", Some(0.5))]);
+        mailbox.put_displays(vec![display("one", None)]);
+        assert!(woken.displays.try_recv().is_ok() && woken.displays.try_recv().is_err());
+        assert_eq!(mailbox.take_displays(), [display("one", None), display("two", Some(0.5))]);
+        assert_eq!(mailbox.take_displays(), []);
+        assert!(woken.inbox.try_recv().is_err() && woken.meters.try_recv().is_err());
     }
 
     #[test]

@@ -4,6 +4,8 @@
 //!
 //! The control thread makes a tap and frees it again: with the chain it ends in, or by [`crate::Event::TapClosed`].
 
+use std::sync::{Arc, Weak};
+
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::bus::Frame;
@@ -18,7 +20,21 @@ pub struct TapFrame {
     pub reduction_db: f32,
 }
 
-pub(crate) struct Tap(Producer<TapFrame>);
+pub(crate) struct Tap {
+    frames: Producer<TapFrame>,
+    /// For [`TapHandle`]; freed with the tap.
+    _open: Arc<()>,
+}
+
+/// Tells whether a tap is still somewhere in the engine.
+#[derive(Clone, Debug)]
+pub struct TapHandle(Weak<()>);
+
+impl TapHandle {
+    pub fn is_open(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
 
 impl std::fmt::Debug for Tap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -35,11 +51,16 @@ pub struct ClosedTap(#[expect(dead_code, reason = "it is only there to be droppe
 pub struct TapReader {
     frames: Consumer<TapFrame>,
     sample_rate: u32,
+    handle: TapHandle,
 }
 
 impl TapReader {
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    pub fn handle(&self) -> TapHandle {
+        self.handle.clone()
     }
 
     /// Gives what has come since the last call, oldest first, in one or two pieces.
@@ -62,13 +83,16 @@ impl TapReader {
 /// A tap with room for half a second.
 pub(crate) fn tap(sample_rate: u32) -> (Box<Tap>, TapReader) {
     let (writer, frames) = RingBuffer::new((sample_rate / 2).max(1) as usize);
-    (Box::new(Tap(writer)), TapReader { frames, sample_rate })
+    let open = Arc::new(());
+    let handle = TapHandle(Arc::downgrade(&open));
+    (Box::new(Tap { frames: writer, _open: open }), TapReader { frames, sample_rate, handle })
 }
 
 impl Tap {
     /// Lets `run` work on `frames` and notes them before and after; it gives what was taken away, in dB.
     pub(super) fn around(&mut self, frames: &mut [Frame], run: impl FnOnce(&mut [Frame]) -> f32) {
-        let chunk = if self.0.is_abandoned() { None } else { self.0.write_chunk(frames.len()).ok() };
+        let chunk =
+            if self.frames.is_abandoned() { None } else { self.frames.write_chunk(frames.len()).ok() };
         let Some(mut chunk) = chunk else {
             run(frames);
             return;
