@@ -16,7 +16,7 @@ use crate::channel::{Backend, REPLY_TIMEOUT};
 use jq_show::paths::real_path;
 
 /// A place ready for the show to go on in
-/// ([`Session::save_as`](crate::session::Session::save_as)).
+/// (`Session::save_as`).
 #[derive(Clone, Debug)]
 pub struct Prepared {
     /// The new show file, not written yet.
