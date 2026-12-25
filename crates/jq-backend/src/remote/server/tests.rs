@@ -75,6 +75,7 @@ fn limited(limits: Limits) -> Fixture {
                         end_fade: 0.0,
                         fade_in_curve: jq_engine::Curve::LINEAR,
                         end_fade_curve: jq_engine::Curve::LINEAR,
+                        effects: Vec::new(),
                     };
                     let _ = reply.send(Ok((sound, false)));
                 }

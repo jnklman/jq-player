@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jq_engine::{
-    AudioBuffer, Controller, Curve, END_BLEND, Event, LoopRegion, VoiceId, VoiceOut, VoiceParams, db_to_gain,
+    AudioBuffer, Controller, Curve, END_BLEND, EffectParams, EffectTarget, EngineError, Event, LoopRegion,
+    VoiceId, VoiceOut, VoiceParams, db_to_gain,
 };
 use jq_show::{CueId, CueKind, LiveCue, SILENCE_DB, SoundCue, Vamp};
 use serde::Serialize;
@@ -15,6 +16,7 @@ use super::start::LOOP_CROSSFADE;
 use super::state::{carried_on, reported_at};
 use super::targets::JUMP_CROSSFADE;
 use super::{MAX_SECS, Runner, frames_of, normalize_of, secs};
+use crate::effects;
 use crate::inputs::{self, InputEngine};
 use crate::loader::Hold;
 use crate::notice::{CueName, Notice};
@@ -49,6 +51,10 @@ pub(super) struct Preview {
     pub(super) frame_at: Option<Instant>,
     pub(super) rate: f32,
     pub(super) started: Option<Instant>,
+    /// Its effects as the engine was told.
+    pub(super) effects: Vec<EffectParams>,
+    /// What it plays is over: only the tail of its effects is heard.
+    over: bool,
 }
 
 impl Preview {
@@ -72,6 +78,8 @@ impl Preview {
             frame_at: None,
             rate: 1.0,
             started: None,
+            effects: Vec::new(),
+            over: false,
         }
     }
 }
@@ -137,6 +145,7 @@ impl Runner {
                 && p.draft == draft
                 && p.loop_point.is_none()
                 && p.voice.is_some()
+                && !p.over
         }) && let Some(sound) = self.previewed(p.cue, p.draft.as_deref())
             // Its fade-in is the cue's from its start on: moved across that, it starts anew.
             && p.fades_in == (sound.fade_in > 0.0 && frame >= self.frame_at(sound.start))
@@ -214,6 +223,7 @@ impl Runner {
             end_fade: if s.end_fade { s.fade_out.max(0.0) } else { 0.0 },
             fade_in_curve: self.curve(&s.curves.fade_in),
             end_fade_curve: self.curve(&s.curves.fade_out),
+            effects: effects::params(&s.effects),
         }
     }
 
@@ -294,7 +304,7 @@ impl Runner {
         match engine.play(params) {
             Ok(voice) => {
                 if let Some(p) = self.preview.as_mut() {
-                    (p.voice, p.end_frame) = (Some(voice), end);
+                    (p.voice, p.end_frame, p.effects) = (Some(voice), end, sound.effects);
                 }
                 self.tell_dry_preview(id, &live.input);
             }
@@ -368,7 +378,7 @@ impl Runner {
             Ok(voice) => {
                 if let Some(p) = self.preview.as_mut() {
                     (p.voice, p.start_frame, p.end_frame, p.frame) = (Some(voice), start, end, start);
-                    (p.stops_after, p.fades_in) = (stops_after, fades_in);
+                    (p.stops_after, p.fades_in, p.effects) = (stops_after, fades_in, sound.effects);
                 }
             }
             Err(e) => {
@@ -376,6 +386,20 @@ impl Runner {
                 self.preview = None;
             }
         }
+    }
+
+    /// Lets a playing preview of the show's cue have the effects that has now. (One of a draft starts anew with it.)
+    pub(super) fn sync_preview_effects(&mut self) -> Result<(), EngineError> {
+        let Some(p) = self.preview.as_mut().filter(|p| p.draft.is_none()) else { return Ok(()) };
+        let (Some(voice), Some(wanted)) = (p.voice, effects::chain_of(&self.show, p.cue)) else {
+            return Ok(());
+        };
+        if wanted != p.effects {
+            let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
+            engine.set_effects(EffectTarget::Voice(voice), &wanted)?;
+            p.effects = wanted;
+        }
+        Ok(())
     }
 
     /// Moves a playing preview to the level of the preview output; one still
@@ -395,6 +419,7 @@ impl Runner {
         let Some(p) = self.preview.as_mut() else { return };
         match *event {
             Event::Started(id) if Some(id) == p.voice => p.started = Some(now),
+            Event::SourceEnded(id) if Some(id) == p.voice => p.over = true,
             Event::Position { id, frame, rate, .. } if Some(id) == p.voice => {
                 let per_sec = sample_rate * (rate as f64).max(0.01);
                 let expected = p.frame as f64 + carried_on(p.frame_at, now) * per_sec;
@@ -440,8 +465,8 @@ pub enum NoPreview {
 
 /// How a sound cue is heard in a preview: as in the show (its part of the
 /// file, level with normalization and the show's limits, balance, speed and
-/// pitch, its fade-in and end fade), without ducking, loops or the effect of
-/// other cues. The host's preview plays it, and a remote device's (rendered
+/// pitch, its fade-in and end fade, its effects and their tail), without ducking, loops, the effects of its busses or
+/// what other cues do to it. The host's preview plays it, and a remote device's (rendered
 /// offline, `crates/jq-backend/src/remote/render.rs`), so both sound the same.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewSound {
@@ -462,6 +487,8 @@ pub struct PreviewSound {
     pub end_fade: f64,
     pub fade_in_curve: Curve,
     pub end_fade_curve: Curve,
+    /// Its chain of effects.
+    pub effects: Vec<EffectParams>,
 }
 
 /// Seconds apart that still count as the same place in a preview: a position
@@ -475,6 +502,11 @@ impl PreviewSound {
             Some(s) => parts::cue_buffer(s, file),
             None => file,
         }
+    }
+
+    /// About how many seconds its effects ring on after its end, until they are 60 dB quieter.
+    pub fn tail(&self) -> f64 {
+        effects::tail(&self.effects)
     }
 
     /// Whether a voice from frame `start` of a buffer at `rate` frames a
@@ -522,6 +554,7 @@ impl PreviewSound {
             params.end_fade_frames = frames(secs(self.end_fade));
         }
         (params.rate, params.pitch) = (self.rate, self.pitch);
+        params.effects = self.effects.clone();
         params
     }
 }

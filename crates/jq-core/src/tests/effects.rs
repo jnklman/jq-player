@@ -542,3 +542,49 @@ fn a_load_keeps_to_the_reverbs_there_may_be() {
     assert_eq!(rig.active().len(), 3);
     assert_eq!(dry(&mut rig), ["2", "3"]);
 }
+
+#[test]
+fn a_preview_plays_the_effects_of_its_cue_and_their_tail() {
+    let mut rig = Rig::new(vec![echoing(sound("1", "len300.wav"))]);
+    // Those of busses are not part of it.
+    let mut show = rig.runner.show().clone();
+    let band = EqBand { shape: BandShape::LowCut, freq: 200.0, ..EqBand::default() };
+    show.busses[0].effects = vec![Effect::new(EffectKind::Eq(Equalizer { bands: vec![band] }))];
+    rig.runner.set_show(show);
+    preview_on_main_pair(&mut rig);
+    let id = id_of(&rig, "1");
+    let previews = |rig: &Rig| rig.runner.state(rig.now()).preview.is_some();
+    rig.act(Action::Preview(id));
+    wait_preview_playing(&mut rig);
+    rig.run(200);
+    assert!(peak(&mut rig, 50) > 0.6);
+    rig.run(150);
+    assert!(previews(&rig) && peak(&mut rig, 100) > 0.1, "it rings on");
+    assert!(ringing(&rig).is_empty() && rig.runner.is_idle());
+    // Edits are heard, down to none.
+    chain(&mut rig, "1", |effects| effects[0].off = true);
+    rig.run(300);
+    assert!(!previews(&rig));
+    assert_eq!(peak(&mut rig, 50), 0.0);
+    chain(&mut rig, "1", |effects| effects[0].off = false);
+
+    rig.act(Action::Preview(id));
+    wait_preview_playing(&mut rig);
+    rig.run(6000);
+    assert!(!previews(&rig), "it ends with the tail");
+
+    // From a place: moved there while it plays, begun anew once only the tail is left.
+    rig.runner.preview_at(id, 0.1, None);
+    wait_preview_playing(&mut rig);
+    rig.run(300);
+    assert!(previews(&rig));
+    rig.runner.preview_at(id, 0.0, None);
+    wait_preview_playing(&mut rig);
+    rig.run(100);
+    let state = rig.runner.state(rig.now()).preview.unwrap();
+    assert!((0.05..0.2).contains(&state.position), "{state:?}");
+    rig.act(Action::StopPreview);
+    rig.run(50);
+    assert_eq!(peak(&mut rig, 50), 0.0);
+    assert!(rig.runner.preview_sound(id).unwrap().tail() > 3.0);
+}

@@ -1,10 +1,10 @@
 //! Previews for remote devices: a sound cue rendered offline by the app's
 //! own engine, as the host's preview plays it ([`PreviewSound`]: part,
-//! parts, level, balance, speed and pitch, fade-in and end fade), into a
+//! parts, level, balance, speed and pitch, fade-in, end fade and effects), into a
 //! 16-bit stereo WAV the device's browser plays with a plain `<audio>` element.
 //!
 //! The length is known before the first sample (the part of the cue, in
-//! cue time, at the cue's rate), so the WAV is served while it is rendered; a request
+//! cue time, at the cue's rate, and about as long as its effects ring on), so the WAV is served while it is rendered; a request
 //! for a part not rendered yet waits for it; the device hears how far it got
 //! ([`Report`]). A cue with parts plays its file arranged by them
 //! ([`PreviewSound::buffer`]): everything here counts in cue frames, and a
@@ -40,6 +40,10 @@ use jq_core::error::{AppError, Error};
 pub const RATE: u32 = 48_000;
 /// Longest preview, seconds of output; a longer cue is cut there.
 pub const MAX_SECS: f64 = 20.0 * 60.0;
+/// Longest the effects of a cue are heard after its end, in seconds; a longer tail is faded out there.
+const MAX_TAIL: f64 = 15.0;
+/// The fade at the end of a tail, seconds.
+const TAIL_FADE: f64 = 0.3;
 /// While cues run, renders at most this much faster than real time: well
 /// ahead of the device's playback, and gentle on the CPU the show needs.
 const PACE: f64 = 4.0;
@@ -278,8 +282,7 @@ impl Previews {
         let buffer = sound.buffer(Arc::new(jq_media::load(&sound.path, RATE).map_err(|e| e.detail())?));
         let part = part(&sound, buffer.frames());
         let reports = self.reports_of(client);
-        let render =
-            Arc::new(Render::new(client, output_frames(&part, sound.rate), &self.dir, reports.clone())?);
+        let render = Arc::new(Render::new(client, length(&sound, &part), &self.dir, reports.clone())?);
         if let Some(old) = lock(&self.renders).insert(client.to_owned(), render.clone()) {
             old.cancel();
         }
@@ -357,9 +360,26 @@ fn output_frames(part: &Range<usize>, rate: f32) -> usize {
     (part.len() as f64 / rate.max(0.01) as f64).ceil() as usize
 }
 
+/// Output frames of the tail after `part` of `sound`: none without one.
+fn tail_frames(sound: &PreviewSound, part: &Range<usize>) -> usize {
+    let tail = sound.tail();
+    if tail <= 0.0 {
+        return 0;
+    }
+    let room = ((MAX_SECS * f64::from(RATE)) as usize).saturating_sub(output_frames(part, sound.rate));
+    (((tail + TAIL_FADE).min(MAX_TAIL) * f64::from(RATE)) as usize).min(room)
+}
+
+/// Output frames of a whole preview.
+fn length(sound: &PreviewSound, part: &Range<usize>) -> usize {
+    output_frames(part, sound.rate) + tail_frames(sound, part)
+}
+
 fn render(job: &Job) -> Result<(), Error> {
     let (render, buffer, part) = (&job.render, &job.buffer, &job.part);
     let frames = (render.len - HEADER) / FRAME_BYTES;
+    // What is left of the tail at the end goes smoothly.
+    let fade = tail_frames(&job.sound, part).min((TAIL_FADE * f64::from(RATE)) as usize);
     let config = EngineConfig {
         max_voices: 1,
         stretchers: 1,
@@ -392,6 +412,12 @@ fn render(job: &Job) -> Result<(), Error> {
             wait_loaded(render, buffer, ahead.min(last))?;
             mixer.process(out);
             finished = controller.poll_events().any(|e| matches!(e, Event::Finished { .. }));
+        }
+        if fade > 0 {
+            for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let gain = ((frames - done - i) as f32 / fade as f32).min(1.0);
+                frame.iter_mut().for_each(|sample| *sample *= gain);
+            }
         }
         bytes.clear();
         for sample in out.iter() {
@@ -466,6 +492,7 @@ pub(crate) mod tests {
             end_fade: 0.0,
             fade_in_curve: jq_engine::Curve::LINEAR,
             end_fade_curve: jq_engine::Curve::LINEAR,
+            effects: Vec::new(),
         }
     }
 
@@ -598,6 +625,45 @@ pub(crate) mod tests {
     /// The left channel of a rendered WAV.
     fn left(wav: &[u8]) -> Vec<i16> {
         wav[HEADER..].chunks(FRAME_BYTES).map(|f| i16::from_le_bytes([f[0], f[1]])).collect()
+    }
+
+    /// The cue's effects ring on after its end, but not without end.
+    #[test]
+    fn a_cue_is_rendered_with_the_tail_of_its_effects() {
+        let dir = tempdir("render-tail");
+        let previews = Previews::new(dir.join("previews"));
+        let path = write_wav(&dir, 0.5);
+        let echoes = |feedback: f32, on: bool| {
+            let settings = jq_engine::EffectSettings::Delay {
+                time: 0.2,
+                feedback,
+                tone: 16_000.0,
+                ping_pong: false,
+                mix: 0.5,
+            };
+            let effects = vec![jq_engine::EffectParams { id: jq_engine::EffectId(1), on, settings }];
+            PreviewSound { effects, ..sound(path.clone(), 1.0) }
+        };
+        let render = |sound| {
+            let render = previews.start("tablet", sound, false).unwrap();
+            (render.duration, left(&wait_done(&render)))
+        };
+        let at = |secs: f64| (secs * RATE as f64).round() as usize;
+        let peak = |out: &[i16]| out.iter().map(|sample| sample.unsigned_abs()).max().unwrap();
+        // 0.2 s and ten repeats, each half as loud.
+        let (secs, out) = render(echoes(0.5, true));
+        assert!((secs - (0.5 + 11.0 * 0.2 + TAIL_FADE)).abs() < 0.01, "{secs}");
+        assert_eq!(out.len(), at(secs));
+        assert!(peak(&out[at(0.51)..at(0.69)]) > 4000);
+        assert!(peak(&out[out.len() - at(TAIL_FADE)..]) < 20);
+        let (secs, out) = render(echoes(0.95, true));
+        assert_eq!(secs, 0.5 + MAX_TAIL);
+        let end = out.len();
+        assert!(peak(&out[end - at(0.6)..end - at(0.3)]) > 50, "it still rings");
+        assert!(peak(&out[end - 20..]) < 20, "faded out there");
+        assert_eq!(render(echoes(0.95, false)).0, 0.5, "off, it has none");
+        previews.clear();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The preview fades in and out as the cue does: its fade-in from its

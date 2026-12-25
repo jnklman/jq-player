@@ -5,15 +5,15 @@
 
 use std::time::{Duration, Instant};
 
-use jq_engine::{Curve, EffectParams, EffectTarget, Held, VoiceId, gain_to_db};
-use jq_show::{CueId, Show};
+use jq_engine::{Curve, EffectTarget, Held, VoiceId, gain_to_db};
+use jq_show::CueId;
 
 use super::Runner;
 use super::active::{Active, FadeLeft, Way};
 use super::ducks::ROOM_KEPT;
 use super::state::TailState;
 use crate::ducks::Way as DuckWay;
-use crate::effects::{self, Budget, params};
+use crate::effects::{self, Budget};
 use crate::notice::{CueName, Notice};
 
 impl Runner {
@@ -129,7 +129,7 @@ impl Runner {
         let (budget, mut reverbs) = (self.reverb_budget(), self.reverbs_running());
         let mut refused = Vec::new();
         for a in self.active.iter_mut().chain(&mut self.tails).filter(|a| !a.is_cut_off()) {
-            let Some(mut wanted) = chain_of(&self.show, a.cue) else { continue };
+            let Some(mut wanted) = effects::chain_of(&self.show, a.cue) else { continue };
             let others = reverbs - effects::reverbs(&a.effects);
             let dry = budget.fit(&mut wanted, &a.effects, &a.dry, others);
             let newly_dry = dry.iter().any(|id| !a.dry.contains(id)).then_some((a.cue, a.voice));
@@ -150,6 +150,9 @@ impl Runner {
                 }
                 Err(e) => failed = Some(e),
             }
+        }
+        if let Err(e) = self.sync_preview_effects() {
+            failed = Some(e);
         }
         // Told once; [`Runner::tick`] tries again.
         self.effects_behind = waits || failed.is_some();
@@ -203,9 +206,4 @@ impl Runner {
         }
         states
     }
-}
-
-/// The chain the show gives cue `id`, as the engine takes it; `None` without the cue.
-fn chain_of(show: &Show, id: CueId) -> Option<Vec<EffectParams>> {
-    show.cue(id).map(|cue| cue.kind.effects().map_or_else(Vec::new, params))
 }

@@ -1,7 +1,7 @@
 //! The effects of the show as the engine takes them ([`params`]), and how many reverbs cues may have ([`Budget`]).
 
 use jq_engine::{Band, BandShape, EffectId, EffectParams, EffectSettings};
-use jq_show::{Effect, EffectKind};
+use jq_show::{CueId, Effect, EffectKind, Show};
 
 /// A chain as the engine plays it. The engine tells effects apart within one chain only, as the show does.
 pub(crate) fn params(effects: &[Effect]) -> Vec<EffectParams> {
@@ -11,6 +11,28 @@ pub(crate) fn params(effects: &[Effect]) -> Vec<EffectParams> {
         settings: settings(&effect.kind),
     };
     effects.iter().map(params).collect()
+}
+
+/// The chain the show gives cue `id`; `None` without the cue.
+pub(crate) fn chain_of(show: &Show, id: CueId) -> Option<Vec<EffectParams>> {
+    show.cue(id).map(|cue| cue.kind.effects().map_or_else(Vec::new, params))
+}
+
+/// About how many seconds a chain rings on after a sound, until that is 60 dB quieter.
+pub(crate) fn tail(chain: &[EffectParams]) -> f64 {
+    const QUIET: f64 = 1e-3;
+    let of = |effect: &EffectParams| match effect.settings {
+        EffectSettings::Delay { time, feedback, mix, .. } if mix > 0.0 => {
+            let feedback = f64::from(feedback).clamp(0.0, 0.999);
+            let repeats = if feedback > QUIET { QUIET.ln() / feedback.ln() } else { 0.0 };
+            f64::from(time) * (1.0 + repeats.ceil())
+        }
+        EffectSettings::Reverb { decay, pre_delay, mix, .. } if mix > 0.0 => {
+            f64::from(decay) + f64::from(pre_delay)
+        }
+        _ => 0.0,
+    };
+    chain.iter().filter(|effect| effect.on).map(of).sum()
 }
 
 /// Share of real time that the reverbs of running cues may take together. Those of busses run always and do not count.
