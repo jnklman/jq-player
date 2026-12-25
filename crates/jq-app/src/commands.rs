@@ -876,15 +876,7 @@ pub fn add_dropped_audio(
 /// The number a cue added at `at` to the main list or `group` gets (`place`: [`jq_show::new_numbers`], with the
 /// numbers in use taken).
 pub fn new_number(show: &ShowModel, group: Option<CueId>, at: usize) -> Option<String> {
-    let (list, prefix) = match group {
-        None => (show.cues(), String::new()),
-        Some(group) => match show.cue(group)? {
-            Cue { kind: CueKind::Group(inner), number, .. } => {
-                (inner.cues.as_slice(), if number.is_empty() { String::new() } else { format!("{number}.") })
-            }
-            _ => return None,
-        },
-    };
+    let (list, prefix) = show.view.show.numbered_list(group)?;
     let all = show.all_cues();
     let mut taken: HashSet<&str> = all.iter().map(|cue| cue.number.as_str()).collect();
     taken.insert("");

@@ -118,9 +118,7 @@ pub(super) fn target_missing(show: &Show, cue: &Cue) -> bool {
     }
     match (&cue.kind, cue.follow.when) {
         (CueKind::GoTo(g), _) => g.target.is_some_and(|t| show.index_of(t).is_none()),
-        (CueKind::Stopwatch(w), _) => {
-            w.stopwatch.as_ref().is_some_and(|id| !show.stopwatches.iter().any(|s| &s.id == id))
-        }
+        (CueKind::Stopwatch(w), _) => w.stopwatch.as_ref().is_some_and(|id| show.stopwatch(id).is_none()),
         (CueKind::ExitLoop(d), FollowWhen::LoopExit { of: Some(of) }) => {
             // Any running cue may be the one.
             if matches!(d.targets, Targets::All(_) | Targets::Bus { .. }) {
@@ -143,7 +141,7 @@ pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
     match &cue.kind {
         CueKind::Stopwatch(w) => match &w.stopwatch {
             None => problems.push(CueProblem::NoStopwatch),
-            Some(id) if !show.stopwatches.iter().any(|s| &s.id == id) => {
+            Some(id) if show.stopwatch(id).is_none() => {
                 problems.push(CueProblem::StopwatchDeleted);
             }
             _ => {}

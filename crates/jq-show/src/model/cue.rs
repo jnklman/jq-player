@@ -192,6 +192,11 @@ impl Cue {
         }
     }
 
+    /// What the numbers of the cues in this group begin with: its own and a point, or nothing if it has none.
+    pub fn number_prefix(&self) -> String {
+        if self.number.is_empty() { String::new() } else { format!("{}.", self.number) }
+    }
+
     /// Ids of all cues inside this one (a group's, recursively).
     pub fn descendants(&self) -> Vec<CueId> {
         match &self.kind {

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bus::{BusSend, default_sends};
 use crate::curve::FadeCurves;
-use crate::model::{Cue, CueKind, Show, omit_default_sends, omit_in_file, with_inner};
+use crate::model::{Cue, CueKind, Show, omit_default_sends, omit_in_file};
 
 /// Most inputs a show can have. The engine has as many (checked in `jq-core`, which knows both).
 pub const MAX_INPUTS: usize = 32;
@@ -123,7 +123,8 @@ impl Show {
     /// The ids of the [playable inputs](Show::playable_inputs) a cue of the show uses, whether in the list, in a group
     /// or on the soundboard.
     pub fn used_inputs(&self) -> Vec<&str> {
-        let used: HashSet<&str> = with_inner(self.roots())
+        let used: HashSet<&str> = self
+            .all()
             .into_iter()
             .filter_map(|cue| match &cue.kind {
                 CueKind::Live(live) => Some(live.input.as_str()),

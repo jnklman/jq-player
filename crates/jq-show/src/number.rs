@@ -69,6 +69,7 @@ pub fn number_inside(
     taken: &mut HashSet<String>,
     numbering: Numbering,
 ) {
+    let prefix = cue.number_prefix();
     let CueKind::Group(group) = &mut cue.kind else { return };
     let numbered = || |c: &&mut Cue| !c.number.is_empty();
     let count = group.cues.iter_mut().filter(numbered()).count();
@@ -77,7 +78,7 @@ pub fn number_inside(
         let numbers = if cue.number.is_empty() {
             new_numbers(list, "", at, count, &used, numbering)
         } else {
-            new_numbers(&[], &format!("{}.", cue.number), 0, count, &used, numbering)
+            new_numbers(&[], &prefix, 0, count, &used, numbering)
         };
         for (c, number) in group.cues.iter_mut().filter(numbered()).zip(numbers) {
             taken.insert(number.clone());

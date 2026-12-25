@@ -303,7 +303,7 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
             }
         },
         CueKind::Osc(osc) => {
-            let device = show.view.show.devices.iter().find(|device| Some(&device.id) == osc.device.as_ref());
+            let device = osc.device.as_ref().and_then(|id| show.view.show.device(id));
             match device {
                 None => Status::text(t!("status.no_device")).bad(),
                 Some(device) => {

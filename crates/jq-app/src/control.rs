@@ -134,7 +134,7 @@ pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Opti
             let Some(watch) = &stopwatch.stopwatch else {
                 return Some(ControlStatus { text: t!("status.no_stopwatch"), info: None, bad: true });
             };
-            let found = show.view.show.stopwatches.iter().find(|other| &other.id == watch);
+            let found = show.view.show.stopwatch(watch);
             return Some(match found {
                 Some(found) => ControlStatus { text: found.name.clone(), info: Some(action), bad: false },
                 None => ControlStatus { text: t!("status.stopwatch_missing"), info: None, bad: true },

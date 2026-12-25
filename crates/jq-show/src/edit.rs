@@ -266,10 +266,7 @@ impl Editor {
     pub fn duplicate(&mut self, id: CueId, linked: bool) -> Option<CueId> {
         let list = self.show.siblings(id)?;
         let index = list.iter().position(|c| c.id == id)?;
-        let prefix = match self.show.parent(id) {
-            Some(g) if !g.number.is_empty() => format!("{}.", g.number),
-            _ => String::new(),
-        };
+        let prefix = self.show.parent(id).map(Cue::number_prefix).unwrap_or_default();
         let taken = self.show.all().into_iter().map(|c| c.number.as_str()).collect();
         let mut copy = list[index].clone();
         copy.renew_ids();
@@ -349,8 +346,7 @@ impl Editor {
         }
         if let Some(group) = group {
             let inside_moving = moving.iter().any(|c| c.id == group || c.descendants().contains(&group));
-            let is_group = matches!(self.show.cue(group).map(|c| &c.kind), Some(CueKind::Group(_)));
-            if !is_group || inside_moving {
+            if self.show.list_of(Some(group)).is_none() || inside_moving {
                 return Err(ShowError::CueNotFound);
             }
             if moving.iter().any(|c| c.is_scene()) {
@@ -384,14 +380,7 @@ impl Editor {
             }
             // In the show's order, whichever list each came from.
             taken.sort_by_key(|c| moving.iter().position(|id| *id == c.id));
-            let list = match group {
-                None => Some(&mut s.cues),
-                Some(group) => match s.cue_mut(group).map(|c| &mut c.kind) {
-                    Some(CueKind::Group(g)) => Some(&mut g.cues),
-                    _ => None,
-                },
-            };
-            if let Some(list) = list {
+            if let Some(list) = s.list_of_mut(group) {
                 let at = to.min(list.len());
                 list.splice(at..at, taken);
             }
@@ -440,14 +429,8 @@ impl Editor {
             return Err(ShowError::NothingSelected);
         }
         // The list of the first cue: the main list or a group's (not a button's own cue, which is in none).
-        let parent = self.show.parent(ids[0]).map(|group| group.id);
-        let (list, prefix) = match parent.and_then(|group| self.show.cue(group)) {
-            None if self.show.index_of(ids[0]).is_some() => (&self.show.cues, String::new()),
-            Some(Cue { kind: CueKind::Group(g), number, .. }) => {
-                (&g.cues, if number.is_empty() { String::new() } else { format!("{number}.") })
-            }
-            _ => return Err(ShowError::GroupMainOnly),
-        };
+        let (parent, _) = self.show.place_of(ids[0]).ok_or(ShowError::GroupMainOnly)?;
+        let (list, prefix) = self.show.numbered_list(parent).ok_or(ShowError::GroupMainOnly)?;
         if ids.iter().any(|id| !list.iter().any(|c| c.id == *id)) {
             return Err(ShowError::GroupMainOnly);
         }
@@ -476,13 +459,7 @@ impl Editor {
         group.number = number.unwrap_or_default();
         let id = group.id;
         self.change(|s| {
-            let list = match parent {
-                None => &mut s.cues,
-                Some(parent) => match s.cue_mut(parent).map(|c| &mut c.kind) {
-                    Some(CueKind::Group(g)) => &mut g.cues,
-                    _ => return,
-                },
-            };
+            let Some(list) = s.list_of_mut(parent) else { return };
             let (mut cues, rest): (Vec<Cue>, Vec<Cue>) =
                 std::mem::take(list).into_iter().partition(|c| ids.contains(&c.id));
             *list = rest;
@@ -537,8 +514,9 @@ impl Editor {
                 }
                 n += 1;
                 c.number = format!("{prefix}{n}");
+                let inside = c.number_prefix();
                 if let CueKind::Group(g) = &mut c.kind {
-                    walk(&mut g.cues, &format!("{}.", c.number));
+                    walk(&mut g.cues, &inside);
                 }
             }
         }

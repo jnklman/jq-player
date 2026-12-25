@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::control::Targets;
 use super::cue::{Cue, CueKind, GroupMode};
-use super::{CueId, LinkId, MAX_GROUP_DEPTH, Show};
+use super::{CueId, LinkId, MAX_GROUP_DEPTH, NetDevice, Show, Stopwatch};
 
 /// `cues` with each group's cues after the group, depth first.
 pub fn with_inner<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> Vec<&'a Cue> {
@@ -85,6 +85,31 @@ impl Show {
             CueKind::Group(inner) => Some(&inner.cues),
             _ => None,
         }
+    }
+
+    /// [`Self::list_of`], to be changed.
+    pub fn list_of_mut(&mut self, group: Option<CueId>) -> Option<&mut Vec<Cue>> {
+        let Some(group) = group else { return Some(&mut self.cues) };
+        match &mut self.cue_mut(group)?.kind {
+            CueKind::Group(inner) => Some(&mut inner.cues),
+            _ => None,
+        }
+    }
+
+    /// [`Self::list_of`] and what the numbers in it begin with ([`Cue::number_prefix`]).
+    pub fn numbered_list(&self, group: Option<CueId>) -> Option<(&[Cue], String)> {
+        let prefix = group.and_then(|group| self.cue(group)).map(Cue::number_prefix).unwrap_or_default();
+        Some((self.list_of(group)?, prefix))
+    }
+
+    /// The stopwatch with this id.
+    pub fn stopwatch(&self, id: &str) -> Option<&Stopwatch> {
+        self.stopwatches.iter().find(|watch| watch.id == id)
+    }
+
+    /// The network device with this id.
+    pub fn device(&self, id: &str) -> Option<&NetDevice> {
+        self.devices.iter().find(|device| device.id == id)
     }
 
     /// The group holding cue `id` (`None`: the main list) and where in it the cue is; none for a button's own cue.

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use jq_core::error::{AppError, Error};
-use jq_show::{Cue, CueId, CueKind, Show, ShowError, new_numbers, number_inside, with_inner};
+use jq_show::{Cue, CueId, Show, ShowError, new_numbers, number_inside, with_inner};
 
 use super::Session;
 
@@ -31,16 +31,9 @@ impl Session {
         if let Some(done) = after.and_then(|id| self.paste_on_board(id, linked)) {
             return done;
         }
-        let show = self.editor.show();
-        let (group, index) = match after {
-            None => (None, None),
-            Some(id) => {
-                let list = show.siblings(id).ok_or_else(|| Error::from(ShowError::CueNotFound))?;
-                let at = list.iter().position(|c| c.id == id).map(|i| i + 1);
-                (show.parent(id).map(|g| g.id), at)
-            }
-        };
-        self.paste_at(group, index, linked)
+        let Some(id) = after else { return self.paste_at(None, None, linked) };
+        let (group, at) = self.editor.show().place_of(id).ok_or(ShowError::CueNotFound)?;
+        self.paste_at(group, Some(at + 1), linked)
     }
 
     /// Deletes `ids` and pastes at the place of the first of them, one undo
@@ -58,8 +51,7 @@ impl Session {
             .find(|c| ids.contains(&c.id))
             .ok_or_else(|| Error::from(ShowError::CueNotFound))?
             .id;
-        let index = show.siblings(first).and_then(|list| list.iter().position(|c| c.id == first));
-        let group = show.parent(first).map(|g| g.id);
+        let place = show.place_of(first);
         let removed = self.copies(ids)?;
         if let Some(done) = self.replace_on_board(first, ids) {
             done?;
@@ -68,8 +60,9 @@ impl Session {
             }
             return Ok(());
         }
+        let (group, index) = place.ok_or(ShowError::CueNotFound)?;
         self.editor.delete(ids);
-        if let Err(e) = self.paste_at(group, index, false) {
+        if let Err(e) = self.paste_at(group, Some(index), false) {
             self.editor.revert();
             return Err(e);
         }
@@ -165,15 +158,7 @@ impl Session {
         if !show.fits_in(group, &new) {
             return Err(AppError::NoGroupInGroup.into());
         }
-        let (list, prefix) = match group {
-            None => (&show.cues, String::new()),
-            Some(g) => match show.cue(g) {
-                Some(Cue { kind: CueKind::Group(gr), number, .. }) => {
-                    (&gr.cues, if number.is_empty() { String::new() } else { format!("{number}.") })
-                }
-                _ => return Err(AppError::GroupNotFound.into()),
-            },
-        };
+        let (list, prefix) = show.numbered_list(group).ok_or(AppError::GroupNotFound)?;
         let at = index.unwrap_or(list.len()).min(list.len());
         let mut taken: HashSet<&str> = show.all().into_iter().map(|c| c.number.as_str()).collect();
         taken.extend(new.iter().map(|c| c.number.as_str()));
@@ -197,13 +182,7 @@ impl Session {
             }
         }
         self.editor.change(|s| {
-            let list = match group {
-                None => &mut s.cues,
-                Some(g) => match s.cue_mut(g) {
-                    Some(Cue { kind: CueKind::Group(gr), .. }) => &mut gr.cues,
-                    _ => return,
-                },
-            };
+            let Some(list) = s.list_of_mut(group) else { return };
             list.splice(at..at, new);
             also(s);
         });

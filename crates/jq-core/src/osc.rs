@@ -145,7 +145,7 @@ pub(crate) fn device_target(show: &Show, settings: &LocalSettings, device: &str)
     if let Some(target) = settings.osc_hosts.get(device) {
         return Some(target.clone());
     }
-    let d = show.devices.iter().find(|d| d.id == device)?;
+    let d = show.device(device)?;
     // IPv6 addresses need brackets before the port.
     Some(if d.host.contains(':') {
         format!("[{}]:{}", d.host, d.port)

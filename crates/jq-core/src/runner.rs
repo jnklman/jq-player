@@ -310,11 +310,10 @@ impl Runner {
         let ducked = self.ducking_cues();
         self.faders.follow_edit(&self.show, &show);
         self.show = show;
-        let watches = &self.show.stopwatches;
-        self.stopwatches.retain(|id, _| watches.iter().any(|w| &w.id == id));
+        let show = &self.show;
+        self.stopwatches.retain(|id, _| show.stopwatch(id).is_some());
         // A running group deleted or dissolved: what is left of it would count
         // as over at once, and the edit would start its next cue.
-        let show = &self.show;
         self.group_follows.retain(|f| show.cue(f.group).is_some_and(|c| matches!(c.kind, CueKind::Group(_))));
         self.playhead = current
             .and_then(|id| self.show.index_of(id))
@@ -512,7 +511,7 @@ impl Runner {
         next.last_go_id = next.last_go_id.max(self.last_go_id);
         next.roots = std::mem::take(&mut self.roots);
         next.stopwatches = std::mem::take(&mut self.stopwatches);
-        next.stopwatches.retain(|id, _| next.show.stopwatches.iter().any(|w| &w.id == id));
+        next.stopwatches.retain(|id, _| next.show.stopwatch(id).is_some());
         next.repeat_done = if next.playhead == self.playhead { self.repeat_done } else { 0 };
         (next.last_go, next.go_rejected, next.panic_until) =
             (self.last_go, self.go_rejected, self.panic_until);
@@ -944,7 +943,7 @@ impl Runner {
 
     /// Starts, stops or resets one of the show's stopwatches (by id).
     pub fn stopwatch(&mut self, id: &str, action: StopwatchAction, now: Instant) {
-        if !self.show.stopwatches.iter().any(|w| w.id == id) {
+        if self.show.stopwatch(id).is_none() {
             return;
         }
         let w = self.stopwatches.entry(id.to_owned()).or_default();

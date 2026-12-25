@@ -455,7 +455,7 @@ impl Runner {
             CueKind::Stopwatch(w) => {
                 match &w.stopwatch {
                     None => self.notices.push(Notice::NoStopwatchChosen { cue: CueName::of(&cue) }),
-                    Some(watch) if !self.show.stopwatches.iter().any(|s| &s.id == watch) => {
+                    Some(watch) if self.show.stopwatch(watch).is_none() => {
                         self.notices.push(Notice::StopwatchMissing { cue: CueName::of(&cue) });
                     }
                     Some(watch) => self.stopwatch(&watch.clone(), w.action, now),
@@ -986,8 +986,7 @@ impl Runner {
     fn send_osc(&self, cue: &jq_show::OscCue) -> Result<(), Detail> {
         let device = cue.device.as_deref().ok_or(Detail::RunnerNoOscDevice)?;
         if !self.settings.osc_hosts.contains_key(device)
-            && let Some(unset) =
-                self.show.devices.iter().find(|known| known.id == device && known.host.trim().is_empty())
+            && let Some(unset) = self.show.device(device).filter(|known| known.host.trim().is_empty())
         {
             // Added by a library preset; the operator has yet to set it.
             return Err(Detail::RunnerOscNoAddress { device: unset.name.clone() });

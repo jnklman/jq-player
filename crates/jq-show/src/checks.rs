@@ -7,8 +7,8 @@ use serde::Serialize;
 use crate::bus::{BusSend, MAX_BUSSES};
 use crate::input::MAX_INPUTS;
 use crate::model::{
-    Cue, CueKind, FollowWhen, LevelLimits, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show,
-    TRANSPOSE_MAX, VolumeAction, VolumeCue,
+    Cue, CueKind, LevelLimits, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show, TRANSPOSE_MAX,
+    VolumeAction, VolumeCue,
 };
 
 /// A time field a hand-edited show file can hold a negative value in.
@@ -79,11 +79,7 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
         }
     };
     negative(cue.pre_wait, TimeField::PreWait);
-    if let FollowWhen::After { secs } | FollowWhen::BeforeEnd { secs } | FollowWhen::AfterEnd { secs } =
-        cue.follow.when
-    {
-        negative(secs, TimeField::FollowTime);
-    }
+    negative(cue.follow.when.secs().unwrap_or(0.0), TimeField::FollowTime);
     let pan = match &cue.kind {
         CueKind::Sound(s) => {
             negative(s.start, TimeField::Start);
@@ -150,10 +146,7 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
         }
         CueKind::Pan(p) => {
             negative(p.duration, TimeField::Duration);
-            if !(-1.0..=1.0).contains(&p.pan) {
-                issues.push(ValueIssue::PanRange { item: None });
-            }
-            None
+            Some(p.pan)
         }
         CueKind::Reset(r) => {
             negative(r.duration, TimeField::Duration);
@@ -251,7 +244,7 @@ fn speed_issues(rate: f64, transpose: f64, item: Option<usize>, issues: &mut Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::SoundCue;
+    use crate::model::{FollowWhen, SoundCue};
     use ValueIssue::*;
 
     const RATE: ValueIssue = RateRange { item: None, min: RATE_MIN, max: RATE_MAX };
