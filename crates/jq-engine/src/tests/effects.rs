@@ -501,7 +501,8 @@ fn no_change_clicks() {
             let voice = ctl.play(p).unwrap();
             let target = if on_bus { EffectTarget::Bus(0) } else { EffectTarget::Voice(voice) };
             ctl.set_effects(target, &before).unwrap();
-            let start = left(&mut mix, HZ as usize);
+            // (With the sine at its peak, also where the memory of a delay ends.)
+            let start = left(&mut mix, HZ as usize + 40);
             ctl.set_effects(target, &after).unwrap();
             // Another change on top in the middle of the blend, and back.
             let mut change = left(&mut mix, 400);

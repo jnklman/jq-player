@@ -8,8 +8,17 @@ use super::settings::Values;
 /// Blend over to a new time, in seconds.
 const BLEND: f32 = 0.05;
 
+/// The way up from silence at the start of what a memory still holds, in seconds.
+const FADE: f32 = 0.005;
+
+/// Most memories a delay had before its last one: there are four sizes (see [`super::EffectSettings::memory`]).
+const OLDER: usize = 3;
+
 pub(super) struct Delay {
     line: Line<Frame>,
+    /// The memories it had before, the last one first. They hold what was heard before `line` took over, and are only
+    /// read: a copy into it would take the audio thread too long.
+    older: [Line<Frame>; OLDER],
     tap: Tap,
     dull: Frame,
     feedback: Glide,
@@ -23,11 +32,29 @@ pub(super) struct Delay {
     rate: f32,
 }
 
+/// What was written `back` frames ago, also into a memory before the one in use.
+#[inline]
+fn heard(line: &Line<Frame>, older: &[Line<Frame>], back: usize) -> Frame {
+    if back <= line.filled() { line.read(back) } else { heard_before(older, back - line.filled()) }
+}
+
+#[cold]
+fn heard_before(older: &[Line<Frame>], mut back: usize) -> Frame {
+    for line in older {
+        if back <= line.filled() {
+            return line.read(back);
+        }
+        back -= line.filled();
+    }
+    [0.0; 2]
+}
+
 impl Delay {
     /// With `memory` seconds.
     pub(super) fn new(rate: f32, memory: f32) -> Self {
         Self {
             line: Line::new((memory * rate).ceil() as usize + 1),
+            older: std::array::from_fn(|_| Line::none()),
             tap: Tap::new((BLEND * rate) as u32),
             dull: [0.0; 2],
             feedback: Glide::default(),
@@ -54,7 +81,7 @@ impl Delay {
 
     pub(super) fn run(&mut self, frames: &mut [Frame]) {
         for frame in frames {
-            let echo = self.tap.read(&self.line);
+            let echo = self.tap.read(|back| heard(&self.line, &self.older, back));
             let (feedback, tone, cross) = (self.feedback.next(), self.tone.next(), self.cross.next());
             for (dull, echo) in self.dull.iter_mut().zip(echo) {
                 *dull = flushed(*dull + tone * (echo - *dull));
@@ -79,13 +106,27 @@ impl Delay {
         self.intake.aim(1.0, frames);
     }
 
-    /// Goes on with the memory of `other`, which is larger, and what it holds itself.
+    /// Goes on with the memory of `other`, which is larger and still empty, and what it holds itself. `other` gets what
+    /// is no longer needed, to be freed with it.
     pub(super) fn grow(&mut self, other: &mut Self) {
-        self.line.grow(&mut other.line);
+        // (Not to happen: it stays as it is.)
+        if other.line.len() < self.line.len() {
+            return;
+        }
+        if self.line.has_forgotten() {
+            // What comes before it is gone: it is reached from silence up, and what the others hold is no longer next to it.
+            self.line.fade_oldest((FADE * self.rate) as usize);
+            self.older.iter_mut().for_each(Line::clear);
+        }
+        other.line.clear();
+        std::mem::swap(&mut self.line, &mut other.line);
+        self.older.rotate_right(1);
+        std::mem::swap(&mut self.older[0], &mut other.line);
     }
 
     pub(super) fn clear(&mut self) {
         self.line.clear();
+        self.older.iter_mut().for_each(Line::clear);
         self.dull = [0.0; 2];
     }
 

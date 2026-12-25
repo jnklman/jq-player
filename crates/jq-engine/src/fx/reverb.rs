@@ -108,7 +108,7 @@ impl Reverb {
         for frame in frames {
             let intake = self.intake.next();
             self.before.write(frame.map(|sample| sample * intake));
-            let mut into = self.tap.read(&self.before);
+            let mut into = self.tap.read(|back| self.before.read(back));
             for (sample, side) in into.iter_mut().zip(&mut self.blurs) {
                 *sample = side.iter_mut().fold(*sample, |sample, blur| blur.next(sample));
             }

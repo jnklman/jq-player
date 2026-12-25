@@ -96,6 +96,16 @@ impl<S: Sample> Line<S> {
         Self { frames: memory.into(), at: 0, filled: 0 }
     }
 
+    /// Without any memory, which allocates nothing.
+    pub(super) fn none() -> Self {
+        Self { frames: Box::default(), at: 0, filled: 0 }
+    }
+
+    /// How many frames it holds.
+    pub(super) fn filled(&self) -> usize {
+        self.filled
+    }
+
     pub(super) fn len(&self) -> usize {
         self.frames.len()
     }
@@ -104,20 +114,9 @@ impl<S: Sample> Line<S> {
         self.filled = 0;
     }
 
-    /// Changes places with `larger`, taking what it holds along.
-    pub(super) fn grow(&mut self, larger: &mut Self) {
-        let (held, length) = (self.filled, self.frames.len());
-        // (Not to happen: it stays as it is.)
-        if larger.frames.len() < length {
-            return;
-        }
-        let oldest = if self.at >= held { self.at - held } else { self.at + length - held };
-        let first = held.min(length - oldest);
-        larger.frames[..first].copy_from_slice(&self.frames[oldest..oldest + first]);
-        larger.frames[first..held].copy_from_slice(&self.frames[..held - first]);
-        larger.at = if held == larger.frames.len() { 0 } else { held };
-        larger.filled = held;
-        std::mem::swap(self, larger);
+    /// It is full, so what was written before may be lost.
+    pub(super) fn has_forgotten(&self) -> bool {
+        self.filled == self.frames.len()
     }
 
     /// What was written `back` frames ago, 1 being the last one.
@@ -137,6 +136,18 @@ impl<S: Sample> Line<S> {
         }
         self.at = if self.at + 1 >= self.frames.len() { 0 } else { self.at + 1 };
         self.filled = (self.filled + 1).min(self.frames.len());
+    }
+}
+
+impl Line<Frame> {
+    /// Lets the oldest frames it holds come up from silence, over `frames`.
+    pub(super) fn fade_oldest(&mut self, frames: usize) {
+        let length = self.frames.len();
+        for i in 0..frames.min(self.filled) {
+            let at = (self.at + length - self.filled + i) % length;
+            let share = i as f32 / frames as f32;
+            self.frames[at] = self.frames[at].map(|sample| sample * share);
+        }
     }
 }
 
@@ -164,16 +175,17 @@ impl Tap {
         }
     }
 
+    /// `frame` gives what was written so many frames ago.
     #[inline]
-    pub(super) fn read(&mut self, line: &Line<Frame>) -> Frame {
+    pub(super) fn read(&mut self, frame: impl Fn(usize) -> Frame) -> Frame {
         if self.left == 0 && self.wanted != self.now {
             (self.next, self.left) = (self.wanted, self.blend);
         }
-        let now = line.read(self.now);
+        let now = frame(self.now);
         if self.left == 0 {
             return now;
         }
-        let next = line.read(self.next);
+        let next = frame(self.next);
         let share = 1.0 - self.left as f32 / self.blend as f32;
         self.left -= 1;
         if self.left == 0 {

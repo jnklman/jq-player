@@ -2,6 +2,7 @@
 
 use std::f64::consts::TAU;
 
+use super::delay::Delay;
 use super::*;
 use crate::bus::Frame;
 use crate::ramp::Curve;
@@ -267,6 +268,56 @@ fn nothing_grows_without_end_at_the_limits() {
             assert!(peak.is_finite() && peak < 60.0, "{settings:?} at {rate} Hz: {peak}");
         }
     }
+}
+
+/// A delay that gets a larger memory again and again sounds as one that had the largest from the start, and copies
+/// nothing for it: the audio thread has no time for that.
+#[test]
+fn a_delay_goes_on_from_memory_to_memory() {
+    let rate = 1000.0;
+    let values = |time| {
+        let tone = 20_000.0;
+        EffectSettings::Delay { time, feedback: 0.7, tone, ping_pong: false, mix: 0.5 }.values()
+    };
+    let make = |memory: f32| {
+        let mut delay = Delay::new(rate, memory);
+        delay.aim(&values(0.4), 0);
+        delay
+    };
+    let (mut whole, mut grown) = (make(4.0), make(0.5));
+    let run = |whole: &mut Delay, grown: &mut Delay, input: Vec<Frame>| {
+        let (mut want, mut got) = (input.clone(), input);
+        whole.run(&mut want);
+        grown.run(&mut got);
+        assert_eq!(got, want);
+        got
+    };
+    // (Less than the first memory holds.) The larger ones quickly one after the other, so that all are needed.
+    run(&mut whole, &mut grown, noise(400));
+    for (memory, time, frames) in [(1.0, 0.9, 120), (2.0, 1.9, 70), (4.0, 3.9, 9000)] {
+        grown.grow(&mut Delay::new(rate, memory));
+        [&mut whole, &mut grown].into_iter().for_each(|delay| delay.aim(&values(time), 50));
+        run(&mut whole, &mut grown, noise(frames));
+    }
+    // One that is full has lost what the one before it was next to: that is not heard again.
+    let mut grown = make(0.5);
+    grown.run(&mut noise(500));
+    grown.grow(&mut Delay::new(rate, 1.0));
+    grown.run(&mut vec![[0.0; 2]; 20_000]);
+    grown.aim(&values(0.9), 0);
+    grown.grow(&mut Delay::new(rate, 2.0));
+    grown.aim(&values(1.9), 0);
+    let mut silence = vec![[0.0; 2]; 2500];
+    grown.run(&mut silence);
+    assert!(loudest(&silence) < 1e-3, "{}", loudest(&silence));
+
+    let mut grown = make(0.5);
+    grown.run(&mut noise(500));
+    grown.grow(&mut Delay::new(rate, 1.0));
+    grown.clear();
+    let mut silence = vec![[0.0; 2]; 3000];
+    grown.run(&mut silence);
+    assert_eq!(loudest(&silence), 0.0, "nothing of the memory before is left either");
 }
 
 #[test]
