@@ -1762,7 +1762,7 @@ mod tests {
         assert!(incoming(&show, "/stopwatch/W2/start", &[]).is_none());
     }
 
-    /// Every address of a bus with right, wrong and missing arguments.
+    /// Every kind of address of an effect with right, wrong and missing arguments.
     #[test]
     fn maps_the_addresses_of_effects() {
         let show = show_with(&["1"]);
@@ -1800,6 +1800,7 @@ mod tests {
         }
     }
 
+    /// Every address of a bus with right, wrong and missing arguments.
     #[test]
     fn maps_the_addresses_of_busses() {
         let mut show = show_with(&["1"]);

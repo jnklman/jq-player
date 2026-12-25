@@ -142,7 +142,6 @@ impl Session {
         }
     }
 
-    /// The level of a bus in the show.
     /// Sets the saved level and the effects of the bus `id`, as far as they are given and differ: what is there already
     /// changes nothing, not even how it plays now.
     fn bus_edit(
