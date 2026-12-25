@@ -1,7 +1,7 @@
 //! Global shortcuts: the actions keyboard and MIDI bindings trigger, the
 //! default keys and the rules for binding them. Esc is always panic (fixed,
 //! see [`PANIC_KEY`]); further keys and MIDI can be bound to it. The UI resolves keys itself
-//! (it has the selection and must stop the browser's default at once); the
+//! (it has the selection, and a field may take a key first); the
 //! bindings and their checks live here.
 
 use std::sync::OnceLock;
@@ -48,7 +48,7 @@ pub enum ControlAction {
     NextItem,
     /// Breaks off the fade-out to a stop of the selected cue.
     KeepCue,
-    /// Breaks off what the selected cue would still start (post-wait, auto-follow …).
+    /// Breaks off what the selected cue would still start by its follow setting.
     CancelFollowCue,
     JumpBack,
     JumpForward,
@@ -233,7 +233,7 @@ pub fn add_new_defaults(keys: &mut Vec<KeyBinding>, known: u32) {
     }
 }
 
-/// The keys a machine had first (the transport keys from before they could be changed, and "Go to").
+/// The default keys of round 0: the transport and "Go to".
 fn first_default_keys() -> Vec<KeyBinding> {
     let bind = |code: &str, label: &str, action| KeyBinding { chord: Chord::new(code, label), action };
     vec![

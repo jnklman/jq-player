@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(stored(&dir), 1, "the peaks came along");
         assert_eq!(cache.loudness(&file, &|| false).unwrap(), first, "from the cache, nothing decoded");
 
-        // Peaks from before loudness was kept: only the loudness is measured.
+        // The peaks without their loudness: only that is measured.
         let (loudness, _) = files(&dir.join("cache/content"))
             .into_iter()
             .find(|(p, _)| p.extension().unwrap() == "jqld")

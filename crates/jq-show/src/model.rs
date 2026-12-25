@@ -73,8 +73,8 @@ pub struct Show {
     pub format: String,
     /// [`VERSION`]; in the file the one needed.
     pub version: u32,
-    /// Stable identity; this machine's settings for the show (channels
-    /// of the busses, OSC addresses) are filed under it.
+    /// Stable identity; this machine's settings for the show (output and
+    /// input routing, OSC addresses) are filed under it.
     pub id: Uuid,
     /// Name shown in the app; independent of the show file and folder names.
     pub name: String,
@@ -828,10 +828,10 @@ pub struct Cue {
     /// Seconds between GO and the actual start.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub pre_wait: f64,
-    /// Key that starts this cue regardless of the playhead (main list only).
+    /// Key that starts this cue regardless of the playhead (not in a group).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub hotkey: Option<Chord>,
-    /// MIDI control that starts this cue like its hotkey (main list only).
+    /// MIDI control that starts this cue like its hotkey (not in a group).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub midi_trigger: Option<MidiTrigger>,
     /// What a GO (or direct start) does while the cue is already running.
@@ -1141,8 +1141,8 @@ impl Cue {
 }
 
 /// What triggering a cue that is already running does. Only a GO or a direct
-/// start (hotkey, OSC, MIDI) counts; auto-continue and auto-follow on a
-/// running cue are skipped with a warning.
+/// start (hotkey, OSC, MIDI) counts; a cue before it that would start it by its
+/// follow setting passes over it with a warning.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum SecondTrigger {
@@ -1305,7 +1305,7 @@ impl Default for Exclusive {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OthersAction {
-    /// Others keep playing (cues layer).
+    /// Others keep playing.
     #[default]
     None,
     /// Exclusive: others fade out and stop.
@@ -2150,7 +2150,7 @@ pub enum PositionTo {
     PreviousMark,
 }
 
-/// Brings the level and pan of its targets back to their cues' own.
+/// Brings the level, pan, rate, transposition and sends of its targets back to their cues' own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResetCue {
     pub targets: Targets,
@@ -2252,7 +2252,7 @@ pub struct WaitCue {
     pub duration: f64,
 }
 
-/// A named network target, e.g. "Lichtpult" → 192.168.1.20:8000.
+/// A named network target, e.g. "Lighting desk" → 192.168.1.20:8000.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetDevice {
     pub id: String,
@@ -2665,7 +2665,7 @@ impl Shuffle {
     }
 }
 
-/// Cues that run as one: edited in a dialog, started by one GO.
+/// Cues that run as one, started by one GO.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GroupCue {
     #[serde(default, skip_serializing_if = "omit_in_file")]

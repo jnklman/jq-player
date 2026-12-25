@@ -82,7 +82,7 @@ pub struct FadeCurve {
     pub preset: Option<CurveRef>,
 }
 
-/// Slow at the top in dB, as fade cues have had from the start.
+/// Slow at the top in dB: the default of a volume cue, which can go either way.
 impl Default for FadeCurve {
     fn default() -> Self {
         Self::SLOW_TOP
@@ -327,7 +327,7 @@ impl From<FileCurve> for FadeCurve {
     }
 }
 
-/// The curves of a sound's or playlist's fade-in and fade-out.
+/// The curves of the fade-in and fade-out of a sound, live or playlist cue.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FadeCurves {
     #[serde(rename = "fade_in_curve", default = "default_fade_in", skip_serializing_if = "omit_fade_in")]

@@ -364,7 +364,7 @@ what is selected (section, part, vamp or mark), Ctrl+D duplicates the selected p
 | `crates/jq-app` | The program (GPUI): runs the show thread in its own process and draws the windows; its self-update (`src/update`) and the installers' sources (`packaging/`). |
 | `xtask` | The packaging (`cargo xtask bundle`): installers, the portable program file, signed updater files. |
 | `remote/` | The web remote's page (Svelte 5), which the remote server serves to browsers on other devices. What it exchanges with the server is [remote/src/lib/api.ts](remote/src/lib/api.ts). |
-| `vendor/` | Patched copies of GPUI crates ([vendor/README.md](vendor/README.md)). |
+| `vendor/` | Patched copies of cpal and GPUI crates ([vendor/README.md](vendor/README.md)). |
 
 ## Building
 

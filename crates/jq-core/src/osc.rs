@@ -418,7 +418,7 @@ pub fn same_number(one: &str, other: &str) -> bool {
 }
 
 /// The first of `cues` with that number: written just so, or else in upper or lower case. Scene markers have none: what
-/// an older show or an edited file holds there does not count.
+/// a file holds there does not count.
 pub(crate) fn numbered<'a>(cues: impl Iterator<Item = &'a Cue> + Clone, number: &str) -> Option<&'a Cue> {
     let number = number.trim();
     if number.is_empty() {
