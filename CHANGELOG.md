@@ -47,6 +47,9 @@ different in the app, not how the code changed). The Release workflow turns
   fader, and a stopped one leaves it where it is.
 - OSC addresses for the busses: `/bus/{name}/volume` (also by a step and over a time), `/bus/{name}/mute` and
   `/bus/{name}/reset`.
+- OSC addresses for the next item of a playlist (`/cue/{no}/nextitem`), a jump to just before the end
+  (`/cue/{no}/jumpend`), stopping the preview (`/preview/stop`), and flags: `/cue/{no}/flag 1` or `0`, `/cue/{no}/flag "note"`
+  and `/cue/{no}/flag/toggle`, also in show mode.
 - Commands for the busses: `bus "Main" live volume -6 over 2`, `bus "Main" mute`, `bus "Main" reset` and
   `bus "Main" set volume -3`; `cue 1 add bus "Foyer" at -6` and `remove bus` for the busses of a cue, and
   `targets bus-fader "Main"` for a volume cue that fades one.

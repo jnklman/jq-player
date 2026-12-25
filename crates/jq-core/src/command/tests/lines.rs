@@ -58,6 +58,9 @@ fn lines_do_what_their_osc_messages_do() {
         ("cue 1 exit-loop", "/cue/1/exitloop"),
         ("cue 1 cancel fade", "/cue/1/keep"),
         ("cue 1 cancel follow", "/cue/1/cancelfollow"),
+        ("cue 1 jump to end", "/cue/1/jumpend"),
+        ("cue 1 jump to next-item", "/cue/1/nextitem"),
+        ("preview stop", "/preview/stop"),
     ] {
         let typed = playing().check(&show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
         assert!(!typed.incoming.is_empty() && !typed.edits && typed.edit.is_none(), "{line}");

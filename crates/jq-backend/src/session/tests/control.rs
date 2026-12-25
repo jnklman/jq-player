@@ -197,6 +197,77 @@ fn osc_on_the_selected_cues_goes_to_the_ui_and_comes_back() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Flags are for notes during the show: OSC sets them in show mode, also in a locked show, several cues as one undo step.
+#[test]
+fn osc_flags_cues_also_in_show_mode() {
+    let dir = tempdir("osc-flags");
+    let (writer, _notices) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let cues: Vec<CueId> = (0..2).map(|_| add_wait(&mut session)).collect();
+    let numbers: Vec<String> =
+        cues.iter().map(|&id| session.editor.show().cue(id).unwrap().number.clone()).collect();
+    let send = |session: &mut Session, line: &str| {
+        let line = line.replace("{first}", &numbers[0]);
+        session.handle_osc(osc::decode_text(line.as_bytes()), &mut Vec::new(), &mut Vec::new())
+    };
+    let flags = |session: &Session| {
+        cues.iter().map(|&id| session.editor.show().cue(id).unwrap().flag.clone()).collect::<Vec<_>>()
+    };
+    let (plain, loud) = (Some(String::new()), Some("Too loud?".to_owned()));
+    edit(&mut session, EditOp::LockShowMode { locked: true }).unwrap();
+    session.settings.show_mode = true;
+    assert!(send(&mut session, "/cue/{first}/flag \"Too loud?\""));
+    assert_eq!(flags(&session), [loud.clone(), None]);
+    let revision = session.editor.revision();
+    assert!(!send(&mut session, "/cue/{first}/flag 1"));
+    assert_eq!(flags(&session), [loud.clone(), None], "keeps its note");
+    assert_eq!(session.editor.revision(), revision, "no undo step that changes nothing");
+    assert!(send(&mut session, "/cue/*/flag/toggle"));
+    assert_eq!(flags(&session), [loud, plain.clone()], "where they differ all are flagged");
+    assert!(!send(&mut session, "/cue/*/flag/toggle 0"), "a button's release");
+    assert!(send(&mut session, "/cue/*/flag/toggle"));
+    assert_eq!(flags(&session), [None, None]);
+    assert!(send(&mut session, "/cue/*/flag 1"));
+    assert_eq!(flags(&session), [plain.clone(), plain]);
+    assert!(send(&mut session, "/cue/{first}/flag 0"));
+    assert_eq!(flags(&session), [None, Some(String::new())]);
+
+    session.settings.show_mode = false;
+    edit(&mut session, EditOp::LockShowMode { locked: false }).unwrap();
+    assert!(send(&mut session, "/cue/*/flag \"again\""));
+    edit(&mut session, EditOp::Undo).unwrap();
+    assert_eq!(flags(&session), [None, Some(String::new())], "one step");
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The next item and the jump to the end do nothing to a cue that is no playlist or does not run, and stopping the
+/// preview nothing without one.
+#[test]
+fn osc_next_item_and_jump_end_leave_other_cues_alone() {
+    let dir = tempdir("osc-next-item");
+    let (writer, _notices) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let wait = add_wait(&mut session);
+    let list = Cue::new(CueKind::Playlist(PlaylistCue::new(vec!["a.wav".into(), "b.wav".into()])));
+    let list = Cue { number: "L".into(), ..list };
+    session.editor.change(|show| show.cues.push(list));
+    session.show_changed();
+    session.act(jq_core::Action::StartCue(wait), Instant::now());
+    let mut notices = Vec::new();
+    for address in ["/cue/*/nextitem", "/cue/*/jumpend", "/cue/L/nextitem", "/cue/L/jumpend", "/preview/stop"]
+    {
+        let message = (address.to_owned(), Vec::new());
+        assert!(!session.handle_osc(vec![message], &mut notices, &mut Vec::new()), "{address}");
+        assert_eq!(session.runner.running_roots(), [wait], "{address}");
+    }
+    assert!(notices.is_empty(), "{notices:?}");
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Arming by OSC edits the show: several cues as one undo step, and nothing in show mode.
 #[test]
 fn osc_arms_and_disarms_cues() {

@@ -273,8 +273,12 @@ cues.
   | `/cue/{no}/start`, `restart` | Start a cue of the main list; with `selected` also cues inside groups and the one of a selected soundboard button |
   | `/cue/{no}/playhead` | Put the playhead on the cue, for one inside a group on the group |
   | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop`, `togglePause` | Act on one cue, also inside a group; `pausetoggle` with several cues pauses them if any of them plays, otherwise resumes them all |
+  | `/cue/{no}/nextitem` | Go on to the next item of a running playlist |
+  | `/cue/{no}/jumpend` | Jump to just before the end of a running cue, by the time set in the settings for the key that does the same (10 s at first) |
   | `/cue/{no}/preview` | Preview a sound cue, or stop its preview |
+  | `/preview/stop` | Stop the preview, whichever cue it plays |
   | `/cue/{no}/armed 1` or `0`, `/cue/{no}/armed/toggle` | Arm or disarm a cue, also inside a group (not in show mode, as it edits the show); `toggle` with several cues disarms them if all are armed, otherwise arms them all, as the D key does |
+  | `/cue/{no}/flag 1` or `0`, `/cue/{no}/flag "note"`, `/cue/{no}/flag/toggle` (also `flagged`) | Flag a cue, also with a note, or take its flag away, also inside a group and in show mode; `1` keeps the note it has, `toggle` with several cues takes the flags away if all have one, otherwise flags them all |
   | `/cue/{no}/volume dB [s]`, `pan -1…1 [s]`, `rate percent [s]`, `transpose semitones [s]` (also `pitch`), `reset [s]` | Change a running cue, also inside a group; `-inf` as the volume is silence |
   | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |

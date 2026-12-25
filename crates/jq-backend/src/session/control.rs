@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use jq_core::error::{AppError, Error};
 use jq_core::keys::ControlAction;
-use jq_core::osc::{self, OscListener, SenderRange, UdpOut};
+use jq_core::osc::{self, FlagTo, OscListener, SenderRange, UdpOut};
 use jq_core::{Notice, Runner, midi};
 use jq_i18n::Detail;
 use jq_midi::MidiIn;
@@ -125,8 +125,8 @@ impl Session {
         }
     }
 
-    /// Runs the actions of incoming OSC messages. Returns true if the show changed (`/reset/edits`, `/cue/{no}/armed`).
-    /// A message about the selected cues goes into `for_ui`: only the UI knows them, and sends it back
+    /// Runs the actions of incoming OSC messages. Returns true if the show changed (`/reset/edits`, `/cue/{no}/armed`,
+    /// `/cue/{no}/flag`). A message about the selected cues goes into `for_ui`: only the UI knows them, and sends it back
     /// ([`Self::osc_message`]).
     pub fn handle_osc(
         &mut self,
@@ -212,6 +212,14 @@ impl Session {
             _ => None,
         });
         let arm = jq_show::all_armed(toggled) == Some(false);
+        // Flags as well: off if all have one, otherwise all flagged.
+        let mut flags = Vec::new();
+        let unflag = incoming.iter().all(|one| match one {
+            osc::Incoming::Flag(cue, FlagTo::Toggle) => {
+                self.editor.show().cue(*cue).is_none_or(|cue| cue.flag.is_some())
+            }
+            _ => true,
+        });
         let mut actions = Vec::new();
         for incoming in incoming {
             let now = Instant::now();
@@ -228,6 +236,19 @@ impl Session {
                     let disarmed = !to.unwrap_or(arm);
                     armed.extend(self.editor.show().cue(cue).and_then(|cue| cue.with_disarmed(disarmed)));
                 }
+                osc::Incoming::Flag(id, to) => {
+                    let Some(cue) = self.editor.show().cue(id) else { continue };
+                    let flag = match to {
+                        FlagTo::Off => None,
+                        FlagTo::Toggle if unflag => None,
+                        // Keeps the note it has.
+                        FlagTo::On | FlagTo::Toggle => Some(cue.flag.clone().unwrap_or_default()),
+                        FlagTo::Note(note) => Some(note),
+                    };
+                    if flag != cue.flag {
+                        flags.push((id, flag));
+                    }
+                }
                 osc::Incoming::ResetEdits => {
                     let before = self.editor.revision();
                     // A locked show keeps its edits; the rest of the reset happens all the same.
@@ -240,6 +261,10 @@ impl Session {
         self.act_all(actions, Instant::now());
         if !armed.is_empty() {
             self.edit(EditOp::UpdateCues { cues: armed }, notices)?;
+            changed = true;
+        }
+        if !flags.is_empty() {
+            self.edit(EditOp::SetFlags { flags }, notices)?;
             changed = true;
         }
         Ok(changed)

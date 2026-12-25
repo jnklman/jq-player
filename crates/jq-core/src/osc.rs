@@ -272,6 +272,18 @@ pub fn args_text(args: &[OscArg]) -> String {
     args.iter().map(text).collect::<Vec<_>>().join(" ")
 }
 
+/// What becomes of a cue's flag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FlagTo {
+    /// Flagged, with the note it has.
+    On,
+    Off,
+    /// The other way round.
+    Toggle,
+    /// Flagged, with this note (may be empty).
+    Note(String),
+}
+
 /// What an incoming message asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Incoming {
@@ -281,6 +293,8 @@ pub enum Incoming {
     ResetEdits,
     /// Arms or disarms a cue; `None`: the other way round. Changes the show.
     Arm(CueId, Option<bool>),
+    /// Flags a cue or takes its flag off. Changes the show, but as a note for use during it also in show mode.
+    Flag(CueId, FlagTo),
     /// A soundboard button that starts a cue is pressed, named as in the address: [`Action::StartCue`], and what is held
     /// until [`Incoming::LetGo`] of it.
     Press(String, CueId),
@@ -353,7 +367,7 @@ fn load_or_start(verb: &str, cue: Option<CueId>, args: &[OscType]) -> Option<Con
 /// `/fade/{secs}` (over that time), `/oops`, `/reset` (stop, playhead to the top), `/reset/edits` (also unsaved
 /// edits undone), `/pause`, `/resume`, `/pausetoggle` (also `/togglePause`, `/pause/toggle`),
 /// `/playhead/next|previous|nextscene|previousscene|running|{Q#}`, `/select/…` and `/playbackPosition/…` (the same),
-/// `/playheadID/{id}`, `/loadAt secs` and `/startAt secs` (the cue at the playhead),
+/// `/playheadID/{id}`, `/preview/stop`, `/loadAt secs` and `/startAt secs` (the cue at the playhead),
 /// `/stopwatch/{name}/start|stop|reset|restart`, what `on_bus` lists for `/bus/{name}/…`,
 /// `/board/press/{page}/{cell}`, `/board/fade`, `/board/stop`, `/board/page/next|previous|{page}`, and what
 /// `on_cue` lists for `/cue/{Q#}/…` and `/cue_id/{id}/…`. For addresses
@@ -577,10 +591,10 @@ fn is_like(pattern: &[Like], text: &str) -> bool {
 
 /// What an address `/cue/{Q#}/…` does to one cue; `verb` is the rest of it in lower case: `start`, `go` (playhead to
 /// it, then GO), `stop` (also `hardStop`), `fade`, `fade/{secs}`, `playhead` (also `select`), `pause`, `resume`, `pausetoggle` (also
-/// `togglePause`, `pause/toggle`), `restart`, `exitloop`, `keep`, `cancelfollow`, `preview`, `loadAt secs`,
-/// `startAt secs`, `position secs`, `mark n`, `reset [secs]`, `volume dB [secs]`, `pan -1…1 [secs]`,
-/// `rate percent [secs]`, `transpose semitones [secs]` (also `pitch`), `armed 0|1`, `armed/toggle`, and QLab's `level`
-/// (see [`main_level`]).
+/// `togglePause`, `pause/toggle`), `restart`, `exitloop`, `nextitem`, `jumpend`, `keep`, `cancelfollow`, `preview`,
+/// `loadAt secs`, `startAt secs`, `position secs`, `mark n`, `reset [secs]`, `volume dB [secs]`, `pan -1…1 [secs]`,
+/// `rate percent [secs]`, `transpose semitones [secs]` (also `pitch`), `armed 0|1`, `armed/toggle`, `flag 0|1`,
+/// `flag "note"` (also `flagged`), `flag/toggle`, and QLab's `level` (see [`main_level`]).
 ///
 /// Volume, pan, rate, transpose and position also take steps: `…/+ step` (also `…/relative step`), `…/- step`, and
 /// `…/+/{step}` for a button, whose release is ignored. QLab's `/live` at the end is skipped: every change is live.
@@ -592,6 +606,18 @@ pub(crate) fn on_cue(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Inco
     match verb {
         ["armed"] => return Some(Incoming::Arm(cue, Some(flag(args.first())?))),
         ["armed", "toggle"] => return (!is_release(args)).then_some(Incoming::Arm(cue, None)),
+        // `flagged` is QLab's name.
+        ["flag" | "flagged"] => {
+            let to = match args.first() {
+                Some(OscType::String(note)) => FlagTo::Note(note.clone()),
+                arg if flag(arg)? => FlagTo::On,
+                _ => FlagTo::Off,
+            };
+            return Some(Incoming::Flag(cue, to));
+        }
+        ["flag" | "flagged", "toggle"] => {
+            return (!is_release(args)).then_some(Incoming::Flag(cue, FlagTo::Toggle));
+        }
         _ => {}
     }
     if let Some(control) = with_value(cue, verb, args) {
@@ -612,6 +638,8 @@ pub(crate) fn on_cue(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Inco
         ["resume"] => Action::ResumeCue(cue),
         ["pausetoggle" | "togglepause"] | ["pause", "toggle"] => Action::TogglePauseCue(cue),
         ["exitloop" | "devamp"] => Action::ExitLoopCue(cue),
+        ["nextitem"] => Action::NextItem(cue),
+        ["jumpend"] => Action::JumpEnd(cue),
         ["keep"] => Action::KeepCue(cue),
         ["cancelfollow"] => Action::CancelFollow(cue),
         ["preview"] => Action::Preview(cue),
@@ -752,6 +780,7 @@ pub(crate) fn on_show(
         ["board", "page", "next"] => Action::PageNext,
         ["board", "page", "previous" | "prev"] => Action::PagePrev,
         ["board", "page", page] => Action::OpenPage(page_named(show, page)?.id),
+        ["preview", "stop"] => Action::StopPreview,
         ["go"] => Action::Go,
         ["go", _] => Action::GoCue(listed(parts[1])?),
         // `hardStop` is QLab's name.
@@ -1063,6 +1092,67 @@ mod tests {
         assert_eq!(armed("/cue/#/armed/toggle", &[OscType::Int(0)]), None, "a button's release");
         assert_eq!(action("/cue/12.5/hardStop", &[]), Some(Action::StopCue(id)));
         assert_eq!(action("/cue/12.5/cancelfollow", &[]), Some(Action::CancelFollow(id)));
+        for (address, does) in [
+            ("/cue/12.5/nextitem", Action::NextItem(id)),
+            ("/cue/12.5/jumpend", Action::JumpEnd(id)),
+            ("/preview/stop", Action::StopPreview),
+        ] {
+            assert_eq!(action(address, &[]), Some(does), "{address}");
+            assert_eq!(action(address, &[OscType::Int(1)]), Some(does), "{address}: a press");
+            assert_eq!(action(address, &[OscType::Int(0)]), None, "{address}: a release");
+        }
+        assert_eq!(action("/preview", &[]), None);
+    }
+
+    #[test]
+    fn flags_are_put_up_and_taken_off() {
+        let show = show_with(&["1", "2", "21"]);
+        let cue = show.cues[0].id;
+        let flag = |address: &str, args: &[OscType]| match incoming(&show, address, args) {
+            Some(Incoming::Flag(of, to)) => {
+                assert_eq!(of, cue, "{address}");
+                Some(to)
+            }
+            None => None,
+            other => panic!("{other:?}"),
+        };
+        let text = |note: &str| OscType::String(note.into());
+        for address in ["/cue/1/flag", "/cue/1/flagged"] {
+            assert_eq!(flag(address, &[OscType::Int(1)]), Some(FlagTo::On));
+            assert_eq!(flag(address, &[OscType::Bool(true)]), Some(FlagTo::On));
+            assert_eq!(flag(address, &[OscType::Float(0.0)]), Some(FlagTo::Off), "a value here, no release");
+            assert_eq!(flag(address, &[text("Too loud?")]), Some(FlagTo::Note("Too loud?".into())));
+            assert_eq!(flag(address, &[text("")]), Some(FlagTo::Note(String::new())));
+            assert_eq!(flag(address, &[]), None, "in QLab a question");
+        }
+        assert_eq!(flag("/cue/1/flag/toggle", &[]), Some(FlagTo::Toggle));
+        assert_eq!(flag("/cue/1/flag/toggle", &[OscType::Int(1)]), Some(FlagTo::Toggle));
+        assert_eq!(flag("/cue/1/flag/toggle", &[OscType::Int(0)]), None, "a button's release");
+        assert_eq!(flag("/cue/9/flag", &[OscType::Int(1)]), None, "unknown cue");
+    }
+
+    #[test]
+    fn next_item_jump_end_and_flag_take_every_way_to_name_cues() {
+        let show = show_with(&["1", "2", "21"]);
+        let ids: Vec<CueId> = show.cues.iter().map(|cue| cue.id).collect();
+        let running = [ids[0], ids[2]];
+        let selected = [ids[1], ids[2]];
+        let named = Named { playhead: Some(ids[1]), active: &|| running.to_vec(), selected: Some(&selected) };
+        let by_id = format!("/cue_id/{}", ids[0].0);
+        for (name, cues) in [
+            ("/cue/2*", &ids[1..]),
+            ("/cue/selected", &selected[..]),
+            ("/cue/playhead", &ids[1..2]),
+            ("/cue/running", &running[..]),
+            (by_id.as_str(), &ids[..1]),
+        ] {
+            let does = |verb: &str| super::incoming(&show, &named, &format!("{name}/{verb}"), &[]);
+            let each = |one: &dyn Fn(CueId) -> Incoming| cues.iter().map(|cue| one(*cue)).collect::<Vec<_>>();
+            assert_eq!(does("nextitem"), each(&|cue| Incoming::Action(Action::NextItem(cue))), "{name}");
+            assert_eq!(does("jumpend"), each(&|cue| Incoming::Action(Action::JumpEnd(cue))), "{name}");
+            assert_eq!(does("flag/toggle"), each(&|cue| Incoming::Flag(cue, FlagTo::Toggle)), "{name}");
+        }
+        assert_eq!(incoming(&show, "/cue/selected/flag/toggle", &[]), Some(Incoming::OnSelected));
     }
 
     #[test]
@@ -1415,6 +1505,11 @@ mod tests {
             "/workspace/hamlet/cue/2b/startAt",
             "/cue/running/stop",
             "/cue/playbackPosition/exitLoop",
+            "/cue/2b/nextItem",
+            "/cue/2b/jumpEnd",
+            "/cue/2b/Flag",
+            "/cue/2b/flag/Toggle",
+            "/preview/Stop",
             "/bus/main/mute",
             "/board/page/next",
             "/board/page/stings",

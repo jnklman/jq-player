@@ -781,7 +781,6 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
             let start = cues.iter().map(|cue| Action::Preview(*cue));
             std::iter::once(Action::StopPreview).chain(start).map(Incoming::Action).collect()
         }
-        Act::StopPreview => vec![Incoming::Action(Action::StopPreview)],
         Act::Stopwatch(action) => {
             let name = typed.watch.clone().unwrap_or_default();
             let watch = stopwatch_named(show, &name).ok_or(Problem::NoStopwatch { name })?.id.clone();
@@ -932,7 +931,6 @@ fn edit(act: Act, typed: &Typed, cues: &[CueId], scene: &Scene) -> Result<Edit, 
         | Act::Live
         | Act::Jump
         | Act::Preview
-        | Act::StopPreview
         | Act::Stopwatch(_)
         | Act::BusLive
         | Act::BusMute

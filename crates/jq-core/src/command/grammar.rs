@@ -76,7 +76,6 @@ pub(super) enum Act {
     Live,
     Jump,
     Preview,
-    StopPreview,
     Stopwatch(StopwatchAction),
     /// The live fader of a bus.
     BusLive,
@@ -437,7 +436,7 @@ pub(super) const FORMS: &[Form] = &[
     Form::osc("board.fade", &[BOARD, Word("fade")], "board/fade"),
     Form::osc("board.stop", &[BOARD, Word("stop")], "board/stop"),
     Form::program("page.open", &[PAGE, Page, Word("open")], Act::OpenPage),
-    Form::plays("preview.stop", &[PREVIEW, Word("stop")], Act::StopPreview),
+    Form::osc("preview.stop", &[PREVIEW, Word("stop")], "preview/stop"),
     Form::program("show.save", &[SHOW, Word("save")], Act::Ui(Ui::Save)),
     Form::program("show.save_as", &[SHOW, Word("save-as")], Act::Ui(Ui::SaveAs)).not_in_show_mode(),
     Form::program("show.new", &[SHOW, Word("new")], Act::Ui(Ui::New)),
