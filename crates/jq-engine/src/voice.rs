@@ -699,7 +699,7 @@ impl Voice {
     /// does not click; a paused voice is silent already and ends at once
     /// (during the pause blend, the stop blend takes it down from where it is).
     pub(crate) fn stop(&mut self) {
-        if (self.paused && self.hold.is_done()) || self.stop_frames == 0 || self.starting() {
+        if self.silent() || self.stop_frames == 0 || self.starting() {
             self.finished = true;
             self.stopping = true;
         } else if !self.stopping {
@@ -1037,32 +1037,50 @@ impl Voice {
         }
     }
 
+    /// Stops the voice if its head has left a loop that ends it.
+    #[inline]
+    fn stop_if_requested(&mut self) {
+        if std::mem::take(&mut self.feed.head.loops.stop_request) {
+            self.stop();
+        }
+    }
+
+    /// Before the next frame straight from the head; false at its end, where the voice is finished.
+    #[inline]
+    fn prepare_direct(&mut self) -> bool {
+        if !self.feed.head.prepare(&self.loops) {
+            self.finished = true;
+            return false;
+        }
+        self.stop_if_requested();
+        true
+    }
+
+    /// The next frame straight from the head, which the resampler gets as well, for a later switch.
+    #[inline]
+    fn read_direct(&mut self) -> (f32, f32) {
+        let pos = self.feed.head.pos;
+        let frame = self.feed.head.read(&self.buffer);
+        self.feed.resampler.push(frame, pos);
+        frame
+    }
+
     /// Direct playback: per frame exactly what the engine did before rates
     /// existed (the bit-identical path), keeping the resampler's frames up
     /// to date for a later switch.
     fn render_direct(&mut self, out: &mut [Frame], levels: &mut [f32], links: &mut [Link]) -> usize {
         let mut played = 0;
         for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {
-            if self.finished {
+            if self.finished || self.silent() {
                 break;
             }
-            if self.paused && self.hold.is_done() {
+            if !self.prepare_direct() {
                 break;
-            }
-            let head = &mut self.feed.head;
-            if !head.prepare(&self.loops) {
-                self.finished = true;
-                break;
-            }
-            if std::mem::take(&mut self.feed.head.loops.stop_request) {
-                self.stop();
             }
             let head = &self.feed.head;
             let left = (!head.loops.loop_ahead(&self.loops)).then(|| head.loops.end.saturating_sub(head.pos));
             let blend = self.end_blend(left);
-            let pos = self.feed.head.pos;
-            let (l, r) = self.feed.head.read(&self.buffer);
-            self.feed.resampler.push((l, r), pos);
+            let (l, r) = self.read_direct();
             (*frame, *level) = self.mix(l * blend, r * blend, link);
             self.clock += 1;
             played += 1;
@@ -1109,10 +1127,7 @@ impl Voice {
     ) -> usize {
         let mut played = 0;
         for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {
-            if self.finished {
-                break;
-            }
-            if self.paused && self.hold.is_done() {
+            if self.finished || self.silent() {
                 break;
             }
             let left = if self.end_blend > 0 { self.remaining() } else { None };
@@ -1130,27 +1145,17 @@ impl Voice {
                     frame
                 }
                 Path::Direct => {
-                    // Direct while switching: as above, frame by frame.
-                    let head = &mut self.feed.head;
-                    if !head.prepare(&self.loops) {
-                        self.finished = true;
+                    // While switching.
+                    if !self.prepare_direct() {
                         break;
                     }
-                    if std::mem::take(&mut self.feed.head.loops.stop_request) {
-                        self.stop();
-                    }
-                    let pos = self.feed.head.pos;
-                    let frame = self.feed.head.read(&self.buffer);
-                    self.feed.resampler.push(frame, pos);
-                    frame
+                    self.read_direct()
                 }
                 Path::Resampled => {
                     let rate = self.rate.value() as f64;
                     match self.feed.pull(&self.buffer, &self.loops, ctx.table, rate) {
                         Some(frame) => {
-                            if std::mem::take(&mut self.feed.head.loops.stop_request) {
-                                self.stop();
-                            }
+                            self.stop_if_requested();
                             frame
                         }
                         None => {
