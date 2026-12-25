@@ -125,7 +125,7 @@ pub(super) fn target_missing(show: &Show, cue: &Cue) -> bool {
                 return false;
             }
             let mut targets = chosen_targets(show, cue).into_iter().filter_map(|t| show.cue(t));
-            cue.follow.active && !targets.any(|t| t.id == of || t.descendants().contains(&of))
+            cue.follow.active && !targets.any(|target| target.holds(of))
         }
         _ => false,
     }

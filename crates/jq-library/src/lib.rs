@@ -11,7 +11,7 @@ pub mod template;
 
 use std::collections::{BTreeMap, HashSet};
 
-use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets};
+use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets, with_inner};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -425,7 +425,7 @@ fn make(
     add_ids(map);
     let mut cue: Cue = serde_json::from_value(json)
         .map_err(|e| cue_problem(CueProblem::Invalid { error: e.to_string() }))?;
-    let own: HashSet<CueId> = std::iter::once(cue.id).chain(cue.descendants()).collect();
+    let own: HashSet<CueId> = with_inner([&cue]).into_iter().map(|cue| cue.id).collect();
     check_cue(lib, &cue, &own).map_err(cue_problem)?;
     cue.mend_busses();
     cue.change_live(&mut |live| live.input.clear());

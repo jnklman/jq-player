@@ -1,6 +1,6 @@
 //! Normalizing: the offsets cues need for the show's loudness target, by what was measured of their files.
 
-use jq_show::{Cue, CueId, CueKind, Show, SoundCue};
+use jq_show::{Cue, CueId, CueKind, Show, SoundCue, with_inner};
 
 use super::Session;
 
@@ -97,11 +97,9 @@ pub(super) fn normalization(
     offset: impl Fn(&str) -> Option<Option<f64>>,
 ) -> (Vec<(CueId, String, f64)>, usize) {
     let mut cues: Vec<&Cue> = Vec::new();
-    for cue in ids.iter().filter_map(|&id| show.cue(id)) {
-        for c in std::iter::once(cue).chain(cue.descendants().into_iter().filter_map(|d| show.cue(d))) {
-            if !cues.iter().any(|known| known.id == c.id) {
-                cues.push(c);
-            }
+    for cue in with_inner(ids.iter().filter_map(|&id| show.cue(id))) {
+        if !cues.iter().any(|known| known.id == cue.id) {
+            cues.push(cue);
         }
     }
     let (mut changes, mut waiting) = (Vec::new(), 0);

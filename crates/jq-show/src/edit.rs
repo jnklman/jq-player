@@ -342,7 +342,7 @@ impl Editor {
             return Ok(false);
         }
         if let Some(group) = group {
-            let inside_moving = moving.iter().any(|c| c.id == group || c.descendants().contains(&group));
+            let inside_moving = moving.iter().any(|cue| cue.holds(group));
             if self.show.list_of(Some(group)).is_none() || inside_moving {
                 return Err(ShowError::CueNotFound);
             }

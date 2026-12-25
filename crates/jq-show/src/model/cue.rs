@@ -207,6 +207,12 @@ impl Cue {
         }
     }
 
+    /// Whether `id` is this cue or one inside it.
+    pub fn holds(&self, id: CueId) -> bool {
+        self.id == id
+            || matches!(&self.kind, CueKind::Group(group) if group.cues.iter().any(|cue| cue.holds(id)))
+    }
+
     /// A copy with ids of its own ([`Cue::renew_ids`]) and without the hotkey and MIDI trigger, which would start it
     /// along with this one.
     pub fn copy(&self) -> Self {

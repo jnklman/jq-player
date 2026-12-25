@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use jq_core::Notice;
 use jq_core::command::{self, Command, Done, Field, Scene};
 use jq_core::error::Error;
-use jq_show::{CueId, CueKind, Show};
+use jq_show::{CueId, CueKind, Show, with_inner};
 
 use super::Session;
 use super::edit::EditOp;
@@ -58,8 +58,7 @@ impl Session {
 
     /// Every cue of the list, those in groups too.
     fn listed_cues(&self) -> HashSet<CueId> {
-        let cues = &self.editor.show().cues;
-        cues.iter().flat_map(|cue| std::iter::once(cue.id).chain(cue.descendants())).collect()
+        with_inner(&self.editor.show().cues).into_iter().map(|cue| cue.id).collect()
     }
 
     /// The cues of the list that are not in `before`, without those inside a new group.
@@ -67,7 +66,7 @@ impl Session {
         let show = self.editor.show();
         let is_new = |id: CueId| !before.contains(&id);
         let in_new = |id: CueId| show.parent(id).is_some_and(|group| is_new(group.id));
-        let cues = show.cues.iter().flat_map(|cue| std::iter::once(cue.id).chain(cue.descendants()));
+        let cues = with_inner(&show.cues).into_iter().map(|cue| cue.id);
         cues.filter(|id| is_new(*id) && !in_new(*id)).collect()
     }
 

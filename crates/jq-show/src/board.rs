@@ -422,8 +422,8 @@ impl Show {
     /// The page and button whose own cue `id` is, or that has it in its group.
     pub fn button_of(&self, id: CueId) -> Option<(&BoardPage, &BoardButton)> {
         self.soundboard.iter().find_map(|page| {
-            let holds = |cue: &Cue| cue.id == id || cue.descendants().contains(&id);
-            let button = page.buttons.iter().find(|button| button.own_cue().is_some_and(holds))?;
+            let button =
+                page.buttons.iter().find(|button| button.own_cue().is_some_and(|cue| cue.holds(id)))?;
             Some((page, button))
         })
     }

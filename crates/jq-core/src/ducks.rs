@@ -16,7 +16,9 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use jq_engine::{Controller, Curve, DuckSettings, EngineError, MAX_DUCKS, PARAM_SMOOTHING, db_to_gain};
-use jq_show::{BusSend, Cue, CueId, FadeCurve, OthersAction, OthersEffect, OthersScope, Show, share_bus};
+use jq_show::{
+    BusSend, Cue, CueId, FadeCurve, OthersAction, OthersEffect, OthersScope, Show, share_bus, with_inner,
+};
 
 use crate::runner::secs;
 
@@ -35,14 +37,14 @@ pub(crate) struct Reach {
 
 impl Reach {
     pub(crate) fn of(show: &Show, cue: &Cue, scope: OthersScope) -> Self {
-        let with_inner = |cue: &Cue| std::iter::once(cue.id).chain(cue.descendants()).collect::<Vec<_>>();
-        let tree: HashSet<CueId> = with_inner(cue).into_iter().collect();
-        let busses = (tree.iter())
-            .filter_map(|id| show.cue(*id)?.kind.busses())
+        let inner = with_inner([cue]);
+        let tree = inner.iter().map(|cue| cue.id).collect();
+        let busses = (inner.iter())
+            .filter_map(|cue| cue.kind.busses())
             .flat_map(|sends| show.heard_sends(sends))
             .collect();
         let board = match scope {
-            OthersScope::Board => show.board_cues().flat_map(with_inner).collect(),
+            OthersScope::Board => with_inner(show.board_cues()).into_iter().map(|cue| cue.id).collect(),
             OthersScope::All | OthersScope::Bus => HashSet::new(),
         };
         Self { cue: cue.id, tree, scope, busses, board }
