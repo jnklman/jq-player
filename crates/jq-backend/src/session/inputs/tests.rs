@@ -102,6 +102,11 @@ pub(crate) struct FakeInputs(Arc<Mutex<Vec<Arc<Mutex<World>>>>>);
 
 impl InputOpener for FakeInputs {
     fn open(&self, spec: CaptureSpec, routes: Vec<(RouteId, Channels)>) -> Box<dyn OpenInput> {
+        let same = |world: &Arc<Mutex<World>>| {
+            let world = world.lock().unwrap();
+            world.closed.is_none() && world.spec.source == spec.source
+        };
+        assert!(!self.0.lock().unwrap().iter().any(same), "only once the old one is closed");
         let world = World {
             spec,
             routes: routes.iter().copied().collect(),
@@ -149,6 +154,15 @@ impl FakeInputs {
         let start = Instant::now();
         while self.open() != count {
             assert!(start.elapsed() < PATIENCE, "{} are open", self.open());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Until the source opened at `index` is closed, whether or not another is open by then.
+    fn wait_for_closed(&self, index: usize) {
+        let start = Instant::now();
+        while self.capture(index).lock().unwrap().closed.is_none() {
+            assert!(start.elapsed() < PATIENCE, "{index} is open");
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -612,9 +626,10 @@ fn a_new_output_gets_new_readers() {
 
     (rig.output, _) = AudioOutput::null(44_100, 2, 4);
     rig.tick(50);
-    rig.inputs.wait_for_open(0);
+    // (That may be before the tick ends, which opens the device again then.)
+    rig.inputs.wait_for_closed(0);
     rig.tick(50);
-    assert_eq!((rig.inputs.count(), rig.inputs.open()), (2, 1), "only once the old one is closed");
+    assert_eq!((rig.inputs.count(), rig.inputs.open()), (2, 1));
     assert_eq!(rig.world(1, |world| world.spec.sample_rate), 44_100);
 }
 
