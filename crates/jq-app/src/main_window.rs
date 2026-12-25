@@ -19,7 +19,7 @@ pub const FILE: &str = "main-window.json";
 /// The window's size on the first run.
 pub const DEFAULT_SIZE: (f32, f32) = (1440.0, 900.0);
 /// The smallest the window gets, where the screens have the room: every panel of the default layouts has its least size.
-const MIN_SIZE: (f32, f32) = (1170.0, 690.0);
+const MIN_SIZE: (f32, f32) = (1220.0, 690.0);
 /// A move or resize is stored once it stays still this long, so dragging the window stores once.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -176,9 +176,9 @@ mod tests {
     fn a_place_round_trips_through_its_window_bounds() {
         let screens = [rect(0.0, 0.0, 1920.0, 1080.0)];
         for bounds in [
-            WindowBounds::Windowed(rect(100.0, 50.0, 1200.0, 800.0)),
-            WindowBounds::Maximized(rect(100.0, 50.0, 1200.0, 800.0)),
-            WindowBounds::Fullscreen(rect(100.0, 50.0, 1200.0, 800.0)),
+            WindowBounds::Windowed(rect(100.0, 50.0, 1300.0, 800.0)),
+            WindowBounds::Maximized(rect(100.0, 50.0, 1300.0, 800.0)),
+            WindowBounds::Fullscreen(rect(100.0, 50.0, 1300.0, 800.0)),
         ] {
             assert_eq!(Place::of(bounds).bounds(&screens), Some(bounds));
         }
