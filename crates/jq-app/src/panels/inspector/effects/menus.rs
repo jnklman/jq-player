@@ -119,7 +119,7 @@ impl ChainView {
                     .item(copy.icon(Icon::Copy).disabled(!one))
                     .item(paste.icon(Icon::Clipboard).hint(told).disabled(!can_paste))
                     .separator()
-                    .item(store.disabled(!one || !can_store))
+                    .item(store.icon(Icon::Books).disabled(!one || !can_store))
                     .separator()
                     .item(clear.icon(Icon::Trash).destructive().disabled(!some || locked))
             })

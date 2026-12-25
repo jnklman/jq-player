@@ -15,7 +15,7 @@ use jq_show::{
 use crate::control::{effect_label, effect_name, pan_label};
 use crate::cue::{others_label, rate_label, transpose_label};
 use crate::curve::{curve_text, domain_text, shape_text};
-use crate::effects::chain::{chain_text, preset_label};
+use crate::effects::chain::preset_label;
 use crate::effects::values;
 use crate::errors::error_text;
 use crate::format::{db, number, position};
@@ -470,7 +470,8 @@ fn given_text(field: Field, given: &Given, before: &Before, show: &ShowModel) ->
             t!("command.targets.bus_effects", bus = name)
         }
         Given::Chain(parts) => list(parts.iter().map(chain_part_text).collect()),
-        Given::Effects(effects) => chain_text(effects),
+        // The dot would be taken for the one before what else is said of the line.
+        Given::Effects(effects) => list(effects.iter().map(|own| effect_label(own.kind.of())).collect()),
         Given::Sends(sends) => list(sends.iter().map(send_text).collect()),
         Given::Cues(cues) => cues_text(cues, before, show),
         Given::Among { add, those } => {

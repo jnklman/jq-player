@@ -282,7 +282,7 @@ impl Runner {
         })
     }
 
-    /// Moves what [`Control::CueEffect`] names, over `duration`.
+    /// Moves what [`super::Control::CueEffect`] names, over `duration`.
     pub(super) fn move_effects(&mut self, hit: &Hit, effect: EffectRef, to: EffectTo, duration: Duration) {
         let to = match to {
             EffectTo::On(None) => EffectTo::On(Some(!self.is_effect_on(hit, effect))),
@@ -304,7 +304,7 @@ impl Runner {
         self.sync_effects();
     }
 
-    /// The same for [`Control::BusEffect`]; [`Runner::flush_busses`] tells the engine.
+    /// The same for [`super::Control::BusEffect`]; [`Runner::flush_busses`] tells the engine.
     pub(super) fn move_bus_effect(
         &mut self,
         bus: &str,

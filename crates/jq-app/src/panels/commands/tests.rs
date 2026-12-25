@@ -577,7 +577,7 @@ fn lines_about_effects_are_worded(cx: &mut TestAppContext) {
         ("bus 'foyer' live reverb mix by -20", "Reverb Mix 60\u{a0}% → 40\u{a0}% · only as it plays now"),
         ("bus 'foyer' live reverb mix by 90", "Reverb Mix 60\u{a0}% → 100\u{a0}% · only as it plays now"),
         ("bus 'foyer' set eq band 2 freq 2.5k", "→ 2.5\u{a0}kHz · changes the show"),
-        ("bus 'foyer' remove effects eq", "Effects EQ · Reverb → Reverb · changes the show"),
+        ("bus 'foyer' remove effects eq", "Effects EQ, Reverb → Reverb · changes the show"),
         ("cue 1 set reverb decay 4", "→ 4.0\u{a0}s · changes the show"),
         ("cue 1 add effects eq + telephone", "changes the show"),
         ("cue 6 set reverb mix 40", "cue 6 “Far”: Reverb Mix left as it is → 40\u{a0}% · changes the show"),
