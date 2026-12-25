@@ -11,13 +11,44 @@ pub mod view;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, CursorStyle, Div, ElementId, MouseButton, MouseDownEvent, Role, SharedString, TestSupportExt,
+    App, CursorStyle, Div, ElementId, Hsla, MouseButton, MouseDownEvent, Role, SharedString, TestSupportExt,
+    black, div, rgb,
 };
 use jq_show::{FadeCurve, FadeCurves, Part, PlaylistCue, SoundCue, Vamp, round_ms};
 
 use crate::curve::gain_at;
-use crate::theme::space;
+use crate::errors::detail_text;
+use crate::i18n::t;
+use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{Tip, TipExt};
+
+/// Over a waveform outside start–end, which is not heard.
+fn outside() -> Hsla {
+    black().opacity(0.55)
+}
+
+/// In place of a waveform whose peaks are not there yet.
+fn computing() -> Div {
+    message(t!("wave.computing"), color::MUTED_FOREGROUND)
+}
+
+/// In place of the waveform of a file that cannot be read.
+fn unreadable(why: &jq_i18n::Detail) -> Div {
+    message(detail_text(why), color::STOP_SOFT)
+}
+
+/// `said` in the middle of the waveform's area.
+fn message(said: String, colour: u32) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text(text::XS)
+        .text_color(rgb(colour))
+        .child(said)
+}
 
 /// Shortest start–end and vamp, so the edges never cross.
 const MIN_LENGTH: f64 = 0.01;

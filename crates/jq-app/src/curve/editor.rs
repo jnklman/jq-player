@@ -53,6 +53,11 @@ const RIGHT: f32 = 8.0;
 /// How near (px) the pointer has to be to a point, a handle or the line.
 const REACH: f32 = 9.0;
 
+/// A share in per cent, "50 %".
+fn percent(share: f64) -> String {
+    format!("{} %", number(share * 100.0, Some(0)))
+}
+
 /// What is being pulled, with the points as they were.
 #[derive(Clone, Debug)]
 struct Pull {
@@ -415,14 +420,14 @@ impl CurveEditor {
     fn time_text(&self, x: f64) -> String {
         match self.secs() {
             Some(secs) => format!("{} s", number(x * secs, Some(if secs < 10.0 { 2 } else { 1 }))),
-            None => format!("{} %", number(x * 100.0, Some(0))),
+            None => percent(x),
         }
     }
 
     /// The level (or the share of the way, of what is no level) at the share `way` of the way.
     fn level_text(&self, way: f64) -> String {
         if !self.levels() {
-            return format!("{} %", number(way * 100.0, Some(0)));
+            return percent(way);
         }
         let level = level_of(self.curve.domain, self.up(way), self.spec.floor_db);
         db(Some(level).filter(|level| *level > SILENCE_DB))
@@ -708,7 +713,7 @@ impl CurveEditor {
             }
             shown
         } else {
-            [0.0, 0.5, 1.0].map(|up| (up, format!("{} %", up * 100.0))).into()
+            [0.0, 0.5, 1.0].map(|up| (up, percent(up))).into()
         };
         let mut found: Vec<AnyElement> = Vec::new();
         for (up, label) in levels {
@@ -740,7 +745,7 @@ impl CurveEditor {
                 Some(secs) => {
                     number((x * secs * 100.0).round() / 100.0, None) + if step == 4 { " s" } else { "" }
                 }
-                None => format!("{} %", number(x * 100.0, Some(0))),
+                None => percent(x),
             };
             let mark = mark().left(px(at)).w(px(60.0)).top(px(TOP + height + 5.0)).text_align(align);
             found.push(mark.child(label).into_any_element());
@@ -798,7 +803,11 @@ impl CurveEditor {
                     let moving = entity.clone();
                     window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                         if phase == DispatchPhase::Bubble {
-                            moving.update(cx, |this, cx| this.pulled(e, cx));
+                            // Let go where the window did not hear it: the pull ends there.
+                            moving.update(cx, |this, cx| match e.pressed_button {
+                                Some(MouseButton::Left) => this.pulled(e, cx),
+                                _ => this.released(cx),
+                            });
                         }
                     });
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {

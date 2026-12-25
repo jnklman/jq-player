@@ -84,8 +84,9 @@ pub fn commit(text_: &str, value: Option<f64>, spec: &NumberSpec) -> Result<Opti
     }
 }
 
-/// The longest pause between two steps of a field that still belong together.
-const RUN_GAP: Duration = Duration::from_secs(1);
+/// The longest pause between two steps that still belong together ([`step_run`]), of a field, of a fader's keys and of
+/// the step keys on the selected cue.
+pub const RUN_GAP: Duration = Duration::from_secs(1);
 
 /// How long a step arrow is held before it steps again, as a browser's number input does.
 const HOLD_DELAY: Duration = Duration::from_millis(400);

@@ -1734,6 +1734,7 @@ fn the_curve_editor_sets_domain_and_shape(cx: &mut TestAppContext) {
 /// with the arrow keys and removed with Delete.
 #[gpui_kit::test]
 fn a_curve_is_drawn(cx: &mut TestAppContext) {
+    use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput};
     use jq_show::FadeShape;
     let (window, _store, rx) = curve_harness(None, cx);
     let points = |rx: &Receiver<Request>| {
@@ -1761,6 +1762,25 @@ fn a_curve_is_drawn(cx: &mut TestAppContext) {
     assert_eq!(drawn.len(), 2, "bent, no point added");
     let middle = FadeShape::Custom(drawn).at(0.5, true);
     assert!((middle - 0.8).abs() < 0.03, "the line follows the pointer: {middle}");
+    // Let go outside the window, which does not hear of it: the pull ends when the pointer is back.
+    in_editor(window, cx, |window, cx| {
+        let (from, to, back) = (at(window, 0.5, middle as f32), at(window, 0.5, 0.6), at(window, 0.5, 0.2));
+        window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent { position: from, click_count: 1, ..Default::default() }),
+            cx,
+        );
+        window.render_frame(cx);
+        let held =
+            MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), ..Default::default() };
+        window.dispatch_event(PlatformInput::MouseMove(held), cx);
+        window.render_frame(cx);
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent { position: back, ..Default::default() }),
+            cx,
+        );
+    });
+    let left = FadeShape::Custom(points(&rx)).at(0.5, true);
+    assert!((left - 0.6).abs() < 0.03, "where it was let go: {left}");
     in_editor(window, cx, |window, cx| window.click("curve-add", cx));
     let before = points(&rx);
     assert_eq!(before.len(), 3);

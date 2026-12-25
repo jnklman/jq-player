@@ -36,17 +36,16 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, CursorStyle, DispatchPhase, EventEmitter, FocusHandle, Hsla, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Subscription, TestSupportExt,
-    Window, black, canvas, div, px, rgb,
+    Window, canvas, div, px, rgb,
 };
 use jq_show::{SoundCue, round_ms};
 
 use super::parts::{self as part_edit, passes};
 use super::peaks::{Load, Peaks, Tiles};
 use super::selection::Selection;
-use super::{Stretch, Times, fade_segments, ruler_label, ruler_ticks};
-use crate::errors::detail_text;
+use super::{Stretch, Times, computing, fade_segments, outside, ruler_label, ruler_ticks, unreadable};
 use crate::i18n::t;
-use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
+use crate::theme::{alpha, color, font, radius, space};
 use crate::widgets::{Glider, focus_visible};
 
 mod drag;
@@ -566,26 +565,13 @@ impl Render for Timeline {
         let Some(shown) = self.shown.clone() else {
             return frame(area.into_any_element());
         };
-        let message = |text_: String, colour: u32| {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text(text::XS)
-                .text_color(rgb(colour))
-                .child(text_)
-        };
         let overview = match self.overview(cx) {
             Some(Load::Ready(peaks)) => peaks,
             Some(Load::Failed(detail)) => {
-                return frame(area.child(message(detail_text(&detail), color::STOP_SOFT)).into_any_element());
+                return frame(area.child(unreadable(&detail)).into_any_element());
             }
             _ => {
-                return frame(
-                    area.child(message(t!("wave.computing"), color::MUTED_FOREGROUND)).into_any_element(),
-                );
+                return frame(area.child(computing()).into_any_element());
             }
         };
         let file_duration = overview.to;
@@ -774,9 +760,8 @@ impl Render for Timeline {
                 .bg(alpha(color::VAMP, if on { 0.3 } else { 0.14 }))
         });
         // Outside start–end is dimmed.
-        let dim: Hsla = black().opacity(0.55);
-        let before = over_wave().left_0().w(px(x(times.start).max(0.0))).bg(dim);
-        let after = over_wave().left(at(end)).right_0().bg(dim);
+        let before = over_wave().left_0().w(px(x(times.start).max(0.0))).bg(outside());
+        let after = over_wave().left(at(end)).right_0().bg(outside());
         let edges = [(times.start, color::GO), (end, color::STOP_SOFT)]
             .map(|(secs, colour)| line(secs, wave_top, wave_bottom, 2.0, rgb(colour).into()));
         let marks = times

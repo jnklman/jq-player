@@ -16,16 +16,18 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Subscription, TestSupportExt, Window, black, canvas, div, fill,
-    point, px, relative, rgb, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Subscription, TestSupportExt, Window, canvas, div, fill, point, px,
+    relative, rgb, size,
 };
 
 use super::parts::{self as part_edit, passes, sound_of};
 use super::peaks::{Load, OVERVIEW_BUCKETS, Peaks, Tiles};
 use super::timeline::{cue_columns, paint_diamond, paint_fade};
-use super::{Handle, Stretch, Times, drag_handle, fade_segments, grip, level_of, settle_times, toggle_mark};
+use super::{
+    Handle, Stretch, Times, computing, drag_handle, fade_segments, grip, level_of, outside, settle_times,
+    toggle_mark, unreadable,
+};
 use crate::assets::Icon;
-use crate::errors::detail_text;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
@@ -177,30 +179,13 @@ impl Render for Waveform {
             .border_color(rgb(color::LINE))
             .bg(rgb(color::CANVAS))
             .test_support();
-        let message = |text_: String, colour: u32| {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text(text::XS)
-                .text_color(rgb(colour))
-                .child(text_)
-        };
         let peaks = match load {
             Load::Ready(peaks) => peaks,
             Load::Loading => {
-                return div()
-                    .flex()
-                    .flex_col()
-                    .child(area.child(message(t!("wave.computing"), color::MUTED_FOREGROUND)));
+                return div().flex().flex_col().child(area.child(computing()));
             }
             Load::Failed(detail) => {
-                return div()
-                    .flex()
-                    .flex_col()
-                    .child(area.child(message(detail_text(&detail), color::STOP_SOFT)));
+                return div().flex().flex_col().child(area.child(unreadable(&detail)));
             }
         };
         let file_duration = peaks.to;
@@ -275,9 +260,8 @@ impl Render for Waveform {
                 .bg(alpha(color::VAMP, 0.2))
         });
         // Outside start–end is dimmed.
-        let dim: Hsla = black().opacity(0.55);
-        let before = full_height().left_0().w(at(times.start)).bg(dim);
-        let after = full_height().left(at(end)).right_0().bg(dim);
+        let before = full_height().left_0().w(at(times.start)).bg(outside());
+        let after = full_height().left(at(end)).right_0().bg(outside());
         let marks = times
             .marks
             .iter()

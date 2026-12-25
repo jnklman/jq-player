@@ -108,9 +108,6 @@ pub struct Store {
     pub focus_commands: bool,
 }
 
-/// Steps of the step keys on one cue less than this apart are one undo step.
-const NUDGE_RUN_GAP: Duration = Duration::from_secs(1);
-
 /// A question a region asks the operator, with where its answer goes; a dialog closed without an answer drops the
 /// sender, which reads as no answer.
 pub enum Asked {
@@ -966,7 +963,9 @@ impl Store {
         let (volume_db, pan, rate) = step;
         let now = Instant::now();
         let run = match &self.nudges {
-            Some((run, on, last)) if *on == cues && now.saturating_duration_since(*last) <= NUDGE_RUN_GAP => {
+            Some((run, on, last))
+                if *on == cues && now.saturating_duration_since(*last) <= crate::widgets::RUN_GAP =>
+            {
                 *run
             }
             _ => crate::widgets::new_step_run(cx),

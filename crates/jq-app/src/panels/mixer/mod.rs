@@ -43,7 +43,7 @@ use crate::layout::Placement;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    FaderEvent, HoverBar, HoverBarExt, LevelStrip, StripLevel, StripLook, Tip, TipExt, filled, icon,
+    FaderEvent, HoverBar, HoverBarExt, LevelStrip, RUN_GAP, StripLevel, StripLook, Tip, TipExt, filled, icon,
     measured_size, new_step_run, outline, outline_icon, scroll_scope, set_step_run,
 };
 
@@ -56,8 +56,6 @@ const LOW: f32 = 250.0;
 const SPARE: usize = 2;
 /// How long a level that was sent is shown although the state does not say it.
 const SETTLE: Duration = Duration::from_millis(500);
-/// The longest pause between two steps of the keys that are one undo step.
-const RUN_GAP: Duration = Duration::from_secs(1);
 
 /// A fader being dragged.
 struct Drag {
@@ -275,7 +273,7 @@ impl Mixer {
                 let going = self
                     .run
                     .take()
-                    .filter(|(of, _, last)| of == id && now.saturating_duration_since(*last) < RUN_GAP);
+                    .filter(|(of, _, last)| of == id && now.saturating_duration_since(*last) <= RUN_GAP);
                 let run = going.map_or_else(|| new_step_run(cx), |(_, run, _)| run);
                 self.run = Some((id.to_owned(), run, now));
                 let outer = set_step_run(Some(run), cx);
