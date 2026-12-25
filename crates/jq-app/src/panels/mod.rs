@@ -107,8 +107,9 @@ impl PanelId {
             PanelId::Cues => (720.0, 200.0),
             // One playlist with its title and its buttons in two rows.
             PanelId::Active => (320.0, 220.0),
-            // Every tab, and some of the fields under them.
-            PanelId::Inspector => (390.0, 240.0),
+            // Every tab, and room to scroll the fields: what stays above them takes 180 px, more with a preview, notices
+            // or a preset.
+            PanelId::Inspector => (390.0, 400.0),
             PanelId::Playhead => (240.0, 120.0),
             // A stopwatch with its buttons in one row under it.
             PanelId::Stopwatches => (350.0, 175.0),
