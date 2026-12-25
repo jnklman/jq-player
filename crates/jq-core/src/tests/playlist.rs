@@ -563,6 +563,24 @@ fn a_playlist_in_a_gap_is_reached_by_each_of_its_busses() {
     }
 }
 
+/// Like a stop, a pause of a bus reaches a playlist in a gap, but not one whose pre-wait still runs.
+#[test]
+fn a_bus_is_paused_with_playlists_in_a_gap_but_not_with_those_still_to_start() {
+    for (pre_wait, pauses) in [(0.0, true), (0.5, false)] {
+        let mut list = playlist("1", &["len100.wav", "len2000.wav"], 0.3, false);
+        list.pre_wait = pre_wait;
+        let mut rig =
+            Rig::new(vec![list, pause_cue("2", Targets::Bus { bus: "main".into() }, PauseAction::Pause)]);
+        rig.act(Action::Go);
+        rig.run(200);
+        assert!(rig.active().is_empty(), "in the gap or the pre-wait");
+        rig.act(Action::Go);
+        assert_eq!(rig.runner.state(rig.now()).any_paused, pauses);
+        rig.run(350);
+        assert_eq!(rig.active().is_empty(), pauses);
+    }
+}
+
 #[test]
 fn a_set_pan_stays_through_live_edits_and_the_next_playlist_item() {
     let list = playlist("1", &["len200.wav", "len2000.wav"], 0.0, false);

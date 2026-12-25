@@ -623,11 +623,8 @@ impl Runner {
                     self.panic_until = None;
                     self.stop_all();
                 } else {
-                    self.cancel_all();
                     self.panic_until = Some(now + fade);
-                    self.active.iter_mut().for_each(|a| a.fade_to_stop(fade, now));
-                    let c = self.curve(&self.settings.panic_curve);
-                    self.send(|e| e.fade_all(fade, c));
+                    self.fade_all_out(fade, self.curve(&self.settings.panic_curve), now);
                 }
             }
             Action::Oops => self.oops(now),

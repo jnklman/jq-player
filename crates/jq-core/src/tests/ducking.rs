@@ -234,6 +234,23 @@ fn a_cue_started_as_the_ducking_one_is_stopped_is_not_ducked() {
         rig.run(10);
         assert_eq!(levels(&rig, &["2"]), [0], "{all:?}");
     }
+    // Nor after it was faded out in no time, also of a paused cue, which is over at once whatever the time.
+    let fades: [fn(CueId) -> Control; 2] =
+        [|cue| Control::FadeCue { cue, time: 0.0 }, |_| Control::FadeAll { time: 0.0 }];
+    for (fade, paused) in fades.iter().flat_map(|fade| [(fade, false), (fade, true)]) {
+        let mut rig = Rig::new(vec![always("1", -12.0), music("2")]);
+        start(&mut rig, "1");
+        rig.run(100);
+        let id = id_of(&rig, "1");
+        if paused {
+            rig.act(Action::PauseCue(id));
+        }
+        let now = rig.now();
+        rig.runner.control(fade(id), now);
+        start(&mut rig, "2");
+        rig.run(10);
+        assert_eq!(levels(&rig, &["2"]), [0]);
+    }
 }
 
 /// What fades out for an exclusive cue ducks no longer, so that cue is at its full level from its first frame; also a

@@ -62,11 +62,15 @@ impl Runner {
 
     /// FADE ALL over `time` seconds.
     pub(super) fn fade_all(&mut self, time: f64, now: Instant) {
+        self.fade_all_out(secs(time), self.curve(&self.settings.fade_all_curve), now);
+    }
+
+    /// Everything fades out over `fade` along `curve` and stops, with nothing more to start.
+    pub(super) fn fade_all_out(&mut self, fade: Duration, curve: Curve, now: Instant) {
         self.cancel_all();
-        let d = secs(time);
-        self.active.iter_mut().for_each(|a| a.fade_to_stop(d, now));
-        let c = self.curve(&self.settings.fade_all_curve);
-        self.send(|e| e.fade_all(d, c));
+        self.active.iter_mut().for_each(|a| a.fade_to_stop(fade, now));
+        self.send(|e| e.fade_all(fade, curve));
+        self.end_cut_ducks(None, &[]);
     }
 
     /// Pauses or resumes the voices, pre-waits, playlist gaps, follow
@@ -379,9 +383,13 @@ impl Runner {
             let waits = |id: CueId| self.timers.iter().any(|t| t.cue == id || t.owner == id);
             return ids.iter().copied().filter(|id| self.is_running(*id) || waits(*id)).collect();
         }
-        let in_gap = |t: &&Timer| gap_busses(&self.show, t).is_some_and(|busses| hit.hits(t.cue, &busses));
-        let gaps = self.timers.iter().filter(in_gap);
-        self.hit_cues(hit).into_iter().chain(gaps.map(|t| t.cue)).collect()
+        self.hit_cues(hit).into_iter().chain(self.in_gap(hit)).collect()
+    }
+
+    /// The hit playlists that wait in a gap between two items.
+    fn in_gap(&self, hit: &Hit) -> impl Iterator<Item = CueId> {
+        let waits = |t: &&Timer| gap_busses(&self.show, t).is_some_and(|busses| hit.hits(t.cue, &busses));
+        self.timers.iter().filter(waits).map(|t| t.cue)
     }
 
     /// Groups in which the stop of the cues `stopped` leaves nothing but
@@ -498,13 +506,7 @@ impl Runner {
             Hit::Bus(_) => {
                 let mut ids = self.hit_cues(hit);
                 // Playlists waiting in a gap that go to the bus too.
-                let show = &self.show;
-                ids.extend(self.timers.iter().filter_map(|t| match show.cue(t.cue).map(|c| &c.kind) {
-                    Some(CueKind::Playlist(p)) if hit.hits(t.cue, &show.heard_sends(&p.busses)) => {
-                        Some(t.cue)
-                    }
-                    _ => None,
-                }));
+                ids.extend(self.in_gap(hit));
                 Some(ids)
             }
         };
@@ -946,6 +948,7 @@ impl Runner {
             self.take_over(v, Held::Gain);
             self.send(|e| e.fade_out(v, d, c));
         }
+        self.end_cut_ducks(None, &stopped);
     }
 }
 
