@@ -31,7 +31,7 @@ fn auto_continue_starts_next_cue_together() {
 }
 
 #[test]
-fn auto_follow_starts_next_cue_after_end() {
+fn a_follow_starts_the_next_cue_after_end() {
     let mut rig =
         Rig::new(vec![with_follow(sound("1", "len100.wav"), FollowWhen::End), sound("2", "len500.wav")]);
     rig.act(Action::Go);
@@ -255,7 +255,7 @@ fn absurd_times_neither_panic_nor_hang() {
 }
 
 #[test]
-fn post_wait_starts_the_next_cue_after_its_time_even_past_the_end() {
+fn a_follow_timer_starts_the_next_cue_after_its_time_even_past_the_end() {
     let mut rig = Rig::new(vec![
         with_follow(sound("1", "len100.wav"), FollowWhen::After { secs: 0.3 }),
         sound("2", "len500.wav"),
@@ -269,7 +269,7 @@ fn post_wait_starts_the_next_cue_after_its_time_even_past_the_end() {
 }
 
 #[test]
-fn post_wait_stands_still_while_its_cue_is_paused() {
+fn a_follow_timer_stands_still_while_its_cue_is_paused() {
     let mut rig = Rig::new(vec![
         with_follow(sound("1", "len5000.wav"), FollowWhen::After { secs: 0.5 }),
         sound("2", "len500.wav"),
@@ -598,7 +598,7 @@ fn a_repeat_cue_starts_its_chain_on_every_pass() {
 }
 
 #[test]
-fn following_shows_a_post_wait_running_down_and_paused() {
+fn following_shows_a_timer_running_down_and_paused() {
     let mut rig = Rig::new(vec![
         with_follow(sound("1", "len5000.wav"), FollowWhen::After { secs: 1.0 }),
         sound("2", "len500.wav"),
@@ -714,7 +714,7 @@ fn a_sound_started_from_a_position_counts_its_time_left_from_there() {
 }
 
 #[test]
-fn stop_cue_ends_its_targets_post_wait() {
+fn stop_cue_ends_its_targets_follow_timer() {
     let first = with_follow(sound("1", "len5000.wav"), FollowWhen::After { secs: 0.3 });
     let id = first.id;
     let mut rig = Rig::new(vec![first, sound("2", "len500.wav"), stop_cue("3", Targets::Cues(vec![id]))]);

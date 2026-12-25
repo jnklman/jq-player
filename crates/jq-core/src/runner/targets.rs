@@ -372,7 +372,7 @@ impl Runner {
         }
     }
 
-    /// Their chains end with the voices of these cues, post-waits included.
+    /// Their chains end with the voices of these cues, with the follow timers.
     fn end_chains(&mut self, voices: &[VoiceId]) {
         let cues: Vec<CueId> =
             self.active.iter().filter(|a| voices.contains(&a.voice)).map(|a| a.cue).collect();
@@ -908,7 +908,7 @@ impl Runner {
         let hit = self.cue_hit(id);
         let ids = self.hit_cues(&hit);
         let stopped = self.still_going(&hit);
-        // Its post-wait ends with it: the operator broke off the chain.
+        // What follows it does not start any more: the operator broke off the chain.
         self.drop_pending(&ids);
         let fade_all = self.settings.fade_all;
         // Voices already on their way out keep their fade: starting

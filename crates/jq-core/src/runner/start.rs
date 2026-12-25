@@ -743,7 +743,7 @@ impl Runner {
                 (cancel_follow(a), a.cue)
             })
             .unzip();
-        // Their chains end with them, post-waits included.
+        // Their chains end with them, with the follow timers.
         self.timers.retain(|t| t.kind != TimerKind::Follow || !cues.contains(&t.owner));
         // Playlists waiting in a gap stop as well.
         let show = &self.show;

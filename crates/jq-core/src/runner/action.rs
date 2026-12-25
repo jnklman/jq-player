@@ -90,8 +90,8 @@ pub enum Action {
     /// second trigger if it had [`jq_show::Cue::release_trigger`] at that start, whatever was changed meanwhile.
     ReleaseCue(CueId),
     /// Breaks off what one running cue (a group: anything in it) would
-    /// still start by its follow setting: post-waits, auto-follows, cues at its
-    /// end or before it, loop exits. The cue itself plays on.
+    /// still start by its follow setting: cues a time after its start or end, at its
+    /// end, before that or at a loop exit. The cue itself plays on.
     CancelFollow(CueId),
     /// Moves one cue's level, pan or rate by the step from the settings.
     VolumeUp(CueId),

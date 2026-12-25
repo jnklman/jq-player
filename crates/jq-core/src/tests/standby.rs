@@ -199,7 +199,7 @@ fn changed_file_is_read_again_and_running_cue_reported() {
 }
 
 #[test]
-fn whole_auto_follow_chain_is_armed() {
+fn a_whole_chain_of_follows_is_armed() {
     let cues: Vec<Cue> = (1..=4)
         .map(|i| with_follow(sound(&i.to_string(), &format!("len{}.wav", 200 + i)), FollowWhen::End))
         .collect();

@@ -25,7 +25,7 @@ export interface Follow {
  * before_fade_out without an end fade = end). Instant cues: osc, midi, goto, start_stop, pause, position,
  * exit_loop, stopwatch.
  * - start: together with this cue (all types)
- * - after: `secs` after its start, also past its end (post-wait; all types)
+ * - after: `secs` after its start, also past its end (all types)
  * - after_fade_in: once the fade-in is done (sound; playlist: the first item's)
  * - end: once it has ended (sound, playlist: last item, group: nothing inside runs any more, wait, volume, pan,
  *   reset)

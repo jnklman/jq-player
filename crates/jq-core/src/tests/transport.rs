@@ -538,7 +538,7 @@ fn go_on_a_paused_cue_resumes_its_chain() {
     let paused: Vec<bool> = ["1", "2", "4"].iter().map(|n| active_state(&rig, n).unwrap().paused).collect();
     assert_eq!(paused, [false, false, true]);
     rig.run(100);
-    assert_eq!(sorted(rig.active()), ["1", "2", "4"], "the post-wait of 2 stood while paused");
+    assert_eq!(sorted(rig.active()), ["1", "2", "4"], "the follow timer of 2 stood while paused");
     rig.run(100);
     assert_eq!(sorted(rig.active()), ["1", "2", "3", "4"], "and then runs out");
 }
@@ -577,7 +577,7 @@ fn pause_holds_a_pre_wait() {
 }
 
 #[test]
-fn auto_follow_waits_for_the_resume() {
+fn a_follow_waits_for_the_resume() {
     let mut rig =
         Rig::new(vec![with_follow(sound("1", "len300.wav"), FollowWhen::End), sound("2", "len300.wav")]);
     rig.act(Action::Go);
@@ -843,7 +843,7 @@ fn second_trigger_by_go_on_the_playhead_and_not_by_auto_continue() {
     rig.run(50);
     rig.act(Action::Go);
     rig.run(50);
-    assert_eq!(sorted(rig.active()), ["0", "1"], "auto-continue does not stop it");
+    assert_eq!(sorted(rig.active()), ["0", "1"], "a follow does not stop it");
     assert!(rig.runner.take_notices().contains(&Notice::AlreadyRunning { cue: number("1") }));
     rig.act(Action::SetPlayhead(id));
     rig.act(Action::Go);

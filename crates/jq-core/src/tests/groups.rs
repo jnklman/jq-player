@@ -42,9 +42,9 @@ fn sequence_group_chains_its_cues_and_follows_when_done() {
     rig.run(100);
     assert_eq!(rig.active(), ["1a"]);
     rig.run(150);
-    assert_eq!(rig.active(), ["1b"], "inside the group, auto-follow chains");
+    assert_eq!(rig.active(), ["1b"], "inside the group, one follows the other");
     rig.run(200);
-    assert_eq!(rig.active(), ["2"], "the group's own auto-follow after its last cue");
+    assert_eq!(rig.active(), ["2"], "the group's own follow after its last cue");
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn a_group_goes_on_where_only_one_of_its_busses_is_stopped() {
 }
 
 #[test]
-fn a_group_is_not_over_while_a_post_wait_in_it_runs() {
+fn a_group_is_not_over_while_a_follow_timer_in_it_runs() {
     let a = with_follow(sound("a", "len200.wav"), FollowWhen::After { secs: 0.5 });
     let group =
         with_follow(group_of("1", GroupMode::Sequence, vec![a, sound("b", "len200.wav")]), FollowWhen::End);

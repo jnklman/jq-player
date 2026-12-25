@@ -283,7 +283,7 @@ pub enum EditOp {
     },
     /// Links `ids` with `source`: they take its settings and keep them in
     /// sync from then on (all but number, title, script reference, notes,
-    /// hotkey, continue mode, second trigger and effect on others). Only
+    /// hotkey, follow, second trigger and effect on others). Only
     /// cues of one type, no groups.
     LinkCues {
         source: CueId,

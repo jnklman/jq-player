@@ -153,7 +153,7 @@ fn keeping_a_paused_cue_leaves_it_paused_and_one_not_fading_alone() {
 }
 
 #[test]
-fn stopping_a_cue_ends_its_post_wait() {
+fn stopping_a_cue_ends_its_follow_timer() {
     for stop in [Action::StopCue, Action::FadeCue] {
         let mut rig = Rig::new(vec![
             with_follow(sound("1", "len2000.wav"), FollowWhen::After { secs: 0.3 }),

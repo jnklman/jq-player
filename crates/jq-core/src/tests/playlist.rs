@@ -15,7 +15,7 @@ fn playlist_plays_its_items_in_turn_then_follows() {
     assert_eq!(item(&rig), Some((1, 2)), "second item started without a gap");
     assert_eq!(rig.active(), ["1"]);
     rig.run(300);
-    assert_eq!(rig.active(), ["2"], "auto-follow after the last item");
+    assert_eq!(rig.active(), ["2"], "the next cue follows the last item");
 }
 
 #[test]
@@ -381,7 +381,7 @@ fn shuffled_playlist_without_repeat_ends_after_one_pass() {
     let files = played_files(&mut rig, 6 * 80);
     assert_eq!(sorted(files), [0, 1, 2, 3, 4, 5]);
     rig.run(50);
-    assert_eq!(rig.active(), ["2"], "auto-follow after the last item");
+    assert_eq!(rig.active(), ["2"], "the next cue follows the last item");
 }
 
 #[test]

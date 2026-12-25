@@ -158,7 +158,7 @@ pub struct Runner {
     preview_level: Option<f64>,
     osc_out: Option<Box<dyn OscOut>>,
     midi_out: Option<Box<dyn MidiSink>>,
-    /// Groups with auto-follow, until nothing in the group runs.
+    /// Groups a cue follows, until nothing in the group runs.
     group_follows: Vec<GroupFollow>,
     ducks: Ducks,
     /// Last GO number handed out (see [`Active::go`]).
@@ -739,7 +739,7 @@ impl Runner {
                 }
             }
             Action::StopPreview => self.stop_preview(),
-            // Its post-wait ends with it: the operator broke off the chain.
+            // What follows it does not start any more: the operator broke off the chain.
             Action::StopCue(id) => self.stop_hit(&self.cue_hit(id), None),
             Action::PauseCue(id) => self.set_paused(Some(&self.with_descendants(id)), true, now),
             Action::ResumeCue(id) => self.set_paused(Some(&self.with_descendants(id)), false, now),
@@ -1183,7 +1183,7 @@ impl Runner {
             self.note_in_groups(cue, at);
         }
 
-        // Groups with auto-follow whose cues are all done.
+        // Groups a cue follows whose cues are all done.
         let (kept, done): (Vec<_>, Vec<_>) = std::mem::take(&mut self.group_follows)
             .into_iter()
             .partition(|f| self.is_running_inside(f.group));
@@ -1214,7 +1214,7 @@ impl Runner {
     }
 
     /// Whether anything inside group `id` runs or is still to come by a
-    /// follow timer (a post-wait may outlast the cue before it).
+    /// follow timer (which may outlast the cue before it).
     fn is_running_inside(&self, id: CueId) -> bool {
         let inside = self.show.cue(id).map(Cue::descendants).unwrap_or_default();
         inside.iter().any(|d| self.is_running(*d)) || self.timers.iter().any(|t| inside.contains(&t.cue))
@@ -1273,7 +1273,7 @@ impl Runner {
         self.end_ducks_of(|_| true);
     }
 
-    /// Clears pending pre-waits and auto-follows (STOP/FADE ALL). Busses stay where the cues that fade them have
+    /// Clears pending pre-waits and follows (STOP/FADE ALL). Busses stay where the cues that fade them have
     /// brought them.
     fn cancel_all(&mut self) {
         self.loaded = None;

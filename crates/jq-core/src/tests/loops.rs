@@ -201,7 +201,7 @@ fn exit_loop_ends_a_counted_loop_after_the_pass_it_is_on() {
 
 #[test]
 fn a_counted_loop_left_early_follows_at_its_new_end() {
-    // Auto-follow at the end.
+    // The next cue follows at the end.
     let song = with_follow(counted("1", 5), FollowWhen::End);
     let id = song.id;
     let mut rig = Rig::new(vec![song, sound("2", "len500.wav")]);
