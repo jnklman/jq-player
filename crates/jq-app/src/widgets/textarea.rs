@@ -1,7 +1,7 @@
 //! A plain multi-line text field (`text::SM` on `background`, bordered in `input`), growing with its text.
 //! gpui-component's `Textarea` without its own look (`appearance(false)`) inside our box, as its own box draws other
 //! edges and paddings; the border turns `ring` while the keyboard brought the focus, as
-//! [`text_input`](super::text_input)'s does.
+//! [`text_input`](super::text_input())'s does.
 
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::prelude::*;

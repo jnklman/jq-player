@@ -294,7 +294,7 @@ impl RichTextField {
     /// with the editor's padding, scrolling where it is longer than the box (with the hover scrollbar of a scroll area,
     /// [`HoverBar`], and the gliding wheel). It can be selected and copied, but takes no focus and shows no caret.
     /// Announced as a disabled text input with the text as its value, as the still box of a disabled text input
-    /// ([`super::text_input`]).
+    /// ([`super::text_input()`]).
     fn paragraph(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let value = self.editor.read(cx).value();
         let content = if value.is_empty() {

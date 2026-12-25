@@ -2,6 +2,7 @@
 
 mod bar;
 mod button;
+mod checkbox;
 mod color_field;
 mod controls;
 mod dialog;
@@ -17,15 +18,18 @@ mod mark_list;
 mod measure;
 mod menu;
 mod midi;
+mod number_field;
 mod numbers;
 mod popover;
 mod resize_grip;
 mod reveal;
 mod rich_text_field;
 mod scroll;
+mod select;
 mod slider;
 mod smooth;
 mod status;
+mod text_input;
 mod text_menu;
 mod textarea;
 mod tooltip;
@@ -34,6 +38,7 @@ mod typing;
 
 pub use bar::{Part, bottom_edge_fill, fill_bar, progress_fill};
 pub use button::{Button, Colors};
+pub use checkbox::{checkbox, checkbox_with};
 pub use color_field::{ColorField, parse_hex};
 pub use controls::{
     Toggle, ToggleLook, button, button_group, clear_outline, clear_outline_content, colour_transition,
@@ -48,11 +53,7 @@ pub use dialog::{
     dialog_header_with, fit_buttons, tall_dialog_box,
 };
 pub use fader::{FADER, Fader, FaderEvent, fader_keeps};
-pub use fields::{
-    Choice, NumberEvent, NumberField, NumberSpec, TextField, address_only, checkbox, checkbox_with,
-    decibels_only, digits_only, field, folder_input, hint, new_step_run, section_heading, select, select_or,
-    set_step_run, show_placeholder, step_run, stepping, text_input, time_only, warning, with_missing,
-};
+pub use fields::{field, hint, section_heading, warning};
 pub use focus_scroll::{reveal, reveal_focus, scroll_scope, track_focus_moves};
 pub use fold::{fold_button, fold_caret};
 pub use inline_icon::text_with_icon;
@@ -66,6 +67,7 @@ pub use menu::{
     ContextMenu, Entries as MenuEntries, Menu, MenuExt, MenuItem, MenuTrigger, SubMenu, context_menu,
 };
 pub use midi::{learning_note, midi_label};
+pub use number_field::{NumberEvent, NumberField, NumberSpec, new_step_run, set_step_run, step_run};
 pub use numbers::numbers;
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
 /// How long a surface takes to open or close, for tests to let it run.
@@ -73,9 +75,13 @@ pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
 pub use reveal::DURATION as MOTION;
 pub use rich_text_field::{RichTextField, bind_keys as rich_text_keys};
 pub use scroll::{HoverBar, HoverBarExt, StickToBottom, native_scrollbar, scroll_area, style_scrollbars};
+pub use select::{Choice, folder_input, select, select_or, with_missing};
 pub use slider::{SliderField, SliderSpec};
 pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, pan, smooth_wheel};
 pub use status::{Status, spinner, status_dot, status_line};
+pub use text_input::{
+    TextField, address_only, decibels_only, digits_only, show_placeholder, stepping, text_input, time_only,
+};
 pub use text_menu::text_menu;
 pub use textarea::{text_area, text_area_state};
 pub use tooltip::{Side, Tip, TipExt, hide as hide_tips, layer as tip_layer, pinned};
