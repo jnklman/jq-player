@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use jq_backend::session::EditOp;
 use jq_core::keys::ControlAction;
-use jq_show::{Cue, CueKind};
+use jq_show::{Cue, CueKind, all_armed};
 
 use super::body::InspectorBody;
 use super::edit::patch;
@@ -26,8 +26,8 @@ use crate::keys::shortcut;
 use crate::panels::board::page_name;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    Choice, ColorField, PopoverExt, Tip, TipExt, badge, button, clear_outline_content, ghost_with, icon,
-    outline, parse_hex, select, text_input, text_with_icon,
+    Choice, ColorField, PopoverExt, Tip, TipExt, badge, button, ghost_with, icon, outline, parse_hex, select,
+    text_input, text_with_icon,
 };
 
 impl InspectorBody {
@@ -117,10 +117,9 @@ impl InspectorBody {
             let _ = this.update(cx, |body, cx| body.set_flag(change, cx));
         });
         let mut marks = vec![flag.into_any_element()];
-        if cues.iter().any(|cue| !cue.is_scene()) {
+        // Where the cues differ, a click arms them all.
+        if let Some(armed) = all_armed(cues) {
             let disarmed = cues.iter().all(|cue| cue.disarmed || cue.is_scene());
-            // Where the cues differ, a click arms them all.
-            let armed = cues.iter().all(|cue| !cue.disarmed || cue.is_scene());
             let tip = match (armed, disarmed) {
                 (true, _) => t!("header_cue.disarm_tip"),
                 (_, true) => t!("header_cue.arm_tip"),
@@ -309,16 +308,10 @@ impl InspectorBody {
         let text_ = t!("header_cue.linked", cues = names, count = linked.len() + 1);
         let store = self.store.clone();
         let id = cue.id;
-        let unlink = outline("unlink", !self.edit.locked())
-            .accessibility_label(t!("header_cue.unlink"))
-            .min_h(space(7.0))
-            .px(space(2.5))
-            .flex_none()
-            .rounded(radius::MD)
-            .on_click(move |_, _, cx| {
-                store.update(cx, |store, cx| commands::unlink_cues(store, vec![id], cx))
-            })
-            .child(clear_outline_content().child(t!("header_cue.unlink")));
+        let unlink =
+            outline("unlink", !self.edit.locked()).small(t!("header_cue.unlink")).flex_none().on_click(
+                move |_, _, cx| store.update(cx, |store, cx| commands::unlink_cues(store, vec![id], cx)),
+            );
         div()
             .id("linked")
             .role(Role::Group)

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Render,
-    Subscription, TestSupportExt, Window, div, px, rgb,
+    Subscription, TestSupportExt, Window, div, rgb,
 };
 
 use super::overlays;
@@ -17,10 +17,10 @@ use crate::i18n::t;
 use crate::layout::{MIN_OPACITY, Placement};
 use crate::panels::PanelId;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    NumberSpec, PopoverExt, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, icon, icon_button,
-    outline, outline_content, popover_panel, toggle_group_with,
+    NumberSpec, PopoverExt, SliderField, SliderSpec, Tip, TipExt, Toggle, ToggleLook, icon_button, outline,
+    popover_panel, toggle_group_with,
 };
 
 /// The opacity in whole percent.
@@ -146,20 +146,9 @@ impl Render for WindowMenu {
                 )))
                 .child(self.opacity.clone())
         });
-        // A small outline button: `space(7)` high, `text::XS`, the icon 14 px.
         let back = outline("window-back", true)
-            .min_h(space(7.0))
-            .px(space(2.5))
-            .rounded(radius::MD)
-            .accessibility_label(t!("layout.back_to_main"))
-            .on_click(move |_, _, cx| place(&store, id, Placement::Main, cx))
-            .child(
-                outline_content()
-                    .gap(space(1.0))
-                    .text(text::XS)
-                    .child(icon(Icon::ArrowSquareIn, px(14.0)))
-                    .child(t!("layout.back_to_main")),
-            );
+            .small_with(Icon::ArrowSquareIn, 14.0, t!("layout.back_to_main"))
+            .on_click(move |_, _, cx| place(&store, id, Placement::Main, cx));
         popover_panel("window-menu-panel", t!("window.label"), &self.focus, cx)
             .w(space(64.0))
             .children(kinds)

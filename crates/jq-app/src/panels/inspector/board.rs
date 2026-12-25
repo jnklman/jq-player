@@ -513,38 +513,33 @@ impl BoardBody {
     fn cell_fields(&self, at: BoardCell, cx: &App) -> Vec<FieldGroup> {
         let place = Place::on_board(at);
         // With the icon the add menu has for it.
-        let labelled = |glyph: Icon, label: String| {
-            let glyph = div()
-                .flex()
-                .flex_none()
-                .text_color(rgb(color::MUTED_FOREGROUND))
-                .child(icon(glyph, px(16.0)));
-            outline_content().child(glyph).child(label)
+        let muted = |glyph: Icon, size: f32| {
+            div().flex().flex_none().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(glyph, px(size)))
         };
         let store = self.store.clone();
         let sound = outline("board-add-sound", !self.locked)
-            .accessibility_label(t!("type.sound"))
+            .labelled_with(muted(Icon::Waveform, 16.0), t!("type.sound"))
             .on_click(move |_, window, cx| {
                 commands::add_files_at(&store, commands::Files::Sounds, place, window, cx)
-            })
-            .child(labelled(Icon::Waveform, t!("type.sound")));
+            });
         let store = self.store.clone();
         let placeholder = outline("board-add-placeholder", !self.locked)
-            .accessibility_label(t!("board.add_placeholder"))
+            .labelled_with(muted(Icon::FileDashed, 16.0), t!("board.add_placeholder"))
             .on_click(move |_, _, cx| {
                 store.update(cx, |store, cx| commands::add_at(store, Add::Placeholder, place, cx))
-            })
-            .child(labelled(Icon::FileDashed, t!("board.add_placeholder")));
+            });
         let store = self.store.clone();
-        let more =
-            outline("board-add-more", !self.locked)
-                .accessibility_label(t!("toolbar.more"))
-                .child(labelled(Icon::Plus, t!("toolbar.more")).child(
-                    div().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(Icon::CaretDown, px(14.0))),
-                ))
-                .menu(Anchor::TopLeft, move |menu, _, cx| {
-                    menu::add_entries(menu.accessibility_label(t!("toolbar.more")), &store, at, cx)
-                });
+        let more = outline("board-add-more", !self.locked)
+            .accessibility_label(t!("toolbar.more"))
+            .child(
+                outline_content()
+                    .child(muted(Icon::Plus, 16.0))
+                    .child(t!("toolbar.more"))
+                    .child(muted(Icon::CaretDown, 14.0)),
+            )
+            .menu(Anchor::TopLeft, move |menu, _, cx| {
+                menu::add_entries(menu.accessibility_label(t!("toolbar.more")), &store, at, cx)
+            });
         let add = div().flex().flex_wrap().gap(space(1.5)).child(sound).child(placeholder).child(more);
         let choices = self
             .store

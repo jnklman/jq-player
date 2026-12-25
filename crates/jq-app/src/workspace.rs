@@ -26,7 +26,7 @@ use crate::layout::{DOCK_SIZE, Direction, DropZone, Edge, Mode, Node, docked, mo
 use crate::panels::PanelId;
 use crate::panes::{FitHeights, HANDLE, KEY_STEP, adjusted, min_shares, min_size, room, validated};
 use crate::store::Store;
-use crate::theme::{StyleExt, alpha, color, radius, shadow, space, text};
+use crate::theme::{alpha, color, radius, shadow, space};
 use crate::widgets::{colour_transition, eased, keyboard_input, primary};
 
 /// Pointer travel (px) before a press on a title counts as a drag.
@@ -711,12 +711,8 @@ impl Workspace {
                     .child(div().text_color(rgb(color::MUTED_FOREGROUND)).child(t!("layout.edit_hint")))
                     .child(
                         primary("arrange-done")
-                            .min_h(space(7.0))
-                            .px(space(2.5))
+                            .small(t!("common.done"))
                             .rounded(radius::FULL)
-                            .text(text::XS)
-                            .accessibility_label(t!("common.done"))
-                            .child(t!("common.done"))
                             .on_click(|_, _, cx| set_editing(false, cx)),
                     ),
             );

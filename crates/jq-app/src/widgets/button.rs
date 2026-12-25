@@ -209,12 +209,22 @@ impl Button {
     /// The small button that says `label`, which is its accessible name too: at least `space(7)` high with `space(2.5)`
     /// padding, `text::XS`.
     pub fn small(self, label: impl Into<SharedString>) -> Self {
-        let label = label.into();
+        self.small_content(label.into(), |label| outline_content().child(label))
+    }
+
+    /// A [`Button::small`] button with `glyph`, `size` px large, before its text.
+    pub fn small_with(self, glyph: Icon, size: f32, label: impl Into<SharedString>) -> Self {
+        self.small_content(label.into(), |label| {
+            outline_content().gap(space(1.0)).child(icon(glyph, px(size))).child(label)
+        })
+    }
+
+    fn small_content(self, label: SharedString, content: impl FnOnce(SharedString) -> Div) -> Self {
         self.min_h(space(7.0))
             .px(space(2.5))
             .rounded(radius::MD)
             .accessibility_label(label.clone())
-            .child(outline_content().text(text::XS).child(label))
+            .child(content(label).text(text::XS))
     }
 
     /// The square button of 28 px with only `glyph`, `size` px large, named `label`.

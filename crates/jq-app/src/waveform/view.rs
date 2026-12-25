@@ -30,8 +30,8 @@ use super::{
 use crate::assets::Icon;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
-use crate::theme::{StyleExt, alpha, color, radius, space, text};
-use crate::widgets::{Tip, TipExt, icon, outline, outline_content};
+use crate::theme::{alpha, color, radius, space};
+use crate::widgets::{Tip, TipExt, outline};
 
 /// What the waveform calls with the new positions (start, end, vamps, marks; the fades as they were).
 pub type OnChange = Rc<dyn Fn(Times, &mut Window, &mut App)>;
@@ -337,7 +337,6 @@ impl Render for Waveform {
 
         let footer = (!shown.locked).then(|| {
             let expand = self.on_expand.clone();
-            let label = t!("wave.expand");
             div()
                 .flex()
                 .items_center()
@@ -356,22 +355,14 @@ impl Render for Waveform {
                 .child(
                     div().id("wave-expand-tip").flex_none().with_tip(Tip::new(t!("wave.expand_tip"))).child(
                         outline("wave-expand", true)
+                            .small_with(Icon::ArrowsOutSimple, 12.0, t!("wave.expand"))
                             .min_h(space(6.0))
                             .px(space(2.0))
-                            .rounded(radius::MD)
-                            .accessibility_label(label.clone())
                             .on_click(move |_, window, cx| {
                                 if let Some(expand) = &expand {
                                     expand(window, cx);
                                 }
-                            })
-                            .child(
-                                outline_content()
-                                    .gap(space(1.0))
-                                    .text(text::XS)
-                                    .child(icon(Icon::ArrowsOutSimple, px(12.0)))
-                                    .child(label),
-                            ),
+                            }),
                     ),
                 )
         });
