@@ -239,6 +239,21 @@ mod tests {
         );
     }
 
+    /// The cue list does not change its width with the mode, however wide the window.
+    #[test]
+    fn the_cue_list_is_as_wide_in_both_default_layouts() {
+        let shares = |mode, width| {
+            let root = default_layout(mode).root;
+            let Some(Node::Split { children, direction, sizes }) = root.split_at(&[1]) else { panic!() };
+            let mins = min_shares(children, *direction, width, &Needs { mode, ..needs(190.0) });
+            validated(sizes, &mins)
+        };
+        for width in [700.0, 1130.0, 1250.0, 1400.0, 1900.0, 2500.0] {
+            let (edit, show) = (shares(Mode::Edit, width), shares(Mode::Show, width));
+            assert!(close(&edit, &show), "{width}: {edit:?} {show:?}");
+        }
+    }
+
     /// Too small for everything: the transport is as high as ever, the others can still be moved by the dividers.
     #[test]
     fn without_room_for_all_the_transport_comes_first() {

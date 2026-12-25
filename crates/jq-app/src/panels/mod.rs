@@ -105,8 +105,9 @@ impl PanelId {
             PanelId::Transport => (420.0, 0.0),
             // The rows' columns without scrolling sideways, two rows.
             PanelId::Cues => (720.0, 200.0),
-            // One playlist with its title and its buttons in two rows.
-            PanelId::Active => (320.0, 220.0),
+            // One playlist with its title and its buttons in two rows; as wide as the inspector, so the cue list beside them
+            // keeps its width when the mode changes.
+            PanelId::Active => (390.0, 220.0),
             // Every tab, and room to scroll the fields: what stays above them takes 180 px, more with a preview, notices
             // or a preset.
             PanelId::Inspector => (390.0, 400.0),
