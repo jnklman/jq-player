@@ -305,7 +305,7 @@
   the panel's: `panels/commands/own.rs`). `set`, `add` and `remove` write the show and never only play, `live` never writes
   it; the flag and arming have verbs of their own (`flag`, `armed`) and are no properties of `set`. Toggling several cues makes them
   alike everywhere (keys, menus, OSC, commands): off if all are on, otherwise on. One line is one
-  undo step, all or nothing. A cue's settings are `Field`s in `setting.rs`: `access` there is the one
+  undo step, all or nothing. A cue's settings are `Field`s in `setting.rs`: `access` in `setting/access.rs` is the one
   reader and writer of each (`bus` is two things: where a cue sounds, and what a volume cue fades; `Takers` decides
   between them in one line); a new setting of a cue gets a `Field`, a row in `FIELDS` and a name
   `command.field.{name}`, a new kind of value its spelling in `value.rs`. `Command::check` says what a line does at the moment; the panel shows
