@@ -1,0 +1,86 @@
+//! What goes into an effect and what comes out of it, copied for whoever shows it: a queue the audio thread writes whole
+//! blocks into. A block there is no room for is left out, so nothing ever waits for the reader; and an effect nobody looks
+//! at has none.
+//!
+//! The control thread makes a tap and frees it again: with the chain it ends in, or by [`crate::Event::TapClosed`].
+
+use rtrb::{Consumer, Producer, RingBuffer};
+
+use crate::bus::Frame;
+
+/// A frame at an effect.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TapFrame {
+    /// What goes in, and what comes out. The same while the effect is off.
+    pub before: [f32; 2],
+    pub after: [f32; 2],
+    /// The most a compressor or limiter took away in the block this frame is of, in dB; 0 for any other effect.
+    pub reduction_db: f32,
+}
+
+pub(crate) struct Tap(Producer<TapFrame>);
+
+impl std::fmt::Debug for Tap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tap")
+    }
+}
+
+/// A tap no longer in use, on its way to be freed.
+#[derive(Debug)]
+pub struct ClosedTap(#[expect(dead_code, reason = "it is only there to be dropped")] pub(crate) Box<Tap>);
+
+/// The other end of a tap ([`crate::Controller::tap_effect`]). Dropping it is enough for the audio thread to write no
+/// more.
+pub struct TapReader {
+    frames: Consumer<TapFrame>,
+    sample_rate: u32,
+}
+
+impl TapReader {
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Gives what has come since the last call, oldest first, in one or two pieces.
+    pub fn read(&mut self, mut each: impl FnMut(&[TapFrame])) {
+        if let Ok(chunk) = self.frames.read_chunk(self.frames.slots()) {
+            let (first, second) = chunk.as_slices();
+            each(first);
+            each(second);
+            chunk.commit_all();
+        }
+    }
+
+    /// Nothing more will come: the effect or its voice is gone, or the tap was taken away.
+    pub fn is_closed(&self) -> bool {
+        // (In this order: what is written before the end is still there after it.)
+        self.frames.is_abandoned() && self.frames.is_empty()
+    }
+}
+
+/// A tap with room for half a second.
+pub(crate) fn tap(sample_rate: u32) -> (Box<Tap>, TapReader) {
+    let (writer, frames) = RingBuffer::new((sample_rate / 2).max(1) as usize);
+    (Box::new(Tap(writer)), TapReader { frames, sample_rate })
+}
+
+impl Tap {
+    /// Lets `run` work on `frames` and notes them before and after; it gives what was taken away, in dB.
+    pub(super) fn around(&mut self, frames: &mut [Frame], run: impl FnOnce(&mut [Frame]) -> f32) {
+        let chunk = if self.0.is_abandoned() { None } else { self.0.write_chunk(frames.len()).ok() };
+        let Some(mut chunk) = chunk else {
+            run(frames);
+            return;
+        };
+        let (first, second) = chunk.as_mut_slices();
+        for (noted, frame) in first.iter_mut().chain(&mut *second).zip(frames.iter()) {
+            noted.before = *frame;
+        }
+        let reduction_db = run(frames);
+        for (noted, frame) in first.iter_mut().chain(second).zip(frames.iter()) {
+            (noted.after, noted.reduction_db) = (*frame, reduction_db);
+        }
+        chunk.commit_all();
+    }
+}

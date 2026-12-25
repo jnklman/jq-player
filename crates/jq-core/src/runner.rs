@@ -1171,7 +1171,7 @@ impl Runner {
                     }
                 }
                 // (What it gives back is freed here.)
-                Event::EffectsReplaced(_) => {}
+                Event::EffectsReplaced(_) | Event::TapClosed(_) => {}
                 Event::EffectFrozen { target, effect, part, value } => {
                     self.effect_frozen(target, effect, part, value);
                 }

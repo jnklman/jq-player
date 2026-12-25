@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::buffer::AudioBuffer;
 use crate::bus::{Matrix, Sends};
 use crate::duck::DuckSettings;
-use crate::fx::{Chain, EffectChange, EffectId, EffectPart, EffectTarget, Effects};
+use crate::fx::{Chain, ClosedTap, EffectChange, EffectId, EffectPart, EffectTarget, Effects, Tap};
 use crate::input::InputReader;
 use crate::ramp::{Curve, Ramp};
 use crate::voice::{LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams};
@@ -36,6 +36,13 @@ pub(crate) enum Command {
         target: EffectTarget,
         effect: EffectId,
         change: EffectChange,
+    },
+    /// Lets an effect be looked at through a tap, or no longer. The one before,
+    /// or this one if there is no such effect, comes back in [`Event::TapClosed`].
+    SetTap {
+        target: EffectTarget,
+        effect: EffectId,
+        tap: Option<Box<Tap>>,
     },
     Ramp {
         id: VoiceId,
@@ -254,6 +261,8 @@ pub enum Event {
     /// Effects no longer in use after [`crate::Controller::set_effects`], on
     /// their way to be freed.
     EffectsReplaced(Effects),
+    /// A tap no longer in use, on its way to be freed.
+    TapClosed(ClosedTap),
     /// The most a compressor or limiter took away (in dB, above 0; without the
     /// compressor's own gain) since its last report. Sent as [`Event::BusPeak`],
     /// with a last 0; an effect taken out or of a voice that is gone sends none

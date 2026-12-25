@@ -9,7 +9,7 @@ use crate::bus::{BLOCK_FRAMES, Busses, Frame, Matrix};
 use crate::controller::Controller;
 use crate::duck::{Ducks, Link};
 use crate::frames_of;
-use crate::fx::{Chain, EffectTarget, Effects};
+use crate::fx::{Chain, ClosedTap, EffectTarget, Effects};
 use crate::input::Inputs;
 use crate::messages::{Command, Event, Held};
 use crate::meter::ChannelPeak;
@@ -134,7 +134,7 @@ pub struct Mixer {
     commands: Consumer<Command>,
     events: Producer<Event>,
     /// Event slots kept free for `Started`, `Finished`, `Rejected`, `NearEnd`,
-    /// `SourceEnded`, `LoopExited` and `EffectsReplaced`: reports are only sent beyond them.
+    /// `SourceEnded`, `LoopExited`, `EffectsReplaced` and `TapClosed`: reports are only sent beyond them.
     reserve: usize,
     channels: usize,
     /// By channel of the device.
@@ -397,7 +397,7 @@ impl Mixer {
 
     /// The next command, if it can be carried out: a Play to be rejected waits
     /// for room in the event queue, like a finished voice, as its buffer
-    /// would be freed here otherwise. So do other effects, for those they
+    /// would be freed here otherwise. So do other effects and taps, for those they
     /// replace, and another connection of an input while many given up could not
     /// be sent.
     fn next_command(&mut self) -> Option<Command> {
@@ -407,7 +407,7 @@ impl Mixer {
         if self.events.slots() == 0 {
             let needs_one = match self.commands.peek() {
                 Ok(Command::Play { .. }) => !self.has_place(),
-                Ok(Command::SetEffects { .. }) => true,
+                Ok(Command::SetEffects { .. } | Command::SetTap { .. }) => true,
                 _ => false,
             };
             if needs_one {
@@ -487,6 +487,18 @@ impl Mixer {
                 }
                 EffectTarget::Bus(slot) => self.busses.change_effect(slot, effect, change),
             },
+            Command::SetTap { target, effect, tap } => {
+                let closed = match target {
+                    EffectTarget::Voice(id) => match self.voice(id) {
+                        Some(v) => v.set_tap(effect, tap),
+                        None => tap,
+                    },
+                    EffectTarget::Bus(slot) => self.busses.set_tap(slot, effect, tap),
+                };
+                if let Some(closed) = closed {
+                    let _ = self.events.push(Event::TapClosed(ClosedTap(closed)));
+                }
+            }
             Command::Ramp { id, gain, frames, curve, stop } => {
                 if let Some(v) = self.voice(id) {
                     v.ramp(gain, frames, curve, stop);

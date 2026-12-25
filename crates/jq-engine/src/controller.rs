@@ -12,8 +12,8 @@ use crate::bus::{MAX_BUSSES, Matrix, Sends, VoiceOut};
 use crate::duck::{DuckSettings, MIN_DUCK_HOLD};
 use crate::frames_of;
 use crate::fx::{
-    Chain, EffectChange, EffectId, EffectParams, EffectPart, EffectParts, EffectTarget, MAX_EFFECTS,
-    NewEffect,
+    self, Chain, EffectChange, EffectId, EffectParams, EffectPart, EffectParts, EffectTarget, MAX_EFFECTS,
+    NewEffect, TapReader,
 };
 use crate::input::InputReader;
 use crate::messages::{Command, Event, Held};
@@ -387,6 +387,31 @@ impl Controller {
             return Ok(());
         }
         self.send(Command::ChangeEffect { target, effect, change })
+    }
+
+    /// Lets an effect of a voice or bus be looked at: what goes in and comes out of
+    /// it goes to the reader from the next callback on, for as long as it runs (also in a
+    /// chain that takes over), and what the reader does not fetch in time is left out.
+    /// In place of an earlier tap of it. `None` if there is no such effect.
+    pub fn tap_effect(
+        &mut self,
+        target: EffectTarget,
+        effect: EffectId,
+    ) -> Result<Option<TapReader>, EngineError> {
+        if self.told(target, effect).is_none() {
+            return Ok(None);
+        }
+        let (tap, reader) = fx::tap(self.config.sample_rate);
+        self.send(Command::SetTap { target, effect, tap: Some(tap) })?;
+        Ok(Some(reader))
+    }
+
+    /// Ends [`Controller::tap_effect`], also for an effect taken out meanwhile.
+    pub fn untap_effect(&mut self, target: EffectTarget, effect: EffectId) -> Result<(), EngineError> {
+        if self.effects.contains_key(&target) {
+            self.send(Command::SetTap { target, effect, tap: None })?;
+        }
+        Ok(())
     }
 
     fn told(&mut self, target: EffectTarget, effect: EffectId) -> Option<&mut Told> {

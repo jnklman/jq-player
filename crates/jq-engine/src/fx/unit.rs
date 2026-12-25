@@ -12,6 +12,7 @@ use super::reverb::Reverb;
 use super::settings::{
     EffectId, EffectParams, EffectPart, EffectParts, EffectSettings, NewEffect, VALUES, Values,
 };
+use super::tap::Tap;
 
 /// Frames for which the values of an effect are worked out at a time while they move; in between they go straight. They
 /// count from the start of a move, so the length of a block is never heard.
@@ -162,6 +163,8 @@ pub(super) struct Unit {
     reduction: ChannelPeak,
     /// Frames of a short blend, against clicks.
     blend: u32,
+    /// Where somebody looks at it.
+    pub(super) tap: Option<Box<Tap>>,
     kind: Kind,
 }
 
@@ -185,6 +188,7 @@ impl Unit {
             clean: true,
             reduction: ChannelPeak::default(),
             blend: (PARAM_SMOOTHING.as_secs_f32() * rate) as u32,
+            tap: None,
             kind: Kind::new(&params.settings, memory, rate),
         };
         unit.aim(&unit.course.values_in(0), 0);
@@ -210,6 +214,10 @@ impl Unit {
     /// It is heard, or still on its way out.
     pub(super) fn is_heard(&self) -> bool {
         is_open(&self.presence) && is_open(&self.course.share)
+    }
+
+    pub(super) fn is_leaving(&self) -> bool {
+        self.leaving
     }
 
     pub(super) fn is(&self, id: EffectId) -> bool {
@@ -378,6 +386,16 @@ impl Unit {
 
     /// `dry` is room for a copy of `frames`.
     pub(super) fn run(&mut self, frames: &mut [Frame], dry: &mut [Frame]) {
+        let Some(mut tap) = self.tap.take() else {
+            self.play(frames, dry);
+            return;
+        };
+        tap.around(frames, |frames| self.play(frames, dry));
+        self.tap = Some(tap);
+    }
+
+    /// [`Unit::run`] without a tap; gives the most it took away, in dB.
+    fn play(&mut self, frames: &mut [Frame], dry: &mut [Frame]) -> f32 {
         let waited = (self.wait as usize).min(frames.len());
         self.wait -= waited as u32;
         if waited > 0 {
@@ -387,7 +405,7 @@ impl Unit {
         if !self.is_heard() {
             self.presence.skip(frames.len() as u64);
             self.pass(frames.len());
-            return;
+            return 0.0;
         }
         self.clean = false;
         let (still, stands) = (self.presence.is_done(), self.course.share_stands());
@@ -396,7 +414,7 @@ impl Unit {
         if !whole {
             dry.copy_from_slice(frames);
         }
-        let mut from = 0;
+        let (mut from, mut reduction) = (0, 0f32);
         while from < frames.len() {
             if self.moving && self.step_left == 0 {
                 self.aim(&self.course.values_in(STEP), STEP as u32);
@@ -405,7 +423,9 @@ impl Unit {
             let rest = &mut frames[from..];
             let length = if self.step_left > 0 { self.step_left.min(rest.len()) } else { rest.len() };
             self.kind.run(&mut rest[..length]);
-            self.reduction.take([self.kind.reduction()].iter());
+            let down = self.kind.reduction();
+            self.reduction.take([down].iter());
+            reduction = reduction.max(down);
             if self.moving {
                 self.course.skip_values(length);
             }
@@ -428,6 +448,7 @@ impl Unit {
             }
             self.rest_if_silent();
         }
+        reduction
     }
 
     /// What it has taken away since the last report, in dB (see [`ChannelPeak::report`]); nothing once it is on its way

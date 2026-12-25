@@ -140,6 +140,20 @@ fn main() {
         desk.show(name, &taken);
     }
 
+    // As the program does with the effects of the chain that is open.
+    let mut desk = Desk::new(rate, frames, &some, 0);
+    let looked_at = EffectTarget::Voice(desk.voices[0]);
+    let mut readers: Vec<_> = (0..some.len() as u64)
+        .map(|id| desk.controller.tap_effect(looked_at, EffectId(id)).unwrap().unwrap())
+        .collect();
+    let mut taken = Vec::new();
+    for _ in 0..100 {
+        taken.extend(desk.run(100));
+        readers.iter_mut().for_each(|reader| reader.read(|_| ()));
+    }
+    taken.sort_unstable();
+    desk.show("... without reverbs, one chain looked at", &taken);
+
     let make = || Desk::new(rate, frames, &some, reverbs);
     let set_all = |desk: &mut Desk, effects: &[EffectSettings]| {
         for (i, voice) in desk.voices.clone().into_iter().enumerate() {

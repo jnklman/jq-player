@@ -5,6 +5,7 @@ use crate::meter::peak_of;
 use crate::ramp::{Curve, Ramp};
 
 use super::settings::{EffectChange, EffectId, EffectPart, MAX_EFFECTS, NewEffect};
+use super::tap::Tap;
 use super::unit::Unit;
 
 /// Below this (−90 dB) a tail counts as silence.
@@ -91,6 +92,36 @@ impl Chain {
             self.let_go(before, before.units.len(), at, frames);
             (self.rings, self.hush) = (before.rings, before.hush.take());
             self.ring_on();
+            self.keep_taps(before);
+        }
+    }
+
+    /// An effect that begins anew in another place is looked at there.
+    fn keep_taps(&mut self, before: &mut Self) {
+        for at in 0..self.units.len() {
+            if self.units[at].is_leaving() || self.units[at].tap.is_some() {
+                continue;
+            }
+            let id = self.units[at].params.id;
+            let mut others = self.units.iter_mut().chain(&mut before.spare);
+            let tap = others.find_map(|unit| if unit.params.id == id { unit.tap.take() } else { None });
+            self.units[at].tap = tap;
+        }
+    }
+
+    /// Lets the effect `id` be looked at through `tap`, or no longer. Gives back what is to be freed: the tap before, or
+    /// this one if there is no such effect.
+    pub(crate) fn set_tap(&mut self, id: EffectId, tap: Option<Box<Tap>>) -> Option<Box<Tap>> {
+        // (One that was taken out may still be there, and have it.)
+        let of = |unit: &Unit| unit.params.id == id;
+        let before = self.units.iter_mut().find_map(|unit| if of(unit) { unit.tap.take() } else { None });
+        let at = self.units.iter().position(|unit| unit.is(id));
+        match at.or_else(|| self.units.iter().position(|unit| of(unit))) {
+            Some(at) => {
+                self.units[at].tap = tap;
+                before
+            }
+            None => tap,
         }
     }
 

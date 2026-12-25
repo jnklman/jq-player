@@ -11,6 +11,7 @@ mod eq;
 mod line;
 mod reverb;
 mod settings;
+mod tap;
 mod unit;
 
 #[cfg(test)]
@@ -23,6 +24,8 @@ pub use settings::{
     Band, BandShape, EffectId, EffectParams, EffectPart, EffectParts, EffectSettings, MAX_BANDS, MAX_EFFECTS,
 };
 pub(crate) use settings::{EffectChange, NewEffect};
+pub use tap::{ClosedTap, TapFrame, TapReader};
+pub(crate) use tap::{Tap, tap};
 
 /// Whose effects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -36,8 +36,8 @@ pub use controller::{Controller, EffectMove, EngineError, PARAM_SMOOTHING, PAUSE
 pub use duck::{DuckSettings, MAX_DUCKS, MIN_DUCK_HOLD};
 pub use edges::Edges;
 pub use fx::{
-    Band, BandShape, EffectId, EffectParams, EffectPart, EffectParts, EffectSettings, EffectTarget, Effects,
-    MAX_BANDS, MAX_EFFECTS,
+    Band, BandShape, ClosedTap, EffectId, EffectParams, EffectPart, EffectParts, EffectSettings,
+    EffectTarget, Effects, MAX_BANDS, MAX_EFFECTS, TapFrame, TapReader,
 };
 pub use input::{INPUT_BLEND, InputReader, InputSettings, InputWriter, MAX_INPUTS, input_queue};
 pub use loops::LoopState;

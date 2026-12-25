@@ -7,7 +7,7 @@ use jq_stretch::CHANNELS;
 use crate::buffer::AudioBuffer;
 use crate::bus::{Frame, SendRamps, Sends, VoiceOut};
 use crate::duck::{DuckLinks, Ducks, Link};
-use crate::fx::{Chain, EffectChange, EffectId, EffectPart};
+use crate::fx::{Chain, EffectChange, EffectId, EffectPart, Tap};
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
 use crate::resample::Resampler;
@@ -518,6 +518,14 @@ impl Voice {
     pub(crate) fn give_way(&mut self) {
         self.gave_way = true;
         self.stop();
+    }
+
+    /// Lets an effect be looked at (see [`Chain::set_tap`]); gives back what is to be freed.
+    pub(crate) fn set_tap(&mut self, effect: EffectId, tap: Option<Box<Tap>>) -> Option<Box<Tap>> {
+        match &mut self.chain {
+            Some(chain) => chain.set_tap(effect, tap),
+            None => tap,
+        }
     }
 
     /// Takes another chain, which takes over from the one before over `frames`; gives back what is to be freed.

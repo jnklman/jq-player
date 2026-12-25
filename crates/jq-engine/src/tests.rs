@@ -18,6 +18,7 @@ mod near_end;
 mod pause;
 mod rate;
 mod streaming;
+mod taps;
 
 const RATE: u32 = 1000;
 

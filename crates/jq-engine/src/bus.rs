@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::bits;
-use crate::fx::{Chain, EffectChange, EffectId, EffectPart};
+use crate::fx::{Chain, EffectChange, EffectId, EffectPart, Tap};
 use crate::meter::StereoPeak;
 use crate::ramp::{Curve, Ramp, between, progress};
 use crate::voice::{MAX_GAIN, sane_gain, sane_sample};
@@ -485,6 +485,19 @@ impl Busses {
         let Some(strip) = self.strips.get_mut(slot) else { return Some(chain) };
         chain.take_over(strip.chain.as_deref_mut(), if strip.fed { frames } else { 0 });
         strip.chain.replace(chain)
+    }
+
+    /// Lets an effect of the bus in `slot` be looked at (see [`Chain::set_tap`]); gives back what is to be freed.
+    pub(crate) fn set_tap(
+        &mut self,
+        slot: usize,
+        effect: EffectId,
+        tap: Option<Box<Tap>>,
+    ) -> Option<Box<Tap>> {
+        match self.strips.get_mut(slot).and_then(|strip| strip.chain.as_mut()) {
+            Some(chain) => chain.set_tap(effect, tap),
+            None => tap,
+        }
     }
 
     pub(crate) fn change_effect(&mut self, slot: usize, effect: EffectId, mut change: EffectChange) {
