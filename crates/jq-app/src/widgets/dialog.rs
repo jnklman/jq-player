@@ -22,7 +22,7 @@
 //!   closes itself by emitting `DismissEvent`; the host then gives the focus back to where it was.
 //!
 //! The host is a child of the main view, so its dialogs are inside the main view's dispatch path: the window's global
-//! keys (`main.rs`, `keys.rs`) still see every key, and GO and panic keep working while a dialog is open. With
+//! keys (`root`, `keys`) still see every key, and GO and panic keep working while a dialog is open. With
 //! `settings.escape = "close_first"` Esc asks the topmost dialog to close ([`DialogHost::escape`]), otherwise Esc stays
 //! a panic and the dialog stays open; a question closes on Esc only when it names an answer for it.
 //!

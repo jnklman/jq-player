@@ -3,7 +3,7 @@
 //! dropped when it closes.
 //!
 //! Built like [`super::MenuExt`]: gpui-component's `Popover` without its look anchors the content and gives the focus
-//! back when it closes; the panel ([`panel`]) takes the focus, closes on Esc (the window decides, see `main.rs`), on
+//! back when it closes; the panel ([`panel`]) takes the focus, closes on Esc (the window decides, see `window_base`), on
 //! a click outside (not one in a dialog opened over it, which leaves it open and inert; also one outside the window:
 //! it closes when the window is no longer the active one) and when the view emits
 //! `DismissEvent`.

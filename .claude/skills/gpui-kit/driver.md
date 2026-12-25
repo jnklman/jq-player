@@ -76,8 +76,8 @@ State is read through `find`: after `key space` (GO), `find role:button` lists t
   X11 (`env -u WAYLAND_DISPLAY …`), find its window (`xwininfo -root -tree | grep "jQ Player"`) and take it with
   `xwd -id <window> -out shot.xwd && convert xwd:shot.xwd shot.png`.
 - **Keys carry no physical key:** the driver dispatches keystrokes as a headless test does, outside the backends'
-  `PhysicalKeyScope` (`vendor/README.md`), so `physical_key` is `None` and `keys.rs` matches bindings and hotkeys by
+  `PhysicalKeyScope` (`vendor/README.md`), so `physical_key` is `None` and `keys/chord.rs` matches bindings and hotkeys by
   GPUI's key name. Space, Escape, letters and the like work; the numpad's keys can't be told from the top row's, nor
   Numpad Enter from Enter, nor a chord that depends on the keyboard layout. Test those with `physical(..)` presses in
-  the unit tests of `keys.rs`.
+  the unit tests in `keys/tests.rs`.
 - Debug builds only; a release build ignores `GPUI_KIT_DRIVER`.
