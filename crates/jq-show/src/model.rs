@@ -26,7 +26,7 @@ pub use cue::{
     Chord, ControlKind, Cue, CueKind, GroupCue, GroupMode, MidiTrigger, ParamValue, PresetRef, SceneCue,
     SecondTrigger, WaitCue,
 };
-pub use follow::{Follow, FollowWhen, Repeat};
+pub use follow::{Follow, FollowKind, FollowWhen, Repeat};
 pub use levels::{LevelChanges, LevelLimits, SILENCE_DB};
 pub use list::{all_armed, scene_start, with_inner};
 pub use message::{

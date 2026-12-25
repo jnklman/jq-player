@@ -856,3 +856,61 @@ fn a_key_is_brought_into_its_ranges() {
     };
     assert_eq!((wild.clamped(), DuckKey::default().clamped()), (tame, DuckKey::default()));
 }
+
+/// Before its end only if that is known.
+#[test]
+fn a_live_cue_offers_the_points_it_has() {
+    let live = |duration| Cue::new(CueKind::Live(LiveCue { duration, ..LiveCue::new("mic") }));
+    let before = [FollowKind::BeforeEnd, FollowKind::BeforeFadeOut];
+    let has = |cue: &Cue| before.map(|kind| cue.follow_points().contains(&kind));
+    assert_eq!((has(&live(Some(5.0))), has(&live(None))), ([true; 2], [false; 2]));
+    let mut open = live(None);
+    open.follow = Follow::new(FollowWhen::BeforeEnd { secs: 2.0 });
+    assert_eq!(open.shown_follow(), FollowWhen::End);
+}
+
+/// Whatever is stored, the inspector's list has an entry for it.
+#[test]
+fn every_type_shows_a_point_it_offers() {
+    let points = [
+        FollowWhen::default(),
+        FollowWhen::AfterFadeIn,
+        FollowWhen::BeforeFadeOut,
+        FollowWhen::BeforeEnd { secs: 2.0 },
+        FollowWhen::AfterEnd { secs: 2.0 },
+        FollowWhen::LoopExit { of: None },
+    ];
+    let mut cues = vec![
+        sound(0.0),
+        Cue::new(CueKind::Wait(WaitCue { duration: 1.0 })),
+        Cue::new(CueKind::Midi(MidiCue { messages: Vec::new() })),
+    ];
+    let controls = [ControlKind::Rate, ControlKind::ExitLoop, ControlKind::Pause];
+    cues.extend(controls.map(|kind| Cue::new(CueKind::control(kind, Targets::Cues(Vec::new())))));
+    for cue in &mut cues {
+        for at in points {
+            cue.follow = Follow::new(at);
+            let shown = FollowKind::of(cue.shown_follow());
+            assert!(cue.follow_points().contains(&shown), "{}: {at:?}", cue.kind.type_name());
+        }
+    }
+    let rate = &mut cues[3];
+    rate.follow = Follow::new(FollowWhen::BeforeEnd { secs: 2.0 });
+    assert_eq!(rate.effective_follow(), rate.follow.when, "it takes its time, as a volume cue");
+}
+
+#[test]
+fn follow_points_keep_their_seconds() {
+    assert_eq!(sound(0.0).follow_points().len(), 7);
+    assert_eq!(FollowKind::After.point(FollowWhen::BeforeEnd { secs: 3.0 }), FollowWhen::After { secs: 3.0 });
+    assert_eq!(FollowKind::BeforeEnd.point(FollowWhen::End), FollowWhen::BeforeEnd { secs: 2.0 });
+    assert_eq!(FollowKind::After.point(FollowWhen::Start), FollowWhen::After { secs: 5.0 });
+    assert_eq!(FollowKind::LoopExit.point(FollowWhen::Start), FollowWhen::LoopExit { of: None });
+    assert_eq!(FollowKind::of(FollowWhen::BeforeEnd { secs: 1.0 }), FollowKind::BeforeEnd);
+    let mut music = sound(0.0);
+    assert!(music.loop_cues().is_empty());
+    if let CueKind::Sound(sound) = &mut music.kind {
+        sound.loop_mode = Repeat::Forever;
+    }
+    assert_eq!(music.loop_cues().len(), 1);
+}

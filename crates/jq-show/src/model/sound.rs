@@ -70,6 +70,11 @@ pub struct SoundCue {
 }
 
 impl SoundCue {
+    /// Whether it plays until its loop is left or it is stopped: it has vamps or loops forever.
+    pub fn loops_on(&self) -> bool {
+        !self.vamps.is_empty() || self.loop_mode == Repeat::Forever
+    }
+
     /// A placeholder: a sound cue without a file yet (`file` empty), set in
     /// the list before the sound exists. It plays nothing.
     pub fn placeholder() -> Self {
@@ -230,6 +235,11 @@ pub struct PlaylistItem {
 impl PlaylistItem {
     pub fn new(file: impl Into<String>) -> Self {
         Self { file: file.into(), normalize_db: None, parts: Vec::new(), overrides: ItemOverrides::default() }
+    }
+
+    /// Whether it plays with any setting of its own; a gain or start of 0 is none.
+    pub fn has_overrides(&self) -> bool {
+        self.overrides != ItemOverrides::default()
     }
 }
 

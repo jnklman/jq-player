@@ -952,7 +952,7 @@ fn a_playlist_moves_its_items_and_edits_their_own_settings(cx: &mut TestAppConte
     let sent = updated(&rx);
     let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
     let CueKind::Playlist(playlist) = &cue.kind else { panic!("a playlist") };
-    assert!(playlist.items.iter().all(|item| !crate::cue::has_overrides(item)));
+    assert!(playlist.items.iter().all(|item| !item.has_overrides()));
 }
 
 /// Each item opens its waveform, also in show mode; one whose file is missing cannot.

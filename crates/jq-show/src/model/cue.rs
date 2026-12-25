@@ -10,7 +10,7 @@ use super::control::{
     RateCue, ResetCue, StartStopAction, StartStopCue, StopwatchAction, StopwatchCue, Targets, VolumeAction,
     VolumeCue, default_crossfade_ms,
 };
-use super::follow::{Follow, FollowWhen, Repeat};
+use super::follow::{Follow, FollowKind, FollowWhen, Repeat};
 use super::message::{MidiCue, OscCue};
 use super::others::OthersEffect;
 use super::sound::{PlaylistCue, SoundCue, default_rate};
@@ -261,7 +261,7 @@ impl Cue {
     /// cue inside.
     pub fn ends_by_itself(&self) -> bool {
         match &self.kind {
-            CueKind::Sound(s) => s.vamps.is_empty() && s.loop_mode != Repeat::Forever,
+            CueKind::Sound(s) => !s.loops_on(),
             CueKind::Playlist(p) => !p.looping,
             CueKind::Live(l) => l.length().is_some(),
             CueKind::Group(g) => g.cues.iter().all(Cue::ends_by_itself),
@@ -347,6 +347,45 @@ impl Cue {
                 | CueKind::Reset(_),
             ) => at,
             _ => FollowWhen::End,
+        }
+    }
+
+    /// The kinds of point the cue's type has, in the order they are offered. [`Self::effective_follow`] says what the
+    /// others are read as.
+    pub fn follow_points(&self) -> Vec<FollowKind> {
+        use FollowKind::*;
+        match &self.kind {
+            CueKind::Sound(_) => vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd],
+            CueKind::Live(live) if live.length().is_some() => {
+                vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd]
+            }
+            // Without a duration its end is not known before.
+            CueKind::Live(_) => vec![Start, After, AfterFadeIn, End, AfterEnd],
+            CueKind::Playlist(_) => vec![Start, After, AfterFadeIn, BeforeEnd, End, AfterEnd],
+            CueKind::Group(_) => vec![Start, After, End, AfterEnd],
+            CueKind::Wait(_)
+            | CueKind::Volume(_)
+            | CueKind::Pan(_)
+            | CueKind::Rate(_)
+            | CueKind::Reset(_) => vec![Start, After, BeforeEnd, End, AfterEnd],
+            CueKind::ExitLoop(_) => vec![Start, After, LoopExit],
+            _ => vec![Start, After],
+        }
+    }
+
+    /// The point an editor shows as chosen: the stored one, or how the cue's type reads it where it does not offer
+    /// that (a new cue's "end", for one that is over as soon as it fires).
+    pub fn shown_follow(&self) -> FollowWhen {
+        let at = self.follow.when;
+        if self.follow_points().contains(&FollowKind::of(at)) { at } else { self.effective_follow() }
+    }
+
+    /// The sound cues in this one (itself if it is one) whose loop an exit-loop cue can leave.
+    pub fn loop_cues(&self) -> Vec<&Cue> {
+        match &self.kind {
+            CueKind::Group(group) => group.cues.iter().flat_map(Cue::loop_cues).collect(),
+            CueKind::Sound(sound) if sound.loops_on() => vec![self],
+            _ => Vec::new(),
         }
     }
 

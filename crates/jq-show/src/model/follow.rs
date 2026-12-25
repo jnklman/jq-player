@@ -48,6 +48,59 @@ pub enum FollowWhen {
     },
 }
 
+impl FollowWhen {
+    /// The seconds of a point that has some.
+    pub fn secs(self) -> Option<f64> {
+        match self {
+            Self::After { secs } | Self::BeforeEnd { secs } | Self::AfterEnd { secs } => Some(secs),
+            _ => None,
+        }
+    }
+}
+
+/// The kind of a [`FollowWhen`], without its seconds or loop exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FollowKind {
+    Start,
+    After,
+    AfterFadeIn,
+    End,
+    BeforeFadeOut,
+    BeforeEnd,
+    AfterEnd,
+    LoopExit,
+}
+
+impl FollowKind {
+    pub fn of(at: FollowWhen) -> Self {
+        match at {
+            FollowWhen::Start => Self::Start,
+            FollowWhen::After { .. } => Self::After,
+            FollowWhen::AfterFadeIn => Self::AfterFadeIn,
+            FollowWhen::End => Self::End,
+            FollowWhen::BeforeFadeOut => Self::BeforeFadeOut,
+            FollowWhen::BeforeEnd { .. } => Self::BeforeEnd,
+            FollowWhen::AfterEnd { .. } => Self::AfterEnd,
+            FollowWhen::LoopExit { .. } => Self::LoopExit,
+        }
+    }
+
+    /// A point of this kind, keeping the seconds of `from` where both have some.
+    pub fn point(self, from: FollowWhen) -> FollowWhen {
+        let secs = from.secs();
+        match self {
+            Self::Start => FollowWhen::Start,
+            Self::After => FollowWhen::After { secs: secs.unwrap_or(5.0) },
+            Self::AfterFadeIn => FollowWhen::AfterFadeIn,
+            Self::End => FollowWhen::End,
+            Self::BeforeFadeOut => FollowWhen::BeforeFadeOut,
+            Self::BeforeEnd => FollowWhen::BeforeEnd { secs: secs.unwrap_or(2.0) },
+            Self::AfterEnd => FollowWhen::AfterEnd { secs: secs.unwrap_or(2.0) },
+            Self::LoopExit => FollowWhen::LoopExit { of: None },
+        }
+    }
+}
+
 /// How often a cue repeats or a sound cue's range loops. Stored as the number of passes (0 and 1 = off) or the string
 /// `"forever"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

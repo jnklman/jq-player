@@ -3,7 +3,7 @@
 
 use jq_core::CueName;
 use jq_show::{
-    Cue, CueKind, FollowWhen, ItemOverrides, OthersAction, PlaylistItem, Repeat, SecondTrigger, Speed,
+    Cue, CueKind, FollowKind, FollowWhen, ItemOverrides, OthersAction, PlaylistItem, SecondTrigger, Speed,
     StartStopAction,
 };
 
@@ -117,11 +117,6 @@ pub fn others_label(effect: OthersAction) -> String {
     }
 }
 
-/// Whether a playlist item plays with any setting of its own; a gain or start of 0 is none.
-pub fn has_overrides(item: &PlaylistItem) -> bool {
-    item.overrides != ItemOverrides::default()
-}
-
 /// The playlist's items with `change` made to item `at`'s own settings; `None`: all of them back to the playlist's.
 pub fn with_item(
     items: &[PlaylistItem],
@@ -206,111 +201,17 @@ pub fn loop_label(cue: &Cue) -> String {
     }
 }
 
-/// Whether a sound cue loops (vamps or a loop forever).
-pub fn loops(cue: &Cue) -> bool {
-    matches!(&cue.kind, CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == Repeat::Forever)
-}
-
-/// The kind of a follow point, without its seconds or loop exit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FollowKind {
-    Start,
-    After,
-    AfterFadeIn,
-    End,
-    BeforeFadeOut,
-    BeforeEnd,
-    AfterEnd,
-    LoopExit,
-}
-
-impl FollowKind {
-    pub fn of(at: FollowWhen) -> Self {
-        match at {
-            FollowWhen::Start => Self::Start,
-            FollowWhen::After { .. } => Self::After,
-            FollowWhen::AfterFadeIn => Self::AfterFadeIn,
-            FollowWhen::End => Self::End,
-            FollowWhen::BeforeFadeOut => Self::BeforeFadeOut,
-            FollowWhen::BeforeEnd { .. } => Self::BeforeEnd,
-            FollowWhen::AfterEnd { .. } => Self::AfterEnd,
-            FollowWhen::LoopExit { .. } => Self::LoopExit,
-        }
-    }
-
-    /// How the inspector's list names it.
-    pub fn label(self) -> String {
-        match self {
-            Self::Start => t!("follow.start"),
-            Self::After => t!("follow.after"),
-            Self::AfterFadeIn => t!("follow.after_fade_in"),
-            Self::End => t!("follow.end"),
-            Self::BeforeFadeOut => t!("follow.before_fade_out"),
-            Self::BeforeEnd => t!("follow.before_end"),
-            Self::AfterEnd => t!("follow.after_end"),
-            Self::LoopExit => t!("follow.loop_exit"),
-        }
-    }
-}
-
-/// The points a cue type offers, in the order of the inspector's list.
-pub fn follow_points(cue: &Cue) -> Vec<FollowKind> {
-    use FollowKind::*;
-    match &cue.kind {
-        CueKind::Sound(_) => vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd],
-        CueKind::Live(live) if live.length().is_some() => {
-            vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd]
-        }
-        // Without a duration its end is not known before.
-        CueKind::Live(_) => vec![Start, After, AfterFadeIn, End, AfterEnd],
-        CueKind::Playlist(_) => vec![Start, After, AfterFadeIn, BeforeEnd, End, AfterEnd],
-        CueKind::Group(_) => vec![Start, After, End, AfterEnd],
-        CueKind::Wait(_) | CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Reset(_) => {
-            vec![Start, After, BeforeEnd, End, AfterEnd]
-        }
-        CueKind::ExitLoop(_) => vec![Start, After, LoopExit],
-        _ => vec![Start, After],
-    }
-}
-
-/// The point the inspector shows as chosen: the stored one, or how the cue's type reads it where it does not offer
-/// that (a new cue's "end", for one that is over as soon as it fires).
-pub fn shown_point(cue: &Cue) -> FollowWhen {
-    let at = cue.follow.when;
-    if follow_points(cue).contains(&FollowKind::of(at)) { at } else { cue.effective_follow() }
-}
-
-/// A point of `kind`, keeping the seconds of `from` where both have some.
-pub fn follow_when(kind: FollowKind, from: FollowWhen) -> FollowWhen {
-    let secs = match from {
-        FollowWhen::After { secs } | FollowWhen::BeforeEnd { secs } | FollowWhen::AfterEnd { secs } => {
-            Some(secs)
-        }
-        _ => None,
-    };
+/// How the inspector's list names a kind of follow point.
+pub fn follow_kind_label(kind: FollowKind) -> String {
     match kind {
-        FollowKind::Start => FollowWhen::Start,
-        FollowKind::After => FollowWhen::After { secs: secs.unwrap_or(5.0) },
-        FollowKind::AfterFadeIn => FollowWhen::AfterFadeIn,
-        FollowKind::End => FollowWhen::End,
-        FollowKind::BeforeFadeOut => FollowWhen::BeforeFadeOut,
-        FollowKind::BeforeEnd => FollowWhen::BeforeEnd { secs: secs.unwrap_or(2.0) },
-        FollowKind::AfterEnd => FollowWhen::AfterEnd { secs: secs.unwrap_or(2.0) },
-        FollowKind::LoopExit => FollowWhen::LoopExit { of: None },
-    }
-}
-
-/// Sound cues inside a loop exit target (the target itself if it is one) whose loop it can leave.
-pub fn loop_cues(target: Option<&Cue>) -> Vec<&Cue> {
-    let Some(target) = target else {
-        return Vec::new();
-    };
-    match &target.kind {
-        CueKind::Group(group) => group.cues.iter().flat_map(|cue| loop_cues(Some(cue))).collect(),
-        CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == Repeat::Forever => {
-            vec![target]
-        }
-        _ => Vec::new(),
+        FollowKind::Start => t!("follow.start"),
+        FollowKind::After => t!("follow.after"),
+        FollowKind::AfterFadeIn => t!("follow.after_fade_in"),
+        FollowKind::End => t!("follow.end"),
+        FollowKind::BeforeFadeOut => t!("follow.before_fade_out"),
+        FollowKind::BeforeEnd => t!("follow.before_end"),
+        FollowKind::AfterEnd => t!("follow.after_end"),
+        FollowKind::LoopExit => t!("follow.loop_exit"),
     }
 }
 
@@ -385,20 +286,6 @@ mod tests {
         Cue::new(CueKind::Sound(SoundCue::new("a.wav")))
     }
 
-    /// Before its end only if that is known.
-    #[test]
-    fn a_live_cue_offers_the_points_it_has() {
-        let live =
-            |duration| Cue::new(CueKind::Live(jq_show::LiveCue { duration, ..jq_show::LiveCue::new("mic") }));
-        let before = [FollowKind::BeforeEnd, FollowKind::BeforeFadeOut];
-        let has = |cue: &Cue| before.map(|kind| follow_points(cue).contains(&kind));
-        assert_eq!((has(&live(Some(5.0))), has(&live(None))), ([true; 2], [false; 2]));
-        let mut open = live(None);
-        open.follow = Follow::new(FollowWhen::BeforeEnd { secs: 2.0 });
-        assert_eq!(shown_point(&open), FollowWhen::End);
-        assert_eq!(type_label(&open), t!("type.live"));
-    }
-
     #[test]
     fn chain_labels_follow_the_type() {
         let mut wait = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
@@ -434,49 +321,16 @@ mod tests {
         assert_eq!(midi.effective_follow(), FollowWhen::After { secs: 2.0 }, "over as it starts");
     }
 
-    /// Whatever is stored, the inspector's list has an entry for it.
-    #[test]
-    fn every_type_shows_a_point_it_offers() {
-        use jq_show::ControlKind;
-        let points = [
-            FollowWhen::default(),
-            FollowWhen::AfterFadeIn,
-            FollowWhen::BeforeFadeOut,
-            FollowWhen::BeforeEnd { secs: 2.0 },
-            FollowWhen::AfterEnd { secs: 2.0 },
-            FollowWhen::LoopExit { of: None },
-        ];
-        let mut cues = vec![
-            sound(),
-            Cue::new(CueKind::Wait(WaitCue { duration: 1.0 })),
-            Cue::new(CueKind::Midi(jq_show::MidiCue { messages: Vec::new() })),
-        ];
-        let controls = [ControlKind::Rate, ControlKind::ExitLoop, ControlKind::Pause];
-        cues.extend(
-            controls.map(|kind| Cue::new(CueKind::control(kind, jq_show::Targets::Cues(Vec::new())))),
-        );
-        for cue in &mut cues {
-            for at in points {
-                cue.follow = Follow::new(at);
-                let shown = FollowKind::of(shown_point(cue));
-                assert!(follow_points(cue).contains(&shown), "{}: {at:?}", cue.kind.type_name());
-            }
-        }
-        let rate = &mut cues[3];
-        rate.follow = Follow::new(FollowWhen::BeforeEnd { secs: 2.0 });
-        assert_eq!(rate.effective_follow(), rate.follow.when, "it takes its time, as a volume cue");
-    }
-
     #[test]
     fn vamps_and_loops() {
         let mut music = sound();
-        assert!(!loops(&music));
+        assert!(music.ends_by_itself());
         if let CueKind::Sound(sound) = &mut music.kind {
             sound.start = 10.0;
             sound.end = Some(20.0);
             sound.vamps = vec![Vamp { start: 12.0, end: 15.0 }];
         }
-        assert!(loops(&music));
+        assert!(!music.ends_by_itself());
         assert_eq!(loop_label(&music), t!("status.vamp"));
         assert_eq!(vamp_spans(&music, None), vec![(0.2, 0.3)]);
         let pass = Pass { pass: 2, count: None, vamp: None };
@@ -484,33 +338,14 @@ mod tests {
     }
 
     #[test]
-    fn follow_points_keep_their_seconds() {
-        assert_eq!(follow_points(&sound()).len(), 7);
-        assert_eq!(
-            follow_when(FollowKind::After, FollowWhen::BeforeEnd { secs: 3.0 }),
-            FollowWhen::After { secs: 3.0 }
-        );
-        assert_eq!(follow_when(FollowKind::BeforeEnd, FollowWhen::End), FollowWhen::BeforeEnd { secs: 2.0 });
-        assert_eq!(follow_when(FollowKind::After, FollowWhen::Start), FollowWhen::After { secs: 5.0 });
-        assert_eq!(follow_when(FollowKind::LoopExit, FollowWhen::Start), FollowWhen::LoopExit { of: None });
-        assert_eq!(FollowKind::of(FollowWhen::BeforeEnd { secs: 1.0 }), FollowKind::BeforeEnd);
-        let mut music = sound();
-        assert!(loop_cues(Some(&music)).is_empty());
-        if let CueKind::Sound(sound) = &mut music.kind {
-            sound.loop_mode = Repeat::Forever;
-        }
-        assert_eq!(loop_cues(Some(&music)).len(), 1);
-    }
-
-    #[test]
     fn an_item_has_settings_of_its_own_or_not() {
         let items = vec![PlaylistItem::new("a.wav"), PlaylistItem::new("b.wav")];
-        assert!(!has_overrides(&items[0]));
+        assert!(!items[0].has_overrides());
         let mut zero = items[0].clone();
         zero.overrides.gain_db = 0.0;
-        assert!(!has_overrides(&zero), "a gain of 0 is the playlist's");
+        assert!(!zero.has_overrides(), "a gain of 0 is the playlist's");
         let changed = with_item(&items, 1, Some(&|own: &mut ItemOverrides| own.rate = Some(90.0)));
-        assert!(!has_overrides(&changed[0]) && has_overrides(&changed[1]));
+        assert!(!changed[0].has_overrides() && changed[1].has_overrides());
         assert_eq!(changed[1].file, "b.wav");
         let reset = with_item(&changed, 1, None);
         assert_eq!(reset, items);
@@ -525,6 +360,7 @@ mod tests {
             speed_summary(&speed).replace(',', "."),
             format!("80 % · \u{2212}1.5 {}", t!("speed.semitones"))
         );
+        assert_eq!(type_label(&Cue::new(CueKind::Live(jq_show::LiveCue::new("mic")))), t!("type.live"));
         let mut untitled = sound();
         assert!(cue_label(&untitled).contains(&t!("cue.untitled")));
         untitled.number = "7".into();

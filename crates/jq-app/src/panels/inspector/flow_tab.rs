@@ -2,14 +2,14 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
-use jq_show::{Cue, CueId, CueKind, FollowWhen, Repeat, SecondTrigger};
+use jq_show::{Cue, CueId, CueKind, FollowKind, FollowWhen, Repeat, SecondTrigger};
 
 use super::edit::{CueEdit, Patch, Shared, patch};
 use super::rows::{
     FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, switch_row, warning,
 };
+use crate::cue::follow_kind_label;
 use crate::cue::picker_name;
-use crate::cue::{FollowKind, follow_points, follow_when, loop_cues, shown_point};
 use crate::i18n::t;
 use crate::model::{CueInfo, ShowModel};
 use crate::options::repeat_options;
@@ -20,16 +20,6 @@ use crate::widgets::{Choice, NumberSpec, hint, select_or, with_missing};
 /// Changes the follow point of every edited cue with `at`.
 fn set_at(at: impl Fn(&Cue) -> FollowWhen + 'static) -> Patch {
     patch(move |cue| cue.follow.when = at(cue))
-}
-
-/// The seconds of a follow point that has some.
-fn secs_of(at: FollowWhen) -> Option<f64> {
-    match at {
-        FollowWhen::After { secs } | FollowWhen::BeforeEnd { secs } | FollowWhen::AfterEnd { secs } => {
-            Some(secs)
-        }
-        _ => None,
-    }
 }
 
 /// The tab's groups; `info` is the one cue's (none for several).
@@ -92,7 +82,7 @@ fn exit_choices(show: &ShowModel, single: Option<&Cue>) -> Vec<(CueId, String)> 
         return Vec::new();
     };
     let targets = show.view.show.chosen_targets(cue.id, &exit.targets);
-    let found = targets.into_iter().flat_map(|id| loop_cues(show.cue(id)));
+    let found = targets.into_iter().filter_map(|id| show.cue(id)).flat_map(Cue::loop_cues);
     found.map(|exit| (exit.id, picker_name(exit))).collect()
 }
 
@@ -127,13 +117,13 @@ fn then_group(
     }
 
     // The points every cue offers, in the first one's order.
-    let points: Vec<FollowKind> = cues.first().map(follow_points).unwrap_or_default();
+    let points: Vec<FollowKind> = cues.first().map(|cue| cue.follow_points()).unwrap_or_default();
     let points: Vec<FollowKind> =
-        points.into_iter().filter(|kind| cues.iter().all(|cue| follow_points(cue).contains(kind))).collect();
-    let kind = edit.value(|cue| FollowKind::of(shown_point(cue))).shown();
-    let secs = edit.value(|cue| secs_of(shown_point(cue))).shown().flatten();
+        points.into_iter().filter(|kind| cues.iter().all(|cue| cue.follow_points().contains(kind))).collect();
+    let kind = edit.value(|cue| FollowKind::of(cue.shown_follow())).shown();
+    let secs = edit.value(|cue| cue.shown_follow().secs()).shown().flatten();
     let label: SharedString = t!("flow.point").into();
-    let choices = points.iter().map(|&point| Choice::new(point, point.label())).collect();
+    let choices = points.iter().map(|&point| Choice::new(point, follow_kind_label(point))).collect();
     let point = select_or(
         "select-follow",
         choices,
@@ -144,7 +134,7 @@ fn then_group(
         {
             let setter = rows.setter.clone();
             move |next: FollowKind, _: &mut Window, cx: &mut App| {
-                setter.set(set_at(move |cue| follow_when(next, cue.follow.when)), false, cx)
+                setter.set(set_at(move |cue| next.point(cue.follow.when)), false, cx)
             }
         },
     );
@@ -194,8 +184,8 @@ fn then_group(
     // A point the cue type reads otherwise (after the fade-in without one).
     let read_as = edit.single().filter(|cue| cue.follow.active).and_then(|cue| {
         let effective = FollowKind::of(cue.effective_follow());
-        (effective != FollowKind::of(shown_point(cue)))
-            .then(|| hint(t!("flow.read_as", point = effective.label())))
+        (effective != FollowKind::of(cue.shown_follow()))
+            .then(|| hint(t!("flow.read_as", point = follow_kind_label(effective))))
     });
     let point_row = FieldRow::new(label).own(true).sub().child(line).children(explain).children(read_as);
     let mut group = group.row(point_row);

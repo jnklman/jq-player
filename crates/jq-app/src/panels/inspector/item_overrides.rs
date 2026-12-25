@@ -8,12 +8,14 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Render, SharedString, Subscription, TestSupportExt, Window, div, px,
 };
-use jq_show::{CueId, CueKind, ItemOverrides, PlaylistCue, RATE_MAX, RATE_MIN, TRANSPOSE_MAX, TimingIssue};
+use jq_show::{
+    CueId, CueKind, ItemOverrides, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, TRANSPOSE_MAX, TimingIssue,
+};
 
 use super::edit::patch;
 use super::rows::{Setter, small_button, warning};
 use crate::assets::Icon;
-use crate::cue::{has_overrides, with_item};
+use crate::cue::with_item;
 use crate::format::number;
 use crate::i18n::t;
 use crate::layout::Mode;
@@ -72,7 +74,7 @@ pub fn item_overrides(
     store: &Entity<Store>,
     locked: bool,
 ) -> AnyElement {
-    let own = playlist.items.get(at).is_some_and(has_overrides);
+    let own = playlist.items.get(at).is_some_and(PlaylistItem::has_overrides);
     let tint = if !timing.is_empty() {
         color::STOP_SOFT
     } else if own {
@@ -326,7 +328,7 @@ impl Render for OverridesPanel {
         lines.push(field(t!("overrides.pitch"), pitch).into_any_element());
         let setter = self.setter.clone();
         let reset =
-            small_button("overrides-reset", t!("overrides.like_playlist"), has_overrides(item) && !locked)
+            small_button("overrides-reset", t!("overrides.like_playlist"), item.has_overrides() && !locked)
                 .on_click(move |_, window, cx| {
                     // A text still being typed is taken back too.
                     commit_typing(window, cx);

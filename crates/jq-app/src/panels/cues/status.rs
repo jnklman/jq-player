@@ -4,7 +4,7 @@
 use jq_show::{Cue, CueId, CueKind, GroupMode, Repeat};
 
 use crate::control::control_status;
-use crate::cue::{follow_badge, loop_label, loops, pass_label, speed_summary};
+use crate::cue::{follow_badge, loop_label, pass_label, speed_summary};
 use crate::format::{db, midi_message, near_end, running, secs, time};
 use crate::i18n::t;
 use crate::model::{Active, FadeOut, Following, Progress, RunState, ShowModel};
@@ -245,7 +245,7 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
                 };
             }
             let speed = Some(speed_summary(&sound.speed)).filter(|speed| !speed.is_empty());
-            if loops(cue) {
+            if sound.loops_on() {
                 let label = loop_label(cue);
                 let info = match speed {
                     Some(speed) => format!("{label} · {speed}"),
