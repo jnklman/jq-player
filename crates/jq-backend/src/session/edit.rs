@@ -158,7 +158,7 @@ pub enum EditOp {
         inputs: Vec<Input>,
     },
     /// Sets the saved level of the bus with this id, which takes the place of a live one. The moves of a dragged fader
-    /// are one undo step with [`Session::edit_in_run`].
+    /// are one undo step with `Session::edit_in_run`.
     SetBusLevel {
         bus: String,
         level_db: f64,

@@ -230,7 +230,7 @@ fn name_files(error: &mut serde_json::Value) {
     }
 }
 
-pub const PING: &str = r#"{"type":"ping"}"#;
+pub(super) const PING: &str = r#"{"type":"ping"}"#;
 
 #[cfg(test)]
 mod tests {

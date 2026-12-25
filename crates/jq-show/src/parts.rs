@@ -995,7 +995,7 @@ impl SoundCue {
 /// The position cues of `show` that jump to an absolute time in cue `id` or
 /// to one of its marks by number (also through a group around it, or all
 /// cues). Edits of the cue's parts do not change them.
-pub(crate) fn position_cues_into(show: &Show, id: CueId) -> Vec<CueId> {
+pub fn position_cues_into(show: &Show, id: CueId) -> Vec<CueId> {
     let around = show.groups_around(id);
     show.all()
         .into_iter()

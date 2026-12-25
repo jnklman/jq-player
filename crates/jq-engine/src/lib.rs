@@ -27,12 +27,13 @@ mod voice;
 pub use arrange::{Arrangement, Join, Piece, join};
 pub use buffer::AudioBuffer;
 pub use bus::{Crosspoint, MAX_BUSSES, Matrix, Sends, Side, VoiceOut};
-pub use duck::{DuckSettings, MAX_DUCKS};
+pub use duck::{DuckSettings, MAX_DUCKS, MIN_DUCK_HOLD};
 pub use edges::Edges;
-pub use input::{InputReader, InputSettings, InputWriter, MAX_INPUTS, input_queue};
+pub use input::{INPUT_BLEND, InputReader, InputSettings, InputWriter, MAX_INPUTS, input_queue};
 pub use loops::LoopState;
 pub use mixer::{
-    Command, Controller, END_BLEND, EngineConfig, EngineError, Event, Held, Mixer, PARAM_SMOOTHING, engine,
+    Command, Controller, END_BLEND, EngineConfig, EngineError, Event, Held, Mixer, PARAM_SMOOTHING,
+    PAUSE_FADE, SWITCH_FADE, engine,
 };
 pub use ramp::{Curve, Domain, Ramp, Shape, TAPER, Table, db_to_gain, fader_db, fader_position, gain_to_db};
 pub use voice::{

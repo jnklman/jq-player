@@ -10,7 +10,7 @@ use jq_core::error::{AppError, Error};
 use crate::backend::{self, Request};
 
 /// Requests that take longer than this are reported as failed.
-pub const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A handle on the show thread's queue; clones send into the same queue.
 #[derive(Clone)]
@@ -28,7 +28,7 @@ impl Backend {
 
     /// Sends a request and blocks until its reply, at most `timeout`; never
     /// call it on an async runtime's own threads.
-    pub fn ask_blocking<T>(
+    pub(crate) fn ask_blocking<T>(
         &self,
         make: impl FnOnce(backend::Reply<T>) -> Request,
         timeout: Duration,

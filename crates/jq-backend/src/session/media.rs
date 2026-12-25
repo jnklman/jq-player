@@ -19,7 +19,7 @@ use super::import::{Import, OnClash};
 /// Shortest time between two views sent for loudness measured.
 const MEASURED_INTERVAL: Duration = Duration::from_secs(1);
 
-/// See [`Session::used_media`].
+/// See `Session::used_media`.
 #[derive(Debug)]
 pub struct UsedMedia {
     /// The media folder, resolved.

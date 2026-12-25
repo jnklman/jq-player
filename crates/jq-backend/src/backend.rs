@@ -33,11 +33,6 @@ use crate::session::{
 };
 use crate::writer::{Key, Writer};
 
-/// The web remote's events (`remote::Hub`): what the page shows of the data the program gets through its [`EventSink`]
-/// as it is (`remote::view`).
-pub const EVENT_STATE: &str = "state";
-pub const EVENT_SHOW: &str = "show";
-
 /// 20 times a second while the state changes by itself (cues run, a stopwatch):
 /// smooth enough for times (to a tenth). Every changed state makes the program
 /// render its whole window (some 10 ms of work) and the remote pages theirs, so
@@ -73,7 +68,7 @@ const REPLACE_WAIT: Duration = Duration::from_secs(5);
 /// Longest wait of [`Request::CloseCheck`] for a save; the program waits for its answer only 2 s.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
 /// Machine settings, in the app's config folder.
-pub const SETTINGS_FILE: &str = "settings.json";
+const SETTINGS_FILE: &str = "settings.json";
 
 /// What the show thread tells the frontend. Called on the show thread: an
 /// implementation hands the event on and must never block. The web remote is
@@ -143,14 +138,14 @@ pub enum Request {
     /// Answered once the show is on disk; the show thread goes on meanwhile.
     Save(Reply),
     /// A save has come to its end: wakes the show thread to take it (see
-    /// [`Session::collect_saves`]).
+    /// `Session::collect_saves`).
     SaveDone,
     View(Reply<ShowEvent>),
     /// How a cue sounds in a remote device's preview (`remote/render.rs`),
     /// and whether cues run.
     RemotePreview(CueId, Reply<(jq_core::PreviewSound, bool)>),
     Action(Action),
-    /// An action on several cues at once ([`Session::act_all`]), no reply.
+    /// An action on several cues at once (`Session::act_all`), no reply.
     Actions(Vec<Action>),
     /// A control with values (a load at a time), as OSC sends them (no reply).
     Control(jq_core::Control),
@@ -158,7 +153,7 @@ pub enum Request {
     Stopwatch(String, StopwatchAction),
     Edit(Box<EditOp>, Reply),
     /// An edit in a run of them under this id (a number field stepped several
-    /// times in a row), which one undo takes back (see [`Session::edit_in_run`]).
+    /// times in a row), which one undo takes back (see `Session::edit_in_run`).
     EditInRun(Box<EditOp>, u64, Reply),
     /// A cue still being edited; running cues follow it (no reply).
     LiveCue(Box<Cue>),
@@ -175,9 +170,9 @@ pub enum Request {
     SetShowMode(bool, Reply),
     Rename(String, Reply),
     /// The media folder and the stored paths to copy for "save as"
-    /// (see [`Session::save_as_plan`]).
+    /// (see `Session::save_as_plan`).
     SaveAsPlan(Sender<Result<(PathBuf, Vec<String>), Error>>),
-    /// Goes on as a new show (see [`Session::save_as`]), prepared as
+    /// Goes on as a new show (see `Session::save_as`), prepared as
     /// `options` say, which are remembered for the next time.
     SaveAs {
         prepared: Prepared,
@@ -226,7 +221,7 @@ pub enum Request {
     /// What closing the window would interrupt; `None` without a show.
     CloseCheck(Sender<Option<CloseCheck>>),
     /// The media folder and the stored paths the show may still need
-    /// (see [`Session::used_media`]), for tidying up the media folder.
+    /// (see `Session::used_media`), for tidying up the media folder.
     UsedMedia(Sender<Result<UsedMedia, Error>>),
 }
 
@@ -252,7 +247,7 @@ pub struct RuntimeState {
     pub imports: Vec<ImportState>,
     /// A search for missing files (relink) is under way.
     pub searching: bool,
-    /// A remote device's preview is refused now, as cues run ([`Session::preview_busy`]).
+    /// A remote device's preview is refused now, as cues run (`Session::preview_busy`).
     pub preview_busy: bool,
     /// How much of the cues that can be started directly is in memory.
     pub preload: jq_core::PreloadState,

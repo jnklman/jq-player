@@ -23,7 +23,7 @@ pub const MAX_DUCKS: usize = 64;
 
 /// The shortest hold: half a wave of 20 Hz. A slot follows the samples themselves, so with less it would let go
 /// between any two peaks of a low tone.
-pub(crate) const MIN_DUCK_HOLD: Duration = Duration::from_millis(25);
+pub const MIN_DUCK_HOLD: Duration = Duration::from_millis(25);
 
 /// The lowest threshold (−120 dB), so that silence never opens a slot and always lets go of it.
 const MIN_THRESHOLD: f32 = 1e-6;

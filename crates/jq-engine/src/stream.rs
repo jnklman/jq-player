@@ -29,7 +29,7 @@ pub const GRACE: Duration = Duration::from_secs(2);
 /// buffer play, but the reader does not follow them.
 pub(crate) const POSITION_SLOTS: usize = 16;
 /// Marks a free position slot.
-pub(crate) const NO_POSITION: usize = usize::MAX;
+pub const NO_POSITION: usize = usize::MAX;
 
 type Chunk = Vec<f32>;
 

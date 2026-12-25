@@ -398,7 +398,7 @@ impl Cue {
     /// script reference, notes, color, flag, being disarmed, hotkey, MIDI trigger, follow, repeat,
     /// second trigger (with its release), being kept loaded and the effect on others belong to
     /// the instance (its place in the list); the rest is shared.
-    pub(crate) fn copy_shared(&mut self, from: &Cue) {
+    pub fn copy_shared(&mut self, from: &Cue) {
         // Spelled out so a new field has to be sorted in here.
         let Cue {
             id: _,

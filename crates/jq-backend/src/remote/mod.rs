@@ -2,12 +2,12 @@
 //! browser and, if the host lets them, operate it (GO, stops, playhead,
 //! stopwatches), never edit it. Off by default (`LocalSettings.remote`).
 //!
-//! - [`hub`]: the show thread's events for the clients, never blocking it.
-//! - [`server`]: web page, join request and WebSocket, on a thread of its own.
-//! - [`connections`]: how many connections it keeps, and for how long.
+//! - `hub`: the show thread's events for the clients, never blocking it.
+//! - `server`: web page, join request and WebSocket, on a thread of its own.
+//! - `connections`: how many connections it keeps, and for how long.
 //! - [`protocol`]: the frames, and which role may call what.
-//! - [`view`]: what the clients get of the show and its state.
-//! - [`clients`]: the devices and their roles; kept in `remote-clients.json`.
+//! - `view`: what the clients get of the show and its state.
+//! - `clients`: the devices and their roles; kept in `remote-clients.json`.
 
 mod boards;
 mod clients;

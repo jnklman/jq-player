@@ -90,9 +90,9 @@ pub struct ClientInfo {
     /// again, with a new token (the host's address changed, cookies
     /// deleted).
     pub known_name: bool,
-    /// Its own keys (see [`StoredClient::keys`]).
+    /// Its own keys (see `StoredClient::keys`).
     pub keys: Option<Vec<KeyBinding>>,
-    /// May preview cues (see [`StoredClient::preview`]).
+    /// May preview cues (see `StoredClient::preview`).
     pub preview: bool,
 }
 
@@ -173,7 +173,7 @@ struct Shared {
 }
 
 impl Registry {
-    /// The devices kept in `folder` (see [`load`]), written there by `writer` when they change; `notify` is told of
+    /// The devices kept in `folder`, written there by `writer` when they change; `notify` is told of
     /// those that ask to join.
     pub fn kept_in(
         folder: &Path,

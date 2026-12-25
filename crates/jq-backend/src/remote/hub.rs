@@ -10,8 +10,14 @@ use serde::Serialize;
 use tokio::sync::watch;
 
 use super::{protocol, view};
-use crate::backend::{EVENT_SHOW, EVENT_STATE, RuntimeState, ShowEvent};
-use crate::language::EVENT_LANGUAGE_CHANGED;
+use crate::backend::{RuntimeState, ShowEvent};
+
+/// The events the pages get: what they show ([`view`]) of the data the program gets through its
+/// [`EventSink`](crate::backend::EventSink) as it is.
+const EVENT_STATE: &str = "state";
+const EVENT_SHOW: &str = "show";
+/// The language changed; with a [`LanguageInfo`](crate::language::LanguageInfo).
+const EVENT_LANGUAGE_CHANGED: &str = "language_changed";
 
 /// The latest frame of one event kind; `None` until one came while a client
 /// listened.

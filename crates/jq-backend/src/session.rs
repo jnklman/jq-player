@@ -1,4 +1,4 @@
-//! One open show: file, editor, runner, audio output and keep-alive. What a [`Session`] does is divided among the
+//! One open show: file, editor, runner, audio output and keep-alive. What a `Session` does is divided among the
 //! modules below; here is what it consists of and how a show is opened.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -72,7 +72,7 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 /// How long the show must be quiet before peaks are built in the background.
 const PREWARM_QUIET: Duration = Duration::from_secs(3);
 
-pub struct Session {
+pub(crate) struct Session {
     /// What the live inputs come from. Before the outputs, as captures leave an ASIO driver before its last output.
     captures: Captures,
     file: ShowFile,
@@ -377,16 +377,17 @@ impl Session {
     }
 
     /// The media folder, resolved.
+    #[cfg(test)]
     pub fn media_dir(&self) -> PathBuf {
         self.file.media_dir()
     }
 
-    /// The show as edited.
     /// The show file.
     pub fn path(&self) -> &Path {
         &self.file.path
     }
 
+    /// The show as edited.
     pub fn show(&self) -> &Show {
         self.editor.show()
     }
