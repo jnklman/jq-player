@@ -1,5 +1,6 @@
 //! The first tab of a control cue: what it does ([`super::effect`]), then what it acts on, as the action decides what
-//! can be picked there (only a fade to a level or by a step has the fader of a bus, only a stop all running cues). A
+//! can be picked there (only a fade to a level or by a step has the fader of a bus, only a stop all running cues); an effect cue has its
+//! targets first, then their effects ([`super::effect_fades`]), then the time it takes. A
 //! stopwatch cue instead picks its stopwatch and what to do with it. The type is changed in the inspector's head.
 //!
 //! Chosen cues are picked in a bordered box: a filter field over a list of checkboxes (every cue the type can act on,
@@ -16,6 +17,7 @@ use jq_show::{ControlKind, Cue, CueId, CueKind, StopwatchAction, TargetMode, Tar
 
 use super::edit::{CueEdit, patch};
 use super::effect::effect_rows;
+use super::effect_fades::fades_group;
 use super::rows::{FieldGroup, FieldRow, Rows};
 use crate::assets::Icon;
 use crate::control::{previous_of, target_mode_label};
@@ -79,6 +81,11 @@ pub fn control_main(
                 return Vec::new();
             };
             let effect = FieldGroup::new(t!("control_main.effect")).rows(effect_rows(edit, rows, window, cx));
+            if kind == ControlKind::Effect {
+                // Only the targets tell what there is to change.
+                let targets = target_group(&cue, kind, rows, store, window, cx);
+                return vec![targets, fades_group(&cue, rows, window, cx), effect];
+            }
             vec![effect, target_group(&cue, kind, rows, store, window, cx)]
         }
     }

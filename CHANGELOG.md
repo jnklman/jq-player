@@ -22,6 +22,8 @@ different in the app, not how the code changed). The Release workflow turns
   together.
 - Busses have effects of their own, on everything that goes to them, such as one reverb for several cues: "FX" on the
   strip in the mixer opens the bus in the inspector, with its name and its chain. Previews play without them.
+- Effect cues fade effects of running cues, or of a bus, to other values and blend them in or out, over a time and with a
+  curve: the rain moves behind a window, the hall grows larger. They change nothing that is saved.
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking
   like a sound cue, until they are stopped or for a set time. The inspector shows the input's state and level, and a
   running cue whose input has no signal says so in red. Until it is stopped it is tinted purple with a full bar, like a

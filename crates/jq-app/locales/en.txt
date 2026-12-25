@@ -2531,6 +2531,13 @@ effects.band_remove = Remove band {number}
 effects.band_on = Band {number} on
 effects.band_turn_off = Turn the band off
 effects.band_turn_on = Turn the band on
+effect_fades.title = Effects of the targets
+effect_fades.on = Effect
+effect_fades.band = Band {number}
+effect_fades.fade = Fade {value}
+effect_fades.no_targets = There is no target yet. Choose one above to see its effects.
+effect_fades.no_effects = The targets have no effects.
+effect_fades.several = The effects of all targets. A target without one of them is left as it is.
 
 # Command line
 action.focus_commands = Type a command

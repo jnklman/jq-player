@@ -13,13 +13,14 @@ use crate::i18n::t;
 use crate::model::ShowModel;
 use crate::widgets::Choice;
 
-/// The control types in the order the inspector's type select offers them (effect cues are not made here yet).
-pub const CONTROL_KINDS: [ControlKind; 9] = [
+/// The control types in the order the inspector's type select offers them.
+pub const CONTROL_KINDS: [ControlKind; 10] = [
     ControlKind::StartStop,
     ControlKind::Pause,
     ControlKind::Volume,
     ControlKind::Pan,
     ControlKind::Rate,
+    ControlKind::Effect,
     ControlKind::Position,
     ControlKind::ExitLoop,
     ControlKind::Reset,

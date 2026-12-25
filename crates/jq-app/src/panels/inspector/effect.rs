@@ -174,6 +174,7 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
         (CueKind::Volume(_), _) => volume_rows(edit, rows, duration(), window, cx),
         (CueKind::Pan(_), _) => pan_rows(edit, rows, duration(), window, cx),
         (CueKind::Rate(_), _) => rate_rows(edit, rows, duration(), window, cx),
+        (CueKind::Effect(_), Some(_)) => effect_fade_rows(edit, rows, duration(), window, cx),
         (CueKind::Position(_), Some(CueKind::Position(control))) => {
             position_rows(edit, rows, control.to, window, cx)
         }
@@ -293,6 +294,44 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
         }
         _ => Vec::new(),
     }
+}
+
+/// Duration and curve of an effect cue; what it changes has a group of its own ([`super::effect_fades`]).
+fn effect_fade_rows(
+    edit: &CueEdit,
+    rows: &Rows,
+    duration: NumberRow,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FieldRow> {
+    let read = |cue: &Cue| match &cue.kind {
+        CueKind::Effect(control) => Some(control.duration),
+        _ => None,
+    };
+    let write = |cue: &mut Cue, secs: Option<f64>| {
+        if let (CueKind::Effect(control), Some(secs)) = (&mut cue.kind, secs) {
+            control.duration = secs;
+        }
+    };
+    let duration = number_row(rows, duration, edit.value(read), write, window, cx);
+    let curve = CurveField {
+        id: "curve-effect",
+        way: Way::Value,
+        name: t!("field.curve"),
+        default: FadeCurve::S_CURVE,
+        secs: read,
+        read: |cue| match &cue.kind {
+            CueKind::Effect(control) => Some(control.curve.clone()),
+            _ => None,
+        },
+        write: |cue, curve| {
+            if let CueKind::Effect(control) = &mut cue.kind {
+                control.curve = curve;
+            }
+        },
+        mirror: None,
+    };
+    vec![duration, FieldRow::new(t!("field.curve")).child(curve.button(edit, rows, cx))]
 }
 
 /// A shared `Option` read from cues that all have it (the rows are only shown for cues of one type) as the value.

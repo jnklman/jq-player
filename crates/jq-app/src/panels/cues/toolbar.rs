@@ -48,12 +48,13 @@ fn mode_name(mode: SelectionMode) -> String {
 }
 
 /// The control cues of the add menu, in its order.
-const CONTROLS: [(ControlKind, &str, Icon); 9] = [
+const CONTROLS: [(ControlKind, &str, Icon); 10] = [
     (ControlKind::StartStop, "control.start_stop", Icon::Power),
     (ControlKind::Pause, "control.pause", Icon::Pause),
     (ControlKind::Volume, "control.volume", Icon::SpeakerHigh),
     (ControlKind::Pan, "control.pan", Icon::ArrowsLeftRight),
     (ControlKind::Rate, "control.rate", Icon::Gauge),
+    (ControlKind::Effect, "control.effect", Icon::SlidersHorizontal),
     (ControlKind::Position, "control.position", Icon::SkipForward),
     (ControlKind::ExitLoop, "control.exit_loop", Icon::SignOut),
     (ControlKind::Reset, "control.reset", Icon::ArrowCounterClockwise),
@@ -527,7 +528,7 @@ mod tests {
     fn the_add_menu_has_all_its_entries() {
         let groups = add_groups();
         let counts: Vec<usize> = groups.iter().map(|(_, entries)| entries.len()).collect();
-        assert_eq!(counts, [4, 8, 5, 2, 1]);
+        assert_eq!(counts, [4, 9, 5, 2, 1]);
         let pickers: Vec<&str> = groups
             .iter()
             .flat_map(|(_, entries)| entries)
