@@ -3,7 +3,7 @@
 
 use gpui_kit::{App, Context, Window};
 use jq_backend::session::EditOp;
-use jq_show::{Cue, CueId, CueKind};
+use jq_show::{Cue, CueId};
 
 use super::{GroupDialog, cues_of};
 use crate::commands::{self, Adding, Place};
@@ -137,7 +137,7 @@ impl GroupDialog {
         let show = &store.show.as_ref()?.view.show;
         let cues: Vec<&Cue> = ids.iter().filter_map(|&id| show.cue(id)).collect();
         if let [one] = cues.as_slice()
-            && matches!(one.kind, CueKind::Group(_))
+            && one.is_group()
         {
             return Some(true);
         }

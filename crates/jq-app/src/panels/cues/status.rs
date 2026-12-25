@@ -88,7 +88,7 @@ pub fn row_running(cue: &Cue, state: &RunState) -> bool {
     state.active(id).is_some()
         || state.fading(id).is_some()
         || state.gap(id).is_some()
-        || matches!(cue.kind, CueKind::Group(_)) && is_running(cue, state)
+        || cue.is_group() && is_running(cue, state)
 }
 
 /// The status column of a cue: while it runs its times, else what it is set to. `live`: it runs; a resting cue's status

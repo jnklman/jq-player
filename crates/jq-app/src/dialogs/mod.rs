@@ -225,7 +225,7 @@ pub fn open(
         }
         DialogKind::Group(group) => {
             let cue = store.read(cx).show.as_ref().and_then(|show| show.cue(group));
-            if !cue.is_some_and(|cue| matches!(cue.kind, jq_show::CueKind::Group(_))) {
+            if !cue.is_some_and(|cue| cue.is_group()) {
                 return;
             }
             // One group dialog: a group's "Edit group" inside it (a nested group) switches it.

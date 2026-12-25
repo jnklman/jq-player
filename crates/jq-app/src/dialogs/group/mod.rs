@@ -430,7 +430,7 @@ impl GroupDialog {
             return;
         };
         let group = self.store.read(cx).show.as_ref().and_then(|show| show.cue(picked.id));
-        let is_group = group.is_some_and(|cue| matches!(cue.kind, CueKind::Group(_)));
+        let is_group = group.is_some_and(|cue| cue.is_group());
         match (open, is_group) {
             (true, true) => self.set_open(picked.id, true, cx),
             (false, true) if self.open.contains(&picked.id) => self.set_open(picked.id, false, cx),
@@ -594,7 +594,7 @@ impl GroupDialog {
         let corner = radius::LG - px(1.0);
         let title = if cue.title.is_empty() { t!("group.untitled") } else { cue.title.clone() };
         let id = cue.id;
-        let caret = matches!(cue.kind, CueKind::Group(_)).then(|| {
+        let caret = cue.is_group().then(|| {
             let open = self.open.contains(&id);
             group_caret(
                 ("group-caret", i),

@@ -104,26 +104,21 @@ pub fn paste(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
         return board::paste(store, linked, cx);
     }
     let after = store.selected_outer().last().copied();
-    paste_and_select(store, EditOp::Paste { after, linked }, cx);
+    edit_and_select(store, EditOp::Paste { after, linked }, cx);
 }
 
 /// Replaces the selected cues with the clipboard; `swap` puts the replaced ones on the clipboard.
 pub fn paste_over(store: &mut Store, swap: bool, cx: &mut Context<Store>) {
     let ids = store.selected_outer();
     if !ids.is_empty() {
-        paste_and_select(store, EditOp::PasteReplace { ids, swap }, cx);
+        edit_and_select(store, EditOp::PasteReplace { ids, swap }, cx);
     }
 }
 
-fn paste_and_select(store: &mut Store, op: EditOp, cx: &mut Context<Store>) {
+/// Sends `op`, which adds cues to the list, and selects and shows them.
+fn edit_and_select(store: &mut Store, op: EditOp, cx: &mut Context<Store>) {
     let before = list_ids(store);
-    store.edit(
-        op,
-        move |store, cx| {
-            select_added(store, &before, cx);
-        },
-        cx,
-    );
+    store.edit(op, move |store, cx| select_added(store, &before, cx), cx);
 }
 
 /// Selects and shows the cues that are not in `before`, a group without those inside it.
@@ -153,8 +148,7 @@ pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
             EditOp::DuplicateInto { ids, group, index: at + 1, linked }
         }
     };
-    let before = list_ids(store);
-    store.edit(op, move |store, cx| select_added(store, &before, cx), cx);
+    edit_and_select(store, op, cx);
 }
 
 /// Duplicates the cue `id` inside its list (a group's cue), leaving the selection as it is: the copy's id once the show
@@ -263,19 +257,17 @@ fn toggled(flags: Flags) -> Flags {
     all_flagged(flags)
 }
 
-/// `set_flags`, also in show mode; `run`: the run of edits it belongs to, one undo step together.
+/// Sets the flags, also in show mode; `run`: the run of edits it belongs to, one undo step together.
 pub fn set_flags(store: &mut Store, flags: Flags, run: Option<u64>, cx: &mut Context<Store>) {
     if flags.is_empty() {
         return;
     }
-    let before = crate::widgets::set_step_run(run, cx);
-    store.edit(EditOp::SetFlags { flags }, |_, _| {}, cx);
-    crate::widgets::set_step_run(before, cx);
+    crate::widgets::in_step_run(run, cx, |cx| store.edit(EditOp::SetFlags { flags }, |_, _| {}, cx));
 }
 
 /// Flags the selected cues (a flag there is keeps its note), or takes the flags off if all have one.
 pub fn toggle_flag(store: &mut Store, cx: &mut Context<Store>) {
-    let ids: Vec<CueId> = marked_cues(store).iter().map(|cue| cue.id).collect();
+    let ids = store.target_cues();
     toggle_flag_of(store, &ids, cx);
 }
 
@@ -329,7 +321,7 @@ pub fn press_flag(store: &mut Store, cx: &mut Context<Store>) {
     store.flag_press = Some(FlagPress { at: now, run, before, removing, removed: false });
 }
 
-/// Asks for the note on the flag of the cue `id`, flagged or not.
+/// Asks for the note on the flags of the cues `ids`, flagged or not.
 pub fn note_flags(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) {
     let flags = flags_of(store, ids);
     if !flags.is_empty() {
@@ -413,7 +405,7 @@ pub fn unlink(store: &mut Store, cx: &mut Context<Store>) {
     unlink_cues(store, ids, cx);
 }
 
-/// `unlinkCues(ids)`.
+/// Unlinks the cues `ids`.
 pub fn unlink_cues(store: &mut Store, ids: Vec<CueId>, cx: &mut Context<Store>) {
     if !ids.is_empty() {
         store.edit(EditOp::UnlinkCues { ids }, |_, _| {}, cx);
@@ -430,7 +422,7 @@ pub fn update_cues(
     store.edit_or(EditOp::UpdateCues { cues }, |_, _| {}, refused, cx);
 }
 
-/// `renumber`.
+/// Numbers the cues anew by the numbering of the show.
 pub fn renumber(store: &mut Store, cx: &mut Context<Store>) {
     store.edit(EditOp::Renumber, |_, _| {}, cx);
 }
@@ -447,7 +439,7 @@ pub struct Grouping {
 pub fn grouping(store: &Store) -> Grouping {
     let picked = selected_cues(store);
     if let [one] = picked.as_slice()
-        && matches!(one.kind, CueKind::Group(_))
+        && one.is_group()
     {
         return Grouping { ungroup: true, enabled: true };
     }
@@ -464,20 +456,8 @@ pub fn toggle_group(store: &mut Store, cx: &mut Context<Store>) {
     }
     let ids = store.selected_outer();
     if ungroup {
-        let groups: Vec<&Cue> = store.show.as_ref().map_or_else(Vec::new, |show| {
-            ids.iter()
-                .filter_map(|&id| show.cue(id))
-                .filter(|cue| matches!(cue.kind, CueKind::Group(_)))
-                .collect()
-        });
-        let freed: Vec<CueId> = groups
-            .iter()
-            .flat_map(|group| match &group.kind {
-                CueKind::Group(inner) => inner.cues.iter().map(|cue| cue.id).collect(),
-                _ => Vec::new(),
-            })
-            .collect();
-        let ids = groups.iter().map(|group| group.id).collect();
+        let freed = ids.iter().filter_map(|&group| store.show.as_ref()?.view.show.list_of(Some(group)));
+        let freed: Vec<CueId> = freed.flatten().map(|cue| cue.id).collect();
         store.edit(EditOp::Ungroup { ids }, move |store, cx| select_and_reveal(store, &freed, cx), cx);
         return;
     }
@@ -627,6 +607,13 @@ fn ids_of(store: &Store, place: Place) -> Vec<CueId> {
     show.view.show.list_of(place.group).unwrap_or_default().iter().map(|cue| cue.id).collect()
 }
 
+/// What finds the first cue an edit has added at `place`, made before the edit is sent and called once its show has
+/// arrived.
+fn new_cue_at(store: &Store, place: Place) -> impl FnOnce(&Store) -> Option<CueId> + use<> {
+    let before = ids_of(store, place);
+    move |store| ids_of(store, place).into_iter().find(|id| !before.contains(id))
+}
+
 /// What an add button or menu entry adds: a cue at once, or sound or playlist cues of files picked first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Adding {
@@ -654,11 +641,10 @@ pub fn add_cue(
         }
         Adding::Files(files) => files,
     };
-    let picked = pick_audio(store, true, window, cx);
+    let picked = pick_files(store, files, place, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {
-        let picked = picked.await?;
-        let op = files_op(files, picked.paths, picked.import, place);
+        let op = picked.await?;
         store.update(cx, |store, cx| add_into(store, op, place, cx)).await
     })
 }
@@ -672,7 +658,7 @@ pub fn open_library(store: &mut Store, cx: &mut Context<Store>) {
 
 /// Opens the library dialog to add a cue at `place`.
 pub fn open_library_at(store: &mut Store, place: Place, cx: &mut Context<Store>) {
-    store.open_dialog(crate::dialogs::DialogKind::Library(place), cx);
+    store.open_dialog(DialogKind::Library(place), cx);
 }
 
 /// Opens the dialog to save cue `id` as a preset of one of the operator's own libraries, where the cue can become one
@@ -680,7 +666,7 @@ pub fn open_library_at(store: &mut Store, place: Place, cx: &mut Context<Store>)
 pub fn save_preset_from(store: &mut Store, id: CueId, cx: &mut Context<Store>) {
     let can = store.show.as_ref().is_some_and(|show| crate::preset_draft::can_save_as_preset(show.cue(id)));
     if can {
-        store.open_dialog(crate::dialogs::DialogKind::SavePreset(id), cx);
+        store.open_dialog(DialogKind::SavePreset(id), cx);
     }
 }
 
@@ -695,15 +681,14 @@ pub fn add_preset(
     cx: &mut Context<Store>,
 ) {
     let Place { index, group, .. } = place;
-    let before = ids_of(store, place);
+    let new_cue = new_cue_at(store, place);
     let done = std::rc::Rc::new(std::cell::RefCell::new(Some(done)));
     let refused = done.clone();
     let op = place.op(EditOp::AddPreset { library: key.library, preset: key.preset, params, index, group });
     store.edit_or(
         op,
         move |store, cx| {
-            let new = ids_of(store, place).into_iter().find(|id| !before.contains(id));
-            if let Some(id) = new {
+            if let Some(id) = new_cue(store) {
                 store.show_cue(id, cx);
             }
             if let Some(done) = done.borrow_mut().take() {
@@ -739,13 +724,12 @@ fn add_into_then<F: FnOnce(&mut App) + 'static>(
 ) -> impl Future<Output = Option<CueId>> + use<F> {
     let (sender, added) = async_channel::bounded(1);
     // Taken now (after the file picker, which can take long): the show may have changed meanwhile.
-    let before = ids_of(store, place);
+    let new_cue = new_cue_at(store, place);
     store.edit(
         op,
         move |store, cx| {
-            let new = ids_of(store, place).into_iter().find(|id| !before.contains(id));
             shown(cx);
-            let _ = sender.try_send(new);
+            let _ = sender.try_send(new_cue(store));
         },
         cx,
     );
@@ -771,30 +755,31 @@ pub fn place_in(group: Option<CueId>, index: usize) -> Place {
 /// Where new cues go: after the selected cue in its list (a group's too), else at the end of the main list; `None`
 /// without a show.
 pub fn place_after_selection(store: &Store) -> Option<Place> {
-    let show = store.show.as_ref()?;
-    Some(match selected_place(store) {
-        Some((group, at)) => place_in(group, at + 1),
-        None => Place::at(show.cues().len()),
-    })
+    place_by_selection(store, 1)
 }
 
 /// Where new cues go: before the selected cue in its list (a group's too), else at the end of the main list; `None`
 /// without a show.
 pub fn place_before_selection(store: &Store) -> Option<Place> {
+    place_by_selection(store, 0)
+}
+
+/// `offset` past the selected cue in its list, else at the end of the main list.
+fn place_by_selection(store: &Store, offset: usize) -> Option<Place> {
     let show = store.show.as_ref()?;
     Some(match selected_place(store) {
-        Some((group, at)) => place_in(group, at),
+        Some((group, at)) => place_in(group, at + offset),
         None => Place::at(show.cues().len()),
     })
 }
 
 /// Sends an edit that adds cues at `place` and selects and shows the first new one.
 pub fn add_and_select(store: &mut Store, op: EditOp, place: Place, cx: &mut Context<Store>) {
-    let before = ids_of(store, place);
+    let new_cue = new_cue_at(store, place);
     store.edit(
         op,
         move |store, cx| {
-            if let Some(new) = ids_of(store, place).into_iter().find(|id| !before.contains(id)) {
+            if let Some(new) = new_cue(store) {
                 store.show_cue(new, cx);
             }
         },
@@ -809,6 +794,22 @@ pub enum Files {
     Sounds,
     /// One playlist with all of them.
     Playlist,
+}
+
+/// Lets the operator pick audio files: the edit that adds cues of them at `place`, taken before the picker opens;
+/// `None` if cancelled.
+fn pick_files(
+    store: &Entity<Store>,
+    files: Files,
+    place: Place,
+    window: &Window,
+    cx: &mut App,
+) -> Task<Option<EditOp>> {
+    let picked = pick_audio(store, true, window, cx);
+    cx.spawn(async move |_| {
+        let picked = picked.await?;
+        Some(files_op(files, picked.paths, picked.import, place))
+    })
 }
 
 /// Picks audio files and adds a sound cue for each, or one playlist, after the selection; the first new cue is selected
@@ -828,16 +829,14 @@ fn files_op(files: Files, paths: Vec<PathBuf>, import: Import, place: Place) -> 
     })
 }
 
-/// [`add_files`] at `place`, taken before the picker opens.
+/// [`add_files`] at `place`.
 pub fn add_files_at(store: &Entity<Store>, files: Files, place: Place, window: &Window, cx: &mut App) {
-    let picked = pick_audio(store, true, window, cx);
+    let picked = pick_files(store, files, place, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {
-        let Some(picked) = picked.await else {
-            return;
-        };
-        let op = files_op(files, picked.paths, picked.import, place);
-        store.update(cx, |store, cx| add_and_select(store, op, place, cx));
+        if let Some(op) = picked.await {
+            store.update(cx, |store, cx| add_and_select(store, op, place, cx));
+        }
     })
     .detach();
 }

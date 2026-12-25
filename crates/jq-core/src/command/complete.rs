@@ -107,7 +107,7 @@ fn kinds(cues: &[CueId], show: &Show) -> Vec<Cue> {
         kinds.push(match &cue.kind {
             CueKind::Group(group) => {
                 let inside = cue.descendants().into_iter().filter_map(|id| show.cue(id));
-                let sounds = |cue: &&Cue| cue.is_sounding() && !matches!(cue.kind, CueKind::Group(_));
+                let sounds = |cue: &&Cue| cue.is_sounding() && !cue.is_group();
                 let first = inside.into_iter().filter(sounds).min_by_key(|cue| !plays_file(cue));
                 let cues = first.cloned().into_iter().collect();
                 let mut small = Cue::new(CueKind::Group(GroupCue { mode: group.mode, cues }));

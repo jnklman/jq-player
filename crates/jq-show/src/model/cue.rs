@@ -300,6 +300,11 @@ impl Cue {
         !matches!(self.kind, CueKind::Group(_) | CueKind::Scene(_))
     }
 
+    /// A group, which holds cues of its own.
+    pub fn is_group(&self) -> bool {
+        matches!(self.kind, CueKind::Group(_))
+    }
+
     /// A scene marker: a heading in the list that playback passes over.
     pub fn is_scene(&self) -> bool {
         matches!(self.kind, CueKind::Scene(_))

@@ -314,7 +314,7 @@ impl Runner {
         self.stopwatches.retain(|id, _| show.stopwatch(id).is_some());
         // A running group deleted or dissolved: what is left of it would count
         // as over at once, and the edit would start its next cue.
-        self.group_follows.retain(|f| show.cue(f.group).is_some_and(|c| matches!(c.kind, CueKind::Group(_))));
+        self.group_follows.retain(|f| show.cue(f.group).is_some_and(|c| c.is_group()));
         self.playhead = current
             .and_then(|id| self.show.index_of(id))
             .or(self.playhead)
@@ -585,9 +585,7 @@ impl Runner {
     /// The cues in no group (the list's, then the soundboard's own) that run, are paused or wait to start, themselves
     /// or something inside them.
     pub fn running_roots(&self) -> Vec<CueId> {
-        let runs = |cue: &&Cue| {
-            self.is_running(cue.id) || (matches!(cue.kind, CueKind::Group(_)) && self.is_running_tree(cue.id))
-        };
+        let runs = |cue: &&Cue| self.is_running(cue.id) || (cue.is_group() && self.is_running_tree(cue.id));
         self.show.roots().filter(runs).map(|cue| cue.id).collect()
     }
 

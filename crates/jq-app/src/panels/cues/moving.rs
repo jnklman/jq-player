@@ -10,7 +10,7 @@ use gpui_kit::{
     Point, Window, anchored, canvas, deferred, div, point, px,
 };
 use jq_backend::session::EditOp;
-use jq_show::{CueId, CueKind};
+use jq_show::CueId;
 
 use super::drag::{self, FileDrag, Spot, Target};
 use super::grid::{CUE_ROW, HEADER};
@@ -128,7 +128,7 @@ impl CueList {
         let selected = drag::dragged(&rows.cues, &store.selection, id);
         let (moving, hidden) = moving_rows(&rows, &selected);
         let moving_cues = || moving.iter().filter_map(|&each| rows.position(each)).map(|at| &rows.cues[at]);
-        let main_only = moving_cues().any(|cue| matches!(cue.kind, CueKind::Scene(_)));
+        let main_only = moving_cues().any(|cue| cue.is_scene());
         let levels = moving_cues().map(|cue| cue.group_levels()).max().unwrap_or(0);
         let most_around = jq_show::MAX_GROUP_DEPTH.saturating_sub(levels);
         let bounds = self.rows_bounds.get();

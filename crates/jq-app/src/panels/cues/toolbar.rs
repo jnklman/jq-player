@@ -16,7 +16,7 @@ use gpui_kit::{
 use jq_backend::backend::Request;
 use jq_core::SelectionMode;
 use jq_core::keys::ControlAction;
-use jq_show::{ControlKind, CueKind};
+use jq_show::ControlKind;
 
 use super::entries::{self, add_buttons, add_entries, ctrl, ctrl_shift};
 use crate::assets::Icon;
@@ -140,7 +140,7 @@ pub(crate) fn add_groups_at(place: Place) -> Vec<(String, Vec<AddEntry>)> {
 
 /// The count in show mode: cues without the scene markers, "in N scenes" if there are any.
 pub fn count_text(list: &[jq_show::Cue]) -> String {
-    let scenes = list.iter().filter(|cue| matches!(cue.kind, CueKind::Scene(_))).count();
+    let scenes = list.iter().filter(|cue| cue.is_scene()).count();
     let cues = t!("status.cues", count = list.len() - scenes);
     if scenes == 0 { cues } else { format!("{cues} {}", t!("toolbar.in_scenes", count = scenes)) }
 }

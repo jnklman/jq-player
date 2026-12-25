@@ -67,7 +67,7 @@ pub use menu::{
     ContextMenu, Entries as MenuEntries, Menu, MenuExt, MenuItem, MenuTrigger, SubMenu, context_menu,
 };
 pub use midi::{learning_note, midi_label};
-pub use number_field::{NumberEvent, NumberField, NumberSpec, RUN_GAP, new_step_run, set_step_run, step_run};
+pub use number_field::{NumberEvent, NumberField, NumberSpec, RUN_GAP, in_step_run, new_step_run, step_run};
 pub use numbers::numbers;
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
 /// How long a surface takes to open or close, for tests to let it run.

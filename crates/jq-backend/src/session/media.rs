@@ -484,9 +484,7 @@ pub(super) fn media_in<'a>(shows: impl Iterator<Item = &'a Show>, clipboard: &'a
 
 /// The sound and playlist cues among `cues` and inside them that play the file stored as `path`.
 pub(super) fn media_users<'a>(cues: impl IntoIterator<Item = &'a Cue>, path: &str) -> Vec<CueId> {
-    let plays = |cue: &&Cue| {
-        !matches!(cue.kind, CueKind::Group(_)) && cue.media_files().iter().any(|file| *file == path)
-    };
+    let plays = |cue: &&Cue| !cue.is_group() && cue.media_files().iter().any(|file| *file == path);
     with_inner(cues).into_iter().filter(plays).map(|cue| cue.id).collect()
 }
 

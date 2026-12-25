@@ -26,8 +26,8 @@ use crate::show_settings::{Change, SettingsFields, SettingsOwner, heading, secti
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    Tip, TipExt, checkbox, field, ghost, hint, icon, outline, outline_content, popover_panel, primary,
-    scrolling_panel, set_step_run, step_run, text_input,
+    Tip, TipExt, checkbox, field, ghost, hint, icon, in_step_run, outline, outline_content, popover_panel,
+    primary, scrolling_panel, step_run, text_input,
 };
 
 pub struct ShowMenu {
@@ -171,9 +171,7 @@ impl ShowMenu {
             };
             let _ = this.update(cx, |this, cx| {
                 if apply {
-                    let before = set_step_run(run, cx);
-                    this.edit(EditOp::SetLevelLimits { limits }, cx);
-                    set_step_run(before, cx);
+                    in_step_run(run, cx, |cx| this.edit(EditOp::SetLevelLimits { limits }, cx));
                 }
                 // Shown again from the show.
                 cx.notify();

@@ -25,7 +25,7 @@ use gpui_kit::{
     PathBuilder, Pixels, Point, Role, Stateful, TestSupportExt, Window, canvas, div, point, px, relative,
     rgb,
 };
-use jq_show::{Cue, CueId, CueKind, color_value};
+use jq_show::{Cue, CueId, color_value};
 
 use super::drag::FilesLook;
 use super::entries::group_caret;
@@ -73,10 +73,7 @@ impl Rows {
         let cues: Vec<Cue> = rows.iter().map(|row| row.cue.clone()).collect();
         let depth: Vec<usize> = rows.iter().map(|row| row.depth).collect();
         let parent: Vec<Option<CueId>> = rows.iter().map(|row| row.parent).collect();
-        let open = rows
-            .iter()
-            .map(|row| matches!(row.cue.kind, CueKind::Group(_)) && open.contains(&row.cue.id))
-            .collect();
+        let open = rows.iter().map(|row| row.cue.is_group() && open.contains(&row.cue.id)).collect();
         let (mut before, mut after, mut next_scene) =
             (vec![None; count], vec![None; count], vec![None; count]);
         // Per list, the last cue that is no scene marker.
@@ -391,7 +388,7 @@ impl Nesting {
     pub fn of(i: usize, rows: &Rows) -> Self {
         Self {
             depth: rows.depth[i],
-            group: matches!(rows.cues[i].kind, CueKind::Group(_)).then(|| rows.open[i]),
+            group: rows.cues[i].is_group().then(|| rows.open[i]),
             opens: rows.opens(i),
             ends: rows.ends(i),
         }
@@ -1433,6 +1430,8 @@ pub fn empty(editing: bool) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use jq_show::CueKind;
+
     use super::*;
 
     /// Cues a chain starts later are above the playhead already, but not over.

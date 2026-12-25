@@ -14,7 +14,7 @@ use gpui_kit::{
     div, px, rgb,
 };
 use jq_backend::session::EditOp;
-use jq_show::{CueId, CueKind, MAX_GROUP_DEPTH, with_inner};
+use jq_show::{CueId, MAX_GROUP_DEPTH, with_inner};
 
 use super::{CARET, GroupDialog, INDENT, PADDING};
 use crate::panels::cues::drag::{self, Spot, Target};
@@ -124,7 +124,7 @@ impl GroupDialog {
                     id: row.cue.id,
                     depth: row.depth,
                     parent: (row.parent != self.group).then_some(row.parent),
-                    open: matches!(row.cue.kind, CueKind::Group(_)) && self.open.contains(&row.cue.id),
+                    open: row.cue.is_group() && self.open.contains(&row.cue.id),
                 }
             })
             .collect();

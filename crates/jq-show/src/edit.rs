@@ -560,7 +560,7 @@ fn ungroup(show: &mut Show, id: CueId) -> Vec<CueId> {
         .map(|c| c.id)
         .collect();
     let Some(list) = show.siblings_mut(id) else { return Vec::new() };
-    let Some(at) = list.iter().position(|c| c.id == id && matches!(c.kind, CueKind::Group(_))) else {
+    let Some(at) = list.iter().position(|c| c.id == id && c.is_group()) else {
         return Vec::new();
     };
     let group = list.remove(at);

@@ -109,7 +109,7 @@ pub fn inspector_tabs(cues: &[Cue], top_level: bool) -> Vec<TabDef> {
     }
     let tab = |id, label| TabDef { id, label };
     // A scene marker is only a heading: title, colour and script in the head, the detail text below.
-    if cues.iter().any(|cue| matches!(cue.kind, CueKind::Scene(_))) {
+    if cues.iter().any(|cue| cue.is_scene()) {
         return vec![tab(InspectorTab::Notes, t!("inspector.tab.notes"))];
     }
     let mut tabs = Vec::new();

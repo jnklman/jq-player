@@ -116,10 +116,17 @@ pub fn new_step_run(cx: &mut App) -> u64 {
     runs.last
 }
 
-/// Sets what [`step_run`] gives and returns what it gave before (to set again after), for a change only sent once
-/// something else has answered.
-pub fn set_step_run(run: Option<u64>, cx: &mut App) -> Option<u64> {
-    std::mem::replace(&mut cx.default_global::<StepRun>().current, run)
+/// Does `change` with [`step_run`] giving `run`, so that what it edits belongs to that run.
+pub fn in_step_run<C: std::borrow::BorrowMut<App>>(
+    run: Option<u64>,
+    cx: &mut C,
+    change: impl FnOnce(&mut C),
+) {
+    let set =
+        |run, cx: &mut C| std::mem::replace(&mut cx.borrow_mut().default_global::<StepRun>().current, run);
+    let before = set(run, cx);
+    change(cx);
+    set(before, cx);
 }
 
 /// The key context round a [`NumberField`]'s input: Up and Down are freed from the input there
@@ -375,9 +382,7 @@ impl NumberField {
                 _ => new_step_run(cx),
             };
             self.run = Some((run, now));
-            let before = set_step_run(Some(run), cx);
-            self.changed(Some(next), window, cx);
-            set_step_run(before, cx);
+            in_step_run(Some(run), cx, |cx| self.changed(Some(next), window, cx));
         }
     }
 

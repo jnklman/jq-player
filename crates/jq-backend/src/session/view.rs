@@ -265,7 +265,7 @@ impl Session {
             more.push(CueProblem::Input { input: show.input_name(&live.input).to_owned(), why });
         }
         // A group's files are its cues' (which report them).
-        let files = if matches!(cue.kind, CueKind::Group(_)) { Vec::new() } else { cue.media_files() };
+        let files = if cue.is_group() { Vec::new() } else { cue.media_files() };
         for (i, file) in files.iter().enumerate() {
             if let Some(reason) = self.media.get(*file).and_then(|m| m.unreadable.as_ref()) {
                 let item = matches!(cue.kind, CueKind::Playlist(_)).then_some(i + 1);

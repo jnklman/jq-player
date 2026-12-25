@@ -44,7 +44,7 @@ use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     FaderEvent, HoverBar, HoverBarExt, LevelStrip, RUN_GAP, StripLevel, StripLook, Tip, TipExt, filled, icon,
-    measured_size, new_step_run, outline, outline_icon, scroll_scope, set_step_run,
+    in_step_run, measured_size, new_step_run, outline, outline_icon, scroll_scope,
 };
 
 /// The width of a strip whose parts are stacked, and of one that has them beside the fader.
@@ -276,9 +276,7 @@ impl Mixer {
                     .filter(|(of, _, last)| of == id && now.saturating_duration_since(*last) <= RUN_GAP);
                 let run = going.map_or_else(|| new_step_run(cx), |(_, run, _)| run);
                 self.run = Some((id.to_owned(), run, now));
-                let outer = set_step_run(Some(run), cx);
-                self.set(id, level, None, cx);
-                set_step_run(outer, cx);
+                in_step_run(Some(run), cx, |cx| self.set(id, level, None, cx));
             }
         }
     }

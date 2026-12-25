@@ -181,7 +181,7 @@ impl InspectorBody {
         let line = || div().flex().flex_wrap().items_center().gap_x(space(3.0)).gap_y(space(1.5));
         let head = match self.edit.single() {
             Some(cue) => {
-                let scene = matches!(cue.kind, CueKind::Scene(_));
+                let scene = cue.is_scene();
                 // A cue of the soundboard has no number; the line below says where it is.
                 let page = self.store.read(cx).show.as_ref().and_then(|show| {
                     let on = show.board_page(cue.id)?;

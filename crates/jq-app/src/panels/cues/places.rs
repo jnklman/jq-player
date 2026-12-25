@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::{Pixels, Size, px, size};
-use jq_show::{Cue, CueId, CueKind};
+use jq_show::{Cue, CueId};
 
 use super::grid::{BOTTOM, CUE_ROW, SCENE_ROW};
 use super::rows::{self, Nesting, Rows};
@@ -82,7 +82,7 @@ impl Places {
                 let open = i != FILES && rows.open[i];
                 Nesting {
                     depth: depth[at],
-                    group: (i != FILES && matches!(list[i].kind, CueKind::Group(_))).then_some(open),
+                    group: (i != FILES && list[i].is_group()).then_some(open),
                     opens: open && below > depth[at],
                     ends: depth[at].saturating_sub(below),
                 }

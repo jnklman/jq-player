@@ -337,7 +337,7 @@ pub fn check_files<'a>(
 pub fn media_issues(show: &Show, states: &HashMap<String, FileState>) -> Vec<MediaIssue> {
     let mut issues = Vec::new();
     // Groups report through their own cues.
-    for cue in show.all().into_iter().filter(|c| !matches!(c.kind, CueKind::Group(_))) {
+    for cue in show.all().into_iter().filter(|c| !c.is_group()) {
         for file in cue.media_files() {
             match states.get(file) {
                 Some(FileState::Missing) => {

@@ -19,7 +19,7 @@ use jq_core::{Action, NewShowOptions, Notice, SelectionMode};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use jq_show::{CueId, CueKind};
+use jq_show::CueId;
 
 use crate::board::Pick;
 use crate::bridge::Inbox;
@@ -334,11 +334,7 @@ impl Store {
 
     /// Opens or closes the group `id` in the cue list. Closed, the selected cues inside it give way to the group.
     pub fn set_open(&mut self, id: CueId, open: bool, cx: &mut Context<Self>) {
-        let is_group = self
-            .show
-            .as_ref()
-            .and_then(|show| show.cue(id))
-            .is_some_and(|cue| matches!(cue.kind, CueKind::Group(_)));
+        let is_group = self.show.as_ref().and_then(|show| show.cue(id)).is_some_and(|cue| cue.is_group());
         if !is_group || self.is_open(id) == open {
             return;
         }
@@ -374,7 +370,7 @@ impl Store {
         let Some(show) = self.show.as_ref().filter(|show| show.top_of(selected).is_some()) else {
             return;
         };
-        let is_group = show.cue(selected).is_some_and(|cue| matches!(cue.kind, CueKind::Group(_)));
+        let is_group = show.cue(selected).is_some_and(|cue| cue.is_group());
         let group = match (open, is_group) {
             (true, true) => Some(selected),
             (true, false) => None,
@@ -392,7 +388,7 @@ impl Store {
     /// Opens every group in the list, or closes them all; the selected row stays in view.
     pub fn open_all(&mut self, open: bool, cx: &mut Context<Self>) {
         let groups: Vec<CueId> = self.show.as_ref().map_or_else(Vec::new, |show| {
-            let groups = show.tree().into_iter().filter(|cue| matches!(cue.kind, CueKind::Group(_)));
+            let groups = show.tree().into_iter().filter(|cue| cue.is_group());
             groups.map(|cue| cue.id).collect()
         });
         for group in groups {
@@ -798,7 +794,7 @@ impl Store {
         };
         self.selection.prune(&show.tree());
         let before = self.open_groups.len();
-        self.open_groups.retain(|&id| show.cue(id).is_some_and(|cue| matches!(cue.kind, CueKind::Group(_))));
+        self.open_groups.retain(|&id| show.cue(id).is_some_and(|cue| cue.is_group()));
         if self.open_groups.len() != before {
             self.open_revision += 1;
         }
@@ -971,9 +967,8 @@ impl Store {
             _ => crate::widgets::new_step_run(cx),
         };
         self.nudges = Some((run, cues.clone(), now));
-        let before = crate::widgets::set_step_run(Some(run), cx);
-        self.edit(EditOp::Nudge { cues, volume_db, pan, rate }, |_, _| {}, cx);
-        crate::widgets::set_step_run(before, cx);
+        let nudge = EditOp::Nudge { cues, volume_db, pan, rate };
+        crate::widgets::in_step_run(Some(run), cx, |cx| self.edit(nudge, |_, _| {}, cx));
     }
 
     /// Several actions that belong together, fire and forget as [`Self::act`].
@@ -1070,7 +1065,7 @@ impl Store {
 mod tests {
     use gpui_kit::TestAppContext;
     use jq_core::keys::ControlAction;
-    use jq_show::{Cue, Show};
+    use jq_show::{Cue, CueKind, Show};
 
     use super::*;
     use crate::model::View;
