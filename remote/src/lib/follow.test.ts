@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { control, group, live, sound, wait } from '../test/fixtures';
+import { control, group, live, scene, sound, wait } from '../test/fixtures';
 import type { Cue, FollowWhen } from './api';
 import { effectiveWhen, followBadge } from './follow';
 import { i18n } from './i18n/index.svelte';
@@ -27,6 +27,7 @@ describe('effectiveWhen', () => {
 
   it('reads end points of instant cues as the start', () => {
     expect(effectiveWhen(at(control('x', 'position'), { at: 'end' }))).toEqual({ at: 'start' });
+    expect(effectiveWhen(at(scene('s'), { at: 'end' }))).toEqual({ at: 'start' });
   });
 
   it('knows the end of a live cue before only with a duration', () => {

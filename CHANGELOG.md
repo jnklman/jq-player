@@ -161,6 +161,7 @@ different in the app, not how the code changed). The Release workflow turns
   does. Before, it became longer than the cue.
 - The web remote names a cue without a number by its title in quotes, or as untitled, as the program does. Before, a
   line such as "after …" could name nothing.
+- The web remote's chain arrow behind a scene cue shows when the next cue really starts, as the program's does.
 
 ## 0.10.0 – 2026-12-22
 
