@@ -519,17 +519,14 @@ impl Render for Toolbar {
 mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, TestAppContext};
-    use jq_backend::channel::Backend;
 
     use super::*;
-    use crate::model::{ShowModel, View};
+    use crate::model::View;
 
     /// The "Go to" field, made once, reads as the language now is.
     #[gpui_kit::test]
     fn the_field_follows_the_language(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let (store, _rx) = crate::testing::store_of(View::default(), cx);
         let texts = crate::i18n::testing::follows_the_language(cx, |window, cx| {
             Toolbar::new(store.clone(), window, cx)
         });
@@ -539,9 +536,7 @@ mod tests {
     /// Enter marks a number no cue has, but does nothing in a field left empty.
     #[gpui_kit::test]
     fn enter_in_an_empty_field_is_no_mistake(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let (store, _rx) = crate::testing::store_of(View::default(), cx);
         let window = cx.add_window({
             let store = store.clone();
             |window, cx| Toolbar::new(store, window, cx)

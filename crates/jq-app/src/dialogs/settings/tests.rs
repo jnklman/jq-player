@@ -2,30 +2,19 @@ use std::sync::mpsc::Receiver;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, WindowHandle};
-use jq_backend::channel::Backend;
 
 use super::*;
 use crate::model::{ShowModel, View};
+use crate::testing::settings as sent;
 
 fn dialog(
     cx: &mut TestAppContext,
     tab: Option<SettingsTab>,
 ) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
-    crate::theme::init_test(cx);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    let (store, rx) = crate::testing::store_of(View::default(), cx);
     let window =
         cx.add_window(|window, cx| SettingsDialog::new(store, WeakEntity::new_invalid(), tab, window, cx));
     (window, rx)
-}
-
-fn sent(rx: &Receiver<Request>) -> Vec<LocalSettings> {
-    rx.try_iter()
-        .filter_map(|request| match request {
-            Request::SetSettings(settings, _) => Some(*settings),
-            _ => None,
-        })
-        .collect()
 }
 
 fn found(window: &mut Window, id: &str) -> bool {
@@ -127,8 +116,6 @@ fn dialog_with(
     cx: &mut TestAppContext,
     tab: SettingsTab,
 ) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
-    crate::theme::init_test(cx);
-    let (tx, rx) = std::sync::mpsc::channel();
     let mut view = View::default();
     view.show.busses = vec![jq_show::Bus::new("main", "Main")];
     view.show.devices = vec![jq_show::NetDevice {
@@ -138,7 +125,7 @@ fn dialog_with(
         port: 8000,
         template: None,
     }];
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, rx) = crate::testing::store_of(view, cx);
     let window = cx.add_window(|window, cx| {
         SettingsDialog::new(store, WeakEntity::new_invalid(), Some(tab), window, cx)
     });
@@ -356,15 +343,13 @@ fn limits_whom_osc_is_taken_from(cx: &mut TestAppContext) {
 
 fn keys_dialog(cx: &mut TestAppContext) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
     use jq_core::keys::{ControlAction, default_keys, fixed_keys};
-    crate::theme::init_test(cx);
-    let (tx, rx) = std::sync::mpsc::channel();
     let mut view = View { default_keys: default_keys(), fixed_keys: fixed_keys(), ..View::default() };
     view.settings.keys = default_keys();
     view.settings.midi = vec![jq_core::midi::MidiBinding {
         trigger: jq_show::MidiTrigger::Note { channel: 0, note: 60 },
         action: ControlAction::Go,
     }];
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, rx) = crate::testing::store_of(view, cx);
     let window = cx.add_window(|window, cx| {
         SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Keys), window, cx)
     });
@@ -540,10 +525,9 @@ fn lets_remote_devices_in_and_removes_them(cx: &mut TestAppContext) {
     let registry = Registry::new(Vec::new(), |_| {}, |_| {}, |_| {});
     let (_, lookup) = registry.join("Tablet", Some("10.0.0.5".into())).unwrap();
     let id = lookup.id;
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let store = cx.new(|_| {
-        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_registry(registry.clone())
-    });
+    let shown = registry.clone();
+    let show = Some(ShowModel::new(View::default()));
+    let (store, _rx) = crate::testing::store_with(show, |store| store.with_registry(shown), cx);
     let window = cx.add_window(|window, cx| {
         SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), Some(SettingsTab::Remote), window, cx)
     });
@@ -595,14 +579,10 @@ fn lets_remote_devices_in_and_removes_them(cx: &mut TestAppContext) {
 /// "Apply"); "New library" makes one of the operator's own, listed as such, and opens it to edit.
 #[gpui_kit::test]
 fn lists_switches_and_makes_libraries(cx: &mut TestAppContext) {
-    crate::theme::init_test(cx);
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let dir = std::env::temp_dir().join(format!("jq-app-library-tab-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
-    let store = cx.new(|_| {
-        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_libraries(libraries.clone())
-    });
+    let libraries = crate::testing::libraries(cx);
+    let shown = libraries.clone();
+    let show = Some(ShowModel::new(View::default()));
+    let (store, _rx) = crate::testing::store_with(show, |store| store.with_libraries(shown), cx);
     let opened = store.clone();
     let window = cx.add_window(|window, cx| {
         SettingsDialog::new(opened, WeakEntity::new_invalid(), Some(SettingsTab::Library), window, cx)
@@ -631,46 +611,38 @@ fn lists_switches_and_makes_libraries(cx: &mut TestAppContext) {
     assert!(!view.libraries.iter().find(|library| library.id == Some(first)).unwrap().enabled);
     let own = view.libraries.iter().find(|library| library.own).expect("an own library");
     assert_eq!(editor.get(), own.id, "opened to edit");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Two libraries named alike are two rows with ids of their own: with an accessibility client connected (the system's
 /// file picker connects one on Windows), equal ids are a duplicate node, which ends a debug build.
 #[gpui_kit::test]
 fn libraries_named_alike_have_rows_of_their_own(cx: &mut TestAppContext) {
-    crate::theme::init_test(cx);
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let dir = std::env::temp_dir().join(format!("jq-app-alike-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
+    let libraries = crate::testing::libraries(cx);
     for _ in 0..2 {
         let name = jq_library::Text([("en".to_owned(), "My presets".to_owned())].into());
         libraries.create(name, String::new()).unwrap();
     }
-    let store = cx.new(|_| {
-        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_libraries(libraries.clone())
-    });
-    let (_view, vcx) = cx.add_window_view(|window, cx| {
+    let shown = libraries.clone();
+    let show = Some(ShowModel::new(View::default()));
+    let (store, _rx) = crate::testing::store_with(show, |store| store.with_libraries(shown), cx);
+    let window = cx.add_window(|window, cx| {
         SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Library), window, cx)
     });
+    let mut vcx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
     vcx.simulate_accessibility_activation();
     vcx.update(|window, _| window.refresh());
     vcx.run_until_parked();
     assert!(vcx.update(|window, _| window.is_a11y_active()));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// "New library" adds a row above the "Add" rows; the area scrolls by as much, so the button stays under the pointer.
 #[gpui_kit::test]
 fn a_new_library_leaves_the_button_in_place(cx: &mut TestAppContext) {
-    crate::theme::init_test(cx);
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let dir = std::env::temp_dir().join(format!("jq-app-anchor-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
-    let store = cx.new(|_| {
-        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_libraries(libraries.clone())
-    });
+    let libraries = crate::testing::libraries(cx);
+    let shown = libraries.clone();
+    let show = Some(ShowModel::new(View::default()));
+    let (store, _rx) = crate::testing::store_with(show, |store| store.with_libraries(shown), cx);
     let window = cx.add_window(|window, cx| {
         SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Library), window, cx)
     });
@@ -693,7 +665,6 @@ fn a_new_library_leaves_the_button_in_place(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert_eq!(libraries.view().libraries.iter().filter(|library| library.own).count(), 1);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A number still being typed is applied with the rest; a setting changed while the answer is awaited stays changed.
@@ -701,7 +672,7 @@ fn a_new_library_leaves_the_button_in_place(cx: &mut TestAppContext) {
 fn applies_what_is_being_typed_and_keeps_later_edits(cx: &mut TestAppContext) {
     let (window, rx) = dialog(cx, Some(SettingsTab::Show));
     window.update(cx, |dialog, _, _| dialog.draft.wheel = jq_core::WheelMode::Playhead).unwrap();
-    crate::dialogs::test_support::type_into_field(window, &format!("{} (s)", t!("action.fade_all")), "4", cx);
+    crate::testing::type_into_field(window, &format!("{} (s)", t!("action.fade_all")), "4", cx);
     cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
     let sent = sent(&rx);
     let [settings] = &sent[..] else { panic!("one change: {sent:?}") };
@@ -724,7 +695,7 @@ fn a_time_switched_off_says_so(cx: &mut TestAppContext) {
     let (window, _rx) = dialog(cx, Some(SettingsTab::Show));
     let name = format!("{} (s)", t!("settings.problem.go_lockout"));
     for (typed, lockout, shown) in [("2", 2.0, "2"), ("0", 0.0, ""), ("3", 3.0, "3"), ("", 0.0, "")] {
-        crate::dialogs::test_support::type_into_field(window, &name, typed, cx);
+        crate::testing::type_into_field(window, &name, typed, cx);
         cx.update_window(window.into(), |_, window, cx| {
             if typed.is_empty() {
                 // Typing nothing left the old text selected.
@@ -749,10 +720,8 @@ fn a_time_switched_off_says_so(cx: &mut TestAppContext) {
 /// Applying another language leaves the dialog open: its fields' names and placeholders follow, in every tab.
 #[gpui_kit::test]
 fn the_fields_follow_the_language(cx: &mut TestAppContext) {
-    crate::theme::init_test(cx);
     // Without the show thread, so that nothing waits for the lists of devices that are asked for.
-    let (tx, _) = std::sync::mpsc::channel();
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    let (store, _) = crate::testing::store_of(View::default(), cx);
     for &tab in GROUPS.iter().flat_map(|(_, tabs)| *tabs) {
         crate::i18n::testing::follows_the_language(cx, |window, cx| {
             SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), Some(tab), window, cx)
@@ -773,9 +742,7 @@ impl Render for Host {
 #[gpui_kit::test]
 fn open_settings_go_to_the_tab_asked_for(cx: &mut TestAppContext) {
     use crate::dialogs::{DialogKind, inputs::InputsDialog, open};
-    crate::theme::init_test(cx);
-    let (tx, _) = std::sync::mpsc::channel();
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    let (store, _) = crate::testing::store_of(View::default(), cx);
     let window = cx.add_window(|_, _| DialogHost::default());
     let host = window.root(cx).unwrap();
     cx.update_window(window.into(), |_, window, cx| {
@@ -799,9 +766,7 @@ fn open_settings_go_to_the_tab_asked_for(cx: &mut TestAppContext) {
 /// field, with its text selected to be typed over.
 #[gpui_kit::test]
 fn ctrl_f_finds_the_search_after_a_press_in_the_dialog(cx: &mut TestAppContext) {
-    crate::theme::init_test(cx);
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    let (store, _rx) = crate::testing::store_of(View::default(), cx);
     let window = cx.add_window(|_, cx| Host(cx.new(|_| DialogHost::default())));
     let view = window
         .update(cx, |main, window, cx| {

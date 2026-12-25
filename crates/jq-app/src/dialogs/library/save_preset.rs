@@ -821,7 +821,7 @@ mod tests {
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
-    use jq_backend::channel::Backend;
+
     use jq_backend::library::Libraries;
     use jq_show::{CueId, CueKind, OscArg, OscCue, OscMessage};
 
@@ -843,23 +843,18 @@ mod tests {
     /// The dialog for an OSC cue, with libraries in a folder of their own (`own`: one of the operator's own made).
     fn dialog(
         cx: &mut TestAppContext,
-        name: &str,
         own: bool,
     ) -> (WindowHandle<SavePresetDialog>, Entity<Store>, Receiver<Request>, Arc<Libraries>) {
-        crate::theme::init_test(cx);
-        let dir = std::env::temp_dir().join(format!("jq-app-save-preset-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let libraries = Arc::new(Libraries::load(Some(dir), None, None));
+        let libraries = crate::testing::libraries(cx);
         if own {
             libraries.create(Text([("en".to_owned(), "Mine".to_owned())].into()), String::new()).unwrap();
         }
-        let (tx, rx) = std::sync::mpsc::channel();
         let cue = osc_cue();
         let mut view = View::default();
         view.show.cues = vec![cue.clone()];
-        let store = cx.new(|_| {
-            Store::new(Backend::new(tx), Some(ShowModel::new(view))).with_libraries(libraries.clone())
-        });
+        let shown = libraries.clone();
+        let (store, rx) =
+            crate::testing::store_with(Some(ShowModel::new(view)), |store| store.with_libraries(shown), cx);
         let opened = store.clone();
         let window =
             cx.add_window(move |_, cx| SavePresetDialog::new(opened, WeakEntity::new_invalid(), cue, cx));
@@ -875,7 +870,7 @@ mod tests {
     /// "ch" pointing into the cue, the cue is linked, and the answer closes it with a notice.
     #[gpui_kit::test]
     fn makes_a_library_and_saves_the_preset_into_it(cx: &mut TestAppContext) {
-        let (window, store, rx, libraries) = dialog(cx, "new", false);
+        let (window, store, rx, libraries) = dialog(cx, false);
         window
             .update(cx, |dialog, _, cx| {
                 assert_eq!(dialog.target, Target::New);
@@ -936,7 +931,7 @@ mod tests {
     /// button puts `{id}` at the end of the title.
     #[gpui_kit::test]
     fn checks_the_draft_and_puts_placeholders_into_the_title(cx: &mut TestAppContext) {
-        let (window, _, _, _) = dialog(cx, "checks", true);
+        let (window, _, _, _) = dialog(cx, true);
         window
             .update(cx, |dialog, window, cx| {
                 assert!(matches!(dialog.target, Target::Library(_)), "the own library is chosen");
@@ -963,7 +958,7 @@ mod tests {
     /// Replacing a preset takes its texts; a new category needs a name.
     #[gpui_kit::test]
     fn replacing_a_preset_starts_from_its_texts(cx: &mut TestAppContext) {
-        let (window, _, _, libraries) = dialog(cx, "replace", true);
+        let (window, _, _, libraries) = dialog(cx, true);
         let id = libraries.view().libraries.iter().find(|summary| summary.own).and_then(|s| s.id).unwrap();
         let mut library = (*libraries.library(id).unwrap()).clone();
         library.presets.push(Preset {

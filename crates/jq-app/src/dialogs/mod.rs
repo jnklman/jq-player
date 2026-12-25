@@ -302,53 +302,17 @@ fn open_once<V: DialogView>(
 }
 
 #[cfg(test)]
-pub mod test_support {
-    use gpui_kit::test::{TestQueryExt, TestWindowExt};
-    use gpui_kit::{Keystroke, Modifiers, Role, TestAppContext, VisualTestContext, WindowHandle};
-
-    /// Clicks into the field named `name` and types `typed` in place of its text, leaving the focus in it.
-    pub fn type_into_field<V: 'static>(
-        window: WindowHandle<V>,
-        name: &str,
-        typed: &str,
-        cx: &mut TestAppContext,
-    ) {
-        let mut visual = VisualTestContext::from_window(window.into(), cx);
-        let at = visual.update(|window, cx| {
-            // Focus events need an active window.
-            window.activate_window();
-            window.render_frame(cx);
-            window.render_frame(cx);
-            let named = window.find_all_by_label(name);
-            let field = named.iter().find(|element| element.role() == Some(Role::TextInput));
-            field.expect(name).bounds().center()
-        });
-        visual.simulate_click(at, Modifiers::default());
-        visual.update(|window, cx| {
-            window.render_frame(cx);
-            window.dispatch_keystroke(Keystroke::parse("ctrl-a").unwrap(), cx);
-            window.input(typed, cx);
-            window.render_frame(cx);
-        });
-        visual.run_until_parked();
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
-    use jq_backend::channel::Backend;
 
     use super::*;
-    use crate::model::{ShowModel, View};
+    use crate::model::View;
 
     /// Another show opened: a dialog with a draft of the old show closes without asking, a waiting question goes
     /// unanswered, and a dialog that is not about the show stays.
     #[gpui_kit::test]
     fn another_show_closes_the_dialogs_of_the_old_one(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let (store, _rx) = crate::testing::store_of(View::default(), cx);
         let window = cx.add_window(|_, _| DialogHost::default());
         let host = window.root(cx).unwrap();
         let answer = store.update(cx, |store, cx| {

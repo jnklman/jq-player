@@ -396,13 +396,7 @@ mod tests {
     /// The channels field, made once, reads as the language now is.
     #[gpui_kit::test]
     fn the_field_follows_the_language(cx: &mut gpui_kit::TestAppContext) {
-        use jq_backend::channel::Backend;
-
-        use crate::model::ShowModel;
-
-        crate::theme::init_test(cx);
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let (store, _rx) = crate::testing::store_of(View::default(), cx);
         crate::i18n::testing::follows_the_language(cx, |window, cx| {
             AudioMenu::new(store.clone(), window, cx)
         });
@@ -413,13 +407,8 @@ mod tests {
     fn one_channel_typed_becomes_two(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt;
         use jq_backend::backend::Request;
-        use jq_backend::channel::Backend;
 
-        use crate::model::ShowModel;
-
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let (store, rx) = crate::testing::store_of(View::default(), cx);
         let window = cx.add_window(|window, cx| AudioMenu::new(store, window, cx));
         cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
         window.update(cx, |menu, window, cx| window.focus(&menu.channels.focus_handle(cx), cx)).unwrap();
@@ -446,14 +435,10 @@ mod tests {
         use std::time::Duration;
 
         use jq_backend::backend::Request;
-        use jq_backend::channel::Backend;
+
         use jq_core::error::{AppError, Error};
 
-        use crate::model::ShowModel;
-
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let (store, rx) = crate::testing::store_of(View::default(), cx);
         let window = cx.add_window(|window, cx| AudioMenu::new(store.clone(), window, cx));
         window
             .update(cx, |menu, _, cx| {

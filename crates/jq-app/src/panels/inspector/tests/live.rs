@@ -10,6 +10,7 @@ use jq_show::{Input, LiveCue};
 use super::*;
 use crate::dialogs::DialogKind;
 use crate::store::StoreEvent;
+use crate::testing::found;
 
 fn live(number: &str, input: &str, duration: Option<f64>) -> Cue {
     let mut cue = Cue::new(CueKind::Live(LiveCue { duration, ..LiveCue::new(input) }));
@@ -30,15 +31,6 @@ fn lives(rx: &Receiver<Request>) -> Vec<LiveCue> {
         _ => None,
     };
     updated(rx).into_iter().filter_map(live).collect()
-}
-
-fn found(window: WindowHandle<Inspector>, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
-    let id = id.into();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.try_find(id).is_some()
-    })
-    .unwrap()
 }
 
 /// What the line under the input says.

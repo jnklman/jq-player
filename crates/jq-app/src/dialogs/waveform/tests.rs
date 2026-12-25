@@ -9,10 +9,9 @@ use gpui_kit::{
     Bounds, Modifiers, PinchEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext,
     WindowHandle, point,
 };
-use jq_backend::channel::Backend;
 
 use super::*;
-use crate::model::{CueInfo, ShowModel, View};
+use crate::model::{CueInfo, View};
 use crate::waveform::Stretch;
 use crate::waveform::peaks::Load;
 
@@ -53,16 +52,14 @@ fn dialog_and(
     kind: serde_json::Value,
     others: impl FnOnce(CueId) -> Vec<Cue>,
 ) -> (WindowHandle<WaveformDialog>, Receiver<Request>, CueId) {
-    crate::theme::init_test(cx);
     let cue = Cue::new(serde_json::from_value(kind).unwrap());
     let id = cue.id;
-    let (tx, rx) = std::sync::mpsc::channel();
     let mut view = View { media_dir: "media".into(), ..View::default() };
     view.show.cues = std::iter::once(cue).chain(others(id)).collect();
     view.settings.show_mode = show_mode;
     view.settings.preview_channel = Some(1);
     view.cue_info.insert(id, CueInfo { file_duration: Some(40.0), file_version: 1, ..CueInfo::default() });
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, rx) = crate::testing::store_of(view, cx);
     let peaks = Stretch { from: 0.0, to: 40.0, peaks: vec![0.5; 8000] };
     cx.update(|cx| {
         Peaks::put(std::path::Path::new("media"), "rain.wav", 1, 8000, Load::Ready(Arc::new(peaks)), cx)
@@ -391,7 +388,7 @@ fn show_mode_only_plays(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn done_takes_the_time_being_typed(cx: &mut TestAppContext) {
     let (window, rx, _) = dialog(cx, false);
-    crate::dialogs::test_support::type_into_field(window, &t!("wave.start_s"), "5", cx);
+    crate::testing::type_into_field(window, &t!("wave.start_s"), "5", cx);
     cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
     let sent = updates(&rx);
     let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
@@ -412,7 +409,7 @@ fn a_vamp_is_removed_with_the_time_typed_in_it(cx: &mut TestAppContext) {
         .unwrap();
     select(window, Selection::Vamp(1), cx);
     // Typed so that the second vamp comes before the first.
-    crate::dialogs::test_support::type_into_field(window, &t!("sound_main.vamp_start", number = 2), "2", cx);
+    crate::testing::type_into_field(window, &t!("sound_main.vamp_start", number = 2), "2", cx);
     click(window, "wf-vamp-remove-button", cx);
     assert_eq!(draft(window, cx).vamps, [Vamp { start: 4.0, end: 8.0 }]);
     assert_eq!(section(window, cx), (2.0, 12.0));
@@ -433,12 +430,7 @@ fn a_vamp_plays_its_loop_point(cx: &mut TestAppContext) {
         select(window, Selection::Vamp(1), cx);
         if !show_mode {
             // Typed so that the second vamp comes before the first.
-            crate::dialogs::test_support::type_into_field(
-                window,
-                &t!("sound_main.vamp_start", number = 2),
-                "2",
-                cx,
-            );
+            crate::testing::type_into_field(window, &t!("sound_main.vamp_start", number = 2), "2", cx);
         }
         rx.try_iter().for_each(drop);
         cx.update_window(window.into(), |_, window, cx| window.click("wf-vamp-play-button", cx)).unwrap();
@@ -587,7 +579,7 @@ fn show_mode_leaves_the_parts_alone(cx: &mut TestAppContext) {
 }
 /// Types `typed` into the field named `name` and presses Enter.
 fn type_in(window: WindowHandle<WaveformDialog>, name: &str, typed: &str, cx: &mut TestAppContext) {
-    crate::dialogs::test_support::type_into_field(window, name, typed, cx);
+    crate::testing::type_into_field(window, name, typed, cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.press("enter", cx);
         window.render_frame(cx);
@@ -835,13 +827,11 @@ fn position_cues_that_now_land_elsewhere_are_named(cx: &mut TestAppContext) {
 fn item_dialog(
     cx: &mut TestAppContext,
 ) -> (WindowHandle<WaveformDialog>, Receiver<Request>, CueId, Entity<Store>) {
-    crate::theme::init_test(cx);
     let mut list = jq_show::PlaylistCue::new(vec!["intro.wav".into(), "rain.wav".into()]);
     list.fade_in = 1.0;
     let mut cue = Cue::new(CueKind::Playlist(list));
     cue.number = "4".into();
     let id = cue.id;
-    let (tx, rx) = std::sync::mpsc::channel();
     let mut view = View { media_dir: "media".into(), ..View::default() };
     view.show.cues = vec![cue];
     view.settings.preview_channel = Some(1);
@@ -852,7 +842,7 @@ fn item_dialog(
         ..CueInfo::default()
     };
     view.cue_info.insert(id, info);
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, rx) = crate::testing::store_of(view, cx);
     assert!(cx.read(|cx| can_open_item(store.read(cx), id, 1)));
     assert!(!cx.read(|cx| can_open_item(store.read(cx), id, 2)), "no third item");
     assert!(!cx.read(|cx| can_open(store.read(cx), id)), "a playlist has no waveform of its own");
@@ -1178,7 +1168,7 @@ fn a_mark_is_moved_split_at_and_removed(cx: &mut TestAppContext) {
 fn a_press_on_the_timeline_takes_the_time_being_typed(cx: &mut TestAppContext) {
     let (window, _rx, _) = dialog_with_parts(cx, false);
     click(window, ("timeline-part", 1usize), cx);
-    crate::dialogs::test_support::type_into_field(window, &t!("wave.part_from_s"), "22", cx);
+    crate::testing::type_into_field(window, &t!("wave.part_from_s"), "22", cx);
     click(window, ("timeline-part", 2usize), cx);
     assert_eq!(parts(window, cx), [(0.0, 10.0), (22.0, 30.0), (30.0, 40.0)]);
     assert_eq!(selected(window, cx), Some(2));

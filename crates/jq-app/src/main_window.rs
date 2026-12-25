@@ -202,8 +202,8 @@ mod tests {
     fn a_moved_window_is_stored_once_it_stays_still(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{AppContext as _, Empty, WindowOptions};
 
-        let dir = std::env::temp_dir().join(format!("jq-main-window-keep-{}", std::process::id()));
-        let file = dir.join(FILE);
+        let dir = crate::testing::TempDir::new();
+        let file = dir.join("not-yet-made").join(FILE);
         let (writer, _writes) = Writer::spawn();
         cx.update(|cx| keep(Some(file.clone()), writer.clone(), cx));
         let bounds = WindowBounds::Windowed(rect(100.0, 80.0, 1000.0, 700.0));
@@ -226,13 +226,11 @@ mod tests {
         cx.update(flush);
         writer.flush(Duration::from_secs(5));
         assert_eq!(load(&file), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_stored_place_reads_back_and_bad_files_are_ignored() {
-        let dir = std::env::temp_dir().join(format!("jq-main-window-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::TempDir::new();
         let file = dir.join(FILE);
         let stored = Place { maximized: true, ..place(1.0, 2.0, 1000.0, 700.0) };
         std::fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
@@ -242,6 +240,5 @@ mod tests {
         std::fs::write(&file, br#"{"x":1,"y":2,"width":3,"height":4}"#).unwrap();
         assert_eq!(load(&file), Some(place(1.0, 2.0, 3.0, 4.0)), "the flags may be left out");
         assert_eq!(load(&dir.join("missing.json")), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

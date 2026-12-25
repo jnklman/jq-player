@@ -949,7 +949,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_backend::library::Libraries;
     use jq_backend::session::EditOp;
     use jq_show::Show;
@@ -958,13 +958,14 @@ mod tests {
     use crate::model::{ShowModel, View};
 
     fn dialog(cx: &mut TestAppContext, show_mode: bool) -> (WindowHandle<LibraryDialog>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let mut view = View { show: Show::default(), ..View::default() };
         view.settings.show_mode = show_mode;
         let libraries = Arc::new(Libraries::load(None, None, None));
-        let store =
-            cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))).with_libraries(libraries));
+        let (store, rx) = crate::testing::store_with(
+            Some(ShowModel::new(view)),
+            |store| store.with_libraries(libraries),
+            cx,
+        );
         let place = Place::at(0);
         let window = cx.add_window(move |window, cx| LibraryDialog::new(store, place, window, cx));
         (window, rx)
@@ -1191,7 +1192,7 @@ mod tests {
                 (localized(&param.label), param.id.clone(), max)
             })
             .unwrap();
-        crate::dialogs::test_support::type_into_field(window, &label, &typed.to_string(), cx);
+        crate::testing::type_into_field(window, &label, &typed.to_string(), cx);
         cx.update_window(window.into(), |_, window, cx| window.click("library-insert", cx)).unwrap();
         let inserted = requests.try_iter().find_map(|request| match request {
             Request::Edit(op, _) => match *op {

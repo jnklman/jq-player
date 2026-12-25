@@ -161,22 +161,20 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, TestAppContext, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_show::Stopwatch;
 
     use super::*;
-    use crate::model::{ShowModel, View, WatchState};
+    use crate::model::{View, WatchState};
     use crate::store::StoreEvent;
 
     fn panel(
         cx: &mut TestAppContext,
         stopwatches: Vec<Stopwatch>,
     ) -> (WindowHandle<StopwatchesPanel>, Entity<Store>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let mut view = View::default();
         view.show.stopwatches = stopwatches;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let window = cx.add_window({
             let store = store.clone();
             |_, cx| StopwatchesPanel::new(store, cx)

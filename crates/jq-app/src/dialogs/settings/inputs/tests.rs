@@ -5,7 +5,6 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
 use jq_audio::{CaptureInfo, InputDeviceInfo, ProgramInfo};
 use jq_backend::backend::Request;
-use jq_backend::channel::Backend;
 use jq_backend::session::{DirectSound, EditOp, InputDevices, InputStates};
 use jq_core::error::Error;
 use jq_core::{InputStatus, LocalSettings};
@@ -13,8 +12,9 @@ use jq_i18n::Detail;
 
 use super::*;
 use crate::errors::detail_text;
-use crate::model::{ShowModel, View};
-use crate::store::{Store, StoreEvent};
+use crate::model::View;
+use crate::store::StoreEvent;
+use crate::testing::{click, draw, found};
 use crate::widgets::Status;
 
 type Dialog = WindowHandle<SettingsDialog>;
@@ -47,37 +47,12 @@ fn view() -> View {
 }
 
 fn dialog(cx: &mut TestAppContext, view: View, tab: SettingsTab) -> (Dialog, Receiver<Request>) {
-    crate::theme::init_test(cx);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, rx) = crate::testing::store_of(view, cx);
     let window = cx.add_window(|window, cx| {
         SettingsDialog::new(store, WeakEntity::new_invalid(), Some(tab), window, cx)
     });
     draw(window, cx);
     (window, rx)
-}
-
-fn draw(window: Dialog, cx: &mut TestAppContext) {
-    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
-}
-
-fn click(window: Dialog, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAppContext) {
-    let id = id.into();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click(id, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-}
-
-fn found(window: Dialog, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAppContext) -> bool {
-    let id = id.into();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.try_find(id).is_some()
-    })
-    .unwrap()
 }
 
 fn named(window: Dialog, name: &str, cx: &mut TestAppContext) -> bool {
@@ -660,10 +635,8 @@ fn stereo_has_a_channel_for_each_side(cx: &mut TestAppContext) {
 /// The rows' names follow the language, and every control of a row has one of its own.
 #[gpui_kit::test]
 fn the_rows_follow_the_language(cx: &mut TestAppContext) {
-    crate::theme::init_test(cx);
-    let (tx, rx) = std::sync::mpsc::channel();
-    drop(rx);
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view()))));
+    // Nothing listens: what it asks for is refused.
+    let (store, _) = crate::testing::store_of(view(), cx);
     crate::i18n::testing::follows_the_language(cx, |window, cx| {
         SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), Some(SettingsTab::Inputs), window, cx)
     });

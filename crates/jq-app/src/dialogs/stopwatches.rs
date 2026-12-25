@@ -191,35 +191,24 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
 
     use super::*;
-    use crate::model::{ShowModel, View};
-    use crate::store::Store;
+    use crate::model::View;
+
+    use crate::testing::edits;
 
     fn dialog(
         cx: &mut TestAppContext,
         stopwatches: Vec<Stopwatch>,
         show_mode: bool,
     ) -> (WindowHandle<StopwatchesDialog>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let mut view = View::default();
         view.show.stopwatches = stopwatches;
         view.settings.show_mode = show_mode;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let window =
             cx.add_window(|window, cx| StopwatchesDialog::new(store, WeakEntity::new_invalid(), window, cx));
         (window, rx)
-    }
-
-    fn edits(rx: &Receiver<Request>) -> Vec<EditOp> {
-        rx.try_iter()
-            .filter_map(|request| match request {
-                Request::Edit(op, _) => Some(*op),
-                _ => None,
-            })
-            .collect()
     }
 
     /// Adds, renames, turns into a countdown (an unreadable start puts the old one back), back into a stopwatch,
@@ -316,7 +305,7 @@ mod tests {
         let show = Stopwatch { id: "sw".into(), name: "Show".into(), countdown: Some(900.0) };
         let (window, rx) = dialog(cx, vec![show], false);
         let field = t!("stopwatches.countdown_from", name = "Show");
-        crate::dialogs::test_support::type_into_field(window, &field, "2:30", cx);
+        crate::testing::type_into_field(window, &field, "2:30", cx);
         cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
         let ops = edits(&rx);
         cx.run_until_parked();

@@ -1000,12 +1000,9 @@ mod tests {
         cues: Vec<Cue>,
         cx: &mut gpui_kit::TestAppContext,
     ) -> (Entity<Store>, std::sync::mpsc::Receiver<jq_backend::backend::Request>) {
-        use gpui_kit::AppContext;
         let mut view = crate::model::View::default();
         view.show.cues = cues;
-        let (tx, rx) = std::sync::mpsc::channel();
-        let backend = jq_backend::channel::Backend::new(tx);
-        (cx.new(|_| Store::new(backend, Some(ShowModel::new(view)))), rx)
+        crate::testing::store_of(view, cx)
     }
 
     /// Arming sends only the cues it changes: where they differ, the disarmed ones are armed. Scene

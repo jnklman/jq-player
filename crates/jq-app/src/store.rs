@@ -1069,7 +1069,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{AppContext, TestAppContext};
+    use gpui_kit::TestAppContext;
     use jq_core::keys::ControlAction;
     use jq_show::{Cue, Show};
 
@@ -1084,8 +1084,7 @@ mod tests {
         let id = cue.id;
         let model =
             ShowModel::new(View { show: Show { cues: vec![cue], ..Show::default() }, ..View::default() });
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let (store, rx) = crate::testing::store_on(model, cx);
         let controls =
             || Inbox { controls: vec![ControlAction::FadeCue, ControlAction::FocusGoto], ..Inbox::default() };
         store.update(cx, |store, cx| {
@@ -1113,8 +1112,7 @@ mod tests {
         let cues = vec![Cue::new(CueKind::Group(group)), wait(), wait()];
         let [group, _, last] = [cues[0].id, cues[1].id, cues[2].id];
         let model = ShowModel::new(View { show: Show { cues, ..Show::default() }, ..View::default() });
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let (store, rx) = crate::testing::store_on(model, cx);
         store.update(cx, |store, cx| {
             store.select_all(&[last, inner.id, group], cx);
             store.act_on_selected(ControlAction::FadeCue, cx);
@@ -1140,8 +1138,7 @@ mod tests {
         let mut view =
             View { show: Show { cues: vec![first, last, off], ..Show::default() }, ..View::default() };
         view.settings.selection_mode = SelectionMode::Linked;
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let mut down = |selected: Option<CueId>, playhead: Option<CueId>, open: bool| {
             store.update(cx, |store, cx| {
                 store.set_open(b, open, cx);
@@ -1167,8 +1164,7 @@ mod tests {
         let cues: Vec<Cue> = (0..3).map(|_| Cue::new(CueKind::Scene(Default::default()))).collect();
         let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
         let model = ShowModel::new(View { show: Show { cues, ..Show::default() }, ..View::default() });
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let (store, rx) = crate::testing::store_on(model, cx);
         let message = ("/cue/selected/stop".to_owned(), Vec::new());
         store.update(cx, |store, cx| {
             store.selection.select(Some(ids[0]), SelectionMode::Separate, None);

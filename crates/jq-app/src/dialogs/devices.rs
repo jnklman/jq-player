@@ -133,11 +133,11 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
 
     use super::*;
-    use crate::model::{ShowModel, View};
-    use crate::store::Store;
+    use crate::model::View;
+
+    use crate::testing::edits;
 
     fn desk() -> NetDevice {
         NetDevice {
@@ -154,24 +154,13 @@ mod tests {
         devices: Vec<NetDevice>,
         show_mode: bool,
     ) -> (WindowHandle<DevicesDialog>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let mut view = View::default();
         view.show.devices = devices;
         view.settings.show_mode = show_mode;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let window =
             cx.add_window(|window, cx| DevicesDialog::new(store, WeakEntity::new_invalid(), window, cx));
         (window, rx)
-    }
-
-    fn edits(rx: &Receiver<Request>) -> Vec<EditOp> {
-        rx.try_iter()
-            .filter_map(|request| match request {
-                Request::Edit(op, _) => Some(*op),
-                _ => None,
-            })
-            .collect()
     }
 
     #[test]

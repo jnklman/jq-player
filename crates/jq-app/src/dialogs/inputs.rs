@@ -73,28 +73,26 @@ mod tests {
     use std::rc::Rc;
     use std::sync::mpsc::Receiver;
 
-    use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AppContext, TestAppContext, WeakEntity, WindowHandle};
+    use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_core::error::{AppError, Error};
 
     use super::*;
     use crate::dialogs::rows::DraftRow;
     use crate::model::{ShowModel, View};
-    use crate::store::{Store, StoreEvent};
+    use crate::store::StoreEvent;
+    use crate::testing::{click, found};
 
     fn dialog(
         cx: &mut TestAppContext,
         inputs: &[(&str, &str)],
         show_mode: bool,
     ) -> (WindowHandle<InputsDialog>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let mut view = View::default();
         view.show.inputs = inputs.iter().map(|(id, name)| Input::new(*id, *name)).collect();
         view.settings.show_mode = show_mode;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let window =
             cx.add_window(|window, cx| InputsDialog::new(store, WeakEntity::new_invalid(), window, cx));
         (window, rx)
@@ -114,33 +112,6 @@ mod tests {
                 _ => None,
             })
             .collect()
-    }
-
-    fn click(
-        window: WindowHandle<InputsDialog>,
-        id: impl Into<gpui_kit::ElementId>,
-        cx: &mut TestAppContext,
-    ) {
-        let id = id.into();
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click(id, cx);
-            window.render_frame(cx);
-        })
-        .unwrap();
-    }
-
-    fn found(
-        window: WindowHandle<InputsDialog>,
-        id: impl Into<gpui_kit::ElementId>,
-        cx: &mut TestAppContext,
-    ) -> bool {
-        let id = id.into();
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.try_find(id).is_some()
-        })
-        .unwrap()
     }
 
     fn rename(window: WindowHandle<InputsDialog>, row: usize, name: &'static str, cx: &mut TestAppContext) {
@@ -272,9 +243,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_dialog_follows_the_language(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let (tx, _) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let (store, _) = crate::testing::store_of(View::default(), cx);
         crate::i18n::testing::follows_the_language(cx, |window, cx| {
             InputsDialog::new(store.clone(), WeakEntity::new_invalid(), window, cx)
         });

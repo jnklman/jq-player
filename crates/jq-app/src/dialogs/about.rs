@@ -557,9 +557,7 @@ mod tests {
     }
 
     fn open(cx: &mut TestAppContext) -> gpui_kit::WindowHandle<AboutDialog> {
-        crate::theme::init_test(cx);
-        let (tx, _) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(jq_backend::channel::Backend::new(tx), None));
+        let (store, _) = crate::testing::empty_store(cx);
         cx.add_window(|window, cx| AboutDialog::new(store, window, cx))
     }
 

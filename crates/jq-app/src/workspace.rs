@@ -798,10 +798,8 @@ mod tests {
 
     /// A workspace alone in its window, with a show in edit mode.
     fn open(cx: &mut TestAppContext) -> (WindowHandle<Workspace>, Entity<Store>) {
-        crate::theme::init_test(cx);
         // Its queue is gone: what it sends goes nowhere.
-        let (tx, _) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(jq_backend::channel::Backend::new(tx), show(Mode::Edit)));
+        let (store, _) = crate::testing::store_with(show(Mode::Edit), |store| store, cx);
         let window = cx.add_window(|window, cx| Workspace::new(store.clone(), window, cx));
         (window, store)
     }

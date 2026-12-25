@@ -218,11 +218,11 @@ impl Render for FindBar {
 mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt;
-    use jq_backend::channel::Backend;
+
     use jq_show::{CueKind, GroupCue, WaitCue};
 
     use super::*;
-    use crate::model::{ShowModel, View};
+    use crate::model::View;
 
     fn cue(number: &str, title: &str) -> Cue {
         let mut cue = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
@@ -245,14 +245,12 @@ mod tests {
     /// Typing shows the match without selecting it, its group opened; Enter selects it and then the next ones around.
     #[gpui_kit::test]
     fn typing_shows_and_enter_selects(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
         let inner = cue("1.1", "Rain inside");
         let group = Cue::new(CueKind::Group(GroupCue { cues: vec![inner.clone()], ..GroupCue::default() }));
         let last = cue("2", "Rain");
         let mut view = View::default();
         view.show.cues = vec![group.clone(), last.clone()];
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, _rx) = crate::testing::store_of(view, cx);
         let window = cx.add_window({
             let store = store.clone();
             |window, cx| FindBar::new(store, window, cx)

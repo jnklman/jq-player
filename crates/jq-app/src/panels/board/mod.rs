@@ -1619,8 +1619,7 @@ mod tests {
     fn files_fill_the_cells(cx: &mut TestAppContext) {
         let (window, store, requests) = panel(cx, board(), false);
         // Files that are in the show's folder already, so nothing is asked.
-        let dir = std::env::temp_dir().join(format!("jq-board-drop-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::TempDir::new();
         let paths: Vec<PathBuf> = ["a.wav", "b.mp3"].iter().map(|name| dir.join(name)).collect();
         paths.iter().for_each(|path| std::fs::write(path, "").unwrap());
         store.update(cx, |store, _| {
@@ -1646,7 +1645,6 @@ mod tests {
         });
         cx.run_until_parked();
         let sent = backend.join().unwrap().unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
         assert!(sent.contains("Fill") && sent.contains("column: 1, row: 1"), "{sent}");
         assert!(sent.contains("a.wav") && sent.contains("b.mp3"), "{sent}");
     }

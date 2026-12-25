@@ -401,8 +401,7 @@ mod tests {
     /// A version waiting for the next start is told once and not offered or installed again; a newer one is.
     #[gpui_kit::test]
     fn an_installed_version_is_not_offered_again(cx: &mut gpui_kit::TestAppContext) {
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(jq_backend::channel::Backend::new(tx), None));
+        let (store, _rx) = crate::testing::empty_store(cx);
         let release = |version: &str| Release {
             version: version.to_owned(),
             url: String::new(),
@@ -434,8 +433,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn installing_without_a_check_is_refused(cx: &mut gpui_kit::TestAppContext) {
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(jq_backend::channel::Backend::new(tx), None));
+        let (store, _rx) = crate::testing::empty_store(cx);
         cx.update(|cx| install(&store, cx));
         let state = cx.update(|cx| Updater::global(cx).read(cx).state.clone());
         // A build of its own is refused before anything else.
@@ -446,8 +444,7 @@ mod tests {
     /// A second click on "Install and restart" leaves the first one's run alone.
     #[gpui_kit::test]
     fn installing_twice_goes_on_with_the_first(cx: &mut gpui_kit::TestAppContext) {
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(jq_backend::channel::Backend::new(tx), None));
+        let (store, _rx) = crate::testing::empty_store(cx);
         cx.update(|cx| {
             let updater = Updater::global(cx);
             updater.update(cx, |this, _| this.state = UpdateState::Installing(Some(40)));

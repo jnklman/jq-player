@@ -9,7 +9,6 @@ use gpui_kit::{
     Point, TestAppContext, WindowHandle, point, size,
 };
 use jq_backend::backend::Request;
-use jq_backend::channel::Backend;
 use jq_core::error::{AppError, Error};
 use jq_core::{BusState, LevelMeter};
 
@@ -49,12 +48,10 @@ struct Rig {
 
 /// A mixer 900 × 500 px, for a show with these busses, all at 0 dB.
 fn rig(ids: &[&str], show_mode: bool, cx: &mut TestAppContext) -> Rig {
-    crate::theme::init_test(cx);
     let mut view = View::default();
     view.show.busses = ids.iter().map(|id| Bus::new(*id, id.to_uppercase())).collect();
     view.settings.show_mode = show_mode;
-    let (tx, rx) = std::sync::mpsc::channel();
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, rx) = crate::testing::store_of(view, cx);
     let window = cx.add_window({
         let store = store.clone();
         |window, cx| Mixer::new(store, window, cx)

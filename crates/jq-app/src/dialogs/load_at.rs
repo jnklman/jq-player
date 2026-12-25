@@ -120,20 +120,18 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_show::{Cue, CueKind, Show};
 
     use super::*;
     use crate::model::{ShowModel, View};
 
     fn dialog(cx: &mut TestAppContext) -> (WindowHandle<LoadAtDialog>, CueId, Receiver<Request>) {
-        crate::theme::init_test(cx);
         let cue = Cue::new(CueKind::Scene(Default::default()));
         let id = cue.id;
         let model =
             ShowModel::new(View { show: Show { cues: vec![cue], ..Show::default() }, ..View::default() });
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let (store, rx) = crate::testing::store_on(model, cx);
         let window = cx.add_window(|window, cx| LoadAtDialog::new(store, id, window, cx));
         (window, id, rx)
     }

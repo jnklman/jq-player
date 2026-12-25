@@ -214,25 +214,23 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_show::{Cue, CueKind, Show, SoundCue};
 
     use super::*;
-    use crate::model::{CueInfo, ShowModel, View};
+    use crate::model::{CueInfo, View};
 
     fn dialog(
         cx: &mut TestAppContext,
         missing: bool,
         show_mode: bool,
     ) -> (WindowHandle<RelinkDialog>, Entity<Store>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let mut cue = Cue::new(CueKind::Sound(SoundCue::new("gone.wav")));
         cue.number = "3".into();
         let mut view = View { show: Show { cues: vec![cue.clone()], ..Show::default() }, ..View::default() };
         view.cue_info.insert(cue.id, CueInfo { missing, ..CueInfo::default() });
         view.settings.show_mode = show_mode;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let window = cx.add_window({
             let store = store.clone();
             |_, cx| RelinkDialog::new(store, cx)

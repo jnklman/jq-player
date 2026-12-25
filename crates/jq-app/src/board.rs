@@ -544,9 +544,9 @@ pub fn move_page(store: &mut Store, page: PageId, by: isize, cx: &mut Context<St
 pub(crate) mod tests {
     use std::sync::mpsc::Receiver;
 
-    use gpui_kit::{AppContext, Entity, TestAppContext};
+    use gpui_kit::{Entity, TestAppContext};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_show::{Cue, CueKind, SoundCue};
 
     use super::*;
@@ -578,8 +578,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn store(cx: &mut TestAppContext, show: Show) -> (Entity<Store>, Receiver<Request>) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        (cx.new(|_| Store::new(Backend::new(tx), Some(model(show)))), rx)
+        crate::testing::store_on(model(show), cx)
     }
 
     /// The edits among the requests, as the backend prints them.

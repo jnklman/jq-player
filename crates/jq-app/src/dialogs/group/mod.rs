@@ -1026,12 +1026,13 @@ mod tests {
     use gpui_kit::test::{TestEventExt, TestWindowExt};
     use gpui_kit::{TestAppContext, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_show::{GroupCue, Show, WaitCue};
 
     use super::*;
     use crate::model::{ShowModel, View};
     use crate::panels::cues::toolbar::{Adds, add_groups_at};
+    use crate::testing::edits;
 
     fn wait(number: &str) -> Cue {
         let mut cue = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
@@ -1045,15 +1046,13 @@ mod tests {
         cues: usize,
         show_mode: bool,
     ) -> (WindowHandle<GroupDialog>, Entity<Store>, Receiver<Request>, CueId, Vec<CueId>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let inner: Vec<Cue> = (1..=cues).map(|n| wait(&format!("1.{n}"))).collect();
         let ids = inner.iter().map(|cue| cue.id).collect();
         let group = Cue::new(CueKind::Group(GroupCue { cues: inner, ..GroupCue::default() }));
         let id = group.id;
         let mut view = View { show: Show { cues: vec![group], ..Show::default() }, ..View::default() };
         view.settings.show_mode = show_mode;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let window = cx.add_window({
             let store = store.clone();
             move |_, cx| GroupDialog::new(store, id, cx)
@@ -1061,27 +1060,23 @@ mod tests {
         (window, store, rx, id, ids)
     }
 
-    fn edits(requests: &Receiver<Request>) -> Vec<EditOp> {
-        requests
-            .try_iter()
-            .filter_map(|request| match request {
-                Request::Edit(op, _) => Some(*op),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Audio files dropped onto the list become sound cues of the group where they are let go, a row standing where
     /// they would go; the drop is welcome only over the list.
     #[gpui_kit::test]
     fn audio_files_dropped_onto_the_list_join_the_group(cx: &mut TestAppContext) {
         use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
-        let media = std::env::temp_dir().join(format!("jq-group-drop-{}", std::process::id()));
-        std::fs::create_dir_all(&media).unwrap();
+        let media = crate::testing::TempDir::new();
         let file = media.join("Rain.wav");
         std::fs::write(&file, b"RIFF").unwrap();
-        crate::theme::init_test(cx);
-        let (tx, requests) = std::sync::mpsc::channel();
+        let group = Cue::new(CueKind::Group(GroupCue {
+            cues: vec![wait("1.1"), wait("1.2")],
+            ..GroupCue::default()
+        }));
+        let id = group.id;
+        let mut view = View { show: Show { cues: vec![group], ..Show::default() }, ..View::default() };
+        view.settings.show_mode = false;
+        view.media_dir = media.to_path_buf();
+        let (store, requests) = crate::testing::store_of(view, cx);
         // The edit is sent while the test waits (after the import), and the store waits for its answer on the test
         // thread: a thread of its own takes the requests and drops their replies, which answers them at once.
         let (edited, rx) = std::sync::mpsc::channel();
@@ -1092,15 +1087,6 @@ mod tests {
                 }
             }
         });
-        let group = Cue::new(CueKind::Group(GroupCue {
-            cues: vec![wait("1.1"), wait("1.2")],
-            ..GroupCue::default()
-        }));
-        let id = group.id;
-        let mut view = View { show: Show { cues: vec![group], ..Show::default() }, ..View::default() };
-        view.settings.show_mode = false;
-        view.media_dir = media.clone();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
         let window = cx.add_window({
             let store = store.clone();
             move |_, cx| GroupDialog::new(store, id, cx)
@@ -1139,7 +1125,6 @@ mod tests {
             matches!(&ops[..], [EditOp::AddSounds { paths, index: Some(1), group: Some(group), .. }] if paths == std::slice::from_ref(&file) && *group == id),
             "{ops:?}"
         );
-        let _ = std::fs::remove_dir_all(&media);
     }
 
     /// The first cue is picked and in the inspector; up is disabled for it, down moves it one place on.
@@ -1300,8 +1285,6 @@ mod tests {
     /// opens it in place, picked.
     #[gpui_kit::test]
     fn a_nested_group_opens_in_the_list(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let (tx, requests) = std::sync::mpsc::channel();
         let (first, second) = (wait(""), wait(""));
         let (first_id, second_id) = (first.id, second.id);
         let nested = Cue::new(CueKind::Group(GroupCue { cues: vec![first, second], ..GroupCue::default() }));
@@ -1311,7 +1294,7 @@ mod tests {
         let outer_id = outer.id;
         let mut view = View { show: Show { cues: vec![outer], ..Show::default() }, ..View::default() };
         view.settings.show_mode = false;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, requests) = crate::testing::store_of(view, cx);
         let window = cx.add_window({
             let store = store.clone();
             move |_, cx| GroupDialog::new(store, outer_id, cx)
@@ -1357,8 +1340,6 @@ mod tests {
     fn nested(
         cx: &mut TestAppContext,
     ) -> (WindowHandle<GroupDialog>, Entity<Store>, Receiver<Request>, CueId, CueId, Vec<CueId>) {
-        crate::theme::init_test(cx);
-        let (tx, requests) = std::sync::mpsc::channel();
         let inner = Cue::new(CueKind::Group(GroupCue { cues: vec![wait("")], ..GroupCue::default() }));
         let inner_id = inner.id;
         let cues = vec![wait(""), wait(""), inner];
@@ -1368,7 +1349,7 @@ mod tests {
         let mut view = View { show: Show { cues: vec![outer], ..Show::default() }, ..View::default() };
         view.settings.show_mode = false;
         view.can_paste = true;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, requests) = crate::testing::store_of(view, cx);
         let window = cx.add_window({
             let store = store.clone();
             move |_, cx| GroupDialog::new(store, outer_id, cx)

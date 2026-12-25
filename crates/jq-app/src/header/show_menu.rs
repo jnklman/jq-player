@@ -441,11 +441,9 @@ mod tests {
     /// Edit mode: exclusive mode, the lock and "normalize all" send their edits; the scope only shows with it on.
     #[gpui_kit::test]
     fn the_settings_send_their_edits(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let (tx, requests) = std::sync::mpsc::channel();
         let mut view = View { name: "Show".into(), ..View::default() };
         view.show.exclusive.on = true;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, requests) = crate::testing::store_of(view, cx);
         let window = cx.add_window(|window, cx| ShowMenu::new(store, window, cx));
         // Tall enough for the whole menu.
         gpui_kit::VisualTestContext::from_window(window.into(), cx)
@@ -475,11 +473,9 @@ mod tests {
     /// The setup rows open their dialogs, also in show mode, where those can only be viewed.
     #[gpui_kit::test]
     fn the_setup_rows_open_their_dialogs(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let (tx, _requests) = std::sync::mpsc::channel();
         let mut view = View::default();
         view.settings.show_mode = true;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, _requests) = crate::testing::store_of(view, cx);
         let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let _subscription = cx.update(|cx| {
             let opened = opened.clone();

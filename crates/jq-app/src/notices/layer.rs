@@ -176,7 +176,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, ElementId, TestAppContext, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_core::Notice;
     use jq_core::error::{AppError, Error};
 
@@ -194,9 +194,7 @@ mod tests {
     fn layer(
         cx: &mut TestAppContext,
     ) -> (WindowHandle<Host>, Entity<Store>, std::sync::mpsc::Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), None));
+        let (store, rx) = crate::testing::empty_store(cx);
         cx.update(|cx| Store::watch_failures(&store, cx));
         let window = cx.add_window({
             let store = store.clone();

@@ -965,29 +965,19 @@ impl Render for LibraryEditorDialog {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
-    use jq_backend::channel::Backend;
-    use jq_backend::library::Libraries;
 
     use super::*;
 
     /// An own library made from a copy of a bundled one, in a libraries folder of its own.
-    fn dialog(
-        cx: &mut TestAppContext,
-        name: &str,
-    ) -> (WindowHandle<LibraryEditorDialog>, Entity<Store>, Uuid) {
-        crate::theme::init_test(cx);
-        let dir = std::env::temp_dir().join(format!("jq-app-editor-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let libraries = Arc::new(Libraries::load(Some(dir), None, None));
+    fn dialog(cx: &mut TestAppContext) -> (WindowHandle<LibraryEditorDialog>, Entity<Store>, Uuid) {
+        let libraries = crate::testing::libraries(cx);
         let bundled =
             libraries.view().libraries.iter().find_map(|summary| summary.id).expect("a bundled library");
         let id = libraries.duplicate(bundled, Text([("en".to_owned(), "Mine".to_owned())].into())).unwrap();
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), None).with_libraries(libraries));
+        let (store, _rx) = crate::testing::store_with(None, |store| store.with_libraries(libraries), cx);
         let opened = store.clone();
         let window =
             cx.add_window(move |_, cx| LibraryEditorDialog::new(opened, WeakEntity::new_invalid(), id, cx));
@@ -1001,7 +991,7 @@ mod tests {
     /// Unchanged, nothing can be applied; a new category makes it changed, Apply stores it and stays open.
     #[gpui_kit::test]
     fn adds_a_category_and_stores_it(cx: &mut TestAppContext) {
-        let (window, store, id) = dialog(cx, "category");
+        let (window, store, id) = dialog(cx);
         let before = stored(&store, id, cx).categories.len();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -1021,7 +1011,7 @@ mod tests {
     /// A preset moved down and removed; the name emptied makes the draft invalid.
     #[gpui_kit::test]
     fn reorders_removes_and_checks(cx: &mut TestAppContext) {
-        let (window, store, id) = dialog(cx, "presets");
+        let (window, store, id) = dialog(cx);
         let presets: Vec<String> =
             stored(&store, id, cx).presets.iter().map(|preset| preset.id.clone()).collect();
         assert!(presets.len() >= 2);
@@ -1056,7 +1046,7 @@ mod tests {
     /// A text typed in another language is kept beside the first one; back in the first, the field shows it.
     #[gpui_kit::test]
     fn writes_in_several_languages(cx: &mut TestAppContext) {
-        let (window, _, _) = dialog(cx, "languages");
+        let (window, _, _) = dialog(cx);
         cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
         window
             .update(cx, |dialog, window, cx| {

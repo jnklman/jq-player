@@ -57,6 +57,8 @@ mod single_instance;
 mod sound_times;
 mod stopwatches;
 mod store;
+#[cfg(test)]
+mod testing;
 mod theme;
 mod update;
 mod waveform;
@@ -443,10 +445,8 @@ mod tests {
     /// The main window as `main` opens it (in gpui-kit's Root, which moves the focus with Tab), on a show in edit
     /// mode (save shown).
     fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Store>, Receiver<Request>) {
-        theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let view = View { name: "Show".into(), ..View::default() };
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let opened = cx.update(|cx| {
             let store = store.clone();
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {

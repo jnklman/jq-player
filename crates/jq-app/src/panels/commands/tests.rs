@@ -607,8 +607,6 @@ fn every_command_is_explained() {
 
 #[gpui_kit::test]
 fn the_panel_follows_the_language(cx: &mut TestAppContext) {
-    crate::theme::init_test(cx);
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    let (store, _rx) = crate::testing::store_of(View::default(), cx);
     crate::i18n::testing::follows_the_language(cx, |window, cx| CommandLine::new(store.clone(), window, cx));
 }

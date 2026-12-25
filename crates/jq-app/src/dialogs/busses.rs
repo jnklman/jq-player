@@ -79,12 +79,12 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, TestAppContext, WeakEntity, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
 
     use super::*;
     use crate::dialogs::rows::DraftRow;
     use crate::model::{ShowModel, View};
-    use crate::store::{Store, StoreEvent};
+    use crate::store::StoreEvent;
+    use crate::testing::edits;
 
     fn main_bus() -> Bus {
         Bus { level_db: -3.0, ..Bus::new(Bus::MAIN, "Main") }
@@ -95,24 +95,13 @@ mod tests {
         busses: Vec<Bus>,
         show_mode: bool,
     ) -> (WindowHandle<BussesDialog>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let mut view = View::default();
         view.show.busses = busses;
         view.settings.show_mode = show_mode;
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let window =
             cx.add_window(|window, cx| BussesDialog::new(store, WeakEntity::new_invalid(), window, cx));
         (window, rx)
-    }
-
-    fn edits(rx: &Receiver<Request>) -> Vec<EditOp> {
-        rx.try_iter()
-            .filter_map(|request| match request {
-                Request::Edit(op, _) => Some(*op),
-                _ => None,
-            })
-            .collect()
     }
 
     /// Adds, renames and removes busses and applies it all as one edit; the main bus can't be removed. A

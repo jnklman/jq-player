@@ -161,21 +161,18 @@ impl Render for KeyMeter {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{AppContext, TestAppContext};
+    use gpui_kit::TestAppContext;
     use jq_core::LevelMeter;
     use jq_show::{CueKind, SoundCue};
 
     use super::*;
     use crate::model::Active;
-    use jq_backend::channel::Backend;
 
     #[gpui_kit::test]
     fn it_follows_its_cue_and_reads_its_key(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
         let cue = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
         let (id, other) = (cue.id, CueId::new());
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), None));
+        let (store, _rx) = crate::testing::empty_store(cx);
         let view = cx.add_window({
             let store = store.clone();
             move |_, cx| KeyMeter::new(&store, cx)

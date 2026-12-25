@@ -559,15 +559,11 @@ mod render_tests {
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, TestAppContext};
-    use jq_backend::channel::Backend;
 
     use super::*;
-    use crate::model::ShowModel;
 
     fn header(cx: &mut TestAppContext, view: View) -> (gpui_kit::WindowHandle<Header>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         (cx.add_window(|_, cx| Header::new(store, cx)), rx)
     }
 
@@ -765,10 +761,8 @@ mod render_tests {
     /// The undo button sends what is being typed first, so that is what it takes back.
     #[gpui_kit::test]
     fn undo_sends_the_text_being_typed_first(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let view = View { name: "Show".into(), can_undo: true, ..View::default() };
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let window = cx.add_window(|window, cx| {
             let sender = store.read(cx).backend().clone();
             let field = cx.new(|cx| {
@@ -779,7 +773,7 @@ mod render_tests {
             });
             Page { header: cx.new(|cx| Header::new(store, cx)), field }
         });
-        crate::dialogs::test_support::type_into_field(window, "Title", "Intro", cx);
+        crate::testing::type_into_field(window, "Title", "Intro", cx);
         cx.update_window(window.into(), |_, window, cx| window.click("undo", cx)).unwrap();
         assert!(matches!(rx.try_recv(), Ok(Request::Action(_))), "the text");
         assert!(matches!(rx.try_recv(), Ok(Request::Edit(op, _)) if matches!(*op, EditOp::Undo)));

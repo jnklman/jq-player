@@ -90,7 +90,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, ElementId, TestAppContext, WindowHandle};
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_core::Action;
     use jq_show::{Cue, CueId, CueKind, Show};
 
@@ -113,9 +113,7 @@ mod tests {
         cx: &mut TestAppContext,
         model: ShowModel,
     ) -> (WindowHandle<ActiveCues>, Entity<Store>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let (store, rx) = crate::testing::store_on(model, cx);
         let window = cx.add_window({
             let store = store.clone();
             |_, cx| ActiveCues::new(store, cx)

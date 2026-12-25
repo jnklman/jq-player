@@ -203,7 +203,7 @@ impl Render for PlayheadCue {
 mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, TestAppContext};
-    use jq_backend::channel::Backend;
+
     use jq_show::{Cue, CueKind, Show};
 
     use super::*;
@@ -249,8 +249,7 @@ mod tests {
         first.notes = "Note".into();
         let model = show(vec![first]);
         let id = model.cues()[0].id;
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let (store, _rx) = crate::testing::store_on(model, cx);
         let window = cx.add_window({
             let store = store.clone();
             |_, cx| PlayheadCue::new(store, cx)
@@ -282,8 +281,7 @@ mod tests {
         };
         let model = show(vec![long("1"), long("2")]);
         let ids = [model.cues()[0].id, model.cues()[1].id];
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let (store, _rx) = crate::testing::store_on(model, cx);
         store.update(cx, |store, _| store.state.playhead = Some(ids[0]));
         let window = cx.add_window({
             let store = store.clone();

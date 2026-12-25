@@ -130,18 +130,15 @@ impl Render for RecoveryDialog {
 mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt;
-    use jq_backend::channel::Backend;
 
     use super::*;
-    use crate::model::{ShowModel, View};
+    use crate::model::View;
 
     /// Each button asks once; while the answer is out both are disabled.
     #[gpui_kit::test]
     fn restores_or_discards_once(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let (tx, rx) = std::sync::mpsc::channel();
         let view = View { recovery: Some(1_700_000_000_000), ..View::default() };
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let (store, rx) = crate::testing::store_of(view, cx);
         let window = cx.add_window(|_, cx| RecoveryDialog::new(store, 1_700_000_000_000, cx));
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);

@@ -7,7 +7,6 @@ use std::time::Duration;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{App, AppContext, ElementId, Focusable, TestAppContext, WindowHandle, px, size};
 use jq_backend::backend::Request;
-use jq_backend::channel::Backend;
 use jq_backend::session::EditOp;
 use jq_core::error::{AppError, Error};
 use jq_show::{Cue, CueId, CueKind, GroupCue, Show, WaitCue};
@@ -17,6 +16,7 @@ use crate::i18n::t;
 use super::edit::patch;
 use super::*;
 use crate::model::{CueInfo, Preview, ShowModel, View};
+use crate::testing::{draw as frame, edits};
 
 mod busses;
 mod live;
@@ -48,17 +48,16 @@ fn harness_with(
     libraries: Option<std::sync::Arc<jq_backend::library::Libraries>>,
     cx: &mut TestAppContext,
 ) -> Harness {
-    crate::theme::init_test(cx);
     let mut view = View { name: "Show".into(), show: Show { cues, ..Show::default() }, ..View::default() };
     change(&mut view);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let store = cx.new(|_| {
-        let store = Store::new(Backend::new(tx), Some(ShowModel::new(view)));
-        match libraries {
+    let (store, rx) = crate::testing::store_with(
+        Some(ShowModel::new(view)),
+        |store| match libraries {
             Some(libraries) => store.with_libraries(libraries),
             None => store,
-        }
-    });
+        },
+        cx,
+    );
     let window = cx.add_window({
         let store = store.clone();
         |window, cx| Inspector::new(store, window, cx)
@@ -73,22 +72,8 @@ fn select(store: &Entity<Store>, ids: &[CueId], cx: &mut TestAppContext) {
     store.update(cx, |store, cx| store.select_all(ids, cx));
 }
 
-fn frame(window: WindowHandle<Inspector>, cx: &mut TestAppContext) {
-    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
-}
-
 fn body(window: WindowHandle<Inspector>, cx: &mut TestAppContext) -> Entity<InspectorBody> {
     window.read_with(cx, |inspector, _| inspector.body.clone()).unwrap().expect("a body")
-}
-
-/// The edits sent so far (their reply channels dropped).
-fn edits(rx: &Receiver<Request>) -> Vec<EditOp> {
-    rx.try_iter()
-        .filter_map(|request| match request {
-            Request::Edit(op, _) => Some(*op),
-            _ => None,
-        })
-        .collect()
 }
 
 /// Types `text` into the title field, as if it had been typed (the field has the focus).
@@ -1655,12 +1640,10 @@ fn the_soundboard_selection_has_its_fields(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_soundboard_selection_has_ids_of_its_own(cx: &mut TestAppContext) {
     use crate::board::Pick;
-    crate::theme::init_test(cx);
-    let (tx, _rx) = std::sync::mpsc::channel();
     let show = crate::board::tests::board();
     let (first, second) = (show.soundboard[0].clone(), show.soundboard[1].clone());
     let view = View { name: "Show".into(), show, ..View::default() };
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, _rx) = crate::testing::store_of(view, cx);
     let (_view, vcx) = cx.add_window_view({
         let store = store.clone();
         |window, cx| Inspector::new(store, window, cx)
@@ -1798,8 +1781,7 @@ fn a_curve_is_drawn(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_curve_is_stored_as_a_preset(cx: &mut TestAppContext) {
     use jq_show::{FadeCurve, FadeDomain, FadeShape};
-    let dir = std::env::temp_dir().join(format!("jq-curve-presets-{}", uuid::Uuid::new_v4()));
-    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
+    let libraries = crate::testing::libraries(cx);
     let (window, store, rx) = curve_harness(Some(libraries.clone()), cx);
     in_editor(window, cx, |window, cx| window.click("curve-store", cx));
     // The name field has the focus.
@@ -1833,5 +1815,4 @@ fn a_curve_is_stored_as_a_preset(cx: &mut TestAppContext) {
     assert!(updated.preset.is_some());
     in_editor(window, cx, |window, cx| window.click(("curve-shape", 1usize), cx));
     assert_eq!(curves(&rx).pop().unwrap().fade_in.preset, None, "a curve of its own again");
-    let _ = std::fs::remove_dir_all(dir);
 }

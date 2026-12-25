@@ -445,16 +445,15 @@ mod tests {
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
-    use jq_backend::channel::Backend;
+
     use jq_backend::library::Libraries;
 
     use super::*;
+    use crate::testing::TempDir;
 
-    /// A library file of `revision` in a folder of its own; the folder is the libraries folder's sibling.
-    fn library_file(name: &str, revision: u32) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("jq-app-import-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    /// The path of a libraries folder and, beside it, a library file of `revision`; both in the folder given with them.
+    fn library_file(revision: u32) -> (TempDir, PathBuf, PathBuf) {
+        let dir = TempDir::new();
         // A bundled library under an id of its own.
         let bundled = Libraries::load(None, None, None);
         let id = bundled.view().libraries.iter().find_map(|summary| summary.id).expect("a bundled library");
@@ -463,7 +462,8 @@ mod tests {
         library.revision = revision;
         let file = dir.join("test.jqlibrary");
         std::fs::write(&file, serde_json::to_vec(&library).unwrap()).unwrap();
-        (dir.join("installed"), file)
+        let installed = dir.join("installed");
+        (dir, installed, file)
     }
 
     fn dialog(
@@ -471,10 +471,8 @@ mod tests {
         installed: PathBuf,
         file: PathBuf,
     ) -> (WindowHandle<LibraryImportDialog>, Entity<Store>) {
-        crate::theme::init_test(cx);
-        let (tx, _rx) = std::sync::mpsc::channel();
         let libraries = Arc::new(Libraries::load(Some(installed), None, None));
-        let store = cx.new(|_| Store::new(Backend::new(tx), None).with_libraries(libraries));
+        let (store, _rx) = crate::testing::store_with(None, |store| store.with_libraries(libraries), cx);
         let opened = store.clone();
         let window = cx.add_window(move |_, cx| LibraryImportDialog::new(opened, file, cx));
         (window, store)
@@ -483,7 +481,7 @@ mod tests {
     /// The file is read and shown with its presets by category; Install puts it among the libraries.
     #[gpui_kit::test]
     fn reads_and_installs(cx: &mut TestAppContext) {
-        let (installed, file) = library_file("installs", 3);
+        let (_dir, installed, file) = library_file(3);
         let (window, store) = dialog(cx, installed.clone(), file);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -516,7 +514,7 @@ mod tests {
     /// A file that cannot be read says why, and cannot be installed.
     #[gpui_kit::test]
     fn a_broken_file_says_why(cx: &mut TestAppContext) {
-        let (installed, file) = library_file("broken", 1);
+        let (_dir, installed, file) = library_file(1);
         std::fs::write(&file, b"not a library").unwrap();
         let (window, _) = dialog(cx, installed.clone(), file);
         cx.run_until_parked();
@@ -548,7 +546,7 @@ mod tests {
     /// Another file opened while one is being installed: the dialog stays and shows it.
     #[gpui_kit::test]
     fn a_file_shown_during_an_install_stays(cx: &mut TestAppContext) {
-        let (installed, file) = library_file("second", 1);
+        let (_dir, installed, file) = library_file(1);
         let second = file.with_file_name("second.jqlibrary");
         std::fs::copy(&file, &second).unwrap();
         let (window, _) = dialog(cx, installed.clone(), file);

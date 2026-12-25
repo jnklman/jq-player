@@ -3,15 +3,15 @@ use std::sync::mpsc::Receiver;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, WindowHandle};
 use jq_backend::backend::Request;
-use jq_backend::channel::Backend;
 use jq_core::{OutputLevel, OutputLevels, OutputMatrix};
 
 use super::super::SettingsTab;
 use super::super::outputs::OutputFaders;
 use super::*;
 use crate::dialogs::DialogKind;
-use crate::model::{ShowModel, View};
-use crate::store::{Store, StoreEvent};
+use crate::model::View;
+use crate::store::StoreEvent;
+use crate::testing::settings as sent;
 use crate::widgets::{DialogView, FaderEvent, LevelStrip};
 
 /// The settings at the matrix of `busses` on a device set to `channels`, routed as `settings` says.
@@ -21,13 +21,11 @@ fn matrix_with(
     channels: Option<u16>,
     settings: impl FnOnce(&mut LocalSettings),
 ) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
-    crate::theme::init_test(cx);
-    let (tx, rx) = std::sync::mpsc::channel();
     let mut view = View::default();
     view.show.busses = busses;
     view.settings.channels = channels;
     settings(&mut view.settings);
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, rx) = crate::testing::store_of(view, cx);
     let window = cx.add_window(|window, cx| {
         SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Routing), window, cx)
     });
@@ -103,15 +101,6 @@ fn cursor(window: Dialog, cx: &mut TestAppContext) -> (usize, usize) {
 
 fn editing(window: Dialog, cx: &mut TestAppContext) -> bool {
     window.update(cx, |dialog, _, _| dialog.fields.routing.matrix.editing()).unwrap()
-}
-
-fn sent(rx: &Receiver<Request>) -> Vec<LocalSettings> {
-    rx.try_iter()
-        .filter_map(|request| match request {
-            Request::SetSettings(settings, _) => Some(*settings),
-            _ => None,
-        })
-        .collect()
 }
 
 const LEFT: BusSide = BusSide::Left;

@@ -162,7 +162,7 @@ impl Render for Footer {
 mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, TestAppContext};
-    use jq_backend::channel::Backend;
+
     use jq_show::{Cue, CueKind, Show, SoundCue};
 
     use super::*;
@@ -182,9 +182,7 @@ mod tests {
     }
 
     fn footer(cx: &mut TestAppContext, model: ShowModel) -> (gpui_kit::WindowHandle<Footer>, Entity<Store>) {
-        crate::theme::init_test(cx);
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let (store, _rx) = crate::testing::store_on(model, cx);
         let window = cx.add_window({
             let store = store.clone();
             |_, cx| Footer::new(store, cx)

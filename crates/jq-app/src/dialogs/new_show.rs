@@ -491,11 +491,11 @@ mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt;
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_show::Numbering;
 
     use super::*;
-    use crate::model::{ShowModel, View};
+    use crate::model::View;
 
     /// A store on the show "Hamlet" with these remembered choices.
     fn store(
@@ -503,13 +503,11 @@ mod tests {
         save_as: SaveAsOptions,
         cx: &mut TestAppContext,
     ) -> (Entity<Store>, Receiver<Request>) {
-        crate::theme::init_test(cx);
-        let (tx, requests) = std::sync::mpsc::channel();
         let mut view =
             View { name: "Hamlet".into(), path: "/shows/Hamlet/Hamlet.jqshow".into(), ..View::default() };
         view.settings.new_show = new_show;
         view.settings.save_as = save_as;
-        (cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view)))), requests)
+        crate::testing::store_of(view, cx)
     }
 
     #[test]

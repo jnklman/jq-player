@@ -54,7 +54,8 @@ mod tests {
 
     #[test]
     fn speaks_the_language_of_the_settings() {
-        let file = std::env::temp_dir().join(format!("jq-app-not-answering-{}.json", std::process::id()));
+        let dir = crate::testing::TempDir::new();
+        let file = dir.join("settings.json");
         for (code, part) in [("de", "läuft bereits"), ("en", "already running")] {
             std::fs::write(&file, format!(r#"{{"language": "{code}"}}"#)).unwrap();
             let text = text(&file);
@@ -63,6 +64,5 @@ mod tests {
         // Without readable settings in the system's language.
         std::fs::write(&file, "{").unwrap();
         assert!(text(&file).contains("jQ Player"));
-        let _ = std::fs::remove_file(&file);
     }
 }

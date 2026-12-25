@@ -136,12 +136,12 @@ mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt;
     use jq_backend::backend::Request;
-    use jq_backend::channel::Backend;
+
     use jq_backend::session::EditOp;
     use jq_show::{Cue, CueId, CueKind};
 
     use super::*;
-    use crate::model::{ShowModel, View};
+    use crate::model::View;
 
     #[test]
     fn notes_that_differ_stay_unless_one_is_typed() {
@@ -159,14 +159,12 @@ mod tests {
     /// Enter saves what was typed in the run of the flagging; nothing typed sends nothing.
     #[gpui_kit::test]
     fn enter_saves_the_note(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
         for typed in ["too loud", ""] {
             let cue = Cue::new(CueKind::Scene(Default::default()));
             let id = cue.id;
             let mut view = View::default();
             view.show.cues = vec![cue];
-            let (tx, rx) = std::sync::mpsc::channel();
-            let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+            let (store, rx) = crate::testing::store_of(view, cx);
             let noting = Noting { flags: vec![(id, Some(String::new()))], run: Some(7) };
             let window = cx.add_window(|window, cx| FlagNoteDialog::new(store, noting, window, cx));
             cx.update_window(window.into(), |root, window, cx| {

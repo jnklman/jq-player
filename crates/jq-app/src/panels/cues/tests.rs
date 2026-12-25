@@ -8,7 +8,6 @@ use gpui_kit::{
     App, AppContext, Bounds, Context, Entity, ExternalPaths, FileDropEvent, MouseButton, Pixels, Point,
     ScrollDelta, ScrollEvent, TestAppContext, Window, div, point, px,
 };
-use jq_backend::channel::Backend;
 use jq_backend::session::EditOp;
 use jq_core::{Action, SelectionMode};
 use jq_show::{Cue, CueId, CueKind, GroupCue, SceneCue, Show, WaitCue};
@@ -21,6 +20,7 @@ use crate::i18n::t;
 use crate::model::{Active, ShowModel, View};
 use crate::selection::Move;
 use crate::store::{Store, StoreEvent};
+use crate::testing::edits;
 use crate::widgets::NOTCH;
 
 fn cue(number: &str, title: &str) -> Cue {
@@ -74,10 +74,10 @@ fn rows_of(cues: Vec<Cue>, open: &[CueId]) -> Rc<Rows> {
 fn store_with(cues: Vec<Cue>, cx: &mut TestAppContext) -> Entity<Store> {
     let show = Show { cues, ..Show::default() };
     let view = View { name: "Show".into(), show, ..View::default() };
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (store, rx) = crate::testing::store_of(view, cx);
     // The show thread's end of the channel stays open for the test.
     std::mem::forget(rx);
-    cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))))
+    store
 }
 
 struct Narrow(Entity<CueList>);
@@ -338,14 +338,12 @@ fn the_columns_line_up_with_the_header(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn clicks_select_and_a_double_click_moves_the_playhead(cx: &mut TestAppContext) {
-    crate::theme::init_test(cx);
     let cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
     let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
     let show = Show { cues, ..Show::default() };
     let mut view = View { name: "Show".into(), show, ..View::default() };
     view.settings.show_mode = false;
-    let (tx, rx) = std::sync::mpsc::channel();
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, rx) = crate::testing::store_of(view, cx);
     let window = cx.add_window({
         let store = store.clone();
         |window, cx| CueList::new(store, window, cx)
@@ -385,13 +383,11 @@ fn editing(
     cx: &mut TestAppContext,
 ) -> (Entity<Store>, gpui_kit::WindowHandle<CueList>, std::sync::mpsc::Receiver<jq_backend::backend::Request>)
 {
-    crate::theme::init_test(cx);
     cx.update(|cx| cx.set_reduce_motion(true));
     let show = Show { cues, ..Show::default() };
     let mut view = View { name: "Show".into(), show, ..View::default() };
     view.settings.show_mode = false;
-    let (tx, rx) = std::sync::mpsc::channel();
-    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (store, rx) = crate::testing::store_of(view, cx);
     let window = cx.add_window({
         let store = store.clone();
         |window, cx| CueList::new(store, window, cx)
@@ -1081,16 +1077,6 @@ fn the_cue_menu_copies_a_cues_id(cx: &mut TestAppContext) {
     .unwrap();
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied, Some(id.0.to_string()));
-}
-
-/// The edits sent.
-fn edits(rx: &std::sync::mpsc::Receiver<jq_backend::backend::Request>) -> Vec<EditOp> {
-    rx.try_iter()
-        .filter_map(|request| match request {
-            jq_backend::backend::Request::Edit(op, _) => Some(*op),
-            _ => None,
-        })
-        .collect()
 }
 
 /// The middle of row `i`'s handle.
