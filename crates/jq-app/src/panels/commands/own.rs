@@ -120,5 +120,5 @@ pub fn run(ui: Ui, cues: &[CueId], store: &Entity<Store>, window: &mut Window, c
 
 /// Runs a key of the main window once this window, which may be it, is done with the line.
 fn in_main(key: Key, cx: &mut App) {
-    cx.defer(move |cx| crate::run_in_main(key, cx));
+    cx.defer(move |cx| crate::root::run_in_main(key, cx));
 }

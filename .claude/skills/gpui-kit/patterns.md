@@ -32,8 +32,8 @@ gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
   `assets.rs`). Icons implement `component::IconNamed` (`fn path(self) -> SharedString`).
 - Window without system decorations: `WindowDecorations::Client`, `titlebar.appears_transparent = true`,
   `app_owns_titlebar_drag = true`; gpui-component draws the frame (shadow, resize edges, `theme.window_radius`).
-- In tests, `TestAppContext::add_window` stays synchronous. To go through `open_window` itself (as `main.rs`'s tests
-  do), `cx.run_until_parked()` and then poll the task once with a no-op waker; `block_test` needs GPUI's own
+- In tests, `TestAppContext::add_window` stays synchronous. To go through `open_window` itself (as `root/tests.rs`
+  does), `cx.run_until_parked()` and then poll the task once with a no-op waker; `block_test` needs GPUI's own
   test-support feature, which gpui-kit's does not turn on.
 - Closing: the app owns it. `window.on_window_should_close(cx, |window, cx| -> bool)` guards the platform close (do
   it in the `open_window` builder); `cx.on_window_closed(|cx, window_id| ...)` (keep the `Subscription`) to quit when
@@ -126,7 +126,7 @@ modifiers drop Shift where Shift made the character (Shift+1 is `!`). Inside a k
 `gpui_kit::physical_key(&e.keystroke)` gives the web's `KeyboardEvent.code` ("Numpad1", "NumpadEnter", "KeyY") with
 every modifier held, on Windows and Linux; `None` elsewhere and in tests. jq-app wraps it as `keys::Press`; chords
 (bindings, hotkeys, the key field) go through that, never through `keystroke.key`. A test supplies one by
-dispatching inside `gpui_kit::PhysicalKeyScope::new(&input, Some(code), modifiers)` (`main.rs`, `physical_key`).
+dispatching inside `gpui_kit::PhysicalKeyScope::new(&input, Some(code), modifiers)` (`root/tests.rs`, `physical_key`).
 
 Focus: a `FocusHandle` lives in an entity (`cx.focus_handle().tab_stop(true)` to be a Tab stop), `.track_focus(&h)` in
 render; Tab/Shift-Tab are handled by base `Root`. gpui-component `Button`s are Tab stops by default (`.tab_stop(false)`
