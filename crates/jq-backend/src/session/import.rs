@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use jq_core::Notice;
 use jq_core::error::{AppError, Error};
-use jq_show::paths::{self, FileState, NameCheck, real_path};
+use jq_show::paths::{self, FileState, NameCheck, real_or_given, real_path};
 
 use super::Session;
 
@@ -57,7 +57,7 @@ pub struct ImportClash {
 /// copied in. Reads whole files to compare them, so it must not run on the
 /// show thread.
 pub fn check_import(media_dir: &Path, paths: &[PathBuf]) -> Result<ImportCheck, Error> {
-    let media_canonical = real_path(media_dir).unwrap_or(media_dir.to_path_buf());
+    let media_canonical = real_or_given(media_dir);
     let mut check = ImportCheck::default();
     let mut canonical = Vec::new();
     for path in paths {
@@ -145,7 +145,7 @@ impl Session {
     ) -> Result<Option<String>, Error> {
         let media = self.file.media_dir();
         let canonical = real_path(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let media_canonical = real_path(&media).unwrap_or(media.clone());
+        let media_canonical = real_or_given(&media);
         if let Some(rel) = paths::relativize(&media_canonical, &canonical) {
             return Ok(Some(rel));
         }

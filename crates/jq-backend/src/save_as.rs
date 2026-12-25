@@ -4,7 +4,6 @@
 //! thread calls [`save_as`] (a frontend's blocking task).
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 
 use jq_core::error::{AppError, Error};
 use jq_core::{Notice, SaveAsOptions};
@@ -13,7 +12,7 @@ use jq_show::paths;
 
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
-use jq_show::paths::real_path;
+use jq_show::paths::real_or_given;
 
 /// A place ready for the show to go on in
 /// (`Session::save_as`).
@@ -47,9 +46,7 @@ impl Prepared {
 /// Blocks until done (copying may take long), so never on a UI thread or an
 /// async runtime's own threads.
 pub fn save_as(backend: &Backend, dir: &Path, name: &str, options: SaveAsOptions) -> Result<u64, Error> {
-    let (tx, rx) = mpsc::channel();
-    backend.send(Request::SaveAsPlan(tx))?;
-    let (media_dir, files) = rx.recv_timeout(REPLY_TIMEOUT).map_err(|_| Error::from(AppError::NoReply))??;
+    let (media_dir, files) = backend.ask_blocking(Request::SaveAsPlan, REPLY_TIMEOUT)?;
     let prepared = prepare(dir, name, &media_dir, files, options)?;
     // From here on the show thread undoes it if it fails.
     backend.ask_blocking(|reply| Request::SaveAs { prepared, options, reply }, REPLY_TIMEOUT)
@@ -118,8 +115,7 @@ fn copy(from: &Path, to: &Path, files: &[String]) -> Result<Vec<Notice>, Error> 
 /// The media folder relative to the new show file's folder when it is inside
 /// it; otherwise its absolute path.
 fn linked_root(folder: &Path, media_dir: &Path) -> String {
-    let real = |p: &Path| real_path(p).unwrap_or_else(|_| p.to_path_buf());
-    paths::media_root(&real(folder), &real(media_dir))
+    paths::media_root(&real_or_given(folder), &real_or_given(media_dir))
         .unwrap_or_else(|| media_dir.to_string_lossy().replace('\\', "/"))
 }
 
@@ -146,7 +142,7 @@ mod tests {
 
         let linked = prepare(&dir, "Verknüpft", &media, files.clone(), LINK).unwrap();
         assert_eq!(linked.path, dir.join("Verknüpft/Verknüpft.jqshow"));
-        let media_root = real_path(&media).unwrap().to_str().unwrap().replace('\\', "/");
+        let media_root = real_or_given(&media).to_str().unwrap().replace('\\', "/");
         assert_eq!((linked.media_root.as_str(), linked.warnings.len()), (media_root.as_str(), 0));
         assert!(linked.copied.is_none() && !dir.join("Verknüpft/media").exists());
         assert!(paths::resolve(linked.path.parent().unwrap(), &linked.media_root).join("a.wav").is_file());

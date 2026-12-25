@@ -39,6 +39,16 @@ pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
     Ok(real)
 }
 
+/// [`real_path`], or `path` as it is where nothing is there (any more).
+pub fn real_or_given(path: &Path) -> PathBuf {
+    real_path(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Whether a file has this extension, in upper or lower case.
+pub fn has_extension(path: &Path, extension: &str) -> bool {
+    path.extension().is_some_and(|its| its.eq_ignore_ascii_case(extension))
+}
+
 /// A verbatim Windows path as a plain one, where that names the same file:
 /// a drive or UNC path without components the plain form treats differently
 /// (`.`/`..`, trailing dots or spaces, device names like `CON`).

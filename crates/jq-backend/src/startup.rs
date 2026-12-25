@@ -97,7 +97,7 @@ fn arg_with(
 ) -> Option<PathBuf> {
     args.into_iter()
         .map(Into::into)
-        .find(|path| path.extension().is_some_and(|ext| ext == extension))
+        .find(|path| jq_show::paths::has_extension(path, extension))
         .map(|path| cwd.join(path))
 }
 
@@ -115,6 +115,7 @@ mod tests {
         let cwd = Path::new("/home/op");
         assert_eq!(show_arg(args(&["--flag", "Show/Show.jqshow"]), cwd), Some(cwd.join("Show/Show.jqshow")));
         assert_eq!(show_arg(args(&["/shows/a.jqshow"]), cwd), Some(PathBuf::from("/shows/a.jqshow")));
+        assert_eq!(show_arg(args(&["/shows/A.JQSHOW"]), cwd), Some(PathBuf::from("/shows/A.JQSHOW")));
         assert_eq!(show_arg(args(&["notes.txt", "show.jq", "fakejqshow"]), cwd), None);
         assert_eq!(show_arg(args(&[]), cwd), None);
     }

@@ -148,6 +148,8 @@ different in the app, not how the code changed). The Release workflow turns
   itself, not all the others.
 - A pause cue for a bus no longer holds playlists whose pre-wait still runs, as it never held other cues in theirs.
 - Stopwatches and soundboard pages with a space before or after their name are found by OSC and commands, as busses are.
+- Show files and cue libraries whose extension is in capitals (`Show.JQSHOW`) are opened from the file manager and found
+  in the libraries folder too.
 - A slider pressed with the mouse no longer takes the keyboard: the keys go on doing what they do in the window. Tab still
   brings you to it.
 

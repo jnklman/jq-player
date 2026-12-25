@@ -13,6 +13,7 @@ use std::sync::{Arc, RwLock};
 use jq_core::command::LibraryCurve;
 use jq_core::error::{AppError, Error};
 use jq_library::{Library, LibraryError, PresetDraft, SavedPreset, Text};
+use jq_show::paths::has_extension;
 use jq_show::{Cue, CurveRef, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -188,7 +189,7 @@ impl Libraries {
             let mut files: Vec<PathBuf> = list
                 .flatten()
                 .map(|item| item.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == jq_library::EXTENSION))
+                .filter(|path| has_extension(path, jq_library::EXTENSION))
                 .collect();
             files.sort();
             entries.extend(files.into_iter().map(|path| Entry {
@@ -291,7 +292,7 @@ impl Libraries {
                 && entry.path != target
                 && entry.library.as_ref().is_ok_and(|other| other.id == library.id)
             {
-                std::fs::remove_file(&entry.path).map_err(|e| folder_error(dir, &e))?;
+                std::fs::remove_file(&entry.path).map_err(|e| io_error(dir, &e))?;
             }
         }
         self.write_file(library.id, &bytes)?;
@@ -319,10 +320,7 @@ impl Libraries {
             .into());
         }
         for file in files {
-            std::fs::remove_file(&file).map_err(|e| AppError::LibraryIo {
-                path: file.display().to_string(),
-                error: e.to_string(),
-            })?;
+            std::fs::remove_file(&file).map_err(|e| io_error(&file, &e))?;
         }
         self.write().prefs.own.retain(|own| *own != id);
         self.save_prefs();
@@ -427,12 +425,10 @@ impl Libraries {
     pub fn export(&self, id: Uuid, path: &Path) -> Result<(), Error> {
         let library = self.library(id).ok_or(AppError::LibraryNotFound)?;
         let mut path = path.to_path_buf();
-        if path.extension().is_none_or(|ext| ext != jq_library::EXTENSION) {
+        if !has_extension(&path, jq_library::EXTENSION) {
             path.as_mut_os_string().push(format!(".{}", jq_library::EXTENSION));
         }
-        jq_show::files::write_atomic(&path, &library_json(&library)).map_err(|e| {
-            AppError::LibraryIo { path: path.display().to_string(), error: e.to_string() }.into()
-        })
+        jq_show::files::write_atomic(&path, &library_json(&library)).map_err(|e| io_error(&path, &e).into())
     }
 
     /// The operator's own library `id`.
@@ -454,7 +450,7 @@ impl Libraries {
         let dir = self.dir.as_ref().ok_or(AppError::NoLibraryFolder)?;
         std::fs::create_dir_all(dir)
             .and_then(|()| jq_show::files::write_atomic(&library_file(dir, id), bytes))
-            .map_err(|e| folder_error(dir, &e))?;
+            .map_err(|e| io_error(dir, &e))?;
         self.reread();
         Ok(())
     }
@@ -482,8 +478,7 @@ impl Libraries {
             })
             .map(|entry| entry.path.clone())
             .ok_or(AppError::LibraryNotFound)?;
-        std::fs::remove_file(&path)
-            .map_err(|e| AppError::LibraryIo { path: path.display().to_string(), error: e.to_string() })?;
+        std::fs::remove_file(&path).map_err(|e| io_error(&path, &e))?;
         self.rescan();
         Ok(())
     }
@@ -613,9 +608,9 @@ fn library_file(dir: &Path, id: Uuid) -> PathBuf {
     dir.join(format!("{id}.{}", jq_library::EXTENSION))
 }
 
-/// The folder `dir` of the libraries could not be written.
-fn folder_error(dir: &Path, error: &std::io::Error) -> AppError {
-    AppError::LibraryIo { path: dir.display().to_string(), error: error.to_string() }
+/// `path`, a library's file or the folder of them, could not be written or removed.
+fn io_error(path: &Path, error: &std::io::Error) -> AppError {
+    AppError::LibraryIo { path: path.display().to_string(), error: error.to_string() }
 }
 
 fn file_error(path: &Path, error: LibraryError) -> Error {

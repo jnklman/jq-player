@@ -2,8 +2,7 @@
 //! happens in whatever thread calls these (a frontend's blocking task), never on the show thread.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::path::Path;
 
 use jq_core::error::{AppError, Error};
 use jq_show::paths;
@@ -11,7 +10,7 @@ use jq_show::paths;
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
 use crate::session::UsedMedia;
-use jq_show::paths::real_path;
+use jq_show::paths::real_or_given;
 
 /// A file in the media folder that no cue uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,17 +38,11 @@ pub struct Cleaned {
 
 /// The media folder and the stored paths the show may still need. Refused for a media folder holding the show file.
 fn used_media(backend: &Backend) -> Result<UsedMedia, Error> {
-    let (tx, rx) = mpsc::channel();
-    backend.send(Request::UsedMedia(tx))?;
-    let used = rx.recv_timeout(REPLY_TIMEOUT).map_err(|_| Error::from(AppError::NoReply))??;
-    if real(show_dir(&used.show_file)).starts_with(real(&used.media_dir)) {
+    let used = backend.ask_blocking(Request::UsedMedia, REPLY_TIMEOUT)?;
+    if real_or_given(show_dir(&used.show_file)).starts_with(real_or_given(&used.media_dir)) {
         return Err(AppError::MediaDirHasShow.into());
     }
     Ok(used)
-}
-
-fn real(path: &Path) -> PathBuf {
-    real_path(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn show_dir(show_file: &Path) -> &Path {
@@ -77,13 +70,12 @@ pub fn unused_media(backend: &Backend) -> Result<Unused, Error> {
 /// in that folder.
 fn may_be_shared(media_dir: &Path, show_file: &Path) -> bool {
     let show_dir = show_dir(show_file);
-    if !real(media_dir).starts_with(real(show_dir)) {
+    if !real_or_given(media_dir).starts_with(real_or_given(show_dir)) {
         return true;
     }
     std::fs::read_dir(show_dir).into_iter().flatten().flatten().any(|entry| {
         let path = entry.path();
-        path.extension().is_some_and(|e| e.eq_ignore_ascii_case(jq_show::SHOW_FILE_EXTENSION))
-            && path.file_name() != show_file.file_name()
+        paths::has_extension(&path, jq_show::SHOW_FILE_EXTENSION) && path.file_name() != show_file.file_name()
     })
 }
 
@@ -102,6 +94,9 @@ pub fn clean_media(backend: &Backend, files: Vec<String>) -> Result<Cleaned, Err
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
     use super::*;
     use crate::testing::tempdir;
 

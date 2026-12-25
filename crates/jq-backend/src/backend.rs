@@ -171,7 +171,7 @@ pub enum Request {
     Rename(String, Reply),
     /// The media folder and the stored paths to copy for "save as"
     /// (see `Session::save_as_plan`).
-    SaveAsPlan(Sender<Result<(PathBuf, Vec<String>), Error>>),
+    SaveAsPlan(Reply<(PathBuf, Vec<String>)>),
     /// Goes on as a new show (see `Session::save_as`), prepared as
     /// `options` say, which are remembered for the next time.
     SaveAs {
@@ -222,7 +222,7 @@ pub enum Request {
     CloseCheck(Sender<Option<CloseCheck>>),
     /// The media folder and the stored paths the show may still need
     /// (see `Session::used_media`), for tidying up the media folder.
-    UsedMedia(Sender<Result<UsedMedia, Error>>),
+    UsedMedia(Reply<UsedMedia>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -492,7 +492,6 @@ fn handle<S: EventSink>(
     midi_tx: &Sender<Request>,
     notices: &mut Vec<Notice>,
 ) {
-    let no_show = || Err::<u64, Error>(AppError::NoShow.into());
     match request {
         Request::Open(path, reply) => {
             // A show opens ready to run; a new one ready to fill.
@@ -522,7 +521,7 @@ fn handle<S: EventSink>(
         }
         Request::Save(reply) => match session.as_mut() {
             Some(s) => s.save(reply),
-            None => drop(reply.send(no_show())),
+            None => drop(reply.send(Err(no_show()))),
         },
         Request::SaveDone => finish_saves(out, session, notices),
         Request::View(reply) => {
@@ -627,7 +626,7 @@ fn handle<S: EventSink>(
                     }
                     result
                 }
-                None => Err(AppError::NoShow.into()),
+                None => Err(no_show()),
             };
             let _ = reply.send(result);
         }
@@ -660,23 +659,16 @@ fn handle<S: EventSink>(
             answer(out, session, reply, |s| s.rename(&name));
         }
         Request::RemotePreview(id, reply) => {
-            let _ = reply.send(
-                session
-                    .as_ref()
-                    .ok_or_else(|| Error::from(AppError::NoShow))
-                    .and_then(|s| s.remote_preview(id)),
-            );
+            let _ = reply.send(session.as_ref().ok_or_else(no_show).and_then(|s| s.remote_preview(id)));
         }
         Request::SaveAsPlan(reply) => {
-            let _ = reply.send(
-                session.as_ref().ok_or_else(|| Error::from(AppError::NoShow)).and_then(Session::save_as_plan),
-            );
+            let _ = reply.send(session.as_ref().ok_or_else(no_show).and_then(Session::save_as_plan));
         }
         Request::SaveAs { prepared, options, reply } => match session.as_mut() {
             Some(s) => s.save_as(prepared, options, reply),
             None => {
                 prepared.undo();
-                let _ = reply.send(no_show());
+                let _ = reply.send(Err(no_show()));
             }
         },
         Request::SetShowMode(enabled, reply) => {
@@ -686,9 +678,7 @@ fn handle<S: EventSink>(
             let _ = reply.send(session.as_ref().map(|s| s.close_check(Instant::now())));
         }
         Request::UsedMedia(reply) => {
-            let _ = reply.send(
-                session.as_ref().ok_or_else(|| Error::from(AppError::NoShow)).and_then(Session::used_media),
-            );
+            let _ = reply.send(session.as_ref().ok_or_else(no_show).and_then(Session::used_media));
         }
         Request::SetSettings(settings, reply) => {
             // Before the settings are applied: what the backend still words itself (native dialogs, titles of new
@@ -696,11 +686,9 @@ fn handle<S: EventSink>(
             let before = language::current();
             let after = language::apply(&settings.language);
             let changed = before.setting != after.setting || before.resolved != after.resolved;
-            let result = match session.as_mut() {
-                Some(s) => s.set_settings(*settings, notices),
-                None => no_show().map(|_| ()),
-            }
-            .map(|()| publish(out, session));
+            let applied =
+                session.as_mut().ok_or_else(no_show).and_then(|s| s.set_settings(*settings, notices));
+            let result = applied.map(|()| publish(out, session));
             if result.is_err() {
                 // Not applied: the old language stays.
                 language::apply(&before.setting);
@@ -754,11 +742,8 @@ fn handle<S: EventSink>(
             });
         }
         Request::CheckLevelLimits(limits, reply) => {
-            let result = match session.as_ref() {
-                Some(s) => s.check_level_limits(limits),
-                None => Err(AppError::NoShow.into()),
-            };
-            let _ = reply.send(result);
+            let _ =
+                reply.send(session.as_ref().ok_or_else(no_show).and_then(|s| s.check_level_limits(limits)));
         }
         Request::SetSelectionMode(mode, reply) => {
             answer(out, session, reply, |s| {
@@ -773,6 +758,11 @@ fn handle<S: EventSink>(
             });
         }
     }
+}
+
+/// What is said to a request that needs a show while none is open.
+fn no_show() -> Error {
+    AppError::NoShow.into()
 }
 
 /// Has the open show do `change`, shows what came of it and answers with its revision.
@@ -793,7 +783,7 @@ fn answer_to<S: EventSink>(
     devices: bool,
     change: impl FnOnce(&mut Session) -> Result<(), Error>,
 ) {
-    let done = session.as_mut().ok_or_else(|| Error::from(AppError::NoShow)).and_then(change);
+    let done = session.as_mut().ok_or_else(no_show).and_then(change);
     let _ = reply.send(done.map(|()| publish_to(out, session, devices)));
 }
 
