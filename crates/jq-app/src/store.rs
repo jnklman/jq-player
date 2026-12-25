@@ -950,7 +950,7 @@ impl Store {
         };
         let settings = &show.view.settings;
         let (volume, pan, rate) =
-            (settings.volume_step.abs(), settings.pan_step.abs(), settings.rate_step.abs());
+            (settings.volume_step_db.abs(), settings.pan_step.abs(), settings.rate_step.abs());
         let step = match action {
             ControlAction::VolumeUp => (volume, 0.0, 0.0),
             ControlAction::VolumeDown => (-volume, 0.0, 0.0),

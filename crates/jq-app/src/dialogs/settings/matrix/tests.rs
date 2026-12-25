@@ -92,7 +92,7 @@ fn focus_matrix(window: Dialog, cx: &mut TestAppContext) {
 fn levels(window: Dialog, cx: &mut TestAppContext, bus: &str) -> Vec<(BusSide, usize, f64)> {
     window
         .update(cx, |dialog, _, _| {
-            dialog.draft.routes(bus).iter().map(|route| (route.side, route.channel, route.db)).collect()
+            dialog.draft.routes(bus).iter().map(|route| (route.side, route.channel, route.level_db)).collect()
         })
         .unwrap()
 }
@@ -141,7 +141,7 @@ fn a_click_switches_a_crosspoint(cx: &mut TestAppContext) {
     let [settings] = &sent[..] else {
         panic!("one change: {sent:?}");
     };
-    assert_eq!(settings.routes("main").to_vec(), [Route { side: RIGHT, channel: 2, db: 0.0 }]);
+    assert_eq!(settings.routes("main").to_vec(), [Route { side: RIGHT, channel: 2, level_db: 0.0 }]);
 }
 
 /// The link beside the title leads to the dialog of the busses.

@@ -223,7 +223,7 @@ impl Fields {
         keep_alive.update(cx, |slider, cx| {
             let set = move |level: f64, cx: &mut App| {
                 let _ = dialog.update(cx, |this, cx| {
-                    this.draft.keep_alive_level = level.clamp(min, max);
+                    this.draft.keep_alive_level_db = level.clamp(min, max);
                     cx.notify();
                 });
             };
@@ -596,7 +596,7 @@ fn device_tab(
             |draft, on| draft.keep_alive_signal = on,
             cx,
         );
-        let level = draft.keep_alive_level;
+        let level = draft.keep_alive_level_db;
         this.fields.keep_alive.update(cx, |slider, cx| {
             slider.set_name(t!("device.keep_alive_level"), cx);
             slider.show(level, level, !draft.keep_alive_signal, window, cx);

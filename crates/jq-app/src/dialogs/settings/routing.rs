@@ -62,7 +62,7 @@ fn preview_level(window: &mut Window, cx: &mut Context<SettingsDialog>) -> Entit
     let dialog = cx.weak_entity();
     let set = move |level: f64, cx: &mut App| {
         let _ = dialog.update(cx, |this, cx| {
-            this.draft.preview_level = level;
+            this.draft.preview_level_db = level;
             cx.notify();
         });
     };
@@ -200,7 +200,7 @@ pub fn routing_tab(
             with_hints(pair, overlaps.then(|| warning(t!("routing.overlap"))))
         });
         panel.row(t!("routing.preview_level_row"), t!("routing.preview_level_keywords"), || {
-            let (slider, level) = (this.fields.routing.preview_level.clone(), draft.preview_level);
+            let (slider, level) = (this.fields.routing.preview_level.clone(), draft.preview_level_db);
             slider.update(cx, |slider, cx| {
                 slider.set_name(t!("routing.preview_level"), cx);
                 slider.show(level.clamp(LIMITS.min_db, LIMITS.max_db), level, false, window, cx);

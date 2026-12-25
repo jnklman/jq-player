@@ -33,19 +33,19 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
             buffer_frames,
             underrun_warning,
             keep_alive_signal,
-            keep_alive_level
+            keep_alive_level_db
         ],
         SettingsTab::Inputs => fields![input_routing],
         SettingsTab::Routing => {
-            fields![output_routing, output_levels, preview_device, preview_channel, preview_level]
+            fields![output_routing, output_levels, preview_device, preview_channel, preview_level_db]
         }
         SettingsTab::Show => {
             fields![fade_all, fade_all_curve, panic_fade, panic_curve, go_lockout, end_warning]
         }
         SettingsTab::Keys => {
-            fields![keys, jump_back, jump_forward, jump_end, volume_step, pan_step, rate_step]
+            fields![keys, jump_back, jump_forward, jump_end, volume_step_db, pan_step, rate_step]
         }
-        SettingsTab::Midi => fields![midi_port, msc_device, midi_out],
+        SettingsTab::Midi => fields![midi_in, msc_device, midi_out],
         SettingsTab::Osc => fields![osc_listen, osc_text_listen, osc_allow_only, osc_allowed, osc_hosts],
         SettingsTab::Remote => fields![remote],
         // Applies at once, apart from the draft.

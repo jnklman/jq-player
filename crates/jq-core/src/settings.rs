@@ -32,7 +32,7 @@ pub struct Route {
     pub channel: usize,
     /// Up to [`Route::MAX_DB`]; [`SILENCE_DB`] is as if there was none.
     #[serde(default)]
-    pub db: f64,
+    pub level_db: f64,
 }
 
 /// Bus id → its crosspoints. A bus without an entry plays on channels 1/2,
@@ -46,13 +46,13 @@ impl Route {
     /// Left and right at 0 dB on the pair from channel `first` on.
     pub const fn pair(first: usize) -> [Self; 2] {
         [
-            Self { side: BusSide::Left, channel: first, db: 0.0 },
-            Self { side: BusSide::Right, channel: first.saturating_add(1), db: 0.0 },
+            Self { side: BusSide::Left, channel: first, level_db: 0.0 },
+            Self { side: BusSide::Right, channel: first.saturating_add(1), level_db: 0.0 },
         ]
     }
 
     pub fn is_silent(&self) -> bool {
-        self.db <= SILENCE_DB
+        self.level_db <= SILENCE_DB
     }
 }
 
@@ -107,7 +107,7 @@ impl OutputLevels {
     /// The level at which a crosspoint is heard, dB: its own and those of its
     /// channel and of all. Silence of one is silence.
     pub fn heard(&self, route: &Route) -> f64 {
-        let levels = [route.db, self.channel(route.channel), self.overall];
+        let levels = [route.level_db, self.channel(route.channel), self.overall];
         if levels.iter().any(|db| *db <= SILENCE_DB) { SILENCE_DB } else { levels.iter().sum() }
     }
 
@@ -263,7 +263,7 @@ pub struct LocalSettings {
     /// Seconds before its end from which a running cue shows the warning
     /// colour; 0 = never.
     pub end_warning: f64,
-    /// What the mouse wheel does over the cue list. Owned by the UI.
+    /// What the mouse wheel does over the cue list.
     pub wheel: WheelMode,
     /// Fixed callback buffer of the audio device in frames; `None` = the
     /// host's default.
@@ -293,21 +293,21 @@ pub struct LocalSettings {
     /// Level of the preview output, dB, up to [`Route::MAX_DB`];
     /// [`SILENCE_DB`] is silence. [`crate::Runner::hear_preview_level`] tries
     /// another.
-    pub preview_level: f64,
+    pub preview_level_db: f64,
     /// MIDI input port (part of its name); `None` = no MIDI.
-    pub midi_port: Option<String>,
+    pub midi_in: Option<String>,
     pub midi: Vec<MidiBinding>,
     /// MIDI Show Control device id (0–126) this machine answers to (and the
     /// all call); `None` = MSC is ignored.
     pub msc_device: Option<u8>,
     /// Global shortcuts (see [`crate::keys`]).
     pub keys: Vec<KeyBinding>,
-    /// The newest default keys `keys` was given ([`crate::keys::KEYS_ROUND`]); 0 in files from before there were any.
+    /// The newest default keys `keys` was given ([`crate::keys::KEYS_ROUND`]); 0 where the file has none.
     #[serde(default)]
     pub keys_round: u32,
-    /// Steps of the "+/−" actions on the selected cue: dB, pan (−1…1) and
+    /// Steps of the "+/−" actions on the selected cues: dB, pan (−1…1) and
     /// rate percent points.
-    pub volume_step: f64,
+    pub volume_step_db: f64,
     pub pan_step: f64,
     pub rate_step: f64,
     /// A clear warning while the window does not have the keyboard focus
@@ -358,7 +358,7 @@ pub struct LocalSettings {
     /// and do not cut off the start of the next cue.
     pub keep_alive_signal: bool,
     /// Peak of that noise in dBFS (see [`KEEP_ALIVE_RANGE`]).
-    pub keep_alive_level: f64,
+    pub keep_alive_level_db: f64,
     /// The remote-control server for other devices on the network.
     pub remote: RemoteSettings,
     /// How the last new show was created: what the next one starts from. Set
@@ -448,7 +448,7 @@ pub const PRELOAD_RANGE: std::ops::RangeInclusive<u32> = 64..=8192;
 impl LocalSettings {
     /// The keep-alive noise's level for the audio outputs; `None` = off.
     pub fn keep_alive(&self) -> Option<f64> {
-        self.keep_alive_signal.then_some(self.keep_alive_level)
+        self.keep_alive_signal.then_some(self.keep_alive_level_db)
     }
 }
 
@@ -544,13 +544,13 @@ impl Default for LocalSettings {
             preview_device: None,
             device_names: BTreeMap::new(),
             preview_channel: None,
-            preview_level: 0.0,
-            midi_port: None,
+            preview_level_db: 0.0,
+            midi_in: None,
             midi: Vec::new(),
             msc_device: None,
             keys: default_keys(),
             keys_round: KEYS_ROUND,
-            volume_step: 1.0,
+            volume_step_db: 1.0,
             pan_step: 0.1,
             rate_step: 1.0,
             focus_warning: true,
@@ -569,7 +569,7 @@ impl Default for LocalSettings {
             underrun_warning: false,
             preload_memory_mb: 512,
             keep_alive_signal: false,
-            keep_alive_level: -80.0,
+            keep_alive_level_db: -80.0,
             remote: RemoteSettings::default(),
             new_show: NewShowOptions::default(),
             save_as: SaveAsOptions::default(),
@@ -601,7 +601,7 @@ impl ShowSettings {
         for routes in self.output_routing.values_mut() {
             routes.retain(|route| route.channel >= 1);
             for route in routes {
-                route.db = route.db.clamp(SILENCE_DB, Route::MAX_DB);
+                route.level_db = route.level_db.clamp(SILENCE_DB, Route::MAX_DB);
             }
         }
         self.output_levels.mend();
@@ -650,7 +650,7 @@ impl SettingsFile {
         let general = &mut self.general;
         // Fewer than two channels cannot be set: the device's default instead.
         general.channels = general.channels.filter(|&channels| channels >= 2);
-        general.preview_level = general.preview_level.clamp(SILENCE_DB, Route::MAX_DB);
+        general.preview_level_db = general.preview_level_db.clamp(SILENCE_DB, Route::MAX_DB);
         // Keys the program keeps for itself.
         general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
         // What is no address.
@@ -994,18 +994,18 @@ mod tests {
         let path = tempdir("broken-routing").join("settings.json");
         let file = serde_json::json!({ "shows": { "a": { "output_routing": {
             "main": [
-                { "side": "left", "channel": 1, "db": 0.0, "delay": 3 },
-                { "side": "centre", "channel": 3, "db": 0.0 },
-                { "side": "right", "channel": 0, "db": 0.0 },
-                { "side": "right", "channel": 2, "db": 40.0 },
+                { "side": "left", "channel": 1, "level_db": 0.0, "delay": 3 },
+                { "side": "centre", "channel": 3, "level_db": 0.0 },
+                { "side": "right", "channel": 0, "level_db": 0.0 },
+                { "side": "right", "channel": 2, "level_db": 40.0 },
             ],
             "foyer": "everywhere",
             "nowhere": [],
         } } } });
         std::fs::write(&path, file.to_string()).unwrap();
         let mut a = LocalSettings::load(&path, "a").unwrap();
-        let left = Route { side: BusSide::Left, channel: 1, db: 0.0 };
-        assert_eq!(a.routes("main"), [left, Route { side: BusSide::Right, channel: 2, db: 12.0 }]);
+        let left = Route { side: BusSide::Left, channel: 1, level_db: 0.0 };
+        assert_eq!(a.routes("main"), [left, Route { side: BusSide::Right, channel: 2, level_db: 12.0 }]);
         assert_eq!(a.pair_of("main"), None);
         assert_eq!(a.pair_of("foyer"), Some(1), "the default");
         assert!(a.routes("nowhere").is_empty(), "nowhere, not the default");
@@ -1097,23 +1097,24 @@ mod tests {
     #[test]
     fn the_preview_level_is_per_computer_and_mended() {
         let path = tempdir("preview-level").join("settings.json");
-        let settings = LocalSettings { preview_level: -12.5, ..LocalSettings::default() };
+        let settings = LocalSettings { preview_level_db: -12.5, ..LocalSettings::default() };
         settings.save(&path, "a").unwrap();
-        assert_eq!(LocalSettings::load(&path, "b").unwrap().preview_level, -12.5);
+        assert_eq!(LocalSettings::load(&path, "b").unwrap().preview_level_db, -12.5);
         for (stored, read) in [(40.0, Route::MAX_DB), (-500.0, SILENCE_DB)] {
-            std::fs::write(&path, serde_json::json!({ "preview_level": stored }).to_string()).unwrap();
-            assert_eq!(LocalSettings::load(&path, "a").unwrap().preview_level, read);
+            std::fs::write(&path, serde_json::json!({ "preview_level_db": stored }).to_string()).unwrap();
+            assert_eq!(LocalSettings::load(&path, "a").unwrap().preview_level_db, read);
         }
         std::fs::write(&path, "{}").unwrap();
-        assert_eq!(LocalSettings::load(&path, "a").unwrap().preview_level, 0.0);
+        assert_eq!(LocalSettings::load(&path, "a").unwrap().preview_level_db, 0.0);
     }
 
     #[test]
     fn a_crosspoint_is_heard_with_the_levels_over_it() {
         let mut levels = OutputLevels { overall: -3.0, ..OutputLevels::default() };
         levels.set_channel(2, -4.0);
-        let heard =
-            |levels: &OutputLevels, channel, db| levels.heard(&Route { side: BusSide::Left, channel, db });
+        let heard = |levels: &OutputLevels, channel, db| {
+            levels.heard(&Route { side: BusSide::Left, channel, level_db: db })
+        };
         assert_eq!([heard(&levels, 1, 1.0), heard(&levels, 2, 1.0)], [-2.0, -6.0]);
         assert_eq!(heard(&levels, 1, SILENCE_DB), SILENCE_DB);
         levels.set_channel(2, SILENCE_DB);
@@ -1129,10 +1130,10 @@ mod tests {
         s.set_pair("main", 3);
         s.output_routing.get_mut("main").unwrap().reverse();
         assert_eq!((s.pair_of("main"), s.needed_channels()), (Some(3), 4));
-        let right = Route { side: BusSide::Right, channel: 9, db: SILENCE_DB };
+        let right = Route { side: BusSide::Right, channel: 9, level_db: SILENCE_DB };
         s.output_routing.get_mut("main").unwrap().push(right);
         assert_eq!((s.pair_of("main"), s.needed_channels()), (None, 4), "a silent one needs no channel");
-        s.output_routing.insert("main".into(), vec![Route { db: -1.0, ..right }]);
+        s.output_routing.insert("main".into(), vec![Route { level_db: -1.0, ..right }]);
         assert_eq!((s.pair_of("main"), s.needed_channels()), (None, 9));
         s.output_routing.insert("main".into(), Vec::new());
         assert_eq!((s.pair_of("main"), s.needed_channels()), (None, 2));

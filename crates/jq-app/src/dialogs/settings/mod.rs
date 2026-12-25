@@ -184,7 +184,7 @@ impl SettingsDialog {
             self.tried.matrix = differs.then(|| OutputMatrix::of(draft));
             let _ = backend.send(Request::HearMatrix(self.tried.matrix.clone().map(Box::new)));
         }
-        let level = (draft.preview_level != initial.preview_level).then_some(draft.preview_level);
+        let level = (draft.preview_level_db != initial.preview_level_db).then_some(draft.preview_level_db);
         if level != self.tried.preview_level {
             self.tried.preview_level = level;
             let _ = backend.send(Request::HearPreviewLevel(level));

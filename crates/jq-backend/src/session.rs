@@ -1754,7 +1754,7 @@ impl Session {
         }
         keys::check_keys(&settings.keys)?;
         for (step, what) in [
-            (settings.volume_step, Setting::VolumeStep),
+            (settings.volume_step_db, Setting::VolumeStep),
             (settings.pan_step, Setting::PanStep),
             (settings.rate_step, Setting::RateStep),
         ] {
@@ -1762,7 +1762,7 @@ impl Session {
                 return Err(AppError::SettingPositive { setting: what }.into());
             }
         }
-        if !jq_core::KEEP_ALIVE_RANGE.contains(&settings.keep_alive_level) {
+        if !jq_core::KEEP_ALIVE_RANGE.contains(&settings.keep_alive_level_db) {
             let (min, max) = jq_core::KEEP_ALIVE_RANGE.into_inner();
             return Err(AppError::KeepAliveLevel { min, max }.into());
         }
@@ -1803,8 +1803,8 @@ impl Session {
             return Err(AppError::ChannelsFromOne.into());
         }
         let settable = |db: f64| (SILENCE_DB..=Route::MAX_DB).contains(&db);
-        let mut over = levels.channels.values().copied().chain([levels.overall, settings.preview_level]);
-        if routes.any(|route| !settable(route.db)) || over.any(|db| !settable(db)) {
+        let mut over = levels.channels.values().copied().chain([levels.overall, settings.preview_level_db]);
+        if routes.any(|route| !settable(route.level_db)) || over.any(|db| !settable(db)) {
             return Err(AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB }.into());
         }
         check_patches(self.editor.show(), &settings.input_routing)?;
@@ -1826,7 +1826,7 @@ impl Session {
         if settings.media_watch != self.settings.media_watch {
             self.watcher.set_mode(settings.media_watch);
         }
-        let reconnect = self.midi_error.is_some() || settings.midi_port != self.settings.midi_port;
+        let reconnect = self.midi_error.is_some() || settings.midi_in != self.settings.midi_in;
         let preview_changed = self.preview_error.is_some()
             || self.preview_output.as_ref().is_some_and(|o| o.lost().is_some())
             || (&settings.preview_device, settings.preview_channel)
@@ -2646,7 +2646,7 @@ impl Session {
     fn connect_midi(&mut self, notices: &mut Vec<Notice>) {
         self.midi = None;
         let previous = self.midi_error.take();
-        let Some(port) = self.settings.midi_port.clone() else { return };
+        let Some(port) = self.settings.midi_in.clone() else { return };
         let tx = self.midi_tx.clone();
         match MidiIn::connect(&port, move |message| {
             let _ = tx.send(Request::Midi(message.to_vec()));
@@ -4688,7 +4688,7 @@ pub(crate) mod tests {
         };
         let mut notices = Vec::new();
         let settings = LocalSettings {
-            midi_port: Some("no such port".into()),
+            midi_in: Some("no such port".into()),
             osc_listen: Some(port),
             ..session.settings.clone()
         };
@@ -4839,10 +4839,10 @@ pub(crate) mod tests {
         let mut session = open_session(&dir, &writer);
         let stored = || {
             writer.flush_all();
-            LocalSettings::load_general(&dir.join("settings.json")).unwrap().preview_level
+            LocalSettings::load_general(&dir.join("settings.json")).unwrap().preview_level_db
         };
         let at = |level: f64, session: &Session| LocalSettings {
-            preview_level: level,
+            preview_level_db: level,
             ..session.settings.clone()
         };
         session.set_settings(at(-6.0, &session), &mut Vec::new()).unwrap();
@@ -4850,7 +4850,7 @@ pub(crate) mod tests {
         session.hear_preview_level(Some(-20.0));
         // Something else is stored meanwhile.
         session.set_audio_dir(Some(dir.clone()));
-        assert_eq!((stored(), session.settings.preview_level), (-6.0, -6.0));
+        assert_eq!((stored(), session.settings.preview_level_db), (-6.0, -6.0));
         for db in [12.5, -121.0, f64::NAN] {
             let refused = AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB };
             assert_eq!(session.set_settings(at(db, &session), &mut Vec::new()), Err(refused.into()));
@@ -4920,7 +4920,7 @@ pub(crate) mod tests {
             assert_eq!(session.runner.settings().output_routing, session.settings.output_routing);
             Ok::<_, Error>(notices)
         };
-        let route = |channel, db| Route { side: BusSide::Left, channel, db };
+        let route = |channel, db| Route { side: BusSide::Left, channel, level_db: db };
         let main = |routes: Vec<Route>| {
             move |settings: &mut LocalSettings| {
                 settings.output_routing.insert(Bus::MAIN.into(), routes.clone());

@@ -114,7 +114,7 @@ fn sends_bus_levels_and_crosspoints_add_up() {
     let cue = on_busses("1", &[send("main", 0.0), send("foyer", -6.0), send("side", SILENCE_DB)]);
     let show = show_of(vec![cue], &[("main", -3.0), ("foyer", 2.0), ("side", 0.0)]);
     let mut settings = on_pairs(&[("side", 5)]);
-    let crosspoint = |side, channel, db| Route { side, channel, db };
+    let crosspoint = |side, channel, db| Route { side, channel, level_db: db };
     settings.output_routing.insert(
         "foyer".into(),
         vec![

@@ -516,7 +516,7 @@ mod tests {
         draft.preview_channel = Some(5);
         assert!(!preview_overlaps(&draft, &view));
         // Crosspoints one by one: a silent one plays nowhere.
-        let route = |channel, db| Route { side: BusSide::Left, channel, db };
+        let route = |channel, db| Route { side: BusSide::Left, channel, level_db: db };
         draft.output_routing.insert("main".into(), vec![route(1, -6.0), route(6, jq_show::SILENCE_DB)]);
         assert!(setup.busses_fit(&draft, &view) && !preview_overlaps(&draft, &view));
         draft.output_routing.insert("main".into(), vec![route(1, 0.0), route(6, -6.0)]);

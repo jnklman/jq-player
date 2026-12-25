@@ -253,7 +253,7 @@ pub fn midi_tab(
         .read(cx)
         .show
         .as_ref()
-        .map(|show| (show.view.midi.clone(), show.view.settings.midi_port.clone()))
+        .map(|show| (show.view.midi.clone(), show.view.settings.midi_in.clone()))
     else {
         return;
     };
@@ -305,19 +305,17 @@ pub fn midi_tab(
 
     panel.group(Some(t!("midi_tab.input")));
     panel.row(t!("midi_tab.port"), t!("midi_tab.input_keywords"), || {
-        let choices =
-            port_choices(&this.fields.ports.inputs, t!("midi_tab.no_midi"), draft.midi_port.as_ref());
+        let choices = port_choices(&this.fields.ports.inputs, t!("midi_tab.no_midi"), draft.midi_in.as_ref());
         let select = draft_select(
             "settings-midi-input",
             choices,
-            &draft.midi_port.clone().unwrap_or_default(),
+            &draft.midi_in.clone().unwrap_or_default(),
             false,
             t!("midi_tab.input_label"),
-            |this, port, _| this.draft.midi_port = Some(port).filter(|port| !port.is_empty()),
+            |this, port, _| this.draft.midi_in = Some(port).filter(|port| !port.is_empty()),
             cx,
         );
-        let note =
-            (draft.midi_port != applied).then(|| hint(t!("midi_tab.opens_on_apply")).into_any_element());
+        let note = (draft.midi_in != applied).then(|| hint(t!("midi_tab.opens_on_apply")).into_any_element());
         with_hints(select, note)
     });
     panel.row(t!("midi_tab.msc_id"), "MIDI Show Control".into(), || {

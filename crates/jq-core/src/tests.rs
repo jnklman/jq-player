@@ -1882,7 +1882,7 @@ fn the_preview_level_moves_only_the_preview() {
     let id = cue.id;
     let mut rig = Rig::new(vec![cue]);
     let mut settings = rig.runner.settings().clone();
-    (settings.preview_device, settings.preview_level) = (Some("Kopfhörer".into()), -6.0);
+    (settings.preview_device, settings.preview_level_db) = (Some("Kopfhörer".into()), -6.0);
     rig.runner.set_settings(settings.clone());
     let (ctl, mut headphones) = engine(EngineConfig { report_rate_hz: 100, ..EngineConfig::new(RATE, 2) });
     rig.runner.set_preview_engine(Some(ctl));
@@ -1901,7 +1901,7 @@ fn the_preview_level_moves_only_the_preview() {
     let at = |db: f32| show * jq_engine::db_to_gain(db);
     assert!((out[0] - at(-6.0)).abs() < 1e-5, "{} from the first sample", out[0]);
     for (level, heard) in [(3.0, at(3.0)), (jq_show::SILENCE_DB, 0.0)] {
-        settings.preview_level = level;
+        settings.preview_level_db = level;
         rig.runner.set_settings(settings.clone());
         // Past the smoothing.
         headphones.process(&mut vec![0.0; 100 * 2]);
@@ -1918,7 +1918,7 @@ fn the_preview_level_moves_only_the_preview() {
     };
     let tried = heard(&mut rig, Some(-12.0));
     assert!((tried - at(-12.0)).abs() < 1e-5, "{tried}");
-    assert_eq!(rig.runner.settings().preview_level, jq_show::SILENCE_DB);
+    assert_eq!(rig.runner.settings().preview_level_db, jq_show::SILENCE_DB);
     assert_eq!(heard(&mut rig, None), 0.0);
     assert_eq!(rig.render(10)[0], show);
 }
@@ -5375,8 +5375,12 @@ fn step_actions_move_level_pan_and_rate_by_the_settings() {
     let target = sound("1", "len10000.wav");
     let id = target.id;
     let mut rig = Rig::new(vec![target]);
-    let settings =
-        LocalSettings { volume_step: 3.0, pan_step: 0.25, rate_step: 5.0, ..rig.runner.settings().clone() };
+    let settings = LocalSettings {
+        volume_step_db: 3.0,
+        pan_step: 0.25,
+        rate_step: 5.0,
+        ..rig.runner.settings().clone()
+    };
     rig.runner.set_settings(settings);
     rig.act(Action::Go);
     rig.run(20);
@@ -5403,7 +5407,7 @@ fn volume_steps_count_from_the_minimum_level() {
     let target = sound("1", "len10000.wav");
     let id = target.id;
     let mut rig = Rig::new(vec![target]);
-    rig.runner.set_settings(LocalSettings { volume_step: 3.0, ..rig.runner.settings().clone() });
+    rig.runner.set_settings(LocalSettings { volume_step_db: 3.0, ..rig.runner.settings().clone() });
     rig.act(Action::Go);
     rig.run(20);
     let volume = |rig: &mut Rig, db: f64, relative: bool| {
@@ -6571,7 +6575,7 @@ fn stopping_a_volume_cue_holds_the_level() {
     assert_eq!(rig.active(), ["1"]);
     assert!((level_of(&rig, "1") - held).abs() < 0.01);
     // A step counts from the level held.
-    let step = rig.runner.settings().volume_step;
+    let step = rig.runner.settings().volume_step_db;
     rig.act(Action::VolumeUp(id_of(&rig, "1")));
     rig.run(100);
     assert!((level_of(&rig, "1") - held - step as f32).abs() < 0.05, "{}", level_of(&rig, "1"));

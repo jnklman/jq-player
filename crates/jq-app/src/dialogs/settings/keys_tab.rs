@@ -99,7 +99,7 @@ impl Step {
             Self::Back => settings.jump_back,
             Self::Forward => settings.jump_forward,
             Self::End => settings.jump_end,
-            Self::Volume => settings.volume_step,
+            Self::Volume => settings.volume_step_db,
             Self::Pan => (settings.pan_step * 100.0).round(),
             Self::Rate => settings.rate_step,
         }
@@ -110,7 +110,7 @@ impl Step {
             Self::Back => settings.jump_back = value,
             Self::Forward => settings.jump_forward = value,
             Self::End => settings.jump_end = value,
-            Self::Volume => settings.volume_step = value,
+            Self::Volume => settings.volume_step_db = value,
             Self::Pan => settings.pan_step = value / 100.0,
             Self::Rate => settings.rate_step = value,
         }
@@ -258,18 +258,18 @@ impl SettingsDialog {
         let Some(mut applied) = store.read(cx).show.as_ref().map(|show| show.view.settings.clone()) else {
             return;
         };
-        let port = self.draft.midi_port.clone();
-        if !on || port == applied.midi_port {
+        let port = self.draft.midi_in.clone();
+        if !on || port == applied.midi_in {
             store.read(cx).send(|reply| Request::MidiLearn(target, reply), cx);
             return;
         }
-        applied.midi_port = port.clone();
+        applied.midi_in = port.clone();
         let answer = store.read(cx).request(|reply| Request::SetSettings(Box::new(applied), reply), cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let dialog = this.clone();
             let opened = move |store: &mut Store, cx: &mut Context<Store>| {
-                if dialog.update(cx, |dialog, _| dialog.initial.midi_port = port.clone()).is_err() {
+                if dialog.update(cx, |dialog, _| dialog.initial.midi_in = port.clone()).is_err() {
                     // Closed meanwhile: nothing would end the learning.
                     return;
                 }
@@ -518,7 +518,7 @@ pub fn keys_tab(
                     keys,
                     midi: if action.keys_only() { None } else { Some(midi) },
                     learning: learning == Some(LearnTarget::Action { action }),
-                    can_learn: draft.midi_port.is_some(),
+                    can_learn: draft.midi_in.is_some(),
                     changed: keys_changed(&draft.keys, &defaults, action),
                     message,
                 };

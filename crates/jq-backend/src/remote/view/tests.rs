@@ -79,7 +79,7 @@ fn full_view() -> ShowView {
         host: Some("secret host".into()),
         device: Some("secret interface".into()),
         preview_device: Some("secret headphones".into()),
-        midi_port: Some("secret in".into()),
+        midi_in: Some("secret in".into()),
         midi_out: Some("secret out".into()),
         last_show: Some("/secret/show.jqshow".into()),
         audio_dir: Some("/secret".into()),

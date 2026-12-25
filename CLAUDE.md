@@ -185,7 +185,7 @@
   show, never in the show file (a bus without an entry plays on 1/2, one with an empty list nowhere). Over it lie the
   levels of the device's channels and of the whole matrix (`LocalSettings.output_levels`, kept the same way), which
   `Slots` works into the crosspoints' gains (`OutputLevels::heard`), so the engine knows nothing of them; previews don't
-  get them. The preview output's level (`LocalSettings.preview_level`, per computer like its device) is the trim of the
+  get them. The preview output's level (`LocalSettings.preview_level_db`, per computer like its device) is the trim of the
   preview's voice; remote devices' own previews don't get it. All of these are ordinary parts of the settings dialog's
   draft, as are the crosspoints, stored only by "Apply"; what the draft has different is heard at once in place of the
   settings' (`SettingsDialog::hear` → `Request::HearMatrix`, `HearPreviewLevel`; in the `Runner`, never saved) until the

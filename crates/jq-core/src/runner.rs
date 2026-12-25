@@ -2269,7 +2269,7 @@ impl Runner {
         let reroute = settings.output_routing != self.settings.output_routing
             || settings.output_levels != self.settings.output_levels;
         let repatch = settings.input_routing != self.settings.input_routing;
-        let preview_moved = settings.preview_level != self.settings.preview_level;
+        let preview_moved = settings.preview_level_db != self.settings.preview_level_db;
         self.settings = settings;
         if preview_moved {
             self.trim_preview();
@@ -2328,7 +2328,7 @@ impl Runner {
 
     /// The level previews are heard at, linear.
     fn preview_gain(&self) -> f32 {
-        let db = self.preview_level.unwrap_or(self.settings.preview_level);
+        let db = self.preview_level.unwrap_or(self.settings.preview_level_db);
         if db <= SILENCE_DB { 0.0 } else { db_to_gain(db.min(crate::Route::MAX_DB) as f32) }
     }
 
@@ -2628,7 +2628,7 @@ impl Runner {
                 }
             }
             Action::VolumeUp(cue) | Action::VolumeDown(cue) => {
-                let step = self.settings.volume_step.abs();
+                let step = self.settings.volume_step_db.abs();
                 let db = if matches!(action, Action::VolumeUp(_)) { step } else { -step };
                 self.control(Control::Volume { cue, db, fade: 0.0, relative: true }, now);
             }

@@ -50,6 +50,8 @@ different in the app, not how the code changed). The Release workflow turns
   "Fade out (own fade-out time)" still uses that.
 - The settings are no longer kept for other versions of jQ Player: after an older or newer version has saved them, what
   this one cannot read is back at its default. That goes for the exclusive mode offered for new shows too.
+- **Choose your MIDI input again** (Settings › "MIDI"): it is not taken over from older versions. The step of the volume keys
+  and the level of the signal that keeps the audio output awake are back at their defaults as well.
 - The cue list's context menu is tidied up: copy, cut, paste, duplicate and delete are a row of buttons at its top, and
   below it shows only what the selected cues can do. Replacing or swapping with the clipboard is in the toolbar.
 - "Duplicate linked" is in the cue list's context menu for every cue that can be linked.

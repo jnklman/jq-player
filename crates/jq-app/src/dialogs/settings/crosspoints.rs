@@ -87,7 +87,7 @@ impl Columns {
 /// engine.
 fn heard(routes: &[Route]) -> BTreeMap<(bool, usize), f64> {
     let mut heard: BTreeMap<_, _> =
-        routes.iter().map(|route| ((route.side == BusSide::Right, route.channel), route.db)).collect();
+        routes.iter().map(|route| ((route.side == BusSide::Right, route.channel), route.level_db)).collect();
     heard.retain(|_, db| *db > SILENCE_DB);
     heard
 }
@@ -96,7 +96,7 @@ fn heard(routes: &[Route]) -> BTreeMap<(bool, usize), f64> {
 pub fn level(draft: &LocalSettings, bus: &str, side: BusSide, channel: usize) -> Option<f64> {
     let routes = draft.routes(bus).iter().rev();
     let route = routes.into_iter().find(|route| route.side == side && route.channel == channel)?;
-    (!route.is_silent()).then_some(route.db)
+    (!route.is_silent()).then_some(route.level_db)
 }
 
 /// Sets a crosspoint to `level` (dB), or off.
@@ -117,7 +117,7 @@ pub fn set_level(
     let routes = points.into_iter().map(|((right, channel), db)| Route {
         side: if right { BusSide::Right } else { BusSide::Left },
         channel,
-        db,
+        level_db: db,
     });
     draft.output_routing.insert(bus.to_owned(), routes.collect());
     keep_if_same(draft, initial, bus);
@@ -131,7 +131,7 @@ pub fn set_pair(draft: &mut LocalSettings, initial: &LocalSettings, bus: &str, f
 
 /// Lays both sides of a bus onto one channel, and nowhere else.
 pub fn set_mono(draft: &mut LocalSettings, initial: &LocalSettings, bus: &str, channel: usize) {
-    let routes = SIDES.map(|side| Route { side, channel, db: MONO_DB });
+    let routes = SIDES.map(|side| Route { side, channel, level_db: MONO_DB });
     draft.output_routing.insert(bus.to_owned(), routes.to_vec());
     keep_if_same(draft, initial, bus);
 }
@@ -146,7 +146,7 @@ pub fn clear(draft: &mut LocalSettings, initial: &LocalSettings, bus: &str) {
 pub fn mono_of(draft: &LocalSettings, bus: &str) -> Option<usize> {
     let points = heard(draft.routes(bus));
     let (&(_, channel), _) = points.first_key_value()?;
-    let mono = SIDES.map(|side| Route { side, channel, db: MONO_DB });
+    let mono = SIDES.map(|side| Route { side, channel, level_db: MONO_DB });
     (points == heard(&mono)).then_some(channel)
 }
 
@@ -168,7 +168,7 @@ mod tests {
     use super::*;
 
     fn route(side: BusSide, channel: usize, db: f64) -> Route {
-        Route { side, channel, db }
+        Route { side, channel, level_db: db }
     }
 
     #[test]

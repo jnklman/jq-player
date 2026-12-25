@@ -240,12 +240,14 @@ fn the_preview_level_is_tried_until_applied(cx: &mut TestAppContext) {
     assert_eq!(moved(cx, -7.52, false), [Some(-7.5)]);
     assert_eq!(moved(cx, -8.0, true), [Some(-8.0)]);
     let draft = |cx: &mut TestAppContext| {
-        window.update(cx, |dialog, _, cx| (dialog.draft.preview_level, dialog.draft_state(cx).dirty)).unwrap()
+        window
+            .update(cx, |dialog, _, cx| (dialog.draft.preview_level_db, dialog.draft_state(cx).dirty))
+            .unwrap()
     };
     assert_eq!(draft(cx), (-8.0, true));
     window.update(cx, |dialog, window, cx| dialog.apply(window, cx)).unwrap();
     // (Taken out unanswered: its reply goes, so nothing waits for it.)
-    let set: Vec<f64> = sent(&rx).iter().map(|settings| settings.preview_level).collect();
+    let set: Vec<f64> = sent(&rx).iter().map(|settings| settings.preview_level_db).collect();
     assert_eq!(set, [-8.0]);
     window.update(cx, |_, window, _| window.remove_window()).unwrap();
     assert_eq!(heard(), [None]);
@@ -444,10 +446,10 @@ fn learns_and_removes_midi_controls(cx: &mut TestAppContext) {
         .update(cx, |dialog, _, cx| {
             dialog.store.update(cx, |store, _| {
                 if let Some(show) = store.show.as_mut() {
-                    show.view.settings.midi_port = Some("Pad".into());
+                    show.view.settings.midi_in = Some("Pad".into());
                 }
             });
-            dialog.draft.midi_port = Some("Pad".into());
+            dialog.draft.midi_in = Some("Pad".into());
             cx.notify();
         })
         .unwrap();
