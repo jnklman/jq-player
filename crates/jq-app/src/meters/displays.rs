@@ -127,7 +127,12 @@ impl EffectDisplays {
                 all.push(of.clone());
             }
         }
+        let known = self.readings.len();
         self.readings.retain(|of, _| all.contains(of));
+        if self.readings.len() < known {
+            // What still draws them, in a window just hidden, must not keep them.
+            cx.notify();
+        }
         self.told.clone_from(&all);
         let _ = store.read(cx).backend().send(Request::WatchEffects(all));
     }
@@ -165,7 +170,8 @@ impl Watching {
 }
 
 /// Called whenever a view that draws displays is drawn: it looks at `of` until it is no longer drawn (noticed with the
-/// window's next frame but one, of which there are many while anything plays) or says otherwise; not while its window cannot be seen.
+/// window's next frame but one, of which there are many while anything plays) or says otherwise; not while its window
+/// cannot be seen.
 pub fn watch_displays(of: Vec<MeterOf>, store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     let store = store.clone();
     let watching =
