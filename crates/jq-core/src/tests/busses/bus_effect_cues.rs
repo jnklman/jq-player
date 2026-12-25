@@ -267,3 +267,23 @@ fn a_reopened_device_goes_on_with_the_values() {
         no_trouble(&mut third);
     }
 }
+
+#[test]
+fn effects_are_moved_without_a_cue_and_reset_with_the_bus() {
+    let mut rig = playing(0.0, vec![]);
+    let effect = EffectRef::first(EffectType::Eq);
+    let moved = |to, fade| Control::BusEffect { bus: "foyer".into(), effect, to, fade };
+    let gain = |to, relative| EffectTo::Value { value: GAIN, to, relative };
+    control(&mut rig, moved(gain(-4.0, false), 0.0));
+    control(&mut rig, moved(gain(-2.0, true), 0.0));
+    about(db(&mut rig, 200), -6.0);
+    assert_eq!(value(&rig), Some(-6.0));
+    control(&mut rig, moved(EffectTo::On(None), 0.0));
+    about(db(&mut rig, 200), 0.0);
+    control(&mut rig, moved(EffectTo::On(Some(true)), 0.0));
+    about(db(&mut rig, 200), -6.0);
+    reset(&mut rig, Some("foyer"));
+    about(db(&mut rig, 200), 0.0);
+    assert!(!state(&rig).differs);
+    no_trouble(&mut rig);
+}

@@ -11,11 +11,14 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use jq_i18n::Detail;
-use jq_show::{BoardPage, Cell, Cue, CueId, OscArg, OscMessage, PositionTo, Show, StopwatchAction};
+use jq_show::{
+    BoardPage, Cell, Cue, CueId, EffectRef, OscArg, OscMessage, PositionTo, Show, StopwatchAction,
+};
 use rosc::{OscPacket, OscType};
 
 use crate::busses::bus_named;
-use crate::runner::{Action, Control, press_of, stopwatch_named};
+use crate::effects::typed::{self, EffectPart};
+use crate::runner::{Action, Control, EffectTo, press_of, stopwatch_named};
 use crate::settings::LocalSettings;
 
 /// How often the listener checks whether it should stop.
@@ -594,9 +597,10 @@ fn is_like(pattern: &[Like], text: &str) -> bool {
 /// `togglePause`, `pause/toggle`), `restart`, `exitloop`, `nextitem`, `jumpend`, `keep`, `cancelfollow`, `preview`,
 /// `loadAt secs`, `startAt secs`, `position secs`, `mark n`, `reset [secs]`, `volume dB [secs]`, `pan -1…1 [secs]`,
 /// `rate percent [secs]`, `transpose semitones [secs]` (also `pitch`), `armed 0|1`, `armed/toggle`, `flag 0|1`,
-/// `flag "note"` (also `flagged`), `flag/toggle`, and QLab's `level` (see [`main_level`]).
+/// `flag "note"` (also `flagged`), `flag/toggle`, its effects (see `on_effect`), and QLab's `level` (see
+/// [`main_level`]).
 ///
-/// Volume, pan, rate, transpose and position also take steps: `…/+ step` (also `…/relative step`), `…/- step`, and
+/// Volume, pan, rate, transpose, position and the values of effects also take steps: `…/+ step` (also `…/relative step`), `…/- step`, and
 /// `…/+/{step}` for a button, whose release is ignored. QLab's `/live` at the end is skipped: every change is live.
 pub(crate) fn on_cue(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Incoming> {
     let verb = match verb {
@@ -659,6 +663,9 @@ fn with_value(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Control> {
         ["reset"] => return Some(Control::Reset { cue, fade: value.unwrap_or(0.0).max(0.0) }),
         _ => {}
     }
+    if let Some((effect, to, fade)) = on_effect(verb, args) {
+        return Some(Control::CueEffect { cue, effect, to, fade });
+    }
     let (property, how, args) = match verb {
         ["level" | "sliderlevel", ..] => {
             let (how, args) = main_level(verb, args)?;
@@ -675,6 +682,25 @@ fn with_value(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Control> {
         "transpose" | "pitch" => Control::Rate { cue, rate: None, transpose: Some(value), relative, fade },
         "position" if relative => Control::Position { cue, to: PositionTo::Relative { secs: value } },
         "position" => Control::Position { cue, to: PositionTo::Absolute { secs: value } },
+        _ => return None,
+    })
+}
+
+/// What an address does to an effect, given from the effect's kind on: `reverb 0|1 [secs]`, `reverb/toggle` and its
+/// values, `reverb/mix percent [secs]`, `eq/band/2/gain dB [secs]`, the second reverb as `reverb/2/…`. Mix and feedback
+/// are in percent, times in seconds.
+fn on_effect(verb: &[&str], args: &[OscType]) -> Option<(EffectRef, EffectTo, f64)> {
+    let (effect, part, how) = typed::addressed(verb)?;
+    Some(match (part, how) {
+        (EffectPart::Whole, []) => {
+            let fade = number(args.get(1)).unwrap_or(0.0).max(0.0);
+            (effect, EffectTo::On(Some(flag(args.first())?)), fade)
+        }
+        (EffectPart::Whole, ["toggle"]) if !is_release(args) => (effect, EffectTo::On(None), 0.0),
+        (EffectPart::Value(value), how) => {
+            let (to, relative, fade) = value_or_step(false, how, args)?;
+            (effect, EffectTo::Value { value, to: to * part.scale(), relative }, fade)
+        }
         _ => return None,
     })
 }
@@ -698,7 +724,8 @@ fn value_or_step(level: bool, how: &[&str], args: &[OscType]) -> Option<(f64, bo
 }
 
 /// What an address `/bus/{name}/…` does to the live fader of the bus called `name`; `verb` is the rest of it in lower
-/// case: `volume dB [secs]`, `mute 0|1`, `mute/toggle` and `reset` (back to the saved level, unmuted). The volume takes steps as
+/// case: `volume dB [secs]`, `mute 0|1`, `mute/toggle`, its effects (see `on_effect`) and `reset` (back to
+/// the saved level and effects, unmuted). The volume takes steps as
 /// a cue's does ([`on_cue`]). Never changes the show.
 fn on_bus(show: &Show, name: &str, verb: &[&str], args: &[OscType]) -> Option<Control> {
     let bus = bus_named(show, name)?.id.clone();
@@ -710,7 +737,10 @@ fn on_bus(show: &Show, name: &str, verb: &[&str], args: &[OscType]) -> Option<Co
         ["mute"] => Control::BusMute { bus, muted: Some(flag(args.first())?) },
         ["mute", "toggle"] if !is_release(args) => Control::BusMute { bus, muted: None },
         ["reset"] if !is_release(args) => Control::BusReset { bus: Some(bus) },
-        _ => return None,
+        verb => {
+            let (effect, to, fade) = on_effect(verb, args)?;
+            Control::BusEffect { bus, effect, to, fade }
+        }
     })
 }
 
@@ -951,7 +981,7 @@ impl Drop for OscListener {
 mod tests {
     use std::sync::mpsc;
 
-    use jq_show::{BoardPage, Cue, CueKind, NetDevice, Stopwatch, WaitCue};
+    use jq_show::{BoardPage, Cue, CueKind, EffectType, EffectValue, NetDevice, Stopwatch, WaitCue};
 
     use super::*;
 
@@ -1734,6 +1764,43 @@ mod tests {
 
     /// Every address of a bus with right, wrong and missing arguments.
     #[test]
+    fn maps_the_addresses_of_effects() {
+        let show = show_with(&["1"]);
+        let cue = show.cues[0].id;
+        let (f, i) = (OscType::Float, OscType::Int);
+        let of = |kind, number, to, fade| {
+            Some(Control::CueEffect { cue, effect: EffectRef { kind, number }, to, fade })
+        };
+        let value = |value, to, relative| EffectTo::Value { value, to, relative };
+        use EffectType::*;
+        let gain = |band, to| value(EffectValue::BandGain { band }, to, false);
+        let cases = [
+            ("eq", vec![i(0)], of(Eq, 1, EffectTo::On(Some(false)), 0.0)),
+            ("EQ", vec![OscType::Bool(true), f(2.5)], of(Eq, 1, EffectTo::On(Some(true)), 2.5)),
+            ("eq", vec![], None),
+            ("eq/toggle", vec![], of(Eq, 1, EffectTo::On(None), 0.0)),
+            ("eq/2/toggle", vec![i(1)], of(Eq, 2, EffectTo::On(None), 0.0)),
+            ("eq/toggle", vec![i(0)], None),
+            ("eq/band/3/gain", vec![i(-6)], of(Eq, 1, gain(3, -6.0), 0.0)),
+            ("eq/2/band/1/gain/live", vec![i(-6), i(4)], of(Eq, 2, gain(1, -6.0), 4.0)),
+            ("eq/band/9/gain", vec![i(-6)], None),
+            ("eq/band/1/shape", vec![i(1)], None),
+            ("eq/gain", vec![i(-6)], None),
+            ("reverb/mix", vec![i(40)], of(Reverb, 1, value(EffectValue::Mix, 0.4, false), 0.0)),
+            ("reverb/decay/+", vec![f(0.5)], of(Reverb, 1, value(EffectValue::Decay, 0.5, true), 0.0)),
+            ("reverb/preDelay", vec![f(0.0)], of(Reverb, 1, value(EffectValue::PreDelay, 0.0, false), 0.0)),
+            ("reverb/ratio", vec![f(2.0)], None),
+            ("reverb/mix", vec![], None),
+            ("limiter/ceiling/-", vec![i(3)], of(Limiter, 1, value(EffectValue::Ceiling, -3.0, true), 0.0)),
+            ("delay/ping-pong", vec![i(1)], None),
+        ];
+        for (verb, args, does) in cases {
+            let address = format!("/cue/1/{verb}");
+            assert_eq!(incoming(&show, &address, &args), does.map(Incoming::Control), "{address} {args:?}");
+        }
+    }
+
+    #[test]
     fn maps_the_addresses_of_busses() {
         let mut show = show_with(&["1"]);
         show.busses.push(jq_show::Bus::new("b2", "Große Bühne"));
@@ -1743,6 +1810,10 @@ mod tests {
         let level = |db, fade, relative| Some(Control::BusLevel { bus: bus(), db, fade, relative });
         let mute = |muted| Some(Control::BusMute { bus: bus(), muted });
         let reset = || Some(Control::BusReset { bus: Some(bus()) });
+        let reverb = EffectRef { kind: EffectType::Reverb, number: 2 };
+        let moved = |to, fade| Some(Control::BusEffect { bus: bus(), effect: reverb, to, fade });
+        let effect = |on| moved(EffectTo::On(on), 0.0);
+        let mix = |to, fade, relative| moved(EffectTo::Value { value: EffectValue::Mix, to, relative }, fade);
         let cases = [
             ("volume", vec![f(-6.0)], level(-6.0, 0.0, false)),
             ("volume", vec![i(0), f(2.5)], level(0.0, 2.5, false)),
@@ -1777,6 +1848,10 @@ mod tests {
             ("reset/all", vec![], None),
             ("pan", vec![i(0)], None),
             ("", vec![i(1)], None),
+            ("reverb/2/mix", vec![i(40), i(3)], mix(0.4, 3.0, false)),
+            ("reverb/2/mix/+/10", vec![i(1)], mix(0.1, 0.0, true)),
+            ("reverb/2/toggle", vec![], effect(None)),
+            ("reverb/2", vec![i(0)], effect(Some(false))),
         ];
         for (verb, args, does) in cases {
             for name in ["große bühne", "GROSSE BÜHNE", "b2"] {

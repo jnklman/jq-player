@@ -30,6 +30,9 @@ different in the app, not how the code changed). The Release workflow turns
   all". The lists fold away. Previews play without the effects of busses.
 - Effect cues fade effects of running cues, or of a bus, to other values and blend them in or out, over a time and with a
   curve: the rain moves behind a window, the hall grows larger. They change nothing that is saved.
+- OSC addresses for effects: `/cue/{no}/reverb 0`, `/cue/{no}/reverb/mix 40 3`, `/bus/{name}/eq/toggle` and so on switch
+  effects of running cues and of busses and move their values, only as they play now. In show mode the effects of a bus
+  can only be switched.
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking
   like a sound cue, until they are stopped or for a set time. The inspector shows the input's state and level, and a
   running cue whose input has no signal says so in red. Until it is stopped it is tinted purple with a full bar, like a

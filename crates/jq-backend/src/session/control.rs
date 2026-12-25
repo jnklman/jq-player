@@ -6,7 +6,7 @@ use std::time::Instant;
 use jq_core::error::{AppError, Error};
 use jq_core::keys::ControlAction;
 use jq_core::osc::{self, FlagTo, OscListener, SenderRange, UdpOut};
-use jq_core::{Notice, Runner, midi};
+use jq_core::{Control, EffectTo, Notice, Runner, midi};
 use jq_i18n::Detail;
 use jq_midi::MidiIn;
 use jq_show::{ButtonAction, ButtonContent, ButtonId, ButtonLink, CueId, PageId};
@@ -198,12 +198,18 @@ impl Session {
         }
     }
 
-    /// Does what OSC messages or a command ask for. Whether the show changed; an error if arming was refused.
+    /// Does what OSC messages or a command ask for. Whether the show changed; an error if arming, or what is only for edit
+    /// mode, was refused.
     pub(super) fn run_incoming(
         &mut self,
         incoming: Vec<osc::Incoming>,
         notices: &mut Vec<Notice>,
     ) -> Result<bool, Error> {
+        let for_editing =
+            |one: &osc::Incoming| matches!(one, osc::Incoming::Control(control) if control.is_for_editing());
+        if self.settings.show_mode && incoming.iter().any(for_editing) {
+            return Err(AppError::ShowModeLocked.into());
+        }
         let mut changed = false;
         let mut armed = Vec::new();
         // Toggling makes several cues alike: armed, unless all are. A scene marker is never disarmed.
@@ -220,6 +226,14 @@ impl Session {
             }
             _ => true,
         });
+        // And effects: off if they are all on.
+        let switched = incoming.iter().filter_map(|one| match one {
+            osc::Incoming::Control(Control::CueEffect { cue, effect, to: EffectTo::On(None), .. }) => {
+                Some((*cue, *effect))
+            }
+            _ => None,
+        });
+        let effects_on = !self.runner.effects_are_on(&switched.collect::<Vec<_>>());
         let mut actions = Vec::new();
         for incoming in incoming {
             let now = Instant::now();
@@ -229,6 +243,10 @@ impl Session {
                 osc::Incoming::Press(_, cue) => self.act(jq_core::Action::StartCue(cue), now),
                 // Done by [`Self::osc_message`], which knows what was pressed.
                 osc::Incoming::LetGo(_) => {}
+                osc::Incoming::Control(Control::CueEffect { cue, effect, to: EffectTo::On(None), fade }) => {
+                    let to = EffectTo::On(Some(effects_on));
+                    self.control(Control::CueEffect { cue, effect, to, fade }, now);
+                }
                 osc::Incoming::Control(control) => self.control(control, now),
                 // Asked of the UI before ([`Self::osc_message`]).
                 osc::Incoming::OnSelected => {}

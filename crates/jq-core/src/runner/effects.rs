@@ -6,8 +6,9 @@
 use std::time::{Duration, Instant};
 
 use jq_engine::{Curve, EffectPart, EffectTarget, Held, PARAM_SMOOTHING, VoiceId, gain_to_db};
-use jq_show::{CueId, Effect, EffectCue, EffectFade, Show, ValueFade};
+use jq_show::{CueId, Effect, EffectCue, EffectFade, EffectRef, Show, ValueFade};
 
+use super::action::EffectTo;
 use super::active::{Active, ChainMove, ChainOf, FadeLeft, Way, find_voice};
 use super::ducks::ROOM_KEPT;
 use super::preview::Preview;
@@ -15,7 +16,7 @@ use super::state::TailState;
 use super::targets::Hit;
 use super::{Runner, engine_shape, secs};
 use crate::ducks::Way as DuckWay;
-use crate::effects::live::{self, Fade, Part};
+use crate::effects::live::{self, Fade, LiveEffects, Part};
 use crate::effects::{self, Budget};
 use crate::meters::MeterOf;
 use crate::notice::{CueName, Notice};
@@ -267,6 +268,59 @@ impl Runner {
         Fade { id: self.last_effect_move, time: duration.max(PARAM_SMOOTHING), curve }
     }
 
+    /// Whether the effects named, each of a cue and what is inside it, are all on, as far as they run: toggling them
+    /// together switches them off then.
+    pub fn effects_are_on(&self, named: &[(CueId, EffectRef)]) -> bool {
+        named.iter().all(|&(cue, effect)| self.is_effect_on(&self.cue_hit(cue), effect))
+    }
+
+    fn is_effect_on(&self, hit: &Hit, effect: EffectRef) -> bool {
+        let voices = self.active.iter().chain(&self.tails);
+        let mut voices = voices.filter(|a| !a.is_cut_off() && hit.hits(a.cue, &a.busses));
+        voices.all(|a| {
+            effect.find(&a.chain).is_none_or(|own| !a.live_effects.is_off(own.id).unwrap_or(own.off))
+        })
+    }
+
+    /// Moves what [`Control::CueEffect`] names, over `duration`.
+    pub(super) fn move_effects(&mut self, hit: &Hit, effect: EffectRef, to: EffectTo, duration: Duration) {
+        let to = match to {
+            EffectTo::On(None) => EffectTo::On(Some(!self.is_effect_on(hit, effect))),
+            to => to,
+        };
+        let now = self.clock();
+        for a in self.active.iter_mut().chain(&mut self.tails) {
+            if a.is_cut_off() || !hit.hits(a.cue, &a.busses) {
+                continue;
+            }
+            let Some(own) = effect.find(&a.chain) else { continue };
+            let Some((part, to)) = goal(own, &a.live_effects, to) else { continue };
+            if part == Part::On && to > 0.5 {
+                a.dry.retain(|id| *id != effects::id_of(own.id));
+            }
+            let duration = if a.paused_at.is_some() { Duration::ZERO } else { duration };
+            a.live_effects.start(own, part, to, by_hand(duration), now);
+        }
+        self.sync_effects();
+    }
+
+    /// The same for [`Control::BusEffect`]; [`Runner::flush_busses`] tells the engine.
+    pub(super) fn move_bus_effect(
+        &mut self,
+        bus: &str,
+        effect: EffectRef,
+        to: EffectTo,
+        duration: Duration,
+        now: Instant,
+    ) {
+        let Some(saved) = self.show.bus(bus) else { return };
+        let Some(own) = effect.find(&saved.effects) else { return };
+        let live = self.faders.effects_mut(bus);
+        if let Some((part, to)) = goal(own, live, to) {
+            live.start(own, part, to, by_hand(duration), now);
+        }
+    }
+
     /// Brings the effects of a voice back to its cue's own, for a reset cue; whether anything lay over them.
     pub(super) fn reset_effects(&mut self, voices: &[VoiceId], duration: Duration) -> Vec<ChainMove> {
         self.last_effect_move += 1;
@@ -450,6 +504,26 @@ impl Runner {
         }
         states
     }
+}
+
+/// The way of a value moved by a command or from outside, by no cue.
+fn by_hand(duration: Duration) -> Fade {
+    Fade { id: 0, time: duration.max(PARAM_SMOOTHING), curve: Curve::S }
+}
+
+/// What of `effect` goes where, if it has it; `live` lies over what is saved of it.
+fn goal(effect: &Effect, live: &LiveEffects, to: EffectTo) -> Option<(Part, f64)> {
+    Some(match to {
+        EffectTo::On(on) => {
+            let on = on.unwrap_or_else(|| live.is_off(effect.id).unwrap_or(effect.off));
+            (Part::On, f64::from(u8::from(on)))
+        }
+        EffectTo::Value { value, to, relative } => {
+            let from =
+                if relative { live.over(std::slice::from_ref(effect))[0].kind.value(value)? } else { 0.0 };
+            (Part::Value(value), value.clamp(from + to))
+        }
+    })
 }
 
 /// What an effect cue does in the chain `effects`: which effect goes where.

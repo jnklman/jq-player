@@ -5,6 +5,7 @@ use jq_engine::{Band, BandShape, EffectId, EffectParams, EffectSettings};
 use jq_show::{CueId, Effect, EffectKind, Show};
 
 pub(crate) mod live;
+pub(crate) mod typed;
 
 /// A chain as the engine plays it. The engine tells effects apart within one chain only, as the show does.
 pub(crate) fn params(effects: &[Effect]) -> Vec<EffectParams> {

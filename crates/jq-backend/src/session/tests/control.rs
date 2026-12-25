@@ -1,5 +1,7 @@
 //! OSC and MIDI coming in.
 
+use jq_show::{Effect, EffectKind, EffectType};
+
 use super::*;
 
 #[test]
@@ -293,6 +295,64 @@ fn osc_arms_and_disarms_cues() {
     session.settings.show_mode = true;
     assert!(!toggle(&mut session));
     assert_eq!(disarmed(&session), [false, false]);
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// In show mode the effects of a bus can be switched from outside, but keep their values; toggling makes several cues
+/// alike.
+#[test]
+fn osc_moves_effects_as_far_as_show_mode_lets_it() {
+    let dir = tempdir("osc-effects");
+    let (writer, _notices) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let limiter = || Effect::new(EffectKind::new(EffectType::Limiter, false));
+    let cue = |number: &str| {
+        let mut kind = CueKind::Live(LiveCue::new("in"));
+        *kind.effects_mut().unwrap() = vec![limiter()];
+        Cue { number: number.into(), ..Cue::new(kind) }
+    };
+    session.editor.change(|show| {
+        show.cues.extend([cue("A1"), cue("A2")]);
+        show.busses[0].effects = vec![limiter()];
+    });
+    session.show_changed();
+    let send = |session: &mut Session, line: &str| {
+        session.handle_osc(osc::decode_text(line.as_bytes()), &mut Vec::new(), &mut Vec::new())
+    };
+    let bus = |session: &Session| {
+        // (Once it is there.)
+        let effect =
+            session.runner.state(Instant::now() + Duration::from_secs(1)).busses[0].effects[0].clone();
+        (effect.off, effect.values.first().map(|value| value.now))
+    };
+    session.settings.show_mode = true;
+    let name = session.editor.show().busses[0].name.clone();
+    let on_bus = |rest: &str| format!("/bus/{}/limiter{rest}", name.replace(' ', "?"));
+    assert!(!send(&mut session, &on_bus("/ceiling -9")));
+    assert_eq!(bus(&session), (false, None), "its values are for edit mode");
+    send(&mut session, &on_bus("/toggle"));
+    assert_eq!(bus(&session), (true, None));
+    session.settings.show_mode = false;
+    let revision = session.editor.revision();
+    send(&mut session, &on_bus("/ceiling -9"));
+    assert_eq!(bus(&session), (true, Some(-9.0)));
+
+    for line in ["/cue/A*/start", "/cue/A2/limiter 0"] {
+        send(&mut session, line);
+    }
+    let off = |session: &Session| {
+        let active = session.runner.state(Instant::now()).active;
+        let off = |cue: &jq_core::ActiveState| cue.effects.iter().any(|effect| effect.off);
+        active.iter().map(off).collect::<Vec<_>>()
+    };
+    assert_eq!(off(&session), [false, true]);
+    send(&mut session, "/cue/A*/limiter/toggle");
+    assert_eq!(off(&session), [false, false], "where they differ all are on");
+    send(&mut session, "/cue/A*/limiter/toggle");
+    assert_eq!(off(&session), [true, true]);
+    assert_eq!(session.editor.revision(), revision, "nothing is saved");
     drop(session);
     writer.flush_all();
     std::fs::remove_dir_all(dir).unwrap();

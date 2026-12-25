@@ -1,7 +1,8 @@
 //! What the runner is told to do: an [`Action`] of a key, a button or a MIDI control, a [`Control`] with values.
 
 use jq_show::{
-    BoardAction, BoardButton, ButtonContent, CueId, EffectId, PageId, PositionTo, StopwatchAction,
+    BoardAction, BoardButton, ButtonContent, CueId, EffectId, EffectRef, EffectValue, PageId, PositionTo,
+    StopwatchAction,
 };
 use serde::Serialize;
 
@@ -215,10 +216,41 @@ pub enum Control {
         effect: EffectId,
         off: Option<bool>,
     },
+    /// Switches an effect of what runs of a cue, or of what rings on, or moves one of its values, over `fade` seconds;
+    /// over what is saved, as an effect cue does. What has no such effect is passed over.
+    CueEffect {
+        cue: CueId,
+        effect: EffectRef,
+        to: EffectTo,
+        fade: f64,
+    },
+    /// The same with an effect of a bus (by its id).
+    BusEffect {
+        bus: String,
+        effect: EffectRef,
+        to: EffectTo,
+        fade: f64,
+    },
     /// A bus (by its id), or all, back to the saved level and effects, and unmuted.
     BusReset {
         bus: Option<String>,
     },
+}
+
+impl Control {
+    /// Whether it is refused in show mode: there the effects of busses can be switched, but keep their values.
+    pub fn is_for_editing(&self) -> bool {
+        matches!(self, Self::BusEffect { to: EffectTo::Value { .. }, .. })
+    }
+}
+
+/// What a [`Control`] makes of an effect.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EffectTo {
+    /// On or off; `None` toggles (of several effects: off if all are on, else on).
+    On(Option<bool>),
+    /// A value, or if `relative` that many from where it is or goes, within its range.
+    Value { value: EffectValue, to: f64, relative: bool },
 }
 
 /// What a press on a soundboard button does. What it is for may be gone: then the runner says so.

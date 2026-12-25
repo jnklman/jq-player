@@ -43,7 +43,7 @@ mod start;
 mod state;
 mod targets;
 
-pub use action::{Action, Control, press_of};
+pub use action::{Action, Control, EffectTo, press_of};
 use active::{
     Active, ChainOf, Fading, GroupFollow, SpeedSet, Timer, TimerKind, cancel_follow, find_voice, item_file,
 };
@@ -931,6 +931,7 @@ impl Runner {
             Control::BusLevel { .. }
                 | Control::BusMute { .. }
                 | Control::BusEffectOff { .. }
+                | Control::BusEffect { .. }
                 | Control::BusReset { .. }
         ) {
             self.flush_busses();
@@ -950,6 +951,12 @@ impl Runner {
                     let off = off.unwrap_or_else(|| !self.faders.is_effect_off(&bus, effect));
                     self.faders.switch_effect(&bus, effect, Some(off), now);
                 }
+            }
+            Control::CueEffect { cue, effect, to, fade } => {
+                self.move_effects(&self.cue_hit(cue), effect, to, secs(fade));
+            }
+            Control::BusEffect { bus, effect, to, fade } => {
+                self.move_bus_effect(&bus, effect, to, secs(fade), now);
             }
             Control::BusReset { bus } => self.faders.reset(bus.as_deref()),
             Control::FadeAll { time } => self.fade_all(time.max(0.0), now),

@@ -22,7 +22,7 @@ use crate::widgets::{Choice, Status, address_only, hint, kbd, show_placeholder, 
 
 /// The addresses OSC takes (`jq_core::osc::incoming`; the README says what each does), shown as they are typed, with
 /// `|` between alternatives. Other programs' names for the same are left out.
-const OSC_COMMANDS: [&str; 47] = [
+const OSC_COMMANDS: [&str; 55] = [
     "/go",
     "/go/{No.}",
     "/stop",
@@ -57,6 +57,11 @@ const OSC_COMMANDS: [&str; 47] = [
     "/cue/{No.}/position {s}",
     "/cue/{No.}/mark {n}",
     "/cue/{No.}/volume|pan|rate|…/+|- {n}",
+    "/cue/{No.}/eq|delay|reverb|compressor|limiter 1|0 {s}",
+    "/cue/{No.}/eq|…/toggle",
+    "/cue/{No.}/reverb/mix {%} {s}",
+    "/cue/{No.}/eq/band/{n}/freq|gain|q {n} {s}",
+    "/cue/{No.}/reverb/{n}/decay {s}",
     "/cue/{No.}/loadAt|startAt {s}",
     "/cue/selected|playhead|running/…",
     "/cue/2*/…",
@@ -66,6 +71,9 @@ const OSC_COMMANDS: [&str; 47] = [
     "/bus/{Name}/volume/+|- {n}",
     "/bus/{Name}/mute 1|0",
     "/bus/{Name}/mute/toggle",
+    "/bus/{Name}/eq|delay|reverb|compressor|limiter 1|0 {s}",
+    "/bus/{Name}/eq|…/toggle",
+    "/bus/{Name}/reverb/mix {%} {s}",
     "/bus/{Name}/reset",
     "/board/press/{Page}/{Cell}",
     "/board/fade|stop",

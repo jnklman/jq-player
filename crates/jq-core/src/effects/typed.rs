@@ -1,0 +1,147 @@
+//! How commands and OSC addresses name effects and their parts, and in which units they give their values.
+
+use jq_show::{EffectRef, EffectType, EffectValue, MAX_EFFECTS};
+
+/// What of an effect a command names. Live there are only its switch and its values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EffectPart {
+    /// The effect itself: whether it is on.
+    Whole,
+    Value(EffectValue),
+    /// Whether a band of an equalizer is on; bands count from 1.
+    BandOn(usize),
+    /// The shape of a band.
+    Shape(usize),
+    /// Whether an echo goes from side to side.
+    PingPong,
+}
+
+impl EffectPart {
+    /// What effects of `kind` have, with the bands of an equalizer that has `bands`.
+    pub fn all(kind: EffectType, bands: usize) -> Vec<Self> {
+        let value = |value: EffectValue| value.is_of(kind).then_some(Self::Value(value));
+        let mut parts = vec![Self::Whole];
+        for band in 1..=bands {
+            use EffectValue::{BandFreq, BandGain, BandQ};
+            parts
+                .extend([BandFreq { band }, BandGain { band }, BandQ { band }].into_iter().filter_map(value));
+            if kind == EffectType::Eq {
+                parts.extend([Self::Shape(band), Self::BandOn(band)]);
+            }
+        }
+        parts.extend(VALUES.into_iter().filter_map(|(_, of)| value(of)));
+        if kind == EffectType::Delay {
+            parts.push(Self::PingPong);
+        }
+        parts
+    }
+
+    /// What it is called after the effect, and after `band 2` for one of a band; empty for the effect or the band
+    /// itself.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Whole | Self::BandOn(_) => "",
+            Self::Shape(_) => "shape",
+            Self::PingPong => "ping-pong",
+            Self::Value(EffectValue::BandFreq { .. }) => "freq",
+            Self::Value(EffectValue::BandGain { .. }) => "gain",
+            Self::Value(EffectValue::BandQ { .. }) => "q",
+            Self::Value(value) => VALUES.iter().find(|(_, of)| *of == value).map_or("", |(name, _)| name),
+        }
+    }
+
+    pub fn band(self) -> Option<usize> {
+        match self {
+            Self::BandOn(band) | Self::Shape(band) => Some(band),
+            Self::Value(value) => value.band(),
+            Self::Whole | Self::PingPong => None,
+        }
+    }
+
+    /// The part of an effect of `kind` that `word` names, in lower case; `band`: one of that band.
+    pub fn named(kind: EffectType, band: Option<usize>, word: &str) -> Option<Self> {
+        let word = match word {
+            "frequency" => "freq",
+            "width" => "q",
+            "predelay" => "pre-delay",
+            "pingpong" => "ping-pong",
+            word => word,
+        };
+        let parts = Self::all(kind, band.unwrap_or(0));
+        parts.into_iter().find(|part| part.band() == band && !part.name().is_empty() && part.name() == word)
+    }
+
+    /// What a value as it is typed is multiplied by: levels of a mix are typed in percent.
+    pub fn scale(self) -> f64 {
+        match self {
+            Self::Value(EffectValue::Mix | EffectValue::Feedback) => 0.01,
+            _ => 1.0,
+        }
+    }
+}
+
+/// The values but those of bands, by their names.
+const VALUES: [(&str, EffectValue); 12] = [
+    ("time", EffectValue::Time),
+    ("feedback", EffectValue::Feedback),
+    ("decay", EffectValue::Decay),
+    ("pre-delay", EffectValue::PreDelay),
+    ("tone", EffectValue::Tone),
+    ("mix", EffectValue::Mix),
+    ("threshold", EffectValue::Threshold),
+    ("ratio", EffectValue::Ratio),
+    ("attack", EffectValue::Attack),
+    ("release", EffectValue::Release),
+    ("gain", EffectValue::Gain),
+    ("ceiling", EffectValue::Ceiling),
+];
+
+/// The kind of effect called `word`, in lower case.
+pub fn kind_named(word: &str) -> Option<EffectType> {
+    EffectType::ALL.into_iter().find(|kind| kind.name() == word)
+}
+
+/// The number of an effect among those of its kind, or of a band, as `word` gives it.
+pub fn number_in(word: &str) -> Option<usize> {
+    word.parse().ok().filter(|number| (1..=MAX_EFFECTS).contains(number))
+}
+
+/// What the beginning of an address names (`reverb/2/mix`, `eq/band/3/gain`, `delay`), in lower case, and what follows
+/// it there.
+pub(crate) fn addressed<'v, 'a>(words: &'v [&'a str]) -> Option<(EffectRef, EffectPart, &'v [&'a str])> {
+    let [kind, rest @ ..] = words else { return None };
+    let kind = kind_named(kind)?;
+    let (number, rest) = match rest {
+        [number, rest @ ..] if number_in(number).is_some() => (number_in(number)?, rest),
+        rest => (1, rest),
+    };
+    let effect = EffectRef { kind, number: number as u32 };
+    let part = |band: Option<usize>, word: &str| EffectPart::named(kind, band, word);
+    Some(match rest {
+        [] | ["toggle"] => (effect, EffectPart::Whole, rest),
+        ["band", band, word, rest @ ..] => (effect, part(Some(number_in(band)?), word)?, rest),
+        [word, rest @ ..] => (effect, part(None, word)?, rest),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_value_has_a_name_of_its_own() {
+        for kind in EffectType::ALL {
+            let parts = EffectPart::all(kind, 2);
+            for part in &parts {
+                let named = !part.name().is_empty();
+                assert_eq!(EffectPart::named(kind, part.band(), part.name()), named.then_some(*part));
+            }
+            let blank = jq_show::EffectKind::new(kind, false);
+            let values = blank.values().into_iter().map(|(value, _)| value);
+            let values = values.filter(|value| value.band().is_none_or(|band| band <= 2));
+            for value in values {
+                assert!(parts.contains(&EffectPart::Value(value)), "{kind:?} {value:?}");
+            }
+        }
+    }
+}

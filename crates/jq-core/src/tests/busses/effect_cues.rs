@@ -595,3 +595,51 @@ fn control_of_the_bus_leaves_the_effects_of_the_cue() {
     control(&mut rig, Control::BusReset { bus: None });
     about(db(&mut rig, 100), -10.0);
 }
+
+/// What a command or an OSC address does to the first equalizer of cue `number`, over `fade` seconds.
+fn by_hand(rig: &mut Rig, number: &str, to: EffectTo, fade: f64) {
+    let (cue, effect) = (id_of(rig, number), EffectRef::first(EffectType::Eq));
+    control(rig, Control::CueEffect { cue, effect, to, fade });
+}
+
+#[test]
+fn values_and_switches_are_moved_without_a_cue() {
+    let gain = |to, relative| EffectTo::Value { value: GAIN, to, relative };
+    let mut rig = through(vec![shelf(0.0)], vec![to("2", -10.0, 1.0)]);
+    let before = rig.runner.show().clone();
+    by_hand(&mut rig, "1", gain(-6.0, false), 1.0);
+    // Halfway along an S.
+    about(db(&mut rig, 500), -3.0);
+    // A step counts from where it goes, and stays within the range.
+    by_hand(&mut rig, "1", gain(-2.0, true), 0.0);
+    about(db(&mut rig, 200), -8.0);
+    by_hand(&mut rig, "1", gain(-100.0, true), 0.0);
+    about(db(&mut rig, 200), -18.0);
+    let state = active_state(&rig, "1").unwrap();
+    assert_eq!(state.effects[0].values[0].now, -18.0);
+
+    by_hand(&mut rig, "1", EffectTo::On(None), 0.0);
+    about(db(&mut rig, 200), 0.0);
+    let eq = [(id_of(&rig, "1"), EffectRef::first(EffectType::Eq))];
+    assert!(!rig.runner.effects_are_on(&eq));
+    by_hand(&mut rig, "1", EffectTo::On(None), 0.0);
+    about(db(&mut rig, 200), -18.0);
+    assert!(rig.runner.effects_are_on(&eq));
+
+    // A cue takes it over from there, and a value set takes it from the cue.
+    start(&mut rig, "2");
+    about(db(&mut rig, 500), -14.0);
+    by_hand(&mut rig, "1", gain(-4.0, false), 0.0);
+    about(db(&mut rig, 700), -4.0);
+    let cue = id_of(&rig, "1");
+    control(&mut rig, Control::Reset { cue, fade: 0.0 });
+    about(db(&mut rig, 200), 0.0);
+    assert_eq!(value(&rig, "1"), None);
+    assert_eq!(rig.runner.show(), &before);
+    // It has no second equalizer.
+    let effect = EffectRef { kind: EffectType::Eq, number: 2 };
+    control(&mut rig, Control::CueEffect { cue, effect, to: gain(-9.0, false), fade: 0.0 });
+    about(db(&mut rig, 200), 0.0);
+    stands_still(&mut rig);
+    no_trouble(&mut rig);
+}

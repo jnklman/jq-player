@@ -286,10 +286,13 @@ cues.
   | `/cue/{no}/volume dB [s]`, `pan -1…1 [s]`, `rate percent [s]`, `transpose semitones [s]` (also `pitch`), `reset [s]` | Change a running cue, also inside a group; `-inf` as the volume is silence |
   | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
+  | `/cue/{no}/{effect} 1` or `0` `[s]`, `/cue/{no}/{effect}/toggle` | Switch an effect of a running cue on or off, only as it plays now, also blended over that many seconds; `{effect}` is `eq`, `delay`, `reverb`, `compressor` or `limiter`, the second of its kind `reverb/2` (`/cue/7/reverb/2/toggle`). `toggle` with several cues switches them off if all are on, otherwise on |
+  | `/cue/{no}/{effect}/{value} n [s]`, `/cue/{no}/{effect}/{value}/+ step [s]` | Change a value of an effect of a running cue: `time`, `feedback`, `tone`, `mix` of a delay; `decay`, `pre-delay`, `tone`, `mix` of a reverb; `threshold`, `ratio`, `attack`, `release`, `gain` of a compressor; `ceiling`, `release` of a limiter; `band/{n}/freq`, `gain`, `q` of an equalizer (`/cue/7/eq/band/3/gain -6 2`). Mix and feedback are in percent, times in seconds |
   | `/cue/{no}/loadAt s`, `/cue/{no}/startAt s`, `/loadAt s`, `/startAt s` | Load a cue of the main list (without a number: the one at the playhead) as if its GO had been that many seconds ago, held paused until its next GO, or start it so at once |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/bus/{name}/volume dB [s]`, `/bus/{name}/volume/+ step [s]`, `/bus/{name}/volume/- step [s]` | Move a bus's fader, only as it plays now, also over that many seconds; `-inf` is silence |
   | `/bus/{name}/mute 1` or `0`, `/bus/{name}/mute/toggle` | Mute a bus or open it again |
+  | `/bus/{name}/{effect} 1` or `0` `[s]`, `/bus/{name}/{effect}/toggle`, `/bus/{name}/{effect}/{value} n [s]` | The same with the effects of a bus as with those of a cue, until the bus is reset; in show mode only on and off |
   | `/bus/{name}/reset` | Bring a bus back to its saved level and effects, not muted |
   | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |
   | `/board/fade`, `/board/stop` | Fade or stop what the soundboard plays |
