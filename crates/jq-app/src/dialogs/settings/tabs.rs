@@ -3,7 +3,10 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, rgb};
+use gpui_kit::{
+    AnyElement, App, Context, ElementId, Entity, Focusable, Role, SharedString, Subscription, TestSupportExt,
+    Window, div, px, rgb,
+};
 use jq_core::error::{AppError, Error};
 use jq_core::peaks::CACHE_LIMIT;
 use jq_core::{EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, PRELOAD_RANGE, WatchMode, WheelMode};
@@ -200,10 +203,10 @@ impl Fields {
         }));
         let (min, max) = KEEP_ALIVE_RANGE.into_inner();
         let name = t!("device.keep_alive_level");
+        let number =
+            NumberSpec { min: Some(min), max: Some(max), step: 1.0, integer: false, optional: false };
         let keep_alive = cx.new(|cx| {
             let spec = SliderSpec { min, max, step: 1.0, reset: Some(-80.0) };
-            let number =
-                NumberSpec { min: Some(min), max: Some(max), step: 1.0, integer: false, optional: false };
             SliderField::new(name, spec, number, window, cx)
         });
         let dialog = cx.weak_entity();
@@ -218,12 +221,7 @@ impl Fields {
             slider.on_change(move |level, _, cx| live(level, cx));
             slider.on_commit(move |level, _, cx| commit(level, cx));
             slider.on_number(move |level, _, cx| typed(level, cx), cx);
-            slider.number(
-                NumberSpec { min: Some(min), max: Some(max), step: 1.0, integer: false, optional: false },
-                Some("dBFS".into()),
-                window,
-                cx,
-            );
+            slider.number(number, Some("dBFS".into()), window, cx);
             slider.format(|level| format!("{}FS", db(Some(level))));
         });
         let routing = RoutingFields::new(subscriptions, window, cx);
@@ -365,6 +363,40 @@ pub(super) fn short_field(
 /// A control with hints under it.
 pub(super) fn with_hints(control: AnyElement, hints: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     div().flex().flex_col().gap(space(1.5)).child(control).children(hints).into_any_element()
+}
+
+/// A hint that ends in a link to another tab: `before` it, its title and a full stop.
+pub(super) fn tab_link(
+    id: &'static str,
+    before: String,
+    tab: SettingsTab,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let link = link(id, tab.title(), text::XS, true)
+        .on_click(cx.listener(move |this, _, window, cx| this.open_tab(tab, window, cx)));
+    div()
+        .flex()
+        .flex_wrap()
+        .items_baseline()
+        .gap_x(space(1.0))
+        .text(text::XS)
+        .text_color(rgb(color::MUTED_FOREGROUND))
+        .child(div().max_w_full().min_w_0().child(before))
+        .child(div().flex().child(link).child("."))
+        .into_any_element()
+}
+
+/// A 7 px dot that says something of a tab or a row: that it was changed, that something is wrong.
+pub(super) fn dot(id: ElementId, colour: u32, label: String) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Image)
+        .aria_label(SharedString::from(label))
+        .flex_none()
+        .size(px(7.0))
+        .rounded(radius::FULL)
+        .bg(rgb(colour))
+        .test_support()
 }
 
 /// Starts the group of the show's busses or inputs: a list that belongs to the show and has a dialog of its own (`kind`),
@@ -756,18 +788,8 @@ fn ui_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Setting
             |this, escape, _| this.draft.escape = escape,
             cx,
         );
-        let keys = link("settings-open-keys", SettingsTab::Keys.title(), text::XS, true)
-            .on_click(cx.listener(|this, _, window, cx| this.open_tab(SettingsTab::Keys, window, cx)));
-        let note = div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .gap_x(space(1.0))
-            .text(text::XS)
-            .text_color(rgb(color::MUTED_FOREGROUND))
-            .child(div().max_w_full().min_w_0().child(t!("ui_tab.escape_hint")))
-            .child(div().flex().child(keys).child("."));
-        with_hints(select, [note.into_any_element()])
+        let note = tab_link("settings-open-keys", t!("ui_tab.escape_hint"), SettingsTab::Keys, cx);
+        with_hints(select, [note])
     });
 
     panel.row(t!("ui_tab.focus"), t!("ui_tab.focus_keywords"), || {

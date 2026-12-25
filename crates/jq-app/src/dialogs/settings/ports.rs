@@ -11,15 +11,14 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscr
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
 use super::tabs::{
-    SELECT_WIDTH, draft_checkbox, draft_select, live_input, short_field, show_live, status_bar, with_hints,
+    SELECT_WIDTH, draft_checkbox, draft_select, live_input, short_field, show_live, status_bar, tab_link,
+    with_hints,
 };
 use crate::audio_setup::positive_or_none;
 use crate::errors::detail_text;
 use crate::i18n::t;
-use crate::theme::{StyleExt, color, font, space, text};
-use crate::widgets::{
-    Choice, Status, address_only, hint, kbd, link, show_placeholder, text_input, with_missing,
-};
+use crate::theme::{color, font, space};
+use crate::widgets::{Choice, Status, address_only, hint, kbd, show_placeholder, text_input, with_missing};
 
 /// The addresses OSC takes (`jq_core::osc::incoming`; the README says what each does), shown as they are typed, with
 /// `|` between alternatives. Other programs' names for the same are left out.
@@ -247,20 +246,7 @@ pub fn midi_tab(
     };
     let draft = this.draft.clone();
 
-    panel.note(|| {
-        let keys = link("settings-midi-keys", SettingsTab::Keys.title(), text::XS, true)
-            .on_click(cx.listener(|this, _, window, cx| this.open_tab(SettingsTab::Keys, window, cx)));
-        div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .gap_x(space(1.0))
-            .text(text::XS)
-            .text_color(rgb(color::MUTED_FOREGROUND))
-            .child(div().max_w_full().min_w_0().child(t!("midi_tab.bindings_before")))
-            .child(div().flex().child(keys).child("."))
-            .into_any_element()
-    });
+    panel.note(|| tab_link("settings-midi-keys", t!("midi_tab.bindings_before"), SettingsTab::Keys, cx));
     panel.status(|| {
         let status = if midi.error.is_some() || midi.out_error.is_some() {
             Status::Error

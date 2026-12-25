@@ -147,7 +147,8 @@
   named for the UI in `model.rs`; panels are `panels::PanelId`, each a view on `panels::frame::PanelFrame`,
   placed by the stored layout (`layout.rs`; `LocalSettings.layout`, only via `Request::SetLayout`); shared state is the
   `store::Store` entity, which views observe; GO and other actions are fire-and-forget (`Store::act`). One module
-  per region, tests for its logic (GPUI's headless test platform checks structure, not text widths).
+  per region, tests for its logic (GPUI's headless test platform checks structure, not text widths; a store on a show,
+  clicks, the edits sent and folders of their own come from `src/testing.rs`).
   UI building blocks: gpui-component's (`gpui_kit::component`: button, toggle, switch, tooltip, kbd, icon, menu,
   popover, dialog, select, input, slider, scroll, table, list, tabs, notification, title bar, progress, …; source in
   `~/.cargo/registry/src/*/gpui-component-*/src`). Before building a widget, look there first and style the premade

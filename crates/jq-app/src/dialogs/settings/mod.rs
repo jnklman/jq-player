@@ -473,14 +473,11 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let dot = |kind: &str, colour: u32, label: String| {
-            div()
-                .id(gpui_kit::ElementId::Name(format!("settings-{kind}-{}", tab.key()).into()))
-                .role(gpui_kit::Role::Image)
-                .aria_label(SharedString::from(label))
-                .size(px(7.0))
-                .rounded(radius::FULL)
-                .bg(rgb(colour))
-                .test_support()
+            tabs::dot(
+                gpui_kit::ElementId::Name(format!("settings-{kind}-{}", tab.key()).into()),
+                colour,
+                label,
+            )
         };
         let marks = div()
             .flex()

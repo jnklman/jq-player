@@ -584,17 +584,8 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
             .child(kbd(shown))
             .with_tip(Tip::new(t!("shortcuts.fixed_tip")))
     });
-    let changed_dot = row.changed.then(|| {
-        div()
-            .id(id("changed"))
-            .role(Role::Image)
-            .aria_label(SharedString::from(t!("settings.changed")))
-            .flex_none()
-            .size(px(7.0))
-            .rounded(radius::FULL)
-            .bg(rgb(color::PRIMARY))
-            .test_support()
-    });
+    let changed_dot =
+        row.changed.then(|| super::tabs::dot(id("changed"), color::PRIMARY, t!("settings.changed")));
     let label = div()
         .flex()
         .min_w_0()
