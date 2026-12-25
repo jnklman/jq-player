@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -49,6 +49,11 @@ const STALL: Duration = Duration::from_secs(1);
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pause between attempts to open a lost device again.
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The contents of `mutex`, also after a thread has panicked with it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Debug)]
 pub enum AudioError {
@@ -318,7 +323,7 @@ struct Lent {
 
 impl Lent {
     fn take(home: &Home) -> Option<Self> {
-        let mixer = home.lock().unwrap_or_else(PoisonError::into_inner).take()?;
+        let mixer = lock(home).take()?;
         Some(Self { mixer: Some(mixer), home: home.clone() })
     }
 
@@ -333,7 +338,7 @@ impl Drop for Lent {
     // Runs when the stream is torn down, never inside a callback.
     fn drop(&mut self) {
         if let Some(mixer) = self.mixer.take() {
-            *self.home.lock().unwrap_or_else(PoisonError::into_inner) = Some(mixer);
+            *lock(&self.home) = Some(mixer);
         }
     }
 }
@@ -464,14 +469,14 @@ impl Held {
     fn new(device: HeldDevice) -> Self {
         static KEYS: AtomicU64 = AtomicU64::new(0);
         let key = KEYS.fetch_add(1, Ordering::Relaxed);
-        HELD.lock().unwrap_or_else(PoisonError::into_inner).push((key, device));
+        lock(&HELD).push((key, device));
         Self(key)
     }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        HELD.lock().unwrap_or_else(PoisonError::into_inner).retain(|(key, _)| *key != self.0);
+        lock(&HELD).retain(|(key, _)| *key != self.0);
     }
 }
 
@@ -718,7 +723,7 @@ fn supervise(
         }
     };
     // Without a device set, WASAPI opens the system default as the device it
-    // is (see `default_device`), so the output follows the default itself.
+    // is (see `concrete_default`), so the output follows the default itself.
     let follow = spec.device.is_none() && info.host == "WASAPI";
     // Default changes taken so far; one seen is followed until it worked,
     // tried again at `next_follow` if the new device does not open yet.
@@ -1007,14 +1012,25 @@ pub fn list_devices(host: Option<&str>) -> Result<Vec<DeviceInfo>, AudioError> {
             device_info(&d, max_channels)
         })
         .collect();
-    let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    for info in held.iter().filter_map(|(_, device)| device.output.as_ref()) {
-        let ours = info.id.parse::<DeviceId>().is_ok_and(|id| id.host() == host.id());
-        if ours && !devices.iter().any(|d| d.id == info.id) {
-            devices.push(info.clone());
+    add_held(&host, &mut devices, |held| held.output.as_ref(), |info| &info.id);
+    Ok(devices)
+}
+
+/// Adds the devices of `host` in [`HELD`] that its own list, `listed`, leaves out: those with the `side` listed.
+fn add_held<T: Clone>(
+    host: &Host,
+    listed: &mut Vec<T>,
+    side: impl Fn(&HeldDevice) -> Option<&T>,
+    id_of: impl Fn(&T) -> &str,
+) {
+    let held = lock(&HELD);
+    for info in held.iter().filter_map(|(_, device)| side(device)) {
+        let id = id_of(info);
+        let ours = id.parse::<DeviceId>().is_ok_and(|id| id.host() == host.id());
+        if ours && !listed.iter().any(|other| id_of(other) == id) {
+            listed.push(info.clone());
         }
     }
-    Ok(devices)
 }
 
 fn device_info(device: &Device, max_channels: Option<u16>) -> DeviceInfo {
@@ -1279,26 +1295,31 @@ fn pick_device(host: &Host, wanted: Option<&str>) -> Result<Device, AudioError> 
     if let Some(device) = host.devices()?.find(|d| device_id(d) == wanted) {
         return Ok(device);
     }
-    let needle = wanted.to_lowercase();
-    listed_devices(host)?
-        .into_iter()
-        .find(|d| describe(d).1.to_lowercase().contains(&needle))
-        .ok_or_else(|| AudioError::DeviceNotFound(wanted.into()))
+    described(listed_devices(host)?, wanted).ok_or_else(|| AudioError::DeviceNotFound(wanted.into()))
 }
 
-/// The default output device. WASAPI's is the device it is now, not cpal's
+/// The first of `devices` whose description contains `wanted`, in any case.
+fn described(devices: Vec<Device>, wanted: &str) -> Option<Device> {
+    let needle = wanted.to_lowercase();
+    devices.into_iter().find(|d| describe(d).1.to_lowercase().contains(&needle))
+}
+
+fn default_device(host: &Host) -> Result<Device, AudioError> {
+    concrete_default(host, host.default_output_device().ok_or(AudioError::NoDefaultDevice)?)
+}
+
+/// The device to open for `default`, the host's default output or input. WASAPI's is the device it is now, not cpal's
 /// virtual one: cpal's notification callbacks for that one put threads of
 /// Windows' pool into an STA, and once the default has changed, activating
 /// it fails with RPC_E_CHANGED_MODE until restart (cpal issue #1402, open in
 /// 0.18.2; a process with an MTA, as with the webview, is affected). The
 /// concrete device opens the way a chosen one does, and the supervisor
-/// follows the default itself (`com::default_changes`).
+/// follows the default itself (`com::default_changes`, `com::default_input_changes`).
 ///
-/// Workaround: once a cpal release fixes #1402, return the virtual default
-/// here, drop the following in `supervise` and the notification client in
+/// Workaround: once a cpal release fixes #1402, open the virtual default
+/// instead, drop the following in `supervise` and the notification client in
 /// `com`, and reopen a default output on `StreamInvalidated` at once.
-fn default_device(host: &Host) -> Result<Device, AudioError> {
-    let default = host.default_output_device().ok_or(AudioError::NoDefaultDevice)?;
+fn concrete_default(host: &Host, default: Device) -> Result<Device, AudioError> {
     if host.id().name() == "WASAPI" {
         let id = device_id(&default);
         if let Some(device) = host.devices()?.find(|d| device_id(d) == id) {

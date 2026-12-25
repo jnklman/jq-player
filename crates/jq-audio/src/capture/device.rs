@@ -20,8 +20,8 @@ use cpal::{
 
 use super::{CaptureInfo, Feed, InputDevice, Opened, Source, Wiring};
 use crate::{
-    AudioError, DEFAULT_BUFFER_FRAMES, HELD, Held, HeldDevice, alsa_listed, asio, com, describe, device_id,
-    host_for, pick_host, realtime,
+    AudioError, DEFAULT_BUFFER_FRAMES, Held, HeldDevice, add_held, alsa_listed, asio, com, concrete_default,
+    describe, described, device_id, host_for, pick_host, realtime,
 };
 
 /// What WASAPI keeps for a late capture thread.
@@ -54,13 +54,7 @@ pub fn list_input_devices(host: Option<&str>) -> Result<Vec<InputDeviceInfo>, Au
     let default = default_id(&host);
     let mut devices: Vec<InputDeviceInfo> =
         listed_inputs(&host)?.iter().map(|d| input_info(&host, d, default.as_deref())).collect();
-    let held = HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for info in held.iter().filter_map(|(_, device)| device.input.as_ref()) {
-        let ours = info.id.parse::<cpal::DeviceId>().is_ok_and(|id| id.host() == host.id());
-        if ours && !devices.iter().any(|d| d.id == info.id) {
-            devices.push(info.clone());
-        }
-    }
+    add_held(&host, &mut devices, |held| held.input.as_ref(), |info| &info.id);
     Ok(devices)
 }
 
@@ -131,21 +125,13 @@ fn default_id(host: &Host) -> Option<String> {
     }
 }
 
-/// The default input. WASAPI's is the device it is now, for the reason given at the outputs' `default_device`; the
-/// supervisor follows the default itself. PipeWire's is there for cpal even if no source is.
+/// The default input. PipeWire's is there for cpal even if no source is.
 fn default_input(host: &Host) -> Result<Device, AudioError> {
     #[cfg(target_os = "linux")]
     if host.id().name() == "PipeWire" && crate::pipewire_default::graph().has_no_source() {
         return Err(AudioError::NoDefaultInput);
     }
-    let default = host.default_input_device().ok_or(AudioError::NoDefaultInput)?;
-    if host.id().name() == "WASAPI" {
-        let id = device_id(&default);
-        if let Some(device) = host.devices()?.find(|d| device_id(d) == id) {
-            return Ok(device);
-        }
-    }
-    Ok(default)
+    concrete_default(host, host.default_input_device().ok_or(AudioError::NoDefaultInput)?)
 }
 
 fn pick_input(host: &Host, wanted: Option<&str>) -> Result<Device, AudioError> {
@@ -153,11 +139,7 @@ fn pick_input(host: &Host, wanted: Option<&str>) -> Result<Device, AudioError> {
     if let Some(device) = host.devices()?.find(|d| device_id(d) == wanted && takes_in(d)) {
         return Ok(device);
     }
-    let needle = wanted.to_lowercase();
-    listed_inputs(host)?
-        .into_iter()
-        .find(|d| describe(d).1.to_lowercase().contains(&needle))
-        .ok_or_else(|| AudioError::InputNotFound(wanted.into()))
+    described(listed_inputs(host)?, wanted).ok_or_else(|| AudioError::InputNotFound(wanted.into()))
 }
 
 /// An input device as a source of a capture.

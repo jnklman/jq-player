@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use super::super::lock;
+use crate::lock;
 
 /// Where a captured program is heard past its capture, as last looked at.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

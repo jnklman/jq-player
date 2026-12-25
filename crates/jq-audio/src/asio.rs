@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use cpal::Device;
 
-use crate::{AudioError, Pulse, TAKEN_BACK, describe, device_id};
+use crate::{AudioError, Pulse, TAKEN_BACK, describe, device_id, lock};
 
 /// How long an output waits for the captures to leave the driver; they look every [`crate::CHECK_INTERVAL`].
 const LEAVE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -89,7 +89,7 @@ static DRIVER: Mutex<Driver<Device>> =
 static CHANGED: Condvar = Condvar::new();
 
 fn driver() -> MutexGuard<'static, Driver<Device>> {
-    DRIVER.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&DRIVER)
 }
 
 /// An output is wanted on ASIO, for as long as this lives.

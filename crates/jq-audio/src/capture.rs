@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jq_engine::{InputReader, InputSettings, input_queue};
@@ -23,7 +23,7 @@ use jq_i18n::Detail;
 
 use crate::{
     AudioError, CHECK_INTERVAL, DEFAULT_CHANGED, OutputSpec, RETRY_INTERVAL, TAKEN_BACK, Watch, asio,
-    failure_detail, realtime,
+    failure_detail, lock, realtime,
 };
 
 mod device;
@@ -165,10 +165,6 @@ pub struct CaptureState {
 struct Shared {
     state: Mutex<CaptureState>,
     readers: Mutex<BTreeMap<RouteId, InputReader>>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 enum Request {

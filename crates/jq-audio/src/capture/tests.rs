@@ -1,5 +1,7 @@
 //! The supervision, with a source that only exists here, and what an engine hears of it.
 
+use std::sync::MutexGuard;
+
 use jq_engine::{AudioBuffer, EngineConfig, VoiceParams};
 
 use super::*;

@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -52,7 +52,7 @@ use super::{OWN_NODES, ProgramInfo};
 use crate::capture::feed::InputPulse;
 use crate::capture::{CaptureInfo, Feed, Opened, Source, Wiring};
 use crate::pipewire_default::{Init, node_name};
-use crate::{AudioError, failure_code};
+use crate::{AudioError, failure_code, lock};
 
 const CHANNELS: u16 = 2;
 /// Gives up when the server does not answer in time.
@@ -87,7 +87,7 @@ struct Running {
 }
 
 fn running() -> MutexGuard<'static, Running> {
-    OPEN.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&OPEN)
 }
 
 /// An entry in [`OPEN`], for as long as a capture's thread runs.
