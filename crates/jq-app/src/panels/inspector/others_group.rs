@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 
 use gpui_kit::base::ValueMapping;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Entity, SharedString, Window, div, px};
+use gpui_kit::{App, ElementId, Entity, SharedString, TestSupportExt, Window, div, px};
 use jq_show::{Cue, CueId, DuckKey, Exclusive, OthersAction, OthersEffect, OthersScope};
 
 use super::curves::CurveField;
@@ -283,7 +283,14 @@ fn key_rows(
         cx,
     );
     let tip: SharedString = t!("others_group.sidechain_low_cut_tip").into();
-    let low_cut = div().id("others-low-cut-tip").child(low_cut).with_tip(Tip::new(tip));
+    // Only as wide as its content, so the tooltip is centred on that and not on the row.
+    let low_cut = div()
+        .id("others-low-cut-tip")
+        .self_start()
+        .max_w_full()
+        .child(low_cut)
+        .with_tip(Tip::new(tip))
+        .test_support();
     found.push(FieldRow::new(label).sub().own(true).child(low_cut));
     found
 }
@@ -325,7 +332,7 @@ fn key_row(
         field.show(Some(value), rows.locked, window, cx);
     });
     let id = ElementId::Name(format!("others-{name}-tip").into());
-    let control = div().id(id).flex().child(div().w(space(28.0)).child(field)).with_tip(Tip::new(tip));
+    let control = div().id(id).w(space(28.0)).child(field).with_tip(Tip::new(tip)).test_support();
     FieldRow::new(label).sub().own(true).child(control)
 }
 

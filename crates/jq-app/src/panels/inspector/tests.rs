@@ -1055,6 +1055,31 @@ fn the_mode_of_a_duck_decides_which_settings_it_shows(cx: &mut TestAppContext) {
     assert_eq!(shown(default, 0), (([true; 7], false), None));
 }
 
+/// The tooltips of a duck's settings sit on the inputs, not on the free space beside them.
+#[gpui_kit::test]
+fn the_tooltips_of_a_duck_sit_on_its_inputs(cx: &mut TestAppContext) {
+    let mut cue = sound("1", "Rain", "main");
+    let (effect, key) = (jq_show::OthersAction::Duck, Some(jq_show::DuckKey::default()));
+    cue.others = Some(jq_show::OthersEffect { effect, key, ..Default::default() });
+    let id = cue.id;
+    let (window, store, _rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.simulate_window_resize(window.into(), size(px(900.0), px(1600.0)));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        for name in ["attack", "hold", "release", "hysteresis"] {
+            let id = gpui_kit::ElementId::Name(format!("others-{name}-tip").into());
+            assert_eq!(window.find(id).bounds().size.width, space(28.0), "{name}");
+        }
+        let control = gpui_kit::ElementId::Name(
+            format!("field-control-{}", t!("others_group.sidechain_low_cut")).into(),
+        );
+        let (low_cut, control) = (window.find("others-low-cut-tip").bounds(), window.find(control).bounds());
+        assert!(low_cut.size.width < control.size.width, "{low_cut:?} in {control:?}");
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn the_sound_tab_sets_the_level_on_the_fader_and_normalizes(cx: &mut TestAppContext) {
     let cue = cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "rate": 90.0 }));

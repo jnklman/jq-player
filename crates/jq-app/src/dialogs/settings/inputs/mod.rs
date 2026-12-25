@@ -595,7 +595,10 @@ fn state_lines(
     });
     let detail =
         state.device.map(|info| device_detail(&info.device_detail)).filter(|detail| !detail.is_empty());
+    // Only as wide as its text, so the tooltip is centred on that and not on the column.
     let line = status_line(("input-state", index), status, said)
+        .self_start()
+        .max_w_full()
         .when_some(detail, |this, detail| this.with_tip(Tip::new(detail)))
         .test_support();
     let lines = div().flex().flex_col().gap(space(1.5)).child(line).children(direct).children(mixer);

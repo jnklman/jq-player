@@ -571,6 +571,36 @@ fn where_a_program_is_also_heard_shows(cx: &mut TestAppContext) {
     }
 }
 
+/// The state is as wide as its text, not as its column, so its tooltip is centred on the text; a long one wraps.
+#[gpui_kit::test]
+fn the_state_is_as_wide_as_its_text(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    let mut bounds = |status: InputStatus| {
+        let state = state(status, 0);
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.store.update(cx, |store, cx| {
+                    store.state.inputs = Arc::new(InputStates::from([("mic".to_owned(), state)]));
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        draw(window, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let meter = window.within(("input-row", 0usize)).find("meter").bounds();
+            (window.find(("input-state", 0usize)).bounds(), meter)
+        })
+        .unwrap()
+    };
+    let (short, meter) = bounds(InputStatus::Silent);
+    let name = "A very long device name ".repeat(20);
+    let (long, _) = bounds(InputStatus::NotFound(Detail::AudioInputNotFound { name }));
+    assert!(short.size.width > px(40.0) && short.size.width < long.size.width, "{short:?}, {long:?}");
+    assert!(long.right() <= meter.left() && long.size.height > short.size.height, "{long:?}");
+}
+
 /// Everything of a row stays inside the panel, also of a narrow dialog, and the meter is as high as what is beside it.
 #[gpui_kit::test]
 fn the_rows_fit_a_narrow_dialog(cx: &mut TestAppContext) {
@@ -591,8 +621,12 @@ fn the_rows_fit_a_narrow_dialog(cx: &mut TestAppContext) {
             let meter = window.within(("input-row", 0usize)).find("meter").bounds();
             for part in [state, source, channels] {
                 assert!(part.left() >= row.left() && part.right() <= meter.left(), "at {width}");
+            }
+            for part in [source, channels] {
                 assert!(part.size.width > px(100.0), "at {width}");
             }
+            // As wide as its text, which stays on one line.
+            assert!(state.size.width > px(40.0) && state.size.height < px(20.0), "{state:?} at {width}");
             assert!(meter.top() <= source.top() && meter.bottom() >= state.bottom() - px(1.0));
         })
         .unwrap();
