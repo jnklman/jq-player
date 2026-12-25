@@ -1,0 +1,135 @@
+//! The effects of the show as the engine takes them ([`params`]).
+
+use jq_engine::{Band, BandShape, EffectId, EffectParams, EffectSettings};
+use jq_show::{Effect, EffectKind};
+
+/// A chain as the engine plays it. The engine tells effects apart within one chain only, as the show does.
+#[cfg_attr(not(test), expect(dead_code, reason = "nothing plays effects yet"))]
+pub(crate) fn params(effects: &[Effect]) -> Vec<EffectParams> {
+    let params = |effect: &Effect| EffectParams {
+        id: EffectId(effect.id.0.as_u64_pair().1),
+        on: !effect.off,
+        settings: settings(&effect.kind),
+    };
+    effects.iter().map(params).collect()
+}
+
+fn settings(kind: &EffectKind) -> EffectSettings {
+    match kind {
+        EffectKind::Eq(eq) => {
+            let mut bands = [None; jq_engine::MAX_BANDS];
+            for (to, band) in bands.iter_mut().zip(&eq.bands) {
+                *to = (!band.off).then(|| Band {
+                    shape: match band.shape {
+                        jq_show::BandShape::LowCut => BandShape::LowCut,
+                        jq_show::BandShape::LowShelf => BandShape::LowShelf,
+                        jq_show::BandShape::Bell => BandShape::Bell,
+                        jq_show::BandShape::HighShelf => BandShape::HighShelf,
+                        jq_show::BandShape::HighCut => BandShape::HighCut,
+                    },
+                    freq: band.freq as f32,
+                    gain_db: band.gain_db as f32,
+                    q: band.q as f32,
+                });
+            }
+            EffectSettings::Eq(bands)
+        }
+        EffectKind::Delay(delay) => EffectSettings::Delay {
+            time: delay.time as f32,
+            feedback: delay.feedback as f32,
+            tone: delay.tone as f32,
+            ping_pong: delay.ping_pong,
+            mix: delay.mix as f32,
+        },
+        EffectKind::Reverb(reverb) => EffectSettings::Reverb {
+            decay: reverb.decay as f32,
+            pre_delay: reverb.pre_delay as f32,
+            tone: reverb.tone as f32,
+            mix: reverb.mix as f32,
+        },
+        EffectKind::Compressor(compressor) => EffectSettings::Compressor {
+            threshold_db: compressor.threshold_db as f32,
+            ratio: compressor.ratio as f32,
+            attack: compressor.attack as f32,
+            release: compressor.release as f32,
+            gain_db: compressor.gain_db as f32,
+        },
+        EffectKind::Limiter(limiter) => {
+            EffectSettings::Limiter { ceiling_db: limiter.ceiling_db as f32, release: limiter.release as f32 }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+    use std::sync::Arc;
+
+    use jq_engine::{AudioBuffer, EngineConfig, VoiceParams, engine};
+    use jq_show::{EqBand, Equalizer};
+
+    use super::*;
+
+    const RATE: u32 = 48_000;
+    const FRAMES: usize = 48_000;
+    const CLICK: f32 = 0.1;
+
+    /// What the engine makes of a single click through `effects`, left.
+    fn click_through(effects: &[Effect]) -> Vec<f32> {
+        let mut samples = vec![0.0; FRAMES * 2];
+        samples[..2].fill(CLICK);
+        let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));
+        let (mut controller, mut mixer) = engine(EngineConfig::new(RATE, 2));
+        controller.play(VoiceParams { effects: params(effects), ..VoiceParams::new(buffer) }).unwrap();
+        let mut out = vec![0.0; FRAMES * 2];
+        out.chunks_mut(512).for_each(|part| mixer.process(part));
+        out.chunks(2).map(|frame| frame[0]).collect()
+    }
+
+    /// The level of `freq` in what became of the click, in dB.
+    fn level_db(samples: &[f32], freq: f64) -> f64 {
+        let turn = TAU * freq / f64::from(RATE);
+        let (re, im) = samples.iter().enumerate().fold((0.0, 0.0), |(re, im), (i, sample)| {
+            let (sin, cos) = (turn * i as f64).sin_cos();
+            (re + f64::from(*sample) * cos, im - f64::from(*sample) * sin)
+        });
+        20.0 * (f64::hypot(re, im) / f64::from(CLICK)).log10()
+    }
+
+    #[test]
+    fn the_curve_of_an_equalizer_is_what_the_engine_does() {
+        let band = |shape, freq, gain_db, q| EqBand { shape, freq, gain_db, q, off: false };
+        let shapes = jq_show::BandShape::ALL;
+        let single = shapes.into_iter().flat_map(|shape| {
+            [(100.0, 12.0, 0.5), (1000.0, -15.0, 3.0), (9000.0, 6.0, 0.7), (20_000.0, -6.0, 1.0)]
+                .map(|(freq, gain_db, q)| vec![band(shape, freq, gain_db, q)])
+        });
+        let all = (0..).zip(shapes).map(|(i, shape)| band(shape, 60.0 * 4f64.powi(i), 6.0, 0.8)).collect();
+        let off = vec![EqBand { off: true, ..band(jq_show::BandShape::HighCut, 100.0, 0.0, 1.0) }];
+        for bands in single.chain([all, off]) {
+            let eq = Equalizer { bands };
+            let heard = click_through(&[Effect::new(EffectKind::Eq(eq.clone()))]);
+            for freq in [30.0, 100.0, 440.0, 1000.0, 3000.0, 9000.0, 16_000.0, 21_000.0] {
+                let (drawn, played) = (eq.response_db(freq, f64::from(RATE)), level_db(&heard, freq));
+                // (Far down, rounding is all that is left of it.)
+                let far = drawn < -60.0 && played < -60.0;
+                assert!(far || (drawn - played).abs() < 0.05, "{eq:?} at {freq}: {drawn} and {played}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chain_reaches_the_engine_as_it_is_set() {
+        let [mut on, mut off] = [0, 1].map(|_| {
+            Effect::new(EffectKind::Eq(Equalizer {
+                bands: vec![EqBand { shape: jq_show::BandShape::HighCut, freq: 200.0, ..EqBand::default() }],
+            }))
+        });
+        (on.off, off.off) = (false, true);
+        let given = params(&[on, off.clone()]);
+        assert_eq!([given[0].on, given[1].on], [true, false]);
+        assert!(given[0].id != given[1].id && given[0].settings == given[1].settings);
+        assert_eq!(params(&[off.clone()])[0], given[1], "the same id each time");
+        assert!(level_db(&click_through(&[off]), 9000.0).abs() < 0.01);
+    }
+}

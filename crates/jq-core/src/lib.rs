@@ -3,6 +3,7 @@
 mod busses;
 pub mod command;
 mod ducks;
+mod effects;
 pub mod error;
 mod faders;
 mod forward;

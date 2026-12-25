@@ -528,7 +528,7 @@ impl CueKind {
 
 impl Cue {
     /// Brings its effects, those of a group's cues and what an effect cue fades into what can be set
-    /// ([`mend_effects`], [`EffectCue::mend`]).
+    /// ([`mend_effects`]).
     pub fn mend_effects(&mut self) {
         if let Some(effects) = self.kind.effects_mut() {
             mend_effects(effects);
