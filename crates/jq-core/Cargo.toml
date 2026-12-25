@@ -13,7 +13,6 @@ jq-i18n = { path = "../jq-i18n" }
 jq-library = { path = "../jq-library" }
 jq-media = { path = "../jq-media" }
 jq-show = { path = "../jq-show" }
-keepawake = "0.6.1"
 notify = "9.0.0"
 rosc = "0.11.4"
 serde = { version = "1.0.230", features = ["derive"] }

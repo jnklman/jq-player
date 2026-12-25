@@ -5,14 +5,15 @@ use std::path::PathBuf;
 use jq_audio::AudioOutput;
 use jq_core::error::{AppError, Error, Setting};
 use jq_core::{
-    InputPatches, KeepAliveState, LocalSettings, NewShowOptions, Notice, OutputMatrix, Route, SaveAsOptions,
-    SelectionMode, keys,
+    InputPatches, LocalSettings, NewShowOptions, Notice, OutputMatrix, Route, SaveAsOptions, SelectionMode,
+    keys,
 };
 use jq_show::{LevelChanges, LevelLimits, SILENCE_DB};
 
 use super::Session;
 use super::checks::*;
 use super::devices::{audio_reopen, main_spec, preview_spec, probe_of};
+use crate::keepalive::KeepAliveState;
 use crate::writer::Key;
 
 /// Callback buffer sizes offered (frames, powers of two).

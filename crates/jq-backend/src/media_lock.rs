@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn locked_file_can_be_read_but_not_changed() {
-        let dir = std::env::temp_dir().join(format!("jq-core-lock-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jq-media-lock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.wav");

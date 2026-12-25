@@ -1,5 +1,5 @@
-//! Keeps the machine and display awake while a show is open. Runs in the
-//! core, not in the UI, so it holds even when the UI hangs.
+//! Keeps the machine and display awake while a show is open. Runs on
+//! the show thread, not in the UI, so it holds even when the UI hangs.
 
 use serde::Serialize;
 

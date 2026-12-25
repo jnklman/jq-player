@@ -18,6 +18,7 @@ jq-library = { path = "../jq-library" }
 jq-media = { path = "../jq-media" }
 jq-midi = { path = "../jq-midi" }
 jq-show = { path = "../jq-show" }
+keepawake = "0.6.1"
 # Remote control (src/remote): web page and WebSocket for other devices, on a
 # thread and runtime of their own.
 axum = { version = "0.8", default-features = false, features = ["ws", "tokio", "http1", "json"] }

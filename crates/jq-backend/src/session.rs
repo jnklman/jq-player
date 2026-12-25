@@ -10,10 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use jq_audio::{AudioError, AudioOutput};
 use jq_core::error::{AppError, Error};
 use jq_core::midi::MidiDecoder;
-use jq_core::{
-    CueName, FileLoader, KeepAlive, LocalSettings, MediaLock, MediaWatcher, Notice, PeakCache, Prewarmer,
-    Runner,
-};
+use jq_core::{CueName, FileLoader, LocalSettings, MediaWatcher, Notice, PeakCache, Prewarmer, Runner};
 use jq_i18n::Detail;
 use jq_midi::MidiIn;
 use jq_show::paths::{self, FileState, MediaIssue};
@@ -21,7 +18,10 @@ use jq_show::{Cue, CueId, Editor, Show, ShowFile};
 
 use crate::backend::{CloseCheck, Request};
 use crate::jobs::{Copier, Copy, Found, Prober};
+use crate::keepalive::KeepAlive;
+pub use crate::keepalive::KeepAliveState;
 use crate::library::Libraries;
+use crate::media_lock::MediaLock;
 use crate::midi_out::{MidiOutput, Opened};
 use crate::writer::Writer;
 
@@ -219,7 +219,7 @@ impl Session {
             needs_asio_inputs(&main_spec(&settings), wanted_sources(&file.show, &settings, None));
         let (output, controller, audio_error) = open_output(&settings, asio_inputs, None, notices);
         let mut keep_alive = KeepAlive::new();
-        if let jq_core::KeepAliveState::Failed(e) = keep_alive.set_enabled(settings.keep_awake) {
+        if let KeepAliveState::Failed(e) = keep_alive.set_enabled(settings.keep_awake) {
             notices.push(Notice::KeepAwakeFailed { error: e.to_string().into() });
         }
         let mut runner = Runner::new(

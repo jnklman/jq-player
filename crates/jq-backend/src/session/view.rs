@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use jq_audio::{AudioError, AudioOutput, OutputInfo};
 use jq_core::error::{AppError, Error};
-use jq_core::{InputProblem, KeepAliveState, LocalSettings, keys};
+use jq_core::{InputProblem, LocalSettings, keys};
 use jq_i18n::Detail;
 use jq_show::paths::MediaIssue;
 use jq_show::{Chord, Cue, CueId, CueKind, PresetRef, Repeat, Show, SoundCue, TimingIssue, check_values};
@@ -16,6 +16,7 @@ use super::Session;
 use super::control::LearnTarget;
 use super::loudness::FileLoudness;
 use super::problems::{CueProblem, Problem, *};
+use crate::keepalive::KeepAliveState;
 
 /// Everything the UI needs to show the cue list; sent after every change.
 #[derive(Clone, Debug, Default)]
