@@ -121,7 +121,7 @@ impl DraftRow for WatchRow {
     fn added(rows: &[Self], cx: &App) -> Stopwatch {
         let names: Vec<_> = rows.iter().map(|row| row.name.read(cx).value()).collect();
         let taken: Vec<&str> = names.iter().map(|name| name.as_ref()).collect();
-        Stopwatch { id: jq_backend::random::random_hex(4), name: new_name(&taken), countdown: None }
+        Stopwatch { id: jq_show::short_id(), name: new_name(&taken), countdown: None }
     }
 
     fn id(&self) -> &str {

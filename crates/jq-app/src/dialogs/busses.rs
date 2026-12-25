@@ -43,7 +43,7 @@ impl Named for Bus {
     }
 
     fn numbered(number: usize) -> Bus {
-        Bus::new(jq_backend::random::random_hex(4), t!("busses.name_numbered", number = number))
+        Bus::new(jq_show::short_id(), t!("busses.name_numbered", number = number))
     }
 
     fn id(&self) -> &str {

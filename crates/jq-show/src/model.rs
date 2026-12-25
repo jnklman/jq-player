@@ -89,6 +89,13 @@ macro_rules! new_id {
 }
 pub(crate) use new_id;
 
+/// A new id for something of a show that is known by a short text: a bus, an input, a stopwatch, a device.
+pub fn short_id() -> String {
+    let mut id = Uuid::new_v4().simple().to_string();
+    id.truncate(8);
+    id
+}
+
 new_id! {
     /// Stable internal cue identity; references between cues use it, never the number.
     CueId

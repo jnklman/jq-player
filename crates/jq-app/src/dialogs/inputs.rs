@@ -42,7 +42,7 @@ impl Named for Input {
     }
 
     fn numbered(number: usize) -> Input {
-        Input::new(jq_backend::random::random_hex(4), t!("inputs.name_numbered", number = number))
+        Input::new(jq_show::short_id(), t!("inputs.name_numbered", number = number))
     }
 
     fn id(&self) -> &str {

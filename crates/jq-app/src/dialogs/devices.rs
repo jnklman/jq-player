@@ -75,7 +75,7 @@ impl DraftRow for DeviceRow {
 
     fn added(_: &[Self], _: &App) -> NetDevice {
         NetDevice {
-            id: jq_backend::random::random_hex(4),
+            id: jq_show::short_id(),
             name: t!("devices.default_name"),
             host: NEW_HOST.into(),
             port: NEW_PORT,

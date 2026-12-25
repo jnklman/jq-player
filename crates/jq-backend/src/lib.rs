@@ -13,7 +13,7 @@ pub mod language;
 pub mod library;
 mod midi_out;
 mod new_show;
-pub mod random;
+mod random;
 pub mod recent;
 pub mod remote;
 pub mod save_as;
