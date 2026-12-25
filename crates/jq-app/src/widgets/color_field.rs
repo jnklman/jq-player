@@ -30,6 +30,8 @@ use gpui_kit::{Corners, Edges};
 use super::controls::{focus_outline, focus_visible, scrim};
 use super::popover::scrolling_panel;
 use super::{field, hint, outline, outline_content, text_input};
+use jq_show::color_value;
+
 use crate::i18n::t;
 use crate::theme::{DISABLED, color, radius, space};
 
@@ -61,21 +63,7 @@ pub fn hex_of(color: Hsla) -> String {
 
 /// The colour of `#rrggbb` (or `rrggbb`, `#rgb`); `None` for anything else.
 pub fn parse_hex(text: &str) -> Option<Hsla> {
-    let digits = text.trim().trim_start_matches('#');
-    // `from_str_radix` would take a sign for a digit.
-    if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
-        return None;
-    }
-    let value = match digits.len() {
-        6 => u32::from_str_radix(digits, 16).ok()?,
-        3 => {
-            let short = u32::from_str_radix(digits, 16).ok()?;
-            let spread = |shift: u32| ((short >> shift) & 0xf) * 0x11;
-            (spread(8) << 16) | (spread(4) << 8) | spread(0)
-        }
-        _ => return None,
-    };
-    Some(rgb(value).into())
+    color_value(text).map(|value| rgb(value).into())
 }
 
 /// The palette, row by row.

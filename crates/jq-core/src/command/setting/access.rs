@@ -5,10 +5,10 @@ use std::ops::RangeInclusive;
 
 use jq_show::{
     AllKeyword, BusSend, Cue, CueId, CueKind, DuckKey, ExitLoop, FadeCurve, FadeCurves, FadeDomain,
-    FadeShape, Follow, FollowKind, FollowWhen, LevelLimits, LiveCue, Material, MidiMessage, MidiTrigger,
-    OscArg, OscMessage, OthersAction, Part, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword,
-    RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, StartStopAction, TargetMode, Targets,
-    Vamp, VolumeAction, VolumeCue, tidy_marks,
+    FadeShape, Follow, FollowKind, FollowWhen, ItemOverrides, LevelLimits, LiveCue, Material, MidiMessage,
+    MidiTrigger, OscArg, OscMessage, OthersAction, Part, PlaylistCue, PlaylistItem, PositionTo,
+    PreviousKeyword, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, StartStopAction,
+    TargetMode, Targets, Vamp, VolumeAction, VolumeCue, tidy_marks,
 };
 use rosc::OscType;
 
@@ -1054,9 +1054,6 @@ fn of_playlist(field: Field, playlist: &mut PlaylistCue, show: &Show, to: Option
     }
 }
 
-/// How much louder or quieter than its playlist an item can be, dB, as the inspector offers it.
-pub(in crate::command) const ITEM_GAINS: (f64, f64) = (-60.0, 24.0);
-
 /// Reads what an item of `playlist` has of its own, or sets it to `to` and reads it then; `none`: as the playlist has it.
 /// Its file is `file_secs` long (unknown: infinite).
 pub(super) fn of_item(
@@ -1070,7 +1067,9 @@ pub(super) fn of_item(
     let speed = &playlist.speed;
     let number = |slot: &mut f64, to: Option<&Given>| ranged(slot, field, to);
     match field {
-        Field::Volume => amount(&mut own.gain_db, ITEM_GAINS, 1.0, zero_for_none(to)),
+        Field::Volume => {
+            amount(&mut own.gain_db, ItemOverrides::GAIN_RANGE.into_inner(), 1.0, zero_for_none(to))
+        }
         Field::Pan => maybe(&mut own.pan, Some(playlist.pan), to, number),
         Field::Rate => maybe(&mut own.rate, Some(speed.rate), to, number),
         Field::Transpose => maybe(&mut own.transpose, Some(speed.transpose), to, number),

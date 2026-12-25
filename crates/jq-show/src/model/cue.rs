@@ -810,3 +810,23 @@ pub enum GroupMode {
     /// The first cue starts; the others follow by their follow settings.
     Sequence,
 }
+
+/// `0xrrggbb` of a color, as cues and soundboard buttons have it (`#rrggbb`) or as it is typed (also `rrggbb` and
+/// `#rgb`); `None` for anything else.
+pub fn color_value(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    // `from_str_radix` would take a sign for a digit.
+    if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    match digits.len() {
+        6 => Some(value),
+        3 => {
+            let spread = |shift: u32| ((value >> shift) & 0xf) * 0x11;
+            Some((spread(8) << 16) | (spread(4) << 8) | spread(0))
+        }
+        _ => None,
+    }
+}

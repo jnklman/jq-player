@@ -14,8 +14,6 @@ use super::board;
 
 /// Range of the loudness target, LUFS.
 const LOUDNESS_TARGETS: std::ops::RangeInclusive<f64> = -40.0..=-6.0;
-/// Longest fade a cue's effect on others takes, s.
-const MAX_FADE: f64 = 600.0;
 
 /// Whether a new show can have these settings.
 pub(crate) fn check_preset(preset: &ShowPreset) -> Result<(), Error> {
@@ -55,10 +53,10 @@ pub(super) fn limits_in_range(show: &mut Show, notices: &mut Vec<Notice>) {
 }
 
 fn check_fade(fade: f64) -> Result<(), Error> {
-    if !fade.is_finite() || !(0.0..=MAX_FADE).contains(&fade) {
-        return Err(AppError::OthersFade { max: MAX_FADE }.into());
+    if OthersEffect::FADE_RANGE.contains(&fade) {
+        return Ok(());
     }
-    Ok(())
+    Err(AppError::OthersFade { max: *OthersEffect::FADE_RANGE.end() }.into())
 }
 
 pub(super) fn check_exclusive(exclusive: &Exclusive) -> Result<(), Error> {
@@ -67,7 +65,7 @@ pub(super) fn check_exclusive(exclusive: &Exclusive) -> Result<(), Error> {
 
 pub(super) fn check_others(others: &OthersEffect) -> Result<(), Error> {
     check_fade(others.fade)?;
-    if !others.duck_db.is_finite() || !(-60.0..=0.0).contains(&others.duck_db) {
+    if !OthersEffect::DUCK_RANGE.contains(&others.duck_db) {
         return Err(AppError::OthersDuck.into());
     }
     // (NaN is in no range.)

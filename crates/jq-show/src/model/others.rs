@@ -27,6 +27,11 @@ pub struct OthersEffect {
 }
 
 impl OthersEffect {
+    /// Of `duck_db`.
+    pub const DUCK_RANGE: RangeInclusive<f64> = -60.0..=0.0;
+    /// Of `fade`, and of the [`Exclusive`] mode's, seconds.
+    pub const FADE_RANGE: RangeInclusive<f64> = 0.0..=600.0;
+
     /// The curve it moves the others along.
     pub fn curve(&self) -> FadeCurve {
         self.curve.clone().unwrap_or_else(|| self.default_curve())

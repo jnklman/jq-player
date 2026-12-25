@@ -3,9 +3,9 @@
 
 use jq_show::{
     Bus, ControlKind, Cue, CueId, CurveRef, DuckKey, ExitMode, FadeCurve, FadeDomain, FadeShape, GroupMode,
-    LoopLevel, Material, MscCommand, OthersAction, OthersScope, PauseAction, PlaylistCue, PlaylistItem,
-    RATE_MAX, RATE_MIN, SecondTrigger, Show, Shuffle, StartFade, StartStopAction, StopwatchAction,
-    TRANSPOSE_MAX, VolumeAction,
+    LoopLevel, Material, MscCommand, OthersAction, OthersEffect, OthersScope, PauseAction, PlaylistCue,
+    PlaylistItem, RATE_MAX, RATE_MIN, SecondTrigger, Show, Shuffle, StartFade, StartStopAction,
+    StopwatchAction, TRANSPOSE_MAX, VolumeAction,
 };
 
 use super::pick::Pick;
@@ -16,8 +16,8 @@ use crate::runner::stopwatch_named;
 mod access;
 mod settle;
 
-pub(super) use access::{ITEM_GAINS, midi_trigger, position};
 use access::{access, devices, of_item};
+pub(super) use access::{midi_trigger, position};
 pub use settle::{Change, changed, now};
 pub(super) use settle::{
     Takers, find_bus, names, now_of_bus, now_of_item, settle, settle_bus, settle_items, shared,
@@ -319,8 +319,8 @@ impl Field {
             Self::Pan => Some((-100.0, 100.0)),
             Self::Rate => Some((RATE_MIN, RATE_MAX)),
             Self::Transpose => Some((-TRANSPOSE_MAX, TRANSPOSE_MAX)),
-            Self::OthersFade => Some((0.0, 600.0)),
-            Self::OthersReduction => Some((-60.0, 0.0)),
+            Self::OthersFade => Some(OthersEffect::FADE_RANGE.into_inner()),
+            Self::OthersReduction => Some(OthersEffect::DUCK_RANGE.into_inner()),
             Self::OthersThreshold => Some(DuckKey::THRESHOLD_RANGE.into_inner()),
             Self::OthersHysteresis => Some(DuckKey::HYSTERESIS_RANGE.into_inner()),
             Self::OthersAttack | Self::OthersHold | Self::OthersRelease => {

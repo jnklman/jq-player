@@ -25,7 +25,7 @@ use gpui_kit::{
     PathBuilder, Pixels, Point, Role, Stateful, TestSupportExt, Window, canvas, div, point, px, relative,
     rgb,
 };
-use jq_show::{Cue, CueId, CueKind};
+use jq_show::{Cue, CueId, CueKind, color_value};
 
 use super::drag::FilesLook;
 use super::entries::group_caret;
@@ -403,11 +403,6 @@ impl Nesting {
     }
 }
 
-/// `0xrrggbb` of a cue colour ("#5b4a8a").
-pub fn parse_color(text: Option<&str>) -> Option<u32> {
-    u32::from_str_radix(text?.trim_start_matches('#'), 16).ok()
-}
-
 /// The first line of a cue's notes as the list shows it.
 fn notes_line(notes: &str) -> Option<String> {
     (!notes.is_empty()).then(|| crate::rich_text::plain_text(notes.split('\n').next().unwrap_or_default()))
@@ -487,7 +482,7 @@ impl CueLook {
             script_ref: cue.script_ref.clone(),
             type_label: type_label(cue),
             type_color: type_color(&cue.kind),
-            color: parse_color(cue.color.as_deref()),
+            color: cue.color.as_deref().and_then(color_value),
             badges,
             spans: if status.progress.is_some() {
                 vamp_spans(cue, now.show.info(cue.id))
@@ -577,7 +572,7 @@ impl SceneLook {
             id: cue.id,
             title: if cue.title.is_empty() { t!("scene.untitled") } else { cue.title.clone() },
             notes: notes_line(&cue.notes),
-            color: parse_color(cue.color.as_deref()),
+            color: cue.color.as_deref().and_then(color_value),
             flag: flag_badge(cue),
             found: now.found == Some(cue.id),
             selected: now.selection.contains(cue.id),

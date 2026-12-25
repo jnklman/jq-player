@@ -141,7 +141,10 @@ impl Own {
     fn spec(self, length: Option<f64>) -> NumberSpec {
         let (step, min, max) = match self {
             Own::Start | Own::End => (0.1, Some(0.0), length),
-            Own::Gain => (0.5, Some(-60.0), Some(24.0)),
+            Own::Gain => {
+                let (min, max) = ItemOverrides::GAIN_RANGE.into_inner();
+                (0.5, Some(min), Some(max))
+            }
             Own::Pan => (0.1, Some(-1.0), Some(1.0)),
             Own::Rate => (1.0, Some(RATE_MIN), Some(RATE_MAX)),
             Own::Transpose => (0.5, Some(-TRANSPOSE_MAX), Some(TRANSPOSE_MAX)),

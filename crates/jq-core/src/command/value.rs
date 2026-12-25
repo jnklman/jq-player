@@ -1,11 +1,11 @@
 //! How the values of properties are typed: each kind ([`Kind`]) one way everywhere.
 
-use jq_show::{FadeShape, Material, SILENCE_DB};
+use jq_show::{FadeShape, ItemOverrides, Material, SILENCE_DB, color_value};
 
 use super::complete::quoted;
 use super::parse::{Read, Reader, Typed, Want};
 use super::setting::{
-    DOMAINS, Field, Given, ITEM_GAINS, Kind, Leap, SHAPES, SendTo, Setting, Verb, both_ways, midi_trigger,
+    DOMAINS, Field, Given, Kind, Leap, SHAPES, SendTo, Setting, Verb, both_ways, midi_trigger,
 };
 use super::{Expect, MAX_SECS, Problem, switched};
 
@@ -50,15 +50,7 @@ fn clock(text: &str) -> Option<f64> {
 
 /// `#rrggbb`, from that or `#rgb`.
 fn color(text: &str) -> Option<String> {
-    let digits = text.strip_prefix('#')?.to_lowercase();
-    if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
-        return None;
-    }
-    match digits.len() {
-        6 => Some(format!("#{digits}")),
-        3 => Some(digits.chars().fold("#".to_owned(), |all, digit| format!("{all}{digit}{digit}"))),
-        _ => None,
-    }
+    color_value(text).filter(|_| text.starts_with('#')).map(|value| format!("#{value:06x}"))
 }
 
 /// `text` without `unit` at its end.
@@ -326,7 +318,7 @@ impl Reader<'_> {
         let start = self.at;
         let value = read(self)?;
         let of_item = verb == Verb::Items && field == Field::Volume;
-        let range = if of_item { Some(ITEM_GAINS) } else { field.range() };
+        let range = if of_item { Some(ItemOverrides::GAIN_RANGE.into_inner()) } else { field.range() };
         match range.filter(|(min, max)| !(*min..=*max).contains(&value)) {
             Some((min, max)) => {
                 self.at = start;

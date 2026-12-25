@@ -24,7 +24,7 @@ pub use control::{
 };
 pub use cue::{
     Chord, ControlKind, Cue, CueKind, GroupCue, GroupMode, MidiTrigger, ParamValue, PresetRef, SceneCue,
-    SecondTrigger, WaitCue,
+    SecondTrigger, WaitCue, color_value,
 };
 pub use follow::{Follow, FollowKind, FollowWhen, Repeat};
 pub use levels::{LevelChanges, LevelLimits, SILENCE_DB};

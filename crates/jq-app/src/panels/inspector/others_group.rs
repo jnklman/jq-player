@@ -176,8 +176,9 @@ pub fn others_group(
         let duck = number_field("number-others-duck", duck_label.clone(), window, cx);
         duck.update(cx, |field, cx| {
             field.on_change(set(|others, duck| others.duck_db = duck));
+            let (min, max) = OthersEffect::DUCK_RANGE.into_inner();
             let spec =
-                NumberSpec { min: Some(-60.0), max: Some(0.0), step: 1.0, integer: false, optional: false };
+                NumberSpec { min: Some(min), max: Some(max), step: 1.0, integer: false, optional: false };
             field.configure(spec, Some("dB".into()), SharedString::default(), window, cx);
             field.show(Some(others.duck_db), rows.locked, window, cx);
         });

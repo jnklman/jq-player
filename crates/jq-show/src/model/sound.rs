@@ -1,5 +1,7 @@
 //! Cues that play files: sound cues, playlists, and the speed they play at.
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
 use super::follow::Repeat;
@@ -293,6 +295,9 @@ pub struct ItemOverrides {
 }
 
 impl ItemOverrides {
+    /// Of `gain_db`, as it is offered.
+    pub const GAIN_RANGE: RangeInclusive<f64> = -60.0..=24.0;
+
     /// `speed` with the overridden values instead.
     pub fn speed_over(&self, speed: Speed) -> Speed {
         Speed {
