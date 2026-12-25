@@ -12,8 +12,9 @@ use jq_show::{Cue, CueKind, Input, LiveCue};
 
 use super::*;
 use crate::library::Libraries;
-use crate::session::tests::{open_session_on, tempdir};
+use crate::session::tests::open_session_on;
 use crate::session::{CueProblem, EditOp, Problem, Session};
+use crate::testing::tempdir;
 use crate::writer::Writer;
 
 const RATE: u32 = 48_000;

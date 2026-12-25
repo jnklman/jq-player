@@ -552,11 +552,11 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::tests::tempdir;
 
     fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jq-peaks-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("media")).unwrap();
+        let dir = tempdir(&format!("peaks-{name}"));
+        fs::create_dir(dir.join("media")).unwrap();
         dir
     }
 

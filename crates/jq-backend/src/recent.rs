@@ -88,6 +88,7 @@ impl RecentShows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::tempdir;
 
     fn names(shows: &RecentShows) -> Vec<String> {
         shows.list().into_iter().map(|show| show.name).collect()
@@ -95,8 +96,7 @@ mod tests {
 
     #[test]
     fn keeps_the_last_shows_across_starts() {
-        let dir = std::env::temp_dir().join(format!("jq-backend-recent-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempdir("recent");
         let (writer, _writes) = Writer::spawn();
         let load = || RecentShows::load(Some(&dir), writer.clone());
         let shows = load();

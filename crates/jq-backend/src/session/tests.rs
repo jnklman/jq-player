@@ -33,6 +33,7 @@ use super::saving::AUTOSAVE_DELAY;
 use super::*;
 use crate::library::Libraries;
 use crate::save_as::Prepared;
+use crate::testing::tempdir;
 use crate::writer::Writer;
 
 mod board;
@@ -49,13 +50,6 @@ mod settings;
 
 fn device(max_channels: Option<u16>) -> DeviceProbe {
     DeviceProbe { name: "AG08".into(), max_channels }
-}
-
-pub(super) fn tempdir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("jq-session-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
 }
 
 /// A new show in `dir` with the settings file next to it.

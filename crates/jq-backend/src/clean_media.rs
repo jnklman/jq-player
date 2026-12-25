@@ -103,11 +103,11 @@ pub fn clean_media(backend: &Backend, files: Vec<String>) -> Result<Cleaned, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::tempdir;
 
     #[test]
     fn a_media_folder_other_shows_may_use_is_told() {
-        let dir = std::env::temp_dir().join(format!("jq-clean-media-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempdir("clean-media");
         let show = dir.join("One/One.jqshow");
         for folder in ["One/media", "sounds"] {
             std::fs::create_dir_all(dir.join(folder)).unwrap();

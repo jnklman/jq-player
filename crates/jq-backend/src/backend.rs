@@ -922,6 +922,7 @@ fn emit_state<S: EventSink>(out: &Out<S>, session: &Session, state: &RuntimeStat
 mod tests {
     use super::*;
     use crate::remote::{self, Registry};
+    use crate::testing::tempdir;
 
     /// Passes on what the show thread tells the program.
     struct TestSink {
@@ -1008,19 +1009,11 @@ mod tests {
         Running { backend, shows, states, meters, hub, writer, recent, dir }
     }
 
-    /// A folder of its own for a test, empty.
-    fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jq-backend-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     /// The playhead moved by the operator is in the next state at once, not at the next state interval, so a held
     /// arrow key (faster than the interval) steps on from where the last step took it.
     #[test]
     fn a_state_follows_an_operators_request_at_once() {
-        let dir = test_dir("state");
+        let dir = tempdir("state");
         let running = running(&dir);
         let cues = running.with_waits(3);
         let moved_to = |cue: CueId| {
@@ -1041,7 +1034,7 @@ mod tests {
     /// meanwhile, and nothing of the save is lost.
     #[test]
     fn a_save_never_holds_up_a_go() {
-        let dir = test_dir("save");
+        let dir = tempdir("save");
         let running = running(&dir);
         let cue = running.with_waits(1)[0];
         let Running { backend, shows, states, writer, recent, .. } = &running;
@@ -1090,7 +1083,7 @@ mod tests {
     /// A bus moved live is in the program's state, and neither that nor an edit of its level sends the devices anything.
     #[test]
     fn a_moving_bus_is_none_of_the_devices_business() {
-        let dir = test_dir("bus-level");
+        let dir = tempdir("bus-level");
         let running = running(&dir);
         running.with_waits(1);
         let mut feeds = running.hub.subscribe();
@@ -1122,7 +1115,7 @@ mod tests {
     /// Meters come at the engine's pace at most, end at 0, and stay at rest; a show that is closed takes its down.
     #[test]
     fn meters_are_sent_in_their_time_and_come_to_rest() {
-        let dir = test_dir("meters");
+        let dir = tempdir("meters");
         let running = running(&dir);
         running.with_waits(0);
         // −90 dB: nobody hears the test on this machine's device.
@@ -1164,7 +1157,7 @@ mod tests {
     /// The devices are listed off the show thread, also with no show open.
     #[test]
     fn inputs_are_listed_on_a_thread_of_their_own() {
-        let dir = test_dir("list-inputs");
+        let dir = tempdir("list-inputs");
         let running = running(&dir);
         let host = Some("ALSA".to_owned());
         let listed =

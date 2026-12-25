@@ -185,13 +185,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-
-    fn tempdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jq-app-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::testing::tempdir;
 
     fn wait<T>(mut poll: impl FnMut() -> Vec<T>) -> Vec<T> {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -257,8 +251,7 @@ mod tests {
         // Missing is no reading error.
         assert_eq!(probed[0].unreadable, None);
 
-        let dir = std::env::temp_dir().join(format!("jq-probe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempdir("probe");
         let text = dir.join("notes.wav");
         std::fs::write(&text, "no audio here").unwrap();
         prober.request("notes.wav", text, 1);

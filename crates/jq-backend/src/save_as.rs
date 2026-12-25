@@ -126,16 +126,10 @@ fn linked_root(folder: &Path, media_dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::tempdir;
 
     const LINK: SaveAsOptions = SaveAsOptions { create_folder: true, copy_media: false };
     const COPY: SaveAsOptions = SaveAsOptions { create_folder: true, copy_media: true };
-
-    fn tempdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jq-backend-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     /// `dir` with the show folder "Alt" and its media folder, holding one of the two files used.
     fn old_show(dir: &Path) -> (PathBuf, Vec<String>) {

@@ -21,4 +21,6 @@ pub mod remote;
 pub mod save_as;
 pub mod session;
 pub mod startup;
+#[cfg(test)]
+mod testing;
 pub mod writer;

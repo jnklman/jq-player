@@ -450,6 +450,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::testing::tempdir;
 
     fn sound(path: std::path::PathBuf, rate: f32) -> PreviewSound {
         PreviewSound {
@@ -510,8 +511,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_cue_is_rendered_as_a_wav_of_the_known_length() {
-        let dir = std::env::temp_dir().join(format!("jq-render-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempdir("render");
         let path = write_wav(&dir, 0.5);
         let previews = Previews::new(dir.join("previews"));
 
@@ -572,7 +572,7 @@ pub(crate) mod tests {
     fn a_streamed_file_is_rendered_without_gaps() {
         use jq_engine::stream::{CHUNK_FRAMES, StreamData};
 
-        let dir = std::env::temp_dir().join(format!("jq-render-stream-{}", std::process::id()));
+        let dir = tempdir("render-stream");
         const CHUNKS: usize = 4;
         for (rate, pitch) in [(1.0, 1.0), (0.83, 0.83), (3.7, 3.7), (0.8, 1.0), (1.9, 1.0)] {
             let data = Arc::new(StreamData::new(CHUNKS * CHUNK_FRAMES));
@@ -604,8 +604,7 @@ pub(crate) mod tests {
     /// start, its end fade up to its end.
     #[test]
     fn a_cue_is_rendered_with_its_fades() {
-        let dir = std::env::temp_dir().join(format!("jq-render-fades-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempdir("render-fades");
         let path = write_wav(&dir, 0.5);
         let previews = Previews::new(dir.join("previews"));
         let faded = PreviewSound { fade_in: 0.1, end_fade: 0.1, ..sound(path, 1.0) };
@@ -629,8 +628,7 @@ pub(crate) mod tests {
     fn a_cue_with_parts_is_rendered_as_arranged() {
         use jq_show::{Part, SoundCue};
 
-        let dir = std::env::temp_dir().join(format!("jq-render-parts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempdir("render-parts");
         let path = write_wav(&dir, 0.5);
         let previews = Previews::new(dir.join("previews"));
         let mut cue = SoundCue::new("ramp.wav");
@@ -687,8 +685,7 @@ pub(crate) mod tests {
     fn parts_of_a_streamed_file_are_rendered_without_gaps() {
         use jq_show::{Part, SoundCue};
 
-        let dir = std::env::temp_dir().join(format!("jq-render-stream-parts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempdir("render-stream-parts");
         let mut cue = SoundCue::new("long");
         cue.parts = vec![
             Part::file(35.0, 36.0),

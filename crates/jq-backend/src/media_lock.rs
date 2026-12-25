@@ -51,12 +51,11 @@ fn open_locked(_: &std::path::Path) -> io::Result<File> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use crate::testing::tempdir;
 
     #[test]
     fn locked_file_can_be_read_but_not_changed() {
-        let dir = std::env::temp_dir().join(format!("jq-media-lock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempdir("media-lock");
         let path = dir.join("a.wav");
         std::fs::write(&path, b"one").unwrap();
 

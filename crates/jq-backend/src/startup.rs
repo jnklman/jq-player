@@ -104,6 +104,7 @@ fn arg_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::tempdir;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| arg.to_string()).collect()
@@ -131,7 +132,7 @@ mod tests {
 
     #[test]
     fn without_settings_the_command_line_show_is_opened() {
-        let dir = std::env::temp_dir().join(format!("jq-backend-startup-{}", std::process::id()));
+        let dir = tempdir("startup");
         let (writer, _writes) = Writer::spawn();
         let (tx, _rx) = mpsc::channel();
         let cli = PathBuf::from("/shows/a.jqshow");

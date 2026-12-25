@@ -629,12 +629,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-
-    fn tempdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jq-libraries-{name}-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::testing::tempdir;
 
     fn file(dir: &Path, name: &str, revision: u32, preset_title: &str) -> PathBuf {
         let mut lib: serde_json::Value = serde_json::from_slice(BUNDLED[0].1).unwrap();

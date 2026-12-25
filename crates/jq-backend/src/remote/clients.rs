@@ -465,6 +465,7 @@ fn save(path: &Path, clients: Vec<StoredClient>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::tempdir;
 
     #[test]
     fn a_request_is_let_in_kept_and_known_again() {
@@ -562,7 +563,7 @@ mod tests {
 
     #[test]
     fn kept_devices_survive_a_round_trip_on_disk() {
-        let dir = std::env::temp_dir().join(format!("jq-remote-clients-{}", std::process::id()));
+        let dir = tempdir("clients");
         let path = dir.join("remote-clients.json");
         let keys = vec![KeyBinding {
             chord: jq_show::Chord::new("F1", ""),

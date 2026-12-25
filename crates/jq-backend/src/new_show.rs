@@ -30,18 +30,12 @@ pub fn create(name: &str, options: &NewShowOptions) -> Result<ShowFile, Error> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use jq_show::{LevelLimits, Numbering, ShowPreset};
 
     use super::*;
-
-    fn tempdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jq-new-show-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::testing::tempdir;
 
     fn options(dir: &Path) -> NewShowOptions {
         NewShowOptions { dir: Some(dir.to_owned()), ..NewShowOptions::default() }

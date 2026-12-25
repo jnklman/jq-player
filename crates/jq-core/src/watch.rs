@@ -433,6 +433,7 @@ fn dir_id(dir: &Path) -> Option<DirId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::tempdir;
 
     fn next(w: &MediaWatcher) -> Stamps {
         next_snapshot(w).stamps
@@ -453,13 +454,6 @@ mod tests {
             assert!(Instant::now() < deadline, "no snapshot in time");
             std::thread::sleep(Duration::from_millis(5));
         }
-    }
-
-    fn tempdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jq-core-watch-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     /// Files appearing, being replaced by renaming and written in place.
