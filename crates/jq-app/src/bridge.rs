@@ -238,7 +238,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
             remote::Remote::new(shared, notify)
         }
     };
-    let recent = Arc::new(RecentShows::load(config.as_deref(), writer.clone(), general.last_show.as_deref()));
+    let recent = Arc::new(RecentShows::load(config.as_deref(), writer.clone()));
     let services = Services {
         settings_file: settings_file.clone(),
         peaks: peaks.clone(),

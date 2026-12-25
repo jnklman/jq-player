@@ -23,7 +23,6 @@ const SAVE_DELAY: Duration = Duration::from_millis(400);
 
 /// The window's place as stored, in logical pixels; for a maximized or full-screen window the place it goes back to.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Place {
     pub x: f32,
     pub y: f32,

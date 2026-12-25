@@ -23,14 +23,6 @@ pub struct RecentShow {
     pub name: String,
 }
 
-impl RecentShow {
-    /// A show of which only its file is known: named after it.
-    fn of(path: &Path) -> Self {
-        let name = jq_show::paths::title_of(path);
-        Self { path: path.to_path_buf(), name }
-    }
-}
-
 /// The shows opened last, most recent first.
 #[derive(Default)]
 pub struct RecentShows {
@@ -40,8 +32,8 @@ pub struct RecentShows {
 }
 
 impl RecentShows {
-    /// Reads the list in `config`. Without a file yet it begins with `last`, the show opened last.
-    pub fn load(config: Option<&Path>, writer: Writer, last: Option<&Path>) -> Self {
+    /// Reads the list in `config`; empty without a file yet.
+    pub fn load(config: Option<&Path>, writer: Writer) -> Self {
         let Some(path) = config.map(|dir| dir.join(FILE)) else {
             return Self::default();
         };
@@ -50,7 +42,7 @@ impl RecentShows {
                 jq_show::keep_backup(&path);
                 Vec::new()
             }),
-            Err(_) => last.map(RecentShow::of).into_iter().collect(),
+            Err(_) => Vec::new(),
         };
         Self { shows: RwLock::new(shows), store: Some((path, writer)) }
     }
@@ -118,22 +110,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("jq-backend-recent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (writer, _writes) = Writer::spawn();
-        let load = |last: &str| RecentShows::load(Some(&dir), writer.clone(), Some(Path::new(last)));
-        // The first start with the list: the settings know one show.
-        let shows = load("/shows/Hamlet.jqshow");
-        assert_eq!(names(&shows), ["Hamlet"]);
+        let load = || RecentShows::load(Some(&dir), writer.clone());
+        let shows = load();
+        assert!(shows.list().is_empty());
+        shows.note(Path::new("/shows/Hamlet.jqshow"), "Hamlet");
         shows.note(Path::new("/shows/Faust.jqshow"), "Faust I");
         shows.note(Path::new("/shows/Hamlet.jqshow"), "Hamlet");
         shows.note(Path::new("/shows/Faust.jqshow"), "Faust II");
         assert_eq!(names(&shows), ["Faust II", "Hamlet"], "each once, under its present name");
         writer.flush_all();
-        let shows = load("/shows/other.jqshow");
+        let shows = load();
         assert_eq!(names(&shows), ["Faust II", "Hamlet"]);
         shows.remove(Path::new("/shows/Faust.jqshow"));
         assert_eq!(names(&shows), ["Hamlet"]);
         shows.clear(None);
         writer.flush_all();
-        assert!(load("/shows/other.jqshow").list().is_empty(), "stays empty once cleared");
+        assert!(load().list().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
