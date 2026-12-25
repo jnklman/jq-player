@@ -26,9 +26,9 @@ pub struct AudioDevices {
 }
 
 /// Lists the devices of `host`; slow, so off the UI thread.
-fn list_devices(host: Option<String>) -> Result<AudioDevices, jq_backend::error::Error> {
+fn list_devices(host: Option<String>) -> Result<AudioDevices, jq_core::error::Error> {
     let devices =
-        jq_audio::list_devices(host.as_deref()).map_err(|e| jq_backend::error::Error::from(e.detail()))?;
+        jq_audio::list_devices(host.as_deref()).map_err(|e| jq_core::error::Error::from(e.detail()))?;
     let host = host.unwrap_or_else(jq_audio::default_host_name);
     Ok(AudioDevices { hosts: jq_audio::host_names(), host, devices })
 }

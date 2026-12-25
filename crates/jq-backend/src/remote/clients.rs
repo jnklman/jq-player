@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jq_core::Notice;
+use jq_core::error::{AppError, Error};
 use jq_core::keys::KeyBinding;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,7 +22,6 @@ use tokio::sync::watch;
 use super::Notify;
 use super::boards::{self, BoardChange, OwnBoard};
 use super::protocol::{Role, check_remote_keys};
-use crate::error::{AppError, Error};
 use crate::random::{hex, random_hex};
 use crate::writer::{Key, Writer};
 

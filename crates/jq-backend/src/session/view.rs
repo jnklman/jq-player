@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
 use jq_audio::{AudioError, AudioOutput, OutputInfo};
+use jq_core::error::{AppError, Error};
 use jq_core::{InputProblem, KeepAliveState, LocalSettings, keys};
 use jq_i18n::Detail;
 use jq_show::paths::MediaIssue;
@@ -15,7 +16,6 @@ use super::Session;
 use super::control::LearnTarget;
 use super::loudness::FileLoudness;
 use super::problems::{CueProblem, Problem, *};
-use crate::error::{AppError, Error};
 
 /// Everything the UI needs to show the cue list; sent after every change.
 #[derive(Clone, Debug, Default)]

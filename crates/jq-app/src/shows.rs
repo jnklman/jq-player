@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use gpui_kit::{App, AsyncApp, Entity, FutureExt, Task, Window};
 use jq_backend::backend::{CloseCheck, Request};
-use jq_backend::error::{AppError, Error};
 use jq_backend::save_as::save_as;
+use jq_core::error::{AppError, Error};
 use jq_core::{NewShowOptions, SaveAsOptions};
 use jq_show::SHOW_FILE_EXTENSION;
 

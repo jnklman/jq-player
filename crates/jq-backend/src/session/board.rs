@@ -1,5 +1,6 @@
 //! Editing the soundboard: its pages and buttons. A button's own cue is edited like any other (`EditOp::UpdateCue`).
 
+use jq_core::error::{AppError, Error};
 use jq_core::{LocalSettings, Notice, keys, midi};
 use jq_i18n::t;
 use jq_show::{
@@ -8,7 +9,6 @@ use jq_show::{
 };
 
 use super::{EditOp, Session};
-use crate::error::{AppError, Error};
 
 #[derive(Debug)]
 pub enum BoardOp {

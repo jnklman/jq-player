@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use jq_core::Notice;
+use jq_core::error::{AppError, Error};
 use jq_i18n::t;
 use jq_show::paths::{self, real_path};
 use jq_show::{
@@ -18,7 +19,6 @@ use super::board::BoardOp;
 use super::checks::*;
 use super::import::{Import, stored_media_root};
 use super::media::{media_users, replace_media_path};
-use crate::error::{AppError, Error};
 use crate::jobs;
 use crate::library::PresetKey;
 

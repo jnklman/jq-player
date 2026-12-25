@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, px, rgb,
 };
-use jq_backend::error::{AppError, Error};
+use jq_core::error::{AppError, Error};
 use jq_core::peaks::CACHE_LIMIT;
 use jq_core::{EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, PRELOAD_RANGE, WatchMode, WheelMode};
 use jq_show::FadeCurve;

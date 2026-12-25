@@ -29,7 +29,7 @@ use jq_engine::InputReader;
 use jq_i18n::Detail;
 use jq_show::Show;
 
-use crate::error::Error;
+use jq_core::error::Error;
 
 /// How long a capture stays open that no input needs.
 const GRACE: Duration = Duration::from_secs(2);

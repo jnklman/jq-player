@@ -34,7 +34,7 @@ use jq_engine::{AudioBuffer, EngineConfig, Event};
 use serde::Serialize;
 use tokio::sync::watch;
 
-use crate::error::{AppError, Error};
+use jq_core::error::{AppError, Error};
 
 /// Sample rate of the WAV.
 pub const RATE: u32 = 48_000;

@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use jq_core::Action;
+use jq_core::error::Error;
 use jq_show::CueId;
 use tokio::time::Instant;
 
 use crate::backend::Request;
 use crate::channel::Backend;
-use crate::error::Error;
 
 /// A page that holds a button says so every second (`HOLDING_INTERVAL` in `remote/src/lib/holds.svelte.ts`); silent for
 /// this long it is taken to hold nothing any more.

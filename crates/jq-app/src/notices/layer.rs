@@ -177,8 +177,8 @@ mod tests {
     use gpui_kit::{AppContext, ElementId, TestAppContext, WindowHandle};
     use jq_backend::backend::Request;
     use jq_backend::channel::Backend;
-    use jq_backend::error::{AppError, Error};
     use jq_core::Notice;
+    use jq_core::error::{AppError, Error};
 
     use super::*;
 

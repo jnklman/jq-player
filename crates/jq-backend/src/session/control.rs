@@ -3,6 +3,7 @@
 use std::sync::mpsc::{Sender, TryRecvError};
 use std::time::Instant;
 
+use jq_core::error::{AppError, Error};
 use jq_core::keys::ControlAction;
 use jq_core::osc::{self, OscListener, SenderRange, UdpOut};
 use jq_core::{Notice, Runner, midi};
@@ -15,7 +16,6 @@ use super::edit::EditOp;
 use super::view::OscPortView;
 use super::{Session, is_new};
 use crate::backend::{Reply, Request};
-use crate::error::{AppError, Error};
 use crate::midi_out::MidiOutput;
 
 /// What the next MIDI control is learned for.

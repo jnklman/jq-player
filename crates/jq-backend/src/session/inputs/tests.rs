@@ -5,12 +5,12 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread::ThreadId;
 
 use jq_audio::AudioOutput;
+use jq_core::error::AppError;
 use jq_core::{Action, InputPatch, InputProblem, Notice};
 use jq_engine::{InputSettings, InputWriter, input_queue};
 use jq_show::{Cue, CueKind, Input, LiveCue};
 
 use super::*;
-use crate::error::AppError;
 use crate::library::Libraries;
 use crate::session::tests::{open_session_on, tempdir};
 use crate::session::{CueProblem, EditOp, Problem, Session};

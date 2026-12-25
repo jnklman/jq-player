@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 
+use jq_core::error::{AppError, Error};
 use jq_show::{Cue, CueId, CueKind, Show, ShowError, new_numbers, number_inside, with_inner};
 
 use super::Session;
-use crate::error::{AppError, Error};
 
 impl Session {
     /// Copies of the cues, in list order, replace the clipboard.

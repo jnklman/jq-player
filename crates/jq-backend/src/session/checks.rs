@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use jq_audio::DeviceProbe;
+use jq_core::error::{AppError, Error};
 use jq_core::{CueName, InputPatch, InputPatches, InputSource, LocalSettings, Notice};
 use jq_show::{
     Bus, Cue, CueKind, Exclusive, GoToCue, Input, LevelLimits, MAX_BUSSES, MAX_INPUTS, OthersEffect,
@@ -10,7 +11,6 @@ use jq_show::{
 };
 
 use super::board;
-use crate::error::{AppError, Error};
 
 /// Range of the loudness target, LUFS.
 const LOUDNESS_TARGETS: std::ops::RangeInclusive<f64> = -40.0..=-6.0;

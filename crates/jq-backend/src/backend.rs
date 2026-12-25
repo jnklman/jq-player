@@ -19,9 +19,9 @@ use jq_core::{
 use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction, Vamp};
 
 use jq_audio::ProgramInfo;
+use jq_core::error::{AppError, Error};
 
 use crate::channel::Backend;
-use crate::error::{AppError, Error};
 use crate::language::{self, LanguageInfo};
 use crate::library;
 use crate::new_show;

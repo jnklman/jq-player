@@ -18,6 +18,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use jq_core::error::{AppError, Error};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
@@ -30,7 +31,6 @@ use super::render::{Previews, Progress};
 use super::view;
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
-use crate::error::{AppError, Error};
 use crate::language::{self, LanguageInfo};
 use crate::random::random_hex;
 

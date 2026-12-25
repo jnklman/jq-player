@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use jq_core::Notice;
+use jq_core::error::{AppError, Error};
 use jq_show::paths::{self, FileState, NameCheck, real_path};
 
 use super::Session;
-use crate::error::{AppError, Error};
 
 /// How picked files are stored.
 #[derive(Debug, Default)]

@@ -12,13 +12,13 @@
 //! depends on its role and is checked here, not in the page.
 
 use jq_core::Action;
+use jq_core::error::{AppError, Error};
 use jq_core::keys::{ControlAction, KeyBinding, check_keys};
 use jq_show::{CueId, StopwatchAction};
 use serde::{Deserialize, Serialize};
 
 use super::boards::{self, BoardChange};
 use super::clients::DeviceOptions;
-use crate::error::{AppError, Error};
 
 /// What a device may do. Ordered: each role may do what the one before may.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

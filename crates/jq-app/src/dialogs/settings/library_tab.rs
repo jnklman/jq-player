@@ -12,8 +12,8 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Entity, Pixels, ScrollHandle, TestSupportExt, Window, canvas, div,
     point, px, rgb,
 };
-use jq_backend::error::AppError;
 use jq_backend::library::{LibrarySummary, Source};
+use jq_core::error::AppError;
 
 use super::SettingsDialog;
 use super::search::{Badge, Panel};

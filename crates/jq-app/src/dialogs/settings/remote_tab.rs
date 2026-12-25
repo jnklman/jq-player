@@ -302,7 +302,7 @@ pub fn remote_tab(
             panel.row(client.name.clone(), t!("remote_tab.device_keywords"), || {
                 let id = client.id.clone();
                 let button_id = |part: &str| gpui_kit::ElementId::Name(format!("remote-{part}-{id}").into());
-                let call = |change: fn(&remote::Registry, &str) -> Result<(), jq_backend::error::Error>| {
+                let call = |change: fn(&remote::Registry, &str) -> Result<(), jq_core::error::Error>| {
                     let (store, id) = (store.clone(), client.id.clone());
                     move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
                         store.update(cx, |store, cx| {

@@ -20,5 +20,3 @@ pub mod save_as;
 pub mod session;
 pub mod startup;
 pub mod writer;
-
-pub use jq_core::error;

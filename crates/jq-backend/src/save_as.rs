@@ -6,13 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use jq_core::error::{AppError, Error};
 use jq_core::{Notice, SaveAsOptions};
 use jq_show::ShowFile;
 use jq_show::paths;
 
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
-use crate::error::{AppError, Error};
 use jq_show::paths::real_path;
 
 /// A place ready for the show to go on in

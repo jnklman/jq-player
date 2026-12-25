@@ -6,8 +6,8 @@ use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
 use jq_audio::{CaptureInfo, InputDeviceInfo, ProgramInfo};
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
-use jq_backend::error::Error;
 use jq_backend::session::{DirectSound, EditOp, InputDevices, InputStates};
+use jq_core::error::Error;
 use jq_core::{InputStatus, LocalSettings};
 use jq_i18n::Detail;
 

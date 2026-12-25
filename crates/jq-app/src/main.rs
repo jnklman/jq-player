@@ -1162,7 +1162,7 @@ mod tests {
     #[gpui_kit::test]
     fn quitting_with_changes_asks_first(cx: &mut TestAppContext) {
         use jq_backend::backend::CloseCheck;
-        use jq_backend::error::{AppError, Error};
+        use jq_core::error::{AppError, Error};
 
         let (window, store, rx) = open(cx);
         let dirty =

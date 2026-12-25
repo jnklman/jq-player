@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime};
 
 use jq_audio::{AudioError, AudioOutput, DeviceProbe};
+use jq_core::error::{AppError, Error};
 use jq_core::keys::{self, ControlAction};
 use jq_core::{
     BusSide, CueName, FileLoader, InputProblem, LocalSettings, NewShowOptions, Notice, OutputMatrix,
@@ -30,7 +31,6 @@ use super::media::{MediaFile, media_in, media_users, replace_media_path};
 use super::problems::*;
 use super::saving::AUTOSAVE_DELAY;
 use super::*;
-use crate::error::{AppError, Error};
 use crate::library::Libraries;
 use crate::save_as::Prepared;
 use crate::writer::Writer;

@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
-use jq_backend::error::{AppError, Error};
+use jq_core::error::{AppError, Error};
 use jq_core::{BusState, LevelMeter};
 
 use jq_show::SILENCE_DB;

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
+use jq_core::error::{AppError, Error};
 use jq_core::{CueName, MediaLock, Notice, Snapshot};
 use jq_i18n::Detail;
 use jq_media::loudness::Loudness;
@@ -14,7 +15,6 @@ use jq_show::{Cue, CueId, CueKind, Show, SoundCue, TimingIssue, check_timing, wi
 
 use super::Session;
 use super::import::{Import, OnClash};
-use crate::error::{AppError, Error};
 
 /// Shortest time between two views sent for loudness measured.
 const MEASURED_INTERVAL: Duration = Duration::from_secs(1);

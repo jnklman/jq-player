@@ -3,7 +3,7 @@
 use jq_core::NewShowOptions;
 use jq_show::{Show, ShowFile};
 
-use crate::error::{AppError, Error};
+use jq_core::error::{AppError, Error};
 use jq_show::paths::real_path;
 
 use crate::session::{check_preset, stored_media_root};

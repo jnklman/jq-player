@@ -210,7 +210,7 @@ impl LibraryEditorDialog {
                 .collect();
         } else {
             // Gone (removed meanwhile): said as a notice, and the dialog closes.
-            let error = jq_backend::error::AppError::LibraryNotFound;
+            let error = jq_core::error::AppError::LibraryNotFound;
             dialog.store.update(cx, |store, cx| store.fail(error, cx));
             cx.spawn(async move |this, cx| {
                 let _ = this.update(cx, |_, cx| cx.emit(DismissEvent));

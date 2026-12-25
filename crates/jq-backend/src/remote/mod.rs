@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use jq_core::{Notice, RemoteSettings};
 
-use crate::error::Error;
+use jq_core::error::Error;
 
 pub use clients::{ClientInfo, Registry, RemoteStatus};
 pub use hub::Hub;

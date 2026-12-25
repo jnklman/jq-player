@@ -11,12 +11,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use jq_core::command::LibraryCurve;
+use jq_core::error::{AppError, Error};
 use jq_library::{Library, LibraryError, PresetDraft, SavedPreset, Text};
 use jq_show::{Cue, CurveRef, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::error::{AppError, Error};
 use crate::writer::{Key, Writer};
 
 /// What the operator chose, in the libraries folder.

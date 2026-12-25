@@ -7,12 +7,12 @@
 use gpui_kit::{App, Context, Entity, EventEmitter, Task};
 use jq_backend::backend::{Reply, Request};
 use jq_backend::channel::Backend;
-use jq_backend::error::Error;
 use jq_backend::library::{Libraries, LibrariesView};
 use jq_backend::recent::{RecentShow, RecentShows};
 use jq_backend::remote::{Registry, RemoteStatus};
 use jq_backend::session::EditOp;
 use jq_backend::writer::Writer;
+use jq_core::error::Error;
 use jq_core::keys::ControlAction;
 use jq_core::osc::cue_numbered;
 use jq_core::{Action, NewShowOptions, Notice, SelectionMode};

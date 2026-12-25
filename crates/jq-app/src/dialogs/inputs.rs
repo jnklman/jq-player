@@ -77,7 +77,7 @@ mod tests {
     use gpui_kit::{AppContext, TestAppContext, WeakEntity, WindowHandle};
     use jq_backend::backend::Request;
     use jq_backend::channel::Backend;
-    use jq_backend::error::{AppError, Error};
+    use jq_core::error::{AppError, Error};
 
     use super::*;
     use crate::dialogs::rows::DraftRow;

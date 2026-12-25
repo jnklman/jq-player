@@ -2,7 +2,7 @@
 //! or a [`Detail`] of a layer below (a text of a system, shown as it is, or a message with its data). Every kind is
 //! named here, so a new one does not compile without its text.
 
-use jq_backend::error::{AppError, Error, Setting};
+use jq_core::error::{AppError, Error, Setting};
 use jq_core::keys::KeyError;
 use jq_i18n::{Detail, MidiValue, RegionProblem};
 use jq_library::template::TemplateError;

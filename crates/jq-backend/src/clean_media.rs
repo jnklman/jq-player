@@ -5,11 +5,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use jq_core::error::{AppError, Error};
 use jq_show::paths;
 
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
-use crate::error::{AppError, Error};
 use crate::session::UsedMedia;
 use jq_show::paths::real_path;
 

@@ -270,7 +270,7 @@ mod tests {
         use std::cell::RefCell;
         use std::rc::Rc;
 
-        use jq_backend::error::{AppError, Error};
+        use jq_core::error::{AppError, Error};
 
         #[derive(Debug, PartialEq)]
         enum Seen {

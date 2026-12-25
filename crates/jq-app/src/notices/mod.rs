@@ -12,8 +12,8 @@ mod text;
 
 use std::time::{Duration, Instant};
 
-use jq_backend::error::Error;
 use jq_core::Notice;
+use jq_core::error::Error;
 
 use crate::dialogs::settings::SettingsTab;
 
@@ -263,7 +263,7 @@ impl Shelf {
 
 #[cfg(test)]
 mod tests {
-    use jq_backend::error::AppError;
+    use jq_core::error::AppError;
 
     use super::*;
 

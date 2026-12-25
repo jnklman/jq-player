@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 
 use jq_audio::{AudioError, AudioOutput};
+use jq_core::error::{AppError, Error};
 use jq_core::midi::MidiDecoder;
 use jq_core::{
     CueName, FileLoader, KeepAlive, LocalSettings, MediaLock, MediaWatcher, Notice, PeakCache, Prewarmer,
@@ -19,7 +20,6 @@ use jq_show::paths::{self, FileState, MediaIssue};
 use jq_show::{Cue, CueId, Editor, Show, ShowFile};
 
 use crate::backend::{CloseCheck, Request};
-use crate::error::{AppError, Error};
 use crate::jobs::{Copier, Copy, Found, Prober};
 use crate::library::Libraries;
 use crate::midi_out::{MidiOutput, Opened};

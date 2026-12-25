@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use gpui_kit::{App, AppContext, AsyncApp, Entity, Global};
 use jq_backend::backend::CloseCheck;
-use jq_backend::error::{AppError, Error};
+use jq_core::error::{AppError, Error};
 use jq_i18n::Detail;
 
 use crate::notices::Link;

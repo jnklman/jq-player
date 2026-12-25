@@ -8,7 +8,7 @@ use jq_show::{BoardPage, ButtonId, Cell, PageId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::error::{AppError, Error};
+use jq_core::error::{AppError, Error};
 
 /// Where a device has the buttons it moved on one page.
 pub type Cells = BTreeMap<ButtonId, Cell>;

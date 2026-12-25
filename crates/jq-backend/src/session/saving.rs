@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
+use jq_core::error::{AppError, Error};
 use jq_core::{Notice, SaveAsOptions};
 use jq_show::{Show, ShowFile, paths};
 
@@ -12,7 +13,6 @@ use super::Session;
 use super::checks::*;
 use super::media::media_in;
 use crate::backend::{Reply, Request};
-use crate::error::{AppError, Error};
 use crate::save_as::Prepared;
 use crate::writer::Key;
 

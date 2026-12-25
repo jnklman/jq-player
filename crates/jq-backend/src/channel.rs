@@ -5,8 +5,9 @@
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
+use jq_core::error::{AppError, Error};
+
 use crate::backend::{self, Request};
-use crate::error::{AppError, Error};
 
 /// Requests that take longer than this are reported as failed.
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(30);

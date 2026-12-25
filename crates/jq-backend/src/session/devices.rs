@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jq_audio::{AudioError, AudioOutput, DeviceProbe, OutputSpec};
+use jq_core::error::{AppError, Error};
 use jq_core::{DeviceRole, FileLoader, LocalSettings, Notice, Runner};
 use jq_engine::Controller;
 use jq_i18n::Detail;
@@ -13,7 +14,6 @@ use jq_i18n::Detail;
 use super::control::attach_osc_out;
 use super::inputs::{InputStates, needs_asio_inputs, wanted_sources};
 use super::{Session, is_new};
-use crate::error::{AppError, Error};
 
 const MAX_VOICES: usize = 64;
 /// One preview at a time, plus room for one that is still stopping.

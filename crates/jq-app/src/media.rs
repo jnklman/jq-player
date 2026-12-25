@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{App, AsyncApp, Entity, Task, Window};
 use jq_backend::backend::Request;
 use jq_backend::clean_media::{Cleaned, Unused, clean_media, unused_media};
-use jq_backend::error::AppError;
 use jq_backend::session::{Import, OnClash, check_import};
+use jq_core::error::AppError;
 use jq_show::{Cue, CueId, CueKind};
 
 use crate::cue::cue_label;

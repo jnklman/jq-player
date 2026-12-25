@@ -8,8 +8,8 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{App, AppContext, ElementId, Focusable, TestAppContext, WindowHandle, px, size};
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
-use jq_backend::error::{AppError, Error};
 use jq_backend::session::EditOp;
+use jq_core::error::{AppError, Error};
 use jq_show::{Cue, CueId, CueKind, GroupCue, Show, WaitCue};
 
 use crate::i18n::t;

@@ -4,12 +4,12 @@ use std::collections::HashSet;
 
 use jq_core::Notice;
 use jq_core::command::{self, Command, Done, Field, Scene};
+use jq_core::error::Error;
 use jq_show::{CueId, CueKind, Show};
 
 use super::Session;
 use super::edit::EditOp;
 use super::loudness::{normalization, set_offsets};
-use crate::error::Error;
 
 impl Session {
     /// Does what was typed into the command line, `selected` being the selected cues: what came of it, or why it does

@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::{App, Entity, Window};
-use jq_backend::error::AppError;
 use jq_backend::library::{Libraries, LibrariesView, LibrarySummary, PresetKey};
+use jq_core::error::AppError;
 use jq_library::{Library, Param, ParamKind, ParamProblem, Preset, Text};
 use jq_show::ParamValue;
 use uuid::Uuid;
