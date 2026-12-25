@@ -1,0 +1,357 @@
+//! The effects by themselves, run through a chain as voices and busses do.
+
+use std::f64::consts::TAU;
+
+use super::*;
+use crate::bus::Frame;
+
+const HZ: u32 = 48_000;
+
+fn effect(id: u64, settings: EffectSettings) -> EffectParams {
+    EffectParams { id: EffectId(id), on: true, settings }
+}
+
+fn eq(bands: &[Band]) -> EffectSettings {
+    EffectSettings::Eq(std::array::from_fn(|i| bands.get(i).copied()))
+}
+
+fn band(shape: BandShape, freq: f32, gain_db: f32, q: f32) -> Band {
+    Band { shape, freq, gain_db, q }
+}
+
+fn delay(time: f32, feedback: f32, ping_pong: bool, mix: f32) -> EffectSettings {
+    EffectSettings::Delay { time, feedback, tone: 20_000.0, ping_pong, mix }
+}
+
+fn reverb(decay: f32, pre_delay: f32, tone: f32, mix: f32) -> EffectSettings {
+    EffectSettings::Reverb { decay, pre_delay, tone, mix }
+}
+
+fn compressor(threshold_db: f32, ratio: f32, gain_db: f32) -> EffectSettings {
+    EffectSettings::Compressor { threshold_db, ratio, attack: 0.001, release: 0.05, gain_db }
+}
+
+fn chain(rate: u32, settings: &[EffectSettings]) -> Chain {
+    let effects: Vec<_> = settings.iter().enumerate().map(|(i, &s)| effect(i as u64, s)).collect();
+    Chain::new(&effects, rate)
+}
+
+/// `input` through `chain`, in blocks of 256.
+fn through(chain: &mut Chain, mut input: Vec<Frame>) -> Vec<Frame> {
+    input.chunks_mut(256).for_each(|block| chain.run(block));
+    input
+}
+
+fn impulse(frames: usize) -> Vec<Frame> {
+    let mut input = vec![[0.0; 2]; frames];
+    input[0] = [1.0; 2];
+    input
+}
+
+/// White noise between −1 and 1, both sides apart.
+fn noise(frames: usize) -> Vec<Frame> {
+    let mut seed = 1u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as f32 / u32::MAX as f32 * 2.0 - 1.0
+    };
+    (0..frames).map(|_| [next(), next()]).collect()
+}
+
+fn db(gain: f64) -> f64 {
+    20.0 * gain.log10()
+}
+
+fn rms(frames: &[Frame]) -> f64 {
+    let sum: f64 = frames.as_flattened().iter().map(|&s| f64::from(s).powi(2)).sum();
+    (sum / (frames.len() * 2) as f64).sqrt()
+}
+
+fn loudest(frames: &[Frame]) -> f32 {
+    frames.as_flattened().iter().fold(0.0, |peak, s| s.abs().max(peak))
+}
+
+/// Level in dB of the left side at `freq`, from the answer to an impulse.
+fn response(settings: EffectSettings, freq: f64) -> f64 {
+    let heard = through(&mut chain(HZ, &[settings]), impulse(HZ as usize));
+    let (mut re, mut im) = (0.0, 0.0);
+    for (i, frame) in heard.iter().enumerate() {
+        let (sin, cos) = (TAU * freq * i as f64 / f64::from(HZ)).sin_cos();
+        re += f64::from(frame[0]) * cos;
+        im += f64::from(frame[0]) * sin;
+    }
+    db(re.hypot(im))
+}
+
+#[test]
+fn each_shape_of_the_equalizer_has_its_response() {
+    use BandShape::*;
+    let flat_q = std::f32::consts::FRAC_1_SQRT_2;
+    let butterworth = |ratio: f64| -10.0 * (1.0 + ratio.powi(4)).log10();
+    let cases = [
+        (band(Bell, 1000.0, 12.0, 1.0), vec![(1000.0, 12.0), (30.0, 0.0), (20_000.0, 0.0)]),
+        (band(Bell, 1000.0, -12.0, 1.0), vec![(1000.0, -12.0), (30.0, 0.0), (20_000.0, 0.0)]),
+        (band(LowShelf, 500.0, 6.0, flat_q), vec![(20.0, 6.0), (500.0, 3.0), (15_000.0, 0.0)]),
+        (band(HighShelf, 500.0, -6.0, flat_q), vec![(20.0, 0.0), (500.0, -3.0), (15_000.0, -6.0)]),
+        // (Their gain does not count.)
+        (
+            band(LowCut, 500.0, 9.0, flat_q),
+            vec![
+                (500.0, butterworth(1.0)),
+                (250.0, butterworth(2.0)),
+                (125.0, butterworth(4.0)),
+                (9000.0, 0.0),
+            ],
+        ),
+        (
+            band(HighCut, 500.0, 9.0, flat_q),
+            vec![
+                (500.0, butterworth(1.0)),
+                (1000.0, butterworth(2.0)),
+                (2000.0, butterworth(4.0)),
+                (30.0, 0.0),
+            ],
+        ),
+        (band(LowCut, 500.0, 0.0, 4.0), vec![(500.0, db(4.0))]),
+    ];
+    for (band, points) in cases {
+        for (freq, want) in points {
+            let got = response(eq(&[band]), freq);
+            assert!((got - want).abs() < 0.25, "{band:?} at {freq} Hz: {got}, not {want}");
+        }
+    }
+    let both = eq(&[band(Bell, 1000.0, 5.0, 2.0), band(Bell, 1000.0, 4.0, 2.0)]);
+    assert!((response(both, 1000.0) - 9.0).abs() < 0.05, "bands add up");
+}
+
+#[test]
+fn what_is_off_or_flat_changes_no_bit() {
+    use BandShape::*;
+    let input = noise(5000);
+    let flat = eq(&[Bell, LowShelf, HighShelf].map(|shape| band(shape, 700.0, 0.0, 1.3)));
+    assert_eq!(through(&mut chain(HZ, &[flat, eq(&[])]), input.clone()), input);
+    let all = [
+        eq(&[band(Bell, 700.0, 9.0, 1.0)]),
+        delay(0.02, 0.5, true, 0.5),
+        reverb(2.0, 0.0, 9000.0, 0.5),
+        compressor(-30.0, 8.0, 6.0),
+        EffectSettings::Limiter { ceiling_db: -12.0, release: 0.1 },
+    ];
+    let off: Vec<_> =
+        all.iter().enumerate().map(|(i, &s)| EffectParams { on: false, ..effect(i as u64, s) }).collect();
+    let mut chain = Chain::new(&off, HZ);
+    assert_eq!(through(&mut chain, input.clone()), input);
+    assert!(!chain.rings());
+}
+
+/// The frames that are not silent, with their left and right.
+fn sounding(frames: &[Frame]) -> Vec<(usize, f32, f32)> {
+    let round = |s: f32| (s * 1000.0).round() / 1000.0;
+    let loud = frames.iter().enumerate().filter(|(_, frame)| frame.iter().any(|s| s.abs() > 5e-4));
+    loud.map(|(i, &[l, r])| (i, round(l), round(r))).collect()
+}
+
+#[test]
+fn echoes_come_at_their_frame() {
+    // So little treble is lost at 1 kHz that each echo stays one frame.
+    let echoes = |settings, input: Vec<Frame>| sounding(&through(&mut chain(1000, &[settings]), input));
+    let left = || {
+        let mut input = vec![[0.0; 2]; 400];
+        input[0] = [1.0, 0.0];
+        input
+    };
+    let straight = echoes(delay(0.1, 0.5, false, 0.5), left());
+    assert_eq!(straight, [(0, 1.0, 0.0), (100, 1.0, 0.0), (200, 0.5, 0.0), (300, 0.25, 0.0)]);
+    let wet = echoes(delay(0.1, 0.0, false, 1.0), left());
+    assert_eq!(wet, [(100, 1.0, 0.0)]);
+    let some = echoes(delay(0.1, 0.0, false, 0.25), left());
+    assert_eq!(some, [(0, 1.0, 0.0), (100, 0.5, 0.0)]);
+    // The middle of the signal begins on the left.
+    let crossing = echoes(delay(0.1, 0.5, true, 1.0), impulse(400));
+    assert_eq!(crossing, [(100, 1.0, 0.0), (200, 0.0, 0.5), (300, 0.25, 0.0)]);
+}
+
+#[test]
+fn echoes_lose_their_treble_above_the_tone() {
+    let settings =
+        EffectSettings::Delay { time: 0.1, feedback: 0.9, tone: 1000.0, ping_pong: false, mix: 1.0 };
+    let input: Vec<Frame> = (0..HZ as usize / 2)
+        .map(
+            |i| if i < 2400 { [(TAU * 6000.0 * i as f64 / f64::from(HZ)).sin() as f32; 2] } else { [0.0; 2] },
+        )
+        .collect();
+    let heard = through(&mut chain(HZ, &[settings]), input);
+    let echo = |number: usize| rms(&heard[number * 4800 + 600..][..1200]);
+    assert!((db(echo(1)) + 3.0).abs() < 0.1, "the first one is as it was");
+    let lost = db(echo(2) / echo(1));
+    assert!((-19.0..-13.0).contains(&lost), "{lost}");
+}
+
+/// Time to −60 dB of what a reverb leaves below 1 kHz of an impulse, from its fall between 20 % and 60 % of `decay`.
+fn decay_time(rate: u32, decay: f32) -> f64 {
+    let cut = eq(&[band(BandShape::HighCut, 1000.0, 0.0, 0.7)]);
+    let mut chain = chain(rate, &[reverb(decay, 0.0, 20_000.0, 1.0), cut]);
+    let heard = through(&mut chain, impulse((decay * rate as f32 * 0.8) as usize));
+    let window = (decay * 0.1 * rate as f32) as usize;
+    let at = |share: f32| db(rms(&heard[(share * decay * rate as f32) as usize..][..window]));
+    0.4 * f64::from(decay) * 60.0 / (at(0.2) - at(0.6))
+}
+
+#[test]
+fn a_reverb_dies_away_in_its_time() {
+    for rate in [44_100, 48_000, 96_000, 192_000] {
+        for decay in [0.5, 2.0] {
+            let got = decay_time(rate, decay);
+            assert!((got / f64::from(decay) - 1.0).abs() < 0.15, "{decay} s at {rate} Hz: {got}");
+        }
+    }
+    let got = decay_time(HZ, 8.0);
+    assert!((got / 8.0 - 1.0).abs() < 0.1, "{got}");
+}
+
+#[test]
+fn a_reverb_is_about_as_loud_as_what_it_hears() {
+    // (Without treble, which it loses on the way.)
+    let cut = eq(&[band(BandShape::HighCut, 1000.0, 0.0, 0.7)]);
+    for decay in [0.2, 0.5, 2.0, 8.0] {
+        let input = through(&mut chain(HZ, &[cut]), noise((HZ as f32 * (decay * 1.5 + 0.5)) as usize));
+        let heard = through(&mut chain(HZ, &[reverb(decay, 0.0, 20_000.0, 1.0)]), input.clone());
+        let last = heard.len() - HZ as usize / 2;
+        let level = db(rms(&heard[last..]) / rms(&input[last..]));
+        assert!(level.abs() < 2.0, "{decay} s: {level} dB");
+    }
+}
+
+#[test]
+fn a_reverb_waits_for_its_pre_delay() {
+    let first = |pre_delay| {
+        let heard =
+            through(&mut chain(HZ, &[reverb(1.0, pre_delay, 20_000.0, 1.0)]), impulse(HZ as usize / 2));
+        heard.iter().position(|frame| frame[0] != 0.0).unwrap()
+    };
+    assert_eq!(first(0.1) - first(0.0), 4800);
+}
+
+#[test]
+fn nothing_grows_without_end_at_the_limits() {
+    let wild = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, 1e9];
+    for rate in [44_100, 48_000, 96_000, 192_000] {
+        let mut all = vec![
+            reverb(12.0, 0.2, 20_000.0, 1.0),
+            reverb(12.0, 0.0, 20.0, 1.0),
+            reverb(0.2, 0.2, 20.0, 0.5),
+            delay(0.01, 0.95, true, 1.0),
+            delay(4.0, 0.95, false, 1.0),
+        ];
+        for shape in [BandShape::LowCut, BandShape::HighCut] {
+            for freq in [20.0, 20_000.0] {
+                all.extend([0.1, 10.0].map(|q| eq(&[band(shape, freq, 0.0, q)])));
+            }
+        }
+        for shape in [BandShape::LowShelf, BandShape::Bell, BandShape::HighShelf] {
+            for freq in [20.0, 20_000.0] {
+                all.extend([0.1, 10.0].map(|q| eq(&[band(shape, freq, 18.0, q)])));
+            }
+        }
+        all.extend(wild.map(|x| eq(&[band(BandShape::Bell, x, x, x)])));
+        all.extend(wild.map(|x| delay(x, x, true, x)));
+        all.extend(wild.map(|x| reverb(x, x, x, x)));
+        all.extend(wild.map(|x| compressor(x, x, x)));
+        all.extend(wild.map(|x| EffectSettings::Limiter { ceiling_db: x, release: x }));
+        for settings in all {
+            let heard = through(&mut chain(rate, &[settings]), noise(rate as usize / 4));
+            let peak = loudest(&heard);
+            assert!(peak.is_finite() && peak < 60.0, "{settings:?} at {rate} Hz: {peak}");
+        }
+    }
+}
+
+#[test]
+fn a_number_that_is_none_leaves_no_trace() {
+    let mut chain = chain(HZ, &[reverb(5.0, 0.0, 9000.0, 1.0)]);
+    let mut input = noise(1024);
+    input[300] = [f32::NAN; 2];
+    let heard = through(&mut chain, input);
+    assert!(heard[256..512].iter().all(|&frame| frame == [0.0; 2]), "silent for a block");
+    assert!(loudest(&heard).is_finite() && loudest(&heard[512..]) < 10.0);
+    assert!(loudest(&through(&mut chain, noise(9600))) > 0.1, "it goes on");
+}
+
+#[test]
+fn a_limiter_never_lets_anything_above_its_ceiling() {
+    for ceiling_db in [-24.0, -6.0, 0.0] {
+        let settings = EffectSettings::Limiter { ceiling_db, release: 0.005 };
+        let ceiling = crate::db_to_gain(ceiling_db);
+        let input: Vec<Frame> = noise(20_000)
+            .iter()
+            .enumerate()
+            .map(|(i, frame)| frame.map(|s| s * if i / 5000 % 2 == 0 { 8.0 } else { 0.01 }))
+            .collect();
+        let heard = through(&mut chain(HZ, &[settings]), input.clone());
+        assert!(loudest(&heard) <= ceiling, "{} above {ceiling}", loudest(&heard));
+        assert!(loudest(&heard) > ceiling * 0.99);
+        assert_eq!(heard[9900..10_000], input[9900..10_000], "what is below passes once it has let go");
+        let image = |frame: &Frame| (frame[0] * 1e3 / frame[1]).round();
+        assert_eq!(image(&heard[100]), image(&input[100]), "both sides together");
+    }
+}
+
+#[test]
+fn a_compressor_follows_its_curve() {
+    let level = |input_db: f32, settings| {
+        let heard = through(&mut chain(HZ, &[settings]), vec![[crate::db_to_gain(input_db); 2]; HZ as usize]);
+        db(f64::from(heard[heard.len() - 1][0]))
+    };
+    // Threshold −20 dB, bent over ±3 dB around it.
+    for (input, want) in [(-40.0, -40.0), (-23.0, -23.0), (-20.0, -20.5625), (-10.0, -17.5), (0.0, -15.0)] {
+        let got = level(input, compressor(-20.0, 4.0, 0.0));
+        assert!((got - want).abs() < 0.02, "{input}: {got}, not {want}");
+    }
+    assert!((level(0.0, compressor(-20.0, 4.0, 6.0)) + 9.0).abs() < 0.02, "its own gain on top");
+    assert!((level(-3.0, compressor(-20.0, 1.0, 0.0)) + 3.0).abs() < 1e-3, "1:1 takes nothing away");
+}
+
+/// Attack and release are the times to 63 % of the way.
+#[test]
+fn a_compressor_takes_its_time() {
+    let settings = EffectSettings::Compressor {
+        threshold_db: -20.0,
+        ratio: 20.0,
+        attack: 0.01,
+        release: 0.1,
+        gain_db: 0.0,
+    };
+    let input: Vec<Frame> = (0..24_000).map(|i| if i < 12_000 { [1.0; 2] } else { [0.01; 2] }).collect();
+    let heard = through(&mut chain(HZ, &[settings]), input);
+    let down = |at: usize, input: f64| -db(f64::from(heard[at][0]) / input);
+    assert!((down(480, 1.0) - 19.0 * 0.632).abs() < 0.1, "{}", down(480, 1.0));
+    assert!((down(12_000 + 4800, 0.01) - 19.0 * 0.368).abs() < 0.1, "{}", down(16_800, 0.01));
+}
+
+#[test]
+fn a_chain_rings_until_its_tail_is_quiet() {
+    let mut chain = chain(1000, &[delay(0.1, 0.5, false, 0.5)]);
+    chain.run(&mut [[1.0; 2]; 10]);
+    assert!(chain.rings());
+    let mut frames = 0;
+    while chain.rings() {
+        chain.run(&mut [[0.0; 2]; 10]);
+        frames += 10;
+    }
+    // −90 dB is reached with the 16th echo.
+    assert!((1500..1800).contains(&frames), "{frames}");
+}
+
+/// A longer time set while it rings: what is still to come is waited for.
+#[test]
+fn a_chain_rings_on_when_its_way_gets_longer() {
+    let mut chain = chain(1000, &[delay(0.1, 0.0, false, 0.5)]);
+    chain.run(&mut [[1.0; 2]; 50]);
+    chain.run(&mut [[0.0; 2]; 40]);
+    chain.set(effect(0, delay(0.4, 0.0, false, 0.5)), 20);
+    let heard = through(&mut chain, vec![[0.0; 2]; 256]);
+    assert!(loudest(&heard[100..]) == 0.0 && chain.rings());
+    assert!(loudest(&through(&mut chain, vec![[0.0; 2]; 256])) == 1.0);
+}

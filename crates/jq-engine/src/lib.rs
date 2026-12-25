@@ -16,6 +16,9 @@ mod bus;
 mod controller;
 mod duck;
 mod edges;
+// (Voices and busses get their effects next.)
+#[allow(dead_code, unused_imports)]
+mod fx;
 mod input;
 mod loops;
 mod messages;

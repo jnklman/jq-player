@@ -1,0 +1,173 @@
+//! What the effects are built from: values that glide, delay lines, and a place in one that moves without a pitch sweep.
+
+use crate::bus::Frame;
+
+/// A value moving in a straight line, sample by sample.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Glide {
+    now: f32,
+    to: f32,
+    step: f32,
+    left: u32,
+}
+
+impl Glide {
+    pub(super) fn aim(&mut self, to: f32, frames: u32) {
+        self.to = to;
+        self.left = if to == self.now { 0 } else { frames };
+        if self.left == 0 {
+            self.now = to;
+        } else {
+            self.step = (to - self.now) / frames as f32;
+        }
+    }
+
+    /// At `value`.
+    pub(super) fn at(value: f32) -> Self {
+        Self { now: value, to: value, ..Self::default() }
+    }
+
+    #[inline]
+    pub(super) fn next(&mut self) -> f32 {
+        if self.left > 0 {
+            self.left -= 1;
+            self.now = if self.left == 0 { self.to } else { self.now + self.step };
+        }
+        self.now
+    }
+}
+
+/// How loud the signal without and with an effect are at `mix`.
+pub(super) fn dry_wet(mix: f32) -> (f32, f32) {
+    ((2.0 - 2.0 * mix).min(1.0), (2.0 * mix).min(1.0))
+}
+
+/// The share a one-pole low-pass at `hz` takes over per frame.
+pub(super) fn one_pole(hz: f32, rate: f32) -> f32 {
+    1.0 - (-std::f32::consts::TAU * hz / rate).exp()
+}
+
+/// The share of the way a level moves per frame to be there (but for 1/e) after `seconds`.
+pub(super) fn per_frame(seconds: f32, rate: f32) -> f32 {
+    1.0 - (-1.0 / (seconds * rate).max(1.0)).exp()
+}
+
+/// Zero in place of a value far below hearing: a decaying memory would otherwise reach numbers so small that the
+/// processor becomes many times slower.
+#[inline]
+pub(super) fn flushed(value: f32) -> f32 {
+    if value.abs() < 1e-15 { 0.0 } else { value }
+}
+
+pub(super) trait Sample: Copy {
+    const ZERO: Self;
+    fn flushed(self) -> Self;
+}
+
+impl Sample for f32 {
+    const ZERO: Self = 0.0;
+    fn flushed(self) -> Self {
+        flushed(self)
+    }
+}
+
+impl Sample for Frame {
+    const ZERO: Self = [0.0; 2];
+    fn flushed(self) -> Self {
+        self.map(flushed)
+    }
+}
+
+/// The last frames of a signal.
+pub(super) struct Line<S> {
+    frames: Box<[S]>,
+    at: usize,
+    /// How many were written since it was cleared; those before count as silence, so clearing costs nothing.
+    filled: usize,
+}
+
+impl<S: Sample> Line<S> {
+    /// For delays of up to `frames` frames.
+    pub(super) fn new(frames: usize) -> Self {
+        let mut memory = vec![S::ZERO; frames.max(1)];
+        // Zeroed memory only becomes real when it is written, which is not to happen on the audio thread.
+        std::hint::black_box(&mut memory[..]).fill(S::ZERO);
+        std::hint::black_box(&mut memory[..]);
+        Self { frames: memory.into(), at: 0, filled: 0 }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.filled = 0;
+    }
+
+    /// What was written `back` frames ago, 1 being the last one.
+    #[inline]
+    pub(super) fn read(&self, back: usize) -> S {
+        if back == 0 || back > self.filled {
+            return S::ZERO;
+        }
+        let at = if self.at >= back { self.at - back } else { self.at + self.frames.len() - back };
+        self.frames.get(at).copied().unwrap_or(S::ZERO)
+    }
+
+    #[inline]
+    pub(super) fn write(&mut self, sample: S) {
+        if let Some(slot) = self.frames.get_mut(self.at) {
+            *slot = sample.flushed();
+        }
+        self.at = if self.at + 1 >= self.frames.len() { 0 } else { self.at + 1 };
+        self.filled = (self.filled + 1).min(self.frames.len());
+    }
+}
+
+/// A place to read a line at. It moves by blending over to the new place, and goes on to the newest one asked for once
+/// that is done.
+pub(super) struct Tap {
+    now: usize,
+    next: usize,
+    wanted: usize,
+    /// Frames of the blend, and how many are left.
+    blend: u32,
+    left: u32,
+}
+
+impl Tap {
+    pub(super) fn new(blend: u32) -> Self {
+        Self { now: 1, next: 1, wanted: 1, blend: blend.max(1), left: 0 }
+    }
+
+    /// Moves to `back` frames ago (at least 1), at once unless `glide`.
+    pub(super) fn aim(&mut self, back: usize, glide: bool) {
+        self.wanted = back.max(1);
+        if !glide {
+            (self.now, self.next, self.left) = (self.wanted, self.wanted, 0);
+        }
+    }
+
+    #[inline]
+    pub(super) fn read(&mut self, line: &Line<Frame>) -> Frame {
+        if self.left == 0 && self.wanted != self.now {
+            (self.next, self.left) = (self.wanted, self.blend);
+        }
+        let now = line.read(self.now);
+        if self.left == 0 {
+            return now;
+        }
+        let next = line.read(self.next);
+        let share = 1.0 - self.left as f32 / self.blend as f32;
+        self.left -= 1;
+        if self.left == 0 {
+            self.now = self.next;
+        }
+        [now[0] + (next[0] - now[0]) * share, now[1] + (next[1] - now[1]) * share]
+    }
+
+    /// The furthest back it reads, now or soon.
+    pub(super) fn furthest(&self) -> usize {
+        self.now.max(self.next).max(self.wanted)
+    }
+}
