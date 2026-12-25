@@ -8,7 +8,9 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use crate::buffer::AudioBuffer;
 use crate::bus::{BLOCK_FRAMES, Busses, Frame, Matrix, Sends, VoiceOut};
 use crate::duck::{DuckSettings, Ducks, Link, MIN_DUCK_HOLD};
+use crate::frames_of;
 use crate::input::{InputReader, Inputs};
+use crate::meter::ChannelPeak;
 use crate::pool::StretchUnit;
 use crate::ramp::{Curve, Ramp};
 use crate::resample::kernel_table;
@@ -483,8 +485,8 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         channel_peaks: vec![ChannelPeak::default(); config.channels].into(),
         report_every,
         since_report: 0,
-        stop_frames: (STOP_FADE.as_secs_f64() * config.sample_rate as f64).round() as u32,
-        switch_frames: (SWITCH_FADE.as_secs_f64() * config.sample_rate as f64).round() as u32,
+        stop_frames: frames_of(STOP_FADE, config.sample_rate),
+        switch_frames: frames_of(SWITCH_FADE, config.sample_rate),
         pool: (0..config.stretchers).map(|_| StretchUnit::new(config.sample_rate)).collect(),
         table: kernel_table(),
         prime_ratio: config.prime_ratio.max(1),
@@ -529,7 +531,7 @@ impl Controller {
     }
 
     pub fn frames(&self, d: Duration) -> u32 {
-        (d.as_secs_f64() * self.config.sample_rate as f64).round() as u32
+        frames_of(d, self.config.sample_rate)
     }
 
     pub fn play(&mut self, params: VoiceParams) -> Result<VoiceId, EngineError> {
@@ -954,30 +956,6 @@ impl Controller {
             return Err(EngineError::InvalidRegion(RegionProblem::MarksUnsorted));
         }
         Ok(())
-    }
-}
-
-/// The meter of a channel of the device.
-#[derive(Clone, Copy, Default)]
-struct ChannelPeak {
-    /// The loudest since the last report.
-    peak: f32,
-    /// The last report was of a signal, so one of silence has to follow it.
-    reported: bool,
-}
-
-impl ChannelPeak {
-    fn take<'a>(&mut self, samples: impl Iterator<Item = &'a f32>) {
-        // (A NaN is louder than nothing.)
-        self.peak = samples.map(|s| s.abs()).fold(self.peak, |peak, s| if s > peak { s } else { peak });
-    }
-
-    /// What to report; `None` if it was silence and that is known already.
-    fn report(&mut self) -> Option<f32> {
-        let peak = std::mem::take(&mut self.peak);
-        let due = peak > 0.0 || self.reported;
-        self.reported = peak > 0.0;
-        due.then_some(peak)
     }
 }
 

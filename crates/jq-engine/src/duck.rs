@@ -14,8 +14,9 @@
 use std::f64::consts::TAU;
 use std::time::Duration;
 
-use crate::bus::{BLOCK_FRAMES, Frame, between, progress};
-use crate::ramp::{Curve, Ramp};
+use crate::bits;
+use crate::bus::{BLOCK_FRAMES, Frame};
+use crate::ramp::{Curve, Ramp, between, progress};
 use crate::voice::{MAX_GAIN, sane_sample};
 
 /// Duck slots the engine has, from 0 on: one for each bit of the masks a voice carries.
@@ -239,15 +240,6 @@ impl Slot {
         self.reported = active;
         due.then_some((peak, self.down))
     }
-}
-
-/// The slots whose bits are set in `mask`.
-fn bits(mut mask: u64) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        let slot = (mask != 0).then(|| mask.trailing_zeros() as usize)?;
-        mask &= mask - 1;
-        Some(slot)
-    })
 }
 
 /// All duck slots.

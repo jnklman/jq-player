@@ -23,10 +23,12 @@ use std::time::Duration;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::bus::{BLOCK_FRAMES, Frame, peak_of};
+use crate::bus::{BLOCK_FRAMES, Frame};
+use crate::meter::StereoPeak;
 use crate::ramp::{Curve, Ramp};
 use crate::resample::{Band, Resampler};
 use crate::voice::{sane_gain, sane_sample};
+use crate::{bits, frames_of};
 
 /// Input slots the engine has, from 0 on: as many stereo sources as a large desk has inputs, far beyond what a show
 /// captures at once, and all of them together take only some 200 KB.
@@ -76,10 +78,6 @@ impl InputSettings {
         let reserve = self.reserve.clamp(packet.div_ceil(2), (sample_rate as usize).max(packet));
         Self { sample_rate, packet, reserve }
     }
-}
-
-fn frames_of(d: Duration, sample_rate: u32) -> f64 {
-    (d.as_secs_f64() * f64::from(sample_rate)).round()
 }
 
 /// Makes the two ends of a new connection (control thread: allocates).
@@ -310,10 +308,8 @@ struct Slot {
     block: [Frame; BLOCK_FRAMES],
     /// The block holds something else than silence.
     sounds: bool,
-    /// The loudest behind the gain since the last report.
-    peak: Frame,
-    /// The last report was of a signal, so one of silence has to follow it.
-    reported: bool,
+    /// Behind the gain.
+    peak: StereoPeak,
     /// Frames come in, and for how many output frames that has been so (or not).
     delivers: bool,
     since: usize,
@@ -341,8 +337,7 @@ impl Slot {
             gain: Ramp::UNITY,
             block: [[0.0; 2]; BLOCK_FRAMES],
             sounds: false,
-            peak: [0.0; 2],
-            reported: false,
+            peak: StereoPeak::default(),
             delivers: false,
             since: 0,
             silent_for: 0,
@@ -500,17 +495,9 @@ impl Slot {
         if self.sounds
             && let Some(block) = self.block.get(..frames)
         {
-            self.peak = peak_of(&[self.peak, peak_of(block)]);
+            self.peak.take(block);
         }
         given_up
-    }
-
-    fn report(&mut self) -> Option<Frame> {
-        let peak = std::mem::take(&mut self.peak);
-        let sounds = peak != [0.0; 2];
-        let due = sounds || self.reported;
-        self.reported = sounds;
-        due.then_some(peak)
     }
 
     /// Whether it delivers, if that has to be told.
@@ -542,7 +529,7 @@ pub(crate) struct Inputs {
 
 impl Inputs {
     pub(crate) fn new(engine_rate: u32) -> Self {
-        let blend_frames = frames_of(INPUT_BLEND, engine_rate).max(1.0) as u32;
+        let blend_frames = frames_of(INPUT_BLEND, engine_rate).max(1);
         Self {
             slots: (0..MAX_INPUTS).map(|_| Slot::new(blend_frames)).collect(),
             used: 0,
@@ -617,10 +604,7 @@ impl Inputs {
 
     /// Reads the next block of `frames` (at most [`BLOCK_FRAMES`]), before the voices are rendered.
     pub(crate) fn read(&mut self, frames: usize, table: &[f32]) {
-        let mut left = self.used;
-        while left != 0 {
-            let slot = left.trailing_zeros() as usize;
-            left &= left - 1;
+        for slot in bits(self.used.into()) {
             let old = self.slots.get_mut(slot).and_then(|s| s.read(frames, table, self.engine_rate));
             self.give_up(slot, old);
         }
@@ -639,7 +623,7 @@ impl Inputs {
     /// Slot and peak of the inputs with something to report (see [`crate::Event::InputPeak`]). Each counts as reported
     /// once the iterator gives it; the others keep their peak.
     pub(crate) fn take_peaks(&mut self) -> impl Iterator<Item = (usize, Frame)> {
-        self.slots.iter_mut().enumerate().filter_map(|(slot, s)| s.report().map(|peak| (slot, peak)))
+        self.slots.iter_mut().enumerate().filter_map(|(slot, s)| s.peak.report().map(|peak| (slot, peak)))
     }
 
     /// Slots that began or ceased to deliver (see [`crate::Event::InputLive`]). Each counts as told once the iterator

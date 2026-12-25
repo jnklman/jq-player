@@ -256,6 +256,11 @@ impl Ramp {
         self.elapsed = (u64::from(self.elapsed) + frames).min(u64::from(self.total)) as u32;
     }
 
+    /// Ends the move where it is.
+    pub(crate) fn freeze(&mut self) {
+        *self = Self::constant(self.value());
+    }
+
     /// Frames until the target is reached.
     pub fn left(&self) -> u32 {
         self.total.saturating_sub(self.elapsed)
@@ -274,6 +279,19 @@ pub fn db_to_gain(db: f32) -> f32 {
 /// Converts linear gain to decibels; silence is `-inf`.
 pub fn gain_to_db(gain: f32) -> f32 {
     if gain <= 0.0 { f32::NEG_INFINITY } else { 20.0 * gain.log10() }
+}
+
+/// `share` (0…1) of the way between two gains, at its end exactly the second.
+#[inline]
+pub(crate) fn between(from: f32, to: f32, share: f32) -> f32 {
+    if share >= 1.0 { to } else { from + (to - from) * share }
+}
+
+/// A ramp from 0 to 1: how much of a change is done.
+pub(crate) fn progress(frames: u32) -> Ramp {
+    let mut share = Ramp::constant(0.0);
+    share.start(1.0, frames, Curve::LINEAR);
+    share
 }
 
 #[cfg(test)]

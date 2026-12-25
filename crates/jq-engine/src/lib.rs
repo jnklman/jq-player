@@ -17,6 +17,7 @@ mod duck;
 mod edges;
 mod input;
 mod loops;
+mod meter;
 mod mixer;
 mod pool;
 mod ramp;
@@ -39,6 +40,20 @@ pub use ramp::{Curve, Domain, Ramp, Shape, TAPER, Table, db_to_gain, fader_db, f
 pub use voice::{
     LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
 };
+
+/// `d` in frames at `sample_rate`, to the nearest.
+fn frames_of(d: std::time::Duration, sample_rate: u32) -> u32 {
+    (d.as_secs_f64() * f64::from(sample_rate)).round() as u32
+}
+
+/// The slots whose bits are set in `mask`.
+fn bits(mut mask: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let slot = (mask != 0).then(|| mask.trailing_zeros() as usize)?;
+        mask &= mask - 1;
+        Some(slot)
+    })
+}
 
 #[cfg(test)]
 mod input_tests;

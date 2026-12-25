@@ -329,10 +329,9 @@ impl Voice {
     fn begin_switch(&mut self, mut unit: StretchUnit, from_silence: bool, history: bool) {
         // The resampler (if any) keeps its rate; the stretcher does the rest.
         self.base_rate = if self.feed.resampled { self.rate.value() as f64 } else { 1.0 };
-        let freeze = |r: &mut Ramp| *r = Ramp::constant(r.value());
         if !from_silence {
-            freeze(&mut self.rate);
-            freeze(&mut self.pitch);
+            self.rate.freeze();
+            self.pitch.freeze();
         }
         let stretch_rate = self.rate.value() as f64 / self.base_rate;
         unit.stretcher.reset();
@@ -646,14 +645,14 @@ impl Voice {
     /// Ends a running fade where it is, also one to a stop (the fade-in and
     /// end fade go on: they are the file's).
     pub(crate) fn freeze_envelope(&mut self) -> bool {
-        self.gain = Ramp::constant(self.gain.value());
+        self.gain.freeze();
         (self.envelope_held, self.stop_after_ramp) = (false, false);
         true
     }
 
     /// Ends the pan move where it is.
     pub(crate) fn freeze_pan(&mut self) -> bool {
-        self.pan = Ramp::constant(self.pan.value());
+        self.pan.freeze();
         self.pan_held = false;
         true
     }
@@ -670,8 +669,8 @@ impl Voice {
     /// stretcher does not begin.
     pub(crate) fn freeze_speed(&mut self) -> bool {
         self.pending = None;
-        self.rate = Ramp::constant(self.rate.value());
-        self.pitch = Ramp::constant(self.pitch.value());
+        self.rate.freeze();
+        self.pitch.freeze();
         self.speed_held = false;
         true
     }

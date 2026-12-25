@@ -124,14 +124,9 @@ impl Slot {
     /// outside the file. Never panics, whatever the source.
     #[inline]
     fn read(&self, source: &AudioBuffer, offset: isize) -> (f32, f32) {
-        let Some(from) = self.piece.from else { return (0.0, 0.0) };
-        match from.checked_add_signed(offset) {
-            Some(f) if f < source.frames() => {
-                let (l, r) = source.frame(f);
-                (l * self.piece.gain, r * self.piece.gain)
-            }
-            _ => (0.0, 0.0),
-        }
+        let Some(file) = self.file_frame(source, offset) else { return (0.0, 0.0) };
+        let (l, r) = source.frame(file);
+        (l * self.piece.gain, r * self.piece.gain)
     }
 
     /// Where `offset` lies in the file, if it does.
