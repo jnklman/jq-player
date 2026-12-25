@@ -270,6 +270,14 @@ fn nothing_grows_without_end_at_the_limits() {
     }
 }
 
+#[test]
+fn what_a_limiter_takes_away_is_a_number_whatever_comes_in() {
+    let mut chain = chain(HZ, &[EffectSettings::Limiter { ceiling_db: -24.0, release: 1.0 }]);
+    through(&mut chain, vec![[1e12; 2]; 64]);
+    let reductions: Vec<_> = chain.take_reductions().map(|(_, db)| db).collect();
+    assert!(matches!(reductions[..], [db] if (100.0..=120.0).contains(&db)), "{reductions:?}");
+}
+
 /// A delay that gets a larger memory again and again sounds as one that had the largest from the start, and copies
 /// nothing for it: the audio thread has no time for that.
 #[test]

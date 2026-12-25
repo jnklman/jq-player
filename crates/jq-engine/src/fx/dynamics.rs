@@ -116,6 +116,7 @@ impl Limiter {
 
     /// The most the last run took away, in dB.
     pub(super) fn reduction(&self) -> f32 {
-        if self.most > 0.0 { -gain_to_db(1.0 - self.most) } else { 0.0 }
+        // (Of an absurd level nothing is left within a float's precision: at most 120 dB, never infinite.)
+        if self.most > 0.0 { -gain_to_db((1.0 - self.most).max(1e-6)) } else { 0.0 }
     }
 }
