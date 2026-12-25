@@ -268,17 +268,14 @@ impl Editor {
         let index = list.iter().position(|c| c.id == id)?;
         let prefix = self.show.parent(id).map(Cue::number_prefix).unwrap_or_default();
         let taken = self.show.all().into_iter().map(|c| c.number.as_str()).collect();
-        let mut copy = list[index].clone();
-        copy.renew_ids();
-        copy.hotkey = None;
-        copy.midi_trigger = None;
+        let mut copy = list[index].copy();
         // The copy gets a number between the original and the next cue.
         if !copy.number.is_empty() {
             copy.number = new_numbers(list, &prefix, index + 1, 1, &taken, self.show.numbering).remove(0);
         }
         let mut taken = taken.into_iter().map(str::to_owned).chain([copy.number.clone()]).collect();
         number_inside(&mut copy, list, index + 1, &mut taken, self.show.numbering);
-        let link = (linked && copy.can_link()).then(|| list[index].link.unwrap_or_default());
+        let link = list[index].link_for_copy().filter(|_| linked);
         copy.link = link;
         let new = copy.id;
         self.change(|s| {

@@ -103,15 +103,9 @@ impl Session {
         // Originals that get a link for their copies.
         let mut originals = Vec::new();
         for cue in &mut new {
-            let original = show.cue(cue.id).filter(|o| linked && o.can_link());
-            cue.renew_ids();
-            cue.hotkey = None;
-            cue.midi_trigger = None;
-            if let Some(o) = original {
-                let link = o.link.unwrap_or_default();
-                cue.link = Some(link);
-                originals.push((o.id, link));
-            }
+            let link = show.cue(cue.id).filter(|_| linked).and_then(Cue::link_for_copy);
+            originals.extend(link.map(|link| (cue.id, link)));
+            *cue = Cue { link, ..cue.copy() };
             if group.is_some() || taken.contains(cue.number.as_str()) {
                 cue.number.clear();
             }

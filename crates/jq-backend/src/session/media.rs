@@ -11,7 +11,7 @@ use jq_core::{CueName, Notice, Snapshot};
 use jq_i18n::Detail;
 use jq_media::loudness::Loudness;
 use jq_show::paths::{self, FileStamp, MediaIssue};
-use jq_show::{Cue, CueId, CueKind, Show, SoundCue, TimingIssue, check_timing, with_inner};
+use jq_show::{Cue, CueId, CueKind, PlaylistItem, Show, SoundCue, TimingIssue, check_timing, with_inner};
 
 use super::Session;
 use super::import::{Import, OnClash};
@@ -490,18 +490,28 @@ pub(super) fn media_users<'a>(cues: impl IntoIterator<Item = &'a Cue>, path: &st
     with_inner(cues).into_iter().filter(plays).map(|cue| cue.id).collect()
 }
 
+/// Gives a sound cue another file. The old one's offset does not fit; with automatic normalization the new one gets its
+/// own.
+pub(super) fn set_sound_file(sound: &mut SoundCue, file: String, auto_normalize: bool) {
+    sound.file = file;
+    if auto_normalize {
+        sound.normalize_db = None;
+    }
+}
+
+/// Gives a playlist item another file. It keeps its overrides; the old file's offset does not fit.
+pub(super) fn set_item_file(item: &mut PlaylistItem, file: String) {
+    (item.file, item.normalize_db) = (file, None);
+}
+
 pub(super) fn replace_media_path(cue: &mut Cue, old: &str, new: &str, auto_normalize: bool) {
     match &mut cue.kind {
         CueKind::Sound(sound) if sound.file == old => {
-            sound.file = new.to_owned();
-            if auto_normalize {
-                sound.normalize_db = None;
-            }
+            set_sound_file(sound, new.to_owned(), auto_normalize);
         }
         CueKind::Playlist(playlist) => {
-            // The entries keep their overrides; the old file's offset does not fit.
             for item in playlist.items.iter_mut().filter(|item| item.file == old) {
-                (item.file, item.normalize_db) = (new.to_owned(), None);
+                set_item_file(item, new.to_owned());
             }
         }
         CueKind::Group(group) => {

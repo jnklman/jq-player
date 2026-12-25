@@ -108,22 +108,13 @@ impl Session {
             }
             BoardOp::AddLinks { page, cell, cues } => {
                 let show = self.editor.show();
-                // In list order, whatever the order they were picked in.
-                let listed = show.cues.iter().filter(|cue| cues.contains(&cue.id) && !cue.is_scene());
-                let buttons: Vec<BoardButton> =
-                    listed.map(|cue| BoardButton::link(Cell::new(0, 0), cue.id)).collect();
-                if buttons.is_empty() {
-                    return Err(AppError::NotOnBoard.into());
-                }
+                let link = |cue: &Cue| BoardButton::link(cell, cue.id);
+                let buttons = for_buttons(show, &cues)?.into_iter().map(link).collect();
                 self.put_buttons(Place { page, cell }, buttons, |_| {})?;
             }
             BoardOp::AddCopies { page, cell, cues } => {
                 let show = self.editor.show();
-                let listed = show.cues.iter().filter(|cue| cues.contains(&cue.id) && !cue.is_scene());
-                let buttons = BoardButton::copies(listed);
-                if buttons.is_empty() {
-                    return Err(AppError::NotOnBoard.into());
-                }
+                let buttons = BoardButton::copies(for_buttons(show, &cues)?);
                 self.put_buttons(Place { page, cell }, buttons, |_| {})?;
             }
             BoardOp::SetLink { button, mut link } => {
@@ -143,19 +134,7 @@ impl Session {
             }
             BoardOp::MoveButton { button, page, cell } => self.move_button(button, page, cell)?,
             BoardOp::DeleteButtons { buttons } => {
-                let show = self.editor.show();
-                let own: Vec<CueId> = show
-                    .buttons()
-                    .filter(|button| buttons.contains(&button.id))
-                    .filter_map(|button| button.own_cue().map(|cue| cue.id))
-                    .collect();
-                self.editor.delete(&own);
-                self.editor.change(|show| {
-                    for page in &mut show.soundboard {
-                        page.buttons.retain(|button| !buttons.contains(&button.id));
-                    }
-                });
-                self.editor.join_last();
+                self.delete_buttons(&buttons, |_| {});
             }
             BoardOp::AddPage => {
                 let page = new_page(self.editor.show());
@@ -184,12 +163,8 @@ impl Session {
             }
             BoardOp::DeletePage { page } => {
                 let old = self.editor.show().page(page).ok_or(AppError::PageNotFound)?;
-                let own: Vec<CueId> =
-                    old.buttons.iter().filter_map(|button| button.own_cue().map(|cue| cue.id)).collect();
-                // So that no cue keeps one of them as its target.
-                self.editor.delete(&own);
-                self.editor.change(|show| show.soundboard.retain(|old| old.id != page));
-                self.editor.join_last();
+                let buttons: Vec<ButtonId> = old.buttons.iter().map(|button| button.id).collect();
+                self.delete_buttons(&buttons, |show| show.soundboard.retain(|old| old.id != page));
             }
             BoardOp::MovePage { page, to } => {
                 let pages = &self.editor.show().soundboard;
@@ -204,6 +179,26 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// Deletes buttons and the cues they have of their own, so that no cue keeps one of those as its target; one undo step
+    /// with what `also` does.
+    fn delete_buttons(&mut self, buttons: &[ButtonId], also: impl FnOnce(&mut Show)) {
+        let gone = |button: &BoardButton| buttons.contains(&button.id);
+        let show = self.editor.show();
+        let own: Vec<CueId> = show
+            .buttons()
+            .filter(|button| gone(button))
+            .filter_map(|button| Some(button.own_cue()?.id))
+            .collect();
+        self.editor.delete(&own);
+        self.editor.change(|show| {
+            for page in &mut show.soundboard {
+                page.buttons.retain(|button| !gone(button));
+            }
+            also(show);
+        });
+        self.editor.join_last();
     }
 
     /// Gives a button without a cue of its own new content of the same kind.
@@ -242,12 +237,8 @@ impl Session {
     pub(super) fn duplicate_button(&mut self, id: CueId, linked: bool) -> Option<Result<(), Error>> {
         let place = self.place_of(id)?;
         let original = self.editor.show().cue(id)?;
-        let mut copy = original.clone();
-        copy.renew_ids();
-        (copy.hotkey, copy.midi_trigger) = (None, None);
-        let link = (linked && copy.can_link()).then(|| original.link.unwrap_or_default());
-        copy.link = link;
-        let button = BoardButton::own(place.cell, copy);
+        let link = original.link_for_copy().filter(|_| linked);
+        let button = BoardButton::own(place.cell, Cue { link, ..original.copy() });
         Some(self.put_buttons(place, vec![button], |show| {
             if let Some(original) = show.cue_mut(id) {
                 original.link = link.or(original.link);
@@ -360,6 +351,13 @@ impl Session {
         });
         Ok(())
     }
+}
+
+/// Those of `cues` that buttons can be made from, in list order, whatever the order they were picked in.
+fn for_buttons<'a>(show: &'a Show, cues: &[CueId]) -> Result<Vec<&'a Cue>, Error> {
+    let listed: Vec<&Cue> =
+        show.cues.iter().filter(|cue| cues.contains(&cue.id) && !cue.is_scene()).collect();
+    if listed.is_empty() { Err(AppError::NotOnBoard.into()) } else { Ok(listed) }
 }
 
 /// A load at a time no earlier than the GO (an invalid time is 0); other actions as they are.

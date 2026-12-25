@@ -207,6 +207,20 @@ impl Cue {
         }
     }
 
+    /// A copy with ids of its own ([`Cue::renew_ids`]) and without the hotkey and MIDI trigger, which would start it
+    /// along with this one.
+    pub fn copy(&self) -> Self {
+        let mut copy = self.clone();
+        copy.renew_ids();
+        (copy.hotkey, copy.midi_trigger) = (None, None);
+        copy
+    }
+
+    /// The link that makes a copy of this cue an instance of it, once both have it; `None` if it cannot be linked.
+    pub fn link_for_copy(&self) -> Option<LinkId> {
+        self.can_link().then(|| self.link.unwrap_or_default())
+    }
+
     /// Gives this cue and everything inside it new ids (for duplicates);
     /// references between them follow. Links are dropped: a copy is not
     /// an instance unless made one.

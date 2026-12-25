@@ -47,6 +47,10 @@ impl VolumeCue {
     /// ([`super::LevelLimits::RANGE`]).
     pub const STEP_DB: f64 = 124.0;
 
+    /// How long a new one fades until told otherwise, in seconds; so does one that has no time when it is set to fade a
+    /// bus.
+    pub const FADE: f64 = 3.0;
+
     /// Changes what it does. A level is no step, so neither is taken for the other; a step is done at once unless it
     /// has a time, so that it can be repeated quickly. A fade to a level starts at 0 dB if there is none yet. The sends
     /// start again like the level: at 0 dB, or a step of 0 dB. A bus's fader cannot be faded out and stopped: the cues on the bus take its place then. Fading out is of
@@ -190,9 +194,6 @@ impl TargetMode {
     }
 }
 
-/// How long a cue takes to fade a bus until told otherwise, in seconds.
-const BUS_FADE: f64 = 3.0;
-
 impl CueKind {
     /// Whether it is a start/stop cue that starts its targets.
     pub fn starts(&self) -> bool {
@@ -236,7 +237,7 @@ impl CueKind {
             && matches!(control.targets, Targets::BusFader { .. })
         {
             if !faded {
-                control.duration.get_or_insert(BUS_FADE);
+                control.duration.get_or_insert(VolumeCue::FADE);
             }
             control.settle_sends();
         }

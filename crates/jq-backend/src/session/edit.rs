@@ -11,14 +11,14 @@ use jq_show::{
     Bus, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, Exclusive, Follow, FollowWhen, GoToCue,
     GroupCue, Input, LevelLimits, LiveCue, MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice, Numbering, OscCue,
     OscMessage, ParamValue, PlaylistCue, PresetRef, PreviousKeyword, SceneCue, Show, ShowError, SoundCue,
-    Stopwatch, Targets, WaitCue,
+    Stopwatch, Targets, VolumeCue, WaitCue,
 };
 
 use super::Session;
 use super::board::BoardOp;
 use super::checks::*;
 use super::import::{Import, stored_media_root};
-use super::media::{media_users, replace_media_path};
+use super::media::{media_users, replace_media_path, set_item_file, set_sound_file};
 use crate::jobs;
 use crate::library::PresetKey;
 
@@ -410,30 +410,8 @@ impl Session {
             // What it wraps has shown the change already.
             EditOp::Board(op @ BoardOp::Fill { .. }) => return self.edit_board(op, notices),
             EditOp::Board(op) => self.edit_board(op, notices)?,
-            EditOp::UpdateCue { mut cue } => {
-                check_scene(self.editor.show(), &mut cue)?;
-                check_go_to(self.editor.show(), &cue)?;
-                check_triggers(self.editor.show(), &self.settings, &mut cue)?;
-                cue.others.as_ref().map(check_others).transpose()?;
-                let show = self.editor.show();
-                cue.cap_changed_levels(show.cue(cue.id), show.level_limits);
-                if !self.editor.update(*cue) {
-                    return Err(ShowError::CueNotFound.into());
-                }
-            }
-            EditOp::UpdateCues { mut cues } => {
-                for cue in &mut cues {
-                    check_scene(self.editor.show(), cue)?;
-                    check_go_to(self.editor.show(), cue)?;
-                    check_triggers(self.editor.show(), &self.settings, cue)?;
-                    cue.others.as_ref().map(check_others).transpose()?;
-                }
-                let show = self.editor.show();
-                cues.iter_mut().for_each(|c| c.cap_changed_levels(show.cue(c.id), show.level_limits));
-                if !self.editor.update_all(cues) {
-                    return Err(ShowError::CueNotFound.into());
-                }
-            }
+            EditOp::UpdateCue { cue } => self.update_cues(vec![*cue])?,
+            EditOp::UpdateCues { cues } => self.update_cues(cues)?,
             EditOp::AddSounds { paths, index, import, group } => {
                 let mut new = Vec::new();
                 for path in paths {
@@ -464,7 +442,7 @@ impl Session {
                 let targets = targets.map_or(Targets::Previous(PreviousKeyword::Previous), Targets::Cues);
                 let mut kind_value = CueKind::control(kind, targets);
                 match &mut kind_value {
-                    CueKind::Volume(v) => v.duration = Some(3.0),
+                    CueKind::Volume(v) => v.duration = Some(VolumeCue::FADE),
                     CueKind::Stopwatch(w) => w.stopwatch = show.stopwatches.first().map(|w| w.id.clone()),
                     _ => {}
                 }
@@ -491,13 +469,10 @@ impl Session {
                 }
             }
             EditOp::SetStopwatches { stopwatches } => {
-                let mut ids = std::collections::HashSet::new();
+                unique_ids(stopwatches.iter().map(|w| &w.id), |id| AppError::StopwatchId { id })?;
                 for w in &stopwatches {
                     if w.countdown.is_some_and(|secs| !(secs > 0.0 && secs <= MAX_COUNTDOWN)) {
                         return Err(AppError::CountdownRange { name: w.name.to_string() }.into());
-                    }
-                    if w.id.trim().is_empty() || !ids.insert(w.id.as_str()) {
-                        return Err(AppError::StopwatchId { id: w.id.to_string() }.into());
                     }
                     if w.name.trim().is_empty() {
                         return Err(AppError::StopwatchName.into());
@@ -616,11 +591,8 @@ impl Session {
                 self.place(group, index, vec![cue])?;
             }
             EditOp::SetDevices { devices } => {
-                let mut ids = std::collections::HashSet::new();
+                unique_ids(devices.iter().map(|d| &d.id), |id| AppError::DeviceId { id })?;
                 for d in &devices {
-                    if d.id.trim().is_empty() || !ids.insert(d.id.as_str()) {
-                        return Err(AppError::DeviceId { id: d.id.to_string() }.into());
-                    }
                     if d.host.trim().is_empty() || d.port == 0 {
                         return Err(AppError::DeviceAddress { name: d.name.to_string() }.into());
                     }
@@ -686,9 +658,7 @@ impl Session {
                 let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(()) };
                 self.editor.change(|s| {
                     if let Some(Cue { kind: CueKind::Playlist(p), .. }) = s.cue_mut(id) {
-                        // The entry keeps its overrides; the old file's offset does not fit.
-                        let entry = &mut p.items[item];
-                        (entry.file, entry.normalize_db) = (stored, None);
+                        set_item_file(&mut p.items[item], stored);
                     }
                 });
                 self.normalize_when_measured([id]);
@@ -699,15 +669,10 @@ impl Session {
                 };
                 let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(()) };
                 let new_title = paths::title_of(&path);
-                // The old file's offset does not fit; with automatic
-                // normalization the new one gets its own.
                 let auto = self.editor.show().normalize_on_import;
                 self.editor.change(|s| {
                     if let Some(Cue { kind: CueKind::Sound(sound), title, .. }) = s.cue_mut(id) {
-                        sound.file = stored;
-                        if auto {
-                            sound.normalize_db = None;
-                        }
+                        set_sound_file(sound, stored, auto);
                         if retitle {
                             *title = new_title;
                         }
@@ -874,6 +839,18 @@ impl Session {
         self.show_changed();
         self.enforce_show_mode_lock(notices);
         Ok(())
+    }
+
+    fn update_cues(&mut self, mut cues: Vec<Cue>) -> Result<(), Error> {
+        let show = self.editor.show();
+        for cue in &mut cues {
+            check_scene(show, cue)?;
+            check_go_to(show, cue)?;
+            check_triggers(show, &self.settings, cue)?;
+            cue.others.as_ref().map(check_others).transpose()?;
+            cue.cap_changed_levels(show.cue(cue.id), show.level_limits);
+        }
+        if self.editor.update_all(cues) { Ok(()) } else { Err(ShowError::CueNotFound.into()) }
     }
 
     /// A cue while it is being edited (a slider being dragged): running

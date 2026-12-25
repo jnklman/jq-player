@@ -1,6 +1,6 @@
 //! What an edit or a setting is refused for, and what of a cue is brought in line with its type before it is kept.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use jq_audio::DeviceProbe;
 use jq_core::error::{AppError, Error};
@@ -77,6 +77,20 @@ pub(super) fn check_others(others: &OthersEffect) -> Result<(), Error> {
     Ok(())
 }
 
+/// The ids of a list of the show's; `error` tells of one that is empty or there twice.
+pub(super) fn unique_ids<'a>(
+    ids: impl IntoIterator<Item = &'a String>,
+    error: impl Fn(String) -> AppError,
+) -> Result<HashSet<&'a str>, Error> {
+    let mut seen = HashSet::new();
+    for id in ids {
+        if id.trim().is_empty() || !seen.insert(id.as_str()) {
+            return Err(error(id.clone()).into());
+        }
+    }
+    Ok(seen)
+}
+
 /// Bus ids must be unique and not empty, names given, levels within their
 /// limits. The main bus (the default of new cues) stays, and a bus that a
 /// cue still goes to, fades sends to or acts on cannot go. What a show file edited by hand
@@ -86,11 +100,8 @@ pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
     if busses.len() > MAX_BUSSES.max(show.busses.len()) {
         return Err(AppError::TooManyBusses { max: MAX_BUSSES }.into());
     }
-    let mut ids = std::collections::HashSet::new();
+    let ids = unique_ids(busses.iter().map(|bus| &bus.id), |id| AppError::BusId { id })?;
     for bus in busses {
-        if bus.id.trim().is_empty() || !ids.insert(bus.id.as_str()) {
-            return Err(AppError::BusId { id: bus.id.clone() }.into());
-        }
         if bus.name.trim().is_empty() {
             return Err(AppError::BusName.into());
         }
@@ -121,14 +132,9 @@ pub(super) fn check_inputs(show: &Show, inputs: &[Input]) -> Result<(), Error> {
     if inputs.len() > MAX_INPUTS.max(show.inputs.len()) {
         return Err(AppError::TooManyInputs { max: MAX_INPUTS }.into());
     }
-    let mut ids = std::collections::HashSet::new();
-    for input in inputs {
-        if input.id.trim().is_empty() || !ids.insert(input.id.as_str()) {
-            return Err(AppError::InputId { id: input.id.clone() }.into());
-        }
-        if input.name.trim().is_empty() {
-            return Err(AppError::InputName.into());
-        }
+    let ids = unique_ids(inputs.iter().map(|input| &input.id), |id| AppError::InputId { id })?;
+    if inputs.iter().any(|input| input.name.trim().is_empty()) {
+        return Err(AppError::InputName.into());
     }
     for cue in show.all() {
         if let CueKind::Live(live) = &cue.kind
