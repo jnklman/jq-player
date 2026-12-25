@@ -153,6 +153,11 @@ pub fn sync(store: &Entity<Store>, main_display: Option<DisplayId>, cx: &mut App
     }
 }
 
+/// The screens' areas, without the task bar.
+pub(crate) fn screens(cx: &App) -> Vec<Bounds<Pixels>> {
+    cx.displays().iter().map(|display| display.visible_bounds()).collect()
+}
+
 /// A stored window rectangle if its title row still lies on one of the `screens` (a second screen may be gone);
 /// `None` otherwise. Without any screen known, the rectangle is taken as it is.
 pub(crate) fn placed(rect: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
@@ -172,10 +177,9 @@ fn initial_bounds(rect: [Option<f64>; 4], main_display: Option<DisplayId>, cx: &
     let [x, y, width, height] = rect;
     let width = px((width.unwrap_or(f64::from(DEFAULT_SIZE.0)) as f32).max(MIN_SIZE.0));
     let height = px((height.unwrap_or(f64::from(DEFAULT_SIZE.1)) as f32).max(MIN_SIZE.1));
-    let screens: Vec<Bounds<Pixels>> = cx.displays().iter().map(|display| display.visible_bounds()).collect();
     let stored = match (x, y) {
         (Some(x), Some(y)) => {
-            placed(Bounds::new(point(px(x as f32), px(y as f32)), size(width, height)), &screens)
+            placed(Bounds::new(point(px(x as f32), px(y as f32)), size(width, height)), &screens(cx))
         }
         _ => None,
     };

@@ -8,11 +8,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, ScrollHandle, Stateful, TestSupportExt, Window, div, rgb};
 
 use super::PanelId;
-use super::frame::PanelFrame;
+use super::frame::{PanelFrame, empty_note};
 use crate::i18n::t;
 use crate::running::{count_line, running_list};
 use crate::store::Store;
-use crate::theme::{StyleExt, color, space, text};
+use crate::theme::{StyleExt, color, text};
 use crate::widgets::{HoverBar, StickToBottom, scroll_area};
 use rows::Rows;
 
@@ -51,15 +51,7 @@ impl Render for ActiveCues {
             content.extend(group.pre_waits.iter().map(|wait| found(rows.pre_wait(wait, true))));
             content.extend(group.following.iter().map(|follow| found(rows.follow(follow))));
         }
-        let idle = list.idle().then(|| {
-            div()
-                .id("idle")
-                .test_support()
-                .p(space(4.0))
-                .text(text::arbitrary(13.0))
-                .text_color(rgb(color::MUTED_FOREGROUND))
-                .child(t!("active.idle"))
-        });
+        let idle = list.idle().then(|| empty_note("idle", t!("active.idle")).test_support());
         let alone = list
             .pre_waits
             .iter()

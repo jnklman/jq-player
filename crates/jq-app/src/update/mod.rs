@@ -28,8 +28,6 @@ use release::Release;
 
 /// Lets the program settle (audio, show) before it touches the network.
 const STARTUP_DELAY: Duration = Duration::from_secs(10);
-/// How long queued settings and autosave writes may take before installing.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the About dialog shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -104,10 +102,7 @@ impl Updater {
 fn targets() -> Vec<String> {
     match bundle::current() {
         Some(bundle) => bundle.targets().to_vec(),
-        None => {
-            let os = if cfg!(windows) { "windows" } else { std::env::consts::OS };
-            vec![format!("{os}-{}", std::env::consts::ARCH)]
-        }
+        None => vec![bundle::system_target()],
     }
 }
 
@@ -208,13 +203,7 @@ fn installable() -> Result<bundle::Bundle, Error> {
 /// Puts what is still queued on disk, for the program to end.
 async fn flush(store: &Entity<Store>, cx: &mut AsyncApp) -> Result<(), Error> {
     crate::shows::queue_pending(store, cx).await;
-    if let Some(writer) = store.read_with(cx, |store, _| store.writer()) {
-        let flushed = cx.background_executor().spawn(async move { writer.flush(FLUSH_TIMEOUT) }).await;
-        if !flushed {
-            return Err(AppError::UpdateWritesPending.into());
-        }
-    }
-    Ok(())
+    if crate::shows::written(store, cx).await { Ok(()) } else { Err(AppError::UpdateWritesPending.into()) }
 }
 
 /// The version `version` is in place but this program goes on: told to the operator, and not offered again.

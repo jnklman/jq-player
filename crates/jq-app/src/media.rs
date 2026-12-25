@@ -80,9 +80,7 @@ pub fn can_change_folder(store: &Store) -> bool {
         && show.view.recovery.is_none()
         && !state.searching
         && state.imports.is_empty()
-        && state.active.is_empty()
-        && state.waiting.is_empty()
-        && state.gaps.is_empty()
+        && state.is_idle()
 }
 
 /// The files being copied in, overall: how many and their mean progress in percent.

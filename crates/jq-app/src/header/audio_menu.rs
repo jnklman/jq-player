@@ -87,10 +87,7 @@ impl AudioMenu {
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    let shown = channels_text(this.draft.channels);
-                    if input.read(cx).value().as_ref() != shown {
-                        input.update(cx, |input, cx| input.set_value(shown, window, cx));
-                    }
+                    this.reset_channels_field(window, cx);
                     this.apply(cx);
                 }
                 _ => {}
@@ -113,9 +110,7 @@ impl AudioMenu {
     fn locks(&self, cx: &App) -> Option<Locks> {
         let store = self.store.read(cx);
         let show = store.show.as_ref()?;
-        let running =
-            !store.state.active.is_empty() || !store.state.waiting.is_empty() || !store.state.gaps.is_empty();
-        Some(Locks::of(&show.view, running, self.applying))
+        Some(Locks::of(&show.view, !store.state.is_idle(), self.applying))
     }
 
     /// Applies the draft's device fields; a failed device is opened again even unchanged. Channels that do not fit

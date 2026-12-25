@@ -34,7 +34,7 @@ use jq_core::{Control, MeterOf};
 use jq_show::Bus;
 
 use super::PanelId;
-use super::frame::PanelFrame;
+use super::frame::{PanelFrame, empty_note};
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::dialogs::settings::SettingsTab;
@@ -478,15 +478,7 @@ impl Render for Mixer {
         let frame = PanelFrame::new(PanelId::Mixer.title()).panel(PanelId::Mixer);
         let busses = self.store.read(cx).show.as_ref().map(|show| show.view.show.busses.clone());
         let Some(busses) = busses else {
-            return frame.child(
-                div()
-                    .id("mixer-none")
-                    .p(space(4.0))
-                    .text(text::arbitrary(13.0))
-                    .text_color(rgb(color::MUTED_FOREGROUND))
-                    .child(t!("mixer.none"))
-                    .test_support(),
-            );
+            return frame.child(empty_note("mixer-none", t!("mixer.none")).test_support());
         };
         let size = self.size.unwrap_or_default();
         let width = if f32::from(size.height) < LOW { BESIDE } else { STACKED };

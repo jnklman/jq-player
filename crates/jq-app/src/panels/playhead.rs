@@ -8,13 +8,13 @@
 use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Div, Entity, FontWeight, Point, ScrollHandle, SharedString, Stateful, TestSupportExt, Window,
-    div, font, px, rgb,
+    Context, Div, Entity, FontWeight, Point, ScrollHandle, Stateful, TestSupportExt, Window, div, font, px,
+    rgb,
 };
 use jq_show::CueId;
 
 use super::PanelId;
-use super::frame::PanelFrame;
+use super::frame::{PanelFrame, empty_note};
 use crate::i18n::t;
 use crate::model::ShowModel;
 use crate::rich_text;
@@ -171,20 +171,12 @@ impl Render for PlayheadCue {
                 cue(number, title, script_ref, notes, window).into_any_element()
             }
             empty => {
-                let text: SharedString = if empty == Shown::EndOfList {
+                let text = if empty == Shown::EndOfList {
                     t!("playhead.end_of_list")
                 } else {
                     t!("playhead.no_cues")
-                }
-                .into();
-                div()
-                    .id("playhead-empty")
-                    .test_support()
-                    .p(space(4.0))
-                    .text(text::arbitrary(13.0))
-                    .text_color(rgb(color::MUTED_FOREGROUND))
-                    .child(text)
-                    .into_any_element()
+                };
+                empty_note("playhead-empty", text).test_support().into_any_element()
             }
         };
         let area = scroll_area(

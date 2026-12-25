@@ -12,6 +12,8 @@ use gpui_kit::{App, Bounds, Global, Pixels, Task, Window, WindowBounds, point, p
 use jq_backend::writer::{Key, Writer};
 use serde::{Deserialize, Serialize};
 
+use crate::panel_windows::{placed, screens};
+
 /// The file in the config folder.
 pub const FILE: &str = "main-window.json";
 /// The window's size on the first run.
@@ -59,7 +61,7 @@ impl Place {
             point(px(self.x), px(self.y)),
             size(px(self.width.max(MIN_SIZE.0)), px(self.height.max(MIN_SIZE.1))),
         );
-        let rect = crate::panel_windows::placed(rect, screens)?;
+        let rect = placed(rect, screens)?;
         Some(if self.fullscreen {
             WindowBounds::Fullscreen(rect)
         } else if self.maximized {
@@ -81,11 +83,6 @@ pub fn initial(file: Option<&Path>, cx: &App) -> WindowBounds {
     file.and_then(load).and_then(|place| place.bounds(&screens(cx))).unwrap_or_else(|| {
         WindowBounds::Windowed(Bounds::centered(None, size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)), cx))
     })
-}
-
-/// The screens' areas, without the task bar.
-fn screens(cx: &App) -> Vec<Bounds<Pixels>> {
-    cx.displays().iter().map(|display| display.visible_bounds()).collect()
 }
 
 /// Whether the main window opens hidden and is shown by activating it. On Windows GPUI shows a window at its normal
@@ -121,7 +118,7 @@ pub fn moved(window: &Window, cx: &mut App) {
     // Minimized, Windows parks the window off every screen and reports it as not maximized: that is not where it
     // goes back to.
     let screens = screens(cx);
-    if crate::panel_windows::placed(window.bounds(), &screens).is_none() {
+    if placed(window.bounds(), &screens).is_none() {
         return;
     }
     let place = Place::of(window.window_bounds());

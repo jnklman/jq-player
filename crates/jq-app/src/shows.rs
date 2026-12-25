@@ -28,7 +28,7 @@ use crate::widgets::commit_typing;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long quitting waits for MIDI cues still to be sent.
 const MIDI_TIMEOUT: Duration = Duration::from_secs(1);
-/// How long the writes still queued may take on quitting.
+/// How long the writes still queued may take before the program ends.
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What leaving does to the program.
@@ -330,28 +330,28 @@ pub async fn queue_pending(store: &Entity<Store>, cx: &mut AsyncApp) {
     cx.update(crate::main_window::flush);
 }
 
+/// Waits until the settings and autosave writes still queued are on disk; `false` if that takes longer than
+/// [`FLUSH_TIMEOUT`].
+pub async fn written(store: &Entity<Store>, cx: &AsyncApp) -> bool {
+    match store.read_with(cx, |store, _| store.writer()) {
+        Some(writer) => cx.background_executor().spawn(async move { writer.flush(FLUSH_TIMEOUT) }).await,
+        None => true,
+    }
+}
+
 /// Ends the program once the settings and autosave writes still queued are on disk. If the disk does not respond
 /// within [`FLUSH_TIMEOUT`], the operator decides: wait longer (also Esc) or quit and possibly lose them.
 async fn exit(store: &Entity<Store>, cx: &mut AsyncApp) {
     queue_pending(store, cx).await;
-    if let Some(writer) = store.read_with(cx, |store, _| store.writer()) {
-        loop {
-            let writer = writer.clone();
-            if cx.background_executor().spawn(async move { writer.flush(FLUSH_TIMEOUT) }).await {
-                break;
-            }
-            let question = Ask {
-                title: t!("leave.writes_pending_title"),
-                text: t!("leave.writes_pending"),
-                answers: vec![
-                    Answer::focused(t!("leave.keep_waiting")),
-                    Answer::danger(t!("leave.quit_now")),
-                ],
-                escape: Some(0),
-            };
-            if store.update(cx, |store, cx| store.ask(question, cx)).await == Some(1) {
-                break;
-            }
+    while !written(store, cx).await {
+        let question = Ask {
+            title: t!("leave.writes_pending_title"),
+            text: t!("leave.writes_pending"),
+            answers: vec![Answer::focused(t!("leave.keep_waiting")), Answer::danger(t!("leave.quit_now"))],
+            escape: Some(0),
+        };
+        if store.update(cx, |store, cx| store.ask(question, cx)).await == Some(1) {
+            break;
         }
     }
     cx.update(|cx| cx.quit());

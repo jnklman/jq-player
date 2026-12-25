@@ -195,6 +195,12 @@ impl Progress {
 }
 
 impl RunState {
+    /// No cue plays, is paused or waits to start: what the show must not be doing while its device or media folder is
+    /// changed.
+    pub fn is_idle(&self) -> bool {
+        self.active.is_empty() && self.waiting.is_empty() && self.gaps.is_empty()
+    }
+
     /// The state `at` the time it came.
     pub fn new(state: RuntimeState, at: Instant) -> Self {
         let RuntimeState { run, playhead_armed, imports, searching, preview_busy: _, preload, inputs } =

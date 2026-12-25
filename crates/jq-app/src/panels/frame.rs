@@ -20,8 +20,8 @@ use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, CursorStyle, FontWeight, Global, MouseButton, PathBuilder, Pixels, ScrollHandle,
-    SharedString, Window, WindowId, canvas, div, point, px, relative, rgb,
+    AnyElement, App, Bounds, CursorStyle, Div, FontWeight, Global, MouseButton, PathBuilder, Pixels,
+    ScrollHandle, SharedString, Stateful, Window, WindowId, canvas, div, point, px, relative, rgb,
 };
 
 use crate::assets::Icon;
@@ -65,6 +65,16 @@ pub fn in_panel_window(window: &Window, cx: &App) -> bool {
 /// are square (in a panel window).
 pub fn inner_corner(window: &Window, cx: &App) -> Option<Pixels> {
     (!in_panel_window(window, cx)).then_some(radius::XL - px(1.0))
+}
+
+/// What a panel with nothing to show says instead (13 px, `muted_foreground`).
+pub fn empty_note(id: &'static str, note: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .p(space(4.0))
+        .text(text::arbitrary(13.0))
+        .text_color(rgb(color::MUTED_FOREGROUND))
+        .child(note.into())
 }
 
 /// The scroll area of a frame with `fit`, kept between frames.

@@ -57,7 +57,7 @@ pub use body::InspectorBody;
 pub use tabs::InspectorTab;
 
 use super::PanelId;
-use super::frame::PanelFrame;
+use super::frame::{PanelFrame, empty_note};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::keys::bound_keys;
@@ -260,16 +260,10 @@ impl Render for Inspector {
         let content = match shown {
             Some(body) => div().flex().flex_col().flex_1().min_h_0().child(body),
             // 13 px in `muted_foreground`, `space(4)` around it.
-            None => div().flex().flex_col().child(
-                div()
-                    .id("inspector-empty")
-                    .role(Role::Label)
-                    .p(space(4.0))
-                    .text(text::arbitrary(13.0))
-                    .text_color(rgb(color::MUTED_FOREGROUND))
-                    .child(empty)
-                    .test_support(),
-            ),
+            None => div()
+                .flex()
+                .flex_col()
+                .child(empty_note("inspector-empty", empty).role(Role::Label).test_support()),
         };
         // A pinned inspector is the group dialog's, on its card.
         let surface = if self.pinned.is_some() { color::CARD } else { color::BACKGROUND };

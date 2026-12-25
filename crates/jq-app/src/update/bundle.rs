@@ -35,10 +35,14 @@ impl Bundle {
     /// The targets of `latest.json` to look for, in order: `{os}-{arch}-{installer}`, then `{os}-{arch}` (as Tauri's
     /// updater looks them up).
     pub fn targets(self) -> [String; 2] {
-        let os = if cfg!(windows) { "windows" } else { std::env::consts::OS };
-        let base = format!("{os}-{}", std::env::consts::ARCH);
+        let base = system_target();
         [format!("{base}-{}", self.name()), base]
     }
+}
+
+/// The system's target in `latest.json`: `{os}-{arch}`.
+pub fn system_target() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// The installer this copy came from; `None` in a build of its own (development, `cargo build --release`).
