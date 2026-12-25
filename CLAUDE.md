@@ -276,8 +276,8 @@
   `Store::bus` is the bus in the inspector (`inspect_bus`): in edit mode there is no selection then, in show mode the
   list keeps its own; whatever selects something takes it away. The effect cue lists its targets' effects
   (`effect_fades.rs`). A reduction is a `ReductionMeter`, never a level meter. The mixer lists those of a bus
-  (`panels/mixer/effects.rs`) from `BusState.effects`, which is what is heard. `Plan` lays out all strips alike (list
-  below or, in a low panel, beside the fader); `Layout::bus_effects` folds the lists of all busses. A switch is
+  (`panels/mixer/effects.rs`) from `BusState.effects`, which is what is heard. `Plan` lays out all strips alike (below
+  the fader or, in a low panel, right under or beside the row that folds the list; folding never changes which); `Layout::bus_effects` folds the lists of all busses. A switch is
   `EditOp::SetBusEffectOff` in edit mode and `Control::BusEffectOff` in show mode; a live one stays when the mode
   changes. What rings on after its cue is `RunState::tails`, a row of its own among the running cues, without buttons
   where its cue runs again, as an action on a cue reaches both. `cue::effects_mark` is the "FX" of list and

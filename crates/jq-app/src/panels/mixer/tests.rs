@@ -820,7 +820,9 @@ fn the_lists_fold_together(cx: &mut TestAppContext) {
 fn the_fader_keeps_its_height_beside_many_effects(cx: &mut TestAppContext) {
     let rig = rig(&["main", "side"], true, cx);
     give(&rig, &[&[EffectType::Limiter; 8]], cx);
-    for height in [190.0, 290.0, 330.0, 400.0, 500.0, 900.0] {
+    for (height, beside) in
+        [(190.0, true), (250.0, true), (290.0, false), (330.0, false), (400.0, false), (900.0, false)]
+    {
         cx.simulate_window_resize(rig.window.into(), size(px(900.0), px(height)));
         rig.act(cx, |_, _| {});
         rig.act(cx, |window, _| {
@@ -831,12 +833,97 @@ fn the_fader_keeps_its_height_beside_many_effects(cx: &mut TestAppContext) {
             let fader = parts.find("fader").bounds();
             assert!(fader.size.height > px(80.0), "{height}: {fader:?}");
             assert!(list.size.height >= px(2.0 * effects::ROW), "{height}: {list:?}");
+            assert_eq!(list.left(), if beside { fold.right() + px(GAP) } else { fold.left() }, "{height}");
+            assert!(beside || list.top() == fold.bottom(), "{height}: {list:?}");
+            assert!(list.right() < fader.left() || list.top() > fader.bottom(), "{height}: {list:?}");
             for part in [list, fold, fader, parts.find("mute").bounds()] {
                 assert!(part.top() >= strip.top() && part.bottom() <= strip.bottom(), "{height}: {part:?}");
                 assert!(part.left() >= strip.left() && part.right() <= strip.right(), "{height}: {part:?}");
             }
             assert!(window.find(("bus-strip", 1usize)).bounds().left() == strip.right());
         });
+    }
+}
+
+/// With every height and count: folding changes neither the shape nor the place of the row that folds, which has the list
+/// right under or beside it.
+#[test]
+fn the_plan_goes_by_the_height_alone() {
+    let shape = |height, most| Plan::of(height, most, true).shape;
+    assert_eq!([131.0, 203.0, 204.0, 325.0, 326.0].map(|height| shape(height, 3)), {
+        use Shape::*;
+        [Beside, Beside, Under, Under, Stacked]
+    });
+    assert_eq!(
+        (shape(227.0, 8), shape(228.0, 8)),
+        (Shape::Beside, Shape::Under),
+        "four of them are to be seen"
+    );
+    assert_eq!((shape(249.0, 0), shape(250.0, 0)), (Shape::Under, Shape::Stacked));
+    for (height, most) in (100..900).flat_map(|height| (0..=8).map(move |most| (height as f32, most))) {
+        let [open, shut] = [true, false].map(|open| Plan::of(height, most, open));
+        assert_eq!(open.shape, shut.shape, "{height} {most}");
+        assert_eq!(open.width(false), shut.width(true));
+        let wider = open.width(true) > shut.width(true);
+        assert_eq!(wider, open.shape == Shape::Beside, "{height} {most}");
+        let room = height - COLUMN;
+        assert!(open.shape != Shape::Under || room >= effects::ROW * most.min(UNDER) as f32);
+        if open.shape == Shape::Stacked {
+            assert!(height - open.effects - if most > 0 { GAP } else { 0.0 } >= LOW, "{height} {most}");
+        }
+    }
+}
+
+#[test]
+fn slack_holds_a_strip_where_scrolling_cannot() {
+    // Wider before it: scrolled on, with room to scroll there. Narrower: scrolled back, and from the start on slack.
+    assert_eq!(Slack::keeping(500.0, 300.0, 900.0), (200.0, Slack { lead: 0.0, width: 1100.0 }));
+    assert_eq!(Slack::keeping(300.0, 500.0, 900.0), (0.0, Slack { lead: 200.0, width: 900.0 }));
+    assert_eq!(Slack::keeping(300.0, 300.0, 900.0), (0.0, Slack { lead: 0.0, width: 900.0 }));
+}
+
+/// In a low panel the row that folds stays under the pointer, opened and closed, few busses or many, scrolled or not;
+/// once the pointer is gone the strips lie from the left edge on again.
+#[gpui_kit::test]
+fn the_fold_stays_under_the_pointer(cx: &mut TestAppContext) {
+    let ids = ["main", "b", "c", "d", "e", "f", "g", "h"];
+    for (count, height, at) in
+        [(3, 190.0, 2usize), (8, 190.0, 0), (8, 190.0, 3), (3, 300.0, 2), (8, 300.0, 3)]
+    {
+        let rig = rig(&ids[..count], true, cx);
+        give(&rig, &[&[EffectType::Eq; 5], &[], &[EffectType::Eq], &[EffectType::Limiter; 8]], cx);
+        cx.simulate_window_resize(rig.window.into(), size(px(900.0), px(height)));
+        rig.act(cx, |_, _| {});
+        let place = |cx: &mut TestAppContext| {
+            rig.act(cx, |window, _| window.within(("bus-strip", at)).find("effects-fold").bounds())
+        };
+        let click = |cx: &mut TestAppContext| {
+            rig.act(cx, |window, cx| window.within(("bus-strip", at)).click("effects-fold", cx));
+            rig.act(cx, |_, _| {});
+        };
+        // (Scrolled as far as it is needed for the strip to be in view.)
+        rig.window
+            .update(cx, |mixer, _, cx| {
+                if at == 3 {
+                    mixer.scroll.set_offset(point(px(-250.0), px(0.0)));
+                }
+                cx.notify();
+            })
+            .unwrap();
+        rig.act(cx, |_, _| {});
+        let before = place(cx);
+        for turn in 0..4 {
+            click(cx);
+            assert_eq!(place(cx), before, "{count} {height} {at} {turn}");
+        }
+        click(cx);
+        rig.act(cx, |window, cx| {
+            let away = MouseMoveEvent { position: point(px(10.0), px(5.0)), ..MouseMoveEvent::default() };
+            window.dispatch_event(PlatformInput::MouseMove(away), cx);
+        });
+        rig.act(cx, |_, _| {});
+        let slack = rig.window.update(cx, |mixer, _, _| mixer.slack).unwrap();
+        assert_eq!(slack, Slack::default());
     }
 }
 
