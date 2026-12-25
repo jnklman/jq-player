@@ -97,7 +97,7 @@ impl Peaks {
         let end = ((last + 1) as u64 * BLOCK as u64).min(self.frames);
         Some(Audible {
             start: (first * BLOCK) as f64 / rate,
-            end: (end < self.frames).then(|| end as f64 / rate),
+            end: (end < self.frames).then_some(end as f64 / rate),
         })
     }
 
