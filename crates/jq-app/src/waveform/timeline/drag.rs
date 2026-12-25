@@ -48,20 +48,12 @@ pub(super) enum Press {
     Move { part: usize, from: Pixels, slot: Option<(usize, f64)> },
     /// A part's level line, with the times when it was pressed and the edited copy.
     Level { part: usize, base: Times, times: Times },
-    /// The bar of the fade into a part: from where it was pressed (window x), how much of the fade lay before the
-    /// split then and how long it is; the times then and the edited copy.
-    Fade { part: usize, from: Pixels, was: f64, len: f64, base: Times, times: Times },
-    /// An edge of the fade into a part, which changes its length: from where it was pressed (window x), the fade then
-    /// and how far from the split the edge may go; the times then and the edited copy.
-    FadeEdge {
-        part: usize,
-        edge: Edge,
-        from: Pixels,
-        window: FadeWindow,
-        most: f64,
-        base: Times,
-        times: Times,
-    },
+    /// The bar of the fade into a part: from where it was pressed (window x) and the fade then; the times then and the
+    /// edited copy.
+    Fade { part: usize, from: Pixels, window: FadeWindow, base: Times, times: Times },
+    /// An edge of the fade into a part, which changes its length: from where it was pressed (window x) and the fade
+    /// then; the times then and the edited copy.
+    FadeEdge { part: usize, edge: Edge, from: Pixels, window: FadeWindow, base: Times, times: Times },
 }
 
 /// A part's edge being dragged.
@@ -343,13 +335,12 @@ impl Timeline {
             return;
         };
         let base = shown.times.clone();
-        let (was, len) = (window.before, window.len());
-        self.press = Some(Press::Fade { part, from: x, was, len, times: base.clone(), base });
+        self.press = Some(Press::Fade { part, from: x, window, times: base.clone(), base });
         cx.notify();
     }
 
     /// Presses an edge of the fade into part `part` at window x `x`. It goes no further than the part on its side
-    /// reaches (unless it is there already).
+    /// reaches, and there not into the fade at that part's other end.
     pub(super) fn grab_fade_edge(&mut self, part: usize, edge: Edge, x: Pixels, cx: &mut Context<Self>) {
         let file = self.file_duration(cx);
         let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked) else {
@@ -359,18 +350,7 @@ impl Timeline {
             return;
         };
         let base = shown.times.clone();
-        let spans = passes(&base.parts, file);
-        let reach = |own: f64, len: Option<f64>| len.unwrap_or(0.0).max(own);
-        let most = match edge {
-            Edge::Start => {
-                let before = spans.iter().rfind(|span| span.part < part && span.len > 0.0);
-                reach(window.before, before.map(|span| span.len))
-            }
-            Edge::End => {
-                reach(window.after, spans.iter().find(|span| span.part == part).map(|span| span.len))
-            }
-        };
-        self.press = Some(Press::FadeEdge { part, edge, from: x, window, most, times: base.clone(), base });
+        self.press = Some(Press::FadeEdge { part, edge, from: x, window, times: base.clone(), base });
         cx.notify();
     }
 
@@ -481,15 +461,17 @@ impl Timeline {
                     *times = part_edit::with_gain(base, *part, dragged_db(share, alt));
                 }
             }
-            Some(Press::Fade { part, from, was, len, base, times }) => {
+            Some(Press::Fade { part, from, window, base, times }) => {
                 if pps > 0.0 {
                     let delta = f64::from(f32::from(position.x - *from)) / pps;
-                    let before = shifted_before(*was, *len, delta, near);
+                    let before = shifted_before(window, delta, near);
+                    // What is stored may be longer than what plays.
                     let fade = base.parts.get(*part).and_then(|part| part.fade);
-                    *times = part_edit::with_fade(base, *part, fade, Some(before));
+                    let fade = fade.map(|fade| fade.min(round_ms(window.len())));
+                    *times = part_edit::with_fade(base, *part, fade, Some(before), file);
                 }
             }
-            Some(Press::FadeEdge { part, edge, from, window, most, base, times }) => {
+            Some(Press::FadeEdge { part, edge, from, window, base, times }) => {
                 if pps > 0.0 {
                     let was = match edge {
                         Edge::Start => window.at - window.before,
@@ -497,8 +479,8 @@ impl Timeline {
                     };
                     let at = was + f64::from(f32::from(position.x - *from)) / pps;
                     let targets = section_targets(base, duration, file);
-                    let (fade, before) = part_edit::resized_fade(window, *edge, at, *most, &targets, near);
-                    *times = part_edit::with_fade(base, *part, Some(fade), Some(before));
+                    let (fade, before) = part_edit::resized_fade(window, *edge, at, &targets, near);
+                    *times = part_edit::with_fade(base, *part, Some(fade), Some(before), file);
                 }
             }
             Some(Press::Thumb(from, left)) => {

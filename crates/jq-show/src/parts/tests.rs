@@ -164,6 +164,54 @@ fn given_fades_and_their_placement() {
 }
 
 #[test]
+fn fades_in_one_pass_share_it() {
+    let middle = |after: f64, before: f64| {
+        let s = cue(vec![
+            Part::file(0.0, 4.0),
+            Part::file(4.0, 8.0).gain(-6.0).fade(Some(after), Some(0.0)),
+            Part::file(8.0, 12.0).fade(Some(before), Some(before)),
+        ]);
+        let p = s.resolve(FILE);
+        (p[1].after, p[2].before)
+    };
+    assert_eq!(middle(1.0, 2.0), (1.0, 2.0), "both fit");
+    assert_eq!(middle(1.0, 5.0), (1.0, 3.0), "the longer one gives way");
+    assert_eq!(middle(3.5, 1.5), (2.5, 1.5));
+    assert_eq!(middle(3.0, 3.0), (2.0, 2.0), "half each");
+}
+
+#[test]
+fn a_fade_is_set_within_the_room_beside_it() {
+    // The middle part (4 s) fades out over its last 1.5 s.
+    let start = || {
+        cue(vec![
+            Part::file(0.0, 4.0),
+            Part::file(4.0, 8.0).gain(-6.0).fade(Some(1.0), Some(0.0)),
+            Part::file(8.0, 12.0).fade(Some(1.5), Some(1.5)),
+        ])
+    };
+    let of = |s: &SoundCue, i: usize| (s.parts[i].fade, s.parts[i].fade_before);
+    let mut s = start();
+    assert_eq!((s.fade_room(0, FILE), s.fade_room(1, FILE)), (None, Some((4.0, 2.5))));
+    assert_eq!(s.fade_room(2, FILE), Some((3.0, 4.0)));
+    s.set_part_fade(1, Some(6.0), Some(0.0), FILE);
+    assert_eq!(of(&s, 1), (Some(2.5), Some(0.0)), "a longer fade ends where the next one begins");
+    s.set_part_fade(2, Some(1.5), Some(1.5), FILE);
+    assert_eq!(of(&s, 2), (Some(1.5), Some(1.5)), "the other one stays");
+    // Placed by itself: this one goes before the split, the last one after it.
+    let mut s = start();
+    s.set_part_fade(1, Some(6.0), None, FILE);
+    assert_eq!(of(&s, 1), (Some(4.0), None));
+    s.set_part_fade(2, Some(9.0), None, FILE);
+    assert_eq!(of(&s, 2), (Some(4.0), None));
+    // Only shifted it keeps its length and stops at the next one.
+    let mut s = start();
+    s.set_part_fade(1, Some(3.0), Some(3.0), FILE);
+    s.set_part_fade(1, Some(3.0), Some(0.0), FILE);
+    assert_eq!(of(&s, 1), (Some(3.0), Some(0.5)));
+}
+
+#[test]
 fn later_passes_of_a_repeat_join_with_5_ms() {
     let s = cue(vec![Part::file(0.0, 2.0), Part::file(10.0, 12.0).times(3).fade(Some(1.0), None)]);
     let p = s.resolve(FILE);
@@ -496,11 +544,11 @@ fn level_and_fade_are_kept_in_range() {
     s.set_part_gain(1, -8.0);
     s.set_part_gain(2, f64::NAN);
     assert_eq!([0, 1, 2].map(|i| s.parts[i].gain_db()), [PART_GAIN_MIN, -8.0, 0.0]);
-    s.set_part_fade(1, Some(1.0), Some(2.0));
+    s.set_part_fade(1, Some(1.0), Some(2.0), FILE);
     assert_eq!((s.parts[1].fade, s.parts[1].fade_before), (Some(1.0), Some(1.0)));
-    s.set_part_fade(1, Some(-1.0), None);
+    s.set_part_fade(1, Some(-1.0), None, FILE);
     assert_eq!((s.parts[1].fade, s.parts[1].fade_before), (Some(0.0), None));
-    s.set_part_fade(1, None, None);
+    s.set_part_fade(1, None, None, FILE);
     assert_eq!(s.parts[1], Part::file(20.0, 30.0).gain(-8.0));
 }
 

@@ -54,10 +54,16 @@ pub fn with_gain(times: &Times, part: usize, db: f64) -> Times {
 }
 
 /// `times` with the fade into part `part` set to `fade` seconds, `before` of it before the split (`None`: default
-/// length, automatic placement).
-pub fn with_fade(times: &Times, part: usize, fade: Option<f64>, before: Option<f64>) -> Times {
+/// length, automatic placement), within the room the fades beside it leave.
+pub fn with_fade(
+    times: &Times,
+    part: usize,
+    fade: Option<f64>,
+    before: Option<f64>,
+    file_secs: f64,
+) -> Times {
     edit(times, |sound| {
-        sound.set_part_fade(part, fade, before);
+        sound.set_part_fade(part, fade, before, file_secs);
         Remap::identity()
     })
     .0
@@ -177,6 +183,8 @@ pub struct FadeWindow {
     /// Seconds of the fade before and after the split.
     pub before: f64,
     pub after: f64,
+    /// How far it can reach before and after the split, seconds: the parts there, as far as their other fades leave them.
+    pub room: (f64, f64),
 }
 
 impl FadeWindow {
@@ -188,39 +196,36 @@ impl FadeWindow {
 /// The fade into part `part` of `times`, if one joins it (not the first part, not one that only goes on at the same
 /// level).
 pub fn fade_window(times: &Times, part: usize, file_secs: f64) -> Option<FadeWindow> {
-    let (join, pass) = sound_of(times).join_into(part, file_secs)?;
-    (join != Join::Same).then_some(FadeWindow { join, at: pass.at, before: pass.before, after: pass.after })
+    let sound = sound_of(times);
+    let (join, pass) = sound.join_into(part, file_secs)?;
+    let room = sound.fade_room(part, file_secs)?;
+    Some(FadeWindow { join, at: pass.at, before: pass.before, after: pass.after, room })
 }
 
-/// How much of a fade `len` seconds long lies before the split once its bar, from `was` seconds before it, is dragged
-/// `delta` seconds later: never off the split; within `near` seconds of all before, centred or all after it snaps
-/// there (`near` 0: not at all). To the millisecond.
-pub fn shifted_before(was: f64, len: f64, delta: f64, near: f64) -> f64 {
-    let before = (was - delta).clamp(0.0, len);
+/// How much of the fade `window` lies before the split once its bar is dragged `delta` seconds later: never off the
+/// split nor out of its room; within `near` seconds of all before, centred or all after it snaps there (`near` 0: not
+/// at all). To the millisecond.
+pub fn shifted_before(window: &FadeWindow, delta: f64, near: f64) -> f64 {
+    let len = window.len();
+    let most = len.min(window.room.0);
+    let least = (len - window.room.1).clamp(0.0, most);
+    let before = (window.before - delta).clamp(least, most);
     let snapped = [0.0, len / 2.0, len]
         .into_iter()
-        .filter(|target| (target - before).abs() <= near)
+        .filter(|target| (least..=most).contains(target) && (target - before).abs() <= near)
         .min_by(|a, b| (a - before).abs().total_cmp(&(b - before).abs()))
         .unwrap_or(before);
     round_ms(snapped)
 }
 
 /// The fade `window` (its length and how much of it lies before the split) with its `edge` dragged to cue time `at`; the
-/// other edge stays. Never across the split nor more than `most` seconds away from it, and never shorter than the
-/// shortest fade; within `near` seconds of the split, of as far from it as the other edge or of one of `targets` it
+/// other edge stays. Never across the split nor out of the fade's room, and never shorter than the shortest fade; within `near` seconds of the split, of as far from it as the other edge or of one of `targets` it
 /// snaps there (`near` 0: not at all). To the millisecond.
-pub fn resized_fade(
-    window: &FadeWindow,
-    edge: Edge,
-    at: f64,
-    most: f64,
-    targets: &[f64],
-    near: f64,
-) -> (f64, f64) {
+pub fn resized_fade(window: &FadeWindow, edge: Edge, at: f64, targets: &[f64], near: f64) -> (f64, f64) {
     // Both as distances from the split, to the edge's side.
-    let (side, other) = match edge {
-        Edge::Start => (-1.0, window.after),
-        Edge::End => (1.0, window.before),
+    let (side, other, most) = match edge {
+        Edge::Start => (-1.0, window.after, window.room.0),
+        Edge::End => (1.0, window.before, window.room.1),
     };
     let dragged = (at - window.at) * side;
     let snapped = targets
@@ -583,12 +588,19 @@ mod tests {
 
     #[test]
     fn a_shifted_fade_touches_the_split_and_snaps() {
-        assert_eq!(shifted_before(0.3, 0.3, 0.1, 0.0), 0.2);
-        assert_eq!(shifted_before(0.3, 0.3, 0.14, 0.02), 0.15, "centred");
-        assert_eq!(shifted_before(0.3, 0.3, 0.29, 0.02), 0.0, "all after it");
-        assert_eq!(shifted_before(0.0, 0.3, -0.29, 0.02), 0.3, "all before it");
-        assert_eq!(shifted_before(0.1, 0.3, 5.0, 0.0), 0.0, "never off the split");
-        assert_eq!(shifted_before(0.1, 0.3, -5.0, 0.0), 0.3);
+        let shifted = |before: f64, room: (f64, f64), delta: f64, near: f64| {
+            let window = FadeWindow { join: Join::Jump, at: 10.0, before, after: 0.3 - before, room };
+            shifted_before(&window, delta, near)
+        };
+        let free = (4.0, 4.0);
+        assert_eq!(shifted(0.3, free, 0.1, 0.0), 0.2);
+        assert_eq!(shifted(0.3, free, 0.14, 0.02), 0.15, "centred");
+        assert_eq!(shifted(0.3, free, 0.29, 0.02), 0.0, "all after it");
+        assert_eq!(shifted(0.0, free, -0.29, 0.02), 0.3, "all before it");
+        assert_eq!(shifted(0.1, free, 5.0, 0.0), 0.0, "never off the split");
+        assert_eq!(shifted(0.1, free, -5.0, 0.0), 0.3);
+        assert_eq!(shifted(0.2, (4.0, 0.2), 5.0, 0.0), 0.1, "not into the fade after it");
+        assert_eq!(shifted(0.1, (0.2, 4.0), -5.0, 0.0), 0.2, "nor into the one before it");
     }
 
     #[test]
@@ -606,7 +618,7 @@ mod tests {
         let cross = fade_window(&t, 3, FILE).unwrap();
         assert_eq!((cross.join, cross.at, cross.before), (Join::Jump, 24.0, 0.2));
         assert!((cross.len() - 0.5).abs() < 1e-9);
-        let moved = with_fade(&t, 3, Some(0.5), Some(0.5));
+        let moved = with_fade(&t, 3, Some(0.5), Some(0.5), FILE);
         assert_eq!(fade_window(&moved, 3, FILE).unwrap().after, 0.0);
         let louder = with_gain(&t, 2, 30.0);
         assert_eq!(louder.parts[2].gain_db(), 12.0, "within the part range");
@@ -616,8 +628,8 @@ mod tests {
 
     #[test]
     fn a_fades_edges_are_dragged_one_by_one() {
-        let window = FadeWindow { join: Join::Jump, at: 10.0, before: 1.0, after: 0.5 };
-        let drag = |edge, at| resized_fade(&window, edge, at, 4.0, &[7.0], 0.1);
+        let window = FadeWindow { join: Join::Jump, at: 10.0, before: 1.0, after: 0.5, room: (4.0, 4.0) };
+        let drag = |edge, at| resized_fade(&window, edge, at, &[7.0], 0.1);
         assert_eq!(drag(Edge::Start, 8.0), (2.5, 2.0), "the end stays");
         assert_eq!(drag(Edge::End, 12.0), (3.0, 1.0), "the start stays");
         assert_eq!(drag(Edge::Start, 7.05), (3.5, 3.0), "onto a target");
@@ -625,8 +637,8 @@ mod tests {
         assert_eq!(drag(Edge::Start, 12.0), (0.5, 0.0), "not across the split");
         assert_eq!(drag(Edge::End, 30.0), (5.0, 1.0), "no further than the part");
         let shortest = FadeWindow { before: MIN_FADE, after: 0.0, ..window };
-        assert_eq!(resized_fade(&shortest, Edge::Start, 11.0, 4.0, &[], 0.0), (MIN_FADE, MIN_FADE));
-        assert_eq!(resized_fade(&shortest, Edge::End, 11.0, 4.0, &[], 0.0), (1.005, MIN_FADE));
+        assert_eq!(resized_fade(&shortest, Edge::Start, 11.0, &[], 0.0), (MIN_FADE, MIN_FADE));
+        assert_eq!(resized_fade(&shortest, Edge::End, 11.0, &[], 0.0), (1.005, MIN_FADE));
     }
 
     #[test]

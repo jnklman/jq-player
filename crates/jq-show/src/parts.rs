@@ -39,6 +39,8 @@ pub struct Part {
     pub material: Material,
     /// Seconds the fade into this part takes; `None` is the default
     /// (a crossfade of [`MIN_FADE`], a level fade of [`DEFAULT_LEVEL_FADE`]).
+    /// It plays shorter where the fade at the other end of a pass leaves it
+    /// less.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub fade: Option<f64>,
     /// Seconds of that fade before the split (0…fade); `None` places it
@@ -384,33 +386,65 @@ impl SoundCue {
                     _ => MIN_FADE,
                 };
                 if len > 0.0 {
-                    let down = pass.gain_db < prev.gain_db;
-                    let (before, after) = match fade_before {
-                        Some(before) => {
-                            let before = before.max(0.0).min(len);
-                            (before, len - before)
-                        }
-                        None => {
-                            let at_end = self.vamps.iter().any(|v| (v.end - span.at).abs() < EPS);
-                            let at_start = self.vamps.iter().any(|v| (v.start - span.at).abs() < EPS);
-                            match (at_end, at_start) {
-                                (true, true) => (MIN_FADE / 2.0, MIN_FADE / 2.0),
-                                (true, false) => (0.0, len),
-                                (false, true) => (len, 0.0),
-                                _ if kind == Join::Level && !down => (0.0, len),
-                                _ => (len, 0.0),
-                            }
-                        }
-                    };
-                    pass.before = before;
-                    pass.after = after;
-                    pass.power = kind == Join::Jump && before + after > POWER_ABOVE + EPS;
+                    (pass.before, pass.after) = self.placed(prev, &pass, len, fade_before);
                 }
             }
             passes.push(pass);
         }
+        for i in 1..passes.len() {
+            // The fade into this pass's predecessor and the one out of it.
+            let len = passes[i - 1].len;
+            let (after, before) = share_pass(passes[i - 1].after, passes[i].before, len);
+            (passes[i - 1].after, passes[i].before) = (after, before);
+        }
+        for i in 1..passes.len() {
+            // Nothing follows the last pass, so its fade may take all of it.
+            passes[i].after = passes[i].after.min(passes[i].len);
+            let len = passes[i].before + passes[i].after;
+            passes[i].power = join(&passes[i - 1], &passes[i]) == Join::Jump && len > POWER_ABOVE + EPS;
+        }
         passes
     }
+
+    /// How much of a fade of `len` seconds from pass `prev` into pass `next` lies before and after the split: as
+    /// `fade_before` says, or automatically (outside a vamp that begins or ends there, else in the
+    /// quieter of the two at a change of level, before the split at a jump).
+    fn placed(&self, prev: &Pass, next: &Pass, len: f64, fade_before: Option<f64>) -> (f64, f64) {
+        if let Some(before) = fade_before {
+            let before = before.max(0.0).min(len);
+            return (before, len - before);
+        }
+        let at_end = self.vamps.iter().any(|v| (v.end - next.at).abs() < EPS);
+        let at_start = self.vamps.iter().any(|v| (v.start - next.at).abs() < EPS);
+        match (at_end, at_start) {
+            (true, true) => (MIN_FADE / 2.0, MIN_FADE / 2.0),
+            (true, false) => (0.0, len),
+            (false, true) => (len, 0.0),
+            _ if join(prev, next) == Join::Level && next.gain_db >= prev.gain_db => (0.0, len),
+            _ => (len, 0.0),
+        }
+    }
+
+    /// How far (seconds) the fade into part `index` can reach before and after its split: over the pass on that side, as
+    /// far as the fade at the pass's other end leaves it. `None` where no fade joins the part.
+    pub fn fade_room(&self, index: usize, file_secs: f64) -> Option<(f64, f64)> {
+        let passes = self.resolve(file_secs);
+        let i = passes.iter().position(|p| p.part == index && p.pass == 0).filter(|&i| i > 0)?;
+        if join(&passes[i - 1], &passes[i]) == Join::Same {
+            return None;
+        }
+        let before = passes[i - 1].len - passes[i - 1].after;
+        let after = passes[i].len - passes.get(i + 1).map_or(0.0, |next| next.before);
+        Some((before, after))
+    }
+}
+
+/// What of a pass of `len` seconds the fade into it (`after` seconds of it) and the one out of it (`before`) get, so
+/// that they never meet: a fade that needs no more than half of the pass gets that, the other what is left; two that
+/// need more get half each. The engine shares its frames in the same way (`jq_engine::Arrangement`).
+fn share_pass(after: f64, before: f64, len: f64) -> (f64, f64) {
+    let half = len / 2.0;
+    (after.min(half.max(len - before)), before.min(half.max(len - after)))
 }
 
 /// The level at cue time `t` of resolved `passes` (dB): each pass's own,
@@ -970,14 +1004,53 @@ impl SoundCue {
     }
 
     /// Sets the fade into part `index` and how much of it lies before the
-    /// split (`None`: the defaults); `before` is kept within 0…`fade`.
-    pub fn set_part_fade(&mut self, index: usize, fade: Option<f64>, before: Option<f64>) {
+    /// split (`None`: the defaults); `before` is kept within 0…`fade`, and
+    /// both within the room the fades beside it leave
+    /// ([`SoundCue::fade_room`]): a new length is cut on the side that has
+    /// too little, a fade that is only shifted keeps its length and stops.
+    pub fn set_part_fade(&mut self, index: usize, fade: Option<f64>, before: Option<f64>, file_secs: f64) {
         let valid = |secs: Option<f64>| secs.filter(|s| s.is_finite()).map(|s| s.max(0.0));
         let fade = valid(fade);
         let before = valid(before).map(|before| fade.map_or(before, |fade| before.min(fade)));
-        if let Some(part) = self.parts.get_mut(index) {
-            (part.fade, part.fade_before) = (fade, before);
-        }
+        let room = self.fade_room(index, file_secs);
+        let Some(part) = self.parts.get_mut(index) else { return };
+        let shifted = part.fade == fade;
+        (part.fade, part.fade_before) = (fade, before);
+        let Some((room_before, room_after)) = room else { return };
+        // Whole milliseconds that still fit.
+        let fits = |secs: f64| (secs * 1000.0 + 1e-6).floor() / 1000.0;
+        let (room_before, room_after) = (fits(room_before), fits(room_after));
+        let (new_fade, new_before) = match (fade, before) {
+            (Some(fade), Some(before)) if shifted => {
+                let len = fade.min(room_before + room_after);
+                (Some(len), Some(before.clamp((len - room_after).max(0.0), room_before.min(len))))
+            }
+            (Some(fade), Some(before)) => {
+                let after = (fade - before).min(room_after);
+                let before = before.min(room_before);
+                (Some(before + after), Some(before))
+            }
+            (Some(fade), None) => {
+                // Placed by itself it lies on one side of the split, or is the shortest one.
+                let passes = self.resolve(file_secs);
+                let placed = passes
+                    .iter()
+                    .position(|p| p.part == index && p.pass == 0)
+                    .filter(|&i| i > 0)
+                    .map(|i| self.placed(&passes[i - 1], &passes[i], fade, None));
+                match placed {
+                    Some((before, 0.0)) => (Some(before.min(room_before)), None),
+                    Some((0.0, after)) => (Some(after.min(room_after)), None),
+                    _ => (Some(fade), None),
+                }
+            }
+            (None, Some(before)) => (None, Some(before.min(room_before))),
+            (None, None) => (None, None),
+        };
+        // Sums of milliseconds, without what adding them leaves behind.
+        let tidy = |secs: Option<f64>| secs.map(|s| (s * 1e6).round() / 1e6);
+        let part = &mut self.parts[index];
+        (part.fade, part.fade_before) = (tidy(new_fade), tidy(new_before));
     }
 
     /// Inserts `from`–`to` of the file at cue time `t` (splitting a part

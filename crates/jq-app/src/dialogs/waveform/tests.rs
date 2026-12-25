@@ -763,6 +763,51 @@ fn a_fades_ends_are_dragged(cx: &mut TestAppContext) {
     assert!(!shows(window, "timeline-fade-start", cx));
 }
 
+/// A fade ends where the one at the other end of its part begins: dragged by its end or its bar, and typed.
+#[gpui_kit::test]
+fn a_fade_keeps_out_of_the_next_one(cx: &mut TestAppContext) {
+    let kind = serde_json::json!({ "type": "sound", "file": "rain.wav", "parts": [
+        { "from": 0, "to": 10 },
+        { "from": 10, "to": 20, "gain_db": -6, "fade": 2.0, "fade_before": 0.0 },
+        { "from": 20, "to": 30, "fade": 4.0, "fade_before": 4.0 },
+    ] });
+    let (window, _rx, _) = dialog_of(cx, false, kind);
+    select(window, Selection::Part(1), cx);
+    let fade = |cx: &mut TestAppContext| {
+        let part = draft(window, cx).parts[1];
+        (part.fade.unwrap(), part.fade_before.unwrap())
+    };
+    let drag = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find(id).bounds().center();
+            window.drag(from, point(from.x + px(400.0), from.y), cx);
+        })
+        .unwrap();
+    };
+    drag("timeline-fade-end", cx);
+    assert_eq!(fade(cx), (6.0, 0.0));
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            text_field(window, &t!("wave.level_fade_ms")).value().map(str::to_owned)
+        })
+        .unwrap()
+    };
+    // Twice: the second time nothing changes, and the field still shows what is set.
+    for typed in ["9000", "8000"] {
+        type_in(window, &t!("wave.level_fade_ms"), typed, cx);
+        assert_eq!(fade(cx), (6.0, 0.0));
+        assert_eq!(shown(cx).as_deref(), Some("6000"));
+    }
+    type_in(window, &t!("wave.fade_before_ms"), "3000", cx);
+    assert_eq!(fade(cx), (6.0, 3.0));
+    type_in(window, &t!("wave.level_fade_ms"), "9000", cx);
+    assert_eq!(fade(cx), (9.0, 3.0));
+    drag("timeline-fade-bar", cx);
+    assert_eq!(fade(cx), (9.0, 3.0), "there is no room after the split");
+}
+
 /// "Vamp" puts a vamp over exactly the selected part; a fade shifted into it is noted before "Done".
 #[gpui_kit::test]
 fn a_part_is_vamped_and_a_fade_inside_the_vamp_is_noted(cx: &mut TestAppContext) {

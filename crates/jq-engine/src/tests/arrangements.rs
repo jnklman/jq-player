@@ -124,18 +124,28 @@ fn a_jump_crossfades_before_around_or_after_the_split() {
 }
 
 #[test]
-fn fades_are_clamped_to_half_a_piece_and_to_the_file() {
+fn fades_never_meet_in_a_piece() {
     let source = ramp_buffer(20);
     let fades_of = |pieces: &[Piece]| fades(&arranged(&source, pieces));
-    // Half the previous piece before, half this piece after; the file's
+    // Without another fade in the pieces it may take all of them; the file's
     // start and end don't shrink a fade (it reads silence there).
-    assert_eq!(fades_of(&[Piece::file(0, 10), Piece::file(2, 10).with_fade(50, 50)]), [(0, 0), (5, 5)]);
-    assert_eq!(fades_of(&[Piece::file(10, 10), Piece::file(0, 10).with_fade(50, 50)]), [(0, 0), (5, 5)]);
-    assert_eq!(fades_of(&[Piece::file(10, 10), Piece::silence(10).with_fade(8, 8)]), [(0, 0), (5, 5)]);
-    assert_eq!(fades_of(&[Piece::silence(4), Piece::file(5, 10).with_fade(8, 8)]), [(0, 0), (2, 5)]);
+    assert_eq!(fades_of(&[Piece::file(0, 10), Piece::file(2, 10).with_fade(50, 50)]), [(0, 0), (10, 10)]);
+    assert_eq!(fades_of(&[Piece::file(10, 10), Piece::file(0, 10).with_fade(50, 50)]), [(0, 0), (10, 10)]);
+    assert_eq!(fades_of(&[Piece::file(10, 10), Piece::silence(10).with_fade(8, 8)]), [(0, 0), (8, 8)]);
+    assert_eq!(fades_of(&[Piece::silence(4), Piece::file(5, 10).with_fade(8, 8)]), [(0, 0), (4, 8)]);
+    // Two in one piece: the short one is kept and the other gets the rest;
+    // two that take more than half get half each.
+    let two = |after: u32, before: u32| {
+        let middle = Piece::file(5, 10).with_fade(0, after);
+        fades_of(&[Piece::file(0, 10), middle, Piece::file(2, 10).with_fade(before, 0)])
+    };
+    assert_eq!(two(3, 9), [(0, 0), (0, 3), (7, 0)]);
+    assert_eq!(two(9, 3), [(0, 0), (0, 7), (3, 0)]);
+    assert_eq!(two(9, 8), [(0, 0), (0, 5), (5, 0)]);
+    assert_eq!(two(4, 6), [(0, 0), (0, 4), (6, 0)]);
     // A level fade reads nothing extra.
     let level = Piece::file(10, 10).with_gain(0.5).with_fade(8, 8);
-    assert_eq!(fades_of(&[Piece::file(0, 10), level]), [(0, 0), (5, 5)]);
+    assert_eq!(fades_of(&[Piece::file(0, 10), level]), [(0, 0), (8, 8)]);
     // The same level goes on: no fade; nor into the first piece.
     assert_eq!(fades_of(&[Piece::file(0, 10), Piece::file(10, 10).with_fade(8, 8)]), [(0, 0), (0, 0)]);
     assert_eq!(fades_of(&[Piece::file(3, 4).with_fade(2, 2)]), [(0, 0)]);

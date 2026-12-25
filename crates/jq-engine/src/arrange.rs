@@ -160,6 +160,13 @@ fn route(slots: &[Slot], file: usize) -> Route {
     Route::new(legs)
 }
 
+/// What of a piece of `len` frames the fade into it (`after` frames of it) and the one out of it (`before`) get, so
+/// that they never meet.
+fn share_piece(after: usize, before: usize, len: usize) -> (usize, usize) {
+    let half: usize = len / 2;
+    (after.min(half.max(len.saturating_sub(before))), before.min(half.max(len.saturating_sub(after))))
+}
+
 /// A file played as a sequence of [`Piece`]s; the data of an arranged
 /// [`AudioBuffer`].
 pub struct Arrangement {
@@ -174,8 +181,9 @@ impl Arrangement {
     /// clamps their fades (control thread; allocates):
     ///
     /// - the first piece has no fade, and a [`Join::Same`] none at all;
-    /// - the part before the split is at most half the previous piece, the
-    ///   part after at most half this one, so two fades never meet;
+    /// - two fades never meet: of a piece, one that takes at most half of it
+    ///   gets that and the one at its other end what is left; two that take
+    ///   more get half each;
     /// - a crossfade keeps its length at the file's start or end: the side
     ///   that would read before the start or past the end reads silence
     ///   there (the incoming piece fades in from silence, the outgoing one
@@ -189,27 +197,32 @@ impl Arrangement {
             if !(piece.gain.is_finite() && piece.gain >= 0.0) {
                 piece.gain = 0.0;
             }
-            let fade = match slots.last().map(|prev| (prev.piece, join(&prev.piece, &piece))) {
-                None | Some((_, Join::Same)) => {
-                    (piece.before, piece.after) = (0, 0);
-                    Fade::None
-                }
-                Some((prev, kind)) => {
-                    let before = (piece.before as usize).min(prev.len / 2);
-                    let after = (piece.after as usize).min(piece.len / 2);
-                    (piece.before, piece.after) = (before as u32, after as u32);
-                    match kind {
-                        _ if before + after == 0 => Fade::None,
-                        Join::Level => Fade::Level {
-                            from: prev.gain.max(FLOOR_GAIN).ln(),
-                            to: piece.gain.max(FLOOR_GAIN).ln(),
-                        },
-                        _ => Fade::Cross { power: piece.power },
-                    }
-                }
-            };
-            slots.push(Slot { at, piece, fade });
+            if slots.last().is_none_or(|prev| join(&prev.piece, &piece) == Join::Same) {
+                (piece.before, piece.after) = (0, 0);
+            }
+            slots.push(Slot { at, piece, fade: Fade::None });
             at = at.saturating_add(piece.len);
+        }
+        for i in 1..slots.len() {
+            let prev = slots[i - 1].piece;
+            let (after, before) = share_piece(prev.after as usize, slots[i].piece.before as usize, prev.len);
+            slots[i - 1].piece.after = after as u32;
+            slots[i].piece.before = before as u32;
+        }
+        if let Some(last) = slots.last_mut() {
+            // Nothing follows it: its fade may take all of it.
+            last.piece.after = (last.piece.after as usize).min(last.piece.len) as u32;
+        }
+        for i in 1..slots.len() {
+            let (prev, piece) = (slots[i - 1].piece, slots[i].piece);
+            slots[i].fade = match join(&prev, &piece) {
+                _ if piece.before + piece.after == 0 => Fade::None,
+                Join::Same => Fade::None,
+                Join::Level => {
+                    Fade::Level { from: prev.gain.max(FLOOR_GAIN).ln(), to: piece.gain.max(FLOOR_GAIN).ln() }
+                }
+                Join::Jump => Fade::Cross { power: piece.power },
+            };
         }
         let route = Arc::new(route(&slots, source.frames()));
         Self { source, slots: slots.into_boxed_slice(), frames: at, route }
