@@ -299,6 +299,7 @@ mod tests {
 
     use super::*;
     use crate::stream::{StreamDecoder, open_stream};
+    use crate::tests::test_dir;
     use crate::{decode_file, probe_duration};
 
     const KBPS_32: u8 = 1;
@@ -323,7 +324,7 @@ mod tests {
     }
 
     fn test_file(name: &str, bytes: &[u8]) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("jq-media-mpeg-{name}-{}.mp3", std::process::id()));
+        let path = test_dir(&format!("mpeg-{name}")).join("test.mp3");
         std::fs::write(&path, bytes).unwrap();
         path
     }
@@ -343,7 +344,7 @@ mod tests {
         let mut decoder = StreamDecoder::open(&path, None).unwrap();
         decoder.seek(frames - 1000).unwrap();
         assert_eq!(decoder.read(&mut Vec::new(), 5000).unwrap(), 1000);
-        std::fs::remove_file(path).ok();
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
     #[test]
@@ -352,7 +353,7 @@ mod tests {
         assert_eq!(decode_file(&path, 44_100).unwrap().frames(), 100 * 1152);
         std::fs::write(&path, frames(KBPS_128, 200)).unwrap();
         assert_eq!(decode_file(&path, 44_100).unwrap().frames(), 200 * 1152);
-        std::fs::remove_file(path).ok();
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
     #[test]
@@ -368,7 +369,7 @@ mod tests {
 
         let path = test_file("constant", &whole);
         assert_eq!(probed(&path), count * 1152);
-        std::fs::remove_file(path).ok();
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
     #[test]

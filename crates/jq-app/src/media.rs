@@ -8,6 +8,7 @@ use gpui_kit::{App, AsyncApp, Entity, Task, Window};
 use jq_backend::backend::Request;
 use jq_backend::clean_media::{Cleaned, Unused, clean_media, unused_media};
 use jq_backend::session::{Import, OnClash, check_import};
+use jq_core::AUDIO_EXTENSIONS;
 use jq_core::error::AppError;
 use jq_show::{Cue, CueId, CueKind};
 
@@ -191,17 +192,11 @@ pub fn decide(
     }
 }
 
-/// The extensions the file picker offers for audio.
-pub const AUDIO: &[&str] = &[
-    "wav", "w64", "flac", "mp3", "mp2", "ogg", "oga", "opus", "m4a", "aac", "aif", "aiff", "caf", "mp4",
-    "mov",
-];
-
 /// Whether `path` is an audio file by its extension, in any case.
 pub fn is_audio_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| AUDIO.iter().any(|audio| audio.eq_ignore_ascii_case(ext)))
+        .is_some_and(|ext| AUDIO_EXTENSIONS.iter().any(|audio| audio.eq_ignore_ascii_case(ext)))
 }
 
 /// Lets the operator pick audio files (with `multiple` false at most one), starting in the folder last picked from
@@ -218,7 +213,7 @@ pub fn pick_audio(
         .show
         .as_ref()
         .map(|show| show.view.settings.audio_dir.clone().unwrap_or_else(|| show.view.media_dir.clone()));
-    let filter = Filter { name: t!("add.audio"), extensions: AUDIO };
+    let filter = Filter { name: t!("add.audio"), extensions: AUDIO_EXTENSIONS };
     let chosen = pick::files(store, Pick { title: None, filter: Some(filter), start }, multiple, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {

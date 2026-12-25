@@ -24,7 +24,7 @@ use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters, AudioDe
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, Track, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, Track};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
@@ -127,6 +127,13 @@ fn describe(error: &SymError) -> Detail {
     }
 }
 
+/// The extensions (lower case) of the files jq-media reads, for file pickers.
+/// `tests/formats.rs` has a file of each.
+pub const EXTENSIONS: &[&str] = &[
+    "wav", "w64", "flac", "mp3", "mp2", "ogg", "oga", "opus", "m4a", "aac", "aif", "aiff", "caf", "mp4",
+    "mov",
+];
+
 /// Files at least this long (seconds) are streamed instead of decoded into
 /// RAM (about 23 MB per minute at 48 kHz). Shorter ones stay completely in
 /// memory, where any jump is instant and the disk plays no part.
@@ -195,7 +202,7 @@ pub struct Waveform {
 }
 
 /// Longest stretch [`waveform_range`] decodes, in seconds.
-pub const RANGE_MAX_SECS: f64 = 120.0;
+const RANGE_MAX_SECS: f64 = 120.0;
 
 /// Like [`Peaks::overview`](peaks::Peaks::overview) for `from`–`to` seconds of the file only (at most
 /// [`RANGE_MAX_SECS`]), from every frame instead of blocks: the detail of a
@@ -364,14 +371,11 @@ fn recognize(path: &Path) -> std::io::Result<Option<MediaError>> {
 }
 
 /// Reads the duration in seconds from the file header without decoding.
-/// `None` if the container does not state it. Fails if the audio cannot
-/// be decoded, so a file is refused when it is added, not when it plays.
+/// `None` if the container does not state it. Opens the file as playback
+/// does, so one that cannot be decoded is refused when it is added, not when
+/// it plays.
 pub fn probe_duration(path: &Path) -> Result<Option<f64>, MediaError> {
-    let format = open_format(path)?;
-    let no_track = || MediaError::NoAudioTrack { path: path.to_owned() };
-    let track = format.default_track(TrackType::Audio).ok_or_else(no_track)?;
-    make_decoder(path, track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(no_track)?)?;
-    Ok(stated_secs(track))
+    Ok(stream::StreamDecoder::open(path, None)?.duration())
 }
 
 /// Length of `track` in seconds, if the container states it.
@@ -396,6 +400,8 @@ pub(crate) fn push_stereo(out: &mut Vec<f32>, samples: &[f32], channels: usize) 
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use rubato::audioadapter_buffers::direct::InterleavedSlice;
     use rubato::{
         Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType, WindowFunction,
@@ -511,10 +517,20 @@ mod tests {
         Ok(out.take_data())
     }
 
-    fn test_dir(name: &str) -> PathBuf {
+    /// An empty folder of its own for the test `name`, which removes it at its end.
+    pub(crate) fn test_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("jq-media-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Waits (at most 5 s) for what the reader thread does; whether it did it.
+    fn wait(ready: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ready() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ready()
     }
 
     #[test]
@@ -665,17 +681,11 @@ mod tests {
         assert_eq!(buf.frames(), frames);
 
         // Idle: the start is loaded for GO.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !buf.is_ready_at(0) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(buf.is_ready_at(0));
+        assert!(wait(|| buf.is_ready_at(0)));
         // A voice far into the file: its chunk and the next follow.
         let slot = data.claim_slot(1).unwrap();
         data.report_position(slot, CHUNK_FRAMES * 2 + 10);
-        while !buf.is_ready_at(CHUNK_FRAMES * 3) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        assert!(wait(|| buf.is_ready_at(CHUNK_FRAMES * 3)));
         for f in [5, CHUNK_FRAMES * 2 + 77, frames - 1] {
             assert_eq!(buf.frame(f), whole.frame(f), "frame {f}");
         }
@@ -712,11 +722,7 @@ mod tests {
         std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(44).unwrap();
         let buf = load(&path, 8_000).unwrap();
         assert!(buf.stream().is_some());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !buf.is_ready_at(0) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(buf.is_ready_at(0), "the reader reads the empty start over and over");
+        assert!(wait(|| buf.is_ready_at(0)), "the reader reads the empty start over and over");
         assert_eq!(buf.frames(), 0);
         drop(buf);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -783,24 +789,17 @@ mod tests {
         write_test_wav(&path, 8_000, 1, &tone(frames));
         let buf = stream::open_stream(&path, 8_000).unwrap();
         let data = buf.stream().unwrap().clone();
-        let wait = |ready: &dyn Fn() -> bool| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !ready() && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            ready()
-        };
 
         // Two cues on the same file, one from the start, one far into it.
         let late = CHUNK_FRAMES * 12 + 100;
         data.set_hints(vec![0, late]);
-        assert!(wait(&|| buf.is_ready_at(0) && buf.is_ready_at(late)));
+        assert!(wait(|| buf.is_ready_at(0) && buf.is_ready_at(late)));
         // Nothing else is loaded while idle.
         assert!(!data.is_loaded(5));
 
         // The first cue is gone: its start is released again.
         data.set_hints(vec![late]);
-        assert!(wait(&|| !data.is_loaded(0)));
+        assert!(wait(|| !data.is_loaded(0)));
         assert!(buf.is_ready_at(late));
         drop(buf);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -816,14 +815,7 @@ mod tests {
         let whole = decode_file(&path, 8_000).unwrap();
         let buf = stream::open_stream(&path, 8_000).unwrap();
         let data = buf.stream().unwrap().clone();
-        let wait = |ready: &dyn Fn() -> bool| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !ready() && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            ready()
-        };
-        assert!(wait(&|| buf.is_ready_at(0)));
+        assert!(wait(|| buf.is_ready_at(0)));
 
         // Idle, the file is closed: Windows lets a copy replace it.
         #[cfg(windows)]
@@ -833,13 +825,13 @@ mod tests {
             assert!(wait(&exclusive), "the idle stream keeps its file open");
         }
         #[cfg(not(windows))]
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
 
         // Played again, the file is opened again.
         data.set_hints(vec![CHUNK_FRAMES * 3]);
-        assert!(wait(&|| data.is_loaded(3)));
+        assert!(wait(|| data.is_loaded(3)));
         assert_eq!(buf.frame(CHUNK_FRAMES * 3 + 7), whole.frame(CHUNK_FRAMES * 3 + 7));
-        assert!(wait(&|| {
+        assert!(wait(|| {
             #[cfg(windows)]
             {
                 use std::os::windows::fs::OpenOptionsExt;
@@ -850,10 +842,10 @@ mod tests {
         }));
 
         // Replaced meanwhile: no chunk of the new file joins the old ones.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
         write_test_wav(&path, 8_000, 1, &tone(frames * 2));
         data.set_hints(vec![CHUNK_FRAMES * 5]);
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
         assert!(!data.is_loaded(5));
         drop(buf);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -867,19 +859,12 @@ mod tests {
         write_test_wav(&path, 8_000, 1, &tone(CHUNK_FRAMES * 30));
         let buf = stream::open_stream(&path, 8_000).unwrap();
         let data = buf.stream().unwrap().clone();
-        let wait = |ready: &dyn Fn() -> bool| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !ready() && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            ready()
-        };
         let slot = data.claim_slot(1).unwrap();
         data.report_position(slot, CHUNK_FRAMES * 5);
-        assert!(wait(&|| data.is_loaded(5)));
+        assert!(wait(|| data.is_loaded(5)));
         // Far jump: the new place loads, the old chunk is still readable.
         data.report_position(slot, CHUNK_FRAMES * 25);
-        assert!(wait(&|| data.is_loaded(25)));
+        assert!(wait(|| data.is_loaded(25)));
         assert!(data.is_loaded(5), "evicted while the crossfade tail may still read it");
         drop(buf);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -887,8 +872,7 @@ mod tests {
 
     #[test]
     fn decodes_wav() {
-        let dir = std::env::temp_dir().join(format!("jq-media-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir("wav");
         let path = dir.join("tone.wav");
         write_test_wav(&path, 48_000, 1, &[0, 16_384, -16_384, 32_767]);
 

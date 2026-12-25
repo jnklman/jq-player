@@ -134,7 +134,7 @@ impl StreamDecoder {
                 .interpolation(SincInterpolationType::Quadratic);
             let ratio = target_rate as f64 / source_rate as f64;
             let resampler = Async::<f32>::new_sinc(ratio, 1.1, &params, RESAMPLE_CHUNK, 2, FixedAsync::Input)
-                .map_err(|e| d.resample_err(e))?;
+                .map_err(|e| resample_err(path, e))?;
             d.skip_output = resampler.output_delay();
             d.resampler = Some(resampler);
         }
@@ -318,9 +318,9 @@ impl StreamDecoder {
             let start = self.output.len();
             self.output.resize(start + out_max * 2, 0.0);
             let input = InterleavedSlice::new(&self.input[..], 2, self.input.len() / 2)
-                .map_err(|e| MediaError::Resample { path: self.path.clone(), message: e.to_string() })?;
+                .map_err(|e| resample_err(&self.path, e))?;
             let mut output = InterleavedSlice::new_mut(&mut self.output[start..], 2, out_max)
-                .map_err(|e| MediaError::Resample { path: self.path.clone(), message: e.to_string() })?;
+                .map_err(|e| resample_err(&self.path, e))?;
             let indexing = Indexing {
                 input_offset: 0,
                 output_offset: 0,
@@ -329,7 +329,7 @@ impl StreamDecoder {
             };
             let (used, written) = r
                 .process_into_buffer(&input, &mut output, Some(&indexing))
-                .map_err(|e| MediaError::Resample { path: self.path.clone(), message: e.to_string() })?;
+                .map_err(|e| resample_err(&self.path, e))?;
             self.output.truncate(start + written * 2);
             let delay = self.skip_output.min(written);
             self.output.drain(start..start + delay * 2);
@@ -351,10 +351,10 @@ impl StreamDecoder {
             }
         }
     }
+}
 
-    fn resample_err(&self, e: impl std::fmt::Display) -> MediaError {
-        MediaError::Resample { path: self.path.clone(), message: e.to_string() }
-    }
+fn resample_err(path: &Path, e: impl std::fmt::Display) -> MediaError {
+    MediaError::Resample { path: path.to_owned(), message: e.to_string() }
 }
 
 fn gcd(mut a: u32, mut b: u32) -> u32 {

@@ -1,9 +1,10 @@
-//! Real files of every format the app offers (`AUDIO` in `crates/jq-app/src/media.rs`), made
+//! Real files of every format the app offers (`jq_media::EXTENSIONS`), made
 //! by ffmpeg with `tests/fixtures/formats/make.sh`: each one must decode to
 //! the signal it holds (left a 441 Hz sine at 0.5, right an 882 Hz sine at
 //! 0.25), at its own rate and resampled, from the start and after a seek,
 //! and the waveform and loudness readers must read it too.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use jq_engine::{AudioBuffer, Piece};
 use jq_media::loudness::Loudness;
 use jq_media::peaks::Peaks;
 use jq_media::stream::{StreamDecoder, open_stream_in_chunks};
-use jq_media::{decode_file, probe_duration};
+use jq_media::{EXTENSIONS, decode_file, probe_duration};
 
 const LEFT: (f64, f64) = (441.0, 0.5);
 const RIGHT: (f64, f64) = (882.0, 0.25);
@@ -94,6 +95,14 @@ const FIXTURES: [Fixture; 27] = [
 
 fn path(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formats").join(file)
+}
+
+/// What the file pickers offer is what is tested here.
+#[test]
+fn every_offered_extension_has_a_file() {
+    let of_files: BTreeSet<&str> =
+        FIXTURES.iter().filter_map(|f| f.file.rsplit_once('.')).map(|f| f.1).collect();
+    assert_eq!(of_files, EXTENSIONS.iter().copied().collect());
 }
 
 /// Level of the sine at `freq` in one channel of interleaved stereo
@@ -475,7 +484,7 @@ fn aac_in_mp4_keeps_the_encoder_delay() {
 /// Matroska (`.mka`) is not offered: symphonia's reader states no length and
 /// seeks to the wrong samples, and MP3 in it plays about 2000 frames long.
 /// When this fails, it may have learned the length: move `flac.mka` into
-/// `FIXTURES` (and `mka` into `AUDIO` in `crates/jq-app/src/media.rs`) if the rest passes.
+/// `FIXTURES` (and `mka` into `EXTENSIONS`) if the rest passes.
 #[test]
 fn matroska_still_has_no_length() {
     assert_eq!(probe_duration(&path("flac.mka")).unwrap(), None);
@@ -485,7 +494,7 @@ fn matroska_still_has_no_length() {
 /// reader, already when the file is added (`probe_duration`), naming the
 /// format, whether symphonia reads the container (AC-3 and 5.1 AAC in MP4)
 /// or not. When one plays after an upgrade, symphonia learned it: move the
-/// file into `FIXTURES` (its extension into `AUDIO` in `crates/jq-app/src/media.rs`), and
+/// file into `FIXTURES` (its extension into `EXTENSIONS`), and
 /// drop its name from `codec_name` or `recognize` in `src/lib.rs` if no
 /// other file needs it.
 #[test]

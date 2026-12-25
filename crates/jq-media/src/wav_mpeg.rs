@@ -118,6 +118,7 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+    use crate::tests::test_dir;
 
     fn wav(chunks: &[(&[u8; 4], Vec<u8>)]) -> Cursor<Vec<u8>> {
         let mut b = b"RIFF\0\0\0\0WAVE".to_vec();
@@ -158,7 +159,8 @@ mod tests {
 
     #[test]
     fn a_window_reads_and_seeks_inside_its_stretch() {
-        let path = std::env::temp_dir().join(format!("jq-media-window-{}", std::process::id()));
+        let dir = test_dir("window");
+        let path = dir.join("window");
         std::fs::write(&path, b"0123456789").unwrap();
         let mut w = Window { file: File::open(&path).unwrap(), start: 3, len: 4, pos: 0 };
         let mut all = Vec::new();
@@ -171,6 +173,6 @@ mod tests {
         assert_eq!(w.seek(SeekFrom::Current(-3)).unwrap(), 1);
         assert!(w.seek(SeekFrom::Current(-2)).is_err());
         assert_eq!((w.is_seekable(), w.byte_len()), (true, Some(4)));
-        std::fs::remove_file(path).ok();
+        std::fs::remove_dir_all(dir).ok();
     }
 }
