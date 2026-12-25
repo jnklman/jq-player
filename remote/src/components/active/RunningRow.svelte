@@ -6,6 +6,7 @@
   import { type ActiveState, api } from '../../lib/api';
   import { panLabel } from '../../lib/control';
   import { loopLabel, passLabel, vampSpans } from '../../lib/cue';
+  import { goesOn } from '../../lib/cueStatus';
   import { fmtDb, fmtRunning, fmtTime, meterPercent, nearEnd } from '../../lib/format';
   import { fmtNumber, t } from '../../lib/i18n/index.svelte';
   import { rateLabel, transposeLabel } from '../../lib/speed';
@@ -25,6 +26,7 @@
   const warn = $derived(!!running.fading_out || nearEnd(running.remaining, ui.view?.settings.end_warning ?? 10));
   // Until it is stopped, a live cue has no position to jump from, also while it fades out and has a time left.
   const jumps = $derived(cue?.type !== 'live' || cue.duration !== null);
+  const tinted = $derived(goesOn(cue, running));
   const times = $derived(fmtRunning(running.elapsed, running.remaining));
   // In the silence between two loop passes the bar fills with the silence instead of standing at the end.
   const gap = $derived(running.loop_gap);
@@ -49,7 +51,7 @@
 <div
   class={[
     'flex flex-col gap-2 border-b border-line px-4 py-3',
-    running.paused ? 'bg-row-paused' : running.looping && !running.fading_out && 'bg-row-vamp',
+    running.paused ? 'bg-row-paused' : tinted && 'bg-row-vamp',
   ]}
 >
   <div class="flex items-center gap-2.5">
@@ -96,7 +98,7 @@
               ? 'bg-fade'
               : gap
                 ? 'bg-vamp-soft/50'
-                : running.looping
+                : tinted
                   ? 'bg-vamp'
                   : warn
                     ? 'bg-fade'

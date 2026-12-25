@@ -849,7 +849,7 @@ export interface ActiveState {
   elapsed: number;
   /** Until a fade-out under way or the cue's own end is over, whichever comes first; null for endless loops. */
   remaining: number | null;
-  /** Position within start–end, 0…1. */
+  /** Position within start–end, 0…1; stands at 1 for a live cue without a duration. */
   progress: number;
   level_db: number | null;
   /** Balance as it plays now (−1 … +1), also while a pan cue moves it. */

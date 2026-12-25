@@ -171,7 +171,7 @@ fn a_live_cue_sounds_on_its_busses_at_once_until_it_is_stopped() {
     rig.act(Action::Go);
     heard(rig.run(20), 0.25, 0.125);
     let state = rig.state_of("1");
-    assert_eq!((state.remaining, state.progress, state.progress_per_sec), (None, 0.0, 0.0));
+    assert_eq!((state.remaining, state.progress, state.progress_per_sec), (None, 1.0, 0.0));
     assert_eq!(state.live, Some(LiveState { dry: false }));
     rig.act(Action::Go);
     heard(rig.run(30_000), 0.5, 0.125);

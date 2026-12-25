@@ -18,7 +18,7 @@ pub struct Status {
     pub info: Option<String>,
     /// For a progress bar.
     pub progress: Option<Progress>,
-    /// In a loop or vamp.
+    /// In a loop or vamp, or a live cue that lasts until it is stopped.
     pub vamp: bool,
     /// Cannot play as set (no file, no target).
     pub bad: bool,
@@ -116,9 +116,20 @@ pub fn is_dry(active: &Active) -> bool {
     !active.paused && active.live.is_some_and(|live| live.dry)
 }
 
-/// The time so far of a live cue that lasts until it is stopped: it has no time left and nothing to go through.
+/// Whether a live cue lasts until it is stopped: it has no time left and nothing to go through. Fading out it has.
+pub fn is_endless_live(active: &Active) -> bool {
+    active.live.is_some() && active.remaining.is_none()
+}
+
+/// The time so far of a live cue that lasts until it is stopped.
 pub fn running_live(active: &Active) -> Option<String> {
-    (active.live.is_some() && active.remaining.is_none()).then(|| running(active.elapsed, None).0)
+    is_endless_live(active).then(|| running(active.elapsed, None).0)
+}
+
+/// Whether a running cue goes on until it is told otherwise, which tints it: in a loop or vamp, or an endless live cue,
+/// and not on its way out.
+pub fn goes_on(active: &Active) -> bool {
+    (active.looping || is_endless_live(active)) && active.fading_out.is_none()
 }
 
 fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Status> {
@@ -157,11 +168,11 @@ fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Statu
                 }
             },
             info,
-            progress: running_live(active).is_none().then(|| state.active_progress(active)),
+            progress: Some(state.active_progress(active)),
             dry,
             // On its way out, that is what counts.
             silent: active.loop_gap.is_some() && !fading_out,
-            vamp: active.looping && !fading_out,
+            vamp: goes_on(active),
             warn: fading_out || near_end(active.remaining, show.view.settings.end_warning),
             paused: active.paused,
             fading_out,
@@ -470,6 +481,7 @@ mod tests {
         let playing = Active {
             cue: cue.id,
             elapsed: 5.0,
+            progress: 1.0,
             live: Some(jq_core::LiveState { dry: false }),
             ..Active::default()
         };
@@ -478,10 +490,13 @@ mod tests {
             cue_status(&show, &state, &cue, true)
         };
         let heard = status(&playing);
-        assert_eq!((heard.text, heard.info, heard.progress), (time(Some(5.0)), None, None));
-        assert!(!heard.dry && !heard.warn);
+        assert_eq!((heard.text, heard.info), (time(Some(5.0)), None));
+        assert_eq!(heard.progress, Some(Progress::standing(1.0)));
+        assert!(heard.vamp && !heard.dry && !heard.warn);
         let timed = status(&Active { remaining: Some(40.0), ..playing.clone() });
-        assert!(timed.text.ends_with(&format!("\u{2212}{}", time(Some(40.0)))) && timed.progress.is_some());
+        assert!(timed.text.ends_with(&format!("\u{2212}{}", time(Some(40.0)))) && !timed.vamp);
+        let fading = Active { remaining: Some(2.0), fading_out: Some(FadeOut::Stop), ..playing.clone() };
+        assert!(status(&fading).fading_out && !status(&fading).vamp);
         let dry = Active { live: Some(jq_core::LiveState { dry: true }), ..playing };
         assert_eq!((status(&dry).dry, status(&dry).info), (true, Some(t!("status.no_signal"))));
         // So does a group it runs in, which may be closed.

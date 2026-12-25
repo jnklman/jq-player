@@ -29,7 +29,7 @@ export interface CueStatus {
   info?: string;
   /** 0…1 for a progress bar. */
   progress?: number;
-  /** In a loop or vamp. */
+  /** In a loop or vamp, or a live cue that lasts until it is stopped. */
   vamp?: boolean;
   /** Cannot play as set (no file, no target). */
   bad?: boolean;
@@ -76,6 +76,12 @@ export function isOpenEnded(cue: Cue | undefined, active: ActiveState): boolean 
   return cue?.type === 'live' && active.remaining === null;
 }
 
+/** Whether a running cue goes on until it is told otherwise, which tints it: in a loop or vamp, or an open-ended live
+ * cue, and not on its way out. */
+export function goesOn(cue: Cue | undefined, active: ActiveState): boolean {
+  return (active.looping || isOpenEnded(cue, active)) && !active.fading_out;
+}
+
 /** Whether something in a group is live but not heard. */
 function dryInside(cue: Cue): boolean {
   return cue.type === 'group' ? cue.cues.some(dryInside) : !!activeFor(cue.id)?.dry;
@@ -105,11 +111,11 @@ function runningStatus(cue: Cue): CueStatus | undefined {
                     : active.looping
                       ? loopLabel(cue)
                       : undefined,
-      progress: open ? undefined : (active.loop_gap?.progress ?? active.progress),
+      progress: active.loop_gap?.progress ?? active.progress,
       dry: active.dry,
       // On its way out, that is what counts.
       silent: !!active.loop_gap && !active.fading_out,
-      vamp: active.looping && !active.fading_out,
+      vamp: goesOn(cue, active),
       warn: !!active.fading_out || nearEnd(active.remaining, ui.view?.settings.end_warning ?? 10),
       paused: active.paused,
       fadingOut: !!active.fading_out,

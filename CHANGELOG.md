@@ -67,7 +67,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking
   like a sound cue, until they are stopped or for a set time. The inspector shows the input's state and level, and a
-  running cue whose input has no signal says so in red.
+  running cue whose input has no signal says so in red. Until it is stopped it is tinted purple with a full bar, like a
+  cue in a loop.
 - Inputs of the show ("Inputs" in the show menu, beside the busses). Settings › "Input routing" patches each to a device,
   channels and a gain on each computer: mono, or stereo with any channel for left and right.
 - On Windows (10 version 2004 or later) and on Linux with PipeWire an input can be the audio of another program, such as a
@@ -80,6 +81,7 @@ different in the app, not how the code changed). The Release workflow turns
   `settings inputs open` and `settings patch open`.
 - A live cue saved as a preset leaves its input out: a cue made from it takes the show's input if there is only one.
 - The web remote shows live cues like the program, also that one has no signal.
+- The web remote's cue list shows the bar of a looping cue in purple, like the program.
 - Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Send" in the inspector).
 - The preview output has a level of its own (Settings › "Output routing"): a preview that plays follows the
   slider at once, and "Apply" keeps the level, per computer; closing without it takes it back. It changes nothing in the show.

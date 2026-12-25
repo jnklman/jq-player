@@ -659,7 +659,7 @@ pub struct ActiveState {
     /// Until the fade-out under way or the cue's own end is over, whichever
     /// comes first; `None` for endless loops.
     pub remaining: Option<f64>,
-    /// Position within the start–end range, 0…1.
+    /// Position within the start–end range, 0…1; stands at 1 for a live cue without a duration.
     pub progress: f32,
     /// What `progress` grows by per second as it plays now; 0 while it stands.
     pub progress_per_sec: f32,
@@ -3980,11 +3980,12 @@ impl Runner {
             .map(|a| {
                 let elapsed = self.elapsed(a, now);
                 let range = a.end_frame.saturating_sub(a.start_frame).max(1) as f64;
-                let (mut frame, mut per_sec) = self.position(a, now);
-                if a.is_endless() {
-                    (frame, per_sec) = (0.0, 0.0);
-                }
-                let progress = (frame - a.start_frame as f64) / range;
+                let (progress, per_sec) = if a.is_endless() {
+                    (1.0, 0.0)
+                } else {
+                    let (frame, per_sec) = self.position(a, now);
+                    ((frame - a.start_frame as f64) / range, per_sec)
+                };
                 ActiveState {
                     cue: a.cue,
                     elapsed,

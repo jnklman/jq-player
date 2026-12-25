@@ -18,7 +18,7 @@ use crate::format;
 use crate::i18n::t;
 use crate::model::{Active, FadeOut, Following, Gap, RunState, ShowModel, Waiting};
 use crate::panels::board::page_name;
-use crate::panels::cues::status::{is_dry, running_live};
+use crate::panels::cues::status::{goes_on, is_dry, is_endless_live};
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
@@ -143,8 +143,8 @@ pub fn badges(active: &Active, cue: Option<&Cue>) -> Vec<BadgeLook> {
     badges
 }
 
-/// The progress bar's fill: paused, fading out to a stop, in the silence between two loop passes, looping, near its
-/// end, else playing.
+/// The progress bar's fill: paused, fading out to a stop, in the silence between two loop passes, looping or endless,
+/// near its end, else playing.
 pub fn bar_fill(active: &Active, warn: bool) -> Hsla {
     if active.paused {
         rgb(color::PAUSE).into()
@@ -152,7 +152,7 @@ pub fn bar_fill(active: &Active, warn: bool) -> Hsla {
         rgb(color::FADE).into()
     } else if active.loop_gap.is_some() {
         alpha(color::VAMP_SOFT, 0.5)
-    } else if active.looping {
+    } else if goes_on(active) {
         rgb(color::VAMP).into()
     } else if warn {
         rgb(color::FADE).into()
@@ -308,7 +308,7 @@ impl Rows<'_> {
         let warn = active.fading_out.is_some()
             || format::near_end(active.remaining, settings.map_or(10.0, |settings| settings.end_warning));
         // Until it is stopped, a live cue has no position to jump from, also while it fades out and has a time left.
-        let jumps_in = running_live(active).is_none()
+        let jumps_in = !is_endless_live(active)
             && !cue.is_some_and(|cue| matches!(&cue.kind, CueKind::Live(live) if live.length().is_none()));
         let (elapsed, remaining) = format::running(active.elapsed, active.remaining);
         let spans = match (cue, self.show) {
@@ -452,9 +452,7 @@ impl Rows<'_> {
             .px(space(4.0))
             .py(space(3.0))
             .when(active.paused, |this| this.bg(rgb(color::ROW_PAUSED)))
-            .when(!active.paused && active.looping && active.fading_out.is_none(), |this| {
-                this.bg(rgb(color::ROW_VAMP))
-            })
+            .when(!active.paused && goes_on(active), |this| this.bg(rgb(color::ROW_VAMP)))
             .child(head)
             .child(times)
             .child(meters)
@@ -606,6 +604,10 @@ mod tests {
         assert_eq!(bar_fill(&playing, true), rgb(color::FADE).into());
         let looping = Active { looping: true, ..Active::default() };
         assert_eq!(bar_fill(&looping, true), rgb(color::VAMP).into());
+        let live = Active { live: Some(Default::default()), ..Active::default() };
+        assert_eq!(bar_fill(&live, false), rgb(color::VAMP).into());
+        let timed = Active { remaining: Some(40.0), ..live };
+        assert_eq!(bar_fill(&timed, false), rgb(color::PROGRESS).into(), "it has an end");
         let silent = Active {
             loop_gap: Some(LoopGapState { remaining: 1.0, ..LoopGapState::default() }),
             ..looping.clone()

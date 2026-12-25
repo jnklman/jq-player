@@ -202,7 +202,15 @@
               <span
                 class={[
                   'block h-full w-full origin-left',
-                  status.paused ? 'bg-pause' : status.fadingOut ? 'bg-fade' : 'bg-progress',
+                  status.paused
+                    ? 'bg-pause'
+                    : status.fadingOut
+                      ? 'bg-fade'
+                      : status.silent
+                        ? 'bg-vamp-soft/50'
+                        : status.vamp
+                          ? 'bg-vamp'
+                          : 'bg-progress',
                 ]}
                 style:transform="scaleX({status.progress})"
               ></span>
