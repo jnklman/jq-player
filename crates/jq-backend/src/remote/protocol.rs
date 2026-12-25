@@ -64,8 +64,8 @@ pub enum Call {
 }
 
 /// The global actions a device's keys may trigger: those of the whole show,
-/// none on a selection, of the editor or of the host's preview (mirrors
-/// `REMOTE_ACTIONS` in `remote/src/keys.ts`).
+/// none on a selection, of the editor or of the host's preview (the page has
+/// the same in `REMOTE_ACTIONS` in `remote/src/keys.ts`; a test compares them).
 pub const REMOTE_ACTIONS: [ControlAction; 14] = [
     ControlAction::Go,
     ControlAction::StopAll,
@@ -236,6 +236,18 @@ pub(super) const PING: &str = r#"{"type":"ping"}"#;
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The page takes keys for the actions the server lets a device's keys do, and as many of them.
+    #[test]
+    fn the_page_has_the_same_actions_for_keys() {
+        let page = include_str!("../../../../remote/src/keys.ts");
+        let (_, list) = page.split_once("REMOTE_ACTIONS = [").unwrap();
+        let (list, _) = list.split_once(']').unwrap();
+        let names: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
+        let actions = REMOTE_ACTIONS.map(|action| serde_json::to_value(action).unwrap());
+        assert_eq!(actions.to_vec(), names);
+        assert!(page.contains(&format!("KEYS_PER_ACTION = {};", jq_core::keys::KEYS_PER_ACTION)));
+    }
 
     #[test]
     fn each_role_may_call_only_its_commands() {

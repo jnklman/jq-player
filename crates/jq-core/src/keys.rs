@@ -88,6 +88,63 @@ pub enum ControlAction {
 }
 
 impl ControlAction {
+    /// Every action, in the order they are declared.
+    pub const ALL: [Self; 53] = [
+        Self::Go,
+        Self::StopAll,
+        Self::Panic,
+        Self::Oops,
+        Self::ResetShow,
+        Self::FadeAll,
+        Self::PauseAll,
+        Self::ResumeAll,
+        Self::TogglePauseAll,
+        Self::PlayheadNext,
+        Self::PlayheadPrev,
+        Self::SceneNext,
+        Self::ScenePrev,
+        Self::PlayheadToRunning,
+        Self::PageNext,
+        Self::PagePrev,
+        Self::StopPreview,
+        Self::PlayheadToSelected,
+        Self::Preview,
+        Self::TogglePauseCue,
+        Self::StopCue,
+        Self::FadeCue,
+        Self::RestartCue,
+        Self::ExitLoopCue,
+        Self::NextItem,
+        Self::KeepCue,
+        Self::CancelFollowCue,
+        Self::JumpBack,
+        Self::JumpForward,
+        Self::JumpEnd,
+        Self::VolumeUp,
+        Self::VolumeDown,
+        Self::PanLeft,
+        Self::PanRight,
+        Self::RateUp,
+        Self::RateDown,
+        Self::FocusGoto,
+        Self::LoadAtCue,
+        Self::JumpToTarget,
+        Self::ToggleArmed,
+        Self::ToggleFlag,
+        Self::ToggleMode,
+        Self::FullScreen,
+        Self::ToggleTransport,
+        Self::ToggleCues,
+        Self::ToggleActive,
+        Self::ToggleInspector,
+        Self::TogglePlayhead,
+        Self::ToggleStopwatches,
+        Self::ToggleSoundboard,
+        Self::ToggleMixer,
+        Self::ToggleCommands,
+        Self::FocusCommands,
+    ];
+
     /// Works on the UI itself (what it shows, its selection) or edits the show from there: keys only.
     pub fn keys_only(self) -> bool {
         use ControlAction as C;
@@ -455,64 +512,14 @@ mod tests {
         assert_eq!(ControlAction::Go.action(Some(id)), Some(Action::Go));
     }
 
-    const ALL: [ControlAction; 53] = {
-        use ControlAction as C;
-        [
-            C::Go,
-            C::StopAll,
-            C::Panic,
-            C::Oops,
-            C::ResetShow,
-            C::FadeAll,
-            C::PauseAll,
-            C::ResumeAll,
-            C::TogglePauseAll,
-            C::PlayheadNext,
-            C::PlayheadPrev,
-            C::SceneNext,
-            C::ScenePrev,
-            C::PlayheadToRunning,
-            C::PageNext,
-            C::PagePrev,
-            C::StopPreview,
-            C::PlayheadToSelected,
-            C::Preview,
-            C::TogglePauseCue,
-            C::StopCue,
-            C::FadeCue,
-            C::RestartCue,
-            C::ExitLoopCue,
-            C::NextItem,
-            C::KeepCue,
-            C::CancelFollowCue,
-            C::JumpBack,
-            C::JumpForward,
-            C::JumpEnd,
-            C::VolumeUp,
-            C::VolumeDown,
-            C::PanLeft,
-            C::PanRight,
-            C::RateUp,
-            C::RateDown,
-            C::FocusGoto,
-            C::LoadAtCue,
-            C::JumpToTarget,
-            C::ToggleArmed,
-            C::ToggleFlag,
-            C::ToggleMode,
-            C::FullScreen,
-            C::ToggleTransport,
-            C::ToggleCues,
-            C::ToggleActive,
-            C::ToggleInspector,
-            C::TogglePlayhead,
-            C::ToggleStopwatches,
-            C::ToggleSoundboard,
-            C::ToggleMixer,
-            C::ToggleCommands,
-            C::FocusCommands,
-        ]
-    };
+    #[test]
+    fn all_actions_are_listed() {
+        // serde names every variant when it knows none of that name.
+        let error = serde_json::from_str::<ControlAction>("\"-\"").unwrap_err().to_string();
+        let names: Vec<&str> = error.split('`').skip(3).step_by(2).collect();
+        let listed = ControlAction::ALL.map(|action| serde_json::to_value(action).unwrap());
+        assert_eq!(listed.to_vec(), names);
+    }
 
     #[test]
     fn new_default_keys_take_nothing_away() {
@@ -537,7 +544,7 @@ mod tests {
     #[test]
     fn cue_actions_act_on_the_selected_cue() {
         let id = CueId::new();
-        for action in ALL {
+        for action in ControlAction::ALL {
             let Some(with) = action.action(Some(id)) else {
                 assert!(action.keys_only(), "only the UI's own has no runner action: {action:?}");
                 continue;

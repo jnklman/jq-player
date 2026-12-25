@@ -893,6 +893,21 @@ mod tests {
         KeyBinding { chord, action }
     }
 
+    /// A held key goes on doing the same on the remote page.
+    #[test]
+    fn the_page_repeats_the_same_actions() {
+        let page = include_str!("../../../remote/src/keys.ts");
+        let actions = |list: &str| -> Vec<ControlAction> {
+            let (_, after) = page.split_once(list).unwrap();
+            let (names, _) = after.split_once(']').unwrap();
+            let names = names.split('\'').skip(1).step_by(2);
+            names.map(|name| serde_json::from_value(name.into()).unwrap()).collect()
+        };
+        let mut repeated = actions("REMOTE_ACTIONS = [");
+        repeated.retain(|action| repeating(*action));
+        assert_eq!(actions("REPEATING: readonly RemoteAction[] = ["), repeated);
+    }
+
     #[test]
     fn the_shows_own_keys_work_from_fields_and_not_behind_dialogs() {
         assert_eq!(key("ctrl-s", Mode::Edit, Focused::TextField), Some(Key::Save));
