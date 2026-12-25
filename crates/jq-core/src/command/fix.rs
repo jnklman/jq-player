@@ -1,4 +1,5 @@
-//! What a wrong line was probably meant to be: in another order, without a word, or as OSC or an older program has it.
+//! What a wrong line was probably meant to be: in another order, without a word, or with a word that OSC or another
+//! program has for it.
 //! The rewritten lines are only offered; whoever typed the line sends it.
 
 use super::complete::quoted;
@@ -25,6 +26,7 @@ const FIELDS: &[(&str, Field)] = &[
     ("source", Field::Input),
     ("colour", Field::Color),
     ("output", Field::Bus),
+    ("outputs", Field::Bus),
     ("busses", Field::Bus),
     ("send", Field::Bus),
     ("sends", Field::Bus),
@@ -49,30 +51,6 @@ const VERBS: &[(&str, &str)] = &[
     ("goto", "go"),
     ("unmute", "mute off"),
 ];
-
-/// Words after which `output` was what is called `bus` now: verbs, properties and what others follow.
-const BEFORE_OUTPUT: &[&str] =
-    &["set", "add", "remove", "and", "targets", "target", "othersscope", "settings", "help"];
-
-/// `words` with the names of today for `output` and `outputs`; `None` if neither is among them in such a place.
-fn renamed<'a>(words: &[&'a str]) -> Option<Vec<&'a str>> {
-    let mut before = String::new();
-    let mut found = false;
-    let new = words.iter().map(|word| {
-        let plain = squash(word);
-        let old = BEFORE_OUTPUT.contains(&before.as_str());
-        let new = match plain.as_str() {
-            "output" if old => "bus",
-            "outputs" if old => "busses",
-            _ => word,
-        };
-        found |= new != *word;
-        before = plain;
-        new
-    });
-    let new = new.collect();
-    found.then_some(new)
-}
 
 /// The words of `line` with the names of busses in quotes: what follows `bus` or `bus-fader`, and `+` after such a name,
 /// up to a word that can come after it. The step of a send is typed with `at` too, not with `by`.
@@ -126,8 +104,8 @@ fn value_quoted(field: Field, value: &[&str]) -> Option<String> {
 
 fn field(word: &str) -> Option<Field> {
     let word = squash(word);
-    let old = || FIELDS.iter().find(|(name, _)| *name == word).map(|(_, field)| *field);
-    Field::all().find(|field| squash(field.name()) == word).or_else(old)
+    let other = || FIELDS.iter().find(|(name, _)| *name == word).map(|(_, field)| *field);
+    Field::all().find(|field| squash(field.name()) == word).or_else(other)
 }
 
 /// The words of `parts` as one line.
@@ -153,16 +131,8 @@ pub fn corrections(typed: &str) -> Vec<String> {
     // As they stand there, with their quotes.
     let words: Vec<&str> = words.iter().map(|word| &typed[word.at.clone()]).collect();
     let mut lines = Vec::new();
-    let new = renamed(&words);
-    if let Some(new) = &new {
-        offer(typed, [line(new), busses_quoted(new)], &mut lines);
-    }
     offer(typed, [busses_quoted(&words)], &mut lines);
     offer(typed, rewritten(typed, &words), &mut lines);
-    // Only then: in a text without its quotes the word may be meant.
-    if let Some(new) = new.filter(|_| lines.is_empty()) {
-        offer(typed, rewritten(&line(&new), &new), &mut lines);
-    }
     lines
 }
 

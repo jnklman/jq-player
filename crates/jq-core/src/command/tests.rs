@@ -654,22 +654,14 @@ fn sends_of_volume_cues_are_suggested() {
     }
 }
 
-/// Whoever types the old word is offered the new one.
 #[test]
-fn output_is_called_bus_now() {
+fn wrong_lines_about_busses_are_corrected() {
     for (line, offered) in [
         ("cue 1 set output \"Main\"", &["cue 1 set bus \"Main\""][..]),
         ("cue 1 set output Main", &["cue 1 set bus \"Main\""]),
         ("cue 1 output 'Main'", &["cue 1 set bus 'Main'"]),
         ("set OUTPUT 'Main' and volume -3", &["set bus 'Main' and volume -3"]),
-        ("cue 1 set volume -3 and output 'Main'", &["cue 1 set volume -3 and bus 'Main'"]),
-        ("cue 4 set targets output \"Main\"", &["cue 4 set targets bus \"Main\""]),
-        ("cue 4 set targets output Great hall", &["cue 4 set targets bus \"Great hall\""]),
-        ("cue 4 targets output 'Main'", &["cue 4 set targets bus 'Main'"]),
-        ("cue 1 set others-scope output", &["cue 1 set others-scope bus"]),
-        ("settings outputs open", &["settings busses open"]),
-        ("settings outputs", &["settings busses open"]),
-        ("help output", &["help bus"]),
+        ("cue 1 add outputs 'Main'", &["cue 1 add bus 'Main'"]),
         // Not in a text.
         ("cue 1 set title output level", &["cue 1 set title \"output level\""]),
         ("cue 1 set title Rain and output", &["cue 1 set title \"Rain and output\""]),
