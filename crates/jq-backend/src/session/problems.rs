@@ -3,8 +3,13 @@
 
 use std::collections::HashSet;
 
-use super::*;
-use jq_core::InputProblem;
+use jq_core::keys::{self, ControlAction};
+use jq_core::{CueName, InputProblem, LocalSettings, midi};
+use jq_i18n::Detail;
+use jq_show::{
+    Chord, Cue, CueId, CueKind, FollowWhen, PositionTo, Repeat, SecondTrigger, Show, SoundCue,
+    StartStopAction, Targets, ValueIssue,
+};
 
 /// A further problem of a cue (the UI words it): values only a hand-edited
 /// show file has, a trigger that never fires, a target it cannot act on, a

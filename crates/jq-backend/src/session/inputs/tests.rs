@@ -750,11 +750,11 @@ fn the_shows_inputs_are_checked_and_undone() {
     let many = |count: usize| (0..count).map(|n| Input::new(format!("in{n}"), "In")).collect::<Vec<_>>();
     let too_many = Err(AppError::TooManyInputs { max: 32 }.into());
     let mut show = Show::default();
-    assert_eq!(crate::session::check_inputs(&show, &many(32)), Ok(()));
-    assert_eq!(crate::session::check_inputs(&show, &many(33)), too_many);
+    assert_eq!(crate::session::checks::check_inputs(&show, &many(32)), Ok(()));
+    assert_eq!(crate::session::checks::check_inputs(&show, &many(33)), too_many);
     show.inputs = many(35);
-    assert_eq!(crate::session::check_inputs(&show, &many(34)), Ok(()));
-    assert_eq!(crate::session::check_inputs(&show, &many(36)), too_many);
+    assert_eq!(crate::session::checks::check_inputs(&show, &many(34)), Ok(()));
+    assert_eq!(crate::session::checks::check_inputs(&show, &many(36)), too_many);
 }
 
 #[test]
