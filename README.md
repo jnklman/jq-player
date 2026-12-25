@@ -288,7 +288,8 @@ cues.
   | `/board/page/next`, `/board/page/previous`, `/board/page/{page}` | Turn the program's soundboard page |
 
   A page is given by its number (from 1) or its name. A 0 argument (button release) is ignored for
-  addresses without a value, except that it releases a soundboard button.
+  addresses without a value, except that it releases a soundboard button. Upper and lower case do not count
+  in an address.
 
   A number means the cue of the main list with it, or else one inside a group; scenes have no numbers. Instead of a
   number, `{no}` can be

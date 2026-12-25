@@ -18,6 +18,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use jq_core::Control;
 use jq_core::error::{AppError, Error};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
@@ -538,7 +539,9 @@ fn call(
     match call {
         // Fire-and-forget, as from the app's own buttons.
         Call::Action(action) => done(shared.backend.send(Request::Action(action))),
-        Call::Stopwatch(watch, action) => done(shared.backend.send(Request::Stopwatch(watch, action))),
+        Call::Stopwatch(watch, action) => {
+            done(shared.backend.send(Request::Control(Control::Stopwatch { watch, action })))
+        }
         // Its open pages hear of it through the registry (an `options` frame).
         Call::SetOwnKeys(keys) => done(shared.registry.set_keys(client, keys)),
         Call::SetOwnBoard(change) => done(shared.registry.arrange_board(client, change)),

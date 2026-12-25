@@ -742,7 +742,8 @@ mod render_tests {
         cx.run_until_parked();
         assert!(matches!(
             requests.try_recv(),
-            Ok(Request::Stopwatch(id, jq_show::StopwatchAction::Start)) if id == "w"
+            Ok(Request::Control(jq_core::Control::Stopwatch { watch, action: jq_show::StopwatchAction::Start }))
+                if watch == "w"
         ));
         // Taken out before parking: the audio menu's listing and the menus send nothing that waits.
         while requests.try_recv().is_ok() {}

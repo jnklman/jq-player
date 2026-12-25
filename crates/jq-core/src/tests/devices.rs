@@ -139,8 +139,7 @@ fn stopwatches_run_by_cue_and_command_regardless_of_stop_all() {
     rig.runner.stopwatch("w", StopwatchAction::Start, now);
     rig.run(700);
     assert_eq!(watch(&rig).elapsed, 2, "runs on from its time (2.2 s)");
-    rig.runner
-        .control(Control::Stopwatch { watch: "VORSTELLUNG".into(), action: StopwatchAction::Restart }, now);
+    rig.runner.control(Control::Stopwatch { watch: "w".into(), action: StopwatchAction::Restart }, now);
     assert_eq!((watch(&rig).elapsed, watch(&rig).running), (0, true));
     rig.runner.stopwatch("w", StopwatchAction::Reset, now);
     assert_eq!((watch(&rig).elapsed, watch(&rig).running), (0, false));

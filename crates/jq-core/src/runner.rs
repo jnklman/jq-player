@@ -933,11 +933,7 @@ impl Runner {
                 let set = SpeedSet { rate, transpose };
                 self.apply_rate(&self.cue_hit(cue), set, relative, secs(fade), &FadeCurve::S_CURVE);
             }
-            Control::Stopwatch { watch, action } => {
-                if let Some(id) = stopwatch_named(&self.show, &watch).map(|w| w.id.clone()) {
-                    self.stopwatch(&id, action, now);
-                }
-            }
+            Control::Stopwatch { watch, action } => self.stopwatch(&watch, action, now),
         }
     }
 
@@ -1317,7 +1313,7 @@ fn normalize_of(s: &SoundCue) -> f64 {
     s.normalize_db.unwrap_or(0.0) + s.loudest_part_db()
 }
 
-/// The stopwatch a remote control means, found as [`crate::busses::bus_named`] finds a bus.
+/// The stopwatch an OSC address or a command means, found as [`crate::busses::bus_named`] finds a bus.
 pub(crate) fn stopwatch_named<'a>(show: &'a Show, name: &str) -> Option<&'a Stopwatch> {
     let named = show.stopwatches.iter().find(|watch| same_name(&watch.name, name));
     named.or_else(|| show.stopwatch(name))

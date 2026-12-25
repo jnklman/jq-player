@@ -684,7 +684,7 @@ fn message(form: &Form, typed: &Typed, cues: &[CueId], scene: &Scene) -> Vec<Inc
     let args: Vec<OscType> = time.filter(|_| !in_address).map(OscType::Double).into_iter().collect();
     match &parts[..] {
         ["cue", "{cue}", verb @ ..] => cues.iter().filter_map(|cue| osc::on_cue(*cue, verb, &args)).collect(),
-        parts => osc::on_show(scene.show, &scene.named(), parts, &args).into_iter().collect(),
+        parts => osc::on_show(scene.show, &scene.named(), parts, parts, &args).into_iter().collect(),
     }
 }
 

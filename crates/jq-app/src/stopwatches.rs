@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Entity, Window, px};
-use jq_backend::backend::Request;
+use jq_core::Control;
 use jq_show::{MAX_COUNTDOWN, StopwatchAction};
 
 use crate::assets::Icon;
@@ -56,7 +56,7 @@ pub fn watches(view: &View, state: &RunState) -> Vec<Watch> {
 
 /// Starts, stops, restarts or resets a stopwatch, fire and forget.
 fn act(store: &Store, id: &str, action: StopwatchAction) {
-    store.post(Request::Stopwatch(id.to_owned(), action));
+    store.control(Control::Stopwatch { watch: id.to_owned(), action });
 }
 
 /// The buttons of the stopwatch `id`, as the panel and the header's popover show them: Start or Stop, Restart and Reset.

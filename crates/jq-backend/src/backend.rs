@@ -16,7 +16,7 @@ use jq_core::{
     Action, InputPatches, LevelMeter, LocalSettings, NewShowOptions, Notice, OutputMatrix, PeakCache,
     SaveAsOptions, SelectionMode, Startup, State,
 };
-use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction, Vamp};
+use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, Vamp};
 
 use jq_audio::ProgramInfo;
 use jq_core::error::{AppError, Error};
@@ -147,10 +147,8 @@ pub enum Request {
     Action(Action),
     /// An action on several cues at once (`Session::act_all`), no reply.
     Actions(Vec<Action>),
-    /// A control with values (a load at a time), as OSC sends them (no reply).
+    /// A control with values (a load at a time, a stopwatch), as OSC sends them (no reply).
     Control(jq_core::Control),
-    /// Starts, stops or resets a stopwatch of the show (no reply).
-    Stopwatch(String, StopwatchAction),
     Edit(Box<EditOp>, Reply),
     /// An edit in a run of them under this id (a number field stepped several
     /// times in a row), which one undo takes back (see `Session::edit_in_run`).
@@ -421,7 +419,6 @@ fn from_operator(request: &Request) -> bool {
         Request::Action(_)
             | Request::Actions(_)
             | Request::Control(_)
-            | Request::Stopwatch(..)
             | Request::Edit(..)
             | Request::EditInRun(..)
             | Request::LiveCue(_)
@@ -547,11 +544,6 @@ fn handle<S: EventSink>(
         Request::Control(control) => {
             if let Some(s) = session.as_mut() {
                 s.control(control, Instant::now());
-            }
-        }
-        Request::Stopwatch(id, action) => {
-            if let Some(s) = session.as_mut() {
-                s.runner.stopwatch(&id, action, Instant::now());
             }
         }
         Request::Edit(op, reply) => {

@@ -337,6 +337,17 @@ fn seconds(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|secs| secs.is_finite() && *secs >= 0.0)
 }
 
+/// What `loadAt secs` and `startAt secs` do to `cue` (`None`: the one at the playhead): as if its GO had been that many
+/// seconds ago.
+fn load_or_start(verb: &str, cue: Option<CueId>, args: &[OscType]) -> Option<Control> {
+    let secs = number(args.first()).filter(|secs| *secs >= 0.0)?;
+    match verb {
+        "loadat" => Some(Control::LoadAt { cue, secs }),
+        "startat" => Some(Control::StartAt { cue, secs }),
+        _ => None,
+    }
+}
+
 /// Maps an incoming message to actions and controls, several if it addresses several cues:
 /// `/go`, `/go/{Q#}` and `/go "Q#"` (playhead to the cue, then GO), `/stop` (also `/hardStop`), `/panic`, `/fade`,
 /// `/fade/{secs}` (over that time), `/oops`, `/reset` (stop, playhead to the top), `/reset/edits` (also unsaved
@@ -347,7 +358,8 @@ fn seconds(text: &str) -> Option<f64> {
 /// `/board/press/{page}/{cell}`, `/board/fade`, `/board/stop`, `/board/page/next|previous|{page}`, and what
 /// `on_cue` lists for `/cue/{Q#}/…` and `/cue_id/{id}/…`. For addresses
 /// without a value a first argument of 0 is a button release and is ignored, so a desk button does not fire twice; a
-/// soundboard button takes it as its release. QLab's `/workspace/{id}` before an address is skipped.
+/// soundboard button takes it as its release. QLab's `/workspace/{id}` before an address is skipped. Upper and lower
+/// case do not count anywhere in an address.
 ///
 /// `{Q#}` is a cue's number in upper or lower case, `selected`, `playhead` (also `playbackPosition`) or `running`, or
 /// a pattern with `*`, `?` and `[…]` (see `is_like`). What starts a cue (start, go, restart, loadAt, startAt) finds
@@ -357,38 +369,43 @@ fn seconds(text: &str) -> Option<f64> {
 /// select, loadAt, startAt, preview) takes the first.
 pub fn incoming(show: &Show, named: &Named, address: &str, args: &[OscType]) -> Vec<Incoming> {
     let mut parts: Vec<&str> = address.trim_matches('/').split('/').collect();
-    if parts.len() > 2 && parts[0] == "workspace" {
+    if parts.len() > 2 && parts[0].eq_ignore_ascii_case("workspace") {
         parts.drain(..2);
     }
     // `/go "Q#"`: QLab's form of `/go/{Q#}`, the number as a string (a number argument is a button's press or release).
-    let (parts, args) = match (&parts[..], args) {
-        (["go"], [OscType::String(number), rest @ ..]) => (vec!["go", number.trim()], rest),
-        _ => (parts, args),
+    let args = match (&parts[..], args) {
+        ([go], [OscType::String(number), rest @ ..]) if go.eq_ignore_ascii_case("go") => {
+            parts.push(number.trim());
+            rest
+        }
+        _ => args,
     };
+    // The same in lower case, for all but names.
+    let words: Vec<String> = parts.iter().map(|part| part.to_lowercase()).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let names_selected = matches!(
-        parts[..],
-        ["cue", "selected", _, ..] | ["go" | "playhead" | "select" | "playbackPosition", "selected"]
+        words[..],
+        ["cue", "selected", _, ..] | ["go" | "playhead" | "select" | "playbackposition", "selected"]
     );
     if names_selected && named.selected.is_none() {
         return vec![Incoming::OnSelected];
     }
-    let (by_id, name, verb) = match &parts[..] {
-        ["cue", name, verb @ ..] if !verb.is_empty() => (false, *name, verb),
-        ["cue_id", id, verb @ ..] if !verb.is_empty() => (true, *id, verb),
-        _ => return on_show(show, named, &parts, args).into_iter().collect(),
+    let (by_id, verb) = match &words[..] {
+        ["cue", _, verb @ ..] if !verb.is_empty() => (false, verb),
+        ["cue_id", _, verb @ ..] if !verb.is_empty() => (true, verb),
+        _ => return on_show(show, named, &words, &parts, args).into_iter().collect(),
     };
-    let verb: Vec<String> = verb.iter().map(|part| part.to_lowercase()).collect();
-    let verb: Vec<&str> = verb.iter().map(String::as_str).collect();
+    let name = parts[1];
     let listed = match verb[0] {
         // As the keys do with the selected cues.
-        "start" | "restart" => by_id || name != "selected",
+        "start" | "restart" => by_id || words[1] != "selected",
         verb => matches!(verb, "go" | "loadat" | "startat"),
     };
     let mut cues = if by_id { cue_by_id(show, name, listed) } else { cues_named(show, named, name, listed) };
     if matches!(verb[0], "go" | "playhead" | "select" | "loadat" | "startat" | "preview") {
         cues.truncate(1);
     }
-    cues.into_iter().filter_map(|cue| on_cue(cue, &verb, args)).collect()
+    cues.into_iter().filter_map(|cue| on_cue(cue, verb, args)).collect()
 }
 
 /// The cue with the id `id`, as text in either case; `listed`: only one of the main list.
@@ -401,12 +418,12 @@ fn cue_by_id(show: &Show, id: &str, listed: bool) -> Vec<CueId> {
 /// The cues `name` in an address means, see [`incoming`]; `listed`: only those of the main list. Of a group and cues
 /// inside it only the group, as what is done to it is done to them.
 pub(crate) fn cues_named(show: &Show, named: &Named, name: &str, listed: bool) -> Vec<CueId> {
-    let mut cues = match name {
+    let mut cues = match name.to_lowercase().as_str() {
         "" => return Vec::new(),
         "selected" => named.selected.unwrap_or_default().to_vec(),
-        "playhead" | "playbackPosition" => named.playhead.into_iter().collect(),
+        "playhead" | "playbackposition" => named.playhead.into_iter().collect(),
         "running" => (named.active)(),
-        number => return cues_numbered(show, number, listed),
+        _ => return cues_numbered(show, name, listed),
     };
     cues.retain(|cue| !listed || show.index_of(*cue).is_some());
     cues
@@ -606,9 +623,7 @@ pub(crate) fn on_cue(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Inco
 fn with_value(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Control> {
     let value = number(args.first());
     match verb {
-        // As if its GO had been that many seconds ago.
-        ["loadat"] => return Some(Control::LoadAt { cue: Some(cue), secs: value.filter(|s| *s >= 0.0)? }),
-        ["startat"] => return Some(Control::StartAt { cue: Some(cue), secs: value.filter(|s| *s >= 0.0)? }),
+        [verb @ ("loadat" | "startat")] => return load_or_start(verb, Some(cue), args),
         ["mark"] => {
             let index = value.filter(|v| *v >= 1.0)? as usize;
             return Some(Control::Position { cue, to: PositionTo::Mark { index } });
@@ -654,14 +669,12 @@ fn value_or_step(level: bool, how: &[&str], args: &[OscType]) -> Option<(f64, bo
     Some((value, relative, fade.unwrap_or(0.0).max(0.0)))
 }
 
-/// What an address `/bus/{name}/…` does to the live fader of the bus called `name`; `verb` is the rest of it:
-/// `volume dB [secs]`, `mute 0|1`, `mute/toggle` and `reset` (back to the saved level, unmuted). The volume takes steps as
+/// What an address `/bus/{name}/…` does to the live fader of the bus called `name`; `verb` is the rest of it in lower
+/// case: `volume dB [secs]`, `mute 0|1`, `mute/toggle` and `reset` (back to the saved level, unmuted). The volume takes steps as
 /// a cue's does ([`on_cue`]). Never changes the show.
 fn on_bus(show: &Show, name: &str, verb: &[&str], args: &[OscType]) -> Option<Control> {
     let bus = bus_named(show, name)?.id.clone();
-    let verb: Vec<String> = verb.iter().map(|part| part.to_lowercase()).collect();
-    let verb: Vec<&str> = verb.iter().map(String::as_str).collect();
-    Some(match &verb[..] {
+    Some(match verb {
         ["volume", how @ ..] => {
             let (db, relative, fade) = value_or_step(true, how, args)?;
             Control::BusLevel { bus, db, fade, relative }
@@ -695,26 +708,27 @@ fn main_level<'v, 'a, 'b>(
     }
 }
 
-/// What an address that is not a cue's does, see [`incoming`].
-pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscType]) -> Option<Incoming> {
+/// What an address that is not a cue's does, see [`incoming`]; `words` are its `parts` in lower case, which are only
+/// needed for names.
+pub(crate) fn on_show(
+    show: &Show,
+    named: &Named,
+    words: &[&str],
+    parts: &[&str],
+    args: &[OscType],
+) -> Option<Incoming> {
     let listed = |name: &str| cues_named(show, named, name, true).first().copied();
     let control = |c: Control| Some(Incoming::Control(c));
-    let value = number(args.first());
     // Addresses that carry a value, where 0 is one.
-    match parts {
-        ["loadAt" | "loadat"] => {
-            return control(Control::LoadAt { cue: None, secs: value.filter(|s| *s >= 0.0)? });
-        }
-        ["startAt" | "startat"] => {
-            return control(Control::StartAt { cue: None, secs: value.filter(|s| *s >= 0.0)? });
-        }
-        ["bus", name, verb @ ..] => return control(on_bus(show, name, verb, args)?),
+    match words {
+        [verb @ ("loadat" | "startat")] => return control(load_or_start(verb, None, args)?),
+        ["bus", _, verb @ ..] => return control(on_bus(show, parts[1], verb, args)?),
         _ => {}
     }
     let released = is_release(args);
-    if let ["board", "press", page, cell] = parts {
+    if let ["board", "press", page, cell] = words {
         // The same button while it is held, whatever is there by now.
-        let held = format!("{page}/{cell}").to_lowercase();
+        let held = format!("{page}/{cell}");
         if released {
             return Some(Incoming::LetGo(held));
         }
@@ -730,7 +744,7 @@ pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscTyp
     if released {
         return None;
     }
-    let action = match parts {
+    let action = match words {
         // A fade over a time given in the address.
         ["fade", time] => return control(Control::FadeAll { time: seconds(time)? }),
         ["board", "fade"] => Action::FadeBoard,
@@ -739,9 +753,9 @@ pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscTyp
         ["board", "page", "previous" | "prev"] => Action::PagePrev,
         ["board", "page", page] => Action::OpenPage(page_named(show, page)?.id),
         ["go"] => Action::Go,
-        ["go", cue] => Action::GoCue(listed(cue)?),
+        ["go", _] => Action::GoCue(listed(parts[1])?),
         // `hardStop` is QLab's name.
-        ["stop" | "hardStop" | "hardstop"] => Action::StopAll,
+        ["stop" | "hardstop"] => Action::StopAll,
         ["panic"] => Action::Panic,
         ["oops"] => Action::Oops,
         ["reset"] => Action::ResetShow,
@@ -749,21 +763,21 @@ pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscTyp
         ["fade"] => Action::FadeAll,
         ["pause"] => Action::PauseAll,
         ["resume"] => Action::ResumeAll,
-        ["pausetoggle" | "togglePause" | "togglepause"] | ["pause", "toggle"] => Action::TogglePauseAll,
+        ["pausetoggle" | "togglepause"] | ["pause", "toggle"] => Action::TogglePauseAll,
         // `playbackPosition` is QLab's other name of the playhead.
-        ["playhead" | "select" | "playbackPosition", to] => match *to {
+        ["playhead" | "select" | "playbackposition", to] => match *to {
             "next" => Action::PlayheadNext,
             "previous" | "prev" => Action::PlayheadPrev,
             // `nextSequence` and `previousSequence` are QLab's names.
-            "nextscene" | "nextSequence" => Action::SceneNext,
-            "previousscene" | "prevscene" | "previousSequence" => Action::ScenePrev,
+            "nextscene" | "nextsequence" => Action::SceneNext,
+            "previousscene" | "prevscene" | "previoussequence" => Action::ScenePrev,
             "running" => Action::PlayheadToRunning,
-            cue => Action::SetPlayhead(cues_named(show, named, cue, false).first().copied()?),
+            _ => Action::SetPlayhead(cues_named(show, named, parts[1], false).first().copied()?),
         },
-        ["playheadID" | "select_id" | "playbackPositionID", id] => {
+        ["playheadid" | "select_id" | "playbackpositionid", id] => {
             Action::SetPlayhead(cue_by_id(show, id, false).first().copied()?)
         }
-        ["stopwatch", name, verb] => {
+        ["stopwatch", _, verb] => {
             let action = match *verb {
                 "start" => StopwatchAction::Start,
                 "stop" => StopwatchAction::Stop,
@@ -771,8 +785,8 @@ pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscTyp
                 "restart" => StopwatchAction::Restart,
                 _ => return None,
             };
-            stopwatch_named(show, name)?;
-            return control(Control::Stopwatch { watch: (*name).into(), action });
+            let watch = stopwatch_named(show, parts[1])?.id.clone();
+            return control(Control::Stopwatch { watch, action });
         }
         _ => return None,
     };
@@ -1203,7 +1217,7 @@ mod tests {
         assert_eq!(control("/cue/99/rate", &[f(80.0)]), None, "unknown cue");
         assert_eq!(
             control("/stopwatch/vorstellung/start", &[]),
-            Some(Control::Stopwatch { watch: "vorstellung".into(), action: StopwatchAction::Start })
+            Some(Control::Stopwatch { watch: "w1".into(), action: StopwatchAction::Start })
         );
         assert_eq!(control("/stopwatch/w1/restart", &[f(0.0)]), None, "button release");
         assert_eq!(control("/stopwatch/pause/start", &[]), None, "unknown stopwatch");
@@ -1366,6 +1380,52 @@ mod tests {
             Some(Control::Position { cue, to: PositionTo::Relative { secs: -10.0 } })
         );
         assert_eq!(control("/cue/1/mark/+", &[i(1)]), None, "only what has steps");
+    }
+
+    /// QLab's `playbackPositionId` and `nextScene` are typed in many ways, and every address takes all of them.
+    #[test]
+    fn upper_and_lower_case_do_not_count_in_an_address() {
+        let mut show = show_with(&["1", "2b"]);
+        show.stopwatches.push(Stopwatch { id: "w".into(), name: "Act".into(), countdown: None });
+        show.soundboard = vec![BoardPage::new("Stings".into())];
+        let id = show.cues[0].id;
+        let playhead = [id];
+        let on = [OscType::Int(1)];
+        let read = |address: &str| {
+            let named =
+                Named { playhead: Some(id), active: &|| playhead.to_vec(), selected: Some(&playhead) };
+            super::incoming(&show, &named, address, &on)
+        };
+        let by_id = format!("/playheadID/{}", id.0);
+        let addresses = [
+            "/go",
+            "/go/2b",
+            "/hardStop",
+            "/panic",
+            "/fade/2.5",
+            "/reset/edits",
+            "/togglePause",
+            "/loadAt",
+            "/startAt",
+            "/playhead/nextScene",
+            "/select/previousSequence",
+            "/playbackPosition/2b",
+            "/playhead/selected",
+            &by_id,
+            "/workspace/hamlet/cue/2b/startAt",
+            "/cue/running/stop",
+            "/cue/playbackPosition/exitLoop",
+            "/bus/main/mute",
+            "/board/page/next",
+            "/board/page/stings",
+            "/stopwatch/act/restart",
+        ];
+        for address in addresses {
+            let does = read(address);
+            assert_eq!(does.len(), 1, "{address}");
+            assert_eq!(read(&address.to_lowercase()), does, "{address}");
+            assert_eq!(read(&address.to_uppercase()), does, "{address}");
+        }
     }
 
     #[test]
@@ -1567,8 +1627,13 @@ mod tests {
         let mut show = Show::default();
         let watch = jq_show::Stopwatch { id: "w1".into(), name: "Öffnung".into(), countdown: None };
         show.stopwatches.push(watch);
-        assert!(incoming(&show, "/stopwatch/öffnung/start", &[]).is_some());
-        assert!(incoming(&show, "/stopwatch/w1/start", &[]).is_some());
+        // One named as the other's id: which one is meant is settled here, the runner goes by the id alone.
+        show.stopwatches.push(Stopwatch { id: "w2".into(), name: "w1".into(), countdown: None });
+        for (name, id) in [("öffnung", "w1"), ("W1", "w2"), ("w2", "w2")] {
+            let start = Control::Stopwatch { watch: id.into(), action: StopwatchAction::Start };
+            let address = format!("/stopwatch/{name}/start");
+            assert_eq!(incoming(&show, &address, &[]), Some(Incoming::Control(start)), "{name}");
+        }
         assert!(incoming(&show, "/stopwatch/W2/start", &[]).is_none());
     }
 

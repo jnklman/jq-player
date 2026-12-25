@@ -188,7 +188,7 @@ pub enum Control {
         relative: bool,
         fade: f64,
     },
-    /// The stopwatch by its name (ignoring case) or id.
+    /// Starts, stops or resets a stopwatch of the show, by its id.
     Stopwatch {
         watch: String,
         action: StopwatchAction,

@@ -209,7 +209,9 @@ mod tests {
         let sent: Vec<_> = rx
             .try_iter()
             .map(|request| match request {
-                Request::Stopwatch(id, action) => format!("{id} {action:?}"),
+                Request::Control(jq_core::Control::Stopwatch { watch, action }) => {
+                    format!("{watch} {action:?}")
+                }
                 _ => "another request".to_owned(),
             })
             .collect();

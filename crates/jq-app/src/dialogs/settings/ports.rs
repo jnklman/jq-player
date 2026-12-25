@@ -23,7 +23,7 @@ use crate::widgets::{
 
 /// The addresses OSC takes (`jq_core::osc::incoming`; the README says what each does), shown as they are typed, with
 /// `|` between alternatives. Other programs' names for the same are left out.
-const OSC_COMMANDS: [&str; 41] = [
+const OSC_COMMANDS: [&str; 42] = [
     "/go",
     "/go/{No.}",
     "/stop",
@@ -60,7 +60,8 @@ const OSC_COMMANDS: [&str; 41] = [
     "/stopwatch/{Name}/start|stop|reset|restart",
     "/bus/{Name}/volume {dB} {s}",
     "/bus/{Name}/volume/+|- {n}",
-    "/bus/{Name}/mute 1|0|toggle",
+    "/bus/{Name}/mute 1|0",
+    "/bus/{Name}/mute/toggle",
     "/bus/{Name}/reset",
     "/board/press/{Page}/{Cell}",
     "/board/fade|stop",
@@ -472,7 +473,56 @@ pub fn osc_tab(
 
 #[cfg(test)]
 mod tests {
+    use jq_core::osc::{Named, decode_text, incoming};
+    use jq_show::{BoardAction, BoardButton, BoardPage, Cell, Cue, Show, Stopwatch};
+
     use super::*;
+
+    /// `text` with each of its alternatives (`a|b`) by itself.
+    fn each(text: &str) -> Vec<String> {
+        let Some(bar) = text.find('|') else { return vec![text.to_owned()] };
+        let start = text[..bar].rfind(['/', ' ']).map_or(0, |at| at + 1);
+        let end = text[bar..].find(['/', ' ']).map_or(text.len(), |at| bar + at);
+        let rest = each(&text[end..]);
+        let one = |word: &str| rest.iter().map(move |rest| format!("{word}{rest}")).collect::<Vec<_>>();
+        text[start..end].split('|').flat_map(one).map(|rest| format!("{}{rest}", &text[..start])).collect()
+    }
+
+    /// The list says nothing that a sender would find not to work.
+    #[test]
+    fn every_command_listed_is_understood() {
+        let mut show = Show::default();
+        let mut cue = Cue::new(jq_show::CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));
+        cue.number = "2".into();
+        let id = cue.id;
+        show.cues = vec![cue];
+        show.stopwatches = vec![Stopwatch { id: "w".into(), name: "Act".into(), countdown: None }];
+        let mut page = BoardPage::new("Page".into());
+        page.buttons = vec![BoardButton::action(Cell::new(0, 0), BoardAction::Go)];
+        show.soundboard = vec![page];
+        let cues = [id];
+        let named = Named { playhead: Some(id), active: &|| cues.to_vec(), selected: Some(&cues) };
+        let mut read = 0;
+        for command in OSC_COMMANDS.iter().flat_map(|command| each(command)) {
+            // `…` for other properties, or for anything done to a cue.
+            if command.contains("/…/") {
+                continue;
+            }
+            let typed = command.replace("/…", "/stop").replace("{No.}", "2");
+            let typed = typed.replace("{ID}", &id.0.to_string()).replace("{Name}", "Main");
+            let typed = typed.replace("/stopwatch/Main", "/stopwatch/Act");
+            let typed = typed.replace("{Page}", "1").replace("{Cell}", "1");
+            // What is left are numbers.
+            let mut typed = typed;
+            while let Some((from, to)) = typed.find('{').zip(typed.find('}')) {
+                typed.replace_range(from..=to, "1");
+            }
+            let message = decode_text(typed.as_bytes()).remove(0);
+            assert_eq!(incoming(&show, &named, &message.0, &message.1).len(), 1, "{command}: {typed}");
+            read += 1;
+        }
+        assert!(read > 70, "{read}");
+    }
 
     #[test]
     fn an_msc_id_is_a_whole_number_up_to_126() {
