@@ -17,7 +17,7 @@ use crate::watch::{Pulse, failure_code};
 const MAX_CALLBACK_FRAMES: usize = 8192;
 
 /// Stream errors kept for display.
-const MAX_ERRORS: usize = 32;
+pub(super) const MAX_ERRORS: usize = 32;
 
 /// White noise for the keep-alive signal: xorshift, no allocation, cheap
 /// enough for every sample of the audio thread.

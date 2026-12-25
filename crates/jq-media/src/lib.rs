@@ -204,10 +204,9 @@ pub struct Waveform {
 /// Longest stretch [`waveform_range`] decodes, in seconds.
 const RANGE_MAX_SECS: f64 = 120.0;
 
-/// Like [`Peaks::overview`](peaks::Peaks::overview) for `from`–`to` seconds of the file only (at most
-/// [`RANGE_MAX_SECS`]), from every frame instead of blocks: the detail of a
-/// zoomed-in view. `duration` is the stretch covered, shorter where the file
-/// ends before `to`.
+/// Like [`Peaks::overview`](peaks::Peaks::overview) for `from`–`to` seconds of the file only (at most 120),
+/// from every frame instead of blocks: the detail of a zoomed-in view. `duration` is the stretch covered, shorter
+/// where the file ends before `to`.
 pub fn waveform_range(path: &Path, from: f64, to: f64, buckets: usize) -> Result<Waveform, MediaError> {
     let mut decoder = stream::StreamDecoder::open(path, None)?;
     let rate = decoder.target_rate() as f64;

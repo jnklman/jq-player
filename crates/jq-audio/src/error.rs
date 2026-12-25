@@ -18,7 +18,7 @@ pub enum AudioError {
     InputNotFound(String),
     /// The system lets the program have no audio inputs.
     InputDenied,
-    /// The output's ASIO driver runs without its inputs, see [`OutputSpec::asio_inputs`].
+    /// The output's ASIO driver runs without its inputs, see [`OutputSpec::asio_inputs`](crate::OutputSpec::asio_inputs).
     AsioInputsClosed,
     /// Another ASIO driver is loaded; there can be only one.
     AsioOtherDriver(String),

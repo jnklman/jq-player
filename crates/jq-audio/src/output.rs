@@ -45,8 +45,8 @@ pub struct OutputSpec {
     /// Channels the show's routing uses. With `channels` unset, the stream gets at
     /// least that many if the device takes them (the default is often 2).
     pub min_channels: u16,
-    /// Runs an ASIO driver with its inputs, so that a [`Capture`] can join it: later that would interrupt the output.
-    /// Not without need, as some drivers then open the system's microphone.
+    /// Runs an ASIO driver with its inputs, so that a [`Capture`](crate::Capture) can join it: later that would
+    /// interrupt the output. Not without need, as some drivers then open the system's microphone.
     pub asio_inputs: bool,
 }
 
@@ -62,7 +62,7 @@ pub struct OutputInfo {
     pub host: String,
     /// Short device name for display.
     pub device: String,
-    /// The device's id ([`DeviceInfo::id`]); empty for the silent output.
+    /// The device's id ([`DeviceInfo::id`](crate::DeviceInfo::id)); empty for the silent output.
     pub device_id: String,
     /// Full description (manufacturer, type, connection) for tooltips.
     pub device_detail: String,
@@ -135,7 +135,7 @@ struct Shared {
     /// callback may run on the audio thread, so it only counts.
     xruns: AtomicU32,
     /// Other errors since the last `take_errors`; only the first
-    /// [`MAX_ERRORS`] are formatted (which allocates) and listed.
+    /// [`MAX_ERRORS`](stream::MAX_ERRORS) are formatted (which allocates) and listed.
     error_count: AtomicU32,
     /// Why the device is lost, while it is.
     lost: Mutex<Option<Detail>>,

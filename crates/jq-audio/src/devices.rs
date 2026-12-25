@@ -66,7 +66,7 @@ impl HeldDevice {
 
 /// Devices our streams have open. ASIO loads one driver at a time, so while
 /// a stream holds one, cpal cannot list it reliably (it stops at the first
-/// other driver it fails to load); [`list_devices`] and [`list_input_devices`]
+/// other driver it fails to load); [`list_devices`] and [`list_input_devices`](crate::list_input_devices)
 /// add them from here.
 static HELD: Mutex<Vec<(u64, HeldDevice)>> = Mutex::new(Vec::new());
 
