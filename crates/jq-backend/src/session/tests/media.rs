@@ -134,6 +134,13 @@ fn relinking_media_path_replaces_all_cue_uses() {
 
     assert_eq!(media_users([&group], "missing.wav"), [sound.id, playlist.id]);
 
+    let mut kept = group.clone();
+    replace_media_path(&mut kept, "missing.wav", "replacement.wav", false);
+    let CueKind::Group(kept) = kept.kind else { panic!("expected group") };
+    let CueKind::Playlist(playlist) = &kept.cues[1].kind else { panic!("expected playlist cue") };
+    let offsets: Vec<_> = playlist.items.iter().map(|item| item.normalize_db).collect();
+    assert_eq!(offsets, [Some(2.0), Some(2.0), Some(3.0)], "kept without automatic normalization");
+
     replace_media_path(&mut group, "missing.wav", "replacement.wav", true);
     let CueKind::Group(group) = group.kind else { panic!("expected group") };
     let CueKind::Sound(sound) = &group.cues[0].kind else { panic!("expected sound cue") };

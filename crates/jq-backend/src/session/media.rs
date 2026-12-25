@@ -488,8 +488,8 @@ pub(super) fn media_users<'a>(cues: impl IntoIterator<Item = &'a Cue>, path: &st
     with_inner(cues).into_iter().filter(plays).map(|cue| cue.id).collect()
 }
 
-/// Gives a sound cue another file. The old one's offset does not fit; with automatic normalization the new one gets its
-/// own.
+/// Gives a sound cue another file. With automatic normalization the new one gets its own offset; without, the old
+/// one's stays, as any other setting does.
 pub(super) fn set_sound_file(sound: &mut SoundCue, file: String, auto_normalize: bool) {
     sound.file = file;
     if auto_normalize {
@@ -497,9 +497,12 @@ pub(super) fn set_sound_file(sound: &mut SoundCue, file: String, auto_normalize:
     }
 }
 
-/// Gives a playlist item another file. It keeps its overrides; the old file's offset does not fit.
-pub(super) fn set_item_file(item: &mut PlaylistItem, file: String) {
-    (item.file, item.normalize_db) = (file, None);
+/// Gives a playlist item another file; it keeps its overrides. Its offset like [`set_sound_file`]'s.
+pub(super) fn set_item_file(item: &mut PlaylistItem, file: String, auto_normalize: bool) {
+    item.file = file;
+    if auto_normalize {
+        item.normalize_db = None;
+    }
 }
 
 pub(super) fn replace_media_path(cue: &mut Cue, old: &str, new: &str, auto_normalize: bool) {
@@ -509,7 +512,7 @@ pub(super) fn replace_media_path(cue: &mut Cue, old: &str, new: &str, auto_norma
         }
         CueKind::Playlist(playlist) => {
             for item in playlist.items.iter_mut().filter(|item| item.file == old) {
-                set_item_file(item, new.to_owned());
+                set_item_file(item, new.to_owned(), auto_normalize);
             }
         }
         CueKind::Group(group) => {

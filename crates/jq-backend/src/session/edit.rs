@@ -656,9 +656,10 @@ impl Session {
                     return Err(AppError::ItemNotFound.into());
                 }
                 let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(()) };
+                let auto = self.editor.show().normalize_on_import;
                 self.editor.change(|s| {
                     if let Some(Cue { kind: CueKind::Playlist(p), .. }) = s.cue_mut(id) {
-                        set_item_file(&mut p.items[item], stored);
+                        set_item_file(&mut p.items[item], stored, auto);
                     }
                 });
                 self.normalize_when_measured([id]);

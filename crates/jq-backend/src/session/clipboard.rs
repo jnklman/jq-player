@@ -86,32 +86,37 @@ impl Session {
         self.insert_copies(self.clipboard.clone(), group, index, linked)
     }
 
-    /// [`Session::paste_at`] of `new`, which are cues as they are or were in the show.
+    /// [`Session::paste_at`] of copies of `originals`, which are cues as they are or were in the show. Copies refer to
+    /// each other where their originals do ([`Cue::copies`]), linked ones to what the originals refer to.
     pub(super) fn insert_copies(
         &mut self,
-        mut new: Vec<Cue>,
+        originals: Vec<Cue>,
         group: Option<CueId>,
         index: Option<usize>,
         linked: bool,
     ) -> Result<(), Error> {
         let show = self.editor.show();
-        if group.is_some() && new.iter().any(Cue::is_scene) {
+        if group.is_some() && originals.iter().any(Cue::is_scene) {
             return Err(AppError::SceneMainOnly.into());
         }
         let taken: std::collections::HashSet<&str> =
             show.all().into_iter().map(|c| c.number.as_str()).collect();
         // Originals that get a link for their copies.
-        let mut originals = Vec::new();
-        for cue in &mut new {
-            let link = show.cue(cue.id).filter(|_| linked).and_then(Cue::link_for_copy);
-            originals.extend(link.map(|link| (cue.id, link)));
-            *cue = Cue { link, ..cue.copy() };
+        let mut linking = Vec::new();
+        let mut new = Cue::copies(&originals, group.is_none() && self.board_place.is_none());
+        for (cue, original) in new.iter_mut().zip(&originals) {
+            cue.link = show.cue(original.id).filter(|_| linked).and_then(Cue::link_for_copy);
+            linking.extend(cue.link.map(|link| (original.id, link)));
+            if cue.link.is_some() {
+                // An instance shares its settings with the original, the targets among them.
+                cue.kind.clone_from(&original.kind);
+            }
             if group.is_some() || taken.contains(cue.number.as_str()) {
                 cue.number.clear();
             }
         }
         self.place_with(group, index, new, |s| {
-            for (id, link) in originals {
+            for (id, link) in linking {
                 if let Some(c) = s.cue_mut(id) {
                     c.link = Some(link);
                 }

@@ -143,3 +143,57 @@ fn cut_and_paste_replace_swap_cues_in_one_step() {
     writer.flush_all();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Cues copied together act on each other's copies, whether pasted or duplicated; what was not copied stays the target.
+#[test]
+fn copies_refer_to_each_other() {
+    let dir = tempdir("paste-references");
+    let (writer, _) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let (a, other) = (add_wait(&mut session), add_wait(&mut session));
+    let (stop, goto) = (add_wait(&mut session), add_wait(&mut session));
+    edit(&mut session, EditOp::AddGroup { index: None, group: None }).unwrap();
+    let group = session.show().cues[4].id;
+    session.editor.change(|show| {
+        show.cues[2].kind = CueKind::StartStop(jq_show::StartStopCue::new(
+            Targets::Cues(vec![a, other]),
+            jq_show::StartStopAction::Stop,
+        ));
+        show.cues[3].kind = CueKind::GoTo(GoToCue { target: Some(a), start: false });
+    });
+    let ids = vec![a, stop, goto];
+    // Of the last three cues of a list: the one copied, whose copies the other two lead to.
+    let check = |cues: &[Cue], listed: bool| {
+        let [copy, stop, goto] = &cues[cues.len() - 3..] else { panic!() };
+        assert_ne!(copy.id, a);
+        assert_eq!(stop.kind.targets(), Some(&Targets::Cues(vec![copy.id, other])));
+        let CueKind::GoTo(goto) = &goto.kind else { panic!("{:?}", goto.kind) };
+        assert_eq!(
+            goto.target,
+            Some(if listed { copy.id } else { a }),
+            "only the list's cues can be gone to"
+        );
+    };
+    edit(&mut session, EditOp::Copy { ids: ids.clone() }).unwrap();
+    edit(&mut session, EditOp::Paste { after: None, linked: false }).unwrap();
+    check(&session.show().cues, true);
+    edit(&mut session, EditOp::PasteInto { group: Some(group), index: None, linked: false }).unwrap();
+    check(group_cues(&session, group), false);
+    let index = session.show().cues.len();
+    edit(&mut session, EditOp::DuplicateInto { ids: ids.clone(), group: None, index, linked: false })
+        .unwrap();
+    check(&session.show().cues, true);
+    // Linked ones share the targets of their originals.
+    edit(&mut session, EditOp::Paste { after: None, linked: true }).unwrap();
+    let cues = &session.show().cues;
+    let (original, copy) = (session.show().cue(stop).unwrap(), &cues[cues.len() - 2]);
+    assert!(copy.link.is_some() && copy.link == original.link);
+    assert_eq!(copy.kind, original.kind);
+    // Moved by cutting they still belong together.
+    edit(&mut session, EditOp::Cut { ids }).unwrap();
+    edit(&mut session, EditOp::Paste { after: None, linked: false }).unwrap();
+    check(&session.show().cues, true);
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}

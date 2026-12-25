@@ -129,11 +129,16 @@ different in the app, not how the code changed). The Release workflow turns
 - A click on the waveform sets the cursor; parts are selected and moved by their blocks in the "Parts" lane.
 - The inspector of cues that act on others shows what the cue does first and what it acts on below, as the action decides
   which targets there are.
+- Cues copied, cut or duplicated together act on each other's copies instead of the originals. What was not copied stays
+  their target, and linked copies share the targets of their originals.
+- A playlist item keeps its normalization when it gets another file, as sound cues do while automatic normalization is off.
 - Long texts in the status column of the cue list go onto two lines instead of over the column's edge, also on the web
   remote.
 
 ### Fixed
 
+- The fades at both ends of a part can no longer overlap: dragged or typed, one ends where the other begins. A fade can now
+  also take more than half of its part, and is heard as long as the waveform dialog shows it.
 - On Linux with PipeWire, a buffer size chosen in the settings takes effect also while other programs are playing on the
   device. Before, a device in the "Pro Audio" profile kept the size of the program that had come first.
 - On Linux with PipeWire, virtual devices that name only the positions of their channels have all of them, not just 2.

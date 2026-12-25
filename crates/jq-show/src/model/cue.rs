@@ -222,6 +222,38 @@ impl Cue {
         copy
     }
 
+    /// [`Cue::copy`] of several cues at once: what one of them refers to among the others is, in its copy, their copy;
+    /// other references stay. `listed`: the copies go into the main list. Only its cues can be gone to, so elsewhere a
+    /// go-to cue keeps leading to the original.
+    pub fn copies<'a>(cues: impl IntoIterator<Item = &'a Cue>, listed: bool) -> Vec<Self> {
+        let mut all = HashMap::new();
+        let mut go_to = HashMap::new();
+        let copies: Vec<(Self, HashMap<CueId, CueId>)> = cues
+            .into_iter()
+            .map(|cue| {
+                let mut copy = cue.clone();
+                (copy.hotkey, copy.midi_trigger) = (None, None);
+                let mut own = HashMap::new();
+                copy.assign_new_ids(&mut own);
+                if listed {
+                    go_to.insert(cue.id, copy.id);
+                }
+                all.extend(&own);
+                (copy, own)
+            })
+            .collect();
+        copies
+            .into_iter()
+            .map(|(mut copy, own)| {
+                // Of a cue that was copied both with its group and by itself: the one in the same group.
+                let mut map = all.clone();
+                map.extend(own);
+                copy.remap_references(&map, &go_to);
+                copy
+            })
+            .collect()
+    }
+
     /// The link that makes a copy of this cue an instance of it, once both have it; `None` if it cannot be linked.
     pub fn link_for_copy(&self) -> Option<LinkId> {
         self.can_link().then(|| self.link.unwrap_or_default())
@@ -233,7 +265,7 @@ impl Cue {
     pub fn renew_ids(&mut self) {
         let mut map = HashMap::new();
         self.assign_new_ids(&mut map);
-        self.remap_references(&map);
+        self.remap_references(&map, &map);
     }
 
     /// [`Cue::renew_ids`] but for the references, which are to be changed by `map` (old to new) once all are known.
@@ -262,12 +294,12 @@ impl Cue {
         }
         let mut map = HashMap::new();
         take(self, old, &mut map);
-        self.remap_references(&map);
+        self.remap_references(&map, &map);
     }
 
     /// References of this cue and everything inside it to the ids in `map`
-    /// point at the ids they map to.
-    pub(crate) fn remap_references(&mut self, map: &HashMap<CueId, CueId>) {
+    /// point at the ids they map to; go-to cues at those in `go_to`.
+    pub(crate) fn remap_references(&mut self, map: &HashMap<CueId, CueId>, go_to: &HashMap<CueId, CueId>) {
         if let FollowWhen::LoopExit { of: Some(of) } = &mut self.follow.when {
             *of = *map.get(of).unwrap_or(of);
         }
@@ -275,8 +307,8 @@ impl Cue {
             t.iter_mut().for_each(|id| *id = *map.get(id).unwrap_or(id));
         }
         match &mut self.kind {
-            CueKind::GoTo(g) => g.target = g.target.map(|t| *map.get(&t).unwrap_or(&t)),
-            CueKind::Group(g) => g.cues.iter_mut().for_each(|c| c.remap_references(map)),
+            CueKind::GoTo(g) => g.target = g.target.map(|t| *go_to.get(&t).unwrap_or(&t)),
+            CueKind::Group(g) => g.cues.iter_mut().for_each(|c| c.remap_references(map, go_to)),
             _ => {}
         }
     }
