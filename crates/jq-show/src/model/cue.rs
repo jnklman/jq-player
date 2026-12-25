@@ -313,63 +313,25 @@ impl Cue {
         }
     }
 
-    /// What `follow.when` means for the cue's type: a point it does not have is read as the nearest one it has, so a
-    /// show edited by hand breaks no chain.
+    /// What `follow.when` means for the cue: a point its type does not have ([`CueKind::follow_points`]), or one at a
+    /// fade it has not set, is read as the nearest one it has, so a show edited by hand breaks no chain.
     pub fn effective_follow(&self) -> FollowWhen {
-        let at = self.follow.when;
-        let instant = self.kind.is_instant();
-        match (at, &self.kind) {
-            (FollowWhen::Start | FollowWhen::After { .. }, _) => at,
-            (FollowWhen::AfterFadeIn, CueKind::Sound(SoundCue { fade_in, .. }))
-            | (FollowWhen::AfterFadeIn, CueKind::Live(LiveCue { fade_in, .. }))
-            | (FollowWhen::AfterFadeIn, CueKind::Playlist(PlaylistCue { fade_in, .. }))
-                if *fade_in > 0.0 =>
-            {
-                at
-            }
-            (FollowWhen::AfterFadeIn, _) => FollowWhen::Start,
-            (FollowWhen::LoopExit { .. }, CueKind::ExitLoop(_)) => at,
-            (FollowWhen::AfterEnd { secs }, _) if instant => FollowWhen::After { secs },
-            (FollowWhen::AfterEnd { .. }, _) => at,
-            _ if instant => FollowWhen::Start,
-            (FollowWhen::BeforeFadeOut, CueKind::Sound(s)) if s.end_fade && s.fade_out > 0.0 => at,
-            (FollowWhen::BeforeFadeOut, CueKind::Live(l)) if l.end_fade_secs() > 0.0 => at,
-            // Without a duration its end is not known before.
-            (FollowWhen::BeforeEnd { .. }, CueKind::Live(l)) if l.length().is_some() => at,
-            (
-                FollowWhen::BeforeEnd { .. },
-                CueKind::Sound(_)
-                | CueKind::Playlist(_)
-                | CueKind::Wait(_)
-                | CueKind::Volume(_)
-                | CueKind::Pan(_)
-                | CueKind::Rate(_)
-                | CueKind::Reset(_),
-            ) => at,
-            _ => FollowWhen::End,
+        let (at, points) = (self.follow.when, self.kind.follow_points());
+        let there = match at {
+            FollowWhen::AfterFadeIn => self.kind.fade_in() > 0.0,
+            FollowWhen::BeforeFadeOut => self.kind.end_fade_secs() > 0.0,
+            _ => true,
+        };
+        if there && points.contains(&FollowKind::of(at)) {
+            return at;
         }
-    }
-
-    /// The kinds of point the cue's type has, in the order they are offered. [`Self::effective_follow`] says what the
-    /// others are read as.
-    pub fn follow_points(&self) -> Vec<FollowKind> {
-        use FollowKind::*;
-        match &self.kind {
-            CueKind::Sound(_) => vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd],
-            CueKind::Live(live) if live.length().is_some() => {
-                vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd]
-            }
-            // Without a duration its end is not known before.
-            CueKind::Live(_) => vec![Start, After, AfterFadeIn, End, AfterEnd],
-            CueKind::Playlist(_) => vec![Start, After, AfterFadeIn, BeforeEnd, End, AfterEnd],
-            CueKind::Group(_) => vec![Start, After, End, AfterEnd],
-            CueKind::Wait(_)
-            | CueKind::Volume(_)
-            | CueKind::Pan(_)
-            | CueKind::Rate(_)
-            | CueKind::Reset(_) => vec![Start, After, BeforeEnd, End, AfterEnd],
-            CueKind::ExitLoop(_) => vec![Start, After, LoopExit],
-            _ => vec![Start, After],
+        // One without an end is over as soon as it fires.
+        let ends = points.contains(&FollowKind::End);
+        match at {
+            FollowWhen::AfterFadeIn => FollowWhen::Start,
+            FollowWhen::AfterEnd { secs } if !ends => FollowWhen::After { secs },
+            _ if ends => FollowWhen::End,
+            _ => FollowWhen::Start,
         }
     }
 
@@ -377,7 +339,7 @@ impl Cue {
     /// that (a new cue's "end", for one that is over as soon as it fires).
     pub fn shown_follow(&self) -> FollowWhen {
         let at = self.follow.when;
-        if self.follow_points().contains(&FollowKind::of(at)) { at } else { self.effective_follow() }
+        if self.kind.follow_points().contains(&FollowKind::of(at)) { at } else { self.effective_follow() }
     }
 
     /// The sound cues in this one (itself if it is one) whose loop an exit-loop cue can leave.
@@ -552,19 +514,55 @@ impl CueKind {
         matches!(self, CueKind::GoTo(_)) || self.targets().is_some()
     }
 
-    /// Whether a cue of this type is over as soon as it fires.
-    fn is_instant(&self) -> bool {
-        matches!(
-            self,
-            CueKind::Osc(_)
-                | CueKind::Midi(_)
-                | CueKind::ExitLoop(_)
-                | CueKind::GoTo(_)
-                | CueKind::StartStop(_)
-                | CueKind::Pause(_)
-                | CueKind::Position(_)
-                | CueKind::Stopwatch(_)
-        )
+    /// The kinds of point at which a cue like this can start the next one, in the order they are offered: the one list
+    /// of them. [`Cue::effective_follow`] says what the others are read as.
+    pub fn follow_points(&self) -> &'static [FollowKind] {
+        use FollowKind::*;
+        match self {
+            CueKind::Live(live) if live.length().is_none() => {
+                // Its end is not known before.
+                &[Start, After, AfterFadeIn, End, AfterEnd]
+            }
+            CueKind::Sound(_) | CueKind::Live(_) => {
+                &[Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd]
+            }
+            CueKind::Playlist(_) => &[Start, After, AfterFadeIn, BeforeEnd, End, AfterEnd],
+            CueKind::Group(_) => &[Start, After, End, AfterEnd],
+            CueKind::Wait(_)
+            | CueKind::Volume(_)
+            | CueKind::Pan(_)
+            | CueKind::Rate(_)
+            | CueKind::Reset(_) => &[Start, After, BeforeEnd, End, AfterEnd],
+            CueKind::ExitLoop(_) => &[Start, After, LoopExit],
+            // Over as soon as they fire.
+            CueKind::StartStop(_)
+            | CueKind::Pause(_)
+            | CueKind::Position(_)
+            | CueKind::Stopwatch(_)
+            | CueKind::Osc(_)
+            | CueKind::Midi(_)
+            | CueKind::GoTo(_)
+            | CueKind::Scene(_) => &[Start, After],
+        }
+    }
+
+    /// Seconds of its fade-in; 0 without one.
+    pub fn fade_in(&self) -> f64 {
+        match self {
+            CueKind::Sound(sound) => sound.fade_in,
+            CueKind::Live(live) => live.fade_in,
+            CueKind::Playlist(playlist) => playlist.fade_in,
+            _ => 0.0,
+        }
+    }
+
+    /// Seconds of the fade before its end; 0 without one.
+    pub fn end_fade_secs(&self) -> f64 {
+        match self {
+            CueKind::Sound(sound) if sound.end_fade => sound.fade_out.max(0.0),
+            CueKind::Live(live) => live.end_fade_secs(),
+            _ => 0.0,
+        }
     }
 
     pub fn targets_mut(&mut self) -> Option<&mut Targets> {

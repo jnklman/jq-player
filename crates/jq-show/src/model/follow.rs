@@ -21,13 +21,13 @@ impl Follow {
 }
 
 /// The moment the next cue starts. Points that do not suit the cue's type
-/// are not refused but read as the nearest that does (see the runner).
+/// are not refused but read as the nearest that does ([`super::Cue::effective_follow`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "at", rename_all = "snake_case")]
 pub enum FollowWhen {
     /// Together with this cue.
     Start,
-    /// Seconds after this cue started (post-wait).
+    /// Seconds after this cue started.
     After { secs: f64 },
     /// Once this cue's fade-in is done.
     AfterFadeIn,
@@ -85,7 +85,7 @@ impl FollowKind {
         }
     }
 
-    /// A point of this kind, keeping the seconds of `from` where both have some.
+    /// A point of this kind, keeping the seconds, or the cue whose loop it waits for, of `from` where both have some.
     pub fn point(self, from: FollowWhen) -> FollowWhen {
         let secs = from.secs();
         match self {
@@ -96,7 +96,10 @@ impl FollowKind {
             Self::BeforeFadeOut => FollowWhen::BeforeFadeOut,
             Self::BeforeEnd => FollowWhen::BeforeEnd { secs: secs.unwrap_or(2.0) },
             Self::AfterEnd => FollowWhen::AfterEnd { secs: secs.unwrap_or(2.0) },
-            Self::LoopExit => FollowWhen::LoopExit { of: None },
+            Self::LoopExit => match from {
+                FollowWhen::LoopExit { of } => FollowWhen::LoopExit { of },
+                _ => FollowWhen::LoopExit { of: None },
+            },
         }
     }
 }

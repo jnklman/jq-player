@@ -639,12 +639,7 @@ impl Runner {
         let delay = match at {
             FollowWhen::Start => None,
             FollowWhen::After { secs: after } => Some(after),
-            FollowWhen::AfterFadeIn => Some(match &cue.kind {
-                CueKind::Sound(s) => s.fade_in,
-                CueKind::Live(l) => l.fade_in,
-                CueKind::Playlist(p) => p.fade_in,
-                _ => 0.0,
-            }),
+            FollowWhen::AfterFadeIn => Some(cue.kind.fade_in()),
             FollowWhen::LoopExit { .. } => return None,
             FollowWhen::AfterEnd { secs: after } if ended => Some(after).filter(|after| *after > 0.0),
             _ if ended => None,
@@ -1055,10 +1050,9 @@ fn loop_regions(s: &SoundCue, start: usize, end: usize, frames: impl Fn(f64) -> 
 
 /// [`Cue::effective_follow`] as playback times it: before the fade-out is as long before the end as that takes.
 pub(super) fn effective_at(cue: &Cue) -> FollowWhen {
-    match (cue.effective_follow(), &cue.kind) {
-        (FollowWhen::BeforeFadeOut, CueKind::Sound(sound)) => FollowWhen::BeforeEnd { secs: sound.fade_out },
-        (FollowWhen::BeforeFadeOut, CueKind::Live(live)) => FollowWhen::BeforeEnd { secs: live.fade_out },
-        (at, _) => at,
+    match cue.effective_follow() {
+        FollowWhen::BeforeFadeOut => FollowWhen::BeforeEnd { secs: cue.kind.end_fade_secs() },
+        at => at,
     }
 }
 

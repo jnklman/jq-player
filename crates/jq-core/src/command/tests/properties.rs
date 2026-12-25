@@ -274,6 +274,29 @@ fn properties_are_set_and_read_back() {
     }
 }
 
+/// A point the cue does not have is read, and switched on, as the inspector shows it.
+#[test]
+fn a_point_a_cue_does_not_have_is_the_one_shown_for_it() {
+    use jq_show::{Follow, FollowWhen};
+
+    let mut show = all_types();
+    for (cue, stored, shown) in [
+        ("wait", FollowWhen::BeforeFadeOut, "end"),
+        ("wait", FollowWhen::AfterFadeIn, "start"),
+        ("pause", FollowWhen::End, "start"),
+    ] {
+        let id = numbered(&show, cue).id;
+        show.cue_mut(id).unwrap().follow = Follow::new(stored);
+        assert_eq!(now(Field::Follow, numbered(&show, cue), &show), Some(Given::Word(shown)));
+        show.cue_mut(id).unwrap().follow.active = false;
+        done(&mut show, &format!("cue {cue} set follow on")).unwrap();
+        let follow = numbered(&show, cue).follow;
+        assert_eq!(follow, Follow::new(numbered(&show, cue).effective_follow()));
+        assert_eq!(now(Field::Follow, numbered(&show, cue), &show), Some(Given::Word(shown)));
+    }
+    assert!(done(&mut show, "cue pause set follow end").is_err());
+}
+
 /// Level-controlled ducking: a setting of it makes a duck such a one, "static" takes all of them away.
 #[test]
 fn a_setting_of_a_level_controlled_duck_makes_it_one() {

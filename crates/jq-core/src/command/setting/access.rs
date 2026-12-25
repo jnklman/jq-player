@@ -5,10 +5,10 @@ use std::ops::RangeInclusive;
 
 use jq_show::{
     AllKeyword, BusSend, Cue, CueId, CueKind, DuckKey, ExitLoop, FadeCurve, FadeCurves, FadeDomain,
-    FadeShape, Follow, FollowWhen, LevelLimits, LiveCue, Material, MidiMessage, MidiTrigger, OscArg,
-    OscMessage, OthersAction, Part, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword, RATE_STEP_MAX,
-    Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, StartStopAction, Targets, Vamp, VolumeAction,
-    VolumeCue,
+    FadeShape, Follow, FollowKind, FollowWhen, LevelLimits, LiveCue, Material, MidiMessage, MidiTrigger,
+    OscArg, OscMessage, OthersAction, Part, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword,
+    RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, StartStopAction, Targets, Vamp,
+    VolumeAction, VolumeCue,
 };
 use rosc::OscType;
 
@@ -255,64 +255,34 @@ fn known<'a>(id: &str, mut all: impl Iterator<Item = (&'a String, &'a String)>) 
     Given::Named { id: id.to_owned(), name: name.to_owned() }
 }
 
-/// Whether a cue of this kind can start the next one at `given`: as the inspector offers it.
-fn follows_at(kind: &CueKind, given: &Given) -> bool {
-    // Without a duration the end of a live cue is not known before.
-    let open = matches!(kind, CueKind::Live(live) if live.length().is_none());
-    match given {
-        Given::Word("start") | Given::By("start", _) => true,
-        Given::Word("fade-in") => {
-            matches!(kind, CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_))
-        }
-        Given::Word("fade-out") => matches!(kind, CueKind::Sound(_) | CueKind::Live(_)) && !open,
-        Given::Word("loop-exit") => matches!(kind, CueKind::ExitLoop(_)),
-        Given::By("end", secs) if *secs < 0.0 && (open || matches!(kind, CueKind::Group(_))) => false,
-        Given::Word("end") | Given::By("end", _) => matches!(
-            kind,
-            CueKind::Sound(_)
-                | CueKind::Live(_)
-                | CueKind::Playlist(_)
-                | CueKind::Group(_)
-                | CueKind::Wait(_)
-                | CueKind::Volume(_)
-                | CueKind::Pan(_)
-                | CueKind::Rate(_)
-                | CueKind::Reset(_)
-        ),
-        _ => false,
-    }
-}
-
-pub(super) fn follow(follow: &mut Follow, kind: &CueKind, to: Option<&Given>) -> Option<Given> {
+/// When the next cue starts, which has to be one of the points a cue of this type has ([`CueKind::follow_points`]).
+pub(super) fn follow(cue: &mut Cue, to: Option<&Given>) -> Option<Given> {
     match to {
         None => {}
-        Some(Given::Word("off")) => follow.active = false,
-        // When it was last; at the start where this cue cannot then.
-        Some(Given::Word("on")) => {
-            if !follows_at(kind, &follow_at(follow.when)) {
-                follow.when = FollowWhen::Start;
-            }
-            follow.active = true;
-        }
+        Some(Given::Word("off")) => cue.follow.active = false,
+        // When it was last, or what that is for this cue.
+        Some(Given::Word("on")) => cue.follow = Follow::new(cue.shown_follow()),
         Some(to) => {
-            if !follows_at(kind, to) {
+            let at = match to {
+                Given::Word("start") => FollowWhen::Start,
+                Given::Word("fade-in") => FollowWhen::AfterFadeIn,
+                Given::Word("fade-out") => FollowWhen::BeforeFadeOut,
+                Given::Word("loop-exit") => FollowKind::LoopExit.point(cue.follow.when),
+                Given::Word("end") => FollowWhen::End,
+                Given::By("start", secs) if *secs > 0.0 => FollowWhen::After { secs: *secs },
+                Given::By("start", _) => FollowWhen::Start,
+                Given::By("end", secs) if *secs < 0.0 => FollowWhen::BeforeEnd { secs: -secs },
+                Given::By("end", secs) if *secs > 0.0 => FollowWhen::AfterEnd { secs: *secs },
+                Given::By("end", _) => FollowWhen::End,
+                _ => return None,
+            };
+            if !cue.kind.follow_points().contains(&FollowKind::of(at)) {
                 return None;
             }
-            *follow = Follow::new(match (to, follow.when) {
-                (Given::Word("fade-in"), _) => FollowWhen::AfterFadeIn,
-                (Given::Word("fade-out"), _) => FollowWhen::BeforeFadeOut,
-                // Keeps the cue whose loop it waits for.
-                (Given::Word("loop-exit"), at @ FollowWhen::LoopExit { .. }) => at,
-                (Given::Word("loop-exit"), _) => FollowWhen::LoopExit { of: None },
-                (Given::By("start", secs), _) if *secs > 0.0 => FollowWhen::After { secs: *secs },
-                (Given::Word("start") | Given::By("start", _), _) => FollowWhen::Start,
-                (Given::By("end", secs), _) if *secs < 0.0 => FollowWhen::BeforeEnd { secs: -secs },
-                (Given::By("end", secs), _) if *secs > 0.0 => FollowWhen::AfterEnd { secs: *secs },
-                _ => FollowWhen::End,
-            });
+            cue.follow = Follow::new(at);
         }
     }
-    Some(if follow.active { follow_at(follow.when) } else { Given::Word("off") })
+    Some(if cue.follow.active { follow_at(cue.shown_follow()) } else { Given::Word("off") })
 }
 
 /// When the next cue starts, as it is typed.
@@ -779,7 +749,7 @@ pub(super) fn access(
             Some(given)
         }
         F::PreWait => time(&mut cue.pre_wait, to),
-        F::Follow => follow(&mut cue.follow, &cue.kind, to),
+        F::Follow => follow(cue, to),
         F::Repeat => {
             let (passes, given) = times(cue.repeat.passes(), to)?;
             cue.repeat = Repeat::of_passes(passes);

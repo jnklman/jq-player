@@ -117,13 +117,12 @@ fn then_group(
     }
 
     // The points every cue offers, in the first one's order.
-    let points: Vec<FollowKind> = cues.first().map(|cue| cue.follow_points()).unwrap_or_default();
-    let points: Vec<FollowKind> =
-        points.into_iter().filter(|kind| cues.iter().all(|cue| cue.follow_points().contains(kind))).collect();
+    let points = cues.first().map(|cue| cue.kind.follow_points()).unwrap_or_default().iter();
+    let offered = |point: &&FollowKind| cues.iter().all(|cue| cue.kind.follow_points().contains(point));
     let kind = edit.value(|cue| FollowKind::of(cue.shown_follow())).shown();
     let secs = edit.value(|cue| cue.shown_follow().secs()).shown().flatten();
     let label: SharedString = t!("flow.point").into();
-    let choices = points.iter().map(|&point| Choice::new(point, follow_kind_label(point))).collect();
+    let choices = points.filter(offered).map(|&point| Choice::new(point, follow_kind_label(point))).collect();
     let point = select_or(
         "select-follow",
         choices,

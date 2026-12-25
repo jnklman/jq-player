@@ -4,12 +4,12 @@
 import type { Cue, FollowWhen } from './api';
 import { fmtNumber, t } from './i18n/index.svelte';
 
-/** Cue types that are over as soon as they fire. */
+/** Cue types that are over as soon as they fire: those without an "end" in `CueKind::follow_points` in jq-show. */
 const INSTANT: Cue['type'][] = ['osc', 'midi', 'exit_loop', 'goto', 'start_stop', 'pause', 'position', 'stopwatch'];
 
 /**
- * The point as the backend reads it for the cue's type (`effective_at` in `runner/start.rs`); "before_fade_out"
- * stays as it is while the cue has an end fade.
+ * The point as the backend reads it for the cue: the same rule as `Cue::effective_follow` in jq-show, kept in step by
+ * hand.
  */
 export function effectiveWhen(cue: Cue): FollowWhen {
   const at = cue.follow.when;
