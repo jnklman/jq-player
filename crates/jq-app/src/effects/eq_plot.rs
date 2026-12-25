@@ -27,6 +27,8 @@ use crate::theme::{StyleExt, alpha, color, font, radius, text};
 use crate::widgets::{RUN_GAP, focus_outline, focus_visible, in_step_run, new_step_run};
 
 const HEIGHT: f32 = 162.0;
+/// The width (px) below which only every other frequency is named.
+const NARROW: Pixels = px(260.0);
 /// Up to this gain, either way, is drawn: a little more than a band can have.
 const TOP_DB: f64 = 21.0;
 const LOWEST: f64 = 20.0;
@@ -55,6 +57,11 @@ fn down(gain_db: f64) -> f64 {
 
 fn gain_at(down: f64) -> f64 {
     (0.5 - down) * 2.0 * TOP_DB
+}
+
+/// Whether a plot drawn there has little room; one not drawn yet has enough.
+fn narrow(bounds: Bounds<Pixels>) -> bool {
+    bounds.size.width > px(0.0) && bounds.size.width < NARROW
 }
 
 /// The gain a band's point stands at.
@@ -323,14 +330,15 @@ impl EqPlot {
         self.select(selected.min(count - 2), cx);
     }
 
-    /// The grid's lines and what they stand for.
-    fn grid() -> impl Iterator<Item = gpui_kit::AnyElement> {
+    /// The grid's lines and what they stand for, less of it in a `narrow` plot.
+    fn grid(narrow: bool) -> impl Iterator<Item = gpui_kit::AnyElement> {
         let mark = || {
             div()
                 .absolute()
                 .text_size(px(10.0))
                 .line_height(px(12.0))
                 .text_color(rgb(color::DIM))
+                .whitespace_nowrap()
                 .font_family(font::MONO)
         };
         let gains = [12.0, 0.0, -12.0].into_iter().flat_map(move |gain: f64| {
@@ -349,6 +357,7 @@ impl EqPlot {
             let x = relative(across(freq) as f32);
             let line = div().absolute().top_0().bottom_0().left(x).w(px(1.0));
             let label = match freq as u32 {
+                500 | 5000 if narrow => None,
                 100 | 500 => Some(format!("{freq}")),
                 1000 | 5000 | 10_000 => Some(format!("{}k", freq / 1000.0)),
                 _ => None,
@@ -397,11 +406,16 @@ impl EqPlot {
     }
 
     fn drawing(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (measured, entity) = (self.bounds.clone(), cx.entity());
+        let (measured, entity, resized) = (self.bounds.clone(), cx.entity(), cx.entity());
         let (eq, now, off) = (self.shown.eq.clone(), self.shown.now.clone(), self.shown.off);
         let pulling = self.pull.is_some();
         canvas(
-            move |bounds, _, _| measured.set(bounds),
+            move |bounds, _, cx| {
+                let before = measured.replace(bounds);
+                if narrow(before) != narrow(bounds) {
+                    cx.defer(move |cx| resized.update(cx, |_, cx| cx.notify()));
+                }
+            },
             move |bounds, _, window, _| {
                 let line = |eq: &Equalizer| -> Vec<Point<Pixels>> {
                     let steps = ((f32::from(bounds.size.width) / 2.0) as usize).clamp(8, 400);
@@ -511,7 +525,14 @@ impl Render for EqPlot {
             .h(px(HEIGHT))
             .rounded(radius::LG)
             .bg(rgb(color::CANVAS))
-            .child(div().absolute().inset_0().overflow_hidden().rounded(radius::LG).children(Self::grid()))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .rounded(radius::LG)
+                    .children(Self::grid(narrow(self.bounds.get()))),
+            )
             .child(self.drawing(cx))
             .children(self.points())
             .children(read)

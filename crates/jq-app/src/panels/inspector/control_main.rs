@@ -80,12 +80,14 @@ pub fn control_main(
             let Some(kind) = cue.kind.control_kind() else {
                 return Vec::new();
             };
-            let effect = FieldGroup::new(t!("control_main.effect")).rows(effect_rows(edit, rows, window, cx));
+            let effect = effect_rows(edit, rows, window, cx);
             if kind == ControlKind::Effect {
                 // Only the targets tell what there is to change.
                 let targets = target_group(&cue, kind, rows, store, window, cx);
-                return vec![targets, fades_group(&cue, rows, window, cx), effect];
+                let fade = FieldGroup::new(t!("effect_fades.time")).rows(effect);
+                return vec![targets, fades_group(&cue, rows, window, cx), fade];
             }
+            let effect = FieldGroup::new(t!("control_main.effect")).rows(effect);
             vec![effect, target_group(&cue, kind, rows, store, window, cx)]
         }
     }

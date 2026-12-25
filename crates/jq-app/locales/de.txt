@@ -2530,6 +2530,7 @@ effects.band_on = Band {number} an
 effects.band_turn_off = Band ausschalten
 effects.band_turn_on = Band einschalten
 effect_fades.title = Effekte der Ziele
+effect_fades.time = Fade
 effect_fades.on = Effekt
 effect_fades.band = Band {number}
 effect_fades.fade = {value} faden

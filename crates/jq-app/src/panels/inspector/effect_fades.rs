@@ -205,7 +205,8 @@ fn block(
     });
     let is_open = *open.read(cx);
     let fold = fold_row(
-        "effect-fade-fold",
+        // Not the same in every block: the caret keeps how far it has turned under it.
+        ElementId::Name(format!("{key}-fold").into()),
         name.clone(),
         title,
         is_open,

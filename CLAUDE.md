@@ -256,6 +256,14 @@
   told in `EffectState` (all effects of a bus, of a cue only those that differ). `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
   (`MeterOf::is_reduction`). A preview (`PreviewSound::effects`) has the cue's own chain and its tail; a remote device's is as long
   as `PreviewSound::tail` says, at most `MAX_TAIL` more.
+- **Effects in the program**: how a value is shown and set (unit, step, slider's spread, name) is `crates/jq-app/src/effects/values.rs`
+  alone, what is said of and done to whole chains `chain.rs` beside it, the equalizer's curve `eq_plot.rs`. A chain is edited by
+  one view, `ChainView` (`panels/inspector/effects/`), which knows neither cue nor show: it is given `Chains` (whose, how to write)
+  each time the panel around it is drawn, by `effects_tab.rs` for cues and `bus.rs` for a bus. It writes by place, as the ids of
+  several cues differ, and tells effects apart by id on screen. While a value of a bus is dragged only one edit is on its way
+  (`BusBody::write`). `Store::bus` is the bus in the inspector (`inspect_bus`): in edit mode there is no selection then, in show
+  mode the list keeps its own; whatever selects something takes it away. The effect cue lists its targets' effects
+  (`effect_fades.rs`). A reduction is a `ReductionMeter`, never a level meter.
 - **Live inputs** (`crates/jq-engine/src/input.rs`): 32 input slots, each fed by a capture thread through `input_queue` (its
   `InputWriter` may be used in a device's callback; the `InputReader` goes to `Controller::connect_input` and comes back
   in `Event::InputClosed`). A connected slot reads one block per `BLOCK_FRAMES` whether or not a voice uses it, and all
