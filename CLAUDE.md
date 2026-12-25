@@ -236,6 +236,19 @@
   curve to draw, held against the engine's filters by a test in jq-core. A bus's chain is edited by `EditOp::SetBusEffects`, one
   switch by `SetBusEffectOff`. The ready-made chains (`EFFECT_PRESETS`) are data with a key; a library's (`Library.chains`) have
   no ids and are taken as a copy (`ChainPreset::copy`) without a note of where it came from.
+- **Effects while the show runs** (`crates/jq-core/src/runner/effects.rs`): a cue is over when what it plays is
+  (`Event::SourceEnded`, or `Finished` without one before it; `Runner::end_source` is the one place for what comes then), whether
+  or not its effects still ring. Its voice then moves from `Runner::active` to `tails`: whatever asks what runs, waits or takes
+  time asks `active` only, so timing is the same with and without effects, while whatever is done to a sounding voice (stops,
+  fades, pauses, levels, pans, sends, ducks, edits, busses in use) goes over both (`find_voice`, `stop_tails`, `fade_tails`,
+  `pause`); decide this for each new use of `active`. A fast-forward has no tails. The chain of a voice is what
+  `Runner::sync_effects` works out and sends, call it after whatever may change it; `Active::effects` is what the engine was told.
+  Reverbs of cues may take 15 % of real time together (`effects::Budget`, by `EngineConfig::reverb_cost`, 0 in tests); one too many
+  is off in what the engine is told and stays so (`Active::dry`), never a reason to hold up a GO. Chains of busses are sent by
+  `Slots::sync`; their live switches (`Control::BusEffectOff`) lie over the saved ones in `Faders`, go the way of a live level and
+  are told in `BusState::effects`. `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
+  (`MeterOf::is_reduction`). A preview (`PreviewSound::effects`) has the cue's own chain and its tail; a remote device's is as long
+  as `PreviewSound::tail` says, at most `MAX_TAIL` more.
 - **Live inputs** (`crates/jq-engine/src/input.rs`): 32 input slots, each fed by a capture thread through `input_queue` (its
   `InputWriter` may be used in a device's callback; the `InputReader` goes to `Controller::connect_input` and comes back
   in `Event::InputClosed`). A connected slot reads one block per `BLOCK_FRAMES` whether or not a voice uses it, and all

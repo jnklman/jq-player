@@ -657,3 +657,27 @@ fn what_a_limiter_takes_away_is_metered_until_it_is_gone() {
     rig.run(300);
     assert_eq!(reductions(&mut rig).last(), Some(&(of, 0)));
 }
+
+#[test]
+fn a_duck_ends_with_the_sound_of_its_cue() {
+    let levels = |echo: bool, key: Option<DuckKey>| -> Vec<i32> {
+        let over = OthersEffect { duck_db: -12.0, key, ..effect(OthersAction::Duck, 0.1) };
+        let cue = with_others(sound("2", "len600.wav"), over);
+        let mut rig = Rig::new(vec![sound("1", "len20000.wav"), if echo { echoing(cue) } else { cue }]);
+        start(&mut rig, "1");
+        rig.run(50);
+        start(&mut rig, "2");
+        let level = |rig: &mut Rig| {
+            rig.run(10);
+            (level_of(rig, "1") * 10.0).round() as i32
+        };
+        (0..150).map(|_| level(&mut rig)).collect()
+    };
+    let plain = levels(false, None);
+    assert_eq!((plain.iter().min(), plain.last()), (Some(&-120), Some(&0)));
+    assert_eq!(levels(true, None), plain);
+    // By its level it is heard with its effects, but no longer than it plays.
+    let key = DuckKey { threshold_db: -20.0, attack: 0.02, hold: 0.0, release: 0.1, ..DuckKey::default() };
+    let echoed = levels(true, Some(key));
+    assert_eq!((echoed.iter().min(), echoed.last()), (Some(&-120), Some(&0)));
+}
