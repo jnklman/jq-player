@@ -1,17 +1,20 @@
-//! What is done with a whole chain: "+ Effect" with the kinds and the ready-made chains, copying and pasting it between
+//! What is done with a whole chain: "+ Effect" with the kinds, the ready-made chains and those of the cue libraries,
+//! storing one there, copying and pasting it between
 //! cues and busses, and one chain for several cues whose chains are not alike.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, Role, SharedString, TestSupportExt, WeakEntity, div};
+use jq_core::command::LibraryChain;
 use jq_show::{EFFECT_PRESETS, Effect, EffectKind, EffectType, MAX_EFFECTS};
 
 use super::{ChainView, Chains, Owner};
 use crate::assets::Icon;
 use crate::control::effect_label;
+use crate::dialogs::DialogKind;
 use crate::effects::chain::{chain_text, copies, kind_hint, preset_label};
 use crate::i18n::t;
 use crate::theme::space;
-use crate::widgets::{MenuExt, MenuItem, Tip, TipExt, commit_typing, ghost, hint, outline};
+use crate::widgets::{Menu, MenuExt, MenuItem, Tip, TipExt, commit_typing, ghost, hint, outline};
 
 /// An entry that does `act` with the view.
 fn entry(
@@ -23,6 +26,21 @@ fn entry(
     MenuItem::new(label).on_click(move |window, cx| {
         commit_typing(window, cx);
         let _ = this.update(cx, |this, cx| act(this, cx));
+    })
+}
+
+/// Puts `chains`, each with its name, into the menu under `heading`: each is added after the effects there are.
+fn ready(
+    menu: Menu,
+    heading: String,
+    chains: impl IntoIterator<Item = (String, Vec<Effect>)>,
+    this: &WeakEntity<ChainView>,
+    view: &ChainView,
+) -> Menu {
+    chains.into_iter().fold(menu.separator().heading(heading), |menu, (name, effects)| {
+        let (told, fits) = (chain_text(&effects), view.fits(effects.len()));
+        let add = move |this: &mut ChainView, cx: &mut Context<ChainView>| this.add(copies(&effects), cx);
+        menu.item(entry(name, this, add).hint(told).disabled(!fits))
     })
 }
 
@@ -44,14 +62,15 @@ impl ChainView {
                     };
                     menu.item(entry(effect_label(kind), &this, add).hint(kind_hint(kind)))
                 });
-                let menu = menu.separator().heading(t!("effects.presets"));
-                EFFECT_PRESETS.into_iter().fold(menu, |menu, preset| {
-                    let effects = preset.effects(on_bus);
-                    let (told, fits) = (chain_text(&effects), view.fits(effects.len()));
-                    let add = move |this: &mut ChainView, cx: &mut Context<ChainView>| {
-                        this.add(copies(&effects), cx);
-                    };
-                    menu.item(entry(preset_label(preset.key), &this, add).hint(told).disabled(!fits))
+                let built_in = EFFECT_PRESETS
+                    .into_iter()
+                    .map(|preset| (preset_label(preset.key), preset.effects(on_bus)));
+                let menu = ready(menu, t!("effects.presets"), built_in, &this, view);
+                let own = view.store.read(cx).libraries().map(|libraries| libraries.chains());
+                let own = own.unwrap_or_default();
+                own.chunk_by(|one, next| one.library == next.library).fold(menu, |menu, chains| {
+                    let of = |chain: &LibraryChain| (chain.name.clone(), chain.effects.clone());
+                    ready(menu, chains[0].library.clone(), chains.iter().map(of), &this, view)
                 })
             });
         let why = full.then(|| {
@@ -62,7 +81,7 @@ impl ChainView {
         div().flex().flex_wrap().items_center().gap(space(2.0)).child(button).children(why).into_any_element()
     }
 
-    /// Copying, pasting and removing the whole chain.
+    /// Copying, pasting, storing and removing the whole chain.
     pub(super) fn chain_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         ghost("effects-menu", true)
@@ -87,10 +106,20 @@ impl ChainView {
                         this.replace(copies(copied), cx);
                     }
                 });
+                let can_store = view.store.read(cx).libraries().is_some_and(|own| own.dir().is_some());
+                let store = entry(t!("effects.store"), &this, |this, cx| {
+                    let chain = this.chain().to_vec();
+                    this.store.update(cx, |store, cx| {
+                        store.saving_chain = Some(chain);
+                        store.open_dialog(DialogKind::SaveChain, cx);
+                    });
+                });
                 let clear = entry(t!("effects.remove_all"), &this, |this, cx| this.replace(Vec::new(), cx));
                 menu.accessibility_label(t!("effects.chain_menu"))
                     .item(copy.icon(Icon::Copy).disabled(!one))
                     .item(paste.icon(Icon::Clipboard).hint(told).disabled(!can_paste))
+                    .separator()
+                    .item(store.disabled(!one || !can_store))
                     .separator()
                     .item(clear.icon(Icon::Trash).destructive().disabled(!some || locked))
             })

@@ -15,11 +15,14 @@ different in the app, not how the code changed). The Release workflow turns
 ### Added
 
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
-  compressor, reverb, delay and limiter. They are added singly or as a ready-made chain (telephone, large church, clearer
-  speech, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
+  compressor, reverb, delay and limiter. They are added singly or as a ready-made chain (telephone, large church,
+  echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
   whose points are pulled; compressor and limiter show how much they take away. A reverb or an echo rings on after the
   end of the cue; a stop cuts it. Chains can be copied from cue to cue, and several cues with the same effects are edited
   together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
+- Chains of effects of your own: "Store as preset…" in the menu of the tab "Effects" keeps one in a cue library, from
+  where "+ Effect" adds it to any cue or bus, in any show. The library's "Edit …" renames and removes them, and they are
+  exported and installed with it.
 - The running cues show what rings on after its cue is over, in purple, with buttons to fade, pause and stop it.
 - Busses have effects of their own, on everything that goes to them, such as one reverb for several cues: "FX" on the
   strip in the mixer opens the bus in the inspector, with its name and its chain. Below it the strip lists the effects,

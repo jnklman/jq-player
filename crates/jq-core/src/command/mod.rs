@@ -27,7 +27,8 @@ use parse::{ModeSetting, PageName, Typed, tokens, walk};
 use pick::Pick;
 use setting::Verb;
 pub use setting::{
-    Change, DOMAINS, Field, Given, Kind, Leap, Lengths, LibraryCurve, SHAPES, SendTo, Setting, changed, now,
+    Change, DOMAINS, Field, Given, Kind, Leap, Lengths, LibraryChain, LibraryCurve, SHAPES, SendTo, Setting,
+    changed, now,
 };
 
 use crate::keys::ControlAction;

@@ -107,6 +107,8 @@ pub struct Store {
     pub flag_press: Option<FlagPress>,
     /// The cues whose flags' note is to be asked for, taken by the dialog ([`DialogKind::FlagNote`]).
     pub noting: Option<Noting>,
+    /// The chain to store in a library, taken by the dialog ([`DialogKind::SaveChain`]).
+    pub saving_chain: Option<Vec<jq_show::Effect>>,
     /// What was done from the command line, the newest last, until another show is opened.
     pub commands: Vec<Entry>,
     /// The command line is to take the focus, also once it is on screen ([`StoreEvent::FocusCommands`]).
@@ -228,6 +230,7 @@ impl Store {
             nudges: None,
             flag_press: None,
             noting: None,
+            saving_chain: None,
             commands: Vec::new(),
             focus_commands: false,
         }

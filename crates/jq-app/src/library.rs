@@ -31,8 +31,9 @@ pub fn localized(text: &Text) -> String {
     text.get(lang()).to_owned()
 }
 
-/// What is said of a library beside its name, wherever one is shown: author, revision, how many presets and curves.
-pub fn facts(author: &str, revision: u32, presets: usize, curves: usize) -> Vec<String> {
+/// What is said of a library beside its name, wherever one is shown: author, revision, how many presets, curves
+/// and chains of effects.
+pub fn facts(author: &str, revision: u32, presets: usize, curves: usize, chains: usize) -> Vec<String> {
     let mut facts = Vec::new();
     if !author.is_empty() {
         facts.push(t!("library.by", author = author));
@@ -41,6 +42,9 @@ pub fn facts(author: &str, revision: u32, presets: usize, curves: usize) -> Vec<
     facts.push(t!("library.preset_count", count = presets));
     if curves > 0 {
         facts.push(t!("library.curve_count", count = curves));
+    }
+    if chains > 0 {
+        facts.push(t!("library.chain_count", count = chains));
     }
     facts
 }

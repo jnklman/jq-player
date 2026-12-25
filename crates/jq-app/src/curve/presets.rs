@@ -1,7 +1,10 @@
-//! The curves of the cue libraries in the editor: which there are, and storing, updating and deleting them.
+//! The curves of the cue libraries in the editor: which there are, and storing, updating and deleting them. Which of
+//! the operator's own libraries takes one holds for chains of effects as well.
 
 use gpui_kit::{App, Entity};
+use jq_backend::library::Libraries;
 use jq_core::command::LibraryCurve;
+use jq_core::error::Error;
 use jq_library::Text;
 use jq_show::{CurveRef, FadeCurve};
 use uuid::Uuid;
@@ -25,7 +28,7 @@ pub fn own(store: &Entity<Store>, cx: &App) -> Vec<(Uuid, String)> {
     own.filter_map(|library| Some((library.id?, localized(&library.name)))).collect()
 }
 
-/// Which of the `own` libraries a curve goes into first: the one the last went into.
+/// Which of the `own` libraries a curve or a chain goes into first: the one the last went into.
 pub fn target(own: &[(Uuid, String)], store: &Entity<Store>, cx: &App) -> Option<Uuid> {
     let last = store.read(cx).library_view.as_ref().and_then(|view| view.prefs.curve_library);
     last.filter(|last| own.iter().any(|(id, _)| id == last)).or_else(|| own.first().map(|(id, _)| *id))
@@ -36,6 +39,17 @@ pub fn changed(curve: &FadeCurve, way: Way, store: &Entity<Store>, cx: &App) -> 
     let from = curve.preset.as_ref()?;
     let now = store.read(cx).libraries()?.curve(from)?;
     (!way.same(curve, &now)).then_some(now)
+}
+
+/// `library`, or for `None` a new one of the operator's own, "My presets".
+pub fn into_own(libraries: &Libraries, library: Option<Uuid>) -> Result<Uuid, Error> {
+    match library {
+        Some(library) => Ok(library),
+        None => {
+            let name = Text([(lang().to_owned(), t!("curve.new_library"))].into());
+            libraries.create(name, String::new())
+        }
+    }
 }
 
 /// Stores `curve` as `name` in `library` (`None`: a new one, "My presets"); `None` if that was refused, which a notice
@@ -51,13 +65,7 @@ pub fn save(
     store.update(cx, |store, cx| {
         store.change_libraries(
             |libraries| {
-                let library = match library {
-                    Some(library) => library,
-                    None => {
-                        let name = Text([(lang().to_owned(), t!("curve.new_library"))].into());
-                        libraries.create(name, String::new())?
-                    }
-                };
+                let library = into_own(libraries, library)?;
                 stored = Some(libraries.save_curve(library, name, curve)?);
                 Ok(())
             },

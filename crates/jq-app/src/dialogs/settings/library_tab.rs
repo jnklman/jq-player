@@ -86,7 +86,7 @@ fn rescan(store: &Entity<Store>, cx: &mut App) {
 
 /// A row's facts: author, revision, how many presets and curves, and languages.
 fn meta(library: &LibrarySummary) -> String {
-    let mut parts = facts(&library.author, library.revision, library.presets, library.curves);
+    let mut parts = facts(&library.author, library.revision, library.presets, library.curves, library.chains);
     parts.push(library.languages.join(", ").to_uppercase());
     joined(parts)
 }

@@ -19,6 +19,7 @@ pub mod question;
 pub mod recovery;
 pub mod relink;
 pub mod rows;
+pub mod save_chain;
 pub mod settings;
 pub mod stopwatches;
 pub mod waveform;
@@ -45,6 +46,7 @@ use new_show::{NewShowDialog, SaveAsDialog};
 use question::Question;
 use recovery::RecoveryDialog;
 use relink::RelinkDialog;
+use save_chain::SaveChainDialog;
 use settings::{SettingsDialog, SettingsTab};
 use stopwatches::StopwatchesDialog;
 use waveform::WaveformDialog;
@@ -88,6 +90,8 @@ pub enum DialogKind {
     LoadAt(CueId),
     /// The note on the flags of the cues in [`Store::noting`].
     FlagNote,
+    /// Stores the chain of effects in [`Store::saving_chain`] in a library.
+    SaveChain,
 }
 
 /// Which of the waiting questions a window asks: whether to leave the show only the main window, the others the window
@@ -164,6 +168,7 @@ pub fn show_replaced(host: &Entity<DialogHost>, window: &mut Window, cx: &mut Ap
         host.close_all::<LibraryDialog>(window, cx);
         host.close_all::<LoadAtDialog>(window, cx);
         host.close_all::<RelinkDialog>(window, cx);
+        host.close_all::<SaveChainDialog>(window, cx);
         host.close_all::<SavePresetDialog>(window, cx);
         host.close_all::<SettingsDialog>(window, cx);
         host.close_all::<StopwatchesDialog>(window, cx);
@@ -271,6 +276,12 @@ pub fn open(
                 return;
             };
             open_once(host, window, cx, |window, cx| FlagNoteDialog::new(own, noting, window, cx));
+        }
+        DialogKind::SaveChain => {
+            let Some(chain) = store.update(cx, |store, _| store.saving_chain.take()) else {
+                return;
+            };
+            open_once(host, window, cx, |window, cx| SaveChainDialog::new(own, chain, window, cx));
         }
         DialogKind::Waveform(cue) => {
             if !waveform::can_open(store.read(cx), cue) {

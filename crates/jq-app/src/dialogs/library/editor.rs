@@ -1,6 +1,6 @@
 //! One of the operator's own libraries as a draft (opened by the settings' "Edit …", "New library" and "Copy to edit"):
 //! the language the texts are written in (more can be added), its name, author, description and website, its
-//! categories, network devices and presets (order, title, category, description, search words, parameter labels and
+//! categories, network devices, chains of effects (name) and presets (order, title, category, description, search words, parameter labels and
 //! ranges). "Apply" stores it and keeps the dialog open; the revisions of what changed go up (the backend's `save`), so
 //! cues made from a changed preset offer the update. "Export …" (while nothing is changed) writes the stored library to
 //! a file. The cues of the presets are changed by saving a cue over them.
@@ -24,6 +24,7 @@ use super::super::edit::{Draft, edit_footer_status, leave};
 use super::languages::{Languages, language_tabs, library_languages, set_text};
 use super::text_box::TextBox;
 use crate::assets::Icon;
+use crate::effects::chain::chain_text;
 use crate::i18n::t;
 use crate::library::{export_library, lang, localized, preset_title_in};
 use crate::preset_draft::{keyword_text, parse_keywords};
@@ -49,6 +50,8 @@ enum Target {
     Homepage,
     Category(String),
     Device(String),
+    /// The name of a chain of effects.
+    Chain(String),
     Title(String),
     PresetDescription(String),
     /// A preset's search words in the language, as typed ("aus, stumm").
@@ -109,6 +112,9 @@ fn problem(library: &Library) -> Option<String> {
     }
     if let Some(untitled) = library.presets.iter().find(|preset| preset.title.is_empty()) {
         return Some(t!("library_edit.need_title", preset = untitled.id.as_str()));
+    }
+    if library.chains.iter().any(|chain| chain.name.is_empty()) {
+        return Some(t!("library_edit.need_chain_name"));
     }
     for preset in &library.presets {
         for param in &preset.params {
@@ -246,6 +252,7 @@ impl LibraryEditorDialog {
             Target::Device(id) => {
                 draft.device(id).map(|device| localized_in(&device.name)).unwrap_or_default()
             }
+            Target::Chain(id) => draft.chain(id).map(|chain| localized_in(&chain.name)).unwrap_or_default(),
             Target::Title(id) => preset(id).map(|preset| localized_in(&preset.title)).unwrap_or_default(),
             Target::PresetDescription(id) => {
                 preset(id).map(|preset| localized_in(&preset.description)).unwrap_or_default()
@@ -285,6 +292,11 @@ impl LibraryEditorDialog {
             Target::Device(id) => {
                 if let Some(device) = draft.devices.iter_mut().find(|device| device.id == *id) {
                     set_text(&mut device.name, &lang, typed);
+                }
+            }
+            Target::Chain(id) => {
+                if let Some(chain) = draft.chains.iter_mut().find(|chain| chain.id == *id) {
+                    set_text(&mut chain.name, &lang, typed);
                 }
             }
             Target::Title(id) | Target::PresetDescription(id) => {
@@ -342,6 +354,7 @@ impl LibraryEditorDialog {
             Target::Homepage => t!("library_edit.homepage"),
             Target::Category(_) => t!("library_edit.category_name"),
             Target::Device(_) => t!("library_edit.device_name"),
+            Target::Chain(_) => t!("library_edit.chain_name"),
             Target::Title(_) => t!("save_preset.preset_title"),
             Target::PresetDescription(_) => t!("save_preset.description"),
             Target::Keywords(_) => t!("save_preset.keywords"),
@@ -369,7 +382,7 @@ impl LibraryEditorDialog {
         cx.notify();
     }
 
-    /// Leaves out the fields of what is gone (a removed category, device or preset).
+    /// Leaves out the fields of what is gone (a removed category, device, chain or preset).
     fn forget_gone(&mut self) {
         let Some(draft) = &self.draft else {
             return;
@@ -378,6 +391,7 @@ impl LibraryEditorDialog {
         self.fields.retain(|target, _| match target {
             Target::Category(id) => draft.categories.iter().any(|category| category.id == *id),
             Target::Device(id) => draft.device(id).is_some(),
+            Target::Chain(id) => draft.chain(id).is_some(),
             Target::Title(id)
             | Target::PresetDescription(id)
             | Target::Keywords(id)
@@ -527,6 +541,16 @@ impl LibraryEditorDialog {
             && index < draft.devices.len()
         {
             draft.devices.remove(index);
+            self.forget_gone();
+            cx.notify();
+        }
+    }
+
+    fn remove_chain(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.draft
+            && index < draft.chains.len()
+        {
+            draft.chains.remove(index);
             self.forget_gone();
             cx.notify();
         }
@@ -687,6 +711,32 @@ impl LibraryEditorDialog {
             .child(hint(t!("library_edit.devices_hint")))
             .children(rows)
             .into_any_element()
+    }
+
+    /// The chains of effects, each with its name; `None` without any.
+    fn chains(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let chains: Vec<(String, String, String)> = self
+            .draft
+            .iter()
+            .flat_map(|draft| &draft.chains)
+            .map(|chain| (chain.id.clone(), localized(&chain.name), chain_text(&chain.effects)))
+            .collect();
+        let count = chains.len();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (index, (id, name, told)) in chains.into_iter().enumerate() {
+            let field = self.labelled(Target::Chain(id), window, cx);
+            let remove = ghost(("library-remove-chain", index), true)
+                .with_icon(Icon::X, 16.0, t!("library_edit.remove_preset", title = name))
+                .on_click(cx.listener(move |this, _, _, cx| this.remove_chain(index, cx)));
+            let row = div().flex().items_end().gap(space(2.0));
+            let row = row.child(field.flex_1().min_w_0()).child(remove);
+            rows.push(
+                div().flex().flex_col().gap(space(1.0)).child(row).child(hint(told)).into_any_element(),
+            );
+        }
+        let heading = section_heading(t!("library_edit.chains", count = count));
+        let section = div().flex().flex_col().gap(space(2.0)).child(heading).children(rows);
+        (count > 0).then(|| section.into_any_element())
     }
 
     fn presets(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -922,6 +972,7 @@ impl Render for LibraryEditorDialog {
             let details = self.details(window, cx);
             let categories = self.categories(window, cx);
             let devices = self.devices(window, cx);
+            let chains = self.chains(window, cx);
             let presets = self.presets(window, cx);
             div()
                 .flex()
@@ -932,6 +983,7 @@ impl Render for LibraryEditorDialog {
                 .child(details)
                 .child(categories)
                 .child(devices)
+                .children(chains)
                 .child(presets)
         } else {
             div().p(space(4.0)).child(hint(t!("library.reading")))
@@ -968,6 +1020,7 @@ mod tests {
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
+    use jq_show::{Effect, EffectKind, EffectType};
 
     use super::*;
 
@@ -1041,6 +1094,33 @@ mod tests {
                 assert!(!dialog.draft_state().can_apply());
             })
             .unwrap();
+    }
+
+    /// Chains of effects are renamed and removed with the rest of the draft; one without a name is not stored.
+    #[gpui_kit::test]
+    fn names_and_removes_chains(cx: &mut TestAppContext) {
+        let (window, store, id) = dialog(cx);
+        let kinds = [EffectType::Eq, EffectType::Reverb];
+        store.read_with(cx, |store, _| {
+            for kind in kinds {
+                let chain = [Effect::new(EffectKind::new(kind, false))];
+                store.libraries().unwrap().save_chain(id, kind.name(), &chain).unwrap();
+            }
+        });
+        let ids: Vec<String> = stored(&store, id, cx).chains.iter().map(|chain| chain.id.clone()).collect();
+        window
+            .update(cx, |dialog, window, cx| {
+                dialog.load(cx);
+                dialog.write(&Target::Chain(ids[0].clone()), String::new(), cx);
+                assert!(!dialog.draft_state().can_apply(), "it needs a name");
+                dialog.write(&Target::Chain(ids[0].clone()), "Voices".into(), cx);
+                dialog.remove_chain(1, cx);
+                dialog.apply(window, cx);
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        let chains = stored(&store, id, cx).chains;
+        assert_eq!((chains.len(), chains[0].name.get("en"), &chains[0].id), (1, "Voices", &ids[0]));
     }
 
     /// A text typed in another language is kept beside the first one; back in the first, the field shows it.

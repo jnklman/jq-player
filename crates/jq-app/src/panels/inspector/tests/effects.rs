@@ -394,3 +394,32 @@ fn the_effects_follow_the_language(cx: &mut TestAppContext) {
     });
     assert!(texts.iter().any(|text| text.contains("Frequenzgang")), "{texts:?}");
 }
+
+/// The chains of the cue libraries are offered beside the ready-made ones, and the chain there is can be stored there.
+#[gpui_kit::test]
+fn chains_of_libraries_are_added_and_stored(cx: &mut TestAppContext) {
+    let libraries = crate::testing::libraries(cx);
+    let name = jq_library::Text([("en".to_owned(), "Mine".to_owned())].into());
+    let library = libraries.create(name, String::new()).unwrap();
+    libraries.save_chain(library, "Hall", &[effect(EffectType::Eq), effect(EffectType::Reverb)]).unwrap();
+    let cue = with_effects("1", &[effect(EffectType::Limiter)]);
+    let id = cue.id;
+    let (window, store, rx) = harness_with(vec![cue], |_| {}, Some(libraries), cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    select(&store, &[id], cx);
+    let rig = Rig { window, store, rx, sent: Default::default() };
+    in_window(&rig, cx, |window, cx| {
+        window.click("inspector-tab-effects", cx);
+        window.render_frame(cx);
+    });
+    press(&rig, &t!("effects.add"), cx);
+    press(&rig, "Hall", cx);
+    let sent = applied(&rig, cx);
+    let chain = chain_of(&sent[0][0]);
+    assert_eq!(kinds(&chain), [EffectType::Limiter, EffectType::Eq, EffectType::Reverb], "after the others");
+
+    press(&rig, &t!("effects.chain_menu"), cx);
+    press(&rig, &t!("effects.store"), cx);
+    let stored = rig.store.update(cx, |store, _| store.saving_chain.take());
+    assert_eq!(stored, Some(chain));
+}

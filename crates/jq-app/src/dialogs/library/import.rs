@@ -211,7 +211,13 @@ impl LibraryImportDialog {
     /// The library's head and its presets by category.
     fn contents(inspection: &Inspection) -> Vec<AnyElement> {
         let library = &inspection.library;
-        let mut meta = facts(&library.author, library.revision, library.presets.len(), library.curves.len());
+        let mut meta = facts(
+            &library.author,
+            library.revision,
+            library.presets.len(),
+            library.curves.len(),
+            library.chains.len(),
+        );
         let devices = library.devices.iter();
         let devices = devices.map(|device| format!("{} :{}", localized(&device.name), device.port));
         meta.push(devices.collect::<Vec<_>>().join(", "));

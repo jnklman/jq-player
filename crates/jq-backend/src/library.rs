@@ -10,11 +10,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use jq_core::command::LibraryCurve;
+use jq_core::command::{LibraryChain, LibraryCurve};
 use jq_core::error::{AppError, Error};
 use jq_library::{Library, LibraryError, PresetDraft, SavedPreset, Text};
 use jq_show::paths::has_extension;
-use jq_show::{Cue, CurveRef, FadeCurve, NetDevice};
+use jq_show::{Cue, CurveRef, Effect, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -49,7 +49,7 @@ pub struct Prefs {
     pub favorites: Vec<PresetKey>,
     /// The operator's own libraries, made on this machine: they can be edited.
     pub own: Vec<Uuid>,
-    /// The one of them a curve was stored in last.
+    /// The one of them a curve or a chain of effects was stored in last.
     pub curve_library: Option<Uuid>,
 }
 
@@ -85,6 +85,8 @@ pub struct LibrarySummary {
     pub presets: usize,
     /// Curves for fades.
     pub curves: usize,
+    /// Chains of effects.
+    pub chains: usize,
     pub languages: Vec<String>,
     pub enabled: bool,
     /// The one in use among files with the same id (the newest revision,
@@ -237,6 +239,7 @@ impl Libraries {
                         revision: lib.revision,
                         presets: lib.presets.len(),
                         curves: lib.curves.len(),
+                        chains: lib.chains.len(),
                         languages: lib.languages(),
                         enabled: !store.prefs.disabled.contains(&lib.id),
                         active: active(&store.entries, lib.id)
@@ -255,6 +258,7 @@ impl Libraries {
                         revision: 0,
                         presets: 0,
                         curves: 0,
+                        chains: 0,
                         languages: Vec::new(),
                         enabled: false,
                         active: false,
@@ -374,6 +378,26 @@ impl Libraries {
 
     /// The curves of all libraries in use, library by library, by the names they have in the program's language.
     pub fn curves(&self) -> Vec<LibraryCurve> {
+        self.of_each(|lib, library, lang| {
+            let curve = |preset| LibraryCurve { library: library.into(), curve: noted(preset, lib.id, lang) };
+            lib.curves.iter().map(curve).collect()
+        })
+    }
+
+    /// The chains of effects of all libraries in use, as [`Libraries::curves`].
+    pub fn chains(&self) -> Vec<LibraryChain> {
+        self.of_each(|lib, library, lang| {
+            let chain = |preset: &jq_library::ChainPreset| LibraryChain {
+                library: library.into(),
+                name: preset.name.get(lang).to_owned(),
+                effects: preset.effects.clone(),
+            };
+            lib.chains.iter().map(chain).collect()
+        })
+    }
+
+    /// What `read` finds in each library in use, given its name and the program's language too.
+    fn of_each<T>(&self, read: impl Fn(&Library, &str, &str) -> Vec<T>) -> Vec<T> {
         let lang = jq_i18n::language().code();
         let store = self.read();
         let used = store.entries.iter().filter(|entry| {
@@ -383,15 +407,8 @@ impl Libraries {
                     && active(&store.entries, lib.id).is_some_and(|winner| std::ptr::eq(winner, *entry))
             })
         });
-        let of_library = |lib: &Arc<Library>| {
-            let library = lib.name.get(lang).to_owned();
-            let curve = |preset: &jq_library::CurvePreset| LibraryCurve {
-                library: library.clone(),
-                curve: noted(preset, lib.id, lang),
-            };
-            lib.curves.iter().map(curve).collect::<Vec<_>>()
-        };
-        used.filter_map(|entry| entry.library.as_ref().ok()).flat_map(of_library).collect()
+        let used = used.filter_map(|entry| entry.library.as_ref().ok());
+        used.flat_map(|lib| read(lib, lib.name.get(lang), lang)).collect()
     }
 
     /// The curve `from` names as its library has it now; `None` if there is no such library or curve (any more).
@@ -419,6 +436,15 @@ impl Libraries {
             self.write_own(&library)?;
         }
         Ok(())
+    }
+
+    /// Adds the chain `effects` as `name` to the operator's library `id`, or replaces the one of this name there.
+    pub fn save_chain(&self, id: Uuid, name: &str, effects: &[Effect]) -> Result<(), Error> {
+        let mut library = (*self.own(id)?).clone();
+        jq_library::add_chain(&mut library, name, effects, jq_i18n::language().code())
+            .map_err(|error| AppError::Preset { error })?;
+        self.write().prefs.curve_library = Some(id);
+        self.write_own(&library)
     }
 
     /// Writes library `id` (any, bundled too) to `path`, for others to install.
@@ -623,6 +649,8 @@ pub type Shared = Arc<Libraries>;
 mod tests {
     use std::collections::BTreeMap;
 
+    use jq_show::{EffectKind, EffectType};
+
     use super::*;
     use crate::testing::tempdir;
 
@@ -769,6 +797,37 @@ mod tests {
         let bundled = libraries.view().libraries.iter().find_map(|summary| summary.id).unwrap();
         assert!(matches!(
             libraries.save_curve(bundled, "x", FadeCurve::LINEAR),
+            Err(Error::App(AppError::LibraryNotOwn))
+        ));
+    }
+
+    #[test]
+    fn chains_are_stored_in_own_libraries() {
+        let dir = tempdir("chains");
+        let libraries = Libraries::load(Some(dir.clone()), None, None);
+        let name = |text: &str| Text(BTreeMap::from([("en".to_string(), text.to_string())]));
+        let id = libraries.create(name("Mine"), String::new()).unwrap();
+        let reverb = Effect::new(EffectKind::new(EffectType::Reverb, false));
+        let eq = Effect::new(EffectKind::new(EffectType::Eq, false));
+        libraries.save_chain(id, " Hall ", &[eq.clone(), reverb.clone()]).unwrap();
+        let all = libraries.chains();
+        assert_eq!((all.len(), all[0].library.as_str(), all[0].name.as_str()), (1, "Mine", "Hall"));
+        let kinds: Vec<_> = all[0].effects.iter().map(|effect| &effect.kind).collect();
+        assert_eq!(kinds, [&eq.kind, &reverb.kind]);
+        assert_eq!(libraries.view().prefs.curve_library, Some(id));
+        // Under the same name it is the same chain, changed.
+        libraries.save_chain(id, "Hall", &[reverb]).unwrap();
+        assert_eq!((libraries.chains().len(), libraries.chains()[0].effects.len()), (1, 1));
+        let summary =
+            |id: Uuid| libraries.view().libraries.into_iter().find(|summary| summary.id == Some(id)).unwrap();
+        assert_eq!((summary(id).chains, summary(id).curves), (1, 0));
+        libraries.set_enabled(id, false);
+        assert!(libraries.chains().is_empty(), "not offered");
+        let again = Libraries::load(Some(dir), None, None);
+        assert_eq!(again.library(id), libraries.library(id), "read back from the folder");
+        let bundled = libraries.view().libraries.iter().find_map(|summary| summary.id).unwrap();
+        assert!(matches!(
+            libraries.save_chain(bundled, "x", &[eq]),
             Err(Error::App(AppError::LibraryNotOwn))
         ));
     }

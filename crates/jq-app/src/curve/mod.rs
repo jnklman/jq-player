@@ -7,7 +7,7 @@ mod edit;
 pub mod editor;
 mod morph;
 pub mod plot;
-mod presets;
+pub mod presets;
 
 use gpui_kit::{App, Entity};
 use jq_engine::{fader_db, fader_position};

@@ -2,9 +2,9 @@
 //! `access.rs`, what each cue gets of what was typed in `settle.rs`; how a value is typed is in `value.rs`.
 
 use jq_show::{
-    Bus, ControlKind, Cue, CueId, CurveRef, DuckKey, ExitMode, FadeCurve, FadeDomain, FadeShape, GroupMode,
-    LoopLevel, Material, MscCommand, OthersAction, OthersEffect, OthersScope, PauseAction, PlaylistCue,
-    PlaylistItem, RATE_MAX, RATE_MIN, SecondTrigger, Show, Shuffle, StartFade, StartStopAction,
+    Bus, ControlKind, Cue, CueId, CurveRef, DuckKey, Effect, ExitMode, FadeCurve, FadeDomain, FadeShape,
+    GroupMode, LoopLevel, Material, MscCommand, OthersAction, OthersEffect, OthersScope, PauseAction,
+    PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, SecondTrigger, Show, Shuffle, StartFade, StartStopAction,
     StopwatchAction, TRANSPOSE_MAX, VolumeAction,
 };
 
@@ -635,6 +635,16 @@ impl LibraryCurve {
             self.name().to_owned()
         }
     }
+}
+
+/// A chain of effects of a cue library, by which a command can name it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LibraryChain {
+    /// The library's name.
+    pub library: String,
+    pub name: String,
+    /// Without ids: a cue or bus that takes it gets copies.
+    pub effects: Vec<Effect>,
 }
 
 /// What `word` alone stands for as a curve, if anything.
