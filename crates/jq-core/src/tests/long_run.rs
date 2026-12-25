@@ -42,8 +42,19 @@ impl Dice {
                 effect.kind.set_value(value, to);
             }
         }
+        self.shape(&mut effect);
         effect.off = self.roll(5) == 0;
         effect
+    }
+
+    /// Other shapes and slopes for some bands of an equalizer.
+    fn shape(&mut self, effect: &mut Effect) {
+        let EffectKind::Eq(eq) = &mut effect.kind else { return };
+        for band in &mut eq.bands {
+            if self.roll(3) == 0 {
+                (band.shape, band.slope) = (self.pick(&BandShape::ALL), self.pick(&Slope::ALL));
+            }
+        }
     }
 
     fn chain(&mut self) -> Vec<Effect> {
@@ -61,6 +72,7 @@ impl Dice {
             _ => {
                 for effect in &mut chain {
                     effect.off ^= self.roll(4) == 0;
+                    self.shape(effect);
                     for (value, _) in effect.kind.values() {
                         if self.roll(3) == 0 {
                             let to = self.value(value);
