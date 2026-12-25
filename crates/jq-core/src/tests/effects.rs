@@ -4,7 +4,7 @@ use super::*;
 
 /// Echoes for about 4.5 s after the sound has ended.
 fn echoes() -> Effect {
-    Effect::new(EffectKind::Delay(Delay { time: 0.1, feedback: 0.8, mix: 0.5, ..Delay::default() }))
+    Effect::new(EffectKind::Delay(Delay { time: 0.1, feedback: 0.8, wet: 1.0, ..Delay::default() }))
 }
 
 fn echoing(mut cue: Cue) -> Cue {
@@ -376,7 +376,8 @@ fn effects_there_was_no_room_for_follow() {
     for cue in &mut show.cues {
         // Nothing passes it: the files are constant.
         let band = EqBand { shape: BandShape::LowCut, freq: 200.0, ..EqBand::default() };
-        *cue.kind.effects_mut().unwrap() = vec![Effect::new(EffectKind::Eq(Equalizer { bands: vec![band] }))];
+        *cue.kind.effects_mut().unwrap() =
+            vec![Effect::new(EffectKind::Eq(Equalizer { bands: vec![band], ..Equalizer::default() }))];
     }
     rig.runner.set_show(show);
     rig.run(1000);
@@ -437,7 +438,7 @@ fn a_load_goes_through_cues_with_effects_as_live() {
 
 /// Audible for a good second after the sound has ended.
 fn reverb() -> Effect {
-    Effect::new(EffectKind::Reverb(Reverb { decay: 1.0, mix: 0.5, ..Reverb::default() }))
+    Effect::new(EffectKind::Reverb(Reverb { decay: 1.0, wet: 1.0, ..Reverb::default() }))
 }
 
 /// Cues of a second each with a reverb, on a machine where one takes `cost` of real time.
@@ -478,7 +479,7 @@ fn a_reverb_too_many_is_left_out_and_told() {
     // Not what was cut off; and one refused stays as it began.
     rig.act(Action::StopCue(id_of(&rig, "1")));
     chain(&mut rig, "4", |effects| {
-        effects[0].kind.set_value(EffectValue::Mix, 0.4);
+        effects[0].kind.set_value(EffectValue::Wet, 0.4);
     });
     assert_eq!(dry(&mut rig), NONE);
     rig.run(1050);
@@ -549,7 +550,8 @@ fn a_preview_plays_the_effects_of_its_cue_and_their_tail() {
     // Those of busses are not part of it.
     let mut show = rig.runner.show().clone();
     let band = EqBand { shape: BandShape::LowCut, freq: 200.0, ..EqBand::default() };
-    show.busses[0].effects = vec![Effect::new(EffectKind::Eq(Equalizer { bands: vec![band] }))];
+    show.busses[0].effects =
+        vec![Effect::new(EffectKind::Eq(Equalizer { bands: vec![band], ..Equalizer::default() }))];
     rig.runner.set_show(show);
     preview_on_main_pair(&mut rig);
     let id = id_of(&rig, "1");
@@ -602,7 +604,9 @@ fn reductions(rig: &mut Rig) -> Vec<(MeterOf, i32)> {
 #[test]
 fn what_a_limiter_takes_away_is_metered_until_it_is_gone() {
     // The files are at −6 dB.
-    let limit = |ceiling_db| Effect::new(EffectKind::Limiter(Limiter { ceiling_db, release: 0.05 }));
+    let limit = |ceiling_db| {
+        Effect::new(EffectKind::Limiter(Limiter { ceiling_db, release: 0.05, ..Limiter::default() }))
+    };
     let with = |mut cue: Cue, effects: Vec<Effect>| {
         *cue.kind.effects_mut().unwrap() = effects;
         cue

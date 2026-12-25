@@ -271,7 +271,16 @@ impl ChainView {
         };
         let control = control.draw(Rc::new(write), window, cx);
         let now = playing.and_then(|playing| playing.values.iter().find(|moved| moved.value == value));
-        FieldRow::new(label).child(control).children(now.map(|moved| now_value(value, moved.now)))
+        let now = now.map(|moved| now_value(value, moved.now));
+        // The signal itself passes a limiter unlimited.
+        let some = |effect: &Effect| effect.kind.value(value).is_some_and(|dry| dry > 0.0);
+        let unlimited = kind == EffectType::Limiter && value == EffectValue::Dry;
+        let unlimited = (unlimited && self.shared(at, some) != Shared::Same(false)).then(|| {
+            let told = t!("effects.dry_unlimited");
+            let name = SharedString::from(told.clone());
+            hint(told).id("effect-unlimited").role(gpui_kit::Role::Label).aria_label(name).test_support()
+        });
+        FieldRow::new(label).child(control).children(now).children(unlimited)
     }
 
     /// The echoes from side to side.
@@ -379,7 +388,15 @@ impl ChainView {
     ) -> Option<AnyElement> {
         let rows = self.rows.clone()?;
         let (fields, plot) = match &effect.kind {
-            EffectKind::Eq(eq) => self.bands(at, effect, eq, playing, window, cx),
+            EffectKind::Eq(eq) => {
+                let (mut fields, plot) = self.bands(at, effect, eq, playing, window, cx);
+                // Not of the band above them.
+                let whole = hint(t!("effects.all_bands")).pt(space(1.5));
+                fields.push(FieldRow::bare().child(whole));
+                let levels = [EffectValue::Dry, EffectValue::Wet];
+                fields.extend(levels.map(|value| self.value_row(at, effect, value, playing, window, cx)));
+                (fields, plot)
+            }
             kind => {
                 let values = kind.values();
                 let fields = values.into_iter().map(|(value, _)| {
@@ -390,8 +407,8 @@ impl ChainView {
                 // Between how the echoes sound and how loud they are.
                 if effect.kind.of() == EffectType::Delay {
                     let row = self.ping_pong_row(at, effect, window, cx);
-                    let last = fields.len().saturating_sub(1);
-                    fields.insert(last, (EffectValue::Mix, row));
+                    let dry = fields.iter().position(|(value, _)| *value == EffectValue::Dry);
+                    fields.insert(dry.unwrap_or(fields.len()), (EffectValue::Dry, row));
                 }
                 let dynamics = self.dynamics_plot(at, effect, playing, cx);
                 let plot = dynamics.or_else(|| self.time_plot(at, effect, playing, cx));

@@ -276,17 +276,17 @@ fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
 
     // A dragged value is one step, and one that stays is none.
     let revision = session.editor.revision();
-    let mix = |to: f64| {
+    let wet = |to: f64| {
         let mut effects = made.clone();
-        assert!(effects[1].kind.set_value(EffectValue::Mix, to));
+        assert!(effects[1].kind.set_value(EffectValue::Wet, to));
         effects
     };
     session.edit_in_run(set(&made), 1, &mut Vec::new()).unwrap();
     assert_eq!(session.editor.revision(), revision);
     for to in [0.9, 0.7, 0.5] {
-        session.edit_in_run(set(&mix(to)), 1, &mut Vec::new()).unwrap();
+        session.edit_in_run(set(&wet(to)), 1, &mut Vec::new()).unwrap();
     }
-    assert_eq!(chain(&session), mix(0.5));
+    assert_eq!(chain(&session), wet(0.5));
     edit(&mut session, EditOp::Undo).unwrap();
     assert_eq!(chain(&session), made);
 

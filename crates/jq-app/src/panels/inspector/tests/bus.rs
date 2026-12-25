@@ -108,7 +108,7 @@ fn a_bus_is_named_and_gets_effects(cx: &mut TestAppContext) {
     let [Effect { kind: kind @ EffectKind::Reverb(_), .. }] = chains[0].as_slice() else {
         panic!("{chains:?}");
     };
-    assert_eq!(kind.value(EffectValue::Mix), Some(1.0));
+    assert_eq!(kind.value(EffectValue::Wet), Some(1.0));
 }
 
 /// While a point is pulled one edit is on its way at a time, and all of them are one undo step.

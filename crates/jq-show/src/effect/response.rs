@@ -75,15 +75,19 @@ impl EqBand {
 }
 
 impl Equalizer {
-    /// Gain in dB of all its bands at `freq` (Hz) at a sample rate of `rate`. Never below [`SILENCE_DB`].
+    /// Gain in dB at `freq` (Hz) at a sample rate of `rate`, of all its bands and the signal itself beside them, which
+    /// are shifted against each other. Never below [`SILENCE_DB`].
     pub fn response_db(&self, freq: f64, rate: f64) -> f64 {
-        to_db(self.bands.iter().map(|band| band.through(freq, rate)).fold([1.0, 0.0], after))
+        let [re, im] = self.bands.iter().map(|band| band.through(freq, rate)).fold([1.0, 0.0], after);
+        to_db([self.dry + self.wet * re, self.wet * im])
     }
 }
 
-/// How loud the signal without and with an effect are at a [`Delay::mix`], 0 … 1 each.
-pub fn dry_wet(mix: f64) -> (f64, f64) {
-    ((2.0 - 2.0 * mix).clamp(0.0, 1.0), (2.0 * mix).clamp(0.0, 1.0))
+/// How loud the signal itself at `input_db` and what an effect that only changes its level makes of it are together, in
+/// dB.
+fn together(input_db: f64, dry: f64, effect_db: f64, wet: f64) -> f64 {
+    let level = |db: f64| 10f64.powf(db / 20.0);
+    to_db([dry * level(input_db) + wet * level(effect_db), 0.0])
 }
 
 impl Compressor {
@@ -100,16 +104,17 @@ impl Compressor {
         above * (1.0 - 1.0 / self.ratio.max(1.0))
     }
 
-    /// How loud a level that stays at `input_db` comes out (dBFS).
+    /// How loud a level that stays at `input_db` comes out (dBFS), with the signal itself beside it.
     pub fn output_db(&self, input_db: f64) -> f64 {
-        input_db - self.reduction_db(input_db) + self.gain_db
+        let evened = input_db - self.reduction_db(input_db) + self.gain_db;
+        together(input_db, self.dry, evened, self.wet)
     }
 }
 
 impl Limiter {
-    /// How loud a level of `input_db` comes out (dBFS).
+    /// How loud a level of `input_db` comes out (dBFS), with the signal itself beside it.
     pub fn output_db(&self, input_db: f64) -> f64 {
-        input_db.min(self.ceiling_db)
+        together(input_db, self.dry, input_db.min(self.ceiling_db), self.wet)
     }
 }
 
@@ -137,8 +142,8 @@ fn round_at(tone: f64, freq: f64) -> f64 {
 impl Delay {
     /// Its echoes, the first one first; without end where there is feedback.
     pub fn echoes(&self) -> impl Iterator<Item = Echo> + use<> {
-        let Self { time, feedback, tone, ping_pong, mix } = *self;
-        let (wet, dulls) = (dry_wet(mix).1, round_at(tone, TREBLE));
+        let Self { time, feedback, tone, ping_pong, wet, .. } = *self;
+        let dulls = round_at(tone, TREBLE);
         (0i32..).take_while(move |&before| before == 0 || feedback > 0.0).map(move |before| {
             let level = wet * feedback.powi(before);
             let sides = match (ping_pong, before % 2) {

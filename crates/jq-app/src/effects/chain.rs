@@ -43,8 +43,8 @@ pub fn chain_text(chain: &[Effect]) -> String {
 pub fn summary(kind: &EffectKind) -> String {
     let values: &[EffectValue] = match kind {
         EffectKind::Eq(eq) => return t!("effects.bands", count = eq.bands.len()),
-        EffectKind::Delay(_) => &[EffectValue::Time, EffectValue::Mix],
-        EffectKind::Reverb(_) => &[EffectValue::Decay, EffectValue::Mix],
+        EffectKind::Delay(_) => &[EffectValue::Time, EffectValue::Wet],
+        EffectKind::Reverb(_) => &[EffectValue::Decay, EffectValue::Wet],
         EffectKind::Compressor(_) => &[EffectValue::Threshold, EffectValue::Ratio],
         EffectKind::Limiter(_) => &[EffectValue::Ceiling],
     };
@@ -71,6 +71,7 @@ pub fn preset_label(key: &str) -> String {
 /// About how long (s) the chain rings on after the last sound, until its echoes are 60 dB down.
 pub fn tail_secs(chain: &[Effect]) -> f64 {
     let tail = |effect: &Effect| match &effect.kind {
+        kind if kind.value(EffectValue::Wet) == Some(0.0) => 0.0,
         EffectKind::Delay(delay) if delay.feedback > 0.0 => {
             delay.time * (60.0 / (-20.0 * delay.feedback.log10())).max(1.0)
         }
@@ -84,10 +85,13 @@ pub fn tail_secs(chain: &[Effect]) -> f64 {
 /// Whether the chain can make what goes through it louder than it was.
 pub fn boosts(chain: &[Effect]) -> bool {
     let lifts = |band: &EqBand| !band.off && band.shape.has_gain() && band.gain_db > 0.0;
+    // (Beside the signal itself, which then comes on top.)
+    let doubled = |dry: f64, wet: f64| dry + wet > 1.0;
     chain.iter().filter(|effect| !effect.off).any(|effect| match &effect.kind {
-        EffectKind::Eq(eq) => eq.bands.iter().any(lifts),
-        EffectKind::Compressor(compressor) => compressor.gain_db > 0.0,
-        _ => false,
+        EffectKind::Eq(eq) => (eq.wet > 0.0 && eq.bands.iter().any(lifts)) || doubled(eq.dry, eq.wet),
+        EffectKind::Compressor(own) => (own.wet > 0.0 && own.gain_db > 0.0) || doubled(own.dry, own.wet),
+        EffectKind::Limiter(limiter) => doubled(limiter.dry, limiter.wet),
+        EffectKind::Delay(_) | EffectKind::Reverb(_) => false,
     })
 }
 
@@ -159,13 +163,16 @@ mod tests {
         chain[0].off = true;
         assert!(!boosts(&chain));
         assert!(boosts(&self::chain(&[EffectType::Compressor])));
+        assert!(!boosts(&chain[1..]));
+        chain[1].kind.set_value(EffectValue::Dry, 0.5);
+        assert!(boosts(&chain[1..]), "the signal beside the limited one");
     }
 
     #[test]
     fn a_new_band_goes_where_there_is_room() {
         let band = new_band(&Equalizer::default());
         assert_eq!((band.shape, band.freq, band.gain_db), (BandShape::Bell, 49.0, 0.0));
-        assert_eq!(new_band(&Equalizer { bands: Vec::new() }).freq, 632.0);
+        assert_eq!(new_band(&Equalizer { bands: Vec::new(), ..Equalizer::default() }).freq, 632.0);
     }
 
     #[test]

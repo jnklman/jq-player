@@ -392,7 +392,7 @@ impl Kind {
                 V::BandGain { .. } | V::Threshold | V::Knee | V::Gain | V::Ceiling => Self::Decibels,
                 V::BandFreq { .. } | V::Tone => Self::Frequency,
                 V::BandQ { .. } | V::Ratio => Self::Factor,
-                V::Mix | V::Feedback => Self::Percent,
+                V::Feedback | V::Dry | V::Wet => Self::Percent,
                 V::Time | V::Decay | V::PreDelay | V::Attack | V::Release => Self::Time,
             },
         }

@@ -179,8 +179,15 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
     let to = match dice.roll(3) {
         0 => EffectTo::On(dice.pick(&[None, Some(true), Some(false)])),
         _ => {
-            let value =
-                dice.pick(&[EffectValue::Mix, EffectValue::Time, EffectValue::Decay, EffectValue::Gain]);
+            let value = dice.pick(&[
+                EffectValue::Dry,
+                EffectValue::Wet,
+                EffectValue::Time,
+                EffectValue::Decay,
+                EffectValue::Gain,
+                EffectValue::Knee,
+                EffectValue::BandFreq { band: 1 },
+            ]);
             EffectTo::Value { value, to: dice.value(value), relative: dice.roll(3) == 0 }
         }
     };

@@ -6,11 +6,11 @@ use super::*;
 /// Takes the constant files away, at once and without a tail.
 fn cut() -> Effect {
     let band = EqBand { shape: BandShape::LowCut, freq: 200.0, ..EqBand::default() };
-    Effect::new(EffectKind::Eq(Equalizer { bands: vec![band] }))
+    Effect::new(EffectKind::Eq(Equalizer { bands: vec![band], ..Equalizer::default() }))
 }
 
 fn echoes() -> Effect {
-    Effect::new(EffectKind::Delay(Delay { time: 0.1, feedback: 0.8, mix: 0.5, ..Delay::default() }))
+    Effect::new(EffectKind::Delay(Delay { time: 0.1, feedback: 0.8, wet: 1.0, ..Delay::default() }))
 }
 
 /// Cue 1 on the main bus and the foyer, which has `effects`.

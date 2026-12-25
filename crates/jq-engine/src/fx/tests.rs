@@ -14,23 +14,23 @@ fn effect(id: u64, settings: EffectSettings) -> EffectParams {
 }
 
 fn eq(bands: &[Band]) -> EffectSettings {
-    EffectSettings::Eq(std::array::from_fn(|i| bands.get(i).copied()))
+    EffectKind::Eq(std::array::from_fn(|i| bands.get(i).copied())).into()
 }
 
 fn band(shape: BandShape, freq: f32, gain_db: f32, q: f32) -> Band {
     Band { shape, freq, gain_db, q }
 }
 
-fn delay(time: f32, feedback: f32, ping_pong: bool, mix: f32) -> EffectSettings {
-    EffectSettings::Delay { time, feedback, tone: 20_000.0, ping_pong, mix }
+fn delay(time: f32, feedback: f32, ping_pong: bool, (dry, wet): (f32, f32)) -> EffectSettings {
+    EffectKind::Delay { time, feedback, tone: 20_000.0, ping_pong }.mixed(dry, wet)
 }
 
-fn reverb(decay: f32, pre_delay: f32, tone: f32, mix: f32) -> EffectSettings {
-    EffectSettings::Reverb { decay, pre_delay, tone, mix }
+fn reverb(decay: f32, pre_delay: f32, tone: f32, (dry, wet): (f32, f32)) -> EffectSettings {
+    EffectKind::Reverb { decay, pre_delay, tone }.mixed(dry, wet)
 }
 
 fn compressor(threshold_db: f32, ratio: f32, gain_db: f32) -> EffectSettings {
-    EffectSettings::Compressor { threshold_db, ratio, knee_db: 6.0, attack: 0.001, release: 0.05, gain_db }
+    EffectKind::Compressor { threshold_db, ratio, knee_db: 6.0, attack: 0.001, release: 0.05, gain_db }.into()
 }
 
 fn chain(rate: u32, settings: &[EffectSettings]) -> Chain {
@@ -153,16 +153,41 @@ fn what_is_off_or_flat_changes_no_bit() {
     assert_eq!(through(&mut chain(HZ, &[flat, eq(&[])]), input.clone()), input);
     let all = [
         eq(&[band(Bell, 700.0, 9.0, 1.0)]),
-        delay(0.02, 0.5, true, 0.5),
-        reverb(2.0, 0.0, 9000.0, 0.5),
+        delay(0.02, 0.5, true, (1.0, 1.0)),
+        reverb(2.0, 0.0, 9000.0, (1.0, 1.0)),
         compressor(-30.0, 8.0, 6.0),
-        EffectSettings::Limiter { ceiling_db: -12.0, release: 0.1 },
+        EffectKind::Limiter { ceiling_db: -12.0, release: 0.1 }.into(),
     ];
     let off: Vec<_> =
         all.iter().enumerate().map(|(i, &s)| EffectParams { on: false, ..effect(i as u64, s) }).collect();
     let mut chain = Chain::new(off, HZ);
     assert_eq!(through(&mut chain, input.clone()), input);
     assert!(!chain.rings());
+}
+
+/// Of every kind: without the signal itself it is the effect alone, bit for bit, and else the sum of both.
+#[test]
+fn the_signal_and_the_effect_have_levels_of_their_own() {
+    let input = noise(5000);
+    for own in [
+        eq(&[band(BandShape::LowCut(3), 700.0, 0.0, 1.0)]),
+        delay(0.02, 0.5, true, (0.0, 1.0)),
+        reverb(2.0, 0.0, 9000.0, (0.0, 1.0)),
+        compressor(-30.0, 8.0, 6.0),
+        EffectKind::Limiter { ceiling_db: -12.0, release: 0.1 }.into(),
+    ] {
+        let heard = |dry, wet| through(&mut chain(HZ, &[own.kind.mixed(dry, wet)]), input.clone());
+        assert_eq!(own, own.kind.into());
+        let effect = heard(0.0, 1.0);
+        assert!(effect != input);
+        assert_eq!(heard(1.0, 0.0), input);
+        for (dry, wet) in [(1.0, 1.0), (0.3, 0.6), (0.0, 0.5), (0.0, 0.0)] {
+            for ((got, input), effect) in heard(dry, wet).iter().zip(&input).zip(&effect) {
+                let want = [0, 1].map(|side| input[side] * dry + effect[side] * wet);
+                assert_eq!(*got, want, "{own:?} {dry} {wet}");
+            }
+        }
+    }
 }
 
 /// The frames that are not silent, with their left and right.
@@ -181,21 +206,20 @@ fn echoes_come_at_their_frame() {
         input[0] = [1.0, 0.0];
         input
     };
-    let straight = echoes(delay(0.1, 0.5, false, 0.5), left());
+    let straight = echoes(delay(0.1, 0.5, false, (1.0, 1.0)), left());
     assert_eq!(straight, [(0, 1.0, 0.0), (100, 1.0, 0.0), (200, 0.5, 0.0), (300, 0.25, 0.0)]);
-    let wet = echoes(delay(0.1, 0.0, false, 1.0), left());
+    let wet = echoes(delay(0.1, 0.0, false, (0.0, 1.0)), left());
     assert_eq!(wet, [(100, 1.0, 0.0)]);
-    let some = echoes(delay(0.1, 0.0, false, 0.25), left());
+    let some = echoes(delay(0.1, 0.0, false, (1.0, 0.5)), left());
     assert_eq!(some, [(0, 1.0, 0.0), (100, 0.5, 0.0)]);
     // The middle of the signal begins on the left.
-    let crossing = echoes(delay(0.1, 0.5, true, 1.0), impulse(400));
+    let crossing = echoes(delay(0.1, 0.5, true, (0.0, 1.0)), impulse(400));
     assert_eq!(crossing, [(100, 1.0, 0.0), (200, 0.0, 0.5), (300, 0.25, 0.0)]);
 }
 
 #[test]
 fn echoes_lose_their_treble_above_the_tone() {
-    let settings =
-        EffectSettings::Delay { time: 0.1, feedback: 0.9, tone: 1000.0, ping_pong: false, mix: 1.0 };
+    let settings = EffectKind::Delay { time: 0.1, feedback: 0.9, tone: 1000.0, ping_pong: false }.into();
     let input: Vec<Frame> = (0..HZ as usize / 2)
         .map(
             |i| if i < 2400 { [(TAU * 6000.0 * i as f64 / f64::from(HZ)).sin() as f32; 2] } else { [0.0; 2] },
@@ -211,7 +235,7 @@ fn echoes_lose_their_treble_above_the_tone() {
 /// Time to −60 dB of what a reverb leaves below 1 kHz of an impulse, from its fall between 20 % and 60 % of `decay`.
 fn decay_time(rate: u32, decay: f32) -> f64 {
     let cut = eq(&[band(BandShape::HighCut(2), 1000.0, 0.0, 0.7)]);
-    let mut chain = chain(rate, &[reverb(decay, 0.0, 20_000.0, 1.0), cut]);
+    let mut chain = chain(rate, &[reverb(decay, 0.0, 20_000.0, (0.0, 1.0)), cut]);
     let heard = through(&mut chain, impulse((decay * rate as f32 * 0.8) as usize));
     let window = (decay * 0.1 * rate as f32) as usize;
     let at = |share: f32| db(rms(&heard[(share * decay * rate as f32) as usize..][..window]));
@@ -236,7 +260,7 @@ fn a_reverb_is_about_as_loud_as_what_it_hears() {
     let cut = eq(&[band(BandShape::HighCut(2), 1000.0, 0.0, 0.7)]);
     for decay in [0.2, 0.5, 2.0, 8.0] {
         let input = through(&mut chain(HZ, &[cut]), noise((HZ as f32 * (decay * 1.5 + 0.5)) as usize));
-        let heard = through(&mut chain(HZ, &[reverb(decay, 0.0, 20_000.0, 1.0)]), input.clone());
+        let heard = through(&mut chain(HZ, &[reverb(decay, 0.0, 20_000.0, (0.0, 1.0))]), input.clone());
         let last = heard.len() - HZ as usize / 2;
         let level = db(rms(&heard[last..]) / rms(&input[last..]));
         assert!(level.abs() < 2.0, "{decay} s: {level} dB");
@@ -246,8 +270,10 @@ fn a_reverb_is_about_as_loud_as_what_it_hears() {
 #[test]
 fn a_reverb_waits_for_its_pre_delay() {
     let first = |pre_delay| {
-        let heard =
-            through(&mut chain(HZ, &[reverb(1.0, pre_delay, 20_000.0, 1.0)]), impulse(HZ as usize / 2));
+        let heard = through(
+            &mut chain(HZ, &[reverb(1.0, pre_delay, 20_000.0, (0.0, 1.0))]),
+            impulse(HZ as usize / 2),
+        );
         heard.iter().position(|frame| frame[0] != 0.0).unwrap()
     };
     assert_eq!(first(0.1) - first(0.0), 4800);
@@ -258,11 +284,11 @@ fn nothing_grows_without_end_at_the_limits() {
     let wild = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, 1e9];
     for rate in [44_100, 48_000, 96_000, 192_000] {
         let mut all = vec![
-            reverb(12.0, 0.2, 20_000.0, 1.0),
-            reverb(12.0, 0.0, 20.0, 1.0),
-            reverb(0.2, 0.2, 20.0, 0.5),
-            delay(0.01, 0.95, true, 1.0),
-            delay(4.0, 0.95, false, 1.0),
+            reverb(12.0, 0.2, 20_000.0, (0.0, 1.0)),
+            reverb(12.0, 0.0, 20.0, (0.0, 1.0)),
+            reverb(0.2, 0.2, 20.0, (1.0, 1.0)),
+            delay(0.01, 0.95, true, (0.0, 1.0)),
+            delay(4.0, 0.95, false, (0.0, 1.0)),
         ];
         for shape in
             [1, 2, 8, 0, u32::MAX].into_iter().flat_map(|n| [BandShape::LowCut(n), BandShape::HighCut(n)])
@@ -277,17 +303,20 @@ fn nothing_grows_without_end_at_the_limits() {
             }
         }
         all.extend(wild.map(|x| eq(&[band(BandShape::Bell, x, x, x)])));
-        all.extend(wild.map(|x| delay(x, x, true, x)));
-        all.extend(wild.map(|x| reverb(x, x, x, x)));
-        all.extend(wild.map(|x| EffectSettings::Compressor {
-            threshold_db: x,
-            ratio: x,
-            knee_db: x,
-            attack: x,
-            release: x,
-            gain_db: x,
+        all.extend(wild.map(|x| delay(x, x, true, (x, x))));
+        all.extend(wild.map(|x| reverb(x, x, x, (x, x))));
+        all.extend(wild.map(|x| {
+            let compressor = EffectKind::Compressor {
+                threshold_db: x,
+                ratio: x,
+                knee_db: x,
+                attack: x,
+                release: x,
+                gain_db: x,
+            };
+            compressor.mixed(x, x)
         }));
-        all.extend(wild.map(|x| EffectSettings::Limiter { ceiling_db: x, release: x }));
+        all.extend(wild.map(|x| EffectKind::Limiter { ceiling_db: x, release: x }.mixed(x, x)));
         for settings in all {
             let heard = through(&mut chain(rate, &[settings]), noise(rate as usize / 4));
             let peak = loudest(&heard);
@@ -298,7 +327,7 @@ fn nothing_grows_without_end_at_the_limits() {
 
 #[test]
 fn what_a_limiter_takes_away_is_a_number_whatever_comes_in() {
-    let mut chain = chain(HZ, &[EffectSettings::Limiter { ceiling_db: -24.0, release: 1.0 }]);
+    let mut chain = chain(HZ, &[EffectKind::Limiter { ceiling_db: -24.0, release: 1.0 }.into()]);
     through(&mut chain, vec![[1e12; 2]; 64]);
     let reductions: Vec<_> = chain.take_reductions().map(|(_, db)| db).collect();
     assert!(matches!(reductions[..], [db] if (100.0..=120.0).contains(&db)), "{reductions:?}");
@@ -311,7 +340,7 @@ fn a_delay_goes_on_from_memory_to_memory() {
     let rate = 1000.0;
     let values = |time| {
         let tone = 20_000.0;
-        EffectSettings::Delay { time, feedback: 0.7, tone, ping_pong: false, mix: 0.5 }.values()
+        EffectKind::Delay { time, feedback: 0.7, tone, ping_pong: false }.mixed(1.0, 1.0).values()
     };
     let make = |memory: f32| {
         let mut delay = Delay::new(rate, memory);
@@ -356,7 +385,7 @@ fn a_delay_goes_on_from_memory_to_memory() {
 
 #[test]
 fn a_number_that_is_none_leaves_no_trace() {
-    let mut chain = chain(HZ, &[reverb(5.0, 0.0, 9000.0, 1.0)]);
+    let mut chain = chain(HZ, &[reverb(5.0, 0.0, 9000.0, (0.0, 1.0))]);
     let mut input = noise(1024);
     input[300] = [f32::NAN; 2];
     let heard = through(&mut chain, input);
@@ -368,7 +397,7 @@ fn a_number_that_is_none_leaves_no_trace() {
 #[test]
 fn a_limiter_never_lets_anything_above_its_ceiling() {
     for ceiling_db in [-24.0, -6.0, 0.0] {
-        let settings = EffectSettings::Limiter { ceiling_db, release: 0.005 };
+        let settings = EffectKind::Limiter { ceiling_db, release: 0.005 }.into();
         let ceiling = crate::db_to_gain(ceiling_db);
         let input: Vec<Frame> = noise(20_000)
             .iter()
@@ -397,7 +426,7 @@ fn a_compressor_follows_its_curve() {
     }
     let bent = |knee_db| {
         let (threshold_db, ratio, attack, release, gain_db) = (-20.0, 4.0, 0.001, 0.05, 0.0);
-        EffectSettings::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db }
+        EffectKind::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db }.into()
     };
     for (knee_db, input, want) in [
         (0.0, -20.1, -20.1),
@@ -417,14 +446,15 @@ fn a_compressor_follows_its_curve() {
 /// Attack and release are the times to 63 % of the way.
 #[test]
 fn a_compressor_takes_its_time() {
-    let settings = EffectSettings::Compressor {
+    let settings = EffectKind::Compressor {
         threshold_db: -20.0,
         ratio: 20.0,
         knee_db: 6.0,
         attack: 0.01,
         release: 0.1,
         gain_db: 0.0,
-    };
+    }
+    .into();
     let input: Vec<Frame> = (0..24_000).map(|i| if i < 12_000 { [1.0; 2] } else { [0.01; 2] }).collect();
     let heard = through(&mut chain(HZ, &[settings]), input);
     let down = |at: usize, input: f64| -db(f64::from(heard[at][0]) / input);
@@ -434,7 +464,7 @@ fn a_compressor_takes_its_time() {
 
 #[test]
 fn a_chain_rings_until_its_tail_is_quiet() {
-    let mut chain = chain(1000, &[delay(0.1, 0.5, false, 0.5)]);
+    let mut chain = chain(1000, &[delay(0.1, 0.5, false, (1.0, 1.0))]);
     chain.run(&mut [[1.0; 2]; 10]);
     assert!(chain.rings());
     let mut frames = 0;
@@ -449,10 +479,10 @@ fn a_chain_rings_until_its_tail_is_quiet() {
 /// A longer time set while it rings: what is still to come is waited for.
 #[test]
 fn a_chain_rings_on_when_its_way_gets_longer() {
-    let mut chain = chain(1000, &[delay(0.1, 0.0, false, 0.5)]);
+    let mut chain = chain(1000, &[delay(0.1, 0.0, false, (1.0, 1.0))]);
     chain.run(&mut [[1.0; 2]; 50]);
     chain.run(&mut [[0.0; 2]; 40]);
-    let params = effect(0, delay(0.4, 0.0, false, 0.5));
+    let params = effect(0, delay(0.4, 0.0, false, (1.0, 1.0)));
     let parts = EffectParts::ALL;
     chain.change(
         params.id,
@@ -468,11 +498,11 @@ fn a_chain_rings_on_when_its_way_gets_longer() {
 fn each_part_stands_for_one_value() {
     let full = Band { shape: BandShape::Bell, freq: 100.0, gain_db: 1.0, q: 2.0 };
     let kinds = [
-        (EffectSettings::Eq([Some(full); MAX_BANDS]), 24),
-        (delay(0.3, 0.2, true, 0.4), 4),
-        (reverb(2.0, 0.05, 3000.0, 0.4), 4),
-        (compressor(-20.0, 3.0, 2.0), 6),
-        (EffectSettings::Limiter { ceiling_db: -3.0, release: 0.1 }, 2),
+        (EffectKind::Eq([Some(full); MAX_BANDS]).into(), 26),
+        (delay(0.3, 0.2, true, (1.0, 0.8)), 5),
+        (reverb(2.0, 0.05, 3000.0, (1.0, 0.8)), 5),
+        (compressor(-20.0, 3.0, 2.0), 8),
+        (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 4),
     ];
     for (settings, count) in kinds {
         let mut every = EffectParts::ALL;

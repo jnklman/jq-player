@@ -3,8 +3,8 @@
 use std::sync::Mutex;
 
 use jq_engine::{
-    AudioBuffer, Band, BandShape, Controller, EffectId, EffectParams, EffectSettings, EffectTarget,
-    EngineConfig, Mixer, VoiceParams, engine,
+    AudioBuffer, Band, BandShape, Controller, EffectId, EffectKind, EffectParams, EffectSettings,
+    EffectTarget, EngineConfig, Mixer, VoiceParams, engine,
 };
 use jq_show::{CueId, EqBand, Equalizer};
 
@@ -90,7 +90,7 @@ fn noise(rate: u32, secs: f64) -> Vec<f32> {
     })
 }
 
-const FLAT: EffectSettings = EffectSettings::Eq([None; jq_engine::MAX_BANDS]);
+const FLAT: EffectSettings = EffectKind::Eq([None; jq_engine::MAX_BANDS]).mixed(0.0, 1.0);
 
 fn spectrum(shown: Option<Shown>) -> Arc<Spectrum> {
     let Some(Shown::Spectrum(spectrum)) = shown else { panic!("{shown:?}") };
@@ -139,7 +139,7 @@ fn the_gap_is_what_the_equalizer_does() {
         (BandShape::HighShelf, 6000.0, 6.0, 0.7),
     ];
     let mut settings = [None; jq_engine::MAX_BANDS];
-    let mut eq = Equalizer { bands: Vec::new() };
+    let mut eq = Equalizer { bands: Vec::new(), ..Equalizer::default() };
     for (to, (shape, freq, gain_db, q)) in settings.iter_mut().zip(bands) {
         *to = Some(Band { shape, freq, gain_db, q });
         let shape = match shape {
@@ -151,7 +151,7 @@ fn the_gap_is_what_the_equalizer_does() {
         eq.bands.push(EqBand { shape, freq, gain_db, q, ..EqBand::default() });
     }
     for rate in [44_100, 48_000, 96_000] {
-        let mut rig = Rig::new(rate, noise(rate, 4.0), EffectSettings::Eq(settings), EffectType::Eq);
+        let mut rig = Rig::new(rate, noise(rate, 4.0), EffectKind::Eq(settings).into(), EffectType::Eq);
         rig.run(30);
         let mut gaps = [0.0; POINTS];
         for _ in 0..60 {
@@ -229,7 +229,7 @@ fn long_callbacks_do_not_make_it_flicker() {
 }
 
 fn compressor() -> EffectSettings {
-    EffectSettings::Compressor {
+    EffectKind::Compressor {
         threshold_db: -20.0,
         ratio: 4.0,
         knee_db: 6.0,
@@ -237,6 +237,7 @@ fn compressor() -> EffectSettings {
         release: 0.05,
         gain_db: 6.0,
     }
+    .into()
 }
 
 #[test]
@@ -271,7 +272,7 @@ fn a_compressor_shows_its_levels_and_what_it_did() {
 
 #[test]
 fn an_echo_shows_how_loud_it_comes_out() {
-    let delay = EffectSettings::Delay { time: 0.5, feedback: 0.0, tone: 20_000.0, ping_pong: true, mix: 1.0 };
+    let delay = EffectKind::Delay { time: 0.5, feedback: 0.0, tone: 20_000.0, ping_pong: true }.into();
     let mut samples = vec![0.0; 48_000 * 8];
     samples[..200].fill(0.5);
     let mut rig = Rig::new(48_000, samples, delay, EffectType::Delay);
@@ -361,7 +362,7 @@ fn the_thread_works_while_something_is_watched() {
 #[test]
 #[ignore = "a measurement"]
 fn displays_cost() {
-    let limiter = EffectSettings::Limiter { ceiling_db: -6.0, release: 0.1 };
+    let limiter = EffectKind::Limiter { ceiling_db: -6.0, release: 0.1 }.into();
     for rate in [48_000, 96_000, 192_000] {
         for (kind, settings) in [(EffectType::Eq, FLAT), (EffectType::Limiter, limiter)] {
             let mut rig = Rig::new(rate, noise(rate, 11.0), settings, kind);

@@ -1,7 +1,8 @@
 //! The effect cue: the effects of its targets, what it fades of them, and what no target has.
 
 use jq_show::{
-    ControlKind, Effect, EffectCue, EffectFade, EffectRef, EffectType, EffectValue, Targets, ValueFade,
+    ControlKind, Effect, EffectCue, EffectFade, EffectKind, EffectRef, EffectType, EffectValue, Targets,
+    ValueFade,
 };
 
 use super::effects::{applied, effect, press, with_effects};
@@ -39,19 +40,19 @@ fn fades(rig: &Rig, cx: &mut TestAppContext) -> Vec<EffectFade> {
 #[gpui_kit::test]
 fn a_value_is_faded_from_where_the_target_has_it(cx: &mut TestAppContext) {
     let rig = on_target(&[effect(EffectType::Reverb)], Vec::new(), cx);
-    let mix = t!("effect_fades.fade", value = t!("effects.value.mix"));
-    press(&rig, &mix, cx);
-    let saved = effect(EffectType::Reverb).kind.value(EffectValue::Mix).unwrap();
-    let to = |to| vec![ValueFade { value: EffectValue::Mix, to }];
+    let wet = t!("effect_fades.fade", value = t!("effects.value.wet"));
+    press(&rig, &wet, cx);
+    let saved = effect(EffectType::Reverb).kind.value(EffectValue::Wet).unwrap();
+    let to = |to| vec![ValueFade { value: EffectValue::Wet, to }];
     assert_eq!(fades(&rig, cx), [EffectFade { effect: REVERB, on: None, values: to(saved) }]);
     // It can be typed, and the effect be switched as well.
     in_window(&rig, cx, |window, _| {
         use gpui_kit::test::TestQueryExt;
-        assert!(!window.find_all_by_label(&t!("effects.value.mix")).is_empty());
+        assert!(!window.find_all_by_label(&t!("effects.value.wet")).is_empty());
     });
     press(&rig, &t!("effects.is_off"), cx);
     assert_eq!(fades(&rig, cx), [EffectFade { effect: REVERB, on: Some(false), values: to(saved) }]);
-    press(&rig, &mix, cx);
+    press(&rig, &wet, cx);
     press(&rig, &t!("effect.unchanged"), cx);
     let last = applied(&rig, cx).pop().unwrap();
     assert!(matches!(&last[0].kind, CueKind::Effect(control) if control.fades.is_empty()));
@@ -66,7 +67,11 @@ fn what_no_target_has_can_only_be_removed(cx: &mut TestAppContext) {
         values: vec![ValueFade { value: EffectValue::BandFreq { band: 7 }, to: 300.0 }],
         ..EffectFade::new(eq)
     };
-    let rig = on_target(&[effect(EffectType::Eq)], vec![gone.clone(), band], cx);
+    let mut own = effect(EffectType::Eq);
+    if let EffectKind::Eq(eq) = &mut own.kind {
+        eq.bands.truncate(1);
+    }
+    let rig = on_target(&[own], vec![gone.clone(), band], cx);
     press(&rig, &t!("effects.band_remove", number = 7), cx);
     assert_eq!(fades(&rig, cx), [gone]);
     press(&rig, &t!("effects.remove", effect = t!("fx.reverb")), cx);
@@ -96,7 +101,7 @@ fn show_mode_locks_the_fades(cx: &mut TestAppContext) {
         store.show = Some(ShowModel::new(view));
         cx.notify();
     });
-    press(&rig, &t!("effect_fades.fade", value = t!("effects.value.mix")), cx);
+    press(&rig, &t!("effect_fades.fade", value = t!("effects.value.wet")), cx);
     press(&rig, &t!("effects.is_off"), cx);
     assert!(rig.sent(cx).is_empty());
 }

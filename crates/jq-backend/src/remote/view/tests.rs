@@ -45,7 +45,7 @@ fn cues() -> Vec<jq_show::Cue> {
         { "type": "position", "targets": "all", "to": { "kind": "mark", "index": 1 } },
         { "type": "exit_loop", "targets": "all" },
         { "type": "effect", "targets": { "bus_effects": "main" }, "duration": 1.0, "fades": [
-            { "kind": "reverb", "number": 2, "on": true, "values": [{ "value": "mix", "to": 0.5 }] },
+            { "kind": "reverb", "number": 2, "on": true, "values": [{ "value": "wet", "to": 0.5 }] },
             { "kind": "eq" }] },
         { "type": "reset", "targets": "all", "duration": 1.0 },
         { "type": "stopwatch", "stopwatch": "w", "action": "start" },

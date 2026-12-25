@@ -9,25 +9,25 @@ pub(super) fn effect(id: u64, settings: EffectSettings) -> EffectParams {
 
 /// Echoes after `time` seconds, each half as loud, with the signal itself.
 pub(super) fn echo(time: f32) -> EffectSettings {
-    EffectSettings::Delay { time, feedback: 0.5, tone: 20_000.0, ping_pong: false, mix: 0.5 }
+    EffectKind::Delay { time, feedback: 0.5, tone: 20_000.0, ping_pong: false }.mixed(1.0, 1.0)
 }
 
 pub(super) fn bell(freq: f32, gain_db: f32) -> EffectSettings {
     let mut bands = [None; MAX_BANDS];
     bands[0] = Some(Band { shape: BandShape::Bell, freq, gain_db, q: 1.0 });
-    EffectSettings::Eq(bands)
+    EffectKind::Eq(bands).into()
 }
 
 pub(super) fn reverb(decay: f32) -> EffectSettings {
-    EffectSettings::Reverb { decay, pre_delay: 0.01, tone: 8000.0, mix: 0.5 }
+    EffectKind::Reverb { decay, pre_delay: 0.01, tone: 8000.0 }.mixed(1.0, 1.0)
 }
 
 pub(super) fn limiter(ceiling_db: f32) -> EffectSettings {
-    EffectSettings::Limiter { ceiling_db, release: 0.05 }
+    EffectKind::Limiter { ceiling_db, release: 0.05 }.into()
 }
 
 pub(super) fn compressor(threshold_db: f32) -> EffectSettings {
-    EffectSettings::Compressor {
+    EffectKind::Compressor {
         threshold_db,
         ratio: 4.0,
         knee_db: 6.0,
@@ -35,6 +35,7 @@ pub(super) fn compressor(threshold_db: f32) -> EffectSettings {
         release: 0.05,
         gain_db: 6.0,
     }
+    .into()
 }
 
 /// Effects that are there but change nothing.
@@ -331,7 +332,7 @@ fn a_varispeed_or_stretched_voice_keeps_its_echo_times_and_gives_its_stretcher_b
         (p.rate, p.pitch) = (2.0, pitch);
         p.effects = vec![effect(
             1,
-            EffectSettings::Delay { time: 0.3, feedback: 0.0, tone: 20_000.0, ping_pong: false, mix: 0.5 },
+            EffectKind::Delay { time: 0.3, feedback: 0.0, tone: 20_000.0, ping_pong: false }.mixed(1.0, 1.0),
         )];
         ctl.play(p).unwrap();
         let (mut heard, mut ended_at) = (Vec::new(), 0);
@@ -451,14 +452,16 @@ pub(super) fn steepest(heard: &[f32]) -> f32 {
 /// after it.
 #[test]
 fn no_change_clicks() {
-    let delay =
-        |time, ping_pong, mix| EffectSettings::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong, mix };
+    let delay = |time, ping_pong, (dry, wet)| {
+        EffectKind::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong }.mixed(dry, wet)
+    };
     let shape = |shape, freq, gain_db| {
         let mut bands = [None; MAX_BANDS];
         bands[2] = Some(Band { shape, freq, gain_db, q: 0.7 });
-        EffectSettings::Eq(bands)
+        EffectKind::Eq(bands).into()
     };
     let off = |id, settings| EffectParams { on: false, ..effect(id, settings) };
+    let beside = |threshold_db| EffectSettings { dry: 1.0, wet: 0.5, ..compressor(threshold_db) };
     let knee = |knee_db| {
         let mut settings = compressor(-14.0);
         settings.set(EffectPart::Knee, knee_db);
@@ -480,19 +483,36 @@ fn no_change_clicks() {
         ),
         ("notch", vec![effect(1, bell(300.0, 6.0))], vec![effect(1, shape(BandShape::Notch, 300.0, 0.0))]),
         ("cut", vec![effect(1, shape(BandShape::HighCut(2), 100.0, 0.0))], vec![effect(1, bell(300.0, 0.0))]),
-        ("delay time", vec![effect(1, delay(0.1, false, 0.5))], vec![effect(1, delay(0.013, false, 0.5))]),
-        ("longer delay", vec![effect(1, delay(0.1, false, 0.5))], vec![effect(1, delay(0.7, false, 0.5))]),
-        ("ping-pong", vec![effect(1, delay(0.1, false, 0.5))], vec![effect(1, delay(0.1, true, 0.5))]),
-        ("mix", vec![effect(1, delay(0.1, false, 0.0))], vec![effect(1, delay(0.1, false, 1.0))]),
+        (
+            "delay time",
+            vec![effect(1, delay(0.1, false, (1.0, 1.0)))],
+            vec![effect(1, delay(0.013, false, (1.0, 1.0)))],
+        ),
+        (
+            "longer delay",
+            vec![effect(1, delay(0.1, false, (1.0, 1.0)))],
+            vec![effect(1, delay(0.7, false, (1.0, 1.0)))],
+        ),
+        (
+            "ping-pong",
+            vec![effect(1, delay(0.1, false, (1.0, 1.0)))],
+            vec![effect(1, delay(0.1, true, (1.0, 1.0)))],
+        ),
+        (
+            "mix",
+            vec![effect(1, delay(0.1, false, (1.0, 0.0)))],
+            vec![effect(1, delay(0.1, false, (0.0, 1.0)))],
+        ),
         ("reverb", vec![effect(1, reverb(0.3))], vec![effect(1, reverb(6.0))]),
         ("reverb on", vec![off(1, reverb(2.0))], vec![effect(1, reverb(2.0))]),
         ("reverb off", vec![effect(1, reverb(2.0))], vec![off(1, reverb(2.0))]),
         ("compressor", vec![effect(1, compressor(0.0))], vec![effect(1, compressor(-40.0))]),
         ("knee", vec![effect(1, knee(24.0))], vec![effect(1, knee(0.0))]),
+        ("dry beside a compressor", vec![effect(1, compressor(-30.0))], vec![effect(1, beside(-30.0))]),
         ("compressor off", vec![effect(1, compressor(-30.0))], vec![off(1, compressor(-30.0))]),
         ("limiter on", vec![off(1, limiter(-20.0))], vec![effect(1, limiter(-20.0))]),
         ("added", vec![], vec![effect(1, bell(300.0, 12.0)), effect(2, reverb(2.0))]),
-        ("taken out", vec![effect(1, bell(300.0, 12.0)), effect(2, delay(0.1, true, 0.5))], vec![]),
+        ("taken out", vec![effect(1, bell(300.0, 12.0)), effect(2, delay(0.1, true, (1.0, 1.0)))], vec![]),
         (
             "added in front",
             vec![effect(1, reverb(2.0))],
@@ -503,10 +523,18 @@ fn no_change_clicks() {
             vec![effect(1, bell(300.0, 12.0)), effect(2, compressor(-30.0)), effect(3, reverb(1.0))],
             vec![effect(3, reverb(1.0)), effect(2, compressor(-30.0)), effect(1, bell(300.0, 12.0))],
         ),
-        ("delay added", vec![], vec![effect(1, delay(0.05, false, 0.5))]),
-        ("delay on", vec![off(1, delay(0.05, false, 0.5))], vec![effect(1, delay(0.05, false, 0.5))]),
-        ("more memory", vec![effect(1, delay(0.4, false, 0.5))], vec![effect(1, delay(0.6, false, 0.5))]),
-        ("another kind", vec![effect(1, bell(300.0, 12.0))], vec![effect(1, delay(0.05, false, 0.5))]),
+        ("delay added", vec![], vec![effect(1, delay(0.05, false, (1.0, 1.0)))]),
+        (
+            "delay on",
+            vec![off(1, delay(0.05, false, (1.0, 1.0)))],
+            vec![effect(1, delay(0.05, false, (1.0, 1.0)))],
+        ),
+        (
+            "more memory",
+            vec![effect(1, delay(0.4, false, (1.0, 1.0)))],
+            vec![effect(1, delay(0.6, false, (1.0, 1.0)))],
+        ),
+        ("another kind", vec![effect(1, bell(300.0, 12.0))], vec![effect(1, delay(0.05, false, (1.0, 1.0)))]),
     ];
     for (name, before, after) in changes {
         for on_bus in [false, true] {
@@ -705,7 +733,7 @@ fn a_bus_forgets_what_has_rung_out() {
     let (mut ctl, mut mix) = setup(2);
     ctl.set_matrix(pairs(1));
     let short = |time| {
-        [effect(1, EffectSettings::Delay { time, feedback: 0.0, tone: 20_000.0, ping_pong: false, mix: 1.0 })]
+        [effect(1, EffectKind::Delay { time, feedback: 0.0, tone: 20_000.0, ping_pong: false }.into())]
     };
     ctl.set_effects(EffectTarget::Bus(0), &short(0.05)).unwrap();
     ctl.play(clicks(10, &[(5, 1.0)], Sends::to(0, 1.0))).unwrap();

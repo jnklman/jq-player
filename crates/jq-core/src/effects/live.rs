@@ -44,7 +44,6 @@ impl Part {
                 V::Decay => P::Decay,
                 V::PreDelay => P::PreDelay,
                 V::Tone => P::Tone,
-                V::Mix => P::Mix,
                 V::Threshold => P::Threshold,
                 V::Ratio => P::Ratio,
                 V::Knee => P::Knee,
@@ -52,6 +51,8 @@ impl Part {
                 V::Release => P::Release,
                 V::Gain => P::Gain,
                 V::Ceiling => P::Ceiling,
+                V::Dry => P::Dry,
+                V::Wet => P::Wet,
             },
         }
     }

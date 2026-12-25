@@ -30,7 +30,7 @@ impl ValueField {
             Time | PreDelay | Release => (1000.0, Some("ms"), 1.0),
             Attack => (1000.0, Some("ms"), 0.1),
             Decay => (1.0, Some("s"), 0.1),
-            Feedback | Mix => (100.0, Some("%"), 1.0),
+            Feedback | Dry | Wet => (100.0, Some("%"), 1.0),
         };
         Self { value, scale, unit, step }
     }
@@ -111,7 +111,7 @@ impl ValueField {
             Attack if shown < 10.0 => format!("{} ms", number(shown, Some(1))),
             Time | PreDelay | Release | Attack => format!("{} ms", number(shown.round(), Some(0))),
             Decay => format!("{} s", number(shown, Some(1))),
-            Feedback | Mix => format!("{} %", number(shown.round(), Some(0))),
+            Feedback | Dry | Wet => format!("{} %", number(shown.round(), Some(0))),
         }
     }
 }
@@ -133,7 +133,8 @@ pub fn value_label(value: EffectValue) -> String {
         Decay => t!("effects.value.decay"),
         PreDelay => t!("effects.value.pre_delay"),
         Tone => t!("effects.value.tone"),
-        Mix => t!("effects.value.mix"),
+        Dry => t!("effects.value.dry"),
+        Wet => t!("effects.value.wet"),
         Threshold => t!("effects.value.threshold"),
         Ratio => t!("effects.value.ratio"),
         Knee => t!("effects.value.knee"),
@@ -197,7 +198,7 @@ mod tests {
             (EffectValue::Attack, 0.0001, "0.1 ms"),
             (EffectValue::Ratio, 4.0, "4.0 : 1"),
             (EffectValue::Knee, 6.0, "6.0 dB"),
-            (EffectValue::Mix, 0.3, "30 %"),
+            (EffectValue::Wet, 0.3, "30 %"),
             (EffectValue::Decay, 2.2, "2.2 s"),
         ];
         for (value, now, text) in texts {
@@ -228,6 +229,6 @@ mod tests {
         assert_eq!(freq.dragged(12_345.0), 12_300.0);
         assert_eq!(freq.dragged(23.4), 23.0);
         assert_eq!(ValueField::of(EffectValue::Decay).dragged(2.234), 2.2);
-        assert_eq!(ValueField::of(EffectValue::Mix).dragged(33.0), 33.0);
+        assert_eq!(ValueField::of(EffectValue::Wet).dragged(33.0), 33.0);
     }
 }

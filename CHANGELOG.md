@@ -17,8 +17,9 @@ different in the app, not how the code changed). The Release workflow turns
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
   compressor, reverb, delay and limiter. They are added singly or as a ready-made chain (telephone, large church,
   echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
-  whose points are pulled; its low and high cuts fall by 6 to 48 dB per octave, and a notch takes out a single frequency. Chains can be copied from cue to cue, and several cues with the same effects are edited
-  together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
+  whose points are pulled; its low and high cuts fall by 6 to 48 dB per octave, and a notch takes out a single
+  frequency. Every effect has a level for the signal without it (dry) and with it (wet). Chains can be copied from cue
+  to cue, and several cues with the same effects are edited together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
 - Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: grey what goes in, amber what
   comes out, each switched on or off for this computer. Compressor and limiter have their curve (with a
   bend at the compressor's threshold that is as wide as you like), on which the threshold
@@ -36,10 +37,10 @@ different in the app, not how the code changed). The Release workflow turns
 - Chains of effects of your own: "Store as preset…" in the menu of the tab "Effects" keeps one in a cue library, from
   where "+ Effect" adds it to any cue or bus, in any show. The library's "Edit …" renames and removes them, and they are
   exported and installed with it.
-- Commands for effects: `cue 7 set reverb mix 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`,
+- Commands for effects: `cue 7 set reverb wet 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`,
   `cue 7 add effects telephone` (or a chain of your own by its name), and for effect cues `insert effects`,
-  `cue 8 set reverb mix 40` and `set targets bus-effects "Main"`. Several properties of a bus can be joined with `and`.
-- OSC addresses for effects: `/cue/{no}/reverb 0`, `/cue/{no}/reverb/mix 40 3`, `/bus/{name}/eq/toggle` and so on switch
+  `cue 8 set reverb wet 40` and `set targets bus-effects "Main"`. Several properties of a bus can be joined with `and`.
+- OSC addresses for effects: `/cue/{no}/reverb 0`, `/cue/{no}/reverb/wet 40 3`, `/bus/{name}/eq/toggle` and so on switch
   effects of running cues and of busses and move their values, only as they play now. In show mode the effects of a bus
   can only be switched, by command and OSC alike.
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking

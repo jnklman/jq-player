@@ -21,7 +21,7 @@ mod tests;
 
 pub use cue::{EffectCue, EffectFade, ValueFade};
 pub use presets::{EFFECT_PRESETS, EffectPreset};
-pub use response::{Echo, TREBLE, dry_wet};
+pub use response::{Echo, TREBLE};
 
 /// Most effects in one chain. The engine has as many, and as many bands (checked in `jq-core`, which knows both).
 pub const MAX_EFFECTS: usize = 8;
@@ -98,7 +98,7 @@ impl EffectType {
 }
 
 /// An effect's kind with its settings; the `kind` field selects the variant. A setting missing in the file has its
-/// default.
+/// default. Every kind has the levels `dry` and `wet` ([`Equalizer::dry`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EffectKind {
@@ -114,6 +114,10 @@ pub enum EffectKind {
 #[serde(default)]
 pub struct Equalizer {
     pub bands: Vec<EqBand>,
+    /// Level of the signal itself beside what the effect makes of it, 0 to 1; both come at the same moment.
+    pub dry: f64,
+    /// Level of what the effect makes of it, 0 to 1.
+    pub wet: f64,
 }
 
 /// Four bands that change nothing yet.
@@ -127,6 +131,8 @@ impl Default for Equalizer {
                 band(BandShape::Bell, 2500.0, 1.0),
                 band(BandShape::HighShelf, 8000.0, 0.7),
             ],
+            dry: 0.0,
+            wet: 1.0,
         }
     }
 }
@@ -257,13 +263,15 @@ pub struct Delay {
     /// The echoes go from side to side.
     #[serde(skip_serializing_if = "omit_in_file")]
     pub ping_pong: bool,
-    /// From 0 (only the signal without the effect) to 1 (only the effect); in the middle both are at full level.
-    pub mix: f64,
+    /// Level of the signal itself beside the echoes, 0 to 1.
+    pub dry: f64,
+    /// Level of the echoes, 0 to 1.
+    pub wet: f64,
 }
 
 impl Default for Delay {
     fn default() -> Self {
-        Self { time: 0.375, feedback: 0.45, tone: 5000.0, ping_pong: false, mix: 0.3 }
+        Self { time: 0.375, feedback: 0.45, tone: 5000.0, ping_pong: false, dry: 1.0, wet: 0.3 }
     }
 }
 
@@ -277,13 +285,15 @@ pub struct Reverb {
     pub pre_delay: f64,
     /// Above this it loses its treble, Hz.
     pub tone: f64,
-    /// As [`Delay::mix`].
-    pub mix: f64,
+    /// Level of the signal itself beside the room, 0 to 1.
+    pub dry: f64,
+    /// Level of the room, 0 to 1; at 1 it is about as loud as what it hears.
+    pub wet: f64,
 }
 
 impl Default for Reverb {
     fn default() -> Self {
-        Self { decay: 2.2, pre_delay: 0.02, tone: 6000.0, mix: 0.3 }
+        Self { decay: 2.2, pre_delay: 0.02, tone: 6000.0, dry: 1.0, wet: 0.3 }
     }
 }
 
@@ -303,11 +313,24 @@ pub struct Compressor {
     pub release: f64,
     /// Added to all, dB.
     pub gain_db: f64,
+    /// Level of the signal itself beside the effect, 0 to 1.
+    pub dry: f64,
+    /// Level of the effect, 0 to 1.
+    pub wet: f64,
 }
 
 impl Default for Compressor {
     fn default() -> Self {
-        Self { threshold_db: -20.0, ratio: 4.0, knee_db: 6.0, attack: 0.01, release: 0.2, gain_db: 4.0 }
+        Self {
+            threshold_db: -20.0,
+            ratio: 4.0,
+            knee_db: 6.0,
+            attack: 0.01,
+            release: 0.2,
+            gain_db: 4.0,
+            dry: 0.0,
+            wet: 1.0,
+        }
     }
 }
 
@@ -319,11 +342,15 @@ pub struct Limiter {
     pub ceiling_db: f64,
     /// Seconds of the way back.
     pub release: f64,
+    /// Level of the signal itself beside the limited one, 0 to 1: above 0 the ceiling holds no longer.
+    pub dry: f64,
+    /// Level of the limited signal, 0 to 1.
+    pub wet: f64,
 }
 
 impl Default for Limiter {
     fn default() -> Self {
-        Self { ceiling_db: -1.0, release: 0.1 }
+        Self { ceiling_db: -1.0, release: 0.1, dry: 0.0, wet: 1.0 }
     }
 }
 
@@ -347,7 +374,6 @@ pub enum EffectValue {
     Decay,
     PreDelay,
     Tone,
-    Mix,
     #[serde(rename = "threshold_db")]
     Threshold,
     Ratio,
@@ -359,6 +385,8 @@ pub enum EffectValue {
     Gain,
     #[serde(rename = "ceiling_db")]
     Ceiling,
+    Dry,
+    Wet,
 }
 
 impl EffectValue {
@@ -373,7 +401,6 @@ impl EffectValue {
             Self::Decay => 0.2..=12.0,
             Self::PreDelay => 0.0..=0.2,
             Self::Tone => 500.0..=20_000.0,
-            Self::Mix => 0.0..=1.0,
             Self::Threshold => -60.0..=0.0,
             Self::Ratio => 1.0..=20.0,
             Self::Knee => 0.0..=24.0,
@@ -381,6 +408,7 @@ impl EffectValue {
             Self::Release => 0.01..=2.0,
             Self::Gain => 0.0..=24.0,
             Self::Ceiling => -24.0..=0.0,
+            Self::Dry | Self::Wet => 0.0..=1.0,
         }
     }
 
@@ -406,9 +434,10 @@ impl EffectValue {
     /// Whether effects of this kind have it (an equalizer: if it has as many bands).
     pub fn is_of(self, kind: EffectType) -> bool {
         match kind {
+            _ if matches!(self, Self::Dry | Self::Wet) => true,
             EffectType::Eq => self.band().is_some_and(|band| (1..=MAX_BANDS).contains(&band)),
-            EffectType::Delay => matches!(self, Self::Time | Self::Feedback | Self::Tone | Self::Mix),
-            EffectType::Reverb => matches!(self, Self::Decay | Self::PreDelay | Self::Tone | Self::Mix),
+            EffectType::Delay => matches!(self, Self::Time | Self::Feedback | Self::Tone),
+            EffectType::Reverb => matches!(self, Self::Decay | Self::PreDelay | Self::Tone),
             EffectType::Compressor => {
                 matches!(
                     self,
@@ -421,16 +450,15 @@ impl EffectValue {
 }
 
 impl EffectKind {
-    /// One of `kind` as it is added to a cue or, `on_bus`, to a bus: there a reverb is all that is heard, as the cues
-    /// go to another bus without it.
+    /// One of `kind` as it is added to a cue or, `on_bus`, to a bus: there of a reverb and a delay only the effect is
+    /// heard, as the cues go to another bus without it.
     pub fn new(kind: EffectType, on_bus: bool) -> Self {
         match kind {
             EffectType::Eq => Self::Eq(Equalizer::default()),
+            EffectType::Delay if on_bus => Self::Delay(Delay { dry: 0.0, wet: 1.0, ..Delay::default() }),
             EffectType::Delay => Self::Delay(Delay::default()),
-            EffectType::Reverb => {
-                let reverb = Reverb::default();
-                Self::Reverb(if on_bus { Reverb { mix: 1.0, ..reverb } } else { reverb })
-            }
+            EffectType::Reverb if on_bus => Self::Reverb(Reverb { dry: 0.0, wet: 1.0, ..Reverb::default() }),
+            EffectType::Reverb => Self::Reverb(Reverb::default()),
             EffectType::Compressor => Self::Compressor(Compressor::default()),
             EffectType::Limiter => Self::Limiter(Limiter::default()),
         }
@@ -454,41 +482,58 @@ impl EffectKind {
 
     fn values_mut(&mut self) -> Vec<(EffectValue, &mut f64)> {
         use EffectValue as V;
-        match self {
-            Self::Eq(eq) => (1..)
-                .zip(&mut eq.bands)
-                .flat_map(|(band, set)| {
-                    [
-                        (V::BandFreq { band }, &mut set.freq),
-                        (V::BandGain { band }, &mut set.gain_db),
-                        (V::BandQ { band }, &mut set.q),
-                    ]
-                })
-                .collect(),
-            Self::Delay(delay) => vec![
-                (V::Time, &mut delay.time),
-                (V::Feedback, &mut delay.feedback),
-                (V::Tone, &mut delay.tone),
-                (V::Mix, &mut delay.mix),
-            ],
-            Self::Reverb(reverb) => vec![
-                (V::Decay, &mut reverb.decay),
-                (V::PreDelay, &mut reverb.pre_delay),
-                (V::Tone, &mut reverb.tone),
-                (V::Mix, &mut reverb.mix),
-            ],
-            Self::Compressor(compressor) => vec![
-                (V::Threshold, &mut compressor.threshold_db),
-                (V::Ratio, &mut compressor.ratio),
-                (V::Knee, &mut compressor.knee_db),
-                (V::Attack, &mut compressor.attack),
-                (V::Release, &mut compressor.release),
-                (V::Gain, &mut compressor.gain_db),
-            ],
-            Self::Limiter(limiter) => {
-                vec![(V::Ceiling, &mut limiter.ceiling_db), (V::Release, &mut limiter.release)]
+        let (mut values, dry, wet) = match self {
+            Self::Eq(eq) => {
+                let bands = (1..)
+                    .zip(&mut eq.bands)
+                    .flat_map(|(band, set)| {
+                        [
+                            (V::BandFreq { band }, &mut set.freq),
+                            (V::BandGain { band }, &mut set.gain_db),
+                            (V::BandQ { band }, &mut set.q),
+                        ]
+                    })
+                    .collect();
+                (bands, &mut eq.dry, &mut eq.wet)
             }
-        }
+            Self::Delay(delay) => (
+                vec![
+                    (V::Time, &mut delay.time),
+                    (V::Feedback, &mut delay.feedback),
+                    (V::Tone, &mut delay.tone),
+                ],
+                &mut delay.dry,
+                &mut delay.wet,
+            ),
+            Self::Reverb(reverb) => (
+                vec![
+                    (V::Decay, &mut reverb.decay),
+                    (V::PreDelay, &mut reverb.pre_delay),
+                    (V::Tone, &mut reverb.tone),
+                ],
+                &mut reverb.dry,
+                &mut reverb.wet,
+            ),
+            Self::Compressor(compressor) => (
+                vec![
+                    (V::Threshold, &mut compressor.threshold_db),
+                    (V::Ratio, &mut compressor.ratio),
+                    (V::Knee, &mut compressor.knee_db),
+                    (V::Attack, &mut compressor.attack),
+                    (V::Release, &mut compressor.release),
+                    (V::Gain, &mut compressor.gain_db),
+                ],
+                &mut compressor.dry,
+                &mut compressor.wet,
+            ),
+            Self::Limiter(limiter) => (
+                vec![(V::Ceiling, &mut limiter.ceiling_db), (V::Release, &mut limiter.release)],
+                &mut limiter.dry,
+                &mut limiter.wet,
+            ),
+        };
+        values.extend([(V::Dry, dry), (V::Wet, wet)]);
+        values
     }
 
     /// The number `value` is set to; `None` if it has none such.

@@ -1,9 +1,9 @@
 //! The reverb: eight delay lines feeding each other (a feedback delay network), behind a few all-passes that blur what
-//! goes in.
+//! goes in. Only the room comes out of it.
 
 use crate::bus::Frame;
 
-use super::line::{Glide, Line, Tap, dry_wet, flushed, one_pole};
+use super::line::{Glide, Line, Tap, flushed, one_pole};
 use super::settings::{MAX_PRE_DELAY, Values};
 
 const LINES: usize = 8;
@@ -54,8 +54,8 @@ pub(super) struct Reverb {
     tone: Glide,
     /// Level of what goes into it.
     intake: Glide,
-    dry: Glide,
-    wet: Glide,
+    /// Level of what comes out of it.
+    level: Glide,
     rate: f32,
 }
 
@@ -77,14 +77,13 @@ impl Reverb {
             depth,
             tone: Glide::default(),
             intake: Glide::at(1.0),
-            dry: Glide::default(),
-            wet: Glide::default(),
+            level: Glide::default(),
             rate,
         }
     }
 
     pub(super) fn aim(&mut self, values: &Values, frames: u32) {
-        let [decay, pre_delay, tone, _, mix, ..] = *values;
+        let [decay, pre_delay, tone, ..] = *values;
         let decay = decay.exp2() * self.rate;
         // −60 dB after the decay, however often a line has gone round by then.
         let gain = |length: usize| 10f32.powf(-3.0 * length as f32 / decay);
@@ -97,11 +96,9 @@ impl Reverb {
         self.tone.aim(one_pole(tone.exp2(), self.rate), frames);
         // (One frame is added, as a line gives nothing back at once.)
         self.tap.aim((pre_delay * self.rate).round() as usize + 1, frames > 0);
-        let (dry, wet) = dry_wet(mix);
-        self.dry.aim(dry, frames);
         // A long decay gathers more sound, and a side hears four lines, each after its first loss: this way the whole is
         // about as loud as what goes in.
-        self.wet.aim(wet * ((1.0 - kept).max(0.0) / (4.0 * kept)).sqrt(), frames);
+        self.level.aim(((1.0 - kept).max(0.0) / (4.0 * kept)).sqrt(), frames);
     }
 
     pub(super) fn run(&mut self, frames: &mut [Frame]) {
@@ -135,9 +132,9 @@ impl Reverb {
             for (i, (echo, back)) in self.echoes.iter_mut().zip(back).enumerate() {
                 echo.line.write(into[i % 2] + back - shared);
             }
-            let (dry, wet) = (self.dry.next(), self.wet.next());
+            let level = self.level.next();
             let side = |i: usize| back[i] - back[i + 2] + back[i + 4] - back[i + 6];
-            *frame = [frame[0] * dry + side(0) * wet, frame[1] * dry + side(1) * wet];
+            *frame = [side(0) * level, side(1) * level];
         }
     }
 

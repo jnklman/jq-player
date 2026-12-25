@@ -11,7 +11,7 @@ fn limiting() -> Vec<Effect> {
 
 /// Echoes for a good while after the sound.
 fn echoing() -> Vec<Effect> {
-    vec![Effect::new(EffectKind::Delay(Delay { time: 0.1, feedback: 0.8, mix: 0.5, ..Delay::default() }))]
+    vec![Effect::new(EffectKind::Delay(Delay { time: 0.1, feedback: 0.8, wet: 1.0, ..Delay::default() }))]
 }
 
 fn cue(number: &str, effects: Vec<Effect>) -> Cue {

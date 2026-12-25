@@ -11,7 +11,7 @@ use gpui_kit::{
     div, fill, point, px, relative, rgb, size,
 };
 use jq_core::MeterOf;
-use jq_show::{Delay, EffectKind, Reverb, TREBLE, dry_wet};
+use jq_show::{Delay, EffectKind, Reverb, TREBLE};
 
 use super::dynamics_plot::{FOOT, foot};
 use crate::curve::plot::paint_area;
@@ -71,9 +71,7 @@ fn echoes_need(delay: &Delay) -> f64 {
 fn needed(kind: &EffectKind) -> f64 {
     match kind {
         EffectKind::Delay(delay) => echoes_need(delay),
-        EffectKind::Reverb(reverb) => {
-            reverb.pre_delay + reverb.decay * f64::from(height(dry_wet(reverb.mix).1))
-        }
+        EffectKind::Reverb(reverb) => reverb.pre_delay + reverb.decay * f64::from(height(reverb.wet)),
         _ => 0.0,
     }
 }
@@ -133,8 +131,7 @@ fn paint_echoes(bounds: Bounds<Pixels>, delay: &Delay, span: f64, colour: u32, w
         let [left, right] = sides.map(|level| height(level) / 2.0);
         paint_bar(bounds, (at / span) as f32, 0.5 - left, 0.5 + right, colour, window);
     };
-    let dry = dry_wet(delay.mix).0;
-    bar(0.0, [dry; 2], rgb(color::FG_2).into());
+    bar(0.0, [delay.dry; 2], rgb(color::FG_2).into());
     for echo in delay.echoes().take_while(|echo| echo.at <= span) {
         if echo.sides.iter().all(|side| height(*side) <= 0.0) {
             break;
@@ -145,12 +142,11 @@ fn paint_echoes(bounds: Bounds<Pixels>, delay: &Delay, span: f64, colour: u32, w
 }
 
 fn paint_room(bounds: Bounds<Pixels>, reverb: &Reverb, span: f64, colour: u32, window: &mut Window) {
-    let (dry, wet) = dry_wet(reverb.mix);
     let place = |at: f64, share: f32| {
         let x = (at / span) as f32;
         point(bounds.origin.x + bounds.size.width * x, bounds.bottom() - bounds.size.height * share)
     };
-    let start = height(wet);
+    let start = height(reverb.wet);
     if start > 0.0 {
         let mut tail = |decay: f64, strength: f32| {
             // A straight line in dB, to the bottom of the picture.
@@ -161,7 +157,7 @@ fn paint_room(bounds: Bounds<Pixels>, reverb: &Reverb, span: f64, colour: u32, w
         tail(reverb.decay_at(0.0), 0.30);
         tail(reverb.decay_at(TREBLE), 0.65);
     }
-    paint_bar(bounds, 0.0, 1.0 - height(dry), 1.0, rgb(color::FG_2).into(), window);
+    paint_bar(bounds, 0.0, 1.0 - height(reverb.dry), 1.0, rgb(color::FG_2).into(), window);
 }
 
 /// Lines at the quarters of `span`, with their times.
@@ -286,18 +282,18 @@ mod tests {
     /// time still shows.
     #[test]
     fn a_delay_needs_as_long_as_its_echoes_are_heard() {
-        let delay = |feedback: f64, mix: f64| {
+        let delay = |feedback: f64, wet: f64| {
             let mut kind = EffectKind::new(jq_show::EffectType::Delay, false);
             for (value, to) in
-                [(EffectValue::Time, 0.5), (EffectValue::Feedback, feedback), (EffectValue::Mix, mix)]
+                [(EffectValue::Time, 0.5), (EffectValue::Feedback, feedback), (EffectValue::Wet, wet)]
             {
                 kind.set_value(value, to);
             }
             needed(&kind) / 1.05
         };
-        assert!((delay(0.0, 0.5) - 0.5).abs() < 1e-9);
-        assert!((delay(0.9, 0.5) - 8.0).abs() < 1e-9);
-        assert!(delay(0.5, 0.5) > 2.9 && delay(0.5, 0.5) < 4.0);
+        assert!((delay(0.0, 1.0) - 0.5).abs() < 1e-9);
+        assert!((delay(0.9, 1.0) - 8.0).abs() < 1e-9);
+        assert!(delay(0.5, 1.0) > 2.9 && delay(0.5, 1.0) < 4.0);
         assert!((delay(0.5, 0.0) - 0.5).abs() < 0.03);
     }
 }

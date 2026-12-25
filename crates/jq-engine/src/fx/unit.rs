@@ -8,9 +8,10 @@ use crate::ramp::{Curve, Ramp};
 use super::delay::Delay;
 use super::dynamics::{Compressor, Limiter};
 use super::eq::Eq;
+use super::line::Glide;
 use super::reverb::Reverb;
 use super::settings::{
-    EffectId, EffectParams, EffectPart, EffectParts, EffectSettings, NewEffect, VALUES, Values,
+    DRY, EffectId, EffectKind, EffectParams, EffectPart, EffectParts, NewEffect, VALUES, Values, WET,
 };
 use super::tap::Tap;
 
@@ -29,13 +30,13 @@ enum Kind {
 }
 
 impl Kind {
-    fn new(settings: &EffectSettings, memory: f32, rate: f32) -> Self {
-        match settings {
-            EffectSettings::Eq(_) => Self::Eq(Eq::new(rate)),
-            EffectSettings::Delay { .. } => Self::Delay(Delay::new(rate, memory)),
-            EffectSettings::Reverb { .. } => Self::Reverb(Reverb::new(rate)),
-            EffectSettings::Compressor { .. } => Self::Compressor(Compressor::new(rate)),
-            EffectSettings::Limiter { .. } => Self::Limiter(Limiter::new(rate)),
+    fn new(kind: &EffectKind, memory: f32, rate: f32) -> Self {
+        match kind {
+            EffectKind::Eq(_) => Self::Eq(Eq::new(rate)),
+            EffectKind::Delay { .. } => Self::Delay(Delay::new(rate, memory)),
+            EffectKind::Reverb { .. } => Self::Reverb(Reverb::new(rate)),
+            EffectKind::Compressor { .. } => Self::Compressor(Compressor::new(rate)),
+            EffectKind::Limiter { .. } => Self::Limiter(Limiter::new(rate)),
         }
     }
 
@@ -166,6 +167,9 @@ pub(super) struct Unit {
     /// Where somebody looks at it.
     pub(super) tap: Option<Box<Tap>>,
     kind: Kind,
+    /// Level of the signal itself beside what `kind` makes of it, and of that.
+    dry: Glide,
+    wet: Glide,
 }
 
 /// It lets something through now, or soon.
@@ -189,13 +193,17 @@ impl Unit {
             reduction: ChannelPeak::default(),
             blend: (PARAM_SMOOTHING.as_secs_f32() * rate) as u32,
             tap: None,
-            kind: Kind::new(&params.settings, memory, rate),
+            kind: Kind::new(&params.settings.kind, memory, rate),
+            dry: Glide::default(),
+            wet: Glide::default(),
         };
         unit.aim(&unit.course.values_in(0), 0);
         unit
     }
 
     fn aim(&mut self, values: &Values, frames: u32) {
+        self.dry.aim(values[DRY], frames);
+        self.wet.aim(values[WET], frames);
         match &mut self.kind {
             Kind::Eq(eq) => eq.aim(values, &self.params.settings.shapes(), frames),
             Kind::Delay(delay) => delay.aim(values, frames),
@@ -264,7 +272,8 @@ impl Unit {
         for (i, (value, to)) in self.course.values.iter_mut().zip(params.settings.values()).enumerate() {
             if parts.has(i) {
                 // A band that was off has nothing to come from.
-                let new = matches!(params.settings, EffectSettings::Eq(_)) && was[i / 3].is_none();
+                let new = matches!(params.settings.kind, EffectKind::Eq(_))
+                    && was.get(i / 3).is_some_and(Option::is_none);
                 let at_once = new || (!fade && params.settings.blends_itself(i));
                 value.start(to, if at_once { 0 } else { glide }, curve);
             }
@@ -410,8 +419,10 @@ impl Unit {
         self.clean = false;
         let (still, stands) = (self.presence.is_done(), self.course.share_stands());
         let whole = still && stands && self.presence.value() * self.course.share.value() == 1.0;
+        // Only what the effect makes of it, now and to the end.
+        let pure = !self.moving && self.dry.rests_at(0.0) && self.wet.rests_at(1.0);
         let dry = &mut dry[..frames.len()];
-        if !whole {
+        if !(whole && pure) {
             dry.copy_from_slice(frames);
         }
         let (mut from, mut reduction) = (0, 0f32);
@@ -423,6 +434,12 @@ impl Unit {
             let rest = &mut frames[from..];
             let length = if self.step_left > 0 { self.step_left.min(rest.len()) } else { rest.len() };
             self.kind.run(&mut rest[..length]);
+            if !pure {
+                for (frame, own) in rest[..length].iter_mut().zip(&dry[from..]) {
+                    let (dry, wet) = (self.dry.next(), self.wet.next());
+                    *frame = [own[0] * dry + frame[0] * wet, own[1] * dry + frame[1] * wet];
+                }
+            }
             let down = self.kind.reduction();
             self.reduction.take([down].iter());
             reduction = reduction.max(down);

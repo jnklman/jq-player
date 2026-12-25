@@ -693,7 +693,7 @@ mod tests {
             };
             show.cues.push(Cue::new(CueKind::Effect(EffectCue {
                 fades: vec![
-                    fade(EffectType::Reverb, Some(true), EffectValue::Mix, 0.5),
+                    fade(EffectType::Reverb, Some(true), EffectValue::Wet, 0.5),
                     fade(EffectType::Eq, None, EffectValue::BandFreq { band: 2 }, 800.0),
                 ],
                 duration: 3.0,
@@ -1160,7 +1160,7 @@ buttons: action column cue id link row
 curve: domain points preset shape
 devices: host id name port template
 effect: curve duration fades targets
-effects: attack bands ceiling_db decay feedback gain_db id kind knee_db mix off ping_pong pre_delay ratio release threshold_db time tone
+effects: attack bands ceiling_db decay dry feedback gain_db id kind knee_db off ping_pong pre_delay ratio release threshold_db time tone wet
 exclusive: curve fade on scope
 exit: level mode stop
 exit_loop: level mode stop targets

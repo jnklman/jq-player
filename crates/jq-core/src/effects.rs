@@ -1,7 +1,7 @@
 //! The effects of the show as the engine takes them ([`params`]), how many reverbs cues may have ([`Budget`]), and what
 //! lies over the saved ones while they run ([`live`]).
 
-use jq_engine::{Band, BandShape, EffectId, EffectParams, EffectSettings};
+use jq_engine::{Band, BandShape, EffectId, EffectKind as Played, EffectParams, EffectSettings};
 use jq_show::{CueId, Effect, EffectKind, Show};
 
 pub(crate) mod live;
@@ -35,15 +35,14 @@ pub(crate) fn chain_of(show: &Show, id: CueId) -> Option<Vec<EffectParams>> {
 /// About how many seconds a chain rings on after a sound, until that is 60 dB quieter.
 pub(crate) fn tail(chain: &[EffectParams]) -> f64 {
     const QUIET: f64 = 1e-3;
-    let of = |effect: &EffectParams| match effect.settings {
-        EffectSettings::Delay { time, feedback, mix, .. } if mix > 0.0 => {
+    let of = |effect: &EffectParams| match effect.settings.kind {
+        _ if effect.settings.wet <= 0.0 => 0.0,
+        Played::Delay { time, feedback, .. } => {
             let feedback = f64::from(feedback).clamp(0.0, 0.999);
             let repeats = if feedback > QUIET { QUIET.ln() / feedback.ln() } else { 0.0 };
             f64::from(time) * (1.0 + repeats.ceil())
         }
-        EffectSettings::Reverb { decay, pre_delay, mix, .. } if mix > 0.0 => {
-            f64::from(decay) + f64::from(pre_delay)
-        }
+        Played::Reverb { decay, pre_delay, .. } => f64::from(decay) + f64::from(pre_delay),
         _ => 0.0,
     };
     chain.iter().filter(|effect| effect.on).map(of).sum()
@@ -63,7 +62,7 @@ fn is_reverb(effect: &EffectParams) -> bool {
 
 /// It is one, on or off.
 pub(crate) fn has_reverb(effect: &EffectParams) -> bool {
-    matches!(effect.settings, EffectSettings::Reverb { .. })
+    matches!(effect.settings.kind, Played::Reverb { .. })
 }
 
 /// How many reverbs the cues may have at once on this machine: a reverb too many must not cost all others their sound.
@@ -105,7 +104,7 @@ impl Budget {
 }
 
 fn settings(kind: &EffectKind) -> EffectSettings {
-    match kind {
+    let (dry, wet, played) = match kind {
         EffectKind::Eq(eq) => {
             let mut bands = [None; jq_engine::MAX_BANDS];
             for (to, band) in bands.iter_mut().zip(&eq.bands) {
@@ -123,33 +122,45 @@ fn settings(kind: &EffectKind) -> EffectSettings {
                     q: band.q as f32,
                 });
             }
-            EffectSettings::Eq(bands)
+            (eq.dry, eq.wet, Played::Eq(bands))
         }
-        EffectKind::Delay(delay) => EffectSettings::Delay {
-            time: delay.time as f32,
-            feedback: delay.feedback as f32,
-            tone: delay.tone as f32,
-            ping_pong: delay.ping_pong,
-            mix: delay.mix as f32,
-        },
-        EffectKind::Reverb(reverb) => EffectSettings::Reverb {
-            decay: reverb.decay as f32,
-            pre_delay: reverb.pre_delay as f32,
-            tone: reverb.tone as f32,
-            mix: reverb.mix as f32,
-        },
-        EffectKind::Compressor(compressor) => EffectSettings::Compressor {
-            threshold_db: compressor.threshold_db as f32,
-            ratio: compressor.ratio as f32,
-            knee_db: compressor.knee_db as f32,
-            attack: compressor.attack as f32,
-            release: compressor.release as f32,
-            gain_db: compressor.gain_db as f32,
-        },
+        EffectKind::Delay(delay) => (
+            delay.dry,
+            delay.wet,
+            Played::Delay {
+                time: delay.time as f32,
+                feedback: delay.feedback as f32,
+                tone: delay.tone as f32,
+                ping_pong: delay.ping_pong,
+            },
+        ),
+        EffectKind::Reverb(reverb) => (
+            reverb.dry,
+            reverb.wet,
+            Played::Reverb {
+                decay: reverb.decay as f32,
+                pre_delay: reverb.pre_delay as f32,
+                tone: reverb.tone as f32,
+            },
+        ),
+        EffectKind::Compressor(compressor) => (
+            compressor.dry,
+            compressor.wet,
+            Played::Compressor {
+                threshold_db: compressor.threshold_db as f32,
+                ratio: compressor.ratio as f32,
+                knee_db: compressor.knee_db as f32,
+                attack: compressor.attack as f32,
+                release: compressor.release as f32,
+                gain_db: compressor.gain_db as f32,
+            },
+        ),
         EffectKind::Limiter(limiter) => {
-            EffectSettings::Limiter { ceiling_db: limiter.ceiling_db as f32, release: limiter.release as f32 }
+            let (ceiling_db, release) = (limiter.ceiling_db as f32, limiter.release as f32);
+            (limiter.dry, limiter.wet, Played::Limiter { ceiling_db, release })
         }
-    }
+    };
+    played.mixed(dry as f32, wet as f32)
 }
 
 #[cfg(test)]
@@ -213,8 +224,11 @@ mod tests {
         });
         let all = (0..).zip(shapes).map(|(i, shape)| band(shape, 60.0 * 3f64.powi(i), 6.0, 0.8)).collect();
         let off = vec![EqBand { off: true, ..band(jq_show::BandShape::HighCut, 100.0, 0.0, 1.0) }];
-        for bands in single.chain(steep).chain([all, off]) {
-            let eq = Equalizer { bands };
+        let bands: Vec<_> = single.chain(steep).chain([all, off]).collect();
+        // Beside the signal itself they are shifted against it.
+        let levels = [(0.0, 1.0), (1.0, 1.0), (0.4, 0.7), (1.0, 0.0)];
+        for (bands, (dry, wet)) in bands.iter().flat_map(|bands| levels.map(|levels| (bands, levels))) {
+            let eq = Equalizer { bands: bands.clone(), dry, wet };
             let heard = click_through(&[Effect::new(EffectKind::Eq(eq.clone()))]);
             for freq in [30.0, 100.0, 440.0, 1000.0, 3000.0, 9000.0, 16_000.0, 21_000.0] {
                 let (drawn, played) = (eq.response_db(freq, f64::from(RATE)), level_db(&heard, freq));
@@ -250,6 +264,7 @@ mod tests {
         for own in [compressor(-20.0, 4.0, 4.0), compressor(-40.0, 20.0, 0.0), compressor(-6.0, 1.5, 12.0)]
             .into_iter()
             .flat_map(|own| [6.0, 0.0, 24.0].map(|knee_db| Compressor { knee_db, ..own }))
+            .flat_map(|own| [own, Compressor { dry: 0.8, wet: 0.5, ..own }])
         {
             for around in [-15.0, -11.0, -3.0, -2.0, 0.0, 1.0, 3.0, 5.0] {
                 let input = own.threshold_db + around;
@@ -257,20 +272,23 @@ mod tests {
                 assert!((drawn - played).abs() < 0.02, "{own:?} at {input}: {drawn} and {played}");
             }
         }
-        let limiter = Limiter { ceiling_db: -9.0, ..Limiter::default() };
-        for input in [-30.0, -9.5, -9.0, -3.0, 0.0] {
-            let (drawn, played) = (limiter.output_db(input), settled_db(EffectKind::Limiter(limiter), input));
-            assert!((drawn - played).abs() < 0.02, "at {input}: {drawn} and {played}");
+        for (dry, wet) in [(0.0, 1.0), (0.5, 1.0)] {
+            let limiter = Limiter { ceiling_db: -9.0, dry, wet, ..Limiter::default() };
+            for input in [-30.0, -9.5, -9.0, -3.0, 0.0] {
+                let (drawn, played) =
+                    (limiter.output_db(input), settled_db(EffectKind::Limiter(limiter), input));
+                assert!((drawn - played).abs() < 0.02, "{limiter:?} at {input}: {drawn} and {played}");
+            }
         }
     }
 
     /// Of each echo its time, how loud it is on both sides, and how dull.
     #[test]
     fn the_echoes_of_a_delay_come_as_they_are_drawn() {
-        for (ping_pong, mix) in [(false, 0.3), (true, 0.8)] {
-            let delay = Delay { time: 0.1, feedback: 0.6, tone: 4000.0, ping_pong, mix };
+        for (ping_pong, dry, wet) in [(false, 1.0, 0.6), (true, 0.4, 1.0)] {
+            let delay = Delay { time: 0.1, feedback: 0.6, tone: 4000.0, ping_pong, dry, wet };
             let heard = click_through_both(&[Effect::new(EffectKind::Delay(delay))]);
-            assert!((f64::from(heard[0][0] / CLICK) - jq_show::dry_wet(mix).0).abs() < 1e-3);
+            assert!((f64::from(heard[0][0] / CLICK) - dry).abs() < 1e-3);
             for echo in delay.echoes().take(6) {
                 let at = (echo.at * f64::from(RATE)).round() as usize;
                 assert!(heard[at - 100..at].iter().all(|frame| *frame == [0.0; 2]) || at > 4800, "{echo:?}");
@@ -290,7 +308,7 @@ mod tests {
     #[test]
     fn a_reverb_decays_as_it_is_drawn() {
         for (decay, tone) in [(1.5, 4000.0), (2.5, 8000.0), (1.0, 20_000.0)] {
-            let reverb = Reverb { decay, tone, pre_delay: 0.05, mix: 1.0 };
+            let reverb = Reverb { decay, tone, pre_delay: 0.05, dry: 0.0, wet: 1.0 };
             let heard = click_through(&[Effect::new(EffectKind::Reverb(reverb))]);
             assert!(heard[..2400].iter().all(|sample| *sample == 0.0), "the pre-delay");
             for freq in [500.0, 2000.0, jq_show::TREBLE] {
@@ -313,6 +331,7 @@ mod tests {
         let [mut on, mut off] = [0, 1].map(|_| {
             Effect::new(EffectKind::Eq(Equalizer {
                 bands: vec![EqBand { shape: jq_show::BandShape::HighCut, freq: 200.0, ..EqBand::default() }],
+                ..Equalizer::default()
             }))
         });
         (on.off, off.off) = (false, true);

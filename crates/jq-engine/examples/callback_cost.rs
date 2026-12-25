@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jq_engine::{
-    AudioBuffer, Band, BandShape, Controller, Curve, EffectId, EffectParams, EffectSettings, EffectTarget,
-    EngineConfig, Matrix, Mixer, Sends, VoiceId, VoiceOut, VoiceParams, engine, reverb_cost,
+    AudioBuffer, Band, BandShape, Controller, Curve, EffectId, EffectKind, EffectParams, EffectSettings,
+    EffectTarget, EngineConfig, Matrix, Mixer, Sends, VoiceId, VoiceOut, VoiceParams, engine, reverb_cost,
 };
 
 const VOICES: usize = 64;
@@ -14,23 +14,25 @@ const BUSSES: usize = 8;
 
 fn eq(gain_db: f32) -> EffectSettings {
     let band = |i: usize| Band { shape: BandShape::Bell, freq: 60.0 * 2f32.powi(i as i32), gain_db, q: 1.0 };
-    EffectSettings::Eq(std::array::from_fn(|i| Some(band(i))))
+    EffectKind::Eq(std::array::from_fn(|i| Some(band(i)))).into()
 }
 
 fn delay(time: f32) -> EffectSettings {
-    EffectSettings::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong: true, mix: 0.4 }
+    EffectKind::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong: true }.mixed(1.0, 0.8)
 }
 
-const REVERB: EffectSettings = EffectSettings::Reverb { decay: 3.0, pre_delay: 0.05, tone: 6000.0, mix: 0.4 };
-const COMPRESSOR: EffectSettings = EffectSettings::Compressor {
+const REVERB: EffectSettings =
+    EffectKind::Reverb { decay: 3.0, pre_delay: 0.05, tone: 6000.0 }.mixed(1.0, 0.8);
+const COMPRESSOR: EffectSettings = EffectKind::Compressor {
     threshold_db: -30.0,
     ratio: 4.0,
     knee_db: 6.0,
     attack: 0.01,
     release: 0.2,
     gain_db: 4.0,
-};
-const LIMITER: EffectSettings = EffectSettings::Limiter { ceiling_db: -6.0, release: 0.1 };
+}
+.mixed(0.0, 1.0);
+const LIMITER: EffectSettings = EffectKind::Limiter { ceiling_db: -6.0, release: 0.1 }.mixed(0.0, 1.0);
 
 fn chain(settings: &[EffectSettings]) -> Vec<EffectParams> {
     let effect = |(i, settings): (usize, &EffectSettings)| EffectParams {

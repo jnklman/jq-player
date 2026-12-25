@@ -74,23 +74,23 @@ impl EffectPart {
         parts.into_iter().find(|part| part.band() == band && !part.name().is_empty() && part.name() == word)
     }
 
-    /// What a value as it is typed is multiplied by: levels of a mix are typed in percent.
+    /// What a value as it is typed is multiplied by: feedback and the levels without and with the
+    /// effect are typed in percent.
     pub fn scale(self) -> f64 {
         match self {
-            Self::Value(EffectValue::Mix | EffectValue::Feedback) => 0.01,
+            Self::Value(EffectValue::Feedback | EffectValue::Dry | EffectValue::Wet) => 0.01,
             _ => 1.0,
         }
     }
 }
 
 /// The values but those of bands, by their names.
-const VALUES: [(&str, EffectValue); 13] = [
+const VALUES: [(&str, EffectValue); 14] = [
     ("time", EffectValue::Time),
     ("feedback", EffectValue::Feedback),
     ("decay", EffectValue::Decay),
     ("pre-delay", EffectValue::PreDelay),
     ("tone", EffectValue::Tone),
-    ("mix", EffectValue::Mix),
     ("threshold", EffectValue::Threshold),
     ("ratio", EffectValue::Ratio),
     ("knee", EffectValue::Knee),
@@ -98,6 +98,8 @@ const VALUES: [(&str, EffectValue); 13] = [
     ("release", EffectValue::Release),
     ("gain", EffectValue::Gain),
     ("ceiling", EffectValue::Ceiling),
+    ("dry", EffectValue::Dry),
+    ("wet", EffectValue::Wet),
 ];
 
 /// The kind of effect called `word`, in lower case.
@@ -110,7 +112,7 @@ pub fn number_in(word: &str) -> Option<usize> {
     word.parse().ok().filter(|number| (1..=MAX_EFFECTS).contains(number))
 }
 
-/// What the beginning of an address names (`reverb/2/mix`, `eq/band/3/gain`, `delay`), in lower case, and what follows
+/// What the beginning of an address names (`reverb/2/wet`, `eq/band/3/gain`, `delay`), in lower case, and what follows
 /// it there.
 pub(crate) fn addressed<'v, 'a>(words: &'v [&'a str]) -> Option<(EffectRef, EffectPart, &'v [&'a str])> {
     let [kind, rest @ ..] = words else { return None };

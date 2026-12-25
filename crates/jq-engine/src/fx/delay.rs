@@ -1,8 +1,9 @@
-//! The delay: echoes that come back at the same distance, each a little quieter and duller.
+//! The delay: echoes that come back at the same distance, each a little quieter and duller. Only
+//! they come out of it.
 
 use crate::bus::Frame;
 
-use super::line::{Glide, Line, Tap, dry_wet, flushed, one_pole};
+use super::line::{Glide, Line, Tap, flushed, one_pole};
 use super::settings::Values;
 
 /// Blend over to a new time, in seconds.
@@ -27,8 +28,6 @@ pub(super) struct Delay {
     cross: Glide,
     /// Level of what goes into the line.
     intake: Glide,
-    dry: Glide,
-    wet: Glide,
     rate: f32,
 }
 
@@ -61,22 +60,17 @@ impl Delay {
             tone: Glide::default(),
             cross: Glide::default(),
             intake: Glide::at(1.0),
-            dry: Glide::default(),
-            wet: Glide::default(),
             rate,
         }
     }
 
     pub(super) fn aim(&mut self, values: &Values, frames: u32) {
-        let [time, feedback, tone, cross, mix, ..] = *values;
+        let [time, feedback, tone, cross, ..] = *values;
         let back = ((time * self.rate).round() as usize).min(self.line.len());
         self.tap.aim(back, frames > 0);
-        let (dry, wet) = dry_wet(mix);
         self.feedback.aim(feedback, frames);
         self.tone.aim(one_pole(tone.exp2(), self.rate), frames);
         self.cross.aim(cross, frames);
-        self.dry.aim(dry, frames);
-        self.wet.aim(wet, frames);
     }
 
     pub(super) fn run(&mut self, frames: &mut [Frame]) {
@@ -94,8 +88,7 @@ impl Delay {
                 into_left + feedback * (dl + (dr - dl) * cross),
                 into_right + feedback * (dr + (dl - dr) * cross),
             ]);
-            let (dry, wet) = (self.dry.next(), self.wet.next());
-            *frame = [frame[0] * dry + echo[0] * wet, frame[1] * dry + echo[1] * wet];
+            *frame = echo;
         }
     }
 

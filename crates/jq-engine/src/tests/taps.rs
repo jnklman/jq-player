@@ -75,7 +75,7 @@ fn a_tap_changes_nothing() {
 #[test]
 fn a_tap_gives_what_goes_in_and_comes_out() {
     let (mut ctl, mut mix) = setup(2);
-    let half = EffectSettings::Limiter { ceiling_db: gain_to_db(0.25), release: 0.05 };
+    let half = EffectKind::Limiter { ceiling_db: gain_to_db(0.25), release: 0.05 }.into();
     let (target, mut reader) = tapped(&mut ctl, &[effect(1, half)], 1);
     assert_eq!(reader.sample_rate(), RATE);
     left(&mut mix, 300);

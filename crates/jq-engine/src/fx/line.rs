@@ -27,6 +27,11 @@ impl Glide {
         Self { now: value, to: value, ..Self::default() }
     }
 
+    /// It stays at `value`.
+    pub(super) fn rests_at(&self, value: f32) -> bool {
+        self.left == 0 && self.now == value
+    }
+
     #[inline]
     pub(super) fn next(&mut self) -> f32 {
         if self.left > 0 {
@@ -35,11 +40,6 @@ impl Glide {
         }
         self.now
     }
-}
-
-/// How loud the signal without and with an effect are at `mix`.
-pub(super) fn dry_wet(mix: f32) -> (f32, f32) {
-    ((2.0 - 2.0 * mix).min(1.0), (2.0 * mix).min(1.0))
 }
 
 /// The share a one-pole low-pass at `hz` takes over per frame.

@@ -5,23 +5,22 @@ use super::*;
 
 const ID: EffectId = EffectId(1);
 
-/// A delay whose echoes come after the test: what is heard is the signal, at full level up to `mix` 0.5, then falling
-/// to nothing at 1.
-fn dimmer(mix: f32, feedback: f32) -> EffectParams {
-    effect(1, EffectSettings::Delay { time: 4.0, feedback, tone: 20_000.0, ping_pong: false, mix })
+/// A delay whose echoes come after the test: what is heard is the signal at the level `dry`.
+fn dimmer(dry: f32, feedback: f32) -> EffectParams {
+    effect(1, EffectKind::Delay { time: 4.0, feedback, tone: 20_000.0, ping_pong: false }.mixed(dry, 1.0))
 }
 
 /// It lets nothing through while it is on.
 fn wall(on: bool) -> EffectParams {
-    EffectParams { on, ..dimmer(1.0, 0.0) }
+    EffectParams { on, ..dimmer(0.0, 0.0) }
 }
 
 fn step(parts: &[EffectPart], ms: u64, curve: Curve) -> EffectMove {
     EffectMove { effect: ID, parts: parts.iter().copied().collect(), time: Duration::from_millis(ms), curve }
 }
 
-fn mix_part() -> EffectParts {
-    EffectParts::NONE.with(EffectPart::Mix)
+fn dry_part() -> EffectParts {
+    EffectParts::NONE.with(EffectPart::Dry)
 }
 
 /// A voice or bus with `effects` on which 1.0 plays, 50 frames in.
@@ -64,15 +63,15 @@ fn near(got: &[f32], want: impl Fn(usize) -> f32) -> bool {
 #[test]
 fn a_value_moves_in_its_time_beside_the_others() {
     for on_bus in [false, true] {
-        let (mut ctl, mut mix, target) = playing(on_bus, &[dimmer(0.5, 0.0)]);
-        ctl.fade_effects(target, &[dimmer(1.0, 0.0)], &[step(&[EffectPart::Mix], 256, Curve::LINEAR)])
+        let (mut ctl, mut mix, target) = playing(on_bus, &[dimmer(1.0, 0.0)]);
+        ctl.fade_effects(target, &[dimmer(0.0, 0.0)], &[step(&[EffectPart::Dry], 256, Curve::LINEAR)])
             .unwrap();
         let mut heard = left(&mut mix, 64);
         // Another value of it, and the same list again.
-        ctl.set_effects(target, &[dimmer(1.0, 0.5)]).unwrap();
+        ctl.set_effects(target, &[dimmer(0.0, 0.5)]).unwrap();
         heard.extend(left(&mut mix, 32));
         let room = ctl.room();
-        ctl.set_effects(target, &[dimmer(1.0, 0.5)]).unwrap();
+        ctl.set_effects(target, &[dimmer(0.0, 0.5)]).unwrap();
         assert_eq!(ctl.room(), room);
         heard.extend(left(&mut mix, 200));
         assert!(near(&heard, |i| fall(i, 256)), "on a bus: {on_bus}: {heard:?}");
@@ -81,8 +80,8 @@ fn a_value_moves_in_its_time_beside_the_others() {
 
 #[test]
 fn a_value_follows_its_curve() {
-    let (mut ctl, mut mix, target) = playing(false, &[dimmer(0.5, 0.0)]);
-    ctl.fade_effects(target, &[dimmer(1.0, 0.0)], &[step(&[EffectPart::Mix], 320, Curve::S)]).unwrap();
+    let (mut ctl, mut mix, target) = playing(false, &[dimmer(1.0, 0.0)]);
+    ctl.fade_effects(target, &[dimmer(0.0, 0.0)], &[step(&[EffectPart::Dry], 320, Curve::S)]).unwrap();
     let heard = left(&mut mix, 400);
     let mut want = Ramp::constant(1.0);
     want.start(0.0, 320, plain_curve(Curve::S));
@@ -111,10 +110,10 @@ fn an_effect_is_faded_in_and_out() {
 #[test]
 fn a_move_is_held_let_go_and_ended_where_it_is() {
     for on_bus in [false, true] {
-        for part in [EffectPart::Mix, EffectPart::On] {
+        for part in [EffectPart::Dry, EffectPart::On] {
             let (from, to) = match part {
                 EffectPart::On => (wall(false), wall(true)),
-                _ => (dimmer(0.5, 0.0), dimmer(1.0, 0.0)),
+                _ => (dimmer(1.0, 0.0), dimmer(0.0, 0.0)),
             };
             let parts = EffectParts::NONE.with(part);
             let (mut ctl, mut mix, target) = playing(on_bus, &[from]);
@@ -132,7 +131,7 @@ fn a_move_is_held_let_go_and_ended_where_it_is() {
             let told = told(&mut ctl);
             let [(of, ID, ended, value)] = told[..] else { panic!("{told:?}") };
             assert_eq!((of, ended), (target, part));
-            assert!((value - if part == EffectPart::On { 0.5 } else { 0.75 }).abs() < 1e-3, "{value}");
+            assert!((value - 0.5).abs() < 1e-3, "{value}");
             // What was told counts as set, and anything else moves it.
             let room = ctl.room();
             let stays = if part == EffectPart::On { to } else { dimmer(value, 0.0) };
@@ -149,17 +148,17 @@ fn a_move_is_held_let_go_and_ended_where_it_is() {
 #[test]
 fn a_new_value_takes_over_from_a_held_or_ended_move() {
     for freeze in [false, true] {
-        let (mut ctl, mut mix, target) = playing(false, &[dimmer(0.5, 0.0)]);
-        let fade = [step(&[EffectPart::Mix], 256, Curve::LINEAR)];
-        ctl.fade_effects(target, &[dimmer(1.0, 0.0)], &fade).unwrap();
+        let (mut ctl, mut mix, target) = playing(false, &[dimmer(1.0, 0.0)]);
+        let fade = [step(&[EffectPart::Dry], 256, Curve::LINEAR)];
+        ctl.fade_effects(target, &[dimmer(0.0, 0.0)], &fade).unwrap();
         left(&mut mix, 128);
         if freeze {
-            ctl.freeze_effect(target, ID, mix_part()).unwrap();
+            ctl.freeze_effect(target, ID, dry_part()).unwrap();
         } else {
-            ctl.hold_effect(target, ID, mix_part(), true).unwrap();
+            ctl.hold_effect(target, ID, dry_part(), true).unwrap();
         }
         // To the very value it was on its way to.
-        ctl.fade_effects(target, &[dimmer(1.0, 0.0)], &fade).unwrap();
+        ctl.fade_effects(target, &[dimmer(0.0, 0.0)], &fade).unwrap();
         let heard = left(&mut mix, 300);
         assert!(near(&heard, |i| 0.5 * fall(i, 256)), "{heard:?}");
         assert!(told(&mut ctl).is_empty(), "a new move came first");
@@ -170,13 +169,13 @@ fn a_new_value_takes_over_from_a_held_or_ended_move() {
 fn a_move_goes_on_when_the_chain_changes() {
     let other = effect(2, limiter(0.0));
     for on_bus in [false, true] {
-        let (mut ctl, mut mix, target) = playing(on_bus, &[dimmer(0.5, 0.0)]);
-        ctl.fade_effects(target, &[dimmer(1.0, 0.0)], &[step(&[EffectPart::Mix], 256, Curve::LINEAR)])
+        let (mut ctl, mut mix, target) = playing(on_bus, &[dimmer(1.0, 0.0)]);
+        ctl.fade_effects(target, &[dimmer(0.0, 0.0)], &[step(&[EffectPart::Dry], 256, Curve::LINEAR)])
             .unwrap();
         let mut heard = left(&mut mix, 64);
-        ctl.set_effects(target, &[other, dimmer(1.0, 0.0)]).unwrap();
+        ctl.set_effects(target, &[other, dimmer(0.0, 0.0)]).unwrap();
         heard.extend(left(&mut mix, 64));
-        ctl.set_effects(target, &[dimmer(1.0, 0.2)]).unwrap();
+        ctl.set_effects(target, &[dimmer(0.0, 0.2)]).unwrap();
         heard.extend(left(&mut mix, 200));
         assert!(near(&heard, |i| fall(i, 256)), "{heard:?}");
     }
@@ -187,12 +186,12 @@ fn a_move_goes_on_when_the_chain_changes() {
 fn a_move_goes_on_in_another_place() {
     let other = effect(2, bell(100.0, 0.0));
     for held in [false, true] {
-        let (mut ctl, mut mix, target) = playing(false, &[dimmer(0.5, 0.0), other]);
-        let fade = [step(&[EffectPart::Mix], 384, Curve::LINEAR)];
-        ctl.fade_effects(target, &[dimmer(1.0, 0.0), other], &fade).unwrap();
+        let (mut ctl, mut mix, target) = playing(false, &[dimmer(1.0, 0.0), other]);
+        let fade = [step(&[EffectPart::Dry], 384, Curve::LINEAR)];
+        ctl.fade_effects(target, &[dimmer(0.0, 0.0), other], &fade).unwrap();
         left(&mut mix, 96);
-        ctl.hold_effect(target, ID, mix_part(), held).unwrap();
-        ctl.set_effects(target, &[other, dimmer(1.0, 0.0)]).unwrap();
+        ctl.hold_effect(target, ID, dry_part(), held).unwrap();
+        ctl.set_effects(target, &[other, dimmer(0.0, 0.0)]).unwrap();
         let heard = left(&mut mix, 400);
         let want = |i: usize| if held { 0.75 } else { fall(i + 96, 384) };
         assert!(near(&heard[60..250], |i| want(i + 60)), "{held}: {heard:?}");
@@ -202,9 +201,9 @@ fn a_move_goes_on_in_another_place() {
 /// A move that comes with another chain.
 #[test]
 fn a_chain_can_change_and_move_at_once() {
-    let (mut ctl, mut mix, target) = playing(false, &[dimmer(0.5, 0.0)]);
-    let after = [effect(2, limiter(0.0)), dimmer(1.0, 0.0)];
-    ctl.fade_effects(target, &after, &[step(&[EffectPart::Mix], 256, Curve::LINEAR)]).unwrap();
+    let (mut ctl, mut mix, target) = playing(false, &[dimmer(1.0, 0.0)]);
+    let after = [effect(2, limiter(0.0)), dimmer(0.0, 0.0)];
+    ctl.fade_effects(target, &after, &[step(&[EffectPart::Dry], 256, Curve::LINEAR)]).unwrap();
     assert!(near(&left(&mut mix, 300), |i| fall(i, 256)));
 }
 
@@ -212,7 +211,10 @@ fn a_chain_can_change_and_move_at_once() {
 fn a_longer_delay_keeps_its_echoes() {
     let (mut ctl, mut mix) = setup(2);
     let echo = |time| {
-        [effect(1, EffectSettings::Delay { time, feedback: 0.0, tone: 20_000.0, ping_pong: false, mix: 0.5 })]
+        [effect(
+            1,
+            EffectKind::Delay { time, feedback: 0.0, tone: 20_000.0, ping_pong: false }.mixed(1.0, 1.0),
+        )]
     };
     let id = ctl.play(with_effects(50, 0.5, &echo(0.4))).unwrap();
     left(&mut mix, 300);
@@ -225,16 +227,16 @@ fn a_longer_delay_keeps_its_echoes() {
 
 #[test]
 fn a_ramp_put_part_way_goes_on_from_there() {
-    let mut half = Ramp::constant(0.5);
-    half.start(1.0, 200, Curve::LINEAR);
+    let mut half = Ramp::constant(1.0);
+    half.start(0.0, 200, Curve::LINEAR);
     half.skip(104);
     for paused in [false, true] {
         let (mut ctl, mut mix) = setup(2);
-        let mut p = with_effects(5000, 1.0, &[dimmer(1.0, 0.0)]);
+        let mut p = with_effects(5000, 1.0, &[dimmer(0.0, 0.0)]);
         p.paused = paused;
         let id = ctl.play(p).unwrap();
         let target = EffectTarget::Voice(id);
-        ctl.set_effect_ramp(target, ID, EffectPart::Mix, half).unwrap();
+        ctl.set_effect_ramp(target, ID, EffectPart::Dry, half).unwrap();
         if paused {
             left(&mut mix, 500);
             ctl.resume(id).unwrap();
@@ -243,7 +245,7 @@ fn a_ramp_put_part_way_goes_on_from_there() {
         assert!(near(&heard[10..], |i| 0.48 * fall(i + 10, 96)), "{heard:?}");
         // It ends where the list has it: nothing to send.
         let room = ctl.room();
-        ctl.set_effects(target, &[dimmer(1.0, 0.0)]).unwrap();
+        ctl.set_effects(target, &[dimmer(0.0, 0.0)]).unwrap();
         assert_eq!(ctl.room(), room);
     }
     // How much of it is heard can rest between.
@@ -254,10 +256,10 @@ fn a_ramp_put_part_way_goes_on_from_there() {
 
 #[test]
 fn a_paused_voice_is_there_at_once_and_a_held_one_stays_part_way() {
-    let (mut ctl, mut mix, target) = playing(false, &[dimmer(0.5, 0.0)]);
+    let (mut ctl, mut mix, target) = playing(false, &[dimmer(1.0, 0.0)]);
     let EffectTarget::Voice(id) = target else { panic!() };
-    let fade = [step(&[EffectPart::Mix], 256, Curve::LINEAR)];
-    ctl.fade_effects(target, &[dimmer(1.0, 0.0)], &fade).unwrap();
+    let fade = [step(&[EffectPart::Dry], 256, Curve::LINEAR)];
+    ctl.fade_effects(target, &[dimmer(0.0, 0.0)], &fade).unwrap();
     left(&mut mix, 86);
     ctl.pause(id).unwrap();
     left(&mut mix, 500);
@@ -266,7 +268,7 @@ fn a_paused_voice_is_there_at_once_and_a_held_one_stays_part_way() {
     assert!(near(&heard[10..], |i| fall(96 + 10 + i, 256)), "with the pause's blend: {heard:?}");
     ctl.pause(id).unwrap();
     left(&mut mix, 100);
-    ctl.fade_effects(target, &[dimmer(0.75, 0.0)], &fade).unwrap();
+    ctl.fade_effects(target, &[dimmer(0.5, 0.0)], &fade).unwrap();
     left(&mut mix, 1);
     ctl.resume(id).unwrap();
     assert!(near(&left(&mut mix, 50)[10..], |_| 0.5));
@@ -277,13 +279,13 @@ fn moves_of_a_silent_bus_take_their_time() {
     let (mut ctl, mut mix) = setup(2);
     ctl.set_matrix(pairs(1));
     let target = EffectTarget::Bus(0);
-    ctl.set_effects(target, &[dimmer(0.5, 0.0), EffectParams { id: EffectId(2), ..wall(false) }]).unwrap();
+    ctl.set_effects(target, &[dimmer(1.0, 0.0), EffectParams { id: EffectId(2), ..wall(false) }]).unwrap();
     left(&mut mix, 10);
     let fade = [
-        step(&[EffectPart::Mix], 384, Curve::LINEAR),
+        step(&[EffectPart::Dry], 384, Curve::LINEAR),
         EffectMove { effect: EffectId(2), ..step(&[EffectPart::On], 384, Curve::LINEAR) },
     ];
-    ctl.fade_effects(target, &[dimmer(1.0, 0.0), EffectParams { id: EffectId(2), ..wall(true) }], &fade)
+    ctl.fade_effects(target, &[dimmer(0.0, 0.0), EffectParams { id: EffectId(2), ..wall(true) }], &fade)
         .unwrap();
     left(&mut mix, 192);
     ctl.play(sent(1.0, Sends::to(0, 1.0))).unwrap();
@@ -295,8 +297,8 @@ fn moves_of_a_silent_bus_take_their_time() {
 #[test]
 fn long_fades_of_times_do_not_click() {
     let delay =
-        |time| EffectSettings::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong: false, mix: 0.5 };
-    let hall = |pre_delay| EffectSettings::Reverb { decay: 1.0, pre_delay, tone: 5000.0, mix: 0.7 };
+        |time| EffectKind::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong: false }.mixed(1.0, 1.0);
+    let hall = |pre_delay| EffectKind::Reverb { decay: 1.0, pre_delay, tone: 5000.0 }.mixed(0.6, 1.0);
     let cases = [
         (EffectPart::Time, delay(0.1), delay(0.9)),
         (EffectPart::Time, delay(0.9), delay(0.02)),
@@ -339,14 +341,14 @@ fn frequencies_move_by_octaves() {
     left(&mut mix, 1);
     let told = told(&mut ctl);
     assert!(matches!(told[..], [(_, ID, EffectPart::BandFreq(0), value)] if (value - 1000.0).abs() < 1.0));
-    assert!(ctl.freeze_effect(EffectTarget::Voice(id), ID, mix_part()).is_ok(), "gone");
+    assert!(ctl.freeze_effect(EffectTarget::Voice(id), ID, dry_part()).is_ok(), "gone");
 }
 
 #[test]
 fn all_moves_are_sent_or_none() {
-    let (mut ctl, mut mix, target) = playing(false, &[dimmer(0.5, 0.0), effect(2, limiter(0.0))]);
-    let after = [dimmer(1.0, 0.0), effect(2, limiter(-6.0))];
-    let fade = [step(&[EffectPart::Mix], 256, Curve::LINEAR)];
+    let (mut ctl, mut mix, target) = playing(false, &[dimmer(1.0, 0.0), effect(2, limiter(0.0))]);
+    let after = [dimmer(0.0, 0.0), effect(2, limiter(-6.0))];
+    let fade = [step(&[EffectPart::Dry], 256, Curve::LINEAR)];
     while ctl.room() > 1 {
         ctl.stop(VoiceId(0)).unwrap();
     }
@@ -368,9 +370,9 @@ fn all_moves_are_sent_or_none() {
 fn no_answer_is_lost() {
     let (mut ctl, mut mix) = metered(1);
     let target = EffectTarget::Bus(0);
-    ctl.set_effects(target, &[dimmer(0.5, 0.0)]).unwrap();
+    ctl.set_effects(target, &[dimmer(1.0, 0.0)]).unwrap();
     ctl.play(VoiceParams::new(constant_buffer(100_000, 0.0))).unwrap();
-    let parts: EffectParts = [EffectPart::Mix, EffectPart::On, EffectPart::Feedback].into_iter().collect();
+    let parts: EffectParts = [EffectPart::Dry, EffectPart::On, EffectPart::Feedback].into_iter().collect();
     left(&mut mix, 1);
     for _ in 0..5 {
         (0..1000).for_each(|_| assert!(ctl.play(VoiceParams::new(constant_buffer(1, 0.0))).is_ok()));
@@ -383,15 +385,15 @@ fn no_answer_is_lost() {
         all.extend(told(&mut ctl).into_iter().map(|(_, _, part, _)| part));
         left(&mut mix, 1);
     }
-    assert_eq!(all, [EffectPart::Feedback, EffectPart::Mix, EffectPart::On]);
+    assert_eq!(all, [EffectPart::Feedback, EffectPart::Dry, EffectPart::On]);
 }
 
 /// Moves in every state, in callbacks of any length: the same sound.
 #[test]
 fn the_length_of_a_callback_is_not_heard_in_a_move() {
-    let hall = |mix, on| {
-        let settings = EffectSettings::Reverb { decay: 0.5 + mix, pre_delay: mix * 0.1, tone: 9000.0, mix };
-        EffectParams { on, ..effect(1, settings) }
+    let hall = |wet: f32, on| {
+        let settings = EffectKind::Reverb { decay: 0.5 + wet, pre_delay: wet * 0.1, tone: 9000.0 };
+        EffectParams { on, ..effect(1, settings.mixed(1.0 - wet, wet)) }
     };
     let band = |freq, gain| effect(2, bell(freq, gain));
     let run = |seed: u32| {
@@ -402,7 +404,7 @@ fn the_length_of_a_callback_is_not_heard_in_a_move() {
         let target = EffectTarget::Voice(ctl.play(p).unwrap());
         let mut heard = Vec::new();
         for round in 0..12 {
-            let wet = [EffectPart::Mix, EffectPart::PreDelay, EffectPart::Decay];
+            let wet = [EffectPart::Dry, EffectPart::Wet, EffectPart::PreDelay, EffectPart::Decay];
             let freq = EffectParts::NONE.with(EffectPart::BandFreq(0));
             match round {
                 1 => ctl.fade_effects(
@@ -454,13 +456,13 @@ fn moves_never_allocate_on_the_audio_thread() {
     let any = |dice: &mut Dice| {
         let settings = match dice.roll(3) {
             0 => bell(20.0 + dice.roll(9000) as f32, dice.roll(18) as f32),
-            1 => EffectSettings::Delay {
+            1 => EffectKind::Delay {
                 time: dice.roll(4000) as f32 / 1000.0,
                 feedback: 0.3,
                 tone: 3000.0,
                 ping_pong: false,
-                mix: dice.roll(10) as f32 / 10.0,
-            },
+            }
+            .mixed(dice.roll(10) as f32 / 10.0, dice.roll(10) as f32 / 10.0),
             _ => limiter(-(dice.roll(24) as f32)),
         };
         EffectParams { on: dice.roll(3) > 0, ..effect(u64::from(dice.roll(4)), settings) }
@@ -468,7 +470,7 @@ fn moves_never_allocate_on_the_audio_thread() {
     let parts = [
         EffectPart::On,
         EffectPart::Time,
-        EffectPart::Mix,
+        EffectPart::Dry,
         EffectPart::BandFreq(0),
         EffectPart::BandGain(0),
         EffectPart::Release,

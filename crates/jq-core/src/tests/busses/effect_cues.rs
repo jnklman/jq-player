@@ -11,7 +11,7 @@ pub(super) const GAIN: EffectValue = EffectValue::BandGain { band: 1 };
 /// An equalizer that makes the constant files louder by `gain_db`, and nothing else to them.
 pub(super) fn shelf(gain_db: f64) -> Effect {
     let band = EqBand { shape: BandShape::LowShelf, freq: 200.0, gain_db, ..EqBand::default() };
-    Effect::new(EffectKind::Eq(Equalizer { bands: vec![band] }))
+    Effect::new(EffectKind::Eq(Equalizer { bands: vec![band], ..Equalizer::default() }))
 }
 
 pub(super) fn first(kind: EffectType, on: Option<bool>, values: &[(EffectValue, f64)]) -> EffectFade {
@@ -468,8 +468,8 @@ fn a_paused_cue_has_its_values_at_once_and_what_it_was_moved_to_stands() {
 /// The echoes of a cue that is over still change, without anything taking its time for it.
 #[test]
 fn what_rings_on_is_moved_as_well() {
-    let echoes = Delay { time: 0.1, feedback: 0.9, mix: 0.5, ..Delay::default() };
-    let next = effect_cue("3", all(), vec![first(EffectType::Delay, None, &[(EffectValue::Mix, 0.0)])], 0.5);
+    let echoes = Delay { time: 0.1, feedback: 0.9, wet: 1.0, ..Delay::default() };
+    let next = effect_cue("3", all(), vec![first(EffectType::Delay, None, &[(EffectValue::Wet, 0.0)])], 0.5);
     let mut short = sound("2", "len200.wav");
     *short.kind.effects_mut().unwrap() = vec![Effect::new(EffectKind::Delay(echoes))];
     let mut rig = idle(vec![short, next]);

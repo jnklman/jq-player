@@ -42,9 +42,8 @@ in English and German.
   show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level. The effects
   of each bus are listed below it and switched there in the same way.
 - **Effects** on sound, live and playlist cues and on busses: equalizer (drawn as a curve, with cuts of 6 to 48 dB
-  per octave), compressor, reverb, delay and
-  limiter, up to eight in a chain, added singly or as a ready-made chain (telephone, large church, …). They are set in the
-  inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do with
+  per octave), compressor, reverb, delay and limiter, each with a dry and a wet level, up to eight in a chain, added
+  singly or as a ready-made chain (telephone, large church, …). They are set in the inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do with
   what plays: the equalizer the spectrum before and after it, compressor and limiter their curve, levels, reduction and
   the last seconds, delay and reverb their echoes and their fading. A reverb or an echo rings on
   after the end of its cue, and the running cues show it until it is over; stopping the cue cuts it, while what is on a
@@ -211,8 +210,8 @@ cues.
 | `cue 5 set bus "Foyer" at -10`, `add bus "Main" at -inf`, `remove bus "Main"`, `set volume none` | Of a volume cue: the busses it fades its targets' level to; `volume none` leaves the targets' own level alone (it has to fade something) |
 | `bus "Main" set volume -3` | The saved level of a bus |
 | `cue 1 set effects eq + reverb`, `cue 1 add effects telephone`, `remove effects reverb 2`, `set effects none`, `bus "Main" add effects "My hall"` | The effects of cues or of a bus: single ones, ready-made chains, or one of a cue library by its name |
-| `cue 1 set reverb mix 40`, `set reverb 2 decay by 1`, `set eq band 2 freq 2.5k and eq band 2 gain -3`, `bus "Main" set reverb off` | A value of an effect, or whether it is on |
-| `cue 6 set reverb mix 40 and eq off`, `set reverb mix none`, `set targets bus-effects "Main"` | Of an effect cue: where it takes effects, which it leaves alone (`none`), and those of a bus as its target |
+| `cue 1 set reverb wet 40`, `set reverb 2 decay by 1`, `set eq band 2 freq 2.5k and eq band 2 gain -3`, `bus "Main" set reverb off` | A value of an effect, or whether it is on |
+| `cue 6 set reverb wet 40 and eq off`, `set reverb wet none`, `set targets bus-effects "Main"` | Of an effect cue: where it takes effects, which it leaves alone (`none`), and those of a bus as its target |
 | `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
 | `cue 7 set input "Mic 1"`, `set duration 90`, `set duration forever` | What a live cue plays, and for how long: `forever` is until it is stopped |
 | `insert wait after cue 5`, `insert sound`, `insert live`, `insert effects`, `insert library` | New cues |
@@ -258,10 +257,11 @@ cues.
   - effects, of cues that sound and of busses: `effects` (several with `+`: `eq`, `delay`, `reverb`, `compressor`, `limiter`,
     ready-made `telephone`, `old-radio`, `next-room`, `large-church`, `echo`, a stored chain `"My hall"`); each effect by its
     name, a second one of its kind as `reverb 2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `tone`,
-    `mix`, `ping-pong`; reverb `decay`, `pre-delay`, `tone`, `mix`; compressor `threshold`, `ratio`, `knee`,
-    `attack`, `release`, `gain`; limiter `ceiling`, `release`; `eq band 2` with `freq`, `gain`, `q`,
-    `shape low-cut|low-shelf|bell|notch|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or `on|off`. `mix` and `feedback` are in percent, frequencies in Hz or
-    `2.5k`. `live` has the switch of an effect and its values, but not `ping-pong`, `shape`, `slope` or the switch of a band
+    `ping-pong`; reverb `decay`, `pre-delay`, `tone`; compressor `threshold`, `ratio`, `knee`, `attack`, `release`,
+    `gain`; limiter `ceiling`, `release`; `eq band 2` with `freq`, `gain`, `q`,
+    `shape low-cut|low-shelf|bell|notch|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or
+    `on|off`. Every effect has `dry` and `wet`, the levels of the signal without and with it. These and `feedback` are in
+    percent, frequencies in Hz or `2.5k`. `live` has the switch of an effect and its values, but not `ping-pong`, `shape`, `slope` or the switch of a band
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers and `others`
   - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|bus-effects "Main"|cue 5 + 6` (`bus`: the cues on
@@ -307,7 +307,7 @@ cues.
   | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
   | `/cue/{no}/{effect} 1` or `0` `[s]`, `/cue/{no}/{effect}/toggle` | Switch an effect of a running cue on or off, only as it plays now, also blended over that many seconds; `{effect}` is `eq`, `delay`, `reverb`, `compressor` or `limiter`, the second of its kind `reverb/2` (`/cue/7/reverb/2/toggle`). `toggle` with several cues switches them off if all are on, otherwise on |
-  | `/cue/{no}/{effect}/{value} n [s]`, `/cue/{no}/{effect}/{value}/+ step [s]` | Change a value of an effect of a running cue: `time`, `feedback`, `tone`, `mix` of a delay; `decay`, `pre-delay`, `tone`, `mix` of a reverb; `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` of a compressor; `ceiling`, `release` of a limiter; `band/{n}/freq`, `gain`, `q` of an equalizer (`/cue/7/eq/band/3/gain -6 2`). Mix and feedback are in percent, times in seconds |
+  | `/cue/{no}/{effect}/{value} n [s]`, `/cue/{no}/{effect}/{value}/+ step [s]` | Change a value of an effect of a running cue: `dry`, `wet` of any; `time`, `feedback`, `tone` of a delay; `decay`, `pre-delay`, `tone` of a reverb; `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` of a compressor; `ceiling`, `release` of a limiter; `band/{n}/freq`, `gain`, `q` of an equalizer (`/cue/7/eq/band/3/gain -6 2`). Dry, wet and feedback are in percent, times in seconds |
   | `/cue/{no}/loadAt s`, `/cue/{no}/startAt s`, `/loadAt s`, `/startAt s` | Load a cue of the main list (without a number: the one at the playhead) as if its GO had been that many seconds ago, held paused until its next GO, or start it so at once |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/bus/{name}/volume dB [s]`, `/bus/{name}/volume/+ step [s]`, `/bus/{name}/volume/- step [s]` | Move a bus's fader, only as it plays now, also over that many seconds; `-inf` is silence |

@@ -133,7 +133,7 @@ impl Reader<'_> {
     }
 
     /// What follows the name of a kind of effect: which one of them, if it is not the first, and what of it, if it is not
-    /// just whether it is on: `2 mix`, `band 3 gain`.
+    /// just whether it is on: `2 wet`, `band 3 gain`.
     fn part_of_effect(&mut self, kind: EffectType, verb: Verb, typed: &mut Typed) -> Read<Field> {
         self.want(Want::Nth(kind));
         let effect = EffectRef { kind, number: self.nth() };

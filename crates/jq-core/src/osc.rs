@@ -688,7 +688,7 @@ fn with_value(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Control> {
 }
 
 /// What an address does to an effect, given from the effect's kind on: `reverb 0|1 [secs]`, `reverb/toggle` and its
-/// values, `reverb/mix percent [secs]`, `eq/band/2/gain dB [secs]`, the second reverb as `reverb/2/…`. Mix and feedback
+/// values, `reverb/wet percent [secs]`, `eq/band/2/gain dB [secs]`, the second reverb as `reverb/2/…`. Dry, wet and feedback
 /// are in percent, times in seconds.
 fn on_effect(verb: &[&str], args: &[OscType]) -> Option<(EffectRef, EffectTo, f64)> {
     let (effect, part, how) = typed::addressed(verb)?;
@@ -1787,11 +1787,11 @@ mod tests {
             ("eq/band/9/gain", vec![i(-6)], None),
             ("eq/band/1/shape", vec![i(1)], None),
             ("eq/gain", vec![i(-6)], None),
-            ("reverb/mix", vec![i(40)], of(Reverb, 1, value(EffectValue::Mix, 0.4, false), 0.0)),
+            ("reverb/wet", vec![i(40)], of(Reverb, 1, value(EffectValue::Wet, 0.4, false), 0.0)),
             ("reverb/decay/+", vec![f(0.5)], of(Reverb, 1, value(EffectValue::Decay, 0.5, true), 0.0)),
             ("reverb/preDelay", vec![f(0.0)], of(Reverb, 1, value(EffectValue::PreDelay, 0.0, false), 0.0)),
             ("reverb/ratio", vec![f(2.0)], None),
-            ("reverb/mix", vec![], None),
+            ("reverb/wet", vec![], None),
             ("limiter/ceiling/-", vec![i(3)], of(Limiter, 1, value(EffectValue::Ceiling, -3.0, true), 0.0)),
             ("delay/ping-pong", vec![i(1)], None),
         ];
@@ -1815,7 +1815,7 @@ mod tests {
         let reverb = EffectRef { kind: EffectType::Reverb, number: 2 };
         let moved = |to, fade| Some(Control::BusEffect { bus: bus(), effect: reverb, to, fade });
         let effect = |on| moved(EffectTo::On(on), 0.0);
-        let mix = |to, fade, relative| moved(EffectTo::Value { value: EffectValue::Mix, to, relative }, fade);
+        let wet = |to, fade, relative| moved(EffectTo::Value { value: EffectValue::Wet, to, relative }, fade);
         let cases = [
             ("volume", vec![f(-6.0)], level(-6.0, 0.0, false)),
             ("volume", vec![i(0), f(2.5)], level(0.0, 2.5, false)),
@@ -1850,8 +1850,8 @@ mod tests {
             ("reset/all", vec![], None),
             ("pan", vec![i(0)], None),
             ("", vec![i(1)], None),
-            ("reverb/2/mix", vec![i(40), i(3)], mix(0.4, 3.0, false)),
-            ("reverb/2/mix/+/10", vec![i(1)], mix(0.1, 0.0, true)),
+            ("reverb/2/wet", vec![i(40), i(3)], wet(0.4, 3.0, false)),
+            ("reverb/2/wet/+/10", vec![i(1)], wet(0.1, 0.0, true)),
             ("reverb/2/toggle", vec![], effect(None)),
             ("reverb/2", vec![i(0)], effect(Some(false))),
         ];

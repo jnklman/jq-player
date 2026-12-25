@@ -567,30 +567,30 @@ fn lines_about_effects_are_worded(cx: &mut TestAppContext) {
         view.show.cues.push(cue("6", "Far", CueKind::control(ControlKind::Effect, previous)));
         store.show = Some(ShowModel::new(view));
         // Its reverb is moved, the equalizer as saved.
-        let moved = EffectValueState { value: EffectValue::Mix, now: 0.6 };
+        let moved = EffectValueState { value: EffectValue::Wet, now: 0.6 };
         let state = EffectState { id, off: true, share: 0.0, differs: true, values: vec![moved] };
         store.state.busses[1].effects = vec![state];
     });
     for (line, says) in [
         ("bus 'foyer' live reverb toggle", "Bus “Foyer”: Reverb off → on · only as it plays now"),
         ("bus 'foyer' live eq off", "Bus “Foyer”: EQ on → off · only as it plays now"),
-        ("bus 'foyer' live reverb mix by -20", "Reverb Mix 60\u{a0}% → 40\u{a0}% · only as it plays now"),
-        ("bus 'foyer' live reverb mix by 90", "Reverb Mix 60\u{a0}% → 100\u{a0}% · only as it plays now"),
+        ("bus 'foyer' live reverb wet by -20", "Reverb Wet 60\u{a0}% → 40\u{a0}% · only as it plays now"),
+        ("bus 'foyer' live reverb wet by 90", "Reverb Wet 60\u{a0}% → 100\u{a0}% · only as it plays now"),
         ("bus 'foyer' set eq band 2 freq 2.5k", "→ 2.5\u{a0}kHz · changes the show"),
         ("bus 'foyer' remove effects eq", "Effects EQ, Reverb → Reverb · changes the show"),
         ("cue 1 set reverb decay 4", "→ 4.0\u{a0}s · changes the show"),
         ("cue 1 add effects eq + telephone", "changes the show"),
-        ("cue 6 set reverb mix 40", "cue 6 “Far”: Reverb Mix left as it is → 40\u{a0}% · changes the show"),
+        ("cue 6 set reverb wet 40", "cue 6 “Far”: Reverb Wet left as it is → 40\u{a0}% · changes the show"),
         ("cue 6 set targets bus-effects 'foyer'", "→ effects of bus “Foyer” · changes the show"),
     ] {
         let (status, wrong) = status(window, line, cx);
         assert!(!wrong && status.ends_with(says), "{line}: {status}");
     }
     for (line, says) in [
-        ("cue 1 set reverb mix 140 ", "Reverb Mix goes from 0\u{a0}% to 100\u{a0}%"),
+        ("cue 1 set reverb wet 140 ", "Reverb Wet goes from 0\u{a0}% to 100\u{a0}%"),
         ("cue 1 add effects 'Hall' ", "No library has a chain of effects called “Hall”"),
         ("bus 'main' set reverb off ", "The bus has no such effect: Reverb"),
-        ("cue 1 set reverb mix loud ", "0\u{a0}% to 100\u{a0}%, or by and a step"),
+        ("cue 1 set reverb wet loud ", "0\u{a0}% to 100\u{a0}%, or by and a step"),
     ] {
         let (status, _) = status(window, line, cx);
         assert!(status.contains(says), "{line}: {status}");

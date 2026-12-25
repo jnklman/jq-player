@@ -663,7 +663,7 @@ fn a_preset_brings_its_effects_and_those_at_its_place_go_on() {
     let ids = |cue: &Cue| of(cue).iter().map(|effect| effect.id).collect::<Vec<_>>();
     let before = ids(&placed);
     let own = placed.kind.effects_mut().unwrap();
-    assert!(own[1].kind.set_value(EffectValue::Mix, 0.9));
+    assert!(own[1].kind.set_value(EffectValue::Wet, 0.9));
     assert_eq!(diff(&placed, &made, &[]), ["effects"]);
     let taken = apply(&placed, &made, Some(&["effects".into()])).unwrap();
     assert!(alike(&of(&taken), &of(&made)));

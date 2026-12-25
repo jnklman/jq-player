@@ -19,8 +19,8 @@ impl EffectPreset {
         if on_bus && self.adds {
             for kind in &mut kinds {
                 match kind {
-                    EffectKind::Delay(delay) => delay.mix = 1.0,
-                    EffectKind::Reverb(reverb) => reverb.mix = 1.0,
+                    EffectKind::Delay(delay) => (delay.dry, delay.wet) = (0.0, 1.0),
+                    EffectKind::Reverb(reverb) => (reverb.dry, reverb.wet) = (0.0, 1.0),
                     _ => {}
                 }
             }
@@ -40,7 +40,7 @@ pub const EFFECT_PRESETS: [EffectPreset; 5] = [
 
 fn eq(bands: &[(BandShape, f64, f64, f64)]) -> EffectKind {
     let band = |&(shape, freq, gain_db, q)| EqBand { shape, freq, gain_db, q, ..EqBand::default() };
-    EffectKind::Eq(Equalizer { bands: bands.iter().map(band).collect() })
+    EffectKind::Eq(Equalizer { bands: bands.iter().map(band).collect(), ..Equalizer::default() })
 }
 
 fn telephone() -> Vec<EffectKind> {
@@ -78,14 +78,20 @@ fn old_radio() -> Vec<EffectKind> {
 fn next_room() -> Vec<EffectKind> {
     vec![
         eq(&[(BandShape::LowShelf, 150.0, 3.0, 0.7), (BandShape::HighCut, 500.0, 0.0, 0.7)]),
-        EffectKind::Reverb(Reverb { decay: 0.8, mix: 0.2, ..Reverb::default() }),
+        EffectKind::Reverb(Reverb { decay: 0.8, wet: 0.4, ..Reverb::default() }),
     ]
 }
 
 fn large_church() -> Vec<EffectKind> {
-    vec![EffectKind::Reverb(Reverb { decay: 5.5, pre_delay: 0.045, tone: 4500.0, mix: 0.4 })]
+    vec![EffectKind::Reverb(Reverb {
+        decay: 5.5,
+        pre_delay: 0.045,
+        tone: 4500.0,
+        wet: 0.8,
+        ..Reverb::default()
+    })]
 }
 
 fn echo() -> Vec<EffectKind> {
-    vec![EffectKind::Delay(Delay { time: 0.42, feedback: 0.55, mix: 0.35, ..Delay::default() })]
+    vec![EffectKind::Delay(Delay { time: 0.42, feedback: 0.55, wet: 0.7, ..Delay::default() })]
 }

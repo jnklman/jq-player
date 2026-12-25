@@ -285,18 +285,18 @@ fn bands_are_added_and_a_cut_has_no_gain(cx: &mut TestAppContext) {
 fn several_cues_are_edited_together_if_their_chains_are_alike(cx: &mut TestAppContext) {
     use EffectType::*;
     let (mut first, second) = (effect(Reverb), effect(Reverb));
-    first.kind.set_value(EffectValue::Mix, 0.5);
+    first.kind.set_value(EffectValue::Wet, 0.5);
     let rig = effects_of(vec![with_effects("1", &[first]), with_effects("2", &[second])], cx);
     press(&rig, &t!("effects.on", effect = t!("fx.reverb")), cx);
     let sent = applied(&rig, cx);
     assert!(sent[0].len() == 2 && sent[0].iter().all(|cue| chain_of(cue)[0].off));
-    // One field for the mix, which differs.
+    // One field for the level of the effect, which differs.
     cx.run_until_parked();
-    crate::testing::type_into_field(rig.window, &t!("effects.value.mix"), "20", cx);
+    crate::testing::type_into_field(rig.window, &t!("effects.value.wet"), "20", cx);
     in_window(&rig, cx, |window, cx| window.press("enter", cx));
     let sent = applied(&rig, cx);
     assert_eq!(
-        sent[0].iter().map(|cue| chain_of(cue)[0].kind.value(EffectValue::Mix)).collect::<Vec<_>>(),
+        sent[0].iter().map(|cue| chain_of(cue)[0].kind.value(EffectValue::Wet)).collect::<Vec<_>>(),
         [Some(0.2), Some(0.2)]
     );
 }
@@ -400,7 +400,7 @@ fn what_plays_is_told_where_it_differs(cx: &mut TestAppContext) {
     let now = t!("effects.now", value = "80 %");
     assert!(!has(&rig, &now, cx));
     rig.store.update(cx, |store, cx| {
-        let values = vec![EffectValueState { value: EffectValue::Mix, now: 0.8 }];
+        let values = vec![EffectValueState { value: EffectValue::Wet, now: 0.8 }];
         let state = EffectState { id: reverb.id, off: true, share: 0.0, differs: true, values };
         store.state.active = vec![Active { cue: id, effects: vec![state], ..Active::default() }];
         cx.notify();

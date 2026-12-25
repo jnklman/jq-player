@@ -100,7 +100,7 @@ fn parts_of_effects_are_set_by_their_names() {
     done(&mut show, "cue sound + list set effects eq + reverb + reverb + delay").unwrap();
     let value = |show: &Show, at: usize, value| effects_of(show, "sound")[at].kind.value(value).unwrap();
     for (line, at, of, is) in [
-        ("reverb mix 40", 1, EffectValue::Mix, 0.4),
+        ("reverb wet 40", 1, EffectValue::Wet, 0.4),
         ("reverb 2 decay 4", 2, EffectValue::Decay, 4.0),
         ("reverb 2 decay by -1.5", 2, EffectValue::Decay, 2.5),
         ("reverb 2 predelay 50ms", 2, EffectValue::PreDelay, 0.05),
@@ -108,6 +108,7 @@ fn parts_of_effects_are_set_by_their_names() {
         ("eq band 2 freq 2.5k", 0, EffectValue::BandFreq { band: 2 }, 2500.0),
         ("eq 1 band 2 frequency 800 Hz", 0, EffectValue::BandFreq { band: 2 }, 800.0),
         ("eq band 2 q 2", 0, EffectValue::BandQ { band: 2 }, 2.0),
+        ("eq dry 25", 0, EffectValue::Dry, 0.25),
         ("delay time 350ms", 3, EffectValue::Time, 0.35),
         ("delay feedback by 5", 3, EffectValue::Feedback, f64::NAN),
     ] {
@@ -132,8 +133,8 @@ fn parts_of_effects_are_set_by_their_names() {
 
     let wrong = |line: &str| with_chains().check(&show, line).unwrap_err();
     let part = |kind, part| Field::Effect(EffectRef::first(kind), part);
-    let mix = part(EffectType::Reverb, EffectPart::Value(EffectValue::Mix));
-    assert_eq!(wrong("cue sound set reverb mix 140"), Problem::Bounds { field: mix, min: 0.0, max: 100.0 });
+    let wet = part(EffectType::Reverb, EffectPart::Value(EffectValue::Wet));
+    assert_eq!(wrong("cue sound set reverb wet 140"), Problem::Bounds { field: wet, min: 0.0, max: 100.0 });
     assert!(matches!(wrong("cue sound set reverb 3 on"), Problem::NoneHas { .. }));
     assert!(matches!(wrong("cue sound set limiter on"), Problem::NoneHas { .. }));
     assert!(matches!(wrong("cue sound set eq band 9 gain 1"), Problem::Value { .. }));
@@ -143,7 +144,7 @@ fn parts_of_effects_are_set_by_their_names() {
         wrong("cue sound set reverb none"),
         Problem::CannotBe { field: part(EffectType::Reverb, EffectPart::Whole) }
     );
-    assert_eq!(wrong("cue sound set reverb mix 4 and reverb mix 5"), Problem::Twice { name: "mix" });
+    assert_eq!(wrong("cue sound set reverb wet 4 and reverb wet 5"), Problem::Twice { name: "wet" });
 }
 
 #[test]
@@ -183,12 +184,12 @@ fn effects_that_play_are_moved_as_over_osc() {
     for (line, osc, in_show_mode) in [
         ("cue sound live reverb off", "/cue/sound/reverb 0", true),
         ("cue sound live reverb toggle", "/cue/sound/reverb/toggle", true),
-        ("cue sound live reverb mix 40 over 2", "/cue/sound/reverb/mix 40 2", true),
-        ("cue sound live reverb mix by 10", "/cue/sound/reverb/mix/+ 10", true),
+        ("cue sound live reverb wet 40 over 2", "/cue/sound/reverb/wet 40 2", true),
+        ("cue sound live reverb wet by 10", "/cue/sound/reverb/wet/+ 10", true),
         ("cue sound live eq band 2 gain -3", "/cue/sound/eq/band/2/gain -3", true),
         ("bus 'Main' live reverb off", "/bus/main/reverb 0", true),
         ("bus 'Main' live reverb decay 4 over 3", "/bus/main/reverb/decay 4 3", false),
-        ("bus 'Main' live reverb mix by -5", "/bus/main/reverb/mix/- 5", false),
+        ("bus 'Main' live reverb wet by -5", "/bus/main/reverb/wet/- 5", false),
     ] {
         let plan = edit.check(&show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
         assert_eq!(plan.incoming, edit.check(&show, osc).unwrap().incoming, "{line}");
@@ -206,10 +207,10 @@ fn effects_that_play_are_moved_as_over_osc() {
     ] {
         assert!(play.check(&show, line).is_err(), "{line}");
     }
-    let plan = play.check(&show, "cue sound live reverb mix 40 and volume -6 over 2").unwrap();
+    let plan = play.check(&show, "cue sound live reverb wet 40 and volume -6 over 2").unwrap();
     assert_eq!(plan.incoming.len(), 2);
     let osc::Incoming::Control(Control::CueEffect { to, fade, .. }) = &plan.incoming[0] else { panic!() };
-    assert_eq!(*to, EffectTo::Value { value: EffectValue::Mix, to: 0.4, relative: false });
+    assert_eq!(*to, EffectTo::Value { value: EffectValue::Wet, to: 0.4, relative: false });
     assert_eq!(*fade, 2.0);
     assert!(play.check(&show, "cue sound live limiter off").is_err(), "it has none");
 }
@@ -220,7 +221,7 @@ fn effect_cues_take_effects_to_values() {
     let mut show = all_types();
     done(&mut show, "cue sound + list set effects reverb + eq").unwrap();
     done(&mut show, "cue fx set targets cue sound and duration 3 and curve s-curve").unwrap();
-    done(&mut show, "cue fx set reverb on and reverb mix 40 and eq band 2 gain -6").unwrap();
+    done(&mut show, "cue fx set reverb on and reverb wet 40 and eq band 2 gain -6").unwrap();
     let fades = |show: &Show| match &numbered(show, "fx").kind {
         CueKind::Effect(effect) => (effect.duration, effect.fades.clone()),
         other => panic!("{other:?}"),
@@ -228,8 +229,8 @@ fn effect_cues_take_effects_to_values() {
     let (duration, are) = fades(&show);
     assert_eq!((duration, are.len()), (3.0, 2));
     assert_eq!((are[0].effect, are[0].on), (EffectRef::first(EffectType::Reverb), Some(true)));
-    assert_eq!(are[0].values, [ValueFade { value: EffectValue::Mix, to: 0.4 }]);
-    done(&mut show, "cue fx set reverb none and reverb mix none").unwrap();
+    assert_eq!(are[0].values, [ValueFade { value: EffectValue::Wet, to: 0.4 }]);
+    done(&mut show, "cue fx set reverb none and reverb wet none").unwrap();
     assert_eq!(fades(&show).1.len(), 1, "what does nothing is no entry");
     let whole = Field::Effect(EffectRef::first(EffectType::Reverb), EffectPart::Whole);
     assert_eq!(now(whole, numbered(&show, "fx"), &show), Some(Given::Word("none")));
@@ -259,11 +260,12 @@ fn effects_are_suggested_as_far_as_they_are_there() {
     assert!(has("cue sound set ", "effects") && !has("cue wait set ", "effects"));
     assert_eq!(
         next("cue sound set reverb "),
-        ["2", "decay", "pre-delay", "tone", "mix", "on", "off", "toggle"]
+        ["2", "decay", "pre-delay", "tone", "dry", "wet", "on", "off", "toggle"]
     );
     assert_eq!(next("cue sound set eq band "), ["1", "2", "3", "4"]);
     assert_eq!(next("cue sound live eq band 2 "), ["freq", "gain", "q"]);
-    assert!(has("cue sound set reverb mix 5 and ", "reverb"), "there is more to it");
+    assert_eq!(next("cue sound live eq "), ["band", "dry", "wet", "on", "off", "toggle"]);
+    assert!(has("cue sound set reverb wet 5 and ", "reverb"), "there is more to it");
     assert!(has("bus 'Main' set ", "reverb") && !has("bus 'Main' set ", "eq"));
     let chains = next("cue sound add effects ");
     for word in ["eq", "limiter", "telephone", "\"House/Cave\"", "\"Mine/Cave\"", "\"Radio play\""] {
@@ -275,15 +277,15 @@ fn effects_are_suggested_as_far_as_they_are_there() {
         completion.suggestions.into_iter().map(|own| (own.insert, own.off)).collect::<Vec<_>>()
     };
     let bus = off("bus 'Main' live reverb ");
-    assert!(bus.contains(&("off".into(), None)) && bus.contains(&("mix".into(), Some(Problem::ShowMode))));
+    assert!(bus.contains(&("off".into(), None)) && bus.contains(&("wet".into(), Some(Problem::ShowMode))));
 }
 
 #[test]
 fn wrong_lines_about_effects_have_their_fixes() {
     for (line, fixed) in [
         ("cue sound set equalizer off", "cue sound set eq off"),
-        ("cue sound set reverb mix + 5", "cue sound set reverb mix by 5"),
-        ("cue sound set reverb mix - 5", "cue sound set reverb mix by -5"),
+        ("cue sound set reverb wet + 5", "cue sound set reverb wet by 5"),
+        ("cue sound set reverb wet - 5", "cue sound set reverb wet by -5"),
         ("cue sound add fx eq", "cue sound add effects eq"),
         ("bus Main live reverb off", "bus \"Main\" live reverb off"),
         ("bus Main add effects eq", "bus \"Main\" add effects eq"),
@@ -298,7 +300,7 @@ fn wrong_lines_about_effects_have_their_fixes() {
 fn help_lists_what_an_effect_can_be_set_to() {
     let rows = help(Some("reverb"));
     let text = format!("{rows:?}");
-    for part in ["decay", "pre-delay", "mix"] {
+    for part in ["decay", "pre-delay", "wet"] {
         assert!(text.contains(part), "{part}: {text}");
     }
     assert!(format!("{:?}", help(Some("eq"))).contains("Band"));

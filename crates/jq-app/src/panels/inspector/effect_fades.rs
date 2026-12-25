@@ -63,7 +63,8 @@ impl Listed {
                 }
             }
         }
-        values.sort_by_key(|(value, _)| value.band());
+        // Those of the whole equalizer come last.
+        values.sort_by_key(|(value, _)| value.band().unwrap_or(usize::MAX));
         values
     }
 }
@@ -109,7 +110,7 @@ fn value_patch(effect: EffectRef, value: EffectValue, to: Option<f64>) -> Patch 
     })
 }
 
-/// What the cue does with an effect in a line: "on, Mix 60 %"; "unchanged" for nothing.
+/// What the cue does with an effect in a line: "on, Wet 60 %"; "unchanged" for nothing.
 fn told(fade: Option<&EffectFade>) -> String {
     let Some(fade) = fade else { return t!("effect.unchanged") };
     let on = fade.on.map(|on| if on { t!("effects.is_on") } else { t!("effects.is_off") });
@@ -256,7 +257,10 @@ fn block(
     for &(value, saved) in &values {
         if value.band() != band {
             band = value.band();
-            lines.extend(band.and_then(|band| band_line(listed, band)));
+            lines.extend(match band {
+                Some(band) => band_line(listed, band),
+                None => Some(heading(t!("effects.all_bands"))),
+            });
         }
         lines.push(value_line(&key, effect, value, saved, fade, rows, window, cx));
     }
@@ -299,7 +303,12 @@ fn band_line(listed: &Listed, band: usize) -> Option<AnyElement> {
         _ => None,
     })?;
     let told = t!("effects.band_is", number = band, band = band_text(found));
-    Some(div().pt(space(1.5)).child(hint(told)).into_any_element())
+    Some(heading(told))
+}
+
+/// A heading between the values of an equalizer.
+fn heading(told: String) -> AnyElement {
+    div().pt(space(1.5)).child(hint(told)).into_any_element()
 }
 
 /// A line of a block: `lead` (the switch, or its room), the label, the control.
@@ -437,7 +446,9 @@ mod tests {
                 BandQ { band: 1 },
                 BandFreq { band: 2 },
                 BandGain { band: 2 },
-                BandQ { band: 2 }
+                BandQ { band: 2 },
+                Dry,
+                Wet
             ]
         );
     }
@@ -451,13 +462,13 @@ mod tests {
             CueKind::Effect(control) => control.fades.clone(),
             _ => panic!(),
         };
-        value_patch(reverb, EffectValue::Mix, Some(3.0))(&mut cue);
+        value_patch(reverb, EffectValue::Wet, Some(3.0))(&mut cue);
         fade_patch(reverb, |fade| fade.on = Some(true))(&mut cue);
         let [fade] = fades(&cue).try_into().unwrap();
         assert_eq!((fade.on, fade.values[0].to), (Some(true), 1.0), "within its range");
         fade_patch(reverb, |fade| fade.on = None)(&mut cue);
         assert_eq!(fades(&cue).len(), 1);
-        value_patch(reverb, EffectValue::Mix, None)(&mut cue);
+        value_patch(reverb, EffectValue::Wet, None)(&mut cue);
         assert!(fades(&cue).is_empty());
     }
 }

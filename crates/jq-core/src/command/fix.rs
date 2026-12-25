@@ -299,7 +299,7 @@ fn rewrite_at(head: &[&str], before: &str, word: &str, rest: &[&str], found: &mu
             let sign = if *sign == "-" { "-" } else { "" };
             found.push(line(&[&head, &verb, property, &format!("by {sign}{}", step.join(" "))]));
         }
-        // `reverb mix + 5`.
+        // `reverb wet + 5`.
         ("set" | "live", [effect, part, ..])
             if matches!(field(effect), Some(Field::Effect(..))) && squash(part) != "by" =>
         {

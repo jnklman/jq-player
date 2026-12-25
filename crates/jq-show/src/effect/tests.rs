@@ -58,13 +58,19 @@ fn an_effect_is_flat_in_the_file_and_reads_back() {
 }
 
 #[test]
-fn new_effects_change_little_and_a_reverb_on_a_bus_is_all_that_is_heard() {
+fn new_effects_change_little_and_a_room_or_echo_on_a_bus_is_all_that_is_heard() {
     let EffectKind::Eq(eq) = EffectKind::new(EffectType::Eq, false) else { panic!() };
     assert_eq!(eq.bands.len(), 4);
     assert!([20.0, 300.0, 9000.0].iter().all(|&freq| eq.response_db(freq, 48_000.0).abs() < 1e-9));
-    let mix = |kind, on_bus| EffectKind::new(kind, on_bus).value(EffectValue::Mix);
-    assert_eq!([false, true].map(|on_bus| mix(EffectType::Reverb, on_bus)), [Some(0.3), Some(1.0)]);
-    assert_eq!(mix(EffectType::Delay, true), Some(0.3));
+    for kind in EffectType::ALL {
+        let on_cue =
+            if matches!(kind, EffectType::Delay | EffectType::Reverb) { [1.0, 0.3] } else { [0.0, 1.0] };
+        for (on_bus, levels) in [(false, on_cue), (true, [0.0, 1.0])] {
+            let made = EffectKind::new(kind, on_bus);
+            let own = [EffectValue::Dry, EffectValue::Wet].map(|value| made.value(value).unwrap());
+            assert_eq!(own, levels, "{kind:?}, on a bus: {on_bus}");
+        }
+    }
 }
 
 #[test]
@@ -79,14 +85,14 @@ fn every_value_has_a_range_its_default_is_in() {
                 assert_eq!(own.value(value), Some(set), "{kind:?} {value:?}");
             }
             let others = EffectType::ALL.into_iter().filter(|other| !value.is_of(*other));
-            assert!(others.clone().count() > 0);
+            assert_eq!(others.clone().count() == 0, matches!(value, EffectValue::Dry | EffectValue::Wet));
             for other in others {
                 assert!(!EffectKind::new(other, false).set_value(value, number));
             }
         }
     }
     let mut eq = EffectKind::new(EffectType::Eq, false);
-    assert!(!eq.set_value(EffectValue::BandFreq { band: 5 }, 100.0) && eq.value(EffectValue::Mix).is_none());
+    assert!(!eq.set_value(EffectValue::BandFreq { band: 5 }, 100.0) && eq.value(EffectValue::Time).is_none());
     assert!(!EffectValue::BandQ { band: 9 }.is_of(EffectType::Eq));
 }
 
@@ -110,7 +116,7 @@ fn what_a_file_holds_is_brought_into_what_can_be_set() {
     show["soundboard"] = json!([page]);
     let group = json!({ "id": CueId::new(), "type": "group", "cues": [own(CueId::new())] });
     let twice = |value: &str, to: f64| json!({ "value": value, "to": to });
-    let values = [twice("mix", 7.0), twice("mix", 0.5), twice("time", 1.0), twice("decay", 1.0)];
+    let values = [twice("wet", 7.0), twice("wet", 0.5), twice("time", 1.0), twice("decay", 1.0)];
     let fades = json!([
         { "kind": "reverb", "values": values }, { "kind": "reverb", "number": 1, "on": true },
         { "kind": "reverb", "number": 2 }
@@ -146,7 +152,7 @@ fn what_a_file_holds_is_brought_into_what_can_be_set() {
         assert_eq!(value(2, EffectValue::Ceiling), 0.0);
     }
     let CueKind::Effect(cue) = &read.cues[1].kind else { panic!() };
-    let first = fade(REVERB, &[(EffectValue::Mix, 1.0), (EffectValue::Decay, 1.0)]);
+    let first = fade(REVERB, &[(EffectValue::Wet, 1.0), (EffectValue::Decay, 1.0)]);
     assert_eq!(cue.fades, [first, EffectFade::new(REVERB_2)], "the first entry of each counts");
 }
 
@@ -239,12 +245,13 @@ fn presets_are_chains_as_they_can_be_set() {
             assert_eq!(made, mended, "{}", preset.key);
         }
     }
-    let mix = |key: &str, on_bus| {
+    let levels = |key: &str, on_bus| {
         let preset = EFFECT_PRESETS.iter().find(|preset| preset.key == key).unwrap();
-        preset.effects(on_bus).last().unwrap().kind.value(EffectValue::Mix).unwrap()
+        let kind = preset.effects(on_bus).last().unwrap().kind.clone();
+        [EffectValue::Dry, EffectValue::Wet].map(|value| kind.value(value).unwrap())
     };
-    assert_eq!([mix("large_church", false), mix("large_church", true)], [0.4, 1.0]);
-    assert_eq!([mix("next_room", false), mix("next_room", true)], [0.2, 0.2], "not only its room");
+    assert_eq!([false, true].map(|on_bus| levels("large_church", on_bus)), [[1.0, 0.8], [0.0, 1.0]]);
+    assert_eq!([false, true].map(|on_bus| levels("next_room", on_bus)), [[1.0, 0.4]; 2], "not only its room");
 }
 
 #[test]
@@ -280,15 +287,22 @@ fn the_response_is_that_of_the_shapes() {
         }
     }
     let band = EqBand { shape: BandShape::Bell, freq: 500.0, gain_db: 6.0, q, ..EqBand::default() };
-    let eq = Equalizer { bands: vec![band, band, EqBand { off: true, ..band }] };
+    let mut eq = Equalizer { bands: vec![band, band, EqBand { off: true, ..band }], ..Equalizer::default() };
     assert!((eq.response_db(500.0, rate) - 12.0).abs() < 1e-9);
+    // With the signal itself beside it, which a cut turns by a quarter at its corner.
+    (eq.dry, eq.wet) = (1.0, 0.5);
+    assert!((eq.response_db(500.0, rate) - 9.51).abs() < 0.01);
+    eq.bands = vec![EqBand { shape: BandShape::HighCut, ..band }];
+    (eq.dry, eq.wet) = (1.0, 1.0);
+    assert!((eq.response_db(500.0, rate) - 10.0 * 1.5f64.log10()).abs() < 0.01);
+    assert!((eq.response_db(20.0, rate) - 6.02).abs() < 0.01);
 }
 
 #[test]
 fn an_effect_cue_changes_only_what_it_lists() {
     use EffectType::*;
     let effects = chain(&[Reverb, Eq, Reverb]);
-    let mut second = fade(REVERB_2, &[(EffectValue::Mix, 0.9)]);
+    let mut second = fade(REVERB_2, &[(EffectValue::Wet, 0.9)]);
     second.on = Some(false);
     let cue = EffectCue {
         fades: vec![second, fade(EQ, &[(EffectValue::BandGain { band: 2 }, 30.0)])],
@@ -296,7 +310,7 @@ fn an_effect_cue_changes_only_what_it_lists() {
     };
     let after = cue.applied(&effects);
     assert_eq!(after[0], effects[0]);
-    assert_eq!((after[2].off, after[2].kind.value(EffectValue::Mix)), (true, Some(0.9)));
+    assert_eq!((after[2].off, after[2].kind.value(EffectValue::Wet)), (true, Some(0.9)));
     assert_eq!(after[2].kind.value(EffectValue::Decay), effects[2].kind.value(EffectValue::Decay));
     let changed: Vec<_> =
         after[1].kind.values().into_iter().filter(|v| !effects[1].kind.values().contains(v)).collect();
@@ -348,19 +362,19 @@ fn what_an_effect_cue_cannot_change_is_reported() {
     let check =
         |targets: &Targets, fades: Vec<EffectFade>| check_values(&fading(targets.clone(), fades), &show);
 
-    let mix = |effect| fade(effect, &[(EffectValue::Mix, 0.5)]);
+    let wet = |effect| fade(effect, &[(EffectValue::Wet, 0.5)]);
     let missing = |effect| EffectMissing { effect };
     let on_foyer = Targets::Bus { bus: "foyer".into() };
     for targets in [&has, &both, &inner, &on_foyer, &Targets::All(AllKeyword::All)] {
-        assert_eq!(check(targets, vec![mix(REVERB)]), [], "{targets:?}");
+        assert_eq!(check(targets, vec![wet(REVERB)]), [], "{targets:?}");
     }
-    assert_eq!(check(&none, vec![mix(REVERB)]), [missing(REVERB)]);
-    assert_eq!(check(&both, vec![mix(REVERB), mix(REVERB_2)]), [missing(REVERB_2)]);
+    assert_eq!(check(&none, vec![wet(REVERB)]), [missing(REVERB)]);
+    assert_eq!(check(&both, vec![wet(REVERB), wet(REVERB_2)]), [missing(REVERB_2)]);
     let band = |band| (EffectValue::BandQ { band }, 1.0);
     assert_eq!(check(&on_foyer, vec![fade(EQ, &[band(1)])]), [missing(EQ)]);
     assert_eq!(check(&has, vec![fade(EQ, &[band(4), band(6)])]), [EffectBandMissing { effect: EQ, band: 6 }]);
     let bus = |id: &str| Targets::BusEffects { bus_effects: id.into() };
-    assert_eq!(check(&bus("foyer"), vec![mix(REVERB)]), [missing(REVERB)]);
+    assert_eq!(check(&bus("foyer"), vec![wet(REVERB)]), [missing(REVERB)]);
     let limiter = EffectFade { on: Some(true), ..EffectFade::new(EffectRef::first(Limiter)) };
     assert_eq!(check(&bus("foyer"), vec![limiter]), []);
 
@@ -368,6 +382,6 @@ fn what_an_effect_cue_cannot_change_is_reported() {
     assert_eq!(check(&has, vec![EffectFade::new(REVERB)]), [ChangesNoEffect]);
     // No target at all is reported as such, not here.
     for targets in [Targets::Cues(vec![]), Targets::Cues(vec![CueId::new()]), bus("gone")] {
-        assert_eq!(check(&targets, vec![mix(REVERB)]), []);
+        assert_eq!(check(&targets, vec![wet(REVERB)]), []);
     }
 }
