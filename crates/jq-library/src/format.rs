@@ -66,9 +66,6 @@ pub struct Library {
     pub author: String,
     #[serde(default)]
     pub homepage: String,
-    /// Oldest program version the library is meant for (informational).
-    #[serde(default)]
-    pub min_app: String,
     /// Network devices its OSC presets send to.
     #[serde(default)]
     pub devices: Vec<DeviceTemplate>,

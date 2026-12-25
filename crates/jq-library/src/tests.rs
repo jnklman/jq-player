@@ -256,6 +256,17 @@ fn libraries_of_older_programs_are_converted() {
     assert_eq!(curves, [FadeCurve::LINEAR, fader, FadeCurve::SLOW_TOP]);
 }
 
+/// Nothing ever went by the program version an older library named (`min_app`).
+#[test]
+fn an_older_library_loses_only_its_program_version() {
+    let mut old = library(json!([]));
+    let without = parse_json(old.clone()).unwrap();
+    old["min_app"] = json!("0.5.0");
+    let read = parse_json(old).unwrap();
+    assert_eq!(read, without);
+    assert!(serde_json::to_value(&read).unwrap().get("min_app").is_none());
+}
+
 /// Where a preset's cues play and what they act on, also given by a parameter.
 #[test]
 fn outputs_of_older_presets_become_busses() {

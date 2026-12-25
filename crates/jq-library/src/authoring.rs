@@ -89,7 +89,6 @@ pub fn new_library(name: Text, author: String) -> Library {
         description: Text::default(),
         author,
         homepage: String::new(),
-        min_app: String::new(),
         devices: Vec::new(),
         categories: Vec::new(),
         presets: Vec::new(),

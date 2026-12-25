@@ -12,7 +12,6 @@
     "de": "Playbacks, Executes, Cue-Sprünge und Black-out über OSC sowie GO/STOP/RESUME über MIDI Show Control. In MagicQ OSC unter Setup → View Settings → Network einschalten und den Empfangsport setzen (hier 8000); OSC nur über UDP. Über OSC erreicht MagicQ die Playbacks 1–10 und die Execute-Seiten 1–10."
   },
   "author": "jQ Player",
-  "min_app": "0.5.0",
   "devices": [
     {
       "id": "magicq",

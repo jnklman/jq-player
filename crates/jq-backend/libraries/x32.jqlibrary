@@ -12,7 +12,6 @@
     "de": "Stummschaltungen, Fader, Sends, DCAs, Mute-Gruppen, Szenen, Snippets und Show-Cues über OSC. Die IP-Adresse des Pults in den Netzwerkgeräten der Show eintragen; das X32 empfängt auf UDP-Port 10023."
   },
   "author": "jQ Player",
-  "min_app": "0.5.0",
   "devices": [
     {
       "id": "x32",

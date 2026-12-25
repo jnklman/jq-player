@@ -27,7 +27,7 @@ pub fn own(store: &Entity<Store>, cx: &App) -> Vec<(Uuid, String)> {
 
 /// Which of the `own` libraries a curve goes into first: the one the last went into.
 pub fn target(own: &[(Uuid, String)], store: &Entity<Store>, cx: &App) -> Option<Uuid> {
-    let last = store.read(cx).library_view.as_ref().and_then(|view| view.prefs.curves);
+    let last = store.read(cx).library_view.as_ref().and_then(|view| view.prefs.curve_library);
     last.filter(|last| own.iter().any(|(id, _)| id == last)).or_else(|| own.first().map(|(id, _)| *id))
 }
 

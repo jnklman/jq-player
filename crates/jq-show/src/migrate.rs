@@ -27,6 +27,8 @@
 //! - The show's `busses` were `outputs`, without a level. A sound or playlist cue had one `output`, the id of one of
 //!   them, where it has a list of `busses` now, each with a level: that is one, at 0 dB. The targets `{ bus }` were
 //!   `{ output }`, and the scope `bus` of the effect on others, the cues on the same one, was `output`.
+//! - A library named the oldest program it was meant for, `min_app`, which nothing read. It is passed over like any field
+//!   the model does not know.
 
 use serde_json::{Map, Value, json};
 

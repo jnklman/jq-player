@@ -49,7 +49,7 @@ pub struct Prefs {
     /// The operator's own libraries, made on this machine: they can be edited.
     pub own: Vec<Uuid>,
     /// The one of them a curve was stored in last.
-    pub curves: Option<Uuid>,
+    pub curve_library: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,7 +407,7 @@ impl Libraries {
         let mut library = (*self.own(id)?).clone();
         let preset = jq_library::add_curve(&mut library, name, curve.clone(), jq_i18n::language().code())
             .map_err(|error| AppError::Preset { error })?;
-        self.write().prefs.curves = Some(id);
+        self.write().prefs.curve_library = Some(id);
         self.write_own(&library)?;
         let preset = CurveRef { library: id, preset, name: name.trim().to_owned() };
         Ok(FadeCurve { preset: Some(preset), ..curve })
@@ -598,7 +598,7 @@ fn library_json(library: &Library) -> Vec<u8> {
     let mut value = serde_json::to_value(library).expect("library serializes");
     if let serde_json::Value::Object(map) = &mut value {
         map.insert("version".into(), jq_library::needed_version(library).into());
-        tidy(map, &["description", "author", "homepage", "min_app", "devices", "categories"]);
+        tidy(map, &["description", "author", "homepage", "devices", "categories"]);
         if let Some(serde_json::Value::Array(presets)) = map.get_mut("presets") {
             for preset in presets {
                 if let serde_json::Value::Object(fields) = preset {
@@ -776,7 +776,7 @@ mod tests {
         let stored = libraries.save_curve(id, " Slow burn ", FadeCurve::FADE_OUT).unwrap();
         let from = stored.preset.clone().unwrap();
         assert_eq!((from.library, from.name.as_str()), (id, "Slow burn"));
-        assert_eq!(libraries.view().prefs.curves, Some(id));
+        assert_eq!(libraries.view().prefs.curve_library, Some(id));
         let all = libraries.curves();
         assert_eq!((all.len(), all[0].library.as_str(), &all[0].curve), (1, "Mine", &stored));
         // Under the same name it is the same curve, changed: a cue that has it finds the new one.
