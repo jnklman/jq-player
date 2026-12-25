@@ -22,6 +22,10 @@
   git; a key counts as used when it is a string literal in the page's sources, or starts with the fixed part of a
   template literal); constants outside components hold keys or getters, never finished texts.
   Multi-word abbreviations ("z. B.") take a narrow no-break space (U+202F, the character itself).
+  **Terms:** the users are technical people with a background in sound. Use the term that is established among them, as on
+  mixing desks and in plugins, in German too where that is the English one ("Mix", "Threshold", "Ceiling", never "Mischung",
+  "Schwelle", "Obergrenze"); no paraphrase where there is a term, no translation nobody uses, and one term for one thing
+  everywhere (UI, commands, OSC, README). Established German terms stay ("Pegel", "Frequenzgang", "Kennlinie").
   What the backend tells the operator is typed (a kind with data) and worded by the UI, never by `t!`: notices
   (`jq_core::Notice` → `crates/jq-app/src/notices/text.rs`, which also gives the key by which a newer notice replaces
   a shown one), command errors (`crates/jq-core/src/error.rs` `Error`, built from `AppError`, `jq_show::ShowError`
