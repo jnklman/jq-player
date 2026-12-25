@@ -38,7 +38,7 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Subscription, TestSupportExt,
     Window, black, canvas, div, px, rgb,
 };
-use jq_show::SoundCue;
+use jq_show::{SoundCue, round_ms};
 
 use super::parts::{self as part_edit, passes};
 use super::peaks::{Load, Peaks, Tiles};
@@ -46,7 +46,6 @@ use super::selection::Selection;
 use super::{Stretch, Times, fade_segments, ruler_label, ruler_ticks};
 use crate::errors::detail_text;
 use crate::i18n::t;
-use crate::input::round_ms;
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
 use crate::widgets::{Glider, focus_visible};
 

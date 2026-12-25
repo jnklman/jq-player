@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, Stateful, Window, div, rgb};
-use jq_show::{FadeCurve, FadeCurves};
+use jq_show::{FadeCurve, FadeCurves, round_ms};
 
 use super::{Look, WaveformDialog, card, end_of};
 use crate::assets::Icon;
@@ -14,7 +14,6 @@ use crate::curve::button::{CurveHooks, CurveSpec, Listen, curve_button, play};
 use crate::curve::{Way, floor_of};
 use crate::format::position as fmt_position;
 use crate::i18n::t;
-use crate::input::round_ms;
 use crate::theme::{StyleExt, color, space, text};
 use crate::waveform::selection::Selection;
 use crate::waveform::{Edge, Times};

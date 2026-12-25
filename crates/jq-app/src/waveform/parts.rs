@@ -6,12 +6,11 @@ use std::ops::Range;
 
 use gpui_kit::{Hsla, Rgba, rgb};
 use jq_show::parts::{Join, MIN_FADE, PART_GAIN_MAX, PART_GAIN_MIN, Span, spans};
-use jq_show::{Material, Part, Pass, Remap, SoundCue, Vamp};
+use jq_show::{Material, Part, Pass, Remap, SoundCue, Vamp, round_ms};
 
 use super::{Edge, Times};
 use crate::format::position as fmt_position;
 use crate::i18n::t;
-use crate::input::round_ms;
 use crate::theme::color;
 
 /// The shortest part an edge can be dragged to, seconds.

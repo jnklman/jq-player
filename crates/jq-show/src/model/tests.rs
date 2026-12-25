@@ -1000,3 +1000,8 @@ fn a_button_offers_no_previous_cue() {
     let previous = on_button(Targets::Previous(PreviousKeyword::Previous));
     assert_eq!(previous[0], TargetMode::Previous, "what it has is shown");
 }
+
+#[test]
+fn marks_are_sorted_and_once() {
+    assert_eq!(tidy_marks([3.0, 1.0004, 1.0, 2.5]), [1.0, 2.5, 3.0]);
+}

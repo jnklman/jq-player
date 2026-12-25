@@ -121,6 +121,19 @@ pub struct Vamp {
     pub end: f64,
 }
 
+/// Seconds rounded to whole milliseconds, as times in a file are kept.
+pub fn round_ms(secs: f64) -> f64 {
+    (secs * 1000.0).round() / 1000.0
+}
+
+/// Marks as a sound cue keeps them: sorted, each time (to the millisecond) once.
+pub fn tidy_marks(marks: impl IntoIterator<Item = f64>) -> Vec<f64> {
+    let mut marks: Vec<f64> = marks.into_iter().map(round_ms).collect();
+    marks.sort_by(f64::total_cmp);
+    marks.dedup();
+    marks
+}
+
 /// Lowest and highest rate a cue plays at, percent.
 pub const RATE_MIN: f64 = 50.0;
 pub const RATE_MAX: f64 = 150.0;

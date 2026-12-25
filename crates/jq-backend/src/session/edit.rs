@@ -945,11 +945,9 @@ fn preset_devices(show: &Show, lib: &jq_library::Library, cue: &mut Cue, add: bo
         let id = match (existing, lib.device(&template)) {
             (Some(device), _) => Some(device.id.clone()),
             (None, Some(made_from)) if add => {
-                let taken = |id: &str| show.devices.iter().chain(&added).any(|device| device.id == id);
-                let id = (1..)
-                    .map(|number| if number == 1 { template.clone() } else { format!("{template}-{number}") })
-                    .find(|id| !taken(id))
-                    .expect("a free id");
+                let taken: Vec<&str> =
+                    show.devices.iter().chain(&added).map(|device| device.id.as_str()).collect();
+                let id = jq_library::unique_id(&template, &taken);
                 added.push(NetDevice {
                     id: id.clone(),
                     name: made_from.name.get(jq_i18n::language().code()).to_string(),

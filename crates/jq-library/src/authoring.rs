@@ -336,7 +336,7 @@ fn slug(text: &str, fallback: &str) -> String {
 }
 
 /// `base`, or `base-2`, `base-3`, … whichever is not taken.
-fn unique_id(base: &str, taken: &[&str]) -> String {
+pub fn unique_id(base: &str, taken: &[&str]) -> String {
     (1..)
         .map(|number| if number == 1 { base.to_string() } else { format!("{base}-{number}") })
         .find(|id| !taken.contains(&id.as_str()))
@@ -347,41 +347,29 @@ fn unique_id(base: &str, taken: &[&str]) -> String {
 /// differs from its old self gets the next one, a new preset at least 1,
 /// and the library the next one if anything changed at all.
 pub fn raise_revisions(old: &Library, edited: &mut Library) {
-    let mut changed = false;
     for preset in &mut edited.presets {
-        match old.preset(&preset.id) {
-            Some(before) => {
-                let same = Preset { revision: before.revision, ..preset.clone() } == *before;
-                preset.revision = if same { before.revision } else { before.revision.saturating_add(1) };
-                changed |= !same;
-            }
-            None => {
-                preset.revision = preset.revision.max(1);
-                changed = true;
-            }
-        }
+        raise(preset, old.preset(&preset.id), |preset| &mut preset.revision);
     }
     for preset in &mut edited.curves {
-        match old.curve(&preset.id) {
-            Some(before) => {
-                let same = CurvePreset { revision: before.revision, ..preset.clone() } == *before;
-                preset.revision = if same { before.revision } else { before.revision.saturating_add(1) };
-                changed |= !same;
-            }
-            None => {
-                preset.revision = preset.revision.max(1);
-                changed = true;
-            }
-        }
+        raise(preset, old.curve(&preset.id), |preset| &mut preset.revision);
     }
-    changed |= old.presets.iter().any(|before| edited.preset(&before.id).is_none());
-    let unversioned = |library: &Library| Library {
-        revision: 0,
-        presets: library.presets.iter().map(|preset| Preset { revision: 0, ..preset.clone() }).collect(),
-        ..library.clone()
+    edited.revision = old.revision;
+    if edited != old {
+        edited.revision = old.revision.saturating_add(1);
+    }
+}
+
+/// [`raise_revisions`] for a preset or a curve that was `before`.
+fn raise<T: Clone + PartialEq>(edited: &mut T, before: Option<&T>, revision: fn(&mut T) -> &mut u32) {
+    let next = match before {
+        Some(before) => {
+            let was = *revision(&mut before.clone());
+            *revision(edited) = was;
+            if edited == before { was } else { was.saturating_add(1) }
+        }
+        None => (*revision(edited)).max(1),
     };
-    changed |= unversioned(old) != unversioned(edited);
-    edited.revision = if changed { old.revision.saturating_add(1) } else { old.revision };
+    *revision(edited) = next;
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 //! Numbers typed into fields: a German comma and a typographic minus count, empty means "no value".
 
+use jq_show::round_ms;
+
 /// The number in `text`; `None` if empty or not a number. Plain decimal notation and an exponent, not what Rust's
 /// parser also takes ("inf", "NaN").
 pub fn parse_number(text: &str) -> Option<f64> {
@@ -78,11 +80,6 @@ pub fn time_text(secs: f64) -> String {
     let rest = round_ms(secs - minutes * 60.0);
     let pad = if rest < 10.0 { "0" } else { "" };
     format!("{minutes}:{pad}{}", plain_number(rest))
-}
-
-/// Seconds rounded to whole milliseconds.
-pub fn round_ms(secs: f64) -> f64 {
-    (secs * 1000.0).round() / 1000.0
 }
 
 /// `value` within `min`…`max` (either may be left out).

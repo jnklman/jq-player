@@ -103,6 +103,11 @@ fn parse(text: &str) -> Result<Vec<Piece>, TemplateError> {
     Ok(pieces)
 }
 
+/// Whether placeholders can name a parameter with this id: letters, digits and `_`.
+pub fn is_param_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
 fn placeholder(inner: &str) -> Option<Placeholder> {
     let (head, spec) = match inner.split_once(':') {
         None => (inner, Spec::Plain),
@@ -122,9 +127,7 @@ fn placeholder(inner: &str) -> Option<Placeholder> {
             (&head[..at], if head.as_bytes()[at] == b'-' { amount.checked_neg()? } else { amount })
         }
     };
-    let valid = !name.is_empty()
-        && name.chars().all(|character| character.is_ascii_alphanumeric() || character == '_');
-    valid.then(|| Placeholder { name: name.to_string(), offset, spec })
+    is_param_id(name).then(|| Placeholder { name: name.to_string(), offset, spec })
 }
 
 /// Names of the parameters `text` uses.

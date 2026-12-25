@@ -32,14 +32,13 @@ use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 use jq_core::Action;
 use jq_show::parts::moved_position_cues;
-use jq_show::{Cue, CueId, CueKind, Material, Remap, SoundCue, Vamp};
+use jq_show::{Cue, CueId, CueKind, Material, Remap, SoundCue, Vamp, round_ms};
 
 use super::edit::{Draft, edit_footer_status, leave, send_edit};
 use crate::assets::Icon;
 use crate::cue::{cue_label, rate_label};
 use crate::draft_history::DraftHistory;
 use crate::i18n::t;
-use crate::input::round_ms;
 use crate::keys::PlayerKey;
 use crate::store::Store;
 use crate::theme::{color, radius, space};

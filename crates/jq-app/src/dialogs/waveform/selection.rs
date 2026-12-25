@@ -4,14 +4,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, Hsla, SharedString, Stateful, TestSupportExt, Window, div, rgb};
-use jq_show::Material;
 use jq_show::parts::{DEFAULT_LEVEL_FADE, Join, MIN_FADE, PART_GAIN_MAX, PART_GAIN_MIN};
+use jq_show::{Material, round_ms};
 
 use super::{JOIN_LEAD, LOOP_LEAD, Look, WaveformDialog, card, column, end_at, end_of, start_at};
 use crate::assets::Icon;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
-use crate::input::round_ms;
 use crate::keys::PlayerKey;
 use crate::theme::{color, space};
 use crate::waveform::parts::{self as part_edit, bounds, sound_of};

@@ -563,3 +563,9 @@ fn the_curves_of_a_cue_are_one_field() {
     assert_eq!(apply(&cue, &made, Some(&["curve".into()])).unwrap().kind, made.kind);
     assert_eq!(apply(&made, &cue, Some(&["curve".into()])).unwrap().kind, cue.kind);
 }
+
+#[test]
+fn a_parameter_id_is_what_a_placeholder_can_name() {
+    use crate::template::is_param_id;
+    assert!(is_param_id("ch_2") && !is_param_id("ch 2") && !is_param_id(""));
+}

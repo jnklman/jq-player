@@ -163,7 +163,7 @@ pub fn parse(bytes: &[u8]) -> Result<Library, LibraryError> {
 /// Brings the cue of a preset from an older file into the present form. Its texts are read with the parameters at their
 /// defaults where a placeholder cannot stand for the value any more.
 fn convert(preset: &mut Preset) {
-    let values = values(preset, &lenient(preset, &BTreeMap::new()), "en");
+    let values = values(preset, &defaults(preset), "en");
     jq_show::migrate::cue(&mut preset.cue, &|text| {
         template::fill_text(text, &values).unwrap_or_else(|_| text.to_owned())
     });
@@ -204,7 +204,7 @@ pub fn validate(lib: &Library) -> Result<(), LibraryError> {
         }
         make(lib, preset, &BTreeMap::new(), "en", true)?;
         for variant in preset.title.variants() {
-            let values = values(preset, &lenient(preset, &BTreeMap::new()), "en");
+            let values = values(preset, &defaults(preset), "en");
             template::fill_title(variant, &values)
                 .map_err(|error| LibraryError::Template { preset: preset.id.clone(), error })?;
         }
@@ -360,16 +360,9 @@ fn resolve(
         .collect()
 }
 
-/// [`resolve`] for validation: given values first, defaults for the rest,
-/// without checking (the checks run on the parameters themselves).
-fn lenient(preset: &Preset, given: &BTreeMap<String, ParamValue>) -> BTreeMap<String, ParamValue> {
-    preset
-        .params
-        .iter()
-        .map(|param| {
-            (param.id.clone(), given.get(&param.id).cloned().unwrap_or_else(|| param.kind.default_value()))
-        })
-        .collect()
+/// The preset's parameters at their defaults, unchecked (the checks run on the parameters themselves).
+fn defaults(preset: &Preset) -> BTreeMap<String, ParamValue> {
+    preset.params.iter().map(|param| (param.id.clone(), param.kind.default_value())).collect()
 }
 
 fn values(preset: &Preset, params: &BTreeMap<String, ParamValue>, lang: &str) -> Values {
@@ -414,11 +407,7 @@ fn make(
     lang: &str,
     validating: bool,
 ) -> Result<Cue, LibraryError> {
-    let params = if validating {
-        resolve(preset, &lenient(preset, given), true)?
-    } else {
-        resolve(preset, given, false)?
-    };
+    let params = resolve(preset, given, validating)?;
     let values = values(preset, &params, lang);
     let template_error = |error| LibraryError::Template { preset: preset.id.clone(), error };
     let cue_problem = |problem| LibraryError::Cue { preset: preset.id.clone(), problem };

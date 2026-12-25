@@ -6,10 +6,10 @@ use gpui_kit::{
     App, Context, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, PinchEvent, Pixels, Point,
     ScrollDelta, ScrollEvent, Window, point, px,
 };
+use jq_show::round_ms;
 
 use super::lanes::LINE_MARGIN;
 use super::{FILE_LANE, LANE, NOTCH, Timeline, TimelineEvent};
-use crate::input::round_ms;
 use crate::waveform::parts::{
     self as part_edit, FadeWindow, dragged_db, fade_window, move_slot, passes, section_targets,
     shifted_before, snap, snap_targets, trimmed,

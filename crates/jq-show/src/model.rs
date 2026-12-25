@@ -35,7 +35,7 @@ pub use message::{
 pub use others::{DuckKey, Exclusive, OthersAction, OthersEffect, OthersScope};
 pub use sound::{
     ItemOverrides, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Shuffle, SoundCue, Speed,
-    TRANSPOSE_MAX, Vamp,
+    TRANSPOSE_MAX, Vamp, round_ms, tidy_marks,
 };
 use written::{
     default_busses, default_loudness_target, default_media_root, omit_default_busses,

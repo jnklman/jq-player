@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, SharedString, TestSupportExt, Window, div, px, rgb};
-use jq_show::{Cue, CueKind, SoundCue, Vamp};
+use jq_show::{Cue, CueKind, SoundCue, Vamp, round_ms};
 
 use super::edit::{CueEdit, patch};
 use super::fades::fade_rows;
@@ -20,7 +20,6 @@ use crate::commands::replace_sound_file;
 use crate::dialogs::DialogKind;
 use crate::format::time;
 use crate::i18n::t;
-use crate::input::round_ms;
 use crate::model::CueInfo;
 use crate::options::{CountKind, loop_kind, loop_options};
 use crate::problems::timing_text;

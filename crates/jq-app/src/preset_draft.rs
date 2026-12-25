@@ -312,12 +312,7 @@ fn candidates_at(cue: &Cue, prefix: &str, place_prefix: &str) -> Vec<Candidate> 
     }
 }
 
-/// Parameter ids are letters, digits and "_" (they are the placeholders `{id}`; `PARAM_ID`).
-pub fn is_param_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-/// An id for a parameter named `name`, not among `taken`.
+/// An id for a parameter named `name` ([`jq_library::template::is_param_id`]), not among `taken`.
 pub fn param_id(name: &str, taken: &[String]) -> String {
     let mut base = String::new();
     for c in normalize(name).chars() {
@@ -487,7 +482,6 @@ mod tests {
         assert_eq!(param_id("ch", &["ch".into(), "ch2".into()]), "ch3");
         assert_eq!(param_id("ÄÖ", &[]), "ao");
         assert_eq!(param_id("\u{2014}", &[]), "value");
-        assert!(is_param_id("ch_2") && !is_param_id("ch 2") && !is_param_id(""));
         let typed: BTreeMap<String, String> =
             [("en".into(), "mute, off ,".into()), ("de".into(), " ".into())].into();
         assert_eq!(parse_keywords(&typed), [("en".into(), vec!["mute".into(), "off".into()])].into());

@@ -29,7 +29,7 @@ use crate::cue::cue_label;
 use crate::i18n::t;
 use crate::library::{lang, localized, preset_title_in};
 use crate::preset_draft::{
-    Candidate, candidates, draft_params, has_text, is_param_id, keyword_text, param_id, parse_keywords,
+    Candidate, candidates, draft_params, has_text, keyword_text, param_id, parse_keywords,
 };
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
@@ -200,7 +200,9 @@ impl SavePresetDialog {
         let params = self.params();
         for (_, param) in &params {
             let id = param.id.as_str();
-            if !is_param_id(id) || params.iter().filter(|(_, other)| other.id == id).count() > 1 {
+            if !jq_library::template::is_param_id(id)
+                || params.iter().filter(|(_, other)| other.id == id).count() > 1
+            {
                 return Some(t!("save_preset.bad_id", id = id));
             }
             if !has_text(&param.label) {
@@ -345,7 +347,7 @@ impl SavePresetDialog {
             let made = TextBox::new(slot == Slot::Description, value, placeholder, typed, window, cx);
             self.fields.insert(slot.clone(), made);
         }
-        let invalid = matches!(&slot, Slot::Id(key) if !self.chosen.get(key).is_some_and(|param| is_param_id(&param.id)));
+        let invalid = matches!(&slot, Slot::Id(key) if !self.chosen.get(key).is_some_and(|param| jq_library::template::is_param_id(&param.id)));
         match &self.fields[&slot].0 {
             TextBox::Line(line) => {
                 show_placeholder(line, self.text_of(&slot).1, window, cx);

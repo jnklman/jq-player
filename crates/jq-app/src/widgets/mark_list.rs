@@ -1,23 +1,22 @@
 //! The marks of a sound cue: each one an editable time (monospaced, `text::XS`, step 0.01 s) with its remove button,
 //! and "+ Mark", which adds one at `next` (none: the button is disabled). A changed list is sorted, each time once
-//! ([`crate::sound_times::tidy`]); a time that is not one puts the mark back.
+//! ([`tidy_marks`]); a time that is not one puts the mark back.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, SharedString, Window, div, px};
+use jq_show::{round_ms, tidy_marks};
 
 use super::{NumberField, NumberSpec, Tip, TipExt, commit_typing, ghost, icon, outline, outline_content};
 use crate::assets::Icon;
 use crate::i18n::t;
-use crate::input::round_ms;
-use crate::sound_times::tidy;
 use crate::theme::{radius, space};
 
 /// `marks` with one more at `at`.
 pub fn with_mark(marks: &[f64], at: f64) -> Vec<f64> {
-    tidy(marks.iter().copied().chain([at]))
+    tidy_marks(marks.iter().copied().chain([at]))
 }
 
 /// What a [`mark_list`] calls with the new marks.
@@ -56,7 +55,7 @@ pub fn mark_list(
                     if let Some(value) = value {
                         let moved =
                             list.iter().enumerate().map(|(at, &old)| if at == i { value } else { old });
-                        let moved = tidy(moved);
+                        let moved = tidy_marks(moved);
                         sent.borrow_mut().clone_from(&moved);
                         changed(moved, window, cx);
                     }

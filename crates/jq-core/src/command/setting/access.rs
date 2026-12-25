@@ -8,7 +8,7 @@ use jq_show::{
     FadeShape, Follow, FollowKind, FollowWhen, LevelLimits, LiveCue, Material, MidiMessage, MidiTrigger,
     OscArg, OscMessage, OthersAction, Part, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword,
     RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, StartStopAction, TargetMode, Targets,
-    Vamp, VolumeAction, VolumeCue,
+    Vamp, VolumeAction, VolumeCue, tidy_marks,
 };
 use rosc::OscType;
 
@@ -211,11 +211,6 @@ pub(super) fn text(slot: &mut String, to: Option<&Given>) -> Option<Given> {
 /// Whether two times in a file are the same, to the millisecond.
 fn same_time(one: f64, other: f64) -> bool {
     (one - other).abs() < 0.000_6
-}
-
-/// A time in a file to the millisecond, as marks are kept.
-fn millis(secs: &f64) -> f64 {
-    (secs * 1000.0).round() / 1000.0
 }
 
 /// How often, read or set: `None` is forever, `Some(0)` off.
@@ -943,17 +938,13 @@ fn of_sound(
             match to {
                 None => {}
                 Some(Given::Word("none")) => sound.marks.clear(),
-                Some(Given::Times(to)) => sound.marks = to.iter().map(millis).collect(),
+                Some(Given::Times(to)) => sound.marks = tidy_marks(to.iter().copied()),
                 Some(Given::Among { add, those }) => {
                     let Given::Times(those) = &**those else { return None };
-                    let those: Vec<f64> = those.iter().map(millis).collect();
-                    among(&mut sound.marks, &those, *add, |one, other| same_time(*one, *other))?;
+                    among(&mut sound.marks, those, *add, |one, other| same_time(*one, *other))?;
+                    sound.marks = tidy_marks(std::mem::take(&mut sound.marks));
                 }
                 Some(_) => return None,
-            }
-            if to.is_some() {
-                sound.marks.sort_by(f64::total_cmp);
-                sound.marks.dedup();
             }
             let marks = sound.marks.clone();
             Some(if marks.is_empty() { Given::Word("none") } else { Given::Times(marks) })
