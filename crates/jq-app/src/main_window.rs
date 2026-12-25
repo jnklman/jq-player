@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::{App, Bounds, Global, Pixels, Task, Window, WindowBounds, point, px, size};
+use gpui_kit::{App, Bounds, Global, Pixels, Size, Task, Window, WindowBounds, point, px, size};
 use jq_backend::writer::{Key, Writer};
 use serde::{Deserialize, Serialize};
 
@@ -18,8 +18,8 @@ use crate::panel_windows::{placed, screens};
 pub const FILE: &str = "main-window.json";
 /// The window's size on the first run.
 pub const DEFAULT_SIZE: (f32, f32) = (1440.0, 900.0);
-/// The smallest the window gets.
-pub const MIN_SIZE: (f32, f32) = (900.0, 600.0);
+/// The smallest the window gets, where the screens have the room: every panel of the default layouts has its least size.
+const MIN_SIZE: (f32, f32) = (1170.0, 690.0);
 /// A move or resize is stored once it stays still this long, so dragging the window stores once.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -34,6 +34,12 @@ pub struct Place {
     pub maximized: bool,
     #[serde(default)]
     pub fullscreen: bool,
+}
+
+/// The smallest the window gets on these `screens`: [`MIN_SIZE`], but no larger than any of them.
+pub fn min_size(screens: &[Bounds<Pixels>]) -> Size<Pixels> {
+    let least = size(px(MIN_SIZE.0), px(MIN_SIZE.1));
+    screens.iter().fold(least, |least, screen| least.min(&screen.size))
 }
 
 impl Place {
@@ -51,7 +57,7 @@ impl Place {
     }
 
     /// Where the window opens, if its title row still lies on one of the `screens`; never smaller than
-    /// [`MIN_SIZE`].
+    /// [`min_size`].
     pub fn bounds(self, screens: &[Bounds<Pixels>]) -> Option<WindowBounds> {
         let finite = [self.x, self.y, self.width, self.height].iter().all(|value| value.is_finite());
         if !finite {
@@ -59,7 +65,7 @@ impl Place {
         }
         let rect = Bounds::new(
             point(px(self.x), px(self.y)),
-            size(px(self.width.max(MIN_SIZE.0)), px(self.height.max(MIN_SIZE.1))),
+            size(px(self.width), px(self.height)).max(&min_size(screens)),
         );
         let rect = placed(rect, screens)?;
         Some(if self.fullscreen {
@@ -192,6 +198,26 @@ mod tests {
         let screens = [rect(0.0, 0.0, 1920.0, 1080.0)];
         let opened = place(10.0, 10.0, 200.0, 100.0).bounds(&screens).unwrap().get_bounds();
         assert_eq!(opened.size, size(px(MIN_SIZE.0), px(MIN_SIZE.1)));
+        // A small screen beside it: the window fits there too.
+        let screens = [screens[0], rect(1920.0, 0.0, 1097.0, 617.0)];
+        let opened = place(10.0, 10.0, 200.0, 100.0).bounds(&screens).unwrap().get_bounds();
+        assert_eq!(opened.size, size(px(1097.0), px(617.0)));
+    }
+
+    #[test]
+    fn the_default_layouts_fit_the_smallest_window() {
+        use crate::layout::{Direction, Mode, default_layout};
+        use crate::panels::PanelId;
+        use crate::panes::{FitHeights, Needs, need};
+
+        for mode in [Mode::Edit, Mode::Show] {
+            // The transport in one row; the header and what the workspace leaves free around the panels.
+            let needs = Needs { fit: FitHeights::from([(PanelId::Transport, 190.0)]), mode };
+            let root = default_layout(mode).root;
+            let width = need(&root, Direction::Horizontal, &needs).least + 40.0;
+            let height = need(&root, Direction::Vertical, &needs).least + 51.0 + 32.0;
+            assert!(width <= MIN_SIZE.0 && height <= MIN_SIZE.1, "{mode:?}: {width} x {height}");
+        }
     }
 
     /// A move is written once the window stays still, and again only when the place changed.

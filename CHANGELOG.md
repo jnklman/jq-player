@@ -122,6 +122,11 @@ different in the app, not how the code changed). The Release workflow turns
 - The soundboard has a toolbar of its own in edit mode: add, copy, cut, paste, duplicate and delete for the selected
   button. The cue list's toolbar acts only on the cue list, and selecting a button takes the selection from the list; the
   clipboard is shared.
+- The default layout for editing no longer shows the running cues, so the inspector is as high as the cue list. Switched on
+  (Ctrl+L), they come beside the transport. A layout you have changed stays as it is; the layout menu brings back the
+  default.
+- The main window can't be made smaller than 1170 × 690, where the default layouts fit, or than the screen if that is
+  smaller.
 - Every panel has a least size in which its content fits, also in a window of its own. In a narrow cue list the buttons
   that add cues show only their icons, and the soundboard's "Fade board" and "Stop board" say only "Fade" and "Stop"
   before their row would wrap. In a window too small for all panels the transport keeps its height and the others share

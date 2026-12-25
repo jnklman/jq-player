@@ -69,7 +69,7 @@ mod window_base;
 mod workspace;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, TitlebarOptions, WindowDecorations, WindowOptions, px, size};
+use gpui_kit::{App, TitlebarOptions, WindowDecorations, WindowOptions};
 
 use root::{Root, with_main};
 
@@ -135,7 +135,7 @@ fn main() {
             }),
             window_decorations: Some(WindowDecorations::Client),
             app_owns_titlebar_drag: true,
-            window_min_size: Some(size(px(main_window::MIN_SIZE.0), px(main_window::MIN_SIZE.1))),
+            window_min_size: Some(main_window::min_size(&panel_windows::screens(cx))),
             app_id: Some(APP_ID.into()),
             ..Default::default()
         };

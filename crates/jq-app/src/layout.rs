@@ -170,40 +170,33 @@ pub fn split(direction: Direction, parts: impl IntoIterator<Item = (Node, f64)>)
     Node::Split { direction, children, sizes }
 }
 
-/// The transport across the top, as high as it needs (0 %); below it the cue list on the left, on the right the
-/// running cues above the inspector while editing, above the playhead cue in the show.
+/// The transport across the top, as high as it needs (0 %); below it the cue list on the left, on the right the inspector
+/// while editing, in the show the running cues above the playhead cue. The running cues are hidden while editing;
+/// switched on, they come beside the transport.
 pub fn default_layout(mode: Mode) -> Layout {
-    let (beside, hidden) = match mode {
-        Mode::Edit => (PanelId::Inspector, PanelId::Playhead),
-        Mode::Show => (PanelId::Playhead, PanelId::Inspector),
+    use Direction::{Horizontal, Vertical};
+    let (top, beside, hidden) = match mode {
+        Mode::Edit => {
+            let top = split(Horizontal, [(panel(PanelId::Transport), 70.0), (panel(PanelId::Active), 30.0)]);
+            (top, panel(PanelId::Inspector), PanelId::Playhead)
+        }
+        Mode::Show => {
+            let beside = split(Vertical, [(panel(PanelId::Active), 45.0), (panel(PanelId::Playhead), 55.0)]);
+            (panel(PanelId::Transport), beside, PanelId::Inspector)
+        }
     };
-    Layout {
-        root: split(
-            Direction::Vertical,
-            [
-                (panel(PanelId::Transport), 0.0),
-                (
-                    split(
-                        Direction::Horizontal,
-                        [
-                            (panel(PanelId::Cues), 70.0),
-                            (
-                                split(
-                                    Direction::Vertical,
-                                    [(panel(PanelId::Active), 45.0), (panel(beside), 55.0)],
-                                ),
-                                30.0,
-                            ),
-                        ],
-                    ),
-                    100.0,
-                ),
-            ],
-        ),
+    let below = split(Horizontal, [(panel(PanelId::Cues), 70.0), (beside, 30.0)]);
+    let mut layout = Layout {
+        root: split(Vertical, [(top, 0.0), (below, 100.0)]),
         hidden: vec![hidden, PanelId::Stopwatches, PanelId::Soundboard, PanelId::Mixer, PanelId::Commands],
         windows: Vec::new(),
         kept: Vec::new(),
+    };
+    if mode == Mode::Edit {
+        // Hidden as the operator would, so its place is kept.
+        layout.toggle(PanelId::Active);
     }
+    layout
 }
 
 /// The layout of `mode` from the stored layouts (`LocalSettings.layout`); the default where there is none.
@@ -739,6 +732,15 @@ mod tests {
         assert!(show.hidden.contains(&PanelId::Inspector) && show.hidden.contains(&PanelId::Stopwatches));
         let edit = default_layout(Mode::Edit);
         assert!(edit.hidden.contains(&PanelId::Playhead));
+        // The running cues, hidden while editing, come beside the transport.
+        let mut edit = edit;
+        assert_eq!(edit.root.panels(), [PanelId::Transport, PanelId::Cues, PanelId::Inspector]);
+        assert_eq!(edit.placement(PanelId::Active), Placement::Hidden);
+        assert_eq!(stored(&edit), edit);
+        assert!(edit.toggle(PanelId::Active));
+        let top =
+            split(Direction::Horizontal, [(panel(PanelId::Transport), 70.0), (panel(PanelId::Active), 30.0)]);
+        assert_eq!(edit.root.split_at(&[0]), Some(&top));
     }
 
     #[test]
@@ -960,7 +962,7 @@ mod tests {
 
     #[test]
     fn a_panel_switched_off_in_a_window_comes_back_in_it() {
-        let mut layout = default_layout(Mode::Edit);
+        let mut layout = default_layout(Mode::Show);
         assert!(layout.place(PanelId::Active, Placement::Overlay));
         assert!(layout.window_moved(PanelId::Active, [10.0, 20.0, 300.0, 200.0]));
         assert!(layout.set_opacity(PanelId::Active, 0.5));
@@ -972,11 +974,15 @@ mod tests {
         assert_eq!(layout.window(PanelId::Active).cloned(), window);
         // From the window to its place in the main window.
         assert!(layout.place(PanelId::Active, Placement::Main));
-        assert_same(&layout.root, &default_layout(Mode::Edit).root);
+        assert_same(&layout.root, &default_layout(Mode::Show).root);
     }
 
+    /// The transport over the cue list, beside which the running cues are above the inspector.
     fn edit_root() -> Node {
-        default_layout(Mode::Edit).root
+        use Direction::{Horizontal, Vertical};
+        let beside = split(Vertical, [(panel(PanelId::Active), 45.0), (panel(PanelId::Inspector), 55.0)]);
+        let below = split(Horizontal, [(panel(PanelId::Cues), 70.0), (beside, 30.0)]);
+        split(Vertical, [(panel(PanelId::Transport), 0.0), (below, 100.0)])
     }
 
     #[test]
@@ -1042,7 +1048,7 @@ mod tests {
 
     #[test]
     fn a_split_is_resized_by_its_path() {
-        let mut layout = default_layout(Mode::Edit);
+        let mut layout = default_layout(Mode::Show);
         assert!(layout.resize(&[1, 1], vec![30.0, 70.0]));
         let Some(Node::Split { sizes, .. }) = layout.root.split_at(&[1, 1]) else { panic!() };
         assert_eq!(*sizes, [30.0, 70.0]);

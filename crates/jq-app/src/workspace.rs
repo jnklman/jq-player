@@ -923,7 +923,7 @@ mod tests {
     #[test]
     fn every_divider_has_a_key() {
         let mut keys = Vec::new();
-        collect_dividers(&default_layout(Mode::Edit).root, &mut Vec::new(), &mut |key| keys.push(key));
+        collect_dividers(&default_layout(Mode::Show).root, &mut Vec::new(), &mut |key| keys.push(key));
         assert_eq!(keys, [(vec![], 0), (vec![1], 0), (vec![1, 1], 0)]);
     }
 }
