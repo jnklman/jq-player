@@ -7,7 +7,7 @@ const ID: EffectId = EffectId(1);
 
 /// A delay whose echoes are not heard: only the signal is, at the level `dry`.
 fn dimmer(dry: f32, feedback: f32) -> EffectParams {
-    effect(1, EffectKind::Delay { time: 4.0, feedback, tone: 20_000.0, ping_pong: false }.mixed(dry, 0.0))
+    effect(1, EffectKind::Delay { time: 4.0, feedback, high_cut: 20_000.0, ping_pong: false }.mixed(dry, 0.0))
 }
 
 /// It lets nothing through while it is on.
@@ -213,7 +213,7 @@ fn a_longer_delay_keeps_its_echoes() {
     let echo = |time| {
         [effect(
             1,
-            EffectKind::Delay { time, feedback: 0.0, tone: 20_000.0, ping_pong: false }.mixed(1.0, 1.0),
+            EffectKind::Delay { time, feedback: 0.0, high_cut: 20_000.0, ping_pong: false }.mixed(1.0, 1.0),
         )]
     };
     let id = ctl.play(with_effects(50, 0.5, &echo(0.4))).unwrap();
@@ -297,7 +297,7 @@ fn moves_of_a_silent_bus_take_their_time() {
 #[test]
 fn long_fades_of_times_do_not_click() {
     let delay =
-        |time| EffectKind::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong: false }.mixed(1.0, 1.0);
+        |time| EffectKind::Delay { time, feedback: 0.6, high_cut: 5000.0, ping_pong: false }.mixed(1.0, 1.0);
     let hall = |pre_delay| room([1.0, pre_delay, 0.5, 0.5]).mixed(0.6, 1.0);
     let cases = [
         (EffectPart::Time, delay(0.1), delay(0.9)),
@@ -459,7 +459,7 @@ fn moves_never_allocate_on_the_audio_thread() {
             1 => EffectKind::Delay {
                 time: dice.roll(4000) as f32 / 1000.0,
                 feedback: 0.3,
-                tone: 3000.0,
+                high_cut: 3000.0,
                 ping_pong: false,
             }
             .mixed(dice.roll(10) as f32 / 10.0, dice.roll(10) as f32 / 10.0),

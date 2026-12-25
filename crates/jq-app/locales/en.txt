@@ -2541,7 +2541,6 @@ effects.value.decay = Decay
 effects.value.pre_delay = Pre-delay
 effects.value.size = Size
 effects.value.damping = Damping
-effects.value.tone = Tone
 effects.value.threshold = Threshold
 effects.value.ratio = Ratio
 effects.value.knee = Knee

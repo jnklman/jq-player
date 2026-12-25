@@ -5,7 +5,7 @@ use crate::bus::Frame;
 
 use super::fill::Onset;
 use super::line::{Glide, Line, Tap, flushed, one_pole};
-use super::settings::Values;
+use super::settings::{HIGHEST_HZ, Values};
 
 /// Blend over to a new time, in seconds.
 const BLEND: f32 = 0.05;
@@ -24,7 +24,8 @@ pub(super) struct Delay {
     tap: Tap,
     dull: Frame,
     feedback: Glide,
-    tone: Glide,
+    /// The share of an echo that its high cut takes over per frame; 1: all, it is off.
+    treble: Glide,
     /// 0: each side by itself; 1: the echoes go from side to side.
     cross: Glide,
     /// Level of what goes into the line.
@@ -58,7 +59,7 @@ impl Delay {
             tap: Tap::new((BLEND * rate) as u32),
             dull: [0.0; 2],
             feedback: Glide::default(),
-            tone: Glide::default(),
+            treble: Glide::default(),
             cross: Glide::default(),
             intake: Glide::at(1.0),
             rate,
@@ -66,20 +67,21 @@ impl Delay {
     }
 
     pub(super) fn aim(&mut self, values: &Values, frames: u32) {
-        let [time, feedback, tone, cross, ..] = *values;
+        let [time, feedback, _, cross, _, high_cut, ..] = *values;
         let back = ((time * self.rate).round() as usize).min(self.line.len());
         self.tap.aim(back, frames > 0);
         self.feedback.aim(feedback, frames);
-        self.tone.aim(one_pole(tone.exp2(), self.rate), frames);
+        let off = high_cut >= HIGHEST_HZ.log2();
+        self.treble.aim(if off { 1.0 } else { one_pole(high_cut.exp2(), self.rate) }, frames);
         self.cross.aim(cross, frames);
     }
 
     pub(super) fn run(&mut self, frames: &mut [Frame]) {
         for frame in frames {
             let echo = self.tap.read(|back| heard(&self.line, &self.older, back));
-            let (feedback, tone, cross) = (self.feedback.next(), self.tone.next(), self.cross.next());
+            let (feedback, treble, cross) = (self.feedback.next(), self.treble.next(), self.cross.next());
             for (dull, echo) in self.dull.iter_mut().zip(echo) {
-                *dull = flushed(*dull + tone * (echo - *dull));
+                *dull = flushed(*dull + treble * (echo - *dull));
             }
             let intake = self.intake.next();
             let ([l, r], [dl, dr]) = (frame.map(|sample| sample * intake), self.dull);

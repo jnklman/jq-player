@@ -135,18 +135,21 @@ pub struct Echo {
 /// What counts as treble for the drawing of echoes and rooms, in Hz.
 pub const TREBLE: f64 = 8000.0;
 
-/// What the low-pass at `tone` that each round goes through leaves of `freq`, 0 … 1; as at 48 kHz.
-fn round_at(tone: f64, freq: f64) -> f64 {
+/// What the high cut that each round goes through leaves of `freq`, 0 … 1; as at 48 kHz.
+fn round_at(high_cut: f64, freq: f64) -> f64 {
+    if EffectValue::HighCut.is_off_at(high_cut) {
+        return 1.0;
+    }
     let turn = TAU / 48_000.0;
-    let kept = (-turn * tone).exp();
+    let kept = (-turn * high_cut).exp();
     (1.0 - kept) / (1.0 - 2.0 * kept * (turn * freq).cos() + kept * kept).sqrt()
 }
 
 impl Delay {
     /// Its echoes, the first one first; without end where there is feedback.
     pub fn echoes(&self) -> impl Iterator<Item = Echo> + use<> {
-        let Self { time, feedback, tone, ping_pong, wet, .. } = *self;
-        let dulls = round_at(tone, TREBLE);
+        let Self { time, feedback, high_cut, ping_pong, wet, .. } = *self;
+        let dulls = round_at(high_cut, TREBLE);
         (0i32..).take_while(move |&before| before == 0 || feedback > 0.0).map(move |before| {
             let level = wet * feedback.powi(before);
             let sides = match (ping_pong, before % 2) {

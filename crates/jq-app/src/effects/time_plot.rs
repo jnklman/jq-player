@@ -1,6 +1,6 @@
 //! What a delay or reverb makes of one short sound, over the time after it: the sound itself at the left, then the
 //! echoes as bars, the left side up and the right one down, or the room as it fades, down to 60 dB below. Pale is all
-//! of it, strong what is left of the treble ([`TREBLE`]), which the tone of a delay takes away; in a room it fades
+//! of it, strong what is left of the treble ([`TREBLE`]), which the high cut of a delay takes away; in a room it fades
 //! sooner by the damping, and begins lower by the cuts. At the right the level that comes out now ([`TimeShown::of`]).
 //!
 //! It is reckoned from the settings; while an effect cue moves them, from what plays, in the colour of that.

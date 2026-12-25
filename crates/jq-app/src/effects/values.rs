@@ -23,7 +23,7 @@ impl ValueField {
     pub fn of(value: EffectValue) -> Self {
         use EffectValue::*;
         let (scale, unit, step) = match value {
-            BandFreq { .. } | Tone | LowCut | HighCut => (1.0, Some("Hz"), 1.0),
+            BandFreq { .. } | LowCut | HighCut => (1.0, Some("Hz"), 1.0),
             BandGain { .. } | Threshold | Knee | Gain | Ceiling => (1.0, Some("dB"), 0.1),
             BandQ { .. } => (1.0, None, 0.01),
             Ratio => (1.0, Some(": 1"), 0.1),
@@ -98,10 +98,10 @@ impl ValueField {
         let shown = self.shown(value);
         match self.value {
             LowCut | HighCut if self.value.is_off_at(value) => t!("effects.is_off"),
-            BandFreq { .. } | Tone | LowCut | HighCut if shown >= 1000.0 => {
+            BandFreq { .. } | LowCut | HighCut if shown >= 1000.0 => {
                 format!("{} kHz", number((shown / 10.0).round() / 100.0, None))
             }
-            BandFreq { .. } | Tone | LowCut | HighCut => format!("{} Hz", number(shown.round(), Some(0))),
+            BandFreq { .. } | LowCut | HighCut => format!("{} Hz", number(shown.round(), Some(0))),
             BandGain { .. } | Threshold | Gain | Ceiling => db(Some(shown)),
             BandQ { .. } => number(shown, Some(2)),
             Knee => format!("{} dB", number(shown, Some(1))),
@@ -137,7 +137,6 @@ pub fn value_label(value: EffectValue) -> String {
         Damping => t!("effects.value.damping"),
         LowCut => t!("effects.shape.low_cut"),
         HighCut => t!("effects.shape.high_cut"),
-        Tone => t!("effects.value.tone"),
         Dry => t!("effects.value.dry"),
         Wet => t!("effects.value.wet"),
         Threshold => t!("effects.value.threshold"),
@@ -195,7 +194,7 @@ mod tests {
         crate::i18n::testing::speak(Lang::En);
         let texts = [
             (EffectValue::BandFreq { band: 1 }, 120.4, "120 Hz"),
-            (EffectValue::Tone, 2500.0, "2.5 kHz"),
+            (EffectValue::HighCut, 2500.0, "2.5 kHz"),
             (EffectValue::BandGain { band: 2 }, -3.0, "\u{2212}3.0 dB"),
             (EffectValue::BandQ { band: 1 }, 0.7, "0.70"),
             (EffectValue::Time, 0.375, "375 ms"),
@@ -215,7 +214,7 @@ mod tests {
             assert_eq!(value_text(value, now), text, "{value:?}");
         }
         crate::i18n::testing::speak(Lang::De);
-        assert_eq!(value_text(EffectValue::Tone, 2500.0), "2,5 kHz");
+        assert_eq!(value_text(EffectValue::HighCut, 2500.0), "2,5 kHz");
     }
 
     /// What is typed comes back as the same number, and nothing leaves its range.

@@ -49,11 +49,12 @@ impl From<EffectKind> for EffectSettings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EffectKind {
     Eq([Option<Band>; MAX_BANDS]),
-    /// `time` 0.01 … 4, `feedback` 0 … 0.95; above `tone` the echoes lose their treble.
+    /// `time` 0.01 … 4, `feedback` 0 … 0.95; above `high_cut` an echo has less than the one
+    /// before it; it is off at 20000.
     Delay {
         time: f32,
         feedback: f32,
-        tone: f32,
+        high_cut: f32,
         ping_pong: bool,
     },
     /// `decay` is the time to −60 dB, 0.2 … 12, `pre_delay` 0 … 0.2, `size` (0 … 1) how far its walls are apart,
@@ -136,7 +137,6 @@ pub enum EffectPart {
     Damping,
     LowCut,
     HighCut,
-    Tone,
     Threshold,
     Ratio,
     Knee,
@@ -162,7 +162,7 @@ impl EffectPart {
             Self::BandQ(band) => band * 3 + 2,
             Self::Time | Self::Decay | Self::Threshold | Self::Ceiling => 0,
             Self::Feedback | Self::PreDelay | Self::Ratio => 1,
-            Self::Tone | Self::Attack | Self::Size => 2,
+            Self::Attack | Self::Size => 2,
             Self::Release | Self::Damping => 3,
             Self::Gain | Self::LowCut => 4,
             Self::Knee | Self::HighCut => 5,
@@ -183,7 +183,7 @@ impl EffectPart {
 
     fn by_factors(self) -> bool {
         use EffectPart::*;
-        matches!(self, BandFreq(_) | BandQ(_) | Tone | Decay | LowCut | HighCut)
+        matches!(self, BandFreq(_) | BandQ(_) | Decay | LowCut | HighCut)
     }
 }
 
@@ -328,11 +328,13 @@ impl EffectSettings {
                     }
                 }
             }
-            EffectKind::Delay { time, feedback, tone, ping_pong } => put(&[
+            EffectKind::Delay { time, feedback, high_cut, ping_pong } => put(&[
                 sane(time, 0.01, MAX_DELAY),
                 sane(feedback, 0.0, 0.95),
-                log_hz(tone),
+                0.0,
                 f32::from(ping_pong),
+                0.0,
+                log_hz(high_cut),
             ]),
             EffectKind::Reverb { decay, pre_delay, size, damping, low_cut, high_cut } => put(&[
                 sane(decay, 0.2, 12.0).log2(),
@@ -372,7 +374,7 @@ impl EffectSettings {
                 return (band < MAX_BANDS)
                     .then(|| [P::BandFreq(band), P::BandGain(band), P::BandQ(band)][index % 3]);
             }
-            EffectKind::Delay { .. } => &[P::Time, P::Feedback, P::Tone],
+            EffectKind::Delay { .. } => &[P::Time, P::Feedback, P::HighCut],
             EffectKind::Reverb { .. } => &[P::Decay, P::PreDelay, P::Size, P::Damping, P::LowCut, P::HighCut],
             EffectKind::Compressor { .. } => {
                 &[P::Threshold, P::Ratio, P::Knee, P::Attack, P::Release, P::Gain]
@@ -399,13 +401,14 @@ impl EffectSettings {
             }
             (EffectKind::Delay { time, .. }, P::Time) => time,
             (EffectKind::Delay { feedback, .. }, P::Feedback) => feedback,
-            (EffectKind::Delay { tone, .. }, P::Tone) => tone,
             (EffectKind::Reverb { decay, .. }, P::Decay) => decay,
             (EffectKind::Reverb { pre_delay, .. }, P::PreDelay) => pre_delay,
             (EffectKind::Reverb { size, .. }, P::Size) => size,
             (EffectKind::Reverb { damping, .. }, P::Damping) => damping,
             (EffectKind::Reverb { low_cut, .. }, P::LowCut) => low_cut,
-            (EffectKind::Reverb { high_cut, .. }, P::HighCut) => high_cut,
+            (EffectKind::Reverb { high_cut, .. } | EffectKind::Delay { high_cut, .. }, P::HighCut) => {
+                high_cut
+            }
             (EffectKind::Compressor { threshold_db, .. }, P::Threshold) => threshold_db,
             (EffectKind::Compressor { ratio, .. }, P::Ratio) => ratio,
             (EffectKind::Compressor { knee_db, .. }, P::Knee) => knee_db,

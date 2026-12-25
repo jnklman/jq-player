@@ -24,7 +24,7 @@ fn band(shape: BandShape, freq: f32, gain_db: f32, q: f32) -> Band {
 }
 
 fn delay(time: f32, feedback: f32, ping_pong: bool, (dry, wet): (f32, f32)) -> EffectSettings {
-    EffectKind::Delay { time, feedback, tone: 20_000.0, ping_pong }.mixed(dry, wet)
+    EffectKind::Delay { time, feedback, high_cut: 20_000.0, ping_pong }.mixed(dry, wet)
 }
 
 /// One that is `damping` duller, half as large as can be.
@@ -241,7 +241,7 @@ fn echoes_come_at_their_frame() {
 
 #[test]
 fn echoes_lose_their_treble_above_the_tone() {
-    let settings = EffectKind::Delay { time: 0.1, feedback: 0.9, tone: 1000.0, ping_pong: false }.into();
+    let settings = EffectKind::Delay { time: 0.1, feedback: 0.9, high_cut: 1000.0, ping_pong: false }.into();
     let input: Vec<Frame> = (0..HZ as usize / 2)
         .map(
             |i| if i < 2400 { [(TAU * 6000.0 * i as f64 / f64::from(HZ)).sin() as f32; 2] } else { [0.0; 2] },
@@ -359,8 +359,8 @@ fn what_a_limiter_takes_away_is_a_number_whatever_comes_in() {
 fn a_delay_goes_on_from_memory_to_memory() {
     let rate = 1000.0;
     let values = |time| {
-        let tone = 20_000.0;
-        EffectKind::Delay { time, feedback: 0.7, tone, ping_pong: false }.mixed(1.0, 1.0).values()
+        let high_cut = 20_000.0;
+        EffectKind::Delay { time, feedback: 0.7, high_cut, ping_pong: false }.mixed(1.0, 1.0).values()
     };
     let make = |memory: f32| {
         let mut delay = Delay::new(rate, memory);
@@ -546,7 +546,7 @@ fn each_part_stands_for_one_value() {
                 continue;
             }
             assert!(
-                matches!(part, EffectPart::BandFreq(_) | EffectPart::Tone | EffectPart::Threshold)
+                matches!(part, EffectPart::BandFreq(_) | EffectPart::Threshold)
                     || matches!(part, EffectPart::LowCut | EffectPart::HighCut)
                     || part == EffectPart::Ceiling
                     || part == EffectPart::Ratio

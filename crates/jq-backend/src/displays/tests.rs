@@ -272,7 +272,7 @@ fn a_compressor_shows_its_levels_and_what_it_did() {
 
 #[test]
 fn an_echo_shows_how_loud_it_comes_out() {
-    let delay = EffectKind::Delay { time: 0.5, feedback: 0.0, tone: 20_000.0, ping_pong: true }.into();
+    let delay = EffectKind::Delay { time: 0.5, feedback: 0.0, high_cut: 20_000.0, ping_pong: true }.into();
     let mut samples = vec![0.0; 48_000 * 8];
     samples[..200].fill(0.5);
     let mut rig = Rig::new(48_000, samples, delay, EffectType::Delay);

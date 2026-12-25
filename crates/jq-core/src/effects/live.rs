@@ -47,7 +47,6 @@ impl Part {
                 V::Damping => P::Damping,
                 V::LowCut => P::LowCut,
                 V::HighCut => P::HighCut,
-                V::Tone => P::Tone,
                 V::Threshold => P::Threshold,
                 V::Ratio => P::Ratio,
                 V::Knee => P::Knee,

@@ -19,7 +19,7 @@ fn eq(gain_db: f32) -> EffectSettings {
 }
 
 fn delay(time: f32) -> EffectSettings {
-    EffectKind::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong: true }.mixed(1.0, 0.8)
+    EffectKind::Delay { time, feedback: 0.6, high_cut: 5000.0, ping_pong: true }.mixed(1.0, 0.8)
 }
 
 const REVERB: EffectSettings = EffectKind::Reverb {

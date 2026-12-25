@@ -258,8 +258,9 @@ pub struct Delay {
     pub time: f64,
     /// How much of an echo the next one has, 0 to below 1.
     pub feedback: f64,
-    /// Above this the echoes lose their treble, Hz.
-    pub tone: f64,
+    /// Above this an echo has less than the one before it, Hz; off at the highest it can be
+    /// ([`EffectValue::is_off_at`]).
+    pub high_cut: f64,
     /// The echoes go from side to side.
     #[serde(skip_serializing_if = "omit_in_file")]
     pub ping_pong: bool,
@@ -271,7 +272,7 @@ pub struct Delay {
 
 impl Default for Delay {
     fn default() -> Self {
-        Self { time: 0.375, feedback: 0.45, tone: 5000.0, ping_pong: false, dry: 1.0, wet: 0.3 }
+        Self { time: 0.375, feedback: 0.45, high_cut: 5000.0, ping_pong: false, dry: 1.0, wet: 0.3 }
     }
 }
 
@@ -388,7 +389,6 @@ pub enum EffectValue {
     Damping,
     LowCut,
     HighCut,
-    Tone,
     #[serde(rename = "threshold_db")]
     Threshold,
     Ratio,
@@ -419,7 +419,6 @@ impl EffectValue {
             Self::Damping => 0.0..=0.9,
             Self::LowCut => 20.0..=2000.0,
             Self::HighCut => 500.0..=20_000.0,
-            Self::Tone => 500.0..=20_000.0,
             Self::Threshold => -60.0..=0.0,
             Self::Ratio => 1.0..=20.0,
             Self::Knee => 0.0..=24.0,
@@ -440,7 +439,7 @@ impl EffectValue {
     /// Whether it is heard, and so moves in a fade, by even factors and not by even steps. The engine glides it alike.
     pub fn by_factors(self) -> bool {
         use EffectValue::*;
-        matches!(self, BandFreq { .. } | BandQ { .. } | Tone | Decay | LowCut | HighCut)
+        matches!(self, BandFreq { .. } | BandQ { .. } | Decay | LowCut | HighCut)
     }
 
     /// Whether what it sets is not there at `value`: a cut at the end of its range.
@@ -465,7 +464,7 @@ impl EffectValue {
         match kind {
             _ if matches!(self, Self::Dry | Self::Wet) => kind != EffectType::Limiter,
             EffectType::Eq => self.band().is_some_and(|band| (1..=MAX_BANDS).contains(&band)),
-            EffectType::Delay => matches!(self, Self::Time | Self::Feedback | Self::Tone),
+            EffectType::Delay => matches!(self, Self::Time | Self::Feedback | Self::HighCut),
             EffectType::Reverb => {
                 matches!(
                     self,
@@ -534,7 +533,7 @@ impl EffectKind {
                 vec![
                     (V::Time, &mut delay.time),
                     (V::Feedback, &mut delay.feedback),
-                    (V::Tone, &mut delay.tone),
+                    (V::HighCut, &mut delay.high_cut),
                 ],
                 &mut delay.dry,
                 &mut delay.wet,

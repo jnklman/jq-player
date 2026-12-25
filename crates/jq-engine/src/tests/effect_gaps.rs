@@ -57,7 +57,7 @@ fn dip(heard: &[f32]) -> f32 {
 fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
     let hall = |levels: (f32, f32)| effect(1, room([1.2, 0.15, 1.0, 0.5]).mixed(levels.0, levels.1));
     let echo = |ping_pong, levels: (f32, f32)| {
-        let kind = EffectKind::Delay { time: 0.3, feedback: 0.4, tone: 9000.0, ping_pong };
+        let kind = EffectKind::Delay { time: 0.3, feedback: 0.4, high_cut: 9000.0, ping_pong };
         effect(2, kind.mixed(levels.0, levels.1))
     };
     let (eq, press) = (effect(3, bell(900.0, 9.0)), effect(4, compressor(-30.0)));
@@ -146,7 +146,7 @@ fn the_signal_waits_for_the_room() {
 
 /// Rooms and echoes of which nothing but the effect is heard.
 fn only_effects() -> [EffectParams; 2] {
-    let echo = EffectKind::Delay { time: 0.3, feedback: 0.0, tone: 20_000.0, ping_pong: false };
+    let echo = EffectKind::Delay { time: 0.3, feedback: 0.0, high_cut: 20_000.0, ping_pong: false };
     [effect(1, room([6.0, 0.2, 0.5, 0.2]).into()), effect(1, echo.into())]
 }
 
@@ -218,7 +218,7 @@ fn nothing_of_the_signal_passes_an_effect_blended_in_before_a_silence() {
     // Something else that rings, so that the bus does not rest.
     let ringing = effect(
         2,
-        EffectKind::Delay { time: 4.0, feedback: 0.9, tone: 9000.0, ping_pong: false }.mixed(1.0, 0.0),
+        EffectKind::Delay { time: 4.0, feedback: 0.9, high_cut: 9000.0, ping_pong: false }.mixed(1.0, 0.0),
     );
     for own in only_effects() {
         for before in [second / 2, second / 2 + second] {

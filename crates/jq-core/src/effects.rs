@@ -130,7 +130,7 @@ fn settings(kind: &EffectKind) -> EffectSettings {
             Played::Delay {
                 time: delay.time as f32,
                 feedback: delay.feedback as f32,
-                tone: delay.tone as f32,
+                high_cut: delay.high_cut as f32,
                 ping_pong: delay.ping_pong,
             },
         ),
@@ -285,8 +285,10 @@ mod tests {
     /// Of each echo its time, how loud it is on both sides, and how dull.
     #[test]
     fn the_echoes_of_a_delay_come_as_they_are_drawn() {
-        for (ping_pong, dry, wet) in [(false, 1.0, 0.6), (true, 0.4, 1.0)] {
-            let delay = Delay { time: 0.1, feedback: 0.6, tone: 4000.0, ping_pong, dry, wet };
+        for (ping_pong, high_cut, dry, wet) in
+            [(false, 4000.0, 1.0, 0.6), (true, 4000.0, 0.4, 1.0), (false, 20_000.0, 0.0, 1.0)]
+        {
+            let delay = Delay { time: 0.1, feedback: 0.6, high_cut, ping_pong, dry, wet };
             let heard = click_through_both(&[Effect::new(EffectKind::Delay(delay))]);
             assert!((f64::from(heard[0][0] / CLICK) - dry).abs() < 1e-3);
             for echo in delay.echoes().take(6) {

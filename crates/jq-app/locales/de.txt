@@ -2539,7 +2539,6 @@ effects.value.decay = Nachhallzeit
 effects.value.pre_delay = Pre-Delay
 effects.value.size = Größe
 effects.value.damping = Dämpfung
-effects.value.tone = Klangfarbe
 effects.value.threshold = Schwelle
 effects.value.ratio = Ratio
 effects.value.knee = Knee

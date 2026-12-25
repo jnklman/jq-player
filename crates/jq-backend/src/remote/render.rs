@@ -630,7 +630,7 @@ pub(crate) mod tests {
         let path = write_wav(&dir, 0.5);
         let echoes = |feedback: f32, on: bool| {
             let settings =
-                jq_engine::EffectKind::Delay { time: 0.2, feedback, tone: 16_000.0, ping_pong: false }
+                jq_engine::EffectKind::Delay { time: 0.2, feedback, high_cut: 16_000.0, ping_pong: false }
                     .mixed(1.0, 1.0);
             let effects = vec![jq_engine::EffectParams { id: jq_engine::EffectId(1), on, settings }];
             PreviewSound { effects, ..sound(path.clone(), 1.0) }

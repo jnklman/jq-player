@@ -9,7 +9,7 @@ pub(super) fn effect(id: u64, settings: EffectSettings) -> EffectParams {
 
 /// Echoes after `time` seconds, each half as loud, with the signal itself.
 pub(super) fn echo(time: f32) -> EffectSettings {
-    EffectKind::Delay { time, feedback: 0.5, tone: 20_000.0, ping_pong: false }.mixed(1.0, 1.0)
+    EffectKind::Delay { time, feedback: 0.5, high_cut: 20_000.0, ping_pong: false }.mixed(1.0, 1.0)
 }
 
 pub(super) fn bell(freq: f32, gain_db: f32) -> EffectSettings {
@@ -337,7 +337,8 @@ fn a_varispeed_or_stretched_voice_keeps_its_echo_times_and_gives_its_stretcher_b
         (p.rate, p.pitch) = (2.0, pitch);
         p.effects = vec![effect(
             1,
-            EffectKind::Delay { time: 0.3, feedback: 0.0, tone: 20_000.0, ping_pong: false }.mixed(1.0, 1.0),
+            EffectKind::Delay { time: 0.3, feedback: 0.0, high_cut: 20_000.0, ping_pong: false }
+                .mixed(1.0, 1.0),
         )];
         ctl.play(p).unwrap();
         let (mut heard, mut ended_at) = (Vec::new(), 0);
@@ -391,11 +392,8 @@ fn a_live_input_rings_on_when_its_cue_is_over() {
         28_800..33_600 => 0.125,
         _ => 0.0,
     };
-    let differs = heard[..33_000]
-        .iter()
-        .enumerate()
-        // (The tone rounds the edges of the later ones.)
-        .position(|(i, &s)| i % 4800 > 50 && (s - want(i)).abs() > 1e-3);
+    let differs =
+        heard[..33_000].iter().enumerate().position(|(i, &s)| i % 4800 > 50 && (s - want(i)).abs() > 1e-3);
     assert_eq!(differs, None);
     assert_eq!(ends(&mut ctl), "SE");
 }
@@ -458,7 +456,7 @@ pub(super) fn steepest(heard: &[f32]) -> f32 {
 #[test]
 fn no_change_clicks() {
     let delay = |time, ping_pong, (dry, wet)| {
-        EffectKind::Delay { time, feedback: 0.6, tone: 5000.0, ping_pong }.mixed(dry, wet)
+        EffectKind::Delay { time, feedback: 0.6, high_cut: 5000.0, ping_pong }.mixed(dry, wet)
     };
     let shape = |shape, freq, gain_db| {
         let mut bands = [None; MAX_BANDS];
@@ -740,7 +738,7 @@ fn a_bus_forgets_what_has_rung_out() {
     let (mut ctl, mut mix) = setup(2);
     ctl.set_matrix(pairs(1));
     let short = |time| {
-        [effect(1, EffectKind::Delay { time, feedback: 0.0, tone: 20_000.0, ping_pong: false }.into())]
+        [effect(1, EffectKind::Delay { time, feedback: 0.0, high_cut: 20_000.0, ping_pong: false }.into())]
     };
     ctl.set_effects(EffectTarget::Bus(0), &short(0.05)).unwrap();
     ctl.play(clicks(10, &[(5, 1.0)], Sends::to(0, 1.0))).unwrap();
