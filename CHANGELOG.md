@@ -141,6 +141,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A volume cue changed to "Fade to level" starts at 0 dB instead of without a level, which was silence.
 - In show mode, a right click beside the cues (below them or on the header) no longer opens the menu of the selected
   cue.
+- A value outside its allowed range in a settings file edited by hand no longer makes the program refuse every change of
+  the settings: it is brought into its range or set to its default.
 - A pause cue for a bus no longer holds playlists whose pre-wait still runs, as it never held other cues in theirs.
 - A slider pressed with the mouse no longer takes the keyboard: the keys go on doing what they do in the window. Tab still
   brings you to it.

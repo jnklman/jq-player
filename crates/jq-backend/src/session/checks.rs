@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use jq_audio::DeviceProbe;
 use jq_core::error::{AppError, Error};
-use jq_core::{CueName, InputPatch, InputPatches, InputSource, LocalSettings, Notice};
+use jq_core::{CueName, LocalSettings, Notice};
 use jq_show::{
     Bus, Cue, CueKind, Exclusive, GoToCue, Input, LevelLimits, MAX_BUSSES, MAX_INPUTS, OthersEffect,
     SILENCE_DB, SceneCue, SecondTrigger, Show, ShowPreset, Targets,
@@ -136,33 +136,6 @@ pub(super) fn check_inputs(show: &Show, inputs: &[Input]) -> Result<(), Error> {
             && let Some(input) = show.input(&live.input)
         {
             return Err(AppError::InputInUse { input: input.name.clone(), cue: CueName::of(cue) }.into());
-        }
-    }
-    Ok(())
-}
-
-/// What the inputs are patched to: one or two channels from 1 or a program with a name, at a gain within its range.
-pub(super) fn check_patches(show: &Show, patches: &InputPatches) -> Result<(), Error> {
-    for (id, patch) in patches {
-        let input = || show.input_name(id).to_owned();
-        match &patch.source {
-            InputSource::Device { channels, .. } => {
-                if !(1..=2).contains(&channels.len()) {
-                    return Err(AppError::InputChannels { input: input() }.into());
-                }
-                if channels.contains(&0) {
-                    return Err(AppError::ChannelsFromOne.into());
-                }
-            }
-            InputSource::Program { name, .. } => {
-                if name.trim().is_empty() {
-                    return Err(AppError::InputProgram { input: input() }.into());
-                }
-            }
-        }
-        if !InputPatch::GAIN_RANGE.contains(&patch.gain_db) {
-            let (min, max) = InputPatch::GAIN_RANGE.into_inner();
-            return Err(AppError::InputGain { input: input(), min, max }.into());
         }
     }
     Ok(())

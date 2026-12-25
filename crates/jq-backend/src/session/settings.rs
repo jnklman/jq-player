@@ -3,22 +3,17 @@
 use std::path::PathBuf;
 
 use jq_audio::AudioOutput;
-use jq_core::error::{AppError, Error, Setting};
+use jq_core::error::{AppError, Error};
 use jq_core::{
-    InputPatches, LocalSettings, NewShowOptions, Notice, OutputMatrix, Route, SaveAsOptions, SelectionMode,
-    keys,
+    InputPatches, LocalSettings, NewShowOptions, Notice, OutputMatrix, SaveAsOptions, SelectionMode,
 };
-use jq_show::{LevelChanges, LevelLimits, SILENCE_DB};
+use jq_show::{LevelChanges, LevelLimits};
 
 use super::Session;
 use super::checks::*;
 use super::devices::{audio_reopen, main_spec, preview_spec, probe_of};
 use crate::keepalive::KeepAliveState;
 use crate::writer::Key;
-
-/// Callback buffer sizes offered (frames, powers of two).
-const MIN_BUFFER_FRAMES: u32 = 32;
-const MAX_BUFFER_FRAMES: u32 = 4096;
 
 impl Session {
     /// Applies and saves machine settings. A changed audio device is opened
@@ -31,50 +26,7 @@ impl Session {
         notices: &mut Vec<Notice>,
     ) -> Result<(), Error> {
         settings.layout = self.settings.layout.clone();
-        if !settings.fade_all.is_finite() || settings.fade_all < 0.0 {
-            return Err(AppError::SettingNegative { setting: Setting::FadeAll }.into());
-        }
-        if [settings.jump_back, settings.jump_forward, settings.jump_end]
-            .iter()
-            .any(|j| !j.is_finite() || *j <= 0.0)
-        {
-            return Err(AppError::JumpTimes.into());
-        }
-        for (secs, what) in [
-            (settings.end_warning, Setting::EndWarning),
-            (settings.panic_fade, Setting::PanicFade),
-            (settings.go_lockout, Setting::GoLockout),
-        ] {
-            if !secs.is_finite() || secs < 0.0 {
-                return Err(AppError::SettingNegative { setting: what }.into());
-            }
-        }
-        keys::check_keys(&settings.keys)?;
-        for (step, what) in [
-            (settings.volume_step_db, Setting::VolumeStep),
-            (settings.pan_step, Setting::PanStep),
-            (settings.rate_step, Setting::RateStep),
-        ] {
-            if !step.is_finite() || step <= 0.0 {
-                return Err(AppError::SettingPositive { setting: what }.into());
-            }
-        }
-        if !jq_core::KEEP_ALIVE_RANGE.contains(&settings.keep_alive_level_db) {
-            let (min, max) = jq_core::KEEP_ALIVE_RANGE.into_inner();
-            return Err(AppError::KeepAliveLevel { min, max }.into());
-        }
-        if !jq_core::PRELOAD_RANGE.contains(&settings.preload_memory_mb) {
-            let (min, max) = jq_core::PRELOAD_RANGE.into_inner();
-            return Err(AppError::PreloadMemory { min, max }.into());
-        }
-        if settings.msc_device.is_some_and(|d| d > 126) {
-            return Err(AppError::MscDevice.into());
-        }
-        if let Some(frames) = settings.buffer_frames
-            && !(frames.is_power_of_two() && (MIN_BUFFER_FRAMES..=MAX_BUFFER_FRAMES).contains(&frames))
-        {
-            return Err(AppError::BufferSize { min: MIN_BUFFER_FRAMES, max: MAX_BUFFER_FRAMES }.into());
-        }
+        settings.check(self.editor.show())?;
         // Set by the backend on opening a show.
         settings.last_show = self.settings.last_show.clone();
         settings.device_names = self.settings.device_names.clone();
@@ -82,32 +34,6 @@ impl Session {
         // Set as shows are created.
         settings.new_show = self.settings.new_show.clone();
         settings.save_as = self.settings.save_as;
-        if settings.osc_listen == Some(0) || settings.osc_text_listen == Some(0) {
-            return Err(AppError::OscPort.into());
-        }
-        if let Err(entry) = settings.osc_senders() {
-            return Err(AppError::OscSender { entry: entry.into() }.into());
-        }
-        if settings.remote.port == 0 {
-            return Err(AppError::RemotePort.into());
-        }
-        let mut routes = settings.output_routing.values().flatten();
-        let levels = &settings.output_levels;
-        if routes.clone().any(|route| route.channel == 0)
-            || levels.channels.contains_key(&0)
-            || settings.preview_channel == Some(0)
-        {
-            return Err(AppError::ChannelsFromOne.into());
-        }
-        let settable = |db: f64| (SILENCE_DB..=Route::MAX_DB).contains(&db);
-        let mut over = levels.channels.values().copied().chain([levels.overall, settings.preview_level_db]);
-        if routes.any(|route| !settable(route.level_db)) || over.any(|db| !settable(db)) {
-            return Err(AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB }.into());
-        }
-        check_patches(self.editor.show(), &settings.input_routing)?;
-        if settings.channels.is_some_and(|c| c < 2) {
-            return Err(AppError::MinChannels.into());
-        }
         if !settings.show_mode && self.editor.show().show_mode_locked {
             return Err(AppError::SettingsShowModeLocked.into());
         }

@@ -364,19 +364,24 @@ pub enum KeyError {
 /// Refuses bindings with an empty or fixed key, a key used twice, or more
 /// than [`KEYS_PER_ACTION`] keys for one action.
 pub fn check_keys(keys: &[KeyBinding]) -> Result<(), KeyError> {
-    for (i, b) in keys.iter().enumerate() {
-        if b.chord.code.trim().is_empty() {
-            return Err(KeyError::KeyMissing { action: b.action });
-        }
-        if is_fixed(&b.chord) {
-            return Err(KeyError::KeyFixed { key: b.chord.clone() });
-        }
-        if let Some(other) = keys[..i].iter().find(|o| o.chord.same(&b.chord)) {
-            return Err(KeyError::KeyTaken { key: b.chord.clone(), action: other.action });
-        }
-        if keys[..=i].iter().filter(|o| o.action == b.action).count() > KEYS_PER_ACTION {
-            return Err(KeyError::TooManyKeys { action: b.action, max: KEYS_PER_ACTION });
-        }
+    keys.iter().enumerate().try_for_each(|(i, binding)| check_key(&keys[..i], binding))
+}
+
+/// [`check_keys`] for `binding` beside those that are bound already.
+pub(crate) fn check_key(bound: &[KeyBinding], binding: &KeyBinding) -> Result<(), KeyError> {
+    let KeyBinding { chord, action } = binding;
+    let action = *action;
+    if chord.code.trim().is_empty() {
+        return Err(KeyError::KeyMissing { action });
+    }
+    if is_fixed(chord) {
+        return Err(KeyError::KeyFixed { key: chord.clone() });
+    }
+    if let Some(other) = bound.iter().find(|other| other.chord.same(chord)) {
+        return Err(KeyError::KeyTaken { key: chord.clone(), action: other.action });
+    }
+    if bound.iter().filter(|other| other.action == action).count() >= KEYS_PER_ACTION {
+        return Err(KeyError::TooManyKeys { action, max: KEYS_PER_ACTION });
     }
     Ok(())
 }

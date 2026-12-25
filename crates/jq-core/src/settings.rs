@@ -11,9 +11,13 @@ use jq_show::{FadeCurve, SILENCE_DB, ShowPreset};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use allowed::{Refused, mend_inputs, mend_matrix};
+
 use crate::keys::{KEYS_ROUND, KeyBinding, add_new_defaults, default_keys};
 use crate::midi::MidiBinding;
 use crate::osc::SenderRange;
+
+mod allowed;
 
 /// A side of a stereo bus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,16 +118,6 @@ impl OutputLevels {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
-
-    /// Takes out what cannot be set, as [`ShowSettings::mend`].
-    fn mend(&mut self) {
-        let sane = |db: f64| db.clamp(SILENCE_DB, Route::MAX_DB);
-        self.overall = sane(self.overall);
-        self.channels.retain(|channel, db| {
-            *db = sane(*db);
-            *channel >= 1 && *db != 0.0
-        });
-    }
 }
 
 /// Where the busses play and the levels over that, the part of the settings
@@ -173,19 +167,6 @@ impl InputPatch {
     pub fn gain(&self) -> f64 {
         let (min, max) = Self::GAIN_RANGE.into_inner();
         if self.gain_db.is_nan() { 0.0 } else { self.gain_db.clamp(min, max) }
-    }
-
-    /// Brings it to what can be set; false if it names no source then.
-    fn mend(&mut self) -> bool {
-        self.gain_db = self.gain();
-        match &mut self.source {
-            InputSource::Device { channels, .. } => {
-                channels.retain(|channel| *channel >= 1);
-                channels.truncate(2);
-                !channels.is_empty()
-            }
-            InputSource::Program { name, .. } => !name.trim().is_empty(),
-        }
     }
 }
 
@@ -595,17 +576,12 @@ struct ShowSettings {
 }
 
 impl ShowSettings {
-    /// Takes out of the matrix and the inputs what cannot be set, or any change of the settings would be refused along
-    /// with it.
+    /// Brings the matrix and the inputs to what can be set, or any change of the settings would be refused along with
+    /// what cannot.
     fn mend(&mut self) {
-        for routes in self.output_routing.values_mut() {
-            routes.retain(|route| route.channel >= 1);
-            for route in routes {
-                route.level_db = route.level_db.clamp(SILENCE_DB, Route::MAX_DB);
-            }
-        }
-        self.output_levels.mend();
-        self.input_routing.retain(|_, patch| patch.mend());
+        let refused = &mut Refused::default();
+        mend_matrix(&mut self.output_routing, &mut self.output_levels, refused);
+        mend_inputs(&mut self.input_routing, &str::to_owned, refused);
     }
 }
 
@@ -644,17 +620,11 @@ impl SettingsFile {
         Ok(Some(file))
     }
 
-    /// Takes out what cannot be set, or any change of the settings would be
-    /// refused along with it, and adds the default keys that came since.
+    /// Brings all to what can be set, or any change of the settings would be refused along with what cannot, and adds
+    /// the default keys that came since.
     fn mend(&mut self) {
         let general = &mut self.general;
-        // Fewer than two channels cannot be set: the device's default instead.
-        general.channels = general.channels.filter(|&channels| channels >= 2);
-        general.preview_level_db = general.preview_level_db.clamp(SILENCE_DB, Route::MAX_DB);
-        // Keys the program keeps for itself.
-        general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
-        // What is no address.
-        general.osc_allowed.retain(|entry| entry.parse::<SenderRange>().is_ok());
+        general.mend_general(&mut Refused::default());
         add_new_defaults(&mut general.keys, general.keys_round);
         general.keys_round = general.keys_round.max(KEYS_ROUND);
         self.shows.values_mut().for_each(ShowSettings::mend);
