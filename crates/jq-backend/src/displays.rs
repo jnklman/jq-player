@@ -2,7 +2,7 @@
 //! the levels at a compressor or limiter with what it takes away ([`Dynamics`]), how loud a delay or reverb is.
 //!
 //! The show thread only hands on which effects are looked at and the taps the engine gives for them
-//! ([`jq_core::Runner::take_taps`]); all that has to be worked out is, on a thread of its own ([`Displays`]), which starts
+//! ([`jq_core::Runner::take_taps`]); all that has to be worked out is, on a thread of its own (`Displays`), which starts
 //! with the first tap and sleeps while nothing is looked at. What it finds goes straight to the frontend
 //! ([`DisplayFeed`]), past the show thread and apart from the state.
 

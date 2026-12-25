@@ -214,7 +214,7 @@ impl DynamicsPlot {
         let (measured, entity) = (self.bounds.clone(), cx.entity());
         let (kind, now, colour) = (self.shown.kind.clone(), self.shown.now.clone(), self.colour());
         let (line, limiter, pulling) = (self.line(), self.is_limiter(), self.pull.is_some());
-        let input = self.heard.input;
+        let (input, off) = (self.heard.input, self.shown.off);
         let cursor = if limiter { CursorStyle::ResizeUpDown } else { CursorStyle::ResizeLeftRight };
         let drawing = canvas(
             move |bounds, _, _| measured.set(bounds),
@@ -247,8 +247,13 @@ impl DynamicsPlot {
                 let loudest = input.iter().map(|side| side.at(at)).fold(0.0, f32::max);
                 if loudest > 0.0 {
                     let level = level_at(loudest);
-                    let middle = place(level, output_db(now.as_ref().unwrap_or(&kind), level));
-                    paint_dot(middle, window);
+                    // Off, it leaves the level as it is.
+                    let (output, colour) = if off {
+                        (level, color::DIM)
+                    } else {
+                        (output_db(now.as_ref().unwrap_or(&kind), level), color::FADE)
+                    };
+                    paint_dot(place(level, output), colour, window);
                 }
                 if pulling {
                     window.set_window_cursor_style(cursor);
@@ -407,13 +412,13 @@ pub fn foot(told: impl Into<SharedString>) -> impl IntoElement {
         .child(told.into())
 }
 
-fn paint_dot(middle: Point<Pixels>, window: &mut Window) {
+fn paint_dot(middle: Point<Pixels>, colour: u32, window: &mut Window) {
     let around = |side: f32| {
         let half = px(side / 2.0);
         Bounds::new(point(middle.x - half, middle.y - half), size(px(side), px(side)))
     };
     window.paint_quad(fill(around(DOT + 3.0), rgb(color::CANVAS)).corner_radii(px((DOT + 3.0) / 2.0)));
-    window.paint_quad(fill(around(DOT), rgb(color::FADE)).corner_radii(px(DOT / 2.0)));
+    window.paint_quad(fill(around(DOT), rgb(colour)).corner_radii(px(DOT / 2.0)));
 }
 
 fn paint_history(bounds: Bounds<Pixels>, heard: &Arc<Dynamics>, off: bool, window: &mut Window) {

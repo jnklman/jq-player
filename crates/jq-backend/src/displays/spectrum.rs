@@ -44,7 +44,7 @@ pub fn freq_of(i: usize) -> f64 {
     LOWEST * (i as f64 / PER_OCTAVE).exp2()
 }
 
-/// The level of each band ([`freq_of`]) in dB, leaning by [`TILT_DB`]: 0 is a sine of 1 kHz at full scale on both sides.
+/// The level of each band ([`freq_of`]) in dB, leaning by `TILT_DB`: 0 is a sine of 1 kHz at full scale on both sides.
 pub type Levels = [f32; POINTS];
 
 #[derive(Clone, Debug, PartialEq)]

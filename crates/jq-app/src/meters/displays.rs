@@ -178,7 +178,7 @@ pub fn watch_displays(of: Vec<MeterOf>, store: &Entity<Store>, window: &mut Wind
 mod tests {
     use std::time::Duration;
 
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{TestAppContext, WindowVisibility};
     use jq_show::{CueId, EffectId};
 
     use super::*;
@@ -247,6 +247,10 @@ mod tests {
         assert_eq!(watched(cx), [Vec::new()]);
         displays.read_with(cx, |displays, _| assert_eq!(displays.reading(&one), EffectReading::default()));
         show(Some(vec![two.clone()]), cx);
+        assert_eq!(watched(cx), [vec![two.clone()]]);
+        cx.simulate_window_visibility_change(window.into(), WindowVisibility::Hidden);
+        assert_eq!(watched(cx), [Vec::new()], "minimized");
+        cx.simulate_window_visibility_change(window.into(), WindowVisibility::Visible);
         assert_eq!(watched(cx), [vec![two]]);
         window.update(cx, |_, window, _| window.remove_window()).unwrap();
         assert_eq!(watched(cx), [Vec::new()], "the window closed");

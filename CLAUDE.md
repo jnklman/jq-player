@@ -275,6 +275,15 @@
   (`BusBody::write`). `Store::bus` is the bus in the inspector (`inspect_bus`): in edit mode there is no selection then, in show
   mode the list keeps its own; whatever selects something takes it away. The effect cue lists its targets' effects
   (`effect_fades.rs`). A reduction is a `ReductionMeter`, never a level meter.
+- **Displays of effects**: only what somebody looks at is listened to. The inspector says what (`watch_displays` in jq-app's
+  `meters/displays.rs`, each time the chain is drawn: the open blocks of one cue or bus, while the window can be seen; of several
+  cues none) by `Request::WatchEffects`; the runner taps those effects (`runner/taps.rs`), the engine copies what goes in and
+  comes out in whole blocks into a queue (`fx/tap.rs`; dropped when it is full, and without a tap there is nothing to do). The
+  thread "jq-displays" (`crates/jq-backend/src/displays.rs`; FFT by `realfft`) works out spectra, levels and history, never the
+  show thread. They travel in a mailbox of their own (`DisplayFeed`, `Mailbox::take_displays`), not in `State` and never to the
+  web remote. What can be reckoned from the settings (curves, echoes, a room's fading) is `effect/response.rs` in jq-show, held
+  against the engine in jq-core's `effects.rs`: draw from it, never from a formula in the UI. The pictures are
+  `eq_plot.rs`, `dynamics_plot.rs` and `time_plot.rs` in jq-app's `effects/`; the levels in them are the meters' `Side`s.
 - **Effects by name** (commands, OSC): how an effect and its parts are called and in which unit they are typed is
   `crates/jq-core/src/effects/typed.rs` (`EffectPart`) alone; a new value gets its name there. By hand they are moved by
   `Control::CueEffect` and `BusEffect`, as an effect cue would, and taken back by the same resets. A value of a bus's effect is
