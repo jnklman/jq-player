@@ -50,7 +50,7 @@ class Backend implements Transport {
     await tick();
   }
 
-  /** Sends any event (`notice`, `close_requested`, …). */
+  /** Sends any event (`language_changed`, `preview_progress`, …). */
   async emit(event: string, payload?: unknown) {
     this.dispatch(event, payload);
     await tick();
