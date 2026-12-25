@@ -293,7 +293,7 @@ fn choice_text(field: Field, word: &'static str) -> String {
     match (field, word) {
         (F::Effect(_, EffectPart::Shape(_)), word) => shape_label(word),
         (F::Effect(..), "none") => t!("command.choice.not_moved"),
-        (F::Effects, "none") => t!("effects.none_short"),
+        (F::Effects, "none") => t!("command.choice.none"),
         (F::Follow, "start") => t!("follow.start"),
         (F::Follow, "end") => t!("follow.end"),
         (F::Follow, "fade-in") => t!("follow.after_fade_in"),
