@@ -11,17 +11,18 @@ use jq_engine::{
 use jq_i18n::Detail;
 use jq_show::{
     BusSend, Cue, CueId, CueKind, FadeCurve, FollowWhen, GoToCue, GroupMode, LiveCue, LoopLevel,
-    OthersAction, OthersEffect, Repeat, SILENCE_DB, SecondTrigger, SoundCue, StartFade, StartStopAction,
+    OthersAction, OthersEffect, PositionTo, Repeat, SILENCE_DB, SecondTrigger, SoundCue, StartFade,
+    StartStopAction,
 };
 
 use super::action::Action;
 use super::active::{
     Active, Carry, Fading, GroupFollow, LiveVoice, Move, Next, OnExit, SpeedSet, Timer, TimerKind, at_end,
-    cancel_follow,
+    cancel_follow, near_end,
 };
 use super::standby::ready_at;
 use super::state::gap_busses;
-use super::{MAX_SECS, ROOTS_KEPT, Runner, curve_from, normalize_of, secs};
+use super::{ROOTS_KEPT, Runner, curve_from, frames_of, normalize_of, secs};
 use crate::busses::LiveSend;
 use crate::ducks::{Ducked, Reach};
 use crate::inputs::{self, InputEngine};
@@ -32,6 +33,9 @@ pub(super) const LOOP_CROSSFADE: Duration = Duration::from_millis(5);
 /// Longest a streamed cue waits for the part it starts with before it plays
 /// (silence where that part is missing).
 pub(super) const START_WAIT: Duration = Duration::from_secs(2);
+
+/// Longest crossfade of a position cue's jump.
+const MAX_CROSSFADE: Duration = Duration::from_secs(10);
 
 /// Go-to cues that start their target, one inside the other, before a
 /// chain counts as an endless loop and is broken off.
@@ -386,10 +390,8 @@ impl Runner {
         }
         let follow = self.follow_of(&cue);
         // The point the next cue waits for, if the cue's own mechanics measure it.
-        let (end_next, near_end) = match follow {
-            Some((next, FollowWhen::BeforeEnd { secs })) => (None, Some((next, secs.clamp(0.0, MAX_SECS)))),
-            _ => (at_end(follow), None),
-        };
+        let (end_next, near_end) = (at_end(follow), near_end(follow));
+        let lead = near_end.map(|(_, lead)| lead);
         // The cue is over at once (or broke): what waits for its end starts now.
         let mut ended = false;
         self.affect_others(&cue, now, go);
@@ -423,110 +425,29 @@ impl Runner {
                 ended = true;
             }
             CueKind::Sound(s) => {
-                let lead = near_end.map(|(_, lead)| lead);
-                match self.start_sound(
-                    id,
-                    s,
-                    &CueName::of(&cue),
-                    None,
-                    SpeedSet::default(),
-                    &[],
-                    go,
-                    lead,
-                    from,
-                    None,
-                ) {
-                    Ok(()) => {
-                        if let Some(a) = self.active.last_mut() {
-                            (a.follow, a.near_end) = (end_next, near_end);
-                        }
-                        if self.forward.is_none() {
-                            self.tell_unheard(id);
-                        }
-                    }
-                    Err(e) => {
-                        self.notices.push(Notice::CueFailed { cue: CueName::of(&cue), item: None, error: e });
-                        // A broken cue must not break the chain.
-                        ended = true;
-                    }
-                }
+                let (name, speed) = (CueName::of(&cue), SpeedSet::default());
+                let started = self.start_sound(id, s, &name, None, speed, &[], go, lead, from, None);
+                ended = !self.voice_started(&cue, started.map(|()| true), end_next, near_end);
             }
             CueKind::Live(live) => {
-                let lead = near_end.map(|(_, lead)| lead);
-                match self.start_live(id, live, go, lead, from) {
-                    Ok(true) => {
-                        if let Some(a) = self.active.last_mut() {
-                            (a.follow, a.near_end) = (end_next, near_end);
-                        }
-                        if self.forward.is_none() {
-                            self.tell_unheard(id);
-                            self.tell_dry(id);
-                        }
-                    }
-                    Ok(false) => ended = true,
-                    Err(e) => {
-                        self.notices.push(Notice::CueFailed { cue: CueName::of(&cue), item: None, error: e });
-                        ended = true;
-                    }
-                }
+                let started = self.start_live(id, live, go, lead, from);
+                ended = !self.voice_started(&cue, started, end_next, near_end);
             }
             CueKind::Volume(f) if let Some(bus) = f.fades_bus() => {
                 let duration = self.fade_bus(id, bus, f, now, go);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
-            CueKind::Volume(f) => {
-                let hit = self.hit(id, &f.targets);
-                let (duration, voices) = self.apply_volume(&hit, f, Some(id), now, Duration::ZERO);
-                self.fading_for(id, now, go, duration, voices);
+            CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Reset(_) => {
+                let duration = self.act_on_running(&cue, now, go, Duration::ZERO);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
-            CueKind::Pan(p) => {
-                let hit = self.hit(id, &p.targets);
-                let voices = self.apply_pan(&hit, p.pan, p.relative, secs(p.duration), &p.curve);
-                let duration = self.moving(&voices, p.duration);
-                self.fading_for(id, now, go, duration, voices.into_iter().map(|v| (v, Held::Pan)).collect());
-                self.follow_at_end(id, now, duration, end_next, near_end, go);
-            }
-            CueKind::Rate(r) => {
-                let hit = self.hit(id, &r.targets);
-                let set = SpeedSet { rate: r.rate, transpose: r.transpose };
-                let voices = self.apply_rate(&hit, set, r.relative, secs(r.duration), &r.curve);
-                let duration = self.moving(&voices, r.duration);
-                self.fading_for(
-                    id,
-                    now,
-                    go,
-                    duration,
-                    voices.into_iter().map(|v| (v, Held::Speed)).collect(),
-                );
-                self.follow_at_end(id, now, duration, end_next, near_end, go);
-            }
-            CueKind::Reset(r) => {
-                let hit = self.hit(id, &r.targets);
-                let voices = self.apply_reset(&hit, secs(r.duration));
-                let moved: Vec<VoiceId> = voices.iter().map(|(v, _)| *v).collect();
-                let duration = self.moving(&moved, r.duration);
-                self.fading_for(id, now, go, duration, voices);
-                self.follow_at_end(id, now, duration, end_next, near_end, go);
-            }
-            CueKind::StartStop(c) => {
+            CueKind::StartStop(c) if c.action == StartStopAction::Start => {
                 let hit = self.hit(id, &c.targets);
-                match c.action {
-                    StartStopAction::Start => self.start_hit(&cue, &hit, StartFrom::of(c), now, go),
-                    StartStopAction::Stop => self.stop_hit(&hit, Some(id)),
-                }
+                self.start_hit(&cue, &hit, StartFrom::of(c), now, go);
                 ended = true;
             }
-            CueKind::Pause(c) => {
-                let hit = self.hit(id, &c.targets);
-                self.pause_hit(&hit, c.action, now);
-                ended = true;
-            }
-            CueKind::Position(c) => {
-                let hit = self.hit(id, &c.targets);
-                let crossfade =
-                    self.engine.frames(Duration::from_secs_f64(c.crossfade_ms.clamp(0.0, 1e4) / 1e3));
-                self.apply_position(&hit, c.to, crossfade, now);
+            CueKind::StartStop(_) | CueKind::Pause(_) | CueKind::Position(_) => {
+                self.act_on_running(&cue, now, go, Duration::ZERO);
                 ended = true;
             }
             // A fast-forward leaves the stopwatches alone until it is over (see `Runner::load_at`).
@@ -569,13 +490,13 @@ impl Runner {
             CueKind::Osc(_) | CueKind::Midi(_) if self.forward.is_some() => ended = true,
             CueKind::Osc(o) => {
                 if let Err(e) = self.send_osc(o) {
-                    self.notices.push(Notice::CueFailed { cue: CueName::of(&cue), item: None, error: e });
+                    self.cue_failed(&cue, e);
                 }
                 ended = true;
             }
             CueKind::Midi(m) => {
                 if let Err(e) = self.send_midi(&CueName::of(&cue), m) {
-                    self.notices.push(Notice::CueFailed { cue: CueName::of(&cue), item: None, error: e });
+                    self.cue_failed(&cue, e);
                 }
                 ended = true;
             }
@@ -599,12 +520,97 @@ impl Runner {
         self.schedule_follow(&cue, follow, ended, now, go)
     }
 
-    /// How long a pan, rate or reset cue of `duration` seconds runs: not at
+    /// Sound or live cue `cue` was started: what is to follow its voice, `Ok(false)` if it has none, and what is wrong
+    /// with it. Returns whether it plays: a broken cue must not break the chain.
+    fn voice_started(
+        &mut self,
+        cue: &Cue,
+        started: Result<bool, Detail>,
+        end_next: Option<Next>,
+        near_end: Option<(CueId, f64)>,
+    ) -> bool {
+        match started {
+            Ok(true) => {
+                if let Some(a) = self.active.last_mut() {
+                    (a.follow, a.near_end) = (end_next, near_end);
+                }
+                if self.forward.is_none() {
+                    self.tell_unheard(cue.id);
+                    self.tell_dry(cue.id);
+                }
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                self.cue_failed(cue, e);
+                false
+            }
+        }
+    }
+
+    fn cue_failed(&mut self, cue: &Cue, error: Detail) {
+        self.notices.push(Notice::CueFailed { cue: CueName::of(cue), item: None, error });
+    }
+
+    /// What control cue `cue` does to the cues that run: fades, pan, rate and reset, stop, pause and jump (what starts
+    /// something, leaves a loop or moves the fader of a bus is not done here). It was started `late` ago and does it
+    /// as far as it would have come by now. Returns how long it still takes.
+    pub(super) fn act_on_running(&mut self, cue: &Cue, now: Instant, go: u64, late: Duration) -> Duration {
+        let Some(targets) = cue.kind.targets() else { return Duration::ZERO };
+        let (id, hit) = (cue.id, self.hit(cue.id, targets));
+        let left = |duration: f64| secs(duration).saturating_sub(late);
+        let (duration, moves) = match &cue.kind {
+            CueKind::Volume(f) => self.apply_volume(&hit, f, Some(id), now, late),
+            CueKind::Pan(p) => {
+                let duration = left(p.duration);
+                let voices = self.apply_pan(&hit, p.pan, p.relative, duration, &p.curve);
+                (duration, voices.into_iter().map(|voice| (voice, Held::Pan)).collect())
+            }
+            CueKind::Rate(r) => {
+                let (duration, set) = (left(r.duration), SpeedSet { rate: r.rate, transpose: r.transpose });
+                let voices = self.apply_rate(&hit, set, r.relative, duration, &r.curve);
+                (duration, voices.into_iter().map(|voice| (voice, Held::Speed)).collect())
+            }
+            CueKind::Reset(r) => {
+                let duration = left(r.duration);
+                (duration, self.apply_reset(&hit, duration))
+            }
+            CueKind::StartStop(_) => {
+                self.stop_hit(&hit, Some(id));
+                return Duration::ZERO;
+            }
+            CueKind::Pause(c) => {
+                self.pause_hit(&hit, c.action, now);
+                return Duration::ZERO;
+            }
+            CueKind::Position(c) => {
+                // Where a jump to a time would be by now; one by a time is the same from where the cue is now.
+                let to = match c.to {
+                    PositionTo::Absolute { secs } => PositionTo::Absolute { secs: secs + late.as_secs_f64() },
+                    to => to,
+                };
+                let crossfade = self.engine.frames(secs(c.crossfade_ms / 1e3).min(MAX_CROSSFADE));
+                self.apply_position(&hit, to, crossfade, now);
+                return Duration::ZERO;
+            }
+            _ => return Duration::ZERO,
+        };
+        // (A volume cue has seen to it itself.)
+        let duration = match &cue.kind {
+            CueKind::Volume(_) => duration,
+            _ => self.moving(&moves, duration),
+        };
+        self.fading_for(id, now, go, duration, moves);
+        duration
+    }
+
+    /// How long a pan, rate or reset cue of `duration` runs: not at
     /// all if none of the voices it moves plays on (none at all, or all
     /// paused: the engine applies the end value to those at once).
-    pub(super) fn moving(&self, voices: &[VoiceId], duration: f64) -> Duration {
-        let playing = self.active.iter().any(|a| a.paused_at.is_none() && voices.contains(&a.voice));
-        if playing { secs(duration) } else { Duration::ZERO }
+    fn moving(&self, moves: &[(VoiceId, Held)], duration: Duration) -> Duration {
+        let moved = |a: &Active| moves.iter().any(|(voice, _)| *voice == a.voice);
+        let playing = self.active.iter().any(|a| a.paused_at.is_none() && moved(a));
+        if playing { duration } else { Duration::ZERO }
     }
 
     /// Shows a cue with a duration (volume, pan, rate, reset, wait) as
@@ -838,7 +844,7 @@ impl Runner {
         paused: Option<Instant>,
     ) -> Result<(), Detail> {
         let rate = self.engine.config().sample_rate as f64;
-        let frames = |secs: f64| (secs.clamp(0.0, MAX_SECS) * rate).round() as usize;
+        let frames = |secs: f64| frames_of(secs, rate);
         let start = frames(s.start);
         let end = s.end.map_or(buffer.frames(), frames).min(buffer.frames());
         let loops = loop_regions(s, start, end, frames);

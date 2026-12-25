@@ -6,9 +6,9 @@ use jq_engine::{AudioBuffer, Held, LoopPass, LoopRegion, Sends, VoiceId, db_to_g
 use jq_show::{BusSend, CueId, CueKind, FollowWhen, Repeat, SILENCE_DB, Show, Speed};
 
 use super::playlist::item_offset_pan;
-use super::secs;
 use super::start::StartFrom;
 use super::state::ItemState;
+use super::{MAX_SECS, secs};
 use crate::busses::LiveSend;
 use crate::ducks::Ducked;
 use crate::faders::Faders;
@@ -456,6 +456,11 @@ impl Timer {
     pub(super) fn new(at: Instant, cue: CueId, kind: TimerKind, owner: CueId, go: u64) -> Self {
         Self { at, cue, kind, owner, go, paused: None, depth: 0 }
     }
+
+    /// Seconds until it is due.
+    pub(super) fn left(&self, now: Instant) -> f64 {
+        self.paused.unwrap_or_else(|| self.at.saturating_duration_since(now)).as_secs_f64()
+    }
 }
 
 /// The cue's own volume, without what a volume cue set.
@@ -501,6 +506,14 @@ pub(super) fn at_end(follow: Option<(CueId, FollowWhen)>) -> Option<Next> {
     match follow? {
         (cue, FollowWhen::End) => Some(Next { cue, wait: Duration::ZERO }),
         (cue, FollowWhen::AfterEnd { secs: wait }) => Some(Next { cue, wait: secs(wait) }),
+        _ => None,
+    }
+}
+
+/// The next cue of `follow` if it is to start before the end, and the seconds before it.
+pub(super) fn near_end(follow: Option<(CueId, FollowWhen)>) -> Option<(CueId, f64)> {
+    match follow? {
+        (cue, FollowWhen::BeforeEnd { secs }) => Some((cue, secs.clamp(0.0, MAX_SECS))),
         _ => None,
     }
 }

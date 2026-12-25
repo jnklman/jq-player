@@ -336,11 +336,7 @@ impl Runner {
             // position, the passes still to come, at the rate of now.
             let left =
                 a.end_frame.saturating_sub(a.frame) as f64 + a.passes_left() as f64 * period_frames as f64;
-            let since = match (a.paused_at, a.frame_at) {
-                (None, Some(at)) => now.saturating_duration_since(at).as_secs_f64(),
-                _ => 0.0,
-            };
-            Some(left / rate / speed - since)
+            Some(left / rate / speed - since_report(a, now))
         } else {
             match a.loop_mode {
                 Repeat::Times(n) => Some(range + period * (n.max(1) - 1) as f64 - self.elapsed(a, now)),
@@ -364,9 +360,7 @@ impl Runner {
                 after: t.owner,
                 root: self.root(t.go, t.owner),
                 paused: t.paused.is_some(),
-                remaining: Some(
-                    t.paused.unwrap_or_else(|| t.at.saturating_duration_since(now)).as_secs_f64(),
-                ),
+                remaining: Some(t.left(now)),
             });
         }
         for a in &self.active {
@@ -460,12 +454,8 @@ impl Runner {
                     loop_gap: a.gap.zip(a.pass).and_then(|(left, p)| {
                         let total = a.loops.get(p.index)?.gap().max(1);
                         // Real time since the report, so it counts down smoothly.
-                        let since = match (a.paused_at, a.frame_at) {
-                            (None, Some(at)) => now.saturating_duration_since(at).as_secs_f64(),
-                            _ => 0.0,
-                        };
                         let speed = (a.rate_now as f64).max(0.01);
-                        let remaining = (left as f64 / rate / speed - since).max(0.0);
+                        let remaining = (left as f64 / rate / speed - since_report(a, now)).max(0.0);
                         let done = total as f64 - remaining * rate * speed;
                         Some(LoopGapState {
                             remaining,
@@ -495,7 +485,7 @@ impl Runner {
             .filter(|t| matches!(t.kind, TimerKind::Fire { .. }))
             .map(|t| WaitingState {
                 cue: t.cue,
-                remaining: t.paused.unwrap_or_else(|| t.at.saturating_duration_since(now)).as_secs_f64(),
+                remaining: t.left(now),
                 paused: t.paused.is_some(),
                 root: self.root(t.go, t.cue),
             })
@@ -508,10 +498,7 @@ impl Runner {
                     let count = p.items.len();
                     Some(GapState {
                         cue: t.cue,
-                        remaining: t
-                            .paused
-                            .unwrap_or_else(|| t.at.saturating_duration_since(now))
-                            .as_secs_f64(),
+                        remaining: t.left(now),
                         next: Item { step, file: step_file(self.orders.get(&t.cue), step, count)?, count }
                             .state(),
                         paused: t.paused.is_some(),
@@ -566,9 +553,7 @@ impl Runner {
             gaps,
             preview,
             go_rejected: self.go_rejected,
-            any_paused: self.active.iter().any(|a| a.paused_at.is_some())
-                || self.timers.iter().any(|t| t.paused.is_some())
-                || self.fading.iter().any(|f| f.paused_at.is_some()),
+            any_paused: self.is_paused(None),
             repeat: self.playhead.and_then(|i| match self.show.cues[i].repeat {
                 Repeat::Off => None,
                 Repeat::Times(n) => Some(RepeatState { done: self.repeat_done, count: Some(n) }),
@@ -612,6 +597,14 @@ pub(super) fn reported_at(expected: Option<f64>, frame: usize, per_sec: f64, now
     match late > 0.0 && late < READ_LATE {
         true => now.checked_sub(secs(late * 0.95)).unwrap_or(now),
         false => now,
+    }
+}
+
+/// Real seconds since the engine reported where the voice is; 0 while it stands.
+fn since_report(a: &Active, now: Instant) -> f64 {
+    match (a.paused_at, a.frame_at) {
+        (None, Some(at)) => now.saturating_duration_since(at).as_secs_f64(),
+        _ => 0.0,
     }
 }
 

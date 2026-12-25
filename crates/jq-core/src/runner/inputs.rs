@@ -72,10 +72,8 @@ impl Runner {
     pub(super) fn tell_dry(&mut self, id: CueId) {
         let Some(cue) = self.show.cue(id) else { return };
         let CueKind::Live(live) = &cue.kind else { return };
-        let (settings, input) = (&self.settings.input_routing, live.input.clone());
-        // First what the show says: it has no such input, or too many.
-        let problem = (self.inputs.problem(&self.show, &input, settings))
-            .or_else(|| self.inputs.heard_problem(&input, settings));
+        let input = live.input.clone();
+        let problem = self.why_dry(&input);
         let name = self.show.input_name(&input).to_owned();
         let cue = CueName::of(cue);
         self.inputs.started(&input, problem.clone(), self.now);
@@ -88,6 +86,14 @@ impl Runner {
             Some(others) => *others += 1,
             None => self.notices.push(Notice::LiveSilent { cue, others: 0, input: name, why }),
         }
+    }
+
+    /// Why nothing is heard of `input`, if so: first what the show says, that it has no such input or too many.
+    pub(super) fn why_dry(&self, input: &str) -> Option<InputProblem> {
+        let settings = &self.settings.input_routing;
+        self.inputs
+            .problem(&self.show, input, settings)
+            .or_else(|| self.inputs.heard_problem(input, settings))
     }
 
     /// The inputs once per tick: what the engines have given back, and what has changed for the running cues.

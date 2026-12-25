@@ -3,10 +3,10 @@
 use std::time::Instant;
 
 use jq_engine::Held;
-use jq_show::{CueId, CueKind, FollowWhen, RATE_MAX, RATE_MIN};
+use jq_show::{CueId, CueKind, RATE_MAX, RATE_MIN};
 
-use super::active::{Carry, Item, Timer, TimerKind, at_end};
-use super::{MAX_SECS, Runner, secs};
+use super::active::{Carry, Item, Timer, TimerKind, at_end, near_end};
+use super::{Runner, secs};
 use crate::notice::{CueName, Notice};
 use crate::order::{Order, step_file};
 
@@ -110,7 +110,7 @@ impl Runner {
     /// the next cue waiting for the end, so it starts (or its wait) here.
     pub(super) fn playlist_over(&mut self, id: CueId, now: Instant, go: u64) {
         let follow = self.show.cue(id).and_then(|cue| self.follow_of(cue));
-        if let Some((next, FollowWhen::BeforeEnd { .. })) = follow {
+        if let Some((next, _)) = near_end(follow) {
             self.trigger(next, now, false, go);
         } else if let Some(next) = at_end(follow) {
             self.start_next(id, next, now, now, go);
@@ -152,10 +152,7 @@ impl Runner {
             // The points at the end wait for the playlist's last item.
             let last = step + 1 == count && !p.looping;
             let follow = self.follow_of(&cue).filter(|_| last);
-            let near_end = match follow {
-                Some((next, FollowWhen::BeforeEnd { secs })) => Some((next, secs.clamp(0.0, MAX_SECS))),
-                _ => None,
-            };
+            let near_end = near_end(follow);
             let lead = near_end.map(|(_, lead)| lead);
             let (name, live) = (CueName::of(&cue), &carry.sends);
             match self.start_sound(id, &item, &name, carry.level, speed, live, go, lead, None, paused) {
@@ -166,10 +163,7 @@ impl Runner {
                         (a.level, a.pan_set, a.pan) = (carry.level, pan_set, own_pan);
                         (a.pan_offset, a.rate_offset) =
                             (carry.pan.is_none() && pan_set.is_some(), carry.rate_by.is_some());
-                        a.near_end = near_end;
-                        if let Some(next) = at_end(follow) {
-                            a.follow = Some(next);
-                        }
+                        (a.follow, a.near_end) = (at_end(follow), near_end);
                     }
                     self.arm();
                     return true;

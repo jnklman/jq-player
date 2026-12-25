@@ -11,7 +11,7 @@ use jq_engine::{AudioBuffer, Piece};
 use jq_media::START_FRAMES;
 use jq_show::SoundCue;
 
-use crate::runner::MAX_SECS;
+use crate::runner::frames_of;
 
 /// Two positions this close are the same (seconds), as in `jq_show::parts`.
 const EPS: f64 = 1e-9;
@@ -27,7 +27,7 @@ const EPS: f64 = 1e-9;
 /// the loudest part ([`SoundCue::loudest_part_db`]), which the cue's
 /// level makes up.
 pub fn pieces(s: &SoundCue, file_secs: f64, rate: f64) -> Vec<Piece> {
-    let frames = |secs: f64| (secs.clamp(0.0, MAX_SECS) * rate).round() as usize;
+    let frames = |secs: f64| frames_of(secs, rate);
     let loudest = s.loudest_part_db();
     let mut pieces: Vec<Piece> = Vec::new();
     let mut at = 0usize;

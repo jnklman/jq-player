@@ -21,6 +21,7 @@ use jq_engine::{
 use jq_show::{Bus, BusSend, SILENCE_DB, Show};
 
 use crate::faders::{Faders, Move};
+use crate::runner::time_of;
 use crate::settings::{BusSide, LocalSettings, OutputLevels, OutputMatrix, Route, routes_of};
 
 /// The bus with this name, in any case, wherever a bus is named (OSC, commands): the first that has it, or else the one
@@ -211,11 +212,6 @@ impl Slot {
     fn led_in(&self, now: Instant) -> bool {
         self.leads_in.is_some_and(|since| now.saturating_duration_since(since) >= PARAM_SMOOTHING)
     }
-}
-
-/// The time `frames` of the engine take.
-fn time_of(frames: u32, rate: u32) -> Duration {
-    Duration::from_secs_f64(f64::from(frames) / f64::from(rate.max(1)))
 }
 
 /// See the module's documentation.

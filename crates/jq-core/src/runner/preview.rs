@@ -14,7 +14,7 @@ use super::standby::ready_at;
 use super::start::LOOP_CROSSFADE;
 use super::state::{carried_on, reported_at};
 use super::targets::JUMP_CROSSFADE;
-use super::{MAX_SECS, Runner, normalize_of, secs};
+use super::{MAX_SECS, Runner, frames_of, normalize_of, secs};
 use crate::inputs::{self, InputEngine};
 use crate::loader::Hold;
 use crate::notice::{CueName, Notice};
@@ -49,6 +49,31 @@ pub(super) struct Preview {
     pub(super) frame_at: Option<Instant>,
     pub(super) rate: f32,
     pub(super) started: Option<Instant>,
+}
+
+impl Preview {
+    /// One of cue `id` that is still to start, from its beginning.
+    fn of(id: CueId) -> Self {
+        Self {
+            cue: id,
+            draft: None,
+            path: PathBuf::new(),
+            input: None,
+            places: Vec::new(),
+            voice: None,
+            fades_in: false,
+            from: None,
+            until: None,
+            loop_point: None,
+            stops_after: None,
+            start_frame: 0,
+            end_frame: 0,
+            frame: 0,
+            frame_at: None,
+            rate: 1.0,
+            started: None,
+        }
+    }
 }
 
 /// A vamp a preview loops in, in cue frames, and how long it plays on each
@@ -230,23 +255,15 @@ impl Runner {
             self.cache.request(&path, Hold::Whole, 0);
         }
         self.preview = Some(Preview {
-            cue: id,
             draft,
             path,
-            input: None,
             places,
-            voice: None,
-            fades_in: false,
             from,
             until,
             loop_point,
-            stops_after: None,
             start_frame: start,
-            end_frame: 0,
             frame: start,
-            frame_at: None,
-            rate: 1.0,
-            started: None,
+            ..Preview::of(id)
         });
         self.hint_streams();
         self.start_preview_when_loaded();
@@ -260,25 +277,7 @@ impl Runner {
             return;
         }
         let s = inputs::as_sound(live);
-        self.preview = Some(Preview {
-            cue: id,
-            draft: None,
-            path: PathBuf::new(),
-            input: Some(live.input.clone()),
-            places: Vec::new(),
-            voice: None,
-            fades_in: false,
-            from: None,
-            until: None,
-            loop_point: None,
-            stops_after: None,
-            start_frame: 0,
-            end_frame: 0,
-            frame: 0,
-            frame_at: None,
-            rate: 1.0,
-            started: None,
-        });
+        self.preview = Some(Preview { input: Some(live.input.clone()), ..Preview::of(id) });
         self.sync_inputs();
         let sound = self.preview_of(&s);
         let channel = self.settings.preview_first_channel();
@@ -288,7 +287,7 @@ impl Runner {
         let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
         let rate = engine.config().sample_rate;
         let buffer = Arc::new(AudioBuffer::live(rate, slot, AudioBuffer::ENDLESS));
-        let length = |secs: f64| (secs.clamp(0.0, MAX_SECS) * f64::from(rate)).round() as usize;
+        let length = |secs: f64| frames_of(secs, f64::from(rate));
         let end = sound.end.map_or(buffer.frames(), length);
         let mut params = sound.voice(buffer, 0, end, channel, |d| engine.frames(d));
         params.trim = trim;
@@ -307,10 +306,7 @@ impl Runner {
     }
 
     fn tell_dry_preview(&mut self, id: CueId, input: &str) {
-        let settings = &self.settings.input_routing;
-        let problem = (self.inputs.problem(&self.show, input, settings))
-            .or_else(|| self.inputs.heard_problem(input, settings));
-        if let (Some(why), Some(cue)) = (problem, self.show.cue(id)) {
+        if let (Some(why), Some(cue)) = (self.why_dry(input), self.show.cue(id)) {
             let (cue, input) = (CueName::of(cue), self.show.input_name(input).to_owned());
             self.notices.push(Notice::LiveSilent { cue, others: 0, input, why });
         }
@@ -340,7 +336,7 @@ impl Runner {
         };
         let buffer = sound.buffer(file);
         let rate = self.engine.config().sample_rate as f64;
-        let frames = |secs: f64| (secs.clamp(0.0, MAX_SECS) * rate).round() as usize;
+        let frames = |secs: f64| frames_of(secs, rate);
         let start = p.start_frame.min(buffer.frames());
         let cue_end = sound.end.map_or(buffer.frames(), frames).min(buffer.frames()).max(start);
         let end = match p.from {
@@ -520,7 +516,7 @@ impl PreviewSound {
         (params.fade_in_curve, params.end_fade_curve) = (self.fade_in_curve, self.end_fade_curve);
         if fades_in {
             params.fade_in_frames = frames(secs(self.fade_in));
-            params.fade_in_at = (self.start.max(0.0) * rate).round() as usize;
+            params.fade_in_at = frames_of(self.start, rate);
         }
         if at_end && self.end_fade > 0.0 {
             params.end_fade_frames = frames(secs(self.end_fade));

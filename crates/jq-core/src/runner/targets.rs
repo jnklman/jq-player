@@ -15,7 +15,7 @@ use super::active::{
 use super::busses::{SendTold, send_step};
 use super::start::{GOTO_DEPTH, LOOP_CROSSFADE, StartFrom, level_gain};
 use super::state::gap_busses;
-use super::{MAX_SECS, Runner, engine_shape, secs};
+use super::{Runner, engine_shape, frames_of, secs};
 use crate::busses::{LiveSend, send_gain};
 use crate::notice::{CueName, FadingIgnores, Notice};
 
@@ -161,6 +161,14 @@ impl Runner {
             || self.fading.iter().any(|f| hit(f.cue) && f.paused_at.is_none())
     }
 
+    /// True if anything of the cues `ids` (`None` = all) is paused.
+    pub(super) fn is_paused(&self, ids: Option<&[CueId]>) -> bool {
+        let hit = |id: CueId| ids.is_none_or(|ids| ids.contains(&id));
+        self.active.iter().any(|a| hit(a.cue) && a.paused_at.is_some())
+            || self.timers.iter().any(|t| hit(t.owner) && t.paused.is_some())
+            || self.fading.iter().any(|f| hit(f.cue) && f.paused_at.is_some())
+    }
+
     /// A GO or direct start of a cue that is paused, with nothing of it playing: resumes it together with what the
     /// GOs that started it started (its chain), whatever its second trigger. False if it is not paused so (nothing of
     /// it runs, or some of it still plays: then its second trigger applies).
@@ -170,7 +178,7 @@ impl Runner {
             && cue == id
         {
             self.loaded = None;
-            let held = self.cues_of_go(go);
+            let held = self.cues_of_gos(&[go]);
             // (Resumed some other way meanwhile, it is a running cue like any other.)
             if !held.is_empty() && !self.go_plays(go) {
                 self.set_paused(Some(&held), false, now);
@@ -178,7 +186,7 @@ impl Runner {
             }
         }
         let ids = self.with_descendants(id);
-        if !self.is_paused(&ids) || self.is_playing(Some(&ids)) {
+        if !self.is_paused(Some(&ids)) || self.is_playing(Some(&ids)) {
             return false;
         }
         let mut gos: Vec<u64> = (self.active.iter().filter(|a| ids.contains(&a.cue)).map(|a| a.go))
@@ -191,13 +199,8 @@ impl Runner {
         if self.loaded.is_some_and(|(go, _)| gos.contains(&go)) {
             self.loaded = None;
         }
-        let mut chain: Vec<CueId> = (self.active.iter().filter(|a| gos.contains(&a.go)).map(|a| a.cue))
-            .chain(self.timers.iter().filter(|t| gos.contains(&t.go)).map(|t| t.owner))
-            .chain(self.fading.iter().filter(|f| gos.contains(&f.go)).map(|f| f.cue))
-            .chain(ids)
-            .collect();
-        chain.sort_unstable();
-        chain.dedup();
+        let mut chain = self.cues_of_gos(&gos);
+        chain.extend(ids);
         self.set_paused(Some(&chain), false, now);
         true
     }
@@ -484,19 +487,12 @@ impl Runner {
                 continue;
             }
             let ids = self.with_descendants(target);
-            if self.is_paused(&ids) && !self.is_playing(Some(&ids)) {
+            if self.is_paused(Some(&ids)) && !self.is_playing(Some(&ids)) {
                 self.set_paused(Some(&ids), false, now);
             } else if let Some(cue) = self.show.cue(target) {
                 self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
             }
         }
-    }
-
-    /// True if anything of the cues `ids` is paused.
-    fn is_paused(&self, ids: &[CueId]) -> bool {
-        self.active.iter().any(|a| ids.contains(&a.cue) && a.paused_at.is_some())
-            || self.timers.iter().any(|t| ids.contains(&t.owner) && t.paused.is_some())
-            || self.fading.iter().any(|f| ids.contains(&f.cue) && f.paused_at.is_some())
     }
 
     pub(super) fn pause_hit(&mut self, hit: &Hit, action: PauseAction, now: Instant) {
@@ -828,7 +824,7 @@ impl Runner {
     /// frames). Of a live cue only the time elapsed moves, and only if it has a duration.
     pub(super) fn jump(&mut self, id: CueId, now: Instant, by: f64, to: impl Fn(&Active, usize) -> usize) {
         let rate = self.engine.config().sample_rate as f64;
-        let step = (by.clamp(0.0, MAX_SECS) * rate).round() as usize;
+        let step = frames_of(by, rate);
         let ids = self.with_descendants(id);
         let hit = self.active.iter().filter(|a| ids.contains(&a.cue) && !a.is_endless());
         let seeks: Vec<(VoiceId, usize)> = hit.map(|a| (a.voice, to(a, step))).collect();
@@ -959,7 +955,7 @@ pub(super) fn position_target(show: &Show, a: &Active, to: PositionTo, rate: f64
     if !a.plays_file() {
         return None;
     }
-    let frames = |secs: f64| (secs.clamp(0.0, MAX_SECS) * rate).round() as usize;
+    let frames = |secs: f64| frames_of(secs, rate);
     let marks: Vec<usize> = match show.cue(a.cue).map(|c| &c.kind) {
         Some(CueKind::Sound(s)) if a.item.is_none() => {
             let mut marks: Vec<usize> = s.marks.iter().map(|&m| frames(m)).collect();

@@ -348,8 +348,7 @@ impl Runner {
         let (show, media_dir) = (&self.show, &self.media_dir);
         let path_of = |a: &Active| {
             let files = show.cue(a.cue)?.media_files();
-            let index = a.item.map_or(0, |item| item.file);
-            Some(jq_show::paths::resolve(media_dir, files.get(index)?))
+            Some(jq_show::paths::resolve(media_dir, files.get(item_file(a))?))
         };
         let mut playing: Vec<CueId> = self
             .active
@@ -801,11 +800,11 @@ impl Runner {
             || self.fading.iter().any(|f| f.go == go && f.paused_at.is_none())
     }
 
-    /// The cues the GO `go` holds: what runs of it, waits or moves.
-    fn cues_of_go(&self, go: u64) -> Vec<CueId> {
-        let mut cues: Vec<CueId> = (self.active.iter().filter(|a| a.go == go).map(|a| a.cue))
-            .chain(self.timers.iter().filter(|t| t.go == go).map(|t| t.owner))
-            .chain(self.fading.iter().filter(|f| f.go == go).map(|f| f.cue))
+    /// The cues these GOs hold: what runs of them, waits or moves.
+    fn cues_of_gos(&self, gos: &[u64]) -> Vec<CueId> {
+        let mut cues: Vec<CueId> = (self.active.iter().filter(|a| gos.contains(&a.go)).map(|a| a.cue))
+            .chain(self.timers.iter().filter(|t| gos.contains(&t.go)).map(|t| t.owner))
+            .chain(self.fading.iter().filter(|f| gos.contains(&f.go)).map(|f| f.cue))
             .collect();
         cues.sort_unstable();
         cues.dedup();
@@ -1343,4 +1342,14 @@ fn caught_up_to(at: Instant, now: Instant) -> Instant {
 #[allow(clippy::manual_clamp)]
 pub(crate) fn secs(s: f64) -> Duration {
     Duration::from_secs_f64(s.max(0.0).min(MAX_SECS))
+}
+
+/// The frame that seconds from the show or settings are at, `rate` of them in one; negative is 0.
+pub(crate) fn frames_of(secs: f64, rate: f64) -> usize {
+    (secs.clamp(0.0, MAX_SECS) * rate).round() as usize
+}
+
+/// The time `frames` of the engine take at `rate` a second.
+pub(crate) fn time_of(frames: u32, rate: u32) -> Duration {
+    Duration::from_secs_f64(f64::from(frames) / f64::from(rate.max(1)))
 }

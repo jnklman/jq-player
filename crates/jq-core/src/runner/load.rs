@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use jq_engine::{AudioBuffer, Controller, Curve, Held, VoiceId};
 use jq_i18n::Detail;
-use jq_show::{CueId, CueKind, OthersAction, PositionTo, StartStopAction, StopwatchAction};
+use jq_show::{CueId, CueKind, OthersAction, StartStopAction, StopwatchAction};
 
-use super::active::{Active, Fading, GroupFollow, SpeedSet, Timer, TimerKind, Way};
+use super::active::{Active, Fading, GroupFollow, Timer, TimerKind, Way};
 use super::standby::ready_at;
 use super::start::START_WAIT;
-use super::{MAX_SECS, Runner, secs};
+use super::{Runner, frames_of, secs, time_of};
 use crate::ducks::{Duck, Ducked};
 use crate::faders::{BusLog, Faders};
 use crate::forward::VirtualEngine;
@@ -181,10 +181,11 @@ pub(super) enum PendingMove {
 
 impl PendingMove {
     fn send(self, voice: VoiceId, engine: &mut Controller) {
+        let a_second = engine.config().sample_rate;
         let _ = match self {
-            Self::Pan(to, frames, curve) => engine.pan_to(voice, to, frames_to(frames, engine), curve),
+            Self::Pan(to, frames, curve) => engine.pan_to(voice, to, time_of(frames, a_second), curve),
             Self::Speed(rate, pitch, frames, curve) => {
-                engine.speed_to(voice, rate, pitch, frames_to(frames, engine), curve)
+                engine.speed_to(voice, rate, pitch, time_of(frames, a_second), curve)
             }
         };
     }
@@ -196,14 +197,9 @@ struct Lengths(HashMap<PathBuf, f64>);
 impl MediaLoader for Lengths {
     fn load(&self, path: &std::path::Path, rate: u32, _: Hold) -> Result<AudioBuffer, Detail> {
         let secs = self.0.get(path).copied().ok_or(Detail::MediaCorrupt)?;
-        let frames = (secs.clamp(0.0, MAX_SECS) * f64::from(rate)).round() as usize;
+        let frames = frames_of(secs, f64::from(rate));
         Ok(AudioBuffer::streamed(rate, Arc::new(jq_engine::stream::StreamData::new(frames))))
     }
-}
-
-/// The time `frames` of the engine stand for.
-fn frames_to(frames: u32, engine: &Controller) -> Duration {
-    Duration::from_secs_f64(f64::from(frames) / f64::from(engine.config().sample_rate.max(1)))
 }
 
 /// What the cues a load passed on its way did to what is not theirs alone, stopwatches and busses. It is done once the
@@ -356,7 +352,7 @@ impl Runner {
         } else {
             self.loaded = Some((go, id));
             self.held_effects = Some(HeldEffects { go, since: now, watches, busses });
-            let held = self.cues_of_go(go);
+            let held = self.cues_of_gos(&[go]);
             self.set_paused(Some(&held), true, now);
             self.set_playhead(index);
         }
@@ -503,68 +499,15 @@ impl Runner {
             match &cue.kind {
                 // See `play_bus_log`.
                 CueKind::Volume(f) if f.fades_bus().is_some() => {}
-                CueKind::Volume(f) => {
-                    let hit = self.hit(id, &f.targets);
-                    let (duration, voices) = self.apply_volume(&hit, f, Some(id), now, late);
-                    self.fading_for(id, now, go, duration, voices);
-                }
-                CueKind::Pan(p) => {
-                    let hit = self.hit(id, &p.targets);
-                    let d = left(p.duration);
-                    let voices = self.apply_pan(&hit, p.pan, p.relative, secs(d), &p.curve);
-                    let duration = self.moving(&voices, d);
-                    self.fading_for(
-                        id,
-                        now,
-                        go,
-                        duration,
-                        voices.into_iter().map(|v| (v, Held::Pan)).collect(),
-                    );
-                }
-                CueKind::Rate(r) => {
-                    let hit = self.hit(id, &r.targets);
-                    let d = left(r.duration);
-                    let set = SpeedSet { rate: r.rate, transpose: r.transpose };
-                    let voices = self.apply_rate(&hit, set, r.relative, secs(d), &r.curve);
-                    let duration = self.moving(&voices, d);
-                    let voices = voices.into_iter().map(|v| (v, Held::Speed)).collect();
-                    self.fading_for(id, now, go, duration, voices);
-                }
-                CueKind::Reset(r) => {
-                    let hit = self.hit(id, &r.targets);
-                    let d = left(r.duration);
-                    let voices = self.apply_reset(&hit, secs(d));
-                    let moved: Vec<VoiceId> = voices.iter().map(|(v, _)| *v).collect();
-                    let duration = self.moving(&moved, d);
-                    self.fading_for(id, now, go, duration, voices);
-                }
-                CueKind::StartStop(c) if c.action == StartStopAction::Stop => {
-                    let hit = self.hit(id, &c.targets);
-                    self.stop_hit(&hit, Some(id));
-                }
-                CueKind::Pause(c) => {
-                    let hit = self.hit(id, &c.targets);
-                    self.pause_hit(&hit, c.action, now);
-                }
-                CueKind::Position(c) => {
-                    let hit = self.hit(id, &c.targets);
-                    // Where a jump to a time would be by now; one by a time is the same from where the cue is now.
-                    let to = match c.to {
-                        PositionTo::Absolute { secs } => {
-                            PositionTo::Absolute { secs: secs + late.as_secs_f64() }
-                        }
-                        to => to,
-                    };
-                    let crossfade =
-                        self.engine.frames(Duration::from_secs_f64(c.crossfade_ms.clamp(0.0, 1e4) / 1e3));
-                    self.apply_position(&hit, to, crossfade, now);
-                }
+                // The fast-forward has started them.
+                CueKind::StartStop(c) if c.action == StartStopAction::Start => {}
                 CueKind::ExitLoop(d) => {
-                    let hit = self.hit(id, &d.targets);
-                    let ids = self.hit_cues(&hit);
+                    let ids = self.hit_cues(&self.hit(id, &d.targets));
                     self.exit_loops(&ids, d.exit);
                 }
-                _ => {}
+                _ => {
+                    self.act_on_running(&cue, now, go, late);
+                }
             }
         }
     }

@@ -9,7 +9,7 @@ use jq_show::{CueId, CueKind, FollowWhen, PositionTo, Show, SoundCue, StartStopA
 use super::active::{GroupFollow, TimerKind, item_file};
 use super::start::effective_at;
 use super::targets::position_target;
-use super::{MAX_SECS, Runner};
+use super::{Runner, frames_of};
 use crate::loader::Hold;
 use crate::order::{Order, step_file};
 use crate::parts;
@@ -49,7 +49,7 @@ impl Runner {
     }
 
     pub(super) fn frame_at(&self, secs: f64) -> usize {
-        (secs.max(0.0) * self.engine.config().sample_rate as f64).round() as usize
+        frames_of(secs, f64::from(self.engine.config().sample_rate))
     }
 
     /// The frames of file `path` that sound cue `s` reads first when it starts at cue frame `start` (see
@@ -209,7 +209,7 @@ impl Runner {
             keep.insert(p.path.clone());
         }
         for a in &self.active {
-            keep.extend(self.file_of(a.cue, a.item.map_or(0, |item| item.file)).map(|(path, _)| path));
+            keep.extend(self.file_of(a.cue, item_file(a)).map(|(path, _)| path));
         }
         self.cache.retain(&keep);
         self.starts = starts;
@@ -293,7 +293,7 @@ impl Runner {
                 && !s.is_placeholder()
             {
                 let path = jq_show::paths::resolve(media_dir, &s.file);
-                let start = (from.max(s.start).clamp(0.0, MAX_SECS) * rate).round() as usize;
+                let start = frames_of(from.max(s.start), rate);
                 let places = self.sound_places(s, &path, start);
                 wanted.extend(places.into_iter().map(|place| (path.clone(), place)));
                 cues.extend(started.into_iter().skip(1));

@@ -6,7 +6,7 @@ use jq_engine::{Curve, Held, PARAM_SMOOTHING, VoiceId, db_to_gain};
 use jq_show::{BusSend, CueId, FadeCurve, SILENCE_DB, VolumeAction, VolumeCue};
 
 use super::active::{BusMove, FadeLeft, Fading, Way};
-use super::{Runner, curve_from, secs};
+use super::{Runner, curve_from, secs, time_of};
 use crate::busses::{LiveSend, send_gain};
 use crate::faders::{self, BusLog, Done, Step};
 use crate::forward::Voices;
@@ -195,8 +195,7 @@ impl Runner {
                 let gain = self.slots.gain(&id, self.now).unwrap_or_else(|| fader.gain(saved, limits));
                 let level = fader.level(saved, limits);
                 let played = log.play(&id, gain, level, limits, |time| self.engine.frames(time));
-                let rate = f64::from(self.engine.config().sample_rate.max(1));
-                let left = Duration::from_secs_f64(f64::from(played.ramp.left()) / rate);
+                let left = time_of(played.ramp.left(), self.engine.config().sample_rate);
                 // What plays on the bus already must not click; what the load starts is at its level at once.
                 let sounds = self.slots.slot_of(&id).is_some_and(|slot| {
                     let mut playing = self.active.iter().filter(|a| a.go != go && a.paused_at.is_none());
