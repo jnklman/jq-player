@@ -7,8 +7,8 @@ use jq_show::{
     AllKeyword, BusSend, Cue, CueId, CueKind, DuckKey, ExitLoop, FadeCurve, FadeCurves, FadeDomain,
     FadeShape, Follow, FollowKind, FollowWhen, LevelLimits, LiveCue, Material, MidiMessage, MidiTrigger,
     OscArg, OscMessage, OthersAction, Part, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword,
-    RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, StartStopAction, Targets, Vamp,
-    VolumeAction, VolumeCue,
+    RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, StartStopAction, TargetMode, Targets,
+    Vamp, VolumeAction, VolumeCue,
 };
 use rosc::OscType;
 
@@ -347,32 +347,35 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         return Some(go.target.map_or(Given::Word("none"), |cue| Given::Cues(vec![cue])));
     }
     let kind = cue.kind.control_kind()?;
-    // It cannot start whatever runs.
-    let starts = cue.kind.starts();
-    // Only what goes to a level or by a step can move a fader.
-    let fades = matches!(&cue.kind, CueKind::Volume(c) if c.action != VolumeAction::FadeOut);
-    let targets = cue.kind.targets_mut()?;
     let acts_on = |id: &CueId| *id != itself && show.cue(*id).is_some_and(|other| kind.can_act_on(other));
-    match to {
-        None => {}
-        Some(Given::Word("none")) => *targets = Targets::Cues(Vec::new()),
-        Some(Given::Word("previous")) if !on_board => {
-            *targets = Targets::Previous(PreviousKeyword::Previous);
-        }
-        Some(Given::Word("all")) if !starts => *targets = Targets::All(AllKeyword::All),
-        Some(Given::Named { id, .. }) if !starts => *targets = Targets::Bus { bus: id.clone() },
-        Some(Given::Fader { id, .. }) if fades => *targets = Targets::BusFader { bus_fader: id.clone() },
-        Some(Given::Cues(cues)) if cues.iter().all(acts_on) => *targets = Targets::Cues(cues.clone()),
+    let new = match to {
+        None => None,
+        Some(Given::Word("none")) => Some(Targets::Cues(Vec::new())),
+        Some(Given::Word("previous")) => Some(Targets::Previous(PreviousKeyword::Previous)),
+        Some(Given::Word("all")) => Some(Targets::All(AllKeyword::All)),
+        Some(Given::Named { id, .. }) => Some(Targets::Bus { bus: id.clone() }),
+        Some(Given::Fader { id, .. }) => Some(Targets::BusFader { bus_fader: id.clone() }),
+        Some(Given::Cues(cues)) if cues.iter().all(acts_on) => Some(Targets::Cues(cues.clone())),
         Some(Given::Among { add, those }) => {
-            let (Targets::Cues(now), Given::Cues(cues)) = (&mut *targets, &**those) else { return None };
+            let (Some(Targets::Cues(now)), Given::Cues(cues)) = (cue.kind.targets(), &**those) else {
+                return None;
+            };
             if *add && !cues.iter().all(acts_on) {
                 return None;
             }
-            among(now, cues, *add, |one, other| one == other)?;
+            let mut now = now.clone();
+            among(&mut now, cues, *add, |one, other| one == other)?;
+            Some(Targets::Cues(now))
         }
         Some(_) => return None,
+    };
+    if let Some(new) = new {
+        if !cue.kind.target_modes(on_board).contains(&TargetMode::of(&new)) {
+            return None;
+        }
+        cue.kind.set_targets(new);
     }
-    let given = match targets {
+    Some(match cue.kind.targets()? {
         Targets::Previous(_) => Given::Word("previous"),
         Targets::All(_) => Given::Word("all"),
         Targets::Cues(cues) if cues.is_empty() => Given::Word("none"),
@@ -381,11 +384,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         Targets::BusFader { bus_fader: bus } => {
             Given::Fader { id: bus.clone(), name: show.bus_name(bus).to_owned() }
         }
-    };
-    if let CueKind::Volume(volume) = &mut cue.kind {
-        volume.settle_sends();
-    }
-    Some(given)
+    })
 }
 
 pub(super) fn action(kind: &mut CueKind, to: Option<&Given>) -> Option<Given> {
@@ -409,9 +408,10 @@ pub(super) fn action(kind: &mut CueKind, to: Option<&Given>) -> Option<Given> {
             Some(given)
         }
         CueKind::StartStop(c) => {
-            let given = choice(&mut c.action, STARTS, to)?;
-            if to.is_some() && c.action == StartStopAction::Start && !c.targets.can_start() {
-                c.targets = Targets::Previous(PreviousKeyword::Previous);
+            let mut action = c.action;
+            let given = choice(&mut action, STARTS, to)?;
+            if to.is_some() {
+                c.set_action(action);
             }
             Some(given)
         }

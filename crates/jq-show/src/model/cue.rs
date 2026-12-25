@@ -653,10 +653,7 @@ impl CueKind {
     /// fader of a bus becomes the cues on it for the types that cannot move it.
     pub fn convert(&self, kind: ControlKind) -> Option<CueKind> {
         self.control_kind()?;
-        let mut targets = self.targets().cloned().unwrap_or(Targets::Previous(PreviousKeyword::Previous));
-        if kind == ControlKind::StartStop && !targets.can_start() {
-            targets = Targets::Previous(PreviousKeyword::Previous);
-        }
+        let targets = self.targets().cloned().unwrap_or(Targets::Previous(PreviousKeyword::Previous));
         let duration = match self {
             CueKind::Volume(v) => v.duration,
             CueKind::Pan(p) => Some(p.duration),
@@ -687,6 +684,7 @@ impl CueKind {
                 };
             }
             CueKind::Reset(r) => r.duration = duration.unwrap_or(0.0),
+            CueKind::StartStop(s) => s.set_action(StartStopAction::Start),
             CueKind::ExitLoop(e) => {
                 if let CueKind::ExitLoop(old) = self {
                     e.exit = old.exit;
@@ -708,10 +706,8 @@ impl CueKind {
                 return;
             }
         }
-        if let Some(targets) = self.targets_mut()
-            && let Targets::BusFader { bus_fader } = targets
-        {
-            *targets = Targets::Bus { bus: std::mem::take(bus_fader) };
+        if let Some(targets) = self.targets_mut() {
+            targets.fader_to_cues();
         }
     }
 }

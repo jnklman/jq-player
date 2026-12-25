@@ -343,6 +343,24 @@ fn a_cue_that_fades_a_bus_can_be_read_and_set() {
     assert!(matches!(numbered(&show, "fade").kind.targets(), Some(Targets::All(_))));
 }
 
+/// A cue that gets the fader of a bus as target has a time from then on, as when it is picked in the inspector.
+#[test]
+fn a_cue_set_to_fade_a_bus_gets_a_time() {
+    let mut show = all_types();
+    let secs = |show: &Show| match &numbered(show, "fade").kind {
+        CueKind::Volume(volume) => volume.duration,
+        _ => unreachable!(),
+    };
+    done(&mut show, "cue fade set duration none and volume -6 and targets bus-fader 'foyer'").unwrap();
+    assert_eq!(secs(&show), Some(3.0));
+    done(&mut show, "cue fade set duration none").unwrap();
+    done(&mut show, "cue fade set targets bus-fader 'Main'").unwrap();
+    assert_eq!(secs(&show), None, "one that faded a bus already keeps its own");
+    done(&mut show, "cue fade set targets all and duration 1").unwrap();
+    done(&mut show, "cue fade set targets bus-fader 'Main'").unwrap();
+    assert_eq!(secs(&show), Some(1.0));
+}
+
 /// A sound cue's parts are typed as ranges of the file with how often each plays, and silences; read back, they are
 /// typed the same way, without the levels and fades of the parts (the waveform's), which a command does not set.
 #[test]

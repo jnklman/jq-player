@@ -6,8 +6,8 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
 use jq_show::{
-    Cue, CueKind, ExitLoop, FadeCurve, LoopLevel, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN,
-    RATE_STEP_MAX, StartFade, StartStopAction, StartStopCue, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue,
+    Cue, CueKind, ExitLoop, FadeCurve, LoopLevel, PositionTo, RATE_MAX, RATE_MIN, RATE_STEP_MAX, StartFade,
+    StartStopAction, StartStopCue, TRANSPOSE_MAX, VolumeAction, VolumeCue,
 };
 
 use super::curves::CurveField;
@@ -115,13 +115,7 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                 Some(control.action),
                 setter.write(|cue, action: &StartStopAction| {
                     if let CueKind::StartStop(control) = &mut cue.kind {
-                        control.action = *action;
-                        // A start cannot start all running cues or those of a bus: as `convert` does for a
-                        // new start cue, it takes the previous entry then (on a button of the soundboard the show
-                        // makes that "chosen cues").
-                        if *action == StartStopAction::Start && !control.targets.can_start() {
-                            control.targets = Targets::Previous(PreviousKeyword::Previous);
-                        }
+                        control.set_action(*action);
                     }
                 }),
                 window,

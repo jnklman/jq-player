@@ -64,10 +64,8 @@ impl VolumeCue {
             self.volume_db = self.volume_db.or(Some(0.0));
         }
         self.action = action;
-        if let Targets::BusFader { bus_fader } = &mut self.targets
-            && action == VolumeAction::FadeOut
-        {
-            self.targets = Targets::Bus { bus: std::mem::take(bus_fader) };
+        if action == VolumeAction::FadeOut {
+            self.targets.fader_to_cues();
         }
         self.settle_sends();
     }
@@ -77,9 +75,8 @@ impl VolumeCue {
         self.action != VolumeAction::FadeOut && self.fades_bus().is_none()
     }
 
-    /// Drops the sends and `keep_level` where it cannot fade sends ([`VolumeCue::can_fade_sends`]). To be called when
-    /// it gets the fader of a bus as target.
-    pub fn settle_sends(&mut self) {
+    /// Drops the sends and `keep_level` where it cannot fade sends ([`VolumeCue::can_fade_sends`]).
+    pub(crate) fn settle_sends(&mut self) {
         if !self.can_fade_sends() {
             self.sends.clear();
             self.keep_level = false;
@@ -140,6 +137,13 @@ impl Targets {
     /// Whether a start cue can have them: it starts only cues that are named.
     pub fn can_start(&self) -> bool {
         matches!(self, Self::Previous(_) | Self::Cues(_))
+    }
+
+    /// Takes the cues on a bus in place of its fader, for a cue that cannot move that.
+    pub(crate) fn fader_to_cues(&mut self) {
+        if let Self::BusFader { bus_fader } = self {
+            *self = Self::Bus { bus: std::mem::take(bus_fader) };
+        }
     }
 
     /// The bus (its id) they name, for its cues or its fader.
@@ -215,14 +219,25 @@ impl CueKind {
     }
 
     /// Lets a control cue pick its targets in another way: it starts with no cues yet, or the bus it had, else the
-    /// first ("main" without one). A fade of a bus gets a time: a bus has none of its own that would stand in; and it
-    /// has no sends to fade.
+    /// first ("main" without one).
     pub fn pick_targets_by(&mut self, mode: TargetMode, first_bus: Option<&str>) {
-        let Some(targets) = self.targets_mut() else { return };
+        let Some(targets) = self.targets() else { return };
         let bus = targets.bus().or(first_bus).unwrap_or(Bus::MAIN).to_owned();
-        *targets = mode.targets(bus);
-        if let (TargetMode::BusFader, Self::Volume(control)) = (mode, self) {
-            control.duration.get_or_insert(BUS_FADE);
+        self.set_targets(mode.targets(bus));
+    }
+
+    /// Gives a control cue `targets`, which are picked in one of its ways ([`Self::target_modes`]). One that fades a
+    /// bus from now on gets a time: a bus has none of its own that would stand in; and it has no sends to fade.
+    pub fn set_targets(&mut self, targets: Targets) {
+        let faded = matches!(self.targets(), Some(Targets::BusFader { .. }));
+        let Some(slot) = self.targets_mut() else { return };
+        *slot = targets;
+        if let Self::Volume(control) = self
+            && matches!(control.targets, Targets::BusFader { .. })
+        {
+            if !faded {
+                control.duration.get_or_insert(BUS_FADE);
+            }
             control.settle_sends();
         }
     }
@@ -282,6 +297,15 @@ impl StartStopCue {
     /// One that starts or stops `targets` from their start, as they fade in there.
     pub fn new(targets: Targets, action: StartStopAction) -> Self {
         Self { targets, action, from: None, start_fade: StartFade::Here, fade_in: None }
+    }
+
+    /// Changes what it does. A start cannot have all running cues or those of a bus as targets: it takes the previous
+    /// cue then (which the show makes "chosen cues" on a button of the soundboard).
+    pub fn set_action(&mut self, action: StartStopAction) {
+        self.action = action;
+        if action == StartStopAction::Start && !self.targets.can_start() {
+            self.targets = Targets::Previous(PreviousKeyword::Previous);
+        }
     }
 }
 
