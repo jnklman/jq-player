@@ -8,10 +8,10 @@ use jq_core::error::{AppError, Error};
 use jq_i18n::t;
 use jq_show::paths::{self, real_path};
 use jq_show::{
-    Bus, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, Exclusive, Follow, FollowWhen, GoToCue,
-    GroupCue, Input, LevelLimits, LiveCue, MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice, Numbering, OscCue,
-    OscMessage, ParamValue, PlaylistCue, PresetRef, PreviousKeyword, SceneCue, Show, ShowError, SoundCue,
-    Stopwatch, Targets, VolumeCue, WaitCue,
+    Bus, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, Effect, EffectId, Exclusive, Follow,
+    FollowWhen, GoToCue, GroupCue, Input, LevelLimits, LiveCue, MAX_COUNTDOWN, MidiCue, MidiMessage,
+    NetDevice, Numbering, OscCue, OscMessage, ParamValue, PlaylistCue, PresetRef, PreviousKeyword, SceneCue,
+    Show, ShowError, SoundCue, Stopwatch, Targets, VolumeCue, WaitCue, mend_effects,
 };
 
 use super::Session;
@@ -162,6 +162,18 @@ pub enum EditOp {
     SetBusLevel {
         bus: String,
         level_db: f64,
+    },
+    /// Sets the chain of effects of the bus with this id, brought into what can be set. The moves of a dragged value are
+    /// one undo step with `Session::edit_in_run`.
+    SetBusEffects {
+        bus: String,
+        effects: Vec<Effect>,
+    },
+    /// Switches one effect of the bus with this id off or on.
+    SetBusEffectOff {
+        bus: String,
+        effect: EffectId,
+        off: bool,
     },
     AddWait {
         index: Option<usize>,
@@ -377,7 +389,7 @@ impl Session {
             _ => Vec::new(),
         };
         let bus = match &op {
-            EditOp::SetBusLevel { bus, .. } => Some(bus.clone()),
+            EditOp::SetBusLevel { bus, .. } | EditOp::SetBusEffects { bus, .. } => Some(bus.clone()),
             _ => None,
         };
         let before = self.editor.revision();
@@ -393,6 +405,22 @@ impl Session {
             self.editor.join_last();
         }
         self.last_run = Some(this);
+        Ok(())
+    }
+
+    /// Sets the chain of a bus, unless it is that already.
+    fn set_bus_effects(&mut self, id: &str, mut effects: Vec<Effect>) -> Result<(), Error> {
+        let bus = self.editor.show().bus(id).ok_or(AppError::BusNotFound)?;
+        mend_effects(&mut effects);
+        if bus.effects != effects {
+            self.editor.change(|s| {
+                if let Some(bus) = s.bus_mut(id) {
+                    bus.effects = effects;
+                }
+            });
+            // A value being dragged: no file needs a look for it.
+            self.runner.set_show(self.editor.show().clone());
+        }
         Ok(())
     }
 
@@ -600,8 +628,9 @@ impl Session {
                 }
                 self.editor.change(|s| s.devices = devices);
             }
-            EditOp::SetBusses { busses } => {
+            EditOp::SetBusses { mut busses } => {
                 check_busses(self.editor.show(), &busses)?;
+                busses.iter_mut().for_each(|bus| mend_effects(&mut bus.effects));
                 self.editor.change(|s| s.busses = busses);
             }
             EditOp::SetInputs { inputs } => {
@@ -614,7 +643,7 @@ impl Session {
                 if bus.level_db != level_db {
                     check_bus_level(show, &Bus { level_db, ..bus.clone() })?;
                     self.editor.change(|s| {
-                        if let Some(bus) = s.busses.iter_mut().find(|bus| bus.id == id) {
+                        if let Some(bus) = s.bus_mut(&id) {
                             bus.level_db = level_db;
                         }
                     });
@@ -623,6 +652,14 @@ impl Session {
                 self.runner.follow_saved_level(&id);
                 // A fader being dragged: no file needs a look for it.
                 return Ok(());
+            }
+            EditOp::SetBusEffects { bus, effects } => return self.set_bus_effects(&bus, effects),
+            EditOp::SetBusEffectOff { bus: id, effect, off } => {
+                let bus = self.editor.show().bus(&id).ok_or(AppError::BusNotFound)?;
+                let mut effects = bus.effects.clone();
+                let own = effects.iter_mut().find(|own| own.id == effect);
+                own.ok_or(AppError::EffectNotFound)?.off = off;
+                return self.set_bus_effects(&id, effects);
             }
             EditOp::AddPlaylist { paths, index, import, group } => {
                 let files = self.store_all(&paths, &import, notices)?;

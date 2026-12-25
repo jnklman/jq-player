@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use jq_show::{Cue, CueKind, MidiMessage, MscCommand, OscArg, ParamValue};
+use jq_show::{
+    ControlKind, Cue, CueKind, Effect, EffectId, EffectKind, EffectType, EffectValue, MAX_EFFECTS,
+    MidiMessage, MscCommand, OscArg, ParamValue,
+};
 use serde_json::json;
 
 use super::*;
@@ -562,6 +565,116 @@ fn the_curves_of_a_cue_are_one_field() {
     assert_eq!(diff(&cue, &made, &[]), ["curve"]);
     assert_eq!(apply(&cue, &made, Some(&["curve".into()])).unwrap().kind, made.kind);
     assert_eq!(apply(&made, &cue, Some(&["curve".into()])).unwrap().kind, cue.kind);
+}
+
+fn effects() -> Vec<Effect> {
+    [EffectType::Eq, EffectType::Reverb].map(|kind| Effect::new(EffectKind::new(kind, false))).to_vec()
+}
+
+/// Whether two chains are set alike, whatever the ids.
+fn alike(one: &[Effect], other: &[Effect]) -> bool {
+    let set = |effects: &[Effect]| {
+        effects.iter().map(|effect| (effect.off, effect.kind.clone())).collect::<Vec<_>>()
+    };
+    set(one) == set(other)
+}
+
+#[test]
+fn chains_of_effects_are_added_replaced_by_name_and_removed() {
+    let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());
+    let before = serde_json::to_value(&lib).unwrap();
+    assert!(before.get("chains").is_none(), "left out while there is none");
+    let mut own = effects();
+    own[0].off = true;
+    let id = add_chain(&mut lib, " Big hall ", &own, "en").unwrap();
+    assert_eq!((id.as_str(), lib.revision), ("big-hall", 2));
+    let stored = &lib.chain(&id).unwrap().effects;
+    assert!(alike(stored, &own) && stored.iter().all(|effect| effect.id == EffectId::NONE));
+    let [one, two] = [0, 1].map(|_| lib.chain(&id).unwrap().copy());
+    assert!(alike(&one, &own));
+    let ids: HashSet<_> = one.iter().chain(&two).map(|effect| effect.id).collect();
+    assert_eq!(ids.len(), 4, "each copy has its own");
+
+    assert_eq!(add_chain(&mut lib, "Big hall", &own[1..], "de").unwrap(), id, "replaced by its name");
+    let preset = lib.chain(&id).unwrap();
+    assert_eq!((preset.revision, preset.effects.len(), lib.chains.len()), (2, 1, 1));
+    assert_eq!(add_chain(&mut lib, "Big-hall!", &own, "de").unwrap(), "big-hall-2");
+    assert_eq!(lib.languages(), ["de", "en"]);
+    let unchanged = lib.clone();
+    assert!(add_chain(&mut lib, " ", &own, "en").is_err());
+    assert_eq!(lib, unchanged);
+    let file = serde_json::to_value(&lib).unwrap();
+    assert!(file["chains"][0]["effects"][0].get("id").is_none());
+    assert_eq!(parse_json(file.clone()).unwrap(), lib);
+
+    // Made by hand: too much and out of range.
+    let mut wild = file.clone();
+    wild["chains"][0]["effects"] = json!(vec![json!({ "id": own[0].id, "kind": "delay", "time": 99 }); 10]);
+    let read = parse_json(wild).unwrap().chains[0].effects.clone();
+    assert!(read.len() == MAX_EFFECTS && read.iter().all(|effect| effect.id == EffectId::NONE));
+    assert_eq!(read[0].kind.value(EffectValue::Time), Some(4.0));
+    let mut twice = lib.clone();
+    twice.chains[1].id.clone_from(&id);
+    assert!(matches!(validate(&twice), Err(LibraryError::Duplicate { part: Part::Chain, .. })));
+    let mut unnamed = lib.clone();
+    unnamed.chains[1].name = Text::default();
+    assert_eq!(validate(&unnamed), Err(LibraryError::NoTitle { preset: "big-hall-2".into() }));
+
+    let mut edited = lib.clone();
+    edited.chains[1].effects.clear();
+    raise_revisions(&lib, &mut edited);
+    assert_eq!((edited.chains[0].revision, edited.chains[1].revision), (2, 2));
+    assert!(remove_chain(&mut lib, &id) && !remove_chain(&mut lib, &id));
+}
+
+#[test]
+fn a_preset_brings_its_effects_and_those_at_its_place_go_on() {
+    let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());
+    let live = jq_show::LiveCue { effects: effects(), ..jq_show::LiveCue::new("mic") };
+    let mut cue = Cue::new(CueKind::Live(live));
+    cue.title = "Voice".into();
+    let fade = CueKind::control(ControlKind::Effect, jq_show::Targets::All(jq_show::AllKeyword::All));
+    let inner = vec![cue.clone(), Cue::new(fade)];
+    let group = Cue::new(CueKind::Group(jq_show::GroupCue { cues: inner, ..Default::default() }));
+    let draft = |title: &str| PresetDraft {
+        replace: None,
+        category: None,
+        new_category: None,
+        title: Text(BTreeMap::from([("en".into(), title.into())])),
+        description: Text::default(),
+        keywords: BTreeMap::new(),
+        params: vec![],
+    };
+    let id = add_preset_from_cue(&mut lib, &cue, &[], draft("Voice"), "en").unwrap().preset;
+    let grouped = add_preset_from_cue(&mut lib, &group, &[], draft("Voices"), "en").unwrap().preset;
+    let preset = lib.preset(&id).unwrap();
+    assert!(preset.cue["effects"][0].get("id").is_none());
+    assert!(lib.preset(&grouped).unwrap().cue["cues"][0]["effects"][0].get("id").is_none());
+    let make = || instantiate(&lib, preset, &BTreeMap::new(), "en").unwrap();
+    let of = |cue: &Cue| cue.kind.effects().unwrap().to_vec();
+    let [mut placed, made] = [make(), make()];
+    assert!(alike(&of(&made), &effects()));
+    assert!(
+        of(&placed)[0].id != of(&made)[0].id && of(&made).iter().all(|effect| effect.id != EffectId::NONE)
+    );
+
+    // Other ids alone are no change; taken over, the effects that are there keep theirs.
+    assert_eq!(diff(&placed, &made, &[]), [""; 0]);
+    let ids = |cue: &Cue| of(cue).iter().map(|effect| effect.id).collect::<Vec<_>>();
+    let before = ids(&placed);
+    let own = placed.kind.effects_mut().unwrap();
+    assert!(own[1].kind.set_value(EffectValue::Mix, 0.9));
+    assert_eq!(diff(&placed, &made, &[]), ["effects"]);
+    let taken = apply(&placed, &made, Some(&["effects".into()])).unwrap();
+    assert!(alike(&of(&taken), &of(&made)));
+    assert_eq!(ids(&taken), before);
+    placed.kind.effects_mut().unwrap().remove(0);
+    let taken = apply(&placed, &made, None).unwrap();
+    assert!(alike(&of(&taken), &of(&made)));
+    assert!(ids(&taken)[1] == before[1] && !before.contains(&ids(&taken)[0]));
+
+    let make = || instantiate(&lib, lib.preset(&grouped).unwrap(), &BTreeMap::new(), "en").unwrap();
+    assert_eq!(diff(&make(), &make(), &[]), [""; 0], "in a group too");
 }
 
 #[test]

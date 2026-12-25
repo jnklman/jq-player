@@ -11,7 +11,7 @@ pub mod template;
 
 use std::collections::{BTreeMap, HashSet};
 
-use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets, with_inner};
+use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets, keep_effect_ids, with_inner};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -82,6 +82,7 @@ pub enum LibraryError {
 pub enum Part {
     Preset,
     Curve,
+    Chain,
     Param,
     Category,
     Device,
@@ -155,6 +156,9 @@ pub fn parse(bytes: &[u8]) -> Result<Library, LibraryError> {
     if old {
         library.presets.iter_mut().for_each(convert);
     }
+    for preset in &mut library.chains {
+        preset.effects = format::stored(std::mem::take(&mut preset.effects));
+    }
     library.version = VERSION;
     validate(&library)?;
     Ok(library)
@@ -179,8 +183,11 @@ pub fn validate(lib: &Library) -> Result<(), LibraryError> {
     unique(Part::Device, lib.devices.iter().map(|device| device.id.as_str()))?;
     unique(Part::Preset, lib.presets.iter().map(|preset| preset.id.as_str()))?;
     unique(Part::Curve, lib.curves.iter().map(|preset| preset.id.as_str()))?;
-    if let Some(unnamed) = lib.curves.iter().find(|preset| preset.name.is_empty()) {
-        return Err(LibraryError::NoTitle { preset: unnamed.id.clone() });
+    unique(Part::Chain, lib.chains.iter().map(|preset| preset.id.as_str()))?;
+    let curves = lib.curves.iter().map(|preset| (&preset.name, &preset.id));
+    let chains = lib.chains.iter().map(|preset| (&preset.name, &preset.id));
+    if let Some((_, unnamed)) = curves.chain(chains).find(|(name, _)| name.is_empty()) {
+        return Err(LibraryError::NoTitle { preset: unnamed.clone() });
     }
     for preset in &lib.presets {
         if preset.title.is_empty() {
@@ -428,6 +435,7 @@ fn make(
     let own: HashSet<CueId> = with_inner([&cue]).into_iter().map(|cue| cue.id).collect();
     check_cue(lib, &cue, &own).map_err(cue_problem)?;
     cue.mend_busses();
+    cue.mend_effects();
     cue.change_live(&mut |live| live.input.clear());
     cue.renew_ids();
     cue.preset =
@@ -590,22 +598,25 @@ fn one_curve(fields: &mut Map<String, Value>) {
     }
 }
 
-/// `made` with the ids, numbers and links of `cue` and of the cues in it, and
-/// the inputs its live cues play.
+/// `made` with the ids, numbers and links of `cue` and of the cues in it, the
+/// inputs its live cues play and the ids of the effects ([`keep_effect_ids`]).
 fn in_place_of(made: &Cue, cue: &Cue) -> Cue {
-    fn keep_inputs(made: &mut CueKind, own: &CueKind) {
+    fn keep_own(made: &mut CueKind, own: &CueKind) {
+        if let (Some(made), Some(own)) = (made.effects_mut(), own.effects()) {
+            keep_effect_ids(made, own);
+        }
         match (made, own) {
             (CueKind::Live(made), CueKind::Live(own)) => made.input.clone_from(&own.input),
             (CueKind::Group(made), CueKind::Group(own)) => {
                 let cues = made.cues.iter_mut().zip(&own.cues);
-                cues.for_each(|(made, own)| keep_inputs(&mut made.kind, &own.kind));
+                cues.for_each(|(made, own)| keep_own(&mut made.kind, &own.kind));
             }
             _ => {}
         }
     }
     let mut made = made.clone();
     made.take_place_of(cue);
-    keep_inputs(&mut made.kind, &cue.kind);
+    keep_own(&mut made.kind, &cue.kind);
     made
 }
 

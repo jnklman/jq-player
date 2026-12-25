@@ -1,8 +1,8 @@
-//! The `.jqlibrary` file: a library of cue and curve presets.
+//! The `.jqlibrary` file: a library of presets of cues, curves and chains of effects.
 
 use std::collections::BTreeMap;
 
-use jq_show::{FadeCurve, ParamValue};
+use jq_show::{Effect, EffectId, FadeCurve, ParamValue, mend_effects};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -76,6 +76,9 @@ pub struct Library {
     /// Fade curves to choose in the curve editor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<CurvePreset>,
+    /// Chains of effects to choose for a cue or a bus.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chains: Vec<ChainPreset>,
 }
 
 impl Library {
@@ -87,12 +90,16 @@ impl Library {
         self.curves.iter().find(|preset| preset.id == id)
     }
 
+    pub fn chain(&self, id: &str) -> Option<&ChainPreset> {
+        self.chains.iter().find(|preset| preset.id == id)
+    }
+
     pub fn device(&self, id: &str) -> Option<&DeviceTemplate> {
         self.devices.iter().find(|device| device.id == id)
     }
 
     /// The languages its texts come in (from the library's name and the
-    /// presets' titles).
+    /// presets' titles and names).
     pub fn languages(&self) -> Vec<String> {
         let mut langs: Vec<String> = self
             .name
@@ -100,6 +107,7 @@ impl Library {
             .keys()
             .chain(self.presets.iter().flat_map(|preset| preset.title.0.keys()))
             .chain(self.curves.iter().flat_map(|preset| preset.name.0.keys()))
+            .chain(self.chains.iter().flat_map(|preset| preset.name.0.keys()))
             .cloned()
             .collect();
         langs.sort();
@@ -155,6 +163,33 @@ pub struct CurvePreset {
     pub revision: u32,
     pub name: Text,
     pub curve: FadeCurve,
+}
+
+/// A chain of effects under a name. A cue or bus that takes it has a copy of its own ([`ChainPreset::copy`]) and does
+/// not know where it came from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChainPreset {
+    /// Stable within the library.
+    pub id: String,
+    /// Raised with every change.
+    pub revision: u32,
+    pub name: Text,
+    /// Without ids ([`EffectId::NONE`]), as nothing sounds through them here.
+    pub effects: Vec<Effect>,
+}
+
+impl ChainPreset {
+    /// The chain for a cue or a bus, each effect with an id of its own.
+    pub fn copy(&self) -> Vec<Effect> {
+        self.effects.iter().map(Effect::copy).collect()
+    }
+}
+
+/// `effects` as a library has them: as they can be set ([`mend_effects`]), without ids.
+pub(crate) fn stored(mut effects: Vec<Effect>) -> Vec<Effect> {
+    mend_effects(&mut effects);
+    effects.iter_mut().for_each(|effect| effect.id = EffectId::NONE);
+    effects
 }
 
 impl Preset {

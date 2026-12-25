@@ -1764,6 +1764,7 @@ error.bus_id = Bus-ID „{id}“ fehlt oder ist doppelt
 error.bus_named = Bus „{bus}“
 error.bus_name = Jeder Bus braucht einen Namen
 error.bus_not_found = Den Bus gibt es nicht mehr
+error.effect_not_found = Den Effekt gibt es nicht mehr
 error.main_bus = Der Hauptbus lässt sich umbenennen, aber nicht entfernen
 error.too_many_busses = Eine Show kann höchstens {max} Busse haben
 error.bus_level = Der Pegel von Bus „{bus}“ muss zwischen {min} und {max} dB liegen

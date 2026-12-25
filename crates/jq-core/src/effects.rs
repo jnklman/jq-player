@@ -19,7 +19,7 @@ fn settings(kind: &EffectKind) -> EffectSettings {
         EffectKind::Eq(eq) => {
             let mut bands = [None; jq_engine::MAX_BANDS];
             for (to, band) in bands.iter_mut().zip(&eq.bands) {
-                *to = (!band.off).then(|| Band {
+                *to = (!band.off).then_some(Band {
                     shape: match band.shape {
                         jq_show::BandShape::LowCut => BandShape::LowCut,
                         jq_show::BandShape::LowShelf => BandShape::LowShelf,

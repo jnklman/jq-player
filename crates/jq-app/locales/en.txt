@@ -1766,6 +1766,7 @@ error.bus_id = Bus ID “{id}” is missing or used twice
 error.bus_named = Bus “{bus}”
 error.bus_name = Every bus needs a name
 error.bus_not_found = The bus no longer exists
+error.effect_not_found = The effect no longer exists
 error.main_bus = The main bus can be renamed but not removed
 error.too_many_busses = A show can have at most {max} busses
 error.bus_level = The level of bus “{bus}” must be between {min} and {max} dB

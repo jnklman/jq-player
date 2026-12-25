@@ -1,5 +1,7 @@
 //! Edits of the list and the busses.
 
+use jq_show::{Effect, EffectId, EffectKind, EffectType, EffectValue};
+
 use super::*;
 
 #[test]
@@ -86,7 +88,11 @@ fn busses_in_use_and_main_stay() {
         Err(AppError::BusInUse { bus: "Monitor".into(), cue: number("3") }.into())
     );
     // Also by a cue that acts on what goes to it, or fades it.
-    for targets in [Targets::Bus { bus: "mon".into() }, Targets::BusFader { bus_fader: "mon".into() }] {
+    for targets in [
+        Targets::Bus { bus: "mon".into() },
+        Targets::BusFader { bus_fader: "mon".into() },
+        Targets::BusEffects { bus_effects: "mon".into() },
+    ] {
         let mut stop = Cue::new(CueKind::control(ControlKind::Volume, targets));
         stop.number = "4".into();
         let acting = Show { cues: vec![stop], ..show.clone() };
@@ -246,6 +252,92 @@ fn a_dragged_bus_fader_is_one_undo_step() {
     live(&mut session, -9.0);
     assert_eq!(levels(&session)[0], (-3.0, -9.0));
     assert!(!session.editor.show().busses.iter().any(|bus| bus.level_db == -9.0));
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
+    let dir = tempdir("bus-effects");
+    let (writer, _) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let main = || Bus::MAIN.to_owned();
+    let set = |effects: &[Effect]| EditOp::SetBusEffects { bus: main(), effects: effects.to_vec() };
+    let chain = |session: &Session| {
+        let effects = session.editor.show().busses[0].effects.clone();
+        assert_eq!(session.runner.show().busses[0].effects, effects, "the runner follows");
+        effects
+    };
+    let [eq, reverb] = [EffectType::Eq, EffectType::Reverb].map(|kind| EffectKind::new(kind, true));
+    let made = [eq, reverb].map(Effect::new);
+    edit(&mut session, set(&made)).unwrap();
+    assert_eq!(chain(&session), made);
+
+    // A dragged value is one step, and one that stays is none.
+    let revision = session.editor.revision();
+    let mix = |to: f64| {
+        let mut effects = made.clone();
+        assert!(effects[1].kind.set_value(EffectValue::Mix, to));
+        effects
+    };
+    session.edit_in_run(set(&made), 1, &mut Vec::new()).unwrap();
+    assert_eq!(session.editor.revision(), revision);
+    for to in [0.9, 0.7, 0.5] {
+        session.edit_in_run(set(&mix(to)), 1, &mut Vec::new()).unwrap();
+    }
+    assert_eq!(chain(&session), mix(0.5));
+    edit(&mut session, EditOp::Undo).unwrap();
+    assert_eq!(chain(&session), made);
+
+    let switch =
+        |bus: &str, effect: EffectId, off: bool| EditOp::SetBusEffectOff { bus: bus.into(), effect, off };
+    edit(&mut session, switch("main", made[1].id, true)).unwrap();
+    let revision = session.editor.revision();
+    edit(&mut session, switch("main", made[1].id, true)).unwrap();
+    assert_eq!(session.editor.revision(), revision, "it is off already");
+    let is_off = |session: &Session| chain(session).iter().map(|effect| effect.off).collect::<Vec<_>>();
+    assert_eq!(is_off(&session), [false, true]);
+    edit(&mut session, EditOp::Undo).unwrap();
+    assert_eq!(is_off(&session), [false, false]);
+
+    // What cannot be is brought into what can, also with the list of busses.
+    let same = vec![Effect { id: made[0].id, ..made[1].clone() }; jq_show::MAX_EFFECTS + 1];
+    let busses = vec![Bus { effects: same.clone(), ..Bus::new("main", "Main") }];
+    for op in [set(&same), EditOp::SetBusses { busses }] {
+        edit(&mut session, op).unwrap();
+        let ids: std::collections::HashSet<_> = chain(&session).iter().map(|effect| effect.id).collect();
+        assert_eq!((chain(&session).len(), ids.len()), (jq_show::MAX_EFFECTS, jq_show::MAX_EFFECTS));
+        edit(&mut session, EditOp::Undo).unwrap();
+    }
+
+    let gone = EditOp::SetBusEffects { bus: "gone".into(), effects: Vec::new() };
+    assert_eq!(edit(&mut session, gone), Err(AppError::BusNotFound.into()));
+    assert_eq!(edit(&mut session, switch("gone", made[0].id, true)), Err(AppError::BusNotFound.into()));
+    assert_eq!(
+        edit(&mut session, switch("main", EffectId::new(), true)),
+        Err(AppError::EffectNotFound.into())
+    );
+    session.settings.show_mode = true;
+    for op in [set(&[]), switch("main", made[0].id, true)] {
+        assert_eq!(edit(&mut session, op), Err(AppError::ShowModeLocked.into()));
+    }
+    assert_eq!(chain(&session), made);
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_new_effect_cue_takes_its_time() {
+    let dir = tempdir("add-effect-cue");
+    let (writer, _) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let kind = ControlKind::Effect;
+    edit(&mut session, EditOp::AddControl { kind, index: None, targets: None, group: None }).unwrap();
+    let cue = session.editor.show().cues.last().unwrap();
+    let CueKind::Effect(effect) = &cue.kind else { panic!("an effect cue") };
+    assert_eq!((effect.duration, &cue.title), (3.0, &control_title(kind)));
     drop(session);
     writer.flush_all();
     std::fs::remove_dir_all(dir).unwrap();

@@ -134,6 +134,8 @@ pub enum AppError {
     BusName,
     /// The bus to change was removed meanwhile.
     BusNotFound,
+    /// The effect to switch was removed from its chain meanwhile.
+    EffectNotFound,
     /// The main bus stays.
     MainBus,
     /// A show has at most `max` busses.

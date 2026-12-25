@@ -779,10 +779,10 @@ fn answer_to<S: EventSink>(
     let _ = reply.send(done.map(|()| publish_to(out, session, devices)));
 }
 
-/// Whether the remote devices see anything of an edit. They get no levels of busses, and a dragged fader is an edit
-/// with every move.
+/// Whether the remote devices see anything of an edit. They get no levels or effects of busses, and a dragged fader is
+/// an edit with every move. (With another chain the problems of an effect cue may be others.)
 fn concerns_devices(op: &EditOp) -> bool {
-    !matches!(op, EditOp::SetBusLevel { .. })
+    !matches!(op, EditOp::SetBusLevel { .. } | EditOp::SetBusEffectOff { .. })
 }
 
 /// Shows what the saves done meanwhile changed and answers them.

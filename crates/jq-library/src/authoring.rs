@@ -3,14 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use jq_show::{Cue, FadeCurve, NetDevice};
+use jq_show::{Cue, Effect, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    Category, CueProblem, CurvePreset, DeviceTemplate, FORMAT, INSTANCE_FIELDS, Library, LibraryError, Param,
-    Preset, Text, VERSION,
+    Category, ChainPreset, CueProblem, CurvePreset, DeviceTemplate, FORMAT, INSTANCE_FIELDS, Library,
+    LibraryError, Param, Preset, Text, VERSION, format::stored,
 };
 
 /// What the operator chose when saving a cue as a preset.
@@ -93,6 +93,7 @@ pub fn new_library(name: Text, author: String) -> Library {
         categories: Vec::new(),
         presets: Vec::new(),
         curves: Vec::new(),
+        chains: Vec::new(),
     }
 }
 
@@ -102,7 +103,8 @@ pub fn copy_library(library: &Library, name: Text) -> Library {
 }
 
 /// Takes the fields that belong to a cue's place in a show out of its JSON;
-/// a preset has none, nor the input a live cue plays, which is the show's.
+/// a preset has none, nor the input a live cue plays, which is the show's,
+/// nor ids of effects, which each cue made from it has of its own.
 /// A group's cues keep their ids, which references inside
 /// the preset use.
 fn strip_place(fields: &mut Map<String, Value>) {
@@ -113,6 +115,9 @@ fn strip_place(fields: &mut Map<String, Value>) {
     }
     if fields.get("type").and_then(Value::as_str) == Some("live") {
         fields.remove("input");
+    }
+    if let Some(Value::Array(effects)) = fields.get_mut("effects") {
+        effects.iter_mut().filter_map(Value::as_object_mut).for_each(|effect| drop(effect.remove("id")));
     }
     if let Some(Value::Array(cues)) = fields.get_mut("cues") {
         cues.iter_mut().filter_map(Value::as_object_mut).for_each(strip_place);
@@ -273,6 +278,42 @@ pub fn remove_curve(library: &mut Library, id: &str) -> bool {
     removed
 }
 
+/// Adds the chain `effects` to `library` as `name` (in `lang`), or replaces the one that has this name; returns its id.
+/// `library` stays as it was if the name is empty.
+pub fn add_chain(
+    library: &mut Library,
+    name: &str,
+    effects: &[Effect],
+    lang: &str,
+) -> Result<String, LibraryError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(LibraryError::NoTitle { preset: String::new() });
+    }
+    let effects = stored(effects.to_vec());
+    library.revision = library.revision.saturating_add(1);
+    if let Some(same) = library.chains.iter_mut().find(|preset| preset.name.variants().any(|n| n == name)) {
+        (same.effects, same.revision) = (effects, same.revision.saturating_add(1));
+        return Ok(same.id.clone());
+    }
+    let taken: Vec<&str> = library.chains.iter().map(|preset| preset.id.as_str()).collect();
+    let id = unique_id(&slug(name, "effects"), &taken);
+    let name = Text(BTreeMap::from([(lang.to_string(), name.to_string())]));
+    library.chains.push(ChainPreset { id: id.clone(), revision: 1, name, effects });
+    Ok(id)
+}
+
+/// Removes the chain `id` from `library`; whether it had it.
+pub fn remove_chain(library: &mut Library, id: &str) -> bool {
+    let before = library.chains.len();
+    library.chains.retain(|preset| preset.id != id);
+    let removed = library.chains.len() < before;
+    if removed {
+        library.revision = library.revision.saturating_add(1);
+    }
+    removed
+}
+
 /// Doubles every brace in the strings of `value`, so they stay literal.
 fn escape_braces(value: &mut Value) {
     match value {
@@ -353,13 +394,16 @@ pub fn raise_revisions(old: &Library, edited: &mut Library) {
     for preset in &mut edited.curves {
         raise(preset, old.curve(&preset.id), |preset| &mut preset.revision);
     }
+    for preset in &mut edited.chains {
+        raise(preset, old.chain(&preset.id), |preset| &mut preset.revision);
+    }
     edited.revision = old.revision;
     if edited != old {
         edited.revision = old.revision.saturating_add(1);
     }
 }
 
-/// [`raise_revisions`] for a preset or a curve that was `before`.
+/// [`raise_revisions`] for a preset, a curve or a chain that was `before`.
 fn raise<T: Clone + PartialEq>(edited: &mut T, before: Option<&T>, revision: fn(&mut T) -> &mut u32) {
     let next = match before {
         Some(before) => {
