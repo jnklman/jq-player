@@ -258,6 +258,8 @@ fn the_response_is_that_of_the_shapes() {
         (BandShape::Bell, 12.0, 500.0, 12.0),
         (BandShape::Bell, -12.0, 500.0, -12.0),
         (BandShape::Bell, 12.0, 20_000.0, 0.0),
+        (BandShape::Notch, 9.0, 500.0, SILENCE_DB),
+        (BandShape::Notch, 9.0, 20.0, 0.0),
         (BandShape::LowShelf, 6.0, 20.0, 6.0),
         (BandShape::LowShelf, 6.0, 500.0, 3.0),
         (BandShape::HighShelf, -6.0, 15_000.0, -6.0),

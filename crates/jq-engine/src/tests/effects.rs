@@ -466,6 +466,7 @@ fn no_change_clicks() {
             vec![effect(1, shape(BandShape::LowCut(1), 250.0, 0.0))],
             vec![effect(1, shape(BandShape::LowCut(8), 250.0, 0.0))],
         ),
+        ("notch", vec![effect(1, bell(300.0, 6.0))], vec![effect(1, shape(BandShape::Notch, 300.0, 0.0))]),
         ("cut", vec![effect(1, shape(BandShape::HighCut(2), 100.0, 0.0))], vec![effect(1, bell(300.0, 0.0))]),
         ("delay time", vec![effect(1, delay(0.1, false, 0.5))], vec![effect(1, delay(0.013, false, 0.5))]),
         ("longer delay", vec![effect(1, delay(0.1, false, 0.5))], vec![effect(1, delay(0.7, false, 0.5))]),

@@ -148,6 +148,7 @@ pub fn shape_label(shape: BandShape) -> String {
         BandShape::LowCut => t!("effects.shape.low_cut"),
         BandShape::LowShelf => t!("effects.shape.low_shelf"),
         BandShape::Bell => t!("effects.shape.bell"),
+        BandShape::Notch => t!("effects.shape.notch"),
         BandShape::HighShelf => t!("effects.shape.high_shelf"),
         BandShape::HighCut => t!("effects.shape.high_cut"),
     }
@@ -160,11 +161,11 @@ pub fn slope_label(slope: Slope) -> String {
 
 /// What a double click puts `value` back to: what a new effect of its kind has.
 pub fn default_value(kind: EffectType, on_bus: bool, value: EffectValue, shape: Option<BandShape>) -> f64 {
-    let bell = shape.is_none_or(|shape| shape == BandShape::Bell);
+    let narrow = shape.is_none_or(|shape| matches!(shape, BandShape::Bell | BandShape::Notch));
     match value {
         EffectValue::BandGain { .. } => 0.0,
         EffectValue::BandQ { .. } => {
-            if bell {
+            if narrow {
                 1.0
             } else {
                 0.7

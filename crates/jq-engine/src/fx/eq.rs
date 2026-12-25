@@ -43,6 +43,7 @@ impl Coefs {
                 let k = k / a;
                 [g, k, 1.0, k * (a * a - 1.0), 0.0]
             }
+            BandShape::Notch => [g, k, 1.0, -k, 0.0],
             BandShape::LowShelf => [g / a.sqrt(), k, 1.0, k * (a - 1.0), a * a - 1.0],
             BandShape::HighShelf => [g * a.sqrt(), k, a * a, k * (1.0 - a) * a, 1.0 - a * a],
         };

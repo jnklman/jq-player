@@ -67,7 +67,7 @@ pub struct Band {
     pub shape: BandShape,
     /// Hz, 20 … 20000.
     pub freq: f32,
-    /// −18 … +18; without effect on a cut.
+    /// −18 … +18; without effect on a cut and a notch.
     pub gain_db: f32,
     /// 0.1 … 10. Of a cut, how far it rises at its frequency: 0.71 makes the flattest one, however steep. Without effect
     /// on one of the first order.
@@ -80,6 +80,8 @@ pub enum BandShape {
     LowCut(u32),
     LowShelf,
     Bell,
+    /// Takes its frequency out altogether, the less around it the higher the Q.
+    Notch,
     HighShelf,
     /// As [`BandShape::LowCut`].
     HighCut(u32),

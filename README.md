@@ -260,7 +260,7 @@ cues.
     name, a second one of its kind as `reverb 2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `tone`,
     `mix`, `ping-pong`; reverb `decay`, `pre-delay`, `tone`, `mix`; compressor `threshold`, `ratio`, `attack`, `release`,
     `gain`; limiter `ceiling`, `release`; `eq band 2` with `freq`, `gain`, `q`,
-    `shape low-cut|low-shelf|bell|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or `on|off`. `mix` and `feedback` are in percent, frequencies in Hz or
+    `shape low-cut|low-shelf|bell|notch|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or `on|off`. `mix` and `feedback` are in percent, frequencies in Hz or
     `2.5k`. `live` has the switch of an effect and its values, but not `ping-pong`, `shape`, `slope` or the switch of a band
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers and `others`

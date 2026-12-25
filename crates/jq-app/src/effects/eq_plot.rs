@@ -1,8 +1,8 @@
 //! The curve of an equalizer: how much it changes the level of each frequency ([`Equalizer::response_db`]), and a point
 //! for each band to pull, with the band's number. A pull is heard at once and is one step where it ends. The wheel over
 //! a point changes its Q, a double click on it takes its gain back to 0 dB, one beside the points adds a band there.
-//! With the keyboard the arrows move the selected band (Shift: further) and Delete removes it. A cut has no gain: its
-//! point stays on the line of 0 dB.
+//! With the keyboard the arrows move the selected band (Shift: further) and Delete removes it. A cut or notch has no
+//! gain: its point stays on the line of 0 dB.
 //!
 //! Behind it, on the same frequencies but a scale of its own ([`SPECTRUM_DB`], the faint numbers at the right), lies
 //! the spectrum of what plays: a grey area what goes in, an amber line what comes out ([`EqShown::spectrum`]).

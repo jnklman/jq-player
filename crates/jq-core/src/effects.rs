@@ -114,6 +114,7 @@ fn settings(kind: &EffectKind) -> EffectSettings {
                         jq_show::BandShape::LowCut => BandShape::LowCut(band.slope.order()),
                         jq_show::BandShape::LowShelf => BandShape::LowShelf,
                         jq_show::BandShape::Bell => BandShape::Bell,
+                        jq_show::BandShape::Notch => BandShape::Notch,
                         jq_show::BandShape::HighShelf => BandShape::HighShelf,
                         jq_show::BandShape::HighCut => BandShape::HighCut(band.slope.order()),
                     },
@@ -195,15 +196,21 @@ mod tests {
         let band = |shape, freq, gain_db, q| EqBand { shape, freq, gain_db, q, ..EqBand::default() };
         let shapes = jq_show::BandShape::ALL;
         let single = shapes.into_iter().flat_map(|shape| {
-            [(100.0, 12.0, 0.5), (1000.0, -15.0, 3.0), (9000.0, 6.0, 0.7), (20_000.0, -6.0, 1.0)]
-                .map(|(freq, gain_db, q)| vec![band(shape, freq, gain_db, q)])
+            [
+                (100.0, 12.0, 0.5),
+                (1000.0, -15.0, 3.0),
+                (437.0, 3.0, 0.4),
+                (9000.0, 6.0, 0.7),
+                (20_000.0, -6.0, 1.0),
+            ]
+            .map(|(freq, gain_db, q)| vec![band(shape, freq, gain_db, q)])
         });
         let steep = Slope::ALL.into_iter().flat_map(|slope| {
             use jq_show::BandShape::{HighCut, LowCut};
             [(LowCut, 440.0, 0.7), (HighCut, 440.0, 0.7), (LowCut, 3000.0, 6.0), (HighCut, 9000.0, 0.3)]
                 .map(|(shape, freq, q)| vec![EqBand { slope, ..band(shape, freq, 0.0, q) }])
         });
-        let all = (0..).zip(shapes).map(|(i, shape)| band(shape, 60.0 * 4f64.powi(i), 6.0, 0.8)).collect();
+        let all = (0..).zip(shapes).map(|(i, shape)| band(shape, 60.0 * 3f64.powi(i), 6.0, 0.8)).collect();
         let off = vec![EqBand { off: true, ..band(jq_show::BandShape::HighCut, 100.0, 0.0, 1.0) }];
         for bands in single.chain(steep).chain([all, off]) {
             let eq = Equalizer { bands };

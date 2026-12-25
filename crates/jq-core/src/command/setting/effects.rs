@@ -16,6 +16,7 @@ const SHAPES: Words<BandShape> = &[
     ("low-cut", BandShape::LowCut),
     ("low-shelf", BandShape::LowShelf),
     ("bell", BandShape::Bell),
+    ("notch", BandShape::Notch),
     ("high-shelf", BandShape::HighShelf),
     ("high-cut", BandShape::HighCut),
 ];

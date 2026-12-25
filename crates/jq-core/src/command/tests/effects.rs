@@ -119,13 +119,13 @@ fn parts_of_effects_are_set_by_their_names() {
     }
     let sound = |show: &Show| effects_of(show, "sound").to_vec();
     done(&mut show, "cue sound set reverb off and eq band 1 off and eq band 1 shape bell").unwrap();
-    done(&mut show, "cue sound set eq band 1 slope 24").unwrap();
+    done(&mut show, "cue sound set eq band 1 slope 24 and eq band 2 shape notch").unwrap();
     done(&mut show, "cue sound set delay ping-pong on and reverb 2 toggle").unwrap();
     let after = sound(&show);
     assert!(!after[0].off && after[1].off && after[2].off);
     let (EffectKind::Eq(eq), EffectKind::Delay(delay)) = (&after[0].kind, &after[3].kind) else { panic!() };
     assert!(eq.bands[0].off && eq.bands[0].shape == jq_show::BandShape::Bell && delay.ping_pong);
-    assert_eq!(eq.bands[0].slope, jq_show::Slope::Db24);
+    assert_eq!((eq.bands[0].slope, eq.bands[1].shape), (jq_show::Slope::Db24, jq_show::BandShape::Notch));
     // Several are made alike.
     done(&mut show, "cue sound + list set reverb toggle").unwrap();
     assert!(!sound(&show)[1].off && !effects_of(&show, "list")[1].off);

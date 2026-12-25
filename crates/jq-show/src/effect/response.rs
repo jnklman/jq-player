@@ -52,6 +52,7 @@ impl EqBand {
                 let damping = 1.0 / (self.q * root);
                 filter(1.0, damping, [1.0, damping * (gain - 1.0), 0.0])
             }
+            BandShape::Notch => filter(1.0, 1.0 / self.q, [1.0, -1.0 / self.q, 0.0]),
             BandShape::LowShelf => filter(1.0 / sqrt, 1.0 / self.q, [1.0, (root - 1.0) / self.q, gain - 1.0]),
             BandShape::HighShelf => {
                 filter(sqrt, 1.0 / self.q, [gain, (1.0 - root) * root / self.q, 1.0 - gain])

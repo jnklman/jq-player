@@ -137,7 +137,7 @@ pub struct EqBand {
     pub shape: BandShape,
     /// Hz.
     pub freq: f64,
-    /// Kept, but without effect on a cut ([`BandShape::has_gain`]).
+    /// Kept, but without effect on a cut and a notch ([`BandShape::has_gain`]).
     pub gain_db: f64,
     /// Of a cut how far it rises at its frequency, 0.71 being the flattest, however steep it is; kept, but without
     /// effect on the least steep one ([`EqBand::has_q`]).
@@ -174,16 +174,19 @@ pub enum BandShape {
     LowCut,
     LowShelf,
     Bell,
+    /// Takes its frequency out altogether.
+    Notch,
     HighShelf,
     HighCut,
 }
 
 impl BandShape {
     /// All of them, from low to high.
-    pub const ALL: [Self; 5] = [Self::LowCut, Self::LowShelf, Self::Bell, Self::HighShelf, Self::HighCut];
+    pub const ALL: [Self; 6] =
+        [Self::LowCut, Self::LowShelf, Self::Bell, Self::Notch, Self::HighShelf, Self::HighCut];
 
     pub fn has_gain(self) -> bool {
-        !self.has_slope()
+        !self.has_slope() && self != Self::Notch
     }
 
     /// It is a cut, as steep as is chosen.

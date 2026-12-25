@@ -2544,6 +2544,7 @@ effects.shape = Typ
 effects.shape.low_cut = Low Cut
 effects.shape.low_shelf = Low Shelf
 effects.shape.bell = Glocke
+effects.shape.notch = Notch
 effects.shape.high_shelf = High Shelf
 effects.shape.high_cut = High Cut
 effects.slope = Steilheit

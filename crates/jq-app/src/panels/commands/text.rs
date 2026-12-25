@@ -380,6 +380,7 @@ fn shape_label(word: &str) -> String {
     values::shape_label(match word {
         "low-cut" => Shape::LowCut,
         "low-shelf" => Shape::LowShelf,
+        "notch" => Shape::Notch,
         "high-shelf" => Shape::HighShelf,
         "high-cut" => Shape::HighCut,
         _ => Shape::Bell,

@@ -117,6 +117,8 @@ fn each_shape_of_the_equalizer_has_its_response() {
             ],
         ),
         (band(LowCut(2), 500.0, 0.0, 4.0), vec![(500.0, db(4.0))]),
+        // Its width at −3 dB is the frequency by the Q.
+        (band(Notch, 1000.0, 9.0, 1.0), vec![(618.0, -3.01), (1618.0, -3.01), (20.0, 0.0), (20_000.0, 0.0)]),
     ];
     for (band, points) in cases {
         for (freq, want) in points {
@@ -138,6 +140,7 @@ fn each_shape_of_the_equalizer_has_its_response() {
             assert!((at_corner - want).abs() < 0.05, "{shape:?}: {at_corner}");
         }
     }
+    assert!(response(eq(&[band(Notch, 1000.0, 0.0, 4.0)]), 1000.0) < -80.0);
     let both = eq(&[band(Bell, 1000.0, 5.0, 2.0), band(Bell, 1000.0, 4.0, 2.0)]);
     assert!((response(both, 1000.0) - 9.0).abs() < 0.05, "bands add up");
 }
@@ -268,7 +271,7 @@ fn nothing_grows_without_end_at_the_limits() {
                 all.extend([0.1, 10.0].map(|q| eq(&[band(shape, freq, 0.0, q)])));
             }
         }
-        for shape in [BandShape::LowShelf, BandShape::Bell, BandShape::HighShelf] {
+        for shape in [BandShape::LowShelf, BandShape::Bell, BandShape::Notch, BandShape::HighShelf] {
             for freq in [20.0, 20_000.0] {
                 all.extend([0.1, 10.0].map(|q| eq(&[band(shape, freq, 18.0, q)])));
             }
