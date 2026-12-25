@@ -306,11 +306,8 @@ impl Session {
             let total = items
                 .iter()
                 .map(|item| {
-                    let d = item.cue_length(self.media.get(&item.file).and_then(|m| m.duration)?);
-                    Some(
-                        (item.end.unwrap_or(d).min(d) - item.start.max(0.0)).max(0.0)
-                            / item.speed.factors().0,
-                    )
+                    let file_secs = self.media.get(&item.file).and_then(|m| m.duration)?;
+                    Some(item.range_secs(file_secs) / item.speed.factors().0)
                 })
                 .sum::<Option<f64>>();
             let item_timing = items.iter().map(|item| self.timing(item)).collect();
@@ -363,9 +360,9 @@ impl Session {
         let file = self.media.get(&s.file);
         let file_duration = file.and_then(|f| f.duration);
         let cue_length = file_duration.map(|d| s.cue_length(d));
-        let duration = cue_length.and_then(|d| {
+        let duration = file_duration.and_then(|file_secs| {
             // Real time at the cue's rate; the gap between passes is cue time too.
-            let file_range = (s.end.unwrap_or(d).min(d) - s.start).max(0.0);
+            let file_range = s.range_secs(file_secs);
             let rate = s.speed.factors().0;
             let range = file_range / rate;
             match s.loop_mode {

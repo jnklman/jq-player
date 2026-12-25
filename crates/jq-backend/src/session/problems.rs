@@ -205,10 +205,7 @@ pub(super) fn starts_itself(show: &Show, cue: &Cue) -> bool {
 /// Where a sound cue ends, in cue time: its end position, else the end of
 /// its parts or file (`None` while the file's length is not known).
 pub(super) fn sound_end(s: &SoundCue, duration: impl Fn(&String) -> Option<f64>) -> Option<f64> {
-    match (s.end, duration(&s.file).map(|d| s.cue_length(d))) {
-        (Some(end), Some(file)) => Some(end.min(file)),
-        (end, file) => end.or(file),
-    }
+    duration(&s.file).map(|file_secs| s.end_secs(file_secs)).or(s.end)
 }
 
 /// A start cue's "start from" that its targets cannot play from: past a

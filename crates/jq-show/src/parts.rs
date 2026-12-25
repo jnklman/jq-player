@@ -272,6 +272,17 @@ impl SoundCue {
         if self.has_parts() { self.parts.iter().map(|s| s.len(file_secs)).sum() } else { file_secs }
     }
 
+    /// Where it ends in cue time with a file of `file_secs` seconds: at its end position, or that of its time line.
+    pub fn end_secs(&self, file_secs: f64) -> f64 {
+        let length = self.cue_length(file_secs);
+        self.end.map_or(length, |end| end.min(length))
+    }
+
+    /// Seconds of its time line one pass plays, from its start to its end.
+    pub fn range_secs(&self, file_secs: f64) -> f64 {
+        (self.end_secs(file_secs) - self.start.max(0.0)).max(0.0)
+    }
+
     /// The level of its loudest part, dB; 0 without parts (or with
     /// silence only). Playback counts it into the show's maximum level: the
     /// cue plays at its level plus this one, each part this much below
@@ -787,7 +798,7 @@ impl SoundCue {
     /// the start (those outside start–end go). Nothing for a cue with parts
     /// (or one whose end is unknown).
     pub fn first_cut(&mut self, file_secs: f64) -> Remap {
-        let end = self.end.map_or(file_secs, |end| end.min(file_secs));
+        let end = self.end_secs(file_secs);
         if self.has_parts() || !end.is_finite() {
             return Remap::identity();
         }

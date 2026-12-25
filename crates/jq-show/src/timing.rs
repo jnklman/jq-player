@@ -64,7 +64,7 @@ pub fn check_timing(s: &SoundCue, file_secs: f64) -> Vec<TimingIssue> {
     if s.end.is_some_and(|e| e > length + TOLERANCE) {
         issues.push(TimingIssue::EndPastFile);
     }
-    let end = s.end.map_or(length, |e| e.min(length));
+    let end = s.end_secs(file_secs);
     if s.start >= end {
         issues.push(TimingIssue::StartPastEnd);
         return issues;
@@ -103,14 +103,14 @@ pub fn check_timing(s: &SoundCue, file_secs: f64) -> Vec<TimingIssue> {
         }
     }
     // Fades last real time: at 50 % the range takes twice as long.
-    let range = (end - s.start) / s.speed.factors().0;
+    let file_range = s.range_secs(file_secs);
+    let range = file_range / s.speed.factors().0;
     if s.fade_in > range + TOLERANCE {
         issues.push(TimingIssue::FadeInTooLong);
     }
     if s.end_fade && s.fade_out > range + TOLERANCE {
         issues.push(TimingIssue::EndFadeTooLong);
     }
-    let file_range = end - s.start;
     if s.vamps.is_empty() && s.loop_mode.repeats() != Some(0) && -s.loop_gap > file_range / 2.0 + TOLERANCE {
         issues.push(TimingIssue::LoopOverlapCut);
     }

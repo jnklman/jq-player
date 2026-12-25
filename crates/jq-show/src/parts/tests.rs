@@ -109,6 +109,19 @@ fn cue_time_lays_the_parts_end_to_end() {
     assert!(plain.locate(3.0, FILE).is_none() && plain.resolve(FILE).is_empty());
 }
 
+#[test]
+fn one_pass_plays_from_the_start_to_the_end_as_far_as_the_file_goes() {
+    let range = |start: f64, end: Option<f64>| {
+        let cue = SoundCue { start, end, ..cue(vec![]) };
+        (cue.end_secs(10.0), cue.range_secs(10.0))
+    };
+    assert_eq!(range(0.0, None), (10.0, 10.0));
+    assert_eq!(range(2.0, Some(5.0)), (5.0, 3.0));
+    assert_eq!(range(2.0, Some(50.0)), (10.0, 8.0));
+    assert_eq!(range(-1.0, Some(5.0)), (5.0, 5.0), "nothing lies before the file");
+    assert_eq!(range(20.0, None), (10.0, 0.0));
+}
+
 fn fades(s: &SoundCue) -> Vec<(f64, f64, bool)> {
     s.resolve(FILE).iter().map(|p| (p.before, p.after, p.power)).collect()
 }
