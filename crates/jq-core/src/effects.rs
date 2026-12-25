@@ -156,7 +156,7 @@ mod tests {
     use std::sync::Arc;
 
     use jq_engine::{AudioBuffer, EngineConfig, VoiceParams, engine};
-    use jq_show::{EqBand, Equalizer};
+    use jq_show::{Compressor, Delay, EqBand, Equalizer, Limiter, Reverb};
 
     use super::*;
 
@@ -166,6 +166,10 @@ mod tests {
 
     /// What the engine makes of a single click through `effects`, left.
     fn click_through(effects: &[Effect]) -> Vec<f32> {
+        click_through_both(effects).into_iter().map(|[left, _]| left).collect()
+    }
+
+    fn click_through_both(effects: &[Effect]) -> Vec<[f32; 2]> {
         let mut samples = vec![0.0; FRAMES * 2];
         samples[..2].fill(CLICK);
         let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));
@@ -173,7 +177,7 @@ mod tests {
         controller.play(VoiceParams { effects: params(effects), ..VoiceParams::new(buffer) }).unwrap();
         let mut out = vec![0.0; FRAMES * 2];
         out.chunks_mut(512).for_each(|part| mixer.process(part));
-        out.chunks(2).map(|frame| frame[0]).collect()
+        out.as_chunks().0.to_vec()
     }
 
     /// The level of `freq` in what became of the click, in dB.
@@ -204,6 +208,86 @@ mod tests {
                 // (Far down, rounding is all that is left of it.)
                 let far = drawn < -60.0 && played < -60.0;
                 assert!(far || (drawn - played).abs() < 0.05, "{eq:?} at {freq}: {drawn} and {played}");
+            }
+        }
+    }
+
+    /// How loud (dB) a level that stays at `input_db` comes out of the engine.
+    fn settled_db(effect: EffectKind, input_db: f64) -> f64 {
+        let level = 10f64.powf(input_db / 20.0) as f32;
+        let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, vec![level; FRAMES * 2]));
+        let (mut controller, mut mixer) = engine(EngineConfig::new(RATE, 2));
+        let effects = params(&[Effect::new(effect)]);
+        // (Lowered behind the effects, as the output ends at 0 dB.)
+        controller.play(VoiceParams { effects, trim: 0.05, ..VoiceParams::new(buffer) }).unwrap();
+        let mut out = vec![0.0; FRAMES * 2 - 1000];
+        out.chunks_mut(512).for_each(|part| mixer.process(part));
+        20.0 * (f64::from(*out.last().unwrap()) / 0.05).log10()
+    }
+
+    #[test]
+    fn the_curve_of_a_compressor_and_a_limiter_is_what_the_engine_does() {
+        let compressor = |threshold_db, ratio, gain_db| Compressor {
+            threshold_db,
+            ratio,
+            gain_db,
+            attack: 0.001,
+            ..Compressor::default()
+        };
+        for own in [compressor(-20.0, 4.0, 4.0), compressor(-40.0, 20.0, 0.0), compressor(-6.0, 1.5, 12.0)] {
+            for around in [-15.0, -3.0, -2.0, 0.0, 1.0, 3.0, 5.0] {
+                let input = own.threshold_db + around;
+                let (drawn, played) = (own.output_db(input), settled_db(EffectKind::Compressor(own), input));
+                assert!((drawn - played).abs() < 0.02, "{own:?} at {input}: {drawn} and {played}");
+            }
+        }
+        let limiter = Limiter { ceiling_db: -9.0, ..Limiter::default() };
+        for input in [-30.0, -9.5, -9.0, -3.0, 0.0] {
+            let (drawn, played) = (limiter.output_db(input), settled_db(EffectKind::Limiter(limiter), input));
+            assert!((drawn - played).abs() < 0.02, "at {input}: {drawn} and {played}");
+        }
+    }
+
+    /// Of each echo its time, how loud it is on both sides, and how dull.
+    #[test]
+    fn the_echoes_of_a_delay_come_as_they_are_drawn() {
+        for (ping_pong, mix) in [(false, 0.3), (true, 0.8)] {
+            let delay = Delay { time: 0.1, feedback: 0.6, tone: 4000.0, ping_pong, mix };
+            let heard = click_through_both(&[Effect::new(EffectKind::Delay(delay))]);
+            assert!((f64::from(heard[0][0] / CLICK) - jq_show::dry_wet(mix).0).abs() < 1e-3);
+            for echo in delay.echoes().take(6) {
+                let at = (echo.at * f64::from(RATE)).round() as usize;
+                assert!(heard[at - 100..at].iter().all(|frame| *frame == [0.0; 2]) || at > 4800, "{echo:?}");
+                for (side, drawn) in echo.sides.into_iter().enumerate() {
+                    let part: Vec<f32> = heard[at - 5..at + 2000].iter().map(|frame| frame[side]).collect();
+                    let level = |freq| 10f64.powf(level_db(&part, freq) / 20.0);
+                    let (low, high) = (level(30.0), level(jq_show::TREBLE));
+                    assert!((low - drawn).abs() < 0.01, "{echo:?}: {low}");
+                    assert!((high - drawn * echo.treble).abs() < 0.01, "{echo:?}: {high}");
+                }
+            }
+        }
+        assert_eq!(Delay { feedback: 0.0, ..Delay::default() }.echoes().count(), 1);
+    }
+
+    /// The time a frequency takes to fall by 60 dB, by how it falls over a while.
+    #[test]
+    fn a_reverb_decays_as_it_is_drawn() {
+        for (decay, tone) in [(1.5, 4000.0), (2.5, 8000.0), (1.0, 20_000.0)] {
+            let reverb = Reverb { decay, tone, pre_delay: 0.05, mix: 1.0 };
+            let heard = click_through(&[Effect::new(EffectKind::Reverb(reverb))]);
+            assert!(heard[..2400].iter().all(|sample| *sample == 0.0), "the pre-delay");
+            for freq in [500.0, 2000.0, jq_show::TREBLE] {
+                let drawn = reverb.decay_at(freq);
+                // Many frequencies about it, as each by itself comes and goes.
+                let level = |from: f64| {
+                    let part = &heard[(from * f64::from(RATE)) as usize..][..4800];
+                    let power = (-20..20).map(|i| level_db(part, freq * (1.0 + f64::from(i) * 0.005)));
+                    10.0 * (power.map(|db| 10f64.powf(db / 10.0)).sum::<f64>()).log10()
+                };
+                let (first, span) = (0.15, (drawn * 0.5).min(0.6));
+                let played = 60.0 * span / (level(first) - level(first + span));
+                assert!((played / drawn - 1.0).abs() < 0.15, "{reverb:?} at {freq}: {drawn} and {played}");
             }
         }
     }

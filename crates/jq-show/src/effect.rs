@@ -21,6 +21,7 @@ mod tests;
 
 pub use cue::{EffectCue, EffectFade, ValueFade};
 pub use presets::{EFFECT_PRESETS, EffectPreset};
+pub use response::{Echo, TREBLE, dry_wet};
 
 /// Most effects in one chain. The engine has as many, and as many bands (checked in `jq-core`, which knows both).
 pub const MAX_EFFECTS: usize = 8;
