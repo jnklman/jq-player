@@ -5,6 +5,7 @@
   import CrosshairSimple from '~icons/ph/crosshair-simple-bold';
   import Headphones from '~icons/ph/headphones-bold';
   import Play from '~icons/ph/play-fill';
+  import Prohibit from '~icons/ph/prohibit-bold';
   import Warning from '~icons/ph/warning-bold';
   import { Button } from '$lib/components/ui/button';
   import { Tooltip } from '$lib/components/ui/tooltip';
@@ -162,8 +163,15 @@
                 <ClockCountdown class="size-3.5 opacity-70" />
               {/if}
             </span>
-            <span class="shrink-0 font-mono font-semibold">{cue.number}</span>
-            <span class="min-w-0 grow truncate font-medium">{cue.title || t('group.untitled')}</span>
+            <span class={['shrink-0 font-mono font-semibold', cue.disarmed && 'text-dim']}>{cue.number}</span>
+            <span class={['min-w-0 grow truncate font-medium', cue.disarmed && 'text-dim line-through']}>
+              {cue.title || t('group.untitled')}
+            </span>
+            {#if cue.disarmed}
+              <span role="img" aria-label={t('cuerow.disarmed_tip')} class="shrink-0 text-dim">
+                <Prohibit class="size-3.5" />
+              </span>
+            {/if}
             {#if ui.view?.cue_info[cue.id]?.warning}<Warning class="size-3.5 shrink-0 text-stop-soft" />{/if}
             <span class="shrink-0 text-xs font-semibold {typeColors[cue.type]}">{typeLabel(cue)}</span>
           </span>

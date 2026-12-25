@@ -95,6 +95,15 @@ describe('RemoteCueList', () => {
     expect(marks).toEqual([false, true]);
   });
 
+  it('strikes a disarmed cue through', async () => {
+    await loadShow(view([sound('a', { title: 'Rain', disarmed: true }), sound('b', { title: 'Thunder' })]), runtime());
+    await renderUi(RemoteCueList);
+    expect(screen.getByText('Rain')).toHaveClass('line-through');
+    expect(screen.getByRole('option', { name: /Rain Disarmed: is skipped/ })).toBeInTheDocument();
+    expect(screen.getByText('Thunder')).not.toHaveClass('line-through');
+    expect(screen.queryAllByRole('img', { name: /Disarmed/ })).toHaveLength(1);
+  });
+
   it('marks a cue a chain starts next and does not dim it as over', async () => {
     const following = [{ cue: 'b', after: 'a', root: 'a', paused: false, remaining: 4 }];
     await loadShow(view([sound('a'), sound('b'), sound('c')]), runtime({ playhead: 'c', following }));

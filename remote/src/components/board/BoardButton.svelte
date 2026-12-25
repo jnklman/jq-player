@@ -3,6 +3,7 @@
 
   import CursorClick from '~icons/ph/cursor-click-bold';
   import LinkSimple from '~icons/ph/link-simple-bold';
+  import Prohibit from '~icons/ph/prohibit-bold';
   import Warning from '~icons/ph/warning-fill';
 
   import { OWN_POINTERS } from '../../lib/pointers';
@@ -26,7 +27,10 @@
     <span class="absolute inset-y-0 left-0 -z-10 bg-(--played)" style="width:{look.progress * 100}%"></span>
   {/if}
   <span
-    class="line-clamp-2 w-full text-[13px] leading-4 font-semibold break-words @[8rem]:text-[15px] @[8rem]:leading-5 @[12rem]:text-xl"
+    class={[
+      'line-clamp-2 w-full text-[13px] leading-4 font-semibold break-words @[8rem]:text-[15px] @[8rem]:leading-5 @[12rem]:text-xl',
+      look.disarmed && 'text-dim line-through',
+    ]}
   >
     {look.title}
   </span>
@@ -38,6 +42,7 @@
   >
     {#if look.mark === 'link'}<LinkSimple class="shrink-0" />{/if}
     {#if look.mark === 'action'}<CursorClick class="shrink-0" />{/if}
+    {#if look.disarmed}<Prohibit class="shrink-0" />{/if}
     {#if look.warning || look.bad}<Warning class="shrink-0 text-stop-soft" />{/if}
     <span class="truncate">{look.status}</span>
   </span>

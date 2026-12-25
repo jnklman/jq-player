@@ -178,7 +178,7 @@ fn check_fields(value: &Value, expected: &str) {
 fn take_common_fields(view: &mut Value) {
     for cue in view["view"]["show"]["cues"].as_array_mut().unwrap() {
         let cue = cue.as_object_mut().unwrap();
-        for field in ["id", "number", "title", "script_ref", "notes", "color"] {
+        for field in ["id", "number", "title", "script_ref", "notes", "color", "disarmed"] {
             assert!(cue.remove(field).is_some(), "{field}");
         }
         let follow = cue.remove("follow").unwrap();

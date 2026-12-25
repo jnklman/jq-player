@@ -58,6 +58,8 @@ interface CueBase {
   script_ref: string;
   notes: string;
   color: string | null;
+  /** The show passes over it: nothing starts it. */
+  disarmed: boolean;
   follow: Follow;
 }
 

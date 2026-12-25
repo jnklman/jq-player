@@ -31,6 +31,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A live cue saved as a preset leaves its input out: a cue made from it takes the show's input if there is only one.
 - The web remote shows live cues like the program, also that one has no signal.
 - The web remote's cue list shows the bar of a looping cue in purple, like the program.
+- The web remote shows disarmed cues struck through, in its cue list and on its soundboard, so it can be seen that they
+  are skipped.
 - Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Send" in the inspector).
 - The preview output has a level of its own (Settings › "Output routing"): a preview that plays follows the
   slider at once, and "Apply" keeps the level, per computer; closing without it takes it back. It changes nothing in the show.
@@ -170,6 +172,7 @@ different in the app, not how the code changed). The Release workflow turns
   stop at what a show may have. Before, more was refused with an error.
 - In the waveform dialog, setting the fade-in to the cursor behind the cue's end makes it last until the end, as dragging it
   does. Before, it became longer than the cue.
+- The web remote's soundboard shows a playlist as running also in the gap between two items, as the program does.
 - The web remote names a cue without a number by its title in quotes, or as untitled, as the program does. Before, a
   line such as "after …" could name nothing.
 - The About dialog's list of libraries has its headings and notes in the chosen language; in English they were German.

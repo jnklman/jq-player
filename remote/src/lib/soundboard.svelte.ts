@@ -19,18 +19,7 @@ import { typeLabel } from './control';
 import { type CueStatus, cueStatus, isOpenEnded } from './cueStatus';
 import { fmtRunning, fmtTime } from './format';
 import { t, type TextKey } from './i18n/index.svelte';
-import {
-  activeFor,
-  attempt,
-  cueById,
-  cueLabel,
-  cues,
-  gapFor,
-  isRunning,
-  pauseResumes,
-  ui,
-  waitingFor,
-} from './store.svelte';
+import { activeFor, attempt, cueById, cueLabel, cues, isRunning, pauseResumes, ui, waitingFor } from './store.svelte';
 
 /** Where following the program's page is remembered on this device; a convenience, so it may be lost. */
 const FOLLOW_KEY = 'jq-remote-board-follow';
@@ -188,6 +177,8 @@ export interface ButtonLook {
   /** Cannot play as set, or runs without being heard (no signal). */
   bad: boolean;
   warning: boolean;
+  /** Its cue is disarmed: a press does nothing. */
+  disarmed: boolean;
 }
 
 function actionLook(button: SoundboardButton, action: BoardAction): ButtonLook {
@@ -210,8 +201,16 @@ function actionLook(button: SoundboardButton, action: BoardAction): ButtonLook {
     // What the press would do now.
     name = t(action === 'toggle_pause_all' && pauseResumes() ? 'action.resume_all' : ACTION_LABELS[action]);
   }
-  const base = { cue: null, action, mark: 'action', lit: false, progress: null } as const;
-  return { ...base, title: button.label || name, status: button.label ? name : '', color, bad, warning: false };
+  const base = {
+    cue: null,
+    action,
+    mark: 'action',
+    lit: false,
+    progress: null,
+    warning: false,
+    disarmed: false,
+  } as const;
+  return { ...base, title: button.label || name, status: button.label ? name : '', color, bad };
 }
 
 function runningText(cue: Cue, status: CueStatus): string {
@@ -230,24 +229,33 @@ export function lookOf(button: SoundboardButton): ButtonLook {
   if (!cue) {
     // A press still goes to the program, which says that the cue is gone.
     const id = 'link' in button ? button.link : button.cue;
-    const gone = { cue: id, action: null, color: null, lit: false, progress: null, bad: true, warning: false };
-    return { ...gone, title: button.label ?? '', status: t('board.cue_deleted'), mark };
+    const gone = { cue: id, action: null, color: null, lit: false, progress: null, bad: true } as const;
+    return {
+      ...gone,
+      warning: false,
+      disarmed: false,
+      title: button.label ?? '',
+      status: t('board.cue_deleted'),
+      mark,
+    };
   }
   const live = isRunning(cue);
   const status = cueStatus(cue, live);
-  // In its pre-wait or a playlist's gap nothing sounds yet.
-  const queued = !activeFor(cue.id) && (waitingFor(cue.id) != null || !!gapFor(cue.id));
+  // In its pre-wait it has not begun; a playlist in the gap between two items has.
+  const queued = !activeFor(cue.id) && waitingFor(cue.id) != null;
+  const disarmed = cue.disarmed && !live;
   return {
     cue: cue.id,
     action: null,
     title: button.label || cue.title || typeLabel(cue),
-    status: live ? runningText(cue, status) : status.text,
+    status: disarmed ? t('cuerow.disarmed') : live ? runningText(cue, status) : status.text,
     color: button.color ?? cue.color,
     mark,
     lit: live && !status.paused && !queued,
     progress: live || status.copying ? (status.progress ?? null) : null,
     bad: !!(status.bad || status.dry),
     warning: ui.view?.cue_info[cue.id]?.warning ?? false,
+    disarmed,
   };
 }
 

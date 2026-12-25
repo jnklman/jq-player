@@ -8,7 +8,7 @@ import { ui } from '../../lib/store.svelte';
 import { remote } from '../../remote.svelte';
 import RemoteApp from '../../RemoteApp.svelte';
 import { backend } from '../../test/backend';
-import { active, live, runtime, sound, view } from '../../test/fixtures';
+import { active, live, playlist, runtime, sound, view } from '../../test/fixtures';
 import { renderUi } from '../../test/render';
 import { asControl, loadShow, settle } from '../../test/store';
 import Soundboard from './Soundboard.svelte';
@@ -69,6 +69,31 @@ describe('Soundboard', () => {
     await backend.state(runtime({ active: [{ ...playing, dry: true }] }));
     expect(button(/^Host/)).toHaveAccessibleName('Host, No signal');
     expect(screen.getByText('No signal').parentElement).toHaveClass('text-stop-soft');
+  });
+
+  it('shows a playlist in its gap as running, but no cue in its pre-wait', async () => {
+    const lit = () => button(/^Rain/).getAttribute('style');
+    const cues = [playlist('listed', 2, { title: 'Rain' })];
+    await load(runtime(), cues);
+    await renderUi(Soundboard);
+    const dark = lit();
+    await backend.state(runtime({ waiting: [{ cue: 'listed', remaining: 2, progress: 0, paused: false }] } as never));
+    expect(lit()).toBe(dark);
+    const gap = { cue: 'listed', remaining: 2, next: { index: 1, count: 2 }, paused: false };
+    await backend.state(runtime({ gaps: [gap] }));
+    expect(lit()).not.toBe(dark);
+    await backend.state(runtime({ gaps: [{ ...gap, paused: true }] }));
+    expect(lit()).toBe(dark);
+  });
+
+  it('marks a disarmed cue, unless it still runs', async () => {
+    const cues = [sound('listed', { title: 'Rain', disarmed: true })];
+    await load(runtime(), cues);
+    await renderUi(Soundboard);
+    expect(button(/^Rain/)).toHaveAccessibleName('Rain, Disarmed');
+    expect(screen.getByText('Rain')).toHaveClass('line-through');
+    await backend.state(runtime({ active: [active('listed')] }));
+    expect(screen.getByText('Rain')).not.toHaveClass('line-through');
   });
 
   it('holds each button as long as its own finger is down', async () => {

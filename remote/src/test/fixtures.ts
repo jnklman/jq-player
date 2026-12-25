@@ -25,6 +25,7 @@ const base = (id: CueId) => ({
   script_ref: '',
   notes: '',
   color: null,
+  disarmed: false,
   follow: { active: false, when: { at: 'end' as const } },
 });
 

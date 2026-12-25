@@ -147,6 +147,8 @@ struct Cue<'a> {
     script_ref: &'a str,
     notes: &'a str,
     color: Option<&'a str>,
+    /// The show passes over it.
+    disarmed: bool,
     follow: &'a Follow,
     #[serde(flatten)]
     kind: Kind<'a>,
@@ -392,6 +394,7 @@ impl<'a> Cue<'a> {
             script_ref: &cue.script_ref,
             notes: &cue.notes,
             color: cue.color.as_deref(),
+            disarmed: cue.disarmed,
             follow: &cue.follow,
             kind: Kind::of(&cue.kind),
         }
