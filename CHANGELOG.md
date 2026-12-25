@@ -145,6 +145,9 @@ different in the app, not how the code changed). The Release workflow turns
 - A playlist item keeps its normalization when it gets another file, as sound cues do while automatic normalization is off.
 - Long texts in the status column of the cue list go onto two lines instead of over the column's edge, also on the web
   remote.
+- The choice "after a time (post-wait)" for when the next cue follows is now called "after the start".
+- The web remote's soundboard names an untitled cue by its full type and shows only the time of a running one, like the
+  program.
 
 ### Fixed
 

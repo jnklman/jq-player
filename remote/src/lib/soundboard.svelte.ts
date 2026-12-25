@@ -15,7 +15,7 @@ import {
   type SoundboardButton,
 } from './api';
 import { type Cells, moved } from './board';
-import { typeLabel } from './control';
+import { typeTitles } from './control';
 import { type CueStatus, cueStatus, isOpenEnded } from './cueStatus';
 import { fmtRunning, fmtTime } from './format';
 import { t, type TextKey } from './i18n/index.svelte';
@@ -168,6 +168,8 @@ export interface ButtonLook {
   title: string;
   /** The line under the title: the time left while it plays, else what it is set to. */
   status: string;
+  /** What else there is to say of a running cue, for screen readers. */
+  info?: string;
   color: string | null;
   mark: 'link' | 'action' | null;
   /** It sounds: its face is lit. */
@@ -217,9 +219,7 @@ function runningText(cue: Cue, status: CueStatus): string {
   // That comes first: a button has room for one thing.
   if (status.dry) return t('status.no_signal');
   const active = activeFor(cue.id);
-  const text =
-    active && !isOpenEnded(cue, active) ? `−${fmtRunning(active.elapsed, active.remaining)[1]}` : status.text;
-  return status.info ? `${text} · ${status.info}` : text;
+  return active && !isOpenEnded(cue, active) ? `−${fmtRunning(active.elapsed, active.remaining)[1]}` : status.text;
 }
 
 export function lookOf(button: SoundboardButton): ButtonLook {
@@ -247,8 +247,9 @@ export function lookOf(button: SoundboardButton): ButtonLook {
   return {
     cue: cue.id,
     action: null,
-    title: button.label || cue.title || typeLabel(cue),
+    title: button.label || cue.title || typeTitles[cue.type],
     status: disarmed ? t('cuerow.disarmed') : live ? runningText(cue, status) : status.text,
+    info: live ? status.info : undefined,
     color: button.color ?? cue.color,
     mark,
     lit: live && !status.paused && !queued,
@@ -259,9 +260,10 @@ export function lookOf(button: SoundboardButton): ButtonLook {
   };
 }
 
-/** The accessible name: title and status. */
-export function lookLabel({ title, status }: ButtonLook): string {
-  return [title, status].filter(Boolean).join(', ');
+/** The accessible name: title, status and what else there is to say. */
+export function lookLabel({ title, status, info }: ButtonLook): string {
+  // Without a signal both say so.
+  return [title, status, info === status ? '' : info].filter(Boolean).join(', ');
 }
 
 /** A button's colours as CSS variables: in the hue of its cue, dark enough for white text, or neutral; lighter while it

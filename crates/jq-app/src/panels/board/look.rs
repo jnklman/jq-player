@@ -163,7 +163,7 @@ impl ButtonLook {
     /// The accessible name: title, status and key.
     pub fn label(&self) -> String {
         let mut parts = vec![self.title.clone(), self.status.clone()];
-        parts.extend(self.info.clone().filter(|_| self.doing != Doing::Nothing));
+        parts.extend(self.info.clone().filter(|info| self.doing != Doing::Nothing && *info != self.status));
         parts.extend(self.hotkey.clone());
         parts.retain(|part| !part.is_empty());
         parts.join(", ")

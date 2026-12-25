@@ -86,6 +86,16 @@ describe('Soundboard', () => {
     expect(lit()).toBe(dark);
   });
 
+  it('names an untitled cue by its type in full, and says only to screen readers what it is doing', async () => {
+    await load(runtime(), [sound('listed', { title: '' })]);
+    await renderUi(Soundboard);
+    expect(button(/^Sound cue/)).toBeInTheDocument();
+    await backend.state(runtime({ active: [active('listed', { elapsed: 5, remaining: 55, paused: true })] }));
+    const name = button(/^Sound cue/).getAttribute('aria-label') ?? '';
+    expect(name).toMatch(/paused/i);
+    expect(button(/^Sound cue/)).not.toHaveTextContent(/paused/i);
+  });
+
   it('marks a disarmed cue, unless it still runs', async () => {
     const cues = [sound('listed', { title: 'Rain', disarmed: true })];
     await load(runtime(), cues);

@@ -59,6 +59,28 @@ const otherLabels = labels({
   position: 'type.position',
 });
 
+/** A cue type's full name, the title of an untitled cue on the soundboard (as `type_title` in jq-app). */
+export const typeTitles = labels<Cue['type']>({
+  sound: 'type_title.sound',
+  live: 'type_title.live',
+  playlist: 'type_title.playlist',
+  group: 'type_title.group',
+  wait: 'type_title.wait',
+  osc: 'type_title.osc',
+  midi: 'type_title.midi',
+  goto: 'type_title.goto',
+  scene: 'type_title.scene',
+  start_stop: 'type_title.start_stop',
+  pause: 'type_title.pause',
+  volume: 'type_title.volume',
+  pan: 'type_title.pan',
+  rate: 'type_title.rate',
+  position: 'type_title.position',
+  exit_loop: 'type_title.exit_loop',
+  reset: 'type_title.reset',
+  stopwatch: 'type_title.stopwatch',
+});
+
 export const typeColors: Record<Cue['type'], string> = {
   sound: 'text-primary',
   live: 'text-primary',

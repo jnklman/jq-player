@@ -17,7 +17,7 @@ in English and German.
 - **Edit and show mode:** show mode locks editing and can itself be locked in the show.
 - **Playhead** with a next-cue display; selection and playhead separate or coupled.
 - **Flow:** pre-wait and a follow cue that starts the next cue at a chosen point (with the start,
-  after a time, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
+  a time after the start, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
 - **Load at a time:** load or start a cue as if its GO had been some time ago, with its fades, loops and follow
   cues where they would be.
 - **Soundboard:** pages of buttons that start sounds at once, beside the cue list, with hotkeys

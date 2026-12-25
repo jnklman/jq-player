@@ -320,7 +320,7 @@ control.at_once = sofort
 
 # Follow points, MIDI and speed texts
 follow.start = mit dem Start
-follow.after = nach Zeit (Post-Wait)
+follow.after = nach dem Start
 follow.after_fade_in = nach dem Fade-In
 follow.end = mit Ende
 follow.before_fade_out = vor dem Fade-Out
