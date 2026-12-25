@@ -1,5 +1,6 @@
 //! The mixer: a strip for each bus of the show, in its order, with a fader, the level as a number, a meter and a
-//! mute button. The strips are all one width and scroll sideways; a high panel stacks the parts of a strip, a low one puts them beside the fader ([`LOW`]). Only the
+//! mute button, and under them its effects ([`effects::EffectList`]), which fold away for all busses at once. The strips
+//! scroll sideways; a high panel stacks the parts of a strip, a low one puts them beside the fader ([`Plan`]). Only the
 //! strips in view (and a few around them) are drawn, so 64 busses cost no more than a few.
 //!
 //! - Edit mode: moving a fader changes the show. While it is dragged the bus is only moved live
@@ -7,6 +8,8 @@
 //!   level, one edit and one undo step. Quick steps of the keys are one step too. A double click goes to 0 dB.
 //! - Show mode: a fader moves the bus live and nothing is saved. A double click goes back to the saved level.
 //! - A mute is live in both modes.
+//! - An effect is switched in the show in edit mode and live in show mode, as a level is. What was switched live stays
+//!   so when the mode changes, marked as not saved; the next switch in edit mode takes its place.
 //! - "FX" opens the bus with its effects in the inspector ([`Store::inspect_bus`]).
 //!
 //! A drag whose end is not seen (the window loses the keyboard, the mode changes, the panel goes, the button came up
@@ -16,6 +19,7 @@
 //!
 //! The controls of a strip are a [`LevelStrip`]; its meter is a view of its own, fed past the store ([`crate::meters`]).
 
+mod effects;
 #[cfg(test)]
 mod tests;
 
@@ -27,8 +31,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Entity, FontWeight, Pixels, Role, ScrollHandle, SharedString, Size, Subscription,
-    TestSupportExt, Window, div, px, rgb,
+    AnyElement, ClickEvent, Context, Entity, FontWeight, Pixels, Role, ScrollHandle, SharedString, Size,
+    Subscription, TestSupportExt, Window, div, px, rgb,
 };
 use jq_backend::session::EditOp;
 use jq_core::{Control, MeterOf};
@@ -40,19 +44,22 @@ use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::dialogs::settings::SettingsTab;
 use crate::i18n::t;
-use crate::layout::Placement;
+use crate::layout::{Layout, Placement};
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    FaderEvent, HoverBar, HoverBarExt, LevelStrip, RUN_GAP, StripLevel, StripLook, Tip, TipExt, filled, icon,
-    in_step_run, measured_size, new_step_run, outline, outline_icon, scroll_scope,
+    FaderEvent, HoverBar, HoverBarExt, LevelStrip, RUN_GAP, StripLevel, StripLook, Tip, TipExt, filled,
+    fold_row, icon, in_step_run, measured_size, new_step_run, outline, outline_icon, scroll_scope,
 };
+use effects::EffectList;
 
 /// The width of a strip whose parts are stacked, and of one that has them beside the fader.
 const STACKED: f32 = 110.0;
 const BESIDE: f32 = 184.0;
-/// The least height (px) of the strips that stacks their parts.
+/// The least height (px) of the strips that stacks their parts, without effects.
 const LOW: f32 = 250.0;
+/// The room between the parts of a strip, and around them.
+const GAP: f32 = 8.0;
 /// The strips drawn beyond those in view on either side: Tab goes on to them.
 const SPARE: usize = 2;
 /// How long a level that was sent is shown although the state does not say it.
@@ -76,6 +83,8 @@ pub struct Mixer {
     store: Entity<Store>,
     /// The controls of the busses, kept while the show has them.
     strips: HashMap<String, LevelStrip>,
+    /// The lists of their effects, likewise.
+    lists: HashMap<String, Entity<EffectList>>,
     drag: Option<Drag>,
     /// The levels sent that the state does not say yet, each until when.
     sent: HashMap<String, (f64, Instant)>,
@@ -89,11 +98,48 @@ pub struct Mixer {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The strips to draw of `count`, `width` px each, of a panel that shows `view` px from `scrolled` on.
-fn in_view(scrolled: f32, view: f32, width: f32, count: usize) -> std::ops::Range<usize> {
-    let first = (scrolled.max(0.0) / width) as usize;
-    let last = first + (view / width).ceil() as usize + 1 + SPARE;
-    first.saturating_sub(SPARE).min(count)..last.min(count)
+/// The strips to draw, whose left edges are `edges` (and the right one of the last), of a panel that shows `view` px
+/// from `scrolled` on.
+fn in_view(scrolled: f32, view: f32, edges: &[f32]) -> std::ops::Range<usize> {
+    let count = edges.len().saturating_sub(1);
+    let first = edges.partition_point(|edge| *edge <= scrolled).saturating_sub(1 + SPARE);
+    let last = edges.partition_point(|edge| *edge < scrolled + view) + SPARE;
+    first.min(count)..last.min(count)
+}
+
+/// How the strips are laid out: all of them alike, so that their parts line up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Plan {
+    /// The parts one above the other, else beside the fader.
+    stacked: bool,
+    /// The effects are listed.
+    open: bool,
+    /// Stacked: how high the lists of effects are with the row that folds them; 0 without any effects.
+    effects: f32,
+}
+
+impl Plan {
+    /// For strips `height` px high; `most`: the effects of the bus that has the most.
+    fn of(height: f32, most: usize, open: bool) -> Self {
+        let fold = if most > 0 { GAP + effects::FOLD } else { 0.0 };
+        let rows = |count: usize| count as f32 * effects::ROW;
+        let list = if open { rows(most) } else { 0.0 };
+        // At least two rows of it are to be seen, and the fader keeps the height it has in the lowest strips.
+        let least = LOW + fold + list.min(rows(2));
+        if height < least {
+            return Self { stacked: false, open, effects: 0.0 };
+        }
+        Self { stacked: true, open, effects: (fold - GAP).max(0.0) + list.min(height - LOW - fold) }
+    }
+
+    /// The width of a strip.
+    fn width(&self, has_effects: bool) -> f32 {
+        match (self.stacked, self.open && has_effects) {
+            (true, _) => STACKED,
+            (false, false) => BESIDE,
+            (false, true) => BESIDE + GAP + effects::BESIDE,
+        }
+    }
 }
 
 impl Mixer {
@@ -109,6 +155,7 @@ impl Mixer {
                     this.drag = None;
                     this.sent.clear();
                     this.strips.clear();
+                    this.lists.clear();
                     this.shows.set(this.shows.get() + 1);
                 }
             }),
@@ -130,6 +177,7 @@ impl Mixer {
         Self {
             store,
             strips: HashMap::new(),
+            lists: HashMap::new(),
             drag: None,
             sent: HashMap::new(),
             run: None,
@@ -165,6 +213,7 @@ impl Mixer {
         });
         let busses = store.show.as_ref().map(|show| show.view.show.busses.as_slice()).unwrap_or_default();
         self.strips.retain(|id, _| busses.iter().any(|bus| bus.id == *id));
+        self.lists.retain(|id, _| busses.iter().any(|bus| bus.id == *id && !bus.effects.is_empty()));
     }
 
     /// Ends a drag whose end will not be seen (see the module documentation).
@@ -384,12 +433,32 @@ impl Mixer {
             && (self.sent.contains_key(bus) || self.drag.as_ref().is_some_and(|drag| drag.bus == bus))
     }
 
-    /// The strip of `bus`, the `at`th, `width` wide.
+    /// The row that folds the lists of effects of all busses, under the strip of one that has some.
+    fn fold(&self, open: bool, window: &mut Window, cx: &mut gpui_kit::App) -> impl IntoElement + use<> {
+        let store = self.store.clone();
+        let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+            let change = |layout: &mut Layout| {
+                layout.bus_effects = !open;
+                true
+            };
+            store.update(cx, |store, cx| store.change_layout(change, cx));
+        };
+        let label = div().min_w_0().truncate().child(t!("inspector.tab.effects"));
+        fold_row("effects-fold", t!("mixer.effect_lists"), label, open, toggle, window, cx)
+            .flex_none()
+            .w_full()
+            .h(px(effects::FOLD))
+            .text(text::XS)
+            .text_color(rgb(color::MUTED_FOREGROUND))
+    }
+
+    /// The strip of `bus`, the `at`th, from `left` on.
     fn draw(
         &mut self,
         bus: &Bus,
         at: usize,
-        width: f32,
+        left: f32,
+        plan: Plan,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -408,6 +477,13 @@ impl Mixer {
             .font_weight(FontWeight::SEMIBOLD)
             .child(bus.name.clone())
             .with_tip(Tip::new(bus.name.clone()));
+        let has_effects = !bus.effects.is_empty();
+        let fold = has_effects.then(|| self.fold(plan.open, window, cx));
+        let list = (has_effects && plan.open).then(|| {
+            let (store, id) = (self.store.clone(), bus.id.clone());
+            let list = self.lists.entry(bus.id.clone());
+            list.or_insert_with(|| cx.new(|cx| EffectList::new(store, id, cx))).clone()
+        });
         let strip = self.strip(bus, window, cx);
         let number = div().flex_none().w_full().child(strip.number.clone());
         // Muted, the fader still says where the bus would be heard.
@@ -419,14 +495,19 @@ impl Mixer {
             .absolute()
             .top_0()
             .bottom_0()
-            .left(px(at as f32 * width))
-            .w(px(width))
-            .p(space(2.0))
+            .left(px(left))
+            .w(px(plan.width(has_effects)))
+            .p(px(GAP))
             .border_r_1()
             .border_color(rgb(color::LINE))
             .flex()
-            .gap(space(2.0));
-        let frame = if width == STACKED {
+            .gap(px(GAP));
+        let frame = if plan.stacked {
+            // Also under a bus without effects, so that the faders are all as high.
+            let below = (plan.effects > 0.0).then(|| {
+                let below = div().flex().flex_none().flex_col().w_full().h(px(plan.effects)).children(fold);
+                below.children(list.map(|list| div().flex_1().min_h_0().child(list)))
+            });
             frame
                 .flex_col()
                 .items_center()
@@ -434,9 +515,12 @@ impl Mixer {
                 .child(controls.flex_1().min_h_0())
                 .child(number)
                 .child(buttons)
+                .children(below)
         } else {
-            let beside = div().flex().flex_1().min_w_0().flex_col().gap(space(2.0));
-            frame.child(beside.child(name).child(number).child(buttons)).child(controls.h_full())
+            let beside = div().flex().flex_1().min_w_0().flex_col().gap(px(GAP));
+            let beside = beside.child(name).child(number).child(buttons).children(fold);
+            let list = list.map(|list| div().flex_none().w(px(effects::BESIDE)).h_full().child(list));
+            frame.child(beside).child(controls.h_full()).children(list)
         };
         frame.test_support().into_any_element()
     }
@@ -524,22 +608,26 @@ impl Render for Mixer {
             return frame.child(empty_note("mixer-none", t!("mixer.none")).test_support());
         };
         let size = self.size.unwrap_or_default();
-        let width = if f32::from(size.height) < LOW { BESIDE } else { STACKED };
+        let most = busses.iter().map(|bus| bus.effects.len()).max().unwrap_or(0);
+        let plan = Plan::of(f32::from(size.height), most, self.store.read(cx).layout.bus_effects);
+        let mut edges = vec![0.0];
+        for bus in &busses {
+            edges.push(edges[edges.len() - 1] + plan.width(!bus.effects.is_empty()));
+        }
         let mut drawn: BTreeSet<usize> =
-            in_view(-f32::from(self.scroll.offset().x), f32::from(size.width), width, busses.len()).collect();
+            in_view(-f32::from(self.scroll.offset().x), f32::from(size.width), &edges).collect();
         // What has the focus or is dragged stays drawn wherever the strips are scrolled, or it would lose it.
         drawn.extend(busses.iter().enumerate().filter_map(|(at, bus)| {
             let strip = self.strips.get(&bus.id)?;
             strip.is_held(window, cx).then_some(at)
         }));
         let strips: Vec<_> = if self.size.is_some() {
-            drawn.into_iter().map(|at| self.draw(&busses[at], at, width, window, cx)).collect()
+            drawn.into_iter().map(|at| self.draw(&busses[at], at, edges[at], plan, window, cx)).collect()
         } else {
             // The first frame only measures.
             Vec::new()
         };
-        let content =
-            div().relative().flex_none().h_full().w(px(busses.len() as f32 * width)).children(strips);
+        let content = div().relative().flex_none().h_full().w(px(edges[busses.len()])).children(strips);
         // A wheel scrolls them sideways: there is nothing above or below.
         let scroller = div()
             .id("mixer-scroll")

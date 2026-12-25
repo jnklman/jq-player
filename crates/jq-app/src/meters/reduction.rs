@@ -1,5 +1,6 @@
 //! What a compressor or limiter takes away: a bar from the left, up to [`MOST_DB`], and the number beside it. It shows
 //! each report as it came, with the most of the last second as a line; nothing while the effect takes nothing away.
+//! [`ReductionMeter::slim`] is the bar alone, for the foot of a row.
 //!
 //! A view of its own like [`super::MeterView`], so a report draws nothing else again.
 
@@ -26,6 +27,7 @@ pub struct ReductionMeter {
     of: MeterOf,
     meters: Entity<LevelMeters>,
     shown: Reading,
+    slim: bool,
 }
 
 impl ReductionMeter {
@@ -41,7 +43,13 @@ impl ReductionMeter {
         })
         .detach();
         let shown = meters.read(cx).reading(&of);
-        Self { of, meters, shown }
+        Self { of, meters, shown, slim: false }
+    }
+
+    /// Only the bar, 2 px high and without a track.
+    pub fn slim(mut self) -> Self {
+        self.slim = true;
+        self
     }
 
     /// Shows the meter of `of` from now on; set when the panel is drawn.
@@ -73,6 +81,14 @@ impl Render for ReductionMeter {
                 }
             },
         );
+        if self.slim {
+            return div()
+                .id("reduction-meter")
+                .w_full()
+                .h(px(2.0))
+                .child(div().h_full().w(relative(side.still)).bg(rgb(color::FADE)))
+                .test_support();
+        }
         let bar = div()
             .relative()
             .flex_1()

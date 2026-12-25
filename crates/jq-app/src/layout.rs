@@ -94,6 +94,8 @@ pub struct Layout {
     pub windows: Vec<Detached>,
     /// Where panels that are not in the main window were.
     pub kept: Vec<Kept>,
+    /// The mixer lists the effects of each bus under its strip.
+    pub bus_effects: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,6 +193,7 @@ pub fn default_layout(mode: Mode) -> Layout {
         hidden: vec![hidden, PanelId::Stopwatches, PanelId::Soundboard, PanelId::Mixer, PanelId::Commands],
         windows: Vec::new(),
         kept: Vec::new(),
+        bus_effects: true,
     };
     if mode == Mode::Edit {
         // Hidden as the operator would, so its place is kept.
@@ -417,7 +420,8 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
             kept.push(entry);
         }
     }
-    Layout { root, hidden, windows, kept }
+    let bus_effects = data.and_then(|data| data.get("bus_effects")).and_then(Value::as_bool).unwrap_or(true);
+    Layout { root, hidden, windows, kept, bus_effects }
 }
 
 /// The tree without `id`; `None` if nothing is left.
@@ -677,6 +681,7 @@ impl Layout {
             "hidden": self.hidden.iter().map(|id| id.key()).collect::<Vec<_>>(),
             "windows": self.windows.iter().map(window_json).collect::<Vec<_>>(),
             "kept": self.kept.iter().map(kept_json).collect::<Vec<_>>(),
+            "bus_effects": self.bus_effects,
         })
     }
 }
@@ -880,6 +885,18 @@ mod tests {
         restore(Some(&stored_with(None, Mode::Edit, layout)), Mode::Edit)
     }
 
+    /// Folding the mixer's lists of effects is kept per mode; a layout stored before there were any shows them.
+    #[test]
+    fn folded_lists_of_effects_stay_folded() {
+        let mut layout = default_layout(Mode::Edit);
+        layout.bus_effects = false;
+        let mut both = stored_with(None, Mode::Edit, &layout);
+        assert_eq!(stored(&layout), layout);
+        assert!(restore(Some(&both), Mode::Show).bus_effects);
+        both["edit"].as_object_mut().unwrap().remove("bus_effects");
+        assert!(restore(Some(&both), Mode::Edit).bus_effects);
+    }
+
     /// The same tree, but for rounding in the sizes.
     fn assert_same(node: &Node, expected: &Node) {
         match (node, expected) {
@@ -921,7 +938,13 @@ mod tests {
                 (panel(PanelId::Commands), 10.0),
             ],
         );
-        let before = Layout { root, hidden: Vec::new(), windows: Vec::new(), kept: Vec::new() };
+        let before = Layout {
+            root,
+            hidden: Vec::new(),
+            windows: Vec::new(),
+            kept: Vec::new(),
+            ..default_layout(Mode::Edit)
+        };
         for id in PanelId::ALL {
             let mut layout = before.clone();
             assert!(layout.toggle(id));

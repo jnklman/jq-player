@@ -22,7 +22,9 @@ different in the app, not how the code changed). The Release workflow turns
   together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
 - The running cues show what rings on after its cue is over, in purple, with buttons to fade, pause and stop it.
 - Busses have effects of their own, on everything that goes to them, such as one reverb for several cues: "FX" on the
-  strip in the mixer opens the bus in the inspector, with its name and its chain. Previews play without them.
+  strip in the mixer opens the bus in the inspector, with its name and its chain. Below it the strip lists the effects,
+  each with a switch: in edit mode it is saved in the show, in show mode it only changes what is heard now, until "Reset
+  all". The lists fold away. Previews play without the effects of busses.
 - Effect cues fade effects of running cues, or of a bus, to other values and blend them in or out, over a time and with a
   curve: the rain moves behind a window, the hall grows larger. They change nothing that is saved.
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking

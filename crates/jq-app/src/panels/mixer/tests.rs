@@ -10,9 +10,8 @@ use gpui_kit::{
 };
 use jq_backend::backend::Request;
 use jq_core::error::{AppError, Error};
-use jq_core::{BusState, LevelMeter};
-
-use jq_show::SILENCE_DB;
+use jq_core::{BusState, EffectState, LevelMeter};
+use jq_show::{Effect, EffectId, EffectKind, EffectType, SILENCE_DB};
 
 use super::*;
 use crate::meters::shared_meters;
@@ -27,6 +26,9 @@ enum Sent {
     Saved(String, f64, Option<u64>),
     Mute(String, Option<bool>),
     Reset(Option<String>),
+    /// An effect switched off or on, live and in the show.
+    LiveOff(EffectId, Option<bool>),
+    SavedOff(EffectId, bool),
 }
 
 fn moved(bus: &str, level: f64) -> Sent {
@@ -81,14 +83,18 @@ impl Rig {
                         }
                         Control::BusMute { bus, muted } => Sent::Mute(bus, muted),
                         Control::BusReset { bus } => Sent::Reset(bus),
+                        Control::BusEffectOff { effect, off, .. } => Sent::LiveOff(effect, off),
                         other => panic!("another control: {other:?}"),
                     });
                     continue;
                 }
                 _ => continue,
             };
-            let EditOp::SetBusLevel { bus, level_db } = *op else { panic!("another edit") };
-            self.sent.borrow_mut().push(Sent::Saved(bus, level_db, run));
+            self.sent.borrow_mut().push(match *op {
+                EditOp::SetBusLevel { bus, level_db } => Sent::Saved(bus, level_db, run),
+                EditOp::SetBusEffectOff { effect, off, .. } => Sent::SavedOff(effect, off),
+                _ => panic!("another edit"),
+            });
             if self.refuse.get() {
                 let _ = reply.send(Err(Error::from(AppError::NoShow)));
             }
@@ -590,8 +596,10 @@ fn sixty_four_busses_draw_what_is_in_view(cx: &mut TestAppContext) {
     assert!(strips.len() < 18, "{strips:?}");
     assert_eq!(strips[0], t!("mixer.name", bus = "B1"));
     assert!(strips.contains(&t!("mixer.name", bus = "B42")));
-    assert_eq!(in_view(6000.0, 900.0, 100.0, 64), 58..64);
-    assert_eq!(in_view(0.0, 900.0, 100.0, 0), 0..0);
+    let edges: Vec<f32> = (0..=64).map(|at| at as f32 * 100.0).collect();
+    assert_eq!(in_view(6000.0, 900.0, &edges), 58..64);
+    assert_eq!(in_view(0.0, 900.0, &[0.0]), 0..0);
+    assert_eq!(in_view(250.0, 100.0, &[0.0, 200.0, 300.0, 500.0, 600.0, 700.0, 800.0]), 0..5);
 }
 
 /// In a low panel the parts of a strip are beside the fader, which keeps the height; all of them stay inside.
@@ -711,4 +719,142 @@ fn a_strip_opens_the_effects_of_its_bus(cx: &mut TestAppContext) {
     };
     assert_eq!(press(cx), (Some("b".into()), Some(true)));
     assert_eq!(press(cx), (None, Some(false)));
+}
+
+/// Busses with effects of these kinds; the ids of the first one's.
+fn give(rig: &Rig, kinds: &[&[EffectType]], cx: &mut TestAppContext) -> Vec<EffectId> {
+    rig.change(cx, |view| {
+        for (bus, kinds) in view.show.busses.iter_mut().zip(kinds) {
+            bus.effects = kinds.iter().map(|&kind| Effect::new(EffectKind::new(kind, true))).collect();
+        }
+    });
+    rig.act(cx, |_, _| {});
+    rig.store.read_with(cx, |store, _| {
+        store.show.as_ref().unwrap().view.show.busses[0].effects.iter().map(|effect| effect.id).collect()
+    })
+}
+
+/// The state says this of effect `id` of the first bus.
+fn heard(rig: &Rig, id: EffectId, off: bool, share: f64, cx: &mut TestAppContext) {
+    rig.store.update(cx, |store, cx| {
+        let effects = vec![EffectState { id, off, share, differs: true, values: Vec::new() }];
+        store.state.busses = vec![BusState { id: "main".into(), effects, ..BusState::default() }];
+        cx.notify();
+    });
+    rig.act(cx, |_, _| {});
+}
+
+/// The rows of a strip: the name of each switch and whether it is on.
+fn listed(rig: &Rig, strip: usize, cx: &mut TestAppContext) -> Vec<(String, bool)> {
+    rig.act(cx, |window, _| {
+        let mut rows = Vec::new();
+        for at in 0..jq_show::MAX_EFFECTS {
+            if window.within(("bus-strip", strip)).try_find(("bus-effect", at)).is_none() {
+                break;
+            }
+            let row = window.within(("bus-effect", at));
+            let switch = row.find("effect-switch");
+            rows.push((switch.label().unwrap().to_owned(), switch.checked().unwrap()));
+        }
+        rows
+    })
+}
+
+/// In edit mode a switch is saved, in show mode only heard; it goes by what is heard, also after the mode changed.
+#[gpui_kit::test]
+fn effects_are_switched_under_their_strip(cx: &mut TestAppContext) {
+    use EffectType::*;
+    let rig = rig(&["main", "side"], true, cx);
+    let ids = give(&rig, &[&[Reverb, Eq, Reverb]], cx);
+    let on = |kind| t!("effects.on", effect = effect_name_of(kind));
+    let second = t!("effects.on", effect = format!("{} 2", effect_name_of(Reverb)));
+    assert_eq!(listed(&rig, 0, cx), [(on(Reverb), true), (on(Eq), true), (second, true)]);
+    let click = |at: usize, cx: &mut TestAppContext| {
+        rig.act(cx, |window, cx| window.within(("bus-effect", at)).click("effect-switch", cx));
+        rig.sent(cx)
+    };
+    assert_eq!(click(1, cx), [Sent::LiveOff(ids[1], Some(true))]);
+    heard(&rig, ids[1], true, 0.0, cx);
+    assert!(!listed(&rig, 0, cx)[1].1);
+    assert_eq!(click(1, cx), [Sent::LiveOff(ids[1], Some(false))], "back");
+    let reset = rig.act(cx, |window, _| window.find("mixer-reset").disabled());
+    assert_ne!(reset, Some(true), "there is something to take back");
+
+    rig.change(cx, |view| view.settings.show_mode = false);
+    assert!(!listed(&rig, 0, cx)[1].1, "as it is heard");
+    assert_eq!(click(1, cx), [Sent::SavedOff(ids[1], false)]);
+    assert_eq!(click(0, cx), [Sent::SavedOff(ids[0], true)]);
+}
+
+fn effect_name_of(kind: EffectType) -> String {
+    crate::control::effect_label(kind)
+}
+
+/// One fold for all, kept with the layout; without any effects there is none.
+#[gpui_kit::test]
+fn the_lists_fold_together(cx: &mut TestAppContext) {
+    let rig = rig(&["main", "side", "foyer"], true, cx);
+    let fold = |strip: usize, cx: &mut TestAppContext| {
+        rig.act(cx, |window, _| {
+            window.within(("bus-strip", strip)).try_find("effects-fold").map(|fold| fold.bounds())
+        })
+    };
+    assert_eq!(fold(0, cx), None);
+    let fader = |strip: usize, cx: &mut TestAppContext| {
+        rig.act(cx, |window, _| window.within(("bus-strip", strip)).find("fader").bounds())
+    };
+    give(&rig, &[&[EffectType::Eq; 3], &[EffectType::Eq], &[]], cx);
+    let (first, second) = (fold(0, cx).unwrap(), fold(1, cx).unwrap());
+    assert_eq!(first.top(), second.top());
+    assert_eq!(fold(2, cx), None);
+    assert_eq!(fader(0, cx).size, fader(2, cx).size);
+    let before = fader(0, cx).size.height;
+    rig.act(cx, |window, cx| window.within(("bus-strip", 1usize)).click("effects-fold", cx));
+    assert!(!rig.store.read_with(cx, |store, _| store.layout.bus_effects));
+    assert!(listed(&rig, 0, cx).is_empty());
+    assert_eq!(fader(0, cx).size.height - before, px(3.0 * effects::ROW));
+}
+
+/// However many effects there are, everything stays inside the strip and the fader is high enough to be used.
+#[gpui_kit::test]
+fn the_fader_keeps_its_height_beside_many_effects(cx: &mut TestAppContext) {
+    let rig = rig(&["main", "side"], true, cx);
+    give(&rig, &[&[EffectType::Limiter; 8]], cx);
+    for height in [190.0, 290.0, 330.0, 400.0, 500.0, 900.0] {
+        cx.simulate_window_resize(rig.window.into(), size(px(900.0), px(height)));
+        rig.act(cx, |_, _| {});
+        rig.act(cx, |window, _| {
+            let strip = window.find(("bus-strip", 0usize)).bounds();
+            let parts = window.within(("bus-strip", 0usize));
+            let list = parts.find("bus-effects").bounds();
+            let fold = parts.find("effects-fold").bounds();
+            let fader = parts.find("fader").bounds();
+            assert!(fader.size.height > px(80.0), "{height}: {fader:?}");
+            assert!(list.size.height >= px(2.0 * effects::ROW), "{height}: {list:?}");
+            for part in [list, fold, fader, parts.find("mute").bounds()] {
+                assert!(part.top() >= strip.top() && part.bottom() <= strip.bottom(), "{height}: {part:?}");
+                assert!(part.left() >= strip.left() && part.right() <= strip.right(), "{height}: {part:?}");
+            }
+            assert!(window.find(("bus-strip", 1usize)).bounds().left() == strip.right());
+        });
+    }
+}
+
+#[test]
+fn a_row_tells_what_is_heard() {
+    let mut effect = Effect::new(EffectKind::new(EffectType::Reverb, true));
+    let state = |off, share, differs| EffectState { id: effect.id, off, share, differs, values: Vec::new() };
+    let look = |effect: &Effect, now: Option<EffectState>| effects::Look::of("Hall", effect, now.as_ref());
+    let rests = look(&effect, None);
+    assert_eq!((rests.on, rests.share, rests.differs), (true, None, false));
+    assert_eq!(rests.tip, format!("Hall: {}", t!("effects.is_on")));
+    let switched = look(&effect, Some(state(true, 0.0, true)));
+    assert!(!switched.on && switched.differs);
+    assert!(switched.tip.contains(&t!("mixer.effect_differs", saved = t!("effects.is_on"))));
+    let blending = look(&effect, Some(state(false, 0.4, true)));
+    assert_eq!((blending.on, blending.share), (true, Some(40)));
+    assert!(blending.tip.contains(&t!("mixer.effect_moved")));
+    let saved = state(true, 0.0, false);
+    effect.off = true;
+    assert!(!look(&effect, Some(saved)).differs && !look(&effect, None).on);
 }
