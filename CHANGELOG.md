@@ -19,7 +19,7 @@ different in the app, not how the code changed). The Release workflow turns
   echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is a curve
   whose points are pulled. Chains can be copied from cue to cue, and several cues with the same effects are edited
   together. "FX" marks such cues in the cue list and on the soundboard, struck through while all their effects are off.
-- Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: grey what goes in, blue what
+- Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: grey what goes in, amber what
   comes out, each switched on or off for this computer. Compressor and limiter have their curve, on which the threshold
   or ceiling is pulled and a dot rides at the level now, the levels in and out with the reduction between them, and the
   last five seconds. A delay draws its echoes on the left and right, a reverb how the room fades, both beside the level

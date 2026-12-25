@@ -5,7 +5,7 @@
 //! point stays on the line of 0 dB.
 //!
 //! Behind it, on the same frequencies but a scale of its own ([`SPECTRUM_DB`], the faint numbers at the right), lies
-//! the spectrum of what plays: grey what goes in, in the curve's colour what comes out ([`EqShown::spectrum`]).
+//! the spectrum of what plays: a grey area what goes in, an amber line what comes out ([`EqShown::spectrum`]).
 //!
 //! A band's shape and exact numbers are the business of whoever draws the plot ([`EqHooks`]).
 
@@ -41,6 +41,9 @@ const NARROW: Pixels = px(260.0);
 const TOP_DB: f64 = 21.0;
 /// The top and the bottom of the spectrum's scale, in dB.
 const SPECTRUM_DB: (f32, f32) = (0.0, -90.0);
+/// The colours of the spectra before and after the equalizer, neither of them the curve's.
+pub const BEFORE: u32 = color::DIM;
+pub const AFTER: u32 = color::FADE;
 const LOWEST: f64 = 20.0;
 const HIGHEST: f64 = 20_000.0;
 /// The sample rate the curve is drawn for; others differ only next to the upper end.
@@ -522,7 +525,8 @@ impl EqPlot {
     }
 }
 
-/// The spectra asked for: what goes in as a grey area, what comes out as a line over a light one.
+/// The spectra asked for: what goes in as a grey area, what comes out as a line in a colour of its own over a light
+/// one, both under the curve.
 fn paint_spectrum(
     bounds: Bounds<Pixels>,
     heard: &Spectrum,
@@ -539,12 +543,12 @@ fn paint_spectrum(
         dots.collect()
     };
     if choice.before {
-        paint_area(&line(&heard.before), bounds.bottom(), alpha(color::DIM, 0.30), window);
+        paint_area(&line(&heard.before), bounds.bottom(), alpha(BEFORE, 0.38), window);
     }
     if choice.after {
-        let (dots, colour) = (line(&heard.after), if off { color::DIM } else { color::PRIMARY });
-        paint_area(&dots, bounds.bottom(), alpha(colour, 0.08), window);
-        paint_line(&dots, 1.0, alpha(colour, 0.65), window);
+        let (dots, colour) = (line(&heard.after), if off { color::DIM } else { AFTER });
+        paint_area(&dots, bounds.bottom(), alpha(colour, 0.10), window);
+        paint_line(&dots, 1.0, alpha(colour, 0.90), window);
     }
 }
 

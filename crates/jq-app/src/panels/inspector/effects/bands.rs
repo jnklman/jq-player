@@ -16,7 +16,7 @@ use super::super::rows::FieldRow;
 use super::{ChainView, as_playing};
 use crate::assets::Icon;
 use crate::effects::chain::new_band;
-use crate::effects::eq_plot::{EqHooks, EqPlot, EqShown, band_text};
+use crate::effects::eq_plot::{AFTER, BEFORE, EqHooks, EqPlot, EqShown, band_text};
 use crate::effects::values::shape_label;
 use crate::i18n::t;
 use crate::layout::Layout;
@@ -133,20 +133,8 @@ impl ChainView {
     fn spectrum_choice(&self, cx: &mut Context<Self>) -> AnyElement {
         let choice = self.store.read(cx).layout.spectrum;
         let switches = [
-            (
-                "spectrum-before",
-                t!("effects.before"),
-                t!("effects.spectrum_before"),
-                color::DIM,
-                choice.before,
-            ),
-            (
-                "spectrum-after",
-                t!("effects.after"),
-                t!("effects.spectrum_after"),
-                color::PRIMARY,
-                choice.after,
-            ),
+            ("spectrum-before", t!("effects.before"), t!("effects.spectrum_before"), BEFORE, choice.before),
+            ("spectrum-after", t!("effects.after"), t!("effects.spectrum_after"), AFTER, choice.after),
         ];
         let switches = switches.into_iter().enumerate().map(|(i, (id, text, name, colour, on))| {
             let store = self.store.clone();
