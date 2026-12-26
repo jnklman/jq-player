@@ -1,4 +1,4 @@
-//! The levels at a compressor or limiter and what it takes away, now and in the last seconds.
+//! The levels at a compressor, limiter or gate and what it takes away, now and in the last seconds.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ const MOMENT: Duration = Duration::from_micros(33_333);
 /// The loudest of a thirtieth of a second.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Moment {
-    /// What the effect went by (of a compressor what its detector heard, else what went in), the louder side, in dBFS;
+    /// What the effect went by (of a compressor or gate what its detector heard, else what went in), the louder side, in dBFS;
     /// from [`SILENT_DB`] on.
     pub level_db: f32,
     /// The most that was taken away, in dB.

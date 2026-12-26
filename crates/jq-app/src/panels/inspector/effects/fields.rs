@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, TestSupportExt, Window, div, rgb};
-use jq_show::EffectValue;
+use jq_show::{EffectType, EffectValue};
 
 use super::super::edit::Shared;
 use crate::effects::values::{ValueField, value_text};
@@ -23,6 +23,8 @@ pub(in super::super) struct ValueControl {
     /// The accessible name.
     pub name: String,
     pub value: EffectValue,
+    /// Of the effect.
+    pub kind: EffectType,
     pub now: Shared<f64>,
     /// What a double click puts it back to.
     pub reset: f64,
@@ -37,7 +39,7 @@ impl ValueControl {
     }
 
     fn slider(self, write: WriteValue, window: &mut Window, cx: &mut App) -> AnyElement {
-        let field = ValueField::of(self.value);
+        let field = ValueField::within(self.value, self.kind);
         let now = self.now.shown().unwrap_or(self.reset);
         let (name, reset) = (SharedString::from(self.name), self.reset);
         // Made anew where a double click goes elsewhere (a band of another shape).
@@ -84,7 +86,7 @@ impl ValueControl {
     }
 
     fn number(self, write: WriteValue, window: &mut Window, cx: &mut App) -> AnyElement {
-        let field = ValueField::of(self.value);
+        let field = ValueField::within(self.value, self.kind);
         let mixed = self.now.is_mixed();
         let spec = NumberSpec { optional: mixed, ..field.number() };
         let placeholder = if mixed { t!("field.mixed").into() } else { SharedString::default() };

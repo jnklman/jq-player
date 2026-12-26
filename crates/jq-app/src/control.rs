@@ -62,6 +62,7 @@ pub fn effect_label(kind: EffectType) -> String {
         EffectType::Delay => t!("fx.delay"),
         EffectType::Reverb => t!("fx.reverb"),
         EffectType::Compressor => t!("fx.compressor"),
+        EffectType::Gate => t!("fx.gate"),
         EffectType::Limiter => t!("fx.limiter"),
         EffectType::Lofi => t!("fx.lofi"),
     }

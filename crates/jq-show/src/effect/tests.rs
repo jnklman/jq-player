@@ -77,8 +77,9 @@ fn every_value_has_a_range_its_default_is_in() {
     for kind in EffectType::ALL {
         let mut own = EffectKind::new(kind, false);
         for (value, number) in own.values() {
-            assert!(value.is_of(kind) && value.range().contains(&number), "{kind:?} {value:?}");
-            let (min, max) = value.range().into_inner();
+            assert!(value.is_of(kind) && value.range_in(kind).contains(&number), "{kind:?} {value:?}");
+            let (min, max) = value.range_in(kind).into_inner();
+            assert!(value.range().contains(&min) && value.range().contains(&max));
             for (to, set) in [(max + 1.0, max), (min - 1.0, min), (f64::NAN, min)] {
                 assert!(own.set_value(value, to));
                 assert_eq!(own.value(value), Some(set), "{kind:?} {value:?}");
@@ -95,6 +96,41 @@ fn every_value_has_a_range_its_default_is_in() {
     let mut eq = EffectKind::new(EffectType::Eq, false);
     assert!(!eq.set_value(EffectValue::BandFreq { band: 5 }, 100.0) && eq.value(EffectValue::Time).is_none());
     assert!(!EffectValue::BandQ { band: 9 }.is_of(EffectType::Eq));
+}
+
+/// Silence is no number JSON has: it is the lowest one of the range.
+#[test]
+fn a_gate_down_to_silence_reads_back() {
+    let mut gate = EffectKind::new(EffectType::Gate, false);
+    assert!(gate.set_value(EffectValue::Range, f64::NEG_INFINITY));
+    let range = gate.value(EffectValue::Range).unwrap();
+    assert!(range.is_finite() && EffectValue::Range.is_silent_at(range));
+    assert!(!EffectValue::Range.is_silent_at(range + 1.0) && !EffectValue::Threshold.is_silent_at(-60.0));
+    let file = serde_json::to_value(Effect::new(gate.clone())).unwrap();
+    assert_eq!((&file["kind"], &file["range_db"]), (&json!("gate"), &json!(-80.0)));
+    assert_eq!(serde_json::from_value::<Effect>(file).unwrap().kind, gate);
+}
+
+#[test]
+fn between_its_thresholds_a_gate_stays_as_it_is() {
+    let gate = Gate { threshold_db: -40.0, range_db: -20.0, ..Gate::default() };
+    for (input, open, closed) in
+        [(-30.0, 0.0, 0.0), (-40.0, 0.0, 0.0), (-42.0, 0.0, 20.0), (-44.5, 20.0, 20.0)]
+    {
+        assert_eq!(
+            (gate.reduction_db(input, true), gate.reduction_db(input, false)),
+            (open, closed),
+            "{input}"
+        );
+        assert!((gate.output_db(input, false) - (input - closed)).abs() < 1e-9);
+    }
+    let silent = Gate { range_db: -80.0, ..gate };
+    assert_eq!(
+        (silent.reduction_db(-50.0, true), silent.output_db(-50.0, true)),
+        (f64::INFINITY, SILENCE_DB)
+    );
+    let beside = Gate { dry: 0.5, ..silent };
+    assert!((beside.output_db(-50.0, true) - (-56.02)).abs() < 0.01);
 }
 
 #[test]
@@ -630,6 +666,13 @@ fn a_side_chain_is_a_choice_and_in_the_file_only_if_there_is_one() {
         let mut any = EffectKind::new(kind, false);
         any.set_side_chain(Some("foyer".into()));
         assert_eq!(any.side_chain().is_some(), kind.has_side_chain());
+        if kind.has_side_chain() {
+            let read = serde_json::to_value(Effect::new(any.clone())).unwrap();
+            assert_eq!(serde_json::from_value::<Effect>(read).unwrap().kind, any);
+            let own = EffectKind::new(kind, false);
+            assert!(!own.has_choices_of(&any) && own.is_like(&any) && any.with_choices_of(&own) == own);
+            assert_eq!(any.nameless().side_chain(), Some(EffectKind::NO_BUS));
+        }
     }
 }
 

@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use jq_backend::displays::{Levels, Spectrum, freq_of};
 use jq_core::MeterOf;
-use jq_show::{BandShape, EffectValue, EqBand, Equalizer, MAX_BANDS};
+use jq_show::{BandShape, EffectType, EffectValue, EqBand, Equalizer, MAX_BANDS};
 
 use super::values::{ValueField, shape_label, slope_label, value_text};
 use crate::curve::editor::PLOT_CONTEXT;
@@ -93,7 +93,8 @@ fn put(band: &mut EqBand, freq: f64, gain_db: f64) {
     let field = ValueField::of(EffectValue::BandFreq { band: 1 });
     band.freq = field.saved(field.dragged(freq));
     if band.shape.has_gain() {
-        band.gain_db = EffectValue::BandGain { band: 1 }.clamp((gain_db * 10.0).round() / 10.0);
+        band.gain_db =
+            EffectValue::BandGain { band: 1 }.clamp_in(EffectType::Eq, (gain_db * 10.0).round() / 10.0);
     }
 }
 
@@ -324,10 +325,10 @@ impl EqPlot {
         if !band.has_q() {
             return true;
         }
-        let q = EffectValue::BandQ { band: 1 }.clamp(band.q * (by * WHEEL).exp2());
+        let q = EffectValue::BandQ { band: 1 }.clamp_in(EffectType::Eq, band.q * (by * WHEEL).exp2());
         // In hundredths, but by at least one.
         let q = if by > 0.0 { (q * 100.0).ceil() } else { (q * 100.0).floor() } / 100.0;
-        let q = EffectValue::BandQ { band: 1 }.clamp(q);
+        let q = EffectValue::BandQ { band: 1 }.clamp_in(EffectType::Eq, q);
         if by != 0.0 && q != band.q {
             band.q = q;
             if at != self.shown.selected {

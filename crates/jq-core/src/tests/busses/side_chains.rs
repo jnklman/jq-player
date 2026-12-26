@@ -1,4 +1,4 @@
-//! Compressors that go by a bus of the show: which one the engine is told, whatever becomes of the busses.
+//! Compressors and gates that go by a bus of the show: which one the engine is told, whatever becomes of the busses.
 
 use super::effect_cues::{about, db, effect_cue, set_chain, stands_still};
 use super::fades::{no_trouble, start, with_cue};
@@ -19,6 +19,19 @@ fn by(bus: Option<&str>) -> Effect {
         gain_db: 0.0,
         side_chain: bus.map(String::from),
         ..Compressor::default()
+    }))
+}
+
+/// A gate that is closed to silence but while the bus `bus` is heard.
+fn gate(bus: Option<&str>) -> Effect {
+    Effect::new(EffectKind::Gate(Gate {
+        threshold_db: -26.0,
+        range_db: -80.0,
+        attack: 0.001,
+        hold: 0.02,
+        release: 0.05,
+        side_chain: bus.map(String::from),
+        ..Gate::default()
     }))
 }
 
@@ -160,6 +173,84 @@ fn an_added_one_goes_by_its_bus() {
     no_trouble(&mut rig);
 }
 
+/// The music is heard only where somebody speaks.
+#[test]
+fn a_gate_opens_by_the_level_of_its_bus() {
+    for on_bus in [false, true] {
+        let mut rig = rig(on_bus, vec![gate(SPEECH)], vec![]);
+        let silent = |rig: &mut Rig| rig.render(200).iter().all(|sample| *sample == 0.0);
+        start(&mut rig, "1");
+        rig.run(20);
+        assert!(silent(&mut rig), "not a moment of it");
+        start(&mut rig, "2");
+        about(db(&mut rig, 500), 0.0);
+        control(&mut rig, Control::BusMute { bus: "speech".into(), muted: Some(true) });
+        // (A block of the engine is a quarter of a second at this rate, and it hears a bus one later.)
+        rig.run(500);
+        assert!(silent(&mut rig));
+        control(&mut rig, Control::BusMute { bus: "speech".into(), muted: Some(false) });
+        about(db(&mut rig, 500), 0.0);
+        with_cue(&mut rig, "2", Action::StopCue);
+        rig.run(500);
+        assert!(silent(&mut rig));
+        no_trouble(&mut rig);
+    }
+}
+
+/// Nobody is unheard as a setting names a bus that is not there: from the first moment, and once it is taken out.
+#[test]
+fn a_gate_without_its_bus_stays_open() {
+    for on_bus in [false, true] {
+        for bus in ["gone", EffectKind::NO_BUS] {
+            let mut rig = rig(on_bus, vec![gate(Some(bus))], vec![]);
+            start(&mut rig, "1");
+            about(db(&mut rig, 500), 0.0);
+            about(db(&mut rig, 1000), 0.0);
+        }
+        let mut rig = rig(on_bus, vec![gate(SPEECH)], vec![]);
+        start(&mut rig, "1");
+        rig.run(500);
+        let before = rig.runner.show().clone();
+        edit_show(&mut rig, |show| show.busses.retain(|bus| bus.id != "speech"));
+        about(db(&mut rig, 500), 0.0);
+        rig.runner.set_show(before);
+        rig.run(500);
+        assert!(rig.render(200).iter().all(|sample| *sample == 0.0), "closed again by a silent bus");
+        no_trouble(&mut rig);
+    }
+}
+
+/// The range glides down to silence and back, and a cue that is over with a gate that is closed is over.
+#[test]
+fn an_effect_cue_closes_a_gate_to_silence() {
+    let targets = Targets::Bus { bus: "foyer".into() };
+    let Effect { kind, .. } = gate(SPEECH);
+    let of = |range_db: f64| {
+        let mut kind = kind.clone();
+        kind.set_value(EffectValue::Range, range_db);
+        Effect::new(kind)
+    };
+    let cues = vec![
+        effect_cue("3", targets.clone(), vec![of(f64::NEG_INFINITY)], 0.4),
+        effect_cue("4", targets, vec![of(-10.0)], 0.4),
+    ];
+    let mut rig = rig(false, vec![of(-10.0)], cues);
+    start(&mut rig, "1");
+    about(db(&mut rig, 500), -10.0);
+    start(&mut rig, "3");
+    let half = db(&mut rig, 200);
+    assert!((-60.0..-20.0).contains(&half), "{half}");
+    rig.run(300);
+    assert!(rig.render(100).iter().all(|sample| *sample == 0.0));
+    start(&mut rig, "4");
+    about(db(&mut rig, 600), -10.0);
+    stands_still(&mut rig);
+    with_cue(&mut rig, "1", Action::StopCue);
+    rig.run(500);
+    assert!(rig.runner.is_quiet());
+    no_trouble(&mut rig);
+}
+
 /// After a start at a time and in another engine.
 #[test]
 fn it_is_there_after_a_load_and_a_change_of_the_device() {
@@ -175,14 +266,17 @@ fn it_is_there_after_a_load_and_a_change_of_the_device() {
     no_trouble(&mut new);
 }
 
-/// Previews go past the busses, so it hears nothing there.
+/// Previews go past the busses, so it hears nothing there: a compressor lowers nothing, a gate stays open.
 #[test]
 fn in_a_preview_it_hears_nothing() {
-    let rig = rig(false, vec![by(SPEECH), by(None)], vec![]);
+    let rig = rig(false, vec![by(SPEECH), by(None), gate(SPEECH), gate(None)], vec![]);
     let sound = rig.runner.preview_sound(rig.runner.show().cues[0].id).unwrap();
     let keys = sound.effects.iter().map(|effect| match effect.settings.kind {
-        jq_engine::EffectKind::Compressor { detector, .. } => detector.key,
+        jq_engine::EffectKind::Compressor { detector, .. } | jq_engine::EffectKind::Gate { detector, .. } => {
+            detector.key
+        }
         _ => panic!(),
     });
-    assert_eq!(keys.collect::<Vec<_>>(), [jq_engine::Key::Nothing, jq_engine::Key::Own]);
+    use jq_engine::Key::{Nothing, Own};
+    assert_eq!(keys.collect::<Vec<_>>(), [Nothing, Own, Nothing, Own]);
 }

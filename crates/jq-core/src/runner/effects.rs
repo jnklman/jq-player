@@ -537,7 +537,7 @@ fn goal(effect: &Effect, live: &LiveEffects, to: EffectTo) -> Option<(Part, f64)
         }
         EffectTo::Value { value, to, relative } => {
             let from = if relative { live.applied(effect).kind.value(value)? } else { 0.0 };
-            (Part::Value(value), value.clamp(from + to))
+            (Part::Value(value), value.clamp_in(effect.kind.of(), from + to))
         }
     })
 }

@@ -115,6 +115,11 @@ impl Budget {
 }
 
 fn settings(kind: &EffectKind, slot_of: &impl Fn(&str) -> Option<usize>) -> EffectSettings {
+    let detector = |low_cut: f64, high_cut: f64| DetectorSettings {
+        low_cut: low_cut as f32,
+        high_cut: high_cut as f32,
+        key: kind.side_chain().map_or(Key::Own, |bus| slot_of(bus).map_or(Key::Nothing, Key::Bus)),
+    };
     let (dry, wet, played) = match kind {
         EffectKind::Eq(eq) => {
             let mut bands = [None; jq_engine::MAX_BANDS];
@@ -167,14 +172,19 @@ fn settings(kind: &EffectKind, slot_of: &impl Fn(&str) -> Option<usize>) -> Effe
                 attack: compressor.attack as f32,
                 release: compressor.release as f32,
                 gain_db: compressor.gain_db as f32,
-                detector: DetectorSettings {
-                    low_cut: compressor.low_cut as f32,
-                    high_cut: compressor.high_cut as f32,
-                    key: match &compressor.side_chain {
-                        Some(bus) => slot_of(bus).map_or(Key::Nothing, Key::Bus),
-                        None => Key::Own,
-                    },
-                },
+                detector: detector(compressor.low_cut, compressor.high_cut),
+            },
+        ),
+        EffectKind::Gate(gate) => (
+            gate.dry,
+            gate.wet,
+            Played::Gate {
+                threshold_db: gate.threshold_db as f32,
+                range_db: gate.range_db as f32,
+                attack: gate.attack as f32,
+                hold: gate.hold as f32,
+                release: gate.release as f32,
+                detector: detector(gate.low_cut, gate.high_cut),
             },
         ),
         EffectKind::Lofi(lofi) => (
@@ -196,7 +206,7 @@ mod tests {
     use std::sync::Arc;
 
     use jq_engine::{AudioBuffer, EngineConfig, VoiceParams, engine};
-    use jq_show::{Compressor, Delay, EqBand, Equalizer, Limiter, Lofi, Reverb, Slope};
+    use jq_show::{Compressor, Delay, EqBand, Equalizer, Gate, Limiter, Lofi, Reverb, Slope};
 
     use super::*;
 
@@ -304,6 +314,44 @@ mod tests {
         for input in [-30.0, -9.5, -9.0, -3.0, 0.0] {
             let (drawn, played) = (limiter.output_db(input), settled_db(EffectKind::Limiter(limiter), input));
             assert!((drawn - played).abs() < 0.02, "{limiter:?} at {input}: {drawn} and {played}");
+        }
+    }
+
+    /// How loud (dB) a level comes out of the engine that stays at `input_db` after half a second at `before_db`.
+    fn settled_after_db(effect: EffectKind, before_db: f64, input_db: f64) -> f64 {
+        let level = |db: f64| 10f64.powf(db / 20.0) as f32;
+        let mut samples = vec![level(before_db); FRAMES];
+        samples.resize(FRAMES * 4, level(input_db));
+        let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));
+        let (mut controller, mut mixer) = engine(EngineConfig::new(RATE, 2));
+        let effects = previewed(&[Effect::new(effect)]);
+        controller.play(VoiceParams { effects, ..VoiceParams::new(buffer) }).unwrap();
+        let mut out = vec![0.0; FRAMES * 4 - 1000];
+        out.chunks_mut(512).for_each(|part| mixer.process(part));
+        (20.0 * f64::from(*out.last().unwrap()).log10()).max(jq_show::SILENCE_DB)
+    }
+
+    /// Both ways: what was open stays so for longer than what was closed takes to open.
+    #[test]
+    fn the_curve_of_a_gate_is_what_the_engine_does() {
+        assert_eq!(Gate::HYSTERESIS_DB, f64::from(jq_engine::GATE_HYSTERESIS_DB));
+        assert!(jq_show::EffectValue::Range.is_silent_at(f64::from(-jq_engine::GATE_SILENCE_DB)));
+        let base = Gate { hold: 0.02, release: 0.1, ..Gate::default() };
+        let gates = [
+            base.clone(),
+            Gate { threshold_db: -20.0, range_db: -80.0, ..base.clone() },
+            Gate { threshold_db: -30.0, range_db: -12.0, dry: 0.3, wet: 0.7, ..base.clone() },
+            Gate { range_db: 0.0, ..base },
+        ];
+        for own in gates {
+            for around in [-20.0, -4.5, -3.5, -0.5, 0.5, 15.0] {
+                let input = own.threshold_db + around;
+                for (open, before) in [(true, -6.0), (false, -100.0)] {
+                    let drawn = own.output_db(input, open);
+                    let played = settled_after_db(EffectKind::Gate(own.clone()), before, input);
+                    assert!((drawn - played).abs() < 0.02, "{own:?} at {input}: {drawn} and {played}");
+                }
+            }
         }
     }
 

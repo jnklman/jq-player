@@ -171,7 +171,7 @@ fn a_side_chain_is_followed_and_its_bus_kept() {
 
     rig.store(&[compressor(4.0, Some("main"))]);
     assert_eq!(rig.follow(), [updated(1, 0)]);
-    assert_eq!(goes_by(&rig, first).as_deref(), Some(Compressor::NO_BUS));
+    assert_eq!(goes_by(&rig, first).as_deref(), Some(EffectKind::NO_BUS));
     rig.undo();
     assert_eq!((rig.follow(), goes_by(&rig, first)), (vec![], None), "declined");
     edit(&mut rig.session, EditOp::Redo).unwrap();

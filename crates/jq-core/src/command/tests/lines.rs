@@ -114,6 +114,7 @@ const VALUES: &[&str] = &[
     "delay off",
     "reverb toggle",
     "compressor 2 on",
+    "gate on",
     "limiter on",
     "lofi on",
     "input \"Mic 1\"",

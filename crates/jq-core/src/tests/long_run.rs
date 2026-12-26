@@ -56,10 +56,11 @@ impl Dice {
                 return;
             }
             // From what was thrown before, so that all else comes as it would without.
-            EffectKind::Compressor(own) => {
+            kind @ (EffectKind::Compressor(_) | EffectKind::Gate(_)) => {
+                let threshold = kind.value(EffectValue::Threshold).unwrap_or_default();
                 let sides = [None, Some("main"), Some("a"), Some("b"), Some("c"), Some("gone"), Some("")];
-                if let Some(bus) = sides.get((own.threshold_db.abs() * 100.0) as usize % 20) {
-                    own.side_chain = bus.map(String::from);
+                if let Some(bus) = sides.get((threshold.abs() * 100.0) as usize % 20) {
+                    kind.set_side_chain(bus.map(String::from));
                 }
                 return;
             }
@@ -220,6 +221,9 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
                 EffectValue::HighCut,
                 EffectValue::Gain,
                 EffectValue::Knee,
+                EffectValue::Threshold,
+                EffectValue::Range,
+                EffectValue::Hold,
                 EffectValue::Drive,
                 EffectValue::Noise,
                 EffectValue::Crackle,

@@ -215,6 +215,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (first(EffectType::Delay), "delay", Kind::Switch),
         (first(EffectType::Reverb), "reverb", Kind::Switch),
         (first(EffectType::Compressor), "compressor", Kind::Switch),
+        (first(EffectType::Gate), "gate", Kind::Switch),
         (first(EffectType::Limiter), "limiter", Kind::Switch),
         (first(EffectType::Lofi), "lofi", Kind::Switch),
         (F::Input, "input", Kind::Name),
@@ -360,10 +361,18 @@ impl Field {
         matches!(self, Self::Flag | Self::FlagNote)
     }
 
+    /// Whether `-inf` stands for silence.
+    pub(super) fn ends_in_silence(self) -> bool {
+        matches!(
+            self,
+            Self::Volume | Self::Bus | Self::Effect(_, EffectPart::Value(jq_show::EffectValue::Range))
+        )
+    }
+
     /// The numbers it can be, as they are typed, where they end somewhere.
     pub fn range(self) -> Option<(f64, f64)> {
         match self {
-            Self::Effect(_, EffectPart::Value(value)) => Some(effects::typed_range(value)),
+            Self::Effect(effect, EffectPart::Value(value)) => Some(effects::typed_range(value, effect.kind)),
             Self::Pan => Some((-100.0, 100.0)),
             Self::Rate => Some((RATE_MIN, RATE_MAX)),
             Self::Transpose => Some((-TRANSPOSE_MAX, TRANSPOSE_MAX)),
@@ -393,13 +402,15 @@ impl Kind {
             EffectPart::SideChain => Self::Name,
             EffectPart::Slope(_) => Self::Words(&["6", "12", "18", "24", "36", "48"]),
             EffectPart::Value(value) => match value {
-                V::BandGain { .. } | V::Threshold | V::Knee | V::Gain | V::Ceiling => Self::Decibels,
+                V::BandGain { .. } | V::Threshold | V::Range | V::Knee | V::Gain | V::Ceiling => {
+                    Self::Decibels
+                }
                 V::BandFreq { .. } | V::LowCut | V::HighCut => Self::Frequency,
                 V::BandQ { .. } | V::Ratio => Self::Factor,
                 V::Feedback | V::Size | V::Damping | V::Drive | V::Noise | V::Crackle | V::Dry | V::Wet => {
                     Self::Percent
                 }
-                V::Time | V::Decay | V::PreDelay | V::Attack | V::Release => Self::Time,
+                V::Time | V::Decay | V::PreDelay | V::Attack | V::Hold | V::Release => Self::Time,
             },
         }
     }
@@ -435,6 +446,7 @@ impl Verb {
             first(EffectType::Delay),
             first(EffectType::Reverb),
             first(EffectType::Compressor),
+            first(EffectType::Gate),
             first(EffectType::Limiter),
             first(EffectType::Lofi),
         ];

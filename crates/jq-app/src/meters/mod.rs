@@ -131,6 +131,8 @@ pub struct Reading {
     pub clipped: bool,
     /// Of a key: the cue lowers the others now.
     pub down: bool,
+    /// Of a reduction ([`MeterOf::is_reduction`]): what is taken away, in dB, also where that is more than the meter shows.
+    pub taken_db: f32,
 }
 
 /// All meters; one at rest without a clip mark is not in it.
@@ -176,6 +178,10 @@ impl LevelMeters {
             }
             changed |= clips && !reading.clipped || down != reading.down;
             reading.down = down;
+            if reduces {
+                changed |= reading.taken_db != left;
+                reading.taken_db = left;
+            }
             reading.clipped |= clips;
         }
         self.settle(changed, now, cx);

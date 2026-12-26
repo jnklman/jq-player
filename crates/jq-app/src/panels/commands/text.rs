@@ -367,7 +367,7 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Type, "reset") => t!("control.reset"),
         (F::Type, "stopwatch") => t!("control.stopwatch"),
         (F::Type, "effects") => t!("control.effect"),
-        (F::Volume | F::Bus, "-inf") | (F::Parts, "silence") => t!("command.choice.silence"),
+        (F::Volume | F::Bus | F::Effect(..), "-inf") | (F::Parts, "silence") => t!("command.choice.silence"),
         (F::Parts, "x") => t!("command.choice.times"),
         // Of an item, or of a volume cue.
         (F::Volume, "none") => t!("command.choice.no_level"),
@@ -499,6 +499,10 @@ fn reached(field: Field, from: f64, to: &Given, limits: LevelLimits) -> Option<f
     let to = match to {
         Given::Number(to) => *to,
         Given::Step(step) if field == Field::Volume => from.max(limits.min_db) + step,
+        // (From silence, which is the lowest a range can be.)
+        Given::Step(step) if matches!(field, Field::Effect(..)) => {
+            field.range().map_or(from, |(min, _)| from.max(min)) + step
+        }
         Given::Step(step) => from + step,
         _ => return None,
     };

@@ -1,6 +1,6 @@
 //! What the displays of the effects show while something plays ([`EffectDisplays`]): the spectrum at an equalizer, the
-//! levels and their history at a compressor or limiter, the levels at a Lo-fi, the level a delay or reverb gives out. One for the program, fed
-//! past the store as [`super::LevelMeters`] are; each display observes it and is drawn again only when what it shows
+//! levels and their history at a compressor, limiter or gate, the levels at a Lo-fi, the level a delay or reverb gives
+//! out. One for the program, fed past the store as [`super::LevelMeters`] are; each display observes it and is drawn again only when what it shows
 //! has changed.
 //!
 //! Only effects that are looked at are listened to: whoever draws displays says of which effects
@@ -26,12 +26,12 @@ use crate::store::Store;
 pub struct EffectReading {
     /// Of an equalizer.
     pub spectrum: Option<Arc<Spectrum>>,
-    /// Of a compressor or limiter.
+    /// Of a compressor, limiter or gate.
     pub dynamics: Option<Arc<Dynamics>>,
-    /// Left and right as they go in (of a compressor, limiter or Lo-fi) and as they come out.
+    /// Left and right as they go in (of a compressor, limiter, gate or Lo-fi) and as they come out.
     pub input: [Side; 2],
     pub output: [Side; 2],
-    /// What a compressor or limiter goes by.
+    /// What a compressor, limiter or gate goes by.
     pub heard: [Side; 2],
 }
 

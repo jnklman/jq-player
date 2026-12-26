@@ -80,14 +80,15 @@ pub enum EffectType {
     Delay,
     Reverb,
     Compressor,
+    Gate,
     Limiter,
     Lofi,
 }
 
 impl EffectType {
     /// All of them, in the order they are offered.
-    pub const ALL: [Self; 6] =
-        [Self::Eq, Self::Delay, Self::Reverb, Self::Compressor, Self::Limiter, Self::Lofi];
+    pub const ALL: [Self; 7] =
+        [Self::Eq, Self::Delay, Self::Reverb, Self::Compressor, Self::Gate, Self::Limiter, Self::Lofi];
 
     /// As it is called in the file, in commands and in the keys of texts.
     pub fn name(self) -> &'static str {
@@ -96,6 +97,7 @@ impl EffectType {
             Self::Delay => "delay",
             Self::Reverb => "reverb",
             Self::Compressor => "compressor",
+            Self::Gate => "gate",
             Self::Limiter => "limiter",
             Self::Lofi => "lofi",
         }
@@ -103,7 +105,7 @@ impl EffectType {
 
     /// It can go by the level of a bus ([`EffectKind::side_chain`]).
     pub fn has_side_chain(self) -> bool {
-        self == Self::Compressor
+        matches!(self, Self::Compressor | Self::Gate)
     }
 }
 
@@ -116,6 +118,7 @@ pub enum EffectKind {
     Delay(Delay),
     Reverb(Reverb),
     Compressor(Compressor),
+    Gate(Gate),
     Limiter(Limiter),
     Lofi(Lofi),
 }
@@ -346,19 +349,13 @@ pub struct Compressor {
     /// Likewise above this; off at the highest it can be.
     pub high_cut: f64,
     /// Whose level it goes by: the bus with this id as it leaves, behind its effects, fader and mute; `None` for the
-    /// signal it lowers. A bus the show does not have, as [`Compressor::NO_BUS`], is silent, so it lowers nothing.
+    /// signal it lowers. A bus the show does not have, as [`EffectKind::NO_BUS`], is silent, so it lowers nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side_chain: Option<String>,
     /// Level of the signal itself beside the effect, 0 to 1.
     pub dry: f64,
     /// Level of the effect, 0 to 1.
     pub wet: f64,
-}
-
-impl Compressor {
-    /// In [`Compressor::side_chain`]: a bus that is still to be chosen. A library names no other, as busses are the
-    /// show's.
-    pub const NO_BUS: &str = "";
 }
 
 impl Default for Compressor {
@@ -370,6 +367,65 @@ impl Default for Compressor {
             attack: 0.01,
             release: 0.2,
             gain_db: 4.0,
+            low_cut: 20.0,
+            high_cut: 20_000.0,
+            side_chain: None,
+            dry: 0.0,
+            wet: 1.0,
+        }
+    }
+}
+
+/// Lets through what is loud enough and keeps back the rest, as the noise of a microphone nobody speaks into. It opens as
+/// soon as its threshold is reached and closes once the level has been [`Gate::HYSTERESIS_DB`] below for as long as it
+/// holds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gate {
+    /// It opens from this level on, dBFS.
+    pub threshold_db: f64,
+    /// How far it lowers what it keeps back, dB; at the lowest it can be to silence ([`EffectValue::is_silent_at`]).
+    pub range_db: f64,
+    /// Seconds in which it opens.
+    pub attack: f64,
+    /// Seconds it stays open after what opened it.
+    pub hold: f64,
+    /// Seconds in which it closes.
+    pub release: f64,
+    /// As [`Compressor::low_cut`].
+    pub low_cut: f64,
+    /// As [`Compressor::high_cut`].
+    pub high_cut: f64,
+    /// As [`Compressor::side_chain`]; by a bus the show does not have it stays open, so that nobody is unheard for a
+    /// setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_chain: Option<String>,
+    /// Level of the signal itself beside the effect, 0 to 1.
+    pub dry: f64,
+    /// Level of the effect, 0 to 1.
+    pub wet: f64,
+}
+
+impl Gate {
+    /// So far below its threshold the level still keeps it open, dB, or it would chatter with one that is right there.
+    /// The engine's is the same (checked in `jq-core`).
+    pub const HYSTERESIS_DB: f64 = 4.0;
+
+    /// Below this level it closes, dBFS.
+    pub fn closing_db(&self) -> f64 {
+        self.threshold_db - Self::HYSTERESIS_DB
+    }
+}
+
+impl Default for Gate {
+    /// For somebody who speaks into a microphone.
+    fn default() -> Self {
+        Self {
+            threshold_db: -45.0,
+            range_db: -30.0,
+            attack: 0.002,
+            hold: 0.15,
+            release: 0.25,
             low_cut: 20.0,
             high_cut: 20_000.0,
             side_chain: None,
@@ -449,7 +505,11 @@ pub enum EffectValue {
     Ratio,
     #[serde(rename = "knee_db")]
     Knee,
+    /// How far a gate lowers.
+    #[serde(rename = "range_db")]
+    Range,
     Attack,
+    Hold,
     Release,
     #[serde(rename = "gain_db")]
     Gain,
@@ -463,7 +523,7 @@ pub enum EffectValue {
 }
 
 impl EffectValue {
-    /// What it can be, in the unit of the setting.
+    /// What it can be in any kind of effect, in the unit of the setting.
     pub fn range(self) -> RangeInclusive<f64> {
         match self {
             Self::BandFreq { .. } => 20.0..=20_000.0,
@@ -480,7 +540,9 @@ impl EffectValue {
             Self::Threshold => -60.0..=0.0,
             Self::Ratio => 1.0..=20.0,
             Self::Knee => 0.0..=24.0,
+            Self::Range => -80.0..=0.0,
             Self::Attack => 0.0001..=0.2,
+            Self::Hold => 0.01..=2.0,
             Self::Release => 0.01..=2.0,
             Self::Gain => 0.0..=24.0,
             Self::Ceiling => -24.0..=0.0,
@@ -488,9 +550,17 @@ impl EffectValue {
         }
     }
 
-    /// `value` brought into its range; NaN as the lowest.
-    pub fn clamp(self, value: f64) -> f64 {
-        let (min, max) = self.range().into_inner();
+    /// What it can be in an effect of `kind`: a gate opens no faster than without a click.
+    pub fn range_in(self, kind: EffectType) -> RangeInclusive<f64> {
+        match (self, kind) {
+            (Self::Attack, EffectType::Gate) => 0.0005..=0.2,
+            _ => self.range(),
+        }
+    }
+
+    /// `value` brought into its range in `kind`; NaN as the lowest.
+    pub fn clamp_in(self, kind: EffectType, value: f64) -> f64 {
+        let (min, max) = self.range_in(kind).into_inner();
         if value.is_nan() { min } else { value.clamp(min, max) }
     }
 
@@ -507,6 +577,11 @@ impl EffectValue {
             Self::HighCut => value >= *self.range().end(),
             _ => false,
         }
+    }
+
+    /// Whether `value` stands for −∞ dB, which is no number of a file: a gate's range at its lowest.
+    pub fn is_silent_at(self, value: f64) -> bool {
+        self == Self::Range && value <= *self.range().start()
     }
 
     /// The band it is of, from 1.
@@ -542,6 +617,18 @@ impl EffectValue {
                         | Self::HighCut
                 )
             }
+            EffectType::Gate => {
+                matches!(
+                    self,
+                    Self::Threshold
+                        | Self::Range
+                        | Self::Attack
+                        | Self::Hold
+                        | Self::Release
+                        | Self::LowCut
+                        | Self::HighCut
+                )
+            }
             EffectType::Limiter => matches!(self, Self::Ceiling | Self::Release),
             EffectType::Lofi => matches!(self, Self::Drive | Self::Noise | Self::Crackle),
         }
@@ -549,6 +636,10 @@ impl EffectValue {
 }
 
 impl EffectKind {
+    /// In [`EffectKind::side_chain`]: a bus that is still to be chosen. A library names no other, as busses are the
+    /// show's.
+    pub const NO_BUS: &str = "";
+
     /// One of `kind` as it is added to a cue or, `on_bus`, to a bus: there of a reverb and a delay only the effect is
     /// heard, as the cues go to another bus without it.
     pub fn new(kind: EffectType, on_bus: bool) -> Self {
@@ -559,6 +650,7 @@ impl EffectKind {
             EffectType::Reverb if on_bus => Self::Reverb(Reverb { dry: 0.0, wet: 1.0, ..Reverb::default() }),
             EffectType::Reverb => Self::Reverb(Reverb::default()),
             EffectType::Compressor => Self::Compressor(Compressor::default()),
+            EffectType::Gate => Self::Gate(Gate::default()),
             EffectType::Limiter => Self::Limiter(Limiter::default()),
             EffectType::Lofi => Self::Lofi(Lofi::default()),
         }
@@ -570,6 +662,7 @@ impl EffectKind {
             Self::Delay(_) => EffectType::Delay,
             Self::Reverb(_) => EffectType::Reverb,
             Self::Compressor(_) => EffectType::Compressor,
+            Self::Gate(_) => EffectType::Gate,
             Self::Limiter(_) => EffectType::Limiter,
             Self::Lofi(_) => EffectType::Lofi,
         }
@@ -632,6 +725,19 @@ impl EffectKind {
                 &mut compressor.dry,
                 &mut compressor.wet,
             ),
+            Self::Gate(gate) => (
+                vec![
+                    (V::Threshold, &mut gate.threshold_db),
+                    (V::Range, &mut gate.range_db),
+                    (V::Attack, &mut gate.attack),
+                    (V::Hold, &mut gate.hold),
+                    (V::Release, &mut gate.release),
+                    (V::LowCut, &mut gate.low_cut),
+                    (V::HighCut, &mut gate.high_cut),
+                ],
+                &mut gate.dry,
+                &mut gate.wet,
+            ),
             Self::Lofi(lofi) => (
                 vec![
                     (V::Drive, &mut lofi.drive),
@@ -656,8 +762,9 @@ impl EffectKind {
 
     /// Sets `value` to `to`, brought into its range; whether it has such a value.
     pub fn set_value(&mut self, value: EffectValue, to: f64) -> bool {
+        let kind = self.of();
         let own = self.values_mut().into_iter().find(|(own, _)| *own == value);
-        own.map(|(_, number)| *number = value.clamp(to)).is_some()
+        own.map(|(_, number)| *number = value.clamp_in(kind, to)).is_some()
     }
 
     /// Whether what is chosen in both, beside the numbers, is the same: the bands with their shapes, slopes and switches,
@@ -671,8 +778,7 @@ impl EffectKind {
                 own.bands.len() == other.bands.len() && own.bands.iter().zip(&other.bands).all(same)
             }
             (Self::Delay(own), Self::Delay(other)) => own.ping_pong == other.ping_pong,
-            (Self::Compressor(own), Self::Compressor(other)) => own.side_chain == other.side_chain,
-            _ => self.of() == other.of(),
+            _ => self.of() == other.of() && self.side_chain() == other.side_chain(),
         }
     }
 
@@ -688,13 +794,19 @@ impl EffectKind {
 
     /// The bus (its id) whose level it goes by; `None` if that is its own signal ([`Compressor::side_chain`]).
     pub fn side_chain(&self) -> Option<&str> {
-        if let Self::Compressor(compressor) = self { compressor.side_chain.as_deref() } else { None }
+        match self {
+            Self::Compressor(compressor) => compressor.side_chain.as_deref(),
+            Self::Gate(gate) => gate.side_chain.as_deref(),
+            _ => None,
+        }
     }
 
     /// Lets it go by the bus `bus` or, with `None`, by its own signal; without effect on a kind that has no choice.
     pub fn set_side_chain(&mut self, bus: Option<String>) {
-        if let Self::Compressor(compressor) = self {
-            compressor.side_chain = bus;
+        match self {
+            Self::Compressor(compressor) => compressor.side_chain = bus,
+            Self::Gate(gate) => gate.side_chain = bus,
+            _ => {}
         }
     }
 
@@ -702,19 +814,16 @@ impl EffectKind {
     #[must_use]
     pub fn nameless(mut self) -> Self {
         if self.side_chain().is_some() {
-            self.set_side_chain(Some(Compressor::NO_BUS.into()));
+            self.set_side_chain(Some(Self::NO_BUS.into()));
         }
         self
     }
 
     /// Whether all but the side-chain is the same.
     pub(crate) fn is_like(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Compressor(own), Self::Compressor(other)) => {
-                *own == Compressor { side_chain: own.side_chain.clone(), ..other.clone() }
-            }
-            _ => self == other,
-        }
+        let mut other = other.clone();
+        other.set_side_chain(self.side_chain().map(str::to_owned));
+        *self == other
     }
 
     /// Brings it into what can be set: every number in its range, no band too many.
@@ -722,8 +831,9 @@ impl EffectKind {
         if let Self::Eq(eq) = self {
             eq.bands.truncate(MAX_BANDS);
         }
+        let kind = self.of();
         for (value, number) in self.values_mut() {
-            *number = value.clamp(*number);
+            *number = value.clamp_in(kind, *number);
         }
     }
 }
@@ -755,7 +865,7 @@ pub fn keep_effect_ids(new: &mut [Effect], old: &[Effect]) {
 /// Lets those effects of `new` that go by a bus without a name go by that of their counterparts in the chain `old`, whose
 /// place it takes and whose ids it has ([`keep_effect_ids`]).
 pub fn keep_side_chains(new: &mut [Effect], old: &[Effect]) {
-    for effect in new.iter_mut().filter(|effect| effect.kind.side_chain() == Some(Compressor::NO_BUS)) {
+    for effect in new.iter_mut().filter(|effect| effect.kind.side_chain() == Some(EffectKind::NO_BUS)) {
         let before = old.iter().find(|before| before.id == effect.id);
         if let Some(bus) = before.and_then(|before| before.kind.side_chain()) {
             effect.kind.set_side_chain(Some(bus.to_owned()));

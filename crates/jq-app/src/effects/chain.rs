@@ -47,6 +47,7 @@ pub fn summary(kind: &EffectKind) -> String {
         EffectKind::Delay(_) => &[EffectValue::Time, EffectValue::Wet],
         EffectKind::Reverb(_) => &[EffectValue::Decay, EffectValue::Wet],
         EffectKind::Compressor(_) => &[EffectValue::Threshold, EffectValue::Ratio],
+        EffectKind::Gate(_) => &[EffectValue::Threshold, EffectValue::Range],
         EffectKind::Limiter(_) => &[EffectValue::Ceiling],
         EffectKind::Lofi(own) => return lofi_summary(own),
     };
@@ -73,6 +74,7 @@ pub fn kind_hint(kind: EffectType) -> String {
         EffectType::Delay => t!("effects.about.delay"),
         EffectType::Reverb => t!("effects.about.reverb"),
         EffectType::Compressor => t!("effects.about.compressor"),
+        EffectType::Gate => t!("effects.about.gate"),
         EffectType::Limiter => t!("effects.about.limiter"),
         EffectType::Lofi => t!("effects.about.lofi"),
     }
@@ -108,6 +110,7 @@ pub fn boosts(chain: &[Effect]) -> bool {
     chain.iter().filter(|effect| !effect.off).any(|effect| match &effect.kind {
         EffectKind::Eq(eq) => (eq.wet > 0.0 && eq.bands.iter().any(lifts)) || doubled(eq.dry, eq.wet),
         EffectKind::Compressor(own) => (own.wet > 0.0 && own.gain_db > 0.0) || doubled(own.dry, own.wet),
+        EffectKind::Gate(own) => doubled(own.dry, own.wet),
         // (A drive lifts what is quiet, noticeably from 3 dB on.)
         EffectKind::Lofi(own) => own.output(QUIET) > QUIET * SQRT_2 || doubled(own.dry, own.wet),
         EffectKind::Delay(_) | EffectKind::Reverb(_) | EffectKind::Limiter(_) => false,

@@ -1,5 +1,5 @@
-//! What a compressor or limiter takes away, up to [`MOST_DB`]: a bar that falls from the top as on a desk, with the most
-//! of the last second as a line and the number below ([`ReductionMeter::new`]), or a slim one from the left for
+//! What a compressor, limiter or gate takes away, up to [`MOST_DB`]: a bar that falls from the top as on a desk, with the most
+//! of the last second as a line and the number, which goes on beyond that, below ([`ReductionMeter::new`]), or a slim one from the left for
 //! the foot of a row ([`ReductionMeter::slim`]). It shows each report as it came; nothing while the effect takes nothing
 //! away.
 //!
@@ -62,7 +62,7 @@ impl ReductionMeter {
 
     /// What is taken away now, in dB.
     pub fn db(&self) -> f32 {
-        self.shown.sides[0].still * MOST_DB
+        self.shown.taken_db
     }
 }
 
@@ -78,7 +78,12 @@ impl Render for ReductionMeter {
                 .test_support();
         }
         // Less than is shown is none.
-        let taken = if self.db() < 0.05 { String::new() } else { number(-f64::from(self.db()), Some(1)) };
+        let taken = match self.db() {
+            ..0.05 => String::new(),
+            // A gate down to silence.
+            jq_engine::GATE_SILENCE_DB.. => "\u{2212}∞".to_owned(),
+            db => number(-f64::from(db), Some(1)),
+        };
         let most = side.line().map(|most| {
             let line = div().absolute().left_0().right_0().top(relative(most)).mt(px(-2.0)).h(px(2.0));
             line.bg(rgb(color::FADE))
@@ -135,12 +140,15 @@ mod tests {
             move |_, cx| ReductionMeter::new(of, cx)
         });
         let meters = cx.update(shared_meters);
-        for db in [6.0, 3.0, 40.0, 0.0] {
+        for db in [6.0, 3.0, 40.0, 80.0, 0.0] {
             let meter = LevelMeter { of: of.clone(), left: db, right: db, down: false };
             meters.update(cx, |meters, cx| meters.receive(vec![meter], cx));
             cx.run_until_parked();
-            let (shown, clipped) = view.update(cx, |view, _, _| (view.db(), view.shown.clipped)).unwrap();
-            assert!((shown - db.min(MOST_DB)).abs() < 1e-3, "{db}: {shown}");
+            let (shown, bar, clipped) = view
+                .update(cx, |view, _, _| (view.db(), view.shown.sides[0].still, view.shown.clipped))
+                .unwrap();
+            assert_eq!(shown, db);
+            assert!((bar - (db / MOST_DB).min(1.0)).abs() < 1e-3, "{db}: {bar}");
             assert!(!clipped, "no level");
         }
         cx.executor().advance_clock(super::super::HOLD * 2);

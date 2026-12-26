@@ -7,7 +7,7 @@
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
-use super::{BandShape, Compressor, Delay, EffectValue, EqBand, Equalizer, Limiter, Lofi, Reverb};
+use super::{BandShape, Compressor, Delay, EffectValue, EqBand, Equalizer, Gate, Limiter, Lofi, Reverb};
 use crate::model::SILENCE_DB;
 
 /// What becomes of a frequency: how loud it is and how it is shifted, as a complex number.
@@ -111,6 +111,32 @@ impl Compressor {
     pub fn output_db(&self, input_db: f64) -> f64 {
         let evened = input_db - self.reduction_db(input_db) + self.gain_db;
         together(input_db, self.dry, evened, self.wet)
+    }
+}
+
+impl Gate {
+    /// How far it lowers a level that stays at `input_db` (dBFS), in dB; between its two thresholds that depends on
+    /// whether it is `open`.
+    pub fn reduction_db(&self, input_db: f64, open: bool) -> f64 {
+        let from = if open { self.closing_db() } else { self.threshold_db };
+        if input_db >= from {
+            0.0
+        } else if EffectValue::Range.is_silent_at(self.range_db) {
+            f64::INFINITY
+        } else {
+            -self.range_db
+        }
+    }
+
+    /// How loud a level that stays at `input_db` comes out (dBFS), with the signal itself beside it; never
+    /// below [`SILENCE_DB`].
+    pub fn output_db(&self, input_db: f64, open: bool) -> f64 {
+        self.lowered_db(input_db, self.reduction_db(input_db, open))
+    }
+
+    /// How loud `input_db` comes out while `reduction_db` is taken away, as on the way from open to closed.
+    pub fn lowered_db(&self, input_db: f64, reduction_db: f64) -> f64 {
+        together(input_db, self.dry, input_db - reduction_db, self.wet)
     }
 }
 

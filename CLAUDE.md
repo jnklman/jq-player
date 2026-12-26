@@ -237,7 +237,10 @@
   lofi <folder>` renders and measures it. The engine is optimised in development builds too, or one reverb would be over
   the budget there. `reverb_cost` measures a reverb on this machine; `cargo run --release -p jq-engine --example
   callback_cost [frames] [rate]` a callback with many chains and all changes at once: run it after changes to what a
-  callback does. Single values, and the share of on/off (`EffectPart`), move over a time of their own, as sends do:
+  callback does. The gate (`fx/gate.rs`) begins closed with its sound and open where it is blended into one, closes
+  `GATE_HYSTERESIS_DB` below its threshold, and reports no reduction while nothing goes through it, or a closed one at
+  rest would report for ever; −80 dB of range is exact silence, in the show too (`EffectValue::is_silent_at`), as JSON
+  has no infinity. Single values, and the share of on/off (`EffectPart`), move over a time of their own, as sends do:
   `fade_effects` (the whole list with what moves how), `hold_effect`, `freeze_effect` (answered by
   `Event::EffectFrozen`), `set_effect_ramp` for one part-way. A list whose goal for a value is the same leaves its move
   alone, held or not; another goal ends it.
@@ -245,13 +248,13 @@
   heard). The key is its own signal or a bus as it leaves (`fx/keys.rs`), read exactly `BLOCK_FRAMES` later, as with ducks,
   so neither the order of the busses nor the callback's length matters; only busses that are listened to are noted
   (`Keys::listen_to`). A keyed effect goes on following its key while nothing plays through it (`Unit::attend`). In the
-  show it is a choice, `side_chain`: a bus's id, `Compressor::NO_BUS` where one is still to be chosen (chains of libraries
-  name none, `EffectKind::nameless`), and it hears nothing if the bus is not there. It is no change of a preset by hand
+  show it is a choice, `side_chain`: a bus's id, `EffectKind::NO_BUS` where one is still to be chosen (chains of libraries
+  name none, `EffectKind::nameless`), and it hears nothing if the bus is not there: a compressor then lowers nothing, a gate stays open. It is no change of a preset by hand
   and is kept by what follows one (`Chain::take`). `effects::params` needs the slots of the busses: when one comes or
   goes, `Slots::take_moved` has the voices told again. Previews hear no key (`effects::previewed`).
 - **Effects in the show** (`crates/jq-show/src/effect.rs`, `effect/`): sound, live and playlist cues
-  (`CueKind::effects`) and busses have a chain of `Effect`s. Every number of one is an `EffectValue`, whose `range` is
-  the one definition of what can be set (within the engine's own limits); `mend_effects` brings a chain into it
+  (`CueKind::effects`) and busses have a chain of `Effect`s. Every number of one is an `EffectValue`, whose `range` (in a
+  kind: `range_in`) is the one definition of what can be set (within the engine's own limits); `mend_effects` brings a chain into it
   wherever one comes in from outside (file, edit, library). A new kind or value goes into `EffectType`/`EffectValue`,
   `values_mut`, `is_of` and jq-core's `effects::params`, which makes the engine's chain. An `EffectId` is unique only
   in its chain (linked cues and copies share them); a chain that takes the place of another gets its ids by

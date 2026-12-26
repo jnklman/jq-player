@@ -17,22 +17,29 @@ pub struct ValueField {
     scale: f64,
     unit: Option<&'static str>,
     step: f64,
+    /// What the value can be.
+    range: (f64, f64),
 }
 
 impl ValueField {
+    /// Within what it can be in an effect of `kind`.
+    pub fn within(value: EffectValue, kind: EffectType) -> Self {
+        Self { range: value.range_in(kind).into_inner(), ..Self::of(value) }
+    }
+
     pub fn of(value: EffectValue) -> Self {
         use EffectValue::*;
         let (scale, unit, step) = match value {
             BandFreq { .. } | LowCut | HighCut => (1.0, Some("Hz"), 1.0),
-            BandGain { .. } | Threshold | Knee | Gain | Ceiling => (1.0, Some("dB"), 0.1),
+            BandGain { .. } | Threshold | Range | Knee | Gain | Ceiling => (1.0, Some("dB"), 0.1),
             BandQ { .. } => (1.0, None, 0.01),
             Ratio => (1.0, Some(": 1"), 0.1),
-            Time | PreDelay | Release => (1000.0, Some("ms"), 1.0),
+            Time | PreDelay | Hold | Release => (1000.0, Some("ms"), 1.0),
             Attack => (1000.0, Some("ms"), 0.1),
             Decay => (1.0, Some("s"), 0.1),
             Feedback | Size | Damping | Drive | Noise | Crackle | Dry | Wet => (100.0, Some("%"), 1.0),
         };
-        Self { value, scale, unit, step }
+        Self { value, scale, unit, step, range: value.range().into_inner() }
     }
 
     pub fn unit(&self) -> Option<SharedString> {
@@ -46,18 +53,19 @@ impl ValueField {
 
     /// The value the number `shown` stands for, within its range.
     pub fn saved(&self, shown: f64) -> f64 {
-        self.value.clamp(shown / self.scale)
+        // (No number at all as the lowest.)
+        (shown / self.scale).max(self.range.0).min(self.range.1)
     }
 
     fn range(&self) -> (f64, f64) {
-        let (min, max) = self.value.range().into_inner();
+        let (min, max) = self.range;
         (self.shown(min), self.shown(max))
     }
 
     /// Whether the slider goes by even factors: what is heard so, and times, whose small values matter most.
     fn by_factors(&self) -> bool {
         use EffectValue::*;
-        self.value.by_factors() || matches!(self.value, Time | Attack | Release | Ratio)
+        self.value.by_factors() || matches!(self.value, Time | Attack | Hold | Release | Ratio)
     }
 
     /// The slider; a double click goes back to `reset` (a value).
@@ -102,15 +110,16 @@ impl ValueField {
                 format!("{} kHz", number((shown / 10.0).round() / 100.0, None))
             }
             BandFreq { .. } | LowCut | HighCut => format!("{} Hz", number(shown.round(), Some(0))),
-            BandGain { .. } | Threshold | Gain | Ceiling => db(Some(shown)),
+            Range if self.value.is_silent_at(value) => db(None),
+            BandGain { .. } | Threshold | Range | Gain | Ceiling => db(Some(shown)),
             BandQ { .. } => number(shown, Some(2)),
             Knee => format!("{} dB", number(shown, Some(1))),
             Ratio => format!("{} : 1", number(shown, Some(1))),
-            Time | PreDelay | Release | Attack if shown >= 1000.0 => {
+            Time | PreDelay | Hold | Release | Attack if shown >= 1000.0 => {
                 format!("{} s", number((shown / 10.0).round() / 100.0, None))
             }
             Attack if shown < 10.0 => format!("{} ms", number(shown, Some(1))),
-            Time | PreDelay | Release | Attack => format!("{} ms", number(shown.round(), Some(0))),
+            Time | PreDelay | Hold | Release | Attack => format!("{} ms", number(shown.round(), Some(0))),
             Decay => format!("{} s", number(shown, Some(1))),
             Feedback | Size | Damping | Drive | Noise | Crackle | Dry | Wet => {
                 format!("{} %", number(shown.round(), Some(0)))
@@ -144,7 +153,9 @@ pub fn value_label(value: EffectValue) -> String {
         Threshold => t!("effects.value.threshold"),
         Ratio => t!("effects.value.ratio"),
         Knee => t!("effects.value.knee"),
+        Range => t!("effects.value.range"),
         Attack => t!("effects.value.attack"),
+        Hold => t!("effects.value.hold"),
         Release => t!("effects.value.release"),
         Gain => t!("effects.value.make_up"),
         Ceiling => t!("effects.value.ceiling"),
@@ -205,6 +216,9 @@ mod tests {
             (EffectValue::Time, 0.375, "375 ms"),
             (EffectValue::Time, 1.25, "1.25 s"),
             (EffectValue::Attack, 0.0001, "0.1 ms"),
+            (EffectValue::Hold, 0.15, "150 ms"),
+            (EffectValue::Range, -30.0, "\u{2212}30.0 dB"),
+            (EffectValue::Range, -80.0, "\u{2212}∞ dB"),
             (EffectValue::Ratio, 4.0, "4.0 : 1"),
             (EffectValue::Knee, 6.0, "6.0 dB"),
             (EffectValue::Wet, 0.3, "30 %"),
@@ -227,12 +241,14 @@ mod tests {
     fn a_number_comes_back_as_it_was_typed() {
         for kind in EffectType::ALL {
             for (value, _) in EffectKind::new(kind, false).values() {
-                let field = ValueField::of(value);
+                let field = ValueField::within(value, kind);
                 let (min, max) = field.range();
                 for shown in [min, max, field.dragged((min + max) / 3.0)] {
                     assert!((field.shown(field.saved(shown)) - shown).abs() < 1e-4, "{value:?}: {shown}");
                 }
                 assert_eq!(field.saved(max * 2.0 + 1.0), *value.range().end(), "{value:?}");
+                assert_eq!(field.saved(min - 1000.0), *value.range_in(kind).start(), "{value:?}");
+                assert_eq!(field.saved(f64::NAN), *value.range_in(kind).start(), "{value:?}");
             }
         }
     }

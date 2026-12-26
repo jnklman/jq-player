@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use jq_i18n::Detail;
 use jq_show::{
-    BoardPage, Cell, Cue, CueId, EffectRef, OscArg, OscMessage, PositionTo, Show, StopwatchAction,
+    BoardPage, Cell, Cue, CueId, EffectRef, EffectValue, OscArg, OscMessage, PositionTo, Show,
+    StopwatchAction,
 };
 use rosc::{OscPacket, OscType};
 
@@ -689,7 +690,7 @@ fn with_value(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Control> {
 
 /// What an address does to an effect, given from the effect's kind on: `reverb 0|1 [secs]`, `reverb/toggle` and its
 /// values, `reverb/wet percent [secs]`, `eq/band/2/gain dB [secs]`, the second reverb as `reverb/2/…`. Dry, wet and feedback
-/// are in percent, times in seconds.
+/// are in percent, times in seconds; a gate's range can be `-inf`.
 fn on_effect(verb: &[&str], args: &[OscType]) -> Option<(EffectRef, EffectTo, f64)> {
     let (effect, part, how) = typed::addressed(verb)?;
     Some(match (part, how) {
@@ -699,7 +700,7 @@ fn on_effect(verb: &[&str], args: &[OscType]) -> Option<(EffectRef, EffectTo, f6
         }
         (EffectPart::Whole, ["toggle"]) if !is_release(args) => (effect, EffectTo::On(None), 0.0),
         (EffectPart::Value(value), how) => {
-            let (to, relative, fade) = value_or_step(false, how, args)?;
+            let (to, relative, fade) = value_or_step(value == EffectValue::Range, how, args)?;
             (effect, EffectTo::Value { value, to: to * part.scale(), relative }, fade)
         }
         _ => return None,
@@ -1793,6 +1794,15 @@ mod tests {
             ("reverb/ratio", vec![f(2.0)], None),
             ("reverb/wet", vec![], None),
             ("lofi/drive", vec![i(40), f(2.0)], of(Lofi, 1, value(EffectValue::Drive, 0.4, false), 2.0)),
+            ("gate/range", vec![i(-20)], of(Gate, 1, value(EffectValue::Range, -20.0, false), 0.0)),
+            (
+                "gate/2/range",
+                vec![OscType::String("-inf".into()), f(1.0)],
+                of(Gate, 2, value(EffectValue::Range, f64::NEG_INFINITY, false), 1.0),
+            ),
+            ("gate/range/+", vec![OscType::String("-inf".into())], None),
+            ("gate/threshold", vec![OscType::String("-inf".into())], None),
+            ("gate/hold", vec![f(0.5)], of(Gate, 1, value(EffectValue::Hold, 0.5, false), 0.0)),
             ("limiter/ceiling/-", vec![i(3)], of(Limiter, 1, value(EffectValue::Ceiling, -3.0, true), 0.0)),
             ("delay/ping-pong", vec![i(1)], None),
             ("compressor/side-chain", vec![OscType::String("Main".into())], None),

@@ -359,7 +359,7 @@ impl Reader<'_> {
                     return Ok(Given::Number(*pan));
                 }
                 // An item cannot be so much quieter than its playlist, nor others be ducked so far.
-                if field == Field::Volume && verb != Verb::Items && self.choice(field, "-inf") {
+                if field.ends_in_silence() && verb != Verb::Items && self.choice(field, "-inf") {
                     return Ok(Given::Number(f64::NEG_INFINITY));
                 }
                 self.in_range(field, verb, |reader| reader.with_unit(kind))

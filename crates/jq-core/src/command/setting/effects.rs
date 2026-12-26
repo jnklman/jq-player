@@ -3,7 +3,7 @@
 
 use jq_show::{
     BandShape, Chain, ChainRef, EFFECT_PRESETS, Effect, EffectCue, EffectId, EffectKind, EffectRef,
-    EffectValue, MAX_EFFECTS, Show, Slope,
+    EffectType, EffectValue, MAX_EFFECTS, Show, Slope,
 };
 
 use super::access::{amount, choice, named as one_named};
@@ -67,10 +67,10 @@ impl ChainPart {
     }
 }
 
-/// The range of `value` as it is typed.
-pub(super) fn typed_range(value: EffectValue) -> (f64, f64) {
-    let scale = typed_scale(value);
-    (value.range().start() * scale, value.range().end() * scale)
+/// The range of `value` in an effect of `kind`, as it is typed.
+pub(super) fn typed_range(value: EffectValue, kind: EffectType) -> (f64, f64) {
+    let (scale, range) = (typed_scale(value), value.range_in(kind));
+    (range.start() * scale, range.end() * scale)
 }
 
 /// How much of what is typed one of what is kept is.
@@ -78,9 +78,10 @@ fn typed_scale(value: EffectValue) -> f64 {
     (1.0 / EffectPart::Value(value).scale()).round()
 }
 
-/// A value of an effect, read or set.
-fn number(slot: &mut f64, value: EffectValue, to: Option<&Given>) -> Option<Given> {
-    amount(slot, typed_range(value), typed_scale(value), to)
+/// A value of an effect of `kind`, read or set; one that stands for silence is told as that.
+fn number(slot: &mut f64, value: EffectValue, kind: EffectType, to: Option<&Given>) -> Option<Given> {
+    let given = amount(slot, typed_range(value, kind), typed_scale(value), to)?;
+    Some(if value.is_silent_at(*slot) { Given::Number(f64::NEG_INFINITY) } else { given })
 }
 
 /// All the effects of a cue or of a bus, read or set. Those that stay the same in kind and order go on sounding.
@@ -149,7 +150,7 @@ pub(super) fn part_of(
         }
         EffectPart::Value(value) => {
             let mut now = effect.kind.value(value)?;
-            let given = number(&mut now, value, to)?;
+            let given = number(&mut now, value, effect.kind.of(), to)?;
             if to.is_some() {
                 effect.kind.set_value(value, now);
             }

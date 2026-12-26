@@ -1,10 +1,14 @@
-//! What a compressor or limiter does with the level: its curve, from what goes in (left to right) to what comes out
+//! What a compressor, limiter or gate does with the level: its curve, from what goes in (left to right) to what comes out
 //! (bottom to top), on which a dot rides at the level now; beside it how loud it goes in and comes out with what is
 //! taken away between them, from the top down; and the last seconds, the level from the bottom and what was taken away
 //! from the top. Curve, meters and history have the same scale up, that of all meters ([`share_of`]).
 //!
 //! The threshold (of a limiter the ceiling) is a line with a point, pulled to and fro (a ceiling up and down): heard at
 //! once and one step where it ends. The keyboard sets it with its slider below.
+//!
+//! A gate has two curves, as it opens at its threshold and closes at a level below: the way up, and fainter that down,
+//! with a fainter line at the level where it closes. Its dot is where it really is between them, and a lamp says whether
+//! it is open.
 //!
 //! Without somebody to listen to ([`DynamicsShown::of`]) there is only the curve.
 
@@ -20,7 +24,7 @@ use gpui_kit::{
 };
 use jq_backend::displays::{Dynamics, HISTORY};
 use jq_core::MeterOf;
-use jq_show::{EffectKind, EffectValue};
+use jq_show::{EffectKind, EffectValue, Gate};
 
 use super::values::{value_label, value_text};
 use crate::curve::plot::{paint_area, paint_line};
@@ -51,11 +55,12 @@ pub(super) fn level_at(along: f32) -> f64 {
     f64::from(FLOOR_DB + along * (TOP_DB - FLOOR_DB))
 }
 
-/// How loud a level that stays at `input_db` comes out.
+/// How loud a level that stays at `input_db` comes out; of a gate that was closed.
 fn output_db(kind: &EffectKind, input_db: f64) -> f64 {
     match kind {
         EffectKind::Compressor(compressor) => compressor.output_db(input_db),
         EffectKind::Limiter(limiter) => limiter.output_db(input_db),
+        EffectKind::Gate(gate) => gate.output_db(input_db, false),
         _ => input_db,
     }
 }
@@ -63,9 +68,52 @@ fn output_db(kind: &EffectKind, input_db: f64) -> f64 {
 /// The value the line stands for; `None` for effects that are not drawn here.
 pub fn line_value(kind: &EffectKind) -> Option<EffectValue> {
     match kind {
-        EffectKind::Compressor(_) => Some(EffectValue::Threshold),
+        EffectKind::Compressor(_) | EffectKind::Gate(_) => Some(EffectValue::Threshold),
         EffectKind::Limiter(_) => Some(EffectValue::Ceiling),
         _ => None,
+    }
+}
+
+/// Whether a gate lets the signal through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Door {
+    Open,
+    Opening,
+    Closing,
+    Closed,
+}
+
+impl Door {
+    /// Of a gate that took `before` dB away a moment ago and takes `now` away.
+    fn of(gate: &Gate, before: f32, now: f32) -> Self {
+        // (A long release never quite comes to its end.)
+        const NEAR_DB: f32 = 0.5;
+        if now < NEAR_DB {
+            Self::Open
+        } else if now >= -gate.range_db as f32 - NEAR_DB {
+            Self::Closed
+        } else if now < before {
+            Self::Opening
+        } else {
+            Self::Closing
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::Open => t!("effects.gate.open"),
+            Self::Opening => t!("effects.gate.opening"),
+            Self::Closing => t!("effects.gate.closing"),
+            Self::Closed => t!("effects.gate.closed"),
+        }
+    }
+
+    fn colour(self) -> u32 {
+        match self {
+            Self::Open => color::GO,
+            Self::Opening | Self::Closing => color::FADE,
+            Self::Closed => color::DIM,
+        }
     }
 }
 
@@ -74,7 +122,7 @@ pub type WriteLine = Rc<dyn Fn(EffectValue, f64, bool, &mut App)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicsShown {
-    /// A compressor or limiter.
+    /// A compressor, limiter or gate.
     pub kind: EffectKind,
     /// As it plays now, where an effect cue has moved it.
     pub now: Option<EffectKind>,
@@ -187,7 +235,8 @@ impl DynamicsPlot {
 
     fn pulled(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         let (Some(pull), Some((value, before))) = (&self.pull, self.line()) else { return };
-        let to = value.clamp(((self.level(e.position) - pull.beside) * 10.0).round() / 10.0);
+        let to = ((self.level(e.position) - pull.beside) * 10.0).round() / 10.0;
+        let to = value.clamp_in(self.shown.kind.of(), to);
         if to == before {
             return;
         }
@@ -208,6 +257,28 @@ impl DynamicsPlot {
         cx.notify();
     }
 
+    /// The gate as it plays, if it is one.
+    fn gate(&self) -> Option<&Gate> {
+        match self.shown.now.as_ref().unwrap_or(&self.shown.kind) {
+            EffectKind::Gate(gate) => Some(gate),
+            _ => None,
+        }
+    }
+
+    /// Whether the gate is open; `None` while nothing goes through it.
+    fn door(&self, cx: &App) -> Option<Door> {
+        let gate = self.gate().filter(|_| !self.shown.off)?;
+        let [.., before, last] = self.heard.dynamics.as_ref()?.history[..] else { return None };
+        let at = cx.background_executor().now();
+        let sounds = self.heard.input.iter().any(|side| side.at(at) > 0.0);
+        (sounds || last.reduction_db > 0.0).then(|| Door::of(gate, before.reduction_db, last.reduction_db))
+    }
+
+    /// The level at which a gate that is open closes, as it is set.
+    fn closing_db(&self) -> Option<f64> {
+        if let EffectKind::Gate(gate) = &self.shown.kind { Some(gate.closing_db()) } else { None }
+    }
+
     fn colour(&self) -> u32 {
         if self.shown.off { color::DIM } else { color::PRIMARY }
     }
@@ -218,6 +289,8 @@ impl DynamicsPlot {
         let (kind, now, colour) = (self.shown.kind.clone(), self.shown.now.clone(), self.colour());
         let (line, limiter, pulling) = (self.line(), self.is_limiter(), self.pull.is_some());
         let (heard, off) = (self.heard.heard, self.shown.off);
+        let (closing, gate) = (self.closing_db(), self.gate().cloned());
+        let last = self.heard.dynamics.as_ref().and_then(|heard| heard.history.last()).copied();
         let cursor = if limiter { CursorStyle::ResizeUpDown } else { CursorStyle::ResizeLeftRight };
         let drawing = canvas(
             move |bounds, _, _| measured.set(bounds),
@@ -242,20 +315,36 @@ impl DynamicsPlot {
                     let level = |step| f64::from(step) / 2.0;
                     steps.map(|step| place(level(step), output_db(kind, level(step)))).collect()
                 };
+                if let (Some(db), EffectKind::Gate(gate)) = (closing, &kind) {
+                    paint_line(&[place(db, floor), place(db, top)], 1.0, alpha(colour, 0.2), window);
+                    // Between the two levels, and down to where the ways meet.
+                    let way = [
+                        place(gate.threshold_db, gate.output_db(gate.threshold_db, true)),
+                        place(db, gate.output_db(db, true)),
+                        place(db, gate.output_db(db, false)),
+                    ];
+                    paint_line(&way, 1.5, alpha(colour, 0.5), window);
+                }
                 paint_line(&curve(&kind), 2.0, rgb(colour), window);
                 if let Some(now) = &now {
                     paint_line(&curve(now), 1.5, rgb(color::GO), window);
                 }
                 let at = cx.background_executor().now();
                 let loudest = heard.iter().map(|side| side.at(at)).fold(0.0, f32::max);
-                if loudest > 0.0 {
-                    let level = level_at(loudest);
+                let shown = (loudest > 0.0).then(|| level_at(loudest));
+                let shown = match (&gate, last) {
                     // Off, it leaves the level as it is.
-                    let (output, colour) = if off {
-                        (level, color::DIM)
-                    } else {
-                        (output_db(now.as_ref().unwrap_or(&kind), level), color::FADE)
-                    };
+                    _ if off => shown.map(|level| (level, level, color::DIM)),
+                    // Both of the same moment, as a level that falls slowly on the meter is above the gate long after.
+                    (Some(gate), Some(last)) if last.level_db > FLOOR_DB => {
+                        let level = f64::from(last.level_db);
+                        Some((level, gate.lowered_db(level, f64::from(last.reduction_db)), color::FADE))
+                    }
+                    (Some(_), _) => None,
+                    _ => shown
+                        .map(|level| (level, output_db(now.as_ref().unwrap_or(&kind), level), color::FADE)),
+                };
+                if let Some((level, output, colour)) = shown {
                     paint_dot(place(level, output), colour, window);
                 }
                 if pulling {
@@ -308,7 +397,30 @@ impl DynamicsPlot {
                 .text_color(rgb(color::FG_2))
                 .child(value_text(value, db))
         });
-        let name = if limiter { t!("effects.limiter_plot") } else { t!("effects.compressor_plot") };
+        let name = match self.shown.kind {
+            EffectKind::Limiter(_) => t!("effects.limiter_plot"),
+            EffectKind::Gate(_) => t!("effects.gate_plot"),
+            _ => t!("effects.compressor_plot"),
+        };
+        let door = self.door(cx).map(|door| {
+            let told = SharedString::from(door.label());
+            div()
+                .id("gate-state")
+                .role(Role::Label)
+                .aria_label(told.clone())
+                .absolute()
+                // (Below what is read while the threshold is pulled.)
+                .top(px(17.0))
+                .left(px(6.0))
+                .flex()
+                .items_center()
+                .gap(space(1.0))
+                .text(text::XS)
+                .text_color(rgb(door.colour()))
+                .child(div().flex_none().size(px(6.0)).rounded(radius::FULL).bg(rgb(door.colour())))
+                .child(told)
+                .test_support()
+        });
         let free = !self.shown.locked;
         div()
             .id("dynamics-plot")
@@ -339,6 +451,7 @@ impl DynamicsPlot {
             .child(drawing.absolute().inset_0())
             .children(handle)
             .children(read)
+            .children(door)
             .into_any_element()
     }
 
@@ -387,7 +500,7 @@ impl DynamicsPlot {
     /// The last seconds: the level from the bottom, what was taken away from the top, on the reduction meter's scale.
     fn history(&self) -> impl IntoElement + use<> {
         let (heard, off) = (self.heard.dynamics.clone(), self.shown.off);
-        let (line, colour) = (self.line(), self.colour());
+        let (line, closing, colour) = (self.line(), self.closing_db(), self.colour());
         let drawing = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -395,10 +508,12 @@ impl DynamicsPlot {
                 if let Some(heard) = &heard {
                     paint_history(bounds, heard, off, window);
                 }
-                if let Some((_, db)) = line {
+                for (db, strong) in
+                    line.map(|(_, db)| (db, 0.45)).into_iter().chain(closing.map(|db| (db, 0.2)))
+                {
                     let y = height(along(db));
                     let ends = [point(bounds.left(), y), point(bounds.right(), y)];
-                    paint_line(&ends, 1.0, alpha(colour, 0.45), window);
+                    paint_line(&ends, 1.0, alpha(colour, strong), window);
                 }
             },
         );
@@ -495,6 +610,18 @@ impl Render for DynamicsPlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gate_is_open_closed_or_on_its_way() {
+        let gate = Gate { range_db: -30.0, ..Gate::default() };
+        let of = |before, now| Door::of(&gate, before, now);
+        assert_eq!([of(30.0, 0.0), of(0.0, 30.0), of(30.0, 29.8)], [Door::Open, Door::Closed, Door::Closed]);
+        assert_eq!([of(30.0, 12.0), of(3.0, 12.0)], [Door::Opening, Door::Closing]);
+        let silent = Gate { range_db: -80.0, ..gate };
+        assert_eq!(Door::of(&silent, 80.0, 80.0), Door::Closed);
+        // It keeps nothing back.
+        assert_eq!(Door::of(&Gate { range_db: 0.0, ..silent }, 0.0, 0.0), Door::Open);
+    }
 
     #[test]
     fn a_place_is_a_level() {

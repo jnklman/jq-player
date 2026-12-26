@@ -75,6 +75,7 @@ fn the_spectra_are_chosen(cx: &mut TestAppContext) {
 fn a_threshold_and_a_ceiling_are_pulled(cx: &mut TestAppContext) {
     let lines = [
         (EffectType::Compressor, EffectValue::Threshold, point(px(-20.0), px(0.0))),
+        (EffectType::Gate, EffectValue::Threshold, point(px(-20.0), px(0.0))),
         (EffectType::Limiter, EffectValue::Ceiling, point(px(0.0), px(20.0))),
     ];
     for (kind, value, by) in lines {
@@ -83,7 +84,7 @@ fn a_threshold_and_a_ceiling_are_pulled(cx: &mut TestAppContext) {
         let rig = effects_of(vec![with_effects("1", std::slice::from_ref(&dynamics))], cx);
         // (A limiter has no signal beside it that would pass its ceiling.)
         let dry = in_window(&rig, cx, |window, _| window.find_all_by_label(&t!("effects.value.dry")).len());
-        assert_eq!(dry > 0, kind == EffectType::Compressor);
+        assert_eq!(dry > 0, kind != EffectType::Limiter);
         let from = in_window(&rig, cx, |window, _| window.find("dynamics-point").bounds().center());
         let pull = |rig: &Rig, cx: &mut TestAppContext| {
             down(rig, from, cx);
@@ -109,6 +110,31 @@ fn a_threshold_and_a_ceiling_are_pulled(cx: &mut TestAppContext) {
         frame(rig.window, cx);
         assert!(pull(&rig, cx).is_empty() && rig.sent(cx).is_empty(), "locked");
     }
+}
+
+/// The lamp of a gate, while something goes through it and it is on.
+#[gpui_kit::test]
+fn a_gate_says_whether_it_is_open(cx: &mut TestAppContext) {
+    let gate = effect(EffectType::Gate);
+    let cue = with_effects("1", std::slice::from_ref(&gate));
+    let of = MeterOf::CueEffect(cue.id, gate.id);
+    let rig = effects_of(vec![cue], cx);
+    let told = |input: f32, reduction_db: f32, cx: &mut TestAppContext| {
+        let history = vec![Moment { level_db: -50.0, reduction_db }; HISTORY];
+        let dynamics = Dynamics { input: [input; 2], output: [0.0; 2], heard: [input; 2], history };
+        let shown = Some(Shown::Dynamics(Arc::new(dynamics)));
+        cx.update(shared_displays).update(cx, |displays, cx| {
+            displays.receive(vec![EffectDisplay { of: of.clone(), shown }], cx);
+        });
+        in_window(&rig, cx, |window, cx| {
+            window.render_frame(cx);
+            let there = |label: String| !window.find_all_by_label(&label).is_empty();
+            [there(t!("effects.gate.open")), there(t!("effects.gate.closed"))]
+        })
+    };
+    assert_eq!(told(0.0, 0.0, cx), [false, false], "nothing is heard");
+    assert_eq!(told(0.003, 30.0, cx), [false, true]);
+    assert_eq!(told(0.3, 0.0, cx), [true, false]);
 }
 
 /// Of several cues there is the curve alone, if they have the same; what one plays is drawn beside its own.

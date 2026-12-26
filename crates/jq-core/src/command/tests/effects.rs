@@ -194,6 +194,29 @@ fn a_side_chain_is_a_bus_or_none() {
     assert!(matches!(wrong("cue sound live compressor side-chain 'Foyer'"), Problem::Value { .. }));
 }
 
+/// A gate's range ends in silence, which has the word a level has for it.
+#[test]
+fn a_range_goes_down_to_silence() {
+    let mut show = all_types();
+    done(&mut show, "cue sound + list set effects gate").unwrap();
+    let range = |show: &Show| effects_of(show, "sound")[0].kind.value(EffectValue::Range).unwrap();
+    let silence = Given::Number(f64::NEG_INFINITY);
+    for line in ["-inf", "-80"] {
+        done(&mut show, "cue sound set gate range -20").unwrap();
+        assert_eq!(becomes(&show, &format!("cue sound set gate range {line}")), silence);
+        done(&mut show, &format!("cue sound set gate range {line}")).unwrap();
+        assert_eq!(range(&show), -80.0);
+    }
+    done(&mut show, "cue sound set gate range by 10").unwrap();
+    assert_eq!(range(&show), -70.0);
+    done(&mut show, "cue sound set gate hold 0.5 and gate threshold -30").unwrap();
+    let wrong = |line: &str| with_chains().check(&show, line).unwrap_err();
+    assert!(matches!(wrong("cue sound set gate range -90"), Problem::Bounds { min: -80.0, max: 0.0, .. }));
+    assert!(matches!(wrong("cue sound set gate attack 0.0002"), Problem::Bounds { min: 0.0005, .. }));
+    assert!(with_chains().check(&show, "cue sound set gate threshold -inf").is_err());
+    assert!(with_chains().check(&show, "cue sound set gate ratio 4").is_err());
+}
+
 #[test]
 fn effects_of_busses_are_set_with_their_level_in_one_step() {
     use EffectType::{Eq, Reverb};

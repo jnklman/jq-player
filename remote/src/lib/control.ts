@@ -205,6 +205,7 @@ const effectLabels = labels<EffectType>({
   delay: 'fx.delay',
   reverb: 'fx.reverb',
   compressor: 'fx.compressor',
+  gate: 'fx.gate',
   limiter: 'fx.limiter',
   lofi: 'fx.lofi',
 });

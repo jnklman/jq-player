@@ -1,6 +1,6 @@
 //! The effects of a bus in its strip, in the order of its chain: each a row that switches it on or off, in the show in
 //! edit mode, live in show mode. The row tells what is heard now: how much of an effect that is faded in or out, a dot
-//! where that is not what is saved, and at its foot what a compressor or limiter takes away. One that an effect cue has
+//! where that is not what is saved, and at its foot what a compressor, limiter or gate takes away. One that an effect cue has
 //! added is there as well, marked with a plus: it is none of the show, so it is only ever switched live.
 
 use std::collections::HashMap;
@@ -103,7 +103,7 @@ pub struct EffectList {
     bus: String,
     scroll: ScrollHandle,
     bar: HoverBar,
-    /// What its compressors and limiters take away.
+    /// What its compressors, limiters and gates take away.
     meters: HashMap<EffectId, Entity<ReductionMeter>>,
 }
 
@@ -115,7 +115,7 @@ impl EffectList {
     }
 
     fn meter(&mut self, effect: &Listed, cx: &mut Context<Self>) -> Option<Entity<ReductionMeter>> {
-        if !matches!(effect.name.kind, EffectType::Compressor | EffectType::Limiter) {
+        if !matches!(effect.name.kind, EffectType::Compressor | EffectType::Gate | EffectType::Limiter) {
             return None;
         }
         let of = MeterOf::BusEffect(self.bus.clone(), effect.id);

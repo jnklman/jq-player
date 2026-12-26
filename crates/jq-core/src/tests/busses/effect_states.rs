@@ -18,6 +18,8 @@ fn quiet(kind: EffectType) -> Effect {
         EffectKind::Delay(Delay { wet, .. }) | EffectKind::Reverb(Reverb { wet, .. }) => *wet = 0.0,
         EffectKind::Limiter(limiter) => limiter.ceiling_db = 0.0,
         EffectKind::Compressor(compressor) => (compressor.threshold_db, compressor.gain_db) = (0.0, 0.0),
+        // As loud as they are they open it.
+        EffectKind::Gate(gate) => gate.range_db = -80.0,
         EffectKind::Lofi(lofi) => (lofi.drive, lofi.noise, lofi.crackle) = (0.0, 0.0, 0.0),
         EffectKind::Eq(_) => {}
     }
@@ -113,6 +115,7 @@ fn what_is_added_stands_where_the_cue_has_it() {
         chain(&rig, true).into_iter().map(|(kind, ..)| kind).collect::<Vec<_>>()
     };
     assert_eq!(order(&[], &[Eq, Compressor]), [Eq, Compressor]);
+    assert_eq!(order(&[Compressor], &[Gate, Compressor]), [Gate, Compressor]);
     assert_eq!(order(&[Reverb, Limiter], &[Reverb, Eq]), [Reverb, Eq, Limiter]);
     assert_eq!(order(&[Reverb, Limiter], &[Eq, Delay, Limiter]), [Reverb, Eq, Delay, Limiter]);
     assert_eq!(order(&[Reverb, Limiter], &[Eq]), [Reverb, Limiter, Eq]);
@@ -510,7 +513,7 @@ fn a_stop_on_the_way_keeps_the_bands_that_were_to_go() {
 #[test]
 fn nothing_dips_or_clicks_where_effects_come_in() {
     use EffectType::*;
-    let state: Vec<Effect> = [Eq, Compressor, Delay, Reverb, Limiter, Lofi].map(quiet).to_vec();
+    let state: Vec<Effect> = [Eq, Compressor, Gate, Delay, Reverb, Limiter, Lofi].map(quiet).to_vec();
     for bus in [false, true] {
         for secs in [0.0, 0.5] {
             let cues = vec![

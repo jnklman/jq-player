@@ -15,24 +15,25 @@ different in the app, not how the code changed). The Release workflow turns
 ### Added
 
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
-  compressor, reverb, delay, limiter and Lo-Fi. They are added singly or as a preset (telephone, large church, echo, …),
-  dragged into order, switched off to compare, and heard while they are changed. The equalizer is parametric, with bands
-  dragged on its frequency response: bell, shelves, notch, and low and high cuts of 6 to 48 dB per octave. The reverb
-  has decay, size, pre-delay, damping, low cut and high cut. The compressor has a side-chain: it goes by its own
-  signal or by a bus of the show, so that music makes room for speech, and what it goes by can be cut at both ends, so
-  that a rumble does not pull it down; that is not heard itself. The Lo-Fi makes a sound come from a telephone, a radio or
-  an old record: drive distorts it at about the same level, noise and crackle play for as long as the cue does, faint
-  at 50 % and strong only towards 100 %. Every
-  effect but the limiter has a dry and a wet level. Chains can be copied from cue to cue, and several cues with the same
-  effects are edited together. A button sets an effect back to its default values, or to those of the library preset it
-  came from. "FX" marks cues with effects in the cue list and on the soundboard, struck through while all their effects
-  are off.
+  compressor, gate, reverb, delay, limiter and Lo-Fi. They are added singly or as a preset (telephone, large church,
+  echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is parametric,
+  with bands dragged on its frequency response: bell, shelves, notch, and low and high cuts of 6 to 48 dB per octave.
+  The reverb has decay, size, pre-delay, damping, low cut and high cut. The compressor has a side-chain: it goes by its
+  own signal or by a bus of the show, so that music makes room for speech, and what it goes by can be cut at both ends,
+  so that a rumble does not pull it down; that is not heard itself. The gate keeps back what is quieter than its
+  threshold, such as the noise of a microphone nobody speaks into: by up to 79 dB or down to silence, with attack, hold
+  and release, and with the same side-chain; a bus that is not there leaves it open. The Lo-Fi makes a sound come from a
+  telephone, a radio or an old record: drive distorts it at about the same level, noise and crackle play for as long as
+  the cue does, faint at 50 % and strong only towards 100 %. Every effect but the limiter has a dry and a wet level.
+  Chains can be copied from cue to cue, and several cues with the same effects are edited together. A button sets an
+  effect back to its default values, or to those of the library preset it came from. "FX" marks cues with effects in the
+  cue list and on the soundboard, struck through while all their effects are off.
 - Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: pre EQ in grey, post EQ in
-  amber, each switched on or off for this computer. Compressor and limiter have their transfer curve (the compressor's
-  with a knee of 0 to 24 dB), on which the threshold or ceiling is dragged and a dot rides at the level now, the levels
-  in and out with the gain reduction between them, and the last five seconds. A delay draws its echoes on the left and
-  right, a reverb its decay and that of its treble, both beside the level that comes out, and a Lo-Fi the curve of its
-  drive, marked as far as the sound reaches into it.
+  amber, each switched on or off for this computer. Compressor, gate and limiter have their transfer curve (the
+  compressor's with a knee of 0 to 24 dB), on which the threshold or ceiling is dragged and a dot rides at the level
+  now, the levels in and out with the gain reduction between them, and the last five seconds; the gate says whether it
+  is open. A delay draws its echoes on the left and right, a reverb its decay and that of its treble, both beside the
+  level that comes out, and a Lo-Fi the curve of its drive, marked as far as the sound reaches into it.
 - A reverb or an echo rings out after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
   with buttons to fade, pause and stop it. No tail lasts longer than 30 seconds, on a bus after the last sound on it: one
   that would go on is faded out over the last five.

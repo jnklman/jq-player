@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use jq_show::{Compressor, Cue, Effect, FadeCurve, NetDevice};
+use jq_show::{Cue, Effect, EffectKind, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -123,7 +123,7 @@ fn strip_place(fields: &mut Map<String, Value>) {
     }
     if let Some(Value::Array(effects)) = fields.get_mut("effects") {
         let side_chains = effects.iter_mut().filter_map(|effect| effect.get_mut("side_chain"));
-        side_chains.for_each(|bus| *bus = Compressor::NO_BUS.into());
+        side_chains.for_each(|bus| *bus = EffectKind::NO_BUS.into());
     }
     if let Some(Value::Array(cues)) = fields.get_mut("cues") {
         cues.iter_mut().filter_map(Value::as_object_mut).for_each(strip_place);

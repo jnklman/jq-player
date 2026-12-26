@@ -26,9 +26,7 @@ use gpui_kit::{
     SharedString, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_core::{EffectState, MeterOf};
-use jq_show::{
-    Chain, Compressor, CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS,
-};
+use jq_show::{Chain, CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS};
 
 use super::edit::Shared;
 use super::rows::{FieldGroup, FieldRow, Rows};
@@ -138,7 +136,9 @@ fn groups(kind: EffectType) -> Vec<(EffectValue, String)> {
             mix,
         ],
         // What it goes by, which is not heard.
-        EffectType::Compressor => vec![(EffectValue::LowCut, t!("effects.group.side_chain")), mix],
+        EffectType::Compressor | EffectType::Gate => {
+            vec![(EffectValue::LowCut, t!("effects.group.side_chain")), mix]
+        }
         _ => Vec::new(),
     }
 }
@@ -358,6 +358,7 @@ impl ChainView {
             key: format!("effect-{}-{value:?}", effect.id.0),
             name: label.clone(),
             value,
+            kind,
             now: match self.shared(at, |effect| effect.kind.value(value)) {
                 Shared::Same(Some(now)) => Shared::Same(now),
                 _ => Shared::Mixed,
@@ -399,7 +400,7 @@ impl ChainView {
         FieldRow::new(label).child(line.children(mixed.then(|| hint(format!("({})", t!("field.mixed"))))))
     }
 
-    /// What a compressor goes by: its own signal, or one of the show's busses; one that is gone, or was never chosen,
+    /// What a compressor or gate goes by: its own signal, or one of the show's busses; one that is gone, or was never chosen,
     /// stays and says so.
     fn side_chain_row(&self, at: usize, effect: &Effect, cx: &App) -> FieldRow {
         let source = self.shared(at, |effect| effect.kind.side_chain().map(String::from));
@@ -410,7 +411,7 @@ impl ChainView {
         let choices: Vec<Choice<Option<String>>> = std::iter::once(own).chain(busses).collect();
         let source = source.shown();
         let (gone, warned) = match &source {
-            Some(Some(bus)) if bus == Compressor::NO_BUS => {
+            Some(Some(bus)) if bus == EffectKind::NO_BUS => {
                 (t!("live_main.no_input"), Some(t!("value.side_chain_none")))
             }
             Some(Some(bus)) if show.is_some_and(|show| show.bus(bus).is_none()) => {
@@ -455,7 +456,7 @@ impl ChainView {
         drawn.filter_map(|effect| self.heard_of(effect.id)).collect()
     }
 
-    /// The picture of what a compressor or limiter does; none of several cues whose settings differ.
+    /// The picture of what a compressor, limiter or gate does; none of several cues whose settings differ.
     fn dynamics_plot(
         &mut self,
         at: usize,
