@@ -760,7 +760,7 @@ impl Timeline {
             .filter(|span| span.from.is_some())
             .filter_map(|span| line(span.at, span.end(), 1.5, 0.55))
             .collect();
-        if let Some(part) = selected.filter(|&part| !parts[part].is_silence())
+        if let Some(part) = selected.filter(|&part| parts.get(part).is_some_and(|part| !part.is_silence()))
             && let Some((from, to)) = bounds(parts, part, file)
         {
             let fade = |into: usize| fade_window(lanes.times, into, file).filter(|w| w.join == Join::Level);

@@ -1022,7 +1022,11 @@ impl DialogView for WaveformDialog {
         true
     }
 
+    /// Not while a handle is dragged, but for playing: the drag goes on with the times it began with.
     fn player(&mut self, key: PlayerKey, _: &mut Window, cx: &mut Context<Self>) {
+        if key != PlayerKey::Play && self.timeline.read(cx).dragged().is_some() {
+            return;
+        }
         match key {
             PlayerKey::Play => {
                 if self.preview_set(cx) {

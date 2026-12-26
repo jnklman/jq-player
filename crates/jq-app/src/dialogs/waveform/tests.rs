@@ -1218,3 +1218,42 @@ fn a_press_on_the_timeline_takes_the_time_being_typed(cx: &mut TestAppContext) {
     assert_eq!(parts(window, cx), [(0.0, 10.0), (22.0, 30.0), (30.0, 40.0)]);
     assert_eq!(selected(window, cx), Some(2));
 }
+
+/// The keys that change something wait while a handle is dragged: the drag goes on with the parts it began with, among
+/// which the part a split selects is not.
+#[gpui_kit::test]
+fn the_keys_change_nothing_during_a_drag(cx: &mut TestAppContext) {
+    let (window, _rx, _) = dialog(cx, false);
+    window
+        .update(cx, |dialog, _, cx| {
+            dialog.timeline.update(cx, |timeline, cx| timeline.set_cursor(Some(10.0), cx));
+        })
+        .unwrap();
+    let mouse = |event: gpui_kit::PlatformInput, cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(event, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    };
+    let at = cx
+        .update_window(window.into(), |_, window, _| window.find("timeline-end").bounds().center())
+        .unwrap();
+    let there = point(at.x - px(50.0), at.y);
+    let button = gpui_kit::MouseButton::Left;
+    let down = gpui_kit::MouseDownEvent { button, position: at, click_count: 1, ..Default::default() };
+    mouse(gpui_kit::PlatformInput::MouseDown(down), cx);
+    let moved =
+        gpui_kit::MouseMoveEvent { position: there, pressed_button: Some(button), ..Default::default() };
+    mouse(gpui_kit::PlatformInput::MouseMove(moved), cx);
+    let before = draft(window, cx);
+    for key in [PlayerKey::Split, PlayerKey::Mark, PlayerKey::Start] {
+        press(window, key, cx);
+        assert_eq!(draft(window, cx), before);
+    }
+    let up = gpui_kit::MouseUpEvent { button, position: there, click_count: 1, ..Default::default() };
+    mouse(gpui_kit::PlatformInput::MouseUp(up), cx);
+    assert!(draft(window, cx).end.is_some_and(|end| end < 40.0), "what was dragged is in the draft");
+    press(window, PlayerKey::Split, cx);
+    assert_eq!(parts(window, cx).len(), 2);
+}
