@@ -315,10 +315,12 @@ impl Unit {
         self.choose(frames);
     }
 
-    /// What it does with the sides, as long as it is on.
+    /// What it does with the sides, as long as it is on: not where it stands before anything of it was heard.
     fn choose(&mut self, frames: u32) {
+        let begins = self.course.share.value() > 0.0 || !self.course.share_stands();
+        let on = self.course.on && begins;
         if let Kind::Stereo(stereo) = &mut self.kind {
-            stereo.choose(self.params.settings.stereo_choices().filter(|_| self.course.on), frames);
+            stereo.choose(self.params.settings.stereo_choices().filter(|_| on), frames);
         }
     }
 
@@ -433,6 +435,9 @@ impl Unit {
     pub(super) fn hold(&mut self, parts: EffectParts, held: bool) {
         let before = self.course.held;
         self.course.held = if held { before.and(parts) } else { before.without(parts) };
+        if self.is_heard() {
+            self.choose(self.blend);
+        }
         self.turn(self.short());
     }
 
@@ -473,7 +478,9 @@ impl Unit {
 
     /// Frames of a change too small to be heard as one.
     fn short(&self) -> u32 {
-        if self.is_heard() && !self.clean { STEP as u32 } else { 0 }
+        // (The sides are not blended by the share: one that begins only now is on its way as well.)
+        let sounds = !self.clean || matches!(self.kind, Kind::Stereo(_));
+        if self.is_heard() && sounds { STEP as u32 } else { 0 }
     }
 
     /// The parts ended where they were, and where that is, in the unit of the setting. Each counts as told once the

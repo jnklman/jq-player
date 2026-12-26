@@ -148,7 +148,7 @@ fn storm(sound: &Arc<AudioBuffer>, seed: u32, kind: u32, on_bus: bool) {
 #[test]
 fn whatever_is_done_to_an_effect_never_clicks() {
     let sound = swelling();
-    for kind in 0..7 {
+    for kind in 0..8 {
         for seed in 1..=40 {
             storm(&sound, seed, kind, seed % 2 == 0);
         }
