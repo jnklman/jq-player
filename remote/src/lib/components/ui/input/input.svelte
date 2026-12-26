@@ -49,8 +49,9 @@
     if (noMinus && (e.key === '-' || e.key === '−')) e.preventDefault();
     restProps.onkeydown?.(e);
     // Enter commits the entry and leaves the field (leaving it sends the change); a handler that keeps the
-    // field focused (an entry to correct) prevents the default. Not while an input method composes.
-    if (e.key === 'Enter' && !e.defaultPrevented && !e.isComposing) e.currentTarget.blur();
+    // field focused (an entry to correct) prevents the default. Not while an input method composes, nor in a form:
+    // the browser sends that by Enter, but only from the field.
+    if (e.key === 'Enter' && !e.defaultPrevented && !e.isComposing && !e.currentTarget.form) e.currentTarget.blur();
   }
 </script>
 

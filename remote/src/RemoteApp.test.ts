@@ -84,6 +84,18 @@ describe('RemoteApp', () => {
     await renderUi(RemoteApp);
     expect(screen.getByRole('button', { name: 'Ask to join' })).toBeDisabled();
   });
+
+  it('asks to join by Enter as well', async () => {
+    const fetched = vi.fn(async () => Response.json({ kind: 'remote_too_many_requests' }, { status: 429 }));
+    vi.stubGlobal('fetch', fetched);
+    remote.phase = 'join';
+    const { user } = await renderUi(RemoteApp);
+    await user.type(screen.getByRole('textbox'), 'Tablet{Enter}');
+    expect(fetched).toHaveBeenCalledExactlyOnceWith('/api/join', expect.objectContaining({ method: 'POST' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many requests');
+    vi.unstubAllGlobals();
+    remote.error = null;
+  });
 });
 
 describe('RemoteCueList', () => {

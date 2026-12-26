@@ -335,6 +335,7 @@ different in the app, not how the code changed). The Release workflow turns
   anew some 20 times a second, so that with 2000 cues even STOP ALL came late.
 - Web remote: devices show a change up to 40 ms earlier.
 - Web remote: a preview on a device plays on after a pause of more than two minutes.
+- Web remote: Enter, or "Go" on a phone's keyboard, sends the request to join. Before, it only left the field.
 
 ## 0.10.0 – 2026-12-22
 
