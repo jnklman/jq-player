@@ -37,6 +37,7 @@ make "$LR" 96000 flac24.flac -c:a flac -sample_fmt s32 -bits_per_raw_sample 24
 make "$LR" 44100 alac.m4a -c:a alac
 make "$LR" 44100 flac.oga -c:a flac -sample_fmt s16
 make "$LR" 44100 aac.m4a -c:a aac -b:a 128k -aac_pns 0
+make "$LR" 96000 aac96.m4a -c:a aac -aac_coder fast -b:a 192k -aac_pns 0
 make "$LR" 44100 adts.aac -c:a aac -b:a 128k -aac_pns 0 -f adts
 make "$LR" 44100 vorbis.ogg -c:a libvorbis -q:a 4
 # Opus in Ogg, offered as .ogg as well: decoded by jq-media's `opus`.

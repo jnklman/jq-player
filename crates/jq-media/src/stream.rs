@@ -104,8 +104,11 @@ impl StreamDecoder {
         let no_track = || MediaError::NoAudioTrack { path: path.to_owned() };
         let track = format.default_track(TrackType::Audio).ok_or_else(no_track)?;
         let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(no_track)?;
-        let source_rate = params.sample_rate.ok_or_else(no_track)?;
+        let stated_rate = params.sample_rate.ok_or_else(no_track)?;
         let decoder = crate::make_decoder(path, params)?;
+        // What the codec's own header says, not the container: MP4 has no
+        // room for a rate above 65535 Hz and names half of it, or none.
+        let source_rate = decoder.codec_params().sample_rate.unwrap_or(stated_rate);
         let duration = stated_secs(track);
         let (track_id, time_base) = (track.id, track.time_base);
         let target_rate = target_rate.unwrap_or(source_rate);

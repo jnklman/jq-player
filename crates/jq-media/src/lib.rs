@@ -306,20 +306,26 @@ pub(crate) fn make_decoder(
     path: &Path,
     params: &AudioCodecParameters,
 ) -> Result<Box<dyn AudioDecoder>, MediaError> {
+    let implausible = || {
+        let source = SymError::DecodeError("implausible sample rate or packet size");
+        MediaError::Decode { path: path.to_owned(), source }
+    };
+    let plausible =
+        |params: &AudioCodecParameters| params.sample_rate.is_none_or(|rate| RATES.contains(&rate));
     let channels = params.channels.as_ref().map_or(1, |c| c.count()) as u64;
     let packet_samples = params.max_frames_per_packet.unwrap_or(0).saturating_mul(channels);
-    if params.sample_rate.is_some_and(|rate| !RATES.contains(&rate)) || packet_samples > MAX_PACKET_SAMPLES {
-        let source = SymError::DecodeError("implausible sample rate or packet size");
-        return Err(MediaError::Decode { path: path.to_owned(), source });
+    if !plausible(params) || packet_samples > MAX_PACKET_SAMPLES {
+        return Err(implausible());
     }
-    codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).map_err(|source| {
-        match (&source, codec_name(params.codec)) {
-            (SymError::Unsupported(_), Some(codec)) => {
-                MediaError::UnsupportedCodec { path: path.to_owned(), codec }
-            }
-            _ => MediaError::Decode { path: path.to_owned(), source },
+    let decoder = codecs().make_audio_decoder(params, &AudioDecoderOptions::default());
+    let decoder = decoder.map_err(|source| match (&source, codec_name(params.codec)) {
+        (SymError::Unsupported(_), Some(codec)) => {
+            MediaError::UnsupportedCodec { path: path.to_owned(), codec }
         }
-    })
+        _ => MediaError::Decode { path: path.to_owned(), source },
+    })?;
+    // The codec's own header may name another rate.
+    if plausible(decoder.codec_params()) { Ok(decoder) } else { Err(implausible()) }
 }
 
 /// The name of a codec jq-media cannot decode, as operators know it.

@@ -301,6 +301,8 @@ different in the app, not how the code changed). The Release workflow turns
 - The sound of a video, or of an M4A file with chapters or a cover as a picture track, is also there behind the end of
   the picture or the last chapter when a cue starts there, jumps or loops. Before, it was silent from there on, unless
   the file was played straight through.
+- M4A and MP4 files with AAC sound at 88.2 or 96 kHz play at their own speed and pitch. Before, they played at half
+  speed, an octave too low, and were cut off.
 
 ## 0.10.0 – 2026-12-22
 

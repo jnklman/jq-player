@@ -50,7 +50,7 @@ const fn opus(file: &'static str) -> Fixture {
     Fixture { seek: 2e-3, ..lossy(file, 48_000) }
 }
 
-const FIXTURES: [Fixture; 28] = [
+const FIXTURES: [Fixture; 29] = [
     lossless("pcm16.wav", 44_100, 0.25, 16),
     // 24 bit: WAVE_FORMAT_EXTENSIBLE.
     lossless("pcm24.wav", 44_100, 0.25, 24),
@@ -70,6 +70,8 @@ const FIXTURES: [Fixture; 28] = [
     lossless("alac.m4a", 44_100, 0.5, 16),
     lossless("flac.oga", 44_100, 0.5, 16),
     lossy("aac.m4a", 44_100),
+    // The MP4 entry has no room for this rate and says 48 kHz.
+    lossy("aac96.m4a", 96_000),
     lossy("adts.aac", 44_100),
     lossy("vorbis.ogg", 44_100),
     // Decoded by jq-media's `opus` (libopus); the Ogg reader trims the pre-skip.
