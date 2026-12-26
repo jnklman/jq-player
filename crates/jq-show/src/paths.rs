@@ -451,10 +451,19 @@ pub fn relink(show: &mut Show, media_dir: &Path, search_dir: &Path) -> (Vec<Reli
 /// Files below `media_dir` that none of the stored paths in `used` names,
 /// as stored paths with their size in bytes, sorted. Names are compared
 /// ignoring case: a file a cue names in another spelling still plays on
-/// Windows. Hidden files (copies under way, system files) and linked
-/// folders are left out.
+/// Windows. One named by way of a link (an absolute path through a linked
+/// folder, a link to another file here) is found by where that leads. Hidden
+/// files (copies under way, system files) and linked folders are left out.
 pub fn unused_media<'a>(media_dir: &Path, used: impl IntoIterator<Item = &'a str>) -> Vec<(String, u64)> {
-    let used: HashSet<String> = used.into_iter().filter_map(|s| media_key(media_dir, s)).collect();
+    let real_dir = real_or_given(media_dir);
+    let used: HashSet<String> = used
+        .into_iter()
+        .flat_map(|stored| {
+            let real = real_or_given(&resolve(media_dir, stored));
+            [media_key(media_dir, stored), relativize(&lower(&real_dir), &lower(&real))]
+        })
+        .flatten()
+        .collect();
     let mut out = Vec::new();
     collect_unused(media_dir, "", &used, &mut out, 0);
     out.sort();
@@ -464,8 +473,12 @@ pub fn unused_media<'a>(media_dir: &Path, used: impl IntoIterator<Item = &'a str
 /// A stored path as it compares against the files of `media_dir`: relative,
 /// `/`-separated, `.` and `..` applied, lower case. `None` outside the folder.
 fn media_key(media_dir: &Path, stored: &str) -> Option<String> {
-    let lower = |path: &Path| PathBuf::from(apply_dots(path).to_string_lossy().to_lowercase());
     relativize(&lower(media_dir), &lower(&resolve(media_dir, stored)))
+}
+
+/// `path` as [`unused_media`] compares it.
+fn lower(path: &Path) -> PathBuf {
+    PathBuf::from(apply_dots(path).to_string_lossy().to_lowercase())
 }
 
 /// `path` with `.` and `..` applied where it has the folders for it.
@@ -878,6 +891,26 @@ pub(crate) mod tests {
         for media in [media.clone(), dir.join("show/../Media")] {
             let unused = unused_media(&media, used.iter().map(String::as_str));
             assert_eq!(unused, [("d.wav".to_owned(), 3)], "{}", media.display());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What a cue plays by way of a link is in use where it really is.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_used_through_a_link_is_no_unused_one() {
+        let dir = tempdir("unused-links");
+        let media = dir.join("disk/media");
+        fs::create_dir_all(&media).unwrap();
+        for file in ["real.wav", "Far.wav", "unused.wav"] {
+            fs::write(media.join(file), "x").unwrap();
+        }
+        std::os::unix::fs::symlink("real.wav", media.join("link.wav")).unwrap();
+        std::os::unix::fs::symlink(dir.join("disk"), dir.join("shows")).unwrap();
+        let by_link = dir.join("shows/media/Far.wav");
+        let used = ["link.wav", by_link.to_str().unwrap(), "gone.wav"];
+        for media in [&media, &dir.join("shows/media")] {
+            assert_eq!(unused_media(media, used), [("unused.wav".into(), 1)]);
         }
         fs::remove_dir_all(dir).unwrap();
     }

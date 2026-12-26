@@ -313,6 +313,8 @@ different in the app, not how the code changed). The Release workflow turns
   after an edit at the same moment as an action (by OSC or MIDI, for example).
 - On Linux, opening another show or switching off "Keep awake" no longer fails with an internal error if the desktop
   was restarted meanwhile, and a desktop that does not answer can no longer hold up the show.
+- Cleaning up the media folder no longer offers a file for deletion that cues play through a link (symlink), be it to
+  the file or to a folder above it.
 
 ## 0.10.0 – 2026-12-22
 
