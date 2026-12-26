@@ -1,7 +1,7 @@
-//! What a compressor, limiter or gate takes away, up to [`MOST_DB`]: a bar that falls from the top as on a desk, with the most
-//! of the last second as a line and the number, which goes on beyond that, below ([`ReductionMeter::new`]), or a slim one from the left for
-//! the foot of a row ([`ReductionMeter::slim`]). It shows each report as it came; nothing while the effect takes nothing
-//! away.
+//! What a compressor, limiter or gate takes away, up to [`MOST_DB`]: a bar that falls from the top as on a desk, with
+//! the most of the last second as a line and the number, which goes on beyond that, below ([`ReductionMeter::new`]), or
+//! a slim one from the left for the foot of a row ([`ReductionMeter::slim`]). It shows each report as it came; nothing
+//! while the effect takes nothing away.
 //!
 //! A view of its own like [`super::MeterView`], so a report draws nothing else again.
 

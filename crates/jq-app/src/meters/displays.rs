@@ -1,7 +1,7 @@
 //! What the displays of the effects show while something plays ([`EffectDisplays`]): the spectrum at an equalizer, the
-//! levels and their history at a compressor, limiter or gate, the levels at a Lo-Fi, the sides at a
-//! stereo, the level a delay or reverb gives out. One for the program, fed past the store as [`super::LevelMeters`] are; each display observes it and is drawn again only when what it shows
-//! has changed.
+//! levels and their history at a compressor, limiter or gate, the levels at a Lo-Fi, the sides at a stereo, the level a
+//! delay or reverb gives out. One for the program, fed past the store as [`super::LevelMeters`] are; each display
+//! observes it and is drawn again only when what it shows has changed.
 //!
 //! Only effects that are looked at are listened to: whoever draws displays says of which effects
 //! ([`watch_displays`]), and what is no longer drawn, or in a window nobody sees, is no longer watched.

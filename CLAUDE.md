@@ -211,7 +211,7 @@
   signal stays bit-exact; a limiter has none, or its ceiling would not hold, nor has a stereo, which takes the place of the signal. Every filter of the engine is
   one of `filter.rs`: what needs a cut, shelf or bell takes it from there, only one-pole smoothing is `one_pole` in
   `fx/line.rs`. `Controller::set_effects` takes the whole wanted list as often as anything
-  may have changed and sends only what differs: values as `Command::SetEffect`, anything else as a whole new chain
+  may have changed and sends only what differs: values as `Command::ChangeEffect`, anything else as a whole new chain
   made on the control thread, which takes the running units over by id (`Chain::take_over`; one that moves begins anew
   but for the way of its values, a delay that needs more memory keeps the ones before beside it and reads its echoes
   there, as copying them would take too long) and goes back to be freed in `Event::EffectsReplaced`, `Finished` or

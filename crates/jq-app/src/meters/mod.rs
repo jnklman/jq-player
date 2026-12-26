@@ -131,7 +131,8 @@ pub struct Reading {
     pub clipped: bool,
     /// Of a key: the cue lowers the others now.
     pub down: bool,
-    /// Of a reduction ([`MeterOf::is_reduction`]): what is taken away, in dB, also where that is more than the meter shows.
+    /// Of a reduction ([`MeterOf::is_reduction`]): what is taken away, in dB, also where that is more than the meter
+    /// shows.
     pub taken_db: f32,
 }
 

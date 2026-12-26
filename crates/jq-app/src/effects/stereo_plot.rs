@@ -1,9 +1,10 @@
-//! What comes out of a stereo as on the goniometer and the correlation meter of a desk ([`StereoPlot::show`] says whose).
+//! What comes out of a stereo as on the goniometer and the correlation meter of a desk ([`StereoPlot::show`] says
+//! whose).
 //!
-//! In the goniometer each point is a sample of the last moments, the older the fainter: up and down is what both sides have
-//! in common, across what they differ by, so a mono signal is a vertical line, one of the left alone leans to the left and
-//! one whose sides are inverse lies flat. It is drawn as large as fits, whatever the level; that stands beside it, going
-//! in and coming out. The correlation goes from −1 to +1, and is red below 0, where the sides cancel in mono.
+//! In the goniometer each point is a sample of the last moments, the older the fainter: up and down is what both sides
+//! have in common, across what they differ by, so a mono signal is a vertical line, one of the left alone leans to the
+//! left and one whose sides are inverse lies flat. It is drawn as large as fits, whatever the level; that stands beside
+//! it, going in and coming out. The correlation goes from −1 to +1, and is red below 0, where the sides cancel in mono.
 
 use std::sync::Arc;
 

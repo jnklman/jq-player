@@ -1,8 +1,9 @@
 //! What a Lo-Fi makes of the waveform: the curve of its drive and the steps of its bits, from each sample as it goes in
 //! (left to right) to how it comes out (bottom to top), silence in the middle and full scale at the edges. The straight
-//! line is a signal left as it is. The part of the curve that the signal reaches now is marked, so that one sees how far into the bend it gets;
-//! beside it how loud it goes in and comes out ([`DriveShown::of`]), which is also where noise and crackle show, as
-//! they do not depend on the signal and have no place in the curve; nor has the sample rate, which goes by time.
+//! line is a signal left as it is. The part of the curve that the signal reaches now is marked, so that one sees how
+//! far into the bend it gets; beside it how loud it goes in and comes out ([`DriveShown::of`]), which is also where
+//! noise and crackle show, as they do not depend on the signal and have no place in the curve; nor has the sample rate,
+//! which goes by time.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{

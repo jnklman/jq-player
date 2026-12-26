@@ -1,5 +1,5 @@
-//! What a compressor, limiter or gate does with the level: its curve, from what goes in (left to right) to what comes out
-//! (bottom to top), on which a dot rides at the level now; beside it how loud it goes in and comes out with what is
+//! What a compressor, limiter or gate does with the level: its curve, from what goes in (left to right) to what comes
+//! out (bottom to top), on which a dot rides at the level now; beside it how loud it goes in and comes out with what is
 //! taken away between them, from the top down; and the last seconds, the level from the bottom and what was taken away
 //! from the top. Curve, meters and history have the same scale up, that of all meters ([`share_of`]).
 //!
@@ -7,8 +7,8 @@
 //! once and one step where it ends. The keyboard sets it with its slider below.
 //!
 //! A gate has two curves, as it opens at its threshold and closes at a level below: the way up, and fainter that down,
-//! with a fainter line at the level where it closes. Its dot is where it really is between them, and a lamp says whether
-//! it is open.
+//! with a fainter line at the level where it closes. Its dot is where it really is between them, and a lamp says
+//! whether it is open.
 //!
 //! Without somebody to listen to ([`DynamicsShown::of`]) there is only the curve.
 
