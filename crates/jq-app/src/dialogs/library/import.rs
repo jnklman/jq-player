@@ -442,11 +442,10 @@ mod tests {
     use jq_backend::library::Libraries;
 
     use super::*;
-    use crate::testing::TempDir;
 
-    /// The path of a libraries folder and, beside it, a library file of `revision`; both in the folder given with them.
-    fn library_file(revision: u32) -> (TempDir, PathBuf, PathBuf) {
-        let dir = TempDir::new();
+    /// The path of a libraries folder and, beside it, a library file of `revision`.
+    fn library_file(revision: u32) -> (PathBuf, PathBuf) {
+        let dir = jq_testdir::folder("jq-app-test");
         // A bundled library under an id of its own.
         let bundled = Libraries::load(None, None, None);
         let id = bundled.view().libraries.iter().find_map(|summary| summary.id).expect("a bundled library");
@@ -456,7 +455,7 @@ mod tests {
         let file = dir.join("test.jqlibrary");
         std::fs::write(&file, serde_json::to_vec(&library).unwrap()).unwrap();
         let installed = dir.join("installed");
-        (dir, installed, file)
+        (installed, file)
     }
 
     fn dialog(
@@ -474,7 +473,7 @@ mod tests {
     /// The file is read and shown with its presets by category; Install puts it among the libraries.
     #[gpui_kit::test]
     fn reads_and_installs(cx: &mut TestAppContext) {
-        let (_dir, installed, file) = library_file(3);
+        let (installed, file) = library_file(3);
         let (window, store) = dialog(cx, installed.clone(), file);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -507,7 +506,7 @@ mod tests {
     /// A file that cannot be read says why, and cannot be installed.
     #[gpui_kit::test]
     fn a_broken_file_says_why(cx: &mut TestAppContext) {
-        let (_dir, installed, file) = library_file(1);
+        let (installed, file) = library_file(1);
         std::fs::write(&file, b"not a library").unwrap();
         let (window, _) = dialog(cx, installed.clone(), file);
         cx.run_until_parked();
@@ -539,7 +538,7 @@ mod tests {
     /// Another file opened while one is being installed: the dialog stays and shows it.
     #[gpui_kit::test]
     fn a_file_shown_during_an_install_stays(cx: &mut TestAppContext) {
-        let (_dir, installed, file) = library_file(1);
+        let (installed, file) = library_file(1);
         let second = file.with_file_name("second.jqlibrary");
         std::fs::copy(&file, &second).unwrap();
         let (window, _) = dialog(cx, installed.clone(), file);

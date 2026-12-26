@@ -11,6 +11,7 @@ use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest};
 use super::*;
 use crate::backend::{RuntimeState, ShowEvent};
 use crate::session::ShowView;
+use crate::testing::tempdir;
 
 /// A server with a fake show thread, which answers `get_show`, says a
 /// preview plays the file at [`preview_file`] and passes on the actions it
@@ -22,21 +23,9 @@ struct Fixture {
     actions: std_mpsc::Receiver<Action>,
 }
 
-/// Half a second of sound for the previews, once per test run.
-fn preview_file() -> std::path::PathBuf {
-    static FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    FILE.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("jq-remote-server-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        crate::remote::render::tests::write_wav(&dir, 0.5)
-    })
-    .clone()
-}
-
 /// Previews with their files in a folder of the test's own.
 fn test_previews() -> Arc<Previews> {
-    let dir = std::env::temp_dir().join(format!("jq-remote-previews-{}", crate::random::random_hex(4)));
-    Arc::new(Previews::new(dir))
+    Arc::new(Previews::new(tempdir("remote-previews")))
 }
 
 fn fixture() -> Fixture {
@@ -47,6 +36,8 @@ fn fixture() -> Fixture {
 fn limited(limits: Limits) -> Fixture {
     let (tx, rx) = std_mpsc::channel::<Request>();
     let (seen, actions) = std_mpsc::channel();
+    // Half a second of sound for the previews.
+    let preview_file = crate::remote::render::tests::write_wav(&tempdir("remote-server"), 0.5);
     std::thread::spawn(move || {
         for request in rx {
             match request {
@@ -63,7 +54,7 @@ fn limited(limits: Limits) -> Fixture {
                 }
                 Request::RemotePreview(_, reply) => {
                     let sound = jq_core::PreviewSound {
-                        path: preview_file(),
+                        path: preview_file.clone(),
                         arranged: None,
                         start: 0.0,
                         end: None,

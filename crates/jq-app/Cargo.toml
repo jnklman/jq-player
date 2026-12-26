@@ -79,6 +79,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
+jq-testdir = { path = "../jq-testdir" }
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }
 # Signs the updater's test files with a key of their own.
 minisign = "0.11"

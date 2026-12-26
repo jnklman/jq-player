@@ -143,7 +143,7 @@ fn a_curve_is_drawn(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_curve_is_stored_as_a_preset(cx: &mut TestAppContext) {
     use jq_show::{FadeCurve, FadeDomain, FadeShape};
-    let libraries = crate::testing::libraries(cx);
+    let libraries = crate::testing::libraries();
     let (window, store, rx) = curve_harness(Some(libraries.clone()), cx);
     in_editor(window, cx, |window, cx| window.click("curve-store", cx));
     // The name field has the focus.

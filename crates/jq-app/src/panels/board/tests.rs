@@ -598,7 +598,7 @@ fn a_finger_drags_by_the_grip(cx: &mut TestAppContext) {
 fn files_fill_the_cells(cx: &mut TestAppContext) {
     let (window, store, requests) = panel(cx, board(), false);
     // Files that are in the show's folder already, so nothing is asked.
-    let dir = crate::testing::TempDir::new();
+    let dir = jq_testdir::folder("jq-app-test");
     let paths: Vec<PathBuf> = ["a.wav", "b.mp3"].iter().map(|name| dir.join(name)).collect();
     paths.iter().for_each(|path| std::fs::write(path, "").unwrap());
     store.update(cx, |store, _| {

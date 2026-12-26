@@ -579,7 +579,7 @@ fn lets_remote_devices_in_and_removes_them(cx: &mut TestAppContext) {
 /// "Apply"); "New library" makes one of the operator's own, listed as such, and opens it to edit.
 #[gpui_kit::test]
 fn lists_switches_and_makes_libraries(cx: &mut TestAppContext) {
-    let libraries = crate::testing::libraries(cx);
+    let libraries = crate::testing::libraries();
     let shown = libraries.clone();
     let show = Some(ShowModel::new(View::default()));
     let (store, _rx) = crate::testing::store_with(show, |store| store.with_libraries(shown), cx);
@@ -617,7 +617,7 @@ fn lists_switches_and_makes_libraries(cx: &mut TestAppContext) {
 /// file picker connects one on Windows), equal ids are a duplicate node, which ends a debug build.
 #[gpui_kit::test]
 fn libraries_named_alike_have_rows_of_their_own(cx: &mut TestAppContext) {
-    let libraries = crate::testing::libraries(cx);
+    let libraries = crate::testing::libraries();
     for _ in 0..2 {
         let name = jq_library::Text([("en".to_owned(), "My presets".to_owned())].into());
         libraries.create(name, String::new()).unwrap();
@@ -639,7 +639,7 @@ fn libraries_named_alike_have_rows_of_their_own(cx: &mut TestAppContext) {
 /// "New library" adds a row above the "Add" rows; the area scrolls by as much, so the button stays under the pointer.
 #[gpui_kit::test]
 fn a_new_library_leaves_the_button_in_place(cx: &mut TestAppContext) {
-    let libraries = crate::testing::libraries(cx);
+    let libraries = crate::testing::libraries();
     let shown = libraries.clone();
     let show = Some(ShowModel::new(View::default()));
     let (store, _rx) = crate::testing::store_with(show, |store| store.with_libraries(shown), cx);

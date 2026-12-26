@@ -225,7 +225,7 @@ mod tests {
     fn a_moved_window_is_stored_once_it_stays_still(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{AppContext as _, Empty, WindowOptions};
 
-        let dir = crate::testing::TempDir::new();
+        let dir = jq_testdir::folder("jq-app-test");
         let file = dir.join("not-yet-made").join(FILE);
         let (writer, _writes) = Writer::spawn();
         cx.update(|cx| keep(Some(file.clone()), writer.clone(), cx));
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn a_stored_place_reads_back_and_bad_files_are_ignored() {
-        let dir = crate::testing::TempDir::new();
+        let dir = jq_testdir::folder("jq-app-test");
         let file = dir.join(FILE);
         let stored = Place { maximized: true, ..place(1.0, 2.0, 1000.0, 700.0) };
         std::fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();

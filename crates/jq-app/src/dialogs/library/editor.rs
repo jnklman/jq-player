@@ -1026,7 +1026,7 @@ mod tests {
 
     /// An own library made from a copy of a bundled one, in a libraries folder of its own.
     fn dialog(cx: &mut TestAppContext) -> (WindowHandle<LibraryEditorDialog>, Entity<Store>, Uuid) {
-        let libraries = crate::testing::libraries(cx);
+        let libraries = crate::testing::libraries();
         let bundled =
             libraries.view().libraries.iter().find_map(|summary| summary.id).expect("a bundled library");
         let id = libraries.duplicate(bundled, Text([("en".to_owned(), "Mine".to_owned())].into())).unwrap();

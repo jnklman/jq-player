@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn speaks_the_language_of_the_settings() {
-        let dir = crate::testing::TempDir::new();
+        let dir = jq_testdir::folder("jq-app-test");
         let file = dir.join("settings.json");
         for (code, part) in [("de", "läuft bereits"), ("en", "already running")] {
             std::fs::write(&file, format!(r#"{{"language": "{code}"}}"#)).unwrap();

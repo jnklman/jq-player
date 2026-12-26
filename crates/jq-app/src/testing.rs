@@ -1,8 +1,6 @@
-//! What the tests of the program's views share: a store on a show with the requests it sends, folders of their own, and
+//! What the tests of the program's views share: a store on a show with the requests it sends, and
 //! clicking and typing in a window. For the language see [`crate::i18n::testing`].
 
-use std::ops::Deref;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
@@ -48,11 +46,8 @@ pub fn store_with(
 }
 
 /// The bundled libraries and a folder for the operator's own, which goes when the test ends.
-pub fn libraries(cx: &mut TestAppContext) -> Arc<Libraries> {
-    let dir = TempDir::new();
-    let libraries = Arc::new(Libraries::load(Some(dir.to_path_buf()), None, None));
-    cx.on_quit(move || drop(dir));
-    libraries
+pub fn libraries() -> Arc<Libraries> {
+    Arc::new(Libraries::load(Some(jq_testdir::folder("jq-app-test")), None, None))
 }
 
 /// The edits sent since last asked (their replies dropped).
@@ -126,29 +121,4 @@ pub fn type_into_field<V: 'static>(
         window.render_frame(cx);
     });
     visual.run_until_parked();
-}
-
-/// An empty folder of a test's own, gone with it.
-pub struct TempDir(PathBuf);
-
-impl TempDir {
-    pub fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("jq-app-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Deref for TempDir {
-    type Target = Path;
-
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }

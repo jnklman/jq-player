@@ -58,8 +58,7 @@ fn wait(what: &str, ready: impl Fn() -> bool) {
 
 #[test]
 fn idle_stream_reader_sleeps() {
-    let dir = std::env::temp_dir().join(format!("jq-media-idle-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = jq_testdir::folder("jq-media-idle");
     let path = dir.join("long.wav");
     write_wav(&path, 8_000, CHUNK_FRAMES * 6);
     let buf = jq_media::stream::open_stream(&path, 8_000).unwrap();

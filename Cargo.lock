@@ -4662,6 +4662,7 @@ dependencies = [
  "jq-library",
  "jq-midi",
  "jq-show",
+ "jq-testdir",
  "minisign",
  "minisign-verify",
  "raw-window-handle",
@@ -4711,6 +4712,7 @@ dependencies = [
  "jq-media",
  "jq-midi",
  "jq-show",
+ "jq-testdir",
  "keepawake",
  "qrcode",
  "realfft",
@@ -4732,6 +4734,7 @@ dependencies = [
  "jq-library",
  "jq-media",
  "jq-show",
+ "jq-testdir",
  "libc",
  "notify",
  "rosc",
@@ -4779,6 +4782,7 @@ dependencies = [
  "ebur128",
  "jq-engine",
  "jq-i18n",
+ "jq-testdir",
  "opusic-sys",
  "rubato",
  "serde",
@@ -4799,6 +4803,7 @@ version = "0.10.0"
 dependencies = [
  "fastrand",
  "jq-i18n",
+ "jq-testdir",
  "serde",
  "serde_json",
  "uuid",
@@ -4810,6 +4815,10 @@ version = "0.10.0"
 dependencies = [
  "signalsmith-stretch",
 ]
+
+[[package]]
+name = "jq-testdir"
+version = "0.10.0"
 
 [[package]]
 name = "js-sys"

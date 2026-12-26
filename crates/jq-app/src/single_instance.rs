@@ -322,7 +322,11 @@ mod tests {
         }
         #[cfg(not(windows))]
         {
-            Endpoint(std::env::temp_dir().join(format!("{name}.sock")))
+            // (Not in a folder of its own: the path of a socket may be about 100 characters long.)
+            let path = std::env::temp_dir().join(format!("{name}.sock"));
+            jq_testdir::removed_later(&path);
+            jq_testdir::removed_later(&path.with_extension("lock"));
+            Endpoint(path)
         }
     }
 

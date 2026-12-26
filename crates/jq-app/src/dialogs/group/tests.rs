@@ -43,7 +43,7 @@ fn dialog(
 #[gpui_kit::test]
 fn audio_files_dropped_onto_the_list_join_the_group(cx: &mut TestAppContext) {
     use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
-    let media = crate::testing::TempDir::new();
+    let media = jq_testdir::folder("jq-app-test");
     let file = media.join("Rain.wav");
     std::fs::write(&file, b"RIFF").unwrap();
     let group =

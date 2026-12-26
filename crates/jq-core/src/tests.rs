@@ -30,14 +30,9 @@ mod transport;
 
 const RATE: u32 = 1000;
 
-/// A new, empty folder.
+/// A new, empty folder, gone with the test.
 pub(crate) fn tempdir(name: &str) -> PathBuf {
-    static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("jq-core-{name}-{}-{number}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    jq_testdir::folder(&format!("jq-core-{name}"))
 }
 
 /// Loader that makes constant buffers; `len<N>.wav` has N frames, files

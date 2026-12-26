@@ -845,7 +845,7 @@ mod tests {
         cx: &mut TestAppContext,
         own: bool,
     ) -> (WindowHandle<SavePresetDialog>, Entity<Store>, Receiver<Request>, Arc<Libraries>) {
-        let libraries = crate::testing::libraries(cx);
+        let libraries = crate::testing::libraries();
         if own {
             libraries.create(Text([("en".to_owned(), "Mine".to_owned())].into()), String::new()).unwrap();
         }

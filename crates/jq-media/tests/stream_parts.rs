@@ -17,7 +17,7 @@ const RATE: u32 = 48_000;
 fn long_mp3(name: &str, copies: usize) -> PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formats/vbr.mp3");
     let one = std::fs::read(fixture).unwrap();
-    let path = std::env::temp_dir().join(format!("jq-media-parts-{name}-{}.mp3", std::process::id()));
+    let path = jq_testdir::folder(&format!("jq-media-parts-{name}")).join("long.mp3");
     std::fs::write(&path, one.repeat(copies)).unwrap();
     path
 }

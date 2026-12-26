@@ -222,7 +222,7 @@ mod tests {
     /// Without a library of one's own the first chain makes one; the same name again says that it replaces.
     #[gpui_kit::test]
     fn a_chain_is_stored_and_replaced(cx: &mut TestAppContext) {
-        let libraries = crate::testing::libraries(cx);
+        let libraries = crate::testing::libraries();
         let kept = libraries.clone();
         let (store, rx) = crate::testing::store_with(None, |store| store.with_libraries(libraries), cx);
         for (kind, button) in
@@ -241,7 +241,7 @@ mod tests {
     /// What was stored follows the preset it is now, unless the show is locked or the chain is another meanwhile.
     #[gpui_kit::test]
     fn what_was_stored_follows_the_preset(cx: &mut TestAppContext) {
-        let libraries = crate::testing::libraries(cx);
+        let libraries = crate::testing::libraries();
         let mut show = Show::default();
         let chain: Chain = vec![Effect::new(EffectKind::new(EffectType::Reverb, true))].into();
         show.busses[0].effects = chain.clone();

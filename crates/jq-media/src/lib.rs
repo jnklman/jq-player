@@ -526,11 +526,9 @@ mod tests {
         Ok(out.take_data())
     }
 
-    /// An empty folder of its own for the test `name`, which removes it at its end.
+    /// An empty folder of its own for the test `name`, gone with it.
     pub(crate) fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jq-media-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        jq_testdir::folder(&format!("jq-media-{name}"))
     }
 
     /// Waits (at most 5 s) for what the reader thread does; whether it did it.

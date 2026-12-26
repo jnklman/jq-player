@@ -169,8 +169,7 @@ fn what_a_file_holds_is_brought_into_what_can_be_set() {
     });
     show["cues"] = json!([group, holds]);
 
-    let dir = std::env::temp_dir().join(format!("jq-show-effects-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = jq_testdir::folder("jq-show-effects");
     let path = dir.join("Show.jqshow");
     std::fs::write(&path, serde_json::to_vec(&show).unwrap()).unwrap();
     let read = ShowFile::load(&path).unwrap().show;

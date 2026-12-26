@@ -188,7 +188,7 @@ fn a_pull_sends_the_newest_chain_once_the_last_has_arrived(cx: &mut TestAppConte
 /// The chain of a bus follows a preset as that of a cue does.
 #[gpui_kit::test]
 fn a_bus_goes_back_to_its_preset(cx: &mut TestAppContext) {
-    let (_, hall) = super::effects::with_hall(cx);
+    let (_, hall) = super::effects::with_hall();
     let as_in_preset = jq_show::Chain::from(hall);
     let mut chain = as_in_preset.clone();
     chain.remove(0);

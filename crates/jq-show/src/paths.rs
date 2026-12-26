@@ -974,9 +974,6 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn tempdir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("jq-show-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+        jq_testdir::folder(&format!("jq-show-{name}"))
     }
 }

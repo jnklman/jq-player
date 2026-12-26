@@ -594,7 +594,7 @@ fn what_was_added_as_it_plays_is_told(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_effects_follow_the_language(cx: &mut TestAppContext) {
     let mut cue = with_effects("1", &EffectType::ALL.map(effect));
-    let (_, hall) = with_hall(cx);
+    let (_, hall) = with_hall();
     cue.kind.effects_mut().unwrap().append(hall.into());
     let (store, _rx) = crate::testing::store_of(
         View { show: Show { cues: vec![cue.clone()], ..Show::default() }, ..View::default() },
@@ -611,7 +611,7 @@ fn the_effects_follow_the_language(cx: &mut TestAppContext) {
 /// The chains of the cue libraries are offered beside the ready-made ones, and the chain there is can be stored there.
 #[gpui_kit::test]
 fn chains_of_libraries_are_added_and_stored(cx: &mut TestAppContext) {
-    let libraries = crate::testing::libraries(cx);
+    let libraries = crate::testing::libraries();
     let name = jq_library::Text([("en".to_owned(), "Mine".to_owned())].into());
     let library = libraries.create(name, String::new()).unwrap();
     libraries.save_chain(library, "Hall", &[effect(EffectType::Eq), effect(EffectType::Reverb)]).unwrap();
@@ -638,8 +638,8 @@ fn chains_of_libraries_are_added_and_stored(cx: &mut TestAppContext) {
 }
 
 /// A library of one's own with the preset "Hall" (an equalizer and a reverb), and the preset as a cue takes it.
-pub(super) fn with_hall(cx: &mut TestAppContext) -> (Arc<Libraries>, ChainRef) {
-    let libraries = crate::testing::libraries(cx);
+pub(super) fn with_hall() -> (Arc<Libraries>, ChainRef) {
+    let libraries = crate::testing::libraries();
     let name = jq_library::Text([("en".to_owned(), "Mine".to_owned())].into());
     let library = libraries.create(name, String::new()).unwrap();
     let effects = [effect(EffectType::Eq), effect(EffectType::Reverb)];
@@ -674,7 +674,7 @@ fn full_chain(cue: &Cue) -> Chain {
 /// A chain says which preset it follows; changed, it can go back, be stored in the preset, or be detached.
 #[gpui_kit::test]
 fn a_chain_goes_back_to_its_preset_or_is_detached(cx: &mut TestAppContext) {
-    let (libraries, hall) = with_hall(cx);
+    let (libraries, hall) = with_hall();
     let chain = Chain::from(hall.clone());
     let decay = chain[1].kind.value(EffectValue::Decay).unwrap();
     let rig = effects_with(vec![with_chain("1", chain.clone())], libraries.clone(), cx);
@@ -714,7 +714,7 @@ fn a_chain_goes_back_to_its_preset_or_is_detached(cx: &mut TestAppContext) {
 /// A version that an undo took back is offered, and taken by a click.
 #[gpui_kit::test]
 fn a_newer_version_is_taken_by_hand(cx: &mut TestAppContext) {
-    let (libraries, hall) = with_hall(cx);
+    let (libraries, hall) = with_hall();
     let mut chain = Chain::from(hall.clone());
     let mut newer = hall.effects.clone();
     newer[1].kind.set_value(EffectValue::Decay, 7.0);
@@ -733,7 +733,7 @@ fn a_newer_version_is_taken_by_hand(cx: &mut TestAppContext) {
 /// says that it has no room.
 #[gpui_kit::test]
 fn of_two_newer_versions_one_may_leave_no_room_for_the_other(cx: &mut TestAppContext) {
-    let (libraries, hall) = with_hall(cx);
+    let (libraries, hall) = with_hall();
     let cave = libraries.save_chain(hall.library, "Cave", &[effect(EffectType::Delay)]).unwrap();
     let mut chain = Chain::from(hall.clone());
     chain.append(cave.clone().into());
@@ -770,8 +770,8 @@ fn of_two_newer_versions_one_may_leave_no_room_for_the_other(cx: &mut TestAppCon
 /// Without its library a chain still goes back to what it has kept, but nothing can be stored.
 #[gpui_kit::test]
 fn a_preset_that_is_not_here_is_kept_in_the_chain(cx: &mut TestAppContext) {
-    let (_, hall) = with_hall(cx);
-    let elsewhere = crate::testing::libraries(cx);
+    let (_, hall) = with_hall();
+    let elsewhere = crate::testing::libraries();
     let mut chain = Chain::from(hall);
     let rig = effects_with(vec![with_chain("1", chain.clone())], elsewhere.clone(), cx);
     assert!(has(&rig, &format!("Hall · {}", t!("effects.follow.missing")), cx));
@@ -787,7 +787,7 @@ fn a_preset_that_is_not_here_is_kept_in_the_chain(cx: &mut TestAppContext) {
 /// Of several cues the preset that all have is shown, each goes back with its own ids, and one's change is not stored.
 #[gpui_kit::test]
 fn several_cues_go_back_to_their_preset(cx: &mut TestAppContext) {
-    let (libraries, hall) = with_hall(cx);
+    let (libraries, hall) = with_hall();
     let (first, mut second) = (Chain::from(hall.clone()), Chain::from(hall).copy());
     second[1].off = true;
     let cues = vec![with_chain("1", first.clone()), with_chain("2", second.clone())];
@@ -809,7 +809,7 @@ fn several_cues_go_back_to_their_preset(cx: &mut TestAppContext) {
 /// An effect from a preset is reset to the preset's values, one beside it to the defaults, which is no change of the preset.
 #[gpui_kit::test]
 fn an_effect_is_set_back_to_its_preset(cx: &mut TestAppContext) {
-    let (libraries, mut hall) = with_hall(cx);
+    let (libraries, mut hall) = with_hall();
     hall.effects[1].kind.set_value(EffectValue::Decay, 5.0);
     let mut chain = Chain::from(hall);
     chain.push(effect(EffectType::Limiter));
@@ -831,7 +831,7 @@ fn an_effect_is_set_back_to_its_preset(cx: &mut TestAppContext) {
 /// In show mode the line only tells.
 #[gpui_kit::test]
 fn show_mode_locks_the_preset(cx: &mut TestAppContext) {
-    let (libraries, hall) = with_hall(cx);
+    let (libraries, hall) = with_hall();
     let mut chain = Chain::from(hall.clone());
     chain[0].off = true;
     let rig = effects_with(vec![with_chain("1", chain)], libraries.clone(), cx);

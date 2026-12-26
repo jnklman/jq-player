@@ -371,7 +371,7 @@ fn every_format_streams_through_an_arrangement() {
 /// its length stays about the same, wherever the damage lies.
 #[test]
 fn damaged_packets_are_skipped() {
-    let damaged = std::env::temp_dir().join(format!("jq-media-damaged-{}", std::process::id()));
+    let damaged = jq_testdir::folder("jq-media-damaged").join("damaged");
     for (file, rate) in [("adts.aac", 44_100), ("alac.m4a", 44_100), ("cbr.mp3", 48_000)] {
         let intact = std::fs::read(path(file)).unwrap();
         let frames = decode_all(file, rate).len() / 2;
@@ -462,8 +462,7 @@ fn symphonia_still_refuses_rf64_and_wave64() {
 /// MP3 frame must not make one of a file that says what it is.
 #[test]
 fn a_format_symphonia_does_not_know_is_not_taken_for_another() {
-    let dir = std::env::temp_dir().join(format!("jq-formats-samples-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = jq_testdir::folder("jq-media-samples");
     let mp3 = std::fs::read(path("vbr.mp3")).unwrap();
     for file in ["rf64.wav", "float32.w64", "wavpack.wv"] {
         let mut bytes = std::fs::read(path(file)).unwrap();
