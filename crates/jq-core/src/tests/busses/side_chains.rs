@@ -280,3 +280,29 @@ fn in_a_preview_it_hears_nothing() {
     use jq_engine::Key::{Nothing, Own};
     assert_eq!(keys.collect::<Vec<_>>(), [Nothing, Own, Nothing, Own]);
 }
+
+/// A removed bus on which a cue still plays goes on without its side-chain once that is gone as well: the bus that gets
+/// the slot is not taken for it.
+#[test]
+fn a_removed_bus_does_not_go_by_the_next_one_in_a_slot() {
+    let mut rig = rig(true, vec![by(SPEECH)], vec![]);
+    start(&mut rig, "1");
+    rig.run(300);
+    // The slot of "speech" is the only one that comes free, so the new bus gets it.
+    edit_show(&mut rig, |show| {
+        let more = (0..MAX_BUSSES - 4).map(|i| Bus::new(format!("b{i}"), format!("b{i}")));
+        show.busses.extend(more);
+    });
+    rig.run(300);
+    edit_show(&mut rig, |show| {
+        show.busses.retain(|bus| bus.id != "foyer" && bus.id != "speech");
+        show.busses.push(Bus::new("other", "Other"));
+        *show.cues[1].kind.busses_mut().unwrap() = vec![send("other", 0.0)];
+        // (Else it would go over to the main bus.)
+        show.cues.remove(0);
+    });
+    rig.run(300);
+    start(&mut rig, "2");
+    about(db(&mut rig, 1000), 0.0);
+    no_trouble(&mut rig);
+}

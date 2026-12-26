@@ -434,6 +434,17 @@ impl Slots {
                 result = result.and(nothing.tell(engine, target, Vec::new(), &mut slot.effects, now));
             }
         }
+        // A removed bus with a voice on it goes on, but its effects stop listening where another bus is about to be.
+        let is_heard = self.slots.iter().map(|slot| matches!(slot.used, Use::Bus(_) | Use::Gone(_)));
+        let is_heard: Vec<bool> = is_heard.collect();
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            if matches!(slot.used, Use::Gone(_)) {
+                let wanted = effects::hearing_only(&slot.effects, |key| is_heard[key]);
+                let nothing = &mut LiveEffects::default();
+                result =
+                    result.and(nothing.tell(engine, EffectTarget::Bus(i), wanted, &mut slot.effects, now));
+            }
+        }
         // All have their slots before any is told of its effects, as those may go by another bus.
         let mut places = Vec::with_capacity(busses.len());
         for (id, saved) in busses {

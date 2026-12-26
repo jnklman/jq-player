@@ -21,6 +21,20 @@ pub(crate) fn params(effects: &[Effect], slot_of: impl Fn(&str) -> Option<usize>
     effects.iter().map(params).collect()
 }
 
+/// `told` as it is, but for side-chains by slots of busses that are not `heard`: those hear nothing.
+pub(crate) fn hearing_only(told: &[EffectParams], heard: impl Fn(usize) -> bool) -> Vec<EffectParams> {
+    let mut chain = told.to_vec();
+    for effect in &mut chain {
+        if let Played::Compressor { detector, .. } | Played::Gate { detector, .. } = &mut effect.settings.kind
+            && let Key::Bus(slot) = detector.key
+            && !heard(slot)
+        {
+            detector.key = Key::Nothing;
+        }
+    }
+    chain
+}
+
 /// How the engine calls an effect.
 pub(crate) fn id_of(id: jq_show::EffectId) -> EffectId {
     EffectId(id.0.as_u64_pair().1)
