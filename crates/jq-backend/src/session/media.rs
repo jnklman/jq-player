@@ -248,6 +248,7 @@ impl Session {
             let (pending, sent) = self.measured;
             if pending && sent.elapsed() >= MEASURED_INTERVAL {
                 self.measured = (false, Instant::now());
+                self.unseen_offsets.clear();
                 return true;
             }
             return false;
@@ -268,6 +269,7 @@ impl Session {
             return false;
         }
         self.measured = (false, Instant::now());
+        self.unseen_offsets.clear();
         true
     }
 

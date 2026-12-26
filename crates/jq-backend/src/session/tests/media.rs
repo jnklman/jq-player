@@ -238,6 +238,53 @@ fn automatic_offsets_join_the_history_and_keep_redo() {
     assert_eq!((editor.show().name.as_str(), offset(editor.show(), auto_id)), ("zwei", Some(-3.0)));
 }
 
+/// A cue gets its automatic offset also if its file is measured while it is undone, and keeps it when an edit is made
+/// from a view that does not show it yet.
+#[test]
+fn automatic_offsets_survive_undo_and_edits_from_an_older_view() {
+    let dir = tempdir("auto-normalize");
+    let (writer, _) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    session.editor.change(|show| show.normalize_on_import = true);
+    std::fs::write(session.file.media_dir().join("a.wav"), b"x").unwrap();
+    let paths = vec![session.file.media_dir().join("a.wav")];
+    edit(&mut session, EditOp::AddSounds { paths, index: None, import: Import::default(), group: None })
+        .unwrap();
+    let measured = || {
+        let loudness = Some(Loudness { lufs: Some(-10.0), peak_db: Some(-6.0) });
+        MediaFile { loudness, probing: false, ..MediaFile::new(false) }
+    };
+    let offset = |session: &Session| match &session.editor.show().cues[0].kind {
+        CueKind::Sound(s) => s.normalize_db,
+        _ => None,
+    };
+    let seen = session.editor.show().cues[0].clone();
+    edit(&mut session, EditOp::Undo).unwrap();
+    session.run_auto_normalize();
+    session.media.insert("a.wav".into(), measured());
+    edit(&mut session, EditOp::Redo).unwrap();
+    session.media.insert("a.wav".into(), measured());
+    session.run_auto_normalize();
+    assert!(offset(&session).is_some(), "measured while undone");
+
+    let louder = Cue { title: "Louder".into(), ..seen };
+    edit(&mut session, EditOp::UpdateCue { cue: Box::new(louder) }).unwrap();
+    assert_eq!(session.editor.show().cues[0].title, "Louder");
+    assert!(offset(&session).is_some(), "the view did not have it yet");
+    // Once it is seen, an edit may take it out.
+    session.media.insert("a.wav".into(), measured());
+    session.run_auto_normalize();
+    session.unseen_offsets.clear();
+    let mut without = session.editor.show().cues[0].clone();
+    let CueKind::Sound(sound) = &mut without.kind else { panic!() };
+    sound.normalize_db = None;
+    edit(&mut session, EditOp::UpdateCue { cue: Box::new(without) }).unwrap();
+    assert_eq!(offset(&session), None);
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn picked_files_are_stored_relative_linked_or_copied() {
     let dir = tempdir("import");

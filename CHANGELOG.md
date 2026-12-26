@@ -315,6 +315,8 @@ different in the app, not how the code changed). The Release workflow turns
   was restarted meanwhile, and a desktop that does not answer can no longer hold up the show.
 - Cleaning up the media folder no longer offers a file for deletion that cues play through a link (symlink), be it to
   the file or to a folder above it.
+- With "Normalize on import", a cue that is undone or deleted before its file is measured has its offset when it comes
+  back, and an edit made in the moment its file is measured no longer takes the offset away.
 
 ## 0.10.0 – 2026-12-22
 

@@ -908,7 +908,11 @@ impl Session {
             cue.others.as_ref().map(check_others).transpose()?;
             cue.cap_changed_levels(show.cue(cue.id), show.level_limits);
         }
-        if self.editor.update_all(cues) { Ok(()) } else { Err(ShowError::CueNotFound.into()) }
+        if !self.editor.update_all(cues) {
+            return Err(ShowError::CueNotFound.into());
+        }
+        self.auto_normalize.extend(&self.unseen_offsets);
+        Ok(())
     }
 
     /// A cue while it is being edited (a slider being dragged): running

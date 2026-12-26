@@ -37,10 +37,12 @@ impl Session {
         if !changes.is_empty() {
             self.editor.amend(|show| set_offsets(show, &changes, true));
         }
-        // Done once none of its files is still to be read or measured.
+        self.unseen_offsets.extend(changes.iter().map(|(id, ..)| *id));
+        // Done once none of its files is still to be read or measured; one that is not in the show may come back by an
+        // undo or a redo.
         let (media, show) = (&self.media, self.editor.show());
         self.auto_normalize.retain(|&id| {
-            show.cue(id).is_some_and(|c| {
+            show.cue(id).is_none_or(|c| {
                 c.media_files().iter().any(|f| media.get(*f).is_none_or(|m| m.probing || m.measuring))
             })
         });

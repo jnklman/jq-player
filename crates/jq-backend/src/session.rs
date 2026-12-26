@@ -106,6 +106,9 @@ pub(crate) struct Session {
     /// Cues added with `normalize_on_import`, normalized as soon as their
     /// files are measured.
     auto_normalize: HashSet<CueId>,
+    /// Cues that got their offset by it since the view was last sent for what was measured: an edit made from the view
+    /// before does not have it and must not take it back.
+    unseen_offsets: HashSet<CueId>,
     /// Loudness measured since the view was last sent for it, and when that
     /// was: while a show's files are measured one by one, the view goes out
     /// at most every `media::MEASURED_INTERVAL`.
@@ -255,6 +258,7 @@ impl Session {
             writer,
             media: HashMap::new(),
             auto_normalize: HashSet::new(),
+            unseen_offsets: HashSet::new(),
             measured: (false, Instant::now()),
             issues: Vec::new(),
             watcher,
