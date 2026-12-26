@@ -13,11 +13,11 @@ use gpui_kit::{
 use jq_core::MeterOf;
 use jq_show::{Delay, EffectKind, Reverb, TREBLE};
 
-use super::dynamics_plot::{FOOT, foot};
+use super::dynamics_plot::{FOOT, level_pair};
 use crate::curve::plot::paint_area;
 use crate::format::number;
 use crate::i18n::t;
-use crate::meters::{EffectDisplays, METER_WIDTH, Side, paint_pair, shared_displays};
+use crate::meters::{EffectDisplays, Side, shared_displays};
 use crate::theme::{StyleExt, alpha, color, font, radius, space};
 
 const HEIGHT: f32 = 90.0;
@@ -243,24 +243,11 @@ impl Render for TimePlot {
             .child(drawing.absolute().inset_0())
             .test_support();
         let level = self.level;
-        let meter = self.shown.of.is_some().then(|| {
-            let bars = canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| {
-                    paint_pair(bounds, &level, window, cx.background_executor().now());
-                },
-            );
-            div()
-                .id("time-level")
-                .flex()
-                .flex_col()
-                .flex_none()
-                .items_center()
-                .h_full()
-                .child(bars.w(px(METER_WIDTH)).flex_1())
-                .child(foot(t!("effects.out")))
-                .test_support()
-        });
+        let meter = self
+            .shown
+            .of
+            .is_some()
+            .then(|| level_pair(level, t!("effects.out")).id("time-level").h_full().test_support());
         div().flex().h(px(HEIGHT + FOOT)).gap(space(2.0)).child(plot).children(meter)
     }
 }

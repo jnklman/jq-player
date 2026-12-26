@@ -593,7 +593,7 @@ impl ChainView {
         Some(div().py(space(2.0)).child(plot.clone()).into_any_element())
     }
 
-    /// The picture of the drive of a Lo-fi; none of several cues whose settings differ.
+    /// The picture of the drive of a Lo-Fi; none of several cues whose settings differ.
     fn drive_plot(
         &mut self,
         at: usize,

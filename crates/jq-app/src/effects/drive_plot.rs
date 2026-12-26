@@ -1,6 +1,6 @@
-//! What a Lo-Fi makes of the waveform: the curve of its drive and the steps of its bits, from each sample as it goes in (left to right) to how it
-//! comes out (bottom to top), silence in the middle and full scale at the edges. The straight line is a signal left as
-//! it is. The part of the curve that the signal reaches now is marked, so that one sees how far into the bend it gets;
+//! What a Lo-Fi makes of the waveform: the curve of its drive and the steps of its bits, from each sample as it goes in
+//! (left to right) to how it comes out (bottom to top), silence in the middle and full scale at the edges. The straight
+//! line is a signal left as it is. The part of the curve that the signal reaches now is marked, so that one sees how far into the bend it gets;
 //! beside it how loud it goes in and comes out ([`DriveShown::of`]), which is also where noise and crackle show, as
 //! they do not depend on the signal and have no place in the curve; nor has the sample rate, which goes by time.
 
@@ -12,10 +12,10 @@ use gpui_kit::{
 use jq_core::MeterOf;
 use jq_show::{EffectKind, Lofi};
 
-use super::dynamics_plot::{FOOT, foot, level_at};
+use super::dynamics_plot::{FOOT, level_at, level_pair};
 use crate::curve::plot::paint_line;
 use crate::i18n::t;
-use crate::meters::{EffectDisplays, METER_WIDTH, Side, paint_pair, shared_displays};
+use crate::meters::{EffectDisplays, Side, shared_displays};
 use crate::theme::{alpha, color, radius, space};
 
 const HEIGHT: f32 = 132.0;
@@ -132,29 +132,14 @@ impl DrivePlot {
     }
 
     fn meters(&self) -> impl IntoElement + use<> {
-        let pair = |sides: [Side; 2], name: String| {
-            let bars = canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| {
-                    paint_pair(bounds, &sides, window, cx.background_executor().now());
-                },
-            );
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .items_center()
-                .child(bars.w(px(METER_WIDTH)).flex_1())
-                .child(foot(name))
-        };
         div()
             .id("drive-levels")
             .flex()
             .flex_none()
             .h_full()
             .gap(space(1.0))
-            .child(pair(self.input, t!("effects.in")))
-            .child(pair(self.output, t!("effects.out")))
+            .child(level_pair(self.input, t!("effects.in")))
+            .child(level_pair(self.output, t!("effects.out")))
             .test_support()
     }
 }

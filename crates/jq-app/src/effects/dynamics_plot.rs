@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Entity, MouseButton, MouseDownEvent,
+    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Div, Entity, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString, TestSupportExt, Window, canvas, div,
     fill, point, px, relative, rgb, size,
 };
@@ -30,7 +30,7 @@ use super::values::{value_label, value_text};
 use crate::curve::plot::{paint_area, paint_line};
 use crate::i18n::t;
 use crate::meters::{
-    EffectDisplays, EffectReading, FLOOR_DB, METER_WIDTH, ReductionMeter, TOP_DB, paint_pair, share_of,
+    EffectDisplays, EffectReading, FLOOR_DB, METER_WIDTH, ReductionMeter, Side, TOP_DB, paint_pair, share_of,
     shared_displays, taken_share,
 };
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
@@ -463,29 +463,14 @@ impl DynamicsPlot {
             "" => t!("effects.key"),
             bus => t!("effects.key_tip", bus = bus),
         };
-        let pair = |sides: [crate::meters::Side; 2], name: String| {
-            let bars = canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| {
-                    paint_pair(bounds, &sides, window, cx.background_executor().now());
-                },
-            );
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .items_center()
-                .child(bars.w(px(METER_WIDTH)).flex_1())
-                .child(foot(name))
-        };
         div()
             .flex()
             .flex_none()
             .h_full()
             .gap(space(1.0))
             .child(match &self.shown.key {
-                None => pair(self.heard.input, t!("effects.in")).into_any_element(),
-                Some(bus) => pair(self.heard.heard, t!("effects.key"))
+                None => level_pair(self.heard.input, t!("effects.in")).into_any_element(),
+                Some(bus) => level_pair(self.heard.heard, t!("effects.key"))
                     .id("dynamics-key")
                     .role(Role::Group)
                     .aria_label(SharedString::from(key_tip(bus)))
@@ -494,7 +479,7 @@ impl DynamicsPlot {
                     .into_any_element(),
             })
             .children(self.reduction.clone())
-            .child(pair(self.heard.output, t!("effects.out")))
+            .child(level_pair(self.heard.output, t!("effects.out")))
     }
 
     /// The last seconds: the level from the bottom, what was taken away from the top, on the reduction meter's scale.
@@ -531,6 +516,23 @@ impl DynamicsPlot {
             .child(drawing.absolute().inset_0())
             .test_support()
     }
+}
+
+/// The levels of both sides as bars that keep falling between two readings, with what they are at the foot.
+pub fn level_pair(sides: [Side; 2], name: String) -> Div {
+    let bars = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            paint_pair(bounds, &sides, window, cx.background_executor().now());
+        },
+    );
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .child(bars.w(px(METER_WIDTH)).flex_1())
+        .child(foot(name))
 }
 
 /// What is written below a meter.

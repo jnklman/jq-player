@@ -1,5 +1,5 @@
 //! What the displays of effects show while something plays: the spectrum before and after an equalizer ([`Spectrum`]),
-//! the levels at a compressor, limiter or gate with what it takes away ([`Dynamics`]), those at a Lo-fi, the
+//! the levels at a compressor, limiter or gate with what it takes away ([`Dynamics`]), those at a Lo-Fi, the
 //! sides that come out of a stereo ([`StereoField`]), how loud a delay or reverb is.
 //!
 //! The show thread only hands on which effects are looked at and the taps the engine gives for them
@@ -168,7 +168,7 @@ impl Works {
     fn new(kind: EffectType, rate: u32) -> Self {
         match kind {
             EffectType::Eq => Self::Spectrum(Box::new(Analyser::new(rate))),
-            // (A Lo-fi takes nothing away, but has a level on both sides as well.)
+            // (A Lo-Fi takes nothing away, but has a level on both sides as well.)
             EffectType::Compressor | EffectType::Gate | EffectType::Limiter | EffectType::Lofi => {
                 Self::Dynamics(Box::new(Follower::new(rate)))
             }

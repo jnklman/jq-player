@@ -1,5 +1,5 @@
-//! How a Lo-fi sounds: passes every `dry-*.wav` of a folder (48 kHz, stereo, 32-bit float) through the ready-made chains
-//! "Telephone", "Old telephone" and "Old radio" and through each value of a Lo-fi alone, and writes what is heard beside it. Run it with
+//! How a Lo-Fi sounds: passes every `dry-*.wav` of a folder (48 kHz, stereo, 32-bit float) through the ready-made chains
+//! "Telephone", "Old telephone" and "Old radio" and through each value of a Lo-Fi alone, and writes what is heard beside it. Run it with
 //! `cargo run --release -p jq-engine --example lofi <folder>`.
 
 mod wav;

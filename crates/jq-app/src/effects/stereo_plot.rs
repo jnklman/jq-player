@@ -15,11 +15,11 @@ use gpui_kit::{
 use jq_backend::displays::StereoField;
 use jq_core::MeterOf;
 
-use super::dynamics_plot::{FOOT, foot};
+use super::dynamics_plot::{FOOT, foot, level_pair};
 use crate::curve::plot::paint_line;
 use crate::format::number;
 use crate::i18n::t;
-use crate::meters::{EffectDisplays, METER_WIDTH, Side, paint_pair, shared_displays};
+use crate::meters::{EffectDisplays, Side, shared_displays};
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
 
 const HEIGHT: f32 = 168.0;
@@ -201,29 +201,14 @@ impl StereoPlot {
     }
 
     fn meters(&self) -> impl IntoElement + use<> {
-        let pair = |sides: [Side; 2], name: String| {
-            let bars = canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| {
-                    paint_pair(bounds, &sides, window, cx.background_executor().now());
-                },
-            );
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .items_center()
-                .child(bars.w(px(METER_WIDTH)).flex_1())
-                .child(foot(name))
-        };
         div()
             .id("stereo-levels")
             .flex()
             .flex_none()
             .h(px(HEIGHT + FOOT))
             .gap(space(1.0))
-            .child(pair(self.input, t!("effects.in")))
-            .child(pair(self.output, t!("effects.out")))
+            .child(level_pair(self.input, t!("effects.in")))
+            .child(level_pair(self.output, t!("effects.out")))
             .test_support()
     }
 }

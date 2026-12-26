@@ -1,4 +1,4 @@
-//! When the noise of a Lo-fi is heard: with a voice as long as that plays, on a bus as long as something is fed to it,
+//! When the noise of a Lo-Fi is heard: with a voice as long as that plays, on a bus as long as something is fed to it,
 //! and never in a tail.
 
 use super::effects::{Dice, echo, effect, lofi, steepest};
