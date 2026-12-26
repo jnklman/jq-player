@@ -202,6 +202,12 @@ mod tests {
         };
         assert_eq!(lofi(0.6, 0.2, 0.0), "Drive 60 %, Noise 20 %");
         assert_eq!(lofi(0.0, 0.0, 0.0), "");
+        // So two of them in a chain can be told apart.
+        let radio = jq_show::EFFECT_PRESETS.iter().find(|preset| preset.key == "old_radio").unwrap();
+        let radio = radio.effects(false);
+        let lofis = radio.iter().filter(|effect| effect.kind.of() == EffectType::Lofi);
+        let lines: Vec<_> = lofis.map(|effect| summary(&effect.kind)).collect();
+        assert_eq!(lines, ["Drive 75 %", "Noise 50 %, Crackle 50 %"]);
     }
 
     #[test]

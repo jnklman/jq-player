@@ -152,7 +152,7 @@ fn an_effect_is_added_switched_and_removed(cx: &mut TestAppContext) {
     press(&rig, &t!("effects.add"), cx);
     press(&rig, &t!("effects.preset.telephone"), cx);
     let chain = chain_of(&applied(&rig, cx)[0][0]);
-    assert_eq!(kinds(&chain), [EffectType::Lofi, EffectType::Eq, EffectType::Compressor]);
+    assert_eq!(kinds(&chain), [EffectType::Eq, EffectType::Compressor, EffectType::Lofi, EffectType::Eq]);
     assert!(boosts(&chain) && has(&rig, &t!("effects.note_level"), cx));
 }
 

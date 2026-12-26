@@ -1,6 +1,6 @@
 //! Ready-made chains, offered where an effect is added. What they add are ordinary effects.
 
-use super::{BandShape, Compressor, Delay, Effect, EffectKind, EqBand, Equalizer, Lofi, Reverb};
+use super::{BandShape, Compressor, Delay, Effect, EffectKind, EqBand, Equalizer, Lofi, Reverb, Slope};
 
 /// A ready-made chain.
 #[derive(Clone, Copy, Debug)]
@@ -38,47 +38,64 @@ pub const EFFECT_PRESETS: [EffectPreset; 5] = [
     EffectPreset { key: "echo", adds: true, kinds: echo },
 ];
 
-fn eq(bands: &[(BandShape, f64, f64, f64)]) -> EffectKind {
-    let band = |&(shape, freq, gain_db, q)| EqBand { shape, freq, gain_db, q, ..EqBand::default() };
-    EffectKind::Eq(Equalizer { bands: bands.iter().map(band).collect(), ..Equalizer::default() })
+fn eq(bands: impl IntoIterator<Item = EqBand>) -> EffectKind {
+    EffectKind::Eq(Equalizer { bands: bands.into_iter().collect(), ..Equalizer::default() })
 }
 
-/// The device is overdriven and noisy before the band is narrowed, as in the carbon microphone and the small speaker.
-fn device([drive, noise, crackle]: [f64; 3]) -> EffectKind {
-    EffectKind::Lofi(Lofi { drive, noise, crackle, ..Lofi::default() })
+fn band((shape, freq, gain_db, q): (BandShape, f64, f64, f64)) -> EqBand {
+    EqBand { shape, freq, gain_db, q, ..EqBand::default() }
 }
 
+fn cut(shape: BandShape, freq: f64, slope: Slope) -> EqBand {
+    EqBand { slope, ..band((shape, freq, 0.0, 0.7)) }
+}
+
+fn drive(drive: f64) -> EffectKind {
+    EffectKind::Lofi(Lofi { drive, noise: 0.0, crackle: 0.0, ..Lofi::default() })
+}
+
+/// The line and the handset at its end, without noise. The microphone gives what the line carries, and a voice at an even
+/// level, so that it is distorted alike whether it is soft or loud; what the drive adds beyond the line is cut again.
 fn telephone() -> Vec<EffectKind> {
+    let line = |freq, gain_db, q| {
+        eq([
+            cut(BandShape::LowCut, 300.0, Slope::Db24),
+            band((BandShape::Bell, freq, gain_db, q)),
+            cut(BandShape::HighCut, 3400.0, Slope::Db48),
+        ])
+    };
     vec![
-        device([0.6, 0.2, 0.0]),
-        eq(&[
-            (BandShape::LowCut, 400.0, 0.0, 0.9),
-            (BandShape::Bell, 1600.0, 7.0, 1.0),
-            (BandShape::HighCut, 3200.0, 0.0, 0.9),
-        ]),
+        line(2000.0, 7.0, 0.8),
         EffectKind::Compressor(Compressor {
-            threshold_db: -28.0,
-            ratio: 6.0,
-            gain_db: 6.0,
+            threshold_db: -30.0,
+            ratio: 5.0,
+            attack: 0.005,
+            release: 0.15,
+            gain_db: 7.0,
             ..Compressor::default()
         }),
+        drive(0.45),
+        line(1000.0, 3.0, 1.2),
     ]
 }
 
+/// The small speaker is overdriven before its band is narrowed. Noise and crackle come last: through the equalizer they
+/// sound of something else, and the compressor would raise them in each rest.
 fn old_radio() -> Vec<EffectKind> {
     vec![
-        device([0.45, 0.35, 0.4]),
-        eq(&[
-            (BandShape::LowCut, 250.0, 0.0, 0.7),
-            (BandShape::Bell, 900.0, 6.0, 1.2),
-            (BandShape::HighCut, 4500.0, 0.0, 0.7),
+        drive(0.75),
+        eq([
+            cut(BandShape::LowCut, 250.0, Slope::Db24),
+            band((BandShape::Bell, 900.0, 7.5, 1.2)),
+            cut(BandShape::HighCut, 3400.0, Slope::Db12),
         ]),
         EffectKind::Compressor(Compressor {
-            threshold_db: -26.0,
+            threshold_db: -28.0,
             ratio: 5.0,
-            gain_db: 5.0,
+            gain_db: 6.0,
             ..Compressor::default()
         }),
+        EffectKind::Lofi(Lofi { drive: 0.0, noise: 0.5, crackle: 0.5, ..Lofi::default() }),
     ]
 }
 
@@ -86,7 +103,7 @@ fn old_radio() -> Vec<EffectKind> {
 /// somewhat barer.
 fn next_room() -> Vec<EffectKind> {
     vec![
-        eq(&[(BandShape::LowShelf, 150.0, 3.0, 0.7), (BandShape::HighCut, 500.0, 0.0, 0.7)]),
+        eq([band((BandShape::LowShelf, 150.0, 3.0, 0.7)), cut(BandShape::HighCut, 500.0, Slope::Db12)]),
         EffectKind::Reverb(Reverb {
             decay: 0.6,
             size: 0.1,

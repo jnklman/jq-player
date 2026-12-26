@@ -253,6 +253,22 @@ fn presets_are_chains_as_they_can_be_set() {
     assert_eq!([false, true].map(|on_bus| levels("next_room", on_bus)), [[1.0, 0.4]; 2], "not only its room");
 }
 
+/// What makes noise stands behind all that would filter or raise it.
+#[test]
+fn only_the_old_radio_is_noisy_and_that_at_its_end() {
+    let noisy = |key: &str| -> Vec<bool> {
+        let preset = EFFECT_PRESETS.iter().find(|preset| preset.key == key).unwrap();
+        let makes = |value, effect: &Effect| effect.kind.value(value).is_some_and(|share| share > 0.0);
+        let noisy = |effect| makes(EffectValue::Noise, effect) || makes(EffectValue::Crackle, effect);
+        preset.effects(false).iter().map(noisy).collect()
+    };
+    assert_eq!(noisy("old_radio"), [false, false, false, true]);
+    assert_eq!(noisy("telephone"), [false; 4]);
+    assert!(!EffectKind::Lofi(Lofi::default()).values().iter().any(|(value, share)| {
+        matches!(value, EffectValue::Noise | EffectValue::Crackle) && *share > 0.0
+    }));
+}
+
 #[test]
 fn the_response_is_that_of_the_shapes() {
     let rate = 48_000.0;
