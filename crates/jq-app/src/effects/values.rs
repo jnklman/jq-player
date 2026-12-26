@@ -30,7 +30,8 @@ impl ValueField {
     pub fn of(value: EffectValue) -> Self {
         use EffectValue::*;
         let (scale, unit, step) = match value {
-            BandFreq { .. } | LowCut | HighCut => (1.0, Some("Hz"), 1.0),
+            BandFreq { .. } | LowCut | HighCut | SampleRate => (1.0, Some("Hz"), 1.0),
+            BitDepth => (1.0, Some("bit"), 1.0),
             BandGain { .. } | Threshold | Range | Knee | Gain | Ceiling => (1.0, Some("dB"), 0.1),
             BandQ { .. } => (1.0, None, 0.01),
             Ratio => (1.0, Some(": 1"), 0.1),
@@ -105,11 +106,14 @@ impl ValueField {
         use EffectValue::*;
         let shown = self.shown(value);
         match self.value {
-            LowCut | HighCut if self.value.is_off_at(value) => t!("effects.is_off"),
-            BandFreq { .. } | LowCut | HighCut if shown >= 1000.0 => {
+            LowCut | HighCut | BitDepth | SampleRate if self.value.is_off_at(value) => t!("effects.is_off"),
+            BandFreq { .. } | LowCut | HighCut | SampleRate if shown >= 1000.0 => {
                 format!("{} kHz", number((shown / 10.0).round() / 100.0, None))
             }
-            BandFreq { .. } | LowCut | HighCut => format!("{} Hz", number(shown.round(), Some(0))),
+            BandFreq { .. } | LowCut | HighCut | SampleRate => {
+                format!("{} Hz", number(shown.round(), Some(0)))
+            }
+            BitDepth => format!("{} bit", number((shown * 10.0).round() / 10.0, None)),
             Range if self.value.is_silent_at(value) => db(None),
             BandGain { .. } | Threshold | Range | Gain | Ceiling => db(Some(shown)),
             BandQ { .. } => number(shown, Some(2)),
@@ -160,6 +164,8 @@ pub fn value_label(value: EffectValue) -> String {
         Gain => t!("effects.value.make_up"),
         Ceiling => t!("effects.value.ceiling"),
         Drive => t!("effects.value.drive"),
+        BitDepth => t!("effects.value.bit_depth"),
+        SampleRate => t!("effects.value.sample_rate"),
         Noise => t!("effects.value.noise"),
         Crackle => t!("effects.value.crackle"),
     }
@@ -228,6 +234,11 @@ mod tests {
             (EffectValue::LowCut, 120.0, "120 Hz"),
             (EffectValue::HighCut, 9000.0, "9 kHz"),
             (EffectValue::HighCut, 20_000.0, "off"),
+            (EffectValue::BitDepth, 8.0, "8 bit"),
+            (EffectValue::BitDepth, 7.52, "7.5 bit"),
+            (EffectValue::BitDepth, 16.0, "off"),
+            (EffectValue::SampleRate, 8000.0, "8 kHz"),
+            (EffectValue::SampleRate, 40_000.0, "off"),
         ];
         for (value, now, text) in texts {
             assert_eq!(value_text(value, now), text, "{value:?}");

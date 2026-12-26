@@ -192,8 +192,8 @@ fn settings(kind: &EffectKind, slot_of: &impl Fn(&str) -> Option<usize>) -> Effe
             lofi.wet,
             Played::Lofi {
                 drive: lofi.drive as f32,
-                bit_depth: jq_engine::FULL_BIT_DEPTH,
-                sample_rate: jq_engine::FULL_SAMPLE_RATE,
+                bit_depth: lofi.bit_depth as f32,
+                sample_rate: lofi.sample_rate as f32,
                 noise: lofi.noise as f32,
                 crackle: lofi.crackle as f32,
             },
@@ -366,10 +366,17 @@ mod tests {
     fn the_curve_of_a_drive_is_what_the_engine_does() {
         let sine: Vec<_> =
             (0..FRAMES).map(|i| (TAU * 750.0 * i as f64 / f64::from(RATE)).sin() * 0.9).collect();
-        for (drive, dry, wet) in
-            [(0.0, 0.0, 1.0), (0.05, 0.0, 1.0), (0.4, 0.0, 1.0), (0.7, 0.3, 0.6), (1.0, 0.0, 1.0)]
-        {
-            let lofi = Lofi { drive, dry, wet, noise: 0.0, crackle: 0.0 };
+        for (drive, bit_depth, dry, wet) in [
+            (0.0, 16.0, 0.0, 1.0),
+            (0.05, 16.0, 0.0, 1.0),
+            (0.4, 16.0, 0.0, 1.0),
+            (0.7, 16.0, 0.3, 0.6),
+            (1.0, 16.0, 0.0, 1.0),
+            (0.0, 3.0, 0.0, 1.0),
+            (0.0, 5.0, 0.2, 0.7),
+            (0.4, 10.0, 0.0, 1.0),
+        ] {
+            let lofi = Lofi { drive, bit_depth, dry, wet, ..Lofi::default() };
             let samples = sine.iter().flat_map(|&sample| [sample as f32; 2]).collect();
             let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));
             let (mut controller, mut mixer) = engine(EngineConfig::new(RATE, 2));

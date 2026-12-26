@@ -729,6 +729,7 @@ fn slot_text(expects: Expect) -> String {
             Kind::Decibels => "<dB>".to_owned(),
             Kind::Percent => "<%>".to_owned(),
             Kind::Frequency => "<Hz>".to_owned(),
+            Kind::Bits => "<bit>".to_owned(),
             Kind::Factor => number(),
             Kind::Chain => {
                 let kinds = EffectType::ALL.iter().map(|kind| kind.name());
@@ -809,7 +810,7 @@ fn value_expects(field: Field) -> String {
         Kind::Decibels => t!("command.expect.decibels"),
         Kind::Percent => t!("command.expect.percent"),
         // Only values of effects are such.
-        Kind::Frequency | Kind::Factor => t!("command.expect.value"),
+        Kind::Frequency | Kind::Bits | Kind::Factor => t!("command.expect.value"),
         Kind::Chain => t!("command.expect.chain"),
         Kind::Semitones => t!("command.expect.semitones"),
         // Which of them can have no time or no end depends on the cue.

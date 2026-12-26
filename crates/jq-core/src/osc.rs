@@ -1794,6 +1794,12 @@ mod tests {
             ("reverb/ratio", vec![f(2.0)], None),
             ("reverb/wet", vec![], None),
             ("lofi/drive", vec![i(40), f(2.0)], of(Lofi, 1, value(EffectValue::Drive, 0.4, false), 2.0)),
+            ("lofi/bitDepth", vec![i(8)], of(Lofi, 1, value(EffectValue::BitDepth, 8.0, false), 0.0)),
+            (
+                "lofi/sample-rate/+",
+                vec![i(500)],
+                of(Lofi, 1, value(EffectValue::SampleRate, 500.0, true), 0.0),
+            ),
             ("gate/range", vec![i(-20)], of(Gate, 1, value(EffectValue::Range, -20.0, false), 0.0)),
             (
                 "gate/2/range",

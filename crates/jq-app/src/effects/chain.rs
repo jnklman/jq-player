@@ -55,16 +55,21 @@ pub fn summary(kind: &EffectKind) -> String {
     texts.collect::<Vec<_>>().join(", ")
 }
 
-/// Which of the three there are, by name, as three shares alone would not say what they are of.
+/// What of it there is: shares by name, as they alone would not say what they are of; bits and samples by their unit.
 fn lofi_summary(lofi: &Lofi) -> String {
-    let shares = [
-        (EffectValue::Drive, lofi.drive),
-        (EffectValue::Noise, lofi.noise),
-        (EffectValue::Crackle, lofi.crackle),
+    use EffectValue::{BitDepth, Crackle, Drive, Noise, SampleRate};
+    let named = |value, share: f64| {
+        (share > 0.0).then(|| format!("{} {}", value_label(value), value_text(value, share)))
+    };
+    let counted = |value: EffectValue, now| (!value.is_off_at(now)).then(|| value_text(value, now));
+    let texts = [
+        named(Drive, lofi.drive),
+        counted(BitDepth, lofi.bit_depth),
+        counted(SampleRate, lofi.sample_rate),
+        named(Noise, lofi.noise),
+        named(Crackle, lofi.crackle),
     ];
-    let there = shares.into_iter().filter(|(_, share)| *share > 0.0);
-    let texts = there.map(|(value, share)| format!("{} {}", value_label(value), value_text(value, share)));
-    texts.collect::<Vec<_>>().join(", ")
+    texts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 /// What a kind of effect is for.
@@ -112,7 +117,10 @@ pub fn boosts(chain: &[Effect]) -> bool {
         EffectKind::Compressor(own) => (own.wet > 0.0 && own.gain_db > 0.0) || doubled(own.dry, own.wet),
         EffectKind::Gate(own) => doubled(own.dry, own.wet),
         // (A drive lifts what is quiet, noticeably from 3 dB on.)
-        EffectKind::Lofi(own) => own.output(QUIET) > QUIET * SQRT_2 || doubled(own.dry, own.wet),
+        EffectKind::Lofi(own) => {
+            let drive = Lofi { bit_depth: *EffectValue::BitDepth.range().end(), ..*own };
+            drive.output(QUIET) > QUIET * SQRT_2 || doubled(own.dry, own.wet)
+        }
         EffectKind::Delay(_) | EffectKind::Reverb(_) | EffectKind::Limiter(_) => false,
     })
 }
@@ -206,11 +214,15 @@ mod tests {
         assert_eq!(lofi(0.6, 0.2, 0.0), "Drive 60 %, Noise 20 %");
         assert_eq!(lofi(0.0, 0.0, 0.0), "");
         // So two of them in a chain can be told apart.
-        let radio = jq_show::EFFECT_PRESETS.iter().find(|preset| preset.key == "old_radio").unwrap();
-        let radio = radio.effects(false);
-        let lofis = radio.iter().filter(|effect| effect.kind.of() == EffectType::Lofi);
-        let lines: Vec<_> = lofis.map(|effect| summary(&effect.kind)).collect();
-        assert_eq!(lines, ["Drive 75 %", "Noise 50 %, Crackle 50 %"]);
+        let lines = |key: &str| -> Vec<_> {
+            let preset = EFFECT_PRESETS.iter().find(|preset| preset.key == key).unwrap().effects(false);
+            let lofis = preset.iter().filter(|effect| effect.kind.of() == EffectType::Lofi);
+            lofis.map(|effect| summary(&effect.kind)).collect()
+        };
+        assert_eq!(lines("old_radio"), ["Drive 75 %", "Noise 50 %, Crackle 50 %"]);
+        assert_eq!(lines("telephone"), ["Drive 45 %"]);
+        let coarse = Lofi { drive: 0.0, bit_depth: 8.0, sample_rate: 8000.0, ..Lofi::default() };
+        assert_eq!(summary(&EffectKind::Lofi(coarse)), "8 bit, 8 kHz");
     }
 
     #[test]

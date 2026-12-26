@@ -352,6 +352,7 @@ impl Reader<'_> {
             | Kind::Percent
             | Kind::Semitones
             | Kind::Frequency
+            | Kind::Bits
             | Kind::Factor) => {
                 if kind == Kind::Pan
                     && let Some((_, pan)) = PANS.iter().find(|(word, _)| self.choice(field, word))

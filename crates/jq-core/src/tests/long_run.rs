@@ -225,6 +225,8 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
                 EffectValue::Range,
                 EffectValue::Hold,
                 EffectValue::Drive,
+                EffectValue::BitDepth,
+                EffectValue::SampleRate,
                 EffectValue::Noise,
                 EffectValue::Crackle,
                 EffectValue::BandFreq { band: 1 },

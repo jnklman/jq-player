@@ -144,6 +144,7 @@ pub enum Kind {
     Percent,
     /// Hz.
     Frequency,
+    Bits,
     /// A ratio, or how narrow a band is.
     Factor,
     /// Effects and chains of them.
@@ -405,7 +406,8 @@ impl Kind {
                 V::BandGain { .. } | V::Threshold | V::Range | V::Knee | V::Gain | V::Ceiling => {
                     Self::Decibels
                 }
-                V::BandFreq { .. } | V::LowCut | V::HighCut => Self::Frequency,
+                V::BandFreq { .. } | V::LowCut | V::HighCut | V::SampleRate => Self::Frequency,
+                V::BitDepth => Self::Bits,
                 V::BandQ { .. } | V::Ratio => Self::Factor,
                 V::Feedback | V::Size | V::Damping | V::Drive | V::Noise | V::Crackle | V::Dry | V::Wet => {
                     Self::Percent
@@ -422,6 +424,7 @@ impl Kind {
             Self::Pan | Self::Percent => &["%"],
             Self::Semitones => &["st"],
             Self::Frequency => &["khz", "k", "hz"],
+            Self::Bits => &["bits", "bit"],
             Self::Factor => &[":1"],
             _ => &[],
         }

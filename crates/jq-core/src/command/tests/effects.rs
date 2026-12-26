@@ -117,7 +117,7 @@ fn a_chain_of_a_library_is_noted_as_from_there() {
 #[test]
 fn parts_of_effects_are_set_by_their_names() {
     let mut show = all_types();
-    done(&mut show, "cue sound + list set effects eq + reverb + reverb + delay").unwrap();
+    done(&mut show, "cue sound + list set effects eq + reverb + reverb + delay + lofi").unwrap();
     let value = |show: &Show, at: usize, value| effects_of(show, "sound")[at].kind.value(value).unwrap();
     for (line, at, of, is) in [
         ("reverb wet 40", 1, EffectValue::Wet, 0.4),
@@ -131,6 +131,9 @@ fn parts_of_effects_are_set_by_their_names() {
         ("eq dry 25", 0, EffectValue::Dry, 0.25),
         ("delay time 350ms", 3, EffectValue::Time, 0.35),
         ("delay feedback by 5", 3, EffectValue::Feedback, f64::NAN),
+        ("lofi bit-depth 8 bit", 4, EffectValue::BitDepth, 8.0),
+        ("lofi bits by -2", 4, EffectValue::BitDepth, 6.0),
+        ("lofi sample-rate 8k", 4, EffectValue::SampleRate, 8000.0),
     ] {
         let before = value(&show, at, of);
         done(&mut show, &format!("cue sound + wait set {line}"))

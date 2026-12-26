@@ -451,13 +451,17 @@ impl Default for Limiter {
     }
 }
 
-/// The sound of an old or cheap device, such as a telephone or a radio: distorted and noisy. An equalizer behind it
-/// narrows it.
+/// The sound of an old or cheap device, such as a telephone or a radio: distorted, coarse and noisy, in this order. An
+/// equalizer behind it narrows it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lofi {
     /// How far it is overdriven, 0 (not at all) to 1; speech and music stay about as loud.
     pub drive: f64,
+    /// Bits of a sample, in steps that are finer the quieter it is, as on telephone lines; 16 is off.
+    pub bit_depth: f64,
+    /// So many samples a second, each held until the next, in Hz; 40000 is off.
+    pub sample_rate: f64,
     /// Steady noise, 0 (none) to 1 (−40 dBFS), in the middle that of a good device (−94), as long as there is something
     /// to hear on a bus, or as the cue plays.
     pub noise: f64,
@@ -470,9 +474,18 @@ pub struct Lofi {
 }
 
 impl Default for Lofi {
-    /// Without noise and crackle: what is heard in every rest is only there if it is asked for.
+    /// With all bits and samples, and without noise and crackle: what is heard in every rest is only there if it is asked
+    /// for.
     fn default() -> Self {
-        Self { drive: 0.4, noise: 0.0, crackle: 0.0, dry: 0.0, wet: 1.0 }
+        Self {
+            drive: 0.4,
+            bit_depth: 16.0,
+            sample_rate: 40_000.0,
+            noise: 0.0,
+            crackle: 0.0,
+            dry: 0.0,
+            wet: 1.0,
+        }
     }
 }
 
@@ -516,6 +529,8 @@ pub enum EffectValue {
     #[serde(rename = "ceiling_db")]
     Ceiling,
     Drive,
+    BitDepth,
+    SampleRate,
     Noise,
     Crackle,
     Dry,
@@ -546,6 +561,8 @@ impl EffectValue {
             Self::Release => 0.01..=2.0,
             Self::Gain => 0.0..=24.0,
             Self::Ceiling => -24.0..=0.0,
+            Self::BitDepth => 3.0..=16.0,
+            Self::SampleRate => 1000.0..=40_000.0,
             Self::Drive | Self::Noise | Self::Crackle | Self::Dry | Self::Wet => 0.0..=1.0,
         }
     }
@@ -567,14 +584,14 @@ impl EffectValue {
     /// Whether it is heard, and so moves in a fade, by even factors and not by even steps. The engine glides it alike.
     pub fn by_factors(self) -> bool {
         use EffectValue::*;
-        matches!(self, BandFreq { .. } | BandQ { .. } | Decay | LowCut | HighCut)
+        matches!(self, BandFreq { .. } | BandQ { .. } | Decay | LowCut | HighCut | SampleRate)
     }
 
-    /// Whether what it sets is not there at `value`: a cut at the end of its range.
+    /// Whether what it sets is not there at `value`: a cut, or a bit depth or sample rate, at the end of its range.
     pub fn is_off_at(self, value: f64) -> bool {
         match self {
             Self::LowCut => value <= *self.range().start(),
-            Self::HighCut => value >= *self.range().end(),
+            Self::HighCut | Self::BitDepth | Self::SampleRate => value >= *self.range().end(),
             _ => false,
         }
     }
@@ -630,7 +647,9 @@ impl EffectValue {
                 )
             }
             EffectType::Limiter => matches!(self, Self::Ceiling | Self::Release),
-            EffectType::Lofi => matches!(self, Self::Drive | Self::Noise | Self::Crackle),
+            EffectType::Lofi => {
+                matches!(self, Self::Drive | Self::BitDepth | Self::SampleRate | Self::Noise | Self::Crackle)
+            }
         }
     }
 }
@@ -741,6 +760,8 @@ impl EffectKind {
             Self::Lofi(lofi) => (
                 vec![
                     (V::Drive, &mut lofi.drive),
+                    (V::BitDepth, &mut lofi.bit_depth),
+                    (V::SampleRate, &mut lofi.sample_rate),
                     (V::Noise, &mut lofi.noise),
                     (V::Crackle, &mut lofi.crackle),
                 ],

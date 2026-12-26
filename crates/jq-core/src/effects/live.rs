@@ -67,6 +67,8 @@ impl Part {
                 V::Gain => P::Gain,
                 V::Ceiling => P::Ceiling,
                 V::Drive => P::Drive,
+                V::BitDepth => P::BitDepth,
+                V::SampleRate => P::SampleRate,
                 V::Noise => P::Noise,
                 V::Crackle => P::Crackle,
                 V::Dry => P::Dry,

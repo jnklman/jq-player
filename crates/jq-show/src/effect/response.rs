@@ -153,8 +153,13 @@ impl Lofi {
     /// How far the curve leans to one side.
     const LEAN: f64 = 0.4;
 
+    /// The bits reach up to this level; what is louder goes on in steps that grow alike.
+    const REACH: f64 = 0.5;
+    /// How much finer their steps are in the quiet (mu law).
+    const MU: f64 = 255.0;
+
     /// What becomes of a sample (1 = full scale), with the signal itself beside it but without noise and crackle. (What
-    /// the curve shifts the middle of a signal by is taken away again.)
+    /// the curve shifts the middle of a signal by is taken away again.) That it is held for a while has no place in it.
     pub fn output(&self, input: f64) -> f64 {
         let steep = (self.drive * 5.0).exp2() - 1.0;
         let bent = if steep > 0.0 {
@@ -165,7 +170,18 @@ impl Lofi {
         } else {
             input
         };
-        self.dry * input + self.wet * bent
+        self.dry * input + self.wet * self.stepped(bent)
+    }
+
+    /// On the nearest step of the bits; below the first one as it is.
+    fn stepped(&self, sample: f64) -> f64 {
+        let (count, whole) = ((self.bit_depth - 1.0).exp2(), Self::MU.ln_1p());
+        let at = (sample.abs() * Self::MU / Self::REACH).ln_1p() / whole * count;
+        if at < 1.0 || EffectValue::BitDepth.is_off_at(self.bit_depth) {
+            return sample;
+        }
+        let step = (at.floor() + 0.5) / count;
+        ((step * whole).exp_m1() / Self::MU * Self::REACH).copysign(sample)
     }
 }
 

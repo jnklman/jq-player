@@ -77,6 +77,8 @@ impl EffectPart {
             "sidechain" => "side-chain",
             "lowcut" => "low-cut",
             "highcut" => "high-cut",
+            "bitdepth" | "bits" => "bit-depth",
+            "samplerate" => "sample-rate",
             word => word,
         };
         let parts = Self::all(kind, band.unwrap_or(0));
@@ -102,7 +104,7 @@ impl EffectPart {
 }
 
 /// The values but those of bands, by their names.
-const VALUES: [(&str, EffectValue); 22] = [
+const VALUES: [(&str, EffectValue); 24] = [
     ("time", EffectValue::Time),
     ("feedback", EffectValue::Feedback),
     ("decay", EffectValue::Decay),
@@ -121,6 +123,8 @@ const VALUES: [(&str, EffectValue); 22] = [
     ("gain", EffectValue::Gain),
     ("ceiling", EffectValue::Ceiling),
     ("drive", EffectValue::Drive),
+    ("bit-depth", EffectValue::BitDepth),
+    ("sample-rate", EffectValue::SampleRate),
     ("noise", EffectValue::Noise),
     ("crackle", EffectValue::Crackle),
     ("dry", EffectValue::Dry),
