@@ -306,3 +306,27 @@ impl Render for PresetBox {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What an effect cue has of its own is named in both languages where it differs from the preset.
+    #[test]
+    fn the_fields_of_an_effect_cue_have_names() {
+        let cue = jq_show::EffectCue::new(jq_show::Targets::Previous(jq_show::PreviousKeyword::Previous));
+        let id = jq_show::EffectId::new();
+        let cue = jq_show::EffectCue { left_alone: vec![id], duration: 2.0, ..cue };
+        let fields = serde_json::to_value(cue).unwrap();
+        // (Which presets its effects are from is never one that differs.)
+        let fields = fields.as_object().unwrap().keys().map(String::as_str);
+        let fields: Vec<&str> = fields.filter(|field| *field != "effect_presets").collect();
+        assert!(fields.contains(&"left_alone"), "{fields:?}");
+        for lang in [jq_i18n::Lang::En, jq_i18n::Lang::De] {
+            crate::i18n::testing::speak(lang);
+            for field in fields.iter().chain(&["effects"]) {
+                assert_ne!(field_name(field), *field, "{lang:?}");
+            }
+        }
+    }
+}
