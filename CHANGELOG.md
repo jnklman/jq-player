@@ -333,6 +333,7 @@ different in the app, not how the code changed). The Release workflow turns
   from before.
 - Web remote: in long shows the page of a tablet keeps up while cues run. Before, every row of the cue list was worked out
   anew some 20 times a second, so that with 2000 cues even STOP ALL came late.
+- Web remote: devices show a change up to 40 ms earlier.
 
 ## 0.10.0 – 2026-12-22
 

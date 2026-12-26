@@ -250,6 +250,8 @@ impl Listener for Gate {
             let (stream, address) = Listener::accept(&mut self.listener).await;
             let link = Arc::new(Link::new(address, self.limits));
             if admit(&self.open, &link) {
+                // Frames are small and must not wait until the device has confirmed the one before (40 ms and more).
+                let _ = stream.set_nodelay(true);
                 let timer = Box::pin(sleep_until(Instant::now() + self.limits.idle));
                 let limited = Limited { stream, link: link.clone(), open: self.open.clone(), timer };
                 return (limited, Peer { address, link });
