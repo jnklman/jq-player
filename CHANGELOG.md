@@ -280,6 +280,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Loading or starting a cue at a time goes on right behind a group that is empty or whose cues take no time. Before,
   what follows such a group began only at the time loaded, or at the next event before that.
 - Starting a cue at a time says so if its file can no longer be read. Before, nothing played and nothing was said.
+- While a group with only a wait cue in it runs and its next cue is still to come, settings that open the audio device
+  again are refused, as while other cues run. Before, the next cue was never started.
 
 ## 0.10.0 – 2026-12-22
 

@@ -462,3 +462,17 @@ fn a_group_started_anew_drops_what_a_cue_outside_is_still_to_start_in_it() {
     rig.run(100);
     assert_eq!(rig.active(), ["C", "B"]);
 }
+
+/// Or the audio device might be opened again meanwhile, and the next cue never started.
+#[test]
+fn nothing_is_idle_while_a_group_with_a_wait_is_still_to_be_followed() {
+    let group = with_follow(group_of("1", GroupMode::All, vec![wait("a", 0.3)]), FollowWhen::End);
+    let mut rig = Rig::new(vec![group, sound("2", "len100.wav")]);
+    rig.act(Action::Go);
+    rig.run(100);
+    assert!(!rig.runner.is_idle());
+    rig.run(250);
+    assert_eq!(rig.active(), ["2"]);
+    rig.run(200);
+    assert!(rig.runner.is_idle());
+}

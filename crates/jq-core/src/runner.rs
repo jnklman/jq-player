@@ -598,9 +598,9 @@ impl Runner {
         }
     }
 
-    /// True if no cue is running or waiting for its pre-wait. What rings on does not count.
+    /// True if no cue is running or waiting for its pre-wait, nor one still to follow. What rings on does not count.
     pub fn is_idle(&self) -> bool {
-        self.active.is_empty() && self.timers.is_empty()
+        self.active.is_empty() && self.timers.is_empty() && self.group_follows.is_empty()
     }
 
     /// Like [`Runner::is_idle`], and nothing rings on, of a cue or on a bus, and no preview plays either.
