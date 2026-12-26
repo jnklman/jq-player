@@ -5,6 +5,7 @@ use crate::meter::peak_of;
 use crate::ramp::{Curve, Ramp};
 
 use super::dynamics::loudest;
+use super::lofi::Bed;
 use super::longest::Longest;
 use super::settings::{EffectChange, EffectId, EffectPart, MAX_EFFECTS, NewEffect};
 use super::tap::Tap;
@@ -28,6 +29,9 @@ pub(crate) struct Chain {
     #[allow(clippy::vec_box)]
     spare: Vec<Box<Unit>>,
     dry: Box<[Frame]>,
+    /// How loud what they make by themselves is in each frame of a block, while there are any that do.
+    bed: Box<[f32]>,
+    bed_level: Bed,
     /// Frames for which something may still come out of it.
     rings: u32,
     hush: Option<Hush>,
@@ -58,6 +62,8 @@ impl Chain {
             units,
             spare: Vec::with_capacity(ROOM + MAX_EFFECTS),
             dry: vec![[0.0; 2]; BLOCK_FRAMES].into(),
+            bed: vec![0.0; BLOCK_FRAMES].into(),
+            bed_level: Bed::new(sample_rate as f32),
             rings: 0,
             hush: None,
             longest: Longest::new(sample_rate),
@@ -99,7 +105,7 @@ impl Chain {
         if let Some(before) = before {
             self.let_go(before, before.units.len(), at, frames);
             (self.rings, self.hush) = (before.rings, before.hush.take());
-            self.longest = before.longest;
+            (self.longest, self.bed_level) = (before.longest, before.bed_level);
             self.ring_on();
             self.keep_taps(before);
         }
@@ -170,7 +176,8 @@ impl Chain {
 
     /// Frames for which silence may come out of it before what it still holds does.
     fn memory(&self) -> u32 {
-        self.units.iter().map(|unit| unit.memory()).sum()
+        let held = self.units.iter().map(|unit| unit.memory()).sum::<u32>();
+        if self.units.iter().any(|unit| unit.is_noisy()) { held + self.bed_level.left() } else { held }
     }
 
     /// After a change that may have made its way longer.
@@ -190,6 +197,7 @@ impl Chain {
         self.units.iter_mut().for_each(|unit| unit.clear());
         (self.rings, self.hush) = (0, None);
         self.longest.restart(0);
+        self.bed_level.close();
     }
 
     /// The effects that hold nothing yet take in what they hear from silence up, over `frames`: a sound that is blended
@@ -239,6 +247,7 @@ impl Chain {
             }
             let read = read.map(|read| read.saturating_sub(from));
             let (length, silent) = self.unfed(&rest[..length], read);
+            self.make_bed(&rest[..length], read);
             self.run_block(&mut rest[..length]);
             if silent < length {
                 self.longest.restart(silent);
@@ -277,12 +286,23 @@ impl Chain {
         (frames.len(), silent)
     }
 
+    /// The level of noise and the like for `frames`, of which the first `read` are from a source, if it is known.
+    fn make_bed(&mut self, frames: &[Frame], read: Option<usize>) {
+        if !self.units.iter().any(|unit| unit.has_noise()) {
+            return;
+        }
+        for (i, (level, frame)) in self.bed.iter_mut().zip(frames).enumerate() {
+            let fed = read.map_or_else(|| loudest(*frame) > NOTHING, |read| i < read);
+            *level = self.bed_level.next(fed, read.is_some());
+        }
+    }
+
     fn run_block(&mut self, frames: &mut [Frame]) {
         let is_loud = |frames: &[Frame]| peak_of(frames).iter().any(|&peak| peak > QUIET);
         // What goes in may come out only much later.
         let mut loud = is_loud(frames);
         for unit in &mut self.units {
-            unit.run(frames, &mut self.dry);
+            unit.run(frames, &mut self.dry, &self.bed);
         }
         loud |= is_loud(frames);
         let memory = self.memory();

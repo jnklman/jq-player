@@ -8,7 +8,7 @@ const RATE: f64 = HZ as f64;
 struct Answer(Vec<Frame>);
 
 /// `[re, im]` of each bin of `signal`, whose length is a power of two.
-fn spectrum(signal: &[f64]) -> Vec<[f64; 2]> {
+pub(super) fn spectrum(signal: &[f64]) -> Vec<[f64; 2]> {
     let count = signal.len();
     let bits = count.trailing_zeros();
     let mut bins: Vec<[f64; 2]> =

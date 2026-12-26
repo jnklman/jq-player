@@ -7,6 +7,7 @@ use super::*;
 use crate::bus::Frame;
 use crate::ramp::Curve;
 
+mod lofi;
 mod room;
 
 const HZ: u32 = 48_000;
@@ -163,6 +164,7 @@ fn what_is_off_or_flat_changes_no_bit() {
         delay(0.02, 0.5, true, (1.0, 1.0)),
         reverb(2.0, 0.0, 0.4, (1.0, 1.0)),
         compressor(-30.0, 8.0, 6.0),
+        EffectKind::Lofi { drive: 0.8, noise: 0.5, crackle: 0.5 }.into(),
         EffectKind::Limiter { ceiling_db: -12.0, release: 0.1 }.into(),
     ];
     let off: Vec<_> =
@@ -181,6 +183,7 @@ fn the_signal_and_the_effect_have_levels_of_their_own() {
         delay(0.02, 0.5, true, (0.0, 1.0)),
         reverb(2.0, 0.0, 0.4, (0.0, 1.0)),
         compressor(-30.0, 8.0, 6.0),
+        EffectKind::Lofi { drive: 0.6, noise: 0.5, crackle: 0.5 }.into(),
     ] {
         let heard = |dry, wet| through(&mut chain(HZ, &[own.kind.mixed(dry, wet)]), input.clone());
         assert_eq!(own, own.kind.into());
@@ -336,6 +339,7 @@ fn nothing_grows_without_end_at_the_limits() {
             };
             compressor.mixed(x, x)
         }));
+        all.extend(wild.map(|x| EffectKind::Lofi { drive: x, noise: x, crackle: x }.mixed(x, x)));
         all.extend(wild.map(|x| EffectKind::Limiter { ceiling_db: x, release: x }.mixed(x, x)));
         for settings in all {
             let heard = through(&mut chain(rate, &[settings]), noise(rate as usize / 4));
@@ -522,6 +526,7 @@ fn each_part_stands_for_one_value() {
         (delay(0.3, 0.2, true, (1.0, 0.8)), 5),
         (room([2.0, 0.05, 0.5, 0.7], [100.0, 9000.0]).mixed(1.0, 0.8), 8),
         (compressor(-20.0, 3.0, 2.0), 8),
+        (EffectKind::Lofi { drive: 0.4, noise: 0.3, crackle: 0.5 }.mixed(0.3, 0.8), 5),
         (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 2),
     ];
     for (settings, count) in kinds {

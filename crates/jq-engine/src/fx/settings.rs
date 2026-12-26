@@ -77,6 +77,13 @@ pub enum EffectKind {
         release: f32,
         gain_db: f32,
     },
+    /// What an old device makes of a sound, all 0 … 1: `drive` bends it, `noise` and `crackle` are added while there is
+    /// one. At 0 each changes nothing.
+    Lofi {
+        drive: f32,
+        noise: f32,
+        crackle: f32,
+    },
     /// No sample leaves it above `ceiling_db`.
     Limiter {
         ceiling_db: f32,
@@ -144,6 +151,9 @@ pub enum EffectPart {
     Release,
     Gain,
     Ceiling,
+    Drive,
+    Noise,
+    Crackle,
     Dry,
     Wet,
 }
@@ -160,9 +170,9 @@ impl EffectPart {
             Self::BandFreq(band) => band * 3,
             Self::BandGain(band) => band * 3 + 1,
             Self::BandQ(band) => band * 3 + 2,
-            Self::Time | Self::Decay | Self::Threshold | Self::Ceiling => 0,
-            Self::Feedback | Self::PreDelay | Self::Ratio => 1,
-            Self::Attack | Self::Size => 2,
+            Self::Time | Self::Decay | Self::Threshold | Self::Ceiling | Self::Drive => 0,
+            Self::Feedback | Self::PreDelay | Self::Ratio | Self::Noise => 1,
+            Self::Attack | Self::Size | Self::Crackle => 2,
             Self::Release | Self::Damping => 3,
             Self::Gain | Self::LowCut => 4,
             Self::Knee | Self::HighCut => 5,
@@ -352,6 +362,9 @@ impl EffectSettings {
                 sane(gain_db, 0.0, 24.0),
                 sane(knee_db, 0.0, 24.0),
             ]),
+            EffectKind::Lofi { drive, noise, crackle } => {
+                put(&[drive, noise, crackle].map(|share| sane(share, 0.0, 1.0)));
+            }
             EffectKind::Limiter { ceiling_db, release } => {
                 put(&[sane(ceiling_db, -24.0, 0.0), 0.0, 0.0, sane(release, 0.005, 5.0)]);
             }
@@ -379,6 +392,7 @@ impl EffectSettings {
             EffectKind::Compressor { .. } => {
                 &[P::Threshold, P::Ratio, P::Knee, P::Attack, P::Release, P::Gain]
             }
+            EffectKind::Lofi { .. } => &[P::Drive, P::Noise, P::Crackle],
             EffectKind::Limiter { .. } => &[P::Ceiling, P::Release],
         };
         parts.iter().copied().find(|part| part.index() == index)
@@ -417,6 +431,9 @@ impl EffectSettings {
                 release
             }
             (EffectKind::Compressor { gain_db, .. }, P::Gain) => gain_db,
+            (EffectKind::Lofi { drive, .. }, P::Drive) => drive,
+            (EffectKind::Lofi { noise, .. }, P::Noise) => noise,
+            (EffectKind::Lofi { crackle, .. }, P::Crackle) => crackle,
             (EffectKind::Limiter { ceiling_db, .. }, P::Ceiling) => ceiling_db,
             _ => return,
         };

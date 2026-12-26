@@ -11,6 +11,7 @@ use super::dynamics::{Compressor, Limiter, loudest};
 use super::eq::Eq;
 use super::fill::{Fill, Onset};
 use super::line::Glide;
+use super::lofi::Lofi;
 use super::reverb::Reverb;
 use super::settings::{
     DRY, EffectId, EffectKind, EffectParams, EffectPart, EffectParts, NewEffect, VALUES, Values, WET,
@@ -32,26 +33,30 @@ enum Kind {
     Reverb(Reverb),
     Compressor(Compressor),
     Limiter(Limiter),
+    Lofi(Lofi),
 }
 
 impl Kind {
-    fn new(kind: &EffectKind, memory: f32, rate: f32) -> Self {
-        match kind {
+    fn new(EffectParams { id, settings, .. }: &EffectParams, memory: f32, rate: f32) -> Self {
+        match &settings.kind {
             EffectKind::Eq(_) => Self::Eq(Eq::new(rate)),
             EffectKind::Delay { .. } => Self::Delay(Delay::new(rate, memory)),
             EffectKind::Reverb { .. } => Self::Reverb(Reverb::new(rate)),
             EffectKind::Compressor { .. } => Self::Compressor(Compressor::new(rate)),
             EffectKind::Limiter { .. } => Self::Limiter(Limiter::new(rate)),
+            EffectKind::Lofi { .. } => Self::Lofi(Lofi::new(rate, id.0)),
         }
     }
 
-    fn run(&mut self, frames: &mut [Frame]) {
+    /// `bed`: how loud what it makes by itself is in each frame.
+    fn run(&mut self, frames: &mut [Frame], bed: &[f32]) {
         match self {
             Self::Eq(eq) => eq.run(frames),
             Self::Delay(delay) => delay.run(frames),
             Self::Reverb(reverb) => reverb.run(frames),
             Self::Compressor(compressor) => compressor.run(frames),
             Self::Limiter(limiter) => limiter.run(frames),
+            Self::Lofi(lofi) => lofi.run(frames, bed),
         }
     }
 
@@ -62,6 +67,7 @@ impl Kind {
             Self::Reverb(reverb) => reverb.clear(),
             Self::Compressor(compressor) => compressor.clear(),
             Self::Limiter(limiter) => limiter.clear(),
+            Self::Lofi(lofi) => lofi.clear(),
         }
     }
 
@@ -72,6 +78,7 @@ impl Kind {
             Self::Eq(eq) => eq.lower(level),
             Self::Delay(delay) => delay.lower(level),
             Self::Reverb(reverb) => reverb.lower(level),
+            Self::Lofi(lofi) => lofi.lower(level),
             Self::Compressor(_) | Self::Limiter(_) => {}
         }
     }
@@ -81,7 +88,7 @@ impl Kind {
         match self {
             Self::Delay(delay) => delay.begin(frames),
             Self::Reverb(reverb) => reverb.begin(frames),
-            Self::Eq(_) | Self::Compressor(_) | Self::Limiter(_) => {}
+            Self::Eq(_) | Self::Compressor(_) | Self::Limiter(_) | Self::Lofi(_) => {}
         }
     }
 
@@ -108,7 +115,7 @@ impl Kind {
         match self {
             Self::Compressor(compressor) => compressor.reduction(),
             Self::Limiter(limiter) => limiter.reduction(),
-            Self::Eq(_) | Self::Delay(_) | Self::Reverb(_) => 0.0,
+            Self::Eq(_) | Self::Delay(_) | Self::Reverb(_) | Self::Lofi(_) => 0.0,
         }
     }
 }
@@ -232,7 +239,7 @@ impl Unit {
             reduction: ChannelPeak::default(),
             blend: (PARAM_SMOOTHING.as_secs_f32() * rate) as u32,
             tap: None,
-            kind: Kind::new(&params.settings.kind, memory, rate),
+            kind: Kind::new(&params, memory, rate),
             dry: Glide::default(),
             wet: Glide::default(),
             fill: Fill::none(),
@@ -252,6 +259,7 @@ impl Unit {
             Kind::Reverb(reverb) => reverb.aim(values, frames),
             Kind::Compressor(compressor) => compressor.aim(values, frames),
             Kind::Limiter(limiter) => limiter.aim(values, frames),
+            Kind::Lofi(lofi) => lofi.aim(values, frames),
         }
     }
 
@@ -486,25 +494,25 @@ impl Unit {
         }
     }
 
-    /// `dry` is room for a copy of `frames`.
-    pub(super) fn run(&mut self, frames: &mut [Frame], dry: &mut [Frame]) {
+    /// `dry` is room for a copy of `frames`, `bed` how loud what it makes by itself is in each of them.
+    pub(super) fn run(&mut self, frames: &mut [Frame], dry: &mut [Frame], bed: &[f32]) {
         let Some(mut tap) = self.tap.take() else {
-            self.play(frames, dry);
+            self.play(frames, dry, bed);
             return;
         };
-        tap.around(frames, |frames| self.play(frames, dry));
+        tap.around(frames, |frames| self.play(frames, dry, bed));
         self.tap = Some(tap);
     }
 
     /// [`Unit::run`] without a tap; gives the most it took away, in dB.
-    fn play(&mut self, frames: &mut [Frame], dry: &mut [Frame]) -> f32 {
+    fn play(&mut self, frames: &mut [Frame], dry: &mut [Frame], bed: &[f32]) -> f32 {
         self.listen(frames);
         let waited = (self.wait as usize).min(frames.len());
         self.wait -= waited as u32;
         if waited > 0 {
             self.pass(waited);
         }
-        let frames = &mut frames[waited..];
+        let (frames, bed) = (&mut frames[waited..], &bed[waited..]);
         if !self.is_heard() {
             self.presence.skip(frames.len() as u64);
             self.pass(frames.len());
@@ -529,7 +537,7 @@ impl Unit {
             }
             let rest = &mut frames[from..];
             let length = if self.step_left > 0 { self.step_left.min(rest.len()) } else { rest.len() };
-            self.kind.run(&mut rest[..length]);
+            self.kind.run(&mut rest[..length], &bed[from..]);
             if fills {
                 let stood = self.course.share.value();
                 for (frame, own) in rest[..length].iter_mut().zip(&dry[from..]) {
@@ -591,7 +599,18 @@ impl Unit {
             Kind::Eq(eq) => eq.memory(),
             Kind::Delay(delay) => delay.memory(),
             Kind::Reverb(reverb) => reverb.memory(),
+            Kind::Lofi(lofi) => lofi.memory(),
             Kind::Compressor(_) | Kind::Limiter(_) => 0,
         }
+    }
+
+    /// It is of a kind that makes something by itself.
+    pub(super) fn has_noise(&self) -> bool {
+        matches!(self.kind, Kind::Lofi(_))
+    }
+
+    /// Something it makes by itself is heard, as long as anything is given to its chain.
+    pub(super) fn is_noisy(&self) -> bool {
+        matches!(&self.kind, Kind::Lofi(lofi) if lofi.is_noisy()) && self.is_heard()
     }
 }

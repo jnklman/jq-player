@@ -40,6 +40,7 @@ const COMPRESSOR: EffectSettings = EffectKind::Compressor {
     gain_db: 4.0,
 }
 .mixed(0.0, 1.0);
+const LOFI: EffectSettings = EffectKind::Lofi { drive: 0.5, noise: 0.3, crackle: 0.5 }.mixed(0.0, 1.0);
 const LIMITER: EffectSettings = EffectKind::Limiter { ceiling_db: -6.0, release: 0.1 }.mixed(0.0, 1.0);
 
 fn chain(settings: &[EffectSettings]) -> Vec<EffectParams> {
@@ -148,6 +149,7 @@ fn main() {
     for (name, effects, reverbs) in [
         ("64 voices without effects", &some[..0], 0),
         ("... with an equalizer of 8 bands", &some[..1], 0),
+        ("... with a Lo-fi", &[LOFI][..], 0),
         ("... with eq, delay, compressor, limiter", &some[..], 0),
         ("... and as many reverbs as fit", &some[..], reverbs),
     ] {

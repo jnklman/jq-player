@@ -11,6 +11,7 @@ mod dynamics;
 mod eq;
 mod fill;
 mod line;
+mod lofi;
 mod longest;
 mod reverb;
 mod settings;
