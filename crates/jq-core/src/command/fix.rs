@@ -14,6 +14,10 @@ use super::{EffectPart, What, parse};
 /// Lines offered at most.
 const MOST: usize = 3;
 
+/// Lines of more words are not corrected: nobody types them, and a pasted text would take seconds, as each word is tried
+/// in many ways.
+const LONGEST: usize = 100;
+
 const EQ: Field = Field::Effect(EffectRef { kind: EffectType::Eq, number: 1 }, EffectPart::Whole);
 
 /// Other names of properties, hyphens left out.
@@ -134,7 +138,7 @@ fn is_sign(word: Option<&&str>) -> bool {
 /// is right as it is.
 pub fn corrections(typed: &str) -> Vec<String> {
     let words = tokens(typed);
-    if words.is_empty() || !matches!(parse(typed), Some(Err(_))) {
+    if !(1..=LONGEST).contains(&words.len()) || !matches!(parse(typed), Some(Err(_))) {
         return Vec::new();
     }
     // As they stand there, with their quotes.

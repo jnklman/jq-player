@@ -422,6 +422,10 @@ fn wrong_lines_are_corrected() {
     for line in ["", "xyz", "cue 1 stop", "/cue/1/nothing", "select", "move after"] {
         assert!(corrections(line).is_empty(), "{line}: {:?}", corrections(line));
     }
+    let pasted = "cue 1 stop now ".repeat(3000);
+    let start = std::time::Instant::now();
+    assert!(corrections(&pasted).is_empty());
+    assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
 }
 
 #[test]

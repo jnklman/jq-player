@@ -286,6 +286,7 @@ different in the app, not how the code changed). The Release workflow turns
   the cue is then. Before, such a jump set off by the end of another cue could go by an earlier position.
 - The command line no longer suggests `selected`, `playhead` and `running` after `cue` in a choice such as
   `playhead + cue`, where they were then refused.
+- A long text pasted into the command line by mistake no longer freezes the window.
 
 ## 0.10.0 – 2026-12-22
 
