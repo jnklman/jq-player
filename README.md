@@ -43,15 +43,16 @@ in English and German.
   of each bus are listed below it and switched there in the same way.
 - **Effects** on sound, live and playlist cues and on busses: parametric equalizer (with low and high cuts of 6 to 48 dB
   per octave), compressor, reverb (with size, pre-delay, damping, low cut and high cut), delay, limiter and Lo-Fi
-  (drive, noise and crackle, for the sound of telephones, radios and old records; noise and crackle are faint at 50 % and
-  strong only towards 100 %), all but the limiter with a dry and a wet level, up to eight in a chain, added singly or as a preset (telephone, large church, …). They are set in the
-  inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do with
-  what plays: the equalizer the spectrum pre and post EQ, compressor and limiter their transfer curve, levels, gain
-  reduction and the last seconds, the delay its echoes, the reverb its decay and the Lo-Fi the curve of its drive. A
-  reverb or an echo rings out after the end of its cue, and the running cues show it until it is over; stopping the cue
-  cuts it, while the tail on a bus is only cut by STOP ALL. Any tail is over after 30 seconds at the latest, faded out
-  over the last five; on a bus they count from the last sound on it. Effect cues fade the effects of running cues or of
-  a bus to a stored state and add ones that are not there; commands and OSC move values by hand.
+  (drive, noise and crackle, for the sound of telephones, radios and old records; noise and crackle are faint at 50 %
+  and strong only towards 100 %), all but the limiter with a dry and a wet level, up to eight in a chain, added singly
+  or as a preset (telephone, large church, …). They are set in the inspector and heard while they are changed; "FX" on a
+  mixer strip opens those of a bus. They show what they do with what plays: the equalizer the spectrum pre and post EQ,
+  compressor and limiter their transfer curve, levels, gain reduction and the last seconds, the delay its echoes, the
+  reverb its decay and the Lo-Fi the curve of its drive. A reverb or an echo rings out after the end of its cue, and the
+  running cues show it until it is over; stopping the cue cuts it, while the tail on a bus is only cut by STOP ALL. Any
+  tail is over after 30 seconds at the latest, faded out over the last five; on a bus they count from the last sound on
+  it. Effect cues fade the effects of running cues or of a bus to a stored state and add ones that are not there;
+  commands and OSC move values by hand.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
   layouts for edit and show mode.
 - Keep-alive (no sleep or screen saver while a show is open), focus warning, autosave with crash
