@@ -246,13 +246,16 @@ impl VirtualEngine {
             }
         }
         let frames = reached - self.clock;
+        let mut told = Vec::new();
         for v in &mut self.voices {
             v.run(frames);
-            self.events.append(&mut v.events);
+            told.append(&mut v.events);
         }
         self.voices.retain(|v| !v.finished);
         // Where each voice is now, as the engine reports it, for what the runner reads from it (passes, positions).
+        // First, as what is set off by the rest may go by it (a jump by some seconds).
         self.events.extend(self.voices.iter().map(VirtualVoice::position));
+        self.events.append(&mut told);
         self.clock = reached;
         reached
     }

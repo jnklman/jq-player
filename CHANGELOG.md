@@ -282,6 +282,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Starting a cue at a time says so if its file can no longer be read. Before, nothing played and nothing was said.
 - While a group with only a wait cue in it runs and its next cue is still to come, settings that open the audio device
   again are refused, as while other cues run. Before, the next cue was never started.
+- Loading or starting a cue at a time makes the jumps on its way that go by some seconds or to the next mark from where
+  the cue is then. Before, such a jump set off by the end of another cue could go by an earlier position.
 
 ## 0.10.0 – 2026-12-22
 

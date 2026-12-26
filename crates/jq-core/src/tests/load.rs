@@ -497,3 +497,16 @@ fn a_start_at_a_time_tells_of_a_file_that_cannot_be_read() {
     let notices = rig.runner.take_notices();
     assert!(notices.iter().any(|n| matches!(n, Notice::CueFailed { .. })), "{notices:?}");
 }
+
+/// Nothing has reported where the first cue is until the second nears its end, which sets the jump off.
+#[test]
+fn a_jump_on_the_way_of_a_load_goes_by_where_the_cue_is_then() {
+    let first = with_follow(sound("1", "len5000.wav"), FollowWhen::Start);
+    let jump = position_cue("3", first.id, PositionTo::Relative { secs: 1.0 });
+    let second = with_follow(sound("2", "len600.wav"), FollowWhen::BeforeEnd { secs: 0.1 });
+    let mut rig = Rig::new(vec![first, second, jump]);
+    know_lengths(&mut rig, &["len5000.wav", "len600.wav"]);
+    load_at(&mut rig, "1", 2.0, false);
+    let progress = active_state(&rig, "1").unwrap().progress;
+    assert!((progress - 0.6).abs() < 0.01, "2 s and the 1 s jumped, of 5: {progress}");
+}
