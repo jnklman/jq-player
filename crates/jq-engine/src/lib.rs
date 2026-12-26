@@ -21,6 +21,7 @@ mod filter;
 mod fx;
 mod input;
 mod loops;
+mod memory;
 mod messages;
 mod meter;
 mod mixer;

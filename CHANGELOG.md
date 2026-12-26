@@ -213,6 +213,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- The memory a starting sound needs for playing is there beforehand. Before, some of it was only asked for while the audio
+  was due, which with hardly any memory left on the computer could have led to a dropout.
 - The fades at both ends of a part can no longer overlap: dragged or typed, one ends where the other begins. A fade can now
   also take more than half of its part, and is heard as long as the waveform dialog shows it.
 - On Linux with PipeWire, a buffer size chosen in the settings takes effect also while other programs are playing on the

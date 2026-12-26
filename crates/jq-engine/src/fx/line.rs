@@ -1,6 +1,7 @@
 //! What the effects are built from: values that glide, delay lines, and a place in one that moves without a pitch sweep.
 
 use crate::bus::Frame;
+use crate::memory::filled;
 
 /// A value moving in a straight line, sample by sample.
 #[derive(Clone, Copy, Default)]
@@ -172,10 +173,7 @@ pub(super) struct Line<S> {
 impl<S: Sample> Line<S> {
     /// For delays of up to `frames` frames.
     pub(super) fn new(frames: usize) -> Self {
-        let mut memory = vec![S::ZERO; frames.max(1)];
-        // Zeroed memory only becomes real when it is written, which is not to happen on the audio thread.
-        std::hint::black_box(&mut memory[..]).fill(S::ZERO);
-        std::hint::black_box(&mut memory[..]);
+        let memory = filled(S::ZERO, frames.max(1));
         Self { fresh: memory.len(), frames: memory.into(), at: 0, filled: 0, level: 1.0 }
     }
 

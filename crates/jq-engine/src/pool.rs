@@ -10,6 +10,7 @@ use jq_stretch::{CHANNELS, Stretcher};
 
 use crate::bus::{BLOCK_FRAMES, Frame};
 use crate::fx::{Chain, EffectId, EffectKind, EffectParams, KeyAt};
+use crate::memory::{filled, room_for};
 use crate::voice::{LoopPass, MAX_RATE, Pending};
 
 /// Output frames the stretcher computes at a time.
@@ -63,12 +64,12 @@ impl StretchUnit {
         let history = (sample_rate as usize * 14).div_ceil(100);
         Self {
             stretcher,
-            input: vec![0.0; (BLOCK as f64 * MAX_RATE as f64).ceil() as usize * CHANNELS + 2 * CHANNELS],
-            output: vec![0.0; BLOCK * CHANNELS],
+            input: filled(0.0, (BLOCK as f64 * MAX_RATE as f64).ceil() as usize * CHANNELS + 2 * CHANNELS),
+            output: filled(0.0, BLOCK * CHANNELS),
             used: BLOCK,
-            history: vec![0.0; history * CHANNELS],
+            history: filled(0.0, history * CHANNELS),
             carry: 0.0,
-            pending: Vec::with_capacity(PENDING),
+            pending: room_for(PENDING),
             queued: 0,
             trail: vec![(i64::MAX, Heard { pos: 0, pass: None, gap: None, section: (0, 0) }); TRAIL],
             noted: 0,

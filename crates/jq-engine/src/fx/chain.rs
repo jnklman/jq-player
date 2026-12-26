@@ -1,6 +1,7 @@
 //! Effects one after the other, and how one chain takes over from another while they sound.
 
 use crate::bus::{BLOCK_FRAMES, Frame, MAX_BUSSES};
+use crate::memory::{filled, room_for};
 use crate::meter::peak_of;
 use crate::ramp::{Curve, Ramp};
 
@@ -58,14 +59,14 @@ impl std::fmt::Debug for Chain {
 impl Chain {
     /// On the control thread: it allocates.
     pub(crate) fn new<E: Into<NewEffect>>(effects: impl IntoIterator<Item = E>, sample_rate: u32) -> Self {
-        let mut units = Vec::with_capacity(ROOM);
+        let mut units = room_for(ROOM);
         let effects = effects.into_iter().take(MAX_EFFECTS).map(Into::into);
         units.extend(effects.map(|effect| Box::new(Unit::new(effect, sample_rate as f32))));
         let mut chain = Self {
             units,
-            spare: Vec::with_capacity(ROOM + MAX_EFFECTS),
-            dry: vec![[0.0; 2]; BLOCK_FRAMES].into(),
-            bed: vec![0.0; BLOCK_FRAMES].into(),
+            spare: room_for(ROOM + MAX_EFFECTS),
+            dry: filled([0.0; 2], BLOCK_FRAMES).into(),
+            bed: filled(0.0, BLOCK_FRAMES).into(),
             bed_level: Bed::new(sample_rate as f32),
             rings: 0,
             hush: None,

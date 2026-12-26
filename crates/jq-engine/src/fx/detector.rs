@@ -3,6 +3,7 @@
 
 use crate::bus::{BLOCK_FRAMES, Frame, MAX_BUSSES};
 use crate::filter::Cuts;
+use crate::memory::filled;
 use crate::meter::peak_of;
 use crate::ramp::{Curve, Ramp};
 
@@ -39,8 +40,8 @@ impl Detector {
         Self {
             key: Key::Own,
             cuts: Cuts::new(rate, (BLEND * rate) as u32),
-            heard: vec![[0.0; 2]; BLOCK_FRAMES].into(),
-            levels: vec![0.0; BLOCK_FRAMES].into(),
+            heard: filled([0.0; 2], BLOCK_FRAMES).into(),
+            levels: filled(0.0, BLOCK_FRAMES).into(),
             level: 0.0,
             before: 0.0,
             share: Ramp::constant(1.0),

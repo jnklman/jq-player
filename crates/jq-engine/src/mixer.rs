@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rtrb::{Consumer, Producer, RingBuffer};
+use rtrb::{Consumer, Producer};
 
 use crate::bus::{BLOCK_FRAMES, Busses, Frame, Matrix};
 use crate::controller::Controller;
@@ -11,6 +11,7 @@ use crate::duck::{Ducks, Link};
 use crate::frames_of;
 use crate::fx::{Chain, ClosedTap, EffectTarget, Effects, KeyAt, Keys};
 use crate::input::Inputs;
+use crate::memory::{filled, queue, room_for};
 use crate::messages::{Command, Event, Held};
 use crate::meter::ChannelPeak;
 use crate::pool::StretchUnit;
@@ -85,19 +86,19 @@ impl EngineConfig {
 /// take effect at once, so what is set up before the first voice holds from its
 /// first sample.
 pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
-    let queue = 1024.max(config.max_voices * 4);
-    let (cmd_tx, cmd_rx) = RingBuffer::new(queue);
+    let commands = 1024.max(config.max_voices * 4);
+    let (cmd_tx, cmd_rx) = queue(commands);
     // Beside the mixer's `reserve` (6 per voice and 16) it has room for many
     // reports of all voices and busses: with 64 of each 29, a second's worth.
     // So many of each channel beside them. (With every input in use as well 23.)
-    let (evt_tx, evt_rx) = RingBuffer::new(queue * 4 + config.max_voices * 2 + config.channels * 29);
+    let (evt_tx, evt_rx) = queue(commands * 4 + config.max_voices * 2 + config.channels * 29);
     // One matrix is on its way at a time, so the one before always has room.
-    let (old_tx, old_rx) = RingBuffer::new(1);
+    let (old_tx, old_rx) = queue(1);
     let report_every = (config.sample_rate / config.report_rate_hz.max(1)).max(1) as usize;
     let controller = Controller::new(config, cmd_tx, evt_rx, old_rx);
     let mixer = Mixer {
         // Beside them the tails whose place they took, for their last blend.
-        voices: Vec::with_capacity(config.max_voices * 2),
+        voices: room_for(config.max_voices * 2),
         max_voices: config.max_voices,
         commands: cmd_rx,
         events: evt_tx,
@@ -107,7 +108,7 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         // frozen values) never take that room.
         reserve: config.max_voices * 6 + 16,
         channels: config.channels,
-        channel_peaks: vec![ChannelPeak::default(); config.channels].into(),
+        channel_peaks: filled(ChannelPeak::default(), config.channels).into(),
         report_every,
         since_report: 0,
         stop_frames: frames_of(STOP_FADE, config.sample_rate),
@@ -117,10 +118,10 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         prime_ratio: config.prime_ratio.max(1),
         busses: Busses::new(),
         old_matrices: old_tx,
-        frames: vec![[0.0; 2]; BLOCK_FRAMES].into(),
-        levels: vec![0.0; BLOCK_FRAMES].into(),
+        frames: filled([0.0; 2], BLOCK_FRAMES).into(),
+        levels: filled(0.0, BLOCK_FRAMES).into(),
         ducks: Ducks::new(config.sample_rate),
-        links: vec![Link::default(); BLOCK_FRAMES].into(),
+        links: filled(Link::default(), BLOCK_FRAMES).into(),
         inputs: Inputs::new(config.sample_rate),
         keys: Keys::new(),
     };

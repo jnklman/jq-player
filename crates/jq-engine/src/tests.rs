@@ -17,6 +17,8 @@ mod gate;
 mod lofi;
 mod longest;
 mod loops;
+#[cfg(target_os = "linux")]
+mod memory;
 mod meters;
 mod near_end;
 mod pause;

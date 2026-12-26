@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use crate::bits;
 use crate::fx::{Chain, EffectChange, EffectId, EffectPart, KeyAt, Keys, Tap};
+use crate::memory::filled;
 use crate::meter::StereoPeak;
 use crate::ramp::{Curve, Ramp, between, progress};
 use crate::voice::{MAX_GAIN, sane_gain, sane_sample};
@@ -256,7 +257,7 @@ pub(crate) struct Strip {
 impl Strip {
     fn new() -> Self {
         Self {
-            buffer: vec![[0.0; 2]; BLOCK_FRAMES].into(),
+            buffer: filled([0.0; 2], BLOCK_FRAMES).into(),
             fader: Ramp::constant(1.0),
             held: false,
             frozen: false,

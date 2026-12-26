@@ -21,9 +21,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rtrb::{Consumer, Producer, RingBuffer};
+use rtrb::{Consumer, Producer};
 
 use crate::bus::{BLOCK_FRAMES, Frame};
+use crate::memory::{queue, room_for};
 use crate::meter::StereoPeak;
 use crate::ramp::{Curve, Ramp};
 use crate::resample::{Band, Resampler};
@@ -84,7 +85,7 @@ impl InputSettings {
 pub fn input_queue(settings: InputSettings) -> (InputWriter, InputReader) {
     let settings = settings.sane();
     let room = frames_of(ROOM, settings.sample_rate) as usize + settings.reserve + 4 * settings.packet;
-    let (producer, consumer) = RingBuffer::new(room);
+    let (producer, consumer) = queue(room);
     let lost = Arc::new(AtomicU64::new(0));
     (
         InputWriter { frames: producer, lost: lost.clone() },
@@ -535,7 +536,7 @@ impl Inputs {
             used: 0,
             engine_rate,
             settled: frames_of(SETTLED, engine_rate) as usize,
-            given_up: Vec::with_capacity(2 * MAX_INPUTS),
+            given_up: room_for(2 * MAX_INPUTS),
         }
     }
 

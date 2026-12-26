@@ -4,6 +4,7 @@
 
 use crate::bits;
 use crate::bus::{BLOCK_FRAMES, Frame, MAX_BUSSES};
+use crate::memory::filled;
 use crate::voice::sane_sample;
 
 /// What is read lies one block before what is written, and neither is longer than that.
@@ -20,7 +21,7 @@ pub(crate) struct Keys {
 
 impl Keys {
     pub(crate) fn new() -> Self {
-        Self { noted: vec![[0.0; 2]; RING * MAX_BUSSES].into(), at: 0, used: 0 }
+        Self { noted: filled([0.0; 2], RING * MAX_BUSSES).into(), at: 0, used: 0 }
     }
 
     fn ring(&mut self, slot: usize) -> &mut [Frame] {

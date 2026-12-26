@@ -9,3 +9,7 @@ authors.workspace = true
 jq-i18n = { path = "../jq-i18n" }
 jq-stretch = { path = "../jq-stretch" }
 rtrb = "0.4.1"
+
+# What the system says of a callback: page faults, CPU time (tests, `callback_cost`). Already in the tree.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2.191"

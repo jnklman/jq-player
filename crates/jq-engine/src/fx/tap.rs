@@ -6,9 +6,10 @@
 
 use std::sync::{Arc, Weak};
 
-use rtrb::{Consumer, Producer, RingBuffer};
+use rtrb::{Consumer, Producer};
 
 use crate::bus::Frame;
+use crate::memory::queue;
 
 /// A frame at an effect.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -103,7 +104,7 @@ impl TapReader {
 
 /// A tap with room for half a second.
 pub(crate) fn tap(sample_rate: u32) -> (Box<Tap>, TapReader) {
-    let (writer, frames) = RingBuffer::new((sample_rate / 2).max(1) as usize);
+    let (writer, frames) = queue((sample_rate / 2).max(1) as usize);
     let (open, reads) = (Arc::new(()), Arc::new(()));
     let handle = TapHandle { tap: Arc::downgrade(&open), reader: Arc::downgrade(&reads) };
     let reader = TapReader { frames, sample_rate, handle, _reads: reads };

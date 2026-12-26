@@ -4746,6 +4746,7 @@ version = "0.10.0"
 dependencies = [
  "jq-i18n",
  "jq-stretch",
+ "libc",
  "rtrb",
 ]
 
