@@ -28,7 +28,7 @@ in English and German.
   exit loop, next item).
 - **Other running cues** on start: leave alone, fade out (exclusive) or duck, set per cue. The show's **Exclusive
   mode** makes fading them out the default. A ducker is static (for the cue's whole run) or level-controlled
-  (sidechain) with threshold, attack, hold, release, hysteresis and sidechain low cut; the inspector shows the sidechain
+  (side-chain) with threshold, attack, hold, release, hysteresis and side-chain low cut; the inspector shows the side-chain
   level against the threshold while the cue runs.
 - **Configurable keys:** up to two keys and a MIDI command per action (transport, playhead,
   selected cues, jumps, level/pan/rate steps); keys also for panels and views.
@@ -45,17 +45,17 @@ in English and German.
   per octave), compressor, gate (which mutes a live microphone, or only lowers it, while nobody speaks), reverb (with
   size, pre-delay, damping, low cut and high cut), delay, limiter, Lo-Fi (drive, bit depth, sample rate, noise and
   crackle, for the sound of telephones, radios and old records; noise and crackle are faint at 50 % and strong only
-  towards 100 %) and Stereo (width, only one side, swapped sides, polarity), all but the limiter and Stereo with a dry and
-  a wet level, up to eight in a chain, added singly or as a preset
-  (telephone, large church, …). Compressor and gate have a side-chain: they can go by a bus of the show. They are set in
-  the inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do
-  with what plays: the equalizer the spectrum pre and post EQ, compressor, limiter and gate their transfer curve,
-  levels, gain reduction and the last seconds, the gate also whether it is open, the delay its echoes, the reverb its
-  decay, the Lo-Fi the curve of its drive and bit depth and Stereo a goniometer and a correlation meter. A reverb or an echo rings out after the end of its cue, and
-  the running cues show it until it is over; stopping the cue cuts it, while the tail on a bus is only cut by STOP ALL.
-  Any tail is over after 30 seconds at the latest, faded out over the last five; on a bus they count from the last sound
-  on it. Effect cues fade the effects of running cues or of a bus to a stored state and add ones that are not there;
-  commands and OSC move values by hand.
+  towards 100 %) and Stereo (width, only one side, swapped sides, polarity), all but the limiter and Stereo with a dry
+  and a wet level, up to eight in a chain, added singly or as a preset (telephone, large church, …). Compressor and gate
+  have a side-chain: they can go by a bus of the show. They are set in the inspector and heard while they are changed;
+  "FX" on a mixer strip opens those of a bus. They show what they do with what plays: the equalizer the spectrum pre and
+  post EQ, compressor, limiter and gate their transfer curve, levels, gain reduction and the last seconds, the gate also
+  whether it is open, the delay its echoes, the reverb its decay, the Lo-Fi the curve of its drive and bit depth and
+  Stereo a goniometer and a correlation meter. A reverb or an echo rings out after the end of its cue, and the running
+  cues show it until it is over; stopping the cue cuts it, while the tail on a bus is only cut by STOP ALL. Any tail is
+  over after 30 seconds at the latest, faded out over the last five; on a bus they count from the last sound on it.
+  Effect cues fade the effects of running cues or of a bus to a stored state and add ones that are not there; commands
+  and OSC move values by hand.
   - **Stereo** works in this order: which sides are heard (both, or one of them on both sides), swap, polarity, width. A width of
     0 % is mono, half the sum of both sides on each: what is the same on both keeps its level, what is on one side only is
     6 dB quieter. 100 % changes nothing; above, only the difference of the sides grows, up to twice at 200 %, so the
@@ -270,17 +270,23 @@ cues.
     `others`, `others-fade`, `others-curve`, `others-reduction`, `others-scope`, and for ducking `others-mode
     static|level`, `others-threshold`, `others-attack`, `others-hold`, `others-release`, `others-hysteresis`,
     `others-low-cut` (setting one of these makes a duck level-controlled)
-  - effects, of cues that sound and of busses: `effects` (several with `+`: `eq`, `delay`, `reverb`, `compressor`, `gate`, `limiter`, `lofi`, `stereo`,
-    the presets `telephone`, `old-telephone`, `old-radio`, `next-room`, `large-church`, `echo`, a stored chain `"My hall"`); each effect by its
-    name, a second one of its kind as `reverb 2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `high-cut`,
-    `ping-pong`; reverb `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut`; compressor `threshold`, `ratio`, `knee`, `attack`, `release`,
-    `gain`, and of its side-chain (what it goes by, not what is heard) `low-cut`, `high-cut` and `side-chain "Speech"`, a bus
-    in place of its own signal (`none`: that again); gate `threshold`, `range` (how far it lowers, in dB; −80 or `-inf` is silence), `attack`, `hold`,
-    `release`, and `low-cut`, `high-cut` and `side-chain` as the compressor; limiter `ceiling`, `release`; lofi `drive`, `bit-depth` (3 to 16 bits, 16 is off), `sample-rate` (1 to 40 kHz, 40 is off), `noise`, `crackle`; stereo `width` (0 to 200, 100 changes nothing), `source both|left|right`, `swap`, `invert-left`, `invert-right`; `eq band 2` with `freq`, `gain`, `q`,
-    `shape low-cut|low-shelf|bell|notch|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or
-    `on|off`. Every effect but limiter and stereo has `dry` and `wet`, the levels of the signal without and with it. These, `feedback`, `size`, `damping`, `drive`, `noise`, `crackle` and `width` are in
-    percent, frequencies in Hz or `2.5k`; `low-cut` is off at 20 Hz, `high-cut` at 20 kHz. `live` has the switch of an effect and its values, but not `ping-pong`, `side-chain`, `source`, `swap`, `invert-left`, `invert-right`, `shape`, `slope` or the switch of a band.
-    Of an effect cue they are the state it fades to; naming an effect includes it, `reverb none` leaves it alone
+  - effects, of cues that sound and of busses: `effects` (several with `+`: `eq`, `delay`, `reverb`, `compressor`,
+    `gate`, `limiter`, `lofi`, `stereo`, the presets `telephone`, `old-telephone`, `old-radio`, `next-room`,
+    `large-church`, `echo`, a stored chain `"My hall"`); each effect by its name, a second one of its kind as `reverb
+    2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `high-cut`, `ping-pong`; reverb `decay`,
+    `size`, `pre-delay`, `damping`, `low-cut`, `high-cut`; compressor `threshold`, `ratio`, `knee`, `attack`, `release`,
+    `gain`, and of its side-chain (what it goes by, not what is heard) `low-cut`, `high-cut` and `side-chain "Speech"`,
+    a bus in place of its own signal (`none`: that again); gate `threshold`, `range` (how far it lowers, in dB; −80 or
+    `-inf` is silence), `attack`, `hold`, `release`, and `low-cut`, `high-cut` and `side-chain` as the compressor;
+    limiter `ceiling`, `release`; lofi `drive`, `bit-depth` (3 to 16 bits, 16 is off), `sample-rate` (1 to 40 kHz, 40 is
+    off), `noise`, `crackle`; stereo `width` (0 to 200, 100 changes nothing), `source both|left|right`, `swap`,
+    `invert-left`, `invert-right`; `eq band 2` with `freq`, `gain`, `q`, `shape
+    low-cut|low-shelf|bell|notch|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or `on|off`.
+    Every effect but limiter and stereo has `dry` and `wet`, the levels of the signal without and with it. These,
+    `feedback`, `size`, `damping`, `drive`, `noise`, `crackle` and `width` are in percent, frequencies in Hz or `2.5k`;
+    `low-cut` is off at 20 Hz, `high-cut` at 20 kHz. `live` has the switch of an effect and its values, but not
+    `ping-pong`, `side-chain`, `source`, `swap`, `invert-left`, `invert-right`, `shape`, `slope` or the switch of a
+    band. Of an effect cue they are the state it fades to; naming an effect includes it, `reverb none` leaves it alone
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers and `others`
   - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|bus-effects "Main"|cue 5 + 6` (`bus`: the cues on

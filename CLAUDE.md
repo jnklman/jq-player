@@ -233,7 +233,7 @@
   nothing is blended in, which `tests/effect_gaps.rs` holds for all orders. The reverb (`fx/reverb.rs`) is reflections of its own and 16
   lines; `fx/tests/room.rs` measures what makes it a room (begin, density, decay by octave, ring, flutter, sides,
   level; `--nocapture` prints it), and `cargo run --release -p jq-engine --example rooms <folder>` renders sounds
-  through the ready-made ones to listen to: do both after changes to it. The Lo-fi (`fx/lofi.rs`) is a drive without
+  through the ready-made ones to listen to: do both after changes to it. The Lo-Fi (`fx/lofi.rs`) is a drive without
   latency (its curve's antiderivative keeps folded frequencies down), then few samples and bits (`fx/grit.rs`: cut, held,
   in mu-law steps; `fx/tests/grit.rs` measures them), then noise and crackle. How far these sound is up
   to the chain (`Bed`): of a voice while its source plays, of a bus while it is fed; they are never a tail. `--example

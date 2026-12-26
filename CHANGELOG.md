@@ -15,28 +15,29 @@ different in the app, not how the code changed). The Release workflow turns
 ### Added
 
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
-  compressor, gate, reverb, delay, limiter, Lo-Fi and Stereo. They are added singly or as a preset (telephone, large church,
-  echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is parametric,
-  with bands dragged on its frequency response: bell, shelves, notch, and low and high cuts of 6 to 48 dB per octave.
-  The reverb has decay, size, pre-delay, damping, low cut and high cut. The compressor has a side-chain: it goes by its
-  own signal or by a bus of the show, so that music makes room for speech, and what it goes by can be cut at both ends,
-  so that a rumble does not pull it down; that is not heard itself. The gate keeps back what is quieter than its
-  threshold, such as the noise of a microphone nobody speaks into: by up to 79 dB or down to silence, with attack, hold
-  and release, and with the same side-chain; a bus that is not there leaves it open. The Lo-Fi makes a sound come from a
-  telephone, a radio or an old record: drive distorts it at about the same level, bit depth and sample rate make it
-  coarse as a digital line does, with a grit that goes with the sound and leaves rests silent, noise and crackle play
-  for as long as the cue does, faint at 50 % and strong only towards 100 %. Stereo sets the width, from mono at 0 % to twice the difference of the
-  sides at 200 %, plays only the left or only the right side on both, swaps the sides and inverts the polarity of each.
-  Every effect but the limiter and Stereo has a dry and a wet level. Chains can be copied from cue to cue, and several cues with the same effects are edited together. A button
-  sets an effect back to its default values, or to those of the library preset it came from. "FX" marks cues with
-  effects in the cue list and on the soundboard, struck through while all their effects are off.
+  compressor, gate, reverb, delay, limiter, Lo-Fi and Stereo. They are added singly or as a preset (telephone, large
+  church, echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is
+  parametric, with bands dragged on its frequency response: bell, shelves, notch, and low and high cuts of 6 to 48 dB
+  per octave. The reverb has decay, size, pre-delay, damping, low cut and high cut. The compressor has a side-chain: it
+  goes by its own signal or by a bus of the show, so that music makes room for speech, and what it goes by can be cut at
+  both ends, so that a rumble does not pull it down; that is not heard itself. The gate keeps back what is quieter than
+  its threshold, such as the noise of a microphone nobody speaks into: by up to 79 dB or down to silence, with attack,
+  hold and release, and with the same side-chain; a bus that is not there leaves it open. The Lo-Fi makes a sound come
+  from a telephone, a radio or an old record: drive distorts it at about the same level, bit depth and sample rate make
+  it coarse as a digital line does, with a grit that goes with the sound and leaves rests silent, noise and crackle play
+  for as long as the cue does, faint at 50 % and strong only towards 100 %. Stereo sets the width, from mono at 0 % to
+  twice the difference of the sides at 200 %, plays only the left or only the right side on both, swaps the sides and
+  inverts the polarity of each. Every effect but the limiter and Stereo has a dry and a wet level. Chains can be copied
+  from cue to cue, and several cues with the same effects are edited together. A button sets an effect back to its
+  default values, or to those of the library preset it came from. "FX" marks cues with effects in the cue list and on
+  the soundboard, struck through while all their effects are off.
 - Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: pre EQ in grey, post EQ in
   amber, each switched on or off for this computer. Compressor, gate and limiter have their transfer curve (the
   compressor's with a knee of 0 to 24 dB), on which the threshold or ceiling is dragged and a dot rides at the level
   now, the levels in and out with the gain reduction between them, and the last five seconds; the gate says whether it
   is open. A delay draws its echoes on the left and right, a reverb its decay and that of its treble, both beside the
-  level that comes out, and a Lo-Fi the curve of its drive and bit depth, marked as far as the sound reaches into it. Stereo has a goniometer
-  and a correlation meter of what comes out, red where the sides cancel in mono.
+  level that comes out, and a Lo-Fi the curve of its drive and bit depth, marked as far as the sound reaches into it.
+  Stereo has a goniometer and a correlation meter of what comes out, red where the sides cancel in mono.
 - A reverb or an echo rings out after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
   with buttons to fade, pause and stop it. No tail lasts longer than 30 seconds, on a bus after the last sound on it: one
   that would go on is faded out over the last five.
@@ -59,9 +60,10 @@ different in the app, not how the code changed). The Release workflow turns
   without the library, an older library never turns them back, and effects you changed yourself stay as they are. A line
   above the effects says which preset they follow or that they were changed, with buttons to go back to the preset, to
   store the change in it and to detach from it.
-- Commands for effects: `cue 7 set reverb wet 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`,
-  `cue 7 add effects telephone` (or a chain of your own by its name), and for effect cues `insert effects`,
-  `cue 8 set reverb wet 40`, `set reverb none` (left alone) and `set targets bus-effects "Main"`. Several properties of a bus can be joined with `and`.
+- Commands for effects: `cue 7 set reverb wet 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`, `cue 7 add
+  effects telephone` (or a chain of your own by its name), and for effect cues `insert effects`, `cue 8 set reverb wet
+  40`, `set reverb none` (left alone) and `set targets bus-effects "Main"`. Several properties of a bus can be joined
+  with `and`.
 - OSC addresses for effects: `/cue/{no}/reverb 0`, `/cue/{no}/reverb/wet 40 3`, `/bus/{name}/eq/toggle` and so on switch
   effects of running cues and of busses and move their values, only as they play now, also in show mode.
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking
@@ -117,8 +119,8 @@ different in the app, not how the code changed). The Release workflow turns
   shape (linear, S-curve, ease in, ease out) or draw your own with points, handles and by pulling the line. Fade-ins and
   fade-outs of sound cues can be listened to from there.
 - Level-controlled ducking (inspector, "Mode"): instead of for the cue's whole run, the others are ducked only while
-  its level is above a threshold, with attack, hold, release, hysteresis and a sidechain low cut. A meter shows the
-  sidechain level against the threshold while the cue runs, and changes are heard at once. In the command line:
+  its level is above a threshold, with attack, hold, release, hysteresis and a side-chain low cut. A meter shows the
+  side-chain level against the threshold while the cue runs, and changes are heard at once. In the command line:
   `others-mode level`, `others-threshold -35` and so on. Where a level-controlled and a static ducker would duck each
   other, the static one gives way.
 - The fade-in and the fade-out of a cue each have a curve of their own.
