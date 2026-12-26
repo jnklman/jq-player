@@ -159,8 +159,10 @@ impl Session {
             .and_then(|n| n.to_str())
             .ok_or_else(|| Error::from(AppError::InvalidFileName))?;
         // Names of copies under way or planned are taken, too.
+        // (Also in other capitals, which are the same file on Windows and macOS.)
         let taken = |n: &str| {
-            self.copies.iter().any(|c| c.stored == n) || self.planned.iter().any(|(_, _, s)| s == n)
+            let is = |stored: &str| stored.to_lowercase() == n.to_lowercase();
+            self.copies.iter().any(|c| is(&c.stored)) || self.planned.iter().any(|(_, _, s)| is(s))
         };
         match choice {
             Some(OnClash::Skip) => return Ok(None),
