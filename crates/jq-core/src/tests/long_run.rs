@@ -520,12 +520,11 @@ fn course(seed: u64, wet: bool) -> Vec<Vec<(String, Option<usize>)>> {
     course
 }
 
-// (Seeds of which no cue ends in the very callback in which another starts it again: whether it is over by then is up to
-// the order of the engine's events, which a tail changes. In 36 one starts in the callback in which another's end sets
-// off a fade of all, so whether it is faded is up to that as well.)
+// (In the last four a cue ends in the very callback in which the end of another sets off a fade of all, a stop or a
+// start.)
 #[test]
 fn whatever_is_done_all_comes_when_it_would_without_effects() {
-    for seed in (0..41).filter(|&seed| seed != 36) {
+    for seed in (0..41).chain([271, 863, 1523, 2041]) {
         let (wet, dry) = (course(seed, true), course(seed, false));
         assert!(dry.iter().any(|running| !running.is_empty()), "{seed}");
         let other = wet.iter().zip(&dry).position(|(wet, dry)| wet != dry);

@@ -213,6 +213,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- When two cues end at the very same moment and the end of one fades or stops the others while that of the other starts a
+  cue, the cue started first now always comes first. Before, it was up to what had played earlier whether the new cue
+  was heard.
 - The memory a starting sound needs for playing is there beforehand. Before, some of it was only asked for while the audio
   was due, which with hardly any memory left on the computer could have led to a dropout.
 - The fades at both ends of a part can no longer overlap: dragged or typed, one ends where the other begins. A fade can now

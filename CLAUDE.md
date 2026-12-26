@@ -219,7 +219,8 @@
   nothing changes. `idle_effects_change_nothing_whatever_is_done` holds the two against each other: anything new a
   voice can do belongs in there. At the source's own end only the tail is left: `Event::SourceEnded` once, then
   `Finished` when `Chain::rings` is over (`Finished` alone: stopped, or it never had effects); a stop cuts the tail as
-  well. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip `fed`; only
+  well. All ends of a callback are told in one place (`Mixer::tell_of_ends`), in the order the voices were started in: what
+  they set off must not depend on effects. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip `fed`; only
   `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). No tail outlasts `LONGEST_TAIL` (`fx/longest.rs`: 30 s,
   the last 5 a fade): of a voice from the end of its source, of a bus from the last sample above −140 dB fed to it, so an open
   microphone always feeds and a paused or silent voice never. Fed again in that fade, a bus plays the new sound in full:

@@ -407,6 +407,38 @@ fn effects_there_was_no_room_for_follow() {
     assert!(left < 0.1, "{left} is left of some");
 }
 
+/// Two cues end in the same callback; the end of one fades all out, that of the other starts a cue. Whether that starts
+/// (and is faded), or the fade keeps it from starting, goes by which of the two was started first, not by their effects
+/// or by what played before.
+#[test]
+fn what_ends_together_ends_in_the_order_it_was_started_in() {
+    let cues = [
+        with_follow(sound("1", "len300.wav"), FollowWhen::End),
+        fade("2", Targets::All(AllKeyword::All), VolumeAction::FadeOut, Some(0.2)),
+        with_follow(sound("3", "len300.wav"), FollowWhen::End),
+        sound("4", "len900.wav"),
+        sound("5", "len200.wav"),
+        sound("6", "len200.wav"),
+    ];
+    for (order, plays) in [(["1", "3"], false), (["3", "1"], true)] {
+        for (wet, before) in (0..4).flat_map(|wet| (0..3).map(move |before| (wet, before))) {
+            let mut cues = cues.clone();
+            for (bit, at) in [(1, 0), (2, 2)] {
+                if wet & bit != 0 {
+                    cues[at] = echoing(cues[at].clone());
+                }
+            }
+            let mut rig = Rig::new(cues.to_vec());
+            // Their voices lie before those of the others, and are gone before those end.
+            ["5", "6"].into_iter().take(before).for_each(|number| start(&mut rig, number));
+            order.into_iter().for_each(|number| start(&mut rig, number));
+            rig.run(400);
+            let active = rig.active();
+            assert_eq!(active.contains(&"4".to_owned()), plays, "{order:?}, {wet}, {before}: {active:?}");
+        }
+    }
+}
+
 #[test]
 fn a_tail_gives_its_place_to_a_new_cue() {
     let cues = vec![echoing(sound("1", "len300.wav")), sound("2", "len300.wav"), sound("3", "len300.wav")];

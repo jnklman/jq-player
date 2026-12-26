@@ -99,6 +99,7 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
     let mixer = Mixer {
         // Beside them the tails whose place they took, for their last blend.
         voices: room_for(config.max_voices * 2),
+        ended: room_for(config.max_voices * 2),
         max_voices: config.max_voices,
         commands: cmd_rx,
         events: evt_tx,
@@ -132,6 +133,8 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
 /// that go past them) into the device buffer. Never allocates, locks or blocks.
 pub struct Mixer {
     voices: Vec<Voice>,
+    /// Of the callback at hand: those that have ended ([`Mixer::tell_of_ends`]).
+    ended: Vec<VoiceId>,
     max_voices: usize,
     commands: Consumer<Command>,
     events: Producer<Event>,
@@ -238,7 +241,7 @@ impl Mixer {
         }
 
         self.tell_of_voices();
-        self.remove_finished();
+        self.tell_of_ends();
         self.hand_back();
         self.since_report += frames;
         // A control thread that has not polled for a while must not lose a
@@ -270,22 +273,31 @@ impl Mixer {
             if v.take_near_end() {
                 let _ = self.events.push(Event::NearEnd(v.id));
             }
-            if v.owes_source_end() {
-                // The tail needs it no more.
-                if let Some(unit) = v.stretch.take() {
-                    self.pool.push(unit);
-                }
-                if self.events.push(Event::SourceEnded(v.id)).is_ok() {
-                    v.source_end_told();
-                }
-            }
         }
     }
 
-    /// Sends the voices back that have ended.
-    fn remove_finished(&mut self) {
-        let mut i = 0;
-        while i < self.voices.len() {
+    /// Tells which voices have ended, with a tail or without one, and sends those back of which nothing is left. In the
+    /// order in which they were started: what the ends of one callback set off must not depend on which of them have
+    /// effects, nor on the voices there were before.
+    fn tell_of_ends(&mut self) {
+        self.ended.clear();
+        let ended = self.voices.iter().filter(|v| v.is_finished() || v.owes_source_end());
+        // (There is room for all voices; more would allocate.)
+        self.ended.extend(ended.map(|v| v.id).take(self.ended.capacity()));
+        self.ended.sort_unstable();
+        for at in 0..self.ended.len() {
+            let id = self.ended[at];
+            let Some(i) = self.voices.iter().position(|v| v.id == id) else { continue };
+            let voice = &mut self.voices[i];
+            if voice.owes_source_end() {
+                // The tail needs it no more.
+                if let Some(unit) = voice.stretch.take() {
+                    self.pool.push(unit);
+                }
+                if self.events.push(Event::SourceEnded(id)).is_ok() {
+                    voice.source_end_told();
+                }
+            }
             // With the event queue full (a control thread that has not polled
             // for very long), a finished voice waits silently for the next
             // callback, so its buffer is never freed here and its stream
@@ -306,8 +318,6 @@ impl Mixer {
                     marks: v.marks,
                     effects: v.chain.map(Effects),
                 });
-            } else {
-                i += 1;
             }
         }
     }
