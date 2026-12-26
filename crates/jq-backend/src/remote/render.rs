@@ -11,7 +11,7 @@
 //! goes while no cue runs and else at most `PACE` times faster than real time, and reads the file itself: the show's
 //! buffers, its streams and its audio thread are never touched. A rendering goes into a file of its own in a folder
 //! of the app's cache (about 11 MB a minute), not into memory; there is one per device: a new one replaces it, and it
-//! is dropped after [`IDLE`] without a request. A dropped rendering's file is deleted, the whole folder when the
+//! is dropped after [`IDLE`] without a request or an open download. A dropped rendering's file is deleted, the whole folder when the
 //! program ends ([`Previews::clear`]) and, after a crash, when it starts again ([`Previews::new`]).
 
 use std::collections::HashMap;
@@ -19,7 +19,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -50,7 +50,7 @@ const BLOCK: usize = 1024;
 const READ_AHEAD: f64 = 0.5;
 /// A streamed file whose next part takes longer than this to load fails.
 const LOAD_WAIT: Duration = Duration::from_secs(10);
-/// A rendering nobody asked for for this long is dropped.
+/// A rendering nobody asked for for this long is dropped, unless a download of it still stands open.
 pub const IDLE: Duration = Duration::from_secs(120);
 /// Bytes of the WAV header.
 const HEADER: usize = 44;
@@ -101,6 +101,18 @@ pub struct Render {
     reports: Reports,
     cancelled: AtomicBool,
     last_used: Mutex<Instant>,
+    /// Downloads that stand open ([`Render::reading`]).
+    readers: AtomicUsize,
+}
+
+/// A download of a rendering, kept as long as it stands open.
+pub struct Reading(Arc<Render>);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.0.touch();
+        self.0.readers.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl Render {
@@ -121,6 +133,7 @@ impl Render {
             reports,
             cancelled: AtomicBool::new(false),
             last_used: Mutex::new(Instant::now()),
+            readers: AtomicUsize::new(0),
         })
     }
 
@@ -147,6 +160,12 @@ impl Render {
     /// Someone asked for it: it is kept another [`IDLE`].
     pub fn touch(&self) {
         *lock(&self.last_used) = Instant::now();
+    }
+
+    /// Keeps it as long as the guard lives: a paused player takes nothing, but goes on with the same download.
+    pub fn reading(self: &Arc<Self>) -> Reading {
+        self.readers.fetch_add(1, Ordering::Relaxed);
+        Reading(self.clone())
     }
 
     /// Stops rendering it; requests waiting for the rest end.
@@ -179,7 +198,7 @@ impl Render {
     }
 
     fn idle(&self, now: Instant) -> bool {
-        now.duration_since(*lock(&self.last_used)) > IDLE
+        self.readers.load(Ordering::Relaxed) == 0 && now.duration_since(*lock(&self.last_used)) > IDLE
     }
 
     /// `ready` bytes are in the file now.
@@ -583,6 +602,22 @@ pub(crate) mod tests {
         std::fs::write(dir.join("previews").join("left.wav"), b"x").unwrap();
         let _again = Previews::new(dir.join("previews"));
         assert!(!dir.join("previews").exists(), "left over from a crash: deleted on the next start");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_preview_is_not_idle_while_a_paused_player_keeps_its_download_open() {
+        let dir = tempdir("render-paused");
+        let previews = Previews::new(dir.join("previews"));
+        let render = previews.start("tablet", sound(write_wav(&dir, 0.1), 1.0), false).unwrap();
+        let later = Instant::now() + IDLE * 2;
+        let (first, second) = (render.reading(), render.reading());
+        drop(first);
+        assert!(!render.idle(later));
+        drop(second);
+        assert!(!render.idle(Instant::now()), "asked for until just now");
+        assert!(render.idle(later));
+        drop((render, previews));
         let _ = std::fs::remove_dir_all(dir);
     }
 

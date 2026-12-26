@@ -682,7 +682,7 @@ async fn media(
     };
     let end = range.end;
     // Until the last part was handed out: waiting for the rest to be rendered is not idling.
-    let answering = peer.link.answering();
+    let answering = (peer.link.answering(), render.reading());
     let chunks = futures_util::stream::unfold((range.start, render.progress()), move |(at, mut progress)| {
         let _answering = &answering;
         let render = render.clone();
