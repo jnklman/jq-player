@@ -61,7 +61,20 @@ fn settings(dice: &mut Dice, kind: u32) -> EffectSettings {
             gain_db: 0.0,
             detector,
         },
-        4 => EffectKind::Gate { threshold_db, range_db: share * -80.0, attack, hold, release, detector },
+        4 => EffectKind::Gate {
+            // (Not by the dice, which the other effects go by as well.)
+            mode: if share < 0.5 {
+                GateMode::Gate
+            } else {
+                GateMode::Expander(2 + (share * 10.0) as u32 % 3)
+            },
+            threshold_db,
+            range_db: share * -80.0,
+            attack,
+            hold,
+            release,
+            detector,
+        },
         5 => EffectKind::Lofi {
             drive: share,
             bit_depth: FULL_BIT_DEPTH,

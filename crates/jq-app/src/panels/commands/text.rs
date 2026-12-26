@@ -8,8 +8,8 @@ use jq_core::command::{
 use jq_core::keys::ControlAction;
 use jq_core::{BusState, EffectState};
 use jq_show::{
-    Bus, BusSend, Cue, CueId, Effect, EffectRef, EffectType, FadeCurve, FadeDomain, LevelLimits, Material,
-    RATE_MAX, RATE_MIN, SILENCE_DB, StereoSource, TRANSPOSE_MAX,
+    Bus, BusSend, Cue, CueId, Effect, EffectRef, EffectType, FadeCurve, FadeDomain, GateMode, LevelLimits,
+    Material, RATE_MAX, RATE_MIN, SILENCE_DB, StereoSource, TRANSPOSE_MAX,
 };
 
 use crate::control::{effect_label, effect_name, pan_label};
@@ -156,6 +156,7 @@ fn effect_now(named: EffectRef, part: EffectPart, saved: &[Effect], states: &[Ef
         | EffectPart::Slope(_)
         | EffectPart::PingPong
         | EffectPart::SideChain
+        | EffectPart::Mode
         | EffectPart::Source
         | EffectPart::Swap
         | EffectPart::InvertLeft
@@ -178,6 +179,7 @@ pub fn field_text(field: Field) -> String {
             EffectPart::Slope(_) => Some(t!("effects.slope")),
             EffectPart::PingPong => Some(t!("effects.ping_pong")),
             EffectPart::SideChain => Some(t!("effects.group.side_chain")),
+            EffectPart::Mode => Some(t!("effects.mode")),
             EffectPart::Source => Some(t!("effects.source")),
             EffectPart::Swap => Some(t!("effects.swap")),
             EffectPart::InvertLeft => Some(t!("effects.invert_left")),
@@ -313,6 +315,12 @@ fn choice_text(field: Field, word: &'static str) -> String {
             "left" => StereoSource::Left,
             "right" => StereoSource::Right,
             _ => StereoSource::Both,
+        }),
+        (F::Effect(_, EffectPart::Mode), word) => values::mode_label(match word {
+            "exp2" => GateMode::Exp2,
+            "exp3" => GateMode::Exp3,
+            "exp4" => GateMode::Exp4,
+            _ => GateMode::Gate,
         }),
         (F::Effect(_, EffectPart::Slope(_)), word) => t!("effects.slope_is", db = word),
         (F::Effect(_, EffectPart::SideChain), "none") => t!("effects.side_chain_own"),

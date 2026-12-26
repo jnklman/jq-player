@@ -245,7 +245,8 @@
   callback_cost [frames] [rate]` a callback with many chains and all changes at once: run it after changes to what a
   callback does. The stereo (`fx/stereo.rs`) blends its choices within 20 ms however long the move takes, only the width
   goes the whole way: an inverted side blended slowly would stand where the sides cancel. The gate (`fx/gate.rs`) begins closed with its sound and open where it is blended into one, closes
-  `GATE_HYSTERESIS_DB` below its threshold, and reports no reduction while nothing goes through it, or a closed one at
+  `GATE_HYSTERESIS_DB` below its threshold (as an expander, `GateMode`, it has no such second threshold and goes by the
+  loudest of its hold), and reports no reduction while nothing goes through it, or a closed one at
   rest would report for ever; −80 dB of range is exact silence, in the show too (`EffectValue::is_silent_at`), as JSON
   has no infinity. Single values, and the share of on/off (`EffectPart`), move over a time of their own, as sends do:
   `fade_effects` (the whole list with what moves how), `hold_effect`, `freeze_effect` (answered by
@@ -310,10 +311,10 @@
   that differ; `added` names one that is not in the show). `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
   (`MeterOf::is_reduction`). A preview (`PreviewSound::effects`) has the cue's own chain and its tail; a remote
   device's is as long as `PreviewSound::tail` says, at most `LONGEST_TAIL`.
-- **Effects in the program**: how a value is shown and set (unit, step, slider's spread, name) is
 - **Drivers that hang** (`crates/jq-audio/src/output/patience.rs`): the show thread waits for one to open, close or answer
   only `LIMIT`; the stuck thread is left behind, and until it is back nothing else is asked of that driver. Whatever else
   the show thread has a driver do goes through there.
+- **Effects in the program**: how a value is shown and set (unit, step, slider's spread, name) is
   `crates/jq-app/src/effects/values.rs` alone, what is said of and done to whole chains `chain.rs` beside it, the
   equalizer's curve `eq_plot.rs`. A chain is edited by one view, `ChainView` (`panels/inspector/effects/`), which
   knows neither cue nor show: it is given `Chains` (whose, how to write) each time the panel around it is drawn, by

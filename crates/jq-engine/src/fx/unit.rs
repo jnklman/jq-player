@@ -311,7 +311,10 @@ impl Unit {
             Kind::Reverb(reverb) => reverb.aim(values, frames),
             Kind::Compressor(compressor) => compressor.aim(values, self.params.settings.key(), frames),
             Kind::Limiter(limiter) => limiter.aim(values, frames),
-            Kind::Gate(gate) => gate.aim(values, self.params.settings.key(), frames),
+            Kind::Gate(gate) => {
+                let settings = &self.params.settings;
+                gate.aim(values, settings.gate_mode(), settings.key(), frames);
+            }
             Kind::Lofi(lofi) => lofi.aim(values, frames),
             Kind::Stereo(stereo) => stereo.aim(values, frames),
         }
@@ -712,10 +715,10 @@ impl Unit {
                 self.course.skip_values(length);
             }
             self.step_left = self.step_left.saturating_sub(length);
+            self.blending = self.blending.saturating_sub(length);
             if self.step_left == 0 {
                 self.moving = self.course.moves();
             }
-            self.blending = self.blending.saturating_sub(length);
             from += length;
         }
         // Not to happen, but it would stay in the memory of the effect for ever.

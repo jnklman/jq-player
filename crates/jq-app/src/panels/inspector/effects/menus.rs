@@ -120,7 +120,7 @@ impl ChainView {
     pub(super) fn chain_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         ghost("effects-menu", true)
-            .with_small_icon(Icon::Clipboard, t!("effects.chain_menu"))
+            .with_small_icon(Icon::DotsThreeVertical, t!("effects.chain_menu"))
             .with_tip(Tip::new(t!("effects.chain_menu")))
             .menu(Anchor::TopRight, move |menu, _, cx| {
                 let Some(view) = this.upgrade() else { return menu };

@@ -18,6 +18,8 @@ pub enum EffectPart {
     PingPong,
     /// The bus it goes by, in place of its own signal.
     SideChain,
+    /// Whether a gate is one or an expander, and of which ratio.
+    Mode,
     /// Which sides a stereo lets be heard.
     Source,
     /// Whether they are swapped.
@@ -44,6 +46,9 @@ impl EffectPart {
         if kind == EffectType::Delay {
             parts.push(Self::PingPong);
         }
+        if kind == EffectType::Gate {
+            parts.push(Self::Mode);
+        }
         if kind.has_side_chain() {
             parts.push(Self::SideChain);
         }
@@ -62,6 +67,7 @@ impl EffectPart {
             Self::Slope(_) => "slope",
             Self::PingPong => "ping-pong",
             Self::SideChain => "side-chain",
+            Self::Mode => "mode",
             Self::Source => "source",
             Self::Swap => "swap",
             Self::InvertLeft => "invert-left",
@@ -80,6 +86,7 @@ impl EffectPart {
             Self::Whole
             | Self::PingPong
             | Self::SideChain
+            | Self::Mode
             | Self::Source
             | Self::Swap
             | Self::InvertLeft

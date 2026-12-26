@@ -77,6 +77,7 @@ fn any_settings(dice: &mut Dice, restless: bool) -> EffectSettings {
             detector: detector(dice),
         },
         3 => EffectKind::Gate {
+            mode: [GateMode::Gate, GateMode::Expander(2), GateMode::Expander(4)][(some[2] * 2.9) as usize],
             threshold_db: some[0] * -60.0,
             range_db: some[1] * -80.0,
             attack: short,

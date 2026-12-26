@@ -7,7 +7,16 @@ use crate::ramp::db_to_gain;
 fn gate([threshold_db, range_db]: [f32; 2], frames: [f32; 3]) -> EffectSettings {
     let [attack, hold, release] = frames.map(|frames| frames / HZ as f32);
     let detector = DetectorSettings::WHOLE;
-    EffectKind::Gate { threshold_db, range_db, attack, hold, release, detector }.into()
+    EffectKind::Gate { mode: GateMode::Gate, threshold_db, range_db, attack, hold, release, detector }.into()
+}
+
+/// [`gate`] as an expander of 1 to `ratio`.
+fn expander(ratio: u32, levels: [f32; 2], frames: [f32; 3]) -> EffectSettings {
+    let mut settings = gate(levels, frames);
+    if let EffectKind::Gate { mode, .. } = &mut settings.kind {
+        *mode = GateMode::Expander(ratio);
+    }
+    settings
 }
 
 /// Runs of a constant level (dB) for so many frames.
@@ -180,4 +189,91 @@ fn a_rumble_does_not_open_it() {
     settings.set(EffectPart::LowCut, 600.0);
     assert_eq!(loudest(&heard(settings, 40.0)), 0.0);
     assert_eq!(heard(settings, 2000.0), sine(2000.0)[last.clone()]);
+}
+
+/// The further below the threshold, the lower, down to the range; above it nothing is changed, to the bit.
+#[test]
+fn an_expander_lowers_the_more_the_quieter_it_is() {
+    for ratio in [2, 3, 4] {
+        for (below, range_db) in [(-3.0, -80.0), (-10.0, -80.0), (-10.0, -15.0), (-25.0, -30.0), (0.5, -80.0)]
+        {
+            let settings = expander(ratio, [-30.0, range_db], [100.0, 480.0, 960.0]);
+            // From above and from below.
+            for before in [-10.0, -70.0] {
+                let input = levels(&[(before, 3000), (-30.0 + below, 6000)]);
+                let gain = gains(&mut chain(HZ, &[settings]), &input)[8999];
+                let wanted = ((ratio - 1) as f32 * below).max(range_db).min(0.0);
+                assert!((20.0 * gain.log10() - wanted).abs() < 0.01, "1:{ratio} at {below}: {gain}");
+                assert!(below < 0.0 || gain == 1.0);
+            }
+        }
+    }
+}
+
+/// A steady tone below the threshold, also of bass with the shortest hold, is lowered evenly and so keeps its shape.
+#[test]
+fn an_expander_does_not_distort() {
+    for (freq, hold) in [(60.0, 0.0), (300.0, 0.0), (45.0, 960.0)] {
+        let sine: Vec<Frame> =
+            (0..HZ).map(|i| [(0.01 * (TAU * freq * f64::from(i) / f64::from(HZ)).sin()) as f32; 2]).collect();
+        let settings = expander(3, [-30.0, -80.0], [96.0, hold, 4800.0]);
+        let heard = through(&mut chain(HZ, &[settings]), sine.clone());
+        // 10 dB below, so 20 dB lower.
+        for (heard, input) in heard[24_000..].iter().zip(&sine[24_000..]) {
+            assert!(
+                (heard[0] - input[0] * 0.1).abs() < 0.01 * 0.1 * 0.01,
+                "{freq}: {} {}",
+                heard[0],
+                input[0]
+            );
+        }
+    }
+}
+
+/// It opens over its attack, holds what it has heard, and lowers over its release.
+#[test]
+fn an_expander_keeps_its_times() {
+    let settings = expander(2, [-20.0, -80.0], [100.0, 480.0, 960.0]);
+    let input = levels(&[(-60.0, 2000), (-10.0, 1000), (-60.0, 4000)]);
+    let gain = gains(&mut chain(HZ, &[settings]), &input);
+    assert!(
+        near(gain[1999], 0.01) && near(gain[2048], 0.5) && gain[2100..3480].iter().all(|&gain| gain == 1.0)
+    );
+    // At most a seventh of the hold longer.
+    assert!(gain[3480 + 70] < 1.0 && near(gain[3480 + 70 + 960], 0.01));
+    let steps = gain.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    assert!(steps.fold(0.0, f32::max) < 0.0101);
+}
+
+/// Made another kind of gate while it sounds, it goes on from the gain it has.
+#[test]
+fn another_mode_makes_no_step() {
+    let plain = gate([-30.0, -40.0], [200.0, 480.0, 960.0]);
+    let modes = [plain, expander(2, [-30.0, -40.0], [200.0, 480.0, 960.0])];
+    for level in [-50.0, -32.0, -10.0] {
+        for (from, to) in [(0, 1), (1, 0)] {
+            let mut chain = chain(HZ, &[modes[from]]);
+            let sound = levels(&[(level, 4800)]);
+            let mut gain = gains(&mut chain, &sound);
+            let params = effect(0, modes[to]);
+            let parts = EffectParts::NONE;
+            let change = EffectChange::Set { params, parts, frames: 480, curve: Curve::LINEAR, fade: false };
+            chain.change(params.id, change);
+            gain.extend(gains(&mut chain, &sound));
+            let turn = &gain[4700..];
+            assert!(turn.windows(2).all(|pair| (pair[1] - pair[0]).abs() < 0.01), "{level}: {from}");
+            let settled = [20.0 * gain[4799].log10(), 20.0 * gain[9599].log10()];
+            let lowered = |mode: usize| match (level, mode) {
+                (-10.0, _) => 0.0,
+                (-50.0, 1) => -20.0,
+                (-32.0, 1) => -2.0,
+                // Between its two thresholds a gate stays as it is, and this one has been closed all along.
+                _ => -40.0,
+            };
+            assert!((settled[0] - lowered(from)).abs() < 0.05, "{level}: {settled:?}");
+            // (Taken over from an expander there, it is open enough to stay so.)
+            let to = if (level, to) == (-32.0, 0) { 0.0 } else { lowered(to) };
+            assert!((settled[1] - to).abs() < 0.05, "{level}: {settled:?}");
+        }
+    }
 }

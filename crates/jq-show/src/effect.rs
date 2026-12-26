@@ -399,9 +399,11 @@ impl Default for Compressor {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gate {
+    #[serde(skip_serializing_if = "omit_in_file")]
+    pub mode: GateMode,
     /// It opens from this level on, dBFS.
     pub threshold_db: f64,
-    /// How far it lowers what it keeps back, dB; at the lowest it can be to silence ([`EffectValue::is_silent_at`]).
+    /// How far it lowers what it keeps back, as an expander at most, dB; at the lowest it can be to silence ([`EffectValue::is_silent_at`]).
     pub range_db: f64,
     /// Seconds in which it opens.
     pub attack: f64,
@@ -428,9 +430,9 @@ impl Gate {
     /// The engine's is the same (checked in `jq-core`).
     pub const HYSTERESIS_DB: f64 = 4.0;
 
-    /// Below this level it closes, dBFS.
+    /// Below this level it closes, dBFS. An expander has no such distance, as it lowers by nothing right at its threshold.
     pub fn closing_db(&self) -> f64 {
-        self.threshold_db - Self::HYSTERESIS_DB
+        self.threshold_db - if self.mode == GateMode::Gate { Self::HYSTERESIS_DB } else { 0.0 }
     }
 }
 
@@ -438,6 +440,7 @@ impl Default for Gate {
     /// For somebody who speaks into a microphone.
     fn default() -> Self {
         Self {
+            mode: GateMode::Gate,
             threshold_db: -45.0,
             range_db: -30.0,
             attack: 0.002,
@@ -448,6 +451,34 @@ impl Default for Gate {
             side_chain: None,
             dry: 0.0,
             wet: 1.0,
+        }
+    }
+}
+
+/// How a gate lowers what is quieter than its threshold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GateMode {
+    /// All of it by the range.
+    #[default]
+    Gate,
+    /// Expanders: the more the further it is below, to so many dB for each, and at most by the range.
+    Exp2,
+    Exp3,
+    Exp4,
+}
+
+impl GateMode {
+    /// All of them, the gentlest expander first after the gate.
+    pub const ALL: [Self; 4] = [Self::Gate, Self::Exp2, Self::Exp3, Self::Exp4];
+
+    /// Each dB below the threshold comes out of an expander as so many; `None` for a gate.
+    pub fn ratio(self) -> Option<u32> {
+        match self {
+            Self::Gate => None,
+            Self::Exp2 => Some(2),
+            Self::Exp3 => Some(3),
+            Self::Exp4 => Some(4),
         }
     }
 }
@@ -549,7 +580,7 @@ impl StereoSource {
 }
 
 /// One of the numbers an effect is set to, which can be faded; what is chosen (a band's shape and slope, ping-pong, a
-/// side-chain, what is done with the sides) is none.
+/// side-chain, the mode of a gate, what is done with the sides) is none.
 /// Bands are counted from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case")]
@@ -610,7 +641,7 @@ impl EffectValue {
             Self::PreDelay => 0.0..=0.2,
             Self::Size => 0.0..=1.0,
             Self::Damping => 0.0..=0.9,
-            Self::LowCut => 20.0..=2000.0,
+            Self::LowCut => 20.0..=10_000.0,
             Self::HighCut => 500.0..=20_000.0,
             Self::Threshold => -60.0..=0.0,
             Self::Ratio => 1.0..=20.0,
@@ -628,10 +659,12 @@ impl EffectValue {
         }
     }
 
-    /// What it can be in an effect of `kind`: a gate opens no faster than without a click.
+    /// What it can be in an effect of `kind`: a gate opens no faster than without a click, and of a room nothing would be
+    /// left above some cut, while a side-chain can go by nothing but sibilants.
     pub fn range_in(self, kind: EffectType) -> RangeInclusive<f64> {
         match (self, kind) {
             (Self::Attack, EffectType::Gate) => 0.0005..=0.2,
+            (Self::LowCut, EffectType::Reverb) => 20.0..=2000.0,
             _ => self.range(),
         }
     }
@@ -854,7 +887,7 @@ impl EffectKind {
     }
 
     /// Whether what is chosen in both, beside the numbers, is the same: the bands with their shapes, slopes and switches,
-    /// ping-pong, the side-chain, what is done with the sides.
+    /// ping-pong, the side-chain, the mode of a gate, what is done with the sides.
     pub fn has_choices_of(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Eq(own), Self::Eq(other)) => {
@@ -866,6 +899,9 @@ impl EffectKind {
             (Self::Delay(own), Self::Delay(other)) => own.ping_pong == other.ping_pong,
             (Self::Stereo(own), Self::Stereo(other)) => {
                 Stereo { width: 1.0, ..*own } == Stereo { width: 1.0, ..*other }
+            }
+            (Self::Gate(own), Self::Gate(other)) => {
+                (own.mode, &own.side_chain) == (other.mode, &other.side_chain)
             }
             _ => self.of() == other.of() && self.side_chain() == other.side_chain(),
         }

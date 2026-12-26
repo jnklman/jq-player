@@ -7,5 +7,6 @@ pub mod drive_plot;
 pub mod dynamics_plot;
 pub mod eq_plot;
 pub mod stereo_plot;
+pub mod tap;
 pub mod time_plot;
 pub mod values;

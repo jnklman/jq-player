@@ -62,11 +62,20 @@ pub(super) fn grit([drive, noise, crackle]: [f32; 3], bit_depth: f32, sample_rat
     EffectKind::Lofi { drive, bit_depth, sample_rate, noise, crackle }.into()
 }
 
+/// [`gate`] as an expander of 1 to `ratio`.
+pub(super) fn expander(ratio: u32, threshold_db: f32, range_db: f32, key: Key) -> EffectSettings {
+    let mut by = gate(threshold_db, range_db, key);
+    if let EffectKind::Gate { mode, .. } = &mut by.kind {
+        *mode = GateMode::Expander(ratio);
+    }
+    by
+}
+
 /// A gate that lowers by `range_db` within 50 ms.
 pub(super) fn gate(threshold_db: f32, range_db: f32, key: Key) -> EffectSettings {
     let detector = DetectorSettings { key, ..DetectorSettings::WHOLE };
     let (attack, hold, release) = (0.002, 0.02, 0.05);
-    EffectKind::Gate { threshold_db, range_db, attack, hold, release, detector }.into()
+    EffectKind::Gate { mode: GateMode::Gate, threshold_db, range_db, attack, hold, release, detector }.into()
 }
 
 /// Of the width `width`, with what `choose` changes of the sides.
@@ -610,6 +619,26 @@ fn no_change_clicks() {
             "gate key",
             vec![effect(1, gate(-40.0, -80.0, Key::Own))],
             vec![effect(1, gate(-40.0, -80.0, Key::Bus(5)))],
+        ),
+        (
+            "expander on",
+            vec![off(1, expander(3, -5.0, -80.0, Key::Own))],
+            vec![effect(1, expander(3, -5.0, -80.0, Key::Own))],
+        ),
+        (
+            "expander from an open gate",
+            vec![effect(1, gate(-40.0, -80.0, Key::Own))],
+            vec![effect(1, expander(4, 0.0, -80.0, Key::Own))],
+        ),
+        (
+            "gate from an expander",
+            vec![effect(1, expander(2, 0.0, -80.0, Key::Own))],
+            vec![effect(1, gate(-10.0, -80.0, Key::Own))],
+        ),
+        (
+            "ratio of an expander",
+            vec![effect(1, expander(2, 0.0, -80.0, Key::Own))],
+            vec![effect(1, expander(4, 0.0, -80.0, Key::Own))],
         ),
         ("limiter on", vec![off(1, limiter(-20.0))], vec![effect(1, limiter(-20.0))]),
         ("drive", vec![effect(1, lofi([0.0; 3]))], vec![effect(1, lofi([0.5, 0.0, 0.0]))]),

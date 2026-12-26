@@ -27,10 +27,10 @@ fn chains() -> [(&'static str, Vec<EffectSettings>); 3] {
         low_cut: 20.0,
         high_cut: 20_000.0,
     };
-    let (church, next_room) = (room(5.5, 0.012, 0.9, 0.8), room(0.6, 0.0, 0.1, 0.3));
+    let (church, next_room) = (room(5.0, 0.012, 0.92, 0.8), room(0.6, 0.0, 0.1, 0.3));
     let new = room(2.2, 0.02, 0.5, 0.6);
     [
-        ("large-church", vec![church.mixed(1.0, 0.8)]),
+        ("large-church", vec![church.mixed(1.0, 0.48)]),
         ("next-room", vec![EffectKind::Eq(wall).into(), next_room.mixed(1.0, 0.4)]),
         ("default", vec![new.mixed(1.0, 0.3)]),
     ]

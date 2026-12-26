@@ -42,11 +42,13 @@ in English and German.
   show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level. The effects
   of each bus are listed below it and switched there in the same way.
 - **Effects** on sound, live and playlist cues and on busses: parametric equalizer (with low and high cuts of 6 to 48 dB
-  per octave), compressor, gate (which mutes a live microphone, or only lowers it, while nobody speaks), reverb (with
+  per octave), compressor, gate (which mutes a live microphone, or only lowers it, while nobody speaks, also as an expander
+  that lowers a level the more the further it is below the threshold), reverb (with
   size, pre-delay, damping, low cut and high cut), delay, limiter, Lo-Fi (drive, bit depth, sample rate, noise and
   crackle, for the sound of telephones, radios and old records; noise and crackle are faint at 50 % and strong only
   towards 100 %) and Stereo (width, only one side, swapped sides, polarity), all but the limiter and Stereo with a dry
-  and a wet level, up to eight in a chain, added singly or as a preset (telephone, large church, …). Compressor and gate
+  and a wet level ("Mix"), up to eight in a chain, added singly or as a preset (microphone, telephone, large church, …).
+  The time of a delay can be tapped. Compressor and gate
   have a side-chain: they can go by a bus of the show. They are set in the inspector and heard while they are changed;
   "FX" on a mixer strip opens those of a bus. They show what they do with what plays: the equalizer the spectrum pre and
   post EQ, compressor, limiter and gate their transfer curve, levels, gain reduction and the last seconds, the gate also
@@ -104,7 +106,7 @@ in English and German.
   added to any cue or bus from "+ Effect". The show keeps all of the effects, and they follow their preset: in edit mode
   a newer version is taken as one step to undo. Effects changed by hand no longer follow until they are set back to the
   preset; the tab says so and has buttons to go back, to store the change in the preset and to detach. The presets that
-  come with the program (telephone, large church, …) are only starting points and are not followed.
+  come with the program (microphone, telephone, large church, …) are only starting points and are not followed.
 
 ### Cue types
 
@@ -271,13 +273,13 @@ cues.
     static|level`, `others-threshold`, `others-attack`, `others-hold`, `others-release`, `others-hysteresis`,
     `others-low-cut` (setting one of these makes a duck level-controlled)
   - effects, of cues that sound and of busses: `effects` (several with `+`: `eq`, `delay`, `reverb`, `compressor`,
-    `gate`, `limiter`, `lofi`, `stereo`, the presets `telephone`, `old-telephone`, `old-radio`, `next-room`,
+    `gate`, `limiter`, `lofi`, `stereo`, the presets `microphone`, `telephone`, `old-telephone`, `old-radio`, `next-room`,
     `large-church`, `echo`, a stored chain `"My hall"`); each effect by its name, a second one of its kind as `reverb
     2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `high-cut`, `ping-pong`; reverb `decay`,
     `size`, `pre-delay`, `damping`, `low-cut`, `high-cut`; compressor `threshold`, `ratio`, `knee`, `attack`, `release`,
     `gain`, and of its side-chain (what it goes by, not what is heard) `low-cut`, `high-cut` and `side-chain "Speech"`,
-    a bus in place of its own signal (`none`: that again); gate `threshold`, `range` (how far it lowers, in dB; −80 or
-    `-inf` is silence), `attack`, `hold`, `release`, and `low-cut`, `high-cut` and `side-chain` as the compressor;
+    a bus in place of its own signal (`none`: that again); gate `mode gate|exp2|exp3|exp4` (expanders
+    of 1:2, 1:3 and 1:4), `threshold`, `range` (how far it lowers, an expander at most, in dB; −80 or `-inf` is silence), `attack`, `hold`, `release`, and `low-cut`, `high-cut` and `side-chain` as the compressor;
     limiter `ceiling`, `release`; lofi `drive`, `bit-depth` (3 to 16 bits, 16 is off), `sample-rate` (1 to 40 kHz, 40 is
     off), `noise`, `crackle`; stereo `width` (0 to 200, 100 changes nothing), `source both|left|right`, `swap`,
     `invert-left`, `invert-right`; `eq band 2` with `freq`, `gain`, `q`, `shape
@@ -285,7 +287,7 @@ cues.
     Every effect but limiter and stereo has `dry` and `wet`, the levels of the signal without and with it. These,
     `feedback`, `size`, `damping`, `drive`, `noise`, `crackle` and `width` are in percent, frequencies in Hz or `2.5k`;
     `low-cut` is off at 20 Hz, `high-cut` at 20 kHz. `live` has the switch of an effect and its values, but not
-    `ping-pong`, `side-chain`, `source`, `swap`, `invert-left`, `invert-right`, `shape`, `slope` or the switch of a
+    `ping-pong`, `mode`, `side-chain`, `source`, `swap`, `invert-left`, `invert-right`, `shape`, `slope` or the switch of a
     band. Of an effect cue they are the state it fades to; naming an effect includes it, `reverb none` leaves it alone
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers and `others`

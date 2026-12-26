@@ -380,12 +380,25 @@ fn nothing_grows_without_end_at_the_limits() {
         }));
         all.extend(wild.map(|x| {
             let gate = EffectKind::Gate {
+                mode: GateMode::Gate,
                 threshold_db: x,
                 range_db: x,
                 attack: x,
                 hold: x,
                 release: x,
                 detector: DetectorSettings { low_cut: x, high_cut: x, key: Key::Own },
+            };
+            gate.mixed(x, x)
+        }));
+        all.extend(wild.map(|x| {
+            let gate = EffectKind::Gate {
+                mode: GateMode::Expander(u32::MAX),
+                threshold_db: x,
+                range_db: x,
+                attack: x,
+                hold: x,
+                release: x,
+                detector: DetectorSettings::WHOLE,
             };
             gate.mixed(x, x)
         }));
@@ -648,6 +661,7 @@ fn each_part_stands_for_one_value() {
         ),
         (
             EffectKind::Gate {
+                mode: GateMode::Expander(3),
                 threshold_db: -40.0,
                 range_db: -20.0,
                 attack: 0.01,

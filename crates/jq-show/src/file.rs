@@ -1297,7 +1297,7 @@ curve: domain points preset shape
 devices: host id name port template
 effect: curve duration effect_presets effects left_alone targets
 effect_presets: declined ids library name original preset revision
-effects: attack bands bit_depth ceiling_db crackle damping decay drive dry feedback gain_db high_cut hold id invert_left invert_right kind knee_db low_cut noise off ping_pong pre_delay range_db ratio release sample_rate side_chain size source swap threshold_db time wet width
+effects: attack bands bit_depth ceiling_db crackle damping decay drive dry feedback gain_db high_cut hold id invert_left invert_right kind knee_db low_cut mode noise off ping_pong pre_delay range_db ratio release sample_rate side_chain size source swap threshold_db time wet width
 exclusive: curve fade on scope
 exit: level mode stop
 exit_loop: level mode stop targets

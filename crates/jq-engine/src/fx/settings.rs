@@ -83,8 +83,10 @@ pub enum EffectKind {
     /// opens over `attack` (0.0005 … 0.5) and closes over `release` (the time to −60 dB), once the level has been
     /// [`GATE_HYSTERESIS_DB`] below the threshold for `hold` (0.01 … 5). The shortest attack is one that does not click, the
     /// shortest hold one that bass does not fall through between its waves. It goes by what `detector` lets it hear; if
-    /// that is [`Key::Nothing`], it stays open.
+    /// that is [`Key::Nothing`], it stays open. As an expander (`mode`) it lowers by as much as [`GateMode::Expander`] says,
+    /// at most by `range_db`.
     Gate {
+        mode: GateMode,
         threshold_db: f32,
         range_db: f32,
         attack: f32,
@@ -147,6 +149,26 @@ pub const GATE_SILENCE_DB: f32 = 80.0;
 
 /// By so much the level has to fall below the threshold of a gate for it to close.
 pub const GATE_HYSTERESIS_DB: f32 = 4.0;
+
+/// How a gate lowers what is quieter than its threshold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GateMode {
+    /// All of it by its range.
+    #[default]
+    Gate,
+    /// The more the further it is below: each dB there comes out as so many, 2 … 10.
+    Expander(u32),
+}
+
+impl GateMode {
+    /// So many times what a level lies below the threshold is it lowered; `None` for a gate.
+    pub(super) fn power(self) -> Option<i32> {
+        match self {
+            Self::Gate => None,
+            Self::Expander(ratio) => Some(ratio.clamp(2, 10) as i32 - 1),
+        }
+    }
+}
 
 /// What an effect that acts by level hears; nothing of it is heard itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -473,7 +495,7 @@ impl EffectSettings {
                     sane(knee_db, 0.0, 24.0),
                 ])
             }
-            EffectKind::Gate { threshold_db, range_db, attack, hold, release, detector } => put(&[
+            EffectKind::Gate { threshold_db, range_db, attack, hold, release, detector, .. } => put(&[
                 sane(threshold_db, -80.0, 0.0),
                 sane(range_db, -GATE_SILENCE_DB, 0.0),
                 sane(attack, 0.0005, 0.5),
@@ -595,16 +617,22 @@ impl EffectSettings {
         }
     }
 
+    /// How it lowers, if it is a gate.
+    pub(crate) fn gate_mode(&self) -> GateMode {
+        if let EffectKind::Gate { mode, .. } = self.kind { mode } else { GateMode::Gate }
+    }
+
     /// What it does with the sides, if it is of the kind for that.
     pub(crate) fn stereo_choices(&self) -> Option<StereoChoices> {
         if let EffectKind::Stereo { choices, .. } = self.kind { Some(choices) } else { None }
     }
 
-    /// Whether what is no number of it (shapes of bands, where it listens, what is done with the sides) is the same as in
+    /// Whether what is no number of it (shapes of bands, where it listens, how a gate lowers, what is done with the sides) is the same as in
     /// `other`.
     pub(crate) fn same_choices(&self, other: &Self) -> bool {
         self.key() == other.key()
             && self.shapes() == other.shapes()
+            && self.gate_mode() == other.gate_mode()
             && self.stereo_choices() == other.stereo_choices()
     }
 

@@ -119,12 +119,12 @@ impl Gate {
     /// whether it is `open`.
     pub fn reduction_db(&self, input_db: f64, open: bool) -> f64 {
         let from = if open { self.closing_db() } else { self.threshold_db };
-        if input_db >= from {
-            0.0
-        } else if EffectValue::Range.is_silent_at(self.range_db) {
-            f64::INFINITY
-        } else {
-            -self.range_db
+        let most =
+            if EffectValue::Range.is_silent_at(self.range_db) { f64::INFINITY } else { -self.range_db };
+        match self.mode.ratio() {
+            _ if input_db >= from => 0.0,
+            Some(ratio) => ((from - input_db) * f64::from(ratio - 1)).min(most),
+            None => most,
         }
     }
 

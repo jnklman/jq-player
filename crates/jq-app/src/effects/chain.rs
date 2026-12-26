@@ -4,11 +4,11 @@ use std::f64::consts::SQRT_2;
 
 use jq_engine::LONGEST_TAIL;
 use jq_show::{
-    BandShape, Chain, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, Lofi, MAX_EFFECTS,
-    Stereo, StereoSource,
+    BandShape, Chain, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, GateMode, Lofi,
+    MAX_EFFECTS, Stereo, StereoSource,
 };
 
-use super::values::{source_label, value_label, value_text};
+use super::values::{mode_label, source_label, value_label, value_text};
 use crate::control::effect_label;
 use crate::format::joined;
 use crate::i18n::{t, translate};
@@ -48,6 +48,10 @@ pub fn summary(kind: &EffectKind) -> String {
         EffectKind::Delay(_) => &[EffectValue::Time, EffectValue::Wet],
         EffectKind::Reverb(_) => &[EffectValue::Decay, EffectValue::Wet],
         EffectKind::Compressor(_) => &[EffectValue::Threshold, EffectValue::Ratio],
+        EffectKind::Gate(gate) if gate.mode != GateMode::Gate => {
+            let threshold = value_text(EffectValue::Threshold, gate.threshold_db);
+            return format!("{}, {threshold}", mode_label(gate.mode));
+        }
         EffectKind::Gate(_) => &[EffectValue::Threshold, EffectValue::Range],
         EffectKind::Limiter(_) => &[EffectValue::Ceiling],
         EffectKind::Lofi(own) => return lofi_summary(own),

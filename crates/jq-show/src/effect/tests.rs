@@ -295,8 +295,41 @@ fn presets_are_chains_as_they_can_be_set() {
         let kind = preset.effects(on_bus).last().unwrap().kind.clone();
         [EffectValue::Dry, EffectValue::Wet].map(|value| kind.value(value).unwrap())
     };
-    assert_eq!([false, true].map(|on_bus| levels("large_church", on_bus)), [[1.0, 0.8], [0.0, 1.0]]);
+    assert_eq!([false, true].map(|on_bus| levels("large_church", on_bus)), [[1.0, 0.48], [0.0, 1.0]]);
     assert_eq!([false, true].map(|on_bus| levels("next_room", on_bus)), [[1.0, 0.4]; 2], "not only its room");
+}
+
+/// What had one loudspeaker is mono before anything else is made of it.
+#[test]
+fn telephones_and_radios_are_mono_from_the_start() {
+    for key in ["telephone", "old_telephone", "old_radio"] {
+        let preset = EFFECT_PRESETS.iter().find(|preset| preset.key == key).unwrap();
+        for on_bus in [false, true] {
+            let first = preset.effects(on_bus)[0].kind.clone();
+            assert_eq!(first, EffectKind::Stereo(Stereo { width: 0.0, ..Stereo::default() }), "{key}");
+        }
+    }
+}
+
+/// Files without a mode have a plain gate; an expander lowers by its ratio.
+#[test]
+fn a_gate_can_be_an_expander() {
+    let of = |mode| Gate { mode, threshold_db: -40.0, range_db: -30.0, ..Gate::default() };
+    let written = |mode| serde_json::to_value(EffectKind::Gate(of(mode))).unwrap();
+    let mut without = written(GateMode::Gate);
+    without.as_object_mut().unwrap().remove("mode");
+    assert_eq!(serde_json::from_value::<EffectKind>(without).unwrap(), EffectKind::Gate(of(GateMode::Gate)));
+    for mode in GateMode::ALL {
+        assert_eq!(serde_json::from_value::<EffectKind>(written(mode)).unwrap(), EffectKind::Gate(of(mode)));
+    }
+    let lowered = |mode, input_db| -of(mode).reduction_db(input_db, false).abs();
+    for (mode, near, further) in
+        [(GateMode::Exp2, -5.0, -10.0), (GateMode::Exp3, -10.0, -20.0), (GateMode::Exp4, -15.0, -30.0)]
+    {
+        assert!((lowered(mode, -45.0) - near).abs() < 1e-9 && (lowered(mode, -50.0) - further).abs() < 1e-9);
+        assert_eq!((lowered(mode, -40.0).abs(), lowered(mode, -90.0)), (0.0, -30.0), "within its range");
+    }
+    assert!((lowered(GateMode::Gate, -45.0) - -30.0).abs() < 1e-9);
 }
 
 /// What makes noise stands behind all that would filter or raise it.
@@ -308,9 +341,9 @@ fn only_the_old_radio_is_noisy_and_that_at_its_end() {
         let noisy = |effect| makes(EffectValue::Noise, effect) || makes(EffectValue::Crackle, effect);
         preset.effects(false).iter().map(noisy).collect()
     };
-    assert_eq!(noisy("old_radio"), [false, false, false, true]);
-    assert_eq!(noisy("telephone"), [false; 4]);
-    assert_eq!(noisy("old_telephone"), [false; 4]);
+    assert_eq!(noisy("old_radio"), [false, false, false, false, true]);
+    assert_eq!(noisy("telephone"), [false; 5]);
+    assert_eq!(noisy("old_telephone"), [false; 5]);
     assert!(!EffectKind::Lofi(Lofi::default()).values().iter().any(|(value, share)| {
         matches!(value, EffectValue::Noise | EffectValue::Crackle) && *share > 0.0
     }));

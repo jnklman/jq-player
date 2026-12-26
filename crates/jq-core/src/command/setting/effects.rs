@@ -3,7 +3,7 @@
 
 use jq_show::{
     BandShape, Chain, ChainRef, EFFECT_PRESETS, Effect, EffectCue, EffectId, EffectKind, EffectRef,
-    EffectType, EffectValue, MAX_EFFECTS, Show, Slope, StereoSource,
+    EffectType, EffectValue, GateMode, MAX_EFFECTS, Show, Slope, StereoSource,
 };
 
 use super::access::{amount, choice, named as one_named};
@@ -21,6 +21,10 @@ const SHAPES: Words<BandShape> = &[
     ("high-cut", BandShape::HighCut),
 ];
 
+/// The modes of a gate.
+const MODES: Words<GateMode> =
+    &[("gate", GateMode::Gate), ("exp2", GateMode::Exp2), ("exp3", GateMode::Exp3), ("exp4", GateMode::Exp4)];
+
 /// Which sides a stereo lets be heard.
 const SOURCES: Words<StereoSource> =
     &[("both", StereoSource::Both), ("left", StereoSource::Left), ("right", StereoSource::Right)];
@@ -37,6 +41,7 @@ const SLOPES: Words<Slope> = &[
 
 /// The ready-made chains, by their keys ([`EFFECT_PRESETS`]).
 pub const READY: Words<&str> = &[
+    ("microphone", "microphone"),
     ("telephone", "telephone"),
     ("old-telephone", "old_telephone"),
     ("old-radio", "old_radio"),
@@ -163,6 +168,10 @@ pub(super) fn part_of(
         }
         EffectPart::PingPong => match &mut effect.kind {
             EffectKind::Delay(delay) => choice(&mut delay.ping_pong, ON_OFF, to),
+            _ => None,
+        },
+        EffectPart::Mode => match &mut effect.kind {
+            EffectKind::Gate(gate) => choice(&mut gate.mode, MODES, to),
             _ => None,
         },
         EffectPart::Source | EffectPart::Swap | EffectPart::InvertLeft | EffectPart::InvertRight => {

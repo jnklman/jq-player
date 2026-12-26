@@ -49,8 +49,8 @@ fn an_effect_is_included_or_left_alone_and_has_its_own_switch(cx: &mut TestAppCo
     let own = effect_cue(chosen(&target), target.kind.effects().unwrap());
     let rig = on(vec![target], own, cx);
     let reverb = t!("fx.reverb");
-    let wet = t!("effects.value.wet");
-    assert!(says(&rig, &wet, cx), "the first one is open");
+    let decay = t!("effects.value.decay");
+    assert!(says(&rig, &decay, cx), "the first one is open");
     press(&rig, &t!("effects.on", effect = &reverb), cx);
     let state = held(&rig, cx);
     assert!(state.chain[0].off && !state.changes_nothing(), "it is switched off there");
@@ -58,13 +58,13 @@ fn an_effect_is_included_or_left_alone_and_has_its_own_switch(cx: &mut TestAppCo
     press(&rig, &t!("effect_state.include", effect = &reverb), cx);
     let state = held(&rig, cx);
     assert!(state.changes_nothing() && state.chain[0].off, "its settings stay");
-    assert!(!says(&rig, &wet, cx), "folded");
+    assert!(!says(&rig, &decay, cx), "folded");
     // Its own switch waits until it is included again.
     press(&rig, &t!("effects.on", effect = &reverb), cx);
     assert!(rig.sent(cx).is_empty());
     press(&rig, &t!("effect_state.include", effect = &reverb), cx);
     assert!(!held(&rig, cx).changes_nothing());
-    assert!(says(&rig, &wet, cx));
+    assert!(says(&rig, &decay, cx));
 }
 
 /// What a cue holds is taken over again from its target, or from the one chosen of several.

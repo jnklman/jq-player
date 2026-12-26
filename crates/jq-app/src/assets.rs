@@ -45,6 +45,7 @@ pub enum Icon {
     Crosshair,
     CursorClick,
     DotsSixVertical,
+    DotsThreeVertical,
     FileDashed,
     FilePlus,
     FilmSlate,
@@ -125,7 +126,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 112] = [
+    const ALL: [Icon; 113] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -161,6 +162,7 @@ impl Icon {
         Icon::Crosshair,
         Icon::CursorClick,
         Icon::DotsSixVertical,
+        Icon::DotsThreeVertical,
         Icon::FileDashed,
         Icon::FilePlus,
         Icon::FilmSlate,
@@ -299,6 +301,7 @@ impl Icon {
             Icon::Copy => ph!("copy-bold"),
             Icon::CursorClick => ph!("cursor-click-bold"),
             Icon::DotsSixVertical => ph!("dots-six-vertical"),
+            Icon::DotsThreeVertical => ph!("dots-three-vertical-bold"),
             Icon::FileDashed => ph!("file-dashed-bold"),
             Icon::FilePlus => ph!("file-plus-bold"),
             Icon::FilmSlate => ph!("film-slate-bold"),

@@ -3,7 +3,8 @@
 //! effects detached from it. Of several cues only the presets that all of them have at the same place are shown.
 //!
 //! The following itself is the backend's (`session/follow.rs`): a change stored in the preset is only written into the
-//! library here, and what follows it, these effects too, is brought along there.
+//! library here, and what follows it, these effects too, is brought along there. As an undo does not take that back, it is
+//! asked first, with how much of the show changes.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, Role, SharedString, TestSupportExt, div, px, rgb};
@@ -12,7 +13,9 @@ use jq_show::{Chain, ChainRef, Effect, EffectKind};
 
 use super::{ChainView, Owner};
 use crate::assets::Icon;
+use crate::dialogs::question::{Answer, Ask};
 use crate::effects::chain::chain_text;
+use crate::format::joined;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{Button, Tip, TipExt, commit_typing, ghost, icon};
@@ -114,6 +117,50 @@ impl ChainView {
         here.map(|(at, _)| self.preset_line(at, cx)).collect()
     }
 
+    /// Asks whether `effects` are to take the place of those in the library's preset `kept`, and stores them there.
+    fn ask_to_store(&self, kept: ChainRef, effects: Vec<Effect>, cx: &mut Context<Self>) {
+        let owner = self.edited.as_ref().and_then(|edited| chain_owner(&edited.owner));
+        let (cues, busses) = self.store.read(cx).show.as_ref().map_or((0, 0), |show| {
+            let show = &show.view.show;
+            let chains = show.preset_chains();
+            let others = chains.iter().filter(|(own, _)| Some(own) != owner.as_ref());
+            let follows = others.filter(|(_, chain)| {
+                let mut presets = chain.presets().iter().enumerate();
+                presets.any(|(at, preset)| preset.is_of(&kept) && !chain.is_changed(at))
+            });
+            let (cues, busses): (Vec<_>, Vec<_>) =
+                follows.partition(|(own, _)| matches!(own, jq_show::ChainOwner::Cue(_)));
+            (cues.len(), busses.len())
+        });
+        let counted = [
+            (cues > 0).then(|| t!("notice.effects_updated.cues", count = cues)),
+            (busses > 0).then(|| t!("notice.effects_updated.busses", count = busses)),
+        ];
+        let here = match joined(counted.into_iter().flatten()) {
+            none if none.is_empty() => t!("effects.follow.store_alone"),
+            places => t!("effects.follow.store_others", places = places),
+        };
+        let name = self.store.read(cx).libraries().and_then(|own| own.chain(&kept)).map(|now| now.name);
+        let question = Ask {
+            title: t!("effects.follow.store_title", preset = name.unwrap_or_else(|| kept.name.clone())),
+            text: format!("{here} {}", t!("effects.follow.store_text")),
+            answers: vec![
+                Answer::new(t!("common.cancel")),
+                Answer::focused(t!("effects.follow.store_answer")),
+            ],
+            escape: Some(0),
+        };
+        let store = self.store.clone();
+        let answer = store.update(cx, |store, cx| store.ask(question, cx));
+        cx.spawn(async move |_, cx| {
+            if answer.await == Some(1) {
+                let change = |libraries: &Libraries| libraries.replace_chain(&kept, &effects);
+                store.update(cx, |store, cx| store.change_libraries(change, cx));
+            }
+        })
+        .detach();
+    }
+
     fn preset_line(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let chains = self.edited.as_ref().map(|edited| edited.chains.clone()).unwrap_or_default();
         let libraries = self.store.read(cx).libraries().cloned();
@@ -178,8 +225,7 @@ impl ChainView {
             line_button("effects-preset-store", own && !locked, Icon::FloppyDisk, label).on_click(
                 cx.listener(move |this, _, window, cx| {
                     commit_typing(window, cx);
-                    let store = |libraries: &Libraries| libraries.replace_chain(&kept, &effects);
-                    this.store.update(cx, |own, cx| own.change_libraries(store, cx));
+                    this.ask_to_store(kept.clone(), effects.clone(), cx);
                 }),
             )
         });

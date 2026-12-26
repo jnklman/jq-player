@@ -216,8 +216,8 @@ struct Added {
     leaving: Option<u64>,
 }
 
-/// What is chosen in an effect in place of what is saved: bands with their shapes, slopes and switches, ping-pong,
-/// what is done with the sides.
+/// What is chosen in an effect in place of what is saved: bands with their shapes, slopes and switches, ping-pong, a
+/// gate's mode, what is done with the sides.
 #[derive(Clone, Debug, PartialEq)]
 struct Chosen {
     effect: EffectId,

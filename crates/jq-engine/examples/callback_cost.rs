@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 
 use jq_engine::{
     AudioBuffer, Band, BandShape, Controller, Curve, DetectorSettings, DuckSettings, EffectId, EffectKind,
-    EffectParams, EffectSettings, EffectTarget, EngineConfig, FULL_BIT_DEPTH, FULL_SAMPLE_RATE, Key,
-    MAX_DUCKS, Matrix, Mixer, Sends, StereoChoices, StereoSource, VoiceId, VoiceOut, VoiceParams, engine,
-    reverb_cost,
+    EffectParams, EffectSettings, EffectTarget, EngineConfig, FULL_BIT_DEPTH, FULL_SAMPLE_RATE, GateMode,
+    Key, MAX_DUCKS, Matrix, Mixer, Sends, StereoChoices, StereoSource, VoiceId, VoiceOut, VoiceParams,
+    engine, reverb_cost,
 };
 
 const VOICES: usize = 64;
@@ -61,6 +61,7 @@ const KEYED: EffectSettings = EffectKind::Compressor {
 }
 .mixed(0.0, 1.0);
 const GATE: EffectSettings = EffectKind::Gate {
+    mode: GateMode::Gate,
     threshold_db: -30.0,
     range_db: -30.0,
     attack: 0.002,
@@ -69,8 +70,20 @@ const GATE: EffectSettings = EffectKind::Gate {
     detector: DetectorSettings::WHOLE,
 }
 .mixed(0.0, 1.0);
+/// Hears all, and is on its way most of the time.
+const EXPANDER: EffectSettings = EffectKind::Gate {
+    mode: GateMode::Expander(3),
+    threshold_db: -10.0,
+    range_db: -60.0,
+    attack: 0.002,
+    hold: 0.01,
+    release: 0.25,
+    detector: DetectorSettings::WHOLE,
+}
+.mixed(0.0, 1.0);
 /// Mostly closed, and with both cuts.
 const KEYED_GATE: EffectSettings = EffectKind::Gate {
+    mode: GateMode::Gate,
     threshold_db: 0.0,
     range_db: -80.0,
     attack: 0.002,
@@ -291,6 +304,7 @@ fn main() {
         ("... with a compressor", &[COMPRESSOR][..], 0),
         ("... with a compressor keyed by a bus", &[KEYED][..], 0),
         ("... with a gate", &[GATE][..], 0),
+        ("... with an expander", &[EXPANDER][..], 0),
         ("... with a gate keyed by a bus", &[KEYED_GATE][..], 0),
         ("... with a stereo", &[STEREO][..], 0),
         ("... with a Lo-Fi", &[LOFI][..], 0),

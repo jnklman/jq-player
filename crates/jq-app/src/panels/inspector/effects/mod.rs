@@ -16,19 +16,20 @@ pub(super) mod fields;
 mod menus;
 mod presets;
 mod reorder;
+mod sections;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Role,
+    AnyElement, App, Context, Div, ElementId, Entity, KeyDownEvent, MouseButton, MouseDownEvent,
     SharedString, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_core::{EffectState, MeterOf};
 use jq_show::{
-    Chain, CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS, Stereo,
-    StereoSource,
+    Chain, CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, GateMode, MAX_EFFECTS,
+    Stereo, StereoSource,
 };
 
 use super::edit::Shared;
@@ -41,7 +42,7 @@ use crate::effects::dynamics_plot::{DynamicsPlot, DynamicsShown, WriteLine, line
 use crate::effects::eq_plot::EqPlot;
 use crate::effects::stereo_plot::{StereoPlot, StereoShown};
 use crate::effects::time_plot::{TimePlot, TimeShown, has_time};
-use crate::effects::values::{default_value, source_label, value_label};
+use crate::effects::values::{default_value, mode_label, source_label, value_label};
 use crate::format::secs;
 use crate::i18n::t;
 use crate::meters::watch_displays;
@@ -49,11 +50,12 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     Choice, Tip, TipExt, commit_typing, focus_handle, focus_outline, focus_visible, fold_row, ghost,
-    ghost_with, hint, icon, select_or, switch, warning, with_missing,
+    ghost_with, hint, icon, select_or, switch,
 };
 use fields::{ValueControl, now_line, now_value};
 use presets::settings_of_new;
 use reorder::{Blocks, Reorder};
+use sections::{Section, TapRun};
 
 /// A change to a chain; made to each of several.
 pub(super) type Change = Rc<dyn Fn(&mut Chain)>;
@@ -124,29 +126,6 @@ pub(super) fn chain_notes(chains: &[Chain], normalized: bool, bus_effects: bool)
     notes
 }
 
-/// The heading of a group of values.
-fn heading(told: String) -> FieldRow {
-    FieldRow::bare().child(hint(told).pt(space(1.5)))
-}
-
-/// The groups in which the values of an effect stand: the first value of each, and its heading.
-fn groups(kind: EffectType) -> Vec<(EffectValue, String)> {
-    let mix = (EffectValue::Dry, t!("effects.group.mix"));
-    match kind {
-        // The room itself, what is heard of it, and how loud.
-        EffectType::Reverb => vec![
-            (EffectValue::Decay, t!("effects.group.room")),
-            (EffectValue::LowCut, t!("effects.group.filter")),
-            mix,
-        ],
-        // What it goes by, which is not heard.
-        EffectType::Compressor | EffectType::Gate => {
-            vec![(EffectValue::LowCut, t!("effects.group.side_chain")), mix]
-        }
-        _ => Vec::new(),
-    }
-}
-
 /// `kind` with what an effect cue has made of it as it is now; `None` if it has changed nothing of it.
 fn as_playing(kind: &EffectKind, playing: Option<&EffectState>) -> Option<EffectKind> {
     let playing = playing.filter(|playing| playing.kind.is_some() || !playing.values.is_empty())?;
@@ -164,6 +143,10 @@ pub(super) struct ChainView {
     rows: Option<Rows>,
     /// The effects folded open.
     open: HashSet<EffectId>,
+    /// The sections of effects folded open; new ones are not.
+    unfolded: HashSet<(EffectId, Section)>,
+    /// The beats tapped for the time of a delay.
+    taps: HashMap<EffectId, TapRun>,
     /// The band selected in each equalizer, by its place; the first unless said otherwise.
     bands: HashMap<EffectId, usize>,
     plots: HashMap<EffectId, Entity<EqPlot>>,
@@ -182,6 +165,8 @@ impl ChainView {
             edited: None,
             rows: None,
             open: HashSet::new(),
+            unfolded: HashSet::new(),
+            taps: HashMap::new(),
             bands: HashMap::new(),
             plots: HashMap::new(),
             dynamics: HashMap::new(),
@@ -211,6 +196,7 @@ impl ChainView {
         self.times.retain(|id, _| ids.contains(id));
         self.drives.retain(|id, _| ids.contains(id));
         self.stereos.retain(|id, _| ids.contains(id));
+        self.taps.retain(|id, _| ids.contains(id));
         if rows.locked || !alike(&edited.chains) {
             self.reorder = None;
         }
@@ -353,7 +339,7 @@ impl ChainView {
         value: EffectValue,
         playing: Option<&EffectState>,
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> FieldRow {
         let kind = effect.kind.of();
         let shape = match (&effect.kind, value.band()) {
@@ -381,6 +367,14 @@ impl ChainView {
             write(Rc::new(move |kind| _ = kind.set_value(value, to)), live, cx);
         };
         let control = control.draw(Rc::new(write), window, cx);
+        let control = if value == EffectValue::Time {
+            let row = div().flex().min_w_0().items_center().gap(space(2.0));
+            row.child(div().flex_1().min_w_0().child(control))
+                .child(div().flex_none().child(self.tap_button(at, effect, cx)))
+                .into_any_element()
+        } else {
+            control
+        };
         let now = playing.and_then(|playing| playing.values.iter().find(|moved| moved.value == value));
         let now = now.map(|moved| now_value(value, moved.now));
         FieldRow::new(label).child(control).children(now)
@@ -474,43 +468,32 @@ impl ChainView {
         ]
     }
 
-    /// What a compressor or gate goes by: its own signal, or one of the show's busses; one that is gone, or was never chosen,
-    /// stays and says so.
-    fn side_chain_row(&self, at: usize, effect: &Effect, cx: &App) -> FieldRow {
-        let source = self.shared(at, |effect| effect.kind.side_chain().map(String::from));
-        let show = self.store.read(cx).show.as_ref().map(|show| &show.view.show);
-        let busses = show.map(|show| &show.busses[..]).unwrap_or_default();
-        let own = Choice::new(None, t!("effects.side_chain_own"));
-        let busses = busses.iter().map(|bus| Choice::new(Some(bus.id.clone()), bus.name.clone()));
-        let choices: Vec<Choice<Option<String>>> = std::iter::once(own).chain(busses).collect();
-        let source = source.shown();
-        let (gone, warned) = match &source {
-            Some(Some(bus)) if bus == EffectKind::NO_BUS => {
-                (t!("live_main.no_input"), Some(t!("value.side_chain_none")))
-            }
-            Some(Some(bus)) if show.is_some_and(|show| show.bus(bus).is_none()) => {
-                (t!("control_main.deleted"), Some(t!("value.side_chain_unknown")))
-            }
-            _ => (String::new(), None),
+    /// Whether a gate is one or an expander.
+    fn mode_row(&self, at: usize, effect: &Effect) -> FieldRow {
+        let mode = self.shared(at, |effect| match &effect.kind {
+            EffectKind::Gate(gate) => Some(gate.mode),
+            _ => None,
+        });
+        let write = self.writer(at, EffectType::Gate);
+        let choose = move |mode: GateMode, _: &mut Window, cx: &mut App| {
+            let change = move |kind: &mut EffectKind| {
+                if let EffectKind::Gate(gate) = kind {
+                    gate.mode = mode;
+                }
+            };
+            write(Rc::new(change), false, cx);
         };
-        let write = self.writer(at, effect.kind.of());
-        let choose = move |bus: Option<String>, _: &mut Window, cx: &mut App| {
-            write(Rc::new(move |kind| kind.set_side_chain(bus.clone())), false, cx);
-        };
+        let label = SharedString::from(t!("effects.mode"));
         let select = select_or(
-            ElementId::Name(format!("effect-{}-side-chain", effect.id.0).into()),
-            with_missing(choices, source.as_ref(), gone),
-            source.as_ref(),
+            ElementId::Name(format!("effect-{}-mode", effect.id.0).into()),
+            GateMode::ALL.map(|mode| Choice::new(mode, mode_label(mode))).into(),
+            mode.shown().flatten().as_ref(),
             t!("field.mixed").into(),
             self.locked(),
-            t!("effects.side_chain_name"),
+            label.clone(),
             choose,
         );
-        let warned = warned.map(|told| {
-            let label = SharedString::from(told.clone());
-            warning(told).id("side-chain-warning").role(Role::Label).aria_label(label).test_support()
-        });
-        FieldRow::new(t!("effects.side_chain_source")).child(select).children(warned)
+        FieldRow::new(label).child(select)
     }
 
     /// What names the effect to what listens to it; `None` for several cues, of which none is the one to be shown.
@@ -638,44 +621,16 @@ impl ChainView {
         let (fields, plot) = match &effect.kind {
             EffectKind::Eq(eq) => {
                 let (mut fields, plot) = self.bands(at, effect, eq, playing, window, cx);
-                // Not of the band above them.
-                fields.push(heading(t!("effects.all_bands")));
-                let levels = [EffectValue::Dry, EffectValue::Wet];
-                fields.extend(levels.map(|value| self.value_row(at, effect, value, playing, window, cx)));
+                fields.extend(self.sections(at, effect, playing, window, cx));
                 (fields, plot)
             }
-            kind => {
-                let values = kind.values();
-                let fields = values.into_iter().map(|(value, _)| {
-                    let row = self.value_row(at, effect, value, playing, window, cx);
-                    (value, row)
-                });
-                let mut fields: Vec<_> = fields.collect();
-                if effect.kind.of().has_side_chain() {
-                    let cut = fields.iter().position(|(value, _)| *value == EffectValue::LowCut);
-                    let row = self.side_chain_row(at, effect, cx);
-                    fields.insert(cut.unwrap_or(fields.len()), (EffectValue::LowCut, row));
-                }
-                for (first, title) in groups(effect.kind.of()) {
-                    if let Some(at) = fields.iter().position(|(value, _)| *value == first) {
-                        fields.insert(at, (first, heading(title)));
-                    }
-                }
-                // Between how the echoes sound and how loud they are.
-                if effect.kind.of() == EffectType::Delay {
-                    let row = self.ping_pong_row(at, effect, window, cx);
-                    let dry = fields.iter().position(|(value, _)| *value == EffectValue::Dry);
-                    fields.insert(dry.unwrap_or(fields.len()), (EffectValue::Dry, row));
-                }
-                if effect.kind.of() == EffectType::Stereo {
-                    let rows = self.stereo_rows(at, effect, window, cx);
-                    fields.splice(0..0, rows.map(|row| (EffectValue::Width, row)));
-                }
+            _ => {
+                let fields = self.sections(at, effect, playing, window, cx);
                 let dynamics = self.dynamics_plot(at, effect, playing, cx);
                 let time = dynamics.or_else(|| self.time_plot(at, effect, playing, cx));
                 let plot = time.or_else(|| self.drive_plot(at, effect, playing, cx));
                 let plot = plot.or_else(|| self.stereo_plot(effect, cx));
-                (fields.into_iter().map(|(_, row)| row).collect(), plot)
+                (fields, plot)
             }
         };
         let count = fields.len();

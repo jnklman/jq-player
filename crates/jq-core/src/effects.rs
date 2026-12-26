@@ -2,8 +2,8 @@
 //! lies over the saved ones while they run ([`live`]).
 
 use jq_engine::{
-    Band, BandShape, DetectorSettings, EffectId, EffectKind as Played, EffectParams, EffectSettings, Key,
-    LONGEST_TAIL, StereoChoices,
+    Band, BandShape, DetectorSettings, EffectId, EffectKind as Played, EffectParams, EffectSettings,
+    GateMode, Key, LONGEST_TAIL, StereoChoices,
 };
 use jq_show::{CueId, Effect, EffectKind, Show, StereoSource};
 
@@ -193,6 +193,7 @@ fn settings(kind: &EffectKind, slot_of: &impl Fn(&str) -> Option<usize>) -> Effe
             gate.dry,
             gate.wet,
             Played::Gate {
+                mode: gate.mode.ratio().map_or(GateMode::Gate, GateMode::Expander),
                 threshold_db: gate.threshold_db as f32,
                 range_db: gate.range_db as f32,
                 attack: gate.attack as f32,
@@ -371,7 +372,10 @@ mod tests {
             base.clone(),
             Gate { threshold_db: -20.0, range_db: -80.0, ..base.clone() },
             Gate { threshold_db: -30.0, range_db: -12.0, dry: 0.3, wet: 0.7, ..base.clone() },
-            Gate { range_db: 0.0, ..base },
+            Gate { range_db: 0.0, ..base.clone() },
+            Gate { mode: jq_show::GateMode::Exp2, range_db: -80.0, ..base.clone() },
+            Gate { mode: jq_show::GateMode::Exp3, range_db: -25.0, dry: 0.1, ..base.clone() },
+            Gate { mode: jq_show::GateMode::Exp4, ..base },
         ];
         for own in gates {
             for around in [-20.0, -4.5, -3.5, -0.5, 0.5, 15.0] {

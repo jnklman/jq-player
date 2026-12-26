@@ -18,19 +18,22 @@ different in the app, not how the code changed). The Release workflow turns
   can happen in a synchronised folder, and offers to save a copy beside it. Before, those changes were written over
   without a word.
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
-  compressor, gate, reverb, delay, limiter, Lo-Fi and Stereo. They are added singly or as a preset (telephone, large
-  church, echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is
+  compressor, gate, reverb, delay, limiter, Lo-Fi and Stereo. They are added singly or as a preset (microphone,
+  telephone, large church, echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is
   parametric, with bands dragged on its frequency response: bell, shelves, notch, and low and high cuts of 6 to 48 dB
   per octave. The reverb has decay, size, pre-delay, damping, low cut and high cut. The compressor has a side-chain: it
   goes by its own signal or by a bus of the show, so that music makes room for speech, and what it goes by can be cut at
   both ends, so that a rumble does not pull it down; that is not heard itself. The gate keeps back what is quieter than
   its threshold, such as the noise of a microphone nobody speaks into: by up to 79 dB or down to silence, with attack,
-  hold and release, and with the same side-chain; a bus that is not there leaves it open. The Lo-Fi makes a sound come
+  hold and release, and with the same side-chain; a bus that is not there leaves it open. As an expander of 1:2, 1:3 or
+  1:4 it lowers a level the more the further it is below the threshold. "Tap" sets the time of a delay in the beat of
+  the music. The Lo-Fi makes a sound come
   from a telephone, a radio or an old record: drive distorts it at about the same level, bit depth and sample rate make
   it coarse as a digital line does, with a grit that goes with the sound and leaves rests silent, noise and crackle play
   for as long as the cue does, faint at 50 % and strong only towards 100 %. Stereo sets the width, from mono at 0 % to
   twice the difference of the sides at 200 %, plays only the left or only the right side on both, swaps the sides and
-  inverts the polarity of each. Every effect but the limiter and Stereo has a dry and a wet level. Chains can be copied
+  inverts the polarity of each. Every effect but the limiter and Stereo has a dry and a wet level ("Mix"), which is folded
+  away at first, as is the side-chain. Chains can be copied
   from cue to cue, and several cues with the same effects are edited together. A button sets an effect back to its
   default values, or to those of the library preset it came from. "FX" marks cues with effects in the cue list and on
   the soundboard, struck through while all their effects are off.
@@ -62,7 +65,7 @@ different in the app, not how the code changed). The Release workflow turns
   one step to undo, with a notice, and happens only in edit mode. The show keeps all of the effects, so it plays the same
   without the library, an older library never turns them back, and effects you changed yourself stay as they are. A line
   above the effects says which preset they follow or that they were changed, with buttons to go back to the preset, to
-  store the change in it and to detach from it.
+  store the change in it, which is asked first and says how many cues and busses change with it, and to detach from it.
 - Commands for effects: `cue 7 set reverb wet 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`, `cue 7 add
   effects telephone` (or a chain of your own by its name), and for effect cues `insert effects`, `cue 8 set reverb wet
   40`, `set reverb none` (left alone) and `set targets bus-effects "Main"`. Several properties of a bus can be joined
@@ -227,14 +230,12 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
-- A compressor or limiter of a bus lets go over its release when the sound ends, not all at once, so the next sound does
-  not begin louder than it should.
-- Effects no longer take many times more processing power while a very quiet tail fades away.
 - An audio driver that hangs while the output is opened no longer holds the program up for good: after 10 seconds it goes
   on without sound and says so.
 - The box of a cue made from a preset names every field that differs in words, no longer some as in the show file.
-- An audio driver that hangs while the output is opened no longer holds the program up for good: after 10 seconds it goes
-  on without sound and says so.
+- A compressor or limiter of a bus lets go over its release when the sound ends, not all at once, so the next sound does
+  not begin louder than it should.
+- Effects no longer take many times more processing power while a very quiet tail fades away.
 - A cue deleted while it waited to start no longer keeps the show running unseen.
 - OSC to a device by its name goes on when the name cannot be looked up for a while, and messages held up by that for more
   than 5 s are not sent late.

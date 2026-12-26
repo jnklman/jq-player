@@ -8,7 +8,7 @@
 //!
 //! A gate has two curves, as it opens at its threshold and closes at a level below: the way up, and fainter that down,
 //! with a fainter line at the level where it closes. Its dot is where it really is between them, and a lamp says
-//! whether it is open.
+//! whether it is open. As an expander it has one curve and no such level.
 //!
 //! Without somebody to listen to ([`DynamicsShown::of`]) there is only the curve.
 
@@ -24,7 +24,7 @@ use gpui_kit::{
 };
 use jq_backend::displays::{Dynamics, HISTORY};
 use jq_core::MeterOf;
-use jq_show::{EffectKind, EffectValue, Gate};
+use jq_show::{EffectKind, EffectValue, Gate, GateMode};
 
 use super::values::{value_label, value_text};
 use crate::curve::plot::{paint_area, paint_line};
@@ -80,6 +80,8 @@ enum Door {
     Open,
     Opening,
     Closing,
+    /// An expander takes something away, which may be as much as belongs to the level.
+    Lowering,
     Closed,
 }
 
@@ -92,6 +94,8 @@ impl Door {
             Self::Open
         } else if now >= -gate.range_db as f32 - NEAR_DB {
             Self::Closed
+        } else if gate.mode != GateMode::Gate {
+            Self::Lowering
         } else if now < before {
             Self::Opening
         } else {
@@ -104,6 +108,7 @@ impl Door {
             Self::Open => t!("effects.gate.open"),
             Self::Opening => t!("effects.gate.opening"),
             Self::Closing => t!("effects.gate.closing"),
+            Self::Lowering => t!("effects.gate.lowering"),
             Self::Closed => t!("effects.gate.closed"),
         }
     }
@@ -111,7 +116,7 @@ impl Door {
     fn colour(self) -> u32 {
         match self {
             Self::Open => color::GO,
-            Self::Opening | Self::Closing => color::FADE,
+            Self::Opening | Self::Closing | Self::Lowering => color::FADE,
             Self::Closed => color::DIM,
         }
     }
@@ -274,9 +279,12 @@ impl DynamicsPlot {
         (sounds || last.reduction_db > 0.0).then(|| Door::of(gate, before.reduction_db, last.reduction_db))
     }
 
-    /// The level at which a gate that is open closes, as it is set.
+    /// The level at which a gate that is open closes, as it is set; `None` for an expander, which has none of its own.
     fn closing_db(&self) -> Option<f64> {
-        if let EffectKind::Gate(gate) = &self.shown.kind { Some(gate.closing_db()) } else { None }
+        match &self.shown.kind {
+            EffectKind::Gate(gate) if gate.mode == GateMode::Gate => Some(gate.closing_db()),
+            _ => None,
+        }
     }
 
     fn colour(&self) -> u32 {
@@ -619,8 +627,14 @@ mod tests {
         let of = |before, now| Door::of(&gate, before, now);
         assert_eq!([of(30.0, 0.0), of(0.0, 30.0), of(30.0, 29.8)], [Door::Open, Door::Closed, Door::Closed]);
         assert_eq!([of(30.0, 12.0), of(3.0, 12.0)], [Door::Opening, Door::Closing]);
-        let silent = Gate { range_db: -80.0, ..gate };
+        let silent = Gate { range_db: -80.0, ..gate.clone() };
         assert_eq!(Door::of(&silent, 80.0, 80.0), Door::Closed);
+        let expander = Gate { mode: GateMode::Exp2, ..gate };
+        assert_eq!(
+            [(12.0, 12.0), (30.0, 12.0)].map(|(before, now)| Door::of(&expander, before, now)),
+            [Door::Lowering; 2]
+        );
+        assert_eq!(Door::of(&expander, 12.0, 30.0), Door::Closed);
         // It keeps nothing back.
         assert_eq!(Door::of(&Gate { range_db: 0.0, ..silent }, 0.0, 0.0), Door::Open);
     }

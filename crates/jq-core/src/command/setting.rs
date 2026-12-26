@@ -403,6 +403,7 @@ impl Kind {
             | EffectPart::Swap
             | EffectPart::InvertLeft
             | EffectPart::InvertRight => Self::Switch,
+            EffectPart::Mode => Self::Words(&["gate", "exp2", "exp3", "exp4"]),
             EffectPart::Source => Self::Words(&["both", "left", "right"]),
             EffectPart::Shape(_) => {
                 Self::Words(&["low-cut", "low-shelf", "bell", "notch", "high-shelf", "high-cut"])

@@ -10,12 +10,14 @@ use jq_backend::library::Libraries;
 use jq_core::{EffectState, EffectValueState};
 use jq_show::{
     BandShape, Chain, ChainOwner, ChainRef, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue,
-    LiveCue, Slope, Stereo, StereoSource,
+    GateMode, LiveCue, Slope, Stereo, StereoSource,
 };
 
 use super::*;
 use crate::effects::chain::boosts;
+use crate::effects::values::value_text;
 use crate::model::Active;
+use crate::store::Asked;
 
 pub(super) fn effect(kind: EffectType) -> Effect {
     Effect::new(EffectKind::new(kind, false))
@@ -152,7 +154,8 @@ fn an_effect_is_added_switched_and_removed(cx: &mut TestAppContext) {
     press(&rig, &t!("effects.add"), cx);
     press(&rig, &t!("effects.preset.telephone"), cx);
     let chain = chain_of(&applied(&rig, cx)[0][0]);
-    assert_eq!(kinds(&chain), [EffectType::Eq, EffectType::Compressor, EffectType::Lofi, EffectType::Eq]);
+    use EffectType::*;
+    assert_eq!(kinds(&chain), [Stereo, Eq, Compressor, Lofi, Eq]);
     assert!(boosts(&chain) && has(&rig, &t!("effects.note_level"), cx));
 }
 
@@ -356,6 +359,7 @@ fn a_side_chain_is_chosen(cx: &mut TestAppContext) {
         });
         chain_of(&applied(rig, cx)[0][0])[0].kind.side_chain().map(String::from)
     };
+    press(&rig, &t!("effects.group.side_chain"), cx);
     let note = t!("effects.note_side_chain");
     let warnings = [t!("value.side_chain_none"), t!("value.side_chain_unknown")];
     let keyed = |rig: &Rig, cx: &mut TestAppContext| {
@@ -418,6 +422,7 @@ fn several_cues_are_edited_together_if_their_chains_are_alike(cx: &mut TestAppCo
     assert!(sent[0].len() == 2 && sent[0].iter().all(|cue| chain_of(cue)[0].off));
     // One field for the level of the effect, which differs.
     cx.run_until_parked();
+    press(&rig, &t!("effects.group.mix"), cx);
     crate::testing::type_into_field(rig.window, &t!("effects.value.wet"), "20", cx);
     in_window(&rig, cx, |window, cx| window.press("enter", cx));
     let sent = applied(&rig, cx);
@@ -626,7 +631,11 @@ fn chains_of_libraries_are_added_and_stored(cx: &mut TestAppContext) {
         window.render_frame(cx);
     });
     press(&rig, &t!("effects.add"), cx);
-    press(&rig, "Hall", cx);
+    // The last entry, further down than the window reaches.
+    in_window(&rig, cx, |window, cx| {
+        window.press("up", cx);
+        window.press("enter", cx);
+    });
     let sent = applied(&rig, cx);
     let chain = chain_of(&sent[0][0]);
     assert_eq!(kinds(&chain), [EffectType::Limiter, EffectType::Eq, EffectType::Reverb], "after the others");
@@ -688,7 +697,13 @@ fn a_chain_goes_back_to_its_preset_or_is_detached(cx: &mut TestAppContext) {
     changed[1].kind.set_value(EffectValue::Decay, decay + 1.0);
     let rig = effects_with(vec![with_chain("1", changed.clone())], libraries.clone(), cx);
     assert!(has(&rig, &line(t!("effects.follow.changed")), cx));
-    press(&rig, &store, cx);
+    // It is asked first, and only "yes" changes the preset.
+    for (answer, stored) in [(0, decay), (1, decay + 1.0)] {
+        press(&rig, &store, cx);
+        assert_eq!(answer_question(&rig, answer, cx), t!("effects.follow.store_title", preset = "Hall"));
+        let now = libraries.chain(&hall).unwrap();
+        assert_eq!(now.effects[1].kind.value(EffectValue::Decay), Some(stored));
+    }
     assert!(rig.sent(cx).is_empty(), "the cue is brought along by the show");
     let stored = libraries.chain(&hall).unwrap();
     assert_eq!(stored.effects[1].kind.value(EffectValue::Decay), Some(decay + 1.0));
@@ -852,4 +867,94 @@ fn show_mode_locks_the_preset(cx: &mut TestAppContext) {
     }
     assert!(rig.sent(cx).is_empty());
     assert_eq!(libraries.chain(&hall).unwrap().revision, hall.revision);
+}
+
+/// Side-chain and mix start folded and say what they are set to; unfolded, their fields are there.
+#[gpui_kit::test]
+fn sections_are_folded_until_they_are_opened(cx: &mut TestAppContext) {
+    for kind in EffectType::ALL {
+        let rig = effects_of(vec![with_effects("1", &[effect(kind)])], cx);
+        let mix = t!("effects.group.mix");
+        let (dry, wet) = (t!("effects.value.dry"), t!("effects.value.wet"));
+        assert_eq!(has(&rig, &mix, cx), kind.has_levels(), "{kind:?}");
+        assert!(!has(&rig, &dry, cx) && !has(&rig, &wet, cx), "{kind:?}");
+        if kind.has_levels() {
+            press(&rig, &mix, cx);
+            assert!(has(&rig, &dry, cx) && has(&rig, &wet, cx), "{kind:?}");
+            press(&rig, &mix, cx);
+            assert!(!has(&rig, &dry, cx), "{kind:?}");
+        }
+        let (section, source) = (t!("effects.group.side_chain"), t!("effects.side_chain_name"));
+        assert_eq!(has(&rig, &section, cx), kind.has_side_chain(), "{kind:?}");
+        if kind.has_side_chain() {
+            assert!(!has(&rig, &source, cx));
+            press(&rig, &section, cx);
+            assert!(has(&rig, &source, cx) && has(&rig, &t!("effects.shape.low_cut"), cx));
+        }
+    }
+}
+
+/// Folded away, what an effect cue has moved is still told.
+#[gpui_kit::test]
+fn a_folded_section_tells_what_plays_otherwise(cx: &mut TestAppContext) {
+    let reverb = effect(EffectType::Reverb);
+    let (cue, id) = (with_effects("1", std::slice::from_ref(&reverb)), reverb.id);
+    let of = cue.id;
+    let rig = effects_of(vec![cue], cx);
+    let now = t!("effects.now", value = value_text(EffectValue::Wet, 0.75));
+    assert!(!has(&rig, &now, cx));
+    rig.store.update(cx, |store, cx| {
+        let values = vec![EffectValueState { value: EffectValue::Wet, now: 0.75 }];
+        let state =
+            EffectState { id, off: false, share: 1.0, differs: true, values, added: None, kind: None };
+        store.state.active = vec![Active { cue: of, effects: vec![state], ..Active::default() }];
+        cx.notify();
+    });
+    assert!(has(&rig, &now, cx));
+}
+
+/// The taps of one beat set the time; all of them are one undo step.
+#[gpui_kit::test]
+fn the_time_of_a_delay_is_tapped(cx: &mut TestAppContext) {
+    let rig = effects_of(vec![with_effects("1", &[effect(EffectType::Delay)])], cx);
+    let tap = |rig: &Rig, cx: &mut TestAppContext| {
+        in_window(rig, cx, |window, cx| {
+            let at = window.find("effect-tap").bounds().center();
+            let event = MouseDownEvent { position: at, click_count: 1, ..Default::default() };
+            window.dispatch_event(event.to_platform_input(), cx);
+            let_go(window, at, cx);
+        });
+        let sent = applied(rig, cx);
+        sent.first().map(|cues| chain_of(&cues[0])[0].kind.value(EffectValue::Time).unwrap())
+    };
+    assert_eq!(tap(&rig, cx), None, "one is no beat");
+    for _ in 0..3 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(480));
+        assert_eq!(tap(&rig, cx), Some(0.48));
+    }
+}
+
+#[gpui_kit::test]
+fn a_gate_becomes_an_expander(cx: &mut TestAppContext) {
+    let gate = effect(EffectType::Gate);
+    let id = gate.id;
+    let rig = effects_of(vec![with_effects("1", &[gate])], cx);
+    in_window(&rig, cx, |window, cx| {
+        window.click(ElementId::Name(format!("effect-{}-mode", id.0).into()), cx);
+        window.render_frame(cx);
+        window.click(("menu-item", 2usize), cx);
+    });
+    let chain = chain_of(&applied(&rig, cx)[0][0]);
+    let EffectKind::Gate(gate) = &chain[0].kind else { panic!() };
+    assert_eq!(gate.mode, GateMode::Exp3);
+}
+
+/// Answers the question that waits with its button `answer`; the question's title.
+fn answer_question(rig: &Rig, answer: usize, cx: &mut TestAppContext) -> String {
+    let mut asked = rig.store.update(cx, |store, _| std::mem::take(&mut store.asked));
+    assert_eq!(asked.len(), 1);
+    let Some(Asked::Question(ask, reply)) = asked.pop() else { panic!("no question") };
+    reply.try_send(answer).unwrap();
+    cx.run_until_parked();
+    ask.title.to_string()
 }

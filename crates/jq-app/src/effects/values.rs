@@ -3,7 +3,7 @@
 
 use gpui_kit::SharedString;
 use gpui_kit::base::ValueMapping;
-use jq_show::{BandShape, EffectKind, EffectType, EffectValue, Slope, StereoSource};
+use jq_show::{BandShape, EffectKind, EffectType, EffectValue, GateMode, Slope, StereoSource};
 
 use crate::format::{db, number};
 use crate::i18n::t;
@@ -191,6 +191,14 @@ pub fn slope_label(slope: Slope) -> String {
     t!("effects.slope_is", db = slope.db())
 }
 
+/// Whether a gate is one or an expander, with its ratio.
+pub fn mode_label(mode: GateMode) -> String {
+    match mode.ratio() {
+        None => t!("fx.gate"),
+        Some(ratio) => t!("effects.expander", ratio = ratio),
+    }
+}
+
 /// Which sides a stereo lets be heard.
 pub fn source_label(source: StereoSource) -> String {
     match source {
@@ -270,7 +278,7 @@ mod tests {
                 for shown in [min, max, field.dragged((min + max) / 3.0)] {
                     assert!((field.shown(field.saved(shown)) - shown).abs() < 1e-4, "{value:?}: {shown}");
                 }
-                assert_eq!(field.saved(max * 2.0 + 1.0), *value.range().end(), "{value:?}");
+                assert_eq!(field.saved(max * 2.0 + 1.0), *value.range_in(kind).end(), "{value:?}");
                 assert_eq!(field.saved(min - 1000.0), *value.range_in(kind).start(), "{value:?}");
                 assert_eq!(field.saved(f64::NAN), *value.range_in(kind).start(), "{value:?}");
             }
