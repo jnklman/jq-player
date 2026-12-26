@@ -90,6 +90,9 @@
   `the_fields_of_the_file_are_those_its_version_stands_for` fails on a new field. The same rule holds for
   `.jqlibrary` files (`VERSION`, `BASE_VERSION` and `needed_version` in `crates/jq-library/src/format.rs`; older ones
   are converted with the same module each time they are read).
+  A file somebody else has changed since it was opened or saved (`Seen`, a hash of its contents) is not written over:
+  `ShowFile::save` refuses, and the program (`shows::save_show`) asks whether to go on in a copy beside it
+  (`Request::SaveCopy`) or to write over it (`SaveOver`).
 
 - **Files per computer** (`settings.json`, `remote-clients.json`, `libraries.json`, `recent-shows.json`, …): only their
   present form is read, without old keys or conversions; a renamed setting is back at its default (a changelog line if
@@ -435,7 +438,11 @@
   the queue before `run_until_parked`.
 
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
-  `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`).
+  `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`). What the program has sent itself is not
+  taken (`is_own`, by the ports of `OwnSocket`): cues play cues by triggers and cue types, never by OSC to ourselves.
+
+- **MIDI ports** are each watched on the thread of the port (`crates/jq-backend/src/midi_port.rs`), which tells of a device that went and
+  connects it again when it is back; the show thread never looks for ports itself.
 
 - **Default keys** (`crates/jq-core/src/keys.rs`): one added after a release goes into `added_default_keys` in a new round
   (`KEYS_ROUND`), so machines with settings get it only where the key is free. The README lists them.
