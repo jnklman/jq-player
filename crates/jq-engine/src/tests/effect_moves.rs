@@ -566,3 +566,23 @@ fn an_effect_blended_in_on_a_silent_bus_echoes_the_next_sound_in_full() {
         assert!(heard[4800..4900].iter().all(|&s| close(s, 0.5)), "{:?}", &heard[4798..4810]);
     }
 }
+
+/// What holds up a crossing goes with the time that passes on a silent bus: of the next sound only the echoes are heard.
+#[test]
+fn a_crossing_on_a_silent_bus_is_not_heard_later() {
+    let (mut ctl, mut mix) = setup_hz(0);
+    ctl.set_matrix(pairs(1));
+    let target = EffectTarget::Bus(0);
+    let kind = EffectKind::Delay { time: 0.1, feedback: 0.0, high_cut: 20_000.0, ping_pong: false };
+    let levels = |dry: f32, wet: f32| [effect(1, kind.mixed(dry, wet))];
+    ctl.set_effects(target, &levels(1.0, 1.0)).unwrap();
+    for (dry, wet) in [(0.0, 1.0), (0.0, 0.5)] {
+        let parts = [EffectPart::Dry, EffectPart::Wet];
+        ctl.fade_effects(target, &levels(dry, wet), &[step(&parts, 100, Curve::LINEAR)]).unwrap();
+        left(&mut mix, 9600);
+    }
+    let mut p = VoiceParams::new(Arc::new(AudioBuffer::from_interleaved_stereo(HZ, vec![0.5; 200])));
+    p.out = VoiceOut::Busses(Sends::to(0, 1.0));
+    ctl.play(p).unwrap();
+    assert!(left(&mut mix, 4000).iter().all(|&s| s == 0.0));
+}

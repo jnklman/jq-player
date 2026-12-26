@@ -31,6 +31,11 @@ impl Glide {
         self.left == 0
     }
 
+    /// Goes where it is on its way to at once.
+    pub(super) fn finish(&mut self) {
+        self.aim(self.to, 0);
+    }
+
     /// At `value`.
     pub(super) fn at(value: f32) -> Self {
         Self { now: value, to: value, ..Self::default() }

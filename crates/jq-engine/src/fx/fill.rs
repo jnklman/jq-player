@@ -54,9 +54,10 @@ impl Fill {
         (self.left, self.missing) = (1.0, 1.0);
     }
 
-    /// Nothing of the effect is missing.
+    /// Nothing of the effect is missing, and nothing sounds that would drop with what holds it up.
     pub(super) fn end(&mut self) {
         self.missing = 0.0;
+        self.floor.finish();
     }
 
     /// Nothing is held up where the levels are at rest at `dry` and `wet`.
