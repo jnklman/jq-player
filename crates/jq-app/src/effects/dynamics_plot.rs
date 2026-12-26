@@ -214,7 +214,7 @@ impl DynamicsPlot {
         let (measured, entity) = (self.bounds.clone(), cx.entity());
         let (kind, now, colour) = (self.shown.kind.clone(), self.shown.now.clone(), self.colour());
         let (line, limiter, pulling) = (self.line(), self.is_limiter(), self.pull.is_some());
-        let (input, off) = (self.heard.input, self.shown.off);
+        let (heard, off) = (self.heard.heard, self.shown.off);
         let cursor = if limiter { CursorStyle::ResizeUpDown } else { CursorStyle::ResizeLeftRight };
         let drawing = canvas(
             move |bounds, _, _| measured.set(bounds),
@@ -244,7 +244,7 @@ impl DynamicsPlot {
                     paint_line(&curve(now), 1.5, rgb(color::GO), window);
                 }
                 let at = cx.background_executor().now();
-                let loudest = input.iter().map(|side| side.at(at)).fold(0.0, f32::max);
+                let loudest = heard.iter().map(|side| side.at(at)).fold(0.0, f32::max);
                 if loudest > 0.0 {
                     let level = level_at(loudest);
                     // Off, it leaves the level as it is.

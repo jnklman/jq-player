@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jq_engine::{
-    AudioBuffer, Band, BandShape, Controller, Curve, DuckSettings, EffectId, EffectKind, EffectParams,
-    EffectSettings, EffectTarget, EngineConfig, MAX_DUCKS, Matrix, Mixer, Sends, VoiceId, VoiceOut,
-    VoiceParams, engine, reverb_cost,
+    AudioBuffer, Band, BandShape, Controller, Curve, DetectorSettings, DuckSettings, EffectId, EffectKind,
+    EffectParams, EffectSettings, EffectTarget, EngineConfig, MAX_DUCKS, Matrix, Mixer, Sends, VoiceId,
+    VoiceOut, VoiceParams, engine, reverb_cost,
 };
 
 const VOICES: usize = 64;
@@ -38,6 +38,7 @@ const COMPRESSOR: EffectSettings = EffectKind::Compressor {
     attack: 0.01,
     release: 0.2,
     gain_db: 4.0,
+    detector: DetectorSettings::WHOLE,
 }
 .mixed(0.0, 1.0);
 const LOFI: EffectSettings = EffectKind::Lofi { drive: 0.5, noise: 0.3, crackle: 0.5 }.mixed(0.0, 1.0);

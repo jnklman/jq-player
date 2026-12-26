@@ -68,7 +68,7 @@ pub enum EffectKind {
         low_cut: f32,
         high_cut: f32,
     },
-    /// `ratio` 1 … 20, `knee_db` 0 … 24: how wide the bend at the threshold is.
+    /// `ratio` 1 … 20, `knee_db` 0 … 24: how wide the bend at the threshold is. It goes by what `detector` lets it hear.
     Compressor {
         threshold_db: f32,
         ratio: f32,
@@ -76,6 +76,7 @@ pub enum EffectKind {
         attack: f32,
         release: f32,
         gain_db: f32,
+        detector: DetectorSettings,
     },
     /// What an old device makes of a sound, all 0 … 1: `drive` bends it, `noise` and `crackle` are added while there is
     /// one. At 0 each changes nothing.
@@ -89,6 +90,28 @@ pub enum EffectKind {
         ceiling_db: f32,
         release: f32,
     },
+}
+
+/// What an effect that acts by level hears; nothing of it is heard itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DetectorSettings {
+    /// Hz, 20 … 20000, where the first is off for the low and the last for the high cut.
+    pub low_cut: f32,
+    pub high_cut: f32,
+}
+
+impl DetectorSettings {
+    /// All of the signal.
+    pub const WHOLE: Self = Self { low_cut: LOWEST_HZ, high_cut: HIGHEST_HZ };
+}
+
+/// Where in [`Values`] the cuts of a detector are.
+const LOW_CUT: usize = 4;
+const HIGH_CUT: usize = 5;
+
+/// The cuts of the detector of an effect that has one.
+pub(super) fn detector_cuts(values: &Values) -> [f32; 2] {
+    [values[LOW_CUT], values[HIGH_CUT]]
 }
 
 /// A band of the equalizer.
@@ -174,8 +197,10 @@ impl EffectPart {
             Self::Feedback | Self::PreDelay | Self::Ratio | Self::Noise => 1,
             Self::Attack | Self::Size | Self::Crackle => 2,
             Self::Release | Self::Damping => 3,
-            Self::Gain | Self::LowCut => 4,
-            Self::Knee | Self::HighCut => 5,
+            Self::LowCut => LOW_CUT,
+            Self::HighCut => HIGH_CUT,
+            Self::Gain => 6,
+            Self::Knee => 7,
             Self::Dry => DRY,
             Self::Wet => WET,
         }
@@ -354,14 +379,18 @@ impl EffectSettings {
                 log_hz(low_cut),
                 log_hz(high_cut),
             ]),
-            EffectKind::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db } => put(&[
-                sane(threshold_db, -60.0, 0.0),
-                sane(ratio, 1.0, 20.0),
-                sane(attack, 0.0001, 0.5),
-                sane(release, 0.005, 5.0),
-                sane(gain_db, 0.0, 24.0),
-                sane(knee_db, 0.0, 24.0),
-            ]),
+            EffectKind::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db, detector } => {
+                put(&[
+                    sane(threshold_db, -60.0, 0.0),
+                    sane(ratio, 1.0, 20.0),
+                    sane(attack, 0.0001, 0.5),
+                    sane(release, 0.005, 5.0),
+                    log_hz(detector.low_cut),
+                    log_hz(detector.high_cut),
+                    sane(gain_db, 0.0, 24.0),
+                    sane(knee_db, 0.0, 24.0),
+                ])
+            }
             EffectKind::Lofi { drive, noise, crackle } => {
                 put(&[drive, noise, crackle].map(|share| sane(share, 0.0, 1.0)));
             }
@@ -390,7 +419,7 @@ impl EffectSettings {
             EffectKind::Delay { .. } => &[P::Time, P::Feedback, P::HighCut],
             EffectKind::Reverb { .. } => &[P::Decay, P::PreDelay, P::Size, P::Damping, P::LowCut, P::HighCut],
             EffectKind::Compressor { .. } => {
-                &[P::Threshold, P::Ratio, P::Knee, P::Attack, P::Release, P::Gain]
+                &[P::Threshold, P::Ratio, P::Knee, P::Attack, P::Release, P::Gain, P::LowCut, P::HighCut]
             }
             EffectKind::Lofi { .. } => &[P::Drive, P::Noise, P::Crackle],
             EffectKind::Limiter { .. } => &[P::Ceiling, P::Release],
@@ -431,6 +460,8 @@ impl EffectSettings {
                 release
             }
             (EffectKind::Compressor { gain_db, .. }, P::Gain) => gain_db,
+            (EffectKind::Compressor { detector, .. }, P::LowCut) => &mut detector.low_cut,
+            (EffectKind::Compressor { detector, .. }, P::HighCut) => &mut detector.high_cut,
             (EffectKind::Lofi { drive, .. }, P::Drive) => drive,
             (EffectKind::Lofi { noise, .. }, P::Noise) => noise,
             (EffectKind::Lofi { crackle, .. }, P::Crackle) => crackle,

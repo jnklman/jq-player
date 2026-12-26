@@ -3,8 +3,8 @@
 use std::sync::Mutex;
 
 use jq_engine::{
-    AudioBuffer, Band, BandShape, Controller, EffectId, EffectKind, EffectParams, EffectSettings,
-    EffectTarget, EngineConfig, Mixer, VoiceParams, engine,
+    AudioBuffer, Band, BandShape, Controller, DetectorSettings, EffectId, EffectKind, EffectParams,
+    EffectSettings, EffectTarget, EngineConfig, Mixer, VoiceParams, engine,
 };
 use jq_show::{CueId, EqBand, Equalizer};
 
@@ -253,6 +253,7 @@ fn compressor() -> EffectSettings {
         attack: 0.001,
         release: 0.05,
         gain_db: 6.0,
+        detector: DetectorSettings::WHOLE,
     }
     .into()
 }
@@ -285,6 +286,21 @@ fn a_compressor_shows_its_levels_and_what_it_did() {
     rig.run(20);
     let looks = rig.fall();
     assert!((HISTORY..HISTORY + 10).contains(&looks), "paused, it scrolls out: {looks}");
+}
+
+/// What its detector goes by is shown apart from what goes in.
+#[test]
+fn a_compressor_shows_what_its_detector_hears() {
+    let mut settings = compressor();
+    if let EffectKind::Compressor { detector, .. } = &mut settings.kind {
+        detector.low_cut = 2000.0;
+    }
+    let mut rig = Rig::new(48_000, sine(48_000, 1000.0), settings, EffectType::Compressor);
+    let shown = dynamics(rig.run(45));
+    let [input, heard] = [shown.input, shown.heard].map(|peaks| level_db(peaks[0]));
+    // 12 dB per octave, an octave below the corner.
+    assert!(input.abs() < 0.1 && (heard + 12.3).abs() < 0.3, "{input} and {heard}");
+    assert!((shown.history[HISTORY - 1].level_db - heard).abs() < 0.1);
 }
 
 /// Its noise is a level that comes out although nothing goes in.

@@ -38,7 +38,17 @@ fn room([decay, pre_delay, size, damping]: [f32; 4], [low_cut, high_cut]: [f32; 
 }
 
 fn compressor(threshold_db: f32, ratio: f32, gain_db: f32) -> EffectSettings {
-    EffectKind::Compressor { threshold_db, ratio, knee_db: 6.0, attack: 0.001, release: 0.05, gain_db }.into()
+    compressor_hearing(DetectorSettings::WHOLE, threshold_db, ratio, gain_db)
+}
+
+fn compressor_hearing(
+    detector: DetectorSettings,
+    threshold_db: f32,
+    ratio: f32,
+    gain_db: f32,
+) -> EffectSettings {
+    let (knee_db, attack, release) = (6.0, 0.001, 0.05);
+    EffectKind::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db, detector }.into()
 }
 
 fn chain(rate: u32, settings: &[EffectSettings]) -> Chain {
@@ -336,6 +346,7 @@ fn nothing_grows_without_end_at_the_limits() {
                 attack: x,
                 release: x,
                 gain_db: x,
+                detector: DetectorSettings { low_cut: x, high_cut: x },
             };
             compressor.mixed(x, x)
         }));
@@ -450,7 +461,8 @@ fn a_compressor_follows_its_curve() {
     }
     let bent = |knee_db| {
         let (threshold_db, ratio, attack, release, gain_db) = (-20.0, 4.0, 0.001, 0.05, 0.0);
-        EffectKind::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db }.into()
+        let detector = DetectorSettings::WHOLE;
+        EffectKind::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db, detector }.into()
     };
     for (knee_db, input, want) in [
         (0.0, -20.1, -20.1),
@@ -467,6 +479,61 @@ fn a_compressor_follows_its_curve() {
     assert!((level(-3.0, compressor(-20.0, 1.0, 0.0)) + 3.0).abs() < 1e-3, "1:1 takes nothing away");
 }
 
+/// With its detector uncut a compressor is, to the bit, one that goes by the signal itself.
+#[test]
+fn a_detector_without_cuts_hears_the_signal_itself() {
+    let input: Vec<Frame> =
+        (0..9000).zip(noise(9000)).map(|(i, f)| f.map(|s| s * (i / 3000) as f32)).collect();
+    let heard = through(&mut chain(HZ, &[compressor(-20.0, 4.0, 3.0)]), input.clone());
+    let share = |secs: f32| 1.0 - (-1.0 / (secs * HZ as f32)).exp();
+    let (attack, release, gain) = (share(0.001), share(0.05), crate::db_to_gain(3.0));
+    let (mut down, mut worst) = (0f32, 0f32);
+    for (frame, heard) in input.iter().zip(&heard) {
+        let over = 20.0 * frame[0].abs().max(frame[1].abs()).max(1e-6).log10() + 20.0;
+        let above = if over > 3.0 { over } else { (over + 3.0).max(0.0).powi(2) / 12.0 };
+        let wanted = above * 0.75;
+        down += if wanted > down { attack } else { release } * (wanted - down);
+        let want = frame.map(|sample| sample * (10f32.powf(down / -20.0) * gain));
+        worst = worst.max((want[0] - heard[0]).abs());
+    }
+    assert!(worst < 1e-5, "{worst}");
+    // On their way back to the ends of their range the cuts are gone altogether.
+    let cut = DetectorSettings { low_cut: 300.0, high_cut: 4000.0 };
+    let mut back = chain(HZ, &[compressor_hearing(cut, -20.0, 4.0, 3.0)]);
+    let params = effect(0, compressor(-20.0, 4.0, 3.0));
+    let set = |frames| EffectChange::Set {
+        params,
+        parts: EffectParts::ALL,
+        frames,
+        curve: Curve::LINEAR,
+        fade: false,
+    };
+    through(&mut back, noise(512));
+    back.change(params.id, set(960));
+    through(&mut back, vec![[0.0; 2]; 2 * HZ as usize]);
+    assert_eq!(through(&mut back, input), heard);
+}
+
+/// The cuts of a detector change what it goes by, and nothing of what is heard.
+#[test]
+fn the_cuts_of_a_detector_are_not_heard() {
+    let level = |freq: f64, low_cut: f32, high_cut: f32| {
+        let settings = compressor_hearing(DetectorSettings { low_cut, high_cut }, -30.0, 20.0, 0.0);
+        let turn = std::f64::consts::TAU * freq / f64::from(HZ);
+        let input: Vec<Frame> = (0..HZ).map(|i| [((f64::from(i) * turn).sin() * 0.5) as f32; 2]).collect();
+        let heard = through(&mut chain(HZ, &[settings]), input.clone());
+        let last = HZ as usize / 2..;
+        db(rms(&heard[last.clone()]) / rms(&input[last]))
+    };
+    let whole = [60.0, 1000.0, 9000.0].map(|freq| level(freq, 20.0, 20_000.0));
+    assert!(whole.iter().all(|db| (-24.0..-18.0).contains(db)), "{whole:?}");
+    // 12 dB per octave below 1200 Hz take 52 dB of 60 Hz: far below the threshold.
+    assert!(level(60.0, 1200.0, 20_000.0).abs() < 0.01, "a rumble passes as it is");
+    assert!((level(9000.0, 1200.0, 20_000.0) - whole[2]).abs() < 0.3);
+    assert!(level(9000.0, 20.0, 500.0).abs() < 0.01, "so does what is bright");
+    assert!((level(60.0, 20.0, 500.0) - whole[0]).abs() < 0.3);
+}
+
 /// Attack and release are the times to 63 % of the way.
 #[test]
 fn a_compressor_takes_its_time() {
@@ -477,6 +544,7 @@ fn a_compressor_takes_its_time() {
         attack: 0.01,
         release: 0.1,
         gain_db: 0.0,
+        detector: DetectorSettings::WHOLE,
     }
     .into();
     let input: Vec<Frame> = (0..24_000).map(|i| if i < 12_000 { [1.0; 2] } else { [0.01; 2] }).collect();
@@ -525,7 +593,7 @@ fn each_part_stands_for_one_value() {
         (EffectKind::Eq([Some(full); MAX_BANDS]).into(), 26),
         (delay(0.3, 0.2, true, (1.0, 0.8)), 5),
         (room([2.0, 0.05, 0.5, 0.7], [100.0, 9000.0]).mixed(1.0, 0.8), 8),
-        (compressor(-20.0, 3.0, 2.0), 8),
+        (compressor_hearing(DetectorSettings { low_cut: 100.0, high_cut: 9000.0 }, -20.0, 3.0, 2.0), 10),
         (EffectKind::Lofi { drive: 0.4, noise: 0.3, crackle: 0.5 }.mixed(0.3, 0.8), 5),
         (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 2),
     ];

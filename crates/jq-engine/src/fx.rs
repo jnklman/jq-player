@@ -7,6 +7,7 @@
 
 mod chain;
 mod delay;
+mod detector;
 mod dynamics;
 mod eq;
 mod fill;
@@ -26,8 +27,8 @@ use crate::voice::VoiceId;
 pub(crate) use chain::Chain;
 pub use longest::LONGEST_TAIL;
 pub use settings::{
-    Band, BandShape, EffectId, EffectKind, EffectParams, EffectPart, EffectParts, EffectSettings, MAX_BANDS,
-    MAX_EFFECTS, MAX_ORDER,
+    Band, BandShape, DetectorSettings, EffectId, EffectKind, EffectParams, EffectPart, EffectParts,
+    EffectSettings, MAX_BANDS, MAX_EFFECTS, MAX_ORDER,
 };
 pub(crate) use settings::{EffectChange, HIGHEST_HZ, LOWEST_HZ, NewEffect};
 pub use tap::{ClosedTap, TapFrame, TapHandle, TapReader};

@@ -18,6 +18,16 @@ pub struct TapFrame {
     pub after: [f32; 2],
     /// The most a compressor or limiter took away in the block this frame is of, in dB; 0 for any other effect.
     pub reduction_db: f32,
+    /// The loudest on each side in that block of what the detector of a compressor goes by; `None` if that is what goes
+    /// in, and for any other effect.
+    pub heard: Option<[f32; 2]>,
+}
+
+/// What an effect that acts by level did in a block, as in [`TapFrame`].
+#[derive(Clone, Copy, Default)]
+pub(super) struct Acted {
+    pub(super) reduction_db: f32,
+    pub(super) heard: Option<[f32; 2]>,
 }
 
 pub(crate) struct Tap {
@@ -101,8 +111,8 @@ pub(crate) fn tap(sample_rate: u32) -> (Box<Tap>, TapReader) {
 }
 
 impl Tap {
-    /// Lets `run` work on `frames` and notes them before and after; it gives what was taken away, in dB.
-    pub(super) fn around(&mut self, frames: &mut [Frame], run: impl FnOnce(&mut [Frame]) -> f32) {
+    /// Lets `run` work on `frames` and notes them before and after, with what it says it did.
+    pub(super) fn around(&mut self, frames: &mut [Frame], run: impl FnOnce(&mut [Frame]) -> Acted) {
         let chunk =
             if self.frames.is_abandoned() { None } else { self.frames.write_chunk(frames.len()).ok() };
         let Some(mut chunk) = chunk else {
@@ -113,9 +123,9 @@ impl Tap {
         for (noted, frame) in first.iter_mut().chain(&mut *second).zip(frames.iter()) {
             noted.before = *frame;
         }
-        let reduction_db = run(frames);
+        let Acted { reduction_db, heard } = run(frames);
         for (noted, frame) in first.iter_mut().chain(second).zip(frames.iter()) {
-            (noted.after, noted.reduction_db) = (*frame, reduction_db);
+            (noted.after, noted.reduction_db, noted.heard) = (*frame, reduction_db, heard);
         }
         chunk.commit_all();
     }

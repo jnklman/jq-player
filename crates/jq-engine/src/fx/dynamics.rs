@@ -1,17 +1,14 @@
-//! Compressor and limiter: a level followed on both sides together, so the image stays where it is.
+//! Compressor and limiter: a level followed on both sides together ([`loudest`]).
 
 use crate::bus::Frame;
 use crate::ramp::{db_to_gain, gain_to_db};
 
+use super::detector::{Detector, loudest};
 use super::line::{Glide, flushed, per_frame};
 use super::settings::Values;
 
-#[inline]
-pub(super) fn loudest([l, r]: Frame) -> f32 {
-    l.abs().max(r.abs())
-}
-
 pub(super) struct Compressor {
+    detector: Detector,
     threshold: Glide,
     /// How much of what is above the threshold is taken away.
     slope: Glide,
@@ -29,6 +26,7 @@ pub(super) struct Compressor {
 impl Compressor {
     pub(super) fn new(rate: f32) -> Self {
         Self {
+            detector: Detector::new(rate),
             threshold: Glide::default(),
             slope: Glide::default(),
             knee: Glide::default(),
@@ -42,7 +40,8 @@ impl Compressor {
     }
 
     pub(super) fn aim(&mut self, values: &Values, frames: u32) {
-        let [threshold, ratio, attack, release, gain_db, knee, ..] = *values;
+        let [threshold, ratio, attack, release, _, _, gain_db, knee, ..] = *values;
+        self.detector.aim(values, frames);
         self.threshold.aim(threshold, frames);
         self.slope.aim(1.0 - 1.0 / ratio, frames);
         self.knee.aim(knee, frames);
@@ -52,8 +51,9 @@ impl Compressor {
 
     pub(super) fn run(&mut self, frames: &mut [Frame]) {
         self.most = 0.0;
-        for frame in frames {
-            let over = 20.0 * loudest(*frame).max(1e-6).log10() - self.threshold.next();
+        let levels = self.detector.levels(frames);
+        for (frame, level) in frames.iter_mut().zip(levels) {
+            let over = 20.0 * level.max(1e-6).log10() - self.threshold.next();
             let knee = self.knee.next();
             let above = if over > knee / 2.0 {
                 over
@@ -74,11 +74,17 @@ impl Compressor {
 
     pub(super) fn clear(&mut self) {
         self.down = 0.0;
+        self.detector.clear();
     }
 
     /// The most the last run took away, in dB.
     pub(super) fn reduction(&self) -> f32 {
         self.most
+    }
+
+    /// See [`Detector::take_peak`].
+    pub(super) fn take_heard(&mut self) -> Option<Frame> {
+        self.detector.take_peak()
     }
 }
 

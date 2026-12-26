@@ -7,7 +7,8 @@ use crate::ramp::{Curve, Ramp};
 
 use super::chain::QUIET;
 use super::delay::Delay;
-use super::dynamics::{Compressor, Limiter, loudest};
+use super::detector::loudest;
+use super::dynamics::{Compressor, Limiter};
 use super::eq::Eq;
 use super::fill::{Fill, Onset};
 use super::line::Glide;
@@ -16,7 +17,7 @@ use super::reverb::Reverb;
 use super::settings::{
     DRY, EffectId, EffectKind, EffectParams, EffectPart, EffectParts, NewEffect, VALUES, Values, WET,
 };
-use super::tap::Tap;
+use super::tap::{Acted, Tap};
 
 /// Frames for which the values of an effect are worked out at a time while they move; in between they go straight. They
 /// count from the start of a move, so the length of a block is never heard.
@@ -117,6 +118,11 @@ impl Kind {
             Self::Limiter(limiter) => limiter.reduction(),
             Self::Eq(_) | Self::Delay(_) | Self::Reverb(_) | Self::Lofi(_) => 0.0,
         }
+    }
+
+    /// What it has gone by since the last call, if that was not the signal itself.
+    fn take_heard(&mut self) -> Option<Frame> {
+        if let Self::Compressor(compressor) = self { compressor.take_heard() } else { None }
     }
 }
 
@@ -504,8 +510,8 @@ impl Unit {
         self.tap = Some(tap);
     }
 
-    /// [`Unit::run`] without a tap; gives the most it took away, in dB.
-    fn play(&mut self, frames: &mut [Frame], dry: &mut [Frame], bed: &[f32]) -> f32 {
+    /// [`Unit::run`] without a tap; gives what is to be noted there.
+    fn play(&mut self, frames: &mut [Frame], dry: &mut [Frame], bed: &[f32]) -> Acted {
         self.listen(frames);
         let waited = (self.wait as usize).min(frames.len());
         self.wait -= waited as u32;
@@ -516,7 +522,7 @@ impl Unit {
         if !self.is_heard() {
             self.presence.skip(frames.len() as u64);
             self.pass(frames.len());
-            return 0.0;
+            return Acted::default();
         }
         self.clean = false;
         let (still, stands) = (self.presence.is_done(), self.course.share_stands());
@@ -578,7 +584,7 @@ impl Unit {
             }
             self.rest_if_silent();
         }
-        reduction
+        Acted { reduction_db: reduction, heard: self.kind.take_heard() }
     }
 
     /// The levels stay as they are, and nothing holds one up.

@@ -4,7 +4,7 @@ use crate::bus::{BLOCK_FRAMES, Frame};
 use crate::meter::peak_of;
 use crate::ramp::{Curve, Ramp};
 
-use super::dynamics::loudest;
+use super::detector::loudest;
 use super::lofi::Bed;
 use super::longest::Longest;
 use super::settings::{EffectChange, EffectId, EffectPart, MAX_EFFECTS, NewEffect};

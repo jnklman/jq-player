@@ -6,23 +6,29 @@ mod wav;
 
 use std::path::Path;
 
-use jq_engine::{Band, BandShape, EffectKind, EffectSettings, MAX_BANDS};
+use jq_engine::{Band, BandShape, DetectorSettings, EffectKind, EffectSettings, MAX_BANDS};
 use wav::{read, through, write};
 
 /// As in jq-show's presets.
 fn chains() -> [(&'static str, [EffectSettings; 3]); 2] {
-    let chain = |[drive, noise, crackle]: [f32; 3],
-                 bands: [(BandShape, f32, f32, f32); 3],
-                 press: [f32; 3]| {
-        let mut narrow = [None; MAX_BANDS];
-        for (to, (shape, freq, gain_db, q)) in narrow.iter_mut().zip(bands) {
-            *to = Some(Band { shape, freq, gain_db, q });
-        }
-        let [threshold_db, ratio, gain_db] = press;
-        let press =
-            EffectKind::Compressor { threshold_db, ratio, knee_db: 6.0, attack: 0.01, release: 0.2, gain_db };
-        [EffectKind::Lofi { drive, noise, crackle }.into(), EffectKind::Eq(narrow).into(), press.into()]
-    };
+    let chain =
+        |[drive, noise, crackle]: [f32; 3], bands: [(BandShape, f32, f32, f32); 3], press: [f32; 3]| {
+            let mut narrow = [None; MAX_BANDS];
+            for (to, (shape, freq, gain_db, q)) in narrow.iter_mut().zip(bands) {
+                *to = Some(Band { shape, freq, gain_db, q });
+            }
+            let [threshold_db, ratio, gain_db] = press;
+            let press = EffectKind::Compressor {
+                threshold_db,
+                ratio,
+                knee_db: 6.0,
+                attack: 0.01,
+                release: 0.2,
+                gain_db,
+                detector: DetectorSettings::WHOLE,
+            };
+            [EffectKind::Lofi { drive, noise, crackle }.into(), EffectKind::Eq(narrow).into(), press.into()]
+        };
     use BandShape::{Bell, HighCut, LowCut};
     [
         (

@@ -125,6 +125,22 @@ fn heading(told: String) -> FieldRow {
     FieldRow::bare().child(hint(told).pt(space(1.5)))
 }
 
+/// The groups in which the values of an effect stand: the first value of each, and its heading.
+fn groups(kind: EffectType) -> Vec<(EffectValue, String)> {
+    let mix = (EffectValue::Dry, t!("effects.group.mix"));
+    match kind {
+        // The room itself, what is heard of it, and how loud.
+        EffectType::Reverb => vec![
+            (EffectValue::Decay, t!("effects.group.room")),
+            (EffectValue::LowCut, t!("effects.group.filter")),
+            mix,
+        ],
+        // What it goes by, which is not heard.
+        EffectType::Compressor => vec![(EffectValue::LowCut, t!("effects.group.side_chain")), mix],
+        _ => Vec::new(),
+    }
+}
+
 /// `kind` with what an effect cue has made of it as it is now; `None` if it has changed nothing of it.
 fn as_playing(kind: &EffectKind, playing: Option<&EffectState>) -> Option<EffectKind> {
     let playing = playing.filter(|playing| playing.kind.is_some() || !playing.values.is_empty())?;
@@ -500,16 +516,9 @@ impl ChainView {
                     (value, row)
                 });
                 let mut fields: Vec<_> = fields.collect();
-                if effect.kind.of() == EffectType::Reverb {
-                    // The room itself, what is heard of it, and how loud.
-                    for (first, title) in [
-                        (EffectValue::Decay, t!("effects.group.room")),
-                        (EffectValue::LowCut, t!("effects.group.filter")),
-                        (EffectValue::Dry, t!("effects.group.mix")),
-                    ] {
-                        if let Some(at) = fields.iter().position(|(value, _)| *value == first) {
-                            fields.insert(at, (first, heading(title)));
-                        }
+                for (first, title) in groups(effect.kind.of()) {
+                    if let Some(at) = fields.iter().position(|(value, _)| *value == first) {
+                        fields.insert(at, (first, heading(title)));
                     }
                 }
                 // Between how the echoes sound and how loud they are.

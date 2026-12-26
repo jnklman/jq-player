@@ -2,7 +2,8 @@
 //! lies over the saved ones while they run ([`live`]).
 
 use jq_engine::{
-    Band, BandShape, EffectId, EffectKind as Played, EffectParams, EffectSettings, LONGEST_TAIL,
+    Band, BandShape, DetectorSettings, EffectId, EffectKind as Played, EffectParams, EffectSettings,
+    LONGEST_TAIL,
 };
 use jq_show::{CueId, Effect, EffectKind, Show};
 
@@ -160,6 +161,10 @@ fn settings(kind: &EffectKind) -> EffectSettings {
                 attack: compressor.attack as f32,
                 release: compressor.release as f32,
                 gain_db: compressor.gain_db as f32,
+                detector: DetectorSettings {
+                    low_cut: compressor.low_cut as f32,
+                    high_cut: compressor.high_cut as f32,
+                },
             },
         ),
         EffectKind::Lofi(lofi) => (

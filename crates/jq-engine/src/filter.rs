@@ -1,5 +1,5 @@
-//! The filters of the engine, for all that needs one: the bands of the equalizer, the cuts of the reverb and the low cut
-//! of ducking by level.
+//! The filters of the engine, for all that needs one: the bands of the equalizer, the cuts of the reverb and of what
+//! a compressor goes by, and the low cut of ducking by level.
 //!
 //! Each is a state variable filter in Simper's (trapezoidal) form, a steep cut up to four of them ([`Coefs::band`]). It
 //! keeps its state whatever its values do, and all shapes share it: they differ only in how its parts are summed. So
@@ -219,6 +219,11 @@ impl Cuts {
 
     pub(crate) fn run(&mut self, frames: &mut [Frame]) {
         self.filters.iter_mut().for_each(|filter| filter.run(frames));
+    }
+
+    /// Nothing changes on the way through them, until they are aimed anew.
+    pub(crate) fn are_flat(&self) -> bool {
+        self.filters.iter().all(Filter::is_flat)
     }
 
     pub(crate) fn clear(&mut self) {

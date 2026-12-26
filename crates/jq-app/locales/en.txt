@@ -2560,6 +2560,7 @@ effects.out = Out
 effects.ping_pong = Ping-pong
 effects.group.room = Room
 effects.group.filter = Filter
+effects.group.side_chain = Side-chain
 effects.group.mix = Mix
 effects.value.freq = Frequency
 effects.value.gain = Gain

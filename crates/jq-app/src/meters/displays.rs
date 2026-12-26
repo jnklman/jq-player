@@ -31,6 +31,8 @@ pub struct EffectReading {
     /// Left and right as they go in (of a compressor, limiter or Lo-fi) and as they come out.
     pub input: [Side; 2],
     pub output: [Side; 2],
+    /// What a compressor or limiter goes by.
+    pub heard: [Side; 2],
 }
 
 #[derive(Default)]
@@ -86,6 +88,7 @@ impl EffectDisplays {
                 Shown::Dynamics(dynamics) => {
                     take(&mut reading.input, dynamics.input);
                     take(&mut reading.output, dynamics.output);
+                    take(&mut reading.heard, dynamics.heard);
                     changed |= reading.dynamics.as_ref() != Some(&dynamics);
                     reading.dynamics = Some(dynamics);
                 }

@@ -335,6 +335,11 @@ pub struct Compressor {
     pub release: f64,
     /// Added to all, dB.
     pub gain_db: f64,
+    /// Below this nothing counts for the level it goes by, Hz, though it is lowered with the rest; off at the lowest it
+    /// can be ([`EffectValue::is_off_at`]).
+    pub low_cut: f64,
+    /// Likewise above this; off at the highest it can be.
+    pub high_cut: f64,
     /// Level of the signal itself beside the effect, 0 to 1.
     pub dry: f64,
     /// Level of the effect, 0 to 1.
@@ -350,6 +355,8 @@ impl Default for Compressor {
             attack: 0.01,
             release: 0.2,
             gain_db: 4.0,
+            low_cut: 20.0,
+            high_cut: 20_000.0,
             dry: 0.0,
             wet: 1.0,
         }
@@ -506,7 +513,14 @@ impl EffectValue {
             EffectType::Compressor => {
                 matches!(
                     self,
-                    Self::Threshold | Self::Ratio | Self::Knee | Self::Attack | Self::Release | Self::Gain
+                    Self::Threshold
+                        | Self::Ratio
+                        | Self::Knee
+                        | Self::Attack
+                        | Self::Release
+                        | Self::Gain
+                        | Self::LowCut
+                        | Self::HighCut
                 )
             }
             EffectType::Limiter => matches!(self, Self::Ceiling | Self::Release),
@@ -593,6 +607,8 @@ impl EffectKind {
                     (V::Attack, &mut compressor.attack),
                     (V::Release, &mut compressor.release),
                     (V::Gain, &mut compressor.gain_db),
+                    (V::LowCut, &mut compressor.low_cut),
+                    (V::HighCut, &mut compressor.high_cut),
                 ],
                 &mut compressor.dry,
                 &mut compressor.wet,

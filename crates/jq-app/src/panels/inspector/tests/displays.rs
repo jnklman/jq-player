@@ -129,7 +129,7 @@ fn only_one_cue_has_levels_beside_the_curve(cx: &mut TestAppContext) {
     select(&rig.store, &[cue], cx);
     assert_eq!(there(&rig, cx), [true; 3]);
     let history = vec![Moment { level_db: -12.0, reduction_db: 6.0 }; HISTORY];
-    let dynamics = Dynamics { input: [0.5, 0.4], output: [0.3, 0.2], history };
+    let dynamics = Dynamics { input: [0.5, 0.4], output: [0.3, 0.2], heard: [0.5, 0.4], history };
     let shown = Some(Shown::Dynamics(Arc::new(dynamics)));
     cx.update(shared_displays).update(cx, |displays, cx| {
         displays.receive(vec![EffectDisplay { of: MeterOf::CueEffect(cue, of), shown }], cx);
@@ -195,7 +195,7 @@ fn the_curve_of_a_drive_is_drawn(cx: &mut TestAppContext) {
     select(&rig.store, &[cue], cx);
     assert_eq!(there(&rig, cx), [true; 2]);
     // Heard, and moved by an effect cue.
-    let dynamics = Dynamics { input: [0.5, 0.4], output: [0.3, 0.2], history: Vec::new() };
+    let dynamics = Dynamics { input: [0.5, 0.4], output: [0.3, 0.2], heard: [0.5, 0.4], history: Vec::new() };
     let shown = Some(Shown::Dynamics(Arc::new(dynamics)));
     cx.update(shared_displays).update(cx, |displays, cx| {
         displays.receive(vec![EffectDisplay { of: MeterOf::CueEffect(cue, of), shown }], cx);

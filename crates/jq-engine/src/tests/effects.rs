@@ -39,6 +39,7 @@ pub(super) fn compressor(threshold_db: f32) -> EffectSettings {
         attack: 0.005,
         release: 0.05,
         gain_db: 6.0,
+        detector: DetectorSettings::WHOLE,
     }
     .into()
 }
@@ -478,6 +479,12 @@ fn no_change_clicks() {
         settings.set(EffectPart::Knee, knee_db);
         settings
     };
+    let hearing = |[low_cut, high_cut]: [f32; 2]| {
+        let mut settings = compressor(-30.0);
+        settings.set(EffectPart::LowCut, low_cut);
+        settings.set(EffectPart::HighCut, high_cut);
+        settings
+    };
     // (The first reflections of a louder room may add up with the sine.)
     let quiet = EffectSettings { wet: 0.1, ..reverb(1.0) };
     let changes: Vec<(&str, Vec<EffectParams>, Vec<EffectParams>)> = vec![
@@ -521,6 +528,11 @@ fn no_change_clicks() {
         ("reverb off", vec![effect(1, reverb(2.0))], vec![off(1, reverb(2.0))]),
         ("compressor", vec![effect(1, compressor(0.0))], vec![effect(1, compressor(-40.0))]),
         ("knee", vec![effect(1, knee(24.0))], vec![effect(1, knee(0.0))]),
+        (
+            "cuts of a detector",
+            vec![effect(1, hearing([20.0, 20_000.0]))],
+            vec![effect(1, hearing([900.0, 9000.0]))],
+        ),
         ("dry beside a compressor", vec![effect(1, compressor(-30.0))], vec![effect(1, beside(-30.0))]),
         ("compressor off", vec![effect(1, compressor(-30.0))], vec![off(1, compressor(-30.0))]),
         ("limiter on", vec![off(1, limiter(-20.0))], vec![effect(1, limiter(-20.0))]),
