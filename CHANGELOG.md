@@ -272,6 +272,8 @@ different in the app, not how the code changed). The Release workflow turns
   group.
 - Moving, adding or removing items of a playlist while it plays no longer gives the item that plays the gain, pan and
   speed of another one.
+- A paused cue whose pan or speed was being moved goes on with that move when it is resumed, also if another cue was
+  loaded or started at a time meanwhile. Before, it stayed part-way.
 
 ## 0.10.0 – 2026-12-22
 

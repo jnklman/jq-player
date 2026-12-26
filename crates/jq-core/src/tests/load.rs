@@ -327,6 +327,28 @@ fn a_start_at_a_time_keeps_what_was_paused_on_the_way_paused() {
     assert!(a.paused && (a.elapsed - 0.5).abs() < 0.02, "{a:?}");
 }
 
+/// The rest of a move a paused cue is to get once it is resumed outlasts another load.
+#[test]
+fn a_cue_held_in_a_move_goes_on_with_it_after_another_load() {
+    for other_load in [false, true] {
+        let first = with_follow(sound("1", "len9000.wav"), FollowWhen::Start);
+        let target = || Targets::Cues(vec![first.id]);
+        let pan = with_follow(pan_cue("2", target(), -1.0, 4.0), FollowWhen::Start);
+        let mut pause = pause_cue("3", target(), PauseAction::Pause);
+        pause.pre_wait = 0.5;
+        let mut rig = Rig::new(vec![first, pan, pause, sound("4", "len9000.wav")]);
+        know_lengths(&mut rig, &["len9000.wav"]);
+        load_at(&mut rig, "1", 1.0, true);
+        if other_load {
+            load_at(&mut rig, "4", 1.0, false);
+        }
+        rig.act(Action::TogglePauseCue(id_of(&rig, "1")));
+        rig.run(4500);
+        let a = active_state(&rig, "1").unwrap();
+        assert!(!a.paused && (a.pan + 1.0).abs() < 0.01, "{other_load}: {a:?}");
+    }
+}
+
 /// The stopwatch cues on the way of a load act once it plays on, as long after its GO as they were before the time
 /// it was loaded at; a start at a time sets them at once.
 #[test]

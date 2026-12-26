@@ -45,6 +45,7 @@ struct Aside {
     last_list_go: Option<(u64, CueId)>,
     repeat_done: u32,
     endless: Option<(u64, Instant)>,
+    pending_moves: Vec<(VoiceId, PendingMove)>,
 }
 
 impl Aside {
@@ -63,6 +64,7 @@ impl Aside {
             last_list_go: r.last_list_go,
             repeat_done: r.repeat_done,
             endless: r.endless.take(),
+            pending_moves: std::mem::take(&mut r.pending_moves),
         }
     }
 
@@ -75,6 +77,7 @@ impl Aside {
         r.faders = self.faders;
         (r.playhead, r.last_list_go, r.repeat_done, r.endless) =
             (self.playhead, self.last_list_go, self.repeat_done, self.endless);
+        r.pending_moves = self.pending_moves;
     }
 
     /// All its times later by `by` (see [`RepeatSkip`]).
