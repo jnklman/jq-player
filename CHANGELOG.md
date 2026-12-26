@@ -266,6 +266,8 @@ different in the app, not how the code changed). The Release workflow turns
   start a cue that was moved into the group meanwhile.
 - A playlist that loses its last items or its repeat while it plays starts the cue that follows it once it is over.
   Before, nothing followed.
+- A chain that stops a cue and starts it again (a stop cue followed at once by a start or go-to cue) plays it from its
+  start. Before, the cue only stopped, with the notice that it was already running.
 
 ## 0.10.0 – 2026-12-22
 

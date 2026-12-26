@@ -1327,6 +1327,13 @@ impl Runner {
         self.only_stopping(&ids) && !self.group_follows.iter().any(|f| ids.contains(&f.group))
     }
 
+    /// Everything of the cue (a group: of its cues) was told to end at once and is only heard for the short blend of
+    /// that.
+    fn is_just_stopped(&self, id: CueId) -> bool {
+        let ids = self.with_descendants(id);
+        self.is_fading_out(id) && self.active.iter().all(|a| !ids.contains(&a.cue) || a.is_cut_off())
+    }
+
     /// Of the cues `ids` only voices are left, all of them on their way to a
     /// stop.
     fn only_stopping(&self, ids: &[CueId]) -> bool {

@@ -427,3 +427,23 @@ fn stopping_a_fade_leaves_a_newer_one_alone() {
     rig.run(400);
     assert!(rig.active().is_empty(), "the fade to a stop goes on");
 }
+
+/// The stop's short blend is no reason to leave the cue out.
+#[test]
+fn a_cue_stopped_and_started_in_one_chain_plays_from_its_start() {
+    let music = sound("A", "len9000.wav");
+    let id = music.id;
+    let hit = || Targets::Cues(vec![id]);
+    let start = control("3", CueKind::StartStop(StartStopCue::new(hit(), StartStopAction::Start)));
+    for last in [start, go_to("3", Some(id), true)] {
+        let stop = with_follow(stop_cue("2", hit()), FollowWhen::Start);
+        let mut rig = Rig::new(vec![music.clone(), stop, last]);
+        rig.act(Action::Go);
+        rig.run(1000);
+        rig.act(Action::Go);
+        rig.run(500);
+        assert_eq!(rig.active(), ["A"]);
+        let position = active_state(&rig, "A").unwrap().elapsed;
+        assert!((position - 0.5).abs() < 0.05, "{position}");
+    }
+}

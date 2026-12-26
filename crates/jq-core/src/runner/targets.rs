@@ -470,7 +470,7 @@ impl Runner {
             if self.endless == Some((go, now)) {
                 return;
             }
-            if !self.is_running_tree(target) {
+            if !self.is_running_tree(target) || self.is_just_stopped(target) {
                 // Like one that starts it by hand: nothing of it, nor of its chain.
                 if let Some(cue) = self.show.cue(target).filter(|cue| cue.disarmed) {
                     self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });

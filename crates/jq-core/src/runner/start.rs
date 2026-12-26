@@ -296,8 +296,8 @@ impl Runner {
     ) -> Option<CueId> {
         // A GO on a cue fading out to a stop breaks the fade off and starts
         // the cue again from the top, whatever its second trigger; so does its
-        // chain on a cue that an oops fades out.
-        if (direct || self.oops_faded.contains(&id)) && self.is_fading_out(id) {
+        // chain on a cue that an oops fades out, or that a cue has just stopped.
+        if (direct || self.oops_faded.contains(&id)) && self.is_fading_out(id) || self.is_just_stopped(id) {
             self.remove_now(&self.with_descendants(id));
         }
         if direct && self.loaded.is_some_and(|(_, cue)| cue == id) && self.resume_paused(id, now) {
