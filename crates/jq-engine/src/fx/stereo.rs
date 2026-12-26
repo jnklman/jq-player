@@ -54,6 +54,13 @@ impl Stereo {
         }
     }
 
+    /// Is there within `frames`, however long it was to take.
+    pub(super) fn hurry(&mut self, frames: u32) {
+        if self.sides.left() > frames as usize {
+            self.sides.aim(self.sides.target(), frames);
+        }
+    }
+
     /// Lets time pass in which it hears nothing.
     pub(super) fn skip(&mut self, frames: usize) {
         self.sides.pass(frames);

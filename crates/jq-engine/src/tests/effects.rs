@@ -1109,3 +1109,24 @@ fn what_is_taken_away_is_reported_until_it_is_nothing() {
     let zeros: Vec<_> = told.iter().filter(|report| report.2 == 0.0).collect();
     assert_eq!(zeros, [&(bus, 8, 0.0)], "once, and none of the voice that is gone: {told:?}");
 }
+
+/// Switched off within a blend and at once faded out in less, the sides are there when the fade is.
+#[test]
+fn a_stereo_that_goes_faster_than_it_began_to_does_not_click() {
+    let (mut ctl, mut mix) = setup_hz(2);
+    let inverted = |on| EffectParams { on, ..effect(1, stereo(1.0, |choices| choices.invert = [true; 2])) };
+    let p = VoiceParams::new(Arc::new(AudioBuffer::from_interleaved_stereo(HZ, vec![0.5; 96_000])));
+    let id = ctl.play(VoiceParams { effects: vec![inverted(true)], ..p }).unwrap();
+    let mut out = vec![0.0; 2000];
+    mix.process(&mut out);
+    ctl.set_effects(EffectTarget::Voice(id), &[inverted(false)]).unwrap();
+    let parts = [EffectPart::On].into_iter().collect();
+    let faster =
+        EffectMove { effect: EffectId(1), parts, time: Duration::from_millis(5), curve: Curve::LINEAR };
+    ctl.fade_effects(EffectTarget::Voice(id), &[inverted(false)], &[faster]).unwrap();
+    let mut out = vec![0.0; 4000];
+    mix.process(&mut out);
+    let step = out.windows(3).map(|sides| (sides[2] - sides[0]).abs()).fold(0.0, f32::max);
+    assert!(step < 0.01, "{step}");
+    assert_eq!(out.last(), Some(&0.5));
+}

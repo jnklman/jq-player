@@ -405,6 +405,12 @@ impl Unit {
             self.course.share.start(f32::from(params.on), frames, curve);
             self.course.on = params.on;
             self.choose(frames.min(self.blend));
+            if let Kind::Stereo(stereo) = &mut self.kind
+                && !params.on
+            {
+                // (Off already, but over a longer time: nothing of it is heard once the share is gone.)
+                stereo.hurry(frames);
+            }
             self.rest_if_silent();
         }
     }
