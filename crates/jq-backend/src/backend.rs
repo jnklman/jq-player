@@ -2,6 +2,7 @@
 //! state to it through an [`EventSink`]. The UI never holds show state of its
 //! own; if it hangs, playback and fades go on.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -122,6 +123,9 @@ pub fn settings_file(config_dir: Option<&Path>) -> PathBuf {
 struct Out<S> {
     sink: S,
     services: Services,
+    /// The state last sent; an unchanged one (a quiet show) is not sent again, so the UI does not render 20 times a
+    /// second for nothing. A reloaded UI gets the state with `Request::View`.
+    sent_state: RefCell<Option<RuntimeState>>,
 }
 
 /// Where a request's answer goes: for one that changes the show the revision of the view that shows the change
@@ -284,7 +288,7 @@ pub fn spawn(
         .name("jq-show".into())
         .spawn(move || {
             let remote = remote(Backend::new(midi_tx.clone()));
-            run(Out { sink, services }, rx, midi_tx, writes, remote)
+            run(Out { sink, services, sent_state: RefCell::default() }, rx, midi_tx, writes, remote)
         })
         .expect("spawn show thread");
     tx
@@ -307,10 +311,6 @@ fn run<S: EventSink>(
         out.sink.notice(n);
     }
     let mut last_state = Instant::now();
-    // The state last sent; an unchanged one (a quiet show) is not sent
-    // again, so the UI does not render 20 times a second for nothing. A
-    // reloaded UI gets the state with `Request::View`.
-    let mut sent_state: Option<RuntimeState> = None;
     // A tick looked at the show but its state was not due yet. The next
     // state must not wait for an idle poll: the last change before the show
     // falls quiet (a fade reaching silence, the cue leaving the list) would
@@ -407,9 +407,8 @@ fn run<S: EventSink>(
                 if !state_pending {
                     last_state = now;
                     let state = runtime_state(s, now);
-                    if sent_state.as_ref() != Some(&state) {
-                        emit_state(&out, s, &state);
-                        sent_state = Some(state);
+                    if out.sent_state.borrow().as_ref() != Some(&state) {
+                        emit_state(&out, s, state);
                     }
                 }
             }
@@ -544,6 +543,7 @@ fn handle<S: EventSink>(
                 let state = runtime_state(s, Instant::now());
                 out.sink.state(&state);
                 out.services.hub.state_anew(&state, s.show());
+                out.sent_state.replace(Some(state));
             }
             // Numbered like the last `show` event: a window takes whichever of the two is newer.
             let _ = reply.send(Ok(show_event(revision(), session)));
@@ -899,7 +899,7 @@ fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> u64 {
 /// its number is an older one.
 fn publish_to<S: EventSink>(out: &Out<S>, session: &Option<Session>, devices: bool) -> u64 {
     if let Some(s) = session {
-        emit_state(out, s, &runtime_state(s, Instant::now()));
+        emit_state(out, s, runtime_state(s, Instant::now()));
         // Opened, created, saved as another or renamed.
         out.services.recent.note(s.path(), &s.show().name);
     }
@@ -914,9 +914,10 @@ fn publish_to<S: EventSink>(out: &Out<S>, session: &Option<Session>, devices: bo
 }
 
 /// The runtime state to the program and to the remote clients.
-fn emit_state<S: EventSink>(out: &Out<S>, session: &Session, state: &RuntimeState) {
-    out.sink.state(state);
-    out.services.hub.state(state, session.show());
+fn emit_state<S: EventSink>(out: &Out<S>, session: &Session, state: RuntimeState) {
+    out.sink.state(&state);
+    out.services.hub.state(&state, session.show());
+    out.sent_state.replace(Some(state));
 }
 
 #[cfg(test)]
@@ -1046,6 +1047,31 @@ mod tests {
         // Right after a state, the interval would hold the next one back; a busy machine may delay one.
         let fastest = (0..6).map(|i| moved_to(cues[1 + i % 2])).min().unwrap();
         assert!(fastest < STATE_INTERVAL / 2, "{fastest:?}");
+        drop(running);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The state last sent is the show's, also where one went out with a view and all was as before by the next tick:
+    /// the program would go on with what is over.
+    #[test]
+    fn the_last_state_sent_is_the_present_one() {
+        let dir = tempdir("last-state");
+        let running = running(&dir);
+        let cues = running.with_waits(2);
+        for round in 0..30 {
+            let edit = || {
+                let wait = Box::new(EditOp::AddWait { index: None, group: None });
+                running.backend.send(Request::Edit(wait, mpsc::channel().0)).unwrap();
+            };
+            // While the first is done the others queue up, so one tick follows them all.
+            edit();
+            running.backend.send(Request::Action(Action::SetPlayhead(cues[1]))).unwrap();
+            edit();
+            running.backend.send(Request::Action(Action::SetPlayhead(cues[0]))).unwrap();
+            std::thread::sleep(STATE_INTERVAL * 2);
+            let last = running.states.try_iter().last();
+            assert!(last.is_none_or(|state| state.run.playhead == Some(cues[0])), "round {round}");
+        }
         drop(running);
         let _ = std::fs::remove_dir_all(dir);
     }

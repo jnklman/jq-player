@@ -309,6 +309,8 @@ different in the app, not how the code changed). The Release workflow turns
   in their cues was reported as lying behind the end of the file.
 - On Linux with PipeWire, connecting, losing or changing the preview device no longer makes the main output drop out for
   a moment.
+- The playhead, GO and the running cues no longer rarely show what was a moment ago until something else changes,
+  after an edit at the same moment as an action (by OSC or MIDI, for example).
 
 ## 0.10.0 – 2026-12-22
 
