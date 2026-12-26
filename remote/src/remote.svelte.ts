@@ -158,24 +158,24 @@ function statusChanged(status: SocketStatus) {
   };
   // Let in just now, or to operate: the show then has the soundboard's buttons.
   const more = was?.role === 'pending' || status.role === 'control';
-  if (was && was.role !== status.role && status.role !== 'pending' && more && status.connected) void showUp(false);
+  if (was && was.role !== status.role && status.role !== 'pending' && more && status.connected) void showUp();
 }
 
 async function hello(restarted: boolean) {
+  // A restarted host counts its views from the start again; also for a device it has yet to let in.
+  if (restarted) resetRevision();
   if (ui.remote?.role === 'pending') return;
-  await showUp(restarted);
+  await showUp();
 }
 
 /** Gets the show once the device may see it: the store's first start, or the current view after a new connection
  * (events may have been missed meanwhile). */
-async function showUp(restarted: boolean) {
+async function showUp() {
   if (!started) {
     started = true;
     await initLanguage();
     await init();
     return;
   }
-  // A restarted host counts its views from the start again.
-  if (restarted) resetRevision();
   await reloadShow();
 }

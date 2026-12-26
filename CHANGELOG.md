@@ -329,6 +329,8 @@ different in the app, not how the code changed). The Release workflow turns
   behind previews whose files do not answer.
 - Web remote with a keyboard: holding Space or Enter after GO was clicked gives one GO, no longer a second one as Space
   is let go of or one after the other for as long as Enter is held.
+- Web remote: a device that had to ask to join again after the program was restarted no longer goes on showing the cue list
+  from before.
 
 ## 0.10.0 – 2026-12-22
 
