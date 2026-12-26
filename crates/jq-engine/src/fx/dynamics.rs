@@ -101,6 +101,11 @@ impl Compressor {
         }
     }
 
+    /// It still takes something away.
+    pub(super) fn is_down(&self) -> bool {
+        self.lowering.down > 0.0
+    }
+
     /// Takes nothing away any more.
     pub(super) fn rest(&mut self) {
         self.lowering.down = 0.0;
@@ -156,6 +161,11 @@ impl Limiter {
 
     pub(super) fn clear(&mut self) {
         self.down = 0.0;
+    }
+
+    /// It still takes something away.
+    pub(super) fn is_down(&self) -> bool {
+        self.down > 0.0
     }
 
     /// The most the last run took away, in dB.

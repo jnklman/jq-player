@@ -215,9 +215,19 @@ impl Chain {
         self.rings > 0
     }
 
+    /// Forgets all it has heard, while nothing sounds for `frames`; what is taken away is let go over its release.
+    pub(crate) fn recover(&mut self, frames: usize) {
+        self.units.iter_mut().for_each(|unit| unit.recover(frames, &mut self.dry));
+        self.forget();
+    }
+
     /// Forgets all it has heard.
     pub(crate) fn clear(&mut self) {
         self.units.iter_mut().for_each(|unit| unit.clear());
+        self.forget();
+    }
+
+    fn forget(&mut self) {
         (self.rings, self.hush) = (0, None);
         self.longest.restart(0);
         self.bed_level.close();

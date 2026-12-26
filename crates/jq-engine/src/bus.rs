@@ -317,7 +317,7 @@ impl Strip {
         }
         let (Some(chain), Some(buffer)) = (&mut self.chain, self.buffer.get_mut(..frames)) else { return };
         if !self.fed {
-            chain.clear();
+            chain.recover(frames);
             chain.skip(frames, keys);
             return;
         }

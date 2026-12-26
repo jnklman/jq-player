@@ -1126,6 +1126,35 @@ fn what_is_taken_away_is_reported_until_it_is_nothing() {
     assert_eq!(zeros, [&(bus, 8, 0.0)], "once, and none of the voice that is gone: {told:?}");
 }
 
+/// What a compressor or limiter of a bus takes away is let go over its release also while nothing plays, not at once.
+#[test]
+fn a_bus_lets_go_over_its_release_in_silence() {
+    let play = |ctl: &mut Controller, frames, value| {
+        let mut p = sent(value, Sends::to(0, 1.0));
+        p.end = Some(frames);
+        ctl.play(p).unwrap();
+    };
+    // How loud a quiet sound is `after` as many frames of silence behind a loud one.
+    let quiet = |settings, after: Option<usize>| {
+        let (mut ctl, mut mix) = metered(8);
+        ctl.set_matrix(pairs(1));
+        ctl.set_effects(EffectTarget::Bus(0), &[effect(1, settings)]).unwrap();
+        if let Some(after) = after {
+            play(&mut ctl, 100, 1.0);
+            left(&mut mix, 100);
+            left(&mut mix, after);
+        }
+        play(&mut ctl, 1, 0.01);
+        left(&mut mix, 1)[0]
+    };
+    for settings in [limiter(-12.0), compressor(-30.0)] {
+        let rested = quiet(settings, None);
+        let (soon, later) = (quiet(settings, Some(10)), quiet(settings, Some(40)));
+        assert!(soon < later && later < rested * 0.95, "{soon} {later} {rested}");
+        assert_eq!(quiet(settings, Some(5000)), rested, "all is let go of");
+    }
+}
+
 /// Switched off within a blend and at once faded out in less, the sides are there when the fade is.
 #[test]
 fn a_stereo_that_goes_faster_than_it_began_to_does_not_click() {

@@ -698,7 +698,8 @@ fn what_a_limiter_takes_away_is_metered_until_it_is_gone() {
     let now = reductions(&mut rig);
     assert!(now.iter().any(|(of, _)| *of == cue), "{now:?}");
     rig.act(Action::StopAll);
-    rig.run(300);
+    // (That of the bus lets go over its release.)
+    rig.run(3000);
     let now = reductions(&mut rig);
     assert_eq!(now.iter().rfind(|(of, _)| *of == cue), Some(&(cue, 0)));
     assert_eq!(now.iter().rfind(|(of, _)| *of == bus), Some(&(bus, 0)));

@@ -537,6 +537,24 @@ impl Unit {
         }
     }
 
+    /// As [`Unit::clear`] while nothing sounds for `frames`, but a compressor or limiter lets go over its release.
+    /// `room` is for `frames`.
+    pub(super) fn recover(&mut self, frames: usize, room: &mut [Frame]) {
+        let is_down = match &self.kind {
+            Kind::Compressor(compressor) => !compressor.is_keyed() && compressor.is_down(),
+            Kind::Limiter(limiter) => limiter.is_down(),
+            _ => false,
+        };
+        if !is_down || !self.is_heard() {
+            self.clear();
+            return;
+        }
+        let silence = &mut room[..frames];
+        silence.fill([0.0; 2]);
+        self.kind.run(silence, &[], KeyAt::NONE);
+        self.reduction.take([self.kind.reduction()].iter());
+    }
+
     /// Lowers what it still holds of what it has heard to `level` of that; what comes next is heard as ever.
     pub(super) fn lower(&mut self, level: f32) {
         if !self.clean {
