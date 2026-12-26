@@ -314,6 +314,27 @@ fn deleting_a_running_group_starts_nothing() {
     assert!(rig.active().is_empty());
 }
 
+/// Deleted, or moved out to the end of the list.
+#[test]
+fn taking_the_only_running_cue_out_of_a_group_starts_nothing() {
+    for moved in [false, true] {
+        let inside = vec![sound("a", "len3000.wav"), sound("b", "len100.wav")];
+        let group = with_follow(group_of("1", GroupMode::All, inside), FollowWhen::End);
+        let mut rig = Rig::new(vec![group, sound("2", "len9000.wav")]);
+        rig.act(Action::Go);
+        rig.run(300);
+        let mut show = rig.runner.show().clone();
+        let CueKind::Group(group) = &mut show.cues[0].kind else { panic!("not a group") };
+        let taken = group.cues.remove(0);
+        if moved {
+            show.cues.push(taken);
+        }
+        rig.runner.set_show(show);
+        rig.run(100);
+        assert_eq!(rig.runner.state(rig.now()).active.len(), 1, "only the cue that was running");
+    }
+}
+
 #[test]
 fn stopping_the_only_running_cue_of_a_group_starts_no_next_cue() {
     type Stop = fn(CueId) -> Action;

@@ -268,6 +268,8 @@ different in the app, not how the code changed). The Release workflow turns
   Before, nothing followed.
 - A chain that stops a cue and starts it again (a stop cue followed at once by a start or go-to cue) plays it from its
   start. Before, the cue only stopped, with the notice that it was already running.
+- Deleting the only running cue of a group, or moving it out of the group, no longer starts the cue that follows the
+  group.
 
 ## 0.10.0 – 2026-12-22
 

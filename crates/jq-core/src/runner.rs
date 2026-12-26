@@ -337,12 +337,20 @@ impl Runner {
         let current = self.playhead_cue();
         let ducked = self.ducking_cues();
         self.faders.follow_edit(&self.show, &show);
+        let going: Vec<CueId> = (self.group_follows.iter().map(|f| f.group))
+            .filter(|group| self.is_running_inside(*group))
+            .collect();
         self.show = show;
+        // A running group deleted or dissolved, or its last cue that runs deleted or moved out of it: what is left of
+        // it would count as over at once, and the edit would start its next cue.
+        let mut follows = std::mem::take(&mut self.group_follows);
+        follows.retain(|f| {
+            self.show.cue(f.group).is_some_and(Cue::is_group)
+                && (self.is_running_inside(f.group) || !going.contains(&f.group))
+        });
+        self.group_follows = follows;
         let show = &self.show;
         self.stopwatches.retain(|id, _| show.stopwatch(id).is_some());
-        // A running group deleted or dissolved: what is left of it would count
-        // as over at once, and the edit would start its next cue.
-        self.group_follows.retain(|f| show.cue(f.group).is_some_and(|c| c.is_group()));
         self.playhead = current
             .and_then(|id| self.show.index_of(id))
             .or(self.playhead)
