@@ -19,6 +19,7 @@ use super::reverb::Reverb;
 use super::settings::{
     DRY, EffectId, EffectKind, EffectParams, EffectPart, EffectParts, Key, NewEffect, VALUES, Values, WET,
 };
+use super::stereo::Stereo;
 use super::tap::{Acted, Tap};
 
 /// Frames for which the values of an effect are worked out at a time while they move; in between they go straight. They
@@ -38,6 +39,7 @@ enum Kind {
     Limiter(Limiter),
     Gate(Gate),
     Lofi(Lofi),
+    Stereo(Stereo),
 }
 
 impl Kind {
@@ -50,6 +52,7 @@ impl Kind {
             EffectKind::Limiter { .. } => Self::Limiter(Limiter::new(rate)),
             EffectKind::Gate { .. } => Self::Gate(Gate::new(rate)),
             EffectKind::Lofi { .. } => Self::Lofi(Lofi::new(rate, id.0, blend)),
+            EffectKind::Stereo { .. } => Self::Stereo(Stereo::new()),
         }
     }
 
@@ -63,6 +66,7 @@ impl Kind {
             Self::Limiter(limiter) => limiter.run(frames),
             Self::Gate(gate) => gate.run(frames, keys),
             Self::Lofi(lofi) => lofi.run(frames, bed),
+            Self::Stereo(stereo) => stereo.run(frames, true, || 1.0),
         }
     }
 
@@ -75,6 +79,7 @@ impl Kind {
             Self::Limiter(limiter) => limiter.clear(),
             Self::Gate(gate) => gate.clear(),
             Self::Lofi(lofi) => lofi.clear(),
+            Self::Stereo(_) => {}
         }
     }
 
@@ -104,7 +109,7 @@ impl Kind {
             Self::Delay(delay) => delay.lower(level),
             Self::Reverb(reverb) => reverb.lower(level),
             Self::Lofi(lofi) => lofi.lower(level),
-            Self::Compressor(_) | Self::Limiter(_) | Self::Gate(_) => {}
+            Self::Compressor(_) | Self::Limiter(_) | Self::Gate(_) | Self::Stereo(_) => {}
         }
     }
 
@@ -113,7 +118,12 @@ impl Kind {
         match self {
             Self::Delay(delay) => delay.begin(frames),
             Self::Reverb(reverb) => reverb.begin(frames),
-            Self::Eq(_) | Self::Compressor(_) | Self::Limiter(_) | Self::Gate(_) | Self::Lofi(_) => {}
+            Self::Eq(_)
+            | Self::Compressor(_)
+            | Self::Limiter(_)
+            | Self::Gate(_)
+            | Self::Lofi(_)
+            | Self::Stereo(_) => {}
         }
     }
 
@@ -141,7 +151,7 @@ impl Kind {
             Self::Compressor(compressor) => compressor.reduction(),
             Self::Limiter(limiter) => limiter.reduction(),
             Self::Gate(gate) => gate.reduction(),
-            Self::Eq(_) | Self::Delay(_) | Self::Reverb(_) | Self::Lofi(_) => 0.0,
+            Self::Eq(_) | Self::Delay(_) | Self::Reverb(_) | Self::Lofi(_) | Self::Stereo(_) => 0.0,
         }
     }
 
@@ -161,6 +171,8 @@ struct Course {
     values: [Ramp; VALUES],
     /// How much of it is heard in place of the signal without it: whether it is on.
     share: Ramp,
+    /// It is on or on its way there, or was as it was ended on it: what could not go halfway goes by this.
+    on: bool,
     /// What stands on its way (a paused effect cue) until it is let go or set anew.
     held: EffectParts,
     /// What was ended where it was, and is still to be told (see [`crate::Event::EffectFrozen`]).
@@ -172,6 +184,7 @@ impl Course {
         Self {
             values: params.settings.values().map(Ramp::constant),
             share: Ramp::constant(f32::from(params.on)),
+            on: params.on,
             held: EffectParts::NONE,
             frozen: EffectParts::NONE,
         }
@@ -297,6 +310,15 @@ impl Unit {
             Kind::Limiter(limiter) => limiter.aim(values, frames),
             Kind::Gate(gate) => gate.aim(values, self.params.settings.key(), frames),
             Kind::Lofi(lofi) => lofi.aim(values, frames),
+            Kind::Stereo(stereo) => stereo.aim(values, frames),
+        }
+        self.choose(frames);
+    }
+
+    /// What it does with the sides, as long as it is on.
+    fn choose(&mut self, frames: u32) {
+        if let Kind::Stereo(stereo) = &mut self.kind {
+            stereo.choose(self.params.settings.stereo_choices().filter(|_| self.course.on), frames);
         }
     }
 
@@ -376,6 +398,8 @@ impl Unit {
                 self.set_in(frames.min(self.blend));
             }
             self.course.share.start(f32::from(params.on), frames, curve);
+            self.course.on = params.on;
+            self.choose(frames.min(self.blend));
             self.rest_if_silent();
         }
     }
@@ -432,6 +456,9 @@ impl Unit {
             return;
         };
         *self.course.ramp(index) = ramp;
+        if part == EffectPart::On {
+            self.course.on = ramp.target() > 0.0;
+        }
         self.course.held = self.course.held.without(one);
         self.course.frozen = self.course.frozen.without(one);
         if index == DRY || index == WET {
@@ -561,6 +588,9 @@ impl Unit {
     /// Lets its values and share go on for `frames` in which it hears nothing.
     fn pass(&mut self, frames: usize) {
         self.course.skip_share(frames);
+        if let Kind::Stereo(stereo) = &mut self.kind {
+            stereo.skip(frames);
+        }
         if self.moving {
             self.course.skip_values(frames);
             self.turn(0);
@@ -594,7 +624,10 @@ impl Unit {
         }
         self.clean = false;
         let (still, stands) = (self.presence.is_done(), self.course.share_stands());
-        let whole = still && stands && self.presence.value() * self.course.share.value() == 1.0;
+        // It works its share into what it does.
+        let shares = matches!(self.kind, Kind::Stereo(_));
+        let all = stands && self.course.share.value() == 1.0;
+        let whole = still && self.presence.value() == 1.0 && (shares || all);
         // Its echoes and the signal make room for each other.
         let fills = self.kind.echoes() && !(whole && self.levels_rest() && self.fill.is_over());
         // Only what the effect makes of it, now and to the end.
@@ -611,7 +644,13 @@ impl Unit {
             }
             let rest = &mut frames[from..];
             let length = if self.step_left > 0 { self.step_left.min(rest.len()) } else { rest.len() };
-            self.kind.run(&mut rest[..length], &bed[from..], keys.from(waited + from));
+            if let Kind::Stereo(stereo) = &mut self.kind {
+                let share = &mut self.course.share;
+                let stood = share.value();
+                stereo.run(&mut rest[..length], all, || if stands { stood } else { share.tick() });
+            } else {
+                self.kind.run(&mut rest[..length], &bed[from..], keys.from(waited + from));
+            }
             if fills {
                 let stood = self.course.share.value();
                 for (frame, own) in rest[..length].iter_mut().zip(&dry[from..]) {
@@ -647,9 +686,18 @@ impl Unit {
         } else if !whole {
             let stood = self.course.share.value();
             for (frame, dry) in frames.iter_mut().zip(dry) {
-                let share = self.presence.tick() * if stands { stood } else { self.course.share.tick() };
+                let own = if shares {
+                    1.0
+                } else if stands {
+                    stood
+                } else {
+                    self.course.share.tick()
+                };
+                let share = self.presence.tick() * own;
                 *frame = [dry[0] + (frame[0] - dry[0]) * share, dry[1] + (frame[1] - dry[1]) * share];
             }
+            self.rest_if_silent();
+        } else if shares {
             self.rest_if_silent();
         }
         Acted { reduction_db: reduction, heard: self.kind.take_heard() }
@@ -674,7 +722,7 @@ impl Unit {
             Kind::Delay(delay) => delay.memory(),
             Kind::Reverb(reverb) => reverb.memory(),
             Kind::Lofi(lofi) => lofi.memory(),
-            Kind::Compressor(_) | Kind::Limiter(_) | Kind::Gate(_) => 0,
+            Kind::Compressor(_) | Kind::Limiter(_) | Kind::Gate(_) | Kind::Stereo(_) => 0,
         }
     }
 

@@ -11,6 +11,7 @@ mod gate;
 mod grit;
 mod lofi;
 mod room;
+mod stereo;
 
 const HZ: u32 = 48_000;
 
@@ -369,6 +370,10 @@ fn nothing_grows_without_end_at_the_limits() {
         }));
         all.extend(wild.map(|x| lofi([x; 3], x, x).kind.mixed(x, x)));
         all.extend(wild.map(|x| EffectKind::Limiter { ceiling_db: x, release: x }.mixed(x, x)));
+        all.extend(wild.map(|x| {
+            let choices = StereoChoices { source: StereoSource::Right, swap: true, invert: [true, false] };
+            EffectKind::Stereo { width: x, choices }.mixed(x, x)
+        }));
         for settings in all {
             let heard = through(&mut chain(rate, &[settings]), noise(rate as usize / 4));
             let peak = loudest(&heard);
@@ -634,6 +639,7 @@ fn each_part_stands_for_one_value() {
         ),
         (lofi([0.4, 0.3, 0.5], 8.0, 8000.0).kind.mixed(0.3, 0.8), 7),
         (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 2),
+        (EffectKind::Stereo { width: 0.5, choices: StereoChoices::default() }.into(), 1),
     ];
     for (settings, count) in kinds {
         let mut every = EffectParts::ALL;

@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use jq_engine::{
     AudioBuffer, Band, BandShape, Controller, Curve, DetectorSettings, DuckSettings, EffectId, EffectKind,
     EffectParams, EffectSettings, EffectTarget, EngineConfig, FULL_BIT_DEPTH, FULL_SAMPLE_RATE, Key,
-    MAX_DUCKS, Matrix, Mixer, Sends, VoiceId, VoiceOut, VoiceParams, engine, reverb_cost,
+    MAX_DUCKS, Matrix, Mixer, Sends, StereoChoices, StereoSource, VoiceId, VoiceOut, VoiceParams, engine,
+    reverb_cost,
 };
 
 const VOICES: usize = 64;
@@ -73,6 +74,13 @@ const KEYED_GATE: EffectSettings = EffectKind::Gate {
 .mixed(0.0, 1.0);
 const LOFI: EffectSettings = lofi(FULL_BIT_DEPTH, FULL_SAMPLE_RATE);
 const LIMITER: EffectSettings = EffectKind::Limiter { ceiling_db: -6.0, release: 0.1 }.mixed(0.0, 1.0);
+
+/// All it can do, inverted, swapped and wider.
+const STEREO: EffectSettings = EffectKind::Stereo {
+    width: 1.5,
+    choices: StereoChoices { source: StereoSource::Both, swap: true, invert: [true, false] },
+}
+.mixed(0.0, 1.0);
 
 const fn lofi(bit_depth: f32, sample_rate: f32) -> EffectSettings {
     EffectKind::Lofi { drive: 0.5, bit_depth, sample_rate, noise: 0.3, crackle: 0.5 }.mixed(0.0, 1.0)
@@ -188,6 +196,7 @@ fn main() {
         ("... with a compressor keyed by a bus", &[KEYED][..], 0),
         ("... with a gate", &[GATE][..], 0),
         ("... with a gate keyed by a bus", &[KEYED_GATE][..], 0),
+        ("... with a stereo", &[STEREO][..], 0),
         ("... with a Lo-Fi", &[LOFI][..], 0),
         ("... with a Lo-Fi of 8 bits", &[lofi(8.0, FULL_SAMPLE_RATE)][..], 0),
         ("... with a Lo-Fi of 8 kHz and 8 bits", &[lofi(8.0, 8000.0)][..], 0),

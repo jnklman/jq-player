@@ -69,6 +69,13 @@ pub(super) fn gate(threshold_db: f32, range_db: f32, key: Key) -> EffectSettings
     EffectKind::Gate { threshold_db, range_db, attack, hold, release, detector }.into()
 }
 
+/// Of the width `width`, with what `choose` changes of the sides.
+pub(super) fn stereo(width: f32, choose: impl FnOnce(&mut StereoChoices)) -> EffectSettings {
+    let mut choices = StereoChoices::default();
+    choose(&mut choices);
+    EffectKind::Stereo { width, choices }.into()
+}
+
 /// Effects that are there but change nothing.
 fn idle() -> Vec<EffectParams> {
     vec![
@@ -76,6 +83,7 @@ fn idle() -> Vec<EffectParams> {
         effect(3, lofi([0.0; 3])),
         effect(4, gate(-6.0, 0.0, Key::Own)),
         effect(5, gate(-6.0, -80.0, Key::Nothing)),
+        effect(6, stereo(1.0, |_| {})),
         EffectParams { on: false, ..effect(2, reverb(2.0)) },
     ]
 }
@@ -597,6 +605,22 @@ fn no_change_clicks() {
             vec![off(1, grit([0.5, 0.0, 0.0], 9.0, 20_000.0))],
             vec![effect(1, grit([0.5, 0.0, 0.0], 9.0, 20_000.0))],
         ),
+        ("width", vec![effect(1, stereo(2.0, |_| {}))], vec![effect(1, stereo(0.0, |_| {}))]),
+        (
+            "swap",
+            vec![effect(1, stereo(1.0, |_| {}))],
+            vec![effect(1, stereo(2.0, |choices| choices.swap = true))],
+        ),
+        (
+            "polarity",
+            vec![effect(1, stereo(1.0, |_| {}))],
+            vec![effect(1, stereo(1.0, |choices| choices.invert = [true, false]))],
+        ),
+        (
+            "polarity on",
+            vec![off(1, stereo(1.0, |choices| choices.invert = [true; 2]))],
+            vec![effect(1, stereo(1.0, |choices| choices.invert = [true; 2]))],
+        ),
         ("added", vec![], vec![effect(1, bell(300.0, 12.0)), effect(2, reverb(2.0))]),
         ("taken out", vec![effect(1, bell(300.0, 12.0)), effect(2, delay(0.1, true, (1.0, 1.0)))], vec![]),
         (
@@ -894,7 +918,10 @@ fn the_length_of_a_callback_is_not_heard() {
         ctl.set_matrix(pairs(1));
         let old = effect(4, grit([0.4, 0.95, 1.0], 16.0, 7000.0));
         let by_itself = keyed(-20.0, Key::Bus(0));
-        let bus = |time| [effect(1, echo(time)), effect(2, by_itself), effect(3, limiter(-3.0)), old];
+        let wide =
+            |time: f32| effect(5, stereo(time * 40.0, |choices| choices.invert = [time > 0.03, false]));
+        let bus =
+            |time| [effect(1, echo(time)), effect(2, by_itself), effect(3, limiter(-3.0)), old, wide(time)];
         ctl.set_effects(EffectTarget::Bus(0), &bus(0.03)).unwrap();
         let mut p = VoiceParams::new(sine_buffer(440.0, 0.3));
         p.out = VoiceOut::Busses(Sends::to(0, 1.0));
@@ -948,13 +975,14 @@ fn effects_never_allocate_on_the_audio_thread() {
     ctl.set_matrix(pairs(1));
     let mut dice = Dice(5);
     let any = |dice: &mut Dice| -> Vec<EffectParams> {
-        let settings = |dice: &mut Dice| match dice.roll(7) {
+        let settings = |dice: &mut Dice| match dice.roll(8) {
             0 => bell(20.0 + dice.roll(9000) as f32, 6.0),
             1 => echo(0.01 + dice.roll(900) as f32 / 1000.0),
             2 => reverb(0.3),
             3 => keyed(-20.0, [Key::Own, Key::Bus(0), Key::Bus(1), Key::Nothing][dice.roll(4) as usize]),
             4 => grit([0.5, 0.9, 1.0], 3.0 + dice.roll(14) as f32, 1000.0 * (1 + dice.roll(40)) as f32),
             5 => gate(-20.0, -80.0, [Key::Own, Key::Bus(0), Key::Nothing][dice.roll(3) as usize]),
+            6 => stereo(dice.roll(3) as f32, |choices| choices.invert = [dice.roll(2) > 0, false]),
             _ => limiter(-6.0),
         };
         (0..dice.roll(10))

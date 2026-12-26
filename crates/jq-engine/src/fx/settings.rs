@@ -26,7 +26,8 @@ pub struct EffectParams {
 
 /// What an effect does ([`EffectKind`]) and how much of it is heard. Values out of range are brought into it.
 ///
-/// A limiter has no levels: what is set there counts for nothing, as beside the signal itself its ceiling would not hold.
+/// A limiter and a stereo have no levels: what is set there counts for nothing. Beside the signal itself the ceiling of the
+/// one would not hold, and what the other inverts would cancel it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectSettings {
     pub kind: EffectKind,
@@ -107,6 +108,34 @@ pub enum EffectKind {
         ceiling_db: f32,
         release: f32,
     },
+    /// The sides changed as `choices` say, then their difference to `width`, 0 (mono) … 2, where 1 changes nothing and
+    /// the middle always stays as loud.
+    Stereo {
+        width: f32,
+        choices: StereoChoices,
+    },
+}
+
+/// What an [`EffectKind::Stereo`] does with the sides, in the order of the fields. By default nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StereoChoices {
+    pub source: StereoSource,
+    /// Left is heard on the right and the other way round.
+    pub swap: bool,
+    /// The left and the right that come out are inverted in polarity.
+    pub invert: [bool; 2],
+}
+
+/// Which sides are heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StereoSource {
+    /// Each where it is.
+    #[default]
+    Both,
+    /// Only the left one, on both sides.
+    Left,
+    /// Only the right one, on both sides.
+    Right,
 }
 
 /// So many bits, and samples per second, of a Lo-Fi are all there are: the signal stays as it is.
@@ -149,6 +178,8 @@ pub enum Key {
 /// Where in [`Values`] the cuts of a detector are.
 const LOW_CUT: usize = 4;
 const HIGH_CUT: usize = 5;
+/// Where in [`Values`] the width of a stereo is.
+pub(super) const WIDTH: usize = 0;
 /// Where in [`Values`] the hold of a gate is.
 pub(super) const HOLD: usize = 6;
 
@@ -186,7 +217,7 @@ pub enum BandShape {
 /// Numbers of the kind with the most of them: three for each band, and the levels without and with the effect.
 pub(crate) const VALUES: usize = WET + 1;
 
-/// Where in [`Values`] the levels are; of a limiter always 0 and 1.
+/// Where in [`Values`] the levels are; of a kind without any always 0 and 1.
 pub(crate) const DRY: usize = MAX_BANDS * 3;
 pub(crate) const WET: usize = DRY + 1;
 
@@ -224,6 +255,7 @@ pub enum EffectPart {
     SampleRate,
     Noise,
     Crackle,
+    Width,
     Dry,
     Wet,
 }
@@ -241,6 +273,7 @@ impl EffectPart {
             Self::BandGain(band) => band * 3 + 1,
             Self::BandQ(band) => band * 3 + 2,
             Self::Time | Self::Decay | Self::Threshold | Self::Ceiling | Self::Drive => 0,
+            Self::Width => WIDTH,
             Self::Feedback | Self::PreDelay | Self::Ratio | Self::Noise | Self::Range => 1,
             Self::Attack | Self::Size | Self::Crackle => 2,
             Self::Release | Self::Damping | Self::BitDepth => 3,
@@ -392,7 +425,7 @@ impl EffectKind {
 impl EffectSettings {
     /// Whether [`EffectSettings::dry`] and [`EffectSettings::wet`] count.
     fn has_levels(&self) -> bool {
-        !matches!(self.kind, EffectKind::Limiter { .. })
+        !matches!(self.kind, EffectKind::Limiter { .. } | EffectKind::Stereo { .. })
     }
 
     pub(crate) fn values(&self) -> Values {
@@ -457,6 +490,10 @@ impl EffectSettings {
             EffectKind::Limiter { ceiling_db, release } => {
                 put(&[sane(ceiling_db, -24.0, 0.0), 0.0, 0.0, sane(release, 0.005, 5.0)]);
             }
+            EffectKind::Stereo { width, .. } => {
+                // (What is no number is no reason to be mono.)
+                values[WIDTH] = if width.is_nan() { 1.0 } else { sane(width, 0.0, 2.0) };
+            }
         }
         values
     }
@@ -486,6 +523,7 @@ impl EffectSettings {
             }
             EffectKind::Lofi { .. } => &[P::Drive, P::BitDepth, P::SampleRate, P::Noise, P::Crackle],
             EffectKind::Limiter { .. } => &[P::Ceiling, P::Release],
+            EffectKind::Stereo { .. } => &[P::Width],
         };
         parts.iter().copied().find(|part| part.index() == index)
     }
@@ -494,7 +532,7 @@ impl EffectSettings {
     pub(crate) fn set(&mut self, part: EffectPart, to: f32) {
         use EffectPart as P;
         let number = match (&mut self.kind, part) {
-            (EffectKind::Limiter { .. }, P::Dry | P::Wet) => return,
+            (EffectKind::Limiter { .. } | EffectKind::Stereo { .. }, P::Dry | P::Wet) => return,
             (_, P::Dry) => &mut self.dry,
             (_, P::Wet) => &mut self.wet,
             (EffectKind::Eq(bands), P::BandFreq(band) | P::BandGain(band) | P::BandQ(band)) => {
@@ -543,6 +581,7 @@ impl EffectSettings {
             (EffectKind::Lofi { noise, .. }, P::Noise) => noise,
             (EffectKind::Lofi { crackle, .. }, P::Crackle) => crackle,
             (EffectKind::Limiter { ceiling_db, .. }, P::Ceiling) => ceiling_db,
+            (EffectKind::Stereo { width, .. }, P::Width) => width,
             _ => return,
         };
         *number = to;
@@ -556,9 +595,17 @@ impl EffectSettings {
         }
     }
 
-    /// Whether what is no number of it (shapes of bands, where it listens) is the same as in `other`.
+    /// What it does with the sides, if it is of the kind for that.
+    pub(crate) fn stereo_choices(&self) -> Option<StereoChoices> {
+        if let EffectKind::Stereo { choices, .. } = self.kind { Some(choices) } else { None }
+    }
+
+    /// Whether what is no number of it (shapes of bands, where it listens, what is done with the sides) is the same as in
+    /// `other`.
     pub(crate) fn same_choices(&self, other: &Self) -> bool {
-        self.key() == other.key() && self.shapes() == other.shapes()
+        self.key() == other.key()
+            && self.shapes() == other.shapes()
+            && self.stereo_choices() == other.stereo_choices()
     }
 
     /// The bands' shapes; all `None` for another kind.

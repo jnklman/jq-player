@@ -19,6 +19,7 @@ mod lofi;
 mod longest;
 mod reverb;
 mod settings;
+mod stereo;
 mod tap;
 mod unit;
 
@@ -33,7 +34,7 @@ pub use longest::LONGEST_TAIL;
 pub use settings::{
     Band, BandShape, DetectorSettings, EffectId, EffectKind, EffectParams, EffectPart, EffectParts,
     EffectSettings, FULL_BIT_DEPTH, FULL_SAMPLE_RATE, GATE_HYSTERESIS_DB, GATE_SILENCE_DB, Key, MAX_BANDS,
-    MAX_EFFECTS, MAX_ORDER,
+    MAX_EFFECTS, MAX_ORDER, StereoChoices, StereoSource,
 };
 pub(crate) use settings::{EffectChange, HIGHEST_HZ, LOWEST_HZ, NewEffect};
 pub use tap::{ClosedTap, TapFrame, TapHandle, TapReader};

@@ -75,6 +75,11 @@ impl<const N: usize> Glides<N> {
         }
     }
 
+    /// Where they go, or are.
+    pub(super) fn target(&self) -> [f32; N] {
+        self.to
+    }
+
     /// Frames until they are there.
     pub(super) fn left(&self) -> usize {
         self.left as usize

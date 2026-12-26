@@ -1,7 +1,7 @@
 //! No effect leaves a gap or a dip in what plays when it is blended in or out, or its levels are crossed, whether at a
 //! switch or slowly by an effect cue.
 
-use super::effects::{Dice, bell, compressor, effect, gate, grit, lofi, room};
+use super::effects::{Dice, bell, compressor, effect, gate, grit, lofi, room, stereo};
 use super::*;
 
 /// Noise that is the same on both sides, as loud all along.
@@ -84,6 +84,8 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
         (vec![effect(6, slow)], true),
         (vec![effect(6, gate(0.0, -80.0, Key::Nothing))], true),
         (vec![eq, effect(6, slow), hall((1.0, 0.3))], false),
+        (vec![effect(7, stereo(0.0, |choices| choices.swap = true))], true),
+        (vec![effect(7, stereo(2.0, |choices| choices.source = StereoSource::Right))], true),
     ];
     let check = |name: &str, most: f32, heard: Vec<f32>| {
         let dip = dip(&heard);
@@ -136,6 +138,26 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
                 2.0,
                 heard(false, &of(from), &of(to), &grit),
             );
+        }
+    }
+}
+
+/// A side that is inverted passes through silence, as it and its inverse cancel. That is the one dip there is: always as
+/// short as the blend of a switch, however slowly an effect cue brings it in or takes it away.
+#[test]
+fn an_inverted_side_is_missing_only_for_a_moment() {
+    let after = [effect(1, stereo(1.0, |choices| choices.invert = [true, false]))];
+    let before = [off(&after[0])];
+    let on = |ms| moves(&after, &[EffectPart::On], ms);
+    for (name, from, to) in [("in", &before, &after), ("out", &after, &before), ("added", &before, &after)] {
+        let from = if name == "added" { &[][..] } else { from };
+        for ways in [vec![], on(20), on(400), on(3000)] {
+            let heard = heard(true, from, to, &ways);
+            let level = rms(&heard[..HZ as usize]);
+            // (One and a half milliseconds, in which noise is not by chance so quiet.)
+            let quiet = heard.windows(72).filter(|part| rms(part) < 0.1 * level).count();
+            assert!(quiet < 96, "{name}, {ways:?}: {quiet} frames below -20 dB");
+            assert!(dip(&heard) > -3.5, "{name}, {ways:?}: {}", dip(&heard));
         }
     }
 }
