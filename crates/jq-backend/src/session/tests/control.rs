@@ -3,6 +3,7 @@
 use jq_show::{Effect, EffectKind, EffectType};
 
 use super::*;
+use crate::session::control::{MAX_WAITING_PACKETS, OscPort};
 
 #[test]
 fn osc_is_received_as_packets_and_as_text_on_ports_of_their_own() {
@@ -21,7 +22,7 @@ fn osc_is_received_as_packets_and_as_text_on_ports_of_their_own() {
     let packet = osc::encode(&jq_show::OscMessage { address: "/panic".into(), args: vec![] }).unwrap();
     let out = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let next = || match received.recv_timeout(Duration::from_secs(60)) {
-        Ok(Request::Osc(messages)) => messages,
+        Ok(Request::Osc(messages, _)) => messages,
         _ => panic!("no OSC came in"),
     };
     // Then exchanged.
@@ -51,6 +52,34 @@ fn osc_is_received_as_packets_and_as_text_on_ports_of_their_own() {
     drop(session);
     writer.flush_all();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_flood_of_osc_that_is_not_dealt_with_waits_only_up_to_a_limit() {
+    let port = std::net::UdpSocket::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+    let (tx, received) = mpsc::channel();
+    let mut listening = OscPort::default();
+    listening.listen(Some(port), None, osc::decode_text, tx, &mut Vec::new());
+    assert_eq!(listening.view().listening, Some(port));
+    let out = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let flood = || {
+        for i in 0..2 * MAX_WAITING_PACKETS {
+            out.send_to(b"/stop", ("127.0.0.1", port)).unwrap();
+            // The system drops what comes faster than the listener reads.
+            if i % 50 == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    flood();
+    assert_eq!(received.try_iter().count(), MAX_WAITING_PACKETS);
+    // Dealt with, so there is room again.
+    out.send_to(b"/go", ("127.0.0.1", port)).unwrap();
+    let Ok(Request::Osc(messages, _)) = received.recv_timeout(Duration::from_secs(60)) else {
+        panic!("no OSC")
+    };
+    assert_eq!(messages, [("/go".to_owned(), vec![])]);
 }
 
 #[test]

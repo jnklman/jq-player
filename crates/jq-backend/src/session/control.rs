@@ -1,5 +1,6 @@
 //! OSC and MIDI, in and out: the ports, what comes in on them, and learning a control.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Sender, TryRecvError};
 use std::time::Instant;
 
@@ -417,6 +418,11 @@ pub(super) fn attach_osc_out(runner: &mut Runner, notices: &mut Vec<Notice>) {
     }
 }
 
+/// Packets of an OSC port that may wait for the show thread; more are dropped, as the system does with what nobody
+/// fetches. Far more than a desk sends at once: only a flood that never ends, such as OSC cues that set each other off
+/// through this computer's own port, gets here, and would take up memory and hold up the rest without end.
+pub(super) const MAX_WAITING_PACKETS: usize = 10_000;
+
 /// Reads the messages out of what an OSC port received.
 type Decode = fn(&[u8]) -> Vec<osc::Message>;
 
@@ -438,7 +444,7 @@ impl OscPort {
     }
 
     /// Listens on `port`, the old one closed first; what comes in goes to the show thread.
-    fn listen(
+    pub(super) fn listen(
         &mut self,
         port: Option<u16>,
         allowed: Option<Vec<SenderRange>>,
@@ -450,10 +456,15 @@ impl OscPort {
         self.allowed.clone_from(&allowed);
         let previous = self.error.take();
         let Some(port) = port else { return };
+        // One share per packet that waits, given back once it is dealt with.
+        let waiting = Arc::new(());
         let on_packet = move |packet: &[u8]| {
+            if Arc::strong_count(&waiting) > MAX_WAITING_PACKETS {
+                return;
+            }
             let messages = decode(packet);
             if !messages.is_empty() {
-                let _ = tx.send(Request::Osc(messages));
+                let _ = tx.send(Request::Osc(messages, waiting.clone()));
             }
         };
         match OscListener::start(port, allowed, on_packet) {

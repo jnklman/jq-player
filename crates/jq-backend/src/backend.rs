@@ -189,8 +189,9 @@ pub enum Request {
     FlushMidi(Reply<()>),
     /// A message from the MIDI input.
     Midi(Vec<u8>),
-    /// The messages of a packet from an OSC listener.
-    Osc(Vec<jq_core::osc::Message>),
+    /// The messages of a packet from an OSC listener, and what counts it among those that wait
+    /// (`MAX_WAITING_PACKETS` in `session/control.rs`).
+    Osc(Vec<jq_core::osc::Message>, Arc<()>),
     /// An OSC message about the selected cues, as [`EventSink::osc_on_selected`] gave it, with them.
     OscOnSelected(jq_core::osc::Message, Vec<CueId>),
     /// What was typed into the command line, with the selected cues. Answered with what came of it.
@@ -442,7 +443,7 @@ fn from_operator(request: &Request) -> bool {
             | Request::PreviewDraft(..)
             | Request::PreviewVamp(..)
             | Request::Midi(_)
-            | Request::Osc(_)
+            | Request::Osc(..)
             | Request::OscOnSelected(..)
             | Request::Command(..)
             | Request::SetShowMode(..)
@@ -604,7 +605,7 @@ fn handle<S: EventSink>(
                 out.sink.control(action);
             }
         }
-        Request::Osc(messages) => {
+        Request::Osc(messages, _waiting) => {
             let mut for_ui = Vec::new();
             if let Some(s) = session.as_mut()
                 && s.handle_osc(messages, notices, &mut for_ui)

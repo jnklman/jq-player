@@ -292,6 +292,8 @@ different in the app, not how the code changed). The Release workflow turns
   again. Before, normalizing could go by the unfinished file.
 - On Linux, media files that went missing because a folder above the media folder was renamed are found again by themselves
   once it is back.
+- A flood of OSC that never ends, for example cues that set each other off through this computer's own port, no
+  longer takes up more and more memory and time.
 
 ## 0.10.0 – 2026-12-22
 
