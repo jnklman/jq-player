@@ -75,8 +75,12 @@ impl Session {
     fn history_steps(&mut self, count: &mut u32, undo: bool, notices: &mut Vec<Notice>) -> Result<(), Error> {
         let mut done = 0;
         while done < *count && if undo { self.editor.can_undo() } else { self.editor.can_redo() } {
-            self.edit(if undo { EditOp::Undo } else { EditOp::Redo }, notices)?;
-            done += 1;
+            match self.edit(if undo { EditOp::Undo } else { EditOp::Redo }, notices) {
+                Ok(_) => done += 1,
+                Err(e) if done == 0 => return Err(e),
+                // Those before it are done, and `count` tells how many.
+                Err(_) => break,
+            }
         }
         *count = done;
         Ok(())

@@ -233,6 +233,7 @@ different in the app, not how the code changed). The Release workflow turns
 - A cue deleted while it waited to start no longer keeps the show running unseen.
 - OSC to a device by its name goes on when the name cannot be looked up for a while, and messages held up by that for more
   than 5 s are not sent late.
+- `undo 5` says how many steps were taken back when one of them could not be.
 - Opus files begin with their sound. Before, they had 6.5 ms of silence at the start, which a loop over the whole file
   repeated. Marks, loops and times set in an Opus file now lie 6.5 ms later in its sound; set them again where that
   matters.
