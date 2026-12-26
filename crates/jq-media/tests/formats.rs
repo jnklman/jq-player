@@ -50,7 +50,7 @@ const fn opus(file: &'static str) -> Fixture {
     Fixture { seek: 2e-3, ..lossy(file, 48_000) }
 }
 
-const FIXTURES: [Fixture; 27] = [
+const FIXTURES: [Fixture; 28] = [
     lossless("pcm16.wav", 44_100, 0.25, 16),
     // 24 bit: WAVE_FORMAT_EXTENSIBLE.
     lossless("pcm24.wav", 44_100, 0.25, 24),
@@ -87,6 +87,8 @@ const FIXTURES: [Fixture; 27] = [
     // The sound of a video clip (H.264 picture, AAC sound).
     lossy("video.mp4", 48_000),
     lossy("video.mov", 48_000),
+    // Its picture ends long before the sound.
+    Fixture { secs: 1.0, ..lossy("short-video.mp4", 48_000) },
     // MP3 in WAV (format tag 0x0055): read by jq-media's `wav_mpeg`. Without
     // a LAME header nothing tells the delay and padding (two MP3 frames):
     // ffmpeg keeps them as well.

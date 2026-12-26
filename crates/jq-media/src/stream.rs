@@ -16,7 +16,7 @@ use rubato::{
     WindowFunction,
 };
 use symphonia::core::codecs::audio::AudioDecoder;
-use symphonia::core::errors::Error as SymError;
+use symphonia::core::errors::{Error as SymError, SeekErrorKind};
 use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::units::{Time, TimeBase};
 
@@ -81,6 +81,9 @@ pub struct StreamDecoder {
     /// Source frame a seek continues at, until the first packet reaching it
     /// is decoded; the frames before it are dropped.
     seek_to: Option<usize>,
+    /// Source frame whose packets are the first to be decoded, where the
+    /// container could only be sought to an earlier one (see `seek`).
+    decode_from: Option<usize>,
     /// Output frames to drop: the resampler's delay.
     skip_output: usize,
     /// Output frames to drop after the delay: a resampled seek starts early.
@@ -121,6 +124,7 @@ impl StreamDecoder {
             output: Vec::new(),
             out_pos: 0,
             seek_to: None,
+            decode_from: None,
             skip_output: 0,
             skip_lead: 0,
             fed: 0,
@@ -184,11 +188,20 @@ impl StreamDecoder {
     /// samples decoding from the start would give there.
     pub fn seek(&mut self, frame: usize) -> Result<(), MediaError> {
         let (source_frame, lead) = self.seek_point(frame);
-        let secs = source_frame.saturating_sub(SEEK_PREROLL) as f64 / self.source_rate as f64;
-        let time = Time::try_from_secs_f64(secs).unwrap_or(Time::ZERO);
-        self.format
-            .seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track_id) })
-            .map_err(|source| MediaError::Decode { path: self.path.clone(), source })?;
+        let from = source_frame.saturating_sub(SEEK_PREROLL);
+        let time = Time::try_from_secs_f64(from as f64 / self.source_rate as f64).unwrap_or(Time::ZERO);
+        self.decode_from = None;
+        let mut sought = self.seek_container(time);
+        if matches!(sought, Err(SymError::SeekError(SeekErrorKind::OutOfRange)))
+            && let Some(common) = self.common_end().filter(|&common| common < time)
+        {
+            // A picture, cover or list of chapters that ends before the sound:
+            // symphonia seeks all tracks of a file or none. So it goes where
+            // all have something, and what lies between is read past.
+            sought = self.seek_container(common).or_else(|_| self.seek_container(Time::ZERO));
+            self.decode_from = Some(from);
+        }
+        sought.map_err(|source| MediaError::Decode { path: self.path.clone(), source })?;
         self.decoder.reset();
         self.seek_to = Some(source_frame);
         self.input.clear();
@@ -201,6 +214,17 @@ impl StreamDecoder {
         }
         self.skip_lead = lead;
         Ok(())
+    }
+
+    fn seek_container(&mut self, time: Time) -> Result<(), SymError> {
+        let to = SeekTo::Time { time, track_id: Some(self.track_id) };
+        self.format.seek(SeekMode::Accurate, to).map(|_| ())
+    }
+
+    /// Shortly before the end of the first track of the file to end.
+    fn common_end(&self) -> Option<Time> {
+        let ends = self.format.tracks().iter().filter_map(stated_secs);
+        Time::try_from_secs_f64((ends.reduce(f64::min)? - 0.001).max(0.0))
     }
 
     /// Where to restart decoding for output frame `frame`: the source frame
@@ -252,6 +276,12 @@ impl StreamDecoder {
         };
         if packet.track_id != self.track_id {
             return Ok(());
+        }
+        if let Some(from) = self.decode_from {
+            if self.ts_frames(packet.pts.get().saturating_add_unsigned(packet.dur.get())) <= from as i64 {
+                return Ok(());
+            }
+            self.decode_from = None;
         }
         let channels = match self.decoder.decode(&packet) {
             Ok(buf) => {

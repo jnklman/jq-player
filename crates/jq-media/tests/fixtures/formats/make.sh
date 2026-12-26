@@ -59,6 +59,11 @@ for out in video.mp4 video.mov; do
 	ffmpeg -v error -y -f lavfi -i "aevalsrc=$LR:s=48000:d=$DUR" -f lavfi -i "color=c=red:s=32x32:d=$DUR" \
 		-map 1 -map 0 -fflags +bitexact -c:v libx264 -c:a aac -b:a 192k -aac_pns 0 "$out"
 done
+# A picture that ends long before the sound (so may a cover or a list of chapters).
+DUR=1
+ffmpeg -v error -y -f lavfi -i "aevalsrc=$LR:s=48000:d=$DUR" -f lavfi -i "color=c=red:s=32x32:d=0.04" \
+	-map 1 -map 0 -fflags +bitexact -c:v libx264 -c:a aac -b:a 192k -aac_pns 0 short-video.mp4
+DUR=0.5
 # Matroska is not offered (symphonia gives no length and seeks wrongly);
 # this one tells when that changes.
 make "$LR" 48000 flac.mka -c:a flac -sample_fmt s16
