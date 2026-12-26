@@ -1,7 +1,7 @@
-# Components and primitives (gpui-kit 1.0.0)
+# Components and primitives (gpui-kit 1.1.0)
 
 Paths: `gpui_kit::component::<module>::<Type>` (styled) and `gpui_kit::base::<Type>` (unstyled). Builder method lists
-are the public ones in the 1.0.0 source; grep the file before relying on a signature.
+are the public ones in the 1.0.0 source (1.1 breaks none of them); grep the file before relying on a signature.
 
 ## Styled components that map onto the web UI's shadcn ones
 
@@ -55,7 +55,7 @@ region uses a component that reads them: `primary_hover/_active`, all `button_*`
 Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, `font_size` (16 px; also the rem size),
 `mono_font_size` (13), `radius`, `radius_lg`, `shadow`, `focus_ring`, `scrollbar_mode`, `motion` (`MotionTokens`).
 
-## Known gaps found in this project (0.13.0; tooltips, toggle groups, `Button`'s pressed style and the locales re-checked for 1.0.0)
+## Known gaps found in this project (0.13.0; tooltips, toggle groups, `Button`'s pressed style, dialogs and the locales re-checked for 1.1.0)
 
 - Managed tooltips are `pub(crate)` → `widgets::tooltip` (bits-ui timing: 500 ms delay, 300 ms skip-delay, fade in with
   8 px slide only after a delayed open, fade out where it was). The Base `TooltipOverlay` cannot express "close now
@@ -74,7 +74,7 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
   moves, cleared by a press, as `:focus-visible`). Box shadows can't draw it (they fill under a transparent control).
 - `base::ToggleGroup` has no roving focus (arrows) and no accessible name setter; `widgets::toggle_group` moves the
   focus with Left/Right itself and makes only the chosen item a Tab stop, as bits-ui does.
-- gpui-component's built-in strings have no German (`locales/ui.yml`: en, zh-*, it, ja, pt-BR, ru, es, fr, da, ar, uk): pass texts explicitly
+- gpui-component's built-in strings have no German (`locales/ui.yml`: en, zh-*, it, ja, ko, pt-BR, ru, es, fr, da, ar, uk): pass texts explicitly
   (`ok_text`, `placeholder`, ...) from `t!`.
 - `Button` (styled) sets its own `active` style (colours only) and replaces any the caller gives; since 1.0
   `Button::active(|style| ..)` adds a pressed style of the caller's, but it is not animated, so a press can't move
@@ -107,8 +107,9 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
 - Dialogs: `widgets::DialogHost` (`widgets/dialog.rs`), a child view of the main view, draws what gpui-base's
   `Dialog`/`AlertDialog` host is (role, name, modal while topmost, `focus_trap("dialog-{layer}", ..)` from
   `base::FocusTrapElement`, no key context, so the window decides Esc) with our own overlay and box, but not with
-  them: base `Dialog` defers at a fixed 10 + layer, under every popup (`POPUP_PRIORITY` 100, also fixed), so a
-  popover open under a dialog drew over it and kept the pointer. Being inside the main view, the window's capture key
+  them: up to 1.0 base `Dialog` deferred at a fixed 10 + layer, under every popup (`POPUP_PRIORITY`, 100), so a
+  popover open under a dialog drew over it and kept the pointer. Since 1.1 it paints above those, and popups rendered in
+  it above it (`base::layer_priority`; 0 is added outside a base dialog, so also in ours). Being inside the main view, the window's capture key
   listener keeps GO and panic. The overlay handles its own press and the box `occlude()`s; the findable id of the
   host is its focus trap's, `"dialog-{layer}"`.
   **Deferred order:** paint is sorted by priority across all nesting, ties in the order things were deferred; layout

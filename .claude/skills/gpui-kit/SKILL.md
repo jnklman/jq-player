@@ -1,6 +1,6 @@
 ---
 name: gpui-kit
-description: How to work with GPUI through gpui-kit 1.0.0 (gpui 0.3.0, gpui-component, gpui-base) in this repository. Use for any work on crates/jq-app (the native frontend), and whenever writing or reviewing GPUI, gpui-component or gpui-base code - building a widget, theming, keys/focus, animation, accessibility or UI tests.
+description: How to work with GPUI through gpui-kit 1.1.0 (gpui 0.3.0, gpui-component, gpui-base) in this repository. Use for any work on crates/jq-app (the native frontend), and whenever writing or reviewing GPUI, gpui-component or gpui-base code - building a widget, theming, keys/focus, animation, accessibility or UI tests.
 ---
 
 # gpui-kit in jq-app
@@ -9,7 +9,7 @@ description: How to work with GPUI through gpui-kit 1.0.0 (gpui 0.3.0, gpui-comp
 with `git show a67968a:app/src/…`). It must look and behave like that UI, but its doc comments describe the program as
 it is, in its own terms (theme tokens, not Tailwind classes or Svelte names), without citing the former UI;
 read `CLAUDE.md` ("The program") first. Everything here was checked against the 0.13.0 sources; those in use now are
-`~/.cargo/registry/src/*/{gpui-kit-1.0.0,gpui-component-1.0.0,gpui-base-1.0.0}` and `vendor/gpui`; the website
+`~/.cargo/registry/src/*/{gpui-kit-1.1.0,gpui-component-1.1.0,gpui-base-1.1.0}` and `vendor/gpui`; the website
 (https://gpui-kit.com/docs, `/component`, `/base`; all of it as one file: https://gpui-kit.com/llms-full.txt) documents
 the latest release. When in doubt, grep the sources: they are the ground truth, the docs are sometimes ahead or vaguer.
 

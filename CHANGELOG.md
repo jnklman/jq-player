@@ -227,6 +227,7 @@ different in the app, not how the code changed). The Release workflow turns
 - The German texts use the terms of mixing desks and plugins: "Preset" (was "Vorlage"), "Vorhören" everywhere (was
   partly "Preview"), "Fade" and "ausfaden" (were "Blende" and "ausblenden"), "Send-Pegel" (was "Pegel zu Bus"),
   "Trigger" (was "Auslöser", "Auslösen"), "Dropouts" (was "Aussetzer"). The settings are still found by the old words.
+- Text fields also copy with Ctrl+Insert, paste with Shift+Insert and cut with Shift+Delete.
 
 ### Fixed
 

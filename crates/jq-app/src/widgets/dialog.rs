@@ -27,9 +27,9 @@
 //! a panic and the dialog stays open; a question closes on Esc only when it names an answer for it.
 //!
 //! Drawn like gpui-base's unstyled `Dialog` / `AlertDialog` (role, modal flag, name, focus trap: Tab and Shift-Tab stay
-//! inside), but not with them: they paint at a fixed priority of 10 + their layer, under every popup (gpui-base's
-//! `POPUP_PRIORITY`, which no caller can change), so a popover or menu open under a dialog (the show menu under the
-//! level-limits question) was drawn over its overlay and kept taking presses. gpui-component's styled `Dialog` is not
+//! inside), but not with them: up to gpui-base 1.0 they painted at a fixed priority under every popup
+//! (`POPUP_PRIORITY`), so a popover or menu open under a dialog (the show menu under the level-limits question) was
+//! drawn over its overlay and kept taking presses. Since 1.1 they paint above it; the stacking here does not need that. gpui-component's styled `Dialog` is not
 //! used either: it opens only in Root's own dialog layer, outside the main view (the window's keys would not see GO
 //! while it has the focus), lays out title, content and footer with its own paddings and gaps instead of a bordered
 //! header and footer, sits at a tenth of the window's height instead of its middle, and names its × "Close" in English.

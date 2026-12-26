@@ -5986,7 +5986,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### async-trait 0.1.92
+### async-trait 0.1.95
 
 License: MIT OR Apache-2.0 · https://github.com/dtolnay/async-trait
 
@@ -8386,7 +8386,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### base62 2.2.6
+### base62 2.3.0
 
 License: MIT · https://github.com/fbernier/base62
 
@@ -12098,7 +12098,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### cipher 0.5.2
+### cipher 0.5.3
 
 License: MIT OR Apache-2.0 · https://github.com/RustCrypto/traits
 
@@ -32845,7 +32845,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 ```
 
-### gpui-base 1.0.0
+### gpui-base 1.1.0
 
 License: Apache-2.0 · https://github.com/longbridge/gpui-kit
 
@@ -33043,7 +33043,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### gpui-component 1.0.0
+### gpui-component 1.1.0
 
 License: Apache-2.0 · https://github.com/longbridge/gpui-kit
 
@@ -33241,7 +33241,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### gpui-component-macros 1.0.0
+### gpui-component-macros 1.1.0
 
 License: Apache-2.0
 
@@ -33439,7 +33439,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### gpui-kit 1.0.0
+### gpui-kit 1.1.0
 
 License: Apache-2.0 · https://github.com/longbridge/gpui-kit
 
@@ -33649,7 +33649,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### gpui-kit-assets 1.0.0
+### gpui-kit-assets 1.1.0
 
 License: Apache-2.0 · https://github.com/longbridge/gpui-kit
 
@@ -39982,7 +39982,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### inventory 0.3.27
+### inventory 0.3.29
 
 License: MIT OR Apache-2.0 · https://github.com/dtolnay/inventory
 
@@ -49633,7 +49633,7 @@ For these and/or other purposes and motivations, and without any expectation of 
      d. Affirmer understands and acknowledges that Creative Commons is not a party to this document and has no duty or obligation with respect to this CC0 or use of the Work.
 ```
 
-### notify-rust 4.19.0
+### notify-rust 4.19.1
 
 License: MIT OR Apache-2.0 · https://github.com/hoodie/notify-rust
 
@@ -55050,7 +55050,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### pastey 0.2.3
+### pastey 0.2.4
 
 License: MIT OR Apache-2.0 · https://github.com/as1100k/pastey
 
@@ -59090,7 +59090,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### proc-macro2 1.0.107
+### proc-macro2 1.0.112
 
 License: MIT OR Apache-2.0 · https://github.com/dtolnay/proc-macro2
 
@@ -59373,7 +59373,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### pxfm 0.2.2
+### pxfm 0.2.4
 
 License: BSD-3-Clause OR Apache-2.0 · https://github.com/awxkee/pxfm
 
@@ -66846,7 +66846,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### rustix 1.1.6
+### rustix 1.1.7
 
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT · https://github.com/bytecodealliance/rustix
 
@@ -74132,7 +74132,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### siphasher 1.0.5
+### siphasher 1.0.6
 
 License: MIT OR Apache-2.0 · https://github.com/jedisct1/rust-siphash
 
@@ -85368,7 +85368,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### thiserror 2.0.21
+### thiserror 2.0.24
 
 License: MIT OR Apache-2.0 · https://github.com/dtolnay/thiserror
 
@@ -85786,7 +85786,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### thiserror-impl 2.0.21
+### thiserror-impl 2.0.24
 
 License: MIT OR Apache-2.0 · https://github.com/dtolnay/thiserror
 
@@ -92098,7 +92098,7 @@ License: ISC · https://github.com/briansmith/untrusted
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### ureq 3.6.0
+### ureq 3.6.1
 
 License: MIT OR Apache-2.0 · https://github.com/algesten/ureq
 
@@ -92330,7 +92330,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### ureq-proto 0.7.2
+### ureq-proto 0.7.3
 
 License: MIT OR Apache-2.0 · https://github.com/algesten/ureq-proto
 
@@ -93885,7 +93885,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### uuid 1.29.3
+### uuid 1.30.0
 
 License: Apache-2.0 OR MIT · https://github.com/uuid-rs/uuid
 
@@ -101961,7 +101961,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### zbus 6.8.0
+### zbus 6.9.0
 
 License: MIT · https://github.com/z-galaxy/zbus/
 
@@ -102025,7 +102025,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### zbus_macros 6.8.0
+### zbus_macros 6.9.0
 
 License: MIT · https://github.com/z-galaxy/zbus/
 
@@ -104160,7 +104160,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### zocket 0.2.1
+### zocket 0.2.2
 
 License: MIT · https://github.com/z-galaxy/zocket
 
@@ -104230,7 +104230,7 @@ benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 ```
 
-### zune-core 0.5.5
+### zune-core 0.5.6
 
 License: MIT OR Apache-2.0 OR Zlib · https://github.com/etemesi254/zune-image
 
@@ -104484,7 +104484,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### zune-inflate 0.2.55
+### zune-inflate 0.2.56
 
 License: MIT OR Apache-2.0 OR Zlib · https://github.com/etemesi254/zune-image/tree/dev/crates/zune-inflate
 
@@ -104738,7 +104738,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### zune-jpeg 0.5.17
+### zune-jpeg 0.5.19
 
 License: MIT OR Apache-2.0 OR Zlib · https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 
@@ -105830,7 +105830,7 @@ MIT License
     SOFTWARE
 ```
 
-### @typescript-eslint/types 8.76.0
+### @typescript-eslint/types 8.77.0
 
 License: MIT · https://github.com/typescript-eslint/typescript-eslint
 
@@ -107009,7 +107009,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### tailwind-variants 4.1.0
+### tailwind-variants 4.2.1
 
 License: MIT · https://github.com/heroui-inc/tailwind-variants
 
