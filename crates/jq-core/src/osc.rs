@@ -38,6 +38,9 @@ pub trait OscOut: Send {
     fn send(&self, target: &str, packet: &[u8]) -> Result<(), Detail>;
 }
 
+/// A message held up this long by the lookup of its target is not sent any more: it would come as a surprise.
+const LATE: Duration = Duration::from_secs(5);
+
 /// Host name → address (or why there is none), and when it was looked up.
 type Lookups = Mutex<HashMap<String, (Result<SocketAddr, Detail>, Instant)>>;
 
@@ -51,7 +54,7 @@ pub struct UdpOut {
     /// Messages handed to the lookup thread and not sent yet; while there
     /// are any, the next ones queue behind them, keeping their order.
     queued: Arc<AtomicUsize>,
-    resolver: Sender<(String, Vec<u8>)>,
+    resolver: Sender<(String, Vec<u8>, Instant)>,
 }
 
 /// The local ports this program sends OSC from, by which [`OscListener`] knows what comes from itself.
@@ -96,19 +99,17 @@ impl UdpOut {
         let socket = Arc::new(OwnSocket::new(socket)?);
         let lookups = Arc::new(Lookups::default());
         let queued = Arc::new(AtomicUsize::new(0));
-        let (resolver, requests) = mpsc::channel::<(String, Vec<u8>)>();
+        let (resolver, requests) = mpsc::channel::<(String, Vec<u8>, Instant)>();
         let (out, cache, waiting) = (socket.clone(), lookups.clone(), queued.clone());
         std::thread::Builder::new().name("jq-osc-out".into()).spawn(move || {
-            for (target, packet) in requests {
+            for (target, packet, asked) in requests {
                 let addr = lookup(&cache, &target, Instant::now()).unwrap_or_else(|| {
                     let found = resolve(&target);
-                    cache
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(target, (found.clone(), Instant::now()));
-                    found
+                    note_lookup(&cache, target, found, Instant::now())
                 });
-                if let Ok(addr) = addr {
+                if let Ok(addr) = addr
+                    && asked.elapsed() < LATE
+                {
                     let _ = out.socket.send_to(&packet, addr);
                 }
                 waiting.fetch_sub(1, Ordering::AcqRel);
@@ -136,11 +137,27 @@ impl OscOut for UdpOut {
             return send(addr?);
         }
         self.queued.fetch_add(1, Ordering::AcqRel);
-        self.resolver.send((target.to_owned(), packet.to_vec())).map_err(|_| {
+        self.resolver.send((target.to_owned(), packet.to_vec(), Instant::now())).map_err(|_| {
             self.queued.fetch_sub(1, Ordering::AcqRel);
             Detail::OscSenderStopped { target: target.to_owned() }
         })
     }
+}
+
+/// Notes what was `found` for `target` and gives what counts: an address that was found before stays if none is now.
+fn note_lookup(
+    lookups: &Lookups,
+    target: String,
+    found: Result<SocketAddr, Detail>,
+    now: Instant,
+) -> Result<SocketAddr, Detail> {
+    let mut lookups = lookups.lock().unwrap_or_else(PoisonError::into_inner);
+    let found = match lookups.get(&target) {
+        Some((Ok(before), _)) if found.is_err() => Ok(*before),
+        _ => found,
+    };
+    lookups.insert(target, (found.clone(), now));
+    found
 }
 
 /// A recent lookup of `target`, if there is one.
@@ -1050,6 +1067,19 @@ mod tests {
         let mut all = super::incoming(show, &named, address, args);
         assert!(all.len() <= 1, "{all:?}");
         all.pop()
+    }
+
+    #[test]
+    fn an_address_found_once_outlasts_a_failed_lookup() {
+        let (lookups, now) = (Lookups::default(), Instant::now());
+        let gone = || Err(Detail::text("not found"));
+        let note = |found| note_lookup(&lookups, "desk:1".into(), found, now);
+        let at = |port| SocketAddr::from(([10, 0, 0, 5], port));
+        assert_eq!(note(gone()), gone());
+        assert_eq!(note(Ok(at(1))), Ok(at(1)));
+        assert_eq!(note(gone()), Ok(at(1)));
+        assert_eq!(lookup(&lookups, "desk:1", now), Some(Ok(at(1))));
+        assert_eq!(note(Ok(at(2))), Ok(at(2)));
     }
 
     #[test]
