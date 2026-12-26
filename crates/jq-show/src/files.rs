@@ -9,6 +9,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::paths::real_or_given;
+
 /// [`write_atomic`] into a folder made if it is missing; the error names what could not be written.
 pub fn write_with_folder(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
@@ -65,7 +67,8 @@ pub fn readable_part(value: &mut Value, fits: &dyn Fn(&Value) -> bool) -> bool {
 /// The temporary name keeps the whole file name and adds the process id and a
 /// counter (`Show.jqshow.1234.0.tmp`), so neither files differing only in
 /// their extension nor concurrent writers (two app instances, two threads)
-/// share it. The temporary file is removed if writing fails.
+/// share it. The temporary file is removed if writing fails. Where `path` is a
+/// link, the file it leads to is replaced, not the link.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     replace(path, data, true)
 }
@@ -78,6 +81,9 @@ pub fn write_cached(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 fn replace(path: &Path, data: &[u8], sync: bool) -> std::io::Result<()> {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // One that leads nowhere is replaced.
+    let real = path.is_symlink().then(|| real_or_given(path));
+    let path = real.as_deref().unwrap_or(path);
     let mut tmp = path.as_os_str().to_owned();
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     tmp.push(format!(".{}.{n}.tmp", std::process::id()));
@@ -125,6 +131,23 @@ mod tests {
         fs::create_dir(&target).unwrap();
         assert!(write_atomic(&target, b"x").is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_behind_a_link_is_written_and_the_link_stays() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir("link");
+        fs::create_dir(dir.join("real")).unwrap();
+        let (real, link) = (dir.join("real/a.json"), dir.join("a.json"));
+        fs::write(&real, b"one").unwrap();
+        symlink("real/a.json", &link).unwrap();
+        write_atomic(&link, b"two").unwrap();
+        assert_eq!((fs::read(&real).unwrap(), link.is_symlink()), (b"two".to_vec(), true));
+        assert_eq!(fs::read_dir(dir.join("real")).unwrap().count(), 1);
+        fs::remove_file(&real).unwrap();
+        write_atomic(&link, b"three").unwrap();
+        assert_eq!(fs::read(&link).unwrap(), b"three", "a link that leads nowhere");
     }
 
     #[test]

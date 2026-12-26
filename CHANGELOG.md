@@ -294,6 +294,8 @@ different in the app, not how the code changed). The Release workflow turns
   once it is back.
 - A flood of OSC that never ends, for example cues that set each other off through this computer's own port, no
   longer takes up more and more memory and time.
+- A show opened through a link (symlink) is saved in the file the link leads to. Before, saving put a new file in the
+  link's place and the file itself stayed as it was.
 
 ## 0.10.0 – 2026-12-22
 
