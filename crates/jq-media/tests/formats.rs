@@ -440,7 +440,7 @@ fn symphonia_still_refuses_mp3_in_wav() {
 }
 
 /// symphonia's WAV reader only knows RIFF, so jq-media reads RF64/BW64 and
-/// Wave64 itself (`src/wav64.rs`, entered only when symphonia refuses).
+/// Wave64 itself (`src/wav64.rs`, asked before symphonia).
 /// When this fails for both: delete `wav64.rs`, its use in `open_format` and
 /// this test (for one of them: only that part of `wav64.rs`). Check that
 /// symphonia takes the length of RF64 files over 4 GB from the `ds64` chunk.
@@ -452,6 +452,29 @@ fn symphonia_still_refuses_rf64_and_wave64() {
             "symphonia reads {file} now: remove jq-media's own handling (see this test's comment)"
         );
     }
+}
+
+/// symphonia looks for a format it knows anywhere in the first megabyte: samples that look like the beginning of an
+/// MP3 frame must not make one of a file that says what it is.
+#[test]
+fn a_format_symphonia_does_not_know_is_not_taken_for_another() {
+    let dir = std::env::temp_dir().join(format!("jq-formats-samples-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mp3 = std::fs::read(path("vbr.mp3")).unwrap();
+    for file in ["rf64.wav", "float32.w64", "wavpack.wv"] {
+        let mut bytes = std::fs::read(path(file)).unwrap();
+        // Of the sound only, behind all headers.
+        let end = 1200 + mp3.len().min(bytes.len() - 2000);
+        bytes[1200..end].copy_from_slice(&mp3[..end - 1200]);
+        let changed = dir.join(file);
+        std::fs::write(&changed, bytes).unwrap();
+        match (probe_duration(&changed), probe_duration(&path(file))) {
+            (Ok(got), Ok(expected)) => assert_eq!(got, expected, "{file}"),
+            (Err(got), Err(expected)) => assert_eq!(got.reason(), expected.reason(), "{file}"),
+            (got, _) => panic!("{file}: {got:?}"),
+        }
+    }
+    std::fs::remove_dir_all(dir).ok();
 }
 
 /// symphonia reads Opus from Ogg but has no decoder for it, so jq-media

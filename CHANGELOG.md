@@ -296,6 +296,8 @@ different in the app, not how the code changed). The Release workflow turns
   longer takes up more and more memory and time.
 - A show opened through a link (symlink) is saved in the file the link leads to. Before, saving put a new file in the
   link's place and the file itself stayed as it was.
+- RF64, BW64 and Wave64 files are always read as what they are. Before, about one in ten was refused, or taken for an
+  MP3 with noise in it, depending on its samples; so were a few files of formats that cannot be read.
 
 ## 0.10.0 – 2026-12-22
 

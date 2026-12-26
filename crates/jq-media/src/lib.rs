@@ -238,11 +238,11 @@ fn peaks(samples: &[f32], channels: usize, buckets: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Opens `path` with the container reader symphonia picks for it. Of the
-/// files symphonia refuses, a WAV file holding MPEG audio is read as the
-/// MPEG stream in its `data` chunk (see [`wav_mpeg`]), and RF64, BW64 and
-/// Wave64 files by jq-media's own reader (see [`wav64`]). MPEG audio without
-/// a length in its header is measured (see [`mpeg`]).
+/// Opens `path` with the container reader symphonia picks for it. RF64, BW64
+/// and Wave64 files, which symphonia does not know, are read by jq-media's
+/// own reader (see [`wav64`]), and a WAV file holding MPEG audio, which it
+/// refuses, as the MPEG stream in its `data` chunk (see [`wav_mpeg`]). MPEG
+/// audio without a length in its header is measured (see [`mpeg`]).
 pub(crate) fn open_format(path: &Path) -> Result<Box<dyn FormatReader>, MediaError> {
     let io_err = |source| MediaError::Io { path: path.to_owned(), source };
     let decode_err = |source| MediaError::Decode { path: path.to_owned(), source };
@@ -259,23 +259,27 @@ pub(crate) fn open_format(path: &Path) -> Result<Box<dyn FormatReader>, MediaErr
             MetadataOptions::default(),
         )
     };
+    // Before symphonia: in a file of a format it does not know it looks for
+    // the beginning of one it knows, and finds some in the samples by chance.
+    if let Some(unsupported) = recognize(path).map_err(io_err)? {
+        return Err(unsupported);
+    }
+    if let Some(reader) = wav64::open(path).map_err(io_err)? {
+        return Ok(Box::new(reader));
+    }
     let ext = path.extension().and_then(|e| e.to_str());
     let open = || Ok(Box::new(File::open(path)?) as Box<dyn MediaSource>);
     match probe(open().map_err(io_err)?, ext) {
         Err(refused @ SymError::Unsupported(_)) => {
-            if let Some(data) = wav_mpeg::mpeg_data(path).map_err(io_err)? {
-                let format = probe(Box::new(data), Some("mp3")).map_err(decode_err)?;
-                let open = || match wav_mpeg::mpeg_data(path)? {
-                    Some(data) => Ok(Box::new(data) as Box<dyn MediaSource>),
-                    None => Err(std::io::Error::other("the file changed while it was opened")),
-                };
-                return mpeg::with_length(path, format, open, |source| probe(source, Some("mp3")))
-                    .map_err(decode_err);
-            }
-            match wav64::open(path).map_err(io_err)? {
-                Some(reader) => Ok(Box::new(reader)),
-                None => Err(recognize(path).map_err(io_err)?.unwrap_or_else(|| decode_err(refused))),
-            }
+            let Some(data) = wav_mpeg::mpeg_data(path).map_err(io_err)? else {
+                return Err(decode_err(refused));
+            };
+            let format = probe(Box::new(data), Some("mp3")).map_err(decode_err)?;
+            let open = || match wav_mpeg::mpeg_data(path)? {
+                Some(data) => Ok(Box::new(data) as Box<dyn MediaSource>),
+                None => Err(std::io::Error::other("the file changed while it was opened")),
+            };
+            mpeg::with_length(path, format, open, |source| probe(source, Some("mp3"))).map_err(decode_err)
         }
         result => {
             let format = result.map_err(decode_err)?;
@@ -340,8 +344,8 @@ fn codec_name(codec: AudioCodecId) -> Option<&'static str> {
     })
 }
 
-/// The error for a file no reader takes, if its first bytes tell what it
-/// is: a format met in practice that jq-media cannot read.
+/// The error for a file whose first bytes tell that it is of a format met in
+/// practice that jq-media cannot read.
 fn recognize(path: &Path) -> std::io::Result<Option<MediaError>> {
     use std::io::Read;
     let mut head = [0u8; 16];

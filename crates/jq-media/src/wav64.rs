@@ -5,7 +5,8 @@
 //! these files carry in practice, handed to symphonia's PCM decoder in
 //! packets.
 //!
-//! Only used after symphonia has refused a file (see [`crate::open_format`]).
+//! Asked before symphonia (see [`crate::open_format`]), which may take the
+//! samples of such a file for another format.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
