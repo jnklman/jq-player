@@ -259,6 +259,7 @@ different in the app, not how the code changed). The Release workflow turns
 - Leaving a vamp at once or at a marker, or jumping, to the very end of a cue no longer clicks, nor does leaving one in
   the last moment of the cue.
 - A jump or the wrap of a loop while an earlier jump still crossfades no longer cuts off what was fading out.
+- A fade-in longer than the first pass of a loop no longer begins again behind the loop, where the level fell back.
 
 ## 0.10.0 – 2026-12-22
 

@@ -27,6 +27,7 @@ mod rate;
 mod side_chain;
 mod streaming;
 mod taps;
+mod voice_storm;
 
 const RATE: u32 = 1000;
 

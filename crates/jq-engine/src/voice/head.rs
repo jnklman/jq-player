@@ -154,7 +154,7 @@ impl Head {
         }
         self.last_pass = Some(last);
         // (Also behind the loop: it plays on at full level.)
-        self.fade_in_on =
+        self.fade_in_on &=
             self.loops.pass <= 1 || self.loops.current_loop(loops).is_none_or(|l| self.pos < l.start);
     }
 
@@ -228,7 +228,7 @@ impl Head {
             return;
         }
         // The fades as they are there.
-        (self.last_pass, self.end_from) = (None, None);
+        (self.last_pass, self.end_from, self.fade_in_on) = (None, None, true);
         self.update_edges(loops);
     }
 

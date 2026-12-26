@@ -616,7 +616,7 @@ impl VirtualVoice {
         self.head.seek(&loops, frame, rearm);
         self.near_end_sent &= self.params.notify_before_end.is_none();
         // The fades as they are there.
-        (self.last_pass, self.end_from) = (None, None);
+        (self.last_pass, self.end_from, self.fade_in_on) = (None, None, true);
         self.settle();
     }
 
@@ -809,7 +809,7 @@ impl VirtualVoice {
             self.end_from = Some(h.pos);
         }
         self.last_pass = Some(last);
-        self.fade_in_on =
+        self.fade_in_on &=
             h.loops.pass <= 1 || h.loops.current_loop(loops).is_none_or(|l| h.pos < l.start as f64);
     }
 
@@ -882,7 +882,11 @@ impl VirtualVoice {
                 / f64::from(sane_rate(self.rate.value())))
             .round() as u32
         };
-        params.fade_in_frames = rescale(params.fade_in_frames);
+        // (Behind a loop that wrapped within it, it is over; in one the pass says so.)
+        let pass_says_so =
+            h.loops.pass > 1 && h.loops.current_loop(&loops).is_some_and(|l| h.pos >= l.start as f64);
+        let fade_in = if self.fade_in_on || pass_says_so { params.fade_in_frames } else { 0 };
+        params.fade_in_frames = rescale(fade_in);
         params.end_fade_frames = rescale(params.end_fade_frames);
         params.end_fade_from = self.end_from.map(|from| from.round() as usize);
         (params.rate, params.pitch) = (self.rate.value(), self.pitch.value());
@@ -1145,6 +1149,25 @@ mod tests {
         assert_eq!(over[0].params.start, 150);
         assert_eq!(over[0].params.pass, 4);
         assert_eq!(over[0].params.loops[0].repeats, Some(0));
+    }
+
+    /// A fade-in that a loop wrapped within is over: handed over behind the loop, none begins again there.
+    #[test]
+    fn a_fade_in_cut_short_by_a_loop_is_not_handed_over_behind_it() {
+        let mut p = params(1000);
+        p.fade_in_frames = 600;
+        p.loops = Arc::from([LoopRegion { start: 0, end: 100, repeats: Some(1), delay: 0 }]);
+        let (mut e, _) = engine_with(p);
+        e.advance_until(300);
+        let over = e.hand_over();
+        assert_eq!((over[0].params.start, over[0].params.fade_in_frames), (200, 0));
+
+        // Without a loop it goes on.
+        let mut p = params(1000);
+        p.fade_in_frames = 600;
+        let (mut e, _) = engine_with(p);
+        e.advance_until(300);
+        assert_eq!(e.hand_over()[0].params.fade_in_frames, 600);
     }
 
     /// A long time in a short vamp is taken in whole passes at once and lands where pass for pass would: in a pass

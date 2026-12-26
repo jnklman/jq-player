@@ -643,3 +643,20 @@ fn a_jump_while_a_pass_comes_in_goes_on_from_its_level() {
     out.extend(left(&mut mix, 20));
     assert!(largest_step(&out) < 0.06 && close(out[70], 0.5), "{out:?}");
 }
+
+/// A fade-in longer than what is played before the loop's first wrap counts no more from then on, also behind the loop.
+#[test]
+fn a_fade_in_cut_short_by_a_loop_is_over_for_good() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(400, 0.5));
+    p.fade_in_frames = 200;
+    p.loops = [vamp(50, 100)].into();
+    p.loop_crossfade_frames = 10;
+    let id = ctl.play(p).unwrap();
+    let mut out = left(&mut mix, 160);
+    assert!(close(out[99], 0.5 * 99.0 / 200.0) && close(out[110], 0.5), "{out:?}");
+    ctl.exit_loop(id, LoopExit::AtLoopEnd, false, false).unwrap();
+    out.extend(left(&mut mix, 100));
+    assert!(largest_step(&out) < 0.03, "{out:?}");
+    assert!(out[110..].iter().all(|x| close(*x, 0.5)), "{out:?}");
+}
