@@ -57,11 +57,20 @@ pub(super) fn lofi([drive, noise, crackle]: [f32; 3]) -> EffectSettings {
     EffectKind::Lofi { drive, noise, crackle }.into()
 }
 
+/// A gate that lowers by `range_db` within 50 ms.
+pub(super) fn gate(threshold_db: f32, range_db: f32, key: Key) -> EffectSettings {
+    let detector = DetectorSettings { key, ..DetectorSettings::WHOLE };
+    let (attack, hold, release) = (0.002, 0.02, 0.05);
+    EffectKind::Gate { threshold_db, range_db, attack, hold, release, detector }.into()
+}
+
 /// Effects that are there but change nothing.
 fn idle() -> Vec<EffectParams> {
     vec![
         effect(1, bell(300.0, 0.0)),
         effect(3, lofi([0.0; 3])),
+        effect(4, gate(-6.0, 0.0, Key::Own)),
+        effect(5, gate(-6.0, -80.0, Key::Nothing)),
         EffectParams { on: false, ..effect(2, reverb(2.0)) },
     ]
 }
@@ -546,6 +555,31 @@ fn no_change_clicks() {
         ("no key", vec![effect(1, keyed(-30.0, Key::Bus(0)))], vec![effect(1, keyed(-30.0, Key::Nothing))]),
         ("dry beside a compressor", vec![effect(1, compressor(-30.0))], vec![effect(1, beside(-30.0))]),
         ("compressor off", vec![effect(1, compressor(-30.0))], vec![off(1, compressor(-30.0))]),
+        (
+            "gate on",
+            vec![off(1, gate(-40.0, -80.0, Key::Own))],
+            vec![effect(1, gate(-40.0, -80.0, Key::Own))],
+        ),
+        (
+            "gate on that closes",
+            vec![off(1, gate(-10.0, -80.0, Key::Own))],
+            vec![effect(1, gate(-10.0, -80.0, Key::Own))],
+        ),
+        (
+            "gate threshold",
+            vec![effect(1, gate(-40.0, -80.0, Key::Own))],
+            vec![effect(1, gate(-10.0, -80.0, Key::Own))],
+        ),
+        (
+            "range",
+            vec![effect(1, gate(-10.0, -80.0, Key::Own))],
+            vec![effect(1, gate(-10.0, -6.0, Key::Own))],
+        ),
+        (
+            "gate key",
+            vec![effect(1, gate(-40.0, -80.0, Key::Own))],
+            vec![effect(1, gate(-40.0, -80.0, Key::Bus(5)))],
+        ),
         ("limiter on", vec![off(1, limiter(-20.0))], vec![effect(1, limiter(-20.0))]),
         ("drive", vec![effect(1, lofi([0.0; 3]))], vec![effect(1, lofi([0.5, 0.0, 0.0]))]),
         ("less drive", vec![effect(1, lofi([1.0, 0.0, 0.0]))], vec![effect(1, lofi([0.1, 0.0, 0.0]))]),
@@ -857,6 +891,8 @@ fn the_length_of_a_callback_is_not_heard() {
             effect(2, reverb(0.5)),
             effect(5, lofi([0.7, 0.9, 1.0])),
             effect(6, keyed(-30.0, Key::Bus(0))),
+            effect(7, gate(-16.0, -30.0, Key::Own)),
+            effect(8, gate(-12.0, -20.0, Key::Bus(0))),
         ];
         let id = ctl.play(p).unwrap();
         let mut heard = Vec::new();
@@ -900,12 +936,13 @@ fn effects_never_allocate_on_the_audio_thread() {
     ctl.set_matrix(pairs(1));
     let mut dice = Dice(5);
     let any = |dice: &mut Dice| -> Vec<EffectParams> {
-        let settings = |dice: &mut Dice| match dice.roll(6) {
+        let settings = |dice: &mut Dice| match dice.roll(7) {
             0 => bell(20.0 + dice.roll(9000) as f32, 6.0),
             1 => echo(0.01 + dice.roll(900) as f32 / 1000.0),
             2 => reverb(0.3),
             3 => keyed(-20.0, [Key::Own, Key::Bus(0), Key::Bus(1), Key::Nothing][dice.roll(4) as usize]),
             4 => lofi([0.5, 0.9, 1.0]),
+            5 => gate(-20.0, -80.0, [Key::Own, Key::Bus(0), Key::Nothing][dice.roll(3) as usize]),
             _ => limiter(-6.0),
         };
         (0..dice.roll(10))

@@ -7,6 +7,7 @@ use super::*;
 use crate::bus::Frame;
 use crate::ramp::Curve;
 
+mod gate;
 mod lofi;
 mod room;
 
@@ -350,6 +351,17 @@ fn nothing_grows_without_end_at_the_limits() {
             };
             compressor.mixed(x, x)
         }));
+        all.extend(wild.map(|x| {
+            let gate = EffectKind::Gate {
+                threshold_db: x,
+                range_db: x,
+                attack: x,
+                hold: x,
+                release: x,
+                detector: DetectorSettings { low_cut: x, high_cut: x, key: Key::Own },
+            };
+            gate.mixed(x, x)
+        }));
         all.extend(wild.map(|x| EffectKind::Lofi { drive: x, noise: x, crackle: x }.mixed(x, x)));
         all.extend(wild.map(|x| EffectKind::Limiter { ceiling_db: x, release: x }.mixed(x, x)));
         for settings in all {
@@ -603,6 +615,18 @@ fn each_part_stands_for_one_value() {
             ),
             10,
         ),
+        (
+            EffectKind::Gate {
+                threshold_db: -40.0,
+                range_db: -20.0,
+                attack: 0.01,
+                hold: 0.1,
+                release: 0.2,
+                detector: DetectorSettings { low_cut: 100.0, high_cut: 9000.0, key: Key::Own },
+            }
+            .mixed(0.1, 0.8),
+            9,
+        ),
         (EffectKind::Lofi { drive: 0.4, noise: 0.3, crackle: 0.5 }.mixed(0.3, 0.8), 5),
         (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 2),
     ];
@@ -631,6 +655,7 @@ fn each_part_stands_for_one_value() {
                 matches!(part, EffectPart::BandFreq(_) | EffectPart::Threshold)
                     || matches!(part, EffectPart::LowCut | EffectPart::HighCut)
                     || part == EffectPart::Ceiling
+                    || part == EffectPart::Range
                     || part == EffectPart::Ratio
                     || part == EffectPart::PreDelay,
                 "{part:?}"

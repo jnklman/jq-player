@@ -16,9 +16,9 @@ pub struct TapFrame {
     /// What goes in, and what comes out. The same while the effect is off.
     pub before: [f32; 2],
     pub after: [f32; 2],
-    /// The most a compressor or limiter took away in the block this frame is of, in dB; 0 for any other effect.
+    /// The most a compressor, limiter or gate took away in the block this frame is of, in dB; 0 for any other effect.
     pub reduction_db: f32,
-    /// The loudest on each side in that block of what the detector of a compressor goes by; `None` if that is what goes
+    /// The loudest on each side in that block of what the detector of a compressor or gate goes by; `None` if that is what goes
     /// in, and for any other effect.
     pub heard: Option<[f32; 2]>,
 }

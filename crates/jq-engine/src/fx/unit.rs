@@ -11,6 +11,7 @@ use super::detector::loudest;
 use super::dynamics::{Compressor, Limiter};
 use super::eq::Eq;
 use super::fill::{Fill, Onset};
+use super::gate::Gate;
 use super::keys::KeyAt;
 use super::line::Glide;
 use super::lofi::Lofi;
@@ -35,6 +36,7 @@ enum Kind {
     Reverb(Reverb),
     Compressor(Compressor),
     Limiter(Limiter),
+    Gate(Gate),
     Lofi(Lofi),
 }
 
@@ -46,6 +48,7 @@ impl Kind {
             EffectKind::Reverb { .. } => Self::Reverb(Reverb::new(rate)),
             EffectKind::Compressor { .. } => Self::Compressor(Compressor::new(rate)),
             EffectKind::Limiter { .. } => Self::Limiter(Limiter::new(rate)),
+            EffectKind::Gate { .. } => Self::Gate(Gate::new(rate)),
             EffectKind::Lofi { .. } => Self::Lofi(Lofi::new(rate, id.0)),
         }
     }
@@ -58,6 +61,7 @@ impl Kind {
             Self::Reverb(reverb) => reverb.run(frames),
             Self::Compressor(compressor) => compressor.run(frames, keys),
             Self::Limiter(limiter) => limiter.run(frames),
+            Self::Gate(gate) => gate.run(frames, keys),
             Self::Lofi(lofi) => lofi.run(frames, bed),
         }
     }
@@ -69,13 +73,27 @@ impl Kind {
             Self::Reverb(reverb) => reverb.clear(),
             Self::Compressor(compressor) => compressor.clear(),
             Self::Limiter(limiter) => limiter.clear(),
+            Self::Gate(gate) => gate.clear(),
             Self::Lofi(lofi) => lofi.clear(),
         }
     }
 
     /// It goes by something else than the signal it is given.
     fn is_keyed(&self) -> bool {
-        matches!(self, Self::Compressor(compressor) if compressor.is_keyed())
+        match self {
+            Self::Compressor(compressor) => compressor.is_keyed(),
+            Self::Gate(gate) => gate.is_keyed(),
+            _ => false,
+        }
+    }
+
+    /// What acts by level is as at the start, whatever it goes by.
+    fn rest(&mut self) {
+        match self {
+            Self::Compressor(compressor) => compressor.rest(),
+            Self::Gate(gate) => gate.rest(),
+            _ => {}
+        }
     }
 
     /// Those with a memory lower what is in it to `level` of that. The others then hear it quieter, and go there at
@@ -86,7 +104,7 @@ impl Kind {
             Self::Delay(delay) => delay.lower(level),
             Self::Reverb(reverb) => reverb.lower(level),
             Self::Lofi(lofi) => lofi.lower(level),
-            Self::Compressor(_) | Self::Limiter(_) => {}
+            Self::Compressor(_) | Self::Limiter(_) | Self::Gate(_) => {}
         }
     }
 
@@ -95,7 +113,7 @@ impl Kind {
         match self {
             Self::Delay(delay) => delay.begin(frames),
             Self::Reverb(reverb) => reverb.begin(frames),
-            Self::Eq(_) | Self::Compressor(_) | Self::Limiter(_) | Self::Lofi(_) => {}
+            Self::Eq(_) | Self::Compressor(_) | Self::Limiter(_) | Self::Gate(_) | Self::Lofi(_) => {}
         }
     }
 
@@ -122,13 +140,18 @@ impl Kind {
         match self {
             Self::Compressor(compressor) => compressor.reduction(),
             Self::Limiter(limiter) => limiter.reduction(),
+            Self::Gate(gate) => gate.reduction(),
             Self::Eq(_) | Self::Delay(_) | Self::Reverb(_) | Self::Lofi(_) => 0.0,
         }
     }
 
     /// What it has gone by since the last call, if that was not the signal itself.
     fn take_heard(&mut self) -> Option<Frame> {
-        if let Self::Compressor(compressor) = self { compressor.take_heard() } else { None }
+        match self {
+            Self::Compressor(compressor) => compressor.take_heard(),
+            Self::Gate(gate) => gate.take_heard(),
+            _ => None,
+        }
     }
 }
 
@@ -271,6 +294,7 @@ impl Unit {
             Kind::Reverb(reverb) => reverb.aim(values, frames),
             Kind::Compressor(compressor) => compressor.aim(values, self.params.settings.key(), frames),
             Kind::Limiter(limiter) => limiter.aim(values, frames),
+            Kind::Gate(gate) => gate.aim(values, self.params.settings.key(), frames),
             Kind::Lofi(lofi) => lofi.aim(values, frames),
         }
     }
@@ -358,6 +382,12 @@ impl Unit {
     /// It begins to hear a sound in its middle, if there is any, over `frames`.
     fn set_in(&mut self, frames: u32) {
         self.kind.begin(frames);
+        if let Kind::Gate(gate) = &mut self.kind
+            && frames > 0
+        {
+            gate.open();
+            self.clean = false;
+        }
         let sounds = frames > 0 && self.quiet < self.pause;
         match self.kind.onset(&self.params.settings.kind).filter(|_| sounds) {
             Some(onset) => self.fill.begin(onset, frames),
@@ -448,10 +478,8 @@ impl Unit {
     fn rest_if_silent(&mut self) {
         if !self.is_heard() {
             self.clear();
-            if let Kind::Compressor(compressor) = &mut self.kind
-                && !std::mem::replace(&mut self.clean, true)
-            {
-                compressor.rest();
+            if !std::mem::replace(&mut self.clean, true) {
+                self.kind.rest();
             }
         }
     }
@@ -505,19 +533,23 @@ impl Unit {
         self.attend(frames, dry, keys);
     }
 
-    /// While nothing sounds, one that goes by something else goes on with that. `room` is for `frames`.
+    /// While nothing sounds, one that goes by something else goes on with that. `room` is for `frames`. What a gate takes
+    /// away is not told: closed on nothing, as it is most of the time, it would never come to an end.
     pub(super) fn attend(&mut self, frames: usize, room: &mut [Frame], keys: KeyAt) {
-        if let Kind::Compressor(compressor) = &mut self.kind
-            && compressor.is_keyed()
-            && is_open(&self.presence)
-            && is_open(&self.course.share)
-        {
+        if self.kind.is_keyed() && is_open(&self.presence) && is_open(&self.course.share) {
             self.clean = false;
             let silence = &mut room[..frames];
             silence.fill([0.0; 2]);
-            compressor.run(silence, keys);
-            self.reduction.take([compressor.reduction()].iter());
+            self.kind.run(silence, &[], keys);
+            if !matches!(self.kind, Kind::Gate(_)) {
+                self.reduction.take([self.kind.reduction()].iter());
+            }
         }
+    }
+
+    /// It may let something through later that it does not now, whatever comes in: a gate that a bus opens.
+    pub(super) fn may_open(&self) -> bool {
+        matches!(&self.kind, Kind::Gate(gate) if gate.is_keyed()) && self.is_heard()
     }
 
     /// The bus it listens to.
@@ -641,7 +673,7 @@ impl Unit {
             Kind::Delay(delay) => delay.memory(),
             Kind::Reverb(reverb) => reverb.memory(),
             Kind::Lofi(lofi) => lofi.memory(),
-            Kind::Compressor(_) | Kind::Limiter(_) => 0,
+            Kind::Compressor(_) | Kind::Limiter(_) | Kind::Gate(_) => 0,
         }
     }
 

@@ -52,6 +52,25 @@ const KEYED: EffectSettings = EffectKind::Compressor {
     detector: DetectorSettings { low_cut: 150.0, high_cut: 6000.0, key: Key::Bus(1) },
 }
 .mixed(0.0, 1.0);
+const GATE: EffectSettings = EffectKind::Gate {
+    threshold_db: -30.0,
+    range_db: -30.0,
+    attack: 0.002,
+    hold: 0.1,
+    release: 0.25,
+    detector: DetectorSettings::WHOLE,
+}
+.mixed(0.0, 1.0);
+/// Mostly closed, and with both cuts.
+const KEYED_GATE: EffectSettings = EffectKind::Gate {
+    threshold_db: 0.0,
+    range_db: -80.0,
+    attack: 0.002,
+    hold: 0.1,
+    release: 0.25,
+    detector: DetectorSettings { low_cut: 150.0, high_cut: 6000.0, key: Key::Bus(1) },
+}
+.mixed(0.0, 1.0);
 const LOFI: EffectSettings = EffectKind::Lofi { drive: 0.5, noise: 0.3, crackle: 0.5 }.mixed(0.0, 1.0);
 const LIMITER: EffectSettings = EffectKind::Limiter { ceiling_db: -6.0, release: 0.1 }.mixed(0.0, 1.0);
 
@@ -163,6 +182,8 @@ fn main() {
         ("... with an equalizer of 8 bands", &some[..1], 0),
         ("... with a compressor", &[COMPRESSOR][..], 0),
         ("... with a compressor keyed by a bus", &[KEYED][..], 0),
+        ("... with a gate", &[GATE][..], 0),
+        ("... with a gate keyed by a bus", &[KEYED_GATE][..], 0),
         ("... with a Lo-fi", &[LOFI][..], 0),
         ("... with eq, delay, compressor, limiter", &some[..], 0),
         ("... and as many reverbs as fit", &some[..], reverbs),

@@ -13,6 +13,7 @@ mod effect_gaps;
 mod effect_moves;
 mod effects;
 mod fades;
+mod gate;
 mod lofi;
 mod longest;
 mod loops;

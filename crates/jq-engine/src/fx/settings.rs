@@ -78,6 +78,19 @@ pub enum EffectKind {
         gain_db: f32,
         detector: DetectorSettings,
     },
+    /// Lowers what is quieter than `threshold_db` by `range_db`, −80 … 0, where −80 ([`GATE_SILENCE_DB`]) is silence. It
+    /// opens over `attack` (0.0005 … 0.5) and closes over `release` (the time to −60 dB), once the level has been
+    /// [`GATE_HYSTERESIS_DB`] below the threshold for `hold` (0.01 … 5). The shortest attack is one that does not click, the
+    /// shortest hold one that bass does not fall through between its waves. It goes by what `detector` lets it hear; if
+    /// that is [`Key::Nothing`], it stays open.
+    Gate {
+        threshold_db: f32,
+        range_db: f32,
+        attack: f32,
+        hold: f32,
+        release: f32,
+        detector: DetectorSettings,
+    },
     /// What an old device makes of a sound, all 0 … 1: `drive` bends it, `noise` and `crackle` are added while there is
     /// one: at 0.5 as of a good device, hardly heard. At 0 each changes nothing.
     Lofi {
@@ -91,6 +104,12 @@ pub enum EffectKind {
         release: f32,
     },
 }
+
+/// So much below 0 dB the range of a gate is silence.
+pub const GATE_SILENCE_DB: f32 = 80.0;
+
+/// By so much the level has to fall below the threshold of a gate for it to close.
+pub const GATE_HYSTERESIS_DB: f32 = 4.0;
 
 /// What an effect that acts by level hears; nothing of it is heard itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,13 +134,15 @@ pub enum Key {
     /// To the bus in this slot, as it leaves: behind its effects, fader and mute. It is heard 256 frames late,
     /// whatever the busses' order and the length of a callback; so a bus may listen to itself.
     Bus(usize),
-    /// To silence.
+    /// To silence, as there is no such bus: a compressor lowers nothing, and a gate stays open.
     Nothing,
 }
 
 /// Where in [`Values`] the cuts of a detector are.
 const LOW_CUT: usize = 4;
 const HIGH_CUT: usize = 5;
+/// Where in [`Values`] the hold of a gate is.
+pub(super) const HOLD: usize = 6;
 
 /// The cuts of the detector of an effect that has one.
 pub(super) fn detector_cuts(values: &Values) -> [f32; 2] {
@@ -184,7 +205,9 @@ pub enum EffectPart {
     Threshold,
     Ratio,
     Knee,
+    Range,
     Attack,
+    Hold,
     Release,
     Gain,
     Ceiling,
@@ -208,12 +231,13 @@ impl EffectPart {
             Self::BandGain(band) => band * 3 + 1,
             Self::BandQ(band) => band * 3 + 2,
             Self::Time | Self::Decay | Self::Threshold | Self::Ceiling | Self::Drive => 0,
-            Self::Feedback | Self::PreDelay | Self::Ratio | Self::Noise => 1,
+            Self::Feedback | Self::PreDelay | Self::Ratio | Self::Noise | Self::Range => 1,
             Self::Attack | Self::Size | Self::Crackle => 2,
             Self::Release | Self::Damping => 3,
             Self::LowCut => LOW_CUT,
             Self::HighCut => HIGH_CUT,
             Self::Gain => 6,
+            Self::Hold => HOLD,
             Self::Knee => 7,
             Self::Dry => DRY,
             Self::Wet => WET,
@@ -405,6 +429,15 @@ impl EffectSettings {
                     sane(knee_db, 0.0, 24.0),
                 ])
             }
+            EffectKind::Gate { threshold_db, range_db, attack, hold, release, detector } => put(&[
+                sane(threshold_db, -80.0, 0.0),
+                sane(range_db, -GATE_SILENCE_DB, 0.0),
+                sane(attack, 0.0005, 0.5),
+                sane(release, 0.005, 5.0),
+                log_hz(detector.low_cut),
+                log_hz(detector.high_cut),
+                sane(hold, 0.01, 5.0),
+            ]),
             EffectKind::Lofi { drive, noise, crackle } => {
                 put(&[drive, noise, crackle].map(|share| sane(share, 0.0, 1.0)));
             }
@@ -434,6 +467,9 @@ impl EffectSettings {
             EffectKind::Reverb { .. } => &[P::Decay, P::PreDelay, P::Size, P::Damping, P::LowCut, P::HighCut],
             EffectKind::Compressor { .. } => {
                 &[P::Threshold, P::Ratio, P::Knee, P::Attack, P::Release, P::Gain, P::LowCut, P::HighCut]
+            }
+            EffectKind::Gate { .. } => {
+                &[P::Threshold, P::Range, P::Attack, P::Hold, P::Release, P::LowCut, P::HighCut]
             }
             EffectKind::Lofi { .. } => &[P::Drive, P::Noise, P::Crackle],
             EffectKind::Limiter { .. } => &[P::Ceiling, P::Release],
@@ -466,16 +502,28 @@ impl EffectSettings {
             (EffectKind::Reverb { high_cut, .. } | EffectKind::Delay { high_cut, .. }, P::HighCut) => {
                 high_cut
             }
-            (EffectKind::Compressor { threshold_db, .. }, P::Threshold) => threshold_db,
+            (
+                EffectKind::Compressor { threshold_db, .. } | EffectKind::Gate { threshold_db, .. },
+                P::Threshold,
+            ) => threshold_db,
             (EffectKind::Compressor { ratio, .. }, P::Ratio) => ratio,
             (EffectKind::Compressor { knee_db, .. }, P::Knee) => knee_db,
-            (EffectKind::Compressor { attack, .. }, P::Attack) => attack,
-            (EffectKind::Compressor { release, .. } | EffectKind::Limiter { release, .. }, P::Release) => {
-                release
-            }
+            (EffectKind::Compressor { attack, .. } | EffectKind::Gate { attack, .. }, P::Attack) => attack,
+            (
+                EffectKind::Compressor { release, .. }
+                | EffectKind::Limiter { release, .. }
+                | EffectKind::Gate { release, .. },
+                P::Release,
+            ) => release,
+            (EffectKind::Gate { range_db, .. }, P::Range) => range_db,
+            (EffectKind::Gate { hold, .. }, P::Hold) => hold,
             (EffectKind::Compressor { gain_db, .. }, P::Gain) => gain_db,
-            (EffectKind::Compressor { detector, .. }, P::LowCut) => &mut detector.low_cut,
-            (EffectKind::Compressor { detector, .. }, P::HighCut) => &mut detector.high_cut,
+            (EffectKind::Compressor { detector, .. } | EffectKind::Gate { detector, .. }, P::LowCut) => {
+                &mut detector.low_cut
+            }
+            (EffectKind::Compressor { detector, .. } | EffectKind::Gate { detector, .. }, P::HighCut) => {
+                &mut detector.high_cut
+            }
             (EffectKind::Lofi { drive, .. }, P::Drive) => drive,
             (EffectKind::Lofi { noise, .. }, P::Noise) => noise,
             (EffectKind::Lofi { crackle, .. }, P::Crackle) => crackle,
@@ -487,7 +535,10 @@ impl EffectSettings {
 
     /// Where its detector listens, if it has one.
     pub(crate) fn key(&self) -> Key {
-        if let EffectKind::Compressor { detector, .. } = self.kind { detector.key } else { Key::Own }
+        match self.kind {
+            EffectKind::Compressor { detector, .. } | EffectKind::Gate { detector, .. } => detector.key,
+            _ => Key::Own,
+        }
     }
 
     /// Whether what is no number of it (shapes of bands, where it listens) is the same as in `other`.

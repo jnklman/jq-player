@@ -1,7 +1,7 @@
 //! No effect leaves a gap or a dip in what plays when it is blended in or out, or its levels are crossed, whether at a
 //! switch or slowly by an effect cue.
 
-use super::effects::{Dice, bell, compressor, effect, lofi, room};
+use super::effects::{Dice, bell, compressor, effect, gate, lofi, room};
 use super::*;
 
 /// Noise that is the same on both sides, as loud all along.
@@ -61,6 +61,9 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
         effect(2, kind.mixed(levels.0, levels.1))
     };
     let (eq, press) = (effect(3, bell(900.0, 9.0)), effect(4, compressor(-30.0)));
+    // One that would take half a second to open.
+    let mut slow = gate(-40.0, -80.0, Key::Own);
+    slow.set(EffectPart::Attack, 0.5);
     let chains: Vec<(Vec<EffectParams>, bool)> = vec![
         (vec![hall((0.0, 1.0))], true),
         (vec![hall((1.0, 0.3))], false),
@@ -72,6 +75,9 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
         (vec![hall((0.0, 1.0)), echo(false, (0.0, 1.0)), eq], true),
         (vec![effect(5, lofi([0.9, 0.9, 0.9]))], true),
         (vec![effect(5, lofi([0.5, 0.9, 0.9])), eq, press], false),
+        (vec![effect(6, slow)], true),
+        (vec![effect(6, gate(0.0, -80.0, Key::Nothing))], true),
+        (vec![eq, effect(6, slow), hall((1.0, 0.3))], false),
     ];
     let check = |name: &str, most: f32, heard: Vec<f32>| {
         let dip = dip(&heard);

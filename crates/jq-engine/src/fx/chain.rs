@@ -327,6 +327,10 @@ impl Chain {
         // What goes in may come out only much later.
         let mut loud = is_loud(frames);
         for unit in &mut self.units {
+            if unit.may_open() {
+                // Until then the tail in front of it rings unheard.
+                loud |= is_loud(frames);
+            }
             unit.run(frames, &mut self.dry, &self.bed, keys);
         }
         loud |= is_loud(frames);
@@ -357,7 +361,7 @@ impl Chain {
         }
     }
 
-    /// What its compressors and limiters have taken away, in dB (see [`crate::Event::Reduction`]). Each counts as
+    /// What its compressors, limiters and gates have taken away, in dB (see [`crate::Event::Reduction`]). Each counts as
     /// reported once the iterator gives it.
     pub(crate) fn take_reductions(&mut self) -> impl Iterator<Item = (EffectId, f32)> {
         self.units.iter_mut().filter_map(|unit| unit.take_reduction())

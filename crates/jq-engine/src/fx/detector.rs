@@ -1,7 +1,7 @@
 //! What an effect that acts by level goes by ([`Detector`]): what it hears, its own signal or a bus ([`Key`]), cut at both
 //! ends, and how loud that is in each frame. Nothing of it reaches the signal.
 
-use crate::bus::{BLOCK_FRAMES, Frame};
+use crate::bus::{BLOCK_FRAMES, Frame, MAX_BUSSES};
 use crate::filter::Cuts;
 use crate::meter::peak_of;
 use crate::ramp::{Curve, Ramp};
@@ -58,6 +58,20 @@ impl Detector {
             self.share.start(1.0, frames, Curve::LINEAR);
             self.wait = if frames > 0 && matches!(key, Key::Bus(_)) { BLOCK_FRAMES } else { 0 };
         }
+    }
+
+    /// There is nothing it could ever hear. (A bus that is only silent is something.)
+    pub(super) fn is_deaf(&self) -> bool {
+        match self.key {
+            Key::Own => false,
+            Key::Bus(slot) => slot >= MAX_BUSSES,
+            Key::Nothing => true,
+        }
+    }
+
+    /// Frames until the level is that of its key alone.
+    pub(super) fn unsettled(&self) -> usize {
+        self.wait + self.share.left() as usize
     }
 
     /// It does not hear the signal it works on.
