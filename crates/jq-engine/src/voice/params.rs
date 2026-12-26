@@ -24,10 +24,12 @@ pub fn sane_gain(gain: f32) -> f32 {
 /// A sample the stretcher and the busses can take: a stretcher keeps what it
 /// was fed in its state, so a NaN or an overflow (a bad float file) would
 /// silence it for good, and in a bus it would spread to the other voices. Far
-/// above any real level.
+/// above any real level. What is far below any (−400 dB) is silence: numbers too
+/// small for a float's full precision make the effects many times dearer.
 #[inline]
 pub(crate) fn sane_sample(s: f32) -> f32 {
-    if s.is_nan() { 0.0 } else { s.clamp(-1000.0, 1000.0) }
+    // (No for NaN as well.)
+    if s.abs() > 1e-20 { s.clamp(-1000.0, 1000.0) } else { 0.0 }
 }
 
 /// A balance the mixer can use: NaN is the middle, the rest is clamped.

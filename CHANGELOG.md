@@ -229,6 +229,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 - A compressor or limiter of a bus lets go over its release when the sound ends, not all at once, so the next sound does
   not begin louder than it should.
+- Effects no longer take many times more processing power while a very quiet tail fades away.
 - Opus files begin with their sound. Before, they had 6.5 ms of silence at the start, which a loop over the whole file
   repeated. Marks, loops and times set in an Opus file now lie 6.5 ms later in its sound; set them again where that
   matters.
