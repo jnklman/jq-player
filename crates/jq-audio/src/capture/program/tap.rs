@@ -71,6 +71,19 @@ impl Tap {
         Self { name, take_over, wires: BTreeSet::new(), taken: BTreeMap::new(), usual: None, managers: 0 }
     }
 
+    /// Forgets what had one of these ids, see [`Graph::take_gone`]: PipeWire gives them out again at once, so the next
+    /// stream of a player may have the id of the last one, with nothing seen in between.
+    pub(super) fn forget(&mut self, gone: &BTreeSet<u32>) -> Vec<Step> {
+        self.taken.retain(|stream, _| !gone.contains(stream));
+        let is_gone = |wire: &Wire| {
+            [wire.from_node, wire.from_port, wire.to_node, wire.to_port].iter().any(|id| gone.contains(id))
+        };
+        let wires = std::mem::take(&mut self.wires);
+        let (lost, left) = wires.into_iter().partition(is_gone);
+        self.wires = left;
+        BTreeSet::into_iter(lost).map(Step::Unlink).collect()
+    }
+
     /// What is to be done now for the program's streams to play into the node `ours`. For every change of the graph, and
     /// now and then without one.
     pub(super) fn steps(&mut self, graph: &Graph, ours: u32, now: Instant) -> Vec<Step> {

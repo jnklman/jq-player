@@ -84,6 +84,8 @@ pub(super) struct Graph {
     managers: u32,
     /// The name of the default output's node.
     default_sink: Option<String>,
+    /// The ids of objects that have gone, until they are taken: they may be others' by then.
+    gone: BTreeSet<u32>,
 }
 
 /// Whether a node of the media class `class` is an output of the system.
@@ -133,6 +135,7 @@ impl Graph {
             targets: None,
             managers: 0,
             default_sink: None,
+            gone: BTreeSet::new(),
         }
     }
 
@@ -205,6 +208,7 @@ impl Graph {
     }
 
     pub(super) fn removed(&mut self, id: u32) {
+        self.gone.insert(id);
         self.clients.remove(&id);
         self.nodes.remove(&id);
         self.ports.remove(&id);
@@ -212,6 +216,11 @@ impl Graph {
         if let Some(targets) = &mut self.targets {
             targets.remove(&id);
         }
+    }
+
+    /// The ids of what has gone since the last call.
+    pub(super) fn take_gone(&mut self) -> BTreeSet<u32> {
+        std::mem::take(&mut self.gone)
     }
 
     fn client_of(&self, node: &Node) -> Option<&Props> {

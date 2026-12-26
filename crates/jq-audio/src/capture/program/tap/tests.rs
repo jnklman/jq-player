@@ -48,7 +48,8 @@ impl World {
 
     /// One look of the tap, carried out.
     fn step(&mut self) -> Vec<Step> {
-        let steps = self.tap.steps(&self.graph, OURS, self.now);
+        let mut steps = self.tap.forget(&self.graph.take_gone());
+        steps.extend(self.tap.steps(&self.graph, OURS, self.now));
         self.carry_out(&steps);
         steps
     }
@@ -286,4 +287,28 @@ fn a_new_session_manager_is_told_again() {
     assert_eq!((world.target(11), world.wires.len()), (Some(serial(OURS).as_str()), 0));
     world.end();
     assert_eq!(world.target(11), None);
+}
+
+#[test]
+fn a_stream_with_the_id_of_the_last_one_is_captured_as_well() {
+    for take_over in [false, true] {
+        let mut world = World::captured(take_over);
+        world.later();
+        // Both between two looks, as when a player goes on to its next song.
+        world.graph.removed(11);
+        world.graph.removed(20_011);
+        world.wires.retain(|wire| wire.from_node != 11);
+        stream(&mut world.graph, 11, 10, &[]);
+        world.route(11);
+        let steps = world.tap.forget(&world.graph.take_gone());
+        assert_eq!(steps.len(), if take_over { 0 } else { 2 }, "the links are let go of");
+        world.run();
+        if take_over {
+            assert_eq!(world.target(11), Some(serial(OURS).as_str()));
+        } else {
+            assert_eq!(world.wires, wires(11));
+        }
+        world.end();
+        assert_eq!(world.target(11), None);
+    }
 }

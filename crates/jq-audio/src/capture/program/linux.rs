@@ -129,7 +129,8 @@ pub(super) fn release() {
 struct Notes {
     graph: Graph,
     /// To be let go of, but not in a callback.
-    gone: Vec<u32>,
+    gone: Vec<Bound>,
+    gone_manager: Option<Manager>,
     bound: BTreeMap<u32, Bound>,
     manager: Option<Manager>,
     /// The last answer to [`pw::core::Core::sync`].
@@ -149,6 +150,18 @@ struct Manager {
     id: u32,
     _listener: MetadataListener,
     metadata: Metadata,
+}
+
+impl Notes {
+    /// An object has gone. At once, as another one may come with its id before the loop has turned.
+    fn removed(&mut self, id: u32) {
+        self.graph.removed(id);
+        self.gone.extend(self.bound.remove(&id));
+        if self.manager.as_ref().is_some_and(|manager| manager.id == id) {
+            self.gone_manager = self.manager.take();
+            self.graph.manager(false);
+        }
+    }
 }
 
 /// Lets a callback write to the notes, if they are still there.
@@ -187,6 +200,7 @@ impl Connection {
         let notes = Rc::new(RefCell::new(Notes {
             graph: Graph::new(own),
             gone: Vec::new(),
+            gone_manager: None,
             bound: BTreeMap::new(),
             manager: None,
             answered: None,
@@ -223,10 +237,7 @@ impl Connection {
             .global_remove({
                 let notes = Rc::downgrade(&notes);
                 move |id| {
-                    note(&notes, |notes| {
-                        notes.graph.removed(id);
-                        notes.gone.push(id);
-                    });
+                    note(&notes, |notes| notes.removed(id));
                 }
             })
             .register();
@@ -246,13 +257,8 @@ impl Connection {
         let result = self.main_loop.loop_().iterate(Timeout::Finite(wait));
         let mut notes = self.notes.borrow_mut();
         notes.lost |= result < 0 && result != -INTERRUPTED;
-        for id in std::mem::take(&mut notes.gone) {
-            notes.bound.remove(&id);
-            if notes.manager.as_ref().is_some_and(|manager| manager.id == id) {
-                notes.manager = None;
-                notes.graph.manager(false);
-            }
-        }
+        notes.gone.clear();
+        notes.gone_manager = None;
     }
 
     /// Waits until the server has done all it was told so far, and its answers are here; whether it has.
@@ -610,7 +616,8 @@ fn run(order: Order, end: pw::channel::Receiver<()>, answer: &Sender<Result<Stri
         if let Some(ours) = capturing.node() {
             let is_fed_back = connection.notes.borrow().graph.is_fed_back(ours);
             capturing.fed_back.store(is_fed_back, Ordering::Relaxed);
-            let steps = tap.steps(&connection.notes.borrow().graph, ours, now);
+            let mut steps = tap.forget(&connection.notes.borrow_mut().graph.take_gone());
+            steps.extend(tap.steps(&connection.notes.borrow().graph, ours, now));
             carry_out(steps, &connection, &mut wires);
         }
         if now.saturating_duration_since(looked) >= LOOK {
