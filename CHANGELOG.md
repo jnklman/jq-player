@@ -311,6 +311,8 @@ different in the app, not how the code changed). The Release workflow turns
   a moment.
 - The playhead, GO and the running cues no longer rarely show what was a moment ago until something else changes,
   after an edit at the same moment as an action (by OSC or MIDI, for example).
+- On Linux, opening another show or switching off "Keep awake" no longer fails with an internal error if the desktop
+  was restarted meanwhile, and a desktop that does not answer can no longer hold up the show.
 
 ## 0.10.0 – 2026-12-22
 
