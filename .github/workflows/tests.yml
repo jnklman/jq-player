@@ -117,8 +117,11 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # With an `if` of its own: without one a skipped check (every run but a push to
+  # main) would have this skipped too, though the tests passed.
   passed:
     needs: [tests, native-windows]
+    if: ${{ !cancelled() && needs.tests.result == 'success' && needs.native-windows.result == 'success' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
