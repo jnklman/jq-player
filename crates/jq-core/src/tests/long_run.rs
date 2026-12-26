@@ -366,6 +366,19 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
 /// Three reverbs fit.
 const COST: f64 = 0.05;
 
+/// `show` with a last cue that plays on all busses, whose effects are left out where they are never twice the same: noise, and
+/// the sway of a room.
+fn probed(mut show: Show) -> Show {
+    for bus in &mut show.busses {
+        bus.effects.retain(|effect| !matches!(effect.kind, EffectKind::Reverb(_) | EffectKind::Lofi(_)));
+    }
+    let mut cue = sound("P", "len900.wav");
+    let CueKind::Sound(sound) = &mut cue.kind else { unreachable!() };
+    sound.busses = BUSSES.map(|bus| BusSend { bus: bus.into(), level_db: -6.0 }).to_vec();
+    show.cues.push(cue);
+    show
+}
+
 /// Everything is over, and as at the start.
 fn is_as_new(rig: &mut Rig, seed: u64) {
     let state = rig.runner.state(rig.now());
@@ -381,6 +394,22 @@ fn is_as_new(rig: &mut Rig, seed: u64) {
     rig.run(50);
     let busses = rig.runner.state(rig.now()).busses;
     assert!(busses.iter().flat_map(|bus| &bus.effects).all(|effect| !effect.differs), "{seed}: {busses:?}");
+    // The engine has the effects of the busses as they are in the show, too: they sound as in a program just started.
+    let probe = probed(rig.runner.show().clone());
+    let mut new = Rig::with(probe.clone(), EngineConfig { reverb_cost: COST, ..EngineConfig::new(RATE, 2) });
+    let before = rig.runner.show().clone();
+    rig.runner.set_show(probe);
+    let [heard, wanted] = [&mut *rig, &mut new].map(|rig| {
+        // (As long as a gate that was switched on may stay open.)
+        rig.run(12_000);
+        rig.act(Action::StartCue(rig.runner.show().cues.last().unwrap().id));
+        rig.render(1000)
+    });
+    let differs = heard.iter().zip(&wanted).position(|(heard, wanted)| (heard - wanted).abs() > 1e-3);
+    assert_eq!(differs.map(|at| (at, heard[at], wanted[at])), None, "{seed}: {:?}", rig.runner.show().busses);
+    rig.act(Action::StopAll);
+    rig.run(100);
+    rig.runner.set_show(before);
     // As many reverbs fit as ever: none is counted that is gone.
     let before = rig.runner.show().clone();
     let mut show = before.clone();
