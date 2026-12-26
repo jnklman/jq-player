@@ -211,7 +211,7 @@ impl ChainView {
         self.times.retain(|id, _| ids.contains(id));
         self.drives.retain(|id, _| ids.contains(id));
         self.stereos.retain(|id, _| ids.contains(id));
-        if rows.locked || self.reorder.as_ref().is_some_and(|_| edited.chains.len() != 1) {
+        if rows.locked || !alike(&edited.chains) {
             self.reorder = None;
         }
         (self.edited, self.rows) = (Some(edited), Some(rows));

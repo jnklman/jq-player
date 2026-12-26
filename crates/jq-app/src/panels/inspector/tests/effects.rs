@@ -201,6 +201,30 @@ fn an_effect_moves_by_keys_and_by_its_handle(cx: &mut TestAppContext) {
     assert_eq!(kinds(&chain_of(&applied(&rig, cx)[0][0])), [Reverb, Limiter, Eq]);
 }
 
+/// Several cues edited together have the handle too, and it moves the effect in each.
+#[gpui_kit::test]
+fn the_handle_moves_an_effect_of_several_cues(cx: &mut TestAppContext) {
+    use EffectType::*;
+    let first = [effect(Eq), effect(Reverb)];
+    let ids = first.each_ref().map(|effect| effect.id);
+    let second = [effect(Eq), effect(Reverb)];
+    let rig = effects_of(vec![with_effects("1", &first), with_effects("2", &second)], cx);
+    let (from, to) = in_window(&rig, cx, |window, _| {
+        let handle = window.within(block(ids[0])).find("effect-handle").bounds().center();
+        (handle, window.find(block(ids[1])).bounds().bottom())
+    });
+    let to = point(from.x, to);
+    down(&rig, from, cx);
+    pull(&rig, to, cx);
+    assert!(in_window(&rig, cx, |window, _| window.try_find("effect-drop-line").is_some()));
+    up(&rig, to, cx);
+    let sent = applied(&rig, cx);
+    assert_eq!(
+        sent[0].iter().map(|cue| kinds(&chain_of(cue))).collect::<Vec<_>>(),
+        [[Reverb, Eq], [Reverb, Eq]]
+    );
+}
+
 /// Pulling a point is heard as it goes and is one edit where it ends.
 #[gpui_kit::test]
 fn a_band_is_pulled_on_the_curve(cx: &mut TestAppContext) {
@@ -703,6 +727,35 @@ fn a_newer_version_is_taken_by_hand(cx: &mut TestAppContext) {
     let own = full_chain(&sent[0][0]);
     assert_eq!(own[1].kind.value(EffectValue::Decay), Some(7.0));
     assert_eq!(own.presets()[0].declined, None);
+}
+
+/// Two presets in a chain that both got longer, with room for one: each is offered, and once one is taken the other
+/// says that it has no room.
+#[gpui_kit::test]
+fn of_two_newer_versions_one_may_leave_no_room_for_the_other(cx: &mut TestAppContext) {
+    let (libraries, hall) = with_hall(cx);
+    let cave = libraries.save_chain(hall.library, "Cave", &[effect(EffectType::Delay)]).unwrap();
+    let mut chain = Chain::from(hall.clone());
+    chain.append(cave.clone().into());
+    // Two are free, and each gets two more.
+    chain.extend([EffectType::Limiter; 3].map(effect));
+    for preset in [&hall, &cave] {
+        let mut longer = preset.effects.clone();
+        longer.extend([EffectType::Stereo; 2].map(effect));
+        libraries.replace_chain(preset, &longer).unwrap();
+    }
+    let rig = effects_with(vec![with_chain("1", chain)], libraries, cx);
+    let update = |name: &str| t!("effects.follow.update", preset = name);
+    press(&rig, &update("Cave"), cx);
+    let own = full_chain(&applied(&rig, cx)[0][0]);
+    assert_eq!(own.len(), 8);
+    let hall = |standing: String| {
+        let which = crate::effects::chain::chain_text(&own[..2]);
+        format!("Hall ({which}) · {standing}")
+    };
+    assert!(has(&rig, &hall(t!("effects.follow.no_room")), cx));
+    press(&rig, &update("Hall"), cx);
+    assert!(rig.sent(cx).is_empty());
 }
 
 /// Without its library a chain still goes back to what it has kept, but nothing can be stored.
