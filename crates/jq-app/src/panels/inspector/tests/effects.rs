@@ -744,10 +744,11 @@ fn of_two_newer_versions_one_may_leave_no_room_for_the_other(cx: &mut TestAppCon
         longer.extend([EffectType::Stereo; 2].map(effect));
         libraries.replace_chain(preset, &longer).unwrap();
     }
-    let rig = effects_with(vec![with_chain("1", chain)], libraries, cx);
+    let rig = effects_with(vec![with_chain("1", chain)], libraries.clone(), cx);
     let update = |name: &str| t!("effects.follow.update", preset = name);
     press(&rig, &update("Cave"), cx);
     let own = full_chain(&applied(&rig, cx)[0][0]);
+    let applied_chain = own.clone();
     assert_eq!(own.len(), 8);
     let hall = |standing: String| {
         let which = crate::effects::chain::chain_text(&own[..2]);
@@ -755,6 +756,14 @@ fn of_two_newer_versions_one_may_leave_no_room_for_the_other(cx: &mut TestAppCon
     };
     assert!(has(&rig, &hall(t!("effects.follow.no_room")), cx));
     press(&rig, &update("Hall"), cx);
+    assert!(rig.sent(cx).is_empty());
+
+    // Changed by hand as well: the button back says what keeps it from going there.
+    let mut changed = applied_chain;
+    changed[0].off = true;
+    let rig = effects_with(vec![with_chain("1", changed)], libraries, cx);
+    assert!(!has(&rig, &t!("effects.follow.back", preset = "Hall"), cx));
+    press(&rig, &t!("effects.follow.no_room_tip"), cx);
     assert!(rig.sent(cx).is_empty());
 }
 

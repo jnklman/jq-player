@@ -149,7 +149,11 @@ impl ChainView {
             let room = |chain: &Chain| {
                 latest(chain, at, libraries.as_deref()).is_some_and(|latest| chain.has_room_for(at, &latest))
             };
-            let enabled = !locked && chains.iter().all(room);
+            let has_room = chains.iter().all(room);
+            let enabled = !locked && has_room;
+            // Of those not changed the line says that there is none.
+            let label =
+                if has_room || standing == Standing::NoRoom { label } else { Standing::NoRoom.about() };
             let libraries = libraries.clone();
             line_button("effects-preset-back", enabled, glyph, label).on_click(cx.listener(
                 move |this, _, window, cx| {
