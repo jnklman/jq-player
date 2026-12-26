@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use jq_core::PreviewSound;
-use jq_engine::{AudioBuffer, EngineConfig, Event};
+use jq_engine::{AudioBuffer, EngineConfig, Event, LONGEST_TAIL};
 use serde::Serialize;
 use tokio::sync::watch;
 
@@ -35,9 +35,8 @@ use jq_core::error::{AppError, Error};
 pub const RATE: u32 = 48_000;
 /// Longest preview, seconds of output; a longer cue is cut there.
 pub const MAX_SECS: f64 = 20.0 * 60.0;
-/// Longest the effects of a cue are heard after its end, in seconds; a longer tail is faded out there.
-const MAX_TAIL: f64 = 15.0;
-/// The fade at the end of a tail, seconds.
+/// The fade at the end of a tail that is as good as over ([`PreviewSound::tail`]), seconds. A longer one the engine has
+/// faded out itself by [`LONGEST_TAIL`].
 const TAIL_FADE: f64 = 0.3;
 /// While cues run, renders at most this much faster than real time: well
 /// ahead of the device's playback, and gentle on the CPU the show needs.
@@ -362,7 +361,7 @@ fn tail_frames(sound: &PreviewSound, part: &Range<usize>) -> usize {
         return 0;
     }
     let room = ((MAX_SECS * f64::from(RATE)) as usize).saturating_sub(output_frames(part, sound.rate));
-    (((tail + TAIL_FADE).min(MAX_TAIL) * f64::from(RATE)) as usize).min(room)
+    (((tail + TAIL_FADE).min(LONGEST_TAIL.as_secs_f64()) * f64::from(RATE)) as usize).min(room)
 }
 
 /// Output frames of a whole preview.
@@ -628,9 +627,9 @@ pub(crate) mod tests {
         let dir = tempdir("render-tail");
         let previews = Previews::new(dir.join("previews"));
         let path = write_wav(&dir, 0.5);
-        let echoes = |feedback: f32, on: bool| {
+        let echoes = |time: f32, feedback: f32, on: bool| {
             let settings =
-                jq_engine::EffectKind::Delay { time: 0.2, feedback, high_cut: 16_000.0, ping_pong: false }
+                jq_engine::EffectKind::Delay { time, feedback, high_cut: 16_000.0, ping_pong: false }
                     .mixed(1.0, 1.0);
             let effects = vec![jq_engine::EffectParams { id: jq_engine::EffectId(1), on, settings }];
             PreviewSound { effects, ..sound(path.clone(), 1.0) }
@@ -642,17 +641,21 @@ pub(crate) mod tests {
         let at = |secs: f64| (secs * RATE as f64).round() as usize;
         let peak = |out: &[i16]| out.iter().map(|sample| sample.unsigned_abs()).max().unwrap();
         // 0.2 s and ten repeats, each half as loud.
-        let (secs, out) = render(echoes(0.5, true));
+        let (secs, out) = render(echoes(0.2, 0.5, true));
         assert!((secs - (0.5 + 11.0 * 0.2 + TAIL_FADE)).abs() < 0.01, "{secs}");
         assert_eq!(out.len(), at(secs));
         assert!(peak(&out[at(0.51)..at(0.69)]) > 4000);
         assert!(peak(&out[out.len() - at(TAIL_FADE)..]) < 20);
-        let (secs, out) = render(echoes(0.95, true));
-        assert_eq!(secs, 0.5 + MAX_TAIL);
+        let (secs, out) = render(echoes(0.4, 0.95, true));
+        assert_eq!(secs, 0.5 + 30.0);
         let end = out.len();
-        assert!(peak(&out[end - at(0.6)..end - at(0.3)]) > 50, "it still rings");
-        assert!(peak(&out[end - 20..]) < 20, "faded out there");
-        assert_eq!(render(echoes(0.95, false)).0, 0.5, "off, it has none");
+        // 0.95 every 0.4 s, up to the engine's fade over the last 5 s.
+        let [before, middle, last] =
+            [5.4, 2.7, 0.2].map(|secs| f64::from(peak(&out[end - at(secs)..][..at(0.2)])));
+        assert!(before > 10.0, "it still rings: {before}");
+        assert!((0.1..0.5).contains(&(middle / before)), "{middle} of {before}");
+        assert!(last <= 1.0, "faded out there: {last}");
+        assert_eq!(render(echoes(0.4, 0.95, false)).0, 0.5, "off, it has none");
         previews.clear();
         let _ = std::fs::remove_dir_all(dir);
     }

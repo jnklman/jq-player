@@ -1,5 +1,6 @@
 //! Whole chains of effects: what is said of them, and what is done to them in one go.
 
+use jq_engine::LONGEST_TAIL;
 use jq_show::{
     BandShape, Chain, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, MAX_EFFECTS,
 };
@@ -66,7 +67,8 @@ pub fn preset_label(key: &str) -> String {
     translate(&format!("effects.preset.{key}"), &[])
 }
 
-/// About how long (s) the chain rings on after the last sound, until its echoes are 60 dB down.
+/// About how long (s) the chain rings on after the last sound, until its echoes are 60 dB down, or have been faded out
+/// by the engine.
 pub fn tail_secs(chain: &[Effect]) -> f64 {
     let tail = |effect: &Effect| match &effect.kind {
         kind if kind.value(EffectValue::Wet) == Some(0.0) => 0.0,
@@ -77,7 +79,8 @@ pub fn tail_secs(chain: &[Effect]) -> f64 {
         EffectKind::Reverb(reverb) => reverb.decay + reverb.pre_delay,
         _ => 0.0,
     };
-    chain.iter().filter(|effect| !effect.off).map(tail).sum()
+    let tail: f64 = chain.iter().filter(|effect| !effect.off).map(tail).sum();
+    tail.min(LONGEST_TAIL.as_secs_f64())
 }
 
 /// Whether the chain can make what goes through it louder than it was.
@@ -144,6 +147,7 @@ mod tests {
         assert_eq!(tail_secs(&[delay(0.0)]), 0.5);
         // Each echo is 6 dB lower, so ten of them.
         assert!((tail_secs(&[delay(0.5)]) - 4.98).abs() < 0.01);
+        assert_eq!(tail_secs(&[delay(0.95)]), 30.0, "the longest there is");
         let mut reverb =
             Effect::new(EffectKind::Reverb(Reverb { decay: 2.0, pre_delay: 0.1, ..Reverb::default() }));
         assert_eq!(tail_secs(std::slice::from_ref(&reverb)), 2.1);

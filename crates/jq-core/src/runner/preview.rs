@@ -504,7 +504,8 @@ impl PreviewSound {
         }
     }
 
-    /// About how many seconds its effects ring on after its end, until they are 60 dB quieter.
+    /// About how many seconds its effects ring on after its end, until they are 60 dB quieter, at most
+    /// [`jq_engine::LONGEST_TAIL`].
     pub fn tail(&self) -> f64 {
         effects::tail(&self.effects)
     }

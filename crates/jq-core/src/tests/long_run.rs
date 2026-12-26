@@ -27,8 +27,7 @@ impl Dice {
         let (min, max) = value.range().into_inner();
         match self.roll(5) {
             0 => min,
-            // (Echoes without end would never leave the show quiet.)
-            1 if value != EffectValue::Feedback => max,
+            1 => max,
             _ => min + (max - min) * self.0.f64() * 0.9,
         }
     }
@@ -378,7 +377,30 @@ fn is_as_new(rig: &mut Rig, seed: u64) {
     rig.runner.set_show(before);
 }
 
-/// Plays `rounds` parts of a show of `seed`, each ended by STOP ALL or a fade of all. Seconds played.
+/// One more cue, whose echoes hardly get quieter, to all busses as they are now; then nothing until the longest tail is
+/// over, that of the cue and after it those of the busses.
+fn let_ring_out(rig: &mut Rig) {
+    rig.act(Action::StopAll);
+    rig.run(100);
+    let before = rig.runner.show().clone();
+    let mut show = before.clone();
+    let mut cue = sound("E", "len300.wav");
+    let CueKind::Sound(sound) = &mut cue.kind else { unreachable!() };
+    let endless = Delay { time: 0.7, feedback: 0.95, wet: 1.0, ..Delay::default() };
+    sound.effects = vec![Effect::new(EffectKind::Delay(endless))].into();
+    sound.busses = BUSSES.map(|bus| BusSend { bus: bus.into(), level_db: 0.0 }).to_vec();
+    let id = cue.id;
+    show.cues.push(cue);
+    rig.runner.set_show(show);
+    rig.act(Action::StartCue(id));
+    rig.run(20_000);
+    assert!(!rig.runner.is_quiet());
+    rig.run(41_000);
+    rig.runner.set_show(before);
+}
+
+/// Plays `rounds` parts of a show of `seed`, each ended by STOP ALL, a fade of all, or in silence after a last
+/// sound. Seconds played.
 fn play(seed: u64, rounds: usize) -> f64 {
     let mut dice = Dice::new(seed);
     let show = show(&mut dice);
@@ -411,7 +433,11 @@ fn play(seed: u64, rounds: usize) -> f64 {
         }
         // (What is left of a full queue is told first.)
         rig.run(50);
-        rig.act(if dice.roll(2) == 0 { Action::StopAll } else { Action::FadeAll });
+        match dice.roll(5) {
+            0 => let_ring_out(&mut rig),
+            1 | 2 => rig.act(Action::StopAll),
+            _ => rig.act(Action::FadeAll),
+        }
         rig.run(6000);
         is_as_new(&mut rig, seed);
     }

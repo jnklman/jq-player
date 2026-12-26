@@ -1,7 +1,9 @@
 //! The effects of the show as the engine takes them ([`params`]), how many reverbs cues may have ([`Budget`]), and what
 //! lies over the saved ones while they run ([`live`]).
 
-use jq_engine::{Band, BandShape, EffectId, EffectKind as Played, EffectParams, EffectSettings};
+use jq_engine::{
+    Band, BandShape, EffectId, EffectKind as Played, EffectParams, EffectSettings, LONGEST_TAIL,
+};
 use jq_show::{CueId, Effect, EffectKind, Show};
 
 pub(crate) mod live;
@@ -32,7 +34,8 @@ pub(crate) fn chain_of(show: &Show, id: CueId) -> Option<Vec<EffectParams>> {
     show.cue(id).map(|cue| cue.kind.effects().map_or_else(Vec::new, params))
 }
 
-/// About how many seconds a chain rings on after a sound, until that is 60 dB quieter.
+/// About how many seconds a chain rings on after a sound, until that is 60 dB quieter: at most [`LONGEST_TAIL`], where
+/// the engine has faded it out.
 pub(crate) fn tail(chain: &[EffectParams]) -> f64 {
     const QUIET: f64 = 1e-3;
     let of = |effect: &EffectParams| match effect.settings.kind {
@@ -45,7 +48,8 @@ pub(crate) fn tail(chain: &[EffectParams]) -> f64 {
         Played::Reverb { decay, pre_delay, .. } => f64::from(decay) + f64::from(pre_delay),
         _ => 0.0,
     };
-    chain.iter().filter(|effect| effect.on).map(of).sum()
+    let tail: f64 = chain.iter().filter(|effect| effect.on).map(of).sum();
+    tail.min(LONGEST_TAIL.as_secs_f64())
 }
 
 /// Share of real time that the reverbs of running cues may take together. Those of busses run always and do not count.

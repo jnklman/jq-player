@@ -122,6 +122,27 @@ fn a_cue_whose_effects_ring_on_no_longer_runs() {
     assert!(rig.runner.take_notices().iter().all(|notice| matches!(notice, Notice::NotPreloaded { .. })));
 }
 
+/// Echoes that would go on for minutes: they are over 30 s after the end of the cue, not counting a pause.
+#[test]
+fn a_cue_rings_on_for_30_s_at_most() {
+    let mut cue = sound("1", "len300.wav");
+    let endless = Delay { time: 0.5, feedback: 0.95, wet: 1.0, ..Delay::default() };
+    *cue.kind.effects_mut().unwrap() = vec![Effect::new(EffectKind::Delay(endless))].into();
+    let mut rig = Rig::new(vec![cue]);
+    rig.act(Action::Go);
+    rig.run(300 + 27_000);
+    assert_eq!(ringing(&rig), ["1"]);
+    let id = id_of(&rig, "1");
+    rig.act(Action::TogglePauseCue(id));
+    rig.run(20_000);
+    assert!(tail(&rig).paused);
+    rig.act(Action::TogglePauseCue(id));
+    rig.run(2800);
+    assert_eq!(ringing(&rig), ["1"]);
+    rig.run(300);
+    assert!(ringing(&rig).is_empty() && rig.runner.is_quiet());
+}
+
 #[test]
 fn a_cue_starts_again_over_its_own_tail() {
     let cue = with_second(echoing(sound("1", "len300.wav")), SecondTrigger::Stop);

@@ -176,3 +176,19 @@ fn a_show_is_not_quiet_while_a_bus_rings() {
     rig.run(20_000);
     assert!(rig.runner.is_quiet());
 }
+
+/// Echoes that would go on for minutes: they are over 30 s after the last sound, also while a cue without one goes to
+/// the bus.
+#[test]
+fn a_bus_falls_silent_at_last() {
+    let endless = Delay { time: 0.5, feedback: 0.95, wet: 1.0, ..Delay::default() };
+    let mut rig = playing(vec![Effect::new(EffectKind::Delay(endless))]);
+    rig.act(Action::StopCue(id_of(&rig, "1")));
+    rig.run(24_500);
+    assert!(levels(&mut rig, 500)[2] > -60.0);
+    rig.run(4500);
+    assert!(!rig.runner.is_quiet());
+    rig.run(1000);
+    assert!(rig.runner.is_quiet());
+    assert_eq!(levels(&mut rig, 1000), [OFF; 4]);
+}
