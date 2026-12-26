@@ -420,3 +420,24 @@ fn the_playhead_and_jumps_take_the_group_of_a_cue() {
         assert!((before - elapsed(&rig, cue) - 0.5).abs() < 0.05, "{cue}");
     }
 }
+
+/// A cue that is to follow one outside the group was moved into it: the group counts as running by it.
+#[test]
+fn a_group_started_anew_drops_what_a_cue_outside_is_still_to_start_in_it() {
+    let before = with_follow(wait("A", 0.1), FollowWhen::AfterEnd { secs: 5.0 });
+    let moved = sound("B", "len1000.wav");
+    let inside = vec![sound("C", "len3000.wav")];
+    let group = with_second(group_of("G", GroupMode::All, inside), SecondTrigger::Restart);
+    let id = group.id;
+    let mut rig = Rig::new(vec![before, moved.clone(), group]);
+    rig.act(Action::Go);
+    rig.run(500);
+    let mut show = rig.runner.show().clone();
+    show.cues.remove(1);
+    let CueKind::Group(group) = &mut show.cues[1].kind else { panic!("not a group") };
+    group.cues.push(moved);
+    rig.runner.set_show(show);
+    rig.act(Action::StartCue(id));
+    rig.run(100);
+    assert_eq!(rig.active(), ["C", "B"]);
+}

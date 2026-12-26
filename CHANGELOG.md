@@ -262,6 +262,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A fade-in longer than the first pass of a loop no longer begins again behind the loop, where the level fell back.
 - A loop of a wait, volume or other cue with a duration and a go-to or start cue that starts it again (follow at its
   end) goes on. Before, it broke off after the first time, as the cue counted as still running.
+- Starting a group anew (second trigger "Restart") no longer crashes the program while a cue outside it is still to
+  start a cue that was moved into the group meanwhile.
 
 ## 0.10.0 – 2026-12-22
 

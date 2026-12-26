@@ -1022,7 +1022,9 @@ impl Runner {
     /// Stops the cues `ids` at once and forgets them, so nothing of them
     /// follows any more and they can start again right away.
     fn remove_now(&mut self, ids: &[CueId]) {
-        self.timers.retain(|t| !ids.contains(&t.owner));
+        // Also what a cue outside (one that was moved since) is still to start inside a group.
+        let inside = ids.get(1..).unwrap_or_default();
+        self.timers.retain(|t| !ids.contains(&t.owner) && !inside.contains(&t.cue));
         self.end_moves(ids);
         self.group_follows.retain(|f| !ids.contains(&f.group));
         let voices: Vec<VoiceId> =
