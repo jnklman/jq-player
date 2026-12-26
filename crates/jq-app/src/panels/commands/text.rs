@@ -9,7 +9,7 @@ use jq_core::keys::ControlAction;
 use jq_core::{BusState, EffectState};
 use jq_show::{
     Bus, BusSend, Cue, CueId, Effect, EffectRef, EffectType, FadeCurve, FadeDomain, LevelLimits, Material,
-    RATE_MAX, RATE_MIN, SILENCE_DB, TRANSPOSE_MAX,
+    RATE_MAX, RATE_MIN, SILENCE_DB, StereoSource, TRANSPOSE_MAX,
 };
 
 use crate::control::{effect_label, effect_name, pan_label};
@@ -155,7 +155,11 @@ fn effect_now(named: EffectRef, part: EffectPart, saved: &[Effect], states: &[Ef
         | EffectPart::Shape(_)
         | EffectPart::Slope(_)
         | EffectPart::PingPong
-        | EffectPart::SideChain => None,
+        | EffectPart::SideChain
+        | EffectPart::Source
+        | EffectPart::Swap
+        | EffectPart::InvertLeft
+        | EffectPart::InvertRight => None,
     }
 }
 
@@ -174,6 +178,10 @@ pub fn field_text(field: Field) -> String {
             EffectPart::Slope(_) => Some(t!("effects.slope")),
             EffectPart::PingPong => Some(t!("effects.ping_pong")),
             EffectPart::SideChain => Some(t!("effects.group.side_chain")),
+            EffectPart::Source => Some(t!("effects.source")),
+            EffectPart::Swap => Some(t!("effects.swap")),
+            EffectPart::InvertLeft => Some(t!("effects.invert_left")),
+            EffectPart::InvertRight => Some(t!("effects.invert_right")),
             EffectPart::Whole | EffectPart::BandOn(_) => None,
         };
         let names = [Some(effect_name(effect)), band, own];
@@ -301,6 +309,11 @@ fn choice_text(field: Field, word: &'static str) -> String {
     }
     match (field, word) {
         (F::Effect(_, EffectPart::Shape(_)), word) => shape_label(word),
+        (F::Effect(_, EffectPart::Source), word) => values::source_label(match word {
+            "left" => StereoSource::Left,
+            "right" => StereoSource::Right,
+            _ => StereoSource::Both,
+        }),
         (F::Effect(_, EffectPart::Slope(_)), word) => t!("effects.slope_is", db = word),
         (F::Effect(_, EffectPart::SideChain), "none") => t!("effects.side_chain_own"),
         (F::Effect(..), "none") => t!("command.choice.not_moved"),

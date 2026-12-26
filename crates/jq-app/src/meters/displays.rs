@@ -1,6 +1,6 @@
 //! What the displays of the effects show while something plays ([`EffectDisplays`]): the spectrum at an equalizer, the
-//! levels and their history at a compressor, limiter or gate, the levels at a Lo-fi, the level a delay or reverb gives
-//! out. One for the program, fed past the store as [`super::LevelMeters`] are; each display observes it and is drawn again only when what it shows
+//! levels and their history at a compressor, limiter or gate, the levels at a Lo-fi, the sides at a
+//! stereo, the level a delay or reverb gives out. One for the program, fed past the store as [`super::LevelMeters`] are; each display observes it and is drawn again only when what it shows
 //! has changed.
 //!
 //! Only effects that are looked at are listened to: whoever draws displays says of which effects
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EntityId, Global, Subscription, Window};
 use jq_backend::backend::Request;
-use jq_backend::displays::{Dynamics, EffectDisplay, Shown, Spectrum};
+use jq_backend::displays::{Dynamics, EffectDisplay, Shown, Spectrum, StereoField};
 use jq_core::MeterOf;
 
 use super::{Side, share};
@@ -28,7 +28,9 @@ pub struct EffectReading {
     pub spectrum: Option<Arc<Spectrum>>,
     /// Of a compressor, limiter or gate.
     pub dynamics: Option<Arc<Dynamics>>,
-    /// Left and right as they go in (of a compressor, limiter, gate or Lo-fi) and as they come out.
+    /// Of a stereo.
+    pub stereo: Option<Arc<StereoField>>,
+    /// Left and right as they go in (of a compressor, limiter, gate, Lo-fi or stereo) and as they come out.
     pub input: [Side; 2],
     pub output: [Side; 2],
     /// What a compressor, limiter or gate goes by.
@@ -91,6 +93,12 @@ impl EffectDisplays {
                     take(&mut reading.heard, dynamics.heard);
                     changed |= reading.dynamics.as_ref() != Some(&dynamics);
                     reading.dynamics = Some(dynamics);
+                }
+                Shown::Stereo(field) => {
+                    take(&mut reading.input, field.input);
+                    take(&mut reading.output, field.output);
+                    changed |= reading.stereo.as_ref() != Some(&field);
+                    reading.stereo = Some(field);
                 }
                 Shown::Level(level) => take(&mut reading.output, level),
             }

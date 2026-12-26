@@ -3,7 +3,7 @@
 
 use jq_show::{
     BandShape, Chain, ChainRef, EFFECT_PRESETS, Effect, EffectCue, EffectId, EffectKind, EffectRef,
-    EffectType, EffectValue, MAX_EFFECTS, Show, Slope,
+    EffectType, EffectValue, MAX_EFFECTS, Show, Slope, StereoSource,
 };
 
 use super::access::{amount, choice, named as one_named};
@@ -22,6 +22,9 @@ const SHAPES: Words<BandShape> = &[
 ];
 
 /// How steep a cut is, in dB per octave.
+const SOURCES: Words<StereoSource> =
+    &[("both", StereoSource::Both), ("left", StereoSource::Left), ("right", StereoSource::Right)];
+
 const SLOPES: Words<Slope> = &[
     ("6", Slope::Db6),
     ("12", Slope::Db12),
@@ -161,6 +164,15 @@ pub(super) fn part_of(
             EffectKind::Delay(delay) => choice(&mut delay.ping_pong, ON_OFF, to),
             _ => None,
         },
+        EffectPart::Source | EffectPart::Swap | EffectPart::InvertLeft | EffectPart::InvertRight => {
+            let EffectKind::Stereo(stereo) = &mut effect.kind else { return None };
+            match part {
+                EffectPart::Source => choice(&mut stereo.source, SOURCES, to),
+                EffectPart::Swap => choice(&mut stereo.swap, ON_OFF, to),
+                EffectPart::InvertLeft => choice(&mut stereo.invert_left, ON_OFF, to),
+                _ => choice(&mut stereo.invert_right, ON_OFF, to),
+            }
+        }
         EffectPart::SideChain => {
             if !effect.kind.of().has_side_chain() {
                 return None;

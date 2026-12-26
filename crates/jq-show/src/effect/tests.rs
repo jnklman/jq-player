@@ -66,7 +66,7 @@ fn new_effects_change_little_and_a_room_or_echo_on_a_bus_is_all_that_is_heard() 
         for (on_bus, levels) in [(false, on_cue), (true, [0.0, 1.0])] {
             let made = EffectKind::new(kind, on_bus);
             let own = [EffectValue::Dry, EffectValue::Wet].map(|value| made.value(value));
-            let levels = levels.map(|level| (kind != EffectType::Limiter).then_some(level));
+            let levels = levels.map(|level| kind.has_levels().then_some(level));
             assert_eq!(own, levels, "{kind:?}, on a bus: {on_bus}");
         }
     }
@@ -86,7 +86,7 @@ fn every_value_has_a_range_its_default_is_in() {
             }
             let others = EffectType::ALL.into_iter().filter(|other| !value.is_of(*other));
             if matches!(value, EffectValue::Dry | EffectValue::Wet) {
-                assert_eq!(others.clone().collect::<Vec<_>>(), [EffectType::Limiter]);
+                assert_eq!(others.clone().collect::<Vec<_>>(), [EffectType::Limiter, EffectType::Stereo]);
             }
             for other in others {
                 assert!(!EffectKind::new(other, false).set_value(value, number));
@@ -109,6 +109,17 @@ fn a_gate_down_to_silence_reads_back() {
     let file = serde_json::to_value(Effect::new(gate.clone())).unwrap();
     assert_eq!((&file["kind"], &file["range_db"]), (&json!("gate"), &json!(-80.0)));
     assert_eq!(serde_json::from_value::<Effect>(file).unwrap().kind, gate);
+}
+
+#[test]
+fn a_stereo_reads_back() {
+    let stereo = Stereo { source: StereoSource::Right, invert_left: true, width: 1.5, ..Stereo::default() };
+    let file = serde_json::to_value(EffectKind::Stereo(stereo)).unwrap();
+    assert_eq!(
+        [&file["source"], &file["invert_left"], &file["swap"]],
+        [&json!("right"), &json!(true), &json!(false)]
+    );
+    assert_eq!(serde_json::from_value::<EffectKind>(file).unwrap(), EffectKind::Stereo(stereo));
 }
 
 #[test]
@@ -415,6 +426,10 @@ fn choices_are_taken_over_beside_the_numbers() {
     assert_eq!(back.value(EffectValue::BandFreq { band: 4 }), own.value(EffectValue::BandFreq { band: 4 }));
     let delay = |ping_pong| EffectKind::Delay(Delay { ping_pong, ..Delay::default() });
     assert!(!delay(true).has_choices_of(&delay(false)) && !own.has_choices_of(&delay(true)));
+    let stereo = |swap, width| EffectKind::Stereo(Stereo { swap, width, ..Stereo::default() });
+    assert!(stereo(true, 0.0).has_choices_of(&stereo(true, 2.0)));
+    assert!(!stereo(true, 1.0).has_choices_of(&stereo(false, 1.0)));
+    assert_eq!(stereo(false, 0.5).with_choices_of(&stereo(true, 2.0)), stereo(true, 0.5));
 }
 
 #[test]

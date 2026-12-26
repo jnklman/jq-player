@@ -65,6 +65,7 @@ pub fn effect_label(kind: EffectType) -> String {
         EffectType::Gate => t!("fx.gate"),
         EffectType::Limiter => t!("fx.limiter"),
         EffectType::Lofi => t!("fx.lofi"),
+        EffectType::Stereo => t!("fx.stereo"),
     }
 }
 

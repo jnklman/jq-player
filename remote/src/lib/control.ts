@@ -208,6 +208,7 @@ const effectLabels = labels<EffectType>({
   gate: 'fx.gate',
   limiter: 'fx.limiter',
   lofi: 'fx.lofi',
+  stereo: 'fx.stereo',
 });
 
 /** "Reverb, EQ 2 in 3.0 s", the effects an effect cue changes; only how many where there are more than two. */

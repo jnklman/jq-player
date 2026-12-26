@@ -5,9 +5,10 @@ use std::f64::consts::SQRT_2;
 use jq_engine::LONGEST_TAIL;
 use jq_show::{
     BandShape, Chain, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, Lofi, MAX_EFFECTS,
+    Stereo, StereoSource,
 };
 
-use super::values::{value_label, value_text};
+use super::values::{source_label, value_label, value_text};
 use crate::control::effect_label;
 use crate::format::joined;
 use crate::i18n::{t, translate};
@@ -50,6 +51,7 @@ pub fn summary(kind: &EffectKind) -> String {
         EffectKind::Gate(_) => &[EffectValue::Threshold, EffectValue::Range],
         EffectKind::Limiter(_) => &[EffectValue::Ceiling],
         EffectKind::Lofi(own) => return lofi_summary(own),
+        EffectKind::Stereo(own) => return stereo_summary(own),
     };
     let texts = values.iter().filter_map(|&value| Some(value_text(value, kind.value(value)?)));
     texts.collect::<Vec<_>>().join(", ")
@@ -72,6 +74,22 @@ fn lofi_summary(lofi: &Lofi) -> String {
     texts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
+/// What it does with the sides, in the order in which it does; "Ø" is the sign of an inverted polarity on desks.
+fn stereo_summary(stereo: &Stereo) -> String {
+    let Stereo { source, swap, invert_left, invert_right, width } = *stereo;
+    let choices = [
+        (source != StereoSource::Both).then(|| source_label(source)),
+        swap.then(|| t!("effects.swap")),
+        invert_left.then(|| format!("Ø {}", t!("effects.left"))),
+        invert_right.then(|| format!("Ø {}", t!("effects.right"))),
+    ];
+    let mut texts: Vec<_> = choices.into_iter().flatten().collect();
+    if width != 1.0 || texts.is_empty() {
+        texts.push(format!("{} {}", value_label(EffectValue::Width), value_text(EffectValue::Width, width)));
+    }
+    texts.join(", ")
+}
+
 /// What a kind of effect is for.
 pub fn kind_hint(kind: EffectType) -> String {
     match kind {
@@ -82,6 +100,7 @@ pub fn kind_hint(kind: EffectType) -> String {
         EffectType::Gate => t!("effects.about.gate"),
         EffectType::Limiter => t!("effects.about.limiter"),
         EffectType::Lofi => t!("effects.about.lofi"),
+        EffectType::Stereo => t!("effects.about.stereo"),
     }
 }
 
@@ -121,6 +140,8 @@ pub fn boosts(chain: &[Effect]) -> bool {
             let drive = Lofi { bit_depth: *EffectValue::BitDepth.range().end(), ..*own };
             drive.output(QUIET) > QUIET * SQRT_2 || doubled(own.dry, own.wet)
         }
+        // (What the sides have in common stays, but one of them can get louder.)
+        EffectKind::Stereo(own) => own.width > 1.0,
         EffectKind::Delay(_) | EffectKind::Reverb(_) | EffectKind::Limiter(_) => false,
     })
 }
@@ -222,6 +243,19 @@ mod tests {
             lofis.map(|effect| summary(&effect.kind)).collect()
         };
         assert_eq!(lines("old_radio"), ["Drive 75 %", "Noise 53 %, Crackle 50 %"]);
+    }
+
+    #[test]
+    fn the_line_of_a_stereo_names_what_it_changes() {
+        crate::i18n::testing::speak(Lang::En);
+        let line = |stereo| summary(&EffectKind::Stereo(stereo));
+        let same = Stereo::default();
+        assert_eq!(line(same), "Width 100 %");
+        assert_eq!(line(Stereo { source: StereoSource::Left, ..same }), "Only left");
+        let all = Stereo { swap: true, invert_left: true, invert_right: true, width: 1.5, ..same };
+        assert_eq!(line(all), "Swap L/R, Ø L, Ø R, Width 150 %");
+        let chain = |width| [Effect::new(EffectKind::Stereo(Stereo { width, ..same }))];
+        assert!(boosts(&chain(1.2)) && !boosts(&chain(0.0)) && !boosts(&chain(1.0)));
     }
 
     #[test]

@@ -71,6 +71,7 @@ impl Part {
                 V::SampleRate => P::SampleRate,
                 V::Noise => P::Noise,
                 V::Crackle => P::Crackle,
+                V::Width => P::Width,
                 V::Dry => P::Dry,
                 V::Wet => P::Wet,
             },
@@ -215,7 +216,8 @@ struct Added {
     leaving: Option<u64>,
 }
 
-/// What is chosen in an effect in place of what is saved: bands with their shapes, slopes and switches, ping-pong.
+/// What is chosen in an effect in place of what is saved: bands with their shapes, slopes and switches, ping-pong,
+/// what is done with the sides.
 #[derive(Clone, Debug, PartialEq)]
 struct Chosen {
     effect: EffectId,

@@ -18,6 +18,13 @@ pub enum EffectPart {
     PingPong,
     /// The bus it goes by, in place of its own signal.
     SideChain,
+    /// Which sides a stereo lets be heard.
+    Source,
+    /// Whether they are swapped.
+    Swap,
+    /// Whether the polarity of the left is inverted.
+    InvertLeft,
+    InvertRight,
 }
 
 impl EffectPart {
@@ -40,6 +47,9 @@ impl EffectPart {
         if kind.has_side_chain() {
             parts.push(Self::SideChain);
         }
+        if kind == EffectType::Stereo {
+            parts.extend([Self::Source, Self::Swap, Self::InvertLeft, Self::InvertRight]);
+        }
         parts
     }
 
@@ -52,6 +62,10 @@ impl EffectPart {
             Self::Slope(_) => "slope",
             Self::PingPong => "ping-pong",
             Self::SideChain => "side-chain",
+            Self::Source => "source",
+            Self::Swap => "swap",
+            Self::InvertLeft => "invert-left",
+            Self::InvertRight => "invert-right",
             Self::Value(EffectValue::BandFreq { .. }) => "freq",
             Self::Value(EffectValue::BandGain { .. }) => "gain",
             Self::Value(EffectValue::BandQ { .. }) => "q",
@@ -63,7 +77,13 @@ impl EffectPart {
         match self {
             Self::BandOn(band) | Self::Shape(band) | Self::Slope(band) => Some(band),
             Self::Value(value) => value.band(),
-            Self::Whole | Self::PingPong | Self::SideChain => None,
+            Self::Whole
+            | Self::PingPong
+            | Self::SideChain
+            | Self::Source
+            | Self::Swap
+            | Self::InvertLeft
+            | Self::InvertRight => None,
         }
     }
 
@@ -71,7 +91,7 @@ impl EffectPart {
     pub fn named(kind: EffectType, band: Option<usize>, word: &str) -> Option<Self> {
         let word = match word {
             "frequency" => "freq",
-            "width" => "q",
+            "width" if band.is_some() => "q",
             "predelay" => "pre-delay",
             "pingpong" => "ping-pong",
             "sidechain" => "side-chain",
@@ -79,6 +99,8 @@ impl EffectPart {
             "highcut" => "high-cut",
             "bitdepth" | "bits" => "bit-depth",
             "samplerate" => "sample-rate",
+            "invertleft" => "invert-left",
+            "invertright" => "invert-right",
             word => word,
         };
         let parts = Self::all(kind, band.unwrap_or(0));
@@ -95,6 +117,7 @@ impl EffectPart {
                 | EffectValue::Drive
                 | EffectValue::Noise
                 | EffectValue::Crackle
+                | EffectValue::Width
                 | EffectValue::Dry
                 | EffectValue::Wet,
             ) => 0.01,
@@ -104,7 +127,7 @@ impl EffectPart {
 }
 
 /// The values but those of bands, by their names.
-const VALUES: [(&str, EffectValue); 24] = [
+const VALUES: [(&str, EffectValue); 25] = [
     ("time", EffectValue::Time),
     ("feedback", EffectValue::Feedback),
     ("decay", EffectValue::Decay),
@@ -127,6 +150,7 @@ const VALUES: [(&str, EffectValue); 24] = [
     ("sample-rate", EffectValue::SampleRate),
     ("noise", EffectValue::Noise),
     ("crackle", EffectValue::Crackle),
+    ("width", EffectValue::Width),
     ("dry", EffectValue::Dry),
     ("wet", EffectValue::Wet),
 ];
@@ -165,10 +189,11 @@ mod tests {
 
     /// So neither a command nor an OSC address reaches them.
     #[test]
-    fn a_limiter_has_neither_dry_nor_wet() {
+    fn a_limiter_and_a_stereo_have_neither_dry_nor_wet() {
         for level in ["dry", "wet"] {
             assert_eq!(EffectPart::named(EffectType::Limiter, None, level), None);
             assert!(addressed(&["limiter", level]).is_none());
+            assert!(addressed(&["stereo", level]).is_none());
             assert!(addressed(&["compressor", level]).is_some());
         }
     }

@@ -83,12 +83,21 @@ pub enum EffectType {
     Gate,
     Limiter,
     Lofi,
+    Stereo,
 }
 
 impl EffectType {
     /// All of them, in the order they are offered.
-    pub const ALL: [Self; 7] =
-        [Self::Eq, Self::Delay, Self::Reverb, Self::Compressor, Self::Gate, Self::Limiter, Self::Lofi];
+    pub const ALL: [Self; 8] = [
+        Self::Eq,
+        Self::Delay,
+        Self::Reverb,
+        Self::Compressor,
+        Self::Gate,
+        Self::Limiter,
+        Self::Lofi,
+        Self::Stereo,
+    ];
 
     /// As it is called in the file, in commands and in the keys of texts.
     pub fn name(self) -> &'static str {
@@ -100,7 +109,14 @@ impl EffectType {
             Self::Gate => "gate",
             Self::Limiter => "limiter",
             Self::Lofi => "lofi",
+            Self::Stereo => "stereo",
         }
+    }
+
+    /// It has the levels `dry` and `wet` ([`Equalizer::dry`]): beside the signal itself the ceiling of a limiter would not
+    /// hold, and what a stereo inverts would cancel it.
+    pub fn has_levels(self) -> bool {
+        !matches!(self, Self::Limiter | Self::Stereo)
     }
 
     /// It can go by the level of a bus ([`EffectKind::side_chain`]).
@@ -110,7 +126,7 @@ impl EffectType {
 }
 
 /// An effect's kind with its settings; the `kind` field selects the variant. A setting missing in the file has its
-/// default. Every kind but the limiter has the levels `dry` and `wet` ([`Equalizer::dry`]).
+/// default. Most kinds have the levels `dry` and `wet` ([`EffectType::has_levels`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EffectKind {
@@ -121,6 +137,7 @@ pub enum EffectKind {
     Gate(Gate),
     Limiter(Limiter),
     Lofi(Lofi),
+    Stereo(Stereo),
 }
 
 /// Up to [`MAX_BANDS`] filters in a row.
@@ -489,8 +506,50 @@ impl Default for Lofi {
     }
 }
 
+/// Which side is heard where, and how far the sides are apart: in the order of the fields. It has no dry and wet.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stereo {
+    #[serde(skip_serializing_if = "omit_in_file")]
+    pub source: StereoSource,
+    /// Left is heard on the right and the other way round.
+    #[serde(skip_serializing_if = "omit_in_file")]
+    pub swap: bool,
+    /// The polarity of the left that comes out is inverted.
+    #[serde(skip_serializing_if = "omit_in_file")]
+    pub invert_left: bool,
+    #[serde(skip_serializing_if = "omit_in_file")]
+    pub invert_right: bool,
+    /// How much of the difference of the sides there is, 0 (mono) to 2; 1 is as it was. The middle, half the sum of
+    /// both, stays as loud.
+    pub width: f64,
+}
+
+/// One that changes nothing.
+impl Default for Stereo {
+    fn default() -> Self {
+        Self { source: StereoSource::Both, swap: false, invert_left: false, invert_right: false, width: 1.0 }
+    }
+}
+
+/// Which sides of a signal are heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StereoSource {
+    #[default]
+    Both,
+    /// Only the left one, on both sides.
+    Left,
+    /// Only the right one, on both sides.
+    Right,
+}
+
+impl StereoSource {
+    pub const ALL: [Self; 3] = [Self::Both, Self::Left, Self::Right];
+}
+
 /// One of the numbers an effect is set to, which can be faded; what is chosen (a band's shape and slope, ping-pong, a
-/// side-chain) is none.
+/// side-chain, what is done with the sides) is none.
 /// Bands are counted from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case")]
@@ -533,6 +592,7 @@ pub enum EffectValue {
     SampleRate,
     Noise,
     Crackle,
+    Width,
     Dry,
     Wet,
 }
@@ -563,6 +623,7 @@ impl EffectValue {
             Self::Ceiling => -24.0..=0.0,
             Self::BitDepth => 3.0..=16.0,
             Self::SampleRate => 1000.0..=40_000.0,
+            Self::Width => 0.0..=2.0,
             Self::Drive | Self::Noise | Self::Crackle | Self::Dry | Self::Wet => 0.0..=1.0,
         }
     }
@@ -612,7 +673,7 @@ impl EffectValue {
     /// Whether effects of this kind have it (an equalizer: if it has as many bands).
     pub fn is_of(self, kind: EffectType) -> bool {
         match kind {
-            _ if matches!(self, Self::Dry | Self::Wet) => kind != EffectType::Limiter,
+            _ if matches!(self, Self::Dry | Self::Wet) => kind.has_levels(),
             EffectType::Eq => self.band().is_some_and(|band| (1..=MAX_BANDS).contains(&band)),
             EffectType::Delay => matches!(self, Self::Time | Self::Feedback | Self::HighCut),
             EffectType::Reverb => {
@@ -650,6 +711,7 @@ impl EffectValue {
             EffectType::Lofi => {
                 matches!(self, Self::Drive | Self::BitDepth | Self::SampleRate | Self::Noise | Self::Crackle)
             }
+            EffectType::Stereo => self == Self::Width,
         }
     }
 }
@@ -672,6 +734,7 @@ impl EffectKind {
             EffectType::Gate => Self::Gate(Gate::default()),
             EffectType::Limiter => Self::Limiter(Limiter::default()),
             EffectType::Lofi => Self::Lofi(Lofi::default()),
+            EffectType::Stereo => Self::Stereo(Stereo::default()),
         }
     }
 
@@ -684,6 +747,7 @@ impl EffectKind {
             Self::Gate(_) => EffectType::Gate,
             Self::Limiter(_) => EffectType::Limiter,
             Self::Lofi(_) => EffectType::Lofi,
+            Self::Stereo(_) => EffectType::Stereo,
         }
     }
 
@@ -771,6 +835,7 @@ impl EffectKind {
             Self::Limiter(limiter) => {
                 return vec![(V::Ceiling, &mut limiter.ceiling_db), (V::Release, &mut limiter.release)];
             }
+            Self::Stereo(stereo) => return vec![(V::Width, &mut stereo.width)],
         };
         values.extend([(V::Dry, dry), (V::Wet, wet)]);
         values
@@ -789,7 +854,7 @@ impl EffectKind {
     }
 
     /// Whether what is chosen in both, beside the numbers, is the same: the bands with their shapes, slopes and switches,
-    /// ping-pong, the side-chain.
+    /// ping-pong, the side-chain, what is done with the sides.
     pub fn has_choices_of(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Eq(own), Self::Eq(other)) => {
@@ -799,6 +864,9 @@ impl EffectKind {
                 own.bands.len() == other.bands.len() && own.bands.iter().zip(&other.bands).all(same)
             }
             (Self::Delay(own), Self::Delay(other)) => own.ping_pong == other.ping_pong,
+            (Self::Stereo(own), Self::Stereo(other)) => {
+                Stereo { width: 1.0, ..*own } == Stereo { width: 1.0, ..*other }
+            }
             _ => self.of() == other.of() && self.side_chain() == other.side_chain(),
         }
     }

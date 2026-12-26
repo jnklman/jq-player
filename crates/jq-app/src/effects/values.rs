@@ -3,7 +3,7 @@
 
 use gpui_kit::SharedString;
 use gpui_kit::base::ValueMapping;
-use jq_show::{BandShape, EffectKind, EffectType, EffectValue, Slope};
+use jq_show::{BandShape, EffectKind, EffectType, EffectValue, Slope, StereoSource};
 
 use crate::format::{db, number};
 use crate::i18n::t;
@@ -38,7 +38,9 @@ impl ValueField {
             Time | PreDelay | Hold | Release => (1000.0, Some("ms"), 1.0),
             Attack => (1000.0, Some("ms"), 0.1),
             Decay => (1.0, Some("s"), 0.1),
-            Feedback | Size | Damping | Drive | Noise | Crackle | Dry | Wet => (100.0, Some("%"), 1.0),
+            Feedback | Size | Damping | Drive | Noise | Crackle | Width | Dry | Wet => {
+                (100.0, Some("%"), 1.0)
+            }
         };
         Self { value, scale, unit, step, range: value.range().into_inner() }
     }
@@ -125,7 +127,7 @@ impl ValueField {
             Attack if shown < 10.0 => format!("{} ms", number(shown, Some(1))),
             Time | PreDelay | Hold | Release | Attack => format!("{} ms", number(shown.round(), Some(0))),
             Decay => format!("{} s", number(shown, Some(1))),
-            Feedback | Size | Damping | Drive | Noise | Crackle | Dry | Wet => {
+            Feedback | Size | Damping | Drive | Noise | Crackle | Width | Dry | Wet => {
                 format!("{} %", number(shown.round(), Some(0)))
             }
         }
@@ -168,6 +170,7 @@ pub fn value_label(value: EffectValue) -> String {
         SampleRate => t!("effects.value.sample_rate"),
         Noise => t!("effects.value.noise"),
         Crackle => t!("effects.value.crackle"),
+        Width => t!("effects.value.width"),
     }
 }
 
@@ -186,6 +189,15 @@ pub fn shape_label(shape: BandShape) -> String {
 /// How steep a cut is.
 pub fn slope_label(slope: Slope) -> String {
     t!("effects.slope_is", db = slope.db())
+}
+
+/// Which sides a stereo lets be heard.
+pub fn source_label(source: StereoSource) -> String {
+    match source {
+        StereoSource::Both => t!("effects.source.both"),
+        StereoSource::Left => t!("effects.source.left"),
+        StereoSource::Right => t!("effects.source.right"),
+    }
 }
 
 /// What a double click puts `value` back to: what a new effect of its kind has.
@@ -228,6 +240,7 @@ mod tests {
             (EffectValue::Ratio, 4.0, "4.0 : 1"),
             (EffectValue::Knee, 6.0, "6.0 dB"),
             (EffectValue::Wet, 0.3, "30 %"),
+            (EffectValue::Width, 1.5, "150 %"),
             (EffectValue::Decay, 2.2, "2.2 s"),
             (EffectValue::Damping, 0.6, "60 %"),
             (EffectValue::LowCut, 20.0, "off"),

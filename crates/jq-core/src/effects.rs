@@ -3,9 +3,9 @@
 
 use jq_engine::{
     Band, BandShape, DetectorSettings, EffectId, EffectKind as Played, EffectParams, EffectSettings, Key,
-    LONGEST_TAIL,
+    LONGEST_TAIL, StereoChoices,
 };
-use jq_show::{CueId, Effect, EffectKind, Show};
+use jq_show::{CueId, Effect, EffectKind, Show, StereoSource};
 
 pub(crate) mod live;
 pub(crate) mod typed;
@@ -201,6 +201,16 @@ fn settings(kind: &EffectKind, slot_of: &impl Fn(&str) -> Option<usize>) -> Effe
         EffectKind::Limiter(limiter) => {
             let (ceiling_db, release) = (limiter.ceiling_db as f32, limiter.release as f32);
             return Played::Limiter { ceiling_db, release }.into();
+        }
+        EffectKind::Stereo(stereo) => {
+            let source = match stereo.source {
+                StereoSource::Both => jq_engine::StereoSource::Both,
+                StereoSource::Left => jq_engine::StereoSource::Left,
+                StereoSource::Right => jq_engine::StereoSource::Right,
+            };
+            let invert = [stereo.invert_left, stereo.invert_right];
+            let choices = StereoChoices { source, swap: stereo.swap, invert };
+            return Played::Stereo { width: stereo.width as f32, choices }.into();
         }
     };
     played.mixed(dry as f32, wet as f32)
@@ -424,6 +434,31 @@ mod tests {
             }
         }
         assert_eq!(Delay { feedback: 0.0, ..Delay::default() }.echoes().count(), 1);
+    }
+
+    #[test]
+    fn a_stereo_does_with_the_sides_what_it_is_set_to() {
+        use jq_show::Stereo;
+        let same = Stereo::default();
+        for (stereo, heard) in [
+            (same, [0.5, 0.25]),
+            (Stereo { source: StereoSource::Left, ..same }, [0.5, 0.5]),
+            (Stereo { source: StereoSource::Right, ..same }, [0.25, 0.25]),
+            (Stereo { swap: true, ..same }, [0.25, 0.5]),
+            (Stereo { invert_left: true, ..same }, [-0.5, 0.25]),
+            (Stereo { invert_right: true, ..same }, [0.5, -0.25]),
+            (Stereo { swap: true, invert_right: true, ..same }, [0.25, -0.5]),
+            (Stereo { width: 0.0, ..same }, [0.375; 2]),
+            (Stereo { width: 2.0, ..same }, [0.625, 0.125]),
+        ] {
+            let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, [0.5, 0.25].repeat(100)));
+            let (mut controller, mut mixer) = engine(EngineConfig::new(RATE, 2));
+            let effects = previewed(&[Effect::new(EffectKind::Stereo(stereo))]);
+            controller.play(VoiceParams { effects, ..VoiceParams::new(buffer) }).unwrap();
+            let mut out = [0.0; 20];
+            mixer.process(&mut out);
+            assert_eq!(out[18..], heard, "{stereo:?}");
+        }
     }
 
     /// The time a frequency takes to fall by 60 dB, by how it falls over a while.

@@ -1,6 +1,6 @@
 //! What the displays of effects show while something plays: the spectrum before and after an equalizer ([`Spectrum`]),
-//! the levels at a compressor, limiter or gate with what it takes away ([`Dynamics`]), those at a Lo-fi, how loud a delay
-//! or reverb is.
+//! the levels at a compressor, limiter or gate with what it takes away ([`Dynamics`]), those at a Lo-fi, the
+//! sides that come out of a stereo ([`StereoField`]), how loud a delay or reverb is.
 //!
 //! The show thread only hands on which effects are looked at and the taps the engine gives for them
 //! ([`jq_core::Runner::take_taps`]); all that has to be worked out is, on a thread of its own (`Displays`), which starts
@@ -16,12 +16,15 @@ use jq_engine::{TapFrame, TapReader};
 use jq_show::EffectType;
 
 mod dynamics;
+mod field;
 mod spectrum;
 
 pub use dynamics::{Dynamics, HISTORY, Moment};
+pub use field::{StereoField, TRACE};
 pub use spectrum::{Levels, POINTS, Spectrum, freq_of};
 
 use dynamics::Follower;
+use field::Scope;
 use spectrum::Analyser;
 
 /// Time between two looks while something is heard.
@@ -48,6 +51,7 @@ pub struct EffectDisplay {
 pub enum Shown {
     Spectrum(Arc<Spectrum>),
     Dynamics(Arc<Dynamics>),
+    Stereo(Arc<StereoField>),
     /// The loudest sample (1 = full scale) of each side since the last look, as it comes out of the effect.
     Level([f32; 2]),
 }
@@ -155,6 +159,7 @@ struct Look {
 enum Works {
     Spectrum(Box<Analyser>),
     Dynamics(Box<Follower>),
+    Stereo(Box<Scope>),
     /// How long it has been silent.
     Level(Duration),
 }
@@ -167,6 +172,7 @@ impl Works {
             EffectType::Compressor | EffectType::Gate | EffectType::Limiter | EffectType::Lofi => {
                 Self::Dynamics(Box::new(Follower::new(rate)))
             }
+            EffectType::Stereo => Self::Stereo(Box::new(Scope::new(rate))),
             EffectType::Delay | EffectType::Reverb => Self::Level(FALLS),
         }
     }
@@ -225,6 +231,7 @@ impl Look {
         match &self.works {
             Works::Spectrum(analyser) => Some(analyser.rate()),
             Works::Dynamics(follower) => Some(follower.rate()),
+            Works::Stereo(scope) => Some(scope.rate()),
             Works::Level(_) => None,
         }
     }
@@ -238,6 +245,7 @@ impl Look {
                 match works {
                     Works::Spectrum(analyser) => analyser.take(part),
                     Works::Dynamics(follower) => follower.take(part),
+                    Works::Stereo(scope) => scope.take(part),
                     Works::Level(_) => out = part.iter().fold(out, |out, frame| loudest(out, frame.after)),
                 }
             });
@@ -254,6 +262,12 @@ impl Look {
                     follower.wait(passed);
                 }
                 follower.look().map(Shown::Dynamics)
+            }
+            Works::Stereo(scope) => {
+                if frames == 0 && stalled {
+                    scope.wait(passed);
+                }
+                scope.look(passed).map(Shown::Stereo)
             }
             Works::Level(silent) => {
                 *silent = if out == [0.0; 2] { *silent + passed } else { Duration::ZERO };

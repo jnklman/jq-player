@@ -1,6 +1,8 @@
 //! Commands about effects: of cues, of busses, and what effect cues do to them.
 
-use jq_show::{ChainRef, Effect, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS};
+use jq_show::{
+    ChainRef, Effect, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS, Stereo, StereoSource,
+};
 
 use super::*;
 use crate::osc;
@@ -168,6 +170,36 @@ fn parts_of_effects_are_set_by_their_names() {
         Problem::CannotBe { field: part(EffectType::Reverb, EffectPart::Whole) }
     );
     assert_eq!(wrong("cue sound set reverb wet 4 and reverb wet 5"), Problem::Twice { name: "wet" });
+}
+
+/// Its width is a value like any other; what is chosen is so in the show, never where it plays.
+#[test]
+fn a_stereo_is_set_by_its_choices_and_its_width() {
+    let mut show = all_types();
+    done(&mut show, "cue sound + list set effects stereo + eq").unwrap();
+    let of = |show: &Show| match effects_of(show, "sound")[0].kind {
+        EffectKind::Stereo(stereo) => stereo,
+        _ => panic!(),
+    };
+    done(&mut show, "cue sound set stereo width 150 and stereo source left and stereo swap on").unwrap();
+    done(&mut show, "cue sound set stereo invert-left on and stereo invertright toggle").unwrap();
+    let source = StereoSource::Left;
+    let set = Stereo { source, swap: true, invert_left: true, invert_right: true, width: 1.5 };
+    assert_eq!(of(&show), set);
+    done(&mut show, "cue sound set stereo source both and stereo width by -50 and stereo swap off").unwrap();
+    assert_eq!(of(&show), Stereo { source: StereoSource::Both, swap: false, width: 1.0, ..set });
+    // Of a band it is another word for its Q.
+    done(&mut show, "cue sound set eq band 2 width 3").unwrap();
+    assert_eq!(effects_of(&show, "sound")[1].kind.value(EffectValue::BandQ { band: 2 }), Some(3.0));
+    let wrong = |line: &str| with_chains().check(&show, line).unwrap_err();
+    assert!(matches!(wrong("cue sound set stereo width 210"), Problem::Bounds { min: 0.0, max: 200.0, .. }));
+    assert!(matches!(wrong("cue sound set stereo source middle"), Problem::Value { .. }));
+    assert!(matches!(wrong("cue sound set stereo wet 50"), Problem::Value { .. }));
+    let at = show.cues.iter().position(|cue| cue.number == "sound").unwrap();
+    let play = Now { running: vec![at], ..Now::default() };
+    let plan = play.check(&show, "cue sound live stereo width 0 over 2").unwrap();
+    assert_eq!(plan.incoming, play.check(&show, "/cue/sound/stereo/width 0 2").unwrap().incoming);
+    assert!(play.check(&show, "cue sound live stereo swap on").is_err(), "as shapes and the like");
 }
 
 /// A bus by its name, or `none` for its own signal; only in the show, never where it plays.

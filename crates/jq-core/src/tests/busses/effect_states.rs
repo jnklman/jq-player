@@ -21,7 +21,7 @@ fn quiet(kind: EffectType) -> Effect {
         // As loud as they are they open it.
         EffectKind::Gate(gate) => gate.range_db = -80.0,
         EffectKind::Lofi(lofi) => (lofi.drive, lofi.noise, lofi.crackle) = (0.0, 0.0, 0.0),
-        EffectKind::Eq(_) => {}
+        EffectKind::Eq(_) | EffectKind::Stereo(_) => {}
     }
     effect
 }
@@ -488,6 +488,59 @@ fn bands_of_another_kind_glide_in_from_where_they_change_nothing() {
     }
 }
 
+/// Both sides of cue 1 or the foyer as they are heard, of its files, which have the same on both.
+fn sides(rig: &mut Rig) -> [f32; 2] {
+    let heard = rig.render(20);
+    [2, 3].map(|side| heard[heard.len() - 4 + side] / FILE)
+}
+
+/// A side and its inverse cancel halfway, so what is chosen is there within a moment, however slowly the cue brings the
+/// effect in or takes it away; the width takes the cue's time.
+#[test]
+fn a_stereo_that_inverts_never_stands_where_the_sides_cancel() {
+    let stereo = |width, invert_left| {
+        Effect::new(EffectKind::Stereo(Stereo { width, invert_left, ..Stereo::default() }))
+    };
+    let near = |heard: [f32; 2], want: [f32; 2]| {
+        let close = heard.iter().zip(want).all(|(heard, want)| (heard - want).abs() < 0.05);
+        assert!(close, "{heard:?}, {want:?}");
+    };
+    for bus in [false, true] {
+        // One the target lacks, one that is off there, and one that is on with other choices.
+        for saved in [vec![], vec![off(stereo(1.0, true))], vec![stereo(1.0, false)]] {
+            let cues = vec![
+                effect_cue("2", on(bus), vec![stereo(1.0, true)], 2.0),
+                effect_cue("3", on(bus), vec![off(stereo(1.0, true))], 2.0),
+                effect_cue("4", on(bus), vec![stereo(0.0, true)], 2.0),
+            ];
+            let mut rig = playing(bus, saved, cues);
+            near(sides(&mut rig), [1.0; 2]);
+            start(&mut rig, "2");
+            rig.run(100);
+            near(sides(&mut rig), [-1.0, 1.0]);
+            rig.run(1000);
+            near(sides(&mut rig), [-1.0, 1.0]);
+            rig.run(1000);
+            stands_still(&mut rig);
+            // The sides are each other's inverse: in mono nothing is left.
+            start(&mut rig, "4");
+            rig.run(980);
+            near(sides(&mut rig), [-0.5, 0.5]);
+            rig.run(1100);
+            near(sides(&mut rig), [0.0; 2]);
+            start(&mut rig, "2");
+            rig.run(2100);
+            start(&mut rig, "3");
+            rig.run(100);
+            near(sides(&mut rig), [1.0; 2]);
+            rig.run(2000);
+            near(sides(&mut rig), [1.0; 2]);
+            stands_still(&mut rig);
+            no_trouble(&mut rig);
+        }
+    }
+}
+
 /// What was stopped on the way keeps the bands it had there.
 #[test]
 fn a_stop_on_the_way_keeps_the_bands_that_were_to_go() {
@@ -513,7 +566,7 @@ fn a_stop_on_the_way_keeps_the_bands_that_were_to_go() {
 #[test]
 fn nothing_dips_or_clicks_where_effects_come_in() {
     use EffectType::*;
-    let state: Vec<Effect> = [Eq, Compressor, Gate, Delay, Reverb, Limiter, Lofi].map(quiet).to_vec();
+    let state: Vec<Effect> = [Eq, Compressor, Gate, Delay, Reverb, Limiter, Lofi, Stereo].map(quiet).to_vec();
     for bus in [false, true] {
         for secs in [0.0, 0.5] {
             let cues = vec![

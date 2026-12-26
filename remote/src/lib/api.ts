@@ -202,7 +202,7 @@ export interface PositionFields {
   to: PositionTo;
 }
 
-export type EffectType = 'eq' | 'delay' | 'reverb' | 'compressor' | 'gate' | 'limiter' | 'lofi';
+export type EffectType = 'eq' | 'delay' | 'reverb' | 'compressor' | 'gate' | 'limiter' | 'lofi' | 'stereo';
 
 /** An effect of whatever chain by its kind and which of them it is (from 1; absent = the first). */
 export interface EffectRef {

@@ -334,6 +334,92 @@ fn an_echo_shows_how_loud_it_comes_out() {
     assert_eq!(rig.run(200), None);
 }
 
+fn field(shown: Option<Shown>) -> Arc<StereoField> {
+    let Some(Shown::Stereo(field)) = shown else { panic!("{shown:?}") };
+    field
+}
+
+/// Noise on the left and what `right` makes of it and of other noise, through a stereo that inverts nothing.
+fn sides(right: impl Fn(f32, f32) -> f32) -> Vec<f32> {
+    let (one, other) = (noise(48_000, 3.0), noise(48_000, 6.0));
+    let other = &other[one.len()..];
+    one.chunks(2).zip(other.chunks(2)).flat_map(|(one, other)| [one[0], right(one[0], other[0])]).collect()
+}
+
+fn unchanged() -> EffectSettings {
+    EffectKind::Stereo { width: 1.0, choices: jq_engine::StereoChoices::default() }.into()
+}
+
+/// The correlation, and where the points are: up for what is the same on both sides, to the side for what is opposite,
+/// and to the upper left for the left alone.
+#[test]
+fn a_stereo_shows_how_alike_its_sides_are() {
+    type Right = fn(f32, f32) -> f32;
+    let cases: [(Right, f32, [f32; 2]); 5] = [
+        (|left, _| left, 1.0, [0.0, 1.0]),
+        (|left, _| -left, -1.0, [1.0, 0.0]),
+        (|_, other| other, 0.0, [1.0, 1.0]),
+        (|_, _| 0.0, 0.0, [-1.0, 1.0]),
+        (|left, other| left * 0.6 + other * 0.8, 0.6, [0.5, 1.0]),
+    ];
+    for (right, correlation, along) in cases {
+        let mut rig = Rig::new(48_000, sides(right), unchanged(), EffectType::Stereo);
+        let shown = field(rig.run(60));
+        let found = shown.correlation.unwrap();
+        assert!((found - correlation).abs() < 0.06, "{found}, not {correlation}");
+        assert_eq!(shown.points.len(), TRACE);
+        let reach = shown.points.iter().map(|[x, y]| x.abs() + y.abs()).fold(0.0, f32::max);
+        assert!((0.9..=1.001).contains(&reach), "as large as fits: {reach}");
+        let sums = shown
+            .points
+            .iter()
+            .fold([0.0; 3], |[across, up, both], [x, y]| [across + x * x, up + y * y, both + x * y]);
+        match along {
+            [0.0, _] => assert_eq!(sums[0], 0.0),
+            [_, 0.0] => assert_eq!(sums[1], 0.0),
+            [-1.0, _] => assert!((sums[0] - sums[1]).abs() < 1e-3 * sums[1] && sums[2] < 0.0),
+            [across, _] => {
+                let wide = (sums[0] / sums[1]).sqrt();
+                assert!((wide - across).abs() < 0.12, "{wide}, not {across}");
+                assert!(sums[2].abs() < 0.12 * sums[1]);
+            }
+        }
+    }
+}
+
+/// It fills the picture whatever its level, but for what is hardly heard; and shows nothing in silence.
+#[test]
+fn a_field_is_as_large_at_any_level_and_gone_in_silence() {
+    for (level, least) in [(1.0, 0.9), (0.03, 0.9), (0.0002, 0.0)] {
+        let samples = sides(|left, _| left).iter().map(|sample| sample * level).collect();
+        let mut rig = Rig::new(48_000, samples, unchanged(), EffectType::Stereo);
+        let shown = field(rig.run(60));
+        let reach = shown.points.iter().map(|[x, y]| x.abs() + y.abs()).fold(0.0, f32::max);
+        assert!(reach >= least && reach <= 1.001, "{level}: {reach}");
+        assert_eq!(shown.correlation.is_some(), level > 0.001, "{level}");
+    }
+    // One that is quieter from one moment to the next grows into it.
+    let mut samples = sides(|left, _| left);
+    samples[96_000..].iter_mut().for_each(|sample| *sample *= 0.05);
+    let mut rig = Rig::new(48_000, samples, unchanged(), EffectType::Stereo);
+    let reach = |shown: Arc<StereoField>| shown.points.iter().map(|point| point[1]).fold(0.0, f32::max);
+    rig.run(30);
+    let (first, later) = (reach(field(rig.run(8))), reach(field(rig.run(40))));
+    assert!(first < 0.3 && later > 0.8, "{first}, {later}");
+    // Its points go within a moment, its bars take as long as those of the others.
+    let mut last = None;
+    let mut looks = 0;
+    while let [EffectDisplay { shown: Some(Shown::Stereo(field)), .. }] = &rig.desk.look(LOOK)[..] {
+        looks += 1;
+        if looks == 12 {
+            last = Some(field.clone());
+        }
+    }
+    let last = last.unwrap();
+    assert!(last.points.is_empty() && last.output == [0.0; 2]);
+    assert!((100..150).contains(&looks), "{looks}");
+}
+
 /// Another tap of the same goes on with what is there, one at another sample rate begins anew, and what is no longer
 /// watched is gone at once.
 #[test]
@@ -411,7 +497,9 @@ fn the_thread_works_while_something_is_watched() {
 fn displays_cost() {
     let limiter = EffectKind::Limiter { ceiling_db: -6.0, release: 0.1 }.into();
     for rate in [48_000, 96_000, 192_000] {
-        for (kind, settings) in [(EffectType::Eq, FLAT), (EffectType::Limiter, limiter)] {
+        let kinds =
+            [(EffectType::Eq, FLAT), (EffectType::Limiter, limiter), (EffectType::Stereo, unchanged())];
+        for (kind, settings) in kinds {
             let mut rig = Rig::new(rate, noise(rate, 11.0), settings, kind);
             let mut taken = Duration::ZERO;
             for _ in 0..300 {

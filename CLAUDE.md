@@ -207,7 +207,7 @@
   `Unit`s (one effect each: a `Ramp` per value, worked out every 32 frames from the start of a move, and a share of
   on/off), none of which delays the signal. An effect (`EffectKind`) gives only what it makes of the signal;
   `EffectSettings` adds the levels `dry` and `wet`, which `Unit::play` alone mixes, and at 0 and 1 not at all, so the
-  signal stays bit-exact; a limiter has none, or its ceiling would not hold. Every filter of the engine is
+  signal stays bit-exact; a limiter has none, or its ceiling would not hold, nor has a stereo, which takes the place of the signal. Every filter of the engine is
   one of `filter.rs`: what needs a cut, shelf or bell takes it from there, only one-pole smoothing is `one_pole` in
   `fx/line.rs`. `Controller::set_effects` takes the whole wanted list as often as anything
   may have changed and sends only what differs: values as `Command::SetEffect`, anything else as a whole new chain
@@ -238,7 +238,8 @@
   lofi <folder>` renders and measures it. The engine is optimised in development builds too, or one reverb would be over
   the budget there. `reverb_cost` measures a reverb on this machine; `cargo run --release -p jq-engine --example
   callback_cost [frames] [rate]` a callback with many chains and all changes at once: run it after changes to what a
-  callback does. The gate (`fx/gate.rs`) begins closed with its sound and open where it is blended into one, closes
+  callback does. The stereo (`fx/stereo.rs`) blends its choices within 20 ms however long the move takes, only the width
+  goes the whole way: an inverted side blended slowly would stand where the sides cancel. The gate (`fx/gate.rs`) begins closed with its sound and open where it is blended into one, closes
   `GATE_HYSTERESIS_DB` below its threshold, and reports no reduction while nothing goes through it, or a closed one at
   rest would report for ever; −80 dB of range is exact silence, in the show too (`EffectValue::is_silent_at`), as JSON
   has no infinity. Single values, and the share of on/off (`EffectPart`), move over a time of their own, as sends do:
@@ -342,7 +343,7 @@
   (`DisplayFeed`, `Mailbox::take_displays`), not in `State` and never to the web remote. What can be reckoned from the
   settings (curves, echoes, a room's fading) is `effect/response.rs` in jq-show, held against the engine in jq-core's
   `effects.rs`: draw from it, never from a formula in the UI. The pictures are `eq_plot.rs`, `dynamics_plot.rs`,
-  `time_plot.rs` and `drive_plot.rs` in jq-app's `effects/`; the levels in them are the meters' `Side`s.
+  `time_plot.rs`, `drive_plot.rs` and `stereo_plot.rs` (points and correlation from `displays/field.rs`) in jq-app's `effects/`; the levels in them are the meters' `Side`s.
 - **Effects by name** (commands, OSC): how an effect and its parts are called and in which unit they are typed is
   `crates/jq-core/src/effects/typed.rs` (`EffectPart`) alone; a new value gets its name there. By hand they are moved
   by `Control::CueEffect` and `BusEffect`, as an effect cue would, and taken back by the same resets, in both

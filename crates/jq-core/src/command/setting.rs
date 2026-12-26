@@ -219,6 +219,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (first(EffectType::Gate), "gate", Kind::Switch),
         (first(EffectType::Limiter), "limiter", Kind::Switch),
         (first(EffectType::Lofi), "lofi", Kind::Switch),
+        (first(EffectType::Stereo), "stereo", Kind::Switch),
         (F::Input, "input", Kind::Name),
         (F::StartPoint, "start-point", Kind::Time),
         (F::StartFade, "start-fade", Kind::Words(&["here", "file"])),
@@ -396,7 +397,13 @@ impl Kind {
     fn of(part: EffectPart) -> Self {
         use jq_show::EffectValue as V;
         match part {
-            EffectPart::Whole | EffectPart::BandOn(_) | EffectPart::PingPong => Self::Switch,
+            EffectPart::Whole
+            | EffectPart::BandOn(_)
+            | EffectPart::PingPong
+            | EffectPart::Swap
+            | EffectPart::InvertLeft
+            | EffectPart::InvertRight => Self::Switch,
+            EffectPart::Source => Self::Words(&["both", "left", "right"]),
             EffectPart::Shape(_) => {
                 Self::Words(&["low-cut", "low-shelf", "bell", "notch", "high-shelf", "high-cut"])
             }
@@ -409,9 +416,15 @@ impl Kind {
                 V::BandFreq { .. } | V::LowCut | V::HighCut | V::SampleRate => Self::Frequency,
                 V::BitDepth => Self::Bits,
                 V::BandQ { .. } | V::Ratio => Self::Factor,
-                V::Feedback | V::Size | V::Damping | V::Drive | V::Noise | V::Crackle | V::Dry | V::Wet => {
-                    Self::Percent
-                }
+                V::Feedback
+                | V::Size
+                | V::Damping
+                | V::Drive
+                | V::Noise
+                | V::Crackle
+                | V::Width
+                | V::Dry
+                | V::Wet => Self::Percent,
                 V::Time | V::Decay | V::PreDelay | V::Attack | V::Hold | V::Release => Self::Time,
             },
         }
@@ -452,6 +465,7 @@ impl Verb {
             first(EffectType::Gate),
             first(EffectType::Limiter),
             first(EffectType::Lofi),
+            first(EffectType::Stereo),
         ];
         const LIVE: &[Field] = &[F::Volume, F::Pan, F::Rate, F::Transpose];
         const ITEMS: &[Field] = &[

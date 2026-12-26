@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::point;
 use gpui_kit::test::TestQueryExt;
-use jq_backend::displays::{Dynamics, EffectDisplay, HISTORY, Moment, POINTS, Shown, Spectrum};
+use jq_backend::displays::{Dynamics, EffectDisplay, HISTORY, Moment, POINTS, Shown, Spectrum, StereoField};
 use jq_core::{EffectState, EffectValueState, MeterOf};
 use jq_show::{EffectType, EffectValue};
 
@@ -238,4 +238,40 @@ fn the_curve_of_a_drive_is_drawn(cx: &mut TestAppContext) {
     two.kind.set_value(EffectValue::Noise, 0.9);
     let rig = effects_of(vec![cues[0].clone(), with_effects("2", &[two])], cx);
     assert_eq!(there(&rig, cx), [false; 2], "unlike ones have no curve in common");
+}
+
+/// The sides of a stereo are those of one cue: not of several, nor of the state of an effect cue.
+#[gpui_kit::test]
+fn the_sides_of_a_stereo_are_drawn(cx: &mut TestAppContext) {
+    let (one, two) = (effect(EffectType::Stereo), effect(EffectType::Stereo));
+    let of = one.id;
+    let cues = vec![with_effects("1", &[one]), with_effects("2", &[two])];
+    let cue = cues[0].id;
+    let there = |rig: &Rig, cx: &mut TestAppContext| {
+        in_window(rig, cx, |window, cx| {
+            window.render_frame(cx);
+            ["goniometer", "correlation", "stereo-levels"].map(|id| window.try_find(id).is_some())
+        })
+    };
+    let named = |rig: &Rig, told: &str, cx: &mut TestAppContext| {
+        let label = format!("{}: {told}", t!("effects.correlation"));
+        in_window(rig, cx, |window, _| !window.find_all_by_label(&label).is_empty())
+    };
+    let rig = effects_of(cues, cx);
+    assert_eq!(there(&rig, cx), [false; 3]);
+    select(&rig.store, &[cue], cx);
+    assert_eq!(there(&rig, cx), [true; 3]);
+    assert!(named(&rig, "–", cx), "nothing is heard");
+    let field = StereoField {
+        input: [0.5, 0.4],
+        output: [0.3, 0.2],
+        points: vec![[0.0, 1.0], [-0.5, 0.5]],
+        correlation: Some(-0.5),
+    };
+    let shown = Some(Shown::Stereo(Arc::new(field)));
+    cx.update(shared_displays).update(cx, |displays, cx| {
+        displays.receive(vec![EffectDisplay { of: MeterOf::CueEffect(cue, of), shown }], cx);
+    });
+    assert_eq!(there(&rig, cx), [true; 3]);
+    assert!(named(&rig, &format!("\u{2212}{}", crate::format::number(0.5, Some(2))), cx));
 }

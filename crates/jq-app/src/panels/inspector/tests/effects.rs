@@ -10,7 +10,7 @@ use jq_backend::library::Libraries;
 use jq_core::{EffectState, EffectValueState};
 use jq_show::{
     BandShape, Chain, ChainOwner, ChainRef, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue,
-    LiveCue, Slope,
+    LiveCue, Slope, Stereo, StereoSource,
 };
 
 use super::*;
@@ -288,6 +288,37 @@ fn bands_are_added_and_a_cut_has_no_gain(cx: &mut TestAppContext) {
 
 /// What a compressor goes by is chosen among its own signal and the busses; one that is not there is told, and what is
 /// not played with it.
+#[gpui_kit::test]
+fn a_stereo_is_set(cx: &mut TestAppContext) {
+    let (one, two) = (effect(EffectType::Stereo), effect(EffectType::Stereo));
+    let id = one.id;
+    let cues = vec![with_effects("1", &[one]), with_effects("2", &[two])];
+    let ids = [cues[0].id, cues[1].id];
+    let rig = effects_of(cues, cx);
+    let stereo = |cue: &Cue| match chain_of(cue)[0].kind {
+        EffectKind::Stereo(own) => own,
+        _ => panic!("another effect"),
+    };
+    // Of both cues at once.
+    press(&rig, &t!("effects.swap"), cx);
+    let sent = applied(&rig, cx);
+    assert!(sent[0].len() == 2 && sent[0].iter().all(|cue| stereo(cue).swap));
+
+    select(&rig.store, &ids[..1], cx);
+    frame(rig.window, cx);
+    press(&rig, &t!("effects.invert_right"), cx);
+    applied(&rig, cx);
+    press(&rig, &t!("effects.swap"), cx);
+    applied(&rig, cx);
+    in_window(&rig, cx, |window, cx| {
+        window.click(ElementId::Name(format!("effect-{}-source", id.0).into()), cx);
+        window.render_frame(cx);
+        window.click(("menu-item", 1usize), cx);
+    });
+    let set = stereo(&applied(&rig, cx)[0][0]);
+    assert_eq!(set, Stereo { source: StereoSource::Left, invert_right: true, ..Stereo::default() });
+}
+
 #[gpui_kit::test]
 fn a_side_chain_is_chosen(cx: &mut TestAppContext) {
     let compressor = effect(EffectType::Compressor);

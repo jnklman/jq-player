@@ -1808,6 +1808,8 @@ mod tests {
             ),
             ("gate/range/+", vec![OscType::String("-inf".into())], None),
             ("gate/threshold", vec![OscType::String("-inf".into())], None),
+            ("stereo/width", vec![i(150), f(2.0)], of(Stereo, 1, value(EffectValue::Width, 1.5, false), 2.0)),
+            ("stereo/swap", vec![i(1)], None),
             ("gate/hold", vec![f(0.5)], of(Gate, 1, value(EffectValue::Hold, 0.5, false), 0.0)),
             ("limiter/ceiling/-", vec![i(3)], of(Limiter, 1, value(EffectValue::Ceiling, -3.0, true), 0.0)),
             ("delay/ping-pong", vec![i(1)], None),

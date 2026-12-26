@@ -46,13 +46,21 @@ impl Dice {
         effect
     }
 
-    /// Other shapes, slopes and switches for some bands of an equalizer, and more or fewer of them; other sides for echoes,
-    /// another bus to go by.
+    /// Other shapes, slopes and switches for some bands of an equalizer, and more or fewer of them; other sides for echoes
+    /// and a stereo, another bus to go by.
     fn shape(&mut self, effect: &mut Effect) {
         let eq = match &mut effect.kind {
             EffectKind::Eq(eq) => eq,
             EffectKind::Delay(delay) => {
                 delay.ping_pong ^= self.roll(4) == 0;
+                return;
+            }
+            EffectKind::Stereo(stereo) => {
+                if self.roll(2) == 0 {
+                    stereo.source = self.pick(&StereoSource::ALL);
+                    (stereo.swap, stereo.invert_left) = (self.roll(3) == 0, self.roll(3) == 0);
+                    stereo.invert_right = self.roll(3) == 0;
+                }
                 return;
             }
             // From what was thrown before, so that all else comes as it would without.
@@ -229,6 +237,7 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
                 EffectValue::SampleRate,
                 EffectValue::Noise,
                 EffectValue::Crackle,
+                EffectValue::Width,
                 EffectValue::BandFreq { band: 1 },
             ]);
             EffectTo::Value { value, to: dice.value(value), relative: dice.roll(3) == 0 }

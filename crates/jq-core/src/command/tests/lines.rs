@@ -117,6 +117,7 @@ const VALUES: &[&str] = &[
     "gate on",
     "limiter on",
     "lofi on",
+    "stereo on",
     "input \"Mic 1\"",
     "start-point 1:30",
     "start-fade file",

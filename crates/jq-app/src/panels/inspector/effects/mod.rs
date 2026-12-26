@@ -22,11 +22,14 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Role,
+    AnyElement, App, Context, Div, ElementId, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Role,
     SharedString, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_core::{EffectState, MeterOf};
-use jq_show::{Chain, CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS};
+use jq_show::{
+    Chain, CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS, Stereo,
+    StereoSource,
+};
 
 use super::edit::Shared;
 use super::rows::{FieldGroup, FieldRow, Rows};
@@ -36,8 +39,9 @@ use crate::effects::chain::{self, alike, boosts, summary, tail_secs};
 use crate::effects::drive_plot::{DrivePlot, DriveShown};
 use crate::effects::dynamics_plot::{DynamicsPlot, DynamicsShown, WriteLine, line_value};
 use crate::effects::eq_plot::EqPlot;
+use crate::effects::stereo_plot::{StereoPlot, StereoShown};
 use crate::effects::time_plot::{TimePlot, TimeShown, has_time};
-use crate::effects::values::{default_value, value_label};
+use crate::effects::values::{default_value, source_label, value_label};
 use crate::format::secs;
 use crate::i18n::t;
 use crate::meters::watch_displays;
@@ -166,6 +170,7 @@ pub(super) struct ChainView {
     dynamics: HashMap<EffectId, Entity<DynamicsPlot>>,
     times: HashMap<EffectId, Entity<TimePlot>>,
     drives: HashMap<EffectId, Entity<DrivePlot>>,
+    stereos: HashMap<EffectId, Entity<StereoPlot>>,
     blocks: Blocks,
     reorder: Option<Reorder>,
 }
@@ -182,6 +187,7 @@ impl ChainView {
             dynamics: HashMap::new(),
             times: HashMap::new(),
             drives: HashMap::new(),
+            stereos: HashMap::new(),
             blocks: Blocks::default(),
             reorder: None,
         }
@@ -204,6 +210,7 @@ impl ChainView {
         self.dynamics.retain(|id, _| ids.contains(id));
         self.times.retain(|id, _| ids.contains(id));
         self.drives.retain(|id, _| ids.contains(id));
+        self.stereos.retain(|id, _| ids.contains(id));
         if rows.locked || self.reorder.as_ref().is_some_and(|_| edited.chains.len() != 1) {
             self.reorder = None;
         }
@@ -379,25 +386,92 @@ impl ChainView {
         FieldRow::new(label).child(control).children(now)
     }
 
-    /// The echoes from side to side.
-    fn ping_pong_row(&self, at: usize, effect: &Effect, window: &mut Window, cx: &mut App) -> FieldRow {
-        let on = self.shared(at, |effect| matches!(&effect.kind, EffectKind::Delay(own) if own.ping_pong));
-        let mixed = on.is_mixed();
-        let write = self.writer(at, EffectType::Delay);
-        let label = t!("effects.ping_pong");
+    /// A choice of the effect at `at` that is on or off, found by `of`; `key` tells it from its others.
+    #[allow(clippy::too_many_arguments)]
+    fn choice_switch(
+        &self,
+        at: usize,
+        effect: &Effect,
+        key: &str,
+        label: String,
+        of: fn(&mut EffectKind) -> Option<&mut bool>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        let on = self.shared(at, |effect| of(&mut effect.kind.clone()).is_some_and(|on| *on));
+        let mixed = on.is_mixed().then(|| hint(format!("({})", t!("field.mixed"))));
+        let write = self.writer(at, effect.kind.of());
         let toggle = move |next: bool, _: &mut Window, cx: &mut App| {
             let change = move |kind: &mut EffectKind| {
-                if let EffectKind::Delay(delay) = kind {
-                    delay.ping_pong = next;
+                if let Some(on) = of(kind) {
+                    *on = next;
                 }
             };
             write(Rc::new(change), false, cx);
         };
-        let id = format!("effect-{}-ping-pong", effect.id.0);
-        let control = switch(id, on == Shared::Same(true), false, label.clone().into(), toggle, window, cx)
+        let id = format!("effect-{}-{key}", effect.id.0);
+        let control = switch(id, on == Shared::Same(true), false, label.into(), toggle, window, cx)
             .disabled(self.locked());
-        let line = div().flex().min_h(space(8.0)).items_center().gap(space(2.0)).child(control);
-        FieldRow::new(label).child(line.children(mixed.then(|| hint(format!("({})", t!("field.mixed"))))))
+        div().flex().min_h(space(8.0)).items_center().gap(space(2.0)).child(control).children(mixed)
+    }
+
+    /// The echoes from side to side.
+    fn ping_pong_row(&self, at: usize, effect: &Effect, window: &mut Window, cx: &mut App) -> FieldRow {
+        fn of(kind: &mut EffectKind) -> Option<&mut bool> {
+            if let EffectKind::Delay(delay) = kind { Some(&mut delay.ping_pong) } else { None }
+        }
+        let label = t!("effects.ping_pong");
+        FieldRow::new(label.clone()).child(self.choice_switch(at, effect, "ping-pong", label, of, window, cx))
+    }
+
+    /// What a stereo does with the sides before its width: which are heard, whether they are swapped, and their polarity.
+    fn stereo_rows(&self, at: usize, effect: &Effect, window: &mut Window, cx: &mut App) -> [FieldRow; 3] {
+        fn of(kind: &mut EffectKind) -> Option<&mut Stereo> {
+            if let EffectKind::Stereo(stereo) = kind { Some(stereo) } else { None }
+        }
+        fn swap(kind: &mut EffectKind) -> Option<&mut bool> {
+            Some(&mut of(kind)?.swap)
+        }
+        fn left(kind: &mut EffectKind) -> Option<&mut bool> {
+            Some(&mut of(kind)?.invert_left)
+        }
+        fn right(kind: &mut EffectKind) -> Option<&mut bool> {
+            Some(&mut of(kind)?.invert_right)
+        }
+        let source = self.shared(at, |effect| of(&mut effect.kind.clone()).map(|own| own.source));
+        let write = self.writer(at, EffectType::Stereo);
+        let choose = move |source: StereoSource, _: &mut Window, cx: &mut App| {
+            let change = move |kind: &mut EffectKind| {
+                if let Some(own) = of(kind) {
+                    own.source = source;
+                }
+            };
+            write(Rc::new(change), false, cx);
+        };
+        let label = SharedString::from(t!("effects.source"));
+        let source = select_or(
+            ElementId::Name(format!("effect-{}-source", effect.id.0).into()),
+            StereoSource::ALL.map(|source| Choice::new(source, source_label(source))).into(),
+            source.shown().flatten().as_ref(),
+            t!("field.mixed").into(),
+            self.locked(),
+            label.clone(),
+            choose,
+        );
+        let name = t!("effects.swap");
+        let swapped = self.choice_switch(at, effect, "swap", name.clone(), swap, window, cx);
+        // Side by side, as on a desk.
+        let label_left = t!("effects.invert_left");
+        let label_right = t!("effects.invert_right");
+        let left = self.choice_switch(at, effect, "invert-left", label_left, left, window, cx);
+        let right = self.choice_switch(at, effect, "invert-right", label_right, right, window, cx);
+        let sides = [left.child(t!("effects.left")), right.child(t!("effects.right"))];
+        [
+            FieldRow::new(label).child(source),
+            FieldRow::new(name).child(swapped),
+            FieldRow::new(t!("effects.polarity"))
+                .child(div().flex().gap(space(6.0)).text(text::SM).children(sides)),
+        ]
     }
 
     /// What a compressor or gate goes by: its own signal, or one of the show's busses; one that is gone, or was never chosen,
@@ -539,6 +613,18 @@ impl ChainView {
         Some(div().py(space(2.0)).child(plot.clone()).into_any_element())
     }
 
+    /// The goniometer and the correlation of what comes out of a stereo; only of what can be heard.
+    fn stereo_plot(&mut self, effect: &Effect, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if effect.kind.of() != EffectType::Stereo {
+            return None;
+        }
+        let shown = StereoShown { off: effect.off, of: self.heard_of(effect.id)? };
+        let made = shown.clone();
+        let plot = self.stereos.entry(effect.id).or_insert_with(|| cx.new(|cx| StereoPlot::new(made, cx)));
+        plot.update(cx, |plot, cx| plot.show(shown, cx));
+        Some(div().py(space(2.0)).child(plot.clone()).into_any_element())
+    }
+
     /// The rows of an effect folded open.
     fn body(
         &mut self,
@@ -581,9 +667,14 @@ impl ChainView {
                     let dry = fields.iter().position(|(value, _)| *value == EffectValue::Dry);
                     fields.insert(dry.unwrap_or(fields.len()), (EffectValue::Dry, row));
                 }
+                if effect.kind.of() == EffectType::Stereo {
+                    let rows = self.stereo_rows(at, effect, window, cx);
+                    fields.splice(0..0, rows.map(|row| (EffectValue::Width, row)));
+                }
                 let dynamics = self.dynamics_plot(at, effect, playing, cx);
                 let time = dynamics.or_else(|| self.time_plot(at, effect, playing, cx));
                 let plot = time.or_else(|| self.drive_plot(at, effect, playing, cx));
+                let plot = plot.or_else(|| self.stereo_plot(effect, cx));
                 (fields.into_iter().map(|(_, row)| row).collect(), plot)
             }
         };
