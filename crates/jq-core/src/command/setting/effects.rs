@@ -21,10 +21,11 @@ const SHAPES: Words<BandShape> = &[
     ("high-cut", BandShape::HighCut),
 ];
 
-/// How steep a cut is, in dB per octave.
+/// Which sides a stereo lets be heard.
 const SOURCES: Words<StereoSource> =
     &[("both", StereoSource::Both), ("left", StereoSource::Left), ("right", StereoSource::Right)];
 
+/// How steep a cut is, in dB per octave.
 const SLOPES: Words<Slope> = &[
     ("6", Slope::Db6),
     ("12", Slope::Db12),
