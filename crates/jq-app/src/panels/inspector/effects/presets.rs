@@ -44,17 +44,6 @@ impl Standing {
             Self::Missing => t!("effects.follow.missing"),
         }
     }
-
-    /// What that means, for the tip.
-    fn about(self) -> String {
-        match self {
-            Self::Follows => t!("effects.follow.follows_tip"),
-            Self::Changed => t!("effects.follow.changed_tip"),
-            Self::Newer => t!("effects.follow.newer_tip"),
-            Self::NoRoom => t!("effects.follow.no_room_tip"),
-            Self::Missing => t!("effects.follow.missing_tip"),
-        }
-    }
 }
 
 /// What the preset at `at` is now: as its library has it, or, where that is older or gone, as the chain has kept it.
@@ -184,7 +173,7 @@ impl ChainView {
         let where_from = libraries.as_ref().and_then(|libraries| libraries.library(kept.library));
         let where_from = where_from.map(|library| crate::library::localized(&library.name));
         let where_from = where_from.map(|library| t!("effects.follow.library", library = library));
-        let lines = [Some(name.clone()), where_from, Some(standing.about())];
+        let lines = [Some(name.clone()), where_from];
         let tip = lines.into_iter().flatten().collect::<Vec<_>>().join("\n");
 
         let locked = self.locked();
@@ -200,7 +189,7 @@ impl ChainView {
             let enabled = !locked && has_room;
             // Of those not changed the line says that there is none.
             let label =
-                if has_room || standing == Standing::NoRoom { label } else { Standing::NoRoom.about() };
+                if has_room || standing == Standing::NoRoom { label } else { Standing::NoRoom.text() };
             let libraries = libraries.clone();
             line_button("effects-preset-back", enabled, glyph, label).on_click(cx.listener(
                 move |this, _, window, cx| {

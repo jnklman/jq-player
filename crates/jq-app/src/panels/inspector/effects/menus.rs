@@ -13,10 +13,10 @@ use crate::assets::Icon;
 use crate::control::effect_label;
 use crate::dialogs::DialogKind;
 use crate::dialogs::save_chain::SavingChain;
-use crate::effects::chain::{chain_text, kind_hint, preset_label};
+use crate::effects::chain::{chain_text, preset_label};
 use crate::i18n::t;
 use crate::theme::space;
-use crate::widgets::{Menu, MenuExt, MenuItem, Tip, TipExt, commit_typing, ghost, hint, outline};
+use crate::widgets::{Menu, MenuExt, MenuItem, commit_typing, ghost, hint, outline};
 
 /// An entry that does `act` with the view.
 fn entry(
@@ -40,9 +40,9 @@ fn ready(
     view: &ChainView,
 ) -> Menu {
     chains.into_iter().fold(menu.separator().heading(heading), |menu, (name, effects)| {
-        let (told, fits) = (chain_text(&effects), view.fits(effects.len()));
+        let fits = view.fits(effects.len());
         let add = move |this: &mut ChainView, cx: &mut Context<ChainView>| this.add(effects.copy(), cx);
-        menu.item(entry(name, this, add).hint(told).disabled(!fits))
+        menu.item(entry(name, this, add).disabled(!fits))
     })
 }
 
@@ -62,7 +62,7 @@ impl ChainView {
                     let add = move |this: &mut ChainView, cx: &mut Context<ChainView>| {
                         this.add(vec![Effect::new(EffectKind::new(kind, on_bus))].into(), cx);
                     };
-                    menu.item(entry(effect_label(kind), &this, add).hint(kind_hint(kind)))
+                    menu.item(entry(effect_label(kind), &this, add))
                 });
                 let built_in = EFFECT_PRESETS
                     .into_iter()
@@ -94,9 +94,11 @@ impl ChainView {
                 cx.notify();
             }
         };
-        let button = outline("effect-take", !self.locked() && !sources.is_empty())
-            .small_with(Icon::Copy, 14.0, t!("effect_state.take"))
-            .with_tip(Tip::new(t!("effect_state.take_tip")));
+        let button = outline("effect-take", !self.locked() && !sources.is_empty()).small_with(
+            Icon::Copy,
+            14.0,
+            t!("effect_state.take"),
+        );
         if let [(_, chain)] = &sources[..] {
             let chain = chain.clone();
             let click = cx.listener(move |this, _, window, cx| {
@@ -119,10 +121,9 @@ impl ChainView {
     /// Copying, pasting, storing and removing the whole chain.
     pub(super) fn chain_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
-        ghost("effects-menu", true)
-            .with_small_icon(Icon::DotsThreeVertical, t!("effects.chain_menu"))
-            .with_tip(Tip::new(t!("effects.chain_menu")))
-            .menu(Anchor::TopRight, move |menu, _, cx| {
+        ghost("effects-menu", true).with_small_icon(Icon::DotsThreeVertical, t!("effects.chain_menu")).menu(
+            Anchor::TopRight,
+            move |menu, _, cx| {
                 let Some(view) = this.upgrade() else { return menu };
                 let view = view.read(cx);
                 let locked = view.locked();
@@ -164,7 +165,8 @@ impl ChainView {
                     .item(store.icon(Icon::Books).disabled(!one || !can_store))
                     .separator()
                     .item(clear.icon(Icon::Trash).destructive().disabled(!some || locked))
-            })
+            },
+        )
     }
 
     /// Several cues whose chains are not alike: they can all be given one of them.

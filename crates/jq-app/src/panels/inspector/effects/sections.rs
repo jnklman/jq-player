@@ -17,8 +17,8 @@ use crate::effects::values::{value_label, value_text};
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    Button, Choice, Tip, TipExt, by_key, commit_typing, fold_row, hint, in_step_run, new_step_run, outline,
-    select_or, warning, with_missing,
+    Button, Choice, by_key, commit_typing, fold_row, hint, in_step_run, new_step_run, outline, select_or,
+    warning, with_missing,
 };
 
 /// A section of an effect that folds.
@@ -246,19 +246,20 @@ impl ChainView {
         FieldRow::new(t!("effects.side_chain_source")).child(select)
     }
 
-    /// "Tap": the time of the delay at `at` from the beat it is pressed in. It counts as it is pressed, not as it is let go.
+    /// "Tap": the time of the delay at `at` from the beat it is pressed in; large, as it is hit in time and on touch
+    /// screens. It counts as it is pressed, not as it is let go.
     pub(super) fn tap_button(&self, at: usize, effect: &Effect, cx: &mut Context<Self>) -> Button {
         let id = effect.id;
         let (pressed, by_keys) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let button = outline("effect-tap", !self.locked())
-            .small(t!("effects.tap"))
-            .with_tip(Tip::new(t!("effects.tap_tip")))
-            .on_click(move |e, window, cx| {
-                if by_key(e) {
-                    commit_typing(window, cx);
-                    let _ = by_keys.update(cx, |this, cx| this.tapped(at, id, cx));
-                }
-            });
+        let button =
+            outline("effect-tap", !self.locked()).small(t!("effects.tap")).w_full().h(space(10.0)).on_click(
+                move |e, window, cx| {
+                    if by_key(e) {
+                        commit_typing(window, cx);
+                        let _ = by_keys.update(cx, |this, cx| this.tapped(at, id, cx));
+                    }
+                },
+            );
         if self.locked() {
             return button;
         }

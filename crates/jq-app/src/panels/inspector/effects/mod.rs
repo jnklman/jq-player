@@ -367,17 +367,10 @@ impl ChainView {
             write(Rc::new(move |kind| _ = kind.set_value(value, to)), live, cx);
         };
         let control = control.draw(Rc::new(write), window, cx);
-        let control = if value == EffectValue::Time {
-            let row = div().flex().min_w_0().items_center().gap(space(2.0));
-            row.child(div().flex_1().min_w_0().child(control))
-                .child(div().flex_none().child(self.tap_button(at, effect, cx)))
-                .into_any_element()
-        } else {
-            control
-        };
         let now = playing.and_then(|playing| playing.values.iter().find(|moved| moved.value == value));
         let now = now.map(|moved| now_value(value, moved.now));
-        FieldRow::new(label).child(control).children(now)
+        let tap = (value == EffectValue::Time).then(|| self.tap_button(at, effect, cx));
+        FieldRow::new(label).child(control).children(now).children(tap)
     }
 
     /// A choice of the effect at `at` that is on or off, found by `of`; `key` tells it from its others.

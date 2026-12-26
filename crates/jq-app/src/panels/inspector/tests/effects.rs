@@ -15,7 +15,7 @@ use jq_show::{
 
 use super::*;
 use crate::effects::chain::boosts;
-use crate::effects::values::value_text;
+use crate::effects::values::{value_label, value_text};
 use crate::model::Active;
 use crate::store::Asked;
 
@@ -778,7 +778,7 @@ fn of_two_newer_versions_one_may_leave_no_room_for_the_other(cx: &mut TestAppCon
     changed[0].off = true;
     let rig = effects_with(vec![with_chain("1", changed)], libraries, cx);
     assert!(!has(&rig, &t!("effects.follow.back", preset = "Hall"), cx));
-    press(&rig, &t!("effects.follow.no_room_tip"), cx);
+    press(&rig, &t!("effects.follow.no_room"), cx);
     assert!(rig.sent(cx).is_empty());
 }
 
@@ -911,6 +911,23 @@ fn a_folded_section_tells_what_plays_otherwise(cx: &mut TestAppContext) {
         cx.notify();
     });
     assert!(has(&rig, &now, cx));
+}
+
+/// It has a row of its own below the slider of the time, which so is as long as the others, and is large.
+#[gpui_kit::test]
+fn the_tap_button_leaves_the_sliders_alike(cx: &mut TestAppContext) {
+    let rig = effects_of(vec![with_effects("1", &[effect(EffectType::Delay)])], cx);
+    in_window(&rig, cx, |window, _| {
+        let mut slider = |value: EffectValue| {
+            let row = ElementId::Name(format!("field-control-{}", value_label(value)).into());
+            window.within(row).find("slider").bounds()
+        };
+        let (time, feedback) = (slider(EffectValue::Time), slider(EffectValue::Feedback));
+        assert_eq!((time.left(), time.right()), (feedback.left(), feedback.right()));
+        let tap = window.find("effect-tap").bounds();
+        assert!(tap.top() >= time.bottom() && tap.bottom() <= feedback.top());
+        assert!(tap.size.height >= px(40.0) && tap.size.width > time.size.width, "{tap:?}");
+    });
 }
 
 /// The taps of one beat set the time; all of them are one undo step.

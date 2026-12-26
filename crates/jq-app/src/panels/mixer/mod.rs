@@ -460,7 +460,7 @@ impl Mixer {
                 .rounded(radius::MD)
                 .toggled(open)
                 .accessibility_label(t!("mixer.effects", bus = &bus.name))
-                .with_tip(Tip::new(t!("mixer.effects_tip", count = on)))
+                .with_tip(Tip::new(t!("mixer.effects_tip")))
                 .on_click(move |_, _, cx| store.update(cx, |store, cx| store.inspect_bus(&id, cx)))
                 .child(
                     div()
@@ -625,7 +625,7 @@ impl Mixer {
         };
         let reset = outline_icon("mixer-reset", Icon::ArrowCounterClockwise, moved)
             .accessibility_label(t!("mixer.reset_all"))
-            .with_tip(Tip::new(t!("mixer.reset_all_tip")))
+            .with_tip(Tip::new(t!("mixer.reset_all")))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.sent.clear();
                 this.store.read(cx).control(Control::BusReset { bus: None });

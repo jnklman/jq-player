@@ -4,8 +4,8 @@ use std::f64::consts::SQRT_2;
 
 use jq_engine::LONGEST_TAIL;
 use jq_show::{
-    BandShape, Chain, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, GateMode, Lofi,
-    MAX_EFFECTS, Stereo, StereoSource,
+    BandShape, Chain, Effect, EffectKind, EffectValue, EqBand, Equalizer, GateMode, Lofi, MAX_EFFECTS,
+    Stereo, StereoSource,
 };
 
 use super::values::{mode_label, source_label, value_label, value_text};
@@ -94,20 +94,6 @@ fn stereo_summary(stereo: &Stereo) -> String {
     texts.join(", ")
 }
 
-/// What a kind of effect is for.
-pub fn kind_hint(kind: EffectType) -> String {
-    match kind {
-        EffectType::Eq => t!("effects.about.eq"),
-        EffectType::Delay => t!("effects.about.delay"),
-        EffectType::Reverb => t!("effects.about.reverb"),
-        EffectType::Compressor => t!("effects.about.compressor"),
-        EffectType::Gate => t!("effects.about.gate"),
-        EffectType::Limiter => t!("effects.about.limiter"),
-        EffectType::Lofi => t!("effects.about.lofi"),
-        EffectType::Stereo => t!("effects.about.stereo"),
-    }
-}
-
 /// The name of a ready-made chain ([`jq_show::EFFECT_PRESETS`]) by its key.
 pub fn preset_label(key: &str) -> String {
     translate(&format!("effects.preset.{key}"), &[])
@@ -164,7 +150,7 @@ pub fn new_band(eq: &Equalizer) -> EqBand {
 #[cfg(test)]
 mod tests {
     use jq_i18n::Lang;
-    use jq_show::{Delay, EFFECT_PRESETS, Reverb};
+    use jq_show::{Delay, EFFECT_PRESETS, EffectType, Reverb};
 
     use super::*;
 

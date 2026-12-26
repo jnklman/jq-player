@@ -692,7 +692,9 @@ impl Menu {
         });
         let hint = item.hint.clone().filter(|_| keys.is_none()).map(|hint| {
             let colour = if selected { rgb(color::FOREGROUND) } else { muted };
-            div().flex_none().ml_auto().pl(space(2.0)).text(text::XS).text_color(colour).child(hint)
+            // Where there is little room it gives way, not the label.
+            let hint = div().min_w_0().flex_shrink(20.0).truncate().child(hint);
+            hint.ml_auto().pl(space(2.0)).text(text::XS).text_color(colour)
         });
         let id: ElementId = match target {
             Target::Main(ix) => ("menu-item", ix).into(),
