@@ -4685,6 +4685,7 @@ dependencies = [
  "cpal",
  "jq-engine",
  "jq-i18n",
+ "libc",
  "pipewire",
  "rtrb",
  "serde",

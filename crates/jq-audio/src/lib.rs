@@ -20,7 +20,8 @@ pub use capture::{
     list_programs, release_programs,
 };
 pub use devices::{
-    DEFAULT_DEVICE, DefaultConfig, DeviceInfo, SILENT_DEVICE, default_host_name, host_names, list_devices,
+    DEFAULT_DEVICE, DefaultConfig, DeviceInfo, SILENT_DEVICE, default_host_name, end_without_jack,
+    host_names, list_devices,
 };
 pub use error::AudioError;
 pub use output::{AudioOutput, DeviceProbe, OutputInfo, OutputSpec};

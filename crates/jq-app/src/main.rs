@@ -171,4 +171,5 @@ fn main() {
         .detach();
         cx.activate(true);
     });
+    jq_audio::end_without_jack();
 }

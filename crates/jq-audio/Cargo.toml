@@ -20,6 +20,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 cpal = { version = "0.18.2", features = ["jack", "pipewire", "pulseaudio"] }
 # Reads the default sink, see src/pipewire_default.rs.
 pipewire = "0.10"
+# Ends the process past a server that does not answer, see src/devices.rs.
+libc = "0.2.191"
 
 # MMCSS for the callback thread and no power throttling (src/realtime.rs);
 # COM for the device enumerator (src/com.rs); other programs as inputs

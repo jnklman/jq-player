@@ -126,10 +126,37 @@ const JACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// Only a client of it can tell, and JACK's library waits for the server without a limit, while everybody else who is or
 /// was to be a client waits for that. So a thread of its own asks.
 fn jack_answers(id: HostId) -> bool {
-    static ASKING: Mutex<Option<Receiver<bool>>> = Mutex::new(None);
     let has_devices =
         move || cpal::host_from_id(id).is_ok_and(|h| h.devices().is_ok_and(|mut d| d.next().is_some()));
-    answers_in_time(has_devices, &ASKING, JACK_TIMEOUT)
+    answers_in_time(has_devices, &ASKING_JACK, JACK_TIMEOUT)
+}
+
+/// The question [`jack_answers`] still waits for.
+static ASKING_JACK: Mutex<Option<Receiver<bool>>> = Mutex::new(None);
+
+/// Ends the process if a JACK server that was asked has still not answered; called last in `main`. PipeWire's library
+/// cleans up when a process ends as usual, and waits without a limit for the thread that asks.
+pub fn end_without_jack() {
+    #[cfg(target_os = "linux")]
+    if is_unanswered(&ASKING_JACK) {
+        // SAFETY: it takes any status, and nothing runs after it.
+        unsafe { libc::_exit(0) }
+    }
+}
+
+/// Whether one who asks with [`answers_in_time`] is not back yet.
+#[cfg(any(target_os = "linux", test))]
+fn is_unanswered(asking: &Mutex<Option<Receiver<bool>>>) -> bool {
+    use std::sync::TryLockError;
+    match asking.try_lock() {
+        Ok(asking) => is_held_up(asking.as_ref()),
+        Err(TryLockError::Poisoned(asking)) => is_held_up(asking.get_ref().as_ref()),
+        Err(TryLockError::WouldBlock) => true,
+    }
+}
+
+fn is_held_up(before: Option<&Receiver<bool>>) -> bool {
+    before.is_some_and(|before| matches!(before.try_recv(), Err(TryRecvError::Empty)))
 }
 
 /// What `ask` says on a thread of its own, `false` if that takes longer than `limit`. As long as one that did is still not
@@ -140,7 +167,7 @@ fn answers_in_time(
     limit: Duration,
 ) -> bool {
     let mut asking = lock(asking);
-    if asking.as_ref().is_some_and(|before| matches!(before.try_recv(), Err(TryRecvError::Empty))) {
+    if is_held_up(asking.as_ref()) {
         return false;
     }
     let (tell, answer) = channel();
@@ -322,10 +349,14 @@ pub(crate) fn capacity(host: &Host, device: &Device) -> Option<u16> {
 }
 
 /// The host a device id belongs to ("jack:…"), so a device chosen on another
-/// host still opens when the host setting is left at the default.
+/// host still opens when the host setting is left at the default. `None` for JACK if no server answers.
 pub(crate) fn host_of(device: &str) -> Option<Host> {
-    let id: DeviceId = device.parse().ok()?;
-    cpal::host_from_id(id.host()).ok()
+    cpal::host_from_id(host_id_of(device, jack_answers)?).ok()
+}
+
+fn host_id_of(device: &str, jack_answers: impl FnOnce(HostId) -> bool) -> Option<HostId> {
+    let id = device.parse::<DeviceId>().ok()?.host();
+    (id.name() != "JACK" || jack_answers(id)).then_some(id)
 }
 
 pub(crate) fn pick_device(host: &Host, wanted: Option<&str>) -> Result<Device, AudioError> {
@@ -402,6 +433,7 @@ mod tests {
         assert!(together.into_iter().all(|asks| !asks.join().unwrap()));
         assert!(began.elapsed() < Duration::from_secs(5));
         assert!(!answers_in_time(|| unreachable!("the first is not back"), &asking, limit));
+        assert!(is_unanswered(&asking));
         // Once it is back, it is asked anew.
         drop(let_go);
         let deadline = Instant::now() + soon;
@@ -409,6 +441,19 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
+        assert!(!is_unanswered(&asking));
+    }
+
+    /// A device chosen by its id brings its host along, which is JACK only if a server answers.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_jack_device_is_asked_for_only_where_a_server_answers() {
+        let name = |device, answers| host_id_of(device, |_| answers).map(|id| id.name());
+        assert_eq!(name("jack:system", true), Some("JACK"));
+        assert_eq!(name("jack:system", false), None);
+        let nobody_asks = |_| unreachable!("another host");
+        assert_eq!(host_id_of("alsa:hw:CARD=AG08,DEV=0", nobody_asks).map(|id| id.name()), Some("ALSA"));
+        assert_eq!(host_id_of("Speakers", nobody_asks), None);
     }
 
     #[test]
