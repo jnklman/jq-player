@@ -1,5 +1,5 @@
 diff --git a/src/host/pipewire/device.rs b/src/host/pipewire/device.rs
-index 5d30177..d0ac3f4 100644
+index 5d30177..d192007 100644
 --- a/src/host/pipewire/device.rs
 +++ b/src/host/pipewire/device.rs
 @@ -48,6 +48,13 @@ pub type Devices = std::vec::IntoIter<Device>;
@@ -16,18 +16,15 @@ index 5d30177..d0ac3f4 100644
  // This enum record whether it is created by human or just default device
  #[derive(Clone, Debug, Default, Copy)]
  pub(crate) enum Class {
-@@ -171,15 +178,22 @@ impl Device {
+@@ -171,15 +178,19 @@ impl Device {
              properties.insert(*pw::keys::TARGET_OBJECT, self.object_serial.to_string());
          }
  
 -        // Group input and output nodes so PipeWire schedules them in the same quantum,
 -        // preventing phase drift between simultaneous input/output streams.
 -        properties.insert("node.group", format!("cpal-{}", std::process::id()));
-+        // jq-player patch: only the outputs. A group has one driver, so an input from another device
-+        // changed the clock of the output's when it was opened and closed, which interrupted the output.
-+        if matches!(direction, DeviceDirection::Output) {
-+            properties.insert("node.group", format!("cpal-{}", std::process::id()));
-+        }
++        // jq-player patch: no "node.group", as all nodes of a group have one driver: a stream of another device that was
++        // opened or closed gave the output another clock and often another quantum, which interrupted it.
  
          if let BufferSize::Fixed(buffer_size) = config.buffer_size {
              properties.insert(
@@ -42,7 +39,7 @@ index 5d30177..d0ac3f4 100644
          }
          properties
      }
-@@ -658,7 +672,28 @@ impl DeviceTrait for Device {
+@@ -658,7 +669,28 @@ impl DeviceTrait for Device {
                      return;
                  }
  
@@ -71,7 +68,7 @@ index 5d30177..d0ac3f4 100644
                  drop(listener);
                  drop(default_monitor);
                  drop(core_monitor);
-@@ -867,6 +902,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
+@@ -867,6 +899,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
                          media_class,
                          audio::SINK
                              | audio::SOURCE
@@ -80,7 +77,7 @@ index 5d30177..d0ac3f4 100644
                              | audio::DUPLEX
                              | audio::SINK_INTERNAL
                              | audio::SOURCE_INTERNAL
-@@ -899,7 +936,9 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
+@@ -899,7 +933,9 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
                              };
                              let role = match media_class {
                                  audio::SINK | audio::SINK_INTERNAL => Role::Sink,
@@ -91,7 +88,7 @@ index 5d30177..d0ac3f4 100644
                                  audio::DUPLEX | audio::DUPLEX_INTERNAL => Role::Duplex,
                                  audio::STREAM_OUTPUT => Role::StreamOutput,
                                  audio::STREAM_INPUT => Role::StreamInput,
-@@ -937,6 +976,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
+@@ -937,6 +973,8 @@ pub fn init_devices(connect_automatically: Arc<AtomicBool>) -> Option<Vec<Device
                              let channels = props
                                  .get(*pw::keys::AUDIO_CHANNELS)
                                  .and_then(|channels| channels.parse().ok())
@@ -100,7 +97,7 @@ index 5d30177..d0ac3f4 100644
                                  .unwrap_or(2);
  
                              let icon_name =
-@@ -1089,9 +1130,28 @@ fn parse_allow_rates(list: &str) -> Option<Vec<SampleRate>> {
+@@ -1089,9 +1127,29 @@ fn parse_allow_rates(list: &str) -> Option<Vec<SampleRate>> {
          .collect()
  }
  
@@ -127,10 +124,11 @@ index 5d30177..d0ac3f4 100644
  mod test {
 -    use super::{parse_allow_rates, parse_fraction, Class, Device};
 +    use super::{count_positions, parse_allow_rates, parse_fraction, Class, Device};
++    use crate::{BufferSize, DeviceDirection, StreamConfig};
      use crate::host::pipewire::utils::default;
  
      #[test]
-@@ -1111,6 +1171,17 @@ mod test {
+@@ -1111,6 +1169,17 @@ mod test {
          assert_eq!(rates, None);
      }
  
@@ -148,6 +146,27 @@ index 5d30177..d0ac3f4 100644
      #[test]
      fn fraction_parse() {
          // node.rate format: "1/<sample_rate>"
+@@ -1131,6 +1200,20 @@ mod test {
+         assert_eq!(parse_fraction("256/"), None);
+     }
+ 
++    // jq-player patch
++    #[test]
++    fn streams_have_no_common_driver() {
++        let config = StreamConfig {
++            channels: 2,
++            sample_rate: 48000,
++            buffer_size: BufferSize::Default,
++        };
++        for direction in [DeviceDirection::Output, DeviceDirection::Input] {
++            let properties = Device::output_default().pw_properties(direction, &config);
++            assert_eq!(properties.get("node.group"), None);
++        }
++    }
++
+     #[test]
+     fn default_metadata_key_mapping() {
+         assert_eq!(
 diff --git a/src/host/pipewire/stream.rs b/src/host/pipewire/stream.rs
 index cea6e50..6b28594 100644
 --- a/src/host/pipewire/stream.rs

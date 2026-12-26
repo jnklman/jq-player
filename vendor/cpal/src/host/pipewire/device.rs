@@ -178,11 +178,8 @@ impl Device {
             properties.insert(*pw::keys::TARGET_OBJECT, self.object_serial.to_string());
         }
 
-        // jq-player patch: only the outputs. A group has one driver, so an input from another device
-        // changed the clock of the output's when it was opened and closed, which interrupted the output.
-        if matches!(direction, DeviceDirection::Output) {
-            properties.insert("node.group", format!("cpal-{}", std::process::id()));
-        }
+        // jq-player patch: no "node.group", as all nodes of a group have one driver: a stream of another device that was
+        // opened or closed gave the output another clock and often another quantum, which interrupted it.
 
         if let BufferSize::Fixed(buffer_size) = config.buffer_size {
             properties.insert(
@@ -1152,6 +1149,7 @@ fn count_positions(position: &str) -> Option<ChannelCount> {
 #[cfg(test)]
 mod test {
     use super::{count_positions, parse_allow_rates, parse_fraction, Class, Device};
+    use crate::{BufferSize, DeviceDirection, StreamConfig};
     use crate::host::pipewire::utils::default;
 
     #[test]
@@ -1200,6 +1198,20 @@ mod test {
         assert_eq!(parse_fraction("abc/def"), None);
         assert_eq!(parse_fraction("/48000"), None);
         assert_eq!(parse_fraction("256/"), None);
+    }
+
+    // jq-player patch
+    #[test]
+    fn streams_have_no_common_driver() {
+        let config = StreamConfig {
+            channels: 2,
+            sample_rate: 48000,
+            buffer_size: BufferSize::Default,
+        };
+        for direction in [DeviceDirection::Output, DeviceDirection::Input] {
+            let properties = Device::output_default().pw_properties(direction, &config);
+            assert_eq!(properties.get("node.group"), None);
+        }
     }
 
     #[test]
