@@ -1,11 +1,17 @@
 //! The effects of cues and busses: the chain, its fields, and what is sent for them.
 
+use std::sync::Arc;
+
 use gpui_kit::test::TestQueryExt;
 use gpui_kit::{
     InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, point,
 };
+use jq_backend::library::Libraries;
 use jq_core::{EffectState, EffectValueState};
-use jq_show::{BandShape, Effect, EffectId, EffectKind, EffectType, EffectValue, LiveCue, Slope};
+use jq_show::{
+    BandShape, Chain, ChainOwner, ChainRef, Effect, EffectId, EffectKind, EffectType, EffectValue, LiveCue,
+    Slope,
+};
 
 use super::*;
 use crate::effects::chain::boosts;
@@ -439,8 +445,9 @@ fn what_plays_is_told_where_it_differs(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_effects_follow_the_language(cx: &mut TestAppContext) {
-    let chain = EffectType::ALL.map(effect);
-    let cue = with_effects("1", &chain);
+    let mut cue = with_effects("1", &EffectType::ALL.map(effect));
+    let (_, hall) = with_hall(cx);
+    cue.kind.effects_mut().unwrap().append(hall.into());
     let (store, _rx) = crate::testing::store_of(
         View { show: Show { cues: vec![cue.clone()], ..Show::default() }, ..View::default() },
         cx,
@@ -478,6 +485,185 @@ fn chains_of_libraries_are_added_and_stored(cx: &mut TestAppContext) {
 
     press(&rig, &t!("effects.chain_menu"), cx);
     press(&rig, &t!("effects.store"), cx);
-    let stored = rig.store.update(cx, |store, _| store.saving_chain.take());
-    assert_eq!(stored, Some(chain));
+    let stored = rig.store.update(cx, |store, _| store.saving_chain.take()).unwrap();
+    assert_eq!((stored.chain.to_vec(), stored.of), (chain, ChainOwner::Cue(id)));
+}
+
+/// A library of one's own with the preset "Hall" (an equalizer and a reverb), and the preset as a cue takes it.
+pub(super) fn with_hall(cx: &mut TestAppContext) -> (Arc<Libraries>, ChainRef) {
+    let libraries = crate::testing::libraries(cx);
+    let name = jq_library::Text([("en".to_owned(), "Mine".to_owned())].into());
+    let library = libraries.create(name, String::new()).unwrap();
+    let effects = [effect(EffectType::Eq), effect(EffectType::Reverb)];
+    let hall = libraries.save_chain(library, "Hall", &effects).unwrap();
+    (libraries, hall)
+}
+
+/// The effects tab of `cues` with these libraries.
+fn effects_with(cues: Vec<Cue>, libraries: Arc<Libraries>, cx: &mut TestAppContext) -> Rig {
+    let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+    let (window, store, rx) = harness_with(cues, |_| {}, Some(libraries), cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    select(&store, &ids, cx);
+    let rig = Rig { window, store, rx, sent: Default::default() };
+    in_window(&rig, cx, |window, cx| {
+        window.click("inspector-tab-effects", cx);
+        window.render_frame(cx);
+    });
+    rig
+}
+
+fn with_chain(number: &str, chain: Chain) -> Cue {
+    let mut cue = with_effects(number, &[]);
+    *cue.kind.effects_mut().unwrap() = chain;
+    cue
+}
+
+fn full_chain(cue: &Cue) -> Chain {
+    cue.kind.chain().unwrap().clone()
+}
+
+/// A chain says which preset it follows; changed, it can go back, be stored in the preset, or be detached.
+#[gpui_kit::test]
+fn a_chain_goes_back_to_its_preset_or_is_detached(cx: &mut TestAppContext) {
+    let (libraries, hall) = with_hall(cx);
+    let chain = Chain::from(hall.clone());
+    let decay = chain[1].kind.value(EffectValue::Decay).unwrap();
+    let rig = effects_with(vec![with_chain("1", chain.clone())], libraries.clone(), cx);
+    let (back, store) =
+        (t!("effects.follow.back", preset = "Hall"), t!("effects.follow.store", preset = "Hall"));
+    let line = |standing: String| format!("Hall · {standing}");
+    assert!(has(&rig, &line(t!("effects.follow.follows")), cx));
+    assert!(!has(&rig, &back, cx) && !has(&rig, &store, cx), "nothing was changed");
+
+    let mut changed = chain.clone();
+    changed[1].kind.set_value(EffectValue::Decay, decay + 1.0);
+    let rig = effects_with(vec![with_chain("1", changed.clone())], libraries.clone(), cx);
+    assert!(has(&rig, &line(t!("effects.follow.changed")), cx));
+    press(&rig, &store, cx);
+    assert!(rig.sent(cx).is_empty(), "the cue is brought along by the show");
+    let stored = libraries.chain(&hall).unwrap();
+    assert_eq!(stored.effects[1].kind.value(EffectValue::Decay), Some(decay + 1.0));
+    assert!(stored.revision > hall.revision);
+
+    // Back is what the library has now.
+    changed[1].kind.set_value(EffectValue::Decay, decay + 2.0);
+    let rig = effects_with(vec![with_chain("1", changed.clone())], libraries.clone(), cx);
+    press(&rig, &back, cx);
+    let sent = applied(&rig, cx);
+    let own = full_chain(&sent[0][0]);
+    assert_eq!(own[1].kind.value(EffectValue::Decay), Some(decay + 1.0));
+    assert_eq!(own.iter().map(|effect| effect.id).collect::<Vec<_>>(), [chain[0].id, chain[1].id]);
+    assert!(has(&rig, &line(t!("effects.follow.follows")), cx));
+
+    press(&rig, &t!("effects.follow.detach", preset = "Hall"), cx);
+    let sent = applied(&rig, cx);
+    assert!(full_chain(&sent[0][0]).presets().is_empty());
+    assert_eq!(full_chain(&sent[0][0])[..], own[..], "the effects stay");
+    assert!(!has(&rig, &line(t!("effects.follow.follows")), cx));
+}
+
+/// A version that an undo took back is offered, and taken by a click.
+#[gpui_kit::test]
+fn a_newer_version_is_taken_by_hand(cx: &mut TestAppContext) {
+    let (libraries, hall) = with_hall(cx);
+    let mut chain = Chain::from(hall.clone());
+    let mut newer = hall.effects.clone();
+    newer[1].kind.set_value(EffectValue::Decay, 7.0);
+    libraries.replace_chain(&hall, &newer).unwrap();
+    chain.decline(0, libraries.chain(&hall).unwrap().revision);
+    let rig = effects_with(vec![with_chain("1", chain)], libraries, cx);
+    assert!(has(&rig, &format!("Hall · {}", t!("effects.follow.newer")), cx));
+    press(&rig, &t!("effects.follow.update", preset = "Hall"), cx);
+    let sent = applied(&rig, cx);
+    let own = full_chain(&sent[0][0]);
+    assert_eq!(own[1].kind.value(EffectValue::Decay), Some(7.0));
+    assert_eq!(own.presets()[0].declined, None);
+}
+
+/// Without its library a chain still goes back to what it has kept, but nothing can be stored.
+#[gpui_kit::test]
+fn a_preset_that_is_not_here_is_kept_in_the_chain(cx: &mut TestAppContext) {
+    let (_, hall) = with_hall(cx);
+    let elsewhere = crate::testing::libraries(cx);
+    let mut chain = Chain::from(hall);
+    let rig = effects_with(vec![with_chain("1", chain.clone())], elsewhere.clone(), cx);
+    assert!(has(&rig, &format!("Hall · {}", t!("effects.follow.missing")), cx));
+    let as_before = chain.to_vec();
+    chain[0].off = true;
+    let rig = effects_with(vec![with_chain("1", chain)], elsewhere, cx);
+    press(&rig, &t!("effects.follow.not_own"), cx);
+    assert!(rig.sent(cx).is_empty());
+    press(&rig, &t!("effects.follow.back", preset = "Hall"), cx);
+    assert_eq!(chain_of(&applied(&rig, cx)[0][0]), as_before);
+}
+
+/// Of several cues the preset that all have is shown, each goes back with its own ids, and one's change is not stored.
+#[gpui_kit::test]
+fn several_cues_go_back_to_their_preset(cx: &mut TestAppContext) {
+    let (libraries, hall) = with_hall(cx);
+    let (first, mut second) = (Chain::from(hall.clone()), Chain::from(hall).copy());
+    second[1].off = true;
+    let cues = vec![with_chain("1", first.clone()), with_chain("2", second.clone())];
+    let rig = effects_with(cues, libraries.clone(), cx);
+    assert!(has(&rig, &format!("Hall · {}", t!("effects.follow.changed")), cx));
+    assert!(!has(&rig, &t!("effects.follow.store", preset = "Hall"), cx));
+    press(&rig, &t!("effects.follow.back", preset = "Hall"), cx);
+    let sent = applied(&rig, cx);
+    assert_eq!(sent.len(), 1, "one edit");
+    let own = sent[0].iter().find(|cue| cue.kind.chain().unwrap()[1].id == second[1].id).unwrap();
+    assert!(!full_chain(own)[1].off && !full_chain(own).is_changed(0));
+
+    // One that has no preset: nothing is said of the other's.
+    let cues = vec![with_chain("1", first.clone()), with_effects("2", &first)];
+    let rig = effects_with(cues, libraries, cx);
+    assert!(!has(&rig, &format!("Hall · {}", t!("effects.follow.follows")), cx));
+}
+
+/// An effect from a preset is reset to the preset's values, one beside it to the defaults, which is no change of the preset.
+#[gpui_kit::test]
+fn an_effect_is_set_back_to_its_preset(cx: &mut TestAppContext) {
+    let (libraries, mut hall) = with_hall(cx);
+    hall.effects[1].kind.set_value(EffectValue::Decay, 5.0);
+    let mut chain = Chain::from(hall);
+    chain.push(effect(EffectType::Limiter));
+    let rig = effects_with(vec![with_chain("1", chain.clone())], libraries.clone(), cx);
+    let which = crate::effects::chain::chain_text(&chain[..2]);
+    assert!(has(&rig, &format!("Hall ({which}) · {}", t!("effects.follow.newer")), cx));
+    let reset = t!("effects.reset", effect = t!("fx.reverb"));
+    press(&rig, &reset, cx);
+    assert!(rig.sent(cx).is_empty(), "it is as in the preset");
+    chain[1].kind.set_value(EffectValue::Decay, 9.0);
+    let rig = effects_with(vec![with_chain("1", chain)], libraries, cx);
+    press(&rig, &reset, cx);
+    let sent = applied(&rig, cx);
+    let own = full_chain(&sent[0][0]);
+    assert_eq!(own[1].kind.value(EffectValue::Decay), Some(5.0));
+    assert!(!own.is_changed(0));
+}
+
+/// In show mode the line only tells.
+#[gpui_kit::test]
+fn show_mode_locks_the_preset(cx: &mut TestAppContext) {
+    let (libraries, hall) = with_hall(cx);
+    let mut chain = Chain::from(hall.clone());
+    chain[0].off = true;
+    let rig = effects_with(vec![with_chain("1", chain)], libraries.clone(), cx);
+    rig.store.update(cx, |store, cx| {
+        let mut view = store.show.as_ref().unwrap().view.clone();
+        view.settings.show_mode = true;
+        store.show = Some(ShowModel::new(view));
+        cx.notify();
+    });
+    assert!(has(&rig, &format!("Hall · {}", t!("effects.follow.changed")), cx));
+    for key in ["back", "store", "detach"] {
+        let label = match key {
+            "back" => t!("effects.follow.back", preset = "Hall"),
+            "store" => t!("effects.follow.store", preset = "Hall"),
+            _ => t!("effects.follow.detach", preset = "Hall"),
+        };
+        press(&rig, &label, cx);
+    }
+    assert!(rig.sent(cx).is_empty());
+    assert_eq!(libraries.chain(&hall).unwrap().revision, hall.revision);
 }

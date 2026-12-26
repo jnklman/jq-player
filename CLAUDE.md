@@ -244,9 +244,18 @@
   kind it is: so does the effect cue (`EffectCue`; `Targets::BusEffects` is the chain of a bus itself, `Targets::Bus`
   the cues on it), which leaves targets without the effect alone. `Equalizer::response_db` is the curve to draw, held
   against the engine's filters by a test in jq-core. A bus's chain is edited by `EditOp::SetBusEffects`, one switch by
-  `SetBusEffectOff`. The ready-made chains (`EFFECT_PRESETS`) are data with a key; a library's (`Library.chains`) have
-  no ids and are taken as a copy (`ChainPreset::copy`) without a note of where it came from (`Libraries::chains`,
-  `save_chain`).
+  `SetBusEffectOff`. The ready-made chains (`EFFECT_PRESETS`) are data with a key; they are not followed, as a
+  release may change them. A library's (`Library.chains`) have no ids.
+- **Effects follow their library preset**: a `Chain` (`effect/chain.rs` in jq-show) is the effects and, per preset in it,
+  a `ChainRef`: library, preset, revision and the effects as the preset had them, with the ids they have here. Whether
+  something was changed by hand is never flagged but found by comparing (`Chain::is_changed`), so changing it back
+  follows again; effects before or after those of the preset are no change. `Session::follow_presets`
+  (`crates/jq-backend/src/session/follow.rs`) brings what is unchanged to a later revision, only in edit mode, as one
+  undo step with one notice; never to an earlier one. What an undo took back is `ChainRef::declined`, in the file too. A
+  changed chain that equals the library's version is noted as from there (`adopt`), so storing a change in the preset is
+  only an edit of the library (`Libraries::replace_chain`). Whoever makes a chain from another keeps the notes
+  (`Chain::copy`, `append`, `keep_ids`), never by way of a `Vec<Effect>`. Cue presets of libraries name no chain preset
+  (`Cue::detach_chains`). The line in the inspector is `panels/inspector/effects/presets.rs`.
 - **Effects while the show runs** (`crates/jq-core/src/runner/effects.rs`): a cue is over when what it plays is
   (`Event::SourceEnded`, or `Finished` without one before it; `Runner::end_source` is the one place for what comes
   then), whether or not its effects still ring. Its voice then moves from `Runner::active` to `tails`: whatever asks

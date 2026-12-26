@@ -19,9 +19,9 @@ different in the app, not how the code changed). The Release workflow turns
   dragged into order, switched off to compare, and heard while they are changed. The equalizer is parametric, with bands
   dragged on its frequency response: bell, shelves, notch, and low and high cuts of 6 to 48 dB per octave. The reverb
   has decay, size, pre-delay, damping, low cut and high cut. Every effect but the limiter has a dry and a wet level.
-  Chains can be copied from cue to cue, and several cues with the same effects are edited together. A button sets an effect back to its default
-  values. "FX" marks cues with effects in the cue list and on the soundboard, struck through while all their effects are
-  off.
+  Chains can be copied from cue to cue, and several cues with the same effects are edited together. A button sets an
+  effect back to its default values, or to those of the library preset it came from. "FX" marks cues with effects in the
+  cue list and on the soundboard, struck through while all their effects are off.
 - Effects show what they do. Behind the equalizer's curve lies the spectrum of what plays: pre EQ in grey, post EQ in
   amber, each switched on or off for this computer. Compressor and limiter have their transfer curve (the compressor's
   with a knee of 0 to 24 dB), on which the threshold or ceiling is dragged and a dot rides at the level now, the levels
@@ -42,7 +42,9 @@ different in the app, not how the code changed). The Release workflow turns
 - Effects taken from a preset of a cue library follow it: when the preset changes on this computer, or a newer version
   of its library is installed, cues and busses that have it are brought up to date, also when a show is opened later. That is
   one step to undo, with a notice, and happens only in edit mode. The show keeps all of the effects, so it plays the same
-  without the library, an older library never turns them back, and effects you changed yourself stay as they are.
+  without the library, an older library never turns them back, and effects you changed yourself stay as they are. A line
+  above the effects says which preset they follow or that they were changed, with buttons to go back to the preset, to
+  store the change in it and to detach from it.
 - Commands for effects: `cue 7 set reverb wet 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`,
   `cue 7 add effects telephone` (or a chain of your own by its name), and for effect cues `insert effects`,
   `cue 8 set reverb wet 40` and `set targets bus-effects "Main"`. Several properties of a bus can be joined with `and`.

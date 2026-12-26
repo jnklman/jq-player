@@ -89,7 +89,10 @@ in English and German.
   out, or drawn by hand with points and handles. Curves can be stored as presets in your own libraries; a cue keeps the
   curve itself and offers an update when its preset has changed.
 - **Effect chains** are stored in your own libraries as well ("Store as preset…" in the inspector's tab "Effects") and
-  added to any cue or bus from "+ Effect". A cue holds a copy, which later changes in the library leave alone.
+  added to any cue or bus from "+ Effect". The show keeps all of the effects, and they follow their preset: in edit mode
+  a newer version is taken as one step to undo. Effects changed by hand no longer follow until they are set back to the
+  preset; the tab says so and has buttons to go back, to store the change in the preset and to detach. The presets that
+  come with the program (telephone, large church, …) are only starting points and are not followed.
 
 ### Cue types
 

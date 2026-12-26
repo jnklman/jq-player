@@ -155,7 +155,7 @@ impl Chain {
     }
 
     /// The effects from the preset at `at`, with whatever lies between them.
-    fn block(&self, at: usize) -> &[Effect] {
+    pub fn block(&self, at: usize) -> &[Effect] {
         self.span(at).map_or(&[], |span| &self.effects[span])
     }
 

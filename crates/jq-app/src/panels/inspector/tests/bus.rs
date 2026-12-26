@@ -184,3 +184,19 @@ fn a_pull_sends_the_newest_chain_once_the_last_has_arrived(cx: &mut TestAppConte
     let back = back.unwrap();
     assert!((back.y - from.y).abs() < px(1.0), "{back:?} {from:?}");
 }
+
+/// The chain of a bus follows a preset as that of a cue does.
+#[gpui_kit::test]
+fn a_bus_goes_back_to_its_preset(cx: &mut TestAppContext) {
+    let (_, hall) = super::effects::with_hall(cx);
+    let as_in_preset = jq_show::Chain::from(hall);
+    let mut chain = as_in_preset.clone();
+    chain.remove(0);
+    let rig = on_bus(&[], cx);
+    change(&rig, cx, |view| view.show.busses[1].effects = chain);
+    press(&rig, &t!("effects.follow.back", preset = "Hall"), cx);
+    let chains = sent(&rig, cx);
+    assert_eq!(chains.len(), 1);
+    let kinds = |chain: &[Effect]| chain.iter().map(|effect| effect.kind.clone()).collect::<Vec<_>>();
+    assert_eq!(kinds(&chains[0]), kinds(&as_in_preset));
+}

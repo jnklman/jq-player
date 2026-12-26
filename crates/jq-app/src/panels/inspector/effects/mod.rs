@@ -1,6 +1,7 @@
 //! The effects of the edited cues or of a bus: the chain from top to bottom, each effect a block that folds open, with
 //! a switch, a handle to drag it to another place (Alt+Up and Alt+Down do the same), a button that sets it back to its
-//! defaults and one that removes it; below them "+ Effect" with the kinds and ready-made chains, and what is worth knowing of the whole.
+//! defaults (those of the preset it is from, if any) and one that removes it; above those from a library preset a line about
+//! it ([`presets`]); below them "+ Effect" with the kinds and ready-made chains, and what is worth knowing of the whole.
 //!
 //! The view knows neither cues nor busses: it is given their chains and a way to write into them ([`Chains`]). Effects
 //! are told apart by their id on the screen, and by their place when writing, as several cues have ids of their own.
@@ -10,6 +11,7 @@
 mod bands;
 pub(super) mod fields;
 mod menus;
+mod presets;
 mod reorder;
 
 use std::collections::{HashMap, HashSet};
@@ -42,6 +44,7 @@ use crate::widgets::{
     hint, icon, switch,
 };
 use fields::{ValueControl, now_line, now_value};
+use presets::settings_of_new;
 use reorder::{Blocks, Reorder};
 
 /// A change to a chain; made to each of several.
@@ -232,6 +235,14 @@ impl ChainView {
         }
     }
 
+    /// What the presets that the effects at `at` are from have for `value`, if all the same.
+    fn preset_value(&self, at: usize, value: EffectValue) -> Option<f64> {
+        let of = |chain: &Chain| chain.original(chain.get(at)?.id)?.kind.value(value);
+        let mut found = self.edited.iter().flat_map(|edited| &edited.chains).map(of);
+        let first = found.next()??;
+        found.all(|other| other == Some(first)).then_some(first)
+    }
+
     /// Writes into the settings of the effect at `at`, if it is of that kind (still).
     fn writer(&self, at: usize, kind: EffectType) -> impl Fn(ChangeKind, bool, &mut App) + use<> {
         let write = self.edited.as_ref().filter(|_| !self.locked()).map(|edited| edited.write.clone());
@@ -271,7 +282,9 @@ impl ChainView {
                 Shared::Same(Some(now)) => Shared::Same(now),
                 _ => Shared::Mixed,
             },
-            reset: default_value(kind, self.on_bus(), value, shape),
+            reset: self
+                .preset_value(at, value)
+                .unwrap_or_else(|| default_value(kind, self.on_bus(), value, shape)),
             several: self.several(),
             locked: self.locked(),
         };
@@ -542,17 +555,30 @@ impl ChainView {
                 .with_tip(Tip::new(t!("effects.drag")))
                 .test_support()
         });
-        // As it is when newly added here; it keeps its place and its switch.
+        // As it is in its preset, or when newly added here; it keeps its place and its switch.
         let on_bus = self.on_bus();
-        let differs = self.shared(at, |own| own.kind == EffectKind::new(kind, on_bus)) != Shared::Same(true);
-        let write = self.writer(at, kind);
+        let mut chains = self.edited.iter().flat_map(|edited| &edited.chains);
+        let differs = chains.clone().any(|chain| {
+            let own = chain.get(at).map(|effect| &effect.kind);
+            own != settings_of_new(chain, at, on_bus).as_ref()
+        });
+        let of_preset =
+            chains.all(|chain| chain.get(at).is_some_and(|effect| chain.original(effect.id).is_some()));
+        let tip = if of_preset { t!("effects.reset_tip_preset") } else { t!("effects.reset_tip") };
         let reset = ghost("effect-reset", !locked && differs)
             .with_icon(Icon::ArrowCounterClockwise, 16.0, t!("effects.reset", effect = &name))
-            .with_tip(Tip::new(t!("effects.reset_tip")))
-            .on_click(move |_, window, cx| {
+            .with_tip(Tip::new(tip))
+            .on_click(cx.listener(move |this, _, window, cx| {
                 commit_typing(window, cx);
-                write(Rc::new(move |own| *own = EffectKind::new(kind, on_bus)), false, cx);
-            });
+                let change = move |chain: &mut Chain| {
+                    if let Some(settings) = settings_of_new(chain, at, on_bus)
+                        && chain[at].kind.of() == kind
+                    {
+                        chain[at].kind = settings;
+                    }
+                };
+                this.write(change, cx);
+            }));
         let remove = ghost("effect-remove", !locked)
             .with_icon(Icon::Trash, 16.0, t!("effects.remove", effect = &name))
             .with_tip(Tip::new(t!("effects.remove", effect = &name)))
@@ -666,8 +692,11 @@ impl Render for ChainView {
         let content = if !same {
             content.child(self.unlike(&edited, cx))
         } else {
-            let blocks: Vec<AnyElement> =
-                chain.iter().enumerate().map(|(at, effect)| self.block(at, effect, window, cx)).collect();
+            let mut blocks: Vec<AnyElement> = Vec::new();
+            for (at, effect) in chain.iter().enumerate() {
+                blocks.extend(self.preset_lines(at, cx));
+                blocks.push(self.block(at, effect, window, cx));
+            }
             let none = chain.is_empty().then(|| {
                 let none = match &edited.owner {
                     Owner::Cue(_) => t!("effects.none"),

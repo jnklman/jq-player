@@ -7,10 +7,12 @@ use gpui_kit::{Anchor, AnyElement, Context, Role, SharedString, TestSupportExt, 
 use jq_core::command::LibraryChain;
 use jq_show::{Chain, EFFECT_PRESETS, Effect, EffectKind, EffectType, MAX_EFFECTS};
 
+use super::presets::chain_owner;
 use super::{ChainView, Chains, Owner};
 use crate::assets::Icon;
 use crate::control::effect_label;
 use crate::dialogs::DialogKind;
+use crate::dialogs::save_chain::SavingChain;
 use crate::effects::chain::{chain_text, kind_hint, preset_label};
 use crate::i18n::t;
 use crate::theme::space;
@@ -108,9 +110,15 @@ impl ChainView {
                 });
                 let can_store = view.store.read(cx).libraries().is_some_and(|own| own.dir().is_some());
                 let store = entry(t!("effects.store"), &this, |this, cx| {
-                    let chain = this.chain().to_vec();
+                    let edited = this.edited.as_ref();
+                    let saving = edited.and_then(|edited| {
+                        Some(SavingChain {
+                            chain: edited.chains.first()?.clone(),
+                            of: chain_owner(&edited.owner)?,
+                        })
+                    });
                     this.store.update(cx, |store, cx| {
-                        store.saving_chain = Some(chain);
+                        store.saving_chain = saving;
                         store.open_dialog(DialogKind::SaveChain, cx);
                     });
                 });

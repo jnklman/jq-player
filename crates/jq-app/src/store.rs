@@ -28,6 +28,7 @@ use crate::dialogs::DialogKind;
 use crate::dialogs::clash::{Choices, Clash};
 use crate::dialogs::flag_note::Noting;
 use crate::dialogs::question::Ask;
+use crate::dialogs::save_chain::SavingChain;
 use crate::layout::{self, Layout, Mode, Placement};
 use crate::model::{ListRow, RunState, ShowModel};
 use crate::notices::Shelf;
@@ -108,7 +109,7 @@ pub struct Store {
     /// The cues whose flags' note is to be asked for, taken by the dialog ([`DialogKind::FlagNote`]).
     pub noting: Option<Noting>,
     /// The chain to store in a library, taken by the dialog ([`DialogKind::SaveChain`]).
-    pub saving_chain: Option<Vec<jq_show::Effect>>,
+    pub saving_chain: Option<SavingChain>,
     /// What was done from the command line, the newest last, until another show is opened.
     pub commands: Vec<Entry>,
     /// The command line is to take the focus, also once it is on screen ([`StoreEvent::FocusCommands`]).
