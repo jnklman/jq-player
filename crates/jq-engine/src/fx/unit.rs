@@ -575,9 +575,10 @@ impl Unit {
         }
     }
 
-    /// It may let something through later that it does not now, whatever comes in: a gate that a bus opens.
+    /// It may let more through later than it does now, whatever comes in: a gate that a bus opens, or a compressor that a
+    /// bus holds down.
     pub(super) fn may_open(&self) -> bool {
-        matches!(&self.kind, Kind::Gate(gate) if gate.is_keyed()) && self.is_heard()
+        self.kind.is_keyed() && self.is_heard()
     }
 
     /// The bus it listens to.

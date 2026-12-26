@@ -1,7 +1,7 @@
 //! Compressors that go by a bus (their side-chain): what they hear of it and when, and what becomes of them while nothing
 //! plays through them. The voices hold a constant level, so what is heard is the gain.
 
-use super::effects::{Dice, compressor, effect, keyed, limiter, reductions, steepest};
+use super::effects::{Dice, compressor, echo, effect, keyed, limiter, reductions, steepest};
 use super::*;
 
 /// Frames by which a key comes late.
@@ -278,4 +278,22 @@ fn an_own_key_is_the_compressor_as_ever() {
         left(&mut mix, 20_000)
     };
     assert!(run(false) == run(true));
+}
+
+/// What a key keeps below hearing is not over: the echoes in front of the compressor are heard once it lets go.
+#[test]
+fn a_tail_it_keeps_down_comes_back_with_the_end_of_the_key() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(pairs(2));
+    let mut p = on(0, 0.1, 0..50);
+    p.effects = vec![effect(1, echo(0.1)), effect(2, hard(-60.0, Key::Bus(1)))];
+    ctl.play(p).unwrap();
+    ctl.play(on(1, 1.0, 0..700)).unwrap();
+    let heard = heard::<2>(&mut mix, 1200);
+    let loudest = |frames: std::ops::Range<usize>| {
+        heard[frames].iter().fold(0.0, |loudest: f32, frame| loudest.max(frame[0].abs()))
+    };
+    assert!(loudest(400..700) < 3.2e-5, "{}", loudest(400..700));
+    // The tenth echo.
+    assert!((loudest(1000..1050) - 0.1 * 0.5f32.powi(9)).abs() < 2e-5, "{}", loudest(1000..1050));
 }
