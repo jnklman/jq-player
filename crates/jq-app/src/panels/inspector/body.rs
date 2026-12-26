@@ -117,8 +117,11 @@ impl InspectorBody {
         let flag = cx.new(|cx| InputState::new(window, cx));
         let mut subscriptions = vec![
             cx.observe(&store, |this, _, cx| this.refresh(cx)),
-            // A body that goes ends a learn for its cue.
-            cx.on_release(|this, cx| this.stop_learning(None, cx)),
+            // A body that goes ends a learn for its cue, and a drag, whose slider no longer tells.
+            cx.on_release(|this, cx| {
+                this.stop_learning(None, cx);
+                this.end_drag(cx);
+            }),
         ];
         let texts =
             [(&number, Text::Number), (&title, Text::Title), (&script, Text::Script), (&flag, Text::Flag)];
@@ -192,6 +195,20 @@ impl InspectorBody {
         };
         if trigger_tab::learning_cue(self.store.read(cx)) == Some(cue) {
             trigger_tab::midi_learn(&self.store, None, cx);
+        }
+    }
+
+    /// Writes what a drag has changed so far into the show: what is heard would else stay different from it.
+    fn end_drag(&mut self, cx: &mut App) {
+        if !self.edit.is_dragged() {
+            return;
+        }
+        if let Outcome::Update(cue) = self.edit.set(Rc::new(|_| {}), false) {
+            self.store.update(cx, |store, cx| {
+                if store.show.as_ref().is_some_and(|show| show.cue(cue.id).is_some()) {
+                    store.edit(EditOp::UpdateCue { cue }, |_, _| {}, cx);
+                }
+            });
         }
     }
 

@@ -542,6 +542,25 @@ fn nudge_moves_level_pan_and_rate_within_their_limits() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A slider still held as show mode begins is not written any more: what it was dragged to is not played on.
+#[test]
+fn show_mode_takes_back_a_drag() {
+    let dir = tempdir("live-drag");
+    let (writer, _) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let id = add_wait(&mut session);
+    let mut dragged = session.editor.show().cue(id).unwrap().clone();
+    let before = dragged.pre_wait;
+    dragged.pre_wait = 7.0;
+    session.live_cue(dragged);
+    assert_eq!(session.runner.show().cue(id).unwrap().pre_wait, 7.0);
+    session.set_show_mode(true, &mut Vec::new()).unwrap();
+    assert_eq!(session.runner.show().cue(id).unwrap().pre_wait, before);
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn nudge_moves_level_and_pan_of_a_live_cue() {
     let mut cue = live("1", LiveCue::new("mic"));

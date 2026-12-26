@@ -652,3 +652,31 @@ fn the_fields_follow_the_language(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// Another cue is selected (GO, OSC) while a slider is held: what was heard last is written into the cue it was dragged
+/// for, as the slider that would tell its end is gone.
+#[gpui_kit::test]
+fn a_drag_ends_with_its_body(cx: &mut TestAppContext) {
+    let (dragged, other) = (wait("1"), wait("2"));
+    let (window, store, rx) = harness(vec![dragged.clone(), other.clone()], |_| {}, cx);
+    select(&store, &[dragged.id], cx);
+    frame(window, cx);
+    body(window, cx).update(cx, |body, cx| body.set(patch(|cue| cue.pre_wait = 2.0), true, cx));
+    assert!(edits(&rx).is_empty(), "only heard so far");
+    // The edit is sent while the tasks run, which wait for its reply: dropped on a thread of its own.
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for request in rx {
+            if let Request::Edit(op, _) = request {
+                let _ = tell.send(*op);
+            }
+        }
+    });
+    select(&store, &[other.id], cx);
+    frame(window, cx);
+    cx.run_until_parked();
+    let Ok(EditOp::UpdateCue { cue }) = told.recv_timeout(Duration::from_secs(5)) else {
+        panic!("an update")
+    };
+    assert_eq!((cue.id, cue.pre_wait), (dragged.id, 2.0));
+}

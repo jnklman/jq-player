@@ -137,6 +137,11 @@ impl CueEdit {
         }
     }
 
+    /// A slider is being dragged: what it has changed is heard, but not in the show yet.
+    pub fn is_dragged(&self) -> bool {
+        !self.dragged.is_empty()
+    }
+
     /// The draft anew: the show's cue with a drag's changes over it.
     fn redraft(&mut self) {
         if let Some(draft) = &mut self.draft {

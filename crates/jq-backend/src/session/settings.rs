@@ -88,9 +88,9 @@ impl Session {
             self.end_cue_learning();
             self.update_lock(notices);
             // Cues measured during the performance get their offsets now.
-            if self.run_auto_normalize() {
-                self.runner.set_show(self.editor.show().clone());
-            }
+            self.run_auto_normalize();
+            // Also takes back a slider still held ([`Session::live_cue`]): its end can no longer be written.
+            self.runner.set_show(self.editor.show().clone());
             self.take_found(notices);
         }
         if self.audio_error.is_none() {
