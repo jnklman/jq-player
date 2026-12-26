@@ -63,7 +63,8 @@ leave.dirty = The show has unsaved changes.
 
 # Unsaved changes in a dialog
 overwrite.title = Save over a changed file?
-overwrite.text = The show file was changed by another program or computer since you opened or last saved it. If you save now, those changes are lost. To keep both, cancel and use “Save as”.
+overwrite.text = The show file was changed by another program or computer since you opened or last saved it. “Save a copy” keeps both: your version is saved beside it, and you go on with that one. “Save anyway” overwrites the other changes.
+overwrite.copy = Save a copy
 overwrite.save = Save anyway
 unsaved.title = Apply unsaved changes?
 unsaved.text = The changes in this dialog have not been applied yet.
@@ -2024,6 +2025,7 @@ notice.osc_send_unavailable = OSC sending is not possible: {error}
 notice.writes_pending = Earlier settings or an autosave are still being written (the disk does not respond); what was read may be out of date.
 notice.settings_ignored = Settings ignored: {error}
 notice.show_converted = This show is from an older jQ Player and was converted. Its file stays as it is until you save; then a copy of it (“… .bak”) is kept beside it, as older versions cannot open the saved show.
+notice.show_copied = Saved as “{file}”, which is now the open show. The file changed elsewhere is untouched.
 notice.link_synced = Linked cue {cue} differed and was aligned
 notice.level_limits_corrected = The show's level limits were outside the allowed range and are now {min} to {max} dB
 notice.library_device_added = Network device “{name}” (port {port}) added: set its address under Show › Network devices

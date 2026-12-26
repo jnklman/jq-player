@@ -270,6 +270,10 @@ pub enum Notice {
     /// The show was opened from a file in an older format: it counts as unsaved, and the first save keeps a copy of
     /// that file.
     ShowConverted,
+    /// The show was saved into this file beside its former one and goes on there.
+    ShowCopied {
+        file: String,
+    },
     LinkSynced {
         cue: CueName,
     },
@@ -424,6 +428,7 @@ impl Notice {
             | FileChanged { .. }
             | EffectsUpdated { .. }
             | LinkSynced { .. }
+            | ShowCopied { .. }
             | NameTaken { .. }
             | RemoteJoinRequest { .. } => Level::Info,
             _ => Level::Warning,

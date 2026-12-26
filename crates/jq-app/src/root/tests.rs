@@ -794,7 +794,7 @@ fn quitting_with_changes_asks_first(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn saving_over_a_changed_file_asks(cx: &mut TestAppContext) {
     use jq_show::ShowError;
-    for answer in [0usize, 1] {
+    for answer in [0usize, 1, 2] {
         let (window, store, rx) = open(cx);
         cx.run_until_parked();
         requests(&rx);
@@ -804,15 +804,18 @@ fn saving_over_a_changed_file_asks(cx: &mut TestAppContext) {
         reply.send(Err(jq_core::error::Error::Show(changed))).unwrap();
         cx.run_until_parked();
         // Answers on a thread of its own, as the show thread does: the UI's tasks run on this one.
-        let over = std::thread::spawn(move || {
-            let mut over = 0;
+        let chosen = std::thread::spawn(move || {
+            let mut chosen = 0;
             while let Ok(request) = rx.recv_timeout(std::time::Duration::from_millis(300)) {
-                if let Request::SaveOver(reply) = request {
-                    over += 1;
-                    let _ = reply.send(Ok(0));
-                }
+                let (which, reply) = match request {
+                    Request::SaveOver(reply) => (1, reply),
+                    Request::SaveCopy(_, reply) => (2, reply),
+                    _ => continue,
+                };
+                chosen += which;
+                let _ = reply.send(Ok(0));
             }
-            over
+            chosen
         });
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -820,7 +823,7 @@ fn saving_over_a_changed_file_asks(cx: &mut TestAppContext) {
         })
         .unwrap();
         cx.run_until_parked();
-        assert_eq!(over.join().unwrap(), answer);
+        assert_eq!(chosen.join().unwrap(), answer);
         if answer == 0 {
             assert_eq!(store.read_with(cx, |store, _| store.notices.shown().len()), 0);
         }

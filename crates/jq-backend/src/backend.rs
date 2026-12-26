@@ -147,6 +147,8 @@ pub enum Request {
     Save(Reply),
     /// The same, also over what somebody else has written.
     SaveOver(Reply),
+    /// Saves the show into a file of its own beside its present one, where it goes on.
+    SaveCopy(PathBuf, Reply),
     /// A save has come to its end: wakes the show thread to take it (see
     /// `Session::collect_saves`).
     SaveDone,
@@ -465,6 +467,7 @@ fn may_wait(request: &Request) -> bool {
             | Request::CloseCheck(_)
             | Request::Save(_)
             | Request::SaveOver(_)
+            | Request::SaveCopy(..)
             | Request::SaveAs { .. }
     )
 }
@@ -479,7 +482,9 @@ fn must_wait(session: Option<&Session>, request: &Request, waited: Duration) -> 
             s.is_saving() && waited < REPLACE_WAIT
         }
         Request::CloseCheck(_) => s.is_saving() && waited < CLOSE_WAIT,
-        Request::Save(_) | Request::SaveOver(_) | Request::SaveAs { .. } => s.is_saving_as(),
+        Request::Save(_) | Request::SaveOver(_) | Request::SaveCopy(..) | Request::SaveAs { .. } => {
+            s.is_moving()
+        }
         _ => false,
     }
 }
@@ -545,6 +550,10 @@ fn handle<S: EventSink>(
         },
         Request::SaveOver(reply) => match session.as_mut() {
             Some(s) => s.save(true, reply),
+            None => drop(reply.send(Err(no_show()))),
+        },
+        Request::SaveCopy(path, reply) => match session.as_mut() {
+            Some(s) => s.save_copy(path, reply),
             None => drop(reply.send(Err(no_show()))),
         },
         Request::SaveDone => finish_saves(out, session, notices),

@@ -48,6 +48,14 @@ impl Session {
         self.autosaved = self.editor.revision();
     }
 
+    /// Saves the show as [`Self::save`] does, but into the file `path` in its folder; once that is done it goes on there,
+    /// and its file so far stays as it is.
+    pub fn save_copy(&mut self, path: PathBuf, reply: Reply) {
+        let file = ShowFile::new(path, self.editor.show().clone());
+        self.write_show(file, false, reply, None);
+        self.autosaved = self.editor.revision();
+    }
+
     /// Queues writing `file` (the show as it is now).
     fn write_show(
         &mut self,
@@ -96,9 +104,9 @@ impl Session {
         !self.saving.is_empty()
     }
 
-    /// "Save as" is under way: where the next save goes is not settled yet.
-    pub fn is_saving_as(&self) -> bool {
-        self.saving.iter().any(|saving| saving.save_as.is_some())
+    /// "Save as" or saving a copy is under way: where the next save goes is not settled yet.
+    pub fn is_moving(&self) -> bool {
+        self.saving.iter().any(|saving| saving.file.path != self.file.path)
     }
 
     /// Takes the saves done meanwhile: what was written is the saved show
@@ -121,7 +129,17 @@ impl Session {
             let result = match (result, save_as) {
                 (Ok(()), None) => {
                     self.editor.mark_saved(file.show.clone());
+                    let moved = file.path != self.file.path;
+                    if moved && self.recovery.is_none() {
+                        // Its changes are in the new file.
+                        self.remove_autosave(None);
+                    }
                     self.file = file;
+                    if moved {
+                        self.remember_path();
+                        let file = self.file.path.file_name().unwrap_or_default().to_string_lossy().into();
+                        notices.push(Notice::ShowCopied { file });
+                    }
                     // Where the files are now, also if that has changed since.
                     self.file.show.media_root = self.editor.show().media_root.clone();
                     self.file.converted = None;

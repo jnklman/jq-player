@@ -16,6 +16,7 @@ use jq_backend::backend::{CloseCheck, Request};
 use jq_backend::save_as::save_as;
 use jq_core::error::{AppError, Error};
 use jq_core::{NewShowOptions, SaveAsOptions};
+use jq_show::paths::free_name;
 use jq_show::{SHOW_FILE_EXTENSION, ShowError};
 
 use crate::dialogs::question::{Answer, Ask};
@@ -83,8 +84,8 @@ fn answered<T>(answer: Option<Result<T, Error>>) -> Result<T, Error> {
     answer.unwrap_or_else(|| Err(Error::from(AppError::ThreadEnded)))
 }
 
-/// Saves the open show. If somebody else has changed its file since, asks first whether to save over that; the refusal is
-/// the answer if not.
+/// Saves the open show. If somebody else has changed its file since, asks first whether to save
+/// beside it, where the show then goes on, or over it; the refusal is the answer if neither.
 pub fn save_show(store: &Entity<Store>, cx: &mut App) -> Task<Result<(), Error>> {
     let saved = store.read(cx).request(Request::Save, cx);
     let store = store.clone();
@@ -96,15 +97,33 @@ pub fn save_show(store: &Entity<Store>, cx: &mut App) -> Task<Result<(), Error>>
         let question = Ask {
             title: t!("overwrite.title"),
             text: t!("overwrite.text"),
-            answers: vec![Answer::focused(t!("common.cancel")), Answer::danger(t!("overwrite.save"))],
+            answers: vec![
+                Answer::new(t!("common.cancel")),
+                Answer::danger(t!("overwrite.save")),
+                Answer::focused(t!("overwrite.copy")),
+            ],
             escape: Some(0),
         };
-        if store.update(cx, |store, cx| store.ask(question, cx)).await != Some(1) {
-            return Err(refused);
-        }
-        let saved = store.read_with(cx, |store, cx| store.request(Request::SaveOver, cx));
+        let saved = match store.update(cx, |store, cx| store.ask(question, cx)).await {
+            Some(1) => store.read_with(cx, |store, cx| store.request(Request::SaveOver, cx)),
+            Some(2) => {
+                let path =
+                    store.read_with(cx, |store, _| store.show.as_ref().map(|show| show.view.path.clone()));
+                let Some(path) = path else { return Err(refused) };
+                // Looks at the disk: off the UI thread.
+                let copy = cx.background_executor().spawn(async move { copy_path(&path) }).await;
+                store.read_with(cx, |store, cx| store.request(|reply| Request::SaveCopy(copy, reply), cx))
+            }
+            _ => return Err(refused),
+        };
         answered(saved.await).map(drop)
     })
+}
+
+/// A free name beside the show file `path`.
+fn copy_path(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(free_name(path.parent().unwrap_or(Path::new("")), &name, |_| false))
 }
 
 /// Saving was refused as somebody else has changed the show file.

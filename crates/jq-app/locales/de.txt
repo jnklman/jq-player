@@ -63,7 +63,8 @@ leave.dirty = Die Show hat ungespeicherte Änderungen.
 
 # Unsaved changes in a dialog
 overwrite.title = Geänderte Datei überschreiben?
-overwrite.text = Die Showdatei wurde seit dem Öffnen oder letzten Speichern von einem anderen Programm oder Computer geändert. Beim Speichern gehen diese Änderungen verloren. Um beides zu behalten: abbrechen und „Speichern unter“ verwenden.
+overwrite.text = Die Showdatei wurde seit dem Öffnen oder letzten Speichern von einem anderen Programm oder Computer geändert. „Kopie speichern“ behält beides: Deine Version wird daneben gespeichert und dort geht es weiter. „Trotzdem speichern“ überschreibt die anderen Änderungen.
+overwrite.copy = Kopie speichern
 overwrite.save = Trotzdem speichern
 unsaved.title = Ungespeicherte Änderungen übernehmen?
 unsaved.text = Die Änderungen in diesem Dialog sind noch nicht übernommen.
@@ -2022,6 +2023,7 @@ notice.osc_send_unavailable = OSC-Senden nicht möglich: {error}
 notice.writes_pending = Frühere Einstellungen oder ein Autosave werden noch geschrieben (der Datenträger antwortet nicht); das Gelesene ist womöglich nicht aktuell.
 notice.settings_ignored = Einstellungen ignoriert: {error}
 notice.show_converted = Diese Show stammt aus einem älteren jQ Player und wurde umgewandelt. Ihre Datei bleibt bis zum Speichern unverändert; dann wird eine Kopie davon („… .bak“) daneben aufbewahrt, da ältere Versionen die gespeicherte Show nicht öffnen können.
+notice.show_copied = Als „{file}“ gespeichert; das ist jetzt die offene Show. Die anderswo geänderte Datei ist unberührt.
 notice.link_synced = Verknüpfter Cue {cue} wich ab und wurde angeglichen
 notice.level_limits_corrected = Die Pegelgrenzen der Show lagen außerhalb des erlaubten Bereichs und sind jetzt {min} bis {max} dB
 notice.library_device_added = Netzwerkgerät „{name}“ (Port {port}) angelegt: Adresse unter Show › Netzwerkgeräte eintragen

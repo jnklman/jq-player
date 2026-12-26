@@ -15,7 +15,8 @@ different in the app, not how the code changed). The Release workflow turns
 ### Added
 
 - Saving a show asks first if its file was changed by another program or computer since it was opened or last saved, as
-  can happen in a synchronised folder. Before, those changes were written over without a word.
+  can happen in a synchronised folder, and offers to save a copy beside it. Before, those changes were written over
+  without a word.
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
   compressor, gate, reverb, delay, limiter, Lo-Fi and Stereo. They are added singly or as a preset (telephone, large
   church, echo, …), dragged into order, switched off to compare, and heard while they are changed. The equalizer is

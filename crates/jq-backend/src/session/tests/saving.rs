@@ -164,6 +164,35 @@ fn a_show_file_changed_elsewhere_is_saved_over_only_when_asked_to() {
     save(&mut session, &writer).unwrap();
 }
 
+/// The show goes on in the copy; the changed file stays, and offers no autosave of changes that are in the copy.
+#[test]
+fn a_show_file_changed_elsewhere_can_be_left_for_a_copy() {
+    let dir = tempdir("save-copy");
+    let (writer, _notices) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    save(&mut session, &writer).unwrap();
+    let path = session.file.path.clone();
+    let mut theirs = ShowFile::load(&path).unwrap();
+    theirs.show.name = "Theirs".into();
+    theirs.save().unwrap();
+    let autosave = session.file.autosave_path();
+    edit_and_autosave(&mut session, "Ours");
+    let media = session.file.media_dir();
+    let copy = path.with_file_name("Copy.jqshow");
+    let (reply, answer) = mpsc::channel();
+    session.save_copy(copy.clone(), reply);
+    assert!(session.is_moving());
+    saved(&mut session, &writer, &answer).unwrap();
+    writer.flush(Duration::from_secs(5));
+    assert!(!session.is_moving() && !session.editor.is_dirty() && !autosave.exists());
+    assert_eq!((&session.file.path, session.file.media_dir()), (&copy, media));
+    assert_eq!(session.settings.last_show.as_ref(), Some(&copy));
+    session.rename("Later").unwrap();
+    save(&mut session, &writer).unwrap();
+    let name = |path| ShowFile::load(path).unwrap().show.name;
+    assert_eq!((name(&path), name(&copy)), ("Theirs".to_owned(), "Later".to_owned()));
+}
+
 #[test]
 fn edits_while_a_save_is_under_way_stay_unsaved() {
     let dir = tempdir("save-edit");
@@ -409,7 +438,7 @@ fn a_go_during_save_as_is_not_held_up_and_the_old_show_stays() {
     let release = writer.hold();
     let (reply, answer) = mpsc::channel();
     session.save_as(prepared(), SaveAsOptions::default(), reply);
-    assert!(session.is_saving_as());
+    assert!(session.is_moving());
     session.runner.handle(jq_core::Action::SetPlayhead(wait), Instant::now());
     session.runner.handle(jq_core::Action::Go, Instant::now());
     drop(release);
