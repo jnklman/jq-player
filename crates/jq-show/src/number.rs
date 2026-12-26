@@ -132,14 +132,18 @@ mod decimal {
         None
     }
 
-    /// Parses `12` or `12.5` into the value and its number of decimals.
+    /// From here on an `f64` cannot count on by one and still take decimals.
+    const TOO_LARGE: f64 = 1e15;
+
+    /// Parses `12` or `12.5` into the value and its number of decimals; `None` also for a number too large to count on.
     pub(super) fn parse(s: &str) -> Option<(f64, usize)> {
         let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));
         let digits = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
         if whole.is_empty() || !digits(whole) || !digits(fraction) || s.ends_with('.') {
             return None;
         }
-        Some((s.parse().ok()?, fraction.len()))
+        let value = s.parse().ok().filter(|value| *value < TOO_LARGE)?;
+        Some((value, fraction.len()))
     }
 
     /// `value` with up to `decimals` decimals, without trailing zeros.
@@ -240,6 +244,15 @@ mod tests {
         assert_eq!(decimal(&["2", "3"], 1, 3), ["2.3", "2.5", "2.8"]);
         assert_eq!(decimal(&["1", "3"], 1, 3), ["1.5", "2", "2.5"], "two whole numbers are not enough");
         assert_eq!(decimal(&["2", "2.1"], 1, 2), ["2.03", "2.07"]);
+    }
+
+    #[test]
+    fn numbers_too_large_to_count_on_are_left_out() {
+        let longest = "9".repeat(400);
+        for number in ["99999999999999999999", "9007199254740992", &longest] {
+            assert_eq!(decimal(&["3", number], 2, 2), ["4", "5"], "after {number}");
+            assert_eq!(decimal(&["3", number], 1, 2), ["4", "5"], "before {number}");
+        }
     }
 
     #[test]
