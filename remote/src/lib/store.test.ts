@@ -1,3 +1,5 @@
+import { flushSync } from 'svelte';
+import { toStore } from 'svelte/store';
 import { describe, expect, it, vi } from 'vitest';
 
 import { backend } from '../test/backend';
@@ -136,5 +138,31 @@ describe('besideNotices', () => {
     expect(click(document.querySelector('p')!).defaultPrevented).toBe(false);
     expect(own).toHaveBeenCalledOnce();
     document.body.innerHTML = '';
+  });
+});
+
+describe('the runtime state', () => {
+  it('is only followed by those that ask for a cue in it, or every row of a long list were worked out anew each time', () => {
+    ui.runtime = runtime({ active: [active('a')] });
+    const asked = { a: 0, b: 0 };
+    const watch = (id: 'a' | 'b') =>
+      toStore(() => {
+        asked[id]++;
+        return activeFor(id)?.elapsed ?? null;
+      });
+    const seen: Record<string, number | null> = {};
+    const ends = (['a', 'b'] as const).map((id) => watch(id).subscribe((elapsed) => (seen[id] = elapsed)));
+    flushSync();
+    asked.b = 0;
+    for (const elapsed of [1, 2, 3]) {
+      ui.runtime = runtime({ active: [active('a', { elapsed })] });
+      flushSync();
+    }
+    expect(seen).toEqual({ a: 3, b: null });
+    expect(asked.b).toBe(0);
+    ui.runtime = runtime({ active: [active('b', { elapsed: 4 })] });
+    flushSync();
+    expect(seen, 'one ended, the other began').toEqual({ a: null, b: 4 });
+    ends.forEach((end) => end());
   });
 });

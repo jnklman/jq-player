@@ -272,32 +272,50 @@ export function previousOf(id: CueId): Cue | undefined {
 /** True if the cue (or, for a group, anything in it) plays, fades or waits. A group runs as well while a chain in it
  * waits to go on. */
 export function isRunning(cue: Cue): boolean {
-  const busy = (id: CueId) => !!(activeFor(id) || fadingFor(id) || gapFor(id) || waitingFor(id) != null);
-  return busy(cue.id) || (cue.type === 'group' && cue.cues.some((inner) => isRunning(inner) || !!followFor(inner.id)));
+  const runs = (id: CueId) => !!(activeFor(id) || fadingFor(id) || gapFor(id) || waitingFor(id) != null);
+  return runs(cue.id) || (cue.type === 'group' && cue.cues.some((inner) => isRunning(inner) || !!followFor(inner.id)));
+}
+
+/** The cues the runtime state says anything of, as a text: the state comes ~30×/s, but this stays the same until a cue
+ * starts or ends. */
+const busyIds = $derived.by(() => {
+  const { runtime } = ui;
+  if (!runtime) return '';
+  const { active, fading, gaps, waiting, following, imports } = runtime;
+  return [active, fading, gaps, waiting, following, imports].flatMap((list) => list.map(({ cue }) => cue)).join(' ');
+});
+const busy = $derived(new Set(busyIds.split(' ')));
+
+/** What `list` picks of the runtime state says of the cue. Only what asks for a cue that is in there follows each new
+ * state: in a long show every row of the cue list would otherwise be worked out anew ~30×/s, which a tablet cannot
+ * keep up with. */
+function stateOf<T extends { cue: CueId }>(id: CueId, list: (runtime: RuntimeState) => T[]): T | undefined {
+  if (!busy.has(id) || !ui.runtime) return undefined;
+  return list(ui.runtime).find(({ cue }) => cue === id);
 }
 
 export function activeFor(id: CueId): ActiveState | undefined {
-  return ui.runtime?.active.find((active) => active.cue === id);
+  return stateOf(id, (runtime) => runtime.active);
 }
 
 export function fadingFor(id: CueId): FadingState | undefined {
-  return ui.runtime?.fading.find((fading) => fading.cue === id);
+  return stateOf(id, (runtime) => runtime.fading);
 }
 
 export function gapFor(id: CueId): GapState | undefined {
-  return ui.runtime?.gaps.find((gap) => gap.cue === id);
+  return stateOf(id, (runtime) => runtime.gaps);
 }
 
 /** The chain a cue waits for to be started by. */
 export function followFor(id: CueId): FollowState | undefined {
-  return ui.runtime?.following.find((follow) => follow.cue === id);
+  return stateOf(id, (runtime) => runtime.following);
 }
 
 /** How far a sound cue's file is copied into the media folder (0…1), while it is. */
 export function importFor(id: CueId): number | undefined {
-  return ui.runtime?.imports.find((copy) => copy.cue === id)?.progress;
+  return stateOf(id, (runtime) => runtime.imports)?.progress;
 }
 
 export function waitingFor(id: CueId): number | undefined {
-  return ui.runtime?.waiting.find((waiting) => waiting.cue === id)?.remaining;
+  return stateOf(id, (runtime) => runtime.waiting)?.remaining;
 }

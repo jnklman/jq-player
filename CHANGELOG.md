@@ -331,6 +331,8 @@ different in the app, not how the code changed). The Release workflow turns
   is let go of or one after the other for as long as Enter is held.
 - Web remote: a device that had to ask to join again after the program was restarted no longer goes on showing the cue list
   from before.
+- Web remote: in long shows the page of a tablet keeps up while cues run. Before, every row of the cue list was worked out
+  anew some 20 times a second, so that with 2000 cues even STOP ALL came late.
 
 ## 0.10.0 – 2026-12-22
 
