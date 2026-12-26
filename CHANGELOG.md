@@ -284,6 +284,8 @@ different in the app, not how the code changed). The Release workflow turns
   again are refused, as while other cues run. Before, the next cue was never started.
 - Loading or starting a cue at a time makes the jumps on its way that go by some seconds or to the next mark from where
   the cue is then. Before, such a jump set off by the end of another cue could go by an earlier position.
+- The command line no longer suggests `selected`, `playhead` and `running` after `cue` in a choice such as
+  `playhead + cue`, where they were then refused.
 
 ## 0.10.0 – 2026-12-22
 

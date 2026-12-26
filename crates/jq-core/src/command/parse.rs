@@ -233,10 +233,9 @@ impl<'a> Reader<'a> {
     /// `one`: one is meant, which is checked later.
     pub fn pick(&mut self, one: bool, listed: bool) -> Read<Pick> {
         let mut named = false;
-        let mut terms =
-            vec![Term { from: self.who(&mut named, true, one, listed)?, to: None, without: false }];
+        let mut terms = vec![Term { from: self.who(&mut named, one, listed)?, to: None, without: false }];
         while let Some(joined) = self.joins(terms.last().is_some_and(|term| term.to.is_none())) {
-            let who = self.who(&mut named, false, one, listed)?;
+            let who = self.who(&mut named, one, listed)?;
             match (joined, terms.last_mut()) {
                 (None, Some(term)) => term.to = Some(who),
                 (without, _) => {
@@ -251,7 +250,7 @@ impl<'a> Reader<'a> {
     }
 
     /// One of them; `named`: `cue` was said.
-    fn who(&mut self, named: &mut bool, first: bool, one: bool, listed: bool) -> Read<Who> {
+    fn who(&mut self, named: &mut bool, one: bool, listed: bool) -> Read<Who> {
         if !*named {
             self.want(Want::Word("cue", "cue"));
         }
@@ -277,9 +276,6 @@ impl<'a> Reader<'a> {
             };
         }
         self.want(Want::Cue { one, listed });
-        if !first {
-            self.want(Want::Named { one, listed });
-        }
         let Some(word) = self.peek().filter(|word| !word.text.is_empty()) else { return self.fail() };
         if !word.quoted {
             if matches!(word.text.as_str(), "+" | "-") {

@@ -26,6 +26,8 @@ fn suggestions_fit_what_is_typed() {
     // The running cue, then those from the playhead on.
     assert_eq!(next("cue "), ["10", "2", "3", "3.1", "1", "*"]);
     assert_eq!(next("cue 1"), ["1", "10"]);
+    assert!(has("cue 1 + ", "selected") && has("playhead + ", "selected"));
+    assert!(!has("playhead + cue ", "selected") && has("playhead + cue ", "10"), "it stands without `cue`");
     assert_eq!(next("cue rain"), ["1", "10"], "by title");
     assert_eq!(next("goto cue 3"), ["3", "3.1"], "also one in a group");
     assert_eq!(next("insert wait af"), ["after"]);
