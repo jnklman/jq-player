@@ -177,13 +177,18 @@ pub(super) struct Reverb {
     rate: f32,
 }
 
+/// Less than this share of its treble no line keeps: it then lets through what is below 8 Hz. All held back would stand
+/// still in it for ever.
+const DULLEST: f32 = 1e-3;
+
 /// How much of a line's treble is held back per frame, for it to have only the share `treble` of the middle left at
 /// [`TREBLE_HZ`] after one pass.
 fn dullness(treble: f32, rate: f32) -> f32 {
     let turn = (std::f32::consts::TAU * TREBLE_HZ.min(rate * 0.49) / rate).cos();
-    let power = treble * treble;
+    let power = treble.max(DULLEST).powi(2);
     let (a, b) = (1.0 - power, 1.0 - power * turn);
-    a / (b + (b * b - a * a).max(0.0).sqrt())
+    // (b² − a², whose difference would get lost in the last digits.)
+    a / (b + (power * (1.0 - turn) * (a + b)).sqrt())
 }
 
 /// Weights of four neighbouring frames for the place `at` (0 … 1) between the middle ones, the oldest first.

@@ -309,6 +309,27 @@ fn a_reverb_is_about_as_loud_as_what_it_hears() {
     }
 }
 
+/// A room that becomes as dull as it can be keeps nothing of what its lines held then: it stood still in them.
+#[test]
+fn a_reverb_that_turns_dull_falls_silent() {
+    for decay in [0.2, 0.5, 1.0, 2.0] {
+        let room = |damping| room([decay, 0.0, 1.0, damping], [20.0, 20_000.0]).into();
+        let mut chain = chain(HZ, &[room(0.0)]);
+        through(&mut chain, noise(HZ as usize));
+        let params = effect(0, room(0.95));
+        let change = EffectChange::Set {
+            params,
+            parts: EffectParts::ALL,
+            frames: 960,
+            curve: Curve::LINEAR,
+            fade: false,
+        };
+        chain.change(EffectId(0), change);
+        let rest = through(&mut chain, vec![[0.0; 2]; 3 * HZ as usize]);
+        assert!(loudest(&rest[2 * HZ as usize..]) < 1e-5, "{decay} s: {:?}", rest[2 * HZ as usize]);
+    }
+}
+
 #[test]
 fn a_reverb_waits_for_its_pre_delay() {
     let first = |pre_delay| {
