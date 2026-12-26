@@ -17,7 +17,7 @@ fn library_chain(library: &str, name: &str, kinds: &[EffectType]) -> LibraryChai
 }
 
 /// "Cave" in two libraries, "Radio play" in one.
-fn with_chains() -> Now {
+pub(super) fn with_chains() -> Now {
     use EffectType::{Eq, Limiter, Reverb};
     let chains = vec![
         library_chain("House", "Cave", &[Reverb]),

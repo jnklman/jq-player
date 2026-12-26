@@ -12,6 +12,7 @@ mod effects;
 mod lines;
 mod live;
 mod properties;
+mod storm;
 mod suggestions;
 
 /// Cue 1 "Rain" and 10 "Storm, rain" sound, 2 waits, 3 is a group with 3.1 in it.
