@@ -15,10 +15,10 @@ different in the app, not how the code changed). The Release workflow turns
 ### Added
 
 - Effects: sound, live and playlist cues have a chain of up to eight in the inspector's new tab "Effects": equalizer,
-  compressor, reverb, delay, limiter and Lo-fi. They are added singly or as a preset (telephone, large church, echo, …),
+  compressor, reverb, delay, limiter and Lo-Fi. They are added singly or as a preset (telephone, large church, echo, …),
   dragged into order, switched off to compare, and heard while they are changed. The equalizer is parametric, with bands
   dragged on its frequency response: bell, shelves, notch, and low and high cuts of 6 to 48 dB per octave. The reverb
-  has decay, size, pre-delay, damping, low cut and high cut. The Lo-fi makes a sound come from a telephone, a radio or
+  has decay, size, pre-delay, damping, low cut and high cut. The Lo-Fi makes a sound come from a telephone, a radio or
   an old record: drive distorts it at about the same level, noise and crackle play for as long as the cue does. Every
   effect but the limiter has a dry and a wet level. Chains can be copied from cue to cue, and several cues with the same
   effects are edited together. A button sets an effect back to its default values, or to those of the library preset it
@@ -28,7 +28,7 @@ different in the app, not how the code changed). The Release workflow turns
   amber, each switched on or off for this computer. Compressor and limiter have their transfer curve (the compressor's
   with a knee of 0 to 24 dB), on which the threshold or ceiling is dragged and a dot rides at the level now, the levels
   in and out with the gain reduction between them, and the last five seconds. A delay draws its echoes on the left and
-  right, a reverb its decay and that of its treble, both beside the level that comes out, and a Lo-fi the curve of its
+  right, a reverb its decay and that of its treble, both beside the level that comes out, and a Lo-Fi the curve of its
   drive, marked as far as the sound reaches into it.
 - A reverb or an echo rings out after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
   with buttons to fade, pause and stop it. No tail lasts longer than 30 seconds, on a bus after the last sound on it: one

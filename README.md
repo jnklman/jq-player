@@ -42,12 +42,12 @@ in English and German.
   show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level. The effects
   of each bus are listed below it and switched there in the same way.
 - **Effects** on sound, live and playlist cues and on busses: parametric equalizer (with low and high cuts of 6 to 48 dB
-  per octave), compressor, reverb (with size, pre-delay, damping, low cut and high cut), delay, limiter and Lo-fi
+  per octave), compressor, reverb (with size, pre-delay, damping, low cut and high cut), delay, limiter and Lo-Fi
   (drive, noise and crackle, for the sound of telephones, radios and old records), all but the limiter with a dry and a
   wet level, up to eight in a chain, added singly or as a preset (telephone, large church, …). They are set in the
   inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do with
   what plays: the equalizer the spectrum pre and post EQ, compressor and limiter their transfer curve, levels, gain
-  reduction and the last seconds, the delay its echoes, the reverb its decay and the Lo-fi the curve of its drive. A
+  reduction and the last seconds, the delay its echoes, the reverb its decay and the Lo-Fi the curve of its drive. A
   reverb or an echo rings out after the end of its cue, and the running cues show it until it is over; stopping the cue
   cuts it, while the tail on a bus is only cut by STOP ALL. Any tail is over after 30 seconds at the latest, faded out
   over the last five; on a bus they count from the last sound on it. Effect cues fade the effects of running cues or of
@@ -315,7 +315,7 @@ cues.
   | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
   | `/cue/{no}/{effect} 1` or `0` `[s]`, `/cue/{no}/{effect}/toggle` | Switch an effect of a running cue on or off, only as it plays now, also blended over that many seconds; `{effect}` is `eq`, `delay`, `reverb`, `compressor`, `limiter` or `lofi`, the second of its kind `reverb/2` (`/cue/7/reverb/2/toggle`). `toggle` with several cues switches them off if all are on, otherwise on |
-  | `/cue/{no}/{effect}/{value} n [s]`, `/cue/{no}/{effect}/{value}/+ step [s]` | Change a value of an effect of a running cue: `dry`, `wet` of any but a limiter; `time`, `feedback`, `high-cut` of a delay; `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut` of a reverb; `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` of a compressor; `ceiling`, `release` of a limiter; `drive`, `noise`, `crackle` of a Lo-fi; `band/{n}/freq`, `gain`, `q` of an equalizer (`/cue/7/eq/band/3/gain -6 2`). Dry, wet, feedback, size, damping, drive, noise and crackle are in percent, times in seconds |
+  | `/cue/{no}/{effect}/{value} n [s]`, `/cue/{no}/{effect}/{value}/+ step [s]` | Change a value of an effect of a running cue: `dry`, `wet` of any but a limiter; `time`, `feedback`, `high-cut` of a delay; `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut` of a reverb; `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` of a compressor; `ceiling`, `release` of a limiter; `drive`, `noise`, `crackle` of a Lo-Fi; `band/{n}/freq`, `gain`, `q` of an equalizer (`/cue/7/eq/band/3/gain -6 2`). Dry, wet, feedback, size, damping, drive, noise and crackle are in percent, times in seconds |
   | `/cue/{no}/loadAt s`, `/cue/{no}/startAt s`, `/loadAt s`, `/startAt s` | Load a cue of the main list (without a number: the one at the playhead) as if its GO had been that many seconds ago, held paused until its next GO, or start it so at once |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/bus/{name}/volume dB [s]`, `/bus/{name}/volume/+ step [s]`, `/bus/{name}/volume/- step [s]` | Move a bus's fader, only as it plays now, also over that many seconds; `-inf` is silence |
