@@ -242,6 +242,8 @@ pub(crate) struct Voice {
     /// Waiting for the start chunk of a stream, at most `wait_left` frames more.
     waiting: bool,
     wait_left: usize,
+    /// See [`VoiceParams::wait_frames`].
+    wait_frames: usize,
     /// [`crate::Event::Started`] is sent.
     started_sent: bool,
 }
@@ -327,6 +329,7 @@ impl Voice {
             near_end_sent: false,
             waiting: p.wait_frames > 0 && !p.buffer.is_ready_at(p.start),
             wait_left: p.wait_frames,
+            wait_frames: p.wait_frames,
             started_sent: false,
             live: p.buffer.live_slot(),
             buffer: p.buffer,
@@ -911,7 +914,7 @@ impl Voice {
         // A paused voice, or one not heard yet, has nothing to crossfade from.
         let unheard = self.waiting || self.starting();
         let crossfade = if unheard { 0 } else { self.now_if_paused(crossfade) };
-        self.feed.head.seek(&self.loops, to, crossfade, rearm);
+        self.feed.head.seek(&self.loops, to, crossfade, rearm, &self.buffer, self.wait_frames);
         if crossfade == 0 {
             self.blended = 1.0;
         }
@@ -1105,6 +1108,7 @@ impl Voice {
         {
             feed.head.limit(self.buffer.frames());
             feed.head.blend_end(end_blend, rate);
+            feed.head.follow_data(&self.buffer);
         }
         if self.source_ended {
             // (Also paused, where nothing would run it out.)

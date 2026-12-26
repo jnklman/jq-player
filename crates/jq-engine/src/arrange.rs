@@ -21,7 +21,7 @@ const FLOOR_GAIN: f32 = 1e-6;
 
 /// How far ahead [`Arrangement::is_ready_at`] looks for the next join, so a
 /// voice starting just before one waits for both sides of it.
-const READY_AHEAD: usize = 4096;
+pub(crate) const READY_AHEAD: usize = 4096;
 
 /// One pass of a part of the file (or of silence), as the control thread
 /// resolved it: frames at the engine's rate and a linear gain.

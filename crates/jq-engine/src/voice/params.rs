@@ -168,7 +168,9 @@ pub struct VoiceParams {
     pub notify_before_end: Option<usize>,
     /// A streamed buffer whose chunk at `start` is not loaded yet: wait up to
     /// this many frames for it, standing still, instead of playing silence;
-    /// [`crate::Event::Started`] comes once playback really starts. 0 = no
+    /// [`crate::Event::Started`] comes once playback really starts. A jump to a
+    /// place that is not loaded waits as long: what was heard before plays on,
+    /// and crossfades to the new place as far as that has got by then. 0 = no
     /// waiting.
     pub wait_frames: usize,
     /// File frames played per output frame (1 = original speed).

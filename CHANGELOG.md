@@ -258,6 +258,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A loop over the whole file no longer clicks where it wraps: the sound was cut to silence there and faded in again.
 - Leaving a vamp at once or at a marker, or jumping, to the very end of a cue no longer clicks, nor does leaving one in
   the last moment of the cue.
+- A jump within a long cue to a part that is not loaded yet no longer leaves a short hole with a click: the old place plays
+  on until the new one is there.
 - A jump or the wrap of a loop while an earlier jump still crossfades no longer cuts off what was fading out.
 - A fade-in longer than the first pass of a loop no longer begins again behind the loop, where the level fell back.
 - A loop of a wait, volume or other cue with a duration and a go-to or start cue that starts it again (follow at its

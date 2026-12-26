@@ -2,6 +2,7 @@
 //! short fades at the edges.
 
 use super::params::{LoopExit, LoopPass, LoopRegion, VoiceParams};
+use crate::arrange::READY_AHEAD;
 use crate::buffer::AudioBuffer;
 use crate::edges::Edges;
 use crate::loops::LoopState;
@@ -93,6 +94,9 @@ pub(super) struct Head {
     /// Fade-in of the head after a gap or an overlapping jump back: frames
     /// done, of how many.
     rise: Option<(u32, u32)>,
+    /// The place it jumped to is not loaded yet: what was heard before plays on in full and the crossfade waits, at most
+    /// for so many more frames.
+    held: usize,
     /// Waiting at the end of the current loop (a positive delay): silent
     /// frames left before the jump back.
     pub(super) gap: Option<usize>,
@@ -124,6 +128,7 @@ impl Head {
             tails: [None; TAILS],
             layer: None,
             rise: None,
+            held: 0,
             gap: None,
             end_blend: 0,
             outro: None,
@@ -220,16 +225,45 @@ impl Head {
         }
     }
 
-    /// Moves to `to`, see [`LoopState::seek`].
-    pub(super) fn seek(&mut self, loops: &[LoopRegion], to: usize, crossfade: u32, rearm: bool) {
+    /// Moves to `to`, see [`LoopState::seek`]. The crossfade waits up to `wait` frames until `to` is loaded:
+    /// into silence it would click where that ends.
+    pub(super) fn seek(
+        &mut self,
+        loops: &[LoopRegion],
+        to: usize,
+        crossfade: u32,
+        rearm: bool,
+        buffer: &AudioBuffer,
+        wait: usize,
+    ) {
         self.loops.seek(loops, to, rearm);
         self.jump_near(to, crossfade, self.loops.loop_ahead(loops));
+        if self.held == 0
+            && !self.is_loaded(buffer)
+            && self.outro.is_none()
+            && (self.tails[0].is_some() || self.rise.is_some())
+        {
+            self.held = wait;
+        }
         if self.outro.is_some() {
             return;
         }
         // The fades as they are there.
         (self.last_pass, self.end_from, self.fade_in_on) = (None, None, true);
         self.update_edges(loops);
+    }
+
+    /// Lets the crossfade of a jump begin once the place it went to is loaded.
+    pub(super) fn follow_data(&mut self, buffer: &AudioBuffer) {
+        if self.held > 0 && self.is_loaded(buffer) {
+            self.held = 0;
+        }
+    }
+
+    /// Whether it can play from where it is, also if that is shortly before a part of its own.
+    fn is_loaded(&self, buffer: &AudioBuffer) -> bool {
+        let soon = (self.pos + READY_AHEAD).min(self.loops.end.saturating_sub(1)).max(self.pos);
+        buffer.is_ready_at(self.pos) && buffer.is_ready_at(soon)
     }
 
     /// The same for two places that playback simply runs between: no jump
@@ -242,7 +276,7 @@ impl Head {
     /// if playback did not simply run from there.
     pub(super) fn step_back(&mut self, heard: Heard) -> bool {
         let ran = heard.section == self.section() && heard.pos <= self.pos;
-        if !ran || heard.gap.is_some() || self.gap.is_some() || self.layer.is_some() {
+        if !ran || self.held > 0 || heard.gap.is_some() || self.gap.is_some() || self.layer.is_some() {
             return false;
         }
         self.pos = heard.pos;
@@ -281,7 +315,13 @@ impl Head {
             layer.total = layer.remaining;
         }
         self.layer = self.layer.filter(|l| !l.done());
-        if self.gap.take().is_some() {
+        if crossfade == 0 {
+            self.held = 0;
+        }
+        if self.held > 0 {
+            // Nothing was heard yet of where it is, so it crossfades from what still is.
+            self.gap = None;
+        } else if self.gap.take().is_some() {
             // Silent until now: nothing to crossfade from, the head fades in.
             self.rise = (crossfade > 0).then_some((0, crossfade));
         } else {
@@ -326,6 +366,10 @@ impl Head {
     /// All tails one frame on.
     #[inline]
     fn step_tails(&mut self) {
+        if self.held > 0 {
+            self.tails.iter_mut().flatten().for_each(|tail| tail.pos += 1);
+            return;
+        }
         let mut kept = 0;
         for i in 0..TAILS {
             let Some(tail) = self.tails[i].take() else { break };
@@ -455,7 +499,7 @@ impl Head {
     /// The frame at the position and the level the fades give it, then one ahead.
     #[inline]
     fn read_head(&mut self, buffer: &AudioBuffer) -> ((f32, f32), f32) {
-        let sample = buffer.frame(self.pos);
+        let sample = if self.held > 0 { (0.0, 0.0) } else { buffer.frame(self.pos) };
         if !self.edges.is_none() {
             self.edge = self.level_at(self.pos, self.fades());
         }
@@ -467,6 +511,12 @@ impl Head {
     fn read_blended(&mut self, buffer: &AudioBuffer) -> (f32, f32) {
         let frames = buffer.frames();
         let faded = !self.edges.is_none();
+        if self.held > 0 {
+            // What plays on must still have room for its crossfade.
+            let end = self.loops.end.min(frames);
+            let room = self.tails.iter().flatten().all(|tail| tail.pos + (tail.remaining as usize) < end);
+            self.held = if room { self.held - 1 } else { 0 };
+        }
         let (head, mut level) = match self.gap.as_mut() {
             Some(left) if *left > 0 => {
                 *left -= 1;
@@ -479,7 +529,9 @@ impl Head {
             && let Some((done, total)) = self.rise
         {
             level *= done as f32 / total as f32;
-            self.rise = (done + 1 < total).then_some((done + 1, total));
+            if self.held == 0 {
+                self.rise = (done + 1 < total).then_some((done + 1, total));
+            }
         }
         let (mut l, mut r) = (head.0 * level, head.1 * level);
         if self.tails[0].is_some() {

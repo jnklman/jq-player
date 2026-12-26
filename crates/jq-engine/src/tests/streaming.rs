@@ -256,3 +256,101 @@ fn a_stream_ending_within_a_gap_of_its_loop_still_ends() {
     left(&mut mix, 100);
     assert_eq!(finished(&mut ctl).len(), 1);
 }
+
+/// A jump to a place still to be loaded: the old one is heard in full until then, and the new one as far on as if it had
+/// been there at once, so what jumps together stays together.
+#[test]
+fn a_jump_plays_on_until_its_place_is_loaded() {
+    let chunk = stream::CHUNK_FRAMES;
+    for loaded_after in [Some(30), None] {
+        let (mut ctl, mut mix) = setup(2);
+        let (buf, data) = stream_buffer(4, &[0]);
+        let mut p = VoiceParams::new(buf);
+        p.wait_frames = 100;
+        let id = ctl.play(p).unwrap();
+        left(&mut mix, 50);
+        ctl.seek(id, 2 * chunk, 10).unwrap();
+        let mut out = left(&mut mix, 10);
+        assert_eq!(data.positions().collect::<Vec<_>>(), [2 * chunk + 10], "the reader loads there");
+        out.extend(left(&mut mix, 20));
+        if let Some(after) = loaded_after {
+            data.store(2, (2 * chunk..3 * chunk).flat_map(|i| [i as f32 / 1e6, 0.0]).collect());
+            out.extend(left(&mut mix, 70));
+            for (i, heard) in out.iter().enumerate() {
+                let old = (50 + i) as f32 / 1e6;
+                let new = (2 * chunk + i) as f32 / 1e6;
+                let share = ((i as f32 - after as f32) / 10.0).clamp(0.0, 1.0);
+                assert!(close(*heard, old + (new - old) * share), "{i}: {heard}");
+            }
+            assert_eq!(data.underruns(), 0);
+        } else {
+            out.extend(left(&mut mix, 90));
+            assert!((0..99).all(|i| close(out[i], (50 + i) as f32 / 1e6)), "the old place meanwhile");
+            assert!(out[110..].iter().all(|&x| x == 0.0), "but not for longer than the wait");
+        }
+    }
+}
+
+/// What is heard until then is never what the cue leaves out behind its end.
+#[test]
+fn a_jump_does_not_play_on_past_the_end_of_the_cue() {
+    let (mut ctl, mut mix) = setup(2);
+    let (buf, _data) = stream_buffer(4, &[1, 2]);
+    let end = 2 * stream::CHUNK_FRAMES + 100;
+    let mut p = VoiceParams::new(buf);
+    (p.wait_frames, p.start, p.end) = (1000, end - 60, Some(end));
+    let id = ctl.play(p).unwrap();
+    left(&mut mix, 10);
+    ctl.seek(id, 5, 10).unwrap();
+    let out = left(&mut mix, 100);
+    assert!((0..39).all(|i| close(out[i], (end - 50 + i) as f32 / 1e6)), "{out:?}");
+    assert!(
+        out.windows(2).all(|two| (two[1] - two[0]).abs() < 0.02) && out[50..].iter().all(|&x| x == 0.0),
+        "{out:?}"
+    );
+}
+
+/// Jumps in any order, some before the one before has its data, with a reader that takes its time.
+#[test]
+fn jumps_in_a_file_that_loads_slowly_never_click() {
+    use super::effects::Dice;
+    for seed in 1..100 {
+        let mut dice = Dice(seed * 7919);
+        let frames = 200_000;
+        let data = Arc::new(stream::StreamData::with_chunk_frames(frames, 4096));
+        // (A loop is always loaded.)
+        (0..8).chain(24..27).for_each(|chunk| drop(data.store(chunk, vec![0.5; 8192])));
+        let (mut ctl, mut mix) = setup(2);
+        let mut p = VoiceParams::new(Arc::new(AudioBuffer::streamed(RATE, data.clone())));
+        (p.wait_frames, p.loop_crossfade_frames, p.end_blend_frames) = (100_000, 240, 480);
+        if dice.roll(2) == 0 {
+            p.loops = [LoopRegion { start: 100_000, end: 104_000, repeats: None, delay: 0 }].into();
+        }
+        if dice.roll(3) == 0 {
+            p.rate = 1.1;
+            p.pitch = 1.1;
+        }
+        let id = ctl.play(p).unwrap();
+        left(&mut mix, 200);
+        let (mut last, mut waited) = (0.5, 0);
+        for step in 0..600 {
+            if dice.roll(12) == 0 {
+                ctl.seek_rearming(id, dice.roll(150_000) as usize, 960).unwrap();
+            }
+            let at: Vec<usize> = data.positions().map(|at| data.chunk_of(at)).collect();
+            waited += 1;
+            if waited > 2 + dice.roll(8) {
+                waited = 0;
+                for chunk in at.into_iter().flat_map(|chunk| chunk..chunk + 8) {
+                    if !data.is_loaded(chunk) {
+                        data.store(chunk, vec![0.5; 8192]);
+                    }
+                }
+            }
+            for now in left(&mut mix, [64, 256, 480][dice.roll(3) as usize]) {
+                assert!((now - last).abs() < 0.02, "seed {seed}, step {step}: {last} to {now}");
+                last = now;
+            }
+        }
+    }
+}
