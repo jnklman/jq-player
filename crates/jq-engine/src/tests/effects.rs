@@ -44,6 +44,15 @@ pub(super) fn compressor(threshold_db: f32) -> EffectSettings {
     .into()
 }
 
+/// A compressor that goes by something else than its signal.
+pub(super) fn keyed(threshold_db: f32, key: Key) -> EffectSettings {
+    let mut settings = compressor(threshold_db);
+    if let EffectKind::Compressor { detector, .. } = &mut settings.kind {
+        detector.key = key;
+    }
+    settings
+}
+
 pub(super) fn lofi([drive, noise, crackle]: [f32; 3]) -> EffectSettings {
     EffectKind::Lofi { drive, noise, crackle }.into()
 }
@@ -533,6 +542,8 @@ fn no_change_clicks() {
             vec![effect(1, hearing([20.0, 20_000.0]))],
             vec![effect(1, hearing([900.0, 9000.0]))],
         ),
+        ("key", vec![effect(1, compressor(-30.0))], vec![effect(1, keyed(-30.0, Key::Bus(0)))]),
+        ("no key", vec![effect(1, keyed(-30.0, Key::Bus(0)))], vec![effect(1, keyed(-30.0, Key::Nothing))]),
         ("dry beside a compressor", vec![effect(1, compressor(-30.0))], vec![effect(1, beside(-30.0))]),
         ("compressor off", vec![effect(1, compressor(-30.0))], vec![off(1, compressor(-30.0))]),
         ("limiter on", vec![off(1, limiter(-20.0))], vec![effect(1, limiter(-20.0))]),
@@ -836,12 +847,17 @@ fn the_length_of_a_callback_is_not_heard() {
         let (mut ctl, mut mix) = setup_hz(0);
         ctl.set_matrix(pairs(1));
         let old = effect(4, lofi([0.4, 0.4, 1.0]));
-        let bus = |time| [effect(1, echo(time)), effect(2, compressor(-20.0)), effect(3, limiter(-3.0)), old];
+        let by_itself = keyed(-20.0, Key::Bus(0));
+        let bus = |time| [effect(1, echo(time)), effect(2, by_itself), effect(3, limiter(-3.0)), old];
         ctl.set_effects(EffectTarget::Bus(0), &bus(0.03)).unwrap();
         let mut p = VoiceParams::new(sine_buffer(440.0, 0.3));
         p.out = VoiceOut::Busses(Sends::to(0, 1.0));
-        p.effects =
-            vec![effect(1, bell(400.0, 6.0)), effect(2, reverb(0.5)), effect(5, lofi([0.7, 0.3, 1.0]))];
+        p.effects = vec![
+            effect(1, bell(400.0, 6.0)),
+            effect(2, reverb(0.5)),
+            effect(5, lofi([0.7, 0.3, 1.0])),
+            effect(6, keyed(-30.0, Key::Bus(0))),
+        ];
         let id = ctl.play(p).unwrap();
         let mut heard = Vec::new();
         for step in 0..12 {
@@ -888,7 +904,7 @@ fn effects_never_allocate_on_the_audio_thread() {
             0 => bell(20.0 + dice.roll(9000) as f32, 6.0),
             1 => echo(0.01 + dice.roll(900) as f32 / 1000.0),
             2 => reverb(0.3),
-            3 => compressor(-20.0),
+            3 => keyed(-20.0, [Key::Own, Key::Bus(0), Key::Bus(1), Key::Nothing][dice.roll(4) as usize]),
             4 => lofi([0.5, 0.3, 1.0]),
             _ => limiter(-6.0),
         };
@@ -964,7 +980,7 @@ fn a_full_event_queue_loses_nothing() {
 }
 
 /// What the effects reported to take away, by target and effect.
-fn reductions(ctl: &mut Controller) -> Vec<(EffectTarget, u64, f32)> {
+pub(super) fn reductions(ctl: &mut Controller) -> Vec<(EffectTarget, u64, f32)> {
     let one = |e| match e {
         Event::Reduction { target, effect, db } => Some((target, effect.0, (db * 100.0).round() / 100.0)),
         _ => None,

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use jq_engine::{
     AudioBuffer, Band, BandShape, Controller, Curve, DetectorSettings, DuckSettings, EffectId, EffectKind,
-    EffectParams, EffectSettings, EffectTarget, EngineConfig, MAX_DUCKS, Matrix, Mixer, Sends, VoiceId,
+    EffectParams, EffectSettings, EffectTarget, EngineConfig, Key, MAX_DUCKS, Matrix, Mixer, Sends, VoiceId,
     VoiceOut, VoiceParams, engine, reverb_cost,
 };
 
@@ -39,6 +39,17 @@ const COMPRESSOR: EffectSettings = EffectKind::Compressor {
     release: 0.2,
     gain_db: 4.0,
     detector: DetectorSettings::WHOLE,
+}
+.mixed(0.0, 1.0);
+/// The compressor going by a bus, with both cuts.
+const KEYED: EffectSettings = EffectKind::Compressor {
+    threshold_db: -30.0,
+    ratio: 4.0,
+    knee_db: 6.0,
+    attack: 0.01,
+    release: 0.2,
+    gain_db: 4.0,
+    detector: DetectorSettings { low_cut: 150.0, high_cut: 6000.0, key: Key::Bus(1) },
 }
 .mixed(0.0, 1.0);
 const LOFI: EffectSettings = EffectKind::Lofi { drive: 0.5, noise: 0.3, crackle: 0.5 }.mixed(0.0, 1.0);
@@ -150,6 +161,8 @@ fn main() {
     for (name, effects, reverbs) in [
         ("64 voices without effects", &some[..0], 0),
         ("... with an equalizer of 8 bands", &some[..1], 0),
+        ("... with a compressor", &[COMPRESSOR][..], 0),
+        ("... with a compressor keyed by a bus", &[KEYED][..], 0),
         ("... with a Lo-fi", &[LOFI][..], 0),
         ("... with eq, delay, compressor, limiter", &some[..], 0),
         ("... and as many reverbs as fit", &some[..], reverbs),

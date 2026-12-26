@@ -1,10 +1,11 @@
 //! Effects one after the other, and how one chain takes over from another while they sound.
 
-use crate::bus::{BLOCK_FRAMES, Frame};
+use crate::bus::{BLOCK_FRAMES, Frame, MAX_BUSSES};
 use crate::meter::peak_of;
 use crate::ramp::{Curve, Ramp};
 
 use super::detector::loudest;
+use super::keys::KeyAt;
 use super::lofi::Bed;
 use super::longest::Longest;
 use super::settings::{EffectChange, EffectId, EffectPart, MAX_EFFECTS, NewEffect};
@@ -36,6 +37,8 @@ pub(crate) struct Chain {
     rings: u32,
     hush: Option<Hush>,
     longest: Longest,
+    /// A bit for each bus one of its effects may listen to.
+    keys: u64,
 }
 
 /// The level of a chain on its way to silence, where it is cleared, and back up from there.
@@ -58,7 +61,7 @@ impl Chain {
         let mut units = Vec::with_capacity(ROOM);
         let effects = effects.into_iter().take(MAX_EFFECTS).map(Into::into);
         units.extend(effects.map(|effect| Box::new(Unit::new(effect, sample_rate as f32))));
-        Self {
+        let mut chain = Self {
             units,
             spare: Vec::with_capacity(ROOM + MAX_EFFECTS),
             dry: vec![[0.0; 2]; BLOCK_FRAMES].into(),
@@ -67,7 +70,20 @@ impl Chain {
             rings: 0,
             hush: None,
             longest: Longest::new(sample_rate),
-        }
+            keys: 0,
+        };
+        chain.note_keys();
+        chain
+    }
+
+    /// The busses its effects may listen to.
+    pub(crate) fn keys(&self) -> u64 {
+        self.keys
+    }
+
+    fn note_keys(&mut self) {
+        let slots = self.units.iter().filter_map(|unit| unit.key()).filter(|&slot| slot < MAX_BUSSES);
+        self.keys = slots.fold(0, |keys, slot| keys | 1 << slot);
     }
 
     /// Takes over from `before` over `frames`. The effects both have go on with what they hold, those only one of them
@@ -109,6 +125,7 @@ impl Chain {
             self.ring_on();
             self.keep_taps(before);
         }
+        self.note_keys();
     }
 
     /// An effect that begins anew in another place is looked at there.
@@ -165,6 +182,7 @@ impl Chain {
             EffectChange::Freeze(parts) => unit.freeze(parts),
             EffectChange::Put { part, ramp } => unit.put(part, ramp),
         }
+        self.note_keys();
         self.ring_on();
     }
 
@@ -219,24 +237,31 @@ impl Chain {
         }
     }
 
-    /// Lets time pass in which nothing sounds.
-    pub(crate) fn skip(&mut self, frames: usize) {
-        self.units.iter_mut().for_each(|unit| unit.skip(frames));
+    /// Lets time pass in which nothing sounds: at most [`BLOCK_FRAMES`], as for [`Chain::attend`].
+    pub(crate) fn skip(&mut self, frames: usize, keys: KeyAt) {
+        self.units.iter_mut().for_each(|unit| unit.skip(frames, &mut self.dry, keys));
+    }
+
+    /// Lets the effects that go by a bus do so for `frames` in which nothing is run through it and all else stands still.
+    pub(crate) fn attend(&mut self, frames: usize, keys: KeyAt) {
+        if self.keys != 0 && frames > 0 {
+            self.units.iter_mut().for_each(|unit| unit.attend(frames, &mut self.dry, keys));
+        }
     }
 
     /// Runs `frames` through it, which must be real numbers. Its tail lasts at most [`super::LONGEST_TAIL`] from the
-    /// last one on that is not silent.
-    pub(crate) fn run(&mut self, frames: &mut [Frame]) {
-        self.run_fed(frames, None);
+    /// last one on that is not silent. `keys` is what can be heard of the busses from the first frame on.
+    pub(crate) fn run(&mut self, frames: &mut [Frame], keys: KeyAt) {
+        self.run_fed(frames, None, keys);
     }
 
     /// [`Chain::run`] with the first `read` frames from a source, silent or not, and the others from none: its tail
     /// counts from there.
-    pub(crate) fn run_source(&mut self, frames: &mut [Frame], read: usize) {
-        self.run_fed(frames, Some(read));
+    pub(crate) fn run_source(&mut self, frames: &mut [Frame], read: usize, keys: KeyAt) {
+        self.run_fed(frames, Some(read), keys);
     }
 
-    fn run_fed(&mut self, frames: &mut [Frame], read: Option<usize>) {
+    fn run_fed(&mut self, frames: &mut [Frame], read: Option<usize>, keys: KeyAt) {
         let mut from = 0;
         while from < frames.len() {
             let rest = &mut frames[from..];
@@ -248,7 +273,7 @@ impl Chain {
             let read = read.map(|read| read.saturating_sub(from));
             let (length, silent) = self.unfed(&rest[..length], read);
             self.make_bed(&rest[..length], read);
-            self.run_block(&mut rest[..length]);
+            self.run_block(&mut rest[..length], keys.from(from));
             if silent < length {
                 self.longest.restart(silent);
             } else {
@@ -297,12 +322,12 @@ impl Chain {
         }
     }
 
-    fn run_block(&mut self, frames: &mut [Frame]) {
+    fn run_block(&mut self, frames: &mut [Frame], keys: KeyAt) {
         let is_loud = |frames: &[Frame]| peak_of(frames).iter().any(|&peak| peak > QUIET);
         // What goes in may come out only much later.
         let mut loud = is_loud(frames);
         for unit in &mut self.units {
-            unit.run(frames, &mut self.dry, &self.bed);
+            unit.run(frames, &mut self.dry, &self.bed, keys);
         }
         loud |= is_loud(frames);
         let memory = self.memory();

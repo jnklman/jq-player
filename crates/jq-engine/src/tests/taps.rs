@@ -1,6 +1,6 @@
 //! Effects that are looked at: what the reader gets, that nothing else changes by it, and where a tap ends.
 
-use super::effects::{Dice, bell, compressor, echo, effect, limiter, reverb, with_effects};
+use super::effects::{Dice, bell, echo, effect, keyed, limiter, reverb, with_effects};
 use super::*;
 
 const VOICES: usize = 4;
@@ -35,7 +35,8 @@ fn a_tap_changes_nothing() {
             let mut p = VoiceParams::new(sine_buffer(300.0, 0.3));
             p.out = VoiceOut::Busses(Sends::to(0, 0.7));
             let any = |dice: &mut Dice| -> Vec<EffectParams> {
-                let all = [bell(400.0, 9.0), echo(0.02), reverb(0.2), compressor(-30.0), limiter(-9.0)];
+                let by = keyed(-30.0, [Key::Own, Key::Bus(0)][dice.roll(2) as usize]);
+                let all = [bell(400.0, 9.0), echo(0.02), reverb(0.2), by, limiter(-9.0)];
                 let mut chain: Vec<_> = (0u64..).zip(all).map(|(id, own)| effect(id, own)).collect();
                 chain.iter_mut().for_each(|effect| effect.on = dice.roll(4) > 0);
                 chain.retain(|_| dice.roll(5) > 0);

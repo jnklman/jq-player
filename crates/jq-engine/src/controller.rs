@@ -298,8 +298,7 @@ impl Controller {
         };
         if stays {
             for (i, (told, (next, changed))) in told.iter().zip(&next).enumerate() {
-                let other_kind_of_band = told.params.settings.shapes() != next.params.settings.shapes();
-                if !changed.is_empty() || other_kind_of_band {
+                if !changed.is_empty() || !told.params.settings.same_choices(&next.params.settings) {
                     change(i, *changed, smoothing, Curve::LINEAR, false);
                 }
             }

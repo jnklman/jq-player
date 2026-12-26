@@ -58,7 +58,7 @@ fn chain(rate: u32, settings: &[EffectSettings]) -> Chain {
 
 /// `input` through `chain`, in blocks of 256.
 fn through(chain: &mut Chain, mut input: Vec<Frame>) -> Vec<Frame> {
-    input.chunks_mut(256).for_each(|block| chain.run(block));
+    input.chunks_mut(256).for_each(|block| chain.run(block, KeyAt::NONE));
     input
 }
 
@@ -346,7 +346,7 @@ fn nothing_grows_without_end_at_the_limits() {
                 attack: x,
                 release: x,
                 gain_db: x,
-                detector: DetectorSettings { low_cut: x, high_cut: x },
+                detector: DetectorSettings { low_cut: x, high_cut: x, key: Key::Own },
             };
             compressor.mixed(x, x)
         }));
@@ -498,7 +498,7 @@ fn a_detector_without_cuts_hears_the_signal_itself() {
     }
     assert!(worst < 1e-5, "{worst}");
     // On their way back to the ends of their range the cuts are gone altogether.
-    let cut = DetectorSettings { low_cut: 300.0, high_cut: 4000.0 };
+    let cut = DetectorSettings { low_cut: 300.0, high_cut: 4000.0, key: Key::Own };
     let mut back = chain(HZ, &[compressor_hearing(cut, -20.0, 4.0, 3.0)]);
     let params = effect(0, compressor(-20.0, 4.0, 3.0));
     let set = |frames| EffectChange::Set {
@@ -518,7 +518,8 @@ fn a_detector_without_cuts_hears_the_signal_itself() {
 #[test]
 fn the_cuts_of_a_detector_are_not_heard() {
     let level = |freq: f64, low_cut: f32, high_cut: f32| {
-        let settings = compressor_hearing(DetectorSettings { low_cut, high_cut }, -30.0, 20.0, 0.0);
+        let settings =
+            compressor_hearing(DetectorSettings { low_cut, high_cut, key: Key::Own }, -30.0, 20.0, 0.0);
         let turn = std::f64::consts::TAU * freq / f64::from(HZ);
         let input: Vec<Frame> = (0..HZ).map(|i| [((f64::from(i) * turn).sin() * 0.5) as f32; 2]).collect();
         let heard = through(&mut chain(HZ, &[settings]), input.clone());
@@ -557,11 +558,11 @@ fn a_compressor_takes_its_time() {
 #[test]
 fn a_chain_rings_until_its_tail_is_quiet() {
     let mut chain = chain(1000, &[delay(0.1, 0.5, false, (1.0, 1.0))]);
-    chain.run(&mut [[1.0; 2]; 10]);
+    chain.run(&mut [[1.0; 2]; 10], KeyAt::NONE);
     assert!(chain.rings());
     let mut frames = 0;
     while chain.rings() {
-        chain.run(&mut [[0.0; 2]; 10]);
+        chain.run(&mut [[0.0; 2]; 10], KeyAt::NONE);
         frames += 10;
     }
     // −90 dB is reached with the 16th echo.
@@ -572,8 +573,8 @@ fn a_chain_rings_until_its_tail_is_quiet() {
 #[test]
 fn a_chain_rings_on_when_its_way_gets_longer() {
     let mut chain = chain(1000, &[delay(0.1, 0.0, false, (1.0, 1.0))]);
-    chain.run(&mut [[1.0; 2]; 50]);
-    chain.run(&mut [[0.0; 2]; 40]);
+    chain.run(&mut [[1.0; 2]; 50], KeyAt::NONE);
+    chain.run(&mut [[0.0; 2]; 40], KeyAt::NONE);
     let params = effect(0, delay(0.4, 0.0, false, (1.0, 1.0)));
     let parts = EffectParts::ALL;
     chain.change(
@@ -593,7 +594,15 @@ fn each_part_stands_for_one_value() {
         (EffectKind::Eq([Some(full); MAX_BANDS]).into(), 26),
         (delay(0.3, 0.2, true, (1.0, 0.8)), 5),
         (room([2.0, 0.05, 0.5, 0.7], [100.0, 9000.0]).mixed(1.0, 0.8), 8),
-        (compressor_hearing(DetectorSettings { low_cut: 100.0, high_cut: 9000.0 }, -20.0, 3.0, 2.0), 10),
+        (
+            compressor_hearing(
+                DetectorSettings { low_cut: 100.0, high_cut: 9000.0, key: Key::Own },
+                -20.0,
+                3.0,
+                2.0,
+            ),
+            10,
+        ),
         (EffectKind::Lofi { drive: 0.4, noise: 0.3, crackle: 0.5 }.mixed(0.3, 0.8), 5),
         (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 2),
     ];
@@ -661,7 +670,7 @@ fn what_is_left_of_a_tail_is_lowered_and_nothing_else() {
     // Without a limit: a source that never ends.
     let endless = |mut input: Vec<Frame>, moves: bool| {
         let mut chain = chain(RATE, &settings);
-        play(&mut chain, &mut input, moves, |chain, block| chain.run_source(block, block.len()));
+        play(&mut chain, &mut input, moves, |chain, block| chain.run_source(block, block.len(), KeyAt::NONE));
         input
     };
     fn play(chain: &mut Chain, input: &mut [Frame], moves: bool, run: impl Fn(&mut Chain, &mut [Frame])) {
@@ -684,7 +693,7 @@ fn what_is_left_of_a_tail_is_lowered_and_nothing_else() {
     for moves in [false, true] {
         let (old, new) = (endless(sounds(true, false), moves), endless(sounds(false, true), moves));
         let mut heard = sounds(true, true);
-        play(&mut chain(RATE, &settings), &mut heard, moves, Chain::run);
+        play(&mut chain(RATE, &settings), &mut heard, moves, |chain, block| chain.run(block, KeyAt::NONE));
         let way = (fed_again - 26 * rate) as f32 / (5 * rate) as f32;
         let level = 1.0 - way * way * (3.0 - 2.0 * way);
         assert!((0.3..0.7).contains(&level) && loudest(&old[fed_again..]) > 0.05);

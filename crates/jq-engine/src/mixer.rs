@@ -9,7 +9,7 @@ use crate::bus::{BLOCK_FRAMES, Busses, Frame, Matrix};
 use crate::controller::Controller;
 use crate::duck::{Ducks, Link};
 use crate::frames_of;
-use crate::fx::{Chain, ClosedTap, EffectTarget, Effects};
+use crate::fx::{Chain, ClosedTap, EffectTarget, Effects, KeyAt, Keys};
 use crate::input::Inputs;
 use crate::messages::{Command, Event, Held};
 use crate::meter::ChannelPeak;
@@ -122,6 +122,7 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         ducks: Ducks::new(config.sample_rate),
         links: vec![Link::default(); BLOCK_FRAMES].into(),
         inputs: Inputs::new(config.sample_rate),
+        keys: Keys::new(),
     };
     (controller, mixer)
 }
@@ -160,6 +161,8 @@ pub struct Mixer {
     /// What passes between that voice and its duck slots.
     links: Box<[Link]>,
     inputs: Inputs,
+    /// What effects hear of the busses.
+    keys: Keys,
 }
 
 impl Mixer {
@@ -180,7 +183,10 @@ impl Mixer {
             self.apply(cmd);
         }
 
-        let ctx = Context { table: &self.table, prime_ratio: self.prime_ratio };
+        let of_voices = self.voices.iter().filter_map(|v| v.chain.as_ref());
+        self.keys.listen_to(of_voices.fold(self.busses.keys(), |keys, chain| keys | chain.keys()));
+
+        let ctx = Context { table: &self.table, prime_ratio: self.prime_ratio, keys: KeyAt::NONE };
         let channels = self.channels.max(1);
         let frames = out.len() / channels;
         for v in &mut self.voices {
@@ -192,6 +198,7 @@ impl Mixer {
             self.inputs.read(length, &self.table);
             self.busses.begin_block();
             self.ducks.begin_block(length);
+            let ctx = Context { keys: self.keys.now(), ..ctx };
             for v in &mut self.voices {
                 let links = &mut self.links[..length];
                 let linked = v.links.begin_block();
@@ -218,7 +225,7 @@ impl Mixer {
                 }
             }
             self.ducks.finish_block(length);
-            self.busses.finish_block(block, channels);
+            self.busses.finish_block(block, channels, &mut self.keys);
         }
         self.voices.iter_mut().for_each(|v| v.end(frames, &ctx));
         for (channel, peak) in self.channel_peaks.iter_mut().enumerate() {

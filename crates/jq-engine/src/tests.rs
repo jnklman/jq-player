@@ -20,6 +20,7 @@ mod meters;
 mod near_end;
 mod pause;
 mod rate;
+mod side_chain;
 mod streaming;
 mod taps;
 

@@ -5,7 +5,8 @@
 //! device's buffer is worked through in blocks of at most [`BLOCK_FRAMES`], in each of which every gain moves sample by
 //! sample, so the length of a block is never heard.
 //!
-//! A bus can have effects, on the sum before its fader; as long as they ring, it counts as fed.
+//! A bus can have effects, on the sum before its fader; as long as they ring, it counts as fed. What effects listen to of
+//! a bus is what leaves it ([`Keys`]).
 //!
 //! A bus nothing was sent to in a block is skipped: only its ramps go on.
 //!
@@ -14,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use crate::bits;
-use crate::fx::{Chain, EffectChange, EffectId, EffectPart, Tap};
+use crate::fx::{Chain, EffectChange, EffectId, EffectPart, KeyAt, Keys, Tap};
 use crate::meter::StereoPeak;
 use crate::ramp::{Curve, Ramp, between, progress};
 use crate::voice::{MAX_GAIN, sane_gain, sane_sample};
@@ -277,8 +278,8 @@ impl Strip {
     }
 
     /// From the sum of a block of `frames` to what leaves the bus.
-    fn finish(&mut self, frames: usize) {
-        self.run_effects(frames);
+    fn finish(&mut self, frames: usize, keys: KeyAt) {
+        self.run_effects(frames, keys);
         if !self.fed {
             if !self.held {
                 self.fader.skip(frames as u64);
@@ -304,7 +305,7 @@ impl Strip {
     }
 
     /// The effects on the sum of a block. While they ring the bus stays fed, with silence if nothing was sent to it.
-    fn run_effects(&mut self, frames: usize) {
+    fn run_effects(&mut self, frames: usize, keys: KeyAt) {
         let silence_in = self.silence_in.take();
         if self.chain.is_none() {
             return;
@@ -316,7 +317,7 @@ impl Strip {
         let (Some(chain), Some(buffer)) = (&mut self.chain, self.buffer.get_mut(..frames)) else { return };
         if !self.fed {
             chain.clear();
-            chain.skip(frames);
+            chain.skip(frames, keys);
             return;
         }
         match silence_in {
@@ -326,7 +327,7 @@ impl Strip {
             }
             _ => {}
         }
-        chain.run(buffer);
+        chain.run(buffer, keys);
     }
 
     /// Silences the tail of its effects over `blend` frames: now, or `after` as many frames if no voice is heard here
@@ -567,10 +568,18 @@ impl Busses {
         self.strips.iter_mut().for_each(|strip| strip.fed = false);
     }
 
-    /// Adds the busses to `out`, a block of the device's buffer with `channels` samples per frame.
-    pub(crate) fn finish_block(&mut self, out: &mut [f32], channels: usize) {
+    /// The busses the effects of any of them listen to, a bit for each.
+    pub(crate) fn keys(&self) -> u64 {
+        self.strips.iter().filter_map(|strip| strip.chain.as_ref()).fold(0, |keys, chain| keys | chain.keys())
+    }
+
+    /// Adds the busses to `out`, a block of the device's buffer with `channels` samples per frame, and notes them in
+    /// `keys`.
+    pub(crate) fn finish_block(&mut self, out: &mut [f32], channels: usize, keys: &mut Keys) {
         let frames = out.len() / channels.max(1);
-        self.strips.iter_mut().for_each(|strip| strip.finish(frames));
+        self.strips.iter_mut().for_each(|strip| strip.finish(frames, keys.now()));
+        let strips = &self.strips;
+        keys.finish_block(frames, |slot| strips.get(slot).filter(|strip| strip.fed)?.buffer.get(..frames));
         let steady = self.share.is_done();
         for p in &self.matrix.points {
             let Some(strip) = self.strips.get(p.slot).filter(|strip| strip.fed) else { continue };

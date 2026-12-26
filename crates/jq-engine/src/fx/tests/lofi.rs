@@ -101,7 +101,7 @@ fn hardly_anything_is_folded_back() {
 fn alone(rate: u32, id: u64, settings: EffectSettings, seconds: usize) -> Vec<Frame> {
     let mut chain = Chain::new([effect(id, settings)], rate);
     let mut heard = vec![[0.0; 2]; rate as usize * seconds];
-    heard.chunks_mut(256).for_each(|block| chain.run_source(block, block.len()));
+    heard.chunks_mut(256).for_each(|block| chain.run_source(block, block.len(), KeyAt::NONE));
     heard
 }
 
@@ -162,7 +162,7 @@ fn the_noise_goes_by_its_seed() {
     assert_eq!(heard, alone(HZ, 1, all, 1));
     let mut chain = Chain::new([effect(1, all)], HZ);
     let mut parts = vec![[0.0; 2]; HZ as usize];
-    parts.chunks_mut(77).for_each(|block| chain.run_source(block, block.len()));
+    parts.chunks_mut(77).for_each(|block| chain.run_source(block, block.len(), KeyAt::NONE));
     assert_eq!(heard, parts);
     let other = alone(HZ, 2, all, 1);
     let alike: f64 = heard.iter().zip(&other).map(|(one, other)| f64::from(one[0] * other[0])).sum();

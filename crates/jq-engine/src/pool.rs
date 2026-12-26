@@ -9,7 +9,7 @@ use std::time::Instant;
 use jq_stretch::{CHANNELS, Stretcher};
 
 use crate::bus::{BLOCK_FRAMES, Frame};
-use crate::fx::{Chain, EffectId, EffectKind, EffectParams};
+use crate::fx::{Chain, EffectId, EffectKind, EffectParams, KeyAt};
 use crate::voice::{LoopPass, MAX_RATE, Pending};
 
 /// Output frames the stretcher computes at a time.
@@ -156,7 +156,7 @@ pub fn reverb_cost(sample_rate: u32) -> f64 {
         let start = Instant::now();
         for _ in 0..blocks {
             let mut block = sound;
-            chain.run(&mut block);
+            chain.run(&mut block, KeyAt::NONE);
             std::hint::black_box(&block);
         }
         start.elapsed().as_secs_f64()

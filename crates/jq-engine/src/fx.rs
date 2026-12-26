@@ -11,6 +11,7 @@ mod detector;
 mod dynamics;
 mod eq;
 mod fill;
+mod keys;
 mod line;
 mod lofi;
 mod longest;
@@ -25,10 +26,11 @@ mod tests;
 use crate::voice::VoiceId;
 
 pub(crate) use chain::Chain;
+pub(crate) use keys::{KeyAt, Keys};
 pub use longest::LONGEST_TAIL;
 pub use settings::{
     Band, BandShape, DetectorSettings, EffectId, EffectKind, EffectParams, EffectPart, EffectParts,
-    EffectSettings, MAX_BANDS, MAX_EFFECTS, MAX_ORDER,
+    EffectSettings, Key, MAX_BANDS, MAX_EFFECTS, MAX_ORDER,
 };
 pub(crate) use settings::{EffectChange, HIGHEST_HZ, LOWEST_HZ, NewEffect};
 pub use tap::{ClosedTap, TapFrame, TapHandle, TapReader};

@@ -7,7 +7,7 @@ use jq_stretch::CHANNELS;
 use crate::buffer::AudioBuffer;
 use crate::bus::{Frame, SendRamps, Sends, VoiceOut};
 use crate::duck::{DuckLinks, Ducks, Link};
-use crate::fx::{Chain, EffectChange, EffectId, EffectPart, Tap};
+use crate::fx::{Chain, EffectChange, EffectId, EffectPart, KeyAt, Tap};
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
 use crate::resample::Resampler;
@@ -29,11 +29,14 @@ fn ducked(own: f32, slots: f32) -> f32 {
 }
 
 /// What the stretcher and the per-frame mixing need from the mixer.
+#[derive(Clone, Copy)]
 pub(crate) struct Context<'a> {
     /// Kernel of the varispeed interpolation.
     pub(crate) table: &'a [f32],
     /// Pre-roll a voice may compute per output frame of a callback.
     pub(crate) prime_ratio: u32,
+    /// What its effects can hear of the busses in this block.
+    pub(crate) keys: KeyAt<'a>,
 }
 
 /// The head, optionally read through the varispeed interpolation.
@@ -1159,13 +1162,15 @@ impl Voice {
                 self.pitch.skip((frames - read) as u64);
             }
         }
+        let block = out.len();
         let out = &mut out[..frames];
         for frame in &mut out[..read] {
             *frame = frame.map(sane_sample);
         }
         out[read..].fill([0.0; 2]);
         if let Some(chain) = &mut self.chain {
-            chain.run_source(out, read);
+            chain.run_source(out, read, ctx.keys);
+            chain.attend(block - frames, ctx.keys.from(frames));
         }
         let mut played = 0;
         for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {

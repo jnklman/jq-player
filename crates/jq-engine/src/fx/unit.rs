@@ -11,11 +11,12 @@ use super::detector::loudest;
 use super::dynamics::{Compressor, Limiter};
 use super::eq::Eq;
 use super::fill::{Fill, Onset};
+use super::keys::KeyAt;
 use super::line::Glide;
 use super::lofi::Lofi;
 use super::reverb::Reverb;
 use super::settings::{
-    DRY, EffectId, EffectKind, EffectParams, EffectPart, EffectParts, NewEffect, VALUES, Values, WET,
+    DRY, EffectId, EffectKind, EffectParams, EffectPart, EffectParts, Key, NewEffect, VALUES, Values, WET,
 };
 use super::tap::{Acted, Tap};
 
@@ -49,13 +50,13 @@ impl Kind {
         }
     }
 
-    /// `bed`: how loud what it makes by itself is in each frame.
-    fn run(&mut self, frames: &mut [Frame], bed: &[f32]) {
+    /// `bed`: how loud what it makes by itself is in each frame; `keys`: what can be heard of the busses.
+    fn run(&mut self, frames: &mut [Frame], bed: &[f32], keys: KeyAt) {
         match self {
             Self::Eq(eq) => eq.run(frames),
             Self::Delay(delay) => delay.run(frames),
             Self::Reverb(reverb) => reverb.run(frames),
-            Self::Compressor(compressor) => compressor.run(frames),
+            Self::Compressor(compressor) => compressor.run(frames, keys),
             Self::Limiter(limiter) => limiter.run(frames),
             Self::Lofi(lofi) => lofi.run(frames, bed),
         }
@@ -70,6 +71,11 @@ impl Kind {
             Self::Limiter(limiter) => limiter.clear(),
             Self::Lofi(lofi) => lofi.clear(),
         }
+    }
+
+    /// It goes by something else than the signal it is given.
+    fn is_keyed(&self) -> bool {
+        matches!(self, Self::Compressor(compressor) if compressor.is_keyed())
     }
 
     /// Those with a memory lower what is in it to `level` of that. The others then hear it quieter, and go there at
@@ -263,7 +269,7 @@ impl Unit {
             Kind::Eq(eq) => eq.aim(values, &self.params.settings.shapes(), frames),
             Kind::Delay(delay) => delay.aim(values, frames),
             Kind::Reverb(reverb) => reverb.aim(values, frames),
-            Kind::Compressor(compressor) => compressor.aim(values, frames),
+            Kind::Compressor(compressor) => compressor.aim(values, self.params.settings.key(), frames),
             Kind::Limiter(limiter) => limiter.aim(values, frames),
             Kind::Lofi(lofi) => lofi.aim(values, frames),
         }
@@ -442,13 +448,20 @@ impl Unit {
     fn rest_if_silent(&mut self) {
         if !self.is_heard() {
             self.clear();
+            if let Kind::Compressor(compressor) = &mut self.kind
+                && !std::mem::replace(&mut self.clean, true)
+            {
+                compressor.rest();
+            }
         }
     }
 
+    /// Forgets what it has heard; one that goes by something else than its signal stays as that has it.
     pub(super) fn clear(&mut self) {
         self.fill.end();
-        if !std::mem::replace(&mut self.clean, true) {
+        if !self.clean {
             self.kind.clear();
+            self.clean = !self.kind.is_keyed();
         }
     }
 
@@ -480,8 +493,8 @@ impl Unit {
         }
     }
 
-    /// Lets time pass in which nothing sounds.
-    pub(super) fn skip(&mut self, frames: usize) {
+    /// Lets time pass in which nothing sounds, as [`Unit::attend`].
+    pub(super) fn skip(&mut self, frames: usize, dry: &mut [Frame], keys: KeyAt) {
         self.quiet = self.pause;
         let waited = self.wait.min(frames as u32);
         self.wait -= waited;
@@ -489,6 +502,27 @@ impl Unit {
         self.pass(frames);
         self.fill.end();
         self.rest_if_silent();
+        self.attend(frames, dry, keys);
+    }
+
+    /// While nothing sounds, one that goes by something else goes on with that. `room` is for `frames`.
+    pub(super) fn attend(&mut self, frames: usize, room: &mut [Frame], keys: KeyAt) {
+        if let Kind::Compressor(compressor) = &mut self.kind
+            && compressor.is_keyed()
+            && is_open(&self.presence)
+            && is_open(&self.course.share)
+        {
+            self.clean = false;
+            let silence = &mut room[..frames];
+            silence.fill([0.0; 2]);
+            compressor.run(silence, keys);
+            self.reduction.take([compressor.reduction()].iter());
+        }
+    }
+
+    /// The bus it listens to.
+    pub(super) fn key(&self) -> Option<usize> {
+        if let Key::Bus(slot) = self.params.settings.key() { Some(slot) } else { None }
     }
 
     /// Lets its values and share go on for `frames` in which it hears nothing.
@@ -500,18 +534,19 @@ impl Unit {
         }
     }
 
-    /// `dry` is room for a copy of `frames`, `bed` how loud what it makes by itself is in each of them.
-    pub(super) fn run(&mut self, frames: &mut [Frame], dry: &mut [Frame], bed: &[f32]) {
+    /// `dry` is room for a copy of `frames`, `bed` how loud what it makes by itself is in each of them, `keys` what can be
+    /// heard of the busses from the first of them on.
+    pub(super) fn run(&mut self, frames: &mut [Frame], dry: &mut [Frame], bed: &[f32], keys: KeyAt) {
         let Some(mut tap) = self.tap.take() else {
-            self.play(frames, dry, bed);
+            self.play(frames, dry, bed, keys);
             return;
         };
-        tap.around(frames, |frames| self.play(frames, dry, bed));
+        tap.around(frames, |frames| self.play(frames, dry, bed, keys));
         self.tap = Some(tap);
     }
 
     /// [`Unit::run`] without a tap; gives what is to be noted there.
-    fn play(&mut self, frames: &mut [Frame], dry: &mut [Frame], bed: &[f32]) -> Acted {
+    fn play(&mut self, frames: &mut [Frame], dry: &mut [Frame], bed: &[f32], keys: KeyAt) -> Acted {
         self.listen(frames);
         let waited = (self.wait as usize).min(frames.len());
         self.wait -= waited as u32;
@@ -543,7 +578,7 @@ impl Unit {
             }
             let rest = &mut frames[from..];
             let length = if self.step_left > 0 { self.step_left.min(rest.len()) } else { rest.len() };
-            self.kind.run(&mut rest[..length], &bed[from..]);
+            self.kind.run(&mut rest[..length], &bed[from..], keys.from(waited + from));
             if fills {
                 let stood = self.course.share.value();
                 for (frame, own) in rest[..length].iter_mut().zip(&dry[from..]) {

@@ -98,11 +98,25 @@ pub struct DetectorSettings {
     /// Hz, 20 … 20000, where the first is off for the low and the last for the high cut.
     pub low_cut: f32,
     pub high_cut: f32,
+    pub key: Key,
 }
 
 impl DetectorSettings {
     /// All of the signal.
-    pub const WHOLE: Self = Self { low_cut: LOWEST_HZ, high_cut: HIGHEST_HZ };
+    pub const WHOLE: Self = Self { low_cut: LOWEST_HZ, high_cut: HIGHEST_HZ, key: Key::Own };
+}
+
+/// Where the detector of an effect listens (its side-chain).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Key {
+    /// To the signal the effect works on.
+    #[default]
+    Own,
+    /// To the bus in this slot, as it leaves: behind its effects, fader and mute. It is heard 256 frames late,
+    /// whatever the busses' order and the length of a callback; so a bus may listen to itself.
+    Bus(usize),
+    /// To silence.
+    Nothing,
 }
 
 /// Where in [`Values`] the cuts of a detector are.
@@ -469,6 +483,16 @@ impl EffectSettings {
             _ => return,
         };
         *number = to;
+    }
+
+    /// Where its detector listens, if it has one.
+    pub(crate) fn key(&self) -> Key {
+        if let EffectKind::Compressor { detector, .. } = self.kind { detector.key } else { Key::Own }
+    }
+
+    /// Whether what is no number of it (shapes of bands, where it listens) is the same as in `other`.
+    pub(crate) fn same_choices(&self, other: &Self) -> bool {
+        self.key() == other.key() && self.shapes() == other.shapes()
     }
 
     /// The bands' shapes; all `None` for another kind.

@@ -38,7 +38,7 @@ pub use duck::{DuckSettings, MAX_DUCKS, MIN_DUCK_HOLD};
 pub use edges::Edges;
 pub use fx::{
     Band, BandShape, ClosedTap, DetectorSettings, EffectId, EffectKind, EffectParams, EffectPart,
-    EffectParts, EffectSettings, EffectTarget, Effects, LONGEST_TAIL, MAX_BANDS, MAX_EFFECTS, MAX_ORDER,
+    EffectParts, EffectSettings, EffectTarget, Effects, Key, LONGEST_TAIL, MAX_BANDS, MAX_EFFECTS, MAX_ORDER,
     TapFrame, TapHandle, TapReader,
 };
 pub use input::{INPUT_BLEND, InputReader, InputSettings, InputWriter, MAX_INPUTS, input_queue};
