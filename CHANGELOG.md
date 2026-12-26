@@ -21,7 +21,8 @@ different in the app, not how the code changed). The Release workflow turns
   has decay, size, pre-delay, damping, low cut and high cut. The compressor has a side-chain: it goes by its own
   signal or by a bus of the show, so that music makes room for speech, and what it goes by can be cut at both ends, so
   that a rumble does not pull it down; that is not heard itself. The Lo-Fi makes a sound come from a telephone, a radio or
-  an old record: drive distorts it at about the same level, noise and crackle play for as long as the cue does. Every
+  an old record: drive distorts it at about the same level, noise and crackle play for as long as the cue does, faint
+  at 50 % and strong only towards 100 %. Every
   effect but the limiter has a dry and a wet level. Chains can be copied from cue to cue, and several cues with the same
   effects are edited together. A button sets an effect back to its default values, or to those of the library preset it
   came from. "FX" marks cues with effects in the cue list and on the soundboard, struck through while all their effects

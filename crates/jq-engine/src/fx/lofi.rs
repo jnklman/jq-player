@@ -24,13 +24,34 @@ const LEAN: f64 = 0.4;
 /// Below this (Hz) what the drive adds is taken away: a curve that leans shifts the middle of the signal.
 const LOWEST: f32 = 10.0;
 
-/// The noise at its loudest, −20 dBFS RMS, and what brings that of [`Hiss`] to 1.
-const NOISE: f32 = 0.1;
+/// How loud something is by its share, 0 … 1: up to the middle that of a good old device, heard in rests only, and from
+/// there on up to a broken one.
+struct Scale {
+    /// What it grows by evenly: nearly all there is up to the middle.
+    faint: f32,
+    /// What it reaches at the end, by so high a power that it is about even steps in dB from the middle on.
+    most: f32,
+    power: i32,
+}
+
+impl Scale {
+    fn at(&self, share: f32) -> f32 {
+        self.faint * share + self.most * share.powi(self.power)
+    }
+}
+
+/// The RMS of the noise: −94 dBFS in the middle, −40 at the end.
+const NOISE: Scale = Scale { faint: 2.2e-5, most: 0.01, power: 10 };
+/// What brings that of [`Hiss`] to 1.
 const HISS_RMS: f32 = 1.101;
 
-/// Clicks per second at most, and the peak of the loudest.
-const CLICKS: f32 = 60.0;
-const CLICK: f32 = 0.5;
+/// The peak of the loudest clicks: −57 dBFS in the middle, −22 at the end.
+const CLICK: Scale = Scale { faint: 0.0024, most: 0.08, power: 8 };
+/// Clicks per second at most. (Old records have up to 2000, of which only the strongest are heard one by one.)
+const CLICKS: f32 = 340.0;
+/// How far the quietest are below the loudest, 40 dB: half as loud, there are twice as many. So most of them are a rustle
+/// and few stand out.
+const SPREAD: f32 = 100.0;
 
 /// Up to this what is left of a click or of the middle of the signal is none.
 const NOTHING: f32 = 1e-9;
@@ -206,10 +227,9 @@ impl Lofi {
         let curve = Drive::of(drive);
         self.a.aim(curve.a as f32, frames);
         self.gain.aim(curve.gain as f32, frames);
-        // (What is heard as evenly more is so many times more.)
-        self.noise.aim(NOISE * noise.powi(3), frames);
+        self.noise.aim(NOISE.at(noise), frames);
         self.likely.aim(CLICKS * crackle * crackle / self.rate, frames);
-        self.loudest.aim(CLICK * crackle, frames);
+        self.loudest.aim(CLICK.at(crackle), frames);
     }
 
     /// `bed`: the level of noise and crackle in each frame ([`Bed`]).
@@ -253,9 +273,8 @@ impl Lofi {
         let hiss = self.hiss.next(white * 2.0 - 1.0) * self.noise.next();
         let (likely, loudest) = (self.likely.next(), self.loudest.next());
         if luck < likely {
-            // Mostly quiet ones, and now and then a loud one.
             let ([size, thick], [side, _]) = (self.dice.roll(), self.dice.roll());
-            let peak = loudest * (0.05 + 0.95 * size * size * size);
+            let peak = loudest / (1.0 + (SPREAD - 1.0) * size);
             self.clicks.begin(if side < 0.5 { peak } else { -peak }, thick);
         }
         hiss + self.clicks.next()

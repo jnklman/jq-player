@@ -43,8 +43,8 @@ in English and German.
   of each bus are listed below it and switched there in the same way.
 - **Effects** on sound, live and playlist cues and on busses: parametric equalizer (with low and high cuts of 6 to 48 dB
   per octave), compressor, reverb (with size, pre-delay, damping, low cut and high cut), delay, limiter and Lo-Fi
-  (drive, noise and crackle, for the sound of telephones, radios and old records), all but the limiter with a dry and a
-  wet level, up to eight in a chain, added singly or as a preset (telephone, large church, …). They are set in the
+  (drive, noise and crackle, for the sound of telephones, radios and old records; noise and crackle are faint at 50 % and
+  strong only towards 100 %), all but the limiter with a dry and a wet level, up to eight in a chain, added singly or as a preset (telephone, large church, …). They are set in the
   inspector and heard while they are changed; "FX" on a mixer strip opens those of a bus. They show what they do with
   what plays: the equalizer the spectrum pre and post EQ, compressor and limiter their transfer curve, levels, gain
   reduction and the last seconds, the delay its echoes, the reverb its decay and the Lo-Fi the curve of its drive. A

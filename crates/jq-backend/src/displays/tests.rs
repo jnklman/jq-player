@@ -313,7 +313,7 @@ fn a_lofi_shows_its_levels() {
     let shown = dynamics(rig.run(30));
     assert!((shown.input[0] - 1.0).abs() < 0.01 && shown.output[0] > 0.2, "{:?}", shown.output);
     let shown = dynamics(rig.run(60));
-    assert!(shown.input == [0.0; 2] && shown.output[0] > 0.1, "{:?}", shown.output);
+    assert!(shown.input == [0.0; 2] && shown.output[0] > 0.01, "{:?}", shown.output);
 }
 
 #[test]

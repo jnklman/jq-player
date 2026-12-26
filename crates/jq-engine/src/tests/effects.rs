@@ -549,8 +549,8 @@ fn no_change_clicks() {
         ("limiter on", vec![off(1, limiter(-20.0))], vec![effect(1, limiter(-20.0))]),
         ("drive", vec![effect(1, lofi([0.0; 3]))], vec![effect(1, lofi([0.5, 0.0, 0.0]))]),
         ("less drive", vec![effect(1, lofi([1.0, 0.0, 0.0]))], vec![effect(1, lofi([0.1, 0.0, 0.0]))]),
-        ("drive on", vec![off(1, lofi([0.7, 0.2, 0.0]))], vec![effect(1, lofi([0.7, 0.2, 0.0]))]),
-        ("noise", vec![effect(1, lofi([0.0; 3]))], vec![effect(1, lofi([0.0, 0.3, 0.0]))]),
+        ("drive on", vec![off(1, lofi([0.7, 0.85, 0.0]))], vec![effect(1, lofi([0.7, 0.85, 0.0]))]),
+        ("noise", vec![effect(1, lofi([0.0; 3]))], vec![effect(1, lofi([0.0, 0.9, 0.0]))]),
         ("added", vec![], vec![effect(1, bell(300.0, 12.0)), effect(2, reverb(2.0))]),
         ("taken out", vec![effect(1, bell(300.0, 12.0)), effect(2, delay(0.1, true, (1.0, 1.0)))], vec![]),
         (
@@ -846,7 +846,7 @@ fn the_length_of_a_callback_is_not_heard() {
         let mut dice = Dice(seed.max(1));
         let (mut ctl, mut mix) = setup_hz(0);
         ctl.set_matrix(pairs(1));
-        let old = effect(4, lofi([0.4, 0.4, 1.0]));
+        let old = effect(4, lofi([0.4, 0.95, 1.0]));
         let by_itself = keyed(-20.0, Key::Bus(0));
         let bus = |time| [effect(1, echo(time)), effect(2, by_itself), effect(3, limiter(-3.0)), old];
         ctl.set_effects(EffectTarget::Bus(0), &bus(0.03)).unwrap();
@@ -855,7 +855,7 @@ fn the_length_of_a_callback_is_not_heard() {
         p.effects = vec![
             effect(1, bell(400.0, 6.0)),
             effect(2, reverb(0.5)),
-            effect(5, lofi([0.7, 0.3, 1.0])),
+            effect(5, lofi([0.7, 0.9, 1.0])),
             effect(6, keyed(-30.0, Key::Bus(0))),
         ];
         let id = ctl.play(p).unwrap();
@@ -905,7 +905,7 @@ fn effects_never_allocate_on_the_audio_thread() {
             1 => echo(0.01 + dice.roll(900) as f32 / 1000.0),
             2 => reverb(0.3),
             3 => keyed(-20.0, [Key::Own, Key::Bus(0), Key::Bus(1), Key::Nothing][dice.roll(4) as usize]),
-            4 => lofi([0.5, 0.3, 1.0]),
+            4 => lofi([0.5, 0.9, 1.0]),
             _ => limiter(-6.0),
         };
         (0..dice.roll(10))

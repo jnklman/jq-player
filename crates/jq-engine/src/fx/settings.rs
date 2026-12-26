@@ -79,7 +79,7 @@ pub enum EffectKind {
         detector: DetectorSettings,
     },
     /// What an old device makes of a sound, all 0 … 1: `drive` bends it, `noise` and `crackle` are added while there is
-    /// one. At 0 each changes nothing.
+    /// one: at 0.5 as of a good device, hardly heard. At 0 each changes nothing.
     Lofi {
         drive: f32,
         noise: f32,

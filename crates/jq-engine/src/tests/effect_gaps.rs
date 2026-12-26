@@ -70,8 +70,8 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
         (vec![eq, hall((0.0, 1.0)), press], false),
         (vec![press, echo(false, (0.0, 1.0)), hall((0.0, 1.0))], false),
         (vec![hall((0.0, 1.0)), echo(false, (0.0, 1.0)), eq], true),
-        (vec![effect(5, lofi([0.9, 0.3, 0.3]))], true),
-        (vec![effect(5, lofi([0.5, 0.3, 0.3])), eq, press], false),
+        (vec![effect(5, lofi([0.9, 0.9, 0.9]))], true),
+        (vec![effect(5, lofi([0.5, 0.9, 0.9])), eq, press], false),
     ];
     let check = |name: &str, most: f32, heard: Vec<f32>| {
         let dip = dip(&heard);

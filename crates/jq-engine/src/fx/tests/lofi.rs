@@ -108,11 +108,10 @@ fn alone(rate: u32, id: u64, settings: EffectSettings, seconds: usize) -> Vec<Fr
 #[test]
 fn the_noise_has_its_level_and_falls_by_3_db_per_octave() {
     for rate in [44_100, 48_000, 96_000] {
-        for noise in [0.25, 0.5, 1.0] {
+        for (noise, want) in [(0.25, -105.2), (0.5, -93.6), (0.75, -64.7), (1.0, -40.0)] {
             let heard = alone(rate, 1, lofi([0.0, noise, 0.0]), 4);
             let level = db(rms(&heard));
             println!("noise {noise} at {rate} Hz: {level:.1} dBFS");
-            let want = -20.0 + 60.0 * f64::from(noise).log10();
             assert!((level - want).abs() < 0.7, "{rate}, {noise}: {level}, not {want}");
         }
     }
@@ -135,10 +134,10 @@ fn the_noise_has_its_level_and_falls_by_3_db_per_octave() {
 
 #[test]
 fn the_crackle_comes_at_random_and_as_often_as_it_should() {
-    for (crackle, want) in [(0.25, 3.75), (0.5, 15.0), (1.0, 60.0)] {
+    for (crackle, all, top) in [(0.25, 21.0, -64.4), (0.5, 85.0, -56.4), (1.0, 340.0, -21.7)] {
         let heard = alone(HZ, 1, lofi([0.0, 0.0, crackle]), 60);
-        // A click sets off with a jump.
-        let step = 0.03 * 0.5 * crackle;
+        // A click sets off with a jump: those down to a tenth of the loudest, which are one in eleven.
+        let (step, want) = (0.1 * 10f32.powf(top / 20.0), all / 11.0);
         let jumps: Vec<_> = heard
             .windows(2)
             .enumerate()
@@ -150,7 +149,8 @@ fn the_crackle_comes_at_random_and_as_often_as_it_should() {
         let middle = heard.iter().map(|frame| f64::from(frame[0])).sum::<f64>() / heard.len() as f64;
         println!("crackle {crackle}: {often:.1} clicks per second, the loudest {peak:.1} dBFS");
         assert!((often / want - 1.0).abs() < 0.25, "{crackle}: {often}, not {want}");
-        assert!(loudest(&heard) <= 0.8 * crackle && middle.abs() < 1e-5, "{peak}, {middle}");
+        assert!((f64::from(top) - 6.0..f64::from(top) + 3.0).contains(&peak), "{peak}");
+        assert!(middle.abs() < 1e-5, "{middle}");
     }
 }
 

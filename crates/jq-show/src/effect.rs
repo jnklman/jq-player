@@ -402,7 +402,8 @@ impl Default for Limiter {
 pub struct Lofi {
     /// How far it is overdriven, 0 (not at all) to 1; speech and music stay about as loud.
     pub drive: f64,
-    /// Steady noise, 0 (none) to 1 (−20 dBFS), as long as there is something to hear on a bus, or as the cue plays.
+    /// Steady noise, 0 (none) to 1 (−40 dBFS), in the middle that of a good device (−94), as long as there is something
+    /// to hear on a bus, or as the cue plays.
     pub noise: f64,
     /// Clicks at random, 0 (none) to 1, louder and more often the higher it is; as long as the noise.
     pub crackle: f64,
@@ -413,8 +414,9 @@ pub struct Lofi {
 }
 
 impl Default for Lofi {
+    /// Without noise and crackle: what is heard in every rest is only there if it is asked for.
     fn default() -> Self {
-        Self { drive: 0.4, noise: 0.3, crackle: 0.3, dry: 0.0, wet: 1.0 }
+        Self { drive: 0.4, noise: 0.0, crackle: 0.0, dry: 0.0, wet: 1.0 }
     }
 }
 

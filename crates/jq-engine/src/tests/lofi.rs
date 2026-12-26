@@ -33,14 +33,14 @@ fn the_noise_of_a_voice_is_there_as_long_as_what_it_plays() {
     let (mut ctl, mut mix) = setup_hz(0);
     ctl.play(silence(SECOND + 100, &[hiss()])).unwrap();
     let mut heard = left(&mut mix, SECOND);
-    assert!(heard[..20].iter().all(|s| s.abs() < 0.01), "from silence up");
-    assert!(levels(&heard)[2..].iter().all(|level| (0.05..0.2).contains(level)), "silent passages too");
+    assert!(heard[..20].iter().all(|s| s.abs() < 0.001), "from silence up");
+    assert!(levels(&heard)[2..].iter().all(|level| (0.005..0.02).contains(level)), "silent passages too");
     let events: Vec<_> = ctl.poll_events().collect();
     assert!(!events.iter().any(|e| matches!(e, Event::SourceEnded(_))));
     heard.extend(left(&mut mix, SECOND));
     let last = heard.iter().rposition(|&s| s != 0.0).unwrap() - SECOND - 100;
     assert!((900..=961).contains(&last), "{last}");
-    assert!(heard[SECOND + 100 + 940..].iter().all(|s| s.abs() < 0.02), "down to silence");
+    assert!(heard[SECOND + 100 + 940..].iter().all(|s| s.abs() < 0.002), "down to silence");
     assert_eq!(mix.active_voices(), 0);
     let ends = ctl.poll_events().filter(|e| matches!(e, Event::SourceEnded(_) | Event::Finished { .. }));
     assert!(matches!(ends.collect::<Vec<_>>()[..], [Event::SourceEnded(_), Event::Finished { .. }]));
@@ -55,7 +55,7 @@ fn a_paused_or_stopped_voice_makes_no_noise() {
     left(&mut mix, SECOND / 10);
     assert!(left(&mut mix, SECOND).iter().all(|&s| s == 0.0));
     ctl.resume(id).unwrap();
-    assert!(rms(&left(&mut mix, SECOND)) > 0.05);
+    assert!(rms(&left(&mut mix, SECOND)) > 0.005);
     ctl.stop(id).unwrap();
     left(&mut mix, SECOND / 10);
     assert!(left(&mut mix, SECOND).iter().all(|&s| s == 0.0) && mix.active_voices() == 0);
@@ -73,17 +73,17 @@ fn the_noise_of_a_bus_needs_something_on_the_bus() {
     assert!(left(&mut mix, SECOND).iter().all(|&s| s == 0.0), "a silent file is nothing");
     // Two sounds of a tenth of a second with 0.4 s between them, far quieter than the noise.
     for _ in 0..2 {
-        ctl.play(onto_bus(level(SECOND / 10, 1e-4, &[]))).unwrap();
+        ctl.play(onto_bus(level(SECOND / 10, 1e-5, &[]))).unwrap();
         let heard = levels(&left(&mut mix, SECOND / 2));
-        assert!(heard[2..].iter().all(|level| *level > 0.05), "{heard:?}");
+        assert!(heard[2..].iter().all(|level| *level > 0.005), "{heard:?}");
     }
     let heard = left(&mut mix, SECOND);
     let last = heard.iter().rposition(|&s| s != 0.0).unwrap();
     // (0.1 s after the last sound it had 0.4 s of its rest behind it.)
     let end = SECOND / 10 + SECOND / 5;
     assert!((end - 100..end + 10).contains(&last), "{last}, not {end}");
-    assert!(levels(&heard[..SECOND / 10]).iter().all(|level| *level > 0.05));
-    assert!(steepest(&heard[end - 960..]) < 0.06, "without a click");
+    assert!(levels(&heard[..SECOND / 10]).iter().all(|level| *level > 0.005));
+    assert!(steepest(&heard[end - 960..]) < 0.006, "without a click");
     assert_eq!(rms(&left(&mut mix, SECOND)), 0.0);
 }
 
@@ -117,7 +117,7 @@ fn noise_and_echoes_end_whatever_their_order() {
 fn the_noise_does_not_hear_the_length_of_a_callback() {
     let mut p = echo(0.4);
     p.dry = 0.0;
-    let chain = [effect(2, p), effect(1, lofi([0.5, 0.6, 0.6]))];
+    let chain = [effect(2, p), effect(1, lofi([0.5, 1.0, 1.0]))];
     let run = |seed: u32| {
         let (mut ctl, mut mix) = setup_hz(0);
         ctl.set_matrix(pairs(1));
@@ -133,7 +133,7 @@ fn the_noise_does_not_hear_the_length_of_a_callback() {
         heard
     };
     let whole = run(1);
-    assert!(rms(&whole[2000..4000]) > 0.01);
+    assert!(rms(&whole[2000..4000]) > 0.005);
     for seed in 2..8 {
         let differs = whole.iter().zip(run(seed)).position(|(one, other)| (one - other).abs() > 1e-4);
         assert_eq!(differs, None, "{seed}");
