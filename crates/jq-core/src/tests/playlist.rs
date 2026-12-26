@@ -935,3 +935,20 @@ fn a_playlist_items_short_first_part_holds_the_next_ones_start_loaded() {
     }
     assert!(rig.runner.is_armed(id));
 }
+
+#[test]
+fn a_playlist_cut_short_while_its_new_last_item_plays_goes_on_to_the_next_cue() {
+    let edits: [fn(&mut PlaylistCue); 2] = [|p| p.items.truncate(1), |p| p.looping = false];
+    for (looping, edit) in [false, true].into_iter().zip(edits) {
+        for at in [FollowWhen::End, FollowWhen::BeforeEnd { secs: 0.1 }] {
+            let list = playlist("1", &["len300.wav", "len300.wav"], 0.0, looping);
+            let mut rig = Rig::new(vec![with_follow(list, at), sound("2", "len9000.wav")]);
+            rig.act(Action::Go);
+            // The repeating one in its second item.
+            rig.run(if looping { 400 } else { 100 });
+            edit_playlist(&mut rig, "1", edit);
+            rig.run(300);
+            assert_eq!(rig.active(), ["2"], "{looping} {at:?}");
+        }
+    }
+}

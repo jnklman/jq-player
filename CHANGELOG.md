@@ -264,6 +264,8 @@ different in the app, not how the code changed). The Release workflow turns
   end) goes on. Before, it broke off after the first time, as the cue counted as still running.
 - Starting a group anew (second trigger "Restart") no longer crashes the program while a cue outside it is still to
   start a cue that was moved into the group meanwhile.
+- A playlist that loses its last items or its repeat while it plays starts the cue that follows it once it is over.
+  Before, nothing followed.
 
 ## 0.10.0 – 2026-12-22
 

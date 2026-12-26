@@ -17,12 +17,12 @@ impl Runner {
     }
 
     /// After a playlist item: step `step` (after the gap), the next pass's
-    /// first when repeating; past the last item the playlist is done.
+    /// first when repeating; past the last item (an edit made it the last, or the cue no playlist) the playlist is over.
     pub(super) fn next_item(&mut self, id: CueId, step: usize, carry: Carry, now: Instant, go: u64) {
-        let Some(CueKind::Playlist(p)) = self.show.cue(id).map(|c| &c.kind) else { return };
-        if step >= p.items.len() && !p.looping {
-            return;
-        }
+        let p = match self.show.cue(id).map(|c| &c.kind) {
+            Some(CueKind::Playlist(p)) if step < p.items.len() || p.looping => p,
+            _ => return self.playlist_over(id, now, go),
+        };
         if p.gap > 0.0 {
             let at = now + secs(p.gap);
             self.add_timer(now, Timer::new(at, id, TimerKind::Item { step, carry }, id, go));
