@@ -46,11 +46,15 @@ fn a_device_failing_again_is_not_told_again() {
     session.audio_error = None;
     let busy = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
     let port = busy.local_addr().unwrap().port();
-    let failures = |notices: &[Notice]| {
-        notices
-            .iter()
-            .filter(|n| matches!(n, Notice::MidiInFailed { .. } | Notice::OscListenFailed { .. }))
-            .count()
+    let failures = |session: &mut Session, mut notices: Vec<Notice>| {
+        // The MIDI port is opened in the background.
+        let start = Instant::now();
+        while session.midi_error.is_none() && start.elapsed() < Duration::from_secs(10) {
+            session.midi_tick(&mut notices);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let failed = |n: &&Notice| matches!(n, Notice::MidiFailed { .. } | Notice::OscListenFailed { .. });
+        notices.iter().filter(failed).count()
     };
     let mut notices = Vec::new();
     let settings = LocalSettings {
@@ -59,14 +63,14 @@ fn a_device_failing_again_is_not_told_again() {
         ..session.settings.clone()
     };
     session.set_settings(settings, &mut notices).unwrap();
-    assert_eq!(failures(&notices), 2, "{notices:?}");
+    assert_eq!(failures(&mut session, notices), 2);
 
     // Switching modes tries both again, quietly.
     for show_mode in [true, false] {
         let mut notices = Vec::new();
         let settings = LocalSettings { show_mode, ..session.settings.clone() };
         session.set_settings(settings, &mut notices).unwrap();
-        assert_eq!(failures(&notices), 0, "{notices:?}");
+        assert_eq!(failures(&mut session, notices), 0);
         assert!(session.midi_error.is_some() && session.osc_in.error.is_some());
     }
 

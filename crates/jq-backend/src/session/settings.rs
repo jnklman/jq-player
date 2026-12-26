@@ -49,7 +49,7 @@ impl Session {
         if settings.media_watch != self.settings.media_watch {
             self.watcher.set_mode(settings.media_watch);
         }
-        let reconnect = self.midi_error.is_some() || settings.midi_in != self.settings.midi_in;
+        let reconnect = settings.midi_in != self.settings.midi_in;
         let preview_changed = self.preview_error.is_some()
             || self.preview_output.as_ref().is_some_and(|o| o.lost().is_some())
             || (&settings.preview_device, settings.preview_channel)
@@ -73,10 +73,10 @@ impl Session {
             self.runner.set_settings(self.settings.clone());
         }
         if reconnect {
-            self.connect_midi(notices);
+            self.connect_midi();
         }
-        // After reopening, the new runner was connected already.
-        if !reopen && (self.midi_out_error.is_some() || self.settings.midi_out != self.midi_out_setting) {
+        // After reopening, the new runner was connected already. (A port that is not there is connected once it is.)
+        if !reopen && self.settings.midi_out != self.midi_out_setting {
             self.connect_midi_out();
         }
         self.listen_osc(notices);

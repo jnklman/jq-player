@@ -202,7 +202,7 @@ impl Session {
                 lost: self.preview_output.as_ref().and_then(AudioOutput::lost),
             },
             midi: MidiView {
-                port: self.midi.as_ref().map(|midi| midi.name().to_owned()),
+                port: self.midi_name.clone(),
                 error: self.midi_error.clone(),
                 learning: self.learning,
                 out: self.midi_out_name.clone(),

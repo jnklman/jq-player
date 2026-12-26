@@ -294,6 +294,7 @@ pub fn detail_text(detail: &Detail) -> String {
         D::MidiUnavailable { error } => t!("error.midi_unavailable", error = error),
         D::MidiNoInput { name } => t!("error.midi_no_input", name = name),
         D::MidiInputError { name, error } => t!("error.midi_input_error", name = name, error = error),
+        D::MidiPortGone { name } => t!("error.midi_port_gone", name = name),
         D::MidiNoOutput { name } => t!("error.midi_no_output", name = name),
         D::MidiOutputError { name, error } => t!("error.midi_output_error", name = name, error = error),
         D::MidiOutputHangs { name } => t!("error.midi_output_hangs", name = name),

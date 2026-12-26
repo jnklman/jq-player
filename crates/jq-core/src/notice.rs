@@ -39,6 +39,13 @@ pub enum DeviceRole {
     Preview,
 }
 
+/// The MIDI port a notice is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortKind {
+    Input,
+    Output,
+}
+
 /// What a fading cue ignores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FadingIgnores {
@@ -231,11 +238,19 @@ pub enum Notice {
     OscSendUnavailable {
         error: Detail,
     },
-    MidiInFailed {
+    /// The port could not be opened; it is tried again.
+    MidiFailed {
+        port: PortKind,
         error: Detail,
     },
-    MidiOutFailed {
-        error: Detail,
+    /// Its device is gone; it is connected again once it is back.
+    MidiLost {
+        port: PortKind,
+        name: String,
+    },
+    MidiBack {
+        port: PortKind,
+        name: String,
     },
     MscFailed {
         error: Detail,
@@ -391,6 +406,7 @@ impl Notice {
             | EngineFailed { .. }
             | AudioUnavailable { .. }
             | DeviceLost { .. }
+            | MidiLost { .. }
             | InputLost { why: InputProblem::NotFound(_) | InputProblem::Failed(_), .. }
             | NotCopied { .. }
             | SearchAborted
@@ -399,6 +415,7 @@ impl Notice {
             | InternalError
             | RemoteStopped { .. } => Level::Error,
             DeviceBack { .. }
+            | MidiBack { .. }
             | DeviceSwitched { .. }
             | FileBack { .. }
             | InputBack { .. }

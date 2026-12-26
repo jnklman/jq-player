@@ -12,7 +12,6 @@ use jq_core::error::{AppError, Error};
 use jq_core::midi::MidiDecoder;
 use jq_core::{CueName, FileLoader, LocalSettings, MediaWatcher, Notice, PeakCache, Prewarmer, Runner};
 use jq_i18n::Detail;
-use jq_midi::MidiIn;
 use jq_show::paths::{self, FileState, MediaIssue};
 use jq_show::{Cue, CueId, Editor, Show, ShowFile};
 
@@ -22,7 +21,8 @@ use crate::keepalive::KeepAlive;
 pub use crate::keepalive::KeepAliveState;
 use crate::library::Libraries;
 use crate::media_lock::MediaLock;
-use crate::midi_out::{MidiOutput, Opened};
+use crate::midi_out::MidiOutput;
+use crate::midi_port::{MidiInput, PortNews};
 use crate::writer::Writer;
 
 mod board;
@@ -135,7 +135,9 @@ pub(crate) struct Session {
     saving: VecDeque<Saving>,
     /// Last editor revision seen and when, for the quiet time.
     seen: (u64, Instant),
-    midi: Option<MidiIn>,
+    midi: Option<(MidiInput, Receiver<PortNews>)>,
+    /// The port that is open.
+    midi_name: Option<String>,
     midi_error: Option<Detail>,
     /// Where the MIDI callback sends messages, and the writer that a save is
     /// done (the show thread).
@@ -149,8 +151,8 @@ pub(crate) struct Session {
     osc_text_in: OscPort,
     /// The runner sends to it.
     midi_out: Option<MidiOutput>,
-    /// Until the port is open, and the failure told before.
-    midi_out_opening: Option<(Opened, Option<Detail>)>,
+    /// What becomes of its port.
+    midi_out_news: Option<Receiver<PortNews>>,
     /// MIDI cues that failed after they were sent off.
     midi_out_failed: (Sender<Notice>, Receiver<Notice>),
     midi_out_name: Option<String>,
@@ -276,6 +278,7 @@ impl Session {
             lost_seen: (None, None),
             frames_seen: None,
             midi: None,
+            midi_name: None,
             midi_error: None,
             midi_tx,
             midi_decoder: MidiDecoder::default(),
@@ -284,7 +287,7 @@ impl Session {
             osc_in: OscPort::default(),
             osc_text_in: OscPort::default(),
             midi_out: None,
-            midi_out_opening: None,
+            midi_out_news: None,
             midi_out_failed: mpsc::channel(),
             midi_out_name: None,
             midi_out_error: None,
@@ -302,7 +305,7 @@ impl Session {
         };
         session.listen_osc(notices);
         session.connect_midi_out();
-        session.connect_midi(notices);
+        session.connect_midi();
         session.open_preview(notices);
         session.recovery = session.file.load_autosave().unwrap_or_else(|e| {
             // The next autosave or save takes its place.

@@ -3,6 +3,7 @@
 use jq_show::{Effect, EffectKind, EffectType};
 
 use super::*;
+use crate::midi_port::PortNews;
 use crate::session::control::{MAX_WAITING_PACKETS, OscPort};
 
 #[test]
@@ -169,6 +170,31 @@ fn letting_go_releases_what_the_press_started() {
     cue.midi_trigger = None;
     edit(&mut session, EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
     assert!(midi(&mut session, [0x80, 60, 0]).is_empty(), "though the note is no trigger any more");
+
+    // A device that is gone cannot tell that it lets go.
+    let note = jq_core::midi::MidiTrigger::Note { channel: 0, note: 60 };
+    let mut cue = session.editor.show().cue(id).unwrap().clone();
+    cue.midi_trigger = Some(note);
+    edit(&mut session, EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
+    let (news, told) = std::sync::mpsc::channel();
+    session.midi = Some((crate::midi_port::MidiInput::none(), told));
+    let mut tick = |session: &mut Session, next: PortNews| {
+        news.send(next).unwrap();
+        let mut notices = Vec::new();
+        assert!(session.midi_tick(&mut notices));
+        notices
+    };
+    let (port, name) = (jq_core::PortKind::Input, "Pad".to_owned());
+    assert_eq!(tick(&mut session, PortNews::Open(name.clone())), [], "as it should be");
+    assert_eq!(midi(&mut session, [0x90, 60, 100]), [id]);
+    assert_eq!(
+        tick(&mut session, PortNews::Lost(name.clone())),
+        [Notice::MidiLost { port, name: name.clone() }]
+    );
+    assert!(session.runner.running_roots().is_empty() && session.midi_name.is_none());
+    assert!(session.midi_learn(Some(LearnTarget::Action { action: ControlAction::Go })).is_err());
+    assert_eq!(tick(&mut session, PortNews::Open(name.clone())), [Notice::MidiBack { port, name }]);
+    assert!(session.midi_name.is_some() && session.midi_error.is_none());
     let press = |session: &mut Session, down: i32| {
         let messages = osc::decode_text(format!("/board/press/1/1 {down}").as_bytes());
         session.handle_osc(messages, &mut Vec::new(), &mut Vec::new());

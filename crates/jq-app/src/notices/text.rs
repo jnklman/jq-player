@@ -1,6 +1,6 @@
 //! The wording of every [`Notice`] and the key by which a newer notice replaces a shown one.
 
-use jq_core::{DeviceRole, FadingIgnores, Notice};
+use jq_core::{DeviceRole, FadingIgnores, Notice, PortKind};
 use jq_show::EffectRef;
 
 use crate::control::effect_name;
@@ -132,7 +132,11 @@ pub fn notice_text(notice: &Notice) -> String {
             t!("notice.osc_listen_failed", port = port, error = detail_text(error))
         }
         N::OscSendUnavailable { error } => t!("notice.osc_send_unavailable", error = detail_text(error)),
-        N::MidiInFailed { error } | N::MidiOutFailed { error } | N::MscFailed { error } => detail_text(error),
+        N::MidiFailed { error, .. } | N::MscFailed { error } => detail_text(error),
+        N::MidiLost { port: PortKind::Input, name } => t!("notice.midi_in_lost", name = name),
+        N::MidiLost { port: PortKind::Output, name } => t!("notice.midi_out_lost", name = name),
+        N::MidiBack { port: PortKind::Input, name } => t!("notice.midi_in_back", name = name),
+        N::MidiBack { port: PortKind::Output, name } => t!("notice.midi_out_back", name = name),
         N::LearnFailed { error } | N::ImportFailed { error } => error_text(error),
         N::WritesPending => t!("notice.writes_pending"),
         N::SettingsIgnored { error } => t!("notice.settings_ignored", error = detail_text(error)),
@@ -230,8 +234,10 @@ pub fn notice_key(notice: &Notice) -> String {
         N::PreviewFailed { .. } => "preview_failed",
         N::KeepAwakeFailed { .. } => "keep_awake_failed",
         N::OscSendUnavailable { .. } => "osc_send_unavailable",
-        N::MidiInFailed { .. } => "midi_in_failed",
-        N::MidiOutFailed { .. } => "midi_out_failed",
+        // How the port is now.
+        N::MidiFailed { port, .. } | N::MidiLost { port, .. } | N::MidiBack { port, .. } => {
+            return format!("midi:{port:?}");
+        }
         N::SettingsIgnored { .. } => "settings_ignored",
         N::SettingsNotSaved { .. } => "settings_not_saved",
         N::AutosaveFailed { .. } => "autosave_failed",
@@ -278,7 +284,10 @@ mod tests {
         let (device, name) = (DeviceRole::Main, "USB".to_owned());
         let lost = notice_text(&Notice::DeviceLost { device, name, reason: "gone".into() });
         assert!(lost.contains("USB") && lost.contains("gone"), "{lost}");
-        assert_eq!(notice_text(&Notice::MidiInFailed { error: "no port".into() }), "no port");
+        assert_eq!(
+            notice_text(&Notice::MidiFailed { port: PortKind::Input, error: "no port".into() }),
+            "no port"
+        );
     }
 
     #[test]

@@ -303,7 +303,7 @@ cues.
 
 ### Remote control
 
-- **MIDI in:** learnable commands per action and triggers per cue, plus MSC (GO, STOP, RESUME,
+- **MIDI in:** a device that was unplugged is connected again by itself; learnable commands per action and triggers per cue, plus MSC (GO, STOP, RESUME,
   ALL_OFF, RESET; LOAD puts the playhead on a cue, STANDBY+/- moves it by a cue, SEQUENCE+/- by a
   scene). GO takes cues of the main list, the others also those inside groups; an unknown number is reported.
   Handled in the backend, so it works even if the UI hangs.

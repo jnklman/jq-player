@@ -217,6 +217,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- A MIDI device that is unplugged, or goes for another reason, is noticed, told and connected again by itself once it is
+  back, also while cues play. Cues that a held note keeps playing are let go. Before, it stayed dead until another port was
+  chosen in the settings.
 - On Linux, a JACK server that does not answer can no longer hold up the program. Before, it was asked whenever the audio
   devices were listed, and with an audio system or a JACK device chosen in the settings also whenever the output was
   opened, even if the audio system was another one, and waited for without a limit.

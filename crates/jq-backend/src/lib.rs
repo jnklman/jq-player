@@ -15,6 +15,7 @@ pub mod language;
 pub mod library;
 mod media_lock;
 mod midi_out;
+mod midi_port;
 mod new_show;
 mod random;
 pub mod recent;

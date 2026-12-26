@@ -145,6 +145,10 @@ pub enum Detail {
         name: String,
         error: String,
     },
+    /// The device of the port was there and is not any more.
+    MidiPortGone {
+        name: String,
+    },
     /// The port takes nothing (any more).
     MidiOutputHangs {
         name: String,

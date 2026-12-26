@@ -68,11 +68,28 @@ impl MidiOut {
     }
 }
 
+/// Whether one of the ports `names` would be opened for `wanted`.
+pub fn is_there(names: &[String], wanted: &str) -> bool {
+    find_port(names.iter().map(|name| (name.clone(), ())), wanted).is_some()
+}
+
+/// `name` without the address ALSA ports have at their end ("Pad:Pad MIDI 1 28:0"), which is another one each time a
+/// device is plugged in.
+fn without_address(name: &str) -> &str {
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    match name.rsplit_once(' ') {
+        Some((rest, address)) if address.split_once(':').is_some_and(|(a, b)| number(a) && number(b)) => rest,
+        _ => name,
+    }
+}
+
 /// The port named `wanted`, else the first whose name contains it (ignoring
 /// case): one port's name is often part of another's ("Pad", "MIDIIN2 (Pad)").
+/// Else the first that differs only by its address ([`without_address`]).
 fn find_port<P>(ports: impl Iterator<Item = (String, P)>, wanted: &str) -> Option<(String, P)> {
     let needle = wanted.to_lowercase();
     let mut part = None;
+    let mut moved = None;
     for (name, port) in ports {
         let lower = name.to_lowercase();
         if lower == needle {
@@ -80,21 +97,47 @@ fn find_port<P>(ports: impl Iterator<Item = (String, P)>, wanted: &str) -> Optio
         }
         if part.is_none() && lower.contains(&needle) {
             part = Some((name, port));
+        } else if moved.is_none() && without_address(&lower) == without_address(&needle) {
+            moved = Some((name, port));
         }
     }
-    part
+    part.or(moved)
 }
 
 /// Names of all MIDI output ports.
 pub fn output_ports() -> Result<Vec<String>, Detail> {
-    let output = MidiOutput::new(CLIENT_NAME).map_err(unavailable)?;
-    Ok(output.ports().iter().filter_map(|p| output.port_name(p).ok()).collect())
+    OutputPorts::new().map(|ports| ports.names())
 }
 
 /// Names of all MIDI input ports.
 pub fn input_ports() -> Result<Vec<String>, Detail> {
-    let input = MidiInput::new(CLIENT_NAME).map_err(unavailable)?;
-    Ok(input.ports().iter().filter_map(|p| input.port_name(p).ok()).collect())
+    InputPorts::new().map(|ports| ports.names())
+}
+
+/// Lists the input ports there are, each time anew.
+pub struct InputPorts(MidiInput);
+
+impl InputPorts {
+    pub fn new() -> Result<Self, Detail> {
+        MidiInput::new(CLIENT_NAME).map(Self).map_err(unavailable)
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.0.ports().iter().filter_map(|port| self.0.port_name(port).ok()).collect()
+    }
+}
+
+/// Lists the output ports there are, each time anew.
+pub struct OutputPorts(MidiOutput);
+
+impl OutputPorts {
+    pub fn new() -> Result<Self, Detail> {
+        MidiOutput::new(CLIENT_NAME).map(Self).map_err(unavailable)
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.0.ports().iter().filter_map(|port| self.0.port_name(port).ok()).collect()
+    }
 }
 
 #[cfg(test)]
@@ -111,5 +154,16 @@ mod tests {
         assert_eq!(find("Keys 1"), Some(3));
         assert_eq!(find("keys"), Some(2), "the first that contains it");
         assert_eq!(find("Organ"), None);
+    }
+
+    #[test]
+    fn a_port_plugged_in_again_is_found_at_its_new_address() {
+        let names = ["Pad 2:Pad 2 MIDI 1 32:0", "Pad:Pad MIDI 1 36:0"].map(str::to_owned);
+        let find = |wanted: &str| find_port(names.iter().cloned().zip(0..), wanted).map(|(_, port)| port);
+        assert_eq!(find("Pad:Pad MIDI 1 28:0"), Some(1));
+        assert_eq!(find("Pad:Pad MIDI 1 32:0"), Some(1), "whatever has its old address");
+        assert_eq!(find("Pad:Pad MIDI 2 28:0"), None);
+        assert!(is_there(&names, "pad 2") && !is_there(&names, "Organ"));
+        assert_eq!(without_address("Launchpad 10"), "Launchpad 10");
     }
 }

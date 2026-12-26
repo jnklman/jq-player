@@ -1,18 +1,18 @@
 //! The MIDI output of MIDI cues, on a thread of its own: opening, sending to
 //! and closing a port that hangs takes seconds, which must not hold up the
 //! show thread. What goes wrong is reported a moment after the cue, as a
-//! [`Notice`].
+//! [`Notice`]. The port is kept open as the input's is (`midi_port`).
 
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Mutex, PoisonError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::time::{Duration, Instant};
 
 use jq_core::midi::MidiSink;
 use jq_core::{CueName, Notice};
 use jq_i18n::Detail;
-use jq_midi::MidiOut;
+use jq_midi::{MidiOut, OutputPorts};
 
 use crate::backend::Reply;
+use crate::midi_port::{Kept, LOOK, PortNews, Ports, Turns, wait};
 
 /// MIDI cues waiting for the port at most; more fail at once. A working port
 /// never comes near it.
@@ -20,9 +20,6 @@ const QUEUED: usize = 1024;
 /// A cue that waited longer for a hanging port is not sent any more: a
 /// light cue that late does more harm than none.
 const TOO_LATE: Duration = Duration::from_secs(5);
-/// How long a port waits for the one before to be closed (it may be the same
-/// one, which most drivers open only once); a hanging one is left to itself.
-const CLOSE_WAIT: Duration = Duration::from_secs(1);
 
 enum Item {
     Cue {
@@ -42,61 +39,35 @@ pub struct MidiOutput {
     name: String,
 }
 
-/// Whether the port could be opened: its name.
-pub type Opened = Receiver<Result<String, Detail>>;
-
 impl MidiOutput {
-    /// Opens the output port `wanted` on its thread; failed cues are told to
-    /// `notices`. Cues sent meanwhile wait for it.
-    pub fn connect(wanted: &str, notices: Sender<Notice>) -> (Self, Opened) {
-        /// Disconnected once the port opened last is closed.
-        static CLOSED: Mutex<Option<Receiver<()>>> = Mutex::new(None);
+    /// Keeps the output port `wanted` open on its thread; failed cues are told to
+    /// `notices`. Cues sent before it is open wait for it.
+    pub fn connect(wanted: &str, notices: Sender<Notice>) -> (Self, Receiver<PortNews>) {
+        static TURNS: Turns = Turns::new();
         let name = wanted.to_owned();
-        let open = move || {
-            let mut out = MidiOut::connect(&name)?;
-            let name = out.name().to_owned();
-            Ok((name, move |message: &[u8]| out.send(message)))
-        };
-        let mut last = CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
-        let (output, opened, closed) = Self::start(wanted, open, last.take(), notices);
-        *last = Some(closed);
-        (output, opened)
+        Self::start(wanted, move || Outputs { wanted: name, list: None }, TURNS.next(), notices)
     }
 
-    /// `open` gives the port's name and what sends a message to it; `before`
-    /// and the last receiver returned: see `CLOSED` in [`MidiOutput::connect`].
-    fn start<P: FnMut(&[u8]) -> Result<(), Detail>>(
+    fn start<P: Ports<Port: SendMessage>>(
         wanted: &str,
-        open: impl FnOnce() -> Result<(String, P), Detail> + Send + 'static,
-        before: Option<Receiver<()>>,
+        ports: impl FnOnce() -> P + Send + 'static,
+        (before, closing): (Option<Receiver<()>>, Sender<()>),
         notices: Sender<Notice>,
-    ) -> (Self, Opened, Receiver<()>) {
+    ) -> (Self, Receiver<PortNews>) {
         let (queue, items) = mpsc::sync_channel(QUEUED);
-        let (opening, opened) = mpsc::channel();
-        let (closing, closed) = mpsc::channel();
-        let (name, failed) = (wanted.to_owned(), opening.clone());
+        let (news, told) = mpsc::channel();
+        let (name, failed) = (wanted.to_owned(), news.clone());
         let spawned = std::thread::Builder::new().name("jq-midi-out".into()).spawn(move || {
             // Dropped last, after the port.
-            let _closing: Sender<()> = closing;
-            if let Some(before) = before {
-                let _ = before.recv_timeout(CLOSE_WAIT);
-            }
-            let port = match open() {
-                Ok((name, port)) => {
-                    let _ = opening.send(Ok(name));
-                    Ok(port)
-                }
-                Err(e) => {
-                    let _ = opening.send(Err(e.clone()));
-                    Err(e)
-                }
-            };
+            let _closing = closing;
+            wait(before);
+            let port = Kept::open(ports(), &name, news);
             run(&name, port, &items, &notices);
         });
         if let Err(e) = spawned {
-            let _ = failed.send(Err(Detail::MidiUnavailable { error: e.to_string() }));
+            let _ = failed.send(PortNews::Failed(Detail::MidiUnavailable { error: e.to_string() }));
         }
-        (Self { queue, name: wanted.to_owned() }, opened, closed)
+        (Self { queue, name: wanted.to_owned() }, told)
     }
 
     /// Answers `done` once everything given so far is sent; at once (by
@@ -114,24 +85,65 @@ impl MidiSink for MidiOutput {
     }
 }
 
-/// Sends what comes to the port `name` in order, until every sender is gone; a
-/// port that could not be opened fails every cue.
-fn run<P: FnMut(&[u8]) -> Result<(), Detail>>(
+/// What a cue's messages go through.
+trait SendMessage {
+    fn send(&mut self, message: &[u8]) -> Result<(), Detail>;
+}
+
+impl SendMessage for MidiOut {
+    fn send(&mut self, message: &[u8]) -> Result<(), Detail> {
+        MidiOut::send(self, message)
+    }
+}
+
+struct Outputs {
+    wanted: String,
+    list: Option<OutputPorts>,
+}
+
+impl Ports for Outputs {
+    type Port = MidiOut;
+
+    fn open(&mut self) -> Result<(String, MidiOut), Detail> {
+        let port = MidiOut::connect(&self.wanted)?;
+        Ok((port.name().to_owned(), port))
+    }
+
+    fn names(&mut self) -> Result<Vec<String>, Detail> {
+        let list = match self.list.take() {
+            Some(list) => list,
+            None => OutputPorts::new()?,
+        };
+        Ok(self.list.insert(list).names())
+    }
+}
+
+/// Sends what comes to the port `name` in order, until every sender is gone; while
+/// it is not open every cue fails.
+fn run<P: Ports<Port: SendMessage>>(
     name: &str,
-    mut port: Result<P, Detail>,
+    mut port: Kept<P>,
     items: &Receiver<Item>,
     notices: &Sender<Notice>,
 ) {
-    for item in items {
+    loop {
+        let item = match items.recv_timeout(LOOK) {
+            Ok(item) => item,
+            Err(RecvTimeoutError::Timeout) => {
+                port.look(Instant::now());
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         match item {
             Item::Cue { cue, messages, at } => {
-                let sent = match &mut port {
-                    Err(e) => Err(e.clone()),
+                let sent = match port.port() {
+                    Err(e) => Err(e),
                     Ok(_) if at.elapsed() > TOO_LATE => {
                         Err(Detail::MidiOutputHangs { name: name.to_owned() })
                     }
                     // The rest of a cue's messages does not follow a failed one.
-                    Ok(send) => messages.iter().try_for_each(|message| send(message)),
+                    Ok(port) => messages.iter().try_for_each(|message| port.send(message)),
                 };
                 if let Err(error) = sent {
                     let _ = notices.send(Notice::CueFailed { cue, item: None, error });
@@ -141,12 +153,14 @@ fn run<P: FnMut(&[u8]) -> Result<(), Detail>>(
                 let _ = done.send(Ok(()));
             }
         }
+        // (Also where cues come without a pause.)
+        port.look(Instant::now());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use super::*;
 
@@ -154,6 +168,40 @@ mod tests {
 
     fn cue(number: &str) -> CueName {
         CueName { number: number.into(), title: String::new() }
+    }
+
+    impl<F: FnMut(&[u8]) -> Result<(), Detail>> SendMessage for F {
+        fn send(&mut self, message: &[u8]) -> Result<(), Detail> {
+            self(message)
+        }
+    }
+
+    /// The port "Desk 1", opened once.
+    struct Once<F>(Option<F>);
+
+    impl<P, F: FnOnce() -> Result<P, Detail>> Ports for Once<F> {
+        type Port = P;
+
+        fn open(&mut self) -> Result<(String, P), Detail> {
+            let open = self.0.take().expect("opened once");
+            Ok(("Desk 1".into(), open()?))
+        }
+
+        fn names(&mut self) -> Result<Vec<String>, Detail> {
+            Ok(vec!["Desk 1".into()])
+        }
+    }
+
+    type Told = Receiver<PortNews>;
+
+    fn start_port<P: SendMessage + 'static>(
+        open: impl FnOnce() -> Result<P, Detail> + Send + 'static,
+        before: Option<Receiver<()>>,
+        notices: Sender<Notice>,
+    ) -> (MidiOutput, Told, Receiver<()>) {
+        let (closing, closed) = mpsc::channel();
+        let (out, told) = MidiOutput::start("Desk", move || Once(Some(open)), (before, closing), notices);
+        (out, told, closed)
     }
 
     /// A port that notes the first byte of every message, each only after
@@ -170,12 +218,11 @@ mod tests {
         }
     }
 
-    fn start(log: &Log) -> (MidiOutput, Opened, Receiver<()>, Receiver<Notice>, Sender<()>) {
+    fn start(log: &Log) -> (MidiOutput, Told, Receiver<()>, Receiver<Notice>, Sender<()>) {
         let (gate, passes) = mpsc::channel();
         let (notices, told) = mpsc::channel();
         let port = port(log, passes);
-        let (out, opened, closed) =
-            MidiOutput::start("Desk", move || Ok(("Desk 1".into(), port)), None, notices);
+        let (out, opened, closed) = start_port(move || Ok(port), None, notices);
         (out, opened, closed, told, gate)
     }
 
@@ -190,8 +237,7 @@ mod tests {
             let _ = passes.recv();
             Ok(())
         };
-        let (mut out, _opened, _closed) =
-            MidiOutput::start("Desk", move || Ok(("Desk 1".into(), port)), None, notices);
+        let (mut out, _opened, _closed) = start_port(move || Ok(port), None, notices);
         out.send(&cue("1"), vec![vec![1]]).unwrap();
         // The port's thread holds that cue: the queue is empty and stays so
         // (otherwise it could make room between the refusal and the flush).
@@ -211,7 +257,7 @@ mod tests {
     fn messages_keep_their_order_and_go_out_before_the_port_closes() {
         let log = Log::default();
         let (mut out, opened, closed, told, gate) = start(&log);
-        assert_eq!(opened.recv().unwrap(), Ok("Desk 1".into()));
+        assert_eq!(opened.recv().unwrap(), PortNews::Open("Desk 1".into()));
         for i in 0..50 {
             out.send(&cue("1"), vec![vec![2 * i], vec![2 * i + 1]]).unwrap();
         }
@@ -268,20 +314,20 @@ mod tests {
         let open = move || {
             let before = seen.lock().unwrap().clone();
             assert_eq!(before, [1], "still open");
-            Err::<(String, fn(&[u8]) -> Result<(), Detail>), _>("busy".into())
+            Err::<fn(&[u8]) -> Result<(), Detail>, _>("busy".into())
         };
-        let (_next, opened, _) = MidiOutput::start("Desk", open, Some(closed), notices);
+        let (_next, opened, _) = start_port(open, Some(closed), notices);
         drop(gate);
-        assert_eq!(opened.recv().unwrap(), Err("busy".into()));
+        assert_eq!(opened.recv().unwrap(), PortNews::Failed("busy".into()));
     }
 
     #[test]
     fn cues_fail_with_the_reason_the_port_did_not_open() {
         let (notices, told) = mpsc::channel();
-        let open = || Err::<(String, fn(&[u8]) -> Result<(), Detail>), _>("busy".into());
-        let (mut out, opened, _closed) = MidiOutput::start("Desk", open, None, notices);
+        let open = || Err::<fn(&[u8]) -> Result<(), Detail>, _>("busy".into());
+        let (mut out, opened, _closed) = start_port(open, None, notices);
         out.send(&cue("1"), vec![vec![1]]).unwrap();
-        assert_eq!(opened.recv().unwrap(), Err("busy".into()));
+        assert_eq!(opened.recv().unwrap(), PortNews::Failed("busy".into()));
         assert_eq!(
             told.recv().unwrap(),
             Notice::CueFailed { cue: cue("1"), item: None, error: "busy".into() }

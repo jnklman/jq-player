@@ -1,15 +1,15 @@
 //! OSC and MIDI, in and out: the ports, what comes in on them, and learning a control.
 
 use std::sync::Arc;
-use std::sync::mpsc::{Sender, TryRecvError};
+use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use jq_core::error::{AppError, Error};
 use jq_core::keys::ControlAction;
+use jq_core::midi::MidiDecoder;
 use jq_core::osc::{self, FlagTo, OscListener, SenderRange, UdpOut};
-use jq_core::{Control, EffectTo, Notice, Runner, midi};
+use jq_core::{Control, EffectTo, Notice, PortKind, Runner, midi};
 use jq_i18n::Detail;
-use jq_midi::MidiIn;
 use jq_show::{ButtonAction, ButtonContent, ButtonId, ButtonLink, CueId, PageId};
 
 use super::board::BoardOp;
@@ -18,6 +18,7 @@ use super::view::OscPortView;
 use super::{Session, is_new};
 use crate::backend::{Reply, Request};
 use crate::midi_out::MidiOutput;
+use crate::midi_port::{MidiInput, PortNews};
 
 /// What the next MIDI control is learned for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,34 @@ pub(super) enum Held {
     Midi(midi::MidiTrigger),
     /// A soundboard button, as its address names it ([`osc::Incoming::Press`]).
     Osc(String),
+}
+
+/// Notes and tells what became of a MIDI port: the name of the open one, or why there is none.
+fn take_news(
+    news: PortNews,
+    port: PortKind,
+    open: &mut Option<String>,
+    error: &mut Option<Detail>,
+    notices: &mut Vec<Notice>,
+) {
+    match news {
+        PortNews::Open(name) => {
+            if error.take().is_some() {
+                notices.push(Notice::MidiBack { port, name: name.clone() });
+            }
+            *open = Some(name);
+        }
+        PortNews::Lost(name) => {
+            *open = None;
+            *error = Some(Detail::MidiPortGone { name: name.clone() });
+            notices.push(Notice::MidiLost { port, name });
+        }
+        PortNews::Failed(e) => {
+            *open = None;
+            *error = Some(e.clone());
+            notices.push(Notice::MidiFailed { port, error: e });
+        }
+    }
 }
 
 impl Session {
@@ -73,49 +102,50 @@ impl Session {
         }
     }
 
-    /// Opens the MIDI output for MIDI cues (closing the old one first) and
-    /// hands it to the runner. Both happen in the background; whether it
-    /// worked comes in with [`Self::midi_out_tick`].
+    /// Opens the MIDI output for MIDI cues (closing the one before first, if it
+    /// is another) and hands it to the runner. It opens in the background, and
+    /// again when its device was gone; how it is comes in with [`Self::midi_tick`].
     pub(super) fn connect_midi_out(&mut self) {
-        self.runner.set_midi_out(None);
-        (self.midi_out, self.midi_out_name) = (None, None);
-        let opening = self.midi_out_opening.take().and_then(|(_, previous)| previous);
-        let previous = self.midi_out_error.take().or(opening);
-        self.midi_out_setting = self.settings.midi_out.clone();
-        let Some(port) = self.settings.midi_out.clone() else { return };
-        let (out, opened) = MidiOutput::connect(&port, self.midi_out_failed.0.clone());
-        self.runner.set_midi_out(Some(Box::new(out.clone())));
-        self.midi_out = Some(out);
-        self.midi_out_opening = Some((opened, previous));
-    }
-
-    /// Reports MIDI cues that could not be sent, and takes whether the MIDI
-    /// output could be opened. Returns true if the show view changed.
-    pub fn midi_out_tick(&mut self, notices: &mut Vec<Notice>) -> bool {
-        notices.extend(self.midi_out_failed.1.try_iter());
-        let Some((opened, previous)) = &self.midi_out_opening else { return false };
-        let result = match opened.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return false,
-            // Its thread panicked.
-            Err(TryRecvError::Disconnected) => {
-                let name = self.midi_out_setting.clone().unwrap_or_default();
-                Err(Detail::MidiOutputHangs { name })
-            }
-        };
-        match result {
-            Ok(name) => self.midi_out_name = Some(name),
-            Err(e) => {
-                if is_new(previous.as_ref(), &e) {
-                    notices.push(Notice::MidiOutFailed { error: e.clone() });
-                }
-                self.midi_out_error = Some(e);
-                self.midi_out = None;
-                self.runner.set_midi_out(None);
+        if self.midi_out.is_none() || self.midi_out_setting != self.settings.midi_out {
+            (self.midi_out, self.midi_out_news) = (None, None);
+            (self.midi_out_name, self.midi_out_error) = (None, None);
+            // The runner's too, or the old port would stay open.
+            self.runner.set_midi_out(None);
+            self.midi_out_setting = self.settings.midi_out.clone();
+            if let Some(port) = &self.settings.midi_out {
+                let (out, news) = MidiOutput::connect(port, self.midi_out_failed.0.clone());
+                (self.midi_out, self.midi_out_news) = (Some(out), Some(news));
             }
         }
-        self.midi_out_opening = None;
-        true
+        self.runner.set_midi_out(self.midi_out.clone().map(|out| Box::new(out) as _));
+    }
+
+    /// Takes what became of the MIDI ports, and reports it and MIDI cues that
+    /// could not be sent. Returns true if the show view changed.
+    pub fn midi_tick(&mut self, notices: &mut Vec<Notice>) -> bool {
+        notices.extend(self.midi_out_failed.1.try_iter());
+        let input: Vec<PortNews> = self.midi.iter().flat_map(|(_, news)| news.try_iter()).collect();
+        let output: Vec<PortNews> = self.midi_out_news.iter().flat_map(|news| news.try_iter()).collect();
+        let changed = !input.is_empty() || !output.is_empty();
+        for news in input {
+            if matches!(news, PortNews::Lost(_)) {
+                self.let_go_of_midi();
+            }
+            take_news(news, PortKind::Input, &mut self.midi_name, &mut self.midi_error, notices);
+        }
+        for news in output {
+            let (name, error) = (&mut self.midi_out_name, &mut self.midi_out_error);
+            take_news(news, PortKind::Output, name, error, notices);
+        }
+        changed
+    }
+
+    /// The controls held on a MIDI device that is gone will never tell that they are let go.
+    fn let_go_of_midi(&mut self) {
+        let held: Vec<Held> =
+            self.held.keys().filter(|held| matches!(held, Held::Midi(_))).cloned().collect();
+        held.iter().for_each(|held| self.let_go(held));
+        self.midi_decoder = MidiDecoder::default();
     }
 
     /// Answers `done` once the MIDI cues fired so far are sent; at once
@@ -283,23 +313,15 @@ impl Session {
         Ok(changed)
     }
 
-    /// Opens the configured MIDI input (closing the old one first).
-    pub(super) fn connect_midi(&mut self, notices: &mut Vec<Notice>) {
-        self.midi = None;
-        let previous = self.midi_error.take();
-        let Some(port) = self.settings.midi_in.clone() else { return };
+    /// Opens the configured MIDI input, as [`Self::connect_midi_out`] does the output.
+    pub(super) fn connect_midi(&mut self) {
+        self.let_go_of_midi();
+        (self.midi, self.midi_name, self.midi_error) = (None, None, None);
+        let Some(port) = &self.settings.midi_in else { return };
         let tx = self.midi_tx.clone();
-        match MidiIn::connect(&port, move |message| {
+        self.midi = Some(MidiInput::connect(port, move |message| {
             let _ = tx.send(Request::Midi(message.to_vec()));
-        }) {
-            Ok(input) => self.midi = Some(input),
-            Err(e) => {
-                if is_new(previous.as_ref(), &e) {
-                    notices.push(Notice::MidiInFailed { error: e.clone() });
-                }
-                self.midi_error = Some(e);
-            }
-        }
+        }));
     }
 
     /// Runs what a MIDI message does (MSC, a global binding, cue triggers),
@@ -385,7 +407,8 @@ impl Session {
     /// Waits for the next MIDI control to bind it to a global action or a
     /// cue; `None` cancels.
     pub fn midi_learn(&mut self, target: Option<LearnTarget>) -> Result<(), Error> {
-        if target.is_some() && self.midi.is_none() {
+        // (One that is still being opened will do.)
+        if target.is_some() && (self.midi.is_none() || self.midi_error.is_some()) {
             return Err(AppError::NoMidiInput.into());
         }
         match target {

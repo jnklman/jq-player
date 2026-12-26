@@ -400,7 +400,7 @@ fn run<S: EventSink>(
                 if media.due(now) {
                     view_changed |= s.media_tick(&mut notices);
                     view_changed |= s.audio_tick(&mut notices);
-                    view_changed |= s.midi_out_tick(&mut notices);
+                    view_changed |= s.midi_tick(&mut notices);
                 }
                 notices.extend(s.runner.take_notices());
                 state_pending = !operated && now.duration_since(last_state) < STATE_INTERVAL;
