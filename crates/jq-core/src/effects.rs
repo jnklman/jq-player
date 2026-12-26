@@ -162,6 +162,11 @@ fn settings(kind: &EffectKind) -> EffectSettings {
                 gain_db: compressor.gain_db as f32,
             },
         ),
+        EffectKind::Lofi(lofi) => (
+            lofi.dry,
+            lofi.wet,
+            Played::Lofi { drive: lofi.drive as f32, noise: lofi.noise as f32, crackle: lofi.crackle as f32 },
+        ),
         EffectKind::Limiter(limiter) => {
             let (ceiling_db, release) = (limiter.ceiling_db as f32, limiter.release as f32);
             return Played::Limiter { ceiling_db, release }.into();
@@ -176,7 +181,7 @@ mod tests {
     use std::sync::Arc;
 
     use jq_engine::{AudioBuffer, EngineConfig, VoiceParams, engine};
-    use jq_show::{Compressor, Delay, EqBand, Equalizer, Limiter, Reverb, Slope};
+    use jq_show::{Compressor, Delay, EqBand, Equalizer, Limiter, Lofi, Reverb, Slope};
 
     use super::*;
 
@@ -283,6 +288,40 @@ mod tests {
         for input in [-30.0, -9.5, -9.0, -3.0, 0.0] {
             let (drawn, played) = (limiter.output_db(input), settled_db(EffectKind::Limiter(limiter), input));
             assert!((drawn - played).abs() < 0.02, "{limiter:?} at {input}: {drawn} and {played}");
+        }
+    }
+
+    /// Sample by sample, without noise and crackle.
+    #[test]
+    fn the_curve_of_a_drive_is_what_the_engine_does() {
+        let sine: Vec<_> =
+            (0..FRAMES).map(|i| (TAU * 750.0 * i as f64 / f64::from(RATE)).sin() * 0.9).collect();
+        for (drive, dry, wet) in
+            [(0.0, 0.0, 1.0), (0.05, 0.0, 1.0), (0.4, 0.0, 1.0), (0.7, 0.3, 0.6), (1.0, 0.0, 1.0)]
+        {
+            let lofi = Lofi { drive, dry, wet, noise: 0.0, crackle: 0.0 };
+            let samples = sine.iter().flat_map(|&sample| [sample as f32; 2]).collect();
+            let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));
+            let (mut controller, mut mixer) = engine(EngineConfig::new(RATE, 2));
+            let effects = params(&[Effect::new(EffectKind::Lofi(lofi))]);
+            controller.play(VoiceParams { effects, trim: 0.5, ..VoiceParams::new(buffer) }).unwrap();
+            let mut out = vec![0.0; FRAMES * 2];
+            out.chunks_mut(512).for_each(|part| mixer.process(part));
+            let last = FRAMES / 2..FRAMES;
+            let played: Vec<_> =
+                out.as_chunks::<2>().0[last.clone()].iter().map(|[left, _]| f64::from(*left) * 2.0).collect();
+            let drawn: Vec<_> = sine[last].iter().map(|&input| lofi.output(input)).collect();
+            let middle = |all: &[f64]| all.iter().sum::<f64>() / all.len() as f64;
+            assert!(middle(&played).abs() < 1e-3, "{lofi:?}: {}", middle(&played));
+            let shifted = middle(&drawn);
+            for (played, drawn) in played[1..].iter().zip(drawn.windows(2)) {
+                // (It goes by the way from sample to sample, and what takes the DC away turns the rest a little.)
+                let (from, to) = (drawn[0].min(drawn[1]) - shifted, drawn[0].max(drawn[1]) - shifted);
+                assert!(
+                    (from - 0.015..to + 0.015).contains(played),
+                    "{lofi:?}: {from} to {to}, not {played}"
+                );
+            }
         }
     }
 

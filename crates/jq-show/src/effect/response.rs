@@ -1,13 +1,13 @@
 //! What effects make of a signal, reckoned from their settings alone, to draw it from: how an equalizer changes the
-//! level of each frequency, how loud a level comes out of a compressor or limiter, when echoes come and how loud, and
-//! how a room fades. All of it is what the engine does (tested against it in `jq-core`).
+//! level of each frequency, how loud a level comes out of a compressor or limiter, how an overdriven device bends a
+//! signal, when echoes come and how loud, and how a room fades. All of it is what the engine does (tested against it in `jq-core`).
 //!
 //! The formulas are written a second time on purpose, beside those of the engine (`filter.rs`, `fx/`): neither crate knows
 //! the other, and as `jq-core` holds the two against each other, a mistake in either is found.
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
-use super::{BandShape, Compressor, Delay, EffectValue, EqBand, Equalizer, Limiter, Reverb};
+use super::{BandShape, Compressor, Delay, EffectValue, EqBand, Equalizer, Limiter, Lofi, Reverb};
 use crate::model::SILENCE_DB;
 
 /// What becomes of a frequency: how loud it is and how it is shifted, as a complex number.
@@ -118,6 +118,28 @@ impl Limiter {
     /// How loud a level of `input_db` comes out (dBFS).
     pub fn output_db(&self, input_db: f64) -> f64 {
         input_db.min(self.ceiling_db)
+    }
+}
+
+impl Lofi {
+    /// This level comes out as loud as it goes in, whatever the drive.
+    const PIVOT: f64 = 0.2;
+    /// How far the curve leans to one side.
+    const LEAN: f64 = 0.4;
+
+    /// What becomes of a sample (1 = full scale), with the signal itself beside it but without noise and crackle. (What
+    /// the curve shifts the middle of a signal by is taken away again.)
+    pub fn output(&self, input: f64) -> f64 {
+        let steep = (self.drive * 5.0).exp2() - 1.0;
+        let bent = if steep > 0.0 {
+            let soft = |x: f64| x / x.hypot(1.0);
+            let along = |x: f64| soft(x * steep + Self::LEAN);
+            let way = along(Self::PIVOT) - along(-Self::PIVOT);
+            2.0 * Self::PIVOT * (along(input) - along(0.0)) / way
+        } else {
+            input
+        };
+        self.dry * input + self.wet * bent
     }
 }
 

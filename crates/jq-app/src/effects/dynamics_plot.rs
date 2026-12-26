@@ -46,7 +46,7 @@ fn along(db: f64) -> f32 {
     share_of(db as f32)
 }
 
-fn level_at(along: f32) -> f64 {
+pub(super) fn level_at(along: f32) -> f64 {
     f64::from(FLOOR_DB + along * (TOP_DB - FLOOR_DB))
 }
 

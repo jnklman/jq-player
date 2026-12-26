@@ -287,6 +287,19 @@ fn a_compressor_shows_its_levels_and_what_it_did() {
     assert!((HISTORY..HISTORY + 10).contains(&looks), "paused, it scrolls out: {looks}");
 }
 
+/// Its noise is a level that comes out although nothing goes in.
+#[test]
+fn a_lofi_shows_its_levels() {
+    let lofi = EffectKind::Lofi { drive: 0.5, noise: 1.0, crackle: 0.0 }.into();
+    let mut samples = sine(48_000, 1000.0);
+    samples[48_000 * 4..].fill(0.0);
+    let mut rig = Rig::new(48_000, samples, lofi, EffectType::Lofi);
+    let shown = dynamics(rig.run(30));
+    assert!((shown.input[0] - 1.0).abs() < 0.01 && shown.output[0] > 0.2, "{:?}", shown.output);
+    let shown = dynamics(rig.run(60));
+    assert!(shown.input == [0.0; 2] && shown.output[0] > 0.1, "{:?}", shown.output);
+}
+
 #[test]
 fn an_echo_shows_how_loud_it_comes_out() {
     let delay = EffectKind::Delay { time: 0.5, feedback: 0.0, high_cut: 20_000.0, ping_pong: true }.into();

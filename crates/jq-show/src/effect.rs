@@ -81,11 +81,13 @@ pub enum EffectType {
     Reverb,
     Compressor,
     Limiter,
+    Lofi,
 }
 
 impl EffectType {
     /// All of them, in the order they are offered.
-    pub const ALL: [Self; 5] = [Self::Eq, Self::Delay, Self::Reverb, Self::Compressor, Self::Limiter];
+    pub const ALL: [Self; 6] =
+        [Self::Eq, Self::Delay, Self::Reverb, Self::Compressor, Self::Limiter, Self::Lofi];
 
     /// As it is called in the file, in commands and in the keys of texts.
     pub fn name(self) -> &'static str {
@@ -95,6 +97,7 @@ impl EffectType {
             Self::Reverb => "reverb",
             Self::Compressor => "compressor",
             Self::Limiter => "limiter",
+            Self::Lofi => "lofi",
         }
     }
 }
@@ -109,6 +112,7 @@ pub enum EffectKind {
     Reverb(Reverb),
     Compressor(Compressor),
     Limiter(Limiter),
+    Lofi(Lofi),
 }
 
 /// Up to [`MAX_BANDS`] filters in a row.
@@ -368,6 +372,29 @@ impl Default for Limiter {
     }
 }
 
+/// The sound of an old or cheap device, such as a telephone or a radio: distorted and noisy. An equalizer behind it
+/// narrows it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lofi {
+    /// How far it is overdriven, 0 (not at all) to 1; speech and music stay about as loud.
+    pub drive: f64,
+    /// Steady noise, 0 (none) to 1 (−20 dBFS), as long as there is something to hear on a bus, or as the cue plays.
+    pub noise: f64,
+    /// Clicks at random, 0 (none) to 1, louder and more often the higher it is; as long as the noise.
+    pub crackle: f64,
+    /// Level of the signal itself beside the effect, 0 to 1.
+    pub dry: f64,
+    /// Level of the effect with its noise and crackle, 0 to 1.
+    pub wet: f64,
+}
+
+impl Default for Lofi {
+    fn default() -> Self {
+        Self { drive: 0.4, noise: 0.3, crackle: 0.3, dry: 0.0, wet: 1.0 }
+    }
+}
+
 /// One of the numbers an effect is set to, which can be faded; what is chosen (a band's shape and slope, ping-pong) is none.
 /// Bands are counted from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -402,6 +429,9 @@ pub enum EffectValue {
     Gain,
     #[serde(rename = "ceiling_db")]
     Ceiling,
+    Drive,
+    Noise,
+    Crackle,
     Dry,
     Wet,
 }
@@ -428,7 +458,7 @@ impl EffectValue {
             Self::Release => 0.01..=2.0,
             Self::Gain => 0.0..=24.0,
             Self::Ceiling => -24.0..=0.0,
-            Self::Dry | Self::Wet => 0.0..=1.0,
+            Self::Drive | Self::Noise | Self::Crackle | Self::Dry | Self::Wet => 0.0..=1.0,
         }
     }
 
@@ -480,6 +510,7 @@ impl EffectValue {
                 )
             }
             EffectType::Limiter => matches!(self, Self::Ceiling | Self::Release),
+            EffectType::Lofi => matches!(self, Self::Drive | Self::Noise | Self::Crackle),
         }
     }
 }
@@ -496,6 +527,7 @@ impl EffectKind {
             EffectType::Reverb => Self::Reverb(Reverb::default()),
             EffectType::Compressor => Self::Compressor(Compressor::default()),
             EffectType::Limiter => Self::Limiter(Limiter::default()),
+            EffectType::Lofi => Self::Lofi(Lofi::default()),
         }
     }
 
@@ -506,6 +538,7 @@ impl EffectKind {
             Self::Reverb(_) => EffectType::Reverb,
             Self::Compressor(_) => EffectType::Compressor,
             Self::Limiter(_) => EffectType::Limiter,
+            Self::Lofi(_) => EffectType::Lofi,
         }
     }
 
@@ -563,6 +596,15 @@ impl EffectKind {
                 ],
                 &mut compressor.dry,
                 &mut compressor.wet,
+            ),
+            Self::Lofi(lofi) => (
+                vec![
+                    (V::Drive, &mut lofi.drive),
+                    (V::Noise, &mut lofi.noise),
+                    (V::Crackle, &mut lofi.crackle),
+                ],
+                &mut lofi.dry,
+                &mut lofi.wet,
             ),
             Self::Limiter(limiter) => {
                 return vec![(V::Ceiling, &mut limiter.ceiling_db), (V::Release, &mut limiter.release)];

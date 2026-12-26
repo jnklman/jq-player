@@ -1,6 +1,6 @@
 //! Ready-made chains, offered where an effect is added. What they add are ordinary effects.
 
-use super::{BandShape, Compressor, Delay, Effect, EffectKind, EqBand, Equalizer, Reverb};
+use super::{BandShape, Compressor, Delay, Effect, EffectKind, EqBand, Equalizer, Lofi, Reverb};
 
 /// A ready-made chain.
 #[derive(Clone, Copy, Debug)]
@@ -43,8 +43,14 @@ fn eq(bands: &[(BandShape, f64, f64, f64)]) -> EffectKind {
     EffectKind::Eq(Equalizer { bands: bands.iter().map(band).collect(), ..Equalizer::default() })
 }
 
+/// The device is overdriven and noisy before the band is narrowed, as in the carbon microphone and the small speaker.
+fn device([drive, noise, crackle]: [f64; 3]) -> EffectKind {
+    EffectKind::Lofi(Lofi { drive, noise, crackle, ..Lofi::default() })
+}
+
 fn telephone() -> Vec<EffectKind> {
     vec![
+        device([0.6, 0.2, 0.0]),
         eq(&[
             (BandShape::LowCut, 400.0, 0.0, 0.9),
             (BandShape::Bell, 1600.0, 7.0, 1.0),
@@ -61,6 +67,7 @@ fn telephone() -> Vec<EffectKind> {
 
 fn old_radio() -> Vec<EffectKind> {
     vec![
+        device([0.45, 0.35, 0.4]),
         eq(&[
             (BandShape::LowCut, 250.0, 0.0, 0.7),
             (BandShape::Bell, 900.0, 6.0, 1.2),

@@ -231,13 +231,16 @@
   nothing is blended in, which `tests/effect_gaps.rs` holds for all orders. The reverb (`fx/reverb.rs`) is reflections of its own and 16
   lines; `fx/tests/room.rs` measures what makes it a room (begin, density, decay by octave, ring, flutter, sides,
   level; `--nocapture` prints it), and `cargo run --release -p jq-engine --example rooms <folder>` renders sounds
-  through the ready-made ones to listen to: do both after changes to it. The engine is optimised in development builds
-  too, or one reverb would be over the budget there. `reverb_cost` measures a reverb on this
-  machine; `cargo run --release -p jq-engine --example callback_cost [frames] [rate]` a callback with many chains and
-  all changes at once: run it after changes to what a callback does. Single values, and the share of on/off
-  (`EffectPart`), move over a time of their own, as sends do: `fade_effects` (the whole list with what moves how),
-  `hold_effect`, `freeze_effect` (answered by `Event::EffectFrozen`), `set_effect_ramp` for one part-way. A list whose
-  goal for a value is the same leaves its move alone, held or not; another goal ends it.
+  through the ready-made ones to listen to: do both after changes to it. The Lo-fi (`fx/lofi.rs`) is a drive without
+  latency (its curve's antiderivative keeps folded frequencies down), then noise and crackle. How far these sound is up
+  to the chain (`Bed`): of a voice while its source plays, of a bus while it is fed; they are never a tail. `--example
+  lofi <folder>` renders and measures it. The engine is optimised in development builds too, or one reverb would be over
+  the budget there. `reverb_cost` measures a reverb on this machine; `cargo run --release -p jq-engine --example
+  callback_cost [frames] [rate]` a callback with many chains and all changes at once: run it after changes to what a
+  callback does. Single values, and the share of on/off (`EffectPart`), move over a time of their own, as sends do:
+  `fade_effects` (the whole list with what moves how), `hold_effect`, `freeze_effect` (answered by
+  `Event::EffectFrozen`), `set_effect_ramp` for one part-way. A list whose goal for a value is the same leaves its move
+  alone, held or not; another goal ends it.
 - **Effects in the show** (`crates/jq-show/src/effect.rs`, `effect/`): sound, live and playlist cues
   (`CueKind::effects`) and busses have a chain of `Effect`s. Every number of one is an `EffectValue`, whose `range` is
   the one definition of what can be set (within the engine's own limits); `mend_effects` brings a chain into it
@@ -326,8 +329,8 @@
   `realfft`) works out spectra, levels and history, never the show thread. They travel in a mailbox of their own
   (`DisplayFeed`, `Mailbox::take_displays`), not in `State` and never to the web remote. What can be reckoned from the
   settings (curves, echoes, a room's fading) is `effect/response.rs` in jq-show, held against the engine in jq-core's
-  `effects.rs`: draw from it, never from a formula in the UI. The pictures are `eq_plot.rs`, `dynamics_plot.rs` and
-  `time_plot.rs` in jq-app's `effects/`; the levels in them are the meters' `Side`s.
+  `effects.rs`: draw from it, never from a formula in the UI. The pictures are `eq_plot.rs`, `dynamics_plot.rs`,
+  `time_plot.rs` and `drive_plot.rs` in jq-app's `effects/`; the levels in them are the meters' `Side`s.
 - **Effects by name** (commands, OSC): how an effect and its parts are called and in which unit they are typed is
   `crates/jq-core/src/effects/typed.rs` (`EffectPart`) alone; a new value gets its name there. By hand they are moved
   by `Control::CueEffect` and `BusEffect`, as an effect cue would, and taken back by the same resets, in both

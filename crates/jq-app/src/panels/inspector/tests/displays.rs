@@ -176,3 +176,40 @@ fn echoes_and_rooms_are_drawn(cx: &mut TestAppContext) {
         assert_eq!(there(&rig, cx), [true; 2]);
     }
 }
+
+/// The curve of a drive is drawn from the settings and what plays; the levels are those of one cue.
+#[gpui_kit::test]
+fn the_curve_of_a_drive_is_drawn(cx: &mut TestAppContext) {
+    let (one, mut two) = (effect(EffectType::Lofi), effect(EffectType::Lofi));
+    let of = one.id;
+    let cues = vec![with_effects("1", &[one]), with_effects("2", std::slice::from_ref(&two))];
+    let cue = cues[0].id;
+    let there = |rig: &Rig, cx: &mut TestAppContext| {
+        in_window(rig, cx, |window, cx| {
+            window.render_frame(cx);
+            ["drive-plot", "drive-levels"].map(|id| window.try_find(id).is_some())
+        })
+    };
+    let rig = effects_of(cues.clone(), cx);
+    assert_eq!(there(&rig, cx), [true, false]);
+    select(&rig.store, &[cue], cx);
+    assert_eq!(there(&rig, cx), [true; 2]);
+    // Heard, and moved by an effect cue.
+    let dynamics = Dynamics { input: [0.5, 0.4], output: [0.3, 0.2], history: Vec::new() };
+    let shown = Some(Shown::Dynamics(Arc::new(dynamics)));
+    cx.update(shared_displays).update(cx, |displays, cx| {
+        displays.receive(vec![EffectDisplay { of: MeterOf::CueEffect(cue, of), shown }], cx);
+    });
+    rig.store.update(cx, |store, cx| {
+        let values = vec![EffectValueState { value: EffectValue::Drive, now: 1.0 }];
+        let state =
+            EffectState { id: of, off: false, share: 1.0, differs: true, values, added: None, kind: None };
+        store.state.active = vec![Active { cue, effects: vec![state], ..Active::default() }];
+        cx.notify();
+    });
+    assert_eq!(there(&rig, cx), [true; 2]);
+
+    two.kind.set_value(EffectValue::Noise, 0.9);
+    let rig = effects_of(vec![cues[0].clone(), with_effects("2", &[two])], cx);
+    assert_eq!(there(&rig, cx), [false; 2], "unlike ones have no curve in common");
+}

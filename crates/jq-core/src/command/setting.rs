@@ -216,6 +216,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (first(EffectType::Reverb), "reverb", Kind::Switch),
         (first(EffectType::Compressor), "compressor", Kind::Switch),
         (first(EffectType::Limiter), "limiter", Kind::Switch),
+        (first(EffectType::Lofi), "lofi", Kind::Switch),
         (F::Input, "input", Kind::Name),
         (F::StartPoint, "start-point", Kind::Time),
         (F::StartFade, "start-fade", Kind::Words(&["here", "file"])),
@@ -393,7 +394,9 @@ impl Kind {
                 V::BandGain { .. } | V::Threshold | V::Knee | V::Gain | V::Ceiling => Self::Decibels,
                 V::BandFreq { .. } | V::LowCut | V::HighCut => Self::Frequency,
                 V::BandQ { .. } | V::Ratio => Self::Factor,
-                V::Feedback | V::Size | V::Damping | V::Dry | V::Wet => Self::Percent,
+                V::Feedback | V::Size | V::Damping | V::Drive | V::Noise | V::Crackle | V::Dry | V::Wet => {
+                    Self::Percent
+                }
                 V::Time | V::Decay | V::PreDelay | V::Attack | V::Release => Self::Time,
             },
         }
@@ -431,6 +434,7 @@ impl Verb {
             first(EffectType::Reverb),
             first(EffectType::Compressor),
             first(EffectType::Limiter),
+            first(EffectType::Lofi),
         ];
         const LIVE: &[Field] = &[F::Volume, F::Pan, F::Rate, F::Transpose];
         const ITEMS: &[Field] = &[

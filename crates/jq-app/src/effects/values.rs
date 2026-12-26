@@ -30,7 +30,7 @@ impl ValueField {
             Time | PreDelay | Release => (1000.0, Some("ms"), 1.0),
             Attack => (1000.0, Some("ms"), 0.1),
             Decay => (1.0, Some("s"), 0.1),
-            Feedback | Size | Damping | Dry | Wet => (100.0, Some("%"), 1.0),
+            Feedback | Size | Damping | Drive | Noise | Crackle | Dry | Wet => (100.0, Some("%"), 1.0),
         };
         Self { value, scale, unit, step }
     }
@@ -112,7 +112,9 @@ impl ValueField {
             Attack if shown < 10.0 => format!("{} ms", number(shown, Some(1))),
             Time | PreDelay | Release | Attack => format!("{} ms", number(shown.round(), Some(0))),
             Decay => format!("{} s", number(shown, Some(1))),
-            Feedback | Size | Damping | Dry | Wet => format!("{} %", number(shown.round(), Some(0))),
+            Feedback | Size | Damping | Drive | Noise | Crackle | Dry | Wet => {
+                format!("{} %", number(shown.round(), Some(0)))
+            }
         }
     }
 }
@@ -146,6 +148,9 @@ pub fn value_label(value: EffectValue) -> String {
         Release => t!("effects.value.release"),
         Gain => t!("effects.value.make_up"),
         Ceiling => t!("effects.value.ceiling"),
+        Drive => t!("effects.value.drive"),
+        Noise => t!("effects.value.noise"),
+        Crackle => t!("effects.value.crackle"),
     }
 }
 

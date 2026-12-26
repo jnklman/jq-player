@@ -83,6 +83,9 @@ impl EffectPart {
                 EffectValue::Feedback
                 | EffectValue::Size
                 | EffectValue::Damping
+                | EffectValue::Drive
+                | EffectValue::Noise
+                | EffectValue::Crackle
                 | EffectValue::Dry
                 | EffectValue::Wet,
             ) => 0.01,
@@ -92,7 +95,7 @@ impl EffectPart {
 }
 
 /// The values but those of bands, by their names.
-const VALUES: [(&str, EffectValue); 17] = [
+const VALUES: [(&str, EffectValue); 20] = [
     ("time", EffectValue::Time),
     ("feedback", EffectValue::Feedback),
     ("decay", EffectValue::Decay),
@@ -108,6 +111,9 @@ const VALUES: [(&str, EffectValue); 17] = [
     ("release", EffectValue::Release),
     ("gain", EffectValue::Gain),
     ("ceiling", EffectValue::Ceiling),
+    ("drive", EffectValue::Drive),
+    ("noise", EffectValue::Noise),
+    ("crackle", EffectValue::Crackle),
     ("dry", EffectValue::Dry),
     ("wet", EffectValue::Wet),
 ];

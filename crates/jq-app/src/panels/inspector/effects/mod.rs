@@ -33,6 +33,7 @@ use super::rows::{FieldGroup, FieldRow, Rows};
 use crate::assets::Icon;
 use crate::control::effect_name;
 use crate::effects::chain::{self, alike, boosts, summary, tail_secs};
+use crate::effects::drive_plot::{DrivePlot, DriveShown};
 use crate::effects::dynamics_plot::{DynamicsPlot, DynamicsShown, WriteLine, line_value};
 use crate::effects::eq_plot::EqPlot;
 use crate::effects::time_plot::{TimePlot, TimeShown, has_time};
@@ -146,6 +147,7 @@ pub(super) struct ChainView {
     plots: HashMap<EffectId, Entity<EqPlot>>,
     dynamics: HashMap<EffectId, Entity<DynamicsPlot>>,
     times: HashMap<EffectId, Entity<TimePlot>>,
+    drives: HashMap<EffectId, Entity<DrivePlot>>,
     blocks: Blocks,
     reorder: Option<Reorder>,
 }
@@ -161,6 +163,7 @@ impl ChainView {
             plots: HashMap::new(),
             dynamics: HashMap::new(),
             times: HashMap::new(),
+            drives: HashMap::new(),
             blocks: Blocks::default(),
             reorder: None,
         }
@@ -182,6 +185,7 @@ impl ChainView {
         self.plots.retain(|id, _| ids.contains(id));
         self.dynamics.retain(|id, _| ids.contains(id));
         self.times.retain(|id, _| ids.contains(id));
+        self.drives.retain(|id, _| ids.contains(id));
         if rows.locked || self.reorder.as_ref().is_some_and(|_| edited.chains.len() != 1) {
             self.reorder = None;
         }
@@ -450,6 +454,26 @@ impl ChainView {
         Some(div().py(space(2.0)).child(plot.clone()).into_any_element())
     }
 
+    /// The picture of the drive of a Lo-fi; none of several cues whose settings differ.
+    fn drive_plot(
+        &mut self,
+        at: usize,
+        effect: &Effect,
+        playing: Option<&EffectState>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let EffectKind::Lofi(lofi) = &effect.kind else { return None };
+        if self.shared(at, |effect| effect.kind.clone()).is_mixed() {
+            return None;
+        }
+        let now = as_playing(&effect.kind, playing);
+        let shown = DriveShown { lofi: *lofi, now, off: effect.off, of: self.heard_of(effect.id) };
+        let made = shown.clone();
+        let plot = self.drives.entry(effect.id).or_insert_with(|| cx.new(|cx| DrivePlot::new(made, cx)));
+        plot.update(cx, |plot, cx| plot.show(shown, cx));
+        Some(div().py(space(2.0)).child(plot.clone()).into_any_element())
+    }
+
     /// The rows of an effect folded open.
     fn body(
         &mut self,
@@ -495,7 +519,8 @@ impl ChainView {
                     fields.insert(dry.unwrap_or(fields.len()), (EffectValue::Dry, row));
                 }
                 let dynamics = self.dynamics_plot(at, effect, playing, cx);
-                let plot = dynamics.or_else(|| self.time_plot(at, effect, playing, cx));
+                let time = dynamics.or_else(|| self.time_plot(at, effect, playing, cx));
+                let plot = time.or_else(|| self.drive_plot(at, effect, playing, cx));
                 (fields.into_iter().map(|(_, row)| row).collect(), plot)
             }
         };

@@ -63,6 +63,7 @@ pub fn effect_label(kind: EffectType) -> String {
         EffectType::Reverb => t!("fx.reverb"),
         EffectType::Compressor => t!("fx.compressor"),
         EffectType::Limiter => t!("fx.limiter"),
+        EffectType::Lofi => t!("fx.lofi"),
     }
 }
 

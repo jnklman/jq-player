@@ -1,11 +1,13 @@
 //! Whole chains of effects: what is said of them, and what is done to them in one go.
 
+use std::f64::consts::SQRT_2;
+
 use jq_engine::LONGEST_TAIL;
 use jq_show::{
-    BandShape, Chain, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, MAX_EFFECTS,
+    BandShape, Chain, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, Lofi, MAX_EFFECTS,
 };
 
-use super::values::value_text;
+use super::values::{value_label, value_text};
 use crate::control::effect_label;
 use crate::format::joined;
 use crate::i18n::{t, translate};
@@ -46,8 +48,21 @@ pub fn summary(kind: &EffectKind) -> String {
         EffectKind::Reverb(_) => &[EffectValue::Decay, EffectValue::Wet],
         EffectKind::Compressor(_) => &[EffectValue::Threshold, EffectValue::Ratio],
         EffectKind::Limiter(_) => &[EffectValue::Ceiling],
+        EffectKind::Lofi(own) => return lofi_summary(own),
     };
     let texts = values.iter().filter_map(|&value| Some(value_text(value, kind.value(value)?)));
+    texts.collect::<Vec<_>>().join(", ")
+}
+
+/// Which of the three there are, by name, as three shares alone would not say what they are of.
+fn lofi_summary(lofi: &Lofi) -> String {
+    let shares = [
+        (EffectValue::Drive, lofi.drive),
+        (EffectValue::Noise, lofi.noise),
+        (EffectValue::Crackle, lofi.crackle),
+    ];
+    let there = shares.into_iter().filter(|(_, share)| *share > 0.0);
+    let texts = there.map(|(value, share)| format!("{} {}", value_label(value), value_text(value, share)));
     texts.collect::<Vec<_>>().join(", ")
 }
 
@@ -59,6 +74,7 @@ pub fn kind_hint(kind: EffectType) -> String {
         EffectType::Reverb => t!("effects.about.reverb"),
         EffectType::Compressor => t!("effects.about.compressor"),
         EffectType::Limiter => t!("effects.about.limiter"),
+        EffectType::Lofi => t!("effects.about.lofi"),
     }
 }
 
@@ -86,11 +102,14 @@ pub fn tail_secs(chain: &[Effect]) -> f64 {
 /// Whether the chain can make what goes through it louder than it was.
 pub fn boosts(chain: &[Effect]) -> bool {
     let lifts = |band: &EqBand| !band.off && band.shape.has_gain() && band.gain_db > 0.0;
+    const QUIET: f64 = 0.01;
     // (Beside the signal itself, which then comes on top.)
     let doubled = |dry: f64, wet: f64| dry + wet > 1.0;
     chain.iter().filter(|effect| !effect.off).any(|effect| match &effect.kind {
         EffectKind::Eq(eq) => (eq.wet > 0.0 && eq.bands.iter().any(lifts)) || doubled(eq.dry, eq.wet),
         EffectKind::Compressor(own) => (own.wet > 0.0 && own.gain_db > 0.0) || doubled(own.dry, own.wet),
+        // (A drive lifts what is quiet, noticeably from 3 dB on.)
+        EffectKind::Lofi(own) => own.output(QUIET) > QUIET * SQRT_2 || doubled(own.dry, own.wet),
         EffectKind::Delay(_) | EffectKind::Reverb(_) | EffectKind::Limiter(_) => false,
     })
 }
@@ -169,6 +188,20 @@ mod tests {
         (chain[0].off, chain[0].kind) =
             (false, EffectKind::Eq(Equalizer { dry: 0.5, ..Equalizer::default() }));
         assert!(boosts(&chain), "the signal beside the effect");
+        let mut lofi = self::chain(&[EffectType::Lofi]);
+        assert!(!boosts(&lofi), "hardly");
+        lofi[0].kind.set_value(EffectValue::Drive, 1.0);
+        assert!(boosts(&lofi));
+    }
+
+    #[test]
+    fn the_line_of_a_lofi_names_what_there_is() {
+        crate::i18n::testing::speak(Lang::En);
+        let lofi = |drive, noise, crackle| {
+            summary(&EffectKind::Lofi(Lofi { drive, noise, crackle, ..Lofi::default() }))
+        };
+        assert_eq!(lofi(0.6, 0.2, 0.0), "Drive 60 %, Noise 20 %");
+        assert_eq!(lofi(0.0, 0.0, 0.0), "");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! What the displays of effects show while something plays: the spectrum before and after an equalizer ([`Spectrum`]),
-//! the levels at a compressor or limiter with what it takes away ([`Dynamics`]), how loud a delay or reverb is.
+//! the levels at a compressor or limiter with what it takes away ([`Dynamics`]), those at a Lo-fi, how loud a delay or
+//! reverb is.
 //!
 //! The show thread only hands on which effects are looked at and the taps the engine gives for them
 //! ([`jq_core::Runner::take_taps`]); all that has to be worked out is, on a thread of its own (`Displays`), which starts
@@ -162,7 +163,10 @@ impl Works {
     fn new(kind: EffectType, rate: u32) -> Self {
         match kind {
             EffectType::Eq => Self::Spectrum(Box::new(Analyser::new(rate))),
-            EffectType::Compressor | EffectType::Limiter => Self::Dynamics(Box::new(Follower::new(rate))),
+            // (A Lo-fi takes nothing away, but has a level on both sides as well.)
+            EffectType::Compressor | EffectType::Limiter | EffectType::Lofi => {
+                Self::Dynamics(Box::new(Follower::new(rate)))
+            }
             EffectType::Delay | EffectType::Reverb => Self::Level(FALLS),
         }
     }

@@ -1792,6 +1792,7 @@ mod tests {
             ("reverb/preDelay", vec![f(0.0)], of(Reverb, 1, value(EffectValue::PreDelay, 0.0, false), 0.0)),
             ("reverb/ratio", vec![f(2.0)], None),
             ("reverb/wet", vec![], None),
+            ("lofi/drive", vec![i(40), f(2.0)], of(Lofi, 1, value(EffectValue::Drive, 0.4, false), 2.0)),
             ("limiter/ceiling/-", vec![i(3)], of(Limiter, 1, value(EffectValue::Ceiling, -3.0, true), 0.0)),
             ("delay/ping-pong", vec![i(1)], None),
         ];

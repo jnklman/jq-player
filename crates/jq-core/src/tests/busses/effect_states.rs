@@ -18,6 +18,7 @@ fn quiet(kind: EffectType) -> Effect {
         EffectKind::Delay(Delay { wet, .. }) | EffectKind::Reverb(Reverb { wet, .. }) => *wet = 0.0,
         EffectKind::Limiter(limiter) => limiter.ceiling_db = 0.0,
         EffectKind::Compressor(compressor) => (compressor.threshold_db, compressor.gain_db) = (0.0, 0.0),
+        EffectKind::Lofi(lofi) => (lofi.drive, lofi.noise, lofi.crackle) = (0.0, 0.0, 0.0),
         EffectKind::Eq(_) => {}
     }
     effect
@@ -509,7 +510,7 @@ fn a_stop_on_the_way_keeps_the_bands_that_were_to_go() {
 #[test]
 fn nothing_dips_or_clicks_where_effects_come_in() {
     use EffectType::*;
-    let state: Vec<Effect> = [Eq, Compressor, Delay, Reverb, Limiter].map(quiet).to_vec();
+    let state: Vec<Effect> = [Eq, Compressor, Delay, Reverb, Limiter, Lofi].map(quiet).to_vec();
     for bus in [false, true] {
         for secs in [0.0, 0.5] {
             let cues = vec![
