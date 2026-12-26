@@ -428,6 +428,22 @@ fn wrong_lines_are_corrected() {
     assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
 }
 
+/// A number is one in single precision as well, in which what plays is told.
+#[test]
+fn a_number_without_end_is_none() {
+    let show = show();
+    for digits in [40, 400] {
+        let number = "9".repeat(digits);
+        for line in ["cue 1 live volume by", "cue 1 set volume by -", "bus \"Main\" live volume"] {
+            let line =
+                if line.ends_with('-') { format!("{line}{number}") } else { format!("{line} {number}") };
+            let problem =
+                playing().check(&show, &line).or_else(|_| editing().check(&show, &line)).unwrap_err();
+            assert!(matches!(problem, Problem::Value { .. }), "{line}: {problem:?}");
+        }
+    }
+}
+
 #[test]
 fn what_is_not_there_is_refused() {
     let show = show();

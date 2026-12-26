@@ -24,7 +24,8 @@ fn number(text: &str) -> Option<f64> {
     // `parse` knows more: `1e5`, `inf`.
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     let fits = digits.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.');
-    text.parse::<f64>().ok().filter(|_| fits)
+    // What plays is told in single precision; no number typed is infinite there.
+    text.parse::<f64>().ok().filter(|number| fits && (*number as f32).is_finite())
 }
 
 /// Seconds as a number, or as `1:30` or `1:02:03`.
