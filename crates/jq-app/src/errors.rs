@@ -281,6 +281,7 @@ pub fn detail_text(detail: &Detail) -> String {
         D::MediaResampleFailed { message } => t!("error.media_resample_failed", message = message),
         D::MediaCancelled => t!("error.media_cancelled"),
         D::MediaReadError { error } => t!("error.media_read_error", error = error),
+        D::MediaNoAnswer => t!("error.media_no_answer"),
         D::MediaUnsupported => t!("error.media_unsupported"),
         D::MediaCorrupt => t!("error.media_corrupt"),
         D::MediaSeekFailed => t!("error.media_seek_failed"),

@@ -1909,6 +1909,7 @@ error.media_no_audio_track = no audio track
 error.media_resample_failed = Converting the sample rate failed: {message}
 error.media_cancelled = cancelled
 error.media_read_error = Read error: {error}
+error.media_no_answer = the drive or network folder does not respond
 error.media_unsupported = not a supported audio format
 error.media_unsupported_codec = {codec} is not supported (convert the file to WAV or FLAC)
 error.media_midi = a MIDI file holds notes, not sound

@@ -5,7 +5,7 @@ use jq_i18n::Detail;
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,12 @@ struct Job {
     /// The loader thread is at it.
     taken: bool,
 }
+
+/// Longest a GO waits for a file that is loaded on the spot. Behind it wait all others, STOP ALL as well, so a drive or
+/// network folder that does not answer must not hold it up for ever.
+const LOAD_NOW: Duration = Duration::from_secs(2);
+/// The same while an earlier one still does not answer.
+const LOAD_NOW_STUCK: Duration = Duration::from_millis(100);
 
 /// Longest the loader thread waits for a stream's starts.
 const STREAM_START: Duration = Duration::from_secs(3);
@@ -116,7 +122,12 @@ pub(crate) struct BufferCache {
     waiting: HashSet<PathBuf>,
     /// Of those, the ones the watcher has not been asked about yet.
     suspects: Vec<PathBuf>,
+    /// A load on the spot that did not answer in time.
+    stuck: Option<Receiver<LoadedNow>>,
 }
+
+/// A file loaded on the spot, with its stamp from before.
+type LoadedNow = (Option<FileStamp>, Result<Arc<AudioBuffer>, Detail>);
 
 impl BufferCache {
     pub fn new(loader: Arc<dyn MediaLoader>, sample_rate: u32) -> Self {
@@ -167,6 +178,7 @@ impl BufferCache {
             stamps: Stamps::default(),
             waiting: HashSet::new(),
             suspects: Vec::new(),
+            stuck: None,
         }
     }
 
@@ -395,7 +407,8 @@ impl BufferCache {
     /// The bool says whether it had to be loaded on the spot. A file known to
     /// fail is not tried here (a lost drive takes seconds to answer): its
     /// error is returned at once and the file read again in the background,
-    /// so once repaired it plays the next time.
+    /// so once repaired it plays the next time. So does one that does not
+    /// answer within [`LOAD_NOW`].
     pub fn get_now(&mut self, path: &Path) -> Result<(Arc<AudioBuffer>, bool), Detail> {
         self.poll();
         if let Some(ready) = self.ready.get(path) {
@@ -409,8 +422,13 @@ impl BufferCache {
         // A background load of the file still under way is not needed.
         lock(&self.pending).retain(|job| job.path != path);
         self.waiting.remove(path);
-        let stamp = paths::stamp(path);
-        let buf = match load(&*self.loader, path, self.sample_rate, Hold::Start) {
+        let Some((stamp, loaded)) = self.load_now(path) else {
+            let failure = Failure { error: Detail::MediaNoAnswer, stamp: None, retry: false };
+            self.failed.insert(path.to_owned(), failure);
+            self.read_again(path, Hold::Start);
+            return Err(Detail::MediaNoAnswer);
+        };
+        let buf = match loaded {
             Ok(buf) => buf,
             Err(error) => {
                 let failure = Failure { error: error.clone(), stamp, retry: false };
@@ -420,6 +438,29 @@ impl BufferCache {
         };
         self.put(path.to_owned(), Ready { buffer: buf.clone(), stamp, hold: Hold::Start });
         Ok((buf, true))
+    }
+
+    /// Loads `path` on a thread of its own; `None` if that takes too long.
+    fn load_now(&mut self, path: &Path) -> Option<LoadedNow> {
+        let (result, loaded) = mpsc::channel();
+        let (loader, sample_rate, file) = (self.loader.clone(), self.sample_rate, path.to_owned());
+        std::thread::Builder::new()
+            .name("jq-load-now".into())
+            .spawn(move || {
+                let stamp = paths::stamp(&file);
+                let _ = result.send((stamp, load(&*loader, &file, sample_rate, Hold::Start)));
+            })
+            .ok()?;
+        let stuck = self.stuck.as_ref().is_some_and(|rx| matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+        match loaded.recv_timeout(if stuck { LOAD_NOW_STUCK } else { LOAD_NOW }) {
+            Ok(loaded) => Some(loaded),
+            Err(_) => {
+                if !stuck {
+                    self.stuck = Some(loaded);
+                }
+                None
+            }
+        }
     }
 
     /// Drops every buffer not in `keep`. Failures stay known, for a GO on

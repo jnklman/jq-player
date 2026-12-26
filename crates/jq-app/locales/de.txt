@@ -1907,6 +1907,7 @@ error.media_no_audio_track = keine Audiospur
 error.media_resample_failed = Umrechnen der Samplerate fehlgeschlagen: {message}
 error.media_cancelled = abgebrochen
 error.media_read_error = Lesefehler: {error}
+error.media_no_answer = das Laufwerk oder der Netzwerkordner antwortet nicht
 error.media_unsupported = kein unterstütztes Audioformat
 error.media_unsupported_codec = {codec} wird nicht unterstützt (die Datei in WAV oder FLAC umwandeln)
 error.media_midi = eine MIDI-Datei enthält Noten, keinen Klang

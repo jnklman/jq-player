@@ -41,13 +41,15 @@ pub(crate) fn tempdir(name: &str) -> PathBuf {
 }
 
 /// Loader that makes constant buffers; `len<N>.wav` has N frames, files
-/// named `missing*` fail, `panic*` panic. Records every load, with its thread.
+/// named `missing*` fail, `panic*` panic. Records every load, with its thread's name.
 #[derive(Default)]
 struct FakeLoader {
     loads: Mutex<Vec<PathBuf>>,
     /// How each of `loads` was to be held.
     holds: Mutex<Vec<Hold>>,
-    threads: Mutex<Vec<std::thread::ThreadId>>,
+    threads: Mutex<Vec<Option<String>>>,
+    /// `hanging*` files load only while this is free.
+    hang: Mutex<()>,
     /// `missing*` files load after all.
     repaired: std::sync::atomic::AtomicBool,
     /// The streams handed out, so a test can play the reader thread.
@@ -58,10 +60,13 @@ impl MediaLoader for FakeLoader {
     fn load(&self, path: &Path, rate: u32, hold: Hold) -> Result<AudioBuffer, jq_i18n::Detail> {
         self.loads.lock().unwrap().push(path.to_owned());
         self.holds.lock().unwrap().push(hold);
-        self.threads.lock().unwrap().push(std::thread::current().id());
+        self.threads.lock().unwrap().push(std::thread::current().name().map(Into::into));
         let name = path.file_stem().unwrap().to_str().unwrap();
         if name.starts_with("missing") && !self.repaired.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("nicht gefunden".into());
+        }
+        if name.starts_with("hanging") {
+            drop(self.hang.lock());
         }
         assert!(!name.starts_with("panic"), "a decoder bug");
         if name.starts_with("speech") {

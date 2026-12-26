@@ -113,6 +113,8 @@ pub enum Detail {
     MediaReadError {
         error: String,
     },
+    /// The drive or network folder it is on does not respond.
+    MediaNoAnswer,
     MediaUnsupported,
     MediaCorrupt,
     MediaSeekFailed,

@@ -463,8 +463,10 @@ fn wait_loaded(rig: &mut Rig) {
 
 #[test]
 fn a_file_known_to_fail_is_read_again_in_the_background_only() {
-    let own = std::thread::current().id();
-    let read_here = |rig: &Rig| rig.loader.threads.lock().unwrap().iter().filter(|t| **t == own).count();
+    let read_here = |rig: &Rig| {
+        let threads = rig.loader.threads.lock().unwrap();
+        threads.iter().filter(|name| name.as_deref() == Some("jq-load-now")).count()
+    };
     let loads =
         |rig: &Rig| rig.loader.loads.lock().unwrap().iter().filter(|p| p.ends_with("missing.wav")).count();
     let failed = |rig: &mut Rig| {
@@ -499,6 +501,34 @@ fn a_file_known_to_fail_is_read_again_in_the_background_only() {
         rig.run(20);
         assert_eq!(rig.active(), ["broken"]);
     }
+}
+
+/// A drive or network folder that does not answer holds up a GO for a moment only, and STOP ALL with it; once it
+/// answers, the cue plays.
+#[test]
+fn a_file_that_does_not_answer_does_not_hold_up_the_show() {
+    let mut cues: Vec<Cue> = (0..5).map(|i| sound(&i.to_string(), &format!("len{}.wav", 500 + i))).collect();
+    cues.extend(["a", "b"].map(|name| sound(name, &format!("hanging-{name}.wav"))));
+    let mut rig = Rig::new(cues);
+    let (a, b) = (id_of(&rig, "a"), id_of(&rig, "b"));
+    wait_loaded(&mut rig);
+    let loader = rig.loader.clone();
+    let hang = loader.hang.lock().unwrap();
+    let mut failing = |cue| {
+        let asked = Instant::now();
+        rig.act(Action::StartCue(cue));
+        let notices = rig.runner.take_notices();
+        assert!(matches!(&notices[..], [Notice::CueFailed { .. }]), "{notices:?}");
+        asked.elapsed()
+    };
+    assert!(failing(a) < Duration::from_secs(4));
+    assert!(failing(a) < Duration::from_millis(50), "known by now");
+    assert!(failing(b) < Duration::from_secs(1), "no such wait for each file");
+    drop(hang);
+    wait_loaded(&mut rig);
+    rig.act(Action::StartCue(a));
+    rig.run(20);
+    assert_eq!(rig.active(), ["a"]);
 }
 
 #[test]

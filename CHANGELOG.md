@@ -317,6 +317,9 @@ different in the app, not how the code changed). The Release workflow turns
   the file or to a folder above it.
 - With "Normalize on import", a cue that is undone or deleted before its file is measured has its offset when it comes
   back, and an edit made in the moment its file is measured no longer takes the offset away.
+- A GO on a cue whose file is not loaded yet no longer holds the program up, STOP ALL included, when the file's drive
+  or network folder does not answer: after 2 seconds the cue is reported as failed, and it can be started again once
+  the folder is back.
 
 ## 0.10.0 – 2026-12-22
 
