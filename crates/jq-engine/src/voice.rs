@@ -83,8 +83,7 @@ impl Feed {
     /// those frames count too, also across a jump back.
     fn left(&self, loops: &[LoopRegion]) -> Option<usize> {
         let ahead = if self.resampled { self.resampler.ahead() } else { 0 };
-        (!self.head.loops.loop_ahead(loops))
-            .then(|| ahead + self.head.loops.end.saturating_sub(self.head.pos))
+        (!self.head.loops.loop_ahead(loops)).then(|| ahead + self.head.left())
     }
 }
 
@@ -216,6 +215,12 @@ pub(crate) struct Voice {
     pan_held: bool,
     stop_after_ramp: bool,
     end_blend: u32,
+    /// How long before the end that begins: less if the last loop was only released within it.
+    blend_from: usize,
+    /// A loop that still repeats lay ahead at the last frame.
+    looped: bool,
+    /// Its level at the last frame, from where it comes back up after a seek out of it.
+    blended: f32,
     pan: Ramp,
     pub(crate) out: Out,
     /// It plays in this callback (not waiting for a stream or the stretcher).
@@ -302,6 +307,9 @@ impl Voice {
             pan_held: false,
             stop_after_ramp: false,
             end_blend: p.end_blend_frames,
+            blend_from: p.end_blend_frames as usize,
+            looped: false,
+            blended: 1.0,
             pan: Ramp::constant(sane_pan(p.pan)),
             out: match p.out {
                 VoiceOut::Busses(sends) => Out::Busses(SendRamps::new(sends)),
@@ -902,6 +910,9 @@ impl Voice {
         let unheard = self.waiting || self.starting();
         let crossfade = if unheard { 0 } else { self.now_if_paused(crossfade) };
         self.feed.head.seek(&self.loops, to, crossfade, rearm);
+        if crossfade == 0 {
+            self.blended = 1.0;
+        }
         // Nothing is heard: what was computed ahead from the old position
         // (the lookahead, the stretcher's content) is dropped, so the voice
         // stands at `to` now and plays on from there.
@@ -931,14 +942,30 @@ impl Voice {
     }
 
     /// Level of the end blend with `left` output frames to the end (`None`
-    /// while a loop that still repeats lies ahead). It follows the position
-    /// alone, so a seek back or a loop jump needs nothing undone.
+    /// while a loop that still repeats lies ahead). It follows the position;
+    /// after a seek back it comes up as fast as it goes down.
     #[inline]
-    fn end_blend(&self, left: Option<usize>) -> f32 {
-        match left {
-            Some(left) if left < self.end_blend as usize => left as f32 / self.end_blend as f32,
-            _ => 1.0,
+    fn end_blend(&mut self, left: Option<usize>) -> f32 {
+        let looped = std::mem::replace(&mut self.looped, left.is_none());
+        let whole = self.end_blend as usize;
+        let wanted = match left {
+            Some(left) if left < whole => {
+                if looped {
+                    self.blend_from = left;
+                }
+                if left < self.blend_from { left as f32 / self.blend_from as f32 } else { 1.0 }
+            }
+            _ => {
+                self.blend_from = whole;
+                1.0
+            }
+        };
+        if wanted > self.blended {
+            self.blended = wanted.min(self.blended + 1.0 / self.end_blend.max(1) as f32);
+        } else {
+            self.blended = wanted;
         }
+        self.blended
     }
 
     /// Computes the stretcher's next block from `feed` (the switch's while
@@ -1071,9 +1098,11 @@ impl Voice {
     /// pre-rolling do not depend on the blocks it is rendered in.
     pub(crate) fn begin(&mut self, frames: usize, ctx: &Context) {
         (self.playing, self.played) = (false, 0);
-        self.feed.head.limit(self.buffer.frames());
-        if let Some(sw) = self.switch.as_mut() {
-            sw.feed.head.limit(self.buffer.frames());
+        let (end_blend, rate) = (self.end_blend, self.rate.value().max(self.rate.target()));
+        for feed in [Some(&mut self.feed), self.switch.as_mut().map(|sw| &mut sw.feed)].into_iter().flatten()
+        {
+            feed.head.limit(self.buffer.frames());
+            feed.head.blend_end(end_blend, rate);
         }
         if self.source_ended {
             // (Also paused, where nothing would run it out.)
@@ -1332,7 +1361,7 @@ impl Voice {
                 break;
             }
             let head = &self.feed.head;
-            let left = (!head.loops.loop_ahead(&self.loops)).then(|| head.loops.end.saturating_sub(head.pos));
+            let left = (!head.loops.loop_ahead(&self.loops)).then(|| head.left());
             let blend = self.end_blend(left);
             let (l, r) = self.read_direct();
             self.take_frame::<CHAINED>(l * blend, r * blend, (frame, level, link));
@@ -1360,8 +1389,9 @@ impl Voice {
                 break;
             }
             let head = &mut self.feed.head;
-            let left = head.loops.end.saturating_sub(head.pos);
-            let edge = head.pass() * self.end_blend(Some(left));
+            let left = head.left();
+            let edge = head.pass();
+            let edge = edge * self.end_blend(Some(left));
             let [l, r] = input.and_then(|input| input.get(played)).copied().unwrap_or_default();
             self.take_frame::<CHAINED>(l * edge, r * edge, (frame, level, link));
             played += 1;

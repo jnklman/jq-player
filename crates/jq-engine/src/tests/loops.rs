@@ -545,3 +545,101 @@ fn a_seek_back_before_a_counted_loop_counts_it_from_the_start() {
     ctl.seek_rearming(id, 0, 0).unwrap();
     assert_eq!(played_frames(&mut mix, 13), [0, 1, 2, 3, 4, 2, 3, 4, 2, 3, 4, 5, 6]);
 }
+
+/// The most a level changes from one frame to the next.
+fn largest_step(levels: &[f32]) -> f32 {
+    levels.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn a_loop_of_the_whole_file_has_no_dip_where_it_wraps() {
+    let mut p = VoiceParams::new(constant_buffer(100, 0.5));
+    p.loops = [vamp(0, 100)].into();
+    p.loop_crossfade_frames = 8;
+    for rate in [1.0, 1.25] {
+        let (mut ctl, mut mix) = setup(2);
+        (p.rate, p.pitch) = (rate, rate);
+        ctl.play(p.clone()).unwrap();
+        let out = left(&mut mix, 400);
+        assert!(out[40..].iter().all(|x| (x - 0.5).abs() < 1e-3), "{out:?}");
+    }
+}
+
+#[test]
+fn a_jump_to_the_end_blends_out() {
+    let mut p = VoiceParams::new(constant_buffer(100, 0.5));
+    p.loops = [vamp(10, 100)].into();
+    p.marks = [41].into();
+    p.end_blend_frames = 10;
+    let exits = [
+        ("exit", Some(LoopExit::Immediate { crossfade_frames: 50 })),
+        ("mark", Some(LoopExit::AtNextMark { crossfade_frames: 5 })),
+        ("seek", None),
+    ];
+    for (kind, exit) in exits {
+        let (mut ctl, mut mix) = setup(2);
+        let id = ctl.play(p.clone()).unwrap();
+        let mut out = left(&mut mix, 40);
+        match exit {
+            Some(exit) => ctl.exit_loop(id, exit, false, false),
+            None => ctl.seek(id, 100, 20),
+        }
+        .unwrap();
+        out.extend(left(&mut mix, 9));
+        assert!(!notifications(&mut ctl).contains('F'));
+        out.extend(left(&mut mix, 4));
+        assert_eq!((notifications(&mut ctl), out[52]), ("F".into(), 0.0), "{kind}: {out:?}");
+        assert!(largest_step(&out) < 0.06, "{kind}: {out:?}");
+    }
+}
+
+#[test]
+fn a_loop_left_within_the_blend_at_the_end_blends_out_from_there() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(100, 0.5));
+    p.loops = [vamp(0, 100)].into();
+    p.end_blend_frames = 20;
+    let id = ctl.play(p).unwrap();
+    let mut out = left(&mut mix, 90);
+    ctl.exit_loop(id, LoopExit::AtLoopEnd, false, false).unwrap();
+    out.extend(left(&mut mix, 12));
+    assert!(largest_step(&out) < 0.06, "{out:?}");
+}
+
+/// What a jump crossfades from goes on fading when another one, of a loop or by hand, comes before that is done.
+#[test]
+fn a_jump_within_the_crossfade_of_another_does_not_cut_it_off() {
+    // 0.8 up to frame 200, then 0.2.
+    let samples = (0..400).flat_map(|i| [if i < 200 { 0.8 } else { 0.2 }; 2]).collect();
+    let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));
+    for by_hand in [false, true] {
+        let (mut ctl, mut mix) = setup(2);
+        let mut p = VoiceParams::new(buffer.clone());
+        p.loops = [vamp(250, 350)].into();
+        p.loop_crossfade_frames = 5;
+        let id = ctl.play(p).unwrap();
+        let mut out = left(&mut mix, 50);
+        ctl.seek(id, 330, 100).unwrap();
+        out.extend(left(&mut mix, 20));
+        if by_hand {
+            ctl.seek(id, 260, 10).unwrap();
+        }
+        out.extend(left(&mut mix, 100));
+        assert!(largest_step(&out) < 0.01, "{by_hand}: {out:?}");
+        assert!(close(out[100], 0.5), "halfway: {out:?}");
+        assert!(close(out[169], 0.2), "{out:?}");
+    }
+}
+
+#[test]
+fn a_jump_while_a_pass_comes_in_goes_on_from_its_level() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(100, 0.5));
+    p.loops = [delayed(10, 30, None, 20)].into();
+    p.loop_crossfade_frames = 10;
+    let id = ctl.play(p).unwrap();
+    let mut out = left(&mut mix, 53);
+    ctl.seek(id, 50, 10).unwrap();
+    out.extend(left(&mut mix, 20));
+    assert!(largest_step(&out) < 0.06 && close(out[70], 0.5), "{out:?}");
+}
