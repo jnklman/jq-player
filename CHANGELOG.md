@@ -132,6 +132,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- The web remote has the low transport also on a phone held sideways, so the cue list is seen.
 - FADE ALL pressed again no longer starts the fades under way anew and makes them longer: only what started since the
   first press gets the whole time. A cue that fades out over less time than FADE ALL keeps its own end too.
 - GO, FADE ALL, PAUSE ALL and STOP ALL, and the buttons that fade or stop the soundboard, act as the mouse or a finger

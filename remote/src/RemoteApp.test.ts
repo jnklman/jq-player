@@ -50,6 +50,20 @@ describe('RemoteApp', () => {
     expect(screen.queryByRole('button', { name: 'Lock controls' })).not.toBeInTheDocument();
   });
 
+  it('has the low transport on a phone held sideways', async () => {
+    const matchMedia = window.matchMedia;
+    const low = (query: string) => ({ ...matchMedia(query), matches: query.includes('max-height') });
+    vi.spyOn(window, 'matchMedia').mockImplementation(low as typeof matchMedia);
+    await showLoaded();
+    as('control');
+    const { user } = await renderUi(RemoteApp);
+    // Its GO names the next cue by its number alone.
+    expect(go()).toHaveTextContent('GO1');
+    await user.click(go());
+    expect(backend.actions).toEqual([{ action: 'go' }]);
+    vi.restoreAllMocks();
+  });
+
   it('lets a device that operates send GO, until its controls are locked', async () => {
     await showLoaded();
     as('control');

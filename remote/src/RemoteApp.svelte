@@ -58,6 +58,8 @@
   // Tailwind's `lg`; one layout is rendered, not several hidden ones following every state.
   const wide = new MediaQuery('(min-width: 64rem)');
   const tall = new MediaQuery('(min-height: 56rem)');
+  // A phone held sideways: the full transport would leave the list next to nothing.
+  const low = new MediaQuery('(max-height: 30rem)');
   // The soundboard: where the device operates and the show has one.
   const hasBoard = $derived(!!soundboard());
   // On a wide screen the cue list and the soundboard share the left side and have no tab.
@@ -190,9 +192,9 @@
               </div>
             </div>
           {:else}
-            <!-- Phone and tablet: transport on top (low above the soundboard), the rest in tabs. -->
+            <!-- Phone and tablet: transport on top (low above the soundboard and on a low screen), the rest in tabs. -->
             <div class="flex min-h-0 flex-1 flex-col gap-2 p-2">
-              <div class="flex-none"><Transport compact={shown === 'board'} /></div>
+              <div class="flex-none"><Transport compact={shown === 'board' || low.current} /></div>
               {@render tabbed()}
             </div>
           {/if}
