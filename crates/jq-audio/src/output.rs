@@ -602,7 +602,7 @@ fn play(prepared: &Prepared, lent: Lent, shared: &Arc<Shared>) -> Result<(cpal::
     let pulse = Arc::new(Pulse::default());
     let (shared, p) = (shared.clone(), pulse.clone());
     // ASIO drivers run their callback threads themselves.
-    let pro_audio = prepared.info.host == "WASAPI";
+    let pro_audio = prepared.info.host == "WASAPI" || cfg!(target_os = "linux");
     let stream = match prepared.format {
         SampleFormat::F32 => build_stream::<f32>(device, config, lent, shared, p, pro_audio)?,
         SampleFormat::I16 => build_stream::<i16>(device, config, lent, shared, p, pro_audio)?,

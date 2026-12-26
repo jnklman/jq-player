@@ -207,7 +207,13 @@ impl Source for DeviceSource {
         };
         let format = shape.default.sample_format();
         let stream = try_sizes(buffer_sizes(name, config.sample_rate), |buffer_size| {
-            build(&device, StreamConfig { buffer_size, ..config }, format, wiring.feed(), name == "WASAPI")
+            build(
+                &device,
+                StreamConfig { buffer_size, ..config },
+                format,
+                wiring.feed(),
+                name == "WASAPI" || cfg!(target_os = "linux"),
+            )
         })?;
         stream.play().map_err(input_error)?;
         let pulse = wiring.lines.as_ref().map(|lines| lines.pulse.pulse.clone()).unwrap_or_default();

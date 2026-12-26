@@ -5,7 +5,10 @@
 //! mostly idle, and WASAPI callbacks then come late (crackles, short drops).
 //! The callback thread joins the multimedia class scheduler (MMCSS, task
 //! "Pro Audio"), and the process opts out of power throttling (EcoQoS).
-//! Elsewhere both are no-ops.
+//!
+//! On Linux, the threads that call back have no real-time priority of their own with every audio system (cpal's for
+//! PipeWire, PulseAudio and ALSA have not), and with small buffers a busy computer then lets them wait. They ask for it
+//! where the user may, as members of the groups `audio` or `pipewire` can on most systems. Elsewhere both are no-ops.
 
 use std::sync::Once;
 
@@ -16,8 +19,9 @@ pub(crate) fn keep_full_speed() {
     DONE.call_once(imp::keep_full_speed);
 }
 
-/// The calling thread joins MMCSS as a pro audio thread for as long as it
-/// lives. Call once, from a stream's callback thread.
+/// The calling thread runs as a pro audio thread for as long as it lives:
+/// it joins MMCSS (Windows) or gets a real-time priority (Linux, where the
+/// user may). Call once, from a stream's callback thread.
 pub(crate) fn join_pro_audio() {
     imp::join_pro_audio();
 }
@@ -110,7 +114,53 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod imp {
+    /// Above everything that is not audio, below the audio system's own threads (PipeWire: 88), which wait for nobody.
+    const PRIORITY: libc::c_int = 20;
+
+    pub(super) fn keep_full_speed() {}
+
+    /// Leaves a thread alone that has a real-time priority already, as JACK gives it.
+    pub(super) fn join_pro_audio() {
+        // SAFETY: valid out pointers and a valid parameter, for the calling thread itself.
+        unsafe {
+            let mut limit = std::mem::zeroed::<libc::rlimit>();
+            if libc::sched_getscheduler(0) & !libc::SCHED_RESET_ON_FORK != libc::SCHED_OTHER
+                || libc::getrlimit(libc::RLIMIT_RTPRIO, &mut limit) != 0
+                || limit.rlim_cur == 0
+            {
+                return;
+            }
+            let mut wanted = std::mem::zeroed::<libc::sched_param>();
+            wanted.sched_priority = PRIORITY.min(libc::c_int::try_from(limit.rlim_cur).unwrap_or(PRIORITY));
+            libc::sched_setscheduler(0, libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK, &wanted);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_callback_thread_gets_a_real_time_priority_where_it_may() {
+            let policy = std::thread::spawn(|| {
+                super::super::join_pro_audio();
+                super::super::join_pro_audio();
+                // SAFETY: asks about the calling thread.
+                unsafe { libc::sched_getscheduler(0) }
+            });
+            // SAFETY: a valid out pointer.
+            let allowed = unsafe {
+                let mut limit = std::mem::zeroed::<libc::rlimit>();
+                libc::getrlimit(libc::RLIMIT_RTPRIO, &mut limit) == 0 && limit.rlim_cur > 0
+            };
+            let expected =
+                if allowed { libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK } else { libc::SCHED_OTHER };
+            assert_eq!(policy.join().unwrap(), expected);
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     pub(super) fn keep_full_speed() {}
     pub(super) fn join_pro_audio() {}

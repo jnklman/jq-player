@@ -132,6 +132,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- On Linux, the audio runs with real-time priority where the user may use it (on most systems as a member of the group
+  `audio` or `pipewire`), so small buffers hold on a busy computer.
 - The web remote has the low transport also on a phone held sideways, so the cue list is seen.
 - FADE ALL pressed again no longer starts the fades under way anew and makes them longer: only what started since the
   first press gets the whole time. A cue that fades out over less time than FADE ALL keeps its own end too.
