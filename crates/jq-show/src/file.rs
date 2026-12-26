@@ -810,6 +810,16 @@ mod tests {
     }
 
     #[test]
+    fn numbers_come_back_as_they_were_written() {
+        // Steps on the selected cues and dragged marks are not rounded.
+        for number in [0.9855635238598527, 3.6361274984012364, -11.999668728239387, 1219.5269682021199] {
+            let sound = SoundCue { marks: vec![number], volume_db: number, ..SoundCue::new("a.wav") };
+            let show = Show { cues: vec![Cue::new(CueKind::Sound(sound))], ..Show::default() };
+            assert_eq!(serde_json::from_slice::<Show>(&show_file_json(&show)).unwrap(), show);
+        }
+    }
+
+    #[test]
     fn the_file_leaves_out_defaults() {
         let mut show = Show { name: "Show".into(), ..Default::default() };
         let sound = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
