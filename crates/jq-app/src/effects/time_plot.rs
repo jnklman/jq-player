@@ -160,7 +160,8 @@ fn paint_room(bounds: Bounds<Pixels>, reverb: &Reverb, span: f64, colour: u32, w
     paint_bar(bounds, 0.0, 1.0 - height(reverb.dry), 1.0, rgb(color::FG_2).into(), window);
 }
 
-/// Lines at the quarters of `span`, with their times.
+/// Lines at the quarters of `span`, with their times at the top: at the bottom they would be lost in what is drawn of a
+/// reverb.
 fn grid(span: f64) -> impl Iterator<Item = AnyElement> {
     (1..4).flat_map(move |quarter| {
         let share = quarter as f32 / 4.0;
@@ -175,7 +176,7 @@ fn grid(span: f64) -> impl Iterator<Item = AnyElement> {
             .absolute()
             .left(relative(share))
             .ml(px(3.0))
-            .bottom(px(2.0))
+            .top(px(2.0))
             .text_size(px(10.0))
             .line_height(px(12.0))
             .font_family(font::MONO)
