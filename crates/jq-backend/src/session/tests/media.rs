@@ -20,6 +20,26 @@ fn a_load_reads_the_lengths_still_being_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A pipe nobody writes into is a file that never answers.
+#[cfg(unix)]
+#[test]
+fn a_load_does_not_wait_for_a_file_that_does_not_answer() {
+    let dir = tempdir("lengths-hang");
+    let (writer, _notices) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let pipe = session.file.media_dir().join("pipe.wav");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    session.media.insert("pipe.wav".into(), MediaFile::new(false));
+    session.media.insert("known.wav".into(), MediaFile { duration: Some(3.0), ..MediaFile::new(false) });
+    let asked = Instant::now();
+    let lengths = session.file_lengths();
+    assert!(asked.elapsed() < Duration::from_secs(4));
+    assert_eq!(lengths.into_values().collect::<Vec<_>>(), [3.0]);
+    // The other end ends the thread's waiting.
+    drop(std::fs::OpenOptions::new().write(true).open(&pipe));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn what_edits_change_about_files_is_looked_up_in_the_background() {
     let dir = tempdir("background-check");

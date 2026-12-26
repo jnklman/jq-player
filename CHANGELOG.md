@@ -322,6 +322,8 @@ different in the app, not how the code changed). The Release workflow turns
   the folder is back.
 - On Linux with X11, two keys released at the same moment no longer leave the first one counted as held. Before, its
   next press did nothing (Ctrl+S, for example, or GO), and a cue that a key holds could play on.
+- Loading or starting a cue at a time no longer holds the program up without end while the length of a file is still
+  being read from a drive or network folder that does not answer; it goes on after 2 seconds.
 
 ## 0.10.0 – 2026-12-22
 

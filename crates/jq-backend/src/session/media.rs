@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
 
 use jq_core::error::{AppError, Error};
@@ -19,6 +19,8 @@ use crate::media_lock::MediaLock;
 
 /// Shortest time between two views sent for loudness measured.
 const MEASURED_INTERVAL: Duration = Duration::from_secs(1);
+/// Longest a load at a time waits for lengths not read yet; everything else waits behind it, STOP ALL as well.
+const LENGTHS_WAIT: Duration = Duration::from_secs(2);
 
 /// See `Session::used_media`.
 #[derive(Debug)]
@@ -428,20 +430,39 @@ impl Session {
         }
     }
 
-    /// The seconds of the show's files, by path. A file whose length is still being read in the background is read
-    /// here and now (only its header), so it does not count as missing.
+    /// The seconds of the show's files, by path. A file whose length is still being read in the background is read now
+    /// (only its header), so it does not count as missing, unless its drive or folder does not answer in time.
     pub(super) fn file_lengths(&self) -> HashMap<PathBuf, f64> {
         let media_dir = self.file.media_dir();
-        (self.media.iter())
-            .filter_map(|(stored, file)| {
-                let path = paths::resolve(&media_dir, stored);
-                let duration = match file.duration {
-                    None if file.probing => jq_media::probe_duration(&path).ok().flatten(),
-                    known => known,
-                };
-                Some((path, duration?))
-            })
-            .collect()
+        let mut lengths = HashMap::new();
+        let mut unread = Vec::new();
+        for (stored, file) in &self.media {
+            let path = paths::resolve(&media_dir, stored);
+            match file.duration {
+                Some(duration) => drop(lengths.insert(path, duration)),
+                None if file.probing => unread.push(path),
+                None => {}
+            }
+        }
+        if unread.is_empty() {
+            return lengths;
+        }
+        let (tx, read) = mpsc::channel();
+        // (Without a thread the sender is dropped, which ends the waiting.)
+        let _ = std::thread::Builder::new().name("jq-lengths".into()).spawn(move || {
+            for path in unread {
+                let duration = jq_media::probe_duration(&path).ok().flatten();
+                if tx.send((path, duration)).is_err() {
+                    break;
+                }
+            }
+        });
+        let deadline = Instant::now() + LENGTHS_WAIT;
+        while let Ok((path, duration)) = read.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            lengths.extend(duration.map(|duration| (path, duration)));
+        }
+        lengths
     }
 
     /// Has the lengths of files not seen yet read (with `report`, their timing
