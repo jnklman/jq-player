@@ -5,7 +5,7 @@
 import { events, type PreviewProgress } from './lib/api';
 import { errorText } from './lib/errors';
 import { t } from './lib/i18n/index.svelte';
-import { init, initLanguage, reloadShow, resetRevision, ui } from './lib/store.svelte';
+import { init, initLanguage, notifyError, reloadShow, resetRevision, ui } from './lib/store.svelte';
 import { useTransport } from './lib/transport';
 import { type Identity, RemoteSocket, type SocketStatus } from './socket';
 
@@ -73,6 +73,7 @@ export async function start(options: { WebSocket?: typeof WebSocket } = {}) {
     whoAmI,
     onStatus: statusChanged,
     onHello: (restarted) => void hello(restarted),
+    onLate: notifyError,
     offline: () => t('remote.offline'),
     WebSocket: options.WebSocket,
   });

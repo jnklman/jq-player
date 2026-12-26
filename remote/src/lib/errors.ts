@@ -35,6 +35,8 @@ function commandErrorText(e: CommandError): string {
       return t('error.remote_name_missing');
     case 'remote_unknown_client':
       return t('error.remote_unknown_client');
+    case 'remote_too_late':
+      return t('error.remote_too_late');
     case 'remote_preview_busy':
       return t('error.remote_preview_busy');
     case 'preview_not_sound':

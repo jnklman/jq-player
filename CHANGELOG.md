@@ -237,6 +237,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Saving keeps the permissions of the show file on Linux and macOS.
 - Files copied into a show at the same time whose names differ only in capitals no longer end up as one file on Windows
   and macOS.
+- Web remote: old requests of devices that are gone no longer keep new ones from joining, and a device is told when an
+  action was not carried out because the network held it up.
 - Opus files begin with their sound. Before, they had 6.5 ms of silence at the start, which a loop over the whole file
   repeated. Marks, loops and times set in an Opus file now lie 6.5 ms later in its sound; set them again where that
   matters.

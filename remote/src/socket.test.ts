@@ -51,17 +51,19 @@ const hello = (instance = 'run-1', role = 'view') => ({
 function setup(me: () => Promise<Identity | null> = async () => ({ id: 'c1', name: 'Tablet', role: 'view' })) {
   const statuses: SocketStatus[] = [];
   const hellos: boolean[] = [];
+  const late: unknown[] = [];
   const whoAmI = vi.fn(me);
   const socket = new RemoteSocket({
     url: 'ws://host:8642/ws',
     whoAmI,
     onStatus: (status) => statuses.push(status),
     onHello: (restarted) => hellos.push(restarted),
+    onLate: (error) => late.push(error),
     offline: () => 'offline',
     WebSocket: MockSocket as unknown as typeof WebSocket,
   });
   socket.start();
-  return { socket, statuses, hellos, whoAmI };
+  return { socket, statuses, hellos, whoAmI, late };
 }
 
 describe('RemoteSocket', () => {
@@ -109,6 +111,15 @@ describe('RemoteSocket', () => {
     const keys = [{ chord: { code: 'F1', ctrl: false, shift: false, alt: false, label: '' }, action: 'go' }];
     MockSocket.last.frame({ type: 'options', keys, preview: true, boards: [] });
     expect(statuses.at(-1)).toMatchObject({ keys, preview: true, boards: [] });
+  });
+
+  it('says that an action came too late', async () => {
+    const { socket, late } = setup();
+    MockSocket.last.frame(hello());
+    const go = socket.invoke('action', { action: { action: 'go' } });
+    MockSocket.last.frame({ type: 'reply', id: 1, err: { kind: 'remote_too_late' } });
+    await expect(go).rejects.toEqual({ kind: 'remote_too_late' });
+    expect(late).toEqual([{ kind: 'remote_too_late' }]);
   });
 
   it('counts the connection as lost when the pings stop, and reconnects', async () => {

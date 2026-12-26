@@ -1734,6 +1734,7 @@ error.remote_too_many_requests = Zu viele Anfragen – in einer Minute noch einm
 error.remote_name_missing = Einen Namen für dieses Gerät eingeben.
 error.remote_bad_role = Ein Gerät kann beobachten oder bedienen.
 error.remote_unknown_client = Dieses Gerät ist nicht mehr in der Liste.
+error.remote_too_late = Nicht ausgeführt: Die Verbindung stockte und die Aktion kam zu spät an.
 error.remote_preview_busy = Vorhören geht nur, solange kein Cue läuft (Einstellungen → Web-Fernsteuerung).
 error.remote_preview_slow = Die Datei lädt zu langsam für das Vorhören.
 error.remote_key_action = Tasten eines Geräts lassen sich nur Aktionen der ganzen Show zuweisen, nicht „{action}“.

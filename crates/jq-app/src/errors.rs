@@ -173,6 +173,7 @@ fn app_error_text(error: &AppError) -> String {
         A::RemoteTooManyRequests => t!("error.remote_too_many_requests"),
         A::RemoteNameMissing => t!("error.remote_name_missing"),
         A::RemoteBadRole => t!("error.remote_bad_role"),
+        A::RemoteTooLate => t!("error.remote_too_late"),
         A::RemoteUnknownClient => t!("error.remote_unknown_client"),
         A::RemotePreviewBusy => t!("error.remote_preview_busy"),
         A::RemotePreviewSlow => t!("error.remote_preview_slow"),

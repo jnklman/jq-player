@@ -558,6 +558,8 @@ export type CommandError =
   | { kind: 'remote_too_many_requests' }
   | { kind: 'remote_name_missing' }
   | { kind: 'remote_unknown_client' }
+  /** An action the network held up for so long that the host did not carry it out. */
+  | { kind: 'remote_too_late' }
   // Previews
   /** Only while no cue runs (the host's remote setting `preview_idle_only`). */
   | { kind: 'remote_preview_busy' }

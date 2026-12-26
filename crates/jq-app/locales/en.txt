@@ -1736,6 +1736,7 @@ error.remote_too_many_requests = Too many requests to join – try again in a mi
 error.remote_name_missing = Enter a name for this device.
 error.remote_bad_role = A device can watch or operate.
 error.remote_unknown_client = This device is no longer in the list.
+error.remote_too_late = Not carried out: the connection was held up and the action came too late.
 error.remote_preview_busy = Previews are only possible while no cue runs (Settings → Web remote).
 error.remote_preview_slow = The file loads too slowly for the preview.
 error.remote_key_action = Keys of a device can only be bound to the actions of the whole show, not to “{action}”.

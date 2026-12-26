@@ -594,7 +594,8 @@ fn call(
         Call::HoldCue(_, false) | Call::SetOwnKeys(_) | Call::SetOwnBoard(_) | Call::GetLanguage => true,
     };
     if !taken {
-        return done(Err(AppError::NoReply.into()));
+        let is_question = matches!(call, Call::LocalPreview(_) | Call::GetShow);
+        return done(Err(if is_question { AppError::NoReply } else { AppError::RemoteTooLate }.into()));
     }
     match call {
         // Fire-and-forget, as from the app's own buttons.

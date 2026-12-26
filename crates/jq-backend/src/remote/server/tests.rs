@@ -486,7 +486,16 @@ async fn a_go_the_network_held_back_is_not_carried_out() {
     assert_eq!(did(), None, "no GO");
 
     // Read, and so answered, again.
-    while next(&mut socket).await["id"] != 3 {}
+    let mut refused = None;
+    loop {
+        let frame = next(&mut socket).await;
+        match frame["id"].as_u64() {
+            Some(2) => refused = frame["err"]["kind"].as_str().map(str::to_owned),
+            Some(3) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(refused.as_deref(), Some("remote_too_late"), "the device hears of it");
     for id in 4..8 {
         call(&mut socket, id, "get_language", serde_json::json!({})).await;
     }

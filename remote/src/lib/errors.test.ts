@@ -20,6 +20,7 @@ const errors: Data<CommandError> = {
   remote_too_many_requests: {},
   remote_name_missing: {},
   remote_unknown_client: {},
+  remote_too_late: {},
   remote_preview_busy: {},
   preview_not_sound: {},
   preview_placeholder: {},

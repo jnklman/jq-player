@@ -3,7 +3,8 @@
 // `crates/jq-backend/src/remote/protocol.rs`. It reconnects on its own and counts the connection as lost when the host's
 // frames (pings while nothing else comes) stop, so the page never shows a frozen state as if it were live.
 
-import type { KeyBinding, OwnBoard } from './lib/api';
+import type { CommandError, KeyBinding, OwnBoard } from './lib/api';
+import { isCommandError } from './lib/errors';
 import type { Transport, UnlistenFn } from './lib/transport';
 
 /** What a device may do; see `Role` in `protocol.rs`. */
@@ -66,6 +67,8 @@ export interface SocketOptions {
   onHello: (restarted: boolean) => void;
   /** Not lost to the page's timers in tests. */
   WebSocket?: typeof WebSocket;
+  /** The host did not carry out an action, as it came too late (whoever sent it does not wait for an answer). */
+  onLate: (error: CommandError) => void;
   /** The message a call fails with while there is no connection. */
   offline: () => string;
 }
@@ -208,8 +211,10 @@ export class RemoteSocket implements Transport {
       case 'reply': {
         const pending = this.#pending.get(frame.id);
         this.#pending.delete(frame.id);
-        if (frame.err !== undefined) pending?.reject(frame.err);
-        else pending?.resolve(frame.ok ?? null);
+        if (frame.err !== undefined) {
+          if (isCommandError(frame.err) && frame.err.kind === 'remote_too_late') this.#options.onLate(frame.err);
+          pending?.reject(frame.err);
+        } else pending?.resolve(frame.ok ?? null);
         break;
       }
       case 'ping':

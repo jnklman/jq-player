@@ -285,6 +285,8 @@ pub enum AppError {
     RemoteNameMissing,
     RemoteBadRole,
     RemoteUnknownClient,
+    /// An action the network held up for so long that it is not carried out any more.
+    RemoteTooLate,
     /// Previews only while no cue runs (`RemoteSettings::preview_idle_only`).
     RemotePreviewBusy,
     RemotePreviewSlow,

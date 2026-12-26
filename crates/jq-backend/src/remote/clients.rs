@@ -33,6 +33,8 @@ const FILE: &str = "remote-clients.json";
 const MAX_JOINS: usize = 6;
 const JOIN_WINDOW: Duration = Duration::from_secs(60);
 const MAX_PENDING: usize = 8;
+/// A request whose page has been closed for this long (ms) makes room for others.
+const REQUEST_KEPT_MS: u64 = 5 * 60 * 1000;
 /// Longest device name, in characters.
 pub const MAX_NAME: usize = 40;
 
@@ -132,6 +134,13 @@ impl Entry {
         let role = watch::Sender::new(Some(stored.role));
         let options = watch::Sender::new(stored.options());
         Self { stored, pending, connected: 0, address: None, last_seen: None, role, options }
+    }
+
+    /// A request nobody waits for any more.
+    fn is_forgotten(&self, now: u64) -> bool {
+        self.pending
+            && self.connected == 0
+            && self.last_seen.is_none_or(|seen| now.saturating_sub(seen) > REQUEST_KEPT_MS)
     }
 
     fn lookup(&self) -> Lookup {
@@ -262,6 +271,7 @@ impl Registry {
             while inner.joins.front().is_some_and(|t| now.duration_since(*t) > JOIN_WINDOW) {
                 inner.joins.pop_front();
             }
+            inner.entries.retain(|e| !e.is_forgotten(now_ms()));
             let pending = inner.entries.iter().filter(|e| e.pending).count();
             if inner.joins.len() >= MAX_JOINS || pending >= MAX_PENDING {
                 return Err(AppError::RemoteTooManyRequests.into());
@@ -465,6 +475,18 @@ fn save(path: &Path, clients: Vec<StoredClient>) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::testing::tempdir;
+
+    #[test]
+    fn requests_nobody_waits_for_make_room() {
+        let registry = Registry::new(Vec::new(), |_| {}, |_| {}, |_| {});
+        let ids: Vec<_> = (0..3).map(|_| registry.join("Phone", None).unwrap().1.id).collect();
+        let _open = registry.connect(&ids[1], "10.0.0.2".into());
+        registry.set_role(&ids[2], Role::View).unwrap();
+        registry.lock().entries.iter_mut().for_each(|e| e.last_seen = Some(now_ms() - REQUEST_KEPT_MS - 1));
+        let new = registry.join("Tablet", None).unwrap().1.id;
+        let left: Vec<_> = registry.lock().entries.iter().map(|e| e.stored.id.clone()).collect();
+        assert_eq!(left, [ids[1].clone(), ids[2].clone(), new], "one waiting and one let in stay");
+    }
 
     #[test]
     fn a_request_is_let_in_kept_and_known_again() {
