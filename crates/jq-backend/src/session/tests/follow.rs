@@ -378,3 +378,25 @@ fn a_version_without_room_in_the_chain_waits() {
     assert_eq!((rig.follow(), rig.chain(cue).len()), (vec![updated(1, 0)], jq_show::MAX_EFFECTS));
     rig.end();
 }
+
+/// Two presets of a chain that has room for one of them: the other waits, and is followed once there is room.
+#[test]
+fn of_two_presets_the_one_without_room_waits() {
+    let mut rig = Rig::new("follow-room-for-one");
+    let mut own = Chain::from(vec![limiter(); jq_show::MAX_EFFECTS - 3]).copy();
+    own.append(Chain::from(rig.cave.clone()).copy());
+    own.append(Chain::from(rig.cave.clone()).copy());
+    let cue = rig.cue(own);
+    rig.store(&[reverb(0.7), limiter()]);
+    let revisions = |rig: &Rig| -> Vec<_> {
+        rig.chain(cue).presets().iter().map(|from| (from.revision, from.declined)).collect()
+    };
+    assert_eq!((rig.follow(), rig.chain(cue).len()), (vec![updated(1, 0)], jq_show::MAX_EFFECTS));
+    assert_eq!(revisions(&rig), [(3, None), (2, None)]);
+    let mut fewer = rig.session.show().cue(cue).unwrap().clone();
+    fewer.kind.effects_mut().unwrap().remove(0);
+    edit(&mut rig.session, EditOp::UpdateCue { cue: Box::new(fewer) }).unwrap();
+    assert_eq!((rig.follow(), rig.chain(cue).len()), (vec![updated(1, 0)], jq_show::MAX_EFFECTS));
+    assert_eq!(revisions(&rig), [(3, None), (3, None)]);
+    rig.end();
+}

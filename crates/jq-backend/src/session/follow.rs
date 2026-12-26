@@ -26,6 +26,9 @@ struct Step {
     new: ChainRef,
     /// The effects are as in it already and only have to be noted as from there.
     adopts: bool,
+    /// The whole chain once this step and those before it are made. A preset in it that has no room for its new version
+    /// is as it was, to be followed when there is some.
+    after: Chain,
 }
 
 impl Session {
@@ -58,6 +61,7 @@ impl Session {
     fn preset_steps(&self) -> Vec<Step> {
         let mut steps = Vec::new();
         for (owner, chain) in self.editor.show().preset_chains() {
+            let mut after = chain.clone();
             for (at, from) in chain.presets().iter().enumerate() {
                 let Some(new) = self.libraries.chain(from) else { continue };
                 let adopts =
@@ -65,9 +69,12 @@ impl Session {
                 let later = new.revision > from.revision.max(from.declined.unwrap_or(0));
                 let declined = self.following.declined.contains(from);
                 let follows = later && !declined && !chain.is_changed(at) && !new.is_like(from);
-                if adopts || follows && chain.has_room_for(at, &new) {
-                    steps.push(Step { owner: owner.clone(), at, new, adopts });
+                if adopts {
+                    after.adopt(at, &new);
+                } else if !follows || !after.take(at, &new) {
+                    continue;
                 }
+                steps.push(Step { owner: owner.clone(), at, new, adopts, after: after.clone() });
             }
         }
         steps
@@ -112,10 +119,8 @@ impl Step {
     }
 
     fn take(&self, show: &mut Show) {
-        if !self.adopts
-            && let Some(chain) = self.chain(show)
-        {
-            chain.take(self.at, &self.new);
+        if let Some(chain) = self.chain(show) {
+            *chain = self.after.clone();
         }
     }
 }
