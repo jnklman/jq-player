@@ -353,7 +353,7 @@ index d3df641..75a5c8f 100644
          if self.is_blocked() {
              return;
 diff --git a/src/linux/x11/client.rs b/src/linux/x11/client.rs
-index 044fee8..83623c9 100644
+index 044fee8..20ae0f5 100644
 --- a/src/linux/x11/client.rs
 +++ b/src/linux/x11/client.rs
 @@ -50,9 +50,15 @@ use super::{
@@ -445,7 +445,19 @@ index 044fee8..83623c9 100644
              })
          })));
          // From here on, `Drop` removes whatever was registered if a later step fails.
-@@ -752,6 +790,13 @@ impl X11Client {
+@@ -686,7 +724,10 @@ impl X11Client {
+                                     events.push(last_keymap_change_event);
+                                 }
+ 
+-                                last_key_release = Some(event);
++                                // jq-player patch: of two keys going up together, upstream lost the first.
++                                if let Some(release_event) = last_key_release.replace(event) {
++                                    events.push(release_event);
++                                }
+                             }
+                             Event::KeyPress(key_press) => {
+                                 if let Some(last_keymap_change_event) =
+@@ -752,6 +793,13 @@ impl X11Client {
  
              for event in events.into_iter() {
                  let mut state = self.0.borrow_mut();
@@ -459,7 +471,7 @@ index 044fee8..83623c9 100644
                  if !state.has_xim() {
                      drop(state);
                      self.handle_event(event);
-@@ -932,7 +977,11 @@ impl X11Client {
+@@ -932,7 +980,11 @@ impl X11Client {
                  }
  
                  if event.type_ == state.atoms.XdndEnter {
@@ -472,7 +484,7 @@ index 044fee8..83623c9 100644
                      if (arg1 & 0x1) == 0x1 {
                          state.xdnd_state.drag_type = xdnd_get_supported_atom(
                              &state.xcb_connection,
-@@ -964,7 +1013,8 @@ impl X11Client {
+@@ -964,7 +1016,8 @@ impl X11Client {
                              px(pos.win_y as f32 / state.scale_factor),
                          );
                      }
@@ -482,7 +494,7 @@ index 044fee8..83623c9 100644
                          check_reply(
                              || "Failed to convert selection for drag and drop",
                              state.xcb_connection.convert_selection(
-@@ -977,17 +1027,19 @@ impl X11Client {
+@@ -977,17 +1030,19 @@ impl X11Client {
                          )
                          .log_err();
                      }
@@ -507,7 +519,7 @@ index 044fee8..83623c9 100644
                  } else if event.type_ == state.atoms.XdndDrop {
                      xdnd_send_finished(
                          &state.xcb_connection,
-@@ -1004,42 +1056,36 @@ impl X11Client {
+@@ -1004,42 +1059,36 @@ impl X11Client {
              }
              Event::SelectionNotify(event) => {
                  let window = self.get_window(event.requestor)?;
@@ -577,7 +589,7 @@ index 044fee8..83623c9 100644
              }
              Event::ConfigureNotify(event) => {
                  let bounds = Bounds {
-@@ -1060,6 +1106,24 @@ impl X11Client {
+@@ -1060,6 +1109,24 @@ impl X11Client {
              }
              Event::PropertyNotify(event) => {
                  let window = self.get_window(event.window)?;
@@ -602,7 +614,7 @@ index 044fee8..83623c9 100644
                  window
                      .property_notify(event)
                      .context("X11: Failed to handle property notify")
-@@ -1207,12 +1271,18 @@ impl X11Client {
+@@ -1207,12 +1274,18 @@ impl X11Client {
                      }
                      keystroke
                  };
@@ -624,7 +636,7 @@ index 044fee8..83623c9 100644
              }
              Event::KeyRelease(event) => {
                  let window = self.get_window(event.event)?;
-@@ -1234,7 +1304,11 @@ impl X11Client {
+@@ -1234,7 +1307,11 @@ impl X11Client {
                      keystroke
                  };
                  drop(state);
@@ -637,7 +649,7 @@ index 044fee8..83623c9 100644
              }
              Event::XinputButtonPress(event) => {
                  let window = self.get_window(event.event)?;
-@@ -1517,6 +1591,39 @@ impl X11Client {
+@@ -1517,6 +1594,39 @@ impl X11Client {
          Some(())
      }
  
@@ -677,7 +689,7 @@ index 044fee8..83623c9 100644
      fn handle_xim_callback_event(&self, event: XimCallbackEvent) {
          match event {
              XimCallbackEvent::XimXEvent(event) => {
-@@ -1616,6 +1723,8 @@ impl X11Client {
+@@ -1616,6 +1726,8 @@ impl X11Client {
  
      fn handle_keyboard_layout_change(&self) {
          let mut state = self.0.borrow_mut();
@@ -686,7 +698,7 @@ index 044fee8..83623c9 100644
          let layout_idx = state.xkb.serialize_layout(STATE_LAYOUT_EFFECTIVE);
          let keymap = state.xkb.get_keymap();
          let layout_name = keymap.layout_get_name(layout_idx);
-@@ -2416,6 +2525,28 @@ fn xdnd_get_supported_atom(
+@@ -2416,6 +2528,28 @@ fn xdnd_get_supported_atom(
      0
  }
  
@@ -715,7 +727,7 @@ index 044fee8..83623c9 100644
  fn xdnd_send_finished(
      xcb_connection: &XCBConnection,
      atoms: &XcbAtoms,
-@@ -2438,18 +2569,26 @@ fn xdnd_send_finished(
+@@ -2438,18 +2572,26 @@ fn xdnd_send_finished(
      xcb_connection.flush().log_err();
  }
  

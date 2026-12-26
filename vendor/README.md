@@ -173,7 +173,9 @@ says whether it is an automatic repeat (`KeyDownEvent::is_held`), as on Wayland 
 does on X11. The server is asked for detectable auto-repeat (a held key repeats as presses without releases), and a
 press of a key that is already down is a repeat. The keys are noted as the server sends them, before an input method
 takes or delays them, and forgotten when the keyboard focus is lost. jq-app starts a cue only once per press by it
-(`crates/jq-app/src/window_base.rs`).
+(`crates/jq-app/src/window_base.rs`). Of two keys released at about the same time, `process_x11_events` passes on both
+releases: upstream lost the first if they were read together, so the key counted as still down and its next press as a
+repeat.
 
 `src/linux/platform.rs` (`publish_layout_labels`), `src/linux/x11/client.rs` (start-up and
 `handle_keyboard_layout_change`) and `src/linux/wayland/client.rs` (`handle_keyboard_layout_change`, which also runs

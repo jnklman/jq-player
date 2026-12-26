@@ -724,7 +724,10 @@ impl X11Client {
                                     events.push(last_keymap_change_event);
                                 }
 
-                                last_key_release = Some(event);
+                                // jq-player patch: of two keys going up together, upstream lost the first.
+                                if let Some(release_event) = last_key_release.replace(event) {
+                                    events.push(release_event);
+                                }
                             }
                             Event::KeyPress(key_press) => {
                                 if let Some(last_keymap_change_event) =
