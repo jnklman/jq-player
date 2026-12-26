@@ -17,6 +17,7 @@ use rubato::{
 };
 use symphonia::core::codecs::audio::AudioDecoder;
 use symphonia::core::errors::{Error as SymError, SeekErrorKind};
+use symphonia::core::formats::well_known::FORMAT_ID_ISOMP4;
 use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::units::{Time, TimeBase};
 
@@ -109,7 +110,9 @@ impl StreamDecoder {
         // What the codec's own header says, not the container: MP4 has no
         // room for a rate above 65535 Hz and names half of it, or none.
         let source_rate = decoder.codec_params().sample_rate.unwrap_or(stated_rate);
-        let duration = stated_secs(track);
+        // An MP4 file in fragments, as streams are recorded in, says 0.
+        let unstated = |secs: &f64| *secs == 0.0 && format.format_info().format == FORMAT_ID_ISOMP4;
+        let duration = stated_secs(track).filter(|secs| !unstated(secs));
         let (track_id, time_base) = (track.id, track.time_base);
         let target_rate = target_rate.unwrap_or(source_rate);
         let mut d = Self {

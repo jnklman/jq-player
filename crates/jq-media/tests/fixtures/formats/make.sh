@@ -69,6 +69,9 @@ DUR=0.5
 # this one tells when that changes.
 make "$LR" 48000 flac.mka -c:a flac -sample_fmt s16
 
+# In fragments: its header says a length of 0.
+make "$LR" 48000 fragments.m4a -c:a aac -b:a 192k -aac_pns 0 -movflags +frag_keyframe+empty_moov+default_base_moof
+
 # Not decoded, but named in the refusal: with the container symphonia reads
 # (AC-3 and 5.1 AAC in MP4) and without (WMA, raw AC-3, WavPack).
 DUR=0.1

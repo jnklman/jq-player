@@ -305,6 +305,8 @@ different in the app, not how the code changed). The Release workflow turns
   speed, an octave too low, and were cut off.
 - AAC files (.aac) are played to their end and show their real length. It was guessed from the beginning of the file, so
   one that begins with a loud passage was cut off, by up to half.
+- MP4 and M4A files in fragments (as recorded from streams) no longer count as 0 seconds long, by which every time set
+  in their cues was reported as lying behind the end of the file.
 
 ## 0.10.0 – 2026-12-22
 

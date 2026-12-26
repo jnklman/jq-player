@@ -508,6 +508,14 @@ fn aac_in_mp4_keeps_the_encoder_delay() {
     assert_eq!(samples.len() / 2, 22_050 + 1024 + 478);
 }
 
+/// An MP4 file in fragments says a length of 0, which would make every time set in a cue one past its end.
+#[test]
+fn an_mp4_file_in_fragments_plays_without_a_length() {
+    assert_eq!(probe_duration(&path("fragments.m4a")).unwrap(), None);
+    let frames = decode_all("fragments.m4a", 48_000).len() / 2;
+    assert!((24_000..24_000 + 2048).contains(&frames), "{frames}");
+}
+
 /// Matroska (`.mka`) is not offered: symphonia's reader states no length and
 /// seeks to the wrong samples, and MP3 in it plays about 2000 frames long.
 /// When this fails, it may have learned the length: move `flac.mka` into
