@@ -11,7 +11,7 @@ use gpui_kit::{
     WeakEntity, Window, div, px, rgb,
 };
 use jq_backend::session::EditOp;
-use jq_show::{Bus, Effect};
+use jq_show::{Bus, Chain};
 
 use super::board::head;
 use super::effects::{ChainView, Chains, Change, Owner, chain_notes};
@@ -35,7 +35,7 @@ pub struct BusBody {
     sent: usize,
     /// The newest chain of a value being dragged, to be sent once the one before has arrived: every edit makes a new
     /// view of the show, so they must not pile up.
-    next: Option<(Vec<Effect>, u64)>,
+    next: Option<(Chain, u64)>,
     /// The run of the value being dragged, all of it one undo step.
     drag: Option<u64>,
     locked: bool,
@@ -116,7 +116,7 @@ impl BusBody {
     }
 
     /// An edit of the chain has arrived in the show, or was refused: what is to be sent now.
-    fn arrived(&mut self, refused: bool, bus: Option<Bus>) -> Option<(Vec<Effect>, u64)> {
+    fn arrived(&mut self, refused: bool, bus: Option<Bus>) -> Option<(Chain, u64)> {
         self.sent = self.sent.saturating_sub(1);
         let next = self.next.take().filter(|_| !refused);
         if next.is_some() {
@@ -194,7 +194,7 @@ impl BusBody {
 fn send(
     this: WeakEntity<BusBody>,
     id: String,
-    effects: Vec<Effect>,
+    effects: Chain,
     run: Option<u64>,
     store: &Store,
     cx: &mut Context<Store>,

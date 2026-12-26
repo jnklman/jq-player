@@ -1000,7 +1000,7 @@ impl Runner {
             paused_at: paused,
             excluded: false,
             ducked,
-            chain: s.effects.clone(),
+            chain: s.effects.to_vec(),
             live_effects,
             effects,
             dry,

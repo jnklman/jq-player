@@ -42,6 +42,7 @@ mod commands;
 mod control;
 mod devices;
 mod edit;
+mod follow;
 mod media;
 mod presets;
 mod problems;

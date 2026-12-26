@@ -257,6 +257,13 @@ pub enum Notice {
         name: String,
         port: u16,
     },
+    /// Effects of so many cues and busses were brought to the present version of the library presets (by their names)
+    /// they follow, as one undo step.
+    EffectsUpdated {
+        presets: Vec<String>,
+        cues: usize,
+        busses: usize,
+    },
     /// `backup`: the copy kept of it.
     AutosaveUnreadable {
         error: Detail,
@@ -386,6 +393,7 @@ impl Notice {
             | FileBack { .. }
             | InputBack { .. }
             | FileChanged { .. }
+            | EffectsUpdated { .. }
             | LinkSynced { .. }
             | NameTaken { .. }
             | RemoteJoinRequest { .. } => Level::Info,

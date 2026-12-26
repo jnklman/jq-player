@@ -1,28 +1,26 @@
 //! Whole chains of effects: what is said of them, and what is done to them in one go.
 
-use jq_show::{BandShape, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, MAX_EFFECTS};
+use jq_show::{
+    BandShape, Chain, Effect, EffectKind, EffectType, EffectValue, EqBand, Equalizer, MAX_EFFECTS,
+};
 
 use super::values::value_text;
 use crate::control::effect_label;
 use crate::format::joined;
 use crate::i18n::{t, translate};
 
-/// The same settings as effects of their own.
-pub fn copies(chain: &[Effect]) -> Vec<Effect> {
-    chain.iter().map(Effect::copy).collect()
-}
-
 /// Whether the chains hold the same kinds of effects in the same order, so that they can be edited as one.
-pub fn alike(chains: &[Vec<Effect>]) -> bool {
-    let kinds = |chain: &Vec<Effect>| chain.iter().map(|effect| effect.kind.of()).collect::<Vec<_>>();
+pub fn alike(chains: &[Chain]) -> bool {
+    let kinds = |chain: &Chain| chain.iter().map(|effect| effect.kind.of()).collect::<Vec<_>>();
     chains.windows(2).all(|pair| kinds(&pair[0]) == kinds(&pair[1]))
 }
 
 /// Takes the effect at `from` to the place `to` (counted without it).
-pub fn move_effect(chain: &mut Vec<Effect>, from: usize, to: usize) {
+pub fn move_effect(chain: &mut Chain, from: usize, to: usize) {
     if from < chain.len() {
         let effect = chain.remove(from);
-        chain.insert(to.min(chain.len()), effect);
+        let to = to.min(chain.len());
+        chain.insert(to, effect);
     }
 }
 
@@ -112,8 +110,9 @@ mod tests {
 
     use super::*;
 
-    fn chain(kinds: &[EffectType]) -> Vec<Effect> {
-        kinds.iter().map(|&kind| Effect::new(EffectKind::new(kind, false))).collect()
+    fn chain(kinds: &[EffectType]) -> Chain {
+        let effects = kinds.iter().map(|&kind| Effect::new(EffectKind::new(kind, false)));
+        effects.collect::<Vec<_>>().into()
     }
 
     #[test]

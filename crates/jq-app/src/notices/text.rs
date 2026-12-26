@@ -4,7 +4,7 @@ use jq_core::{DeviceRole, FadingIgnores, Notice};
 
 use crate::cue::cue_name;
 use crate::errors::{channel_user, detail_text, error_text};
-use crate::format::{channel_list, device_name, number};
+use crate::format::{channel_list, device_name, joined, number};
 use crate::i18n::t;
 use crate::problems::{input_problem_text, timing_text};
 
@@ -130,6 +130,12 @@ pub fn notice_text(notice: &Notice) -> String {
             t!("notice.level_limits_corrected", min = number(*min_db, None), max = number(*max_db, None))
         }
         N::LibraryDeviceAdded { name, port } => t!("notice.library_device_added", name = name, port = port),
+        N::EffectsUpdated { presets, cues, busses } => {
+            let cues = (*cues > 0).then(|| t!("notice.effects_updated.cues", count = *cues));
+            let busses = (*busses > 0).then(|| t!("notice.effects_updated.busses", count = *busses));
+            let places = joined(cues.into_iter().chain(busses));
+            t!("notice.effects_updated", presets = presets.join(", "), places = places)
+        }
         N::AutosaveUnreadable { error, backup: None } => {
             t!("notice.autosave_unreadable", error = detail_text(error))
         }

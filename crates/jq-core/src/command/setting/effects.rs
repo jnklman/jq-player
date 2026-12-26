@@ -2,8 +2,8 @@
 //! effect cue makes of such a part ([`faded`]).
 
 use jq_show::{
-    BandShape, EFFECT_PRESETS, Effect, EffectCue, EffectFade, EffectId, EffectKind, EffectRef, EffectValue,
-    MAX_EFFECTS, Slope, ValueFade, keep_effect_ids,
+    BandShape, Chain, ChainRef, EFFECT_PRESETS, Effect, EffectCue, EffectFade, EffectId, EffectKind,
+    EffectRef, EffectValue, MAX_EFFECTS, Slope, ValueFade,
 };
 
 use super::access::{amount, choice, maybe, on_off};
@@ -47,20 +47,22 @@ pub enum ChainPart {
     Effect(EffectRef),
     /// One of [`READY`], by its key.
     Ready(&'static str),
-    /// One of a cue library. As typed without its effects.
-    Own { name: String, effects: Vec<Effect> },
+    /// One of a cue library. As typed only its name.
+    Own { name: String, chain: Option<Box<ChainRef>> },
 }
 
 impl ChainPart {
     /// The effects it stands for, new ones.
-    fn made(&self, on_bus: bool) -> Vec<Effect> {
+    fn made(&self, on_bus: bool) -> Chain {
         match self {
-            Self::Effect(effect) => vec![Effect::new(EffectKind::new(effect.kind, on_bus))],
+            Self::Effect(effect) => vec![Effect::new(EffectKind::new(effect.kind, on_bus))].into(),
             Self::Ready(key) => {
                 let ready = EFFECT_PRESETS.iter().find(|preset| preset.key == *key);
-                ready.map(|preset| preset.effects(on_bus)).unwrap_or_default()
+                ready.map(|preset| preset.effects(on_bus)).unwrap_or_default().into()
             }
-            Self::Own { effects, .. } => effects.iter().map(Effect::copy).collect(),
+            Self::Own { chain, .. } => {
+                chain.as_ref().map(|chain| Chain::from((**chain).clone()).copy()).unwrap_or_default()
+            }
         }
     }
 }
@@ -82,20 +84,23 @@ fn number(slot: &mut f64, value: EffectValue, to: Option<&Given>) -> Option<Give
 }
 
 /// All the effects of a cue or of a bus, read or set. Those that stay the same in kind and order go on sounding.
-pub(super) fn chain(effects: &mut Vec<Effect>, on_bus: bool, to: Option<&Given>) -> Option<Given> {
-    let made = |parts: &[ChainPart]| parts.iter().flat_map(|part| part.made(on_bus)).collect::<Vec<_>>();
+pub(super) fn chain(effects: &mut Chain, on_bus: bool, to: Option<&Given>) -> Option<Given> {
+    let with = |mut chain: Chain, parts: &[ChainPart]| {
+        parts.iter().for_each(|part| chain.append(part.made(on_bus)));
+        chain
+    };
     let new = match to {
         None => None,
-        Some(Given::Word("none")) => Some(Vec::new()),
+        Some(Given::Word("none")) => Some(Chain::default()),
         Some(Given::Chain(parts)) => {
-            let mut new = made(parts);
-            keep_effect_ids(&mut new, effects);
+            let mut new = with(Chain::default(), parts);
+            new.keep_ids(effects);
             Some(new)
         }
         Some(Given::Among { add, those }) => {
             let Given::Chain(parts) = &**those else { return None };
             if *add {
-                Some(effects.iter().cloned().chain(made(parts)).collect())
+                Some(with(effects.clone(), parts))
             } else {
                 let named = |part: &ChainPart| match part {
                     ChainPart::Effect(effect) => effect.find(effects).map(|effect| effect.id),
@@ -105,7 +110,9 @@ pub(super) fn chain(effects: &mut Vec<Effect>, on_bus: bool, to: Option<&Given>)
                 if gone.is_empty() {
                     return None;
                 }
-                Some(effects.iter().filter(|effect| !gone.contains(&effect.id)).cloned().collect())
+                let mut left = effects.clone();
+                left.retain(|effect| !gone.contains(&effect.id));
+                Some(left)
             }
         }
         Some(_) => return None,

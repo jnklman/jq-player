@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::model::{Cue, CueKind, Show, new_id, omit_in_file, omit_one};
 
+mod chain;
 mod cue;
 mod presets;
 mod response;
@@ -19,6 +20,7 @@ mod response;
 #[cfg(test)]
 mod tests;
 
+pub use chain::{Chain, ChainOwner, ChainRef};
 pub use cue::{EffectCue, EffectFade, ValueFade};
 pub use presets::{EFFECT_PRESETS, EffectPreset};
 pub use response::{Echo, TREBLE};
@@ -666,16 +668,11 @@ impl EffectRef {
 impl CueKind {
     /// The effects a sound, live or playlist cue goes through; `None` for one that cannot have any, a group too.
     pub fn effects(&self) -> Option<&[Effect]> {
-        match self {
-            CueKind::Sound(sound) => Some(&sound.effects),
-            CueKind::Live(live) => Some(&live.effects),
-            CueKind::Playlist(playlist) => Some(&playlist.effects),
-            _ => None,
-        }
+        self.chain().map(|chain| &chain[..])
     }
 
-    /// [`CueKind::effects`], to be changed.
-    pub fn effects_mut(&mut self) -> Option<&mut Vec<Effect>> {
+    /// [`CueKind::chain`], to be changed.
+    pub fn effects_mut(&mut self) -> Option<&mut Chain> {
         match self {
             CueKind::Sound(sound) => Some(&mut sound.effects),
             CueKind::Live(live) => Some(&mut live.effects),
@@ -692,10 +689,10 @@ impl CueKind {
 
 impl Cue {
     /// Brings its effects, those of a group's cues and what an effect cue fades into what can be set
-    /// ([`mend_effects`]).
+    /// ([`Chain::mend`]).
     pub fn mend_effects(&mut self) {
-        if let Some(effects) = self.kind.effects_mut() {
-            mend_effects(effects);
+        if let Some(chain) = self.kind.effects_mut() {
+            chain.mend();
         }
         match &mut self.kind {
             CueKind::Effect(cue) => cue.mend(),
@@ -709,6 +706,6 @@ impl Show {
     /// [`Cue::mend_effects`] of every cue, and the effects of the busses.
     pub(crate) fn mend_effects(&mut self) {
         self.roots_mut().for_each(Cue::mend_effects);
-        self.busses.iter_mut().for_each(|bus| mend_effects(&mut bus.effects));
+        self.busses.iter_mut().for_each(|bus| bus.effects.mend());
     }
 }

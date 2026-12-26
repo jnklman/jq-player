@@ -17,7 +17,7 @@ fn echoes() -> Effect {
 fn playing(effects: Vec<Effect>) -> Rig {
     let cues = vec![on_busses("1", &[send("main", 0.0), send("foyer", 0.0)])];
     let mut show = show_of(cues, &[("main", 0.0), ("foyer", 0.0)]);
-    show.busses[1].effects = effects;
+    show.busses[1].effects = effects.into();
     let mut rig = rig_with(show, on_pairs(&[("foyer", 3)]), 4);
     rig.act(Action::Go);
     rig.run(300);

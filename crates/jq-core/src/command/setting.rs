@@ -2,8 +2,8 @@
 //! `access.rs`, what each cue gets of what was typed in `settle.rs`; how a value is typed is in `value.rs`.
 
 use jq_show::{
-    Bus, ControlKind, Cue, CueId, CurveRef, DuckKey, Effect, EffectRef, EffectType, ExitMode, FadeCurve,
-    FadeDomain, FadeShape, GroupMode, LoopLevel, Material, MscCommand, OthersAction, OthersEffect,
+    Bus, ChainRef, ControlKind, Cue, CueId, CurveRef, DuckKey, Effect, EffectRef, EffectType, ExitMode,
+    FadeCurve, FadeDomain, FadeShape, GroupMode, LoopLevel, Material, MscCommand, OthersAction, OthersEffect,
     OthersScope, PauseAction, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, SecondTrigger, Show, Shuffle,
     StartFade, StartStopAction, StopwatchAction, TRANSPOSE_MAX, VolumeAction,
 };
@@ -672,8 +672,8 @@ impl Setting {
             Given::Chain(parts) => {
                 let found = |part: &ChainPart| match part {
                     ChainPart::Own { name, .. } => {
-                        let LibraryChain { name, effects, .. } = library_chain(scene.chains, name)?.clone();
-                        Ok(ChainPart::Own { name, effects })
+                        let chain = library_chain(scene.chains, name)?.chain.clone();
+                        Ok(ChainPart::Own { name: chain.name.clone(), chain: Some(Box::new(chain)) })
                     }
                     part => Ok(part.clone()),
                 };
@@ -747,15 +747,18 @@ fn typed_name<'a>(library: &str, name: &str, all: impl Iterator<Item = &'a str>)
 pub struct LibraryChain {
     /// The library's name.
     pub library: String,
-    pub name: String,
-    /// Without ids: a cue or bus that takes it gets copies.
-    pub effects: Vec<Effect>,
+    /// With the note of where it is from, which has its name. A cue or bus that takes it gets a copy.
+    pub chain: ChainRef,
 }
 
 impl LibraryChain {
+    pub fn name(&self) -> &str {
+        &self.chain.name
+    }
+
     /// Its name as it is typed, as [`LibraryCurve::typed`].
     pub fn typed(&self, all: &[Self]) -> String {
-        typed_name(&self.library, &self.name, all.iter().map(|chain| chain.name.as_str()))
+        typed_name(&self.library, self.name(), all.iter().map(Self::name))
     }
 }
 

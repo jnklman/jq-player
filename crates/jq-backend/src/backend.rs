@@ -386,6 +386,7 @@ fn run<S: EventSink>(
                 s.runner.tick(now);
                 s.runner.take_taps().into_iter().for_each(|tap| displays.tap(tap));
                 view_changed |= s.input_tick(now, &mut notices);
+                view_changed |= s.follow_presets(&mut notices);
                 let since = now.saturating_duration_since(last_meters);
                 if s.runner.has_meters() && since >= s.runner.report_interval() {
                     last_meters = now;
@@ -1170,7 +1171,7 @@ mod tests {
         let mut cue = running.with_sound(|i| if i / 24 % 2 == 0 { 1 } else { -1 });
         let eq = jq_show::Effect::new(jq_show::EffectKind::new(jq_show::EffectType::Eq, false));
         let of = MeterOf::CueEffect(cue.id, eq.id);
-        *cue.kind.effects_mut().unwrap() = vec![eq];
+        *cue.kind.effects_mut().unwrap() = vec![eq].into();
         let id = cue.id;
         let update = Box::new(EditOp::UpdateCue { cue: Box::new(cue) });
         running.backend.ask_blocking(|reply| Request::Edit(update, reply), PATIENCE).unwrap();

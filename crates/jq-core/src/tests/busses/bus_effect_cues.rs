@@ -20,7 +20,7 @@ fn switch(number: &str, on: bool, secs: f64) -> Cue {
 /// Cue 1 on the main bus and the foyer, which goes through a shelf of `gain_db`.
 fn playing(gain_db: f64, cues: Vec<Cue>) -> Rig {
     let mut rig = idle(cues);
-    edit_show(&mut rig, |show| show.busses[1].effects = vec![shelf(gain_db)]);
+    edit_show(&mut rig, |show| show.busses[1].effects = vec![shelf(gain_db)].into());
     start(&mut rig, "1");
     rig.run(100);
     rig
@@ -91,7 +91,7 @@ fn a_bus_that_has_none_of_it_takes_no_time() {
 fn it_takes_its_time_with_nothing_playing() {
     let next = with_follow(to("2", -10.0, 1.0), FollowWhen::End);
     let mut rig = idle(vec![next, sound("3", "len60000.wav")]);
-    edit_show(&mut rig, |show| show.busses[1].effects = vec![shelf(0.0)]);
+    edit_show(&mut rig, |show| show.busses[1].effects = vec![shelf(0.0)].into());
     start(&mut rig, "2");
     rig.run(500);
     about(value(&rig).unwrap(), -5.0);
@@ -150,7 +150,7 @@ fn whatever_touches_a_value_last_has_it() {
         (|rig| reset(rig, Some("foyer")), 0.0),
         (|rig| rig.act(Action::ResetShow), 0.0),
         (|rig| edit(rig, |effect| assert!(effect.kind.set_value(GAIN, -8.0))), -8.0),
-        (|rig| edit_show(rig, |show| show.busses[1].effects = vec![shelf(-7.0)]), -7.0),
+        (|rig| edit_show(rig, |show| show.busses[1].effects = vec![shelf(-7.0)].into()), -7.0),
     ];
     for (i, (touch, gain)) in touches.into_iter().enumerate() {
         for first_paused in [false, true] {

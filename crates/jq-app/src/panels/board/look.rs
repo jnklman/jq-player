@@ -415,14 +415,14 @@ mod tests {
         let mut show = board();
         let ButtonContent::Cue(cue) = &mut show.soundboard[0].buttons[0].content else { panic!("a cue") };
         let mut reverb = Effect::new(EffectKind::new(EffectType::Reverb, false));
-        *cue.kind.effects_mut().unwrap() = vec![reverb.clone()];
+        *cue.kind.effects_mut().unwrap() = vec![reverb.clone()].into();
         let look = |show: &jq_show::Show| {
             ButtonLook::of(&show.soundboard[0].buttons[0], &model(show.clone()), &RunState::default())
         };
         assert!(look(&show).effects.is_some_and(|mark| mark.on));
         reverb.off = true;
         let ButtonContent::Cue(cue) = &mut show.soundboard[0].buttons[0].content else { panic!("a cue") };
-        *cue.kind.effects_mut().unwrap() = vec![reverb];
+        *cue.kind.effects_mut().unwrap() = vec![reverb].into();
         assert!(look(&show).effects.is_some_and(|mark| !mark.on));
         assert_eq!(look(&board()).effects, None);
     }

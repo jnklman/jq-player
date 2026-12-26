@@ -18,11 +18,11 @@ fn effect(kind: EffectType) -> Effect {
     Effect::new(EffectKind::new(kind, false))
 }
 
-fn chain(kinds: &[EffectType]) -> Vec<Effect> {
-    kinds.iter().map(|&kind| effect(kind)).collect()
+fn chain(kinds: &[EffectType]) -> Chain {
+    kinds.iter().map(|&kind| effect(kind)).collect::<Vec<_>>().into()
 }
 
-fn sound(effects: Vec<Effect>) -> Cue {
+fn sound(effects: Chain) -> Cue {
     Cue::new(CueKind::Sound(SoundCue { effects, ..SoundCue::new("a.wav") }))
 }
 
@@ -125,7 +125,7 @@ fn what_a_file_holds_is_brought_into_what_can_be_set() {
     let mut show = serde_json::to_value(Show::default()).unwrap();
     show["busses"][0]["effects"] = json!(effects);
     let mut page = serde_json::to_value(BoardPage::new("Page".into())).unwrap();
-    let button = BoardButton::own(Cell::new(0, 0), sound(vec![]));
+    let button = BoardButton::own(Cell::new(0, 0), sound(Chain::default()));
     page["buttons"] = json!([button]);
     page["buttons"][0]["cue"] = own(CueId::new());
     show["soundboard"] = json!([page]);
@@ -175,7 +175,7 @@ fn what_a_file_holds_is_brought_into_what_can_be_set() {
 fn chains_are_left_out_while_empty() {
     let mut show = Show {
         cues: vec![
-            sound(vec![]),
+            sound(Chain::default()),
             Cue::new(CueKind::Live(LiveCue::new("mic"))),
             Cue::new(CueKind::Playlist(PlaylistCue::new(vec!["a.wav".into()]))),
         ],
@@ -212,12 +212,13 @@ fn copies_and_linked_cues_keep_their_chains() {
     let id = editor.show().cues[0].id;
     let copy = editor.duplicate(id, false).unwrap();
     let linked = editor.duplicate(id, true).unwrap();
-    let of = |editor: &Editor, id| editor.show().cue(id).unwrap().kind.effects().unwrap().to_vec();
+    let of = |editor: &Editor, id| editor.show().cue(id).unwrap().kind.chain().unwrap().clone();
     assert!([copy, linked].iter().all(|&id| of(&editor, id) == effects));
 
     let mut cue = editor.show().cue(id).unwrap().clone();
     let own = cue.kind.effects_mut().unwrap();
-    own.push(own[1].clone());
+    let again = own[1].clone();
+    own.push(again);
     own[0].off = true;
     assert!(editor.update(cue));
     let edited = of(&editor, id);
@@ -358,7 +359,7 @@ fn an_effect_cue_acts_on_cues_or_on_a_bus_itself() {
     let mut pan = CueKind::control(ControlKind::Pan, Targets::BusEffects { bus_effects: foyer() });
     pan.settle_bus_fader();
     assert_eq!(targets(&pan), on_it, "as a file edited by hand may have it");
-    assert!(ControlKind::Effect.can_act_on(&sound(vec![])));
+    assert!(ControlKind::Effect.can_act_on(&sound(Chain::default())));
 }
 
 #[test]
@@ -366,7 +367,7 @@ fn what_an_effect_cue_cannot_change_is_reported() {
     use EffectType::*;
     use ValueIssue::*;
     let with = sound(chain(&[Eq, Reverb]));
-    let without = sound(vec![]);
+    let without = sound(Chain::default());
     let mut foyer = sound(chain(&[Reverb]));
     *foyer.kind.busses_mut().unwrap() = vec![BusSend::new("foyer")];
     let group = Cue::new(CueKind::Group(GroupCue { cues: vec![foyer.clone()], ..GroupCue::default() }));
@@ -399,4 +400,168 @@ fn what_an_effect_cue_cannot_change_is_reported() {
     for targets in [Targets::Cues(vec![]), Targets::Cues(vec![CueId::new()]), bus("gone")] {
         assert_eq!(check(&targets, vec![wet(REVERB)]), []);
     }
+}
+
+/// A preset of `kinds` at `revision`, as a chain takes it.
+fn preset(kinds: &[EffectType], revision: u32) -> ChainRef {
+    ChainRef {
+        library: Uuid::from_u128(7),
+        preset: "cave".into(),
+        revision,
+        name: "Cave".into(),
+        declined: None,
+        effects: chain(kinds).to_vec(),
+    }
+}
+
+/// The preset with its first effect at another wet level.
+fn wetter(mut preset: ChainRef, wet: f64) -> ChainRef {
+    preset.effects[0].kind.set_value(EffectValue::Wet, wet);
+    preset
+}
+
+#[test]
+fn a_chain_knows_what_of_a_preset_was_changed() {
+    use EffectType::*;
+    let mut own = chain(&[Eq]);
+    own.append(preset(&[Reverb, Limiter], 1).into());
+    own.append(chain(&[Delay]));
+    let differs = |change: &dyn Fn(&mut Chain)| {
+        let mut changed = own.clone();
+        change(&mut changed);
+        changed.mend();
+        (changed.presets().len(), changed.is_changed(0))
+    };
+    assert_eq!(differs(&|_| ()), (1, false), "with effects before and after it");
+    assert_eq!(differs(&|chain| _ = chain[1].kind.set_value(EffectValue::Wet, 0.9)), (1, true));
+    assert_eq!(differs(&|chain| chain[2].off = true), (1, true), "a switch");
+    assert_eq!(differs(&|chain| chain.swap(1, 2)), (1, true), "the order");
+    assert_eq!(differs(&|chain| _ = chain.remove(1)), (1, true), "one removed");
+    assert_eq!(differs(&|chain| chain.insert(2, effect(Eq))), (1, true), "one put between them");
+    assert_eq!(differs(&|chain| chain.swap(0, 3)), (1, false), "the others");
+    assert_eq!(differs(&|chain| drop(chain.drain(1..3))), (0, false), "nothing of it is left");
+    let there_and_back = |chain: &mut Chain| {
+        let wet = chain[1].kind.value(EffectValue::Wet).unwrap();
+        chain[1].kind.set_value(EffectValue::Wet, 0.9);
+        chain[1].kind.set_value(EffectValue::Wet, wet);
+    };
+    assert_eq!(differs(&there_and_back), (1, false));
+}
+
+#[test]
+fn a_new_version_takes_the_place_of_the_old_effects() {
+    use EffectType::*;
+    let mut own = chain(&[Eq]);
+    own.append(preset(&[Reverb, Limiter], 1).into());
+    own.append(chain(&[Delay]));
+    let ids: Vec<_> = own.iter().map(|effect| effect.id).collect();
+    let new = wetter(preset(&[Reverb, Compressor, Limiter], 2), 0.7);
+    assert!(own.take(0, &new));
+    let kinds: Vec<_> = own.iter().map(|effect| effect.kind.of()).collect();
+    assert_eq!(kinds, [Eq, Reverb, Compressor, Limiter, Delay]);
+    assert_eq!([own[0].id, own[1].id, own[3].id, own[4].id], ids[..], "what sounds goes on");
+    assert_eq!((own.presets()[0].revision, own.is_changed(0)), (2, false));
+
+    // What was put between them stays, and what was removed comes back.
+    own.remove(2);
+    own.insert(2, effect(Eq));
+    let between = own[2].id;
+    assert!(own.is_changed(0) && own.take(0, &new) && !own.is_changed(0));
+    assert_eq!((own.len(), own[4].id), (6, between));
+
+    // Only as far as there is room.
+    let more = preset(&[Eq; 6], 3);
+    assert!(!own.has_room_for(0, &more) && !own.clone().take(0, &more));
+}
+
+#[test]
+fn effects_that_are_as_in_a_preset_are_from_there() {
+    use EffectType::*;
+    let mut own = Chain::from(preset(&[Reverb], 1));
+    own[0].kind.set_value(EffectValue::Wet, 0.7);
+    own.adopt(0, &preset(&[Reverb], 2));
+    assert!(own.is_changed(0) && own.presets()[0].revision == 1, "it is not that");
+    own.adopt(0, &wetter(preset(&[Reverb], 2), 0.7));
+    assert_eq!((own.is_changed(0), own.presets()[0].revision), (false, 2));
+
+    let mut plain = chain(&[Reverb]);
+    assert!(!plain.attach(&preset(&[Eq], 1)) && plain.attach(&preset(&[Reverb], 1)));
+    assert_eq!((plain.presets().len(), plain.is_changed(0)), (1, false));
+    plain.detach(0);
+    assert!(plain.presets().is_empty() && plain.len() == 1);
+}
+
+#[test]
+fn copies_of_a_chain_and_those_in_another_place_follow_too() {
+    use EffectType::*;
+    let mut own = Chain::from(preset(&[Reverb, Limiter], 1));
+    own.append(Chain::from(ChainRef { preset: "other".into(), ..preset(&[Eq], 1) }));
+    own[1].off = true;
+    let copy = own.copy();
+    assert!(copy.iter().all(|copied| own.iter().all(|effect| effect.id != copied.id)));
+    assert_eq!([copy.is_changed(0), copy.is_changed(1)], [true, false]);
+    let mut twice = own.clone();
+    twice.append(copy);
+    twice.mend();
+    assert_eq!(twice.presets().len(), 4, "each its own");
+
+    let old = chain(&[Limiter, Reverb]);
+    let mut new = Chain::from(preset(&[Reverb, Limiter], 1));
+    new.keep_ids(&old);
+    assert_eq!([new[0].id, new[1].id], [old[1].id, old[0].id]);
+    assert!(!new.is_changed(0));
+}
+
+#[test]
+fn a_file_has_of_a_preset_only_what_the_chain_has_not() {
+    use EffectType::*;
+    let mut empty = Show { cues: vec![sound(Chain::default())], ..Show::default() };
+    empty.busses[0].name = "Main".into();
+    let show_with = |chain: &Chain| {
+        let mut show = empty.clone();
+        *show.cues[0].kind.effects_mut().unwrap() = chain.clone();
+        show.busses[0].effects = chain.clone();
+        show
+    };
+    let file = |chain: &Chain| String::from_utf8(show_file_json(&show_with(chain))).unwrap();
+    let mut own = Chain::from(preset(&[Reverb, Limiter], 3));
+    assert!(!file(&own).contains("original") && !file(&own).contains("declined"));
+    let read = |chain: &Chain| serde_json::from_str::<Show>(&file(chain)).unwrap();
+    assert_eq!(read(&own), show_with(&own));
+    own[0].kind.set_value(EffectValue::Wet, 0.7);
+    own.decline(0, 4);
+    assert_eq!(read(&own), show_with(&own));
+    own.remove(0);
+    let back = read(&own);
+    assert_eq!(back, show_with(&own));
+    let chain = back.cues[0].kind.chain().unwrap();
+    assert!(chain.is_changed(0) && chain.presets()[0].effects.len() == 2);
+    assert_eq!(back.preset_chains().len(), 2);
+
+    // Notes a file edited by hand can have: of effects that are not there, or twice for the same.
+    let id = EffectId::new();
+    let from = |ids: &[EffectId]| json!({ "library": Uuid::from_u128(7), "preset": "cave", "revision": 1, "ids": ids });
+    let mut chain: Chain = serde_json::from_value(json!({
+        "effects": [{ "id": id, "kind": "reverb" }],
+        "effect_presets": [from(&[EffectId::new()]), from(&[id, id]), from(&[id]), from(&[])]
+    }))
+    .unwrap();
+    chain.mend();
+    assert_eq!((chain.presets().len(), chain.is_changed(0)), (1, false));
+}
+
+#[test]
+fn linked_cues_follow_together() {
+    let own = Chain::from(preset(&[EffectType::Reverb], 1));
+    let mut editor = Editor::new(Show { cues: vec![sound(own)], ..Show::default() });
+    let id = editor.show().cues[0].id;
+    let linked = editor.duplicate(id, true).unwrap();
+    let new = preset(&[EffectType::Reverb, EffectType::Limiter], 2);
+    editor.change(|show| {
+        for owner in show.preset_chains().into_iter().map(|(owner, _)| owner).collect::<Vec<_>>() {
+            assert!(show.chain_mut(&owner).unwrap().take(0, &new));
+        }
+    });
+    let of = |id| editor.show().cue(id).unwrap().kind.chain().unwrap();
+    assert_eq!((of(id), of(id).len(), of(id).is_changed(0)), (of(linked), 2, false));
 }

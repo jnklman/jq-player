@@ -74,7 +74,7 @@ pub struct Store {
     /// The bus in the inspector, by its id ([`Store::inspect_bus`]); never together with a selection of the soundboard.
     pub bus: Option<String>,
     /// The chain of effects copied last, to paste on a cue or a bus.
-    pub copied_effects: Option<Vec<jq_show::Effect>>,
+    pub copied_effects: Option<jq_show::Chain>,
     /// Waiting for the view of the revision a command answered with.
     after_edit: Vec<(u64, AfterEdit)>,
     /// Questions waiting for the main view to put them on screen.

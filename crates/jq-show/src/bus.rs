@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-use crate::effect::Effect;
+use crate::effect::Chain;
 use crate::model::{Cue, CueKind, LevelLimits, SILENCE_DB, Show, VolumeAction, omit_in_file};
 
 /// Most busses a show can have. The engine has as many (checked in `jq-core`, which knows both).
@@ -21,8 +21,8 @@ pub struct Bus {
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub level_db: f64,
     /// What the sum goes through before the fader, in this order; at most [`MAX_EFFECTS`](crate::MAX_EFFECTS).
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub effects: Vec<Effect>,
+    #[serde(flatten)]
+    pub effects: Chain,
 }
 
 impl Bus {
@@ -31,7 +31,7 @@ impl Bus {
 
     /// A bus at 0 dB without effects.
     pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
-        Self { id: id.into(), name: name.into(), level_db: 0.0, effects: Vec::new() }
+        Self { id: id.into(), name: name.into(), level_db: 0.0, effects: Chain::default() }
     }
 }
 

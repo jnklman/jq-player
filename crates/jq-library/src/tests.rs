@@ -590,14 +590,18 @@ fn chains_of_effects_are_added_replaced_by_name_and_removed() {
     assert_eq!((id.as_str(), lib.revision), ("big-hall", 2));
     let stored = &lib.chain(&id).unwrap().effects;
     assert!(alike(stored, &own) && stored.iter().all(|effect| effect.id == EffectId::NONE));
-    let [one, two] = [0, 1].map(|_| lib.chain(&id).unwrap().copy());
-    assert!(alike(&one, &own));
-    let ids: HashSet<_> = one.iter().chain(&two).map(|effect| effect.id).collect();
+    let [one, two] = [0, 1].map(|_| lib.chain(&id).unwrap().noted(lib.id, "de"));
+    assert!(alike(&one.effects, &own));
+    assert_eq!(
+        (one.library, one.preset.as_str(), one.revision, one.name.as_str()),
+        (lib.id, "big-hall", 2, "Big hall")
+    );
+    let ids: HashSet<_> = one.effects.iter().chain(&two.effects).map(|effect| effect.id).collect();
     assert_eq!(ids.len(), 4, "each copy has its own");
 
     assert_eq!(add_chain(&mut lib, "Big hall", &own[1..], "de").unwrap(), id, "replaced by its name");
     let preset = lib.chain(&id).unwrap();
-    assert_eq!((preset.revision, preset.effects.len(), lib.chains.len()), (2, 1, 1));
+    assert_eq!((preset.revision, preset.effects.len(), lib.chains.len()), (3, 1, 1));
     assert_eq!(add_chain(&mut lib, "Big-hall!", &own, "de").unwrap(), "big-hall-2");
     assert_eq!(lib.languages(), ["de", "en"]);
     let unchanged = lib.clone();
@@ -623,14 +627,21 @@ fn chains_of_effects_are_added_replaced_by_name_and_removed() {
     let mut edited = lib.clone();
     edited.chains[1].effects.clear();
     raise_revisions(&lib, &mut edited);
-    assert_eq!((edited.chains[0].revision, edited.chains[1].revision), (2, 2));
+    assert_eq!((edited.chains[0].revision, edited.chains[1].revision), (3, 5));
+    assert!(replace_chain(&mut lib, &id, &own) && !replace_chain(&mut lib, "none", &own));
+    assert_eq!((lib.chain(&id).unwrap().revision, lib.revision), (4, 5));
     assert!(remove_chain(&mut lib, &id) && !remove_chain(&mut lib, &id));
+    // One stored under the name of one that is gone is a later one.
+    assert_eq!(add_chain(&mut lib, "Big hall", &own, "en").unwrap(), id);
+    assert_eq!(lib.chain(&id).unwrap().revision, 7);
 }
 
 #[test]
 fn a_preset_brings_its_effects_and_those_at_its_place_go_on() {
     let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());
-    let live = jq_show::LiveCue { effects: effects(), ..jq_show::LiveCue::new("mic") };
+    let from = ChainPreset { id: "x".into(), revision: 1, name: Text::default(), effects: effects() };
+    let noted = jq_show::Chain::from(from.noted(uuid::Uuid::new_v4(), "en"));
+    let live = jq_show::LiveCue { effects: noted, ..jq_show::LiveCue::new("mic") };
     let mut cue = Cue::new(CueKind::Live(live));
     cue.title = "Voice".into();
     let fade = CueKind::control(ControlKind::Effect, jq_show::Targets::All(jq_show::AllKeyword::All));
@@ -648,7 +659,9 @@ fn a_preset_brings_its_effects_and_those_at_its_place_go_on() {
     let id = add_preset_from_cue(&mut lib, &cue, &[], draft("Voice"), "en").unwrap().preset;
     let grouped = add_preset_from_cue(&mut lib, &group, &[], draft("Voices"), "en").unwrap().preset;
     let preset = lib.preset(&id).unwrap();
-    assert!(preset.cue["effects"][0].get("id").is_none());
+    assert!(
+        preset.cue["effects"][0].get("id").is_none() && !preset.cue.to_string().contains("effect_presets")
+    );
     assert!(lib.preset(&grouped).unwrap().cue["cues"][0]["effects"][0].get("id").is_none());
     let make = || instantiate(&lib, preset, &BTreeMap::new(), "en").unwrap();
     let of = |cue: &Cue| cue.kind.effects().unwrap().to_vec();
@@ -660,6 +673,12 @@ fn a_preset_brings_its_effects_and_those_at_its_place_go_on() {
 
     // Other ids alone are no change; taken over, the effects that are there keep theirs.
     assert_eq!(diff(&placed, &made, &[]), [""; 0]);
+    let chain = |cue: &Cue| cue.kind.chain().unwrap().clone();
+    assert!(chain(&placed).presets().is_empty());
+    // Nor is it one that they are from a preset of their own, which only other effects make forgotten.
+    assert!(placed.kind.effects_mut().unwrap().attach(&from.noted(lib.id, "en")));
+    assert_eq!(diff(&placed, &made, &[]), [""; 0]);
+    assert_eq!(chain(&apply(&placed, &made, None).unwrap()).presets().len(), 1);
     let ids = |cue: &Cue| of(cue).iter().map(|effect| effect.id).collect::<Vec<_>>();
     let before = ids(&placed);
     let own = placed.kind.effects_mut().unwrap();
@@ -668,6 +687,7 @@ fn a_preset_brings_its_effects_and_those_at_its_place_go_on() {
     let taken = apply(&placed, &made, Some(&["effects".into()])).unwrap();
     assert!(alike(&of(&taken), &of(&made)));
     assert_eq!(ids(&taken), before);
+    assert!(chain(&taken).presets().is_empty());
     placed.kind.effects_mut().unwrap().remove(0);
     let taken = apply(&placed, &made, None).unwrap();
     assert!(alike(&of(&taken), &of(&made)));

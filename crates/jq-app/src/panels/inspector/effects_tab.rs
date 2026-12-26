@@ -18,7 +18,7 @@ pub(super) fn chains(edit: &CueEdit, rows: &Rows, cx: &App) -> Chains {
         Some(cue) => Owner::Cue(cue.id),
         None => Owner::Cues(cues.iter().map(cue_label).collect()),
     };
-    let chain = |cue: &Cue| cue.kind.effects().unwrap_or_default().to_vec();
+    let chain = |cue: &Cue| cue.kind.chain().cloned().unwrap_or_default();
     let chains: Vec<_> = cues.iter().map(chain).collect();
     let show = rows.store.read(cx).show.as_ref().map(|show| &show.view.show);
     // Of a bus the show does not have, the cue is heard on the main one.

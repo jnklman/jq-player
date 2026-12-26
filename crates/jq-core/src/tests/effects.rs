@@ -8,7 +8,7 @@ fn echoes() -> Effect {
 }
 
 fn echoing(mut cue: Cue) -> Cue {
-    *cue.kind.effects_mut().unwrap() = vec![echoes()];
+    *cue.kind.effects_mut().unwrap() = vec![echoes()].into();
     cue
 }
 
@@ -368,7 +368,8 @@ fn effects_there_was_no_room_for_follow() {
     let mut show = rig.runner.show().clone();
     for turn in 0..12 {
         for cue in &mut show.cues {
-            *cue.kind.effects_mut().unwrap() = if turn % 2 == 0 { vec![echoes()] } else { Vec::new() };
+            *cue.kind.effects_mut().unwrap() =
+                if turn % 2 == 0 { vec![echoes()].into() } else { Vec::new().into() };
         }
         // Nobody takes the commands meanwhile.
         rig.runner.set_show(show.clone());
@@ -377,7 +378,7 @@ fn effects_there_was_no_room_for_follow() {
         // Nothing passes it: the files are constant.
         let band = EqBand { shape: BandShape::LowCut, freq: 200.0, ..EqBand::default() };
         *cue.kind.effects_mut().unwrap() =
-            vec![Effect::new(EffectKind::Eq(Equalizer { bands: vec![band], ..Equalizer::default() }))];
+            vec![Effect::new(EffectKind::Eq(Equalizer { bands: vec![band], ..Equalizer::default() }))].into();
     }
     rig.runner.set_show(show);
     rig.run(1000);
@@ -445,7 +446,7 @@ fn reverb() -> Effect {
 fn with_reverbs(cues: usize, cost: f64) -> Rig {
     let cue = |i: usize| {
         let mut cue = sound(&i.to_string(), "len1000.wav");
-        *cue.kind.effects_mut().unwrap() = vec![reverb()];
+        *cue.kind.effects_mut().unwrap() = vec![reverb()].into();
         cue
     };
     Rig::on(Show { cues: (1..=cues).map(cue).collect(), ..Show::default() }, cost)
@@ -520,7 +521,7 @@ fn reverbs_of_busses_and_machines_without_a_limit() {
     assert_eq!(dry(&mut rig), NONE);
     let mut rig = with_reverbs(1, 0.1);
     let mut show = rig.runner.show().clone();
-    show.busses[0].effects = vec![reverb(), reverb()];
+    show.busses[0].effects = vec![reverb(), reverb()].into();
     rig.runner.set_show(show);
     start(&mut rig, "1");
     assert_eq!(dry(&mut rig), NONE, "those of busses do not count");
@@ -551,7 +552,7 @@ fn a_preview_plays_the_effects_of_its_cue_and_their_tail() {
     let mut show = rig.runner.show().clone();
     let band = EqBand { shape: BandShape::LowCut, freq: 200.0, ..EqBand::default() };
     show.busses[0].effects =
-        vec![Effect::new(EffectKind::Eq(Equalizer { bands: vec![band], ..Equalizer::default() }))];
+        vec![Effect::new(EffectKind::Eq(Equalizer { bands: vec![band], ..Equalizer::default() }))].into();
     rig.runner.set_show(show);
     preview_on_main_pair(&mut rig);
     let id = id_of(&rig, "1");
@@ -606,7 +607,7 @@ fn what_a_limiter_takes_away_is_metered_until_it_is_gone() {
     // The files are at −6 dB.
     let limit = |ceiling_db| Effect::new(EffectKind::Limiter(Limiter { ceiling_db, release: 0.05 }));
     let with = |mut cue: Cue, effects: Vec<Effect>| {
-        *cue.kind.effects_mut().unwrap() = effects;
+        *cue.kind.effects_mut().unwrap() = effects.into();
         cue
     };
     let (own, short, of_bus) = (limit(-9.0), limit(-9.0), limit(-15.0));
@@ -614,7 +615,7 @@ fn what_a_limiter_takes_away_is_metered_until_it_is_gone() {
     let cues = vec![first, with(sound("2", "len300.wav"), vec![short.clone()])];
     let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
     let mut show = Show { cues, ..Show::default() };
-    show.busses[0].effects = vec![of_bus.clone()];
+    show.busses[0].effects = vec![of_bus.clone()].into();
     let mut rig = Rig::on(show, 0.0);
     let bus = MeterOf::BusEffect(Bus::MAIN.into(), of_bus.id);
     let cue = MeterOf::CueEffect(ids[0], own.id);

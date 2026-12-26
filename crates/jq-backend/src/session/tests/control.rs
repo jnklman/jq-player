@@ -309,12 +309,12 @@ fn osc_moves_effects_in_both_modes() {
     let limiter = || Effect::new(EffectKind::new(EffectType::Limiter, false));
     let cue = |number: &str| {
         let mut kind = CueKind::Live(LiveCue::new("in"));
-        *kind.effects_mut().unwrap() = vec![limiter()];
+        *kind.effects_mut().unwrap() = vec![limiter()].into();
         Cue { number: number.into(), ..Cue::new(kind) }
     };
     session.editor.change(|show| {
         show.cues.extend([cue("A1"), cue("A2")]);
-        show.busses[0].effects = vec![limiter()];
+        show.busses[0].effects = vec![limiter()].into();
     });
     session.show_changed();
     let send = |session: &mut Session, line: &str| {

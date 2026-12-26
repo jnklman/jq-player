@@ -32,6 +32,7 @@ mod commands;
 mod control;
 mod devices;
 mod edit;
+mod follow;
 mod import;
 mod inputs;
 mod loudness;
@@ -157,6 +158,8 @@ pub(crate) struct Session {
     clipboard: Vec<Cue>,
     /// Cue libraries, to insert, reset and update cues from their presets.
     libraries: Arc<Libraries>,
+    /// What is known of the presets that effects follow (see `follow.rs`).
+    following: follow::Following,
     /// Reads media file lengths in the background.
     prober: Prober,
     /// Copies files into the media folder in the background.
@@ -283,6 +286,7 @@ impl Session {
             midi_out_error: None,
             midi_out_setting: None,
             clipboard: Vec::new(),
+            following: follow::Following::default(),
             prober: Prober::new(),
             copier: Copier::new(),
             copies: Vec::new(),

@@ -138,10 +138,12 @@ fn show(dice: &mut Dice) -> Show {
         ];
         match &mut cue.kind {
             CueKind::Sound(sound) => {
-                (sound.effects, sound.busses, sound.fade_out) = (effects, sends, fade);
+                (sound.effects, sound.busses, sound.fade_out) = (effects.into(), sends, fade);
                 (sound.speed.rate, sound.end_fade) = (speed, dice.roll(2) == 0);
             }
-            CueKind::Playlist(list) => (list.effects, list.busses, list.fade_out) = (effects, sends, fade),
+            CueKind::Playlist(list) => {
+                (list.effects, list.busses, list.fade_out) = (effects.into(), sends, fade)
+            }
             _ => unreachable!(),
         }
         cue.second_trigger = dice.pick(&[SecondTrigger::Restart, SecondTrigger::Stop, SecondTrigger::Pause]);
@@ -176,7 +178,7 @@ fn show(dice: &mut Dice) -> Show {
         cues.insert(dice.roll(cues.len() + 1), cue);
     }
     let mut show = Show { cues, ..Show::default() };
-    show.busses = BUSSES.map(|id| Bus { effects: dice.chain(), ..Bus::new(id, id) }).to_vec();
+    show.busses = BUSSES.map(|id| Bus { effects: dice.chain().into(), ..Bus::new(id, id) }).to_vec();
     show
 }
 
@@ -248,17 +250,17 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
             shows.push(show.clone());
             let mut show = show;
             match show.busses.iter().position(|own| own.id == bus) {
-                Some(0) => show.busses[0].effects = dice.changed(&show.busses[0].effects),
+                Some(0) => show.busses[0].effects = dice.changed(&show.busses[0].effects).into(),
                 Some(i) if dice.roll(3) == 0 => drop(show.busses.remove(i)),
-                Some(i) => show.busses[i].effects = dice.changed(&show.busses[i].effects),
-                None => show.busses.push(Bus { effects: dice.chain(), ..Bus::new(bus.clone(), bus) }),
+                Some(i) => show.busses[i].effects = dice.changed(&show.busses[i].effects).into(),
+                None => show.busses.push(Bus { effects: dice.chain().into(), ..Bus::new(bus.clone(), bus) }),
             }
             rig.runner.set_show(show);
         }
         31..34 => {
             let mut edited = show.cue(cue).unwrap().clone();
             if let Some(effects) = edited.kind.effects_mut() {
-                *effects = dice.changed(effects);
+                *effects = dice.changed(effects).into();
                 rig.runner.live_edit(edited);
             }
         }
@@ -318,7 +320,7 @@ fn is_as_new(rig: &mut Rig, seed: u64) {
     show.cues = (0..4).map(dry).collect();
     for cue in &mut show.cues {
         let reverb = Reverb { decay: 0.2, ..Reverb::default() };
-        *cue.kind.effects_mut().unwrap() = vec![Effect::new(EffectKind::Reverb(reverb))];
+        *cue.kind.effects_mut().unwrap() = vec![Effect::new(EffectKind::Reverb(reverb))].into();
     }
     let ids: Vec<CueId> = show.cues.iter().map(|cue| cue.id).collect();
     rig.runner.set_show(show);

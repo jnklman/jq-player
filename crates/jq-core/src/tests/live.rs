@@ -873,7 +873,7 @@ fn a_preview_device_takes_the_input_in_while_it_plays_it() {
 fn a_live_cue_rings_on_without_its_input() {
     let effect =
         Effect::new(EffectKind::Delay(Delay { time: 0.1, feedback: 0.8, wet: 1.0, ..Delay::default() }));
-    let cue = live_with("1", "mic", |live| (live.duration, live.effects) = (Some(0.3), vec![effect]));
+    let cue = live_with("1", "mic", |live| (live.duration, live.effects) = (Some(0.3), vec![effect].into()));
     let mut rig = Live::new(vec![cue, live("2", "line")]);
     rig.act(Action::Go);
     rig.run(350);

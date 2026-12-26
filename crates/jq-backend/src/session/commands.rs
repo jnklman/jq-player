@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use jq_core::Notice;
 use jq_core::command::{self, Command, Done, Field, Scene};
 use jq_core::error::Error;
-use jq_show::{CueId, CueKind, Effect, EffectId, Show, with_inner};
+use jq_show::{Chain, CueId, CueKind, EffectId, Show, with_inner};
 
 use super::Session;
 use super::edit::EditOp;
@@ -94,7 +94,7 @@ impl Session {
         let op = match edit {
             Edit::Set(settings) => self.set_op(settings, cues, notices),
             Edit::Bus { bus, level_db, effects } => {
-                return self.bus_edit(bus, *level_db, effects.as_deref(), notices);
+                return self.bus_edit(bus, *level_db, effects.as_ref(), notices);
             }
             Edit::Items(playlist) => {
                 let same = self.editor.show().cue(playlist.id) == Some(&**playlist);
@@ -148,16 +148,16 @@ impl Session {
         &mut self,
         id: &str,
         level_db: Option<f64>,
-        effects: Option<&[Effect]>,
+        effects: Option<&Chain>,
         notices: &mut Vec<Notice>,
     ) -> Result<(), Error> {
         let show = self.editor.show();
         let Some(own) = show.bus(id) else { return Ok(()) };
         let level_db = level_db.filter(|level_db| own.level_db != *level_db);
-        let effects = effects.filter(|effects| own.effects != *effects).map(<[Effect]>::to_vec);
+        let effects = effects.filter(|effects| own.effects != **effects).cloned();
         // Those whose switch is another one: that takes the place of a live one.
         let was_off = |id| own.effects.iter().find(|own| own.id == id).map(|own| own.off);
-        let new = effects.iter().flatten();
+        let new = effects.iter().flat_map(|chain| chain.iter());
         let switched = new.filter(|new| was_off(new.id).is_some_and(|off| off != new.off));
         let switched: Vec<EffectId> = switched.map(|effect| effect.id).collect();
         let bus = id.to_owned();

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use jq_show::{Effect, EffectId, FadeCurve, ParamValue, mend_effects};
+use jq_show::{ChainRef, Effect, EffectId, FadeCurve, ParamValue, mend_effects};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -165,8 +165,8 @@ pub struct CurvePreset {
     pub curve: FadeCurve,
 }
 
-/// A chain of effects under a name. A cue or bus that takes it has a copy of its own ([`ChainPreset::copy`]) and does
-/// not know where it came from.
+/// A chain of effects under a name. A cue or bus that takes it holds all of it, with a note of where it came from
+/// ([`ChainPreset::noted`]), by which it follows later revisions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChainPreset {
     /// Stable within the library.
@@ -179,9 +179,17 @@ pub struct ChainPreset {
 }
 
 impl ChainPreset {
-    /// The chain for a cue or a bus, each effect with an id of its own.
-    pub fn copy(&self) -> Vec<Effect> {
-        self.effects.iter().map(Effect::copy).collect()
+    /// The chain for a cue or a bus, each effect with an id of its own, noted as from the library `library` by its name in
+    /// `lang`.
+    pub fn noted(&self, library: Uuid, lang: &str) -> ChainRef {
+        ChainRef {
+            library,
+            preset: self.id.clone(),
+            revision: self.revision,
+            name: self.name.get(lang).to_owned(),
+            declined: None,
+            effects: self.effects.iter().map(Effect::copy).collect(),
+        }
     }
 }
 

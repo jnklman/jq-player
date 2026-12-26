@@ -5,16 +5,18 @@
 //! there, apart from the show settings, so it works without a show open.
 //!
 //! Shows never depend on a library: a cue made from a preset holds all of
-//! its data. Libraries are only read to insert, reset and update cues.
+//! its data. Libraries are only read to insert, reset and update cues, and
+//! to bring effects that follow a preset up to date (`session/follow.rs`).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use jq_core::command::{LibraryChain, LibraryCurve};
 use jq_core::error::{AppError, Error};
 use jq_library::{Library, LibraryError, PresetDraft, SavedPreset, Text};
 use jq_show::paths::has_extension;
-use jq_show::{Cue, CurveRef, Effect, FadeCurve, NetDevice};
+use jq_show::{ChainRef, Cue, CurveRef, Effect, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -131,6 +133,8 @@ pub struct Libraries {
     /// Installed libraries and the preferences; `None` = none can be installed.
     dir: Option<PathBuf>,
     store: RwLock<Store>,
+    /// Counts how often the libraries were read (see [`Libraries::reading`]).
+    readings: AtomicU64,
     writer: Option<Writer>,
     on_change: Option<OnChange>,
 }
@@ -144,7 +148,7 @@ impl Libraries {
         let prefs =
             dir.as_ref().map(|dir| jq_show::files::read_json(&dir.join(PREFS_FILE))).unwrap_or_default();
         let store = RwLock::new(Store { entries: Vec::new(), prefs });
-        let libraries = Self { dir, store, writer, on_change };
+        let libraries = Self { dir, store, readings: AtomicU64::new(0), writer, on_change };
         libraries.reread();
         libraries
     }
@@ -164,7 +168,13 @@ impl Libraries {
     /// without the library a show's cues came from).
     #[cfg(test)]
     pub fn none() -> Self {
-        Self { dir: None, store: RwLock::default(), writer: None, on_change: None }
+        Self {
+            dir: None,
+            store: RwLock::default(),
+            readings: AtomicU64::new(0),
+            writer: None,
+            on_change: None,
+        }
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Store> {
@@ -201,6 +211,12 @@ impl Libraries {
             }));
         }
         self.write().entries = entries;
+        self.readings.fetch_add(1, Ordering::Release);
+    }
+
+    /// Another number each time what is in the libraries may have changed.
+    pub fn reading(&self) -> u64 {
+        self.readings.load(Ordering::Acquire)
     }
 
     /// Reads the folder again (a file was copied in by hand).
@@ -389,8 +405,7 @@ impl Libraries {
         self.of_each(|lib, library, lang| {
             let chain = |preset: &jq_library::ChainPreset| LibraryChain {
                 library: library.into(),
-                name: preset.name.get(lang).to_owned(),
-                effects: preset.effects.clone(),
+                chain: preset.noted(lib.id, lang),
             };
             lib.chains.iter().map(chain).collect()
         })
@@ -417,6 +432,14 @@ impl Libraries {
         library.curve(&from.preset).map(|preset| noted(preset, library.id, jq_i18n::language().code()))
     }
 
+    /// The chain `from` names as its library has it now, in use or not; `None` if there is no such library or chain (any
+    /// more), or nothing is in it.
+    pub fn chain(&self, from: &ChainRef) -> Option<ChainRef> {
+        let library = self.library(from.library)?;
+        let preset = library.chain(&from.preset).filter(|preset| !preset.effects.is_empty())?;
+        Some(preset.noted(library.id, jq_i18n::language().code()))
+    }
+
     /// Adds `curve` as `name` to the operator's library `id`, or replaces the one of this name there; returns it with the
     /// note of where it is.
     pub fn save_curve(&self, id: Uuid, name: &str, curve: FadeCurve) -> Result<FadeCurve, Error> {
@@ -438,12 +461,25 @@ impl Libraries {
         Ok(())
     }
 
-    /// Adds the chain `effects` as `name` to the operator's library `id`, or replaces the one of this name there.
-    pub fn save_chain(&self, id: Uuid, name: &str, effects: &[Effect]) -> Result<(), Error> {
+    /// Adds the chain `effects` as `name` to the operator's library `id`, or replaces the one of this name there; returns
+    /// it as a cue or bus takes it.
+    pub fn save_chain(&self, id: Uuid, name: &str, effects: &[Effect]) -> Result<ChainRef, Error> {
         let mut library = (*self.own(id)?).clone();
-        jq_library::add_chain(&mut library, name, effects, jq_i18n::language().code())
+        let lang = jq_i18n::language().code();
+        let preset = jq_library::add_chain(&mut library, name, effects, lang)
             .map_err(|error| AppError::Preset { error })?;
         self.write().prefs.curve_library = Some(id);
+        self.write_own(&library)?;
+        let stored = library.chain(&preset).map(|preset| preset.noted(id, lang));
+        Ok(stored.ok_or(AppError::PresetNotFound)?)
+    }
+
+    /// Puts `effects` in place of those of the chain `from` names, in one of the operator's own libraries.
+    pub fn replace_chain(&self, from: &ChainRef, effects: &[Effect]) -> Result<(), Error> {
+        let mut library = (*self.own(from.library)?).clone();
+        if !jq_library::replace_chain(&mut library, &from.preset, effects) {
+            return Err(AppError::PresetNotFound.into());
+        }
         self.write_own(&library)
     }
 
@@ -460,15 +496,14 @@ impl Libraries {
     /// The operator's own library `id`.
     fn own(&self, id: Uuid) -> Result<Arc<Library>, Error> {
         let library = self.library(id).ok_or(AppError::LibraryNotFound)?;
-        if !self
-            .view()
-            .libraries
-            .iter()
-            .any(|summary| summary.id == Some(id) && summary.active && summary.own)
-        {
-            return Err(AppError::LibraryNotOwn.into());
-        }
-        Ok(library)
+        if self.is_own(id) { Ok(library) } else { Err(AppError::LibraryNotOwn.into()) }
+    }
+
+    /// Whether the library `id` is one of the operator's own, which can be changed.
+    pub fn is_own(&self, id: Uuid) -> bool {
+        let store = self.read();
+        store.prefs.own.contains(&id)
+            && active(&store.entries, id).is_some_and(|entry| entry.source == Source::Installed)
     }
 
     /// Writes the library `id` into the folder, which is made if it is missing, and reads the folder again.
@@ -811,13 +846,13 @@ mod tests {
         let eq = Effect::new(EffectKind::new(EffectType::Eq, false));
         libraries.save_chain(id, " Hall ", &[eq.clone(), reverb.clone()]).unwrap();
         let all = libraries.chains();
-        assert_eq!((all.len(), all[0].library.as_str(), all[0].name.as_str()), (1, "Mine", "Hall"));
-        let kinds: Vec<_> = all[0].effects.iter().map(|effect| &effect.kind).collect();
+        assert_eq!((all.len(), all[0].library.as_str(), all[0].name()), (1, "Mine", "Hall"));
+        let kinds: Vec<_> = all[0].chain.effects.iter().map(|effect| &effect.kind).collect();
         assert_eq!(kinds, [&eq.kind, &reverb.kind]);
         assert_eq!(libraries.view().prefs.curve_library, Some(id));
         // Under the same name it is the same chain, changed.
         libraries.save_chain(id, "Hall", &[reverb]).unwrap();
-        assert_eq!((libraries.chains().len(), libraries.chains()[0].effects.len()), (1, 1));
+        assert_eq!((libraries.chains().len(), libraries.chains()[0].chain.effects.len()), (1, 1));
         let summary =
             |id: Uuid| libraries.view().libraries.into_iter().find(|summary| summary.id == Some(id)).unwrap();
         assert_eq!((summary(id).chains, summary(id).curves), (1, 0));

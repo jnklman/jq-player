@@ -176,9 +176,9 @@ mod tests {
             .unwrap();
             cx.run_until_parked();
             let chains = kept.chains();
-            assert_eq!((chains.len(), chains[0].name.as_str()), (1, "Hall"));
+            assert_eq!((chains.len(), chains[0].name()), (1, "Hall"));
             assert_eq!(chains[0].library, t!("curve.new_library"));
-            assert_eq!(chains[0].effects[0].kind.of(), kind);
+            assert_eq!(chains[0].chain.effects[0].kind.of(), kind);
         }
     }
 }

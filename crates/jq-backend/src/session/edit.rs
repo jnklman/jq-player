@@ -8,10 +8,10 @@ use jq_core::error::{AppError, Error};
 use jq_i18n::t;
 use jq_show::paths::{self, real_path};
 use jq_show::{
-    Bus, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, Effect, EffectId, Exclusive, Follow,
-    FollowWhen, GoToCue, GroupCue, Input, LevelLimits, LiveCue, MAX_COUNTDOWN, MidiCue, MidiMessage,
-    NetDevice, Numbering, OscCue, OscMessage, ParamValue, PlaylistCue, PresetRef, PreviousKeyword, SceneCue,
-    Show, ShowError, SoundCue, Stopwatch, Targets, VolumeCue, WaitCue, mend_effects,
+    Bus, Chain, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, EffectId, Exclusive, Follow, FollowWhen,
+    GoToCue, GroupCue, Input, LevelLimits, LiveCue, MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice,
+    Numbering, OscCue, OscMessage, ParamValue, PlaylistCue, PresetRef, PreviousKeyword, SceneCue, Show,
+    ShowError, SoundCue, Stopwatch, Targets, VolumeCue, WaitCue,
 };
 
 use super::Session;
@@ -167,7 +167,7 @@ pub enum EditOp {
     /// one undo step with `Session::edit_in_run`.
     SetBusEffects {
         bus: String,
-        effects: Vec<Effect>,
+        effects: Chain,
     },
     /// Switches one effect of the bus with this id off or on.
     SetBusEffectOff {
@@ -358,7 +358,7 @@ pub(super) struct LastRun {
     op: std::mem::Discriminant<EditOp>,
     cues: Vec<CueId>,
     bus: Option<String>,
-    revision: u64,
+    pub(super) revision: u64,
 }
 
 impl Session {
@@ -409,9 +409,9 @@ impl Session {
     }
 
     /// Sets the chain of a bus, unless it is that already.
-    fn set_bus_effects(&mut self, id: &str, mut effects: Vec<Effect>) -> Result<(), Error> {
+    fn set_bus_effects(&mut self, id: &str, mut effects: Chain) -> Result<(), Error> {
         let bus = self.editor.show().bus(id).ok_or(AppError::BusNotFound)?;
-        mend_effects(&mut effects);
+        effects.mend();
         if bus.effects != effects {
             self.editor.change(|s| {
                 if let Some(bus) = s.bus_mut(id) {
@@ -630,7 +630,7 @@ impl Session {
             }
             EditOp::SetBusses { mut busses } => {
                 check_busses(self.editor.show(), &busses)?;
-                busses.iter_mut().for_each(|bus| mend_effects(&mut bus.effects));
+                busses.iter_mut().for_each(|bus| bus.effects.mend());
                 self.editor.change(|s| s.busses = busses);
             }
             EditOp::SetInputs { inputs } => {
@@ -802,6 +802,9 @@ impl Session {
                 if self.editor.is_edited() {
                     let saved = self.editor.saved().clone();
                     self.editor.change(|s| *s = Show { show_mode_locked: s.show_mode_locked, ..saved });
+                    if !self.settings.show_mode {
+                        self.decline_presets();
+                    }
                 }
             }
             EditOp::Nudge { cues, volume_db, pan, rate } => {

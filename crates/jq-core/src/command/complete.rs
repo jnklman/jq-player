@@ -271,7 +271,7 @@ fn chains(cues: &[Cue], bus: Option<&Bus>, show: &Show) -> Vec<Vec<Effect>> {
         CueKind::Group(group) => chains(&group.cues, None, show),
         kind => kind.effects().map(<[Effect]>::to_vec).into_iter().collect(),
     };
-    cues.iter().flat_map(of).chain(bus.map(|bus| bus.effects.clone())).collect()
+    cues.iter().flat_map(of).chain(bus.map(|bus| bus.effects.to_vec())).collect()
 }
 
 impl Completion {

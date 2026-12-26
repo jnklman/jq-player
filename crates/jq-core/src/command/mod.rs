@@ -15,7 +15,7 @@ mod pick;
 mod setting;
 mod value;
 
-use jq_show::{Bus, ControlKind, Cue, CueId, CueKind, Effect, EffectType, LevelLimits, PlaylistCue, Show};
+use jq_show::{Bus, Chain, ControlKind, Cue, CueId, CueKind, EffectType, LevelLimits, PlaylistCue, Show};
 use rosc::OscType;
 
 pub use complete::{Completion, Meaning, Suggestion, complete};
@@ -451,7 +451,7 @@ pub enum Edit {
     Bus {
         bus: String,
         level_db: Option<f64>,
-        effects: Option<Vec<Effect>>,
+        effects: Option<Chain>,
     },
     /// Puts a playlist in the place of the one with its id: its items were changed, moved or deleted.
     Items(Box<Cue>),

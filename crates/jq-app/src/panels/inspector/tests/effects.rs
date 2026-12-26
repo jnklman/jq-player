@@ -17,7 +17,7 @@ pub(super) fn effect(kind: EffectType) -> Effect {
 
 pub(super) fn with_effects(number: &str, effects: &[Effect]) -> Cue {
     let mut cue = sound(number, "Rain", "main");
-    *cue.kind.effects_mut().unwrap() = effects.to_vec();
+    *cue.kind.effects_mut().unwrap() = effects.to_vec().into();
     cue
 }
 
@@ -376,7 +376,7 @@ fn a_cue_of_the_soundboard_has_effects(cx: &mut TestAppContext) {
     let mut show = crate::board::tests::board();
     let button = show.soundboard[0].buttons[0].clone();
     let id = button.cue_id().unwrap();
-    *show.cue_mut(id).unwrap().kind.effects_mut().unwrap() = vec![effect(EffectType::Eq)];
+    *show.cue_mut(id).unwrap().kind.effects_mut().unwrap() = vec![effect(EffectType::Eq)].into();
     let (window, store, rx) = harness(Vec::new(), |view| view.show = show.clone(), cx);
     let rig = Rig { window, store, rx, sent: Default::default() };
     cx.update(|cx| cx.set_reduce_motion(true));

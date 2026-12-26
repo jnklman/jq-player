@@ -710,8 +710,20 @@ mod tests {
             stopwatch: Some("show".into()),
             action: StopwatchAction::Restart,
         })));
-        let chain = || -> Vec<Effect> {
-            EffectType::ALL.iter().map(|&kind| Effect::new(EffectKind::new(kind, false))).collect()
+        let chain = || {
+            let kinds = EffectType::ALL.iter().map(|&kind| Effect::new(EffectKind::new(kind, false)));
+            let mut chain = Chain::from(ChainRef {
+                library: uuid::Uuid::new_v4(),
+                preset: "all".into(),
+                revision: 2,
+                name: "All".into(),
+                declined: Some(3),
+                effects: kinds.collect(),
+            });
+            for effect in chain.iter_mut() {
+                effect.kind.set_value(EffectValue::Release, 0.5);
+            }
+            chain
         };
         show.busses[1].effects = chain();
         for effects in show.cues.iter_mut().filter_map(|cue| cue.kind.effects_mut()) {
@@ -1155,11 +1167,12 @@ mod tests {
 action: action color hotkey label load_at midi_trigger open_page
 args: float int string
 bands: freq gain_db off q shape slope
-busses: bus effects id level_db name
+busses: bus effect_presets effects id level_db name
 buttons: action column cue id link row
 curve: domain points preset shape
 devices: host id name port template
 effect: curve duration fades targets
+effect_presets: declined ids library name original preset revision
 effects: attack bands ceiling_db damping decay dry feedback gain_db high_cut id kind knee_db low_cut off ping_pong pre_delay ratio release size threshold_db time wet
 exclusive: curve fade on scope
 exit: level mode stop
@@ -1176,7 +1189,7 @@ items: fade_in file gain_db normalize_db parts
 key: attack hold hysteresis_db low_cut release threshold_db
 level_limits: max_db min_db
 link: color cue hotkey label midi_trigger
-live: busses duration effects end_fade fade_in fade_in_curve fade_out fade_out_curve input pan volume_db
+live: busses duration effect_presets effects end_fade fade_in fade_in_curve fade_out fade_out_curve input pan volume_db
 load_at: cue secs start
 messages: address args channel command cue device kind list program
 midi: messages
@@ -1186,7 +1199,7 @@ others: curve duck_db effect fade key scope
 pan: curve duration pan relative targets
 parts: fade fade_before from gain_db silence times to
 pause: action targets
-playlist: busses effects fade_in fade_in_curve fade_out fade_out_curve gap items loop pan preserve_pitch rate shuffle transpose volume_db
+playlist: busses effect_presets effects fade_in fade_in_curve fade_out fade_out_curve gap items loop pan preserve_pitch rate shuffle transpose volume_db
 points: after before corner x y
 position: crossfade_ms targets to
 preset: library name preset
@@ -1196,7 +1209,7 @@ scene: color disarmed flag follow hotkey id keep_loaded midi_trigger notes numbe
 second_trigger: action exit
 sends: bus level_db
 show: busses cues devices exclusive format id inputs level_limits loudness_target media_root name normalize_on_import numbering show_mode_locked soundboard stopwatches version
-sound: busses effects end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
+sound: busses effect_presets effects end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
 stopwatch: action stopwatch
@@ -1223,7 +1236,8 @@ when: at of secs
                     let at = if matches!(at, "cues" | "cue") { kind } else { at };
                     for (key, value) in map {
                         found.entry(at.to_owned()).or_default().insert(key.clone());
-                        collect(key, value, found);
+                        // (Of a chain's preset: effects as well.)
+                        collect(if key == "original" { "effects" } else { key }, value, found);
                     }
                 }
                 serde_json::Value::Array(list) => list.iter().for_each(|value| collect(at, value, found)),

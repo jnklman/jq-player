@@ -435,6 +435,7 @@ fn make(
     let own: HashSet<CueId> = with_inner([&cue]).into_iter().map(|cue| cue.id).collect();
     check_cue(lib, &cue, &own).map_err(cue_problem)?;
     cue.mend_busses();
+    cue.detach_chains();
     cue.mend_effects();
     cue.change_live(&mut |live| live.input.clear());
     cue.renew_ids();
@@ -520,8 +521,22 @@ pub fn map_devices(cue: &mut Cue, map: &impl Fn(&str) -> Option<String>) {
 }
 
 /// Fields that belong to a cue's place in the show, not to its preset.
-const INSTANCE_FIELDS: [&str; 9] =
-    ["id", "number", "link", "preset", "hotkey", "midi_trigger", "keep_loaded", "flag", "disarmed"];
+const INSTANCE_FIELDS: [&str; 10] = [
+    "id",
+    "number",
+    "link",
+    "preset",
+    CHAIN_NOTES,
+    "hotkey",
+    "midi_trigger",
+    "keep_loaded",
+    "flag",
+    "disarmed",
+];
+
+/// Which presets the effects of a cue are from ([`jq_show::Chain::presets`]). A preset of a cue names none: its effects
+/// change with it, not with another preset.
+const CHAIN_NOTES: &str = "effect_presets";
 
 /// A cue's fields as reset and update see them: its JSON (the type's
 /// fields flattened in) without [`INSTANCE_FIELDS`].
@@ -655,6 +670,10 @@ pub fn apply(cue: &Cue, made: &Cue, only: Option<&[String]>) -> Result<Cue, Libr
     }
     keys.sort();
     keys.dedup();
+    // Those of the preset are not from where the cue's own were.
+    if keys.iter().any(|key| key == "effects") && current.get("effects") != new.get("effects") {
+        current.remove(CHAIN_NOTES);
+    }
     for key in keys {
         match new.get(&key) {
             Some(value) => current.insert(key, value.clone()),

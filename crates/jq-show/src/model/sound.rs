@@ -8,7 +8,7 @@ use super::follow::Repeat;
 use super::written::{default_true, is_true, is_zero, omit_default_sends, omit_in_file};
 use crate::bus::{BusSend, default_sends};
 use crate::curve::FadeCurves;
-use crate::effect::Effect;
+use crate::effect::Chain;
 use crate::parts::Part;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,8 +71,8 @@ pub struct SoundCue {
     #[serde(flatten)]
     pub speed: Speed,
     /// What it goes through before its level, in this order; at most [`MAX_EFFECTS`](crate::MAX_EFFECTS).
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub effects: Vec<Effect>,
+    #[serde(flatten)]
+    pub effects: Chain,
 }
 
 impl SoundCue {
@@ -116,7 +116,7 @@ impl SoundCue {
             end_fade: false,
             curves: FadeCurves::default(),
             speed: Speed::default(),
-            effects: Vec::new(),
+            effects: Chain::default(),
         }
     }
 }
@@ -234,8 +234,8 @@ pub struct PlaylistCue {
     #[serde(flatten)]
     pub speed: Speed,
     /// What every item goes through before its level, in this order; at most [`MAX_EFFECTS`](crate::MAX_EFFECTS).
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub effects: Vec<Effect>,
+    #[serde(flatten)]
+    pub effects: Chain,
 }
 
 /// One entry of a playlist: its file, the parts of it that play, and what it
@@ -332,7 +332,7 @@ impl PlaylistCue {
             shuffle: Shuffle::Off,
             curves: FadeCurves::default(),
             speed: Speed::default(),
-            effects: Vec::new(),
+            effects: Chain::default(),
         }
     }
 

@@ -52,7 +52,7 @@ pub(super) fn set_chain(rig: &mut Rig, number: &str, effects: Vec<Effect>) {
     let id = id_of(rig, number);
     edit_show(rig, |show| {
         let cue = show.cues.iter_mut().find(|cue| cue.id == id).unwrap();
-        *cue.kind.effects_mut().unwrap() = effects;
+        *cue.kind.effects_mut().unwrap() = effects.into();
     });
 }
 
@@ -313,7 +313,7 @@ fn a_playlist_keeps_the_values_for_its_next_item() {
     let list = |cues: Vec<Cue>| {
         let mut items = playlist("5", &["len1000.wav", "len60000.wav"], 0.1, false);
         *items.kind.busses_mut().unwrap() = vec![send("foyer", 0.0)];
-        *items.kind.effects_mut().unwrap() = vec![shelf(-4.0)];
+        *items.kind.effects_mut().unwrap() = vec![shelf(-4.0)].into();
         let mut rig = idle(std::iter::once(items).chain(cues).collect());
         start(&mut rig, "5");
         rig.run(700);
@@ -471,7 +471,7 @@ fn what_rings_on_is_moved_as_well() {
     let echoes = Delay { time: 0.1, feedback: 0.9, wet: 1.0, ..Delay::default() };
     let next = effect_cue("3", all(), vec![first(EffectType::Delay, None, &[(EffectValue::Wet, 0.0)])], 0.5);
     let mut short = sound("2", "len200.wav");
-    *short.kind.effects_mut().unwrap() = vec![Effect::new(EffectKind::Delay(echoes))];
+    *short.kind.effects_mut().unwrap() = vec![Effect::new(EffectKind::Delay(echoes))].into();
     let mut rig = idle(vec![short, next]);
     start(&mut rig, "2");
     rig.run(300);
@@ -500,7 +500,7 @@ fn a_reverb_switched_on_needs_room() {
         let cues: Vec<Cue> = ["1", "2"]
             .map(|number| {
                 let mut cue = sound(number, "len60000.wav");
-                *cue.kind.effects_mut().unwrap() = vec![reverb(number == "2")];
+                *cue.kind.effects_mut().unwrap() = vec![reverb(number == "2")].into();
                 cue
             })
             .into();

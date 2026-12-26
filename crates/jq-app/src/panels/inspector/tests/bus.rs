@@ -14,7 +14,7 @@ use super::*;
 fn on_bus(effects: &[Effect], cx: &mut TestAppContext) -> Rig {
     let rig = rig(vec![wait("1")], &["main", "b"], cx);
     let effects = effects.to_vec();
-    change(&rig, cx, |view| view.show.busses[1].effects = effects);
+    change(&rig, cx, |view| view.show.busses[1].effects = effects.into());
     rig.store.update(cx, |store, cx| store.inspect_bus("b", cx));
     in_window(&rig, cx, |window, cx| window.render_frame(cx));
     rig
@@ -33,7 +33,7 @@ fn change(rig: &Rig, cx: &mut TestAppContext, change: impl FnOnce(&mut View)) {
 fn sent(rig: &Rig, cx: &mut TestAppContext) -> Vec<Vec<Effect>> {
     let chain = |sent| match sent {
         Sent::Edit(op) => match *op {
-            EditOp::SetBusEffects { bus, effects } if bus == "b" => effects,
+            EditOp::SetBusEffects { bus, effects } if bus == "b" => effects.to_vec(),
             other => panic!("another edit: {other:?}"),
         },
         Sent::Live(_) => panic!("not of a cue"),

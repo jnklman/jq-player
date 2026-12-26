@@ -709,7 +709,7 @@ fn a_strip_opens_the_effects_of_its_bus(cx: &mut TestAppContext) {
     let rig = rig(&["main", "b"], false, cx);
     rig.change(cx, |view| {
         let effect = |kind| Effect::new(EffectKind::new(kind, true));
-        view.show.busses[1].effects = vec![effect(EffectType::Reverb), effect(EffectType::Limiter)];
+        view.show.busses[1].effects = vec![effect(EffectType::Reverb), effect(EffectType::Limiter)].into();
         view.show.busses[1].effects[0].off = true;
     });
     let press = |cx: &mut TestAppContext| {

@@ -200,7 +200,7 @@ impl Reader<'_> {
                 return Ok(ChainPart::Ready(key));
             }
             let name = reader.quoted(Expect::Value(field))?;
-            Ok(ChainPart::Own { name, effects: Vec::new() })
+            Ok(ChainPart::Own { name, chain: None })
         };
         self.several(one).map(Given::Chain)
     }

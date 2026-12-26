@@ -505,7 +505,7 @@ mod tests {
         use jq_show::{Effect, EffectKind, EffectType};
         let effect = |kind, off| Effect { off, ..Effect::new(EffectKind::new(kind, false)) };
         let mark = |effects: Vec<Effect>| {
-            let sound = jq_show::LiveCue { effects, ..jq_show::LiveCue::new("mic") };
+            let sound = jq_show::LiveCue { effects: effects.into(), ..jq_show::LiveCue::new("mic") };
             effects_mark(&Cue::new(CueKind::Live(sound)))
         };
         assert_eq!(mark(Vec::new()), None);

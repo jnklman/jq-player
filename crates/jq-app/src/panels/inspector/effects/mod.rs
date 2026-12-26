@@ -21,7 +21,7 @@ use gpui_kit::{
     TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_core::{EffectState, MeterOf};
-use jq_show::{CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS};
+use jq_show::{Chain, CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS};
 
 use super::edit::Shared;
 use super::rows::{FieldGroup, FieldRow, Rows};
@@ -45,7 +45,7 @@ use fields::{ValueControl, now_line, now_value};
 use reorder::{Blocks, Reorder};
 
 /// A change to a chain; made to each of several.
-pub(super) type Change = Rc<dyn Fn(&mut Vec<Effect>)>;
+pub(super) type Change = Rc<dyn Fn(&mut Chain)>;
 
 /// A change to the settings of one effect.
 type ChangeKind = Rc<dyn Fn(&mut EffectKind)>;
@@ -68,7 +68,7 @@ pub(super) enum Owner {
 pub(super) struct Chains {
     pub owner: Owner,
     /// As the fields show them: one, or one for each of several cues.
-    pub chains: Vec<Vec<Effect>>,
+    pub chains: Vec<Chain>,
     pub write: Write,
     /// Things to say below the chain ([`chain_notes`]).
     pub notes: Vec<String>,
@@ -76,7 +76,7 @@ pub(super) struct Chains {
 
 /// What is to be said of a chain of cues or of a bus, where it matters: `normalized` cues play at a level worked out
 /// from the file, `bus_effects` says that a bus they go to has effects.
-pub(super) fn chain_notes(chains: &[Vec<Effect>], normalized: bool, bus_effects: bool) -> Vec<String> {
+pub(super) fn chain_notes(chains: &[Chain], normalized: bool, bus_effects: bool) -> Vec<String> {
     let mut notes = Vec::new();
     if normalized && chains.iter().any(|chain| boosts(chain)) {
         notes.push(t!("effects.note_level"));
@@ -141,7 +141,8 @@ impl ChainView {
         {
             self.open.insert(first.id);
         }
-        let ids: HashSet<EffectId> = edited.chains.iter().flatten().map(|effect| effect.id).collect();
+        let ids: HashSet<EffectId> =
+            edited.chains.iter().flat_map(|chain| chain.iter()).map(|effect| effect.id).collect();
         self.plots.retain(|id, _| ids.contains(id));
         self.dynamics.retain(|id, _| ids.contains(id));
         self.times.retain(|id, _| ids.contains(id));
@@ -153,7 +154,11 @@ impl ChainView {
 
     /// The chain shown: of several, the first one, with the ids that tell its effects apart.
     fn chain(&self) -> &[Effect] {
-        self.edited.as_ref().and_then(|edited| edited.chains.first()).map(Vec::as_slice).unwrap_or_default()
+        self.edited
+            .as_ref()
+            .and_then(|edited| edited.chains.first())
+            .map(|chain| &chain[..])
+            .unwrap_or_default()
     }
 
     fn locked(&self) -> bool {
@@ -173,24 +178,24 @@ impl ChainView {
         self.edited.as_ref().is_some_and(|edited| edited.chains.iter().all(|own| chain::fits(own, more)))
     }
 
-    fn write(&self, change: impl Fn(&mut Vec<Effect>) + 'static, cx: &mut App) {
+    fn write(&self, change: impl Fn(&mut Chain) + 'static, cx: &mut App) {
         if let Some(edited) = self.edited.as_ref().filter(|_| !self.locked()) {
             (edited.write.clone())(Rc::new(change), false, cx);
         }
     }
 
     /// Adds effects at the end; the first of them opens. Each of several cues gets them.
-    fn add(&mut self, effects: Vec<Effect>, cx: &mut Context<Self>) {
+    fn add(&mut self, effects: Chain, cx: &mut Context<Self>) {
         if !self.fits(effects.len()) {
             return;
         }
         self.open.extend(effects.first().map(|effect| effect.id));
-        self.write(move |chain| chain.extend(effects.iter().cloned()), cx);
+        self.write(move |chain| chain.append(effects.clone()), cx);
         cx.notify();
     }
 
     /// Puts `effects` in place of what is there.
-    fn replace(&mut self, effects: Vec<Effect>, cx: &mut Context<Self>) {
+    fn replace(&mut self, effects: Chain, cx: &mut Context<Self>) {
         self.open.extend(effects.first().map(|effect| effect.id));
         self.write(move |chain| chain.clone_from(&effects), cx);
         cx.notify();
@@ -232,7 +237,7 @@ impl ChainView {
         let write = self.edited.as_ref().filter(|_| !self.locked()).map(|edited| edited.write.clone());
         move |change, live, cx| {
             let Some(write) = &write else { return };
-            let change = move |chain: &mut Vec<Effect>| {
+            let change = move |chain: &mut Chain| {
                 if let Some(effect) = chain.get_mut(at).filter(|effect| effect.kind.of() == kind) {
                     change(&mut effect.kind);
                 }
@@ -465,7 +470,7 @@ impl ChainView {
             .with_tip(Tip::new(if on { t!("effects.turn_off") } else { t!("effects.turn_on") }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 commit_typing(window, cx);
-                let change = move |chain: &mut Vec<Effect>| {
+                let change = move |chain: &mut Chain| {
                     if let Some(effect) = chain.get_mut(at) {
                         effect.off = on;
                     }
@@ -553,7 +558,7 @@ impl ChainView {
             .with_tip(Tip::new(t!("effects.remove", effect = &name)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 commit_typing(window, cx);
-                let change = move |chain: &mut Vec<Effect>| {
+                let change = move |chain: &mut Chain| {
                     if at < chain.len() && chain[at].kind.of() == kind {
                         chain.remove(at);
                     }

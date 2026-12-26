@@ -39,7 +39,7 @@ impl Of {
         edit_show(&mut rig, |show| show.cues.iter_mut().for_each(|cue| cue.others = None));
         match self {
             Self::Cues => set_chain(&mut rig, "5", vec![shelf(gain_db)]),
-            Self::Bus => edit_show(&mut rig, |show| show.busses[1].effects = vec![shelf(gain_db)]),
+            Self::Bus => edit_show(&mut rig, |show| show.busses[1].effects = vec![shelf(gain_db)].into()),
         }
         rig
     }
@@ -247,7 +247,7 @@ fn a_playlist_carries_a_value_over_on_the_way() {
         for (secs, gain) in [(0.9, -4.0), (1.3, -10.0), (3.0, -10.0)] {
             let mut items = playlist("5", &["len1000.wav", "len1000.wav", "len60000.wav"], 0.1, false);
             *items.kind.busses_mut().unwrap() = vec![send("foyer", 0.0)];
-            *items.kind.effects_mut().unwrap() = vec![shelf(0.0)];
+            *items.kind.effects_mut().unwrap() = vec![shelf(0.0)].into();
             let items = with_follow(items, FollowWhen::After { secs: 0.5 });
             let mut rig = idle(vec![items, Of::Cues.to("6", -10.0, 1.0)]);
             know_lengths(&mut rig, &["len1000.wav", "len60000.wav"]);
@@ -268,7 +268,7 @@ fn a_playlist_carries_a_value_over_on_the_way() {
 fn a_jump_over_a_playlists_passes_keeps_the_value() {
     let mut items = playlist("5", &["len1000.wav"], 0.0, true);
     *items.kind.busses_mut().unwrap() = vec![send("foyer", 0.0)];
-    *items.kind.effects_mut().unwrap() = vec![shelf(0.0)];
+    *items.kind.effects_mut().unwrap() = vec![shelf(0.0)].into();
     let items = with_follow(items, FollowWhen::After { secs: 0.5 });
     let mut rig = idle(vec![items, Of::Cues.to("6", -10.0, 0.2)]);
     know_lengths(&mut rig, &["len1000.wav"]);

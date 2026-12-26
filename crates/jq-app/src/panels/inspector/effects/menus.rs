@@ -5,13 +5,13 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, Role, SharedString, TestSupportExt, WeakEntity, div};
 use jq_core::command::LibraryChain;
-use jq_show::{EFFECT_PRESETS, Effect, EffectKind, EffectType, MAX_EFFECTS};
+use jq_show::{Chain, EFFECT_PRESETS, Effect, EffectKind, EffectType, MAX_EFFECTS};
 
 use super::{ChainView, Chains, Owner};
 use crate::assets::Icon;
 use crate::control::effect_label;
 use crate::dialogs::DialogKind;
-use crate::effects::chain::{chain_text, copies, kind_hint, preset_label};
+use crate::effects::chain::{chain_text, kind_hint, preset_label};
 use crate::i18n::t;
 use crate::theme::space;
 use crate::widgets::{Menu, MenuExt, MenuItem, Tip, TipExt, commit_typing, ghost, hint, outline};
@@ -33,13 +33,13 @@ fn entry(
 fn ready(
     menu: Menu,
     heading: String,
-    chains: impl IntoIterator<Item = (String, Vec<Effect>)>,
+    chains: impl IntoIterator<Item = (String, Chain)>,
     this: &WeakEntity<ChainView>,
     view: &ChainView,
 ) -> Menu {
     chains.into_iter().fold(menu.separator().heading(heading), |menu, (name, effects)| {
         let (told, fits) = (chain_text(&effects), view.fits(effects.len()));
-        let add = move |this: &mut ChainView, cx: &mut Context<ChainView>| this.add(copies(&effects), cx);
+        let add = move |this: &mut ChainView, cx: &mut Context<ChainView>| this.add(effects.copy(), cx);
         menu.item(entry(name, this, add).hint(told).disabled(!fits))
     })
 }
@@ -58,18 +58,18 @@ impl ChainView {
                 let menu = menu.accessibility_label(t!("effects.add"));
                 let menu = EffectType::ALL.into_iter().fold(menu, |menu, kind| {
                     let add = move |this: &mut ChainView, cx: &mut Context<ChainView>| {
-                        this.add(vec![Effect::new(EffectKind::new(kind, on_bus))], cx);
+                        this.add(vec![Effect::new(EffectKind::new(kind, on_bus))].into(), cx);
                     };
                     menu.item(entry(effect_label(kind), &this, add).hint(kind_hint(kind)))
                 });
                 let built_in = EFFECT_PRESETS
                     .into_iter()
-                    .map(|preset| (preset_label(preset.key), preset.effects(on_bus)));
+                    .map(|preset| (preset_label(preset.key), preset.effects(on_bus).into()));
                 let menu = ready(menu, t!("effects.presets"), built_in, &this, view);
                 let own = view.store.read(cx).libraries().map(|libraries| libraries.chains());
                 let own = own.unwrap_or_default();
                 own.chunk_by(|one, next| one.library == next.library).fold(menu, |menu, chains| {
-                    let of = |chain: &LibraryChain| (chain.name.clone(), chain.effects.clone());
+                    let of = |chain: &LibraryChain| (chain.name().to_owned(), chain.chain.clone().into());
                     ready(menu, chains[0].library.clone(), chains.iter().map(of), &this, view)
                 })
             });
@@ -95,15 +95,15 @@ impl ChainView {
                 let one = edited.is_some_and(|edited| edited.chains.len() == 1) && !view.chain().is_empty();
                 let some = edited.is_some_and(|edited| edited.chains.iter().any(|chain| !chain.is_empty()));
                 let copied = view.store.read(cx).copied_effects.clone();
-                let told = copied.as_deref().map(chain_text).unwrap_or_default();
+                let told = copied.as_ref().map(|chain| chain_text(chain)).unwrap_or_default();
                 let copy = entry(t!("effects.copy"), &this, |this, cx| {
-                    let chain = this.chain().to_vec();
-                    this.store.update(cx, |store, _| store.copied_effects = Some(chain));
+                    let chain = this.edited.as_ref().and_then(|edited| edited.chains.first()).cloned();
+                    this.store.update(cx, |store, _| store.copied_effects = chain);
                 });
                 let can_paste = copied.is_some() && !locked;
                 let paste = entry(t!("effects.paste"), &this, move |this, cx| {
                     if let Some(copied) = &copied {
-                        this.replace(copies(copied), cx);
+                        this.replace(copied.copy(), cx);
                     }
                 });
                 let can_store = view.store.read(cx).libraries().is_some_and(|own| own.dir().is_some());
@@ -114,7 +114,8 @@ impl ChainView {
                         store.open_dialog(DialogKind::SaveChain, cx);
                     });
                 });
-                let clear = entry(t!("effects.remove_all"), &this, |this, cx| this.replace(Vec::new(), cx));
+                let clear =
+                    entry(t!("effects.remove_all"), &this, |this, cx| this.replace(Chain::default(), cx));
                 menu.accessibility_label(t!("effects.chain_menu"))
                     .item(copy.icon(Icon::Copy).disabled(!one))
                     .item(paste.icon(Icon::Clipboard).hint(told).disabled(!can_paste))
@@ -127,7 +128,7 @@ impl ChainView {
 
     /// Several cues whose chains are not alike: they can all be given one of them.
     pub(super) fn unlike(&self, edited: &Chains, cx: &mut Context<Self>) -> AnyElement {
-        let mut offered: Vec<(String, Vec<Effect>)> = Vec::new();
+        let mut offered: Vec<(String, Chain)> = Vec::new();
         if let Owner::Cues(names) = &edited.owner {
             for (name, chain) in names.iter().zip(&edited.chains) {
                 offered.push((name.clone(), chain.clone()));
@@ -142,7 +143,7 @@ impl ChainView {
                     let chain = chain.clone();
                     let told = chain_text(&chain);
                     let give = move |this: &mut ChainView, cx: &mut Context<ChainView>| {
-                        this.replace(copies(&chain), cx);
+                        this.replace(chain.copy(), cx);
                     };
                     menu.item(entry(t!("effects.unify_cue", cue = name), &this, give).hint(told))
                 })

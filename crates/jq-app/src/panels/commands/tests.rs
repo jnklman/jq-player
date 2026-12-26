@@ -561,8 +561,8 @@ fn lines_about_effects_are_worded(cx: &mut TestAppContext) {
         let mut view = store.show.as_ref().unwrap().view.clone();
         let reverb = effect(EffectType::Reverb);
         let id = reverb.id;
-        view.show.busses[1].effects = vec![effect(EffectType::Eq), reverb];
-        *view.show.cues[0].kind.effects_mut().unwrap() = vec![effect(EffectType::Reverb)];
+        view.show.busses[1].effects = vec![effect(EffectType::Eq), reverb].into();
+        *view.show.cues[0].kind.effects_mut().unwrap() = vec![effect(EffectType::Reverb)].into();
         let previous = Targets::Previous(PreviousKeyword::Previous);
         view.show.cues.push(cue("6", "Far", CueKind::control(ControlKind::Effect, previous)));
         store.show = Some(ShowModel::new(view));

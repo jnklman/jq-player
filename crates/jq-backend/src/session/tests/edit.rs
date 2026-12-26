@@ -263,7 +263,7 @@ fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
     let (writer, _) = Writer::spawn();
     let mut session = open_session(&dir, &writer);
     let main = || Bus::MAIN.to_owned();
-    let set = |effects: &[Effect]| EditOp::SetBusEffects { bus: main(), effects: effects.to_vec() };
+    let set = |effects: &[Effect]| EditOp::SetBusEffects { bus: main(), effects: effects.to_vec().into() };
     let chain = |session: &Session| {
         let effects = session.editor.show().busses[0].effects.clone();
         assert_eq!(session.runner.show().busses[0].effects, effects, "the runner follows");
@@ -272,7 +272,7 @@ fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
     let [eq, reverb] = [EffectType::Eq, EffectType::Reverb].map(|kind| EffectKind::new(kind, true));
     let made = [eq, reverb].map(Effect::new);
     edit(&mut session, set(&made)).unwrap();
-    assert_eq!(chain(&session), made);
+    assert_eq!(chain(&session)[..], made);
 
     // A dragged value is one step, and one that stays is none.
     let revision = session.editor.revision();
@@ -286,9 +286,9 @@ fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
     for to in [0.9, 0.7, 0.5] {
         session.edit_in_run(set(&wet(to)), 1, &mut Vec::new()).unwrap();
     }
-    assert_eq!(chain(&session), wet(0.5));
+    assert_eq!(chain(&session)[..], wet(0.5));
     edit(&mut session, EditOp::Undo).unwrap();
-    assert_eq!(chain(&session), made);
+    assert_eq!(chain(&session)[..], made);
 
     let switch =
         |bus: &str, effect: EffectId, off: bool| EditOp::SetBusEffectOff { bus: bus.into(), effect, off };
@@ -313,7 +313,7 @@ fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
 
     // What cannot be is brought into what can, also with the list of busses.
     let same = vec![Effect { id: made[0].id, ..made[1].clone() }; jq_show::MAX_EFFECTS + 1];
-    let busses = vec![Bus { effects: same.clone(), ..Bus::new("main", "Main") }];
+    let busses = vec![Bus { effects: same.clone().into(), ..Bus::new("main", "Main") }];
     for op in [set(&same), EditOp::SetBusses { busses }] {
         edit(&mut session, op).unwrap();
         let ids: std::collections::HashSet<_> = chain(&session).iter().map(|effect| effect.id).collect();
@@ -321,7 +321,7 @@ fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
         edit(&mut session, EditOp::Undo).unwrap();
     }
 
-    let gone = EditOp::SetBusEffects { bus: "gone".into(), effects: Vec::new() };
+    let gone = EditOp::SetBusEffects { bus: "gone".into(), effects: Vec::new().into() };
     assert_eq!(edit(&mut session, gone), Err(AppError::BusNotFound.into()));
     assert_eq!(edit(&mut session, switch("gone", made[0].id, true)), Err(AppError::BusNotFound.into()));
     assert_eq!(
@@ -332,7 +332,7 @@ fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
     for op in [set(&[]), switch("main", made[0].id, true)] {
         assert_eq!(edit(&mut session, op), Err(AppError::ShowModeLocked.into()));
     }
-    assert_eq!(chain(&session), made);
+    assert_eq!(chain(&session)[..], made);
     drop(session);
     writer.flush_all();
     std::fs::remove_dir_all(dir).unwrap();

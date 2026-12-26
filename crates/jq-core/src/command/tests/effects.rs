@@ -1,6 +1,6 @@
 //! Commands about effects: of cues, of busses, and what effect cues do to them.
 
-use jq_show::{Effect, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS, ValueFade};
+use jq_show::{ChainRef, Effect, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS, ValueFade};
 
 use super::*;
 use crate::osc;
@@ -8,7 +8,10 @@ use crate::runner::EffectTo;
 
 fn library_chain(library: &str, name: &str, kinds: &[EffectType]) -> LibraryChain {
     let effects = kinds.iter().map(|kind| Effect::new(EffectKind::new(*kind, false))).collect();
-    LibraryChain { library: library.into(), name: name.into(), effects }
+    let (preset, name) = (name.to_lowercase(), name.into());
+    let chain =
+        ChainRef { library: uuid::Uuid::from_u128(1), preset, revision: 1, name, declined: None, effects };
+    LibraryChain { library: library.into(), chain }
 }
 
 /// "Cave" in two libraries, "Radio play" in one.
@@ -92,6 +95,23 @@ fn a_chain_set_again_keeps_its_effects() {
     // Two cues get effects of their own.
     done(&mut show, "cue sound + list set effects reverb").unwrap();
     assert_ne!(effects_of(&show, "sound")[0].id, effects_of(&show, "list")[0].id);
+}
+
+#[test]
+fn a_chain_of_a_library_is_noted_as_from_there() {
+    let mut show = all_types();
+    let set = |show: &Show| {
+        let line = "cue sound set effects limiter + 'Radio play'";
+        let plan = with_chains().check(show, line).unwrap();
+        let Some(Edit::Set(settings)) = &plan.edit else { panic!() };
+        settings[0].on(numbered(show, "sound"), show, &|_, _| None).unwrap()
+    };
+    let once = set(&show);
+    let chain = once.kind.chain().unwrap();
+    assert_eq!((chain.len(), chain.presets().len(), chain.is_changed(0)), (3, 1, false));
+    // Set again, its effects stay the same ones.
+    *show.cue_mut(once.id).unwrap() = once.clone();
+    assert_eq!(set(&show), once);
 }
 
 #[test]

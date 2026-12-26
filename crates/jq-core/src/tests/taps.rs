@@ -15,7 +15,7 @@ fn echoing() -> Vec<Effect> {
 }
 
 fn cue(number: &str, effects: Vec<Effect>) -> Cue {
-    with_sound(sound(number, "a.wav"), |cue| cue.effects = effects)
+    with_sound(sound(number, "a.wav"), |cue| cue.effects = effects.into())
 }
 
 /// What names the first effect of a cue.
@@ -101,7 +101,7 @@ fn a_tap_follows_the_edits_of_its_chain() {
     let own = limiting().remove(0);
     let effect = rig.runner.show().cue(id_of(&rig, "1")).unwrap().kind.effects().unwrap()[0].clone();
     for chain in [vec![own.clone(), effect.clone()], vec![Effect { off: true, ..effect.clone() }, own]] {
-        edit_sound(&mut rig, "1", |cue| cue.effects = chain);
+        edit_sound(&mut rig, "1", |cue| cue.effects = chain.into());
         read(&mut tapped);
         rig.run(50);
         assert!(!read(&mut tapped).is_empty());
@@ -110,7 +110,7 @@ fn a_tap_follows_the_edits_of_its_chain() {
     edit_sound(&mut rig, "1", |cue| cue.effects.clear());
     rig.run(50);
     assert!(is_over(&mut tapped));
-    edit_sound(&mut rig, "1", |cue| cue.effects = vec![effect]);
+    edit_sound(&mut rig, "1", |cue| cue.effects = vec![effect].into());
     rig.run(50);
     let mut again = tap(&mut rig).reader;
     assert!(!read(&mut again).is_empty());
@@ -152,7 +152,7 @@ fn the_effects_of_a_bus_are_tapped_whatever_plays_on_it() {
     let mut rig = Rig::new(vec![cue("1", Vec::new())]);
     let mut show = rig.runner.show().clone();
     show.busses = vec![Bus::new(Bus::MAIN, "Main")];
-    show.busses[0].effects = limiting();
+    show.busses[0].effects = limiting().into();
     let of = MeterOf::BusEffect(show.busses[0].id.clone(), show.busses[0].effects[0].id);
     rig.runner.set_show(show.clone());
     rig.runner.watch_effects(&[of]);

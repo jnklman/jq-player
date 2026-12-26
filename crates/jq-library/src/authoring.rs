@@ -299,8 +299,22 @@ pub fn add_chain(
     let taken: Vec<&str> = library.chains.iter().map(|preset| preset.id.as_str()).collect();
     let id = unique_id(&slug(name, "effects"), &taken);
     let name = Text(BTreeMap::from([(lang.to_string(), name.to_string())]));
-    library.chains.push(ChainPreset { id: id.clone(), revision: 1, name, effects });
+    // Later than that of any it had under this id and lost, so that chains taken from that one follow this.
+    let revision = library.revision;
+    library.chains.push(ChainPreset { id: id.clone(), revision, name, effects });
     Ok(id)
+}
+
+/// Puts `effects` in place of those of the chain `id` of `library`; whether it has it.
+pub fn replace_chain(library: &mut Library, id: &str, effects: &[Effect]) -> bool {
+    let found = library.chains.iter_mut().find(|preset| preset.id == id);
+    let replaced = found.map(|preset| {
+        (preset.effects, preset.revision) = (stored(effects.to_vec()), preset.revision.saturating_add(1));
+    });
+    if replaced.is_some() {
+        library.revision = library.revision.saturating_add(1);
+    }
+    replaced.is_some()
 }
 
 /// Removes the chain `id` from `library`; whether it had it.

@@ -39,6 +39,10 @@ different in the app, not how the code changed). The Release workflow turns
 - Effect chains of your own: "Store as preset…" in the menu of the tab "Effects" keeps one in a cue library, from
   where "+ Effect" adds it to any cue or bus, in any show. The library's "Edit …" renames and removes them, and they are
   exported and installed with it.
+- Effects taken from a preset of a cue library follow it: when the preset changes on this computer, or a newer version
+  of its library is installed, cues and busses that have it are brought up to date, also when a show is opened later. That is
+  one step to undo, with a notice, and happens only in edit mode. The show keeps all of the effects, so it plays the same
+  without the library, an older library never turns them back, and effects you changed yourself stay as they are.
 - Commands for effects: `cue 7 set reverb wet 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`,
   `cue 7 add effects telephone` (or a chain of your own by its name), and for effect cues `insert effects`,
   `cue 8 set reverb wet 40` and `set targets bus-effects "Main"`. Several properties of a bus can be joined with `and`.

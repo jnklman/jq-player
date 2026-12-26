@@ -348,7 +348,7 @@ pub(super) fn library_curve<'a>(all: &'a [LibraryCurve], typed: &str) -> Result<
 
 /// The chain of effects called `typed`, or `library/typed`.
 pub(super) fn library_chain<'a>(all: &'a [LibraryChain], typed: &str) -> Result<&'a LibraryChain, Problem> {
-    let found = in_libraries(all, typed, |chain| (&chain.library, &chain.name));
+    let found = in_libraries(all, typed, |chain| (&chain.library, chain.name()));
     found.map_err(|several| match several {
         Some((name, typed)) => Problem::SeveralChains { name, typed },
         None => Problem::NoChain { name: typed.to_owned() },
