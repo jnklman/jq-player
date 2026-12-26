@@ -90,10 +90,14 @@ impl Chain {
     /// has blend in or out; one that begins anew in another place blends in once its old self is gone, so it is never
     /// heard twice, and its values go on from where they were. `before` then holds what is to be freed.
     pub(crate) fn take_over(&mut self, mut before: Option<&mut Self>, frames: u32) {
+        // (Those that go on themselves need nothing of this, and working out all values of all would take long.)
+        let mut passed = 0;
         for unit in &mut self.units {
             let before = before.as_deref().map_or(&[][..], |before| &before.units);
-            if let Some(same) = before.iter().find(|same| same.can_become(unit)) {
-                unit.follow(same, frames);
+            match before.iter().position(|same| same.can_become(unit)) {
+                Some(same) if same >= passed => passed = same + 1,
+                Some(same) => unit.follow(&before[same], frames),
+                None => {}
             }
         }
         let mut at = 0;

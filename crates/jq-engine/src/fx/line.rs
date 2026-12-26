@@ -267,15 +267,30 @@ impl<S: Sample> Line<S> {
     }
 }
 
-impl Line<Frame> {
-    /// Lets the oldest frames it holds come up from silence, over `frames`.
-    pub(super) fn fade_oldest(&mut self, frames: usize) {
-        let length = self.frames.len();
-        for i in 0..frames.min(self.filled) {
-            let at = (self.at + length - self.filled + i) % length;
-            let share = i as f32 / frames as f32;
-            self.frames[at] = self.frames[at].map(|sample| sample * share);
-        }
+/// A line that is only read any more, `back` frames from where it was left; its oldest frames come up from silence. They
+/// are brought there where they are read: rewriting them, which lie where nothing was read or written for long, would
+/// take the audio thread too long when many delays change at once.
+pub(super) struct OldLine {
+    pub(super) line: Line<Frame>,
+    /// Frames in which it comes up.
+    rise: usize,
+}
+
+impl OldLine {
+    /// Without any memory, which allocates nothing.
+    pub(super) fn none() -> Self {
+        Self { line: Line::none(), rise: 0 }
+    }
+
+    /// `line` as it is, whose oldest `rise` frames come up from silence.
+    pub(super) fn of(line: Line<Frame>, rise: usize) -> Self {
+        Self { line, rise }
+    }
+
+    pub(super) fn read(&self, back: usize) -> Frame {
+        let sample = self.line.read(back);
+        let from_oldest = self.line.filled.saturating_sub(back);
+        if from_oldest < self.rise { sample.at(from_oldest as f32 / self.rise as f32) } else { sample }
     }
 }
 

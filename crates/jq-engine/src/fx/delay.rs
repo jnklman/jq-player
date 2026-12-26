@@ -4,7 +4,7 @@
 use crate::bus::Frame;
 
 use super::fill::Onset;
-use super::line::{Glide, Line, Tap, flushed, one_pole};
+use super::line::{Glide, Line, OldLine, Tap, flushed, one_pole};
 use super::settings::{HIGHEST_HZ, Values};
 
 /// Blend over to a new time, in seconds.
@@ -20,7 +20,7 @@ pub(super) struct Delay {
     line: Line<Frame>,
     /// The memories it had before, the last one first. They hold what was heard before `line` took over, and are only
     /// read: a copy into it would take the audio thread too long.
-    older: [Line<Frame>; OLDER],
+    older: [OldLine; OLDER],
     tap: Tap,
     dull: Frame,
     feedback: Glide,
@@ -35,17 +35,17 @@ pub(super) struct Delay {
 
 /// What was written `back` frames ago, also into a memory before the one in use.
 #[inline]
-fn heard(line: &Line<Frame>, older: &[Line<Frame>], back: usize) -> Frame {
+fn heard(line: &Line<Frame>, older: &[OldLine], back: usize) -> Frame {
     if back <= line.filled() { line.read(back) } else { heard_before(older, back - line.filled()) }
 }
 
 #[cold]
-fn heard_before(older: &[Line<Frame>], mut back: usize) -> Frame {
-    for line in older {
-        if back <= line.filled() {
-            return line.read(back);
+fn heard_before(older: &[OldLine], mut back: usize) -> Frame {
+    for old in older {
+        if back <= old.line.filled() {
+            return old.read(back);
         }
-        back -= line.filled();
+        back -= old.line.filled();
     }
     [0.0; 2]
 }
@@ -55,7 +55,7 @@ impl Delay {
     pub(super) fn new(rate: f32, memory: f32) -> Self {
         Self {
             line: Line::new((memory * rate).ceil() as usize + 1),
-            older: std::array::from_fn(|_| Line::none()),
+            older: std::array::from_fn(|_| OldLine::none()),
             tap: Tap::new((BLEND * rate) as u32),
             dull: [0.0; 2],
             feedback: Glide::default(),
@@ -116,28 +116,30 @@ impl Delay {
         if other.line.len() < self.line.len() {
             return;
         }
+        let mut rise = 0;
         if self.line.has_forgotten() {
             // What comes before it is gone: it is reached from silence up, and what the others hold is no longer next
             // to it.
-            self.line.fade_oldest((FADE * self.rate) as usize);
-            self.older.iter_mut().for_each(Line::clear);
+            rise = (FADE * self.rate) as usize;
+            self.older.iter_mut().for_each(|old| old.line.clear());
         }
         other.line.clear();
         std::mem::swap(&mut self.line, &mut other.line);
+        let left = std::mem::replace(&mut other.line, Line::none());
         self.older.rotate_right(1);
-        std::mem::swap(&mut self.older[0], &mut other.line);
+        other.line = std::mem::replace(&mut self.older[0], OldLine::of(left, rise)).line;
     }
 
     pub(super) fn clear(&mut self) {
         self.line.clear();
-        self.older.iter_mut().for_each(Line::clear);
+        self.older.iter_mut().for_each(|old| old.line.clear());
         self.dull = [0.0; 2];
     }
 
     /// Lowers the echoes still to come to `level` of what they are.
     pub(super) fn lower(&mut self, level: f32) {
         self.line.lower(level);
-        self.older.iter_mut().for_each(|line| line.lower(level));
+        self.older.iter_mut().for_each(|old| old.line.lower(level));
         self.dull = self.dull.map(|held| held * level);
     }
 
