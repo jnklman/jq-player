@@ -56,7 +56,7 @@ use crate::widgets::{
 
 /// Widths (px) from which the title row has its buttons in one row with their full names, in edit and in show mode; below,
 /// "Fade board" and "Stop board" are only "Fade" and "Stop".
-pub const EDIT_ROW: f32 = 590.0;
+pub const EDIT_ROW: f32 = 602.0;
 pub const SHOW_ROW: f32 = 390.0;
 /// The width (px) of the title row in edit mode with the short names.
 pub const BRIEF_ROW: f32 = 480.0;

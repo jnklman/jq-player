@@ -387,6 +387,7 @@ actions.group.list = Cue list
 actions.scope.keys_only = keys only
 actions.scope.selected = selected cues
 actions.keywords.jump = jump width jump time
+actions.keywords.selected = Ausfaden Ausblenden
 actions.keywords.level = step size step volume pan rate
 settings.problem.panic_fade = Panic fade
 settings.problem.go_lockout = GO lockout
@@ -1398,7 +1399,7 @@ inputs.dropouts.one = {count} dropout
 inputs.dropouts.other = {count} dropouts
 
 show_tab.fade_panic = Fade out & panic
-show_tab.fade_keywords = fade out fade time Ausblenden Fade-Zeit
+show_tab.fade_keywords = fade out fade time Ausfaden Ausblenden Fade-Zeit
 show_tab.fade_hint = Time and curve also apply when you fade out a single cue.
 show_tab.panic_keywords = Esc panic fade out
 show_tab.panic_hint = A second panic stops at once.

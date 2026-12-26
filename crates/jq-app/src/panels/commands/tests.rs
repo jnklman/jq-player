@@ -611,7 +611,7 @@ fn lines_about_busses_are_worded_in_german(cx: &mut TestAppContext) {
         ("cue 3 set targets bus 'foyer'", &["alle laufenden Cues von Bus „Foyer“"]),
         ("bus 'Balkon' mute ", &["Die Show hat keinen Bus „Balkon“"]),
         ("cue 1 remove bus 'Main' ", &["Ein Cue bleibt auf mindestens einem Bus"]),
-        ("cue 5 set bus 'foyer' at 3 and volume none", &["„Foyer“ um +3,0\u{a0}dB", "→ nicht geblendet"]),
+        ("cue 5 set bus 'foyer' at 3 and volume none", &["„Foyer“ um +3,0\u{a0}dB", "→ nicht gefadet"]),
     ] {
         let (status, _) = status(window, line, cx);
         assert!(parts.iter().all(|part| status.contains(part)), "{line}: {status}");

@@ -68,7 +68,7 @@ pub const ACTION_GROUPS: [ActionGroup; 11] = [
         id: "selected",
         title: "actions.group.selected",
         scope: None,
-        keywords: None,
+        keywords: Some("actions.keywords.selected"),
         actions: &[
             A::TogglePauseCue,
             A::StopCue,

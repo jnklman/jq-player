@@ -25,7 +25,8 @@
   **Terms:** the users are technical people with a background in sound. Use the term that is established among them, as on
   mixing desks and in plugins, in German too where that is the English one ("Mix", "Threshold", "Ceiling", never "Mischung",
   "Schwelle", "Obergrenze"); no paraphrase where there is a term, no translation nobody uses, and one term for one thing
-  everywhere (UI, commands, OSC, README). Established German terms stay ("Pegel", "Frequenzgang", "Kennlinie").
+  everywhere (UI, commands, OSC, README). Sound is faded ("Fade", "ausfaden"); only panels and the like are "ausgeblendet".
+  Established German terms stay ("Pegel", "Frequenzgang", "Kennlinie", "Vorhören").
   What the backend tells the operator is typed (a kind with data) and worded by the UI, never by `t!`: notices
   (`jq_core::Notice` → `crates/jq-app/src/notices/text.rs`, which also gives the key by which a newer notice replaces
   a shown one), command errors (`crates/jq-core/src/error.rs` `Error`, built from `AppError`, `jq_show::ShowError`
