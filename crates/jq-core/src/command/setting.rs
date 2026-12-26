@@ -57,10 +57,10 @@ pub enum Field {
     /// The busses it goes to, each at a level; of a volume cue, those it fades the level of its targets to. Where a
     /// line names cues of both kinds, it is for those that sound.
     Bus,
-    /// A part of one of the effects a cue or a bus goes through; of an effect cue, where it takes that. Where a line names
-    /// cues of both kinds, it is for those that sound.
+    /// A part of one of the effects a cue or a bus goes through; of an effect cue, of the state it
+    /// holds. Where a line names cues of both kinds, it is for those that sound.
     Effect(EffectRef, EffectPart),
-    /// All effects it goes through.
+    /// All effects it goes through, or an effect cue holds.
     Effects,
     /// What a live cue plays.
     Input,
@@ -348,8 +348,9 @@ impl Field {
 
     /// Whether it can be set to `none`: what that empties, and what a volume or effect cue can leave alone.
     pub(super) fn takes_none(self) -> bool {
-        let faded = matches!(self, Self::Effect(_, EffectPart::Whole | EffectPart::Value(_)));
-        faded || self.empties() || matches!(self, Self::Volume | Self::Bus)
+        matches!(self, Self::Effect(_, EffectPart::Whole))
+            || self.empties()
+            || matches!(self, Self::Volume | Self::Bus)
     }
 
     /// Whether it can be changed in show mode too: the flag, which has a command of its own.

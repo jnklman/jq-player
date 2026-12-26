@@ -1,15 +1,25 @@
-//! What lies over the saved effects of a running voice or a bus: values that effect cues have moved or are moving, and
-//! effects switched on or off live. Each [`LiveValue`] knows its way by the clock ([`Glide`]), so it can be reckoned
-//! without the engine (in a fast-forward) and handed to one part-way; [`LiveEffects::tell`] is the one place that
-//! brings an engine in line with it.
+//! What lies over the saved effects of a running voice or a bus: values that effect cues have moved or are moving,
+//! effects they have added, what they have chosen otherwise in one (a band's shape), and effects switched on or off
+//! live. Each [`LiveValue`] knows its way by the clock ([`Glide`]), so it can be reckoned without the engine (in a
+//! fast-forward) and handed to one part-way; [`LiveEffects::tell`] is the one place that brings an engine in line with
+//! it.
+//!
+//! What cannot glide changes at the start of a cue, with the engine's short smoothing. Only the bands of an equalizer
+//! go further: one that the state has more, or of a kind that is no gain where it was one, sets in where it changes
+//! nothing and moves from there; one it has no more goes to where it changes nothing, and is taken out then
+//! ([`between`]).
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jq_engine::{
     Controller, Curve, EffectMove, EffectParams, EffectPart, EffectParts, EffectTarget, EngineError,
     PARAM_SMOOTHING, Ramp, plain_curve,
 };
-use jq_show::{Effect, EffectId, EffectValue};
+use jq_show::{
+    BandShape, Effect, EffectCue, EffectId, EffectKind, EffectRef, EffectValue, EqBand, Equalizer,
+    MAX_EFFECTS,
+};
 
 use super::id_of;
 
@@ -25,7 +35,7 @@ impl Part {
     /// What `effect` has it set to; `None` if it has none such.
     fn of(self, effect: &Effect) -> Option<f64> {
         match self {
-            Self::On => Some(f64::from(u8::from(!effect.off))),
+            Self::On => Some(share_of(!effect.off)),
             Self::Value(value) => effect.kind.value(value),
         }
     }
@@ -64,6 +74,10 @@ impl Part {
     fn scaled(self, value: f64) -> f32 {
         self.engine().scaled(value as f32)
     }
+}
+
+fn share_of(on: bool) -> f64 {
+    if on { 1.0 } else { 0.0 }
 }
 
 /// The way of a value, scaled as it moves.
@@ -135,8 +149,8 @@ enum Due {
 struct LiveValue {
     effect: EffectId,
     part: Part,
-    /// The saved value it lies over; it goes once that is edited.
-    own: f64,
+    /// The saved value it lies over; it goes once that is edited. `None`: of a band only [`Chosen`] has.
+    own: Option<f64>,
     /// Where it is, or goes.
     to: f64,
     /// The number of the move that a cue made; 0: of none, or that is ended.
@@ -175,14 +189,44 @@ impl LiveValue {
 
     /// Not what is saved, or on its way.
     fn differs(&self, now: Instant) -> bool {
-        !self.glide.left(now).is_zero() || (self.glide.value(now) - self.part.scaled(self.own)).abs() > 1e-4
+        let is_own = |own: f64| (self.glide.value(now) - self.part.scaled(own)).abs() <= 1e-4;
+        let moves = self.glide.from != self.glide.to && !self.glide.left(now).is_zero();
+        moves || !self.own.is_some_and(is_own)
     }
+}
+
+/// An effect that a cue has added to a chain that lacks it.
+#[derive(Clone, Debug, PartialEq)]
+struct Added {
+    /// Off by itself: that it is on lies over it, as over a saved one.
+    effect: Effect,
+    /// What it was in the cue's chain: by this it is found, as long as the saved chain has none of that name.
+    name: EffectRef,
+    /// The effects before it, the nearest first: it stands behind the first of them that there is.
+    after: Vec<EffectId>,
+    /// The move that takes it out, by its number.
+    leaving: Option<u64>,
+}
+
+/// What is chosen in an effect in place of what is saved: bands with their shapes, slopes and switches, ping-pong.
+#[derive(Clone, Debug, PartialEq)]
+struct Chosen {
+    effect: EffectId,
+    /// What it lies over; it goes once that is chosen otherwise.
+    own: EffectKind,
+    /// Of its numbers only those of bands count that `own` does not have.
+    kind: EffectKind,
+    /// What takes its place at the end of the move with this number.
+    then: Option<(u64, EffectKind)>,
 }
 
 /// See the module's documentation.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LiveEffects {
     values: Vec<LiveValue>,
+    /// In the order they came.
+    added: Vec<Added>,
+    chosen: Vec<Chosen>,
     /// What no longer lies over the saved values, for the engine to go back to them even if it is on its way there.
     dropped: Vec<(EffectId, Part)>,
 }
@@ -209,16 +253,321 @@ pub(crate) struct Heard {
     pub(crate) values: Vec<(EffectValue, f64)>,
 }
 
+/// What an effect cue did to a chain.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Applied {
+    pub(crate) moved: bool,
+    /// What there was no room for.
+    pub(crate) refused: Vec<EffectRef>,
+}
+
+/// Where a value starts (`None`: where it is) and where it goes.
+type Step = (EffectValue, Option<f64>, f64);
+
+/// How an effect that is heard gets from `from` to `to`: what is chosen in it on the way, and its steps.
+fn between(from: &EffectKind, to: &EffectKind) -> (EffectKind, Vec<Step>) {
+    let (EffectKind::Eq(was), EffectKind::Eq(goal)) = (from, to) else {
+        return (to.clone(), to.values().into_iter().map(|(value, to)| (value, None, to)).collect());
+    };
+    let mut steps = Vec::new();
+    let count = was.bands.len().max(goal.bands.len());
+    let bands = (0..count).filter_map(|i| {
+        let band = i + 1;
+        let (freq, gain, q) =
+            (EffectValue::BandFreq { band }, EffectValue::BandGain { band }, EffectValue::BandQ { band });
+        let heard = |bands: &[EqBand]| bands.get(i).copied().filter(|band| !band.off);
+        let (old, new) = (heard(&was.bands), heard(&goal.bands));
+        let alike = |old: EqBand, new: EqBand| {
+            old.shape == new.shape || (old.shape.has_gain() && new.shape.has_gain())
+        };
+        match (old, new) {
+            (Some(old), Some(new)) if alike(old, new) => {
+                steps.extend([(freq, None, new.freq), (gain, None, new.gain_db), (q, None, new.q)]);
+                Some(new)
+            }
+            (_, Some(new)) => {
+                for (value, to) in [(freq, new.freq), (gain, new.gain_db), (q, new.q)] {
+                    let from = neutral(new.shape, band).filter(|(of, _)| *of == value);
+                    steps.push((value, Some(from.map_or(to, |(_, from)| from)), to));
+                }
+                Some(new)
+            }
+            (Some(old), None) if let Some((value, nothing)) = neutral(old.shape, band) => {
+                steps.push((value, None, nothing));
+                Some(old)
+            }
+            _ => {
+                let own = goal.bands.get(i).or(was.bands.get(i));
+                own.map(|own| EqBand { off: true, ..*own })
+            }
+        }
+    });
+    let via = Equalizer { bands: bands.collect(), dry: goal.dry, wet: goal.wet };
+    steps.extend([(EffectValue::Dry, None, goal.dry), (EffectValue::Wet, None, goal.wet)]);
+    (EffectKind::Eq(via), steps)
+}
+
+/// Where band `band` of this shape changes (almost) nothing; a notch always does.
+fn neutral(shape: BandShape, band: usize) -> Option<(EffectValue, f64)> {
+    let freq = EffectValue::BandFreq { band };
+    match shape {
+        BandShape::LowCut => Some((freq, *freq.range().start())),
+        BandShape::HighCut => Some((freq, *freq.range().end())),
+        BandShape::Notch => None,
+        _ => Some((EffectValue::BandGain { band }, 0.0)),
+    }
+}
+
+/// The chain itself, which cues may have added effects to and in which they may have chosen something otherwise.
+impl LiveEffects {
+    /// The chain `saved` with what cues have added, each effect as it is by itself: nothing lies over it.
+    pub(crate) fn base(&self, saved: &[Effect]) -> Vec<Effect> {
+        let mut chain = saved.to_vec();
+        for added in &self.added {
+            let place = |id: &EffectId| chain.iter().position(|effect| effect.id == *id);
+            let at = added.after.iter().find_map(place).map_or(0, |at| at + 1);
+            chain.insert(at, added.effect.clone());
+        }
+        chain
+    }
+
+    /// The effect that `name` means over the chain `saved`: its own, or else one that a cue added.
+    pub(crate) fn find(&self, saved: &[Effect], name: EffectRef) -> Option<Effect> {
+        let added = || self.added.iter().find(|added| added.name == name).map(|added| &added.effect);
+        name.find(saved).or_else(added).cloned()
+    }
+
+    /// What the effect `id` is called, if a cue added it.
+    pub(crate) fn added(&self, id: EffectId) -> Option<EffectRef> {
+        self.added.iter().find(|added| added.effect.id == id).map(|added| added.name)
+    }
+
+    /// Those that cues added, by their own.
+    pub(crate) fn all_added(&self) -> impl Iterator<Item = &Effect> {
+        self.added.iter().map(|added| &added.effect)
+    }
+
+    /// What `effect` is with what is chosen in it now, if that is not as saved.
+    pub(crate) fn chosen(&self, effect: &Effect) -> Option<EffectKind> {
+        let chosen = self.chosen.iter().find(|chosen| chosen.effect == effect.id)?;
+        Some(effect.kind.with_choices_of(&chosen.kind))
+    }
+
+    /// `effect` as it is or goes.
+    pub(crate) fn applied(&self, effect: &Effect) -> Effect {
+        let mut effect = effect.clone();
+        if let Some(kind) = self.chosen(&effect) {
+            effect.kind = kind;
+        }
+        for value in self.values.iter().filter(|value| value.effect == effect.id) {
+            match value.part {
+                Part::On => effect.off = value.to < 0.5,
+                Part::Value(of) => drop(effect.kind.set_value(of, value.to)),
+            }
+        }
+        effect
+    }
+
+    /// Brings what `cue` includes over the chain `saved` to its state.
+    pub(crate) fn apply(&mut self, saved: &[Effect], cue: &EffectCue, fade: Fade, now: Instant) -> Applied {
+        self.settle(now);
+        let mut applied = Applied::default();
+        for (name, goal) in cue.included() {
+            let own = match self.find(saved, name) {
+                Some(own) => own,
+                None if goal.off => continue,
+                None => match self.add(saved, &cue.chain, name, goal, now) {
+                    Some(own) => own,
+                    None => {
+                        applied.refused.push(name);
+                        continue;
+                    }
+                },
+            };
+            self.go(&own, goal, false, fade, now);
+            applied.moved = true;
+        }
+        applied
+    }
+
+    /// Adds `goal`, called `name` in the chain `state`, where it stands there among those that both have. `None` if there
+    /// is no room: only one that was switched off gives way.
+    fn add(
+        &mut self,
+        saved: &[Effect],
+        state: &[Effect],
+        name: EffectRef,
+        goal: &Effect,
+        now: Instant,
+    ) -> Option<Effect> {
+        if saved.len() + self.added.len() >= MAX_EFFECTS {
+            let idle = self.added.iter().find(|added| {
+                !self.is_heard(&added.effect, now) && self.is_off(added.effect.id).unwrap_or(true)
+            })?;
+            self.remove(idle.effect.id);
+        }
+        let chain = self.base(saved);
+        let place = |name: &EffectRef| {
+            let own = self.find(saved, *name)?;
+            chain.iter().position(|effect| effect.id == own.id)
+        };
+        let names = EffectRef::all(state);
+        let of = names.iter().position(|own| *own == name)?;
+        let before = names[..of].iter().rev().find_map(place).map(|at| at + 1);
+        let at = before.or_else(|| names[of + 1..].iter().find_map(place)).unwrap_or(chain.len());
+        let effect = Effect { off: true, ..goal.copy() };
+        let after = chain[..at].iter().rev().map(|effect| effect.id).collect();
+        self.added.push(Added { effect: effect.clone(), name, after, leaving: None });
+        Some(effect)
+    }
+
+    /// Takes out an effect that was added, with all that lies over it.
+    fn remove(&mut self, id: EffectId) {
+        self.added.retain(|added| added.effect.id != id);
+        self.chosen.retain(|chosen| chosen.effect != id);
+        self.values.retain(|value| value.effect != id);
+    }
+
+    /// Something of it comes through, or is about to.
+    fn is_heard(&self, effect: &Effect, now: Instant) -> bool {
+        let of = |value: &&LiveValue| value.effect == effect.id && value.part == Part::On;
+        self.values.iter().find(of).map_or(!effect.off, |value| value.glide.value(now) > 0.0)
+    }
+
+    /// Moves `own`, an effect of the chain or an added one, to `goal`. While it is not heard its settings are there at
+    /// once; one that goes off keeps them, unless it goes `back` to what is saved.
+    fn go(&mut self, own: &Effect, goal: &Effect, back: bool, fade: Fade, now: Instant) {
+        if back || !goal.off {
+            let heard = self.is_heard(own, now);
+            let is = self.applied(own).kind;
+            let (via, steps) = if heard {
+                between(&is, &goal.kind)
+            } else {
+                let at_once = |(value, to)| (value, None, to);
+                (goal.kind.clone(), goal.kind.values().into_iter().map(at_once).collect())
+            };
+            let time = if heard { fade.time } else { fade.time.min(PARAM_SMOOTHING) };
+            let then = (!via.has_choices_of(&goal.kind)).then(|| (fade.id, goal.kind.clone()));
+            self.choose(own.id, &own.kind, via, then);
+            for (value, from, to) in steps {
+                let part = Part::Value(value);
+                let lies = self.values.iter().any(|live| (live.effect, live.part) == (own.id, part));
+                // (What is as saved, and stays so.)
+                if lies || own.kind.value(value) != Some(to) || from.is_some_and(|from| from != to) {
+                    self.start_from(own, part, from, to, Fade { time, ..fade }, now);
+                }
+            }
+        }
+        self.start(own, Part::On, share_of(!goal.off), fade, now);
+        if let Some(added) = self.added.iter_mut().find(|added| added.effect.id == own.id) {
+            added.leaving = goal.off.then_some(fade.id);
+        }
+    }
+
+    /// Lets `kind` be chosen in the effect `id`, which has `own` by itself, and `then` something else.
+    fn choose(&mut self, id: EffectId, own: &EffectKind, kind: EffectKind, then: Option<(u64, EffectKind)>) {
+        self.chosen.retain(|chosen| chosen.effect != id);
+        let has = |part: Part| match part {
+            Part::On => true,
+            Part::Value(value) => kind.value(value).is_some(),
+        };
+        self.values.retain(|value| value.effect != id || has(value.part));
+        if then.is_some() || !kind.has_choices_of(own) {
+            self.chosen.push(Chosen { effect: id, own: own.clone(), kind, then });
+        }
+    }
+
+    /// The move `id` moves nothing of `effect` any more: it is over, or was ended or taken over.
+    fn is_over(&self, effect: EffectId, id: u64, now: Instant) -> bool {
+        let moves =
+            |value: &LiveValue| value.effect == effect && value.id == id && !value.glide.left(now).is_zero();
+        !self.values.iter().any(moves)
+    }
+
+    /// [`LiveEffects::settle`] has something to do.
+    pub(crate) fn settles(&self, now: Instant) -> bool {
+        let chosen = self.chosen.iter().filter_map(|chosen| Some((chosen.effect, chosen.then.as_ref()?.0)));
+        let added = self.added.iter().filter_map(|added| Some((added.effect.id, added.leaving?)));
+        chosen.chain(added).any(|(effect, id)| self.is_over(effect, id, now))
+    }
+
+    /// Does what was to be done at the end of moves that are over: takes out the effects and bands that were moved to
+    /// where they change nothing. Those of a move that did not get there stay.
+    pub(crate) fn settle(&mut self, now: Instant) {
+        if !self.settles(now) {
+            return;
+        }
+        let ends = |live: &Self, effect: EffectId, id: u64, on: bool| {
+            let of = |value: &LiveValue| {
+                value.effect == effect && value.id == id && (!on || value.part == Part::On)
+            };
+            live.values.iter().any(of)
+        };
+        let gone: Vec<_> = (self.added.iter())
+            .filter(|added| added.leaving.is_some_and(|id| self.is_over(added.effect.id, id, now)))
+            .map(|added| (added.effect.id, added.leaving.unwrap_or_default()))
+            .collect();
+        for (effect, id) in gone {
+            if ends(self, effect, id, true) {
+                self.remove(effect);
+            } else if let Some(added) = self.added.iter_mut().find(|added| added.effect.id == effect) {
+                added.leaving = None;
+            }
+        }
+        for i in (0..self.chosen.len()).rev() {
+            let Chosen { effect, own, kind, then: Some((id, goal)) } = self.chosen[i].clone() else {
+                continue;
+            };
+            if !self.is_over(effect, id, now) {
+                continue;
+            }
+            if !ends(self, effect, id, false) {
+                self.choose(effect, &own, kind, None);
+                continue;
+            }
+            self.choose(effect, &own, goal.clone(), None);
+            let EffectKind::Eq(eq) = &goal else { continue };
+            // A band that is off has its numbers, as nothing of them is heard.
+            for value in self.values.iter_mut().filter(|value| value.effect == effect) {
+                let Part::Value(of) = value.part else { continue };
+                let is_off = of.band().and_then(|band| eq.bands.get(band - 1)).is_some_and(|band| band.off);
+                if let (true, Some(to)) = (is_off, goal.value(of)) {
+                    value.rest(value.part.scaled(to));
+                    (value.to, value.due) = (to, None);
+                }
+            }
+        }
+    }
+}
+
 impl LiveEffects {
     /// Moves `part` of an effect saved as `saved` to `to`, from where it is; whether it has such a part.
     pub(crate) fn start(&mut self, saved: &Effect, part: Part, to: f64, fade: Fade, now: Instant) -> bool {
-        let Some(own) = part.of(saved) else { return false };
+        self.start_from(saved, part, None, to, fade, now)
+    }
+
+    /// The same from `from`, wherever it is.
+    fn start_from(
+        &mut self,
+        saved: &Effect,
+        part: Part,
+        from: Option<f64>,
+        to: f64,
+        fade: Fade,
+        now: Instant,
+    ) -> bool {
+        let own = part.of(saved);
+        let Some(stands) = part.of(&self.applied(saved)) else { return false };
         let is = |effect: EffectId, of: Part| effect == saved.id && of == part;
         let before = self.values.iter().position(|value| is(value.effect, value.part));
         let before = before.map(|i| self.values.remove(i));
         self.dropped.retain(|(effect, of)| !is(*effect, *of));
         let glide = Glide {
-            from: before.map_or_else(|| part.scaled(own), |before| before.glide.value(now)),
+            from: match (from, before) {
+                (Some(from), _) => part.scaled(from),
+                (None, Some(before)) => before.glide.value(now),
+                (None, None) => part.scaled(stands),
+            },
             to: part.scaled(to),
             curve: plain_curve(fade.curve),
             time: fade.time,
@@ -234,21 +583,27 @@ impl LiveEffects {
             glide,
             held: false,
             ended: false,
-            due: Some(Due::Move),
+            due: Some(if from.is_some() { Due::Put } else { Due::Move }),
             told_held: before.is_some_and(|before| before.told_held),
         });
         true
     }
 
-    /// Moves all back to what is saved; whether there was anything.
+    /// Moves all back to what is saved, and what was added out; whether there was anything.
     pub(crate) fn back(&mut self, saved: &[Effect], fade: Fade, now: Instant) -> bool {
-        let parts: Vec<_> = self.values.iter().map(|value| (value.effect, value.part, value.own)).collect();
-        for &(id, part, own) in &parts {
-            if let Some(effect) = saved.iter().find(|effect| effect.id == id) {
-                self.start(effect, part, own, fade, now);
-            }
+        self.settle(now);
+        let lies = |id: EffectId| {
+            self.values.iter().any(|value| value.effect == id)
+                || self.chosen.iter().any(|chosen| chosen.effect == id)
+                || self.added(id).is_some()
+        };
+        let moved: Vec<Effect> = self.base(saved).into_iter().filter(|effect| lies(effect.id)).collect();
+        for effect in &moved {
+            // (An added one keeps its settings while it goes.)
+            let is_saved = self.added(effect.id).is_none();
+            self.go(effect, effect, is_saved, fade, now);
         }
-        !parts.is_empty()
+        !moved.is_empty()
     }
 
     /// Lets go of these values, so that the saved ones are heard again.
@@ -260,17 +615,33 @@ impl LiveEffects {
 
     pub(crate) fn clear(&mut self) {
         self.drop_where(|_| true);
+        self.added.clear();
+        self.chosen.clear();
     }
 
     pub(crate) fn drop_part(&mut self, effect: EffectId, part: Part) {
         self.drop_where(|value| (value.effect, value.part) == (effect, part));
     }
 
-    /// Lets go of what lies over a value that was edited since, or is gone.
+    /// Lets go of what lies over a value that was edited since, or is gone; of all but the switch of an effect in which
+    /// something else was chosen; and of what was added, if the chain has it itself by now or has no room for it.
     pub(crate) fn drop_edited(&mut self, saved: &[Effect]) {
+        self.added.retain(|added| added.name.find(saved).is_none());
+        self.added.truncate(MAX_EFFECTS.saturating_sub(saved.len()));
+        let chain = self.base(saved);
+        let find = |id: EffectId| chain.iter().find(|effect| effect.id == id);
+        let mut edited = Vec::new();
+        self.chosen.retain(|chosen| {
+            let stays = find(chosen.effect).is_some_and(|effect| effect.kind.has_choices_of(&chosen.own));
+            if !stays {
+                edited.push(chosen.effect);
+            }
+            stays
+        });
         self.drop_where(|value| {
-            let effect = saved.iter().find(|effect| effect.id == value.effect);
-            effect.and_then(|effect| value.part.of(effect)) != Some(value.own)
+            let Some(effect) = find(value.effect) else { return true };
+            let other_kind = value.part != Part::On && edited.contains(&value.effect);
+            other_kind || value.part.of(effect) != value.own
         });
     }
 
@@ -280,17 +651,9 @@ impl LiveEffects {
         self.dropped.clear();
     }
 
-    /// The chain `saved` with these in place of its own values, where they are or go.
+    /// The chain `saved` with these in place of its own values, where they are or go, and with what was added.
     pub(crate) fn over(&self, saved: &[Effect]) -> Vec<Effect> {
-        let mut effects = saved.to_vec();
-        for value in &self.values {
-            let Some(effect) = effects.iter_mut().find(|effect| effect.id == value.effect) else { continue };
-            match value.part {
-                Part::On => effect.off = value.to < 0.5,
-                Part::Value(of) => drop(effect.kind.set_value(of, value.to)),
-            }
-        }
-        effects
+        self.base(saved).iter().map(|effect| self.applied(effect)).collect()
     }
 
     /// Whether the effect is off, where it was switched.
@@ -357,6 +720,9 @@ impl LiveEffects {
             } else {
                 value.glide = Glide::resting(value.part.scaled(value.to));
             }
+        }
+        carried.settle(now);
+        for value in &mut carried.values {
             (value.id, value.held, value.ended, value.told_held) = (0, false, false, false);
             value.due = value.rests_between(now).then_some(Due::Put);
         }
@@ -431,6 +797,23 @@ impl LiveEffects {
         now: Instant,
     ) -> Result<(), EngineError> {
         let only = |part: Part| EffectParts::NONE.with(part.engine());
+        // What was added comes into the chain silent, or it would be all there before its move begins.
+        let comes = |effect: &EffectParams| {
+            let moves = |value: &LiveValue| {
+                id_of(value.effect) == effect.id && value.part == Part::On && value.due == Some(Due::Move)
+            };
+            effect.on && !told.iter().any(|told| told.id == effect.id) && self.values.iter().any(moves)
+        };
+        if wanted.iter().any(comes) {
+            let first: Vec<_> = (wanted.iter())
+                .map(|effect| match told.iter().find(|told| told.id == effect.id) {
+                    Some(told) => *told,
+                    None => EffectParams { on: effect.on && !comes(effect), ..*effect },
+                })
+                .collect();
+            engine.set_effects(target, &first)?;
+            *told = first;
+        }
         let mut moves: Vec<EffectMove> = (self.dropped.iter())
             .map(|&(effect, part)| EffectMove {
                 effect: id_of(effect),
@@ -486,10 +869,10 @@ impl LiveEffects {
 }
 
 /// What a fast-forward did to the effects of a bus.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Done {
-    /// Moved a part of an effect.
-    Moved(EffectId, Part, f64, Fade),
+    /// Brought them to the state of this cue.
+    Applied(Arc<EffectCue>, Fade),
     /// Paused the cue that made the move with this number, or resumed it.
     Held(u64, bool),
     /// Ended that move where it was.
@@ -498,52 +881,66 @@ pub(crate) enum Done {
 
 impl LiveEffects {
     /// Does to them what was done in a fast-forward (each with how long before its end), from where they are now.
-    /// `sounds`: the engine has to get there smoothly.
+    /// `sounds`: the engine has to get there smoothly. Gives what there was no room for.
     pub(crate) fn replay(
         &mut self,
         saved: &[Effect],
         steps: &[(Duration, Done)],
         sounds: bool,
         now: Instant,
-    ) {
-        let moved = |value: &LiveValue| {
-            steps.iter().any(|(_, done)| {
-                matches!(done, Done::Moved(id, part, ..) if (*id, *part) == (value.effect, value.part))
-            })
-        };
-        let heard: Vec<_> = (self.values.iter().filter(|value| moved(value)))
-            .map(|value| (value.effect, value.part, value.glide.value(now)))
-            .collect();
-        for value in self.values.iter_mut().filter(|value| moved(value)) {
+    ) -> Vec<EffectRef> {
+        self.settle(now);
+        let before = self.values.clone();
+        let named = steps.iter().filter_map(|(_, done)| match done {
+            Done::Applied(cue, _) => Some(cue.included().into_iter().map(|(name, _)| name)),
+            _ => None,
+        });
+        let moved: Vec<EffectId> =
+            named.flatten().filter_map(|name| Some(self.find(saved, name)?.id)).collect();
+        for value in self.values.iter_mut().filter(|value| moved.contains(&value.effect)) {
             value.glide = Glide::resting(value.glide.value(now));
         }
-        for &(ago, done) in steps {
-            let at = now.checked_sub(ago).unwrap_or(now);
+        let rested = self.values.clone();
+        let mut refused = Vec::new();
+        for (ago, done) in steps {
+            let at = now.checked_sub(*ago).unwrap_or(now);
             match done {
-                Done::Moved(id, part, to, fade) => {
-                    if let Some(effect) = saved.iter().find(|effect| effect.id == id) {
-                        self.start(effect, part, to, fade, at);
+                Done::Applied(cue, fade) => {
+                    for name in self.apply(saved, cue, *fade, at).refused {
+                        if !refused.contains(&name) {
+                            refused.push(name);
+                        }
                     }
                 }
-                Done::Held(id, held) => drop(self.hold(id, held, at)),
-                Done::Frozen(id) => self.freeze(id, false, at),
+                Done::Held(id, held) => drop(self.hold(*id, *held, at)),
+                Done::Frozen(id) => self.freeze(*id, false, at),
             }
         }
-        for value in self.values.iter_mut().filter(|value| moved(value)) {
-            if !sounds {
-                value.due = Some(Due::Put);
+        for value in &mut self.values {
+            let same = |other: &&LiveValue| (other.effect, other.part) == (value.effect, value.part);
+            let was = before.iter().find(same);
+            if let (Some(was), true) = (was, rested.contains(value)) {
+                // Nothing on the way was about it.
+                value.glide = was.glide;
                 continue;
             }
-            let was = heard.iter().find(|(id, part, _)| (*id, *part) == (value.effect, value.part));
+            // (A band sets in where it is by now.)
+            let sets_in = value.part != Part::On && value.due == Some(Due::Put);
+            let from = was.map(|was| was.glide.value(now)).or(value.own.map(|own| value.part.scaled(own)));
+            let (true, false, Some(from)) = (sounds, sets_in, from) else {
+                value.due = Some(Due::Put);
+                continue;
+            };
+            let between = value.rests_between(now);
             value.glide = Glide {
-                from: was.map_or_else(|| value.part.scaled(value.own), |was| was.2),
-                to: value.part.scaled(value.to),
+                from,
                 time: value.glide.left(now).max(PARAM_SMOOTHING),
                 done: Duration::ZERO,
                 since: (!value.held).then_some(now),
                 ..value.glide
             };
-            value.due = Some(Due::Move);
+            value.due = Some(if between { Due::Put } else { Due::Move });
         }
+        refused
     }
 }

@@ -24,12 +24,12 @@ use jq_backend::session::EditOp;
 use jq_show::{Cue, CueId};
 
 use super::edit::{CueEdit, Outcome, Patch};
-use super::effects::ChainView;
+use super::effects::{ChainView, Chains};
 use super::rows::{Places, Reveal, Rows, Setter, groups};
 use super::tabs::{
     InspectorTab, Notice, TabDef, inspector_tabs, notices_of, problem_tabs, shown_tab, tab_bar,
 };
-use super::{effects_tab, flow_tab, main_tab, notes_tab, notices, sound_tab, trigger_tab};
+use super::{effect_state, effects_tab, flow_tab, main_tab, notes_tab, notices, sound_tab, trigger_tab};
 use crate::commands;
 use crate::cue::linked_cues;
 use crate::i18n::t;
@@ -89,6 +89,14 @@ pub struct InspectorBody {
 }
 
 impl InspectorBody {
+    /// The view of `chains`, made once one is shown.
+    fn chain(&mut self, chains: Chains, rows: &Rows, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.clone();
+        let view = self.chain.get_or_insert_with(|| cx.new(|_| ChainView::new(store)));
+        view.update(cx, |view, _| view.show(chains, rows.clone()));
+        view.clone().into_any_element()
+    }
+
     /// A body for `cues` (one, or several of the main list).
     pub fn new(
         store: Entity<Store>,
@@ -491,7 +499,12 @@ impl Render for InspectorBody {
         let content: Vec<AnyElement> = match tab {
             InspectorTab::Main => {
                 let found = main_tab::main_tab(&self.edit, &rows, &self.store, window, cx);
-                groups(found, &rows, cx)
+                let mut found = groups(found, &rows, cx);
+                if let Some(state) = effect_state::chains(&self.edit, &rows, cx) {
+                    // Under the targets.
+                    found.insert(found.len().min(1), self.chain(state, &rows, cx));
+                }
+                found
             }
             InspectorTab::Sound => {
                 let info = self.info(cx);
@@ -499,11 +512,8 @@ impl Render for InspectorBody {
                 groups(found, &rows, cx)
             }
             InspectorTab::Effects => {
-                let store = self.store.clone();
-                let view = self.chain.get_or_insert_with(|| cx.new(|_| ChainView::new(store)));
                 let chains = effects_tab::chains(&self.edit, &rows, cx);
-                view.update(cx, |view, _| view.show(chains, rows.clone()));
-                vec![view.clone().into_any_element()]
+                vec![self.chain(chains, &rows, cx)]
             }
             InspectorTab::Flow => {
                 let info = self.info(cx);

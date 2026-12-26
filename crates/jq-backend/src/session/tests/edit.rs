@@ -339,15 +339,39 @@ fn the_effects_of_a_bus_are_edited_as_a_chain_and_switched_one_by_one() {
 }
 
 #[test]
-fn a_new_effect_cue_takes_its_time() {
+fn a_new_effect_cue_takes_its_time_and_the_state_of_its_target() {
     let dir = tempdir("add-effect-cue");
     let (writer, _) = Writer::spawn();
     let mut session = open_session(&dir, &writer);
     let kind = ControlKind::Effect;
+    let add = |targets| EditOp::AddControl { kind, index: None, targets, group: None };
+    edit(&mut session, add(None)).unwrap();
+    let held = |session: &Session| match &session.editor.show().cues.last().unwrap().kind {
+        CueKind::Effect(effect) => effect.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((held(&session).duration, held(&session).chain.len()), (3.0, 0));
+    assert_eq!(session.editor.show().cues.last().unwrap().title, control_title(kind));
+
+    let mut target = Cue::new(CueKind::Sound(SoundCue::placeholder()));
+    let reverb = Effect::new(EffectKind::new(EffectType::Reverb, false));
+    *target.kind.effects_mut().unwrap() = vec![reverb.clone()].into();
+    let id = target.id;
+    session.editor.change(|show| show.cues.push(target));
+    // The one before it, or a chosen one: both in one step.
+    for targets in [None, Some(vec![id])] {
+        let before = session.editor.show().clone();
+        edit(&mut session, add(targets)).unwrap();
+        assert_eq!(held(&session).chain[0].kind, reverb.kind);
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(*session.editor.show(), before);
+    }
+    // Made of another control cue as well.
+    let kind = ControlKind::Pan;
     edit(&mut session, EditOp::AddControl { kind, index: None, targets: None, group: None }).unwrap();
-    let cue = session.editor.show().cues.last().unwrap();
-    let CueKind::Effect(effect) = &cue.kind else { panic!("an effect cue") };
-    assert_eq!((effect.duration, &cue.title), (3.0, &control_title(kind)));
+    let ids = vec![session.editor.show().cues.last().unwrap().id];
+    edit(&mut session, EditOp::SetCueType { ids, kind: ControlKind::Effect }).unwrap();
+    assert_eq!(held(&session).chain[0].kind, reverb.kind);
     drop(session);
     writer.flush_all();
     std::fs::remove_dir_all(dir).unwrap();

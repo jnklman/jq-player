@@ -241,8 +241,12 @@
   `values_mut`, `is_of` and jq-core's `effects::params`, which makes the engine's chain. An `EffectId` is unique only
   in its chain (linked cues and copies share them); a chain that takes the place of another gets its ids by
   `keep_effect_ids`, so what sounds goes on. Across chains an effect goes by `EffectRef`, its kind and which of that
-  kind it is: so does the effect cue (`EffectCue`; `Targets::BusEffects` is the chain of a bus itself, `Targets::Bus`
-  the cues on it), which leaves targets without the effect alone. `Equalizer::response_db` is the curve to draw, held
+  kind it is: so does the effect cue. `EffectCue` holds a state: a whole `Chain` of its own, of which it leaves alone
+  what is in `left_alone` and fades its targets to the rest (`included`); on or off is part of it, single values cannot be
+  left out, and what a target lacks is added there live. `CueKind::own_chain` is the chain a cue goes through or holds
+  (presets, editing), `effects`/`chain` only the former. `Show::fill_effect_cue` gives an empty one its target's chain:
+  call it wherever targets are chosen. `Targets::BusEffects` is the chain of a bus itself, `Targets::Bus` the cues on it.
+  `Equalizer::response_db` is the curve to draw, held
   against the engine's filters by a test in jq-core. A bus's chain is edited by `EditOp::SetBusEffects`, one switch by
   `SetBusEffectOff`. The ready-made chains (`EFFECT_PRESETS`) are data with a key; they are not followed, as a
   release may change them. A library's (`Library.chains`) have no ids.
@@ -270,11 +274,15 @@
   engine is told and stays so (`Active::dry`), never a reason to hold up a GO. Chains of busses are sent by
   `Slots::sync`. What effect cues and live switches (`Control::BusEffectOff`) make of a chain is `LiveEffects`
   (`crates/jq-core/src/effects/live.rs`), over the saved one: of a voice in `Active::live_effects` (gone with the
-  voice, but for the next item of a playlist), of a bus in `Faders`, where it goes the way of a live level. An edit
+  voice, but for the next item of a playlist), of a bus in `Faders`, where it goes the way of a live level. That may also
+  be effects the saved chain lacks (`Added`: placed as in the cue's chain, blended in from off, taken out once a reset has
+  blended them out; with `MAX_EFFECTS` reached they are refused with a notice) and other choices in one it has (`Chosen`:
+  band shapes, slopes, number of bands, ping-pong, which change at once over the short smoothing, while a band new to the
+  equalizer comes in from where it changes nothing). `settle` takes out what is over: call it where time passes. An edit
   drops it for the value that was edited. It knows the way of each value by the clock, `tell` alone brings the engine
   in line with it, and what a call has no room for stays due. A cue's moves have a number (`Fading::chains`), by which
   they are held, frozen or found taken over. It is told in `EffectState` (all effects of a bus, of a cue only those
-  that differ). `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
+  that differ; `added` names one that is not in the show). `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
   (`MeterOf::is_reduction`). A preview (`PreviewSound::effects`) has the cue's own chain and its tail; a remote
   device's is as long as `PreviewSound::tail` says, at most `MAX_TAIL` more.
 - **Effects in the program**: how a value is shown and set (unit, step, slider's spread, name) is
@@ -284,9 +292,9 @@
   `effects_tab.rs` for cues and `bus.rs` for a bus. It writes by place, as the ids of several cues differ, and tells
   effects apart by id on screen. While a value of a bus is dragged only one edit is on its way (`BusBody::write`).
   `Store::bus` is the bus in the inspector (`inspect_bus`): in edit mode there is no selection then, in show mode the
-  list keeps its own; whatever selects something takes it away. The effect cue lists its targets' effects
-  (`effect_fades.rs`). A reduction is a `ReductionMeter`, never a level meter. The mixer lists those of a bus
-  (`panels/mixer/effects.rs`) from `BusState.effects`, which is what is heard. `Plan` lays out all strips alike (below
+  list keeps its own; whatever selects something takes it away. The state of an effect cue is edited by the same view
+  (`effect_state.rs` gives it `Chains::state`: what is left alone, and the chains to copy). A reduction is a `ReductionMeter`, never a level meter. The mixer lists those of a bus
+  (`panels/mixer/effects.rs`) from `BusState.effects`, which is what is heard; one that was added is only ever switched live. `Plan` lays out all strips alike (below
   the fader or, in a low panel, right under or beside the row that folds the list; folding never changes which); `Layout::bus_effects` folds the lists of all busses. A switch is
   `EditOp::SetBusEffectOff` in edit mode and `Control::BusEffectOff` in show mode; a live one stays when the mode
   changes. What rings on after its cue is `RunState::tails`, a row of its own among the running cues, without buttons

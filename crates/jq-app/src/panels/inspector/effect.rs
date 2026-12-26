@@ -296,7 +296,7 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
     }
 }
 
-/// Duration and curve of an effect cue; what it changes has a group of its own ([`super::effect_fades`]).
+/// Duration and curve of an effect cue; what it changes has a group of its own ([`super::effect_state`]).
 fn effect_fade_rows(
     edit: &CueEdit,
     rows: &Rows,

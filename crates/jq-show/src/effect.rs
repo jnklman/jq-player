@@ -21,7 +21,7 @@ mod response;
 mod tests;
 
 pub use chain::{Chain, ChainOwner, ChainRef};
-pub use cue::{EffectCue, EffectFade, ValueFade};
+pub use cue::EffectCue;
 pub use presets::{EFFECT_PRESETS, EffectPreset};
 pub use response::{Echo, TREBLE};
 
@@ -583,6 +583,31 @@ impl EffectKind {
         own.map(|(_, number)| *number = value.clamp(to)).is_some()
     }
 
+    /// Whether what is chosen in both, beside the numbers, is the same: the bands with their shapes, slopes and switches,
+    /// ping-pong.
+    pub fn has_choices_of(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Eq(own), Self::Eq(other)) => {
+                let same = |(own, other): (&EqBand, &EqBand)| {
+                    (own.shape, own.slope, own.off) == (other.shape, other.slope, other.off)
+                };
+                own.bands.len() == other.bands.len() && own.bands.iter().zip(&other.bands).all(same)
+            }
+            (Self::Delay(own), Self::Delay(other)) => own.ping_pong == other.ping_pong,
+            _ => self.of() == other.of(),
+        }
+    }
+
+    /// It with what is chosen in `other`, of the same kind; a band it does not have comes with its numbers.
+    #[must_use]
+    pub fn with_choices_of(&self, other: &Self) -> Self {
+        let mut kind = other.clone();
+        for (value, number) in self.values() {
+            kind.set_value(value, number);
+        }
+        kind
+    }
+
     /// Brings it into what can be set: every number in its range, no band too many.
     fn mend(&mut self) {
         if let Self::Eq(eq) = self {
@@ -688,7 +713,7 @@ impl CueKind {
 }
 
 impl Cue {
-    /// Brings its effects, those of a group's cues and what an effect cue fades into what can be set
+    /// Brings its effects, those of a group's cues and the state of an effect cue into what can be set
     /// ([`Chain::mend`]).
     pub fn mend_effects(&mut self) {
         if let Some(chain) = self.kind.effects_mut() {

@@ -236,7 +236,7 @@ fn line_button(id: &'static str, enabled: bool, glyph: Icon, label: String) -> B
 /// Whose chain an operator's edit from outside the view goes to; `None` for several cues.
 pub(super) fn chain_owner(owner: &Owner) -> Option<jq_show::ChainOwner> {
     match owner {
-        Owner::Cue(id) => Some(jq_show::ChainOwner::Cue(*id)),
+        Owner::Cue(id) | Owner::State { cue: id, .. } => Some(jq_show::ChainOwner::Cue(*id)),
         Owner::Bus(id) => Some(jq_show::ChainOwner::Bus(id.clone())),
         Owner::Cues(_) => None,
     }

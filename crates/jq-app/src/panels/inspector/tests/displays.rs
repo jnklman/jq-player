@@ -161,7 +161,15 @@ fn echoes_and_rooms_are_drawn(cx: &mut TestAppContext) {
         // Moved to where nothing of the effect is heard: nothing to draw but the sound itself.
         rig.store.update(cx, |store, cx| {
             let values = vec![EffectValueState { value: EffectValue::Wet, now: 0.0 }];
-            let state = EffectState { id: one.id, off: false, share: 1.0, differs: true, values };
+            let state = EffectState {
+                id: one.id,
+                off: false,
+                share: 1.0,
+                differs: true,
+                values,
+                added: None,
+                kind: None,
+            };
             store.state.active = vec![Active { cue, effects: vec![state], ..Active::default() }];
             cx.notify();
         });

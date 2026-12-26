@@ -144,7 +144,10 @@ fn effect_now(named: EffectRef, part: EffectPart, saved: &[Effect], states: &[Ef
         }
         EffectPart::Value(value) => {
             let moved = state.and_then(|state| state.values.iter().find(|own| own.value == value));
-            let now = moved.map(|own| own.now).or_else(|| effect.kind.value(value))?;
+            let now = moved.map(|own| own.now).or_else(|| {
+                let kind = state.and_then(|state| state.kind.as_ref()).unwrap_or(&effect.kind);
+                kind.value(value)
+            })?;
             Some(Given::Number(now / part.scale()))
         }
         // Those only change in the show.

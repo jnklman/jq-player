@@ -477,8 +477,7 @@ impl<'a> Kind<'a> {
                 Self::ExitLoop { targets: &cue.targets, mode: cue.exit.mode, level: cue.exit.level }
             }
             CueKind::Effect(cue) => {
-                let changed = cue.fades.iter().filter(|fade| !fade.changes_nothing());
-                let effects = changed.map(|fade| fade.effect).collect();
+                let effects = cue.included().into_iter().map(|(name, _)| name).collect();
                 Self::Effect { targets: &cue.targets, effects, duration: cue.duration }
             }
             CueKind::Reset(cue) => Self::Reset { targets: &cue.targets, duration: cue.duration },

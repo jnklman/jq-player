@@ -33,9 +33,12 @@ different in the app, not how the code changed). The Release workflow turns
   strip in the mixer opens the bus in the inspector, with its name and its chain. The strip lists the effects,
   each with a switch: in edit mode it is saved in the show, in show mode it only changes what is heard now, until "Reset
   all". The lists fold away. Previews play without the effects of busses.
-- Effect cues fade effects of running cues, or of a bus, to other values and blend them in or out, over a time and with a
-  curve: the rain moves behind a window, the hall grows larger. What is blended in leaves no gap: the signal stays until
-  the echoes are there. They change nothing that is saved.
+- Effect cues fade the effects of running cues, or of a bus, to a state of their own, over a time and with a curve: the
+  rain moves behind a window, the hall grows larger. A new one starts with a copy of its target's effects, edited like any
+  others, and "Copy from target" takes them over again. Each effect is included or left alone. One that a target does not
+  have is blended in there, so a clean voice can turn into a telephone in mid-cue; on a bus it stays, marked in the mixer,
+  until the bus is reset. What is blended in leaves no gap: the signal stays until the echoes are there. They change
+  nothing that is saved.
 - Effect chains of your own: "Store as preset…" in the menu of the tab "Effects" keeps one in a cue library, from
   where "+ Effect" adds it to any cue or bus, in any show. The library's "Edit …" renames and removes them, and they are
   exported and installed with it.
@@ -47,7 +50,7 @@ different in the app, not how the code changed). The Release workflow turns
   store the change in it and to detach from it.
 - Commands for effects: `cue 7 set reverb wet 40`, `cue 7 live eq off`, `bus "Main" set reverb 2 decay 4`,
   `cue 7 add effects telephone` (or a chain of your own by its name), and for effect cues `insert effects`,
-  `cue 8 set reverb wet 40` and `set targets bus-effects "Main"`. Several properties of a bus can be joined with `and`.
+  `cue 8 set reverb wet 40`, `set reverb none` (left alone) and `set targets bus-effects "Main"`. Several properties of a bus can be joined with `and`.
 - OSC addresses for effects: `/cue/{no}/reverb 0`, `/cue/{no}/reverb/wet 40 3`, `/bus/{name}/eq/toggle` and so on switch
   effects of running cues and of busses and move their values, only as they play now, also in show mode.
 - Live cues play a microphone, a line input or the audio of another program: with level, pan, sends, fades and ducking

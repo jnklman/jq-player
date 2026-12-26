@@ -1,6 +1,6 @@
 //! The first tab of a control cue: what it does ([`super::effect`]), then what it acts on, as the action decides what
 //! can be picked there (only a fade to a level or by a step has the fader of a bus, only a stop all running cues); an
-//! effect cue has its targets first, then their effects ([`super::effect_fades`]), then the time it takes. A
+//! effect cue has its targets first, then the state it holds ([`super::effect_state`]), then the time it takes. A
 //! stopwatch cue instead picks its stopwatch and what to do with it. The type is changed in the inspector's head.
 //!
 //! Chosen cues are picked in a bordered box: a filter field over a list of checkboxes (every cue the type can act on,
@@ -17,7 +17,7 @@ use jq_show::{ControlKind, Cue, CueId, CueKind, StopwatchAction, TargetMode, Tar
 
 use super::edit::{CueEdit, patch};
 use super::effect::effect_rows;
-use super::effect_fades::fades_group;
+use super::effect_state::with_state;
 use super::rows::{FieldGroup, FieldRow, Rows};
 use crate::assets::Icon;
 use crate::control::{previous_of, target_mode_label};
@@ -53,7 +53,8 @@ pub fn toggled(targets: &[CueId], id: CueId, on: bool) -> Vec<CueId> {
     }
 }
 
-/// The tab's groups for one control cue; `target_missing` from its `CueInfo`.
+/// The tab's groups for one control cue; `target_missing` from its `CueInfo`. The state of an effect cue comes after the
+/// first.
 pub fn control_main(
     edit: &CueEdit,
     rows: &Rows,
@@ -82,10 +83,9 @@ pub fn control_main(
             };
             let effect = effect_rows(edit, rows, window, cx);
             if kind == ControlKind::Effect {
-                // Only the targets tell what there is to change.
                 let targets = target_group(&cue, kind, rows, store, window, cx);
-                let fade = FieldGroup::new(t!("effect_fades.time")).rows(effect);
-                return vec![targets, fades_group(&cue, rows, window, cx), fade];
+                let fade = FieldGroup::new(t!("effect_state.time")).rows(effect);
+                return vec![targets, fade];
             }
             let effect = FieldGroup::new(t!("control_main.effect")).rows(effect);
             vec![effect, target_group(&cue, kind, rows, store, window, cx)]
@@ -192,7 +192,7 @@ fn target_group(
         .into_iter()
         .map(|mode| Choice::new(mode, target_mode_label(mode)))
         .collect();
-    let setter = rows.setter.clone();
+    let (own, given) = (cue.clone(), rows.clone());
     let mode_select = select(
         "select-targets",
         modes,
@@ -201,7 +201,8 @@ fn target_group(
         t!("control_main.target"),
         move |mode: TargetMode, _, cx| {
             let first_bus = first_bus.clone();
-            setter.set(patch(move |cue| cue.kind.pick_targets_by(mode, first_bus.as_deref())), false, cx)
+            let change = patch(move |cue| cue.kind.pick_targets_by(mode, first_bus.as_deref()));
+            given.setter.set(with_state(&own, change, &given, cx), false, cx)
         },
     );
     let previous = matches!(targets, Targets::Previous(_)).then_some(previous).flatten();
@@ -211,27 +212,31 @@ fn target_group(
         .children(previous.map(hint));
     let group = group.row(acts_on);
     match targets {
-        Targets::Cues(chosen) => group.row(chosen_row(&chosen, &candidates, rows, window, cx)),
+        Targets::Cues(chosen) => group.row(chosen_row(cue, &chosen, &candidates, rows, window, cx)),
         Targets::Bus { bus }
         | Targets::BusFader { bus_fader: bus }
         | Targets::BusEffects { bus_effects: bus } => {
             let label: SharedString = t!("field.bus").into();
+            let (own, given) = (cue.clone(), rows.clone());
             let bus_select = select(
                 "select-target-bus",
                 busses,
                 &bus,
                 rows.locked,
                 label.clone(),
-                rows.setter.write(|cue, bus: &String| {
-                    if let Some(
-                        Targets::Bus { bus: id }
-                        | Targets::BusFader { bus_fader: id }
-                        | Targets::BusEffects { bus_effects: id },
-                    ) = cue.kind.targets_mut()
-                    {
-                        id.clone_from(bus);
-                    }
-                }),
+                move |bus: String, _, cx| {
+                    let change = patch(move |cue| {
+                        if let Some(
+                            Targets::Bus { bus: id }
+                            | Targets::BusFader { bus_fader: id }
+                            | Targets::BusEffects { bus_effects: id },
+                        ) = cue.kind.targets_mut()
+                        {
+                            id.clone_from(&bus);
+                        }
+                    });
+                    given.setter.set(with_state(&own, change, &given, cx), false, cx)
+                },
             );
             group.row(FieldRow::new(label).sub().child(bus_select))
         }
@@ -241,6 +246,7 @@ fn target_group(
 
 /// The picker of chosen cues and how many are chosen.
 fn chosen_row(
+    cue: &Cue,
     chosen: &[CueId],
     candidates: &[Cue],
     rows: &Rows,
@@ -260,7 +266,7 @@ fn chosen_row(
             let id = other.id;
             let on = chosen.contains(&id);
             let chosen = chosen.to_vec();
-            let setter = rows.setter.clone();
+            let (own, given) = (cue.clone(), rows.clone());
             let name = format!("{} {}", other.number, other.title).trim().to_owned();
             // In `fg_2`: the number monospaced in `primary`, the title cut off.
             let content = div()
@@ -284,15 +290,12 @@ fn chosen_row(
                 content,
                 move |next, _, cx| {
                     let next = toggled(&chosen, id, next);
-                    setter.set(
-                        patch(move |cue| {
-                            if let Some(targets) = cue.kind.targets_mut() {
-                                *targets = Targets::Cues(next.clone());
-                            }
-                        }),
-                        false,
-                        cx,
-                    )
+                    let change = patch(move |cue| {
+                        if let Some(targets) = cue.kind.targets_mut() {
+                            *targets = Targets::Cues(next.clone());
+                        }
+                    });
+                    given.setter.set(with_state(&own, change, &given, cx), false, cx)
                 },
             )
             .min_w_0()

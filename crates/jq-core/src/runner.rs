@@ -952,10 +952,9 @@ impl Runner {
                 }
             }
             Control::BusEffectOff { bus, effect, off } => {
-                let effects = self.show.bus(&bus).map_or(&[][..], |bus| &bus.effects);
-                if let Some(effect) = effects.iter().find(|own| own.id == effect) {
-                    let off = off.unwrap_or_else(|| !self.faders.is_effect_off(&bus, effect));
-                    self.faders.switch_effect(&bus, effect, Some(off), now);
+                if let Some(effect) = self.show.bus(&bus).and_then(|bus| self.faders.effect_of(bus, effect)) {
+                    let off = off.unwrap_or_else(|| !self.faders.is_effect_off(&bus, &effect));
+                    self.faders.switch_effect(&bus, &effect, Some(off), now);
                 }
             }
             Control::CueEffect { cue, effect, to, fade } => {
@@ -1207,7 +1206,7 @@ impl Runner {
             // aside in one.
             self.tend_busses();
             self.tend_inputs();
-            if self.effects_behind {
+            if self.effects_behind || self.effects_settle() {
                 self.sync_effects();
             }
             self.end_gone_reductions();

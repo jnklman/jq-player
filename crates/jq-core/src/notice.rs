@@ -3,7 +3,7 @@
 //! come as text from below (device, file and network errors) stay text.
 
 use jq_i18n::Detail;
-use jq_show::{Cue, TimingIssue};
+use jq_show::{Cue, EffectRef, TimingIssue};
 use serde::Serialize;
 
 use crate::error::Error;
@@ -77,6 +77,16 @@ pub enum Notice {
     /// The cue plays without its reverb: those of the running cues already take as much of the processor as they may.
     TooManyReverbs {
         cue: CueName,
+    },
+    /// An effect cue would have added these effects to those `cue` goes through, but a chain has no room for more.
+    EffectsNotAdded {
+        cue: CueName,
+        effects: Vec<EffectRef>,
+    },
+    /// The same for a bus (its name).
+    BusEffectsNotAdded {
+        bus: String,
+        effects: Vec<EffectRef>,
     },
     TooManyVoices,
     AlreadyRunning {

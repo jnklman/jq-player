@@ -621,6 +621,7 @@ fn in_place_of(made: &Cue, cue: &Cue) -> Cue {
             keep_effect_ids(made, own);
         }
         match (made, own) {
+            (CueKind::Effect(made), CueKind::Effect(own)) => made.keep_ids(&own.chain),
             (CueKind::Live(made), CueKind::Live(own)) => made.input.clone_from(&own.input),
             (CueKind::Group(made), CueKind::Group(own)) => {
                 let cues = made.cues.iter_mut().zip(&own.cues);

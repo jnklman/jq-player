@@ -435,7 +435,15 @@ fn what_plays_is_told_where_it_differs(cx: &mut TestAppContext) {
     assert!(!has(&rig, &now, cx));
     rig.store.update(cx, |store, cx| {
         let values = vec![EffectValueState { value: EffectValue::Wet, now: 0.8 }];
-        let state = EffectState { id: reverb.id, off: true, share: 0.0, differs: true, values };
+        let state = EffectState {
+            id: reverb.id,
+            off: true,
+            share: 0.0,
+            differs: true,
+            values,
+            added: None,
+            kind: None,
+        };
         store.state.active = vec![Active { cue: id, effects: vec![state], ..Active::default() }];
         cx.notify();
     });

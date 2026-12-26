@@ -478,7 +478,9 @@ impl Session {
                 let mut cue = Cue::new(kind_value);
                 let base = control_title(kind);
                 cue.title = named.map_or_else(|| base.clone(), |t| format!("{base} {t}"));
+                let id = cue.id;
                 self.place(group, index, vec![cue])?;
+                self.fill_effect_cue(id);
             }
             EditOp::SetCueType { ids, kind } => {
                 let mut cues = Vec::new();
@@ -491,6 +493,7 @@ impl Session {
                         .ok_or_else(|| Error::from(ShowError::CueNotFound))?;
                     cue.kind =
                         cue.kind.convert(kind).ok_or_else(|| Error::from(AppError::ConvertControlOnly))?;
+                    self.editor.show().fill_effect_cue(&mut cue);
                     cues.push(cue);
                 }
                 if !self.editor.update_all(cues) {
@@ -883,6 +886,17 @@ impl Session {
         self.show_changed();
         self.enforce_show_mode_lock(notices);
         Ok(())
+    }
+
+    /// [`jq_show::Show::fill_effect_cue`] of a cue just added, as part of that step.
+    fn fill_effect_cue(&mut self, id: CueId) {
+        let show = self.editor.show();
+        let Some(cue) = show.cue(id) else { return };
+        let mut filled = cue.clone();
+        show.fill_effect_cue(&mut filled);
+        if filled != *cue && self.editor.update_all(vec![filled]) {
+            self.editor.join_last();
+        }
     }
 
     fn update_cues(&mut self, mut cues: Vec<Cue>) -> Result<(), Error> {

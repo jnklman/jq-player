@@ -20,7 +20,7 @@ mod control_main;
 mod curves;
 mod edit;
 mod effect;
-mod effect_fades;
+mod effect_state;
 mod effects;
 mod effects_tab;
 mod fade_levels;

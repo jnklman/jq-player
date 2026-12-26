@@ -1,6 +1,6 @@
 //! Effects that follow their library preset (`follow.rs`).
 
-use jq_show::{Chain, ChainOwner, ChainRef, Effect, EffectKind, EffectType, EffectValue};
+use jq_show::{Chain, ChainOwner, ChainRef, Effect, EffectCue, EffectKind, EffectType, EffectValue, Targets};
 use uuid::Uuid;
 
 use super::*;
@@ -149,6 +149,26 @@ fn cues_and_busses_follow_in_one_step_that_can_be_undone() {
     assert!(!rig.session.editor.is_dirty());
     rig.store(&[reverb(0.8)]);
     assert_eq!((rig.follow(), rig.wet(first)), (vec![updated(1, 0)], 0.8));
+    rig.end();
+}
+
+/// An effect cue whose state is from a preset follows it too, and leaves alone what it did.
+#[test]
+fn the_state_of_an_effect_cue_follows() {
+    let mut rig = Rig::new("follow-state");
+    let mut held = EffectCue::new(Targets::BusEffects { bus_effects: Bus::MAIN.into() });
+    held.chain = Chain::from(vec![limiter()]);
+    held.chain.append(Chain::from(rig.cave.clone()).copy());
+    held.set_included(held.chain[0].id, false);
+    let state = Cue::new(CueKind::Effect(held.clone()));
+    let id = state.id;
+    rig.session.editor.change(|show| show.cues.push(state));
+    assert_eq!(rig.follow(), []);
+    rig.store(&[reverb(0.7), limiter()]);
+    assert_eq!(rig.follow(), [updated(1, 0)]);
+    let CueKind::Effect(now) = &rig.session.show().cue(id).unwrap().kind else { panic!() };
+    assert_eq!((now.chain.len(), now.chain[1].kind.value(EffectValue::Wet)), (3, Some(0.7)));
+    assert_eq!((now.chain[1].id, &now.left_alone), (held.chain[1].id, &held.left_alone));
     rig.end();
 }
 

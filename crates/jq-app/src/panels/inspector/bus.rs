@@ -237,7 +237,8 @@ impl Render for BusBody {
         };
         let chains = vec![bus.effects.clone()];
         let notes = chain_notes(&chains, false, !bus.effects.is_empty());
-        let chains = Chains { owner: Owner::Bus(self.id.clone()), chains, write: Rc::new(write), notes };
+        let owner = Owner::Bus(self.id.clone());
+        let chains = Chains { owner, chains, write: Rc::new(write), notes, state: None };
         self.chain.update(cx, |view, _| view.show(chains, rows));
         let header = self.header(&bus, window, cx);
         let panel = div()

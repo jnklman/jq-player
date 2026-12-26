@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use jq_engine::{Curve, Ramp, db_to_gain, gain_to_db};
-use jq_show::{Effect, LevelLimits, SILENCE_DB, Show};
+use jq_show::{Bus, Effect, EffectId, LevelLimits, SILENCE_DB, Show};
 
 use crate::effects::live::{self, Fade, LiveEffects, Part};
 
@@ -144,6 +144,13 @@ impl Faders {
         self.effects.entry(bus.to_owned()).or_default()
     }
 
+    /// An effect of `bus` by itself, its own or one that a cue added.
+    pub(crate) fn effect_of(&self, bus: &Bus, id: EffectId) -> Option<Effect> {
+        let own =
+            bus.effects.iter().chain(self.effects(&bus.id).into_iter().flat_map(LiveEffects::all_added));
+        own.into_iter().find(|effect| effect.id == id).cloned()
+    }
+
     /// Whether an effect of a bus is off now.
     pub(crate) fn is_effect_off(&self, bus: &str, effect: &Effect) -> bool {
         self.effects(bus).and_then(|live| live.is_off(effect.id)).unwrap_or(effect.off)
@@ -158,6 +165,11 @@ impl Faders {
             }
             None => live.drop_part(effect.id, Part::On),
         }
+    }
+
+    /// Whether something that was moved has come to its end, and is to be taken out ([`LiveEffects::settle`]).
+    pub(crate) fn settles(&self, now: Instant) -> bool {
+        self.effects.values().any(|live| live.settles(now))
     }
 
     /// The saved level and effects, unmuted: of one bus, or of all.
@@ -304,7 +316,11 @@ impl BusLog {
     /// What was done to the effects of `bus`, and how long before the end.
     pub(crate) fn effects_of(&self, bus: &str) -> Vec<(Duration, live::Done)> {
         let ago = |at: Instant| self.ended.map_or(Duration::ZERO, |end| end.saturating_duration_since(at));
-        self.effects.iter().filter(|(id, ..)| id == bus).map(|&(_, at, done)| (ago(at), done)).collect()
+        self.effects
+            .iter()
+            .filter(|(id, ..)| id == bus)
+            .map(|(_, at, done)| (ago(*at), done.clone()))
+            .collect()
     }
 
     /// The cue that made the move `id` was ended after the fast-forward, before it plays.

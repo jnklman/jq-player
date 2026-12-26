@@ -685,31 +685,6 @@ mod tests {
                 crossfade_ms: 0.0,
             })));
         }
-        for targets in [first.clone(), Targets::BusEffects { bus_effects: "foyer".into() }] {
-            let fade = |kind, on, value, to| EffectFade {
-                on,
-                values: vec![ValueFade { value, to }],
-                ..EffectFade::new(EffectRef { kind, number: 2 })
-            };
-            show.cues.push(Cue::new(CueKind::Effect(EffectCue {
-                fades: vec![
-                    fade(EffectType::Reverb, Some(true), EffectValue::Wet, 0.5),
-                    fade(EffectType::Eq, None, EffectValue::BandFreq { band: 2 }, 800.0),
-                ],
-                duration: 3.0,
-                curve: FadeCurve::LINEAR,
-                ..EffectCue::new(targets)
-            })));
-        }
-        show.cues.push(Cue::new(CueKind::Reset(ResetCue { targets: first, duration: 2.0 })));
-        show.stopwatches.push(Stopwatch { id: "show".into(), name: "Vorstellung".into(), countdown: None });
-        show.stopwatches.push(Stopwatch { id: "pause".into(), name: "Pause".into(), countdown: Some(900.0) });
-        show.cues.push(Cue::new(CueKind::Scene(SceneCue {})));
-        show.cues.push(Cue::new(CueKind::Sound(SoundCue::placeholder())));
-        show.cues.push(Cue::new(CueKind::Stopwatch(StopwatchCue {
-            stopwatch: Some("show".into()),
-            action: StopwatchAction::Restart,
-        })));
         let chain = || {
             let kinds = EffectType::ALL.iter().map(|&kind| Effect::new(EffectKind::new(kind, false)));
             let mut chain = Chain::from(ChainRef {
@@ -725,6 +700,25 @@ mod tests {
             }
             chain
         };
+        for targets in [first.clone(), Targets::BusEffects { bus_effects: "foyer".into() }] {
+            let chain = chain();
+            show.cues.push(Cue::new(CueKind::Effect(EffectCue {
+                left_alone: vec![chain[1].id],
+                chain,
+                duration: 3.0,
+                curve: FadeCurve::LINEAR,
+                ..EffectCue::new(targets)
+            })));
+        }
+        show.cues.push(Cue::new(CueKind::Reset(ResetCue { targets: first, duration: 2.0 })));
+        show.stopwatches.push(Stopwatch { id: "show".into(), name: "Vorstellung".into(), countdown: None });
+        show.stopwatches.push(Stopwatch { id: "pause".into(), name: "Pause".into(), countdown: Some(900.0) });
+        show.cues.push(Cue::new(CueKind::Scene(SceneCue {})));
+        show.cues.push(Cue::new(CueKind::Sound(SoundCue::placeholder())));
+        show.cues.push(Cue::new(CueKind::Stopwatch(StopwatchCue {
+            stopwatch: Some("show".into()),
+            action: StopwatchAction::Restart,
+        })));
         show.busses[1].effects = chain();
         for effects in show.cues.iter_mut().filter_map(|cue| cue.kind.effects_mut()) {
             *effects = chain();
@@ -1171,7 +1165,7 @@ busses: bus effect_presets effects id level_db name
 buttons: action column cue id link row
 curve: domain points preset shape
 devices: host id name port template
-effect: curve duration fades targets
+effect: curve duration effect_presets effects left_alone targets
 effect_presets: declined ids library name original preset revision
 effects: attack bands ceiling_db damping decay dry feedback gain_db high_cut id kind knee_db low_cut off ping_pong pre_delay ratio release size threshold_db time wet
 exclusive: curve fade on scope
@@ -1179,7 +1173,6 @@ exit: level mode stop
 exit_loop: level mode stop targets
 fade_in_curve: domain points preset shape
 fade_out_curve: domain shape
-fades: kind number on values
 follow: active when
 goto: start target
 group: cues mode
@@ -1216,7 +1209,6 @@ stopwatch: action stopwatch
 stopwatches: countdown id name
 targets: bus bus_effects bus_fader
 to: index kind secs
-values: band to value
 vamps: end start
 volume: action curve duration keep_level sends targets volume_db
 wait: duration

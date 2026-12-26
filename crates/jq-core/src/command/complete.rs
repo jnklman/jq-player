@@ -105,7 +105,7 @@ fn kinds(cues: &[CueId], show: &Show) -> Vec<Cue> {
             )),
             _ => None,
         };
-        let effects = cue.kind.effects().map(EffectRef::all);
+        let effects = cue.kind.own_chain().map(|chain| EffectRef::all(chain));
         if !seen.insert((cue.kind.type_name(), trigger, own, fade, effects)) {
             continue;
         }
@@ -263,11 +263,14 @@ fn cue_number(number: &str) -> String {
     if odd { quoted(number) } else { number.to_owned() }
 }
 
-/// The chains of effects a line is about: those of `cues` and of what is in them, of an effect cue those of its targets,
-/// or that of `bus`.
+/// The chains of effects a line is about: those of `cues` and of what is in them, of an effect cue its state and
+/// those of its targets, or that of `bus`.
 fn chains(cues: &[Cue], bus: Option<&Bus>, show: &Show) -> Vec<Vec<Effect>> {
     let of = |cue: &Cue| match &cue.kind {
-        CueKind::Effect(_) => show.target_effects(cue).into_iter().map(<[Effect]>::to_vec).collect(),
+        CueKind::Effect(effect) => {
+            let state = [&effect.chain].into_iter().chain(show.target_chains(cue));
+            state.map(|chain| chain.to_vec()).collect()
+        }
         CueKind::Group(group) => chains(&group.cues, None, show),
         kind => kind.effects().map(<[Effect]>::to_vec).into_iter().collect(),
     };

@@ -48,7 +48,8 @@ in English and German.
   what they do with what plays: the equalizer the spectrum pre and post EQ, compressor and limiter their transfer curve,
   levels, gain reduction and the last seconds, the delay its echoes and the reverb its decay. A reverb or an echo rings
   out after the end of its cue, and the running cues show it until it is over; stopping the cue cuts it, while the tail on a
-  bus is only cut by STOP ALL. Effect cues move values over a time, commands and OSC do it by hand.
+  bus is only cut by STOP ALL. Effect cues fade the effects of
+  running cues or of a bus to a stored state and add ones that are not there; commands and OSC move values by hand.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
   layouts for edit and show mode.
 - Keep-alive (no sleep or screen saver while a show is open), focus warning, autosave with crash
@@ -104,7 +105,7 @@ in English and German.
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
 | **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. A volume cue can also fade how loud its targets go to single busses, with their own level or instead of it, or the fader of a bus: only as it plays now, what is saved stays. Paused, it holds the fade; stopped, it leaves things where they are. |
-| **Effects** | Move effects of running cues, or of a bus, to other values over a time, or blend them in and out: only as they play now. |
+| **Effects** | Fade the effects of running cues, or of a bus, to the state stored in the cue, which starts as a copy of its target's chain: only as they play now. Each effect is included or left alone, and one that a target lacks is blended in there. |
 | **Position** | Jump within running cues: to a time, by a time, or to a mark. |
 | **Exit loop** | Release the vamp or loop of a running cue: at the loop end, the next mark or at once. A counted loop ("loop ×5") ends after the pass it is on. |
 | **GoTo** | Move the playhead to another cue, optionally starting it. |
@@ -215,7 +216,7 @@ cues.
 | `bus "Main" set volume -3` | The saved level of a bus |
 | `cue 1 set effects eq + reverb`, `cue 1 add effects telephone`, `remove effects reverb 2`, `set effects none`, `bus "Main" add effects "My hall"` | The effects of cues or of a bus: single ones, presets, or a chain of a cue library by its name |
 | `cue 1 set reverb wet 40`, `set reverb 2 decay by 1`, `set eq band 2 freq 2.5k and eq band 2 gain -3`, `bus "Main" set reverb off` | A value of an effect, or whether it is on |
-| `cue 6 set reverb wet 40 and eq off`, `set reverb wet none`, `set targets bus-effects "Main"` | Of an effect cue: where it takes effects, which it leaves alone (`none`), and those of a bus as its target |
+| `cue 6 set reverb wet 40 and eq off`, `set reverb none`, `add effects telephone`, `set targets bus-effects "Main"` | Of an effect cue: the state it fades to, an effect it leaves alone (`none`), more effects, and those of a bus as its target |
 | `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
 | `cue 7 set input "Mic 1"`, `set duration 90`, `set duration forever` | What a live cue plays, and for how long: `forever` is until it is stopped |
 | `insert wait after cue 5`, `insert sound`, `insert live`, `insert effects`, `insert library` | New cues |
@@ -265,7 +266,8 @@ cues.
     `gain`; limiter `ceiling`, `release`; `eq band 2` with `freq`, `gain`, `q`,
     `shape low-cut|low-shelf|bell|notch|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or
     `on|off`. Every effect but the limiter has `dry` and `wet`, the levels of the signal without and with it. These, `feedback`, `size` and `damping` are in
-    percent, frequencies in Hz or `2.5k`; `low-cut` is off at 20 Hz, `high-cut` at 20 kHz. `live` has the switch of an effect and its values, but not `ping-pong`, `shape`, `slope` or the switch of a band
+    percent, frequencies in Hz or `2.5k`; `low-cut` is off at 20 Hz, `high-cut` at 20 kHz. `live` has the switch of an effect and its values, but not `ping-pong`, `shape`, `slope` or the switch of a band.
+    Of an effect cue they are the state it fades to; naming an effect includes it, `reverb none` leaves it alone
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers and `others`
   - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|bus-effects "Main"|cue 5 + 6` (`bus`: the cues on

@@ -1,22 +1,26 @@
-//! The cue that fades effects of other cues or of a bus ([`EffectCue`]).
+//! The cue that brings effects of other cues or of a bus into a state of its own ([`EffectCue`]).
 
 use serde::{Deserialize, Serialize};
 
-use super::{Effect, EffectRef, EffectValue};
-use crate::bus::sends_to;
+use super::{Chain, ChainOwner, Effect, EffectId, EffectRef, MAX_EFFECTS};
+use crate::bus::{Bus, sends_to};
 use crate::curve::FadeCurve;
 use crate::model::{
-    Cue, Show, Targets, default_plain_curve, omit_default_plain_curve, omit_in_file, with_inner,
+    Cue, CueKind, Show, Targets, default_plain_curve, omit_default_plain_curve, omit_in_file, with_inner,
 };
 
-/// Fades effects of its targets, or of a bus itself ([`Targets::BusEffects`]), to other values and switches them on or
-/// off. A target without one of the effects is left as it is there.
+/// Holds a chain, and fades the effects of its targets, or of a bus itself ([`Targets::BusEffects`]), from what they are
+/// to what they are in it. An effect of it is matched with one of a target by [`EffectRef`]; one the target lacks is
+/// blended in there for as long as it runs, unless it is off.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectCue {
     pub targets: Targets,
-    /// What it changes, one entry for each effect.
+    /// The state it fades to, with the presets it is from.
+    #[serde(flatten)]
+    pub chain: Chain,
+    /// The effects of [`EffectCue::chain`] that it leaves as they are in its targets.
     #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub fades: Vec<EffectFade>,
+    pub left_alone: Vec<EffectId>,
     /// Seconds; 0 = at once (with a short smoothing).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub duration: f64,
@@ -24,61 +28,16 @@ pub struct EffectCue {
     pub curve: FadeCurve,
 }
 
-/// What an effect cue changes of one effect; what is not listed stays as it is.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EffectFade {
-    #[serde(flatten)]
-    pub effect: EffectRef,
-    /// Switches it on or off, blending over the cue's time; `None` leaves it as it is.
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub on: Option<bool>,
-    /// One entry for each value.
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub values: Vec<ValueFade>,
-}
-
-/// A value of an effect and where it is faded.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ValueFade {
-    #[serde(flatten)]
-    pub value: EffectValue,
-    /// Within [`EffectValue::range`].
-    pub to: f64,
-}
-
-impl EffectFade {
-    /// Of `effect`, changing nothing yet.
-    pub fn new(effect: EffectRef) -> Self {
-        Self { effect, on: None, values: Vec::new() }
-    }
-
-    pub fn changes_nothing(&self) -> bool {
-        self.on.is_none() && self.values.is_empty()
-    }
-
-    /// Changes the effect it is of in a chain to what it is at the end of the fade; nothing if there is none such.
-    pub fn apply(&self, effects: &mut [Effect]) {
-        let Some(effect) = self.effect.place(effects).map(|i| &mut effects[i]) else { return };
-        if let Some(on) = self.on {
-            effect.off = !on;
-        }
-        for fade in &self.values {
-            effect.kind.set_value(fade.value, fade.to);
-        }
-    }
-
-    /// Leaves one entry for each value, the first, of those that effects of its kind have, in their ranges.
-    fn mend(&mut self) {
-        let mut seen = std::collections::HashSet::new();
-        self.values.retain(|fade| fade.value.is_of(self.effect.kind) && seen.insert(fade.value));
-        self.values.iter_mut().for_each(|fade| fade.to = fade.value.clamp(fade.to));
-    }
-}
-
 impl EffectCue {
-    /// One that changes nothing yet.
+    /// One that holds nothing yet.
     pub fn new(targets: Targets) -> Self {
-        Self { targets, fades: Vec::new(), duration: 0.0, curve: default_plain_curve() }
+        Self {
+            targets,
+            chain: Chain::default(),
+            left_alone: Vec::new(),
+            duration: 0.0,
+            curve: default_plain_curve(),
+        }
     }
 
     /// The bus (its id) whose own effects it fades, if it does not act on cues.
@@ -89,39 +48,98 @@ impl EffectCue {
         }
     }
 
-    /// What it changes of `effect`.
-    pub fn fade_of(&self, effect: EffectRef) -> Option<&EffectFade> {
-        self.fades.iter().find(|fade| fade.effect == effect)
+    /// Whether it changes the effect `id` of its chain in its targets.
+    pub fn includes(&self, id: EffectId) -> bool {
+        !self.left_alone.contains(&id)
+    }
+
+    /// Includes the effect `id` of its chain, or leaves it alone.
+    pub fn set_included(&mut self, id: EffectId, included: bool) {
+        self.left_alone.retain(|own| *own != id);
+        if !included {
+            self.left_alone.push(id);
+        }
+        self.settle();
+    }
+
+    /// The effects it changes, each with what it is matched by.
+    pub fn included(&self) -> Vec<(EffectRef, &Effect)> {
+        let named = EffectRef::all(&self.chain).into_iter().zip(self.chain.iter());
+        named.filter(|(_, effect)| self.includes(effect.id)).collect()
     }
 
     pub fn changes_nothing(&self) -> bool {
-        self.fades.iter().all(EffectFade::changes_nothing)
+        self.chain.iter().all(|effect| !self.includes(effect.id))
     }
 
-    /// The chain `effects` as it is at the end of the fade, with the same ids.
-    pub fn applied(&self, effects: &[Effect]) -> Vec<Effect> {
-        let mut effects = effects.to_vec();
-        self.fades.iter().for_each(|fade| fade.apply(&mut effects));
-        effects
+    /// Takes over the state `from`, as a copy. What was left alone and has a counterpart in it stays so.
+    pub fn take_state(&mut self, from: &Chain) {
+        let mut chain = from.copy();
+        chain.keep_ids(&self.chain);
+        self.chain = chain;
+        self.settle();
     }
 
-    /// Repairs what a file edited by hand can have: several entries for one effect or value, of which the first counts,
-    /// values that an effect of the kind does not have, or out of range.
+    /// [`Chain::keep_ids`] of its state.
+    pub fn keep_ids(&mut self, old: &[Effect]) {
+        let included: Vec<bool> = self.chain.iter().map(|effect| self.includes(effect.id)).collect();
+        self.chain.keep_ids(old);
+        let left_alone = self.chain.iter().zip(included).filter(|(_, included)| !included);
+        self.left_alone = left_alone.map(|(effect, _)| effect.id).collect();
+    }
+
+    /// Forgets what was left alone and is gone, and has the rest in the order of the chain: after that was changed.
+    pub fn settle(&mut self) {
+        let left_alone = self.chain.iter().map(|effect| effect.id).filter(|id| !self.includes(*id));
+        self.left_alone = left_alone.collect();
+    }
+
+    /// Repairs what a file edited by hand can have ([`Chain::mend`]).
     pub(crate) fn mend(&mut self) {
-        let mut seen = std::collections::HashSet::new();
-        self.fades.retain(|fade| seen.insert(fade.effect));
-        self.fades.iter_mut().for_each(EffectFade::mend);
+        self.chain.mend();
+        self.settle();
+    }
+
+    /// Whether all it adds has room in a target with the chain `own`.
+    pub(crate) fn fits(&self, own: &[Effect]) -> bool {
+        let added =
+            self.included().into_iter().filter(|(name, effect)| !effect.off && name.find(own).is_none());
+        own.len() + added.count() <= MAX_EFFECTS
+    }
+}
+
+impl CueKind {
+    /// The chain it has: that it goes through ([`CueKind::chain`]), or the state an effect cue holds.
+    pub fn own_chain(&self) -> Option<&Chain> {
+        match self {
+            CueKind::Effect(cue) => Some(&cue.chain),
+            _ => self.chain(),
+        }
+    }
+
+    /// [`CueKind::own_chain`], to be changed.
+    pub fn own_chain_mut(&mut self) -> Option<&mut Chain> {
+        match self {
+            CueKind::Effect(cue) => Some(&mut cue.chain),
+            _ => self.effects_mut(),
+        }
     }
 }
 
 impl Show {
     /// The chains, as saved, that the targets of the control cue `cue` go through, also empty ones: of the chosen cues
     /// with what is in groups, of the previous one, of all or those of a bus, or that of a bus itself.
-    pub fn target_effects(&self, cue: &Cue) -> Vec<&[Effect]> {
+    pub fn target_chains(&self, cue: &Cue) -> Vec<&Chain> {
+        self.owners_of_target_chains(cue).into_iter().map(|(_, chain)| chain).collect()
+    }
+
+    /// [`Show::target_chains`] with whose each is.
+    pub fn owners_of_target_chains(&self, cue: &Cue) -> Vec<(ChainOwner, &Chain)> {
         let Some(targets) = cue.kind.targets() else { return Vec::new() };
         let (found, bus) = match targets {
             Targets::BusEffects { bus_effects } => {
-                return self.bus(bus_effects).map(|bus| &bus.effects[..]).into_iter().collect();
+                let of = |bus: &Bus| ChainOwner::Bus(bus.id.clone());
+                return self.bus(bus_effects).map(|bus| (of(bus), &bus.effects)).into_iter().collect();
             }
             Targets::BusFader { .. } => return Vec::new(),
             Targets::All(_) => (self.all(), None),
@@ -135,6 +153,18 @@ impl Show {
             let sends = cue.kind.busses().unwrap_or_default();
             bus.is_none_or(|bus| sends_to(&self.heard_sends(sends), bus))
         };
-        found.into_iter().filter(on_bus).filter_map(|cue| cue.kind.effects()).collect()
+        let chains = found.into_iter().filter(on_bus);
+        chains.filter_map(|cue| Some((ChainOwner::Cue(cue.id), cue.kind.chain()?))).collect()
+    }
+
+    /// Lets the effect cue `cue` start with the state of its first target that has effects, if it holds none yet.
+    pub fn fill_effect_cue(&self, cue: &mut Cue) {
+        if !matches!(&cue.kind, CueKind::Effect(effect) if effect.chain.is_empty()) {
+            return;
+        }
+        let from = self.target_chains(cue).into_iter().find(|chain| !chain.is_empty()).cloned();
+        if let (CueKind::Effect(effect), Some(from)) = (&mut cue.kind, from) {
+            effect.take_state(&from);
+        }
     }
 }

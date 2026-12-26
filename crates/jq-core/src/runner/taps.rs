@@ -3,7 +3,7 @@
 //! are metered, so its newest one, what rings on of it, or its preview.
 
 use jq_engine::{Controller, EffectTarget, EngineError, TapHandle, TapReader};
-use jq_show::{Effect, EffectId, EffectType};
+use jq_show::EffectType;
 
 use super::Runner;
 use super::ducks::ROOM_KEPT;
@@ -102,18 +102,18 @@ impl Runner {
     }
 
     fn place_of(&self, of: &MeterOf) -> Option<(Place, EffectType)> {
-        let kind_of = |chain: &[Effect], id: EffectId| {
-            chain.iter().find(|effect| effect.id == id).map(|effect| effect.kind.of())
-        };
         let (preview, target, id, kind) = match of {
             MeterOf::CueEffect(cue, id) => {
                 let voice = self.metered_voice(*cue)?;
                 let previewed = self.preview.as_ref().is_some_and(|preview| preview.voice == Some(voice));
-                let kind = kind_of(effects_of(&self.show, self.preview.as_ref(), *cue), *id)?;
+                let own = effects_of(&self.show, self.preview.as_ref(), *cue).iter();
+                let heard = self.active.iter().chain(&self.tails).find(|a| a.voice == voice);
+                let mut own = own.chain(heard.into_iter().flat_map(|a| a.live_effects.all_added()));
+                let kind = own.find(|effect| effect.id == *id)?.kind.of();
                 (previewed && self.preview_engine.is_some(), EffectTarget::Voice(voice), *id, kind)
             }
             MeterOf::BusEffect(bus, id) => {
-                let kind = kind_of(&self.show.bus(bus)?.effects, *id)?;
+                let kind = self.faders.effect_of(self.show.bus(bus)?, *id)?.kind.of();
                 (false, EffectTarget::Bus(self.slots.slot_of(bus)?), *id, kind)
             }
             _ => return None,

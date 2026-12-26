@@ -4,7 +4,10 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use jq_engine::gain_to_db;
-use jq_show::{BusSend, CueId, CueKind, Effect, EffectId, EffectValue, PageId, Repeat, SILENCE_DB, Show};
+use jq_show::{
+    BusSend, CueId, CueKind, Effect, EffectId, EffectKind, EffectRef, EffectValue, PageId, Repeat,
+    SILENCE_DB, Show,
+};
 use serde::Serialize;
 
 use super::active::{Active, GroupFollow, Item, Timer, TimerKind};
@@ -90,6 +93,13 @@ pub struct EffectState {
     pub differs: bool,
     /// The values that are not as saved, or on their way.
     pub values: Vec<EffectValueState>,
+    /// An effect cue has added it, under this name; `id` is none of the show then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added: Option<EffectRef>,
+    /// What it plays, but for `values`: of one that was added, and where something else is chosen in it than is saved
+    /// (a band's shape).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<EffectKind>,
 }
 
 /// A value of an effect as it is now.
@@ -100,11 +110,24 @@ pub struct EffectValueState {
     pub now: f64,
 }
 
+/// The effects of the chain `saved`, and those added to it, with what lies over them.
+fn effect_states<'a>(
+    saved: &[Effect],
+    live: Option<&'a LiveEffects>,
+    dry: impl Fn(EffectId) -> bool + 'a,
+    now: Instant,
+) -> impl Iterator<Item = EffectState> + 'a {
+    let chain = live.map_or_else(|| saved.to_vec(), |live| live.base(saved));
+    chain.into_iter().map(move |effect| effect_state(&effect, live, dry(effect.id), now))
+}
+
 /// `effect` with what lies over it. `dry`: there is no room for it.
 fn effect_state(effect: &Effect, live: Option<&LiveEffects>, dry: bool, now: Instant) -> EffectState {
     let heard = live.and_then(|live| live.heard(effect.id, now));
     let off = live.and_then(|live| live.is_off(effect.id)).unwrap_or(effect.off);
-    let differs = heard.is_some();
+    let added = live.and_then(|live| live.added(effect.id));
+    let chosen = live.and_then(|live| live.chosen(effect));
+    let differs = heard.is_some() || added.is_some() || chosen.is_some();
     let heard = heard.unwrap_or_default();
     let share = heard.share.unwrap_or(if off { 0.0 } else { 1.0 });
     EffectState {
@@ -113,6 +136,8 @@ fn effect_state(effect: &Effect, live: Option<&LiveEffects>, dry: bool, now: Ins
         share: if dry { 0.0 } else { share },
         differs,
         values: heard.values.into_iter().map(|(value, now)| EffectValueState { value, now }).collect(),
+        added,
+        kind: chosen.or_else(|| added.map(|_| effect.kind.clone())),
     }
 }
 
@@ -330,9 +355,7 @@ impl Runner {
                 level_db: fade.map_or(level, |(gain, _)| f64::from(gain_to_db(gain)).max(SILENCE_DB)),
                 muted: fader.muted,
                 differs: fade.is_some() || level != limits.level(bus.level_db, 0.0).unwrap_or(SILENCE_DB),
-                effects: (bus.effects.iter())
-                    .map(|effect| effect_state(effect, self.faders.effects(&bus.id), false, now))
-                    .collect(),
+                effects: effect_states(&bus.effects, self.faders.effects(&bus.id), |_| false, now).collect(),
             }
         };
         self.show.busses.iter().map(state).collect()
@@ -537,8 +560,7 @@ impl Runner {
                         dry: live.lost
                             || self.inputs.heard_problem(&live.input, &self.settings.input_routing).is_some(),
                     }),
-                    effects: (a.chain.iter())
-                        .map(|effect| effect_state(effect, Some(&a.live_effects), a.lacks(effect.id), now))
+                    effects: effect_states(&a.chain, Some(&a.live_effects), |id| a.lacks(id), now)
                         .filter(|effect| effect.differs)
                         .collect(),
                 }

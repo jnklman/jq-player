@@ -445,6 +445,7 @@ impl Slots {
             }
             let saved = show.bus(id).map_or(&[][..], |bus| &bus.effects);
             let live = faders.effects_mut(id);
+            live.settle(now);
             if fresh {
                 live.anew(now);
             }

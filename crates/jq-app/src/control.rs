@@ -263,8 +263,7 @@ fn volume_info(control: &VolumeCue, show: &Show) -> String {
 
 /// What an effect cue does: "Reverb, EQ 2 in 3,0 s", the effects it changes; only how many where there are more than two.
 fn effects_info(control: &EffectCue) -> String {
-    let changed = control.fades.iter().filter(|fade| !fade.changes_nothing());
-    let names: Vec<String> = changed.map(|fade| effect_name(fade.effect)).collect();
+    let names: Vec<String> = control.included().iter().map(|(named, _)| effect_name(*named)).collect();
     let what = match names.len() {
         0 => return t!("control.no_change"),
         1 | 2 => names.join(", "),
@@ -500,9 +499,16 @@ mod tests {
     #[test]
     fn an_effect_cue_names_what_it_changes() {
         crate::i18n::testing::speak(jq_i18n::Lang::En);
-        let info = |fades: serde_json::Value, duration: f64| {
+        let info = |effects: &[(&str, bool)], duration: f64| {
+            let held = effects.iter().enumerate().map(|(i, (kind, _))| {
+                serde_json::json!({ "id": format!("00000000-0000-0000-0000-00000000000{i}"), "kind": kind })
+            });
+            let held: Vec<_> = held.collect();
+            let alone = held.iter().zip(effects).filter(|(_, (_, included))| !included);
+            let alone: Vec<_> = alone.map(|(effect, _)| effect["id"].clone()).collect();
             let cue = serde_json::json!({ "id": jq_show::CueId::new(), "type": "effect",
-                "targets": { "bus_effects": "main" }, "fades": fades, "duration": duration });
+                "targets": { "bus_effects": "main" }, "effects": held, "left_alone": alone,
+                "duration": duration });
             let cue: Cue = serde_json::from_value(cue).unwrap();
             let show = model(vec![cue.clone()]);
             let status = control_status(&show, &cue, false).unwrap();
@@ -510,13 +516,12 @@ mod tests {
             assert_eq!((status.text, status.bad), (format!("→ effects: {bus}"), false));
             status.info.unwrap()
         };
-        let on = |kind: &str, number: u32| serde_json::json!({ "kind": kind, "number": number, "on": true });
-        let two = serde_json::json!([on("eq", 1), on("reverb", 2), { "kind": "delay" }]);
-        assert_eq!(info(two.clone(), 0.0), "EQ, Reverb 2");
-        assert_eq!(info(two, 3.0), "EQ, Reverb 2 in 3.0 s");
-        let three = serde_json::json!([on("eq", 1), on("reverb", 1), on("limiter", 1)]);
-        assert_eq!(info(three, 0.0), "3 effects");
-        assert_eq!(info(serde_json::json!([]), 3.0), "no change");
+        let two = [("eq", true), ("reverb", false), ("reverb", true), ("delay", false)];
+        assert_eq!(info(&two, 0.0), "EQ, Reverb 2");
+        assert_eq!(info(&two, 3.0), "EQ, Reverb 2 in 3.0 s");
+        assert_eq!(info(&[("eq", true), ("reverb", true), ("limiter", true)], 0.0), "3 effects");
+        assert_eq!(info(&[], 3.0), "no change");
+        assert_eq!(info(&[("eq", false)], 3.0), "no change");
     }
 
     /// Told apart from one that acts on the cues of the bus.

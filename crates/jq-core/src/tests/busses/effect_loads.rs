@@ -1,6 +1,6 @@
 //! Loads and starts at a time in the middle of effect cues, on cues and on busses: by the samples that come out.
 
-use super::effect_cues::{GAIN, about, db, effect_cue, first, set_chain, shelf, stands_still};
+use super::effect_cues::{GAIN, about, db, effect_cue, off, set_chain, shelf, stands_still};
 use super::fades::{fading, idle, left, no_trouble, paused, start, with_cue};
 use super::sends::all;
 use super::*;
@@ -15,20 +15,21 @@ enum Of {
 const BOTH: [Of; 2] = [Of::Cues, Of::Bus];
 
 impl Of {
-    fn cue(self, number: &str, fade: EffectFade, secs: f64) -> Cue {
+    fn cue(self, number: &str, state: Effect, secs: f64) -> Cue {
         let targets = match self {
             Self::Cues => all(),
             Self::Bus => Targets::BusEffects { bus_effects: "foyer".into() },
         };
-        effect_cue(number, targets, vec![fade], secs)
+        effect_cue(number, targets, vec![state], secs)
     }
 
     fn to(self, number: &str, db: f64, secs: f64) -> Cue {
-        self.cue(number, first(EffectType::Eq, None, &[(GAIN, db)]), secs)
+        self.cue(number, shelf(db), secs)
     }
 
-    fn switch(self, number: &str, on: bool, secs: f64) -> Cue {
-        self.cue(number, first(EffectType::Eq, Some(on), &[]), secs)
+    /// Switches the shelf off.
+    fn out(self, number: &str, secs: f64) -> Cue {
+        self.cue(number, off(shelf(0.0)), secs)
     }
 
     /// Cue 5 plays on both busses; `cues` follow 1 s after it started. Cue 1 stands before it.
@@ -104,7 +105,7 @@ fn an_effect_blended_out_on_the_way_goes_on_so() {
     let blend = |share: f64| 20.0 * (1.0 - share * (1.0 - wet)).log10();
     for of in BOTH {
         for begin in [true, false] {
-            let mut rig = of.list(-12.0, vec![of.switch("6", false, 1.0)]);
+            let mut rig = of.list(-12.0, vec![of.out("6", 1.0)]);
             load_at(&mut rig, "5", 1.4, begin);
             if !begin {
                 rig.act(Action::Go);
@@ -287,6 +288,8 @@ fn a_start_acts_on_the_effects_of_the_cues_that_run_already() {
         edit_show(&mut rig, |show| show.cues[1].kind.busses_mut().unwrap().truncate(1));
         set_chain(&mut rig, "5", vec![]);
         set_chain(&mut rig, "1", vec![shelf(0.0)]);
+        let first = Targets::Cues(vec![id_of(&rig, "1")]);
+        edit_show(&mut rig, |show| show.cues[2].kind.set_targets(first));
         start(&mut rig, "1");
         rig.run(100);
         load_at(&mut rig, "5", secs, true);

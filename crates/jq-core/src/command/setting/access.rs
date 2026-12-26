@@ -12,7 +12,7 @@ use jq_show::{
 };
 use rosc::OscType;
 
-use super::effects::{chain, faded, part_of};
+use super::effects::{chain, held, part_of};
 use super::settle::shared;
 use super::{
     DUCK_MODES, EXITS, FADES, Field, GO_TOS, Given, LEVELS, Leap, Lengths, MODES, MSC, ON_OFF, OTHERS,
@@ -376,6 +376,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
             return None;
         }
         cue.kind.set_targets(new);
+        show.fill_effect_cue(cue);
     }
     Some(match cue.kind.targets()? {
         Targets::Previous(_) => Given::Word("previous"),
@@ -790,7 +791,19 @@ pub(super) fn access(
         F::Exit => choice(&mut exit_of(cue)?.mode, EXITS, to),
         F::ExitLevel => choice(&mut exit_of(cue)?.level, LEVELS, to),
         F::ExitStop => choice(&mut exit_of(cue)?.stop, ON_OFF, to),
-        F::Effects => chain(cue.kind.effects_mut()?, false, to),
+        F::Effects => {
+            let on_bus = matches!(&cue.kind, CueKind::Effect(effect) if effect.fades_bus().is_some());
+            let given = chain(cue.kind.own_chain_mut()?, on_bus, to);
+            if let CueKind::Effect(effect) = &mut cue.kind {
+                effect.settle();
+            }
+            given
+        }
+        F::Effect(named, part) if matches!(cue.kind, CueKind::Effect(_)) => {
+            let target = show.target_chains(cue).into_iter().find(|chain| named.find(chain).is_some());
+            let CueKind::Effect(effect) = &mut cue.kind else { return None };
+            held(effect, target, named, part, to)
+        }
         F::Effect(named, part) if cue.kind.can_have_effects() => {
             part_of(cue.kind.effects_mut()?, named, part, to)
         }
@@ -1216,7 +1229,6 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
         (F::Curve, CueKind::Volume(c)) => level_curve(&mut c.curve, to),
         (F::Curve, CueKind::Pan(c)) => plain_curve(&mut c.curve, to),
         (F::Curve, CueKind::Rate(c)) => plain_curve(&mut c.curve, to),
-        (F::Effect(named, part), CueKind::Effect(c)) => faded(c, named, part, to),
         (F::Curve, CueKind::Effect(c)) => plain_curve(&mut c.curve, to),
         (F::Duration, CueKind::Effect(c)) => time(&mut c.duration, to),
         (F::Duration, CueKind::Volume(c)) => maybe_time(&mut c.duration, to),

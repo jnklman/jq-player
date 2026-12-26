@@ -568,7 +568,15 @@ fn lines_about_effects_are_worded(cx: &mut TestAppContext) {
         store.show = Some(ShowModel::new(view));
         // Its reverb is moved, the equalizer as saved.
         let moved = EffectValueState { value: EffectValue::Wet, now: 0.6 };
-        let state = EffectState { id, off: true, share: 0.0, differs: true, values: vec![moved] };
+        let state = EffectState {
+            id,
+            off: true,
+            share: 0.0,
+            differs: true,
+            values: vec![moved],
+            added: None,
+            kind: None,
+        };
         store.state.busses[1].effects = vec![state];
     });
     for (line, says) in [

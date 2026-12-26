@@ -2,16 +2,14 @@ use serde_json::json;
 
 use super::*;
 use crate::board::{BoardButton, BoardPage, Cell};
-use crate::bus::Bus;
-use crate::bus::BusSend;
 use crate::checks::{ValueIssue, check_values};
 use crate::edit::Editor;
 use crate::file::ShowFile;
 use crate::input::LiveCue;
 use crate::model::SILENCE_DB;
 use crate::model::{
-    AllKeyword, ControlKind, CueId, GroupCue, PlaylistCue, SoundCue, TargetMode, Targets, VolumeAction,
-    show_file_json,
+    AllKeyword, ControlKind, CueId, GroupCue, PlaylistCue, PreviousKeyword, SoundCue, TargetMode, Targets,
+    VolumeAction, show_file_json,
 };
 
 fn effect(kind: EffectType) -> Effect {
@@ -26,13 +24,13 @@ fn sound(effects: Chain) -> Cue {
     Cue::new(CueKind::Sound(SoundCue { effects, ..SoundCue::new("a.wav") }))
 }
 
-fn fade(effect: EffectRef, values: &[(EffectValue, f64)]) -> EffectFade {
-    let values = values.iter().map(|&(value, to)| ValueFade { value, to }).collect();
-    EffectFade { values, ..EffectFade::new(effect) }
+fn holding(targets: Targets, chain: Chain) -> Cue {
+    Cue::new(CueKind::Effect(EffectCue { chain, ..EffectCue::new(targets) }))
 }
 
-fn fading(targets: Targets, fades: Vec<EffectFade>) -> Cue {
-    Cue::new(CueKind::Effect(EffectCue { fades, ..EffectCue::new(targets) }))
+fn held(cue: &Cue) -> &EffectCue {
+    let CueKind::Effect(effect) = &cue.kind else { panic!("an effect cue") };
+    effect
 }
 
 const REVERB: EffectRef = EffectRef { kind: EffectType::Reverb, number: 1 };
@@ -100,18 +98,6 @@ fn every_value_has_a_range_its_default_is_in() {
 }
 
 #[test]
-fn an_effect_cue_fades_no_levels_of_a_limiter() {
-    let limiter = EffectRef::first(EffectType::Limiter);
-    let mut cue = EffectCue::new(Targets::Cues(Vec::new()));
-    cue.fades = vec![fade(
-        limiter,
-        &[(EffectValue::Wet, 0.5), (EffectValue::Ceiling, -6.0), (EffectValue::Dry, 1.0)],
-    )];
-    cue.mend();
-    assert_eq!(cue.fades, [fade(limiter, &[(EffectValue::Ceiling, -6.0)])]);
-}
-
-#[test]
 fn what_a_file_holds_is_brought_into_what_can_be_set() {
     let band = json!({ "shape": "bell", "freq": 5, "gain_db": -40, "q": 0, "slope": 26 });
     let twice = EffectId::new();
@@ -130,13 +116,11 @@ fn what_a_file_holds_is_brought_into_what_can_be_set() {
     page["buttons"][0]["cue"] = own(CueId::new());
     show["soundboard"] = json!([page]);
     let group = json!({ "id": CueId::new(), "type": "group", "cues": [own(CueId::new())] });
-    let twice = |value: &str, to: f64| json!({ "value": value, "to": to });
-    let values = [twice("wet", 7.0), twice("wet", 0.5), twice("time", 1.0), twice("decay", 1.0)];
-    let fades = json!([
-        { "kind": "reverb", "values": values }, { "kind": "reverb", "number": 1, "on": true },
-        { "kind": "reverb", "number": 2 }
-    ]);
-    show["cues"] = json!([group, { "id": CueId::new(), "type": "effect", "targets": "all", "fades": fades }]);
+    let left_alone = json!([twice, twice, EffectId::new()]);
+    let holds = json!({
+        "id": CueId::new(), "type": "effect", "targets": "all", "effects": effects, "left_alone": left_alone
+    });
+    show["cues"] = json!([group, holds]);
 
     let dir = std::env::temp_dir().join(format!("jq-show-effects-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -146,8 +130,9 @@ fn what_a_file_holds_is_brought_into_what_can_be_set() {
     std::fs::remove_dir_all(dir).unwrap();
 
     let chains = read.all().into_iter().filter_map(|cue| cue.kind.effects());
-    let chains: Vec<_> = chains.chain([&read.busses[0].effects[..]]).collect();
-    assert_eq!(chains.len(), 3, "in a group, on the soundboard and of the bus");
+    let cue = held(&read.cues[1]);
+    let chains: Vec<_> = chains.chain([&read.busses[0].effects[..], &cue.chain[..]]).collect();
+    assert_eq!(chains.len(), 4, "in a group, on the soundboard, of the bus and of the effect cue");
     for chain in chains {
         assert_eq!(chain.len(), MAX_EFFECTS);
         let ids: HashSet<_> = chain.iter().map(|effect| effect.id).collect();
@@ -166,9 +151,7 @@ fn what_a_file_holds_is_brought_into_what_can_be_set() {
         assert_eq!((value(1, EffectValue::Time), value(1, EffectValue::Feedback)), (4.0, 0.95));
         assert_eq!(value(2, EffectValue::Ceiling), 0.0);
     }
-    let CueKind::Effect(cue) = &read.cues[1].kind else { panic!() };
-    let first = fade(REVERB, &[(EffectValue::Wet, 1.0), (EffectValue::Decay, 1.0)]);
-    assert_eq!(cue.fades, [first, EffectFade::new(REVERB_2)], "the first entry of each counts");
+    assert_eq!(cue.left_alone, [cue.chain[0].id], "each once, and only what there is");
 }
 
 #[test]
@@ -315,24 +298,70 @@ fn the_response_is_that_of_the_shapes() {
 }
 
 #[test]
-fn an_effect_cue_changes_only_what_it_lists() {
+fn an_effect_cue_starts_as_a_copy_of_its_first_target_with_effects() {
     use EffectType::*;
-    let effects = chain(&[Reverb, Eq, Reverb]);
-    let mut second = fade(REVERB_2, &[(EffectValue::Wet, 0.9)]);
-    second.on = Some(false);
-    let cue = EffectCue {
-        fades: vec![second, fade(EQ, &[(EffectValue::BandGain { band: 2 }, 30.0)])],
-        ..EffectCue::new(Targets::All(AllKeyword::All))
-    };
-    let after = cue.applied(&effects);
-    assert_eq!(after[0], effects[0]);
-    assert_eq!((after[2].off, after[2].kind.value(EffectValue::Wet)), (true, Some(0.9)));
-    assert_eq!(after[2].kind.value(EffectValue::Decay), effects[2].kind.value(EffectValue::Decay));
-    let changed: Vec<_> =
-        after[1].kind.values().into_iter().filter(|v| !effects[1].kind.values().contains(v)).collect();
-    assert_eq!(changed, [(EffectValue::BandGain { band: 2 }, 18.0)]);
-    assert_eq!(cue.applied(&effects[..1]), effects[..1], "a target without them stays as it is");
-    assert!(!cue.changes_nothing() && cue.fade_of(EQ).is_some() && cue.fade_of(REVERB).is_none());
+    let targets = [sound(Chain::default()), sound(chain(&[Reverb, Eq])), sound(chain(&[Delay]))];
+    let mut cue = holding(Targets::Cues(targets.iter().map(|cue| cue.id).collect()), Chain::default());
+    let mut show = Show { cues: targets.to_vec(), ..Show::default() };
+    show.fill_effect_cue(&mut cue);
+    let own = show.cues[1].kind.chain().unwrap();
+    let state = &held(&cue).chain;
+    assert!(state.iter().zip(own.iter()).all(|(one, other)| one.kind == other.kind && one.id != other.id));
+    assert_eq!((state.len(), held(&cue).changes_nothing()), (2, false));
+    // What is there is never replaced.
+    let before = cue.clone();
+    show.cues.remove(1);
+    show.fill_effect_cue(&mut cue);
+    assert_eq!(cue, before);
+    // "Previous" goes by its place, a bus has a chain too.
+    let previous = holding(Targets::Previous(PreviousKeyword::Previous), Chain::default());
+    let on_bus = holding(Targets::BusEffects { bus_effects: "main".into() }, Chain::default());
+    show.busses[0].effects = chain(&[Limiter]);
+    show.cues.extend([previous, on_bus]);
+    for (at, kind) in [(2, Delay), (3, Limiter)] {
+        let mut cue = show.cues[at].clone();
+        show.fill_effect_cue(&mut cue);
+        assert_eq!(EffectRef::all(&held(&cue).chain), [EffectRef::first(kind)]);
+    }
+}
+
+#[test]
+fn what_is_left_alone_stays_so_when_the_state_is_taken_anew() {
+    use EffectType::*;
+    let mut cue = EffectCue::new(Targets::All(AllKeyword::All));
+    cue.take_state(&chain(&[Eq, Reverb, Reverb]));
+    let ids: Vec<_> = cue.chain.iter().map(|effect| effect.id).collect();
+    cue.set_included(ids[1], false);
+    cue.set_included(ids[2], false);
+    cue.set_included(ids[2], true);
+    let included = |cue: &EffectCue| cue.included().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+    assert_eq!(included(&cue), [EQ, REVERB_2]);
+    cue.take_state(&chain(&[Limiter, Reverb]));
+    assert_eq!(included(&cue), [EffectRef::first(Limiter)]);
+    assert_eq!(cue.left_alone, [ids[1]]);
+    cue.take_state(&chain(&[Limiter]));
+    assert!(cue.left_alone.is_empty() && !cue.changes_nothing());
+}
+
+#[test]
+fn choices_are_taken_over_beside_the_numbers() {
+    let mut own = Equalizer::default();
+    own.bands[0].gain_db = 3.0;
+    let mut other = Equalizer { bands: own.bands[..2].to_vec(), ..own.clone() };
+    let (own, same) = (EffectKind::Eq(own), EffectKind::Eq(Equalizer::default()));
+    assert!(own.has_choices_of(&same));
+    (other.bands[0].shape, other.bands[0].gain_db, other.wet) = (BandShape::LowCut, -9.0, 0.5);
+    let taken = own.with_choices_of(&EffectKind::Eq(other.clone()));
+    let EffectKind::Eq(eq) = &taken else { panic!() };
+    assert_eq!(
+        (eq.bands.len(), eq.bands[0].shape, eq.bands[0].gain_db, eq.wet),
+        (2, BandShape::LowCut, 3.0, 1.0)
+    );
+    assert!(taken.has_choices_of(&EffectKind::Eq(other)) && !taken.has_choices_of(&own));
+    let back = taken.with_choices_of(&own);
+    assert_eq!(back.value(EffectValue::BandFreq { band: 4 }), own.value(EffectValue::BandFreq { band: 4 }));
+    let delay = |ping_pong| EffectKind::Delay(Delay { ping_pong, ..Delay::default() });
+    assert!(!delay(true).has_choices_of(&delay(false)) && !own.has_choices_of(&delay(true)));
 }
 
 #[test]
@@ -363,43 +392,36 @@ fn an_effect_cue_acts_on_cues_or_on_a_bus_itself() {
 }
 
 #[test]
-fn what_an_effect_cue_cannot_change_is_reported() {
+fn an_effect_cue_that_changes_nothing_or_adds_too_much_is_reported() {
     use EffectType::*;
     use ValueIssue::*;
-    let with = sound(chain(&[Eq, Reverb]));
-    let without = sound(Chain::default());
-    let mut foyer = sound(chain(&[Reverb]));
-    *foyer.kind.busses_mut().unwrap() = vec![BusSend::new("foyer")];
-    let group = Cue::new(CueKind::Group(GroupCue { cues: vec![foyer.clone()], ..GroupCue::default() }));
-    let [has, none, inner] = [&with, &without, &group].map(|cue| Targets::Cues(vec![cue.id]));
-    let both = Targets::Cues(vec![without.id, with.id]);
-    let mut show = Show { cues: vec![with, without, group], ..Show::default() };
-    show.busses.push(Bus { effects: chain(&[Limiter]), ..Bus::new("foyer", "Foyer") });
-    let check =
-        |targets: &Targets, fades: Vec<EffectFade>| check_values(&fading(targets.clone(), fades), &show);
-
-    let wet = |effect| fade(effect, &[(EffectValue::Wet, 0.5)]);
-    let missing = |effect| EffectMissing { effect };
-    let on_foyer = Targets::Bus { bus: "foyer".into() };
-    for targets in [&has, &both, &inner, &on_foyer, &Targets::All(AllKeyword::All)] {
-        assert_eq!(check(targets, vec![wet(REVERB)]), [], "{targets:?}");
-    }
-    assert_eq!(check(&none, vec![wet(REVERB)]), [missing(REVERB)]);
-    assert_eq!(check(&both, vec![wet(REVERB), wet(REVERB_2)]), [missing(REVERB_2)]);
-    let band = |band| (EffectValue::BandQ { band }, 1.0);
-    assert_eq!(check(&on_foyer, vec![fade(EQ, &[band(1)])]), [missing(EQ)]);
-    assert_eq!(check(&has, vec![fade(EQ, &[band(4), band(6)])]), [EffectBandMissing { effect: EQ, band: 6 }]);
-    let bus = |id: &str| Targets::BusEffects { bus_effects: id.into() };
-    assert_eq!(check(&bus("foyer"), vec![wet(REVERB)]), [missing(REVERB)]);
-    let limiter = EffectFade { on: Some(true), ..EffectFade::new(EffectRef::first(Limiter)) };
-    assert_eq!(check(&bus("foyer"), vec![limiter]), []);
-
-    assert_eq!(check(&has, vec![]), [ChangesNoEffect]);
-    assert_eq!(check(&has, vec![EffectFade::new(REVERB)]), [ChangesNoEffect]);
+    let own = |count| sound(chain(&vec![Limiter; count]));
+    let (full, roomy) = (own(MAX_EFFECTS), own(MAX_EFFECTS - 1));
+    let [on_full, on_roomy] = [&full, &roomy].map(|cue| Targets::Cues(vec![cue.id]));
+    let both = Targets::Cues(vec![full.id, roomy.id]);
+    let mut show = Show { cues: vec![full, roomy], ..Show::default() };
+    show.busses[0].effects = chain(&[Eq; MAX_EFFECTS]);
+    let check = |targets: &Targets, effects: &[Effect]| {
+        check_values(&holding(targets.clone(), effects.to_vec().into()), &show)
+    };
+    let no_room = [NoRoomForEffects { max: MAX_EFFECTS }];
+    let state = chain(&[Limiter, Reverb]);
+    assert_eq!(check(&on_roomy, &state), []);
+    assert_eq!(check(&on_full, &state), no_room);
+    assert_eq!(check(&both, &state), no_room);
+    assert_eq!(check(&Targets::BusEffects { bus_effects: "main".into() }, &state), no_room);
+    // Off, or left alone, it adds nothing.
+    let off = [state[0].clone(), Effect { off: true, ..state[1].clone() }];
+    assert_eq!(check(&on_full, &off), []);
+    let mut cue = holding(on_full, state.clone());
+    let CueKind::Effect(effect) = &mut cue.kind else { panic!() };
+    effect.set_included(state[1].id, false);
+    assert_eq!(check_values(&cue, &show), []);
+    let CueKind::Effect(effect) = &mut cue.kind else { panic!() };
+    effect.set_included(state[0].id, false);
+    assert_eq!(check_values(&cue, &show), [ChangesNoEffect]);
     // No target at all is reported as such, not here.
-    for targets in [Targets::Cues(vec![]), Targets::Cues(vec![CueId::new()]), bus("gone")] {
-        assert_eq!(check(&targets, vec![wet(REVERB)]), []);
-    }
+    assert_eq!(check(&Targets::Cues(vec![]), &[]), [ChangesNoEffect]);
 }
 
 /// A preset of `kinds` at `revision`, as a chain takes it.

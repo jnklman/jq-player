@@ -11,7 +11,7 @@ use gpui_kit::{
 use jq_backend::backend::Request;
 use jq_core::error::{AppError, Error};
 use jq_core::{BusState, EffectState, LevelMeter};
-use jq_show::{Effect, EffectId, EffectKind, EffectType, SILENCE_DB};
+use jq_show::{Effect, EffectId, EffectKind, EffectRef, EffectType, SILENCE_DB};
 
 use super::*;
 use crate::meters::shared_meters;
@@ -734,10 +734,14 @@ fn give(rig: &Rig, kinds: &[&[EffectType]], cx: &mut TestAppContext) -> Vec<Effe
     })
 }
 
+fn state(id: EffectId, off: bool, share: f64, differs: bool) -> EffectState {
+    EffectState { id, off, share, differs, values: Vec::new(), added: None, kind: None }
+}
+
 /// The state says this of effect `id` of the first bus.
 fn heard(rig: &Rig, id: EffectId, off: bool, share: f64, cx: &mut TestAppContext) {
     rig.store.update(cx, |store, cx| {
-        let effects = vec![EffectState { id, off, share, differs: true, values: Vec::new() }];
+        let effects = vec![state(id, off, share, true)];
         store.state.busses = vec![BusState { id: "main".into(), effects, ..BusState::default() }];
         cx.notify();
     });
@@ -784,6 +788,46 @@ fn effects_are_switched_under_their_strip(cx: &mut TestAppContext) {
     assert!(!listed(&rig, 0, cx)[1].1, "as it is heard");
     assert_eq!(click(1, cx), [Sent::SavedOff(ids[1], false)]);
     assert_eq!(click(0, cx), [Sent::SavedOff(ids[0], true)]);
+}
+
+/// One that an effect cue has added is listed where it is heard, and switched live only, also on a bus without effects.
+#[gpui_kit::test]
+fn an_added_effect_is_listed_and_switched_live(cx: &mut TestAppContext) {
+    use EffectType::*;
+    let rig = rig(&["main", "side"], false, cx);
+    let ids = give(&rig, &[&[Reverb, Limiter]], cx);
+    let added = |kind, number, off: bool| EffectState {
+        added: Some(EffectRef { kind, number }),
+        kind: Some(EffectKind::new(kind, true)),
+        ..state(EffectId::new(), off, f64::from(u8::from(!off)), true)
+    };
+    let tell = |effects: Vec<EffectState>, cx: &mut TestAppContext| {
+        rig.store.update(cx, |store, cx| {
+            store.state.busses = vec![BusState { id: "main".into(), effects, ..BusState::default() }];
+            cx.notify();
+        });
+        rig.act(cx, |_, _| {});
+    };
+    let on = |kind| (t!("effects.on", effect = effect_name_of(kind)), true);
+    let click = |at: usize, cx: &mut TestAppContext| {
+        rig.act(cx, |window, cx| window.within(("bus-effect", at)).click("effect-switch", cx));
+        rig.sent(cx)
+    };
+    let eq = added(Eq, 1, false);
+    let id = eq.id;
+    tell(vec![state(ids[0], false, 1.0, false), eq, state(ids[1], false, 1.0, false)], cx);
+    assert_eq!(listed(&rig, 0, cx), [on(Reverb), on(Eq), on(Limiter)]);
+    assert_eq!(click(1, cx), [Sent::LiveOff(id, Some(true))], "in edit mode too");
+    assert_eq!(click(2, cx), [Sent::SavedOff(ids[1], true)]);
+
+    give(&rig, &[&[]], cx);
+    tell(Vec::new(), cx);
+    assert!(listed(&rig, 0, cx).is_empty());
+    let delay = added(Delay, 1, false);
+    let id = delay.id;
+    tell(vec![delay], cx);
+    assert_eq!(listed(&rig, 0, cx), [on(Delay)]);
+    assert_eq!(click(0, cx), [Sent::LiveOff(id, Some(true))]);
 }
 
 fn effect_name_of(kind: EffectType) -> String {
@@ -930,8 +974,12 @@ fn the_fold_stays_under_the_pointer(cx: &mut TestAppContext) {
 #[test]
 fn a_row_tells_what_is_heard() {
     let mut effect = Effect::new(EffectKind::new(EffectType::Reverb, true));
-    let state = |off, share, differs| EffectState { id: effect.id, off, share, differs, values: Vec::new() };
-    let look = |effect: &Effect, now: Option<EffectState>| effects::Look::of("Hall", effect, now.as_ref());
+    let state = |off, share, differs| state(effect.id, off, share, differs);
+    let look = |effect: &Effect, now: Option<EffectState>| {
+        let name = EffectRef::first(EffectType::Reverb);
+        let listed = effects::Listed { id: effect.id, name, saved_off: Some(effect.off), now };
+        effects::Look::of("Hall", &listed)
+    };
     let rests = look(&effect, None);
     assert_eq!((rests.on, rests.share, rests.differs), (true, None, false));
     assert_eq!(rests.tip, format!("Hall: {}", t!("effects.is_on")));
@@ -941,6 +989,10 @@ fn a_row_tells_what_is_heard() {
     let blending = look(&effect, Some(state(false, 0.4, true)));
     assert_eq!((blending.on, blending.share), (true, Some(40)));
     assert!(blending.tip.contains(&t!("mixer.effect_moved")));
+    let name = EffectRef::first(EffectType::Reverb);
+    let now = Some(EffectState { added: Some(name), ..state(false, 1.0, true) });
+    let added = effects::Look::of("Hall", &effects::Listed { id: effect.id, name, saved_off: None, now });
+    assert!(added.on && added.tip.contains(&t!("mixer.effect_added")), "{}", added.tip);
     let saved = state(true, 0.0, false);
     effect.off = true;
     assert!(!look(&effect, Some(saved)).differs && !look(&effect, None).on);

@@ -46,7 +46,7 @@ fn follow(store: &Store, of: &ChainOwner, preset: &ChainRef) -> Option<EditOp> {
     match of {
         ChainOwner::Cue(id) => {
             let mut cue: Cue = show.cue(*id)?.clone();
-            let chain = cue.kind.effects_mut()?;
+            let chain = cue.kind.own_chain_mut()?;
             *chain = attached(chain)?;
             Some(EditOp::UpdateCue { cue: Box::new(cue) })
         }

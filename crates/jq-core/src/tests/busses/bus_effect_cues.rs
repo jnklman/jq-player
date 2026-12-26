@@ -1,6 +1,6 @@
 //! Effect cues on the effects of a bus itself: what they move lies over the saved chain, as the live level does.
 
-use super::effect_cues::{GAIN, about, db, effect_cue, first, shelf};
+use super::effect_cues::{GAIN, about, db, effect_cue, off, shelf};
 use super::fades::{fading, idle, left, no_trouble, paused, start, with_cue};
 use super::live::{control, reset};
 use super::*;
@@ -10,11 +10,12 @@ fn foyer() -> Targets {
 }
 
 fn to(number: &str, db: f64, secs: f64) -> Cue {
-    effect_cue(number, foyer(), vec![first(EffectType::Eq, None, &[(GAIN, db)])], secs)
+    effect_cue(number, foyer(), vec![shelf(db)], secs)
 }
 
-fn switch(number: &str, on: bool, secs: f64) -> Cue {
-    effect_cue(number, foyer(), vec![first(EffectType::Eq, Some(on), &[])], secs)
+/// Switches its shelf off.
+fn out(number: &str, secs: f64) -> Cue {
+    effect_cue(number, foyer(), vec![off(shelf(0.0))], secs)
 }
 
 /// Cue 1 on the main bus and the foyer, which goes through a shelf of `gain_db`.
@@ -73,11 +74,12 @@ fn a_cue_fades_a_value_of_a_bus_and_saves_nothing() {
 }
 
 #[test]
-fn a_bus_that_has_none_of_it_takes_no_time() {
-    for show_edit in
-        [|show: &mut Show| show.busses[1].effects.clear(), |show: &mut Show| show.busses.truncate(1)]
-    {
-        let next = with_follow(to("2", -10.0, 1.0), FollowWhen::End);
+fn a_bus_with_nothing_to_do_or_that_is_gone_takes_no_time() {
+    for (show_edit, cue) in [
+        ((|show| show.busses[1].effects.clear()) as fn(&mut Show), out("2", 1.0)),
+        (|show| show.busses.truncate(1), to("2", -10.0, 1.0)),
+    ] {
+        let next = with_follow(cue, FollowWhen::End);
         let mut rig = playing(0.0, vec![next, sound("3", "len60000.wav")]);
         edit_show(&mut rig, show_edit);
         start(&mut rig, "2");
@@ -163,7 +165,8 @@ fn whatever_touches_a_value_last_has_it() {
             }
             touch(&mut rig);
             rig.run(100);
-            assert_eq!(fading(&rig), [], "touch {i}");
+            // (The cue still has the switch when only a value is edited.)
+            assert_eq!(fading(&rig).len(), usize::from(i == 3), "touch {i}");
             with_cue(&mut rig, "2", Action::StopCue);
             start(&mut rig, "1");
             about(db(&mut rig, 100), gain);
@@ -177,7 +180,7 @@ fn whatever_touches_a_value_last_has_it() {
 /// On and off live, by a cue and from the mixer: the last one counts, and a value moves on meanwhile.
 #[test]
 fn a_live_switch_and_a_cue_go_together() {
-    let mut rig = playing(-12.0, vec![switch("2", false, 0.5), to("3", -6.0, 0.5)]);
+    let mut rig = playing(-12.0, vec![out("2", 0.5), to("3", -6.0, 0.5)]);
     let id = state(&rig).id;
     let switch = |rig: &mut Rig, off| {
         control(rig, Control::BusEffectOff { bus: "foyer".into(), effect: id, off });

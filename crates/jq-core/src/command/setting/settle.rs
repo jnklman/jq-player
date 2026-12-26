@@ -43,7 +43,7 @@ pub struct Change {
 
 /// Which of the cues a line names a property is for. Where a sound plays and what a volume cue fades are different
 /// things under one name ([`Field::Bus`]): with a sound or playlist cue among them it is for these only. So are the
-/// effects cues go through and those that an effect cue fades.
+/// effects cues go through and those that an effect cue holds.
 #[derive(Clone, Copy)]
 pub(in crate::command) struct Takers {
     /// A cue that goes to busses is among them.
@@ -65,7 +65,7 @@ impl Takers {
     pub(in crate::command) fn has(self, field: Field, cue: &Cue) -> bool {
         match field {
             Field::Bus => !self.sounds || cue.kind.busses().is_some(),
-            Field::Effect(..) => !self.chains || cue.is_sounding(),
+            Field::Effect(..) | Field::Effects => !self.chains || cue.is_sounding(),
             _ => true,
         }
     }

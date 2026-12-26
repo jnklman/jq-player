@@ -1,7 +1,9 @@
 //! The wording of every [`Notice`] and the key by which a newer notice replaces a shown one.
 
 use jq_core::{DeviceRole, FadingIgnores, Notice};
+use jq_show::EffectRef;
 
+use crate::control::effect_name;
 use crate::cue::cue_name;
 use crate::errors::{channel_user, detail_text, error_text};
 use crate::format::{channel_list, device_name, joined, number};
@@ -16,6 +18,10 @@ fn device_role_name(device: DeviceRole) -> String {
     }
 }
 
+fn effects_text(effects: &[EffectRef]) -> String {
+    effects.iter().map(|&effect| effect_name(effect)).collect::<Vec<_>>().join(", ")
+}
+
 /// The text of a notice, in the current language.
 pub fn notice_text(notice: &Notice) -> String {
     use Notice as N;
@@ -24,6 +30,12 @@ pub fn notice_text(notice: &Notice) -> String {
         N::Underrun { file, ms } => t!("notice.underrun", file = file, ms = ms),
         N::TooManyStretchers { cue } => t!("notice.too_many_stretchers", cue = cue_name(cue)),
         N::TooManyReverbs { cue } => t!("notice.too_many_reverbs", cue = cue_name(cue)),
+        N::EffectsNotAdded { cue, effects } => {
+            t!("notice.effects_not_added", cue = cue_name(cue), effects = effects_text(effects))
+        }
+        N::BusEffectsNotAdded { bus, effects } => {
+            t!("notice.bus_effects_not_added", bus = bus, effects = effects_text(effects))
+        }
         N::TooManyVoices => t!("notice.too_many_voices"),
         N::AlreadyRunning { cue } => t!("notice.already_running", cue = cue_name(cue)),
         N::Disarmed { cue } => t!("notice.disarmed", cue = cue_name(cue)),
@@ -292,6 +304,17 @@ mod tests {
         assert!(silent(0, "Lectern", InputProblem::Muted).contains(&t!("input.muted")));
         let none = silent(0, "", InputProblem::NotInShow);
         assert_eq!(none, t!("notice.live_no_input", cue = cue_name(&cue())));
+    }
+
+    #[test]
+    fn effects_without_room_are_named() {
+        let reverb = |number| EffectRef { kind: jq_show::EffectType::Reverb, number };
+        let effects = vec![reverb(1), reverb(2)];
+        let named = format!("{0}, {0} 2", t!("fx.reverb"));
+        let text = notice_text(&Notice::EffectsNotAdded { cue: cue(), effects: effects.clone() });
+        assert!(text.contains(&named) && text.contains("12"), "{text}");
+        let text = notice_text(&Notice::BusEffectsNotAdded { bus: "Foyer".into(), effects });
+        assert!(text.contains(&named) && text.contains("Foyer"), "{text}");
     }
 
     #[test]

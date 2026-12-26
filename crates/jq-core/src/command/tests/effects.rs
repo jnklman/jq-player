@@ -1,6 +1,6 @@
 //! Commands about effects: of cues, of busses, and what effect cues do to them.
 
-use jq_show::{ChainRef, Effect, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS, ValueFade};
+use jq_show::{ChainRef, Effect, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS};
 
 use super::*;
 use crate::osc;
@@ -234,25 +234,52 @@ fn effects_that_play_are_moved_as_over_osc() {
     assert!(play.check(&show, "cue sound live limiter off").is_err(), "it has none");
 }
 
-/// An effect cue has the parts it moves; what it is set to leave alone is `none`.
+/// An effect cue holds a state, whose effects are set as those of a cue; what it leaves alone is `none`.
 #[test]
-fn effect_cues_take_effects_to_values() {
+fn effect_cues_hold_a_state() {
+    use EffectType::{Delay, Eq, Limiter, Reverb};
     let mut show = all_types();
     done(&mut show, "cue sound + list set effects reverb + eq").unwrap();
+    done(&mut show, "cue sound set reverb decay 5").unwrap();
+    // Its first targets fill it, later ones leave it as it is.
     done(&mut show, "cue fx set targets cue sound and duration 3 and curve s-curve").unwrap();
-    done(&mut show, "cue fx set reverb on and reverb wet 40 and eq band 2 gain -6").unwrap();
-    let fades = |show: &Show| match &numbered(show, "fx").kind {
-        CueKind::Effect(effect) => (effect.duration, effect.fades.clone()),
+    done(&mut show, "cue fx set reverb wet 40 and eq band 2 gain -6 and eq band 1 shape low-cut").unwrap();
+    let held = |show: &Show| match &numbered(show, "fx").kind {
+        CueKind::Effect(effect) => effect.clone(),
         other => panic!("{other:?}"),
     };
-    let (duration, are) = fades(&show);
-    assert_eq!((duration, are.len()), (3.0, 2));
-    assert_eq!((are[0].effect, are[0].on), (EffectRef::first(EffectType::Reverb), Some(true)));
-    assert_eq!(are[0].values, [ValueFade { value: EffectValue::Wet, to: 0.4 }]);
-    done(&mut show, "cue fx set reverb none and reverb wet none").unwrap();
-    assert_eq!(fades(&show).1.len(), 1, "what does nothing is no entry");
-    let whole = Field::Effect(EffectRef::first(EffectType::Reverb), EffectPart::Whole);
-    assert_eq!(now(whole, numbered(&show, "fx"), &show), Some(Given::Word("none")));
+    let cue = held(&show);
+    assert_eq!((cue.duration, kinds(&cue.chain)), (3.0, vec![Reverb, Eq]));
+    let value = |show: &Show, at: usize, value| held(show).chain[at].kind.value(value).unwrap();
+    assert_eq!((value(&show, 0, EffectValue::Wet), value(&show, 0, EffectValue::Decay)), (0.4, 5.0));
+    assert_eq!(value(&show, 1, EffectValue::BandGain { band: 2 }), -6.0);
+    done(&mut show, "cue fx set targets cue list").unwrap();
+    assert_eq!(held(&show).chain, cue.chain);
+
+    done(&mut show, "cue fx set reverb none").unwrap();
+    let names = |show: &Show| held(show).included().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+    assert_eq!(names(&show), [EffectRef::first(Eq)]);
+    let part = |part| Field::Effect(EffectRef::first(Reverb), part);
+    for of in [EffectPart::Whole, EffectPart::Value(EffectValue::Wet)] {
+        assert_eq!(now(part(of), numbered(&show, "fx"), &show), Some(Given::Word("none")));
+    }
+    // Set to what it was, it is included all the same.
+    let plan = done(&mut show, "cue fx set reverb wet 40").unwrap();
+    assert_eq!(plan.changes[0].from, Some(Given::Word("none")));
+    assert_eq!(names(&show).len(), 2);
+    done(&mut show, "cue fx set eq off").unwrap();
+    assert!(held(&show).chain[1].off && names(&show).len() == 2);
+
+    // What it lacks comes in, as its target has it or as a new one; or by the list.
+    done(&mut show, "cue fx remove effects reverb").unwrap();
+    done(&mut show, "cue fx set targets cue sound and reverb on and limiter ceiling -3").unwrap();
+    assert_eq!(kinds(&held(&show).chain), [Eq, Reverb, Limiter]);
+    assert_eq!(value(&show, 1, EffectValue::Decay), 5.0);
+    done(&mut show, "cue fx add effects delay").unwrap();
+    assert_eq!(kinds(&held(&show).chain), [Eq, Reverb, Limiter, Delay]);
+    let wrong = |line: &str| with_chains().check(&show, line).unwrap_err();
+    assert!(matches!(wrong("cue fx set reverb 3 on"), Problem::NoneHas { .. }));
+    assert!(matches!(wrong("cue fx set reverb wet none"), Problem::Value { .. }));
     // With a cue that sounds among them the effects are what that goes through.
     let plan = done(&mut show, "cue sound + fx set reverb off").unwrap();
     assert_eq!(plan.changes[0].skipped, [numbered(&show, "fx").id]);

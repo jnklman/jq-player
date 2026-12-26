@@ -1,6 +1,6 @@
 //! What is done with a whole chain: "+ Effect" with the kinds, the ready-made chains and those of the cue libraries,
 //! storing one there, copying and pasting it between
-//! cues and busses, and one chain for several cues whose chains are not alike.
+//! cues and busses, one chain for several cues whose chains are not alike, and that of a target for an effect cue.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, Role, SharedString, TestSupportExt, WeakEntity, div};
@@ -80,7 +80,40 @@ impl ChainView {
             let name = SharedString::from(why.clone());
             hint(why).id("effects-full").role(Role::Label).aria_label(name).test_support()
         });
-        div().flex().flex_wrap().items_center().gap(space(2.0)).child(button).children(why).into_any_element()
+        let row = div().flex().flex_wrap().items_center().gap(space(2.0)).child(button);
+        row.children(self.take_button(cx)).children(why).into_any_element()
+    }
+
+    /// "Copy from target" of an effect cue; of several targets a menu asks which one.
+    fn take_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let sources = self.state()?.sources.clone();
+        let this = cx.entity().downgrade();
+        let take = |this: &mut ChainView, chain: &Chain, cx: &mut Context<ChainView>| {
+            if let Some(state) = this.state().filter(|_| !this.locked()) {
+                (state.take.clone())(chain.clone(), cx);
+                cx.notify();
+            }
+        };
+        let button = outline("effect-take", !self.locked() && !sources.is_empty())
+            .small_with(Icon::Copy, 14.0, t!("effect_state.take"))
+            .with_tip(Tip::new(t!("effect_state.take_tip")));
+        if let [(_, chain)] = &sources[..] {
+            let chain = chain.clone();
+            let click = cx.listener(move |this, _, window, cx| {
+                commit_typing(window, cx);
+                take(this, &chain, cx);
+            });
+            return Some(button.on_click(click).into_any_element());
+        }
+        let menu = button.menu(Anchor::TopLeft, move |menu, _, _| {
+            let menu = menu.accessibility_label(t!("effect_state.take")).heading(t!("effects.unify_from"));
+            sources.iter().fold(menu, |menu, (name, chain)| {
+                let (told, chain) = (chain_text(chain), chain.clone());
+                let act = move |this: &mut ChainView, cx: &mut Context<ChainView>| take(this, &chain, cx);
+                menu.item(entry(name.clone(), &this, act).hint(told))
+            })
+        });
+        Some(menu.into_any_element())
     }
 
     /// Copying, pasting, storing and removing the whole chain.

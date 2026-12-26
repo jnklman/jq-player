@@ -37,7 +37,7 @@ use gpui_kit::{
     Subscription, TestSupportExt, Window, div, point, px, rgb,
 };
 use jq_backend::session::EditOp;
-use jq_core::{Control, MeterOf};
+use jq_core::{BusState, Control, MeterOf};
 use jq_show::Bus;
 
 use super::PanelId;
@@ -53,7 +53,7 @@ use crate::widgets::{
     FaderEvent, HoverBar, HoverBarExt, LevelStrip, RUN_GAP, StripLevel, StripLook, Tip, TipExt, filled,
     fold_row, icon, in_step_run, measured_size, new_step_run, outline, outline_icon, scroll_scope,
 };
-use effects::EffectList;
+use effects::{EffectList, listed};
 
 /// The width of a strip whose parts are stacked, and of one that has them beside the fader.
 const STACKED: f32 = 118.0;
@@ -266,7 +266,8 @@ impl Mixer {
         });
         let busses = store.show.as_ref().map(|show| show.view.show.busses.as_slice()).unwrap_or_default();
         self.strips.retain(|id, _| busses.iter().any(|bus| bus.id == *id));
-        self.lists.retain(|id, _| busses.iter().any(|bus| bus.id == *id && !bus.effects.is_empty()));
+        let has_effects = |bus: &Bus| !listed(bus, state_of(store, &bus.id)).is_empty();
+        self.lists.retain(|id, _| busses.iter().any(|bus| bus.id == *id && has_effects(bus)));
     }
 
     /// Ends a drag whose end will not be seen (see the module documentation).
@@ -446,12 +447,7 @@ impl Mixer {
     /// Opens the bus in the inspector, or closes it there; it tells how many of its effects are on, green.
     fn effects_button(&self, bus: &Bus, cx: &gpui_kit::App) -> impl IntoElement + use<> {
         let store = self.store.read(cx);
-        let state = store.state.busses.iter().find(|state| state.id == bus.id);
-        let off = |effect: &jq_show::Effect| {
-            let now = state.and_then(|state| state.effects.iter().find(|now| now.id == effect.id));
-            now.map_or(effect.off, |now| now.off)
-        };
-        let on = bus.effects.iter().filter(|effect| !off(effect)).count();
+        let on = listed(bus, state_of(store, &bus.id)).iter().filter(|effect| effect.is_on()).count();
         let open = store.bus.as_deref() == Some(&bus.id);
         let count = (on > 0).then(|| div().text_color(rgb(color::GO)).child(on.to_string()));
         let (store, id) = (self.store.clone(), bus.id.clone());
@@ -541,8 +537,9 @@ impl Mixer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let state = self.store.read(cx).state.busses.iter().find(|state| state.id == bus.id);
+        let state = state_of(self.store.read(cx), &bus.id);
         let muted = state.is_some_and(|state| state.muted);
+        let has_effects = !listed(bus, state).is_empty();
         let mute = self.mute_button(bus, muted);
         let effects = self.effects_button(bus, cx);
         let buttons = div().flex_none().flex().w_full().gap(space(1.0)).child(effects).child(mute);
@@ -556,7 +553,6 @@ impl Mixer {
             .font_weight(FontWeight::SEMIBOLD)
             .child(bus.name.clone())
             .with_tip(Tip::new(bus.name.clone()));
-        let has_effects = !bus.effects.is_empty();
         let fold = has_effects.then(|| self.fold(bus, left, plan.open, window, cx));
         let list = (has_effects && plan.open).then(|| {
             let (store, id) = (self.store.clone(), bus.id.clone());
@@ -682,6 +678,10 @@ fn stated(store: &Store, bus: &Bus) -> f64 {
     store.state.busses.iter().find(|state| state.id == bus.id).map_or(bus.level_db, |state| state.level_db)
 }
 
+fn state_of<'a>(store: &'a Store, bus: &str) -> Option<&'a BusState> {
+    store.state.busses.iter().find(|state| state.id == bus)
+}
+
 /// Moves `bus` to `level`, at once and live only.
 fn live(bus: &str, level: f64) -> Control {
     Control::BusLevel { bus: bus.to_owned(), db: level, fade: 0.0, relative: false }
@@ -695,11 +695,15 @@ impl Render for Mixer {
             return frame.child(empty_note("mixer-none", t!("mixer.none")).test_support());
         };
         let size = self.size.unwrap_or_default();
-        let most = busses.iter().map(|bus| bus.effects.len()).max().unwrap_or(0);
+        // Also those that are only heard.
+        let store = self.store.read(cx);
+        let counts = busses.iter().map(|bus| listed(bus, state_of(store, &bus.id)).len());
+        let counts: Vec<usize> = counts.collect();
+        let most = counts.iter().copied().max().unwrap_or(0);
         let plan = Plan::of(f32::from(size.height), most, self.store.read(cx).layout.bus_effects);
         let mut edges = vec![0.0];
-        for bus in &busses {
-            edges.push(edges[edges.len() - 1] + plan.width(!bus.effects.is_empty()));
+        for count in counts {
+            edges.push(edges[edges.len() - 1] + plan.width(count > 0));
         }
         self.keep_in_place(&busses, &edges, f32::from(size.width));
         let Slack { lead, width } = self.slack;

@@ -14,27 +14,27 @@ pub(super) fn shelf(gain_db: f64) -> Effect {
     Effect::new(EffectKind::Eq(Equalizer { bands: vec![band], ..Equalizer::default() }))
 }
 
-pub(super) fn first(kind: EffectType, on: Option<bool>, values: &[(EffectValue, f64)]) -> EffectFade {
-    let values = values.iter().map(|&(value, to)| ValueFade { value, to }).collect();
-    EffectFade { on, values, ..EffectFade::new(EffectRef::first(kind)) }
-}
-
-pub(super) fn effect_cue(number: &str, targets: Targets, fades: Vec<EffectFade>, duration: f64) -> Cue {
-    let curve = FadeCurve::LINEAR;
+/// A cue that holds `state`.
+pub(super) fn effect_cue(number: &str, targets: Targets, state: Vec<Effect>, duration: f64) -> Cue {
+    let (chain, curve) = (state.into(), FadeCurve::LINEAR);
     Cue {
         number: number.into(),
-        ..Cue::new(CueKind::Effect(EffectCue { fades, duration, curve, ..EffectCue::new(targets) }))
+        ..Cue::new(CueKind::Effect(EffectCue { chain, duration, curve, ..EffectCue::new(targets) }))
     }
 }
 
-/// Takes the shelf of all cues to `db`.
-pub(super) fn to(number: &str, db: f64, secs: f64) -> Cue {
-    effect_cue(number, all(), vec![first(EffectType::Eq, None, &[(GAIN, db)])], secs)
+pub(super) fn off(effect: Effect) -> Effect {
+    Effect { off: true, ..effect }
 }
 
-/// Switches the shelf of all cues.
-pub(super) fn switch(number: &str, on: bool, secs: f64) -> Cue {
-    effect_cue(number, all(), vec![first(EffectType::Eq, Some(on), &[])], secs)
+/// Takes the shelf of all cues to `db`, on.
+pub(super) fn to(number: &str, db: f64, secs: f64) -> Cue {
+    effect_cue(number, all(), vec![shelf(db)], secs)
+}
+
+/// Switches the shelf of all cues off.
+pub(super) fn out(number: &str, secs: f64) -> Cue {
+    effect_cue(number, all(), vec![off(shelf(0.0))], secs)
 }
 
 /// [`with`], cue 1 going through `effects`.
@@ -140,24 +140,17 @@ fn what_follows_comes_at_the_end_or_at_once_if_there_is_nothing_to_move() {
     assert_eq!(rig.active(), ["1"]);
     rig.run(100);
     assert_eq!(rig.active().len(), 2);
-    // Cues without the effect, and with one of another kind; and a value it does not have.
-    let band = effect_cue(
-        "4",
-        all(),
-        vec![first(EffectType::Eq, None, &[(EffectValue::BandGain { band: 2 }, 3.0)])],
-        1.0,
-    );
-    let band = with_follow(band, FollowWhen::End);
-    for (effects, number) in [
-        (vec![], "2"),
-        (vec![Effect::new(EffectKind::new(EffectType::Limiter, false))], "2"),
-        (vec![shelf(-3.0)], "4"),
-    ] {
-        let mut rig = through(
-            effects,
-            vec![next(), sound("3", "len60000.wav"), band.clone(), sound("5", "len60000.wav")],
-        );
-        start(&mut rig, number);
+    // Off, there is nothing to add; and what is left alone is no change.
+    let without = with_follow(out("2", 1.0), FollowWhen::End);
+    let mut alone = next();
+    let CueKind::Effect(effect) = &mut alone.kind else { panic!() };
+    let id = effect.chain[0].id;
+    effect.set_included(id, false);
+    let limiter = || Effect::new(EffectKind::new(EffectType::Limiter, false));
+    for (effects, cue) in [(vec![], without.clone()), (vec![limiter()], without), (vec![shelf(-3.0)], alone)]
+    {
+        let mut rig = through(effects, vec![cue, sound("3", "len60000.wav")]);
+        start(&mut rig, "2");
         rig.run(20);
         assert_eq!((fading(&rig), rig.active().len()), (vec![], 2), "the chain goes on");
         assert!(active_state(&rig, "1").unwrap().effects.is_empty());
@@ -167,7 +160,7 @@ fn what_follows_comes_at_the_end_or_at_once_if_there_is_nothing_to_move() {
 
 #[test]
 fn an_effect_is_blended_in_and_out() {
-    let mut rig = through(vec![shelf(-12.0)], vec![switch("2", false, 1.0), switch("3", true, 1.0)]);
+    let mut rig = through(vec![shelf(-12.0)], vec![out("2", 1.0), to("3", -12.0, 1.0)]);
     about(db(&mut rig, 50), -12.0);
     let wet = db_to_gain(-12.0);
     let blend = |share: f32| 20.0 * f64::from(1.0 - share * (1.0 - wet)).log10();
@@ -241,8 +234,7 @@ fn a_stopped_cue_leaves_the_value_where_it_is() {
 /// A fade of the presence stopped on the way rests there, and an edit of something else does not end that.
 #[test]
 fn an_effect_blended_in_part_stays_so() {
-    let mut rig =
-        through(vec![shelf(-12.0)], vec![switch("2", false, 1.0), to("3", 0.0, 0.1), switch("4", true, 0.1)]);
+    let mut rig = through(vec![shelf(-12.0)], vec![out("2", 1.0), to("3", -6.0, 0.1)]);
     start(&mut rig, "2");
     rig.run(500);
     with_cue(&mut rig, "2", Action::StopCue);
@@ -252,35 +244,48 @@ fn an_effect_blended_in_part_stays_so() {
     let share = active_state(&rig, "1").unwrap().effects[0].share;
     assert!((share - 0.5).abs() < 0.03, "{share}");
     start(&mut rig, "3");
-    about(db(&mut rig, 200), 0.0);
-    start(&mut rig, "4");
-    rig.run(200);
+    about(db(&mut rig, 200), -6.0);
     let state = active_state(&rig, "1").unwrap().effects.remove(0);
     assert_eq!((state.off, state.share, state.values.len()), (false, 1.0, 1));
 }
 
+/// A shelf of another frequency, which makes no difference to the constant files.
+fn lower(gain_db: f64) -> Effect {
+    let mut effect = shelf(gain_db);
+    effect.kind.set_value(FREQ, 100.0);
+    effect
+}
+
+const FREQ: EffectValue = EffectValue::BandFreq { band: 1 };
+
 #[test]
-fn a_newer_cue_takes_a_value_over_and_leaves_the_others() {
-    let freq = EffectValue::BandFreq { band: 1 };
-    let two = effect_cue("2", all(), vec![first(EffectType::Eq, None, &[(GAIN, -10.0), (freq, 100.0)])], 1.0);
-    let mut rig = through(vec![shelf(0.0)], vec![two, to("3", 0.0, 0.2), to("4", -6.0, 0.5)]);
+fn a_newer_cue_takes_an_effect_over_and_leaves_the_others() {
+    let echo = |wet: f64| Effect::new(EffectKind::Delay(Delay { time: 4.0, wet, ..Delay::default() }));
+    let two = effect_cue("2", all(), vec![shelf(-10.0), echo(1.0)], 1.0);
+    let mut rig = through(vec![shelf(0.0), echo(0.0)], vec![two, to("3", 0.0, 0.2), to("4", -6.0, 0.5)]);
     start(&mut rig, "2");
     rig.run(500);
     start(&mut rig, "3");
     rig.run(10);
-    assert_eq!(fading(&rig).len(), 2, "cue 2 still has the frequency");
+    assert_eq!(fading(&rig).len(), 2, "cue 2 still has the delay");
     about(db(&mut rig, 240), 0.0);
-    let values = |rig: &Rig| active_state(rig, "1").unwrap().effects.remove(0).values;
-    let [value] = values(&rig)[..] else { panic!("{:?}", values(&rig)) };
-    assert!(value.value == freq && value.now < 150.0 && value.now > 100.0, "{value:?}");
+    let wet = |rig: &Rig| {
+        let state = active_state(rig, "1").unwrap();
+        let delay = state.effects.last().unwrap();
+        assert_eq!(delay.values[0].value, EffectValue::Wet);
+        delay.values[0].now
+    };
+    about(wet(&rig), 0.75);
     // A pause of the older holds only what it has left.
     with_cue(&mut rig, "2", Action::PauseCue);
     start(&mut rig, "4");
     about(db(&mut rig, 250), -3.0);
     rig.run(300);
+    let stood = wet(&rig);
     with_cue(&mut rig, "2", Action::ResumeCue);
     rig.run(300);
-    assert_eq!((fading(&rig), values(&rig).len()), (vec![], 2));
+    assert!(stood < 0.8 && wet(&rig) == 1.0);
+    assert_eq!(fading(&rig), []);
 
     // One that has nothing left is over.
     let mut rig = through(vec![shelf(0.0)], vec![to("2", -10.0, 1.0), to("3", 0.0, 0.5)]);
@@ -335,7 +340,7 @@ fn a_playlist_keeps_the_values_for_its_next_item() {
     about(db(&mut rig, 50), stands);
     // Off, or in part.
     for (stop, share) in [(false, 0.0), (true, 0.5)] {
-        let mut rig = list(vec![switch("2", false, 0.2)]);
+        let mut rig = list(vec![out("2", 0.2)]);
         start(&mut rig, "2");
         rig.run(100);
         if stop {
@@ -350,9 +355,7 @@ fn a_playlist_keeps_the_values_for_its_next_item() {
 
 #[test]
 fn an_edit_of_a_value_ends_only_its_own_move() {
-    let both = first(EffectType::Eq, Some(false), &[(GAIN, -10.0)]);
-    let cue = effect_cue("2", all(), vec![both], 1.0);
-    let mut rig = through(vec![shelf(0.0)], vec![cue]);
+    let mut rig = through(vec![shelf(0.0)], vec![effect_cue("2", all(), vec![lower(-10.0)], 1.0)]);
     let edit = |rig: &mut Rig, change: fn(&mut Effect)| {
         let mut effects = rig.runner.show().cues[0].kind.effects().unwrap().to_vec();
         change(&mut effects[0]);
@@ -361,13 +364,14 @@ fn an_edit_of_a_value_ends_only_its_own_move() {
     start(&mut rig, "2");
     rig.run(300);
     edit(&mut rig, |effect| assert!(effect.kind.set_value(GAIN, -12.0)));
-    rig.run(20);
+    about(db(&mut rig, 50), -12.0);
     let state = active_state(&rig, "1").unwrap().effects.remove(0);
-    assert!(state.values.is_empty() && state.off && state.share > 0.5, "{state:?}");
+    assert_eq!(state.values.iter().map(|value| value.value).collect::<Vec<_>>(), [FREQ]);
     assert_eq!(fading(&rig).len(), 1);
     // The rest too: the cue has nothing left.
     edit(&mut rig, |effect| effect.off = true);
     edit(&mut rig, |effect| effect.off = false);
+    edit(&mut rig, |effect| assert!(effect.kind.set_value(FREQ, 150.0)));
     rig.run(10);
     assert_eq!(fading(&rig), []);
     about(db(&mut rig, 100), -12.0);
@@ -398,12 +402,13 @@ fn a_move_survives_edits_of_the_chain_and_of_its_cue() {
     about(db(&mut rig, 100), -5.0);
     edit_show(&mut rig, |show| {
         let CueKind::Effect(effect) = &mut show.cues[1].kind else { panic!() };
-        (effect.duration, effect.fades[0].values[0].to) = (5.0, 10.0);
+        effect.duration = 5.0;
+        assert!(effect.chain[0].kind.set_value(GAIN, 10.0));
     });
     about(db(&mut rig, 200), -7.0);
     about(db(&mut rig, 400), -10.0);
     // Deleted on the way, it ends as a volume cue does.
-    let mut rig = through(vec![shelf(0.0)], vec![to("2", -10.0, 1.0), switch("3", false, 0.1)]);
+    let mut rig = through(vec![shelf(0.0)], vec![to("2", -10.0, 1.0), out("3", 0.1)]);
     start(&mut rig, "2");
     rig.run(200);
     edit_show(&mut rig, |show| drop(show.cues.remove(1)));
@@ -421,22 +426,24 @@ fn a_reset_cue_brings_the_effects_back() {
         reset.duration = secs;
         Cue { number: "3".into(), ..cue }
     };
-    let both = first(EffectType::Eq, Some(false), &[(GAIN, -10.0)]);
-    let mut rig = through(vec![shelf(-4.0)], vec![effect_cue("2", all(), vec![both], 0.1), reset(0.5)]);
-    start(&mut rig, "2");
-    about(db(&mut rig, 200), 0.0);
-    start(&mut rig, "3");
-    rig.run(100);
-    assert_eq!(fading(&rig), left("3", 0.4));
-    rig.run(450);
-    about(db(&mut rig, 50), -4.0);
-    assert!(active_state(&rig, "1").unwrap().effects.is_empty());
-    stands_still(&mut rig);
-    // Also while they still move.
-    start(&mut rig, "2");
-    rig.run(50);
-    start(&mut rig, "3");
-    about(db(&mut rig, 550), -4.0);
+    let mut rig =
+        through(vec![shelf(-4.0)], vec![out("2", 0.1), reset(0.5), to("4", -10.0, 0.1), to("5", 3.0, 0.1)]);
+    for (number, gone) in [("2", 0.0), ("4", -10.0), ("5", 3.0)] {
+        start(&mut rig, number);
+        about(db(&mut rig, 200), gone);
+        start(&mut rig, "3");
+        rig.run(100);
+        assert_eq!(fading(&rig), left("3", 0.4));
+        rig.run(450);
+        about(db(&mut rig, 50), -4.0);
+        assert!(active_state(&rig, "1").unwrap().effects.is_empty());
+        stands_still(&mut rig);
+        // Also while they still move.
+        start(&mut rig, number);
+        rig.run(50);
+        start(&mut rig, "3");
+        about(db(&mut rig, 550), -4.0);
+    }
     no_trouble(&mut rig);
 }
 
@@ -469,7 +476,8 @@ fn a_paused_cue_has_its_values_at_once_and_what_it_was_moved_to_stands() {
 #[test]
 fn what_rings_on_is_moved_as_well() {
     let echoes = Delay { time: 0.1, feedback: 0.9, wet: 1.0, ..Delay::default() };
-    let next = effect_cue("3", all(), vec![first(EffectType::Delay, None, &[(EffectValue::Wet, 0.0)])], 0.5);
+    let silent = Effect::new(EffectKind::Delay(Delay { wet: 0.0, ..echoes }));
+    let next = effect_cue("3", all(), vec![silent], 0.5);
     let mut short = sound("2", "len200.wav");
     *short.kind.effects_mut().unwrap() = vec![Effect::new(EffectKind::Delay(echoes))].into();
     let mut rig = idle(vec![short, next]);
@@ -494,8 +502,7 @@ fn a_reverb_switched_on_needs_room() {
     let rig = |cost: f64| {
         let reverb = |off: bool| Effect { off, ..Effect::new(EffectKind::new(EffectType::Reverb, false)) };
         let on = |number: &str, target: &Cue, on: bool, secs: f64| {
-            let fades = vec![first(EffectType::Reverb, Some(on), &[])];
-            effect_cue(number, Targets::Cues(vec![target.id]), fades, secs)
+            effect_cue(number, Targets::Cues(vec![target.id]), vec![reverb(!on)], secs)
         };
         let cues: Vec<Cue> = ["1", "2"]
             .map(|number| {
@@ -575,10 +582,7 @@ fn a_full_queue_loses_no_move_pause_or_stop() {
 /// Cues are told apart: only the targets are moved, a bus's cues by where they play.
 #[test]
 fn only_the_targets_are_moved() {
-    let on_bus = |bus: &str| {
-        let fades = vec![first(EffectType::Eq, None, &[(GAIN, -10.0)])];
-        effect_cue("2", Targets::Bus { bus: bus.into() }, fades, 0.1)
-    };
+    let on_bus = |bus: &str| effect_cue("2", Targets::Bus { bus: bus.into() }, vec![shelf(-10.0)], 0.1);
     for (bus, moved) in [("foyer", true), ("side", false)] {
         let mut rig = through(vec![shelf(0.0)], vec![on_bus(bus)]);
         edit_show(&mut rig, |show| show.busses.push(Bus::new("side", "Side")));

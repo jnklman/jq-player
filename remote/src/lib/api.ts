@@ -210,7 +210,7 @@ export interface EffectRef {
   number?: number;
 }
 
-/** Fades values of effects of its targets, or switches them, over `duration`. */
+/** Fades effects of its targets to the state it holds, over `duration`. */
 export interface EffectFields {
   type: 'effect';
   targets: Targets;

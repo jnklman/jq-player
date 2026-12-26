@@ -15,6 +15,7 @@ const SECRET: &str = "secret";
 /// One cue of every type, every field filled in, and every MIDI message.
 fn cues() -> Vec<jq_show::Cue> {
     let id = "00000000-0000-0000-0000-000000000001";
+    let alone = "00000000-0000-0000-0000-000000000002";
     let kinds = json!([
         { "type": "sound", "file": "secret/rain.wav", "busses": [{ "bus": "secret", "level_db": -3.0 }], "normalize_db": 1.0, "start": 1.0, "end": 9.0,
           "loop": "forever", "loop_gap": 1.0, "vamps": [{ "start": 2.0, "end": 3.0 }], "marks": [4.0],
@@ -44,9 +45,9 @@ fn cues() -> Vec<jq_show::Cue> {
         { "type": "rate", "targets": "all", "rate": 90.0, "transpose": 1.0, "duration": 1.0 },
         { "type": "position", "targets": "all", "to": { "kind": "mark", "index": 1 } },
         { "type": "exit_loop", "targets": "all" },
-        { "type": "effect", "targets": { "bus_effects": "main" }, "duration": 1.0, "fades": [
-            { "kind": "reverb", "number": 2, "on": true, "values": [{ "value": "wet", "to": 0.5 }] },
-            { "kind": "eq" }] },
+        { "type": "effect", "targets": { "bus_effects": "main" }, "duration": 1.0,
+          "effects": [{ "id": alone, "kind": "reverb" }, { "id": "00000000-0000-0000-0000-000000000003", "kind": "reverb" }],
+          "left_alone": [alone] },
         { "type": "reset", "targets": "all", "duration": 1.0 },
         { "type": "stopwatch", "stopwatch": "w", "action": "start" },
     ]);

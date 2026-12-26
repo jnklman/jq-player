@@ -39,5 +39,5 @@ pub(super) fn chains(edit: &CueEdit, rows: &Rows, cx: &App) -> Chains {
         });
         setter.set(change, live, cx);
     };
-    Chains { owner, chains, write: Rc::new(write), notes }
+    Chains { owner, chains, write: Rc::new(write), notes, state: None }
 }

@@ -47,12 +47,27 @@ impl Dice {
         effect
     }
 
-    /// Other shapes and slopes for some bands of an equalizer.
+    /// Other shapes, slopes and switches for some bands of an equalizer, and more or fewer of them; other sides for echoes.
     fn shape(&mut self, effect: &mut Effect) {
-        let EffectKind::Eq(eq) = &mut effect.kind else { return };
+        let eq = match &mut effect.kind {
+            EffectKind::Eq(eq) => eq,
+            EffectKind::Delay(delay) => {
+                delay.ping_pong ^= self.roll(4) == 0;
+                return;
+            }
+            _ => return,
+        };
+        match self.roll(6) {
+            0 => eq.bands.truncate(self.roll(5)),
+            1 => eq
+                .bands
+                .resize(self.roll(9).max(eq.bands.len()), EqBand { gain_db: 6.0, ..EqBand::default() }),
+            _ => {}
+        }
         for band in &mut eq.bands {
             if self.roll(3) == 0 {
                 (band.shape, band.slope) = (self.pick(&BandShape::ALL), self.pick(&Slope::ALL));
+                band.off = self.roll(4) == 0;
             }
         }
     }
@@ -85,19 +100,17 @@ impl Dice {
         chain
     }
 
-    fn fades(&mut self) -> Vec<EffectFade> {
-        let mut fades = Vec::new();
-        for kind in EffectType::ALL {
-            if self.roll(2) == 0 {
-                let values = EffectKind::new(kind, false).values();
-                let values = values.into_iter().filter(|_| self.0.bool()).collect::<Vec<_>>();
-                let values = values.into_iter().map(|(value, _)| ValueFade { value, to: self.value(value) });
-                let values = values.collect();
-                let on = self.pick(&[None, Some(true), Some(false)]);
-                fades.push(EffectFade { on, values, ..EffectFade::new(EffectRef::first(kind)) });
-            }
+    /// An effect cue, some of whose effects are left alone.
+    fn state(&mut self, targets: Targets, duration: f64) -> CueKind {
+        let mut cue = EffectCue { chain: self.chain().into(), duration, ..EffectCue::new(targets) };
+        self.leave_alone(&mut cue);
+        CueKind::Effect(cue)
+    }
+
+    fn leave_alone(&mut self, cue: &mut EffectCue) {
+        for id in cue.chain.iter().map(|effect| effect.id).collect::<Vec<_>>() {
+            cue.set_included(id, self.roll(4) != 0);
         }
-        fades
     }
 
     fn targets(&mut self, cues: &[CueId]) -> Targets {
@@ -160,14 +173,9 @@ fn show(dice: &mut Dice) -> Show {
             0 => CueKind::Reset(ResetCue { targets, duration: secs }),
             1 => {
                 let bus_effects = dice.pick(&BUSSES).into();
-                let fades = dice.fades();
-                let targets = Targets::BusEffects { bus_effects };
-                CueKind::Effect(EffectCue { fades, duration: secs, ..EffectCue::new(targets) })
+                dice.state(Targets::BusEffects { bus_effects }, secs)
             }
-            2 | 3 => {
-                let fades = dice.fades();
-                CueKind::Effect(EffectCue { fades, duration: secs, ..EffectCue::new(targets) })
-            }
+            2 | 3 => dice.state(targets, secs),
             4 => CueKind::Pause(PauseCue { targets, action: PauseAction::Toggle }),
             5 => {
                 fade("", targets, dice.pick(&[VolumeAction::FadeTo, VolumeAction::FadeOut]), Some(secs)).kind
@@ -212,7 +220,7 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
     let effect = EffectRef::first(dice.pick(&EffectType::ALL));
     let now = rig.now();
     let mut control = |control| rig.runner.control(control, now);
-    match dice.roll(44) {
+    match dice.roll(48) {
         0 => rig.act(Action::StopAll),
         1 => rig.act(Action::Panic),
         2 => rig.act(Action::FadeAll),
@@ -233,8 +241,11 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
         19..22 => control(Control::CueEffect { cue, effect, to, fade }),
         22..24 => control(Control::BusEffect { bus, effect, to, fade }),
         24 => {
-            if let Some(effect) = show.bus(&bus).and_then(|bus| bus.effects.first()) {
-                control(Control::BusEffectOff { bus, effect: effect.id, off: None });
+            // Also one that a cue has added.
+            let state = rig.runner.state(now).busses.into_iter().find(|state| state.id == bus);
+            if let Some(effects) = state.map(|state| state.effects).filter(|effects| !effects.is_empty()) {
+                let effect = dice.pick(&effects).id;
+                rig.runner.control(Control::BusEffectOff { bus, effect, off: None }, now);
             }
         }
         25 => control(Control::BusReset { bus: Some(bus) }),
@@ -293,6 +304,32 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
             }
         }
         38..41 => rig.act(Action::StartCue(cue)),
+        41..44 => {
+            // The state of an effect cue is edited, or taken from its targets.
+            let states = show.cues.iter().filter(|cue| matches!(cue.kind, CueKind::Effect(_)));
+            let Some(mut edited) = states.max_by_key(|_| dice.roll(100)).cloned() else { return };
+            let theirs = show.target_chains(&edited).into_iter().find(|chain| !chain.is_empty());
+            let CueKind::Effect(effect) = &mut edited.kind else { return };
+            match theirs {
+                Some(theirs) if dice.roll(2) == 0 => effect.take_state(theirs),
+                _ => effect.chain = dice.changed(&effect.chain).into(),
+            }
+            dice.leave_alone(effect);
+            rig.runner.live_edit(edited);
+        }
+        44 => {
+            // Somebody looks at what is heard.
+            let state = rig.runner.state(now);
+            let of_cues = state
+                .active
+                .iter()
+                .flat_map(|cue| cue.effects.iter().map(|effect| MeterOf::CueEffect(cue.cue, effect.id)));
+            let of_busses = state.busses.iter().flat_map(|bus| {
+                bus.effects.iter().map(|effect| MeterOf::BusEffect(bus.id.clone(), effect.id))
+            });
+            let of: Vec<_> = of_cues.chain(of_busses).filter(|_| dice.roll(3) == 0).collect();
+            rig.runner.watch_effects(&of);
+        }
         _ => rig.act(Action::Go),
     }
     if rig.runner.playhead_cue().is_none() {
@@ -313,6 +350,11 @@ fn is_as_new(rig: &mut Rig, seed: u64) {
     assert!(rig.runner.is_quiet(), "{seed}");
     assert_eq!(rig.mixer.active_voices(), 0, "{seed}");
     assert!(rig.render(500).iter().all(|&sample| sample == 0.0), "{seed}: something is still heard");
+    // What cues have made of the busses is gone with a reset.
+    rig.act(Action::ResetShow);
+    rig.run(50);
+    let busses = rig.runner.state(rig.now()).busses;
+    assert!(busses.iter().flat_map(|bus| &bus.effects).all(|effect| !effect.differs), "{seed}: {busses:?}");
     // As many reverbs fit as ever: none is counted that is gone.
     let before = rig.runner.show().clone();
     let mut show = before.clone();
@@ -353,6 +395,8 @@ fn play(seed: u64, rounds: usize) -> f64 {
             let heard = rig.render(ms);
             assert!(heard.iter().all(|sample| sample.is_finite() && sample.abs() <= 1.0), "{seed}");
             let state = rig.runner.state(rig.now());
+            drop(rig.runner.take_taps());
+            assert!(state.busses.iter().all(|bus| bus.effects.len() <= MAX_EFFECTS), "{seed}");
             let effects = state.active.iter().flat_map(|cue| &cue.effects);
             for effect in effects.chain(state.busses.iter().flat_map(|bus| &bus.effects)) {
                 let values = effect.values.iter();

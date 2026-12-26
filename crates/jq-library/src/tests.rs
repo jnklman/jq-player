@@ -636,6 +636,51 @@ fn chains_of_effects_are_added_replaced_by_name_and_removed() {
     assert_eq!(lib.chain(&id).unwrap().revision, 7);
 }
 
+/// An effect cue as a preset: what it holds, and what of it is left alone.
+#[test]
+fn a_preset_of_an_effect_cue_brings_its_state() {
+    let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());
+    let mut held = jq_show::EffectCue::new(jq_show::Targets::All(jq_show::AllKeyword::All));
+    held.take_state(&effects().into());
+    held.set_included(held.chain[1].id, false);
+    let own = Cue { title: "Far".into(), ..Cue::new(CueKind::Effect(held)) };
+    let draft = PresetDraft {
+        replace: None,
+        category: None,
+        new_category: None,
+        title: Text(BTreeMap::from([("en".into(), "Far".into())])),
+        description: Text::default(),
+        keywords: BTreeMap::new(),
+        params: vec![],
+    };
+    let id = add_preset_from_cue(&mut lib, &own, &[], draft, "en").unwrap().preset;
+    let made = instantiate(&lib, lib.preset(&id).unwrap(), &BTreeMap::new(), "en").unwrap();
+    let state = |cue: &Cue| match &cue.kind {
+        CueKind::Effect(effect) => effect.clone(),
+        other => panic!("{other:?}"),
+    };
+    let included = |cue: &Cue| state(cue).included().iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    assert!(alike(&state(&made).chain, &effects()));
+    assert_eq!((included(&made), included(&made).len()), (included(&own), effects().len() - 1));
+
+    // One placed from it keeps the ids it has, and what it leaves alone is compared by them.
+    let mut placed = made.clone();
+    let CueKind::Effect(effect) = &mut placed.kind else { panic!() };
+    effect.take_state(&effects().into());
+    let other = effect.chain.copy();
+    (effect.chain, effect.left_alone) = (other, Vec::new());
+    effect.set_included(effect.chain[1].id, false);
+    assert_eq!(diff(&placed, &made, &[]), [""; 0]);
+    let ids = |cue: &Cue| state(cue).chain.iter().map(|effect| effect.id).collect::<Vec<_>>();
+    let before = ids(&placed);
+    let CueKind::Effect(effect) = &mut placed.kind else { panic!() };
+    effect.set_included(before[1], true);
+    effect.set_included(before[0], false);
+    assert_eq!(diff(&placed, &made, &[]), ["left_alone"]);
+    let taken = apply(&placed, &made, None).unwrap();
+    assert_eq!((ids(&taken), included(&taken)), (before, included(&made)));
+}
+
 #[test]
 fn a_preset_brings_its_effects_and_those_at_its_place_go_on() {
     let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());

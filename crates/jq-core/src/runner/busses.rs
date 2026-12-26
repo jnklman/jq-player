@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use jq_engine::{Curve, Held, PARAM_SMOOTHING, VoiceId, db_to_gain};
-use jq_show::{BusSend, CueId, Effect, EffectId, FadeCurve, SILENCE_DB, VolumeAction, VolumeCue};
+use jq_show::{BusSend, CueId, EffectId, FadeCurve, SILENCE_DB, VolumeAction, VolumeCue};
 
 use super::active::{BusMove, FadeLeft, Fading, Way, find_voice};
 use super::effects::effects_of;
@@ -58,17 +58,23 @@ impl Runner {
     pub(super) fn end_gone_meters(&mut self) {
         let (slots, inputs, ducks) = (&self.slots, &self.inputs, &self.ducks);
         let (show, preview, reduced) = (&self.show, self.preview.as_ref(), &self.reduced);
-        let has = |effects: &[Effect], id: EffectId| effects.iter().any(|effect| effect.id == id);
         self.meters.retain(|of| match of {
             MeterOf::Bus(bus) => slots.has(bus),
             MeterOf::Input(input) => inputs.has(input),
             MeterOf::Channel(_) => true,
             MeterOf::Key(cue) => ducks.listens_to(*cue),
             MeterOf::CueEffect(cue, effect) => {
-                reduced.iter().any(|(of, _)| of == cue) && has(effects_of(show, preview, *cue), *effect)
+                let voices = reduced.iter().filter(|(of, _)| of == cue);
+                let added = |voice: VoiceId| {
+                    let mut heard = self.active.iter().chain(&self.tails);
+                    heard.any(|a| a.voice == voice && a.live_effects.added(*effect).is_some())
+                };
+                let own = || effects_of(show, preview, *cue).iter().any(|own| own.id == *effect);
+                voices.into_iter().any(|(_, voice)| own() || added(*voice))
             }
             MeterOf::BusEffect(bus, effect) => {
-                has(show.bus(bus).map_or(&[], |bus| &bus.effects), *effect) && slots.has(bus)
+                show.bus(bus).is_some_and(|bus| self.faders.effect_of(bus, *effect).is_some())
+                    && slots.has(bus)
             }
         });
     }
@@ -232,7 +238,10 @@ impl Runner {
             let sounds = self.sounds_beside(&id, go);
             if let Some(bus) = self.show.bus(&id) {
                 let (steps, live) = (log.effects_of(&id), self.faders.effects_mut(&id));
-                live.replay(&bus.effects, &steps, sounds, self.now);
+                let effects = live.replay(&bus.effects, &steps, sounds, self.now);
+                if !effects.is_empty() {
+                    self.notices.push(Notice::BusEffectsNotAdded { bus: bus.name.clone(), effects });
+                }
             }
         }
         for chain in fading.iter_mut().flat_map(|f| &mut f.chains) {
@@ -456,7 +465,9 @@ impl Runner {
             self.busses_wait = None;
         }
         let in_use = |slot| active.iter().chain(tails).any(|a| a.uses_slot(slot, self.now));
-        let due = self.slots.is_due(&self.engine, self.now, in_use) || (self.faders.changed && !waits);
+        let due = self.slots.is_due(&self.engine, self.now, in_use)
+            || (self.faders.changed && !waits)
+            || self.faders.settles(self.now);
         if due {
             self.sync_busses();
         }

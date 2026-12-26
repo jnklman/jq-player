@@ -24,7 +24,7 @@ mod busses;
 mod control;
 mod curves;
 mod displays;
-mod effect_fades;
+mod effect_state;
 mod effects;
 mod live;
 mod others;

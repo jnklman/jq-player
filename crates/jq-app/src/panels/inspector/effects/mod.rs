@@ -7,6 +7,9 @@
 //! are told apart by their id on the screen, and by their place when writing, as several cues have ids of their own.
 //! Several cues can be edited together if their chains hold the same kinds in the same order ([`chain::alike`]);
 //! otherwise they can only all be given the same chain.
+//!
+//! Of the state an effect cue holds ([`State`]) each effect has a switch more, before its own: whether the cue includes
+//! it. One that is left alone is dimmed and stays folded.
 
 mod bands;
 pub(super) mod fields;
@@ -57,6 +60,12 @@ type ChangeKind = Rc<dyn Fn(&mut EffectKind)>;
 /// into the view.
 pub(super) type Write = Rc<dyn Fn(Change, bool, &mut App)>;
 
+/// Includes an effect in an effect cue, or leaves it alone.
+pub(super) type Include = Rc<dyn Fn(EffectId, bool, &mut App)>;
+
+/// Gives an effect cue a chain in place of the one it holds.
+pub(super) type Take = Rc<dyn Fn(Chain, &mut App)>;
+
 /// Whose chains are edited.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Owner {
@@ -64,6 +73,25 @@ pub(super) enum Owner {
     /// Several, with their names.
     Cues(Vec<String>),
     Bus(String),
+    /// The state of an effect cue, `on_bus`: for that of a bus. It is not played itself.
+    State {
+        cue: CueId,
+        on_bus: bool,
+    },
+}
+
+/// What there is to the state of an effect cue beside its chain.
+#[derive(Clone)]
+pub(super) struct State {
+    /// The effects it leaves as they are in its targets.
+    pub left_alone: Vec<EffectId>,
+    pub include: Include,
+    /// The chains of its targets that have effects, by name.
+    pub sources: Vec<(String, Chain)>,
+    /// Takes one of them over.
+    pub take: Take,
+    /// Said where it holds nothing.
+    pub none: String,
 }
 
 /// What the view edits, as of now.
@@ -75,6 +103,7 @@ pub(super) struct Chains {
     pub write: Write,
     /// Things to say below the chain ([`chain_notes`]).
     pub notes: Vec<String>,
+    pub state: Option<State>,
 }
 
 /// What is to be said of a chain of cues or of a bus, where it matters: `normalized` cues play at a level worked out
@@ -95,10 +124,10 @@ fn heading(told: String) -> FieldRow {
     FieldRow::bare().child(hint(told).pt(space(1.5)))
 }
 
-/// `kind` with the values an effect cue has moved as they are now; `None` if none is.
+/// `kind` with what an effect cue has made of it as it is now; `None` if it has changed nothing of it.
 fn as_playing(kind: &EffectKind, playing: Option<&EffectState>) -> Option<EffectKind> {
-    let playing = playing.filter(|playing| !playing.values.is_empty())?;
-    let mut kind = kind.clone();
+    let playing = playing.filter(|playing| playing.kind.is_some() || !playing.values.is_empty())?;
+    let mut kind = playing.kind.as_ref().unwrap_or(kind).clone();
     for moved in &playing.values {
         kind.set_value(moved.value, moved.now);
     }
@@ -173,7 +202,32 @@ impl ChainView {
     }
 
     fn on_bus(&self) -> bool {
-        self.edited.as_ref().is_some_and(|edited| matches!(edited.owner, Owner::Bus(_)))
+        self.edited
+            .as_ref()
+            .is_some_and(|edited| matches!(edited.owner, Owner::Bus(_) | Owner::State { on_bus: true, .. }))
+    }
+
+    fn state(&self) -> Option<&State> {
+        self.edited.as_ref()?.state.as_ref()
+    }
+
+    /// Whether the effect cue changes the effect `id` of its state; elsewhere there is no question.
+    fn includes(&self, id: EffectId) -> bool {
+        self.state().is_none_or(|state| !state.left_alone.contains(&id))
+    }
+
+    /// Includes the effect `id` of an effect cue, which then opens, or leaves it alone.
+    fn include(&mut self, id: EffectId, included: bool, cx: &mut Context<Self>) {
+        let Some(include) = self.state().filter(|_| !self.locked()).map(|state| state.include.clone()) else {
+            return;
+        };
+        include(id, included, cx);
+        if included {
+            self.open.insert(id);
+        } else {
+            self.open.remove(&id);
+        }
+        cx.notify();
     }
 
     /// Whether more effects fit, in every chain.
@@ -324,7 +378,7 @@ impl ChainView {
         match &self.edited.as_ref()?.owner {
             Owner::Cue(cue) => Some(MeterOf::CueEffect(*cue, id)),
             Owner::Bus(bus) => Some(MeterOf::BusEffect(bus.clone(), id)),
-            Owner::Cues(_) => None,
+            Owner::Cues(_) | Owner::State { .. } => None,
         }
     }
 
@@ -473,36 +527,72 @@ impl ChainView {
         let name = EffectRef::of(self.chain(), id).map(effect_name).unwrap_or_default();
         let off = self.shared(at, |effect| effect.off);
         let on = off != Shared::Same(true);
-        let open = self.open.contains(&id);
+        let included = self.includes(id);
+        let open = included && self.open.contains(&id);
         let playing = self.playing(cx).into_iter().find(|playing| playing.id == id);
         let this = cx.entity().downgrade();
 
-        let power = ghost_with("effect-power", !locked, if on { color::GO } else { color::DIM })
-            .with_icon(Icon::Power, 16.0, t!("effects.on", effect = &name))
-            .toggled(on)
-            .with_tip(Tip::new(if on { t!("effects.turn_off") } else { t!("effects.turn_on") }))
-            .on_click(cx.listener(move |this, _, window, cx| {
+        let power = ghost_with(
+            "effect-power",
+            !locked && included,
+            if on && included { color::GO } else { color::DIM },
+        )
+        .with_icon(Icon::Power, 16.0, t!("effects.on", effect = &name))
+        .toggled(on)
+        .with_tip(Tip::new(if on { t!("effects.turn_off") } else { t!("effects.turn_on") }))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            commit_typing(window, cx);
+            let change = move |chain: &mut Chain| {
+                if let Some(effect) = chain.get_mut(at) {
+                    effect.off = on;
+                }
+            };
+            this.write(change, cx);
+        }));
+        let include = self.state().is_some().then(|| {
+            let tip = if included { t!("effect_state.included") } else { t!("effect_state.left_alone") };
+            let this = this.clone();
+            let toggle = move |included: bool, window: &mut Window, cx: &mut App| {
                 commit_typing(window, cx);
-                let change = move |chain: &mut Chain| {
-                    if let Some(effect) = chain.get_mut(at) {
-                        effect.off = on;
-                    }
-                };
-                this.write(change, cx);
-            }));
-        let told = if off.is_mixed() { t!("field.mixed") } else { summary(&effect.kind) };
-        let label = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_baseline()
-            .gap(space(2.0))
-            .text(text::arbitrary(13.0))
-            .text_color(rgb(if on { color::FG } else { color::MUTED_FOREGROUND }))
-            .child(div().flex_none().child(name.clone()))
-            .children((!self.several()).then(|| {
-                div().min_w_0().truncate().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(told)
-            }));
+                let _ = this.update(cx, |this, cx| this.include(id, included, cx));
+            };
+            let label = t!("effect_state.include", effect = &name).into();
+            let switch = switch(format!("effect-{key}-include"), included, false, label, toggle, window, cx);
+            div()
+                .id("effect-include")
+                .flex()
+                .flex_none()
+                .px(space(1.0))
+                .child(switch.disabled(locked))
+                .with_tip(Tip::new(tip))
+        });
+        let told = if !included {
+            t!("effect.unchanged")
+        } else if off.is_mixed() {
+            t!("field.mixed")
+        } else {
+            summary(&effect.kind)
+        };
+        let several = self.several();
+        let label = || {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_baseline()
+                .gap(space(2.0))
+                .text(text::arbitrary(13.0))
+                .text_color(rgb(if on && included { color::FG } else { color::MUTED_FOREGROUND }))
+                .child(div().flex_none().child(name.clone()))
+                .children((!several).then(|| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text(text::XS)
+                        .text_color(rgb(color::MUTED_FOREGROUND))
+                        .child(told.clone())
+                }))
+        };
         let focus = focus_handle(format!("effect-{key}-fold"), window, cx);
         let ring = focus_visible(&focus, window, cx);
         // A click takes the focus, so that Alt+Up and Alt+Down move this effect.
@@ -517,22 +607,22 @@ impl ChainView {
                 cx.notify();
             });
         };
-        let fold = fold_row(
-            ElementId::Name(format!("effect-{key}-fold").into()),
-            name.clone(),
-            label,
-            open,
-            fold,
-            window,
-            cx,
-        )
-        .track_focus(&focus)
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .h(space(9.0))
-        .rounded(radius::MD)
-        .when(ring, |this| this.child(focus_outline(radius::MD, -2.0)));
+        let fold = included.then(|| {
+            let id = ElementId::Name(format!("effect-{key}-fold").into());
+            fold_row(id, name.clone(), label(), open, fold, window, cx)
+                .track_focus(&focus)
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h(space(9.0))
+                .rounded(radius::MD)
+                .when(ring, |this| this.child(focus_outline(radius::MD, -2.0)))
+        });
+        // What is left alone has nothing to unfold.
+        let folded = (!included).then(|| {
+            let row = div().flex().flex_1().min_w_0().h(space(9.0)).items_center();
+            row.pl(space(5.0)).opacity(0.7).child(label())
+        });
         let handle = (!locked && count > 1).then(|| {
             div()
                 .id("effect-handle")
@@ -565,7 +655,7 @@ impl ChainView {
         let of_preset =
             chains.all(|chain| chain.get(at).is_some_and(|effect| chain.original(effect.id).is_some()));
         let tip = if of_preset { t!("effects.reset_tip_preset") } else { t!("effects.reset_tip") };
-        let reset = ghost("effect-reset", !locked && differs)
+        let reset = ghost("effect-reset", !locked && included && differs)
             .with_icon(Icon::ArrowCounterClockwise, 16.0, t!("effects.reset", effect = &name))
             .with_tip(Tip::new(tip))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -602,8 +692,10 @@ impl ChainView {
             .gap(space(1.0))
             .px(space(2.0))
             .children(handle)
+            .children(include)
             .child(power)
-            .child(fold)
+            .children(fold)
+            .children(folded)
             .children(switched)
             .child(reset)
             .child(remove);
@@ -658,6 +750,7 @@ impl ChainView {
         let mut told = Vec::new();
         if let [chain] = edited.chains.as_slice()
             && !chain.is_empty()
+            && edited.state.is_none()
         {
             let tail = tail_secs(chain);
             told.push(match (tail > 0.05, self.on_bus()) {
@@ -698,10 +791,11 @@ impl Render for ChainView {
                 blocks.push(self.block(at, effect, window, cx));
             }
             let none = chain.is_empty().then(|| {
-                let none = match &edited.owner {
-                    Owner::Cue(_) => t!("effects.none"),
-                    Owner::Cues(_) => t!("effects.none_cues"),
-                    Owner::Bus(_) => t!("effects.none_bus"),
+                let none = match (&edited.owner, &edited.state) {
+                    (_, Some(state)) => state.none.clone(),
+                    (Owner::Cues(_), _) => t!("effects.none_cues"),
+                    (Owner::Bus(_), _) => t!("effects.none_bus"),
+                    _ => t!("effects.none"),
                 };
                 hint(none.clone())
                     .id("effects-none")

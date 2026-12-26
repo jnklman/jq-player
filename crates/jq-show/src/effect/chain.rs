@@ -288,10 +288,10 @@ pub enum ChainOwner {
 }
 
 impl Show {
-    /// The chains of all cues and busses that have effects from presets.
+    /// The chains of all cues ([`CueKind::own_chain`]) and busses that have effects from presets.
     pub fn preset_chains(&self) -> Vec<(ChainOwner, &Chain)> {
         let of_cues =
-            self.all().into_iter().filter_map(|cue| Some((ChainOwner::Cue(cue.id), cue.kind.chain()?)));
+            self.all().into_iter().filter_map(|cue| Some((ChainOwner::Cue(cue.id), cue.kind.own_chain()?)));
         let of_busses = self.busses.iter().map(|bus| (ChainOwner::Bus(bus.id.clone()), &bus.effects));
         of_cues.chain(of_busses).filter(|(_, chain)| !chain.presets.is_empty()).collect()
     }
@@ -299,7 +299,7 @@ impl Show {
     /// The chain of `owner`, to be changed.
     pub fn chain_mut(&mut self, owner: &ChainOwner) -> Option<&mut Chain> {
         match owner {
-            ChainOwner::Cue(id) => self.cue_mut(*id)?.kind.effects_mut(),
+            ChainOwner::Cue(id) => self.cue_mut(*id)?.kind.own_chain_mut(),
             ChainOwner::Bus(id) => Some(&mut self.bus_mut(id)?.effects),
         }
     }
@@ -321,7 +321,7 @@ impl CueKind {
 impl Cue {
     /// Forgets which presets its effects, and those of a group's cues, are from.
     pub fn detach_chains(&mut self) {
-        if let Some(chain) = self.kind.effects_mut() {
+        if let Some(chain) = self.kind.own_chain_mut() {
             chain.presets.clear();
         }
         if let CueKind::Group(group) = &mut self.kind {

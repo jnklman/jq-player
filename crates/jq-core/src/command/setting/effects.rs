@@ -1,12 +1,12 @@
-//! What commands can do to effects: a chain as a whole ([`chain`]), a part of an effect in one ([`part_of`]), and what an
-//! effect cue makes of such a part ([`faded`]).
+//! What commands can do to effects: a chain as a whole ([`chain`]), a part of an effect in one ([`part_of`]), and the
+//! same in the state an effect cue holds ([`held`]).
 
 use jq_show::{
-    BandShape, Chain, ChainRef, EFFECT_PRESETS, Effect, EffectCue, EffectFade, EffectId, EffectKind,
-    EffectRef, EffectValue, MAX_EFFECTS, Slope, ValueFade,
+    BandShape, Chain, ChainRef, EFFECT_PRESETS, Effect, EffectCue, EffectId, EffectKind, EffectRef,
+    EffectValue, MAX_EFFECTS, Slope,
 };
 
-use super::access::{amount, choice, maybe, on_off};
+use super::access::{amount, choice};
 use super::{Given, ON_OFF, Words};
 use crate::effects::typed::EffectPart;
 use crate::runner::EffectTo;
@@ -175,54 +175,51 @@ pub(super) fn part_of(
     }
 }
 
-/// What an effect cue does to `part` of the effect `named`, read or set; `none`: it leaves it alone.
-pub(super) fn faded(
+/// `part` of the effect `named` in the state an effect cue holds, read or set; `none`: it leaves the effect alone. What is
+/// set is included, and added if the state lacks it: as `target`, a chain the cue acts on, has it, else as a new one.
+pub(super) fn held(
     cue: &mut EffectCue,
+    target: Option<&Chain>,
     named: EffectRef,
     part: EffectPart,
     to: Option<&Given>,
 ) -> Option<Given> {
-    let at = cue.fades.iter().position(|fade| fade.effect == named);
-    let mut fade = at.map_or_else(|| EffectFade::new(named), |at| cue.fades[at].clone());
-    let given = match part {
-        EffectPart::Whole => {
-            match to {
-                None => {}
-                Some(Given::Word("none")) => fade.on = None,
-                to => {
-                    let mut on = fade.on.unwrap_or_default();
-                    choice(&mut on, ON_OFF, to)?;
-                    fade.on = Some(on);
-                }
+    const NONE: Given = Given::Word("none");
+    let mut after = cue.clone();
+    let own = match named.find(&cue.chain) {
+        Some(own) => own.id,
+        None => {
+            let count = cue.chain.iter().filter(|effect| effect.kind.of() == named.kind).count();
+            if named.number as usize != count + 1 || cue.chain.len() >= MAX_EFFECTS {
+                return None;
             }
-            fade.on.map_or(Given::Word("none"), on_off)
-        }
-        EffectPart::Value(value) => {
-            let own = fade.values.iter().position(|step| step.value == value);
-            let mut now = own.map(|own| fade.values[own].to);
-            let given = maybe(&mut now, None, to, |slot, to| number(slot, value, to))?;
-            match (own, now) {
-                (Some(own), Some(to)) => fade.values[own].to = to,
-                (Some(own), None) => drop(fade.values.remove(own)),
-                (None, Some(to)) => fade.values.push(ValueFade { value, to }),
-                (None, None) => {}
-            }
-            given
-        }
-        // What is chosen cannot be faded.
-        EffectPart::BandOn(_) | EffectPart::Shape(_) | EffectPart::Slope(_) | EffectPart::PingPong => {
-            return None;
+            let theirs = target.and_then(|chain| named.find(chain)).map(Effect::copy);
+            let new = || Effect::new(EffectKind::new(named.kind, cue.fades_bus().is_some()));
+            let effect = theirs.unwrap_or_else(new);
+            let id = effect.id;
+            after.chain.push(effect);
+            after.set_included(id, false);
+            id
         }
     };
-    if to.is_some() {
-        match at {
-            Some(at) if fade.changes_nothing() => drop(cue.fades.remove(at)),
-            Some(at) => cue.fades[at] = fade,
-            None if fade.changes_nothing() => {}
-            None => cue.fades.push(fade),
+    let included = after.includes(own);
+    match to {
+        Some(Given::Word("none")) if part == EffectPart::Whole => {
+            cue.set_included(own, false);
+            cue.settle();
+            Some(NONE)
+        }
+        None => {
+            let given = part_of(&mut after.chain, named, part, None)?;
+            Some(if included { given } else { NONE })
+        }
+        to => {
+            let given = part_of(&mut after.chain, named, part, to)?;
+            after.set_included(own, true);
+            *cue = after;
+            Some(given)
         }
     }
-    Some(given)
 }
 
 /// What `to` makes of `part` where it plays; `None` for what cannot be changed there.
