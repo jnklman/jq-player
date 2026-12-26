@@ -5,6 +5,7 @@
 //! through the request queue; whatever goes wrong in here ends at most the
 //! server. How many connections it keeps and for how long: `connections.rs`.
 
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc as std_mpsc;
@@ -48,9 +49,11 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// own, is far shorter. A longer one ends the connection.
 const MAX_MESSAGE: usize = 64 * 1024;
 /// Calls of a connection the show thread or the disk may be answering at
-/// once; the next ones are read when one is done, so a page that asks faster
-/// than it is answered piles up nothing.
+/// once; more are refused, so a page that asks faster than it is answered
+/// piles up nothing, and a GO never waits behind them.
 const MAX_WAITING: usize = 4;
+/// How often a device is pinged: often enough to know how long its network stood still ([`Limits::late`]).
+const PULSE: Duration = Duration::from_secs(1);
 /// Close code telling the page it was removed (not to reconnect).
 const CLOSE_REMOVED: u16 = 4001;
 /// How long stopping waits for the server's thread to end.
@@ -373,6 +376,9 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer:
     let mut probe = tokio::time::interval_at(tokio::time::Instant::now() + limits.ping, limits.ping);
     probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut missed = 0;
+    let mut pulse = Pulse::default();
+    let mut beat = tokio::time::interval(PULSE.min(limits.ping));
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // However this ends, the buttons the page holds down are let go.
     let holds = Holds::new(shared.backend.clone());
 
@@ -385,7 +391,7 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer:
     }
     loop {
         let frame: Option<String> = tokio::select! {
-            message = socket.recv(), if waiting < MAX_WAITING => {
+            message = socket.recv() => {
                 missed = 0;
                 peer.link.heard();
                 holds.heard();
@@ -393,7 +399,8 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer:
                     Some(Ok(Message::Text(text))) => {
                         // The role as it is now: a change may not have been taken below yet.
                         let now = (*roles.borrow()).unwrap_or(Role::Pending);
-                        match call(&shared, &id, now, &text, &holds, &replies) {
+                        let takes = Takes { actions: !pulse.stood_still(limits.late), questions: waiting < MAX_WAITING };
+                        match call(&shared, &id, now, &text, &holds, &replies, takes) {
                             Answer::Now(reply) => Some(reply),
                             Answer::Later => {
                                 waiting += 1;
@@ -401,6 +408,10 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer:
                             }
                             Answer::None => None,
                         }
+                    }
+                    Some(Ok(Message::Pong(number))) => {
+                        pulse.answered(&number);
+                        None
                     }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                     Some(Ok(_)) => None,
@@ -441,13 +452,14 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer:
             }
             _ = ping.tick() => Some(protocol::PING.to_owned()),
             _ = probe.tick() => {
-                if waiting < MAX_WAITING {
-                    missed += 1;
-                } else {
-                    // Nothing is read meanwhile, its pongs neither.
-                    peer.link.heard();
+                missed += 1;
+                if missed > limits.missed_pings {
+                    return;
                 }
-                if missed > limits.missed_pings || !deliver(&mut socket, Message::Ping(Bytes::new())).await {
+                None
+            }
+            _ = beat.tick() => {
+                if !deliver(&mut socket, Message::Ping(pulse.ask())).await {
                     return;
                 }
                 None
@@ -460,6 +472,44 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer:
             ping.reset();
         }
     }
+}
+
+/// The pings a device was sent and has not answered yet.
+#[derive(Default)]
+struct Pulse {
+    last: u64,
+    open: VecDeque<(u64, tokio::time::Instant)>,
+}
+
+impl Pulse {
+    /// What the next ping carries.
+    fn ask(&mut self) -> Bytes {
+        self.last += 1;
+        self.open.push_back((self.last, tokio::time::Instant::now()));
+        Bytes::copy_from_slice(&self.last.to_be_bytes())
+    }
+
+    /// A pong came. It answers the pings before as well: a browser may leave those out.
+    fn answered(&mut self, number: &[u8]) {
+        let Ok(number) = number.try_into().map(u64::from_be_bytes) else { return };
+        while self.open.front().is_some_and(|(asked, _)| *asked <= number) {
+            self.open.pop_front();
+        }
+    }
+
+    /// Nothing came through for so long that a call that comes now may be an old one ([`Limits::late`]).
+    fn stood_still(&self, late: Duration) -> bool {
+        self.open.front().is_some_and(|(_, at)| at.elapsed() > late)
+    }
+}
+
+/// Which calls are taken now.
+#[derive(Clone, Copy)]
+struct Takes {
+    /// Those that do something to the show.
+    actions: bool,
+    /// Those the show thread or the disk answers.
+    questions: bool,
 }
 
 /// The newest frame of a feed, if the client may see it.
@@ -519,6 +569,7 @@ fn call(
     text: &str,
     holds: &Holds,
     replies: &mpsc::UnboundedSender<String>,
+    takes: Takes,
 ) -> Answer {
     let (id, cmd, args) = match serde_json::from_str(text) {
         Ok(ClientMessage::Call { id, cmd, args }) => (id, cmd, args),
@@ -536,6 +587,15 @@ fn call(
         Err(e) => return Answer::Now(protocol::reply::<()>(id, Err(e))),
     };
     let done = |result: Result<(), Error>| Answer::Now(protocol::reply(id, result));
+    let taken = match call {
+        Call::Action(_) | Call::Stopwatch(..) | Call::HoldCue(_, true) => takes.actions,
+        Call::LocalPreview(_) | Call::GetShow => takes.questions,
+        // Letting go is never too late.
+        Call::HoldCue(_, false) | Call::SetOwnKeys(_) | Call::SetOwnBoard(_) | Call::GetLanguage => true,
+    };
+    if !taken {
+        return done(Err(AppError::NoReply.into()));
+    }
     match call {
         // Fire-and-forget, as from the app's own buttons.
         Call::Action(action) => done(shared.backend.send(Request::Action(action))),

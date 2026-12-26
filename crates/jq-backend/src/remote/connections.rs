@@ -41,12 +41,16 @@ pub struct Limits {
     /// A preview its player takes nothing of: longer, as a paused player
     /// lets its download stand.
     pub stalled: Duration,
-    /// How often a WebSocket is pinged. The browser answers by itself, also
-    /// for a page that does nothing.
+    /// How often a WebSocket that says nothing is counted as silent; it is pinged every second (`PULSE` in `server.rs`)
+    /// or as often as this. The browser answers by itself, also for a page that does nothing.
     pub ping: Duration,
-    /// A WebSocket that leaves more pings in a row than this unanswered is
+    /// A WebSocket silent for more of these in a row than this is
     /// closed: its phone is off, asleep or out of reach.
     pub missed_pings: u32,
+    /// With a ping unanswered for this long the network stood still, and what comes then may have been on its way as
+    /// long: nothing is done to the show by it. The page counts the connection as lost after 5 s and says so, and a GO
+    /// tapped before must not come when nobody expects it any more.
+    pub late: Duration,
 }
 
 impl Default for Limits {
@@ -60,6 +64,7 @@ impl Default for Limits {
             stalled: Duration::from_secs(10 * 60),
             ping: Duration::from_secs(5),
             missed_pings: 3,
+            late: Duration::from_secs(4),
         }
     }
 }
@@ -383,6 +388,7 @@ mod tests {
         stalled: Duration::from_secs(600),
         ping: Duration::from_secs(5),
         missed_pings: 3,
+        late: Duration::from_secs(4),
     };
 
     fn link(host: u8) -> Arc<Link> {

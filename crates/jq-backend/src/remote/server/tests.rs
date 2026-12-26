@@ -434,7 +434,7 @@ async fn stopping_does_not_wait_for_calls_under_way() {
     }
     let taken: Vec<Request> =
         std::iter::from_fn(|| requests.recv_timeout(Duration::from_millis(300)).ok()).collect();
-    assert_eq!(taken.len(), MAX_WAITING, "the others wait until one is answered");
+    assert_eq!(taken.len(), MAX_WAITING, "the others are refused");
 
     let began = std::time::Instant::now();
     drop(server);
@@ -461,6 +461,65 @@ async fn calls_are_answered_again_once_others_are_done_and_huge_ones_end_the_con
         }
     };
     tokio::time::timeout(Duration::from_secs(5), ended).await.expect("cut off");
+}
+
+/// A page shows that its connection is lost while what was tapped is still on its way; the network brings it later.
+#[tokio::test]
+async fn a_go_the_network_held_back_is_not_carried_out() {
+    let limits = Limits {
+        late: Duration::from_millis(300),
+        ping: Duration::from_millis(50),
+        missed_pings: u32::MAX,
+        ..Limits::default()
+    };
+    let f = limited(limits);
+    let port = f.server.port();
+    let (cookie, id) = join(port, "Phone").await;
+    f.registry.set_role(&id, Role::Control).unwrap();
+    let mut socket = connect(port, Some(&cookie), &origin(port)).await.unwrap();
+    let go = || serde_json::json!({ "action": { "action": "go" } });
+    let hold = |held: bool| serde_json::json!({ "cue": jq_show::CueId(uuid::Uuid::nil()), "held": held });
+    let did = || f.actions.recv_timeout(Duration::from_millis(100)).ok();
+    assert_eq!(call(&mut socket, 1, "hold_cue", hold(true)).await["ok"], serde_json::Value::Null);
+    assert!(matches!(did(), Some(Action::StartCue(_))));
+
+    // Nothing is read, so no ping is answered.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let frame = |id: u64, cmd: &str, args| {
+        let frame = serde_json::json!({ "type": "call", "id": id, "cmd": cmd, "args": args });
+        tungstenite::Message::Text(frame.to_string().into())
+    };
+    socket.feed(frame(2, "action", go())).await.unwrap();
+    socket.send(frame(3, "hold_cue", hold(false))).await.unwrap();
+    assert!(matches!(did(), Some(Action::ReleaseCue(_))), "what is held is let go of all the same");
+    assert_eq!(did(), None, "no GO");
+
+    // Read, and so answered, again.
+    while next(&mut socket).await["id"] != 3 {}
+    for id in 4..8 {
+        call(&mut socket, id, "get_language", serde_json::json!({})).await;
+    }
+    assert_eq!(call(&mut socket, 9, "action", go()).await["ok"], serde_json::Value::Null);
+    assert_eq!(did(), Some(Action::Go));
+}
+
+#[tokio::test]
+async fn a_stop_does_not_wait_behind_questions_nobody_answers() {
+    let (backend, requests) = std_mpsc::channel();
+    let shared = shared(backend);
+    let server = Server::start(0, shared.clone(), |e| panic!("server failed: {e}")).unwrap();
+    let port = server.port();
+    let (cookie, id) = join(port, "Tablet").await;
+    shared.registry.set_role(&id, Role::Control).unwrap();
+    let mut socket = connect(port, Some(&cookie), &origin(port)).await.unwrap();
+    for id in 0..MAX_WAITING {
+        let frame = serde_json::json!({ "type": "call", "id": id, "cmd": "get_show" }).to_string();
+        socket.send(tungstenite::Message::Text(frame.into())).await.unwrap();
+    }
+    let stop = serde_json::json!({ "action": { "action": "stop_all" } });
+    assert_eq!(call(&mut socket, 9, "action", stop).await["ok"], serde_json::Value::Null);
+    let got: Vec<Request> = requests.try_iter().collect();
+    assert!(got.iter().any(|request| matches!(request, Request::Action(Action::StopAll))));
 }
 
 /// Long enough for whatever must happen in a test.

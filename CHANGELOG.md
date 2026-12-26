@@ -324,6 +324,9 @@ different in the app, not how the code changed). The Release workflow turns
   next press did nothing (Ctrl+S, for example, or GO), and a cue that a key holds could play on.
 - Loading or starting a cue at a time no longer holds the program up without end while the length of a file is still
   being read from a drive or network folder that does not answer; it goes on after 2 seconds.
+- Web remote: a GO tapped while the network stood still is no longer carried out once it is back. Before, it could come up
+  to 20 seconds later, although the page had long said that the connection was lost. And a GO or stop no longer waits
+  behind previews whose files do not answer.
 
 ## 0.10.0 – 2026-12-22
 
