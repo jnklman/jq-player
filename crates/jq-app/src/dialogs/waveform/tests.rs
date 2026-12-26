@@ -529,6 +529,43 @@ fn parts_move_by_their_block_and_trim_by_their_edges(cx: &mut TestAppContext) {
     assert_eq!(trimmed[..2], [(20.0, 30.0), (30.0, 40.0)]);
 }
 
+/// The keys that change something wait while a part is dragged by its block as well.
+#[gpui_kit::test]
+fn the_keys_change_nothing_while_a_part_is_dragged(cx: &mut TestAppContext) {
+    let (window, _rx, _) = dialog_with_parts(cx, false);
+    let before = parts(window, cx);
+    let button = gpui_kit::MouseButton::Left;
+    let there = cx
+        .update_window(window.into(), |_, window, cx| {
+            let area = window.find("timeline").bounds();
+            let from = window.find(("timeline-part", 0usize)).bounds().center();
+            let there = point(x_in(area, 29.0, 30.0), from.y);
+            let down =
+                gpui_kit::MouseDownEvent { button, position: from, click_count: 1, ..Default::default() };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.render_frame(cx);
+            let moved = gpui_kit::MouseMoveEvent {
+                position: there,
+                pressed_button: Some(button),
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+            window.render_frame(cx);
+            there
+        })
+        .unwrap();
+    for key in [PlayerKey::Split, PlayerKey::Mark, PlayerKey::Start] {
+        press(window, key, cx);
+        assert_eq!(parts(window, cx), before);
+    }
+    cx.update_window(window.into(), |_, window, cx| {
+        let up = gpui_kit::MouseUpEvent { button, position: there, click_count: 1, ..Default::default() };
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    })
+    .unwrap();
+    assert_eq!(parts(window, cx), [(20.0, 30.0), (30.0, 40.0), (0.0, 10.0)]);
+}
+
 /// A stretch dragged across the file lane is inserted at the cursor.
 #[gpui_kit::test]
 fn a_stretch_of_the_file_goes_in_at_the_cursor(cx: &mut TestAppContext) {

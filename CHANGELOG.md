@@ -239,6 +239,7 @@ different in the app, not how the code changed). The Release workflow turns
   and macOS.
 - Web remote: old requests of devices that are gone no longer keep new ones from joining, and a device is told when an
   action was not carried out because the network held it up.
+- Waveform dialog: keys that change something wait while a part is dragged.
 - Opus files begin with their sound. Before, they had 6.5 ms of silence at the start, which a loop over the whole file
   repeated. Marks, loops and times set in an Opus file now lie 6.5 ms later in its sound; set them again where that
   matters.

@@ -1000,9 +1000,9 @@ impl DialogView for WaveformDialog {
         true
     }
 
-    /// One step of the draft's history; not while a handle is dragged.
+    /// One step of the draft's history; not while a handle or a part is dragged.
     fn undo(&mut self, redo: bool, _: &mut Window, cx: &mut Context<Self>) {
-        if self.locked(cx) || self.timeline.read(cx).dragged().is_some() {
+        if self.locked(cx) || self.timeline.read(cx).is_dragging() {
             return;
         }
         let current = self.draft.clone();
@@ -1022,9 +1022,9 @@ impl DialogView for WaveformDialog {
         true
     }
 
-    /// Not while a handle is dragged, but for playing: the drag goes on with the times it began with.
+    /// Not while a handle or a part is dragged, but for playing: the drag goes on with the times it began with.
     fn player(&mut self, key: PlayerKey, _: &mut Window, cx: &mut Context<Self>) {
-        if key != PlayerKey::Play && self.timeline.read(cx).dragged().is_some() {
+        if key != PlayerKey::Play && self.timeline.read(cx).is_dragging() {
             return;
         }
         match key {

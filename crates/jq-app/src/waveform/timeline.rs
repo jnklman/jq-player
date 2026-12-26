@@ -364,6 +364,11 @@ impl Timeline {
         }
     }
 
+    /// Whether something of the times is dragged, also a part's block, of which there is no edited copy.
+    pub fn is_dragging(&self) -> bool {
+        self.dragged().is_some() || matches!(self.press, Some(Press::Move { .. }))
+    }
+
     fn view_width(&self) -> f32 {
         f32::from(self.view.get().size.width)
     }
