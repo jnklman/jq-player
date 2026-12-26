@@ -15,7 +15,7 @@ use std::sync::{Arc, RwLock};
 use jq_core::command::{LibraryChain, LibraryCurve};
 use jq_core::error::{AppError, Error};
 use jq_library::{Library, LibraryError, PresetDraft, SavedPreset, Text};
-use jq_show::paths::has_extension;
+use jq_show::paths::{has_extension, real_or_given};
 use jq_show::{ChainRef, Cue, CurveRef, Effect, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -306,16 +306,24 @@ impl Libraries {
         let bytes = read_bytes(path).map_err(|error| file_error(path, error))?;
         let library = jq_library::parse(&bytes).map_err(|error| file_error(path, error))?;
         let target = library_file(dir, library.id);
-        // Other files with this id (copied in by hand) would compete with it.
-        for entry in self.read().entries.iter() {
-            if entry.source == Source::Installed
-                && entry.path != target
-                && entry.library.as_ref().is_ok_and(|other| other.id == library.id)
-            {
-                std::fs::remove_file(&entry.path).map_err(|e| io_error(dir, &e))?;
-            }
-        }
+        // Other files with this id (copied in by hand) would compete with it; they go once it is there.
+        let others: Vec<PathBuf> = (self.read().entries.iter())
+            .filter(|entry| {
+                entry.source == Source::Installed
+                    && entry.path != target
+                    && entry.library.as_ref().is_ok_and(|other| other.id == library.id)
+            })
+            .map(|entry| entry.path.clone())
+            .collect();
         self.write_file(library.id, &bytes)?;
+        // (Not the new one under another spelling, where case makes no difference.)
+        let written = real_or_given(&target);
+        for file in others.iter().filter(|file| real_or_given(file) != written) {
+            std::fs::remove_file(file).map_err(|e| io_error(file, &e))?;
+        }
+        if !others.is_empty() {
+            self.rescan();
+        }
         self.change_prefs(|prefs| prefs.disabled.retain(|id| *id != library.id));
         Ok(())
     }
@@ -734,6 +742,25 @@ mod tests {
         libraries.remove(x32).unwrap();
         assert_eq!(libraries.view().libraries.len(), BUNDLED.len());
         assert!(matches!(libraries.remove(x32), Err(Error::App(AppError::LibraryBuiltIn))));
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_written_leaves_the_installed_one() {
+        let (dir, downloads) = (tempdir("unwritable"), tempdir("unwritable-downloads"));
+        let by_hand = file(&dir, "x32.jqlibrary", 2, "By hand");
+        let libraries = Libraries::load(Some(dir.clone()), None, None);
+        let x32 = libraries.view().libraries[0].id.unwrap();
+        let newer = file(&downloads, "x32.jqlibrary", 3, "Newer");
+        // A folder in its place, which no file replaces.
+        let target = library_file(&dir, x32);
+        std::fs::create_dir(&target).unwrap();
+        assert!(libraries.install(&newer).is_err());
+        assert!(by_hand.is_file());
+        std::fs::remove_dir(&target).unwrap();
+        libraries.install(&newer).unwrap();
+        assert!(!by_hand.exists(), "replaced");
+        let title = libraries.library(x32).unwrap().presets[0].title.get("en").to_owned();
+        assert_eq!((title.as_str(), libraries.view().libraries.len()), ("Newer", BUNDLED.len() + 1));
     }
 
     #[test]
