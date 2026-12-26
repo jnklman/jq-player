@@ -394,7 +394,7 @@ impl Runner {
             let (frame, paused) = (p.start, p.paused);
             let of = played.active.iter().find(|a| a.voice == h.id);
             if let Some(a) = of {
-                p.effects = effects::params(&a.live_effects.over(&a.chain));
+                p.effects = effects::params(&a.live_effects.over(&a.chain), |bus| self.slots.slot_of(bus));
             }
             let ducked =
                 of.map_or(Ducked::default(), |a| self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked));

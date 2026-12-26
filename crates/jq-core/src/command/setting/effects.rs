@@ -3,10 +3,10 @@
 
 use jq_show::{
     BandShape, Chain, ChainRef, EFFECT_PRESETS, Effect, EffectCue, EffectId, EffectKind, EffectRef,
-    EffectValue, MAX_EFFECTS, Slope,
+    EffectValue, MAX_EFFECTS, Show, Slope,
 };
 
-use super::access::{amount, choice};
+use super::access::{amount, choice, named as one_named};
 use super::{Given, ON_OFF, Words};
 use crate::effects::typed::EffectPart;
 use crate::runner::EffectTo;
@@ -136,6 +136,7 @@ pub(super) fn part_of(
     effects: &mut [Effect],
     named: EffectRef,
     part: EffectPart,
+    show: &Show,
     to: Option<&Given>,
 ) -> Option<Given> {
     let effect = &mut effects[named.place(effects)?];
@@ -158,6 +159,17 @@ pub(super) fn part_of(
             EffectKind::Delay(delay) => choice(&mut delay.ping_pong, ON_OFF, to),
             _ => None,
         },
+        EffectPart::SideChain => {
+            if !effect.kind.of().has_side_chain() {
+                return None;
+            }
+            let mut bus = effect.kind.side_chain().map(String::from);
+            let given = one_named(&mut bus, show.busses.iter().map(|bus| (&bus.id, &bus.name)), to)?;
+            if to.is_some() {
+                effect.kind.set_side_chain(bus);
+            }
+            Some(given)
+        }
         EffectPart::BandOn(band) | EffectPart::Shape(band) | EffectPart::Slope(band) => {
             let EffectKind::Eq(eq) = &mut effect.kind else { return None };
             let own = eq.bands.get_mut(band.checked_sub(1)?)?;
@@ -182,6 +194,7 @@ pub(super) fn held(
     target: Option<&Chain>,
     named: EffectRef,
     part: EffectPart,
+    show: &Show,
     to: Option<&Given>,
 ) -> Option<Given> {
     const NONE: Given = Given::Word("none");
@@ -210,11 +223,11 @@ pub(super) fn held(
             Some(NONE)
         }
         None => {
-            let given = part_of(&mut after.chain, named, part, None)?;
+            let given = part_of(&mut after.chain, named, part, show, None)?;
             Some(if included { given } else { NONE })
         }
         to => {
-            let given = part_of(&mut after.chain, named, part, to)?;
+            let given = part_of(&mut after.chain, named, part, show, to)?;
             after.set_included(own, true);
             *cue = after;
             Some(given)

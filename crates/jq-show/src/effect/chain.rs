@@ -5,6 +5,8 @@
 //! tell, and take back, what was changed since, on computers without the library too. Nothing is noted when an
 //! effect is edited: whether it still is as in the preset is found by comparing. So one that is changed back, or undone,
 //! follows its preset again.
+//!
+//! Which bus a side-chain goes by is the show's, so it is no change of a preset, and what follows one keeps it.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut, Range};
@@ -12,7 +14,7 @@ use std::ops::{Deref, DerefMut, Range};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Effect, EffectId, MAX_EFFECTS, keep_effect_ids, mend_effects};
+use super::{Effect, EffectId, MAX_EFFECTS, keep_effect_ids, keep_side_chains, mend_effects};
 use crate::model::{Cue, CueId, CueKind, Show, omit_in_file};
 
 /// The effects of a cue or a bus, in their order, with notes of the presets among them.
@@ -41,16 +43,24 @@ pub struct ChainRef {
     pub effects: Vec<Effect>,
 }
 
-/// The effects without their ids are the same.
+/// The effects without their ids and side-chains are the same.
 fn alike(one: &[Effect], other: &[Effect]) -> bool {
-    let same = |(one, other): (&Effect, &Effect)| (one.off, &one.kind) == (other.off, &other.kind);
+    let same = |(one, other): (&Effect, &Effect)| one.off == other.off && one.kind.is_like(&other.kind);
     one.len() == other.len() && one.iter().zip(other).all(same)
 }
 
+/// `effects` under the ids of `named`, as many.
+fn with_ids_of(effects: &[Effect], named: &[Effect]) -> Vec<Effect> {
+    effects.iter().zip(named).map(|(effect, named)| Effect { id: named.id, ..effect.clone() }).collect()
+}
+
 impl ChainRef {
-    /// Whether the preset is in both the same, whatever its revision.
+    /// Whether the preset is in both the same, whatever its revision: also in what goes by a bus.
     pub fn is_like(&self, other: &Self) -> bool {
-        alike(&self.effects, &other.effects)
+        let keyed = |preset: &Self| -> Vec<bool> {
+            preset.effects.iter().map(|effect| effect.kind.side_chain().is_some()).collect()
+        };
+        alike(&self.effects, &other.effects) && keyed(self) == keyed(other)
     }
 
     /// Whether it is about the same preset.
@@ -120,11 +130,13 @@ impl Chain {
         copy
     }
 
-    /// Gives its effects the ids of their counterparts in `old`, whose place it takes ([`keep_effect_ids`]).
+    /// Gives its effects the ids of their counterparts in `old`, whose place it takes ([`keep_effect_ids`]), and those
+    /// that go by a bus without a name the bus of these ([`keep_side_chains`]).
     pub fn keep_ids(&mut self, old: &[Effect]) {
         let mut kept = self.effects.clone();
         keep_effect_ids(&mut kept, old);
         self.rename(&self.effects.iter().zip(&kept).map(|(was, now)| (was.id, now.id)).collect());
+        keep_side_chains(&mut self.effects, old);
     }
 
     fn rename(&mut self, ids: &HashMap<EffectId, EffectId>) {
@@ -160,9 +172,13 @@ impl Chain {
     }
 
     /// Whether the effects from the preset at `at` are not what the preset had: a value or a switch is another one, one was
-    /// removed or moved, or another effect lies between them. Those before and after them do not count.
+    /// removed or moved, or another effect lies between them. A side-chain and those before and after them do not count.
     pub fn is_changed(&self, at: usize) -> bool {
-        self.presets.get(at).is_some_and(|preset| self.block(at) != preset.effects)
+        self.presets.get(at).is_some_and(|preset| {
+            let ids = |effects: &[Effect]| effects.iter().map(|effect| effect.id).collect::<Vec<_>>();
+            let block = self.block(at);
+            ids(block) != ids(&preset.effects) || !alike(block, &preset.effects)
+        })
     }
 
     /// Whether the effects from the preset at `at` are as in `other`, though perhaps not as they were taken.
@@ -184,7 +200,8 @@ impl Chain {
     }
 
     /// Puts `new` in the place of the effects from the preset at `at`. Effects that stay go on under their ids, and other
-    /// effects between them come after them. Whether there was room.
+    /// effects between them come after them; a side-chain that was chosen here, other than the preset had it, is kept.
+    /// Whether there was room.
     pub fn take(&mut self, at: usize, new: &ChainRef) -> bool {
         let Some(span) = self.span(at).filter(|_| self.has_room_for(at, new)) else { return false };
         let old = &self.presets[at];
@@ -192,7 +209,18 @@ impl Chain {
             self.effects[span.clone()].iter().cloned().partition(|effect| old.has(effect.id));
         let mut new = new.clone();
         keep_effect_ids(&mut new.effects, &own);
-        self.effects.splice(span, new.effects.iter().cloned().chain(others));
+        let chosen = |effect: &Effect| {
+            let own = own.iter().find(|own| own.id == effect.id)?;
+            let was = old.effects.iter().find(|was| was.id == effect.id)?;
+            (own.kind.side_chain() != was.kind.side_chain()).then(|| own.kind.side_chain().map(String::from))
+        };
+        let mut taken = new.effects.clone();
+        for effect in &mut taken {
+            if let Some(bus) = chosen(effect) {
+                effect.kind.set_side_chain(bus);
+            }
+        }
+        self.effects.splice(span, taken.into_iter().chain(others));
         self.presets[at] = ChainRef { declined: None, ..new };
         true
     }
@@ -200,7 +228,7 @@ impl Chain {
     /// Notes that the effects from the preset at `at`, which are as in `new`, are from there.
     pub fn adopt(&mut self, at: usize, new: &ChainRef) {
         if self.is_as_in(at, new) {
-            let effects = self.block(at).to_vec();
+            let effects = with_ids_of(&new.effects, self.block(at));
             self.presets[at] = ChainRef { declined: None, effects, ..new.clone() };
         }
     }
@@ -223,7 +251,8 @@ impl Chain {
     pub fn attach(&mut self, new: &ChainRef) -> bool {
         let same = alike(&self.effects, &new.effects);
         if same {
-            self.presets = vec![ChainRef { declined: None, effects: self.effects.clone(), ..new.clone() }];
+            let effects = with_ids_of(&new.effects, &self.effects);
+            self.presets = vec![ChainRef { declined: None, effects, ..new.clone() }];
         }
         same
     }

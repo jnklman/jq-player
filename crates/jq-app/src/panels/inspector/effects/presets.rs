@@ -76,11 +76,16 @@ fn standing(chain: &Chain, at: usize, libraries: Option<&Libraries>) -> Standing
     }
 }
 
-/// The settings the effect at `at` is set back to: those of its preset, else those of a new one there.
+/// The settings the effect at `at` is set back to: those of its preset, but for the side-chain, which is no change of
+/// one; else those of a new one there.
 pub(super) fn settings_of_new(chain: &Chain, at: usize, on_bus: bool) -> Option<EffectKind> {
     let effect = chain.get(at)?;
     Some(match chain.original(effect.id) {
-        Some(Effect { kind, .. }) => kind.clone(),
+        Some(Effect { kind, .. }) => {
+            let mut kind = kind.clone();
+            kind.set_side_chain(effect.kind.side_chain().map(String::from));
+            kind
+        }
         None => EffectKind::new(effect.kind.of(), on_bus),
     })
 }

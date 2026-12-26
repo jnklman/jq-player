@@ -223,7 +223,7 @@ impl Runner {
             end_fade: if s.end_fade { s.fade_out.max(0.0) } else { 0.0 },
             fade_in_curve: self.curve(&s.curves.fade_in),
             end_fade_curve: self.curve(&s.curves.fade_out),
-            effects: effects::params(&s.effects),
+            effects: effects::previewed(&s.effects),
         }
     }
 
@@ -391,7 +391,7 @@ impl Runner {
     /// Lets a playing preview of the show's cue have the effects that has now. (One of a draft starts anew with it.)
     pub(super) fn sync_preview_effects(&mut self) -> Result<(), EngineError> {
         let Some(p) = self.preview.as_mut().filter(|p| p.draft.is_none()) else { return Ok(()) };
-        let (Some(voice), Some(wanted)) = (p.voice, effects::chain_of(&self.show, p.cue)) else {
+        let (Some(voice), Some(wanted)) = (p.voice, effects::preview_of(&self.show, p.cue)) else {
             return Ok(());
         };
         if wanted != p.effects {

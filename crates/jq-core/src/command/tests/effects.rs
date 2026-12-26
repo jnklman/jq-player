@@ -167,6 +167,33 @@ fn parts_of_effects_are_set_by_their_names() {
     assert_eq!(wrong("cue sound set reverb wet 4 and reverb wet 5"), Problem::Twice { name: "wet" });
 }
 
+/// A bus by its name, or `none` for its own signal; only in the show, never where it plays.
+#[test]
+fn a_side_chain_is_a_bus_or_none() {
+    let mut show = all_types();
+    done(&mut show, "cue sound + list set effects compressor").unwrap();
+    done(&mut show, "bus 'Foyer' set effects compressor").unwrap();
+    let of = |effects: &[Effect]| effects[0].kind.side_chain().map(String::from);
+    let bus = |show: &Show| of(&show.busses.iter().find(|bus| bus.id == "o2").unwrap().effects);
+    done(&mut show, "cue sound + list set compressor side-chain 'foyer' and compressor low-cut 100").unwrap();
+    assert_eq!(of(effects_of(&show, "sound")).as_deref(), Some("o2"));
+    assert_eq!(of(effects_of(&show, "list")).as_deref(), Some("o2"));
+    let named = Given::Named { id: "o2".into(), name: "Foyer".into() };
+    assert_eq!(becomes(&show, "cue sound set compressor sidechain 'Foyer'"), named);
+    done(&mut show, "cue sound set compressor side-chain none").unwrap();
+    assert_eq!(of(effects_of(&show, "sound")), None);
+    done(&mut show, "bus 'Foyer' set compressor side-chain 'Main'").unwrap();
+    assert_eq!(bus(&show).as_deref(), Some("main"));
+    done(&mut show, "bus 'Foyer' set compressor side-chain none").unwrap();
+    assert_eq!(bus(&show), None);
+
+    let wrong = |line: &str| with_chains().check(&show, line).unwrap_err();
+    assert_eq!(wrong("cue sound set compressor side-chain 'Hall'"), Problem::NoBus { name: "Hall".into() });
+    assert_eq!(wrong("cue sound set compressor side-chain on"), Problem::Quotes { word: "on".into() });
+    assert!(matches!(wrong("cue sound set limiter side-chain 'Foyer'"), Problem::Value { .. }));
+    assert!(matches!(wrong("cue sound live compressor side-chain 'Foyer'"), Problem::Value { .. }));
+}
+
 #[test]
 fn effects_of_busses_are_set_with_their_level_in_one_step() {
     use EffectType::{Eq, Reverb};

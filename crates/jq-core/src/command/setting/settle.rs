@@ -8,6 +8,7 @@ use super::effects::{chain, part_of};
 use super::{Field, Given, Lengths, LibraryChain, LibraryCurve, Setting};
 use crate::busses::bus_named;
 use crate::command::{Problem, Scene};
+use crate::effects::typed::EffectPart;
 use crate::osc::same_name;
 
 /// What `field` is on `cue`; `None` if it has no such property.
@@ -212,7 +213,7 @@ fn of_bus(field: Field, bus: &mut Bus, show: &Show, to: Option<&Given>) -> Optio
     match field {
         Field::Volume => level(&mut bus.level_db, show.level_limits.of_busses(), to),
         Field::Effects => chain(&mut bus.effects, true, to),
-        Field::Effect(named, part) => part_of(&mut bus.effects, named, part, to),
+        Field::Effect(named, part) => part_of(&mut bus.effects, named, part, show, to),
         _ => None,
     }
 }
@@ -310,7 +311,9 @@ pub(in crate::command) fn settle_items(
 /// The names `field` can be set to.
 pub(in crate::command) fn names(field: Field, show: &Show) -> Vec<&String> {
     match field {
-        Field::Bus => show.busses.iter().map(|bus| &bus.name).collect(),
+        Field::Bus | Field::Effect(_, EffectPart::SideChain) => {
+            show.busses.iter().map(|bus| &bus.name).collect()
+        }
         Field::Input => show.inputs.iter().map(|input| &input.name).collect(),
         Field::Device => devices(show).map(|(_, name)| name).collect(),
         Field::Stopwatch => stopwatches(show).map(|(_, name)| name).collect(),

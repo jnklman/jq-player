@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use jq_show::{Cue, Effect, FadeCurve, NetDevice};
+use jq_show::{Compressor, Cue, Effect, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -103,7 +103,7 @@ pub fn copy_library(library: &Library, name: Text) -> Library {
 }
 
 /// Takes the fields that belong to a cue's place in a show out of its JSON;
-/// a preset has none, nor the input a live cue plays, which is the show's,
+/// a preset has none, nor the input a live cue plays and the bus a side-chain goes by, which are the show's,
 /// nor ids of effects, which each cue made from it has of its own, but where an effect cue leaves some alone by them.
 /// A group's cues keep their ids, which references inside
 /// the preset use.
@@ -120,6 +120,10 @@ fn strip_place(fields: &mut Map<String, Value>) {
         && let Some(Value::Array(effects)) = fields.get_mut("effects")
     {
         effects.iter_mut().filter_map(Value::as_object_mut).for_each(|effect| drop(effect.remove("id")));
+    }
+    if let Some(Value::Array(effects)) = fields.get_mut("effects") {
+        let side_chains = effects.iter_mut().filter_map(|effect| effect.get_mut("side_chain"));
+        side_chains.for_each(|bus| *bus = Compressor::NO_BUS.into());
     }
     if let Some(Value::Array(cues)) = fields.get_mut("cues") {
         cues.iter_mut().filter_map(Value::as_object_mut).for_each(strip_place);

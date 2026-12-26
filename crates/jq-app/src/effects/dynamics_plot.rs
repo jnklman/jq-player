@@ -30,6 +30,7 @@ use crate::meters::{
     shared_displays, taken_share,
 };
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
+use crate::widgets::{Tip, TipExt};
 
 /// The height of the curve, the bars and the history, and the width of the curve.
 const HEIGHT: f32 = 132.0;
@@ -77,6 +78,8 @@ pub struct DynamicsShown {
     pub kind: EffectKind,
     /// As it plays now, where an effect cue has moved it.
     pub now: Option<EffectKind>,
+    /// The bus whose level it goes by now, by name (empty: one that is not there); `None`: its own signal.
+    pub key: Option<String>,
     /// The effect is off.
     pub off: bool,
     pub locked: bool,
@@ -339,8 +342,14 @@ impl DynamicsPlot {
             .into_any_element()
     }
 
-    /// The levels in and out, and what is taken away between them.
+    /// The levels in and out, and what is taken away between them; one that goes by a bus has the level of that, as it
+    /// hears it, in place of its input.
     fn meters(&self) -> impl IntoElement + use<> {
+        // (One that is not there has no name.)
+        let key_tip = |bus: &str| match bus {
+            "" => t!("effects.key"),
+            bus => t!("effects.key_tip", bus = bus),
+        };
         let pair = |sides: [crate::meters::Side; 2], name: String| {
             let bars = canvas(
                 |_, _, _| {},
@@ -361,7 +370,16 @@ impl DynamicsPlot {
             .flex_none()
             .h_full()
             .gap(space(1.0))
-            .child(pair(self.heard.input, t!("effects.in")))
+            .child(match &self.shown.key {
+                None => pair(self.heard.input, t!("effects.in")).into_any_element(),
+                Some(bus) => pair(self.heard.heard, t!("effects.key"))
+                    .id("dynamics-key")
+                    .role(Role::Group)
+                    .aria_label(SharedString::from(key_tip(bus)))
+                    .with_tip(Tip::new(key_tip(bus)))
+                    .test_support()
+                    .into_any_element(),
+            })
             .children(self.reduction.clone())
             .child(pair(self.heard.output, t!("effects.out")))
     }

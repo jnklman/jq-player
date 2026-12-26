@@ -1,6 +1,8 @@
 //! Effects that follow their library preset (`follow.rs`).
 
-use jq_show::{Chain, ChainOwner, ChainRef, Effect, EffectCue, EffectKind, EffectType, EffectValue, Targets};
+use jq_show::{
+    Chain, ChainOwner, ChainRef, Compressor, Effect, EffectCue, EffectKind, EffectType, EffectValue, Targets,
+};
 use uuid::Uuid;
 
 use super::*;
@@ -149,6 +151,39 @@ fn cues_and_busses_follow_in_one_step_that_can_be_undone() {
     assert!(!rig.session.editor.is_dirty());
     rig.store(&[reverb(0.8)]);
     assert_eq!((rig.follow(), rig.wet(first)), (vec![updated(1, 0)], 0.8));
+    rig.end();
+}
+
+/// That a preset goes by a bus is followed, though not by which one; the one chosen here stays with later revisions and
+/// is no change by hand.
+#[test]
+fn a_side_chain_is_followed_and_its_bus_kept() {
+    let mut rig = Rig::new("follow-side-chain");
+    let compressor = |ratio: f64, bus: Option<&str>| {
+        let side_chain = bus.map(String::from);
+        Effect::new(EffectKind::Compressor(Compressor { ratio, side_chain, ..Compressor::default() }))
+    };
+    let goes_by = |rig: &Rig, id| rig.chain(id)[0].kind.side_chain().map(String::from);
+    rig.store(&[compressor(4.0, None)]);
+    let first = rig.follower();
+    rig.follow();
+    assert_eq!((rig.chain(first).len(), goes_by(&rig, first)), (1, None));
+
+    rig.store(&[compressor(4.0, Some("main"))]);
+    assert_eq!(rig.follow(), [updated(1, 0)]);
+    assert_eq!(goes_by(&rig, first).as_deref(), Some(Compressor::NO_BUS));
+    rig.undo();
+    assert_eq!((rig.follow(), goes_by(&rig, first)), (vec![], None), "declined");
+    edit(&mut rig.session, EditOp::Redo).unwrap();
+
+    let mut cue = rig.session.show().cue(first).unwrap().clone();
+    cue.kind.effects_mut().unwrap()[0].kind.set_side_chain(Some("main".into()));
+    edit(&mut rig.session, EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
+    assert!(rig.follow().is_empty() && !rig.chain(first).is_changed(0));
+    rig.store(&[compressor(8.0, Some("other"))]);
+    assert_eq!(rig.follow(), [updated(1, 0)]);
+    let ratio = rig.chain(first)[0].kind.value(EffectValue::Ratio);
+    assert_eq!((ratio, goes_by(&rig, first).as_deref()), (Some(8.0), Some("main")));
     rig.end();
 }
 

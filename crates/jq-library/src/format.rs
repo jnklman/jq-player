@@ -193,11 +193,12 @@ impl ChainPreset {
     }
 }
 
-/// `effects` as a library has them: as they can be set ([`mend_effects`]), without ids.
+/// `effects` as a library has them: as they can be set ([`mend_effects`]), without ids and
+/// names of busses.
 pub(crate) fn stored(mut effects: Vec<Effect>) -> Vec<Effect> {
     mend_effects(&mut effects);
-    effects.iter_mut().for_each(|effect| effect.id = EffectId::NONE);
-    effects
+    let nameless = |effect: Effect| Effect { id: EffectId::NONE, kind: effect.kind.nameless(), ..effect };
+    effects.into_iter().map(nameless).collect()
 }
 
 impl Preset {

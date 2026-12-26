@@ -11,6 +11,9 @@
 //! A bus keeps its slot for as long as the show has it. The slot of a removed one goes on as it was while a voice uses
 //! it; it is free for another bus only once the engine has a matrix without it, so nothing of the old bus is heard
 //! where the new one plays, nor the other way round.
+//!
+//! A side-chain goes by a slot too, so who listens to a bus has to be told anew when that comes or goes
+//! ([`Slots::take_moved`]).
 
 use std::time::{Duration, Instant};
 
@@ -224,6 +227,8 @@ pub(crate) struct Slots {
     slots: Vec<Slot>,
     /// The crosspoints of the matrix set last.
     points: Vec<Crosspoint>,
+    /// Another bus than before is in some slot.
+    moved: bool,
     /// The engine's queue had no room for something.
     behind: bool,
     /// The engine's sample rate.
@@ -252,6 +257,7 @@ impl Slots {
             tried: None,
             slots: (0..MAX_BUSSES).map(|_| slot()).collect(),
             points: Vec::new(),
+            moved: false,
             behind: false,
             rate,
         }
@@ -368,6 +374,11 @@ impl Slots {
         })
     }
 
+    /// Whether a bus got a slot or lost its own since the last call.
+    pub(crate) fn take_moved(&mut self) -> bool {
+        std::mem::take(&mut self.moved)
+    }
+
     /// Something could not be sent.
     pub(crate) fn is_behind(&self) -> bool {
         self.behind
@@ -398,8 +409,10 @@ impl Slots {
     ) -> Result<(), EngineError> {
         let busses = show.mixed_busses();
         let settled = engine.matrix_settled();
+        let known = |slot: &Slot| matches!(slot.used, Use::Bus(_));
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let has = |id: &str| busses.iter().any(|(bus, _)| *bus == id);
+            let was_known = known(slot);
             slot.used = match std::mem::replace(&mut slot.used, Use::Free) {
                 Use::Clearing if !settled => Use::Clearing,
                 Use::Free | Use::Clearing => Use::Free,
@@ -407,6 +420,7 @@ impl Slots {
                 Use::Bus(id) | Use::Gone(id) if in_use(i) => Use::Gone(id),
                 Use::Bus(_) | Use::Gone(_) => Use::Clearing,
             };
+            self.moved |= known(slot) != was_known;
         }
 
         let limits = show.level_limits.of_busses();
@@ -420,19 +434,20 @@ impl Slots {
                 result = result.and(nothing.tell(engine, target, Vec::new(), &mut slot.effects, now));
             }
         }
+        // All have their slots before any is told of its effects, as those may go by another bus.
+        let mut places = Vec::with_capacity(busses.len());
         for (id, saved) in busses {
-            let (slot, fresh) = match self.slot_of(id) {
-                Some(slot) => (slot, false),
-                None => match self.slots.iter().position(|slot| slot.used == Use::Free) {
-                    Some(slot) => {
-                        let taken = &mut self.slots[slot];
-                        (taken.used, taken.stale) = (Use::Bus(id.to_owned()), taken.sounds);
-                        (slot, true)
-                    }
-                    // It gets one as soon as that of a removed bus is free.
-                    None => continue,
-                },
-            };
+            if let Some(slot) = self.slot_of(id) {
+                places.push((id, saved, slot, false));
+            } else if let Some(slot) = self.slots.iter().position(|slot| slot.used == Use::Free) {
+                let taken = &mut self.slots[slot];
+                (taken.used, taken.stale) = (Use::Bus(id.to_owned()), taken.sounds);
+                self.moved = true;
+                places.push((id, saved, slot, true));
+            }
+            // (Else it gets one as soon as that of a removed bus is free.)
+        }
+        for (id, saved, slot, fresh) in places {
             let fader = faders.get(id);
             let (gain, muted) = (fader.gain(saved, limits), fader.muted);
             let told = &mut self.slots[slot];
@@ -449,8 +464,9 @@ impl Slots {
             if fresh {
                 live.anew(now);
             }
-            let wanted = effects::params(&live.over(saved));
+            let wanted = effects::params(&live.over(saved), |bus| self.slot_of(bus));
             let target = EffectTarget::Bus(slot);
+            let told = &mut self.slots[slot];
             result = result.and(live.tell(engine, target, wanted, &mut told.effects, now));
         }
         self.behind = result.is_err();

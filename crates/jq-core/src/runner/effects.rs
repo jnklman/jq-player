@@ -145,7 +145,7 @@ impl Runner {
                 }
             }
             a.live_effects.settle(now);
-            let mut wanted = effects::params(&a.live_effects.over(&a.chain));
+            let mut wanted = effects::params(&a.live_effects.over(&a.chain), |bus| self.slots.slot_of(bus));
             let others = reverbs - a.reverbs(now);
             let dry = budget.fit(&mut wanted, &a.effects, &a.dry, others);
             let newly_dry = dry.iter().any(|id| !a.dry.contains(id)).then_some((a.cue, a.voice));

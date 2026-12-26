@@ -101,7 +101,9 @@ impl Step {
             if !from.is_of(&self.new) || from.revision > self.new.revision {
                 continue;
             }
-            if chain.is_as_in(at, &self.new) {
+            // (A preset may differ from before only in what goes by a bus, which is no change here but is followed.)
+            let as_new = chain.is_as_in(at, &self.new) && (chain.is_changed(at) || self.new.is_like(from));
+            if as_new {
                 chain.adopt(at, &self.new);
             } else if !chain.is_changed(at) && from.revision < self.new.revision {
                 chain.decline(at, self.new.revision);

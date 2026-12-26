@@ -286,6 +286,71 @@ fn bands_are_added_and_a_cut_has_no_gain(cx: &mut TestAppContext) {
     assert!(!has(&rig, &t!("effects.value.q"), cx));
 }
 
+/// What a compressor goes by is chosen among its own signal and the busses; one that is not there is told, and what is
+/// not played with it.
+#[gpui_kit::test]
+fn a_side_chain_is_chosen(cx: &mut TestAppContext) {
+    let compressor = effect(EffectType::Compressor);
+    let id = compressor.id;
+    let rig = effects_of(vec![with_effects("1", &[compressor])], cx);
+    let choose = |rig: &Rig, item: usize, cx: &mut TestAppContext| {
+        in_window(rig, cx, |window, cx| {
+            window.click(ElementId::Name(format!("effect-{}-side-chain", id.0).into()), cx);
+            window.render_frame(cx);
+            window.click(("menu-item", item), cx);
+        });
+        chain_of(&applied(rig, cx)[0][0])[0].kind.side_chain().map(String::from)
+    };
+    let note = t!("effects.note_side_chain");
+    let warnings = [t!("value.side_chain_none"), t!("value.side_chain_unknown")];
+    let keyed = |rig: &Rig, cx: &mut TestAppContext| {
+        in_window(rig, cx, |window, _| window.try_find("dynamics-key").is_some())
+    };
+    assert!(!has(&rig, &note, cx) && !keyed(&rig, cx));
+    assert_eq!(choose(&rig, 1, cx).as_deref(), Some("main"));
+    assert!(has(&rig, &note, cx) && keyed(&rig, cx));
+    assert!(!warnings.iter().any(|warning| has(&rig, warning, cx)));
+    // Off, it hears no bus.
+    press(&rig, &t!("effects.on", effect = t!("fx.compressor")), cx);
+    applied(&rig, cx);
+    assert!(!keyed(&rig, cx) && !has(&rig, &note, cx));
+    assert_eq!(choose(&rig, 0, cx), None);
+
+    for (bus, warning) in ["", "gone"].into_iter().zip(&warnings) {
+        let mut compressor = effect(EffectType::Compressor);
+        compressor.kind.set_side_chain(Some(bus.into()));
+        let rig = effects_of(vec![with_effects("1", &[compressor])], cx);
+        assert!(has(&rig, warning, cx) && keyed(&rig, cx), "{bus}");
+    }
+}
+
+/// Setting an effect back to its preset leaves the bus that was chosen here.
+#[gpui_kit::test]
+fn a_reset_to_the_preset_keeps_the_bus(cx: &mut TestAppContext) {
+    let mut compressor = effect(EffectType::Compressor);
+    compressor.kind.set_side_chain(Some(String::new()));
+    let preset = ChainRef {
+        library: uuid::Uuid::from_u128(1),
+        preset: "duck".into(),
+        revision: 1,
+        name: "Duck".into(),
+        declined: None,
+        effects: vec![compressor],
+    };
+    let mut chain = Chain::from(preset);
+    chain[0].kind.set_side_chain(Some("main".into()));
+    let kept = chain.clone();
+    chain[0].kind.set_value(EffectValue::Ratio, 9.0);
+    let mut cue = sound("1", "Rain", "main");
+    *cue.kind.effects_mut().unwrap() = chain;
+    let rig = effects_of(vec![cue], cx);
+    press(&rig, &t!("effects.reset", effect = t!("fx.compressor")), cx);
+    let sent = applied(&rig, cx);
+    assert_eq!(chain_of(&sent[0][0]), kept.to_vec());
+    press(&rig, &t!("effects.reset", effect = t!("fx.compressor")), cx);
+    assert!(applied(&rig, cx).is_empty(), "nothing left to set back");
+}
+
 /// Several cues with the same kinds in the same order are edited as one; else they can all be given one chain.
 #[gpui_kit::test]
 fn several_cues_are_edited_together_if_their_chains_are_alike(cx: &mut TestAppContext) {

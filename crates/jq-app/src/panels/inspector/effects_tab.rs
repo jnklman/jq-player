@@ -4,12 +4,13 @@
 use std::rc::Rc;
 
 use gpui_kit::App;
-use jq_show::{Cue, CueKind, sends_to};
+use jq_show::{Cue, CueKind, Effect, sends_to};
 
 use super::edit::{CueEdit, patch};
 use super::effects::{Chains, Owner, chain_notes};
 use super::rows::Rows;
 use crate::cue::cue_label;
+use crate::i18n::t;
 
 /// The chains of the edited cues, all of which can have one.
 pub(super) fn chains(edit: &CueEdit, rows: &Rows, cx: &App) -> Chains {
@@ -29,7 +30,11 @@ pub(super) fn chains(edit: &CueEdit, rows: &Rows, cx: &App) -> Chains {
         show.busses.iter().filter(sounding).any(|bus| sends_to(&heard, &bus.id))
     };
     let normalized = cues.iter().any(|cue| !matches!(cue.kind, CueKind::Live(_)));
-    let notes = chain_notes(&chains, normalized, cues.iter().any(on_effects));
+    let mut notes = chain_notes(&chains, normalized, cues.iter().any(on_effects));
+    let by_bus = |effect: &Effect| !effect.off && effect.kind.side_chain().is_some();
+    if chains.iter().any(|chain| chain.iter().any(by_bus)) {
+        notes.push(t!("effects.note_side_chain"));
+    }
     let setter = rows.setter.clone();
     let write = move |change: super::effects::Change, live: bool, cx: &mut App| {
         let change = patch(move |cue| {

@@ -925,7 +925,7 @@ impl Runner {
         (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
         let mut live_effects = kept.effects.clone();
         live_effects.keep_unedited(&s.effects);
-        p.effects = effects::params(&live_effects.over(&s.effects));
+        p.effects = effects::params(&live_effects.over(&s.effects), |bus| self.slots.slot_of(bus));
         // (What a fast-forward leaves is asked in `hand_over`.)
         let dry = match self.forward {
             Some(_) => Vec::new(),

@@ -46,12 +46,21 @@ impl Dice {
         effect
     }
 
-    /// Other shapes, slopes and switches for some bands of an equalizer, and more or fewer of them; other sides for echoes.
+    /// Other shapes, slopes and switches for some bands of an equalizer, and more or fewer of them; other sides for echoes,
+    /// another bus to go by.
     fn shape(&mut self, effect: &mut Effect) {
         let eq = match &mut effect.kind {
             EffectKind::Eq(eq) => eq,
             EffectKind::Delay(delay) => {
                 delay.ping_pong ^= self.roll(4) == 0;
+                return;
+            }
+            // From what was thrown before, so that all else comes as it would without.
+            EffectKind::Compressor(own) => {
+                let sides = [None, Some("main"), Some("a"), Some("b"), Some("c"), Some("gone"), Some("")];
+                if let Some(bus) = sides.get((own.threshold_db.abs() * 100.0) as usize % 20) {
+                    own.side_chain = bus.map(String::from);
+                }
                 return;
             }
             _ => return,

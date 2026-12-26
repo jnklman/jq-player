@@ -241,6 +241,14 @@
   `fade_effects` (the whole list with what moves how), `hold_effect`, `freeze_effect` (answered by
   `Event::EffectFrozen`), `set_effect_ramp` for one part-way. A list whose goal for a value is the same leaves its move
   alone, held or not; another goal ends it.
+- **Side-chains**: what an effect goes by is `fx/detector.rs` (cuts, key, level; one piece for all that need it, never
+  heard). The key is its own signal or a bus as it leaves (`fx/keys.rs`), read exactly `BLOCK_FRAMES` later, as with ducks,
+  so neither the order of the busses nor the callback's length matters; only busses that are listened to are noted
+  (`Keys::listen_to`). A keyed effect goes on following its key while nothing plays through it (`Unit::attend`). In the
+  show it is a choice, `side_chain`: a bus's id, `Compressor::NO_BUS` where one is still to be chosen (chains of libraries
+  name none, `EffectKind::nameless`), and it hears nothing if the bus is not there. It is no change of a preset by hand
+  and is kept by what follows one (`Chain::take`). `effects::params` needs the slots of the busses: when one comes or
+  goes, `Slots::take_moved` has the voices told again. Previews hear no key (`effects::previewed`).
 - **Effects in the show** (`crates/jq-show/src/effect.rs`, `effect/`): sound, live and playlist cues
   (`CueKind::effects`) and busses have a chain of `Effect`s. Every number of one is an `EffectValue`, whose `range` is
   the one definition of what can be set (within the engine's own limits); `mend_effects` brings a chain into it
@@ -284,7 +292,7 @@
   voice, but for the next item of a playlist), of a bus in `Faders`, where it goes the way of a live level. That may also
   be effects the saved chain lacks (`Added`: placed as in the cue's chain, blended in from off, taken out once a reset has
   blended them out; with `MAX_EFFECTS` reached they are refused with a notice) and other choices in one it has (`Chosen`:
-  band shapes, slopes, number of bands, ping-pong, which change at once over the short smoothing, while a band new to the
+  band shapes, slopes, number of bands, ping-pong, the side-chain, which change at once over the short smoothing, while a band new to the
   equalizer comes in from where it changes nothing). `settle` takes out what is over: call it where time passes. An edit
   drops it for the value that was edited. It knows the way of each value by the clock, `tell` alone brings the engine
   in line with it, and what a call has no room for stays due. A cue's moves have a number (`Fading::chains`), by which

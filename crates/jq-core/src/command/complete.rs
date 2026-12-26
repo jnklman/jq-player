@@ -420,7 +420,7 @@ impl Completion {
             }
             Expect::Value(field) => {
                 let meaning = match field {
-                    Field::Bus => Some(Meaning::Bus),
+                    Field::Bus | Field::Effect(_, EffectPart::SideChain) => Some(Meaning::Bus),
                     Field::Input => Some(Meaning::Input),
                     Field::Device => Some(Meaning::Device),
                     Field::Stopwatch => Some(Meaning::Watch),

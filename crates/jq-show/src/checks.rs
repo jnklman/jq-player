@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 use crate::bus::{BusSend, MAX_BUSSES};
-use crate::effect::{EffectCue, MAX_EFFECTS};
+use crate::effect::{Effect, EffectCue, MAX_EFFECTS};
 use crate::input::MAX_INPUTS;
 use crate::model::{
     Cue, CueKind, LevelLimits, PAN_RANGE, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show,
@@ -72,6 +72,12 @@ pub enum ValueIssue {
     /// With what an effect cue adds, a target of it (or the bus) would have
     /// more than the `max` effects there is room for: some are not added.
     NoRoomForEffects { max: usize },
+    /// An effect that is on goes by the level of a bus the show does not
+    /// have (its id; empty: none is chosen): it lowers nothing.
+    SideChainUnknown { bus: String },
+    /// An effect goes by the level of `bus` (its name), which is one of more
+    /// than the `max` that can be mixed: it lowers nothing.
+    SideChainBeyondLimit { bus: String, max: usize },
     /// "Next item" on a second trigger of a cue that is no playlist.
     NextItemOnlyPlaylist,
 }
@@ -184,6 +190,7 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
     for send in cue.kind.busses().unwrap_or_default() {
         bus_issues(send, show, &mut issues);
     }
+    side_chain_issues(cue, show, &mut issues);
     if cue.second_trigger == SecondTrigger::NextItem && !matches!(cue.kind, CueKind::Playlist(_)) {
         issues.push(ValueIssue::NextItemOnlyPlaylist);
     }
@@ -240,12 +247,36 @@ fn effect_issues(cue: &Cue, effect: &EffectCue, show: &Show, issues: &mut Vec<Va
     }
 }
 
-/// Whether the send's bus is one the show has but cannot mix any more.
+/// Effects of the cue, or of the state an effect cue brings about, that go by a bus which is not mixed: each bus once.
+fn side_chain_issues(cue: &Cue, show: &Show, issues: &mut Vec<ValueIssue>) {
+    let effects: Vec<&Effect> = match &cue.kind {
+        CueKind::Effect(effect) => effect.included().into_iter().map(|(_, effect)| effect).collect(),
+        kind => kind.effects().unwrap_or_default().iter().collect(),
+    };
+    for bus in effects.iter().filter(|effect| !effect.off).filter_map(|effect| effect.kind.side_chain()) {
+        let issue = if show.bus(bus).is_none() {
+            ValueIssue::SideChainUnknown { bus: bus.to_owned() }
+        } else if is_beyond_limit(bus, show) {
+            ValueIssue::SideChainBeyondLimit { bus: show.bus_name(bus).to_owned(), max: MAX_BUSSES }
+        } else {
+            continue;
+        };
+        if !issues.contains(&issue) {
+            issues.push(issue);
+        }
+    }
+}
+
+/// Whether the bus is one the show has but cannot mix any more.
+fn is_beyond_limit(bus: &str, show: &Show) -> bool {
+    show.busses.len() >= MAX_BUSSES
+        && show.bus(bus).is_some()
+        && !show.mixed_busses().iter().any(|(id, _)| *id == bus)
+}
+
 fn beyond_limit(send: &BusSend, show: &Show) -> Option<ValueIssue> {
-    let beyond = show.busses.len() >= MAX_BUSSES
-        && show.bus(&send.bus).is_some()
-        && !show.mixed_busses().iter().any(|(id, _)| *id == send.bus);
-    beyond.then(|| ValueIssue::BusBeyondLimit { bus: show.bus_name(&send.bus).to_owned(), max: MAX_BUSSES })
+    is_beyond_limit(&send.bus, show)
+        .then(|| ValueIssue::BusBeyondLimit { bus: show.bus_name(&send.bus).to_owned(), max: MAX_BUSSES })
 }
 
 fn send_range(send: &BusSend, show: &Show) -> ValueIssue {

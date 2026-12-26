@@ -52,6 +52,10 @@ impl Runner {
         {
             self.notices.push(Notice::EngineFailed { error: e.detail() });
         }
+        if self.slots.take_moved() {
+            // Their side-chains may go by a bus that came or went.
+            self.sync_effects();
+        }
     }
 
     /// The meters of what is gone go to 0.

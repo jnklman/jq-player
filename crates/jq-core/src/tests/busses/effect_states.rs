@@ -588,7 +588,7 @@ fn a_reopened_device_has_what_was_added() {
 fn an_added_effect_has_its_meter_and_can_be_looked_at() {
     let hard = Compressor { threshold_db: -60.0, ratio: 20.0, knee_db: 0.0, ..Compressor::default() };
     for bus in [false, true] {
-        let hard = Effect::new(EffectKind::Compressor(hard));
+        let hard = Effect::new(EffectKind::Compressor(hard.clone()));
         let mut rig = playing(bus, vec![], vec![effect_cue("2", on(bus), vec![hard], 0.1)]);
         start(&mut rig, "2");
         rig.run(300);

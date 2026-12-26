@@ -81,6 +81,9 @@ fn value_issue_text(issue: &ValueIssue) -> String {
         V::InputUnknown { input } if input.is_empty() => t!("value.no_input"),
         V::InputUnknown { input } => t!("value.input_unknown", input = input),
         V::InputBeyondLimit { input, max } => t!("value.input_beyond_limit", input = input, max = max),
+        V::SideChainUnknown { bus } if bus.is_empty() => t!("value.side_chain_none"),
+        V::SideChainUnknown { .. } => t!("value.side_chain_unknown"),
+        V::SideChainBeyondLimit { bus, max } => t!("value.side_chain_beyond_limit", bus = bus, max = max),
         V::NextItemOnlyPlaylist => t!("value.next_item_only_playlist"),
     }
 }
@@ -184,6 +187,8 @@ mod tests {
             |input: &str| problem_text(&Problem::Value(ValueIssue::InputUnknown { input: input.into() }));
         assert!(unknown("mic").contains("mic"));
         assert_eq!(unknown(""), t!("value.no_input"));
+        let key = |bus: &str| problem_text(&Problem::Value(ValueIssue::SideChainUnknown { bus: bus.into() }));
+        assert_eq!([key(""), key("b7")], [t!("value.side_chain_none"), t!("value.side_chain_unknown")]);
         let full = problem_text(&Problem::Value(ValueIssue::NoRoomForEffects { max: 8 }));
         assert!(full.contains('8'), "{full}");
         // Counted from 1 in the text.

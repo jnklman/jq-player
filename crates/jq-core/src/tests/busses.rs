@@ -15,6 +15,7 @@ mod fades;
 mod live;
 mod loads;
 mod sends;
+mod side_chains;
 
 /// What every file of the [`FakeLoader`] plays, all the time.
 const FILE: f32 = 0.5;

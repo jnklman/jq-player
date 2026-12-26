@@ -236,7 +236,7 @@ fn times(now: Option<u32>, to: Option<&Given>) -> Option<(Option<u32>, Given)> {
 }
 
 /// The id of one of `all` (id and name), or `none`.
-fn named<'a>(
+pub(super) fn named<'a>(
     slot: &mut Option<String>,
     all: impl Iterator<Item = (&'a String, &'a String)>,
     to: Option<&Given>,
@@ -802,10 +802,10 @@ pub(super) fn access(
         F::Effect(named, part) if matches!(cue.kind, CueKind::Effect(_)) => {
             let target = show.target_chains(cue).into_iter().find(|chain| named.find(chain).is_some());
             let CueKind::Effect(effect) = &mut cue.kind else { return None };
-            held(effect, target, named, part, to)
+            held(effect, target, named, part, show, to)
         }
         F::Effect(named, part) if cue.kind.can_have_effects() => {
-            part_of(cue.kind.effects_mut()?, named, part, to)
+            part_of(cue.kind.effects_mut()?, named, part, show, to)
         }
         _ => match &mut cue.kind {
             CueKind::Sound(sound) => {

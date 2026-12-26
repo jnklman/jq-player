@@ -100,6 +100,11 @@ impl EffectType {
             Self::Lofi => "lofi",
         }
     }
+
+    /// It can go by the level of a bus ([`EffectKind::side_chain`]).
+    pub fn has_side_chain(self) -> bool {
+        self == Self::Compressor
+    }
 }
 
 /// An effect's kind with its settings; the `kind` field selects the variant. A setting missing in the file has its
@@ -320,7 +325,7 @@ impl Default for Reverb {
 }
 
 /// Evens out levels.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Compressor {
     /// What is louder is lowered, dBFS.
@@ -340,10 +345,20 @@ pub struct Compressor {
     pub low_cut: f64,
     /// Likewise above this; off at the highest it can be.
     pub high_cut: f64,
+    /// Whose level it goes by: the bus with this id as it leaves, behind its effects, fader and mute; `None` for the
+    /// signal it lowers. A bus the show does not have, as [`Compressor::NO_BUS`], is silent, so it lowers nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_chain: Option<String>,
     /// Level of the signal itself beside the effect, 0 to 1.
     pub dry: f64,
     /// Level of the effect, 0 to 1.
     pub wet: f64,
+}
+
+impl Compressor {
+    /// In [`Compressor::side_chain`]: a bus that is still to be chosen. A library names no other, as busses are the
+    /// show's.
+    pub const NO_BUS: &str = "";
 }
 
 impl Default for Compressor {
@@ -357,6 +372,7 @@ impl Default for Compressor {
             gain_db: 4.0,
             low_cut: 20.0,
             high_cut: 20_000.0,
+            side_chain: None,
             dry: 0.0,
             wet: 1.0,
         }
@@ -402,7 +418,8 @@ impl Default for Lofi {
     }
 }
 
-/// One of the numbers an effect is set to, which can be faded; what is chosen (a band's shape and slope, ping-pong) is none.
+/// One of the numbers an effect is set to, which can be faded; what is chosen (a band's shape and slope, ping-pong, a
+/// side-chain) is none.
 /// Bands are counted from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case")]
@@ -642,7 +659,7 @@ impl EffectKind {
     }
 
     /// Whether what is chosen in both, beside the numbers, is the same: the bands with their shapes, slopes and switches,
-    /// ping-pong.
+    /// ping-pong, the side-chain.
     pub fn has_choices_of(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Eq(own), Self::Eq(other)) => {
@@ -652,6 +669,7 @@ impl EffectKind {
                 own.bands.len() == other.bands.len() && own.bands.iter().zip(&other.bands).all(same)
             }
             (Self::Delay(own), Self::Delay(other)) => own.ping_pong == other.ping_pong,
+            (Self::Compressor(own), Self::Compressor(other)) => own.side_chain == other.side_chain,
             _ => self.of() == other.of(),
         }
     }
@@ -664,6 +682,37 @@ impl EffectKind {
             kind.set_value(value, number);
         }
         kind
+    }
+
+    /// The bus (its id) whose level it goes by; `None` if that is its own signal ([`Compressor::side_chain`]).
+    pub fn side_chain(&self) -> Option<&str> {
+        if let Self::Compressor(compressor) = self { compressor.side_chain.as_deref() } else { None }
+    }
+
+    /// Lets it go by the bus `bus` or, with `None`, by its own signal; without effect on a kind that has no choice.
+    pub fn set_side_chain(&mut self, bus: Option<String>) {
+        if let Self::Compressor(compressor) = self {
+            compressor.side_chain = bus;
+        }
+    }
+
+    /// It without the name of the bus it goes by, if it goes by one: as a library has it.
+    #[must_use]
+    pub fn nameless(mut self) -> Self {
+        if self.side_chain().is_some() {
+            self.set_side_chain(Some(Compressor::NO_BUS.into()));
+        }
+        self
+    }
+
+    /// Whether all but the side-chain is the same.
+    pub(crate) fn is_like(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Compressor(own), Self::Compressor(other)) => {
+                *own == Compressor { side_chain: own.side_chain.clone(), ..other.clone() }
+            }
+            _ => self == other,
+        }
     }
 
     /// Brings it into what can be set: every number in its range, no band too many.
@@ -698,6 +747,17 @@ pub fn keep_effect_ids(new: &mut [Effect], old: &[Effect]) {
     // (One without a counterpart may have an id that is given away here.)
     for (effect, id) in new.iter_mut().zip(kept) {
         effect.id = id.unwrap_or_default();
+    }
+}
+
+/// Lets those effects of `new` that go by a bus without a name go by that of their counterparts in the chain `old`, whose
+/// place it takes and whose ids it has ([`keep_effect_ids`]).
+pub fn keep_side_chains(new: &mut [Effect], old: &[Effect]) {
+    for effect in new.iter_mut().filter(|effect| effect.kind.side_chain() == Some(Compressor::NO_BUS)) {
+        let before = old.iter().find(|before| before.id == effect.id);
+        if let Some(bus) = before.and_then(|before| before.kind.side_chain()) {
+            effect.kind.set_side_chain(Some(bus.to_owned()));
+        }
     }
 }
 

@@ -11,7 +11,7 @@ pub mod template;
 
 use std::collections::{BTreeMap, HashSet};
 
-use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets, keep_effect_ids, with_inner};
+use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets, with_inner};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -614,11 +614,11 @@ fn one_curve(fields: &mut Map<String, Value>) {
 }
 
 /// `made` with the ids, numbers and links of `cue` and of the cues in it, the
-/// inputs its live cues play and the ids of the effects ([`keep_effect_ids`]).
+/// inputs its live cues play and what [`jq_show::Chain::keep_ids`] keeps of the effects.
 fn in_place_of(made: &Cue, cue: &Cue) -> Cue {
     fn keep_own(made: &mut CueKind, own: &CueKind) {
         if let (Some(made), Some(own)) = (made.effects_mut(), own.effects()) {
-            keep_effect_ids(made, own);
+            made.keep_ids(own);
         }
         match (made, own) {
             (CueKind::Effect(made), CueKind::Effect(own)) => made.keep_ids(&own.chain),

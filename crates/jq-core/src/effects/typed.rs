@@ -16,6 +16,8 @@ pub enum EffectPart {
     Slope(usize),
     /// Whether an echo goes from side to side.
     PingPong,
+    /// The bus it goes by, in place of its own signal.
+    SideChain,
 }
 
 impl EffectPart {
@@ -35,6 +37,9 @@ impl EffectPart {
         if kind == EffectType::Delay {
             parts.push(Self::PingPong);
         }
+        if kind.has_side_chain() {
+            parts.push(Self::SideChain);
+        }
         parts
     }
 
@@ -46,6 +51,7 @@ impl EffectPart {
             Self::Shape(_) => "shape",
             Self::Slope(_) => "slope",
             Self::PingPong => "ping-pong",
+            Self::SideChain => "side-chain",
             Self::Value(EffectValue::BandFreq { .. }) => "freq",
             Self::Value(EffectValue::BandGain { .. }) => "gain",
             Self::Value(EffectValue::BandQ { .. }) => "q",
@@ -57,7 +63,7 @@ impl EffectPart {
         match self {
             Self::BandOn(band) | Self::Shape(band) | Self::Slope(band) => Some(band),
             Self::Value(value) => value.band(),
-            Self::Whole | Self::PingPong => None,
+            Self::Whole | Self::PingPong | Self::SideChain => None,
         }
     }
 
@@ -68,6 +74,7 @@ impl EffectPart {
             "width" => "q",
             "predelay" => "pre-delay",
             "pingpong" => "ping-pong",
+            "sidechain" => "side-chain",
             "lowcut" => "low-cut",
             "highcut" => "high-cut",
             word => word,

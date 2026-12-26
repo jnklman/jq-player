@@ -747,3 +747,39 @@ fn a_parameter_id_is_what_a_placeholder_can_name() {
     use crate::template::is_param_id;
     assert!(is_param_id("ch_2") && !is_param_id("ch 2") && !is_param_id(""));
 }
+
+/// The busses are the show's: neither a chain nor a cue is stored with the name of one, and a cue goes by its own.
+#[test]
+fn a_side_chain_is_stored_without_its_bus() {
+    let side_chain = |effects: &[Effect]| effects[0].kind.side_chain().map(String::from);
+    let mut own = Effect::new(EffectKind::Compressor(jq_show::Compressor::default()));
+    own.kind.set_side_chain(Some("foyer".into()));
+    let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());
+    let id = add_chain(&mut lib, "Ducker", std::slice::from_ref(&own), "en").unwrap();
+    assert_eq!(side_chain(&lib.chain(&id).unwrap().effects).as_deref(), Some(""));
+
+    let held = jq_show::EffectCue::new(jq_show::Targets::All(jq_show::AllKeyword::All));
+    let held = jq_show::EffectCue { chain: vec![own.clone()].into(), ..held };
+    let live = jq_show::LiveCue { effects: vec![own].into(), ..jq_show::LiveCue::new("mic") };
+    for kind in [CueKind::Effect(held), CueKind::Live(live)] {
+        let cue = Cue { title: "Music".into(), ..Cue::new(kind) };
+        let draft = PresetDraft {
+            replace: None,
+            category: None,
+            new_category: None,
+            title: Text(BTreeMap::from([("en".into(), "Music".into())])),
+            description: Text::default(),
+            keywords: BTreeMap::new(),
+            params: vec![],
+        };
+        let id = add_preset_from_cue(&mut lib, &cue, &[], draft, "en").unwrap().preset;
+        assert!(!lib.preset(&id).unwrap().cue.to_string().contains("foyer"));
+        let made = instantiate(&lib, lib.preset(&id).unwrap(), &BTreeMap::new(), "en").unwrap();
+        let mut placed = made.clone();
+        let of = |cue: &Cue| side_chain(cue.kind.own_chain().unwrap());
+        assert_eq!(of(&made).as_deref(), Some(""));
+        placed.kind.own_chain_mut().unwrap()[0].kind.set_side_chain(Some("hall".into()));
+        assert_eq!(diff(&placed, &made, &[]), [""; 0], "the bus is no change");
+        assert_eq!(of(&apply(&placed, &made, None).unwrap()).as_deref(), Some("hall"));
+    }
+}

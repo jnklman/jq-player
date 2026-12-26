@@ -587,3 +587,117 @@ fn linked_cues_follow_together() {
     let of = |id| editor.show().cue(id).unwrap().kind.chain().unwrap();
     assert_eq!((of(id), of(id).len(), of(id).is_changed(0)), (of(linked), 2, false));
 }
+
+fn keyed(bus: Option<&str>) -> Effect {
+    let kind = Compressor { side_chain: bus.map(String::from), ..Compressor::default() };
+    Effect::new(EffectKind::Compressor(kind))
+}
+
+/// The one of the compressor at `at`.
+fn side_chain(chain: &[Effect], at: usize) -> Option<&str> {
+    chain[at].kind.side_chain()
+}
+
+#[test]
+fn a_side_chain_is_a_choice_and_in_the_file_only_if_there_is_one() {
+    let json = |bus| serde_json::to_value(keyed(bus)).unwrap();
+    assert_eq!((json(None).get("side_chain"), &json(Some("foyer"))["side_chain"]), (None, &json!("foyer")));
+    let (own, foyer) = (keyed(None).kind, keyed(Some("foyer")).kind);
+    assert_eq!(serde_json::from_value::<Effect>(json(Some("foyer"))).unwrap().kind, foyer);
+    assert!(!own.has_choices_of(&foyer) && foyer.has_choices_of(&foyer));
+    let mut moved = own.clone();
+    moved.set_value(EffectValue::Threshold, -50.0);
+    let both = moved.with_choices_of(&foyer);
+    assert_eq!((both.side_chain(), both.value(EffectValue::Threshold)), (Some("foyer"), Some(-50.0)));
+    assert_eq!((foyer.nameless().side_chain(), own.nameless().side_chain()), (Some(""), None));
+    for kind in EffectType::ALL {
+        let mut any = EffectKind::new(kind, false);
+        any.set_side_chain(Some("foyer".into()));
+        assert_eq!(any.side_chain().is_some(), kind.has_side_chain());
+    }
+}
+
+/// The bus is chosen here: that is no change of the preset, and what brings a later version leaves it.
+#[test]
+fn a_chosen_side_chain_is_no_change_and_stays() {
+    let preset = |bus, revision| ChainRef { effects: vec![keyed(bus)], ..preset(&[], revision) };
+    let louder = |mut preset: ChainRef| {
+        preset.effects[0].kind.set_value(EffectValue::Gain, 12.0);
+        preset
+    };
+    let (own, nameless) = (None, Some(""));
+    // What the preset has, what was chosen here, what its next version has, and what is there then.
+    for (has, chosen, next, then) in [
+        (nameless, Some("foyer"), nameless, Some("foyer")),
+        (nameless, Some("foyer"), own, Some("foyer")),
+        (own, Some("foyer"), own, Some("foyer")),
+        (nameless, own, nameless, own),
+        (own, own, nameless, nameless),
+        (nameless, nameless, own, own),
+    ] {
+        let mut chain = Chain::from(preset(has, 1));
+        chain[0].kind.set_side_chain(chosen.map(String::from));
+        chain.mend();
+        let chain: Chain = serde_json::from_value(serde_json::to_value(&chain).unwrap()).unwrap();
+        assert!(!chain.is_changed(0), "{has:?}, {chosen:?}");
+        let mut taken = chain.clone();
+        assert!(taken.take(0, &louder(preset(next, 2))));
+        assert_eq!(
+            (side_chain(&taken, 0), taken.is_changed(0)),
+            (then, false),
+            "{has:?}, {chosen:?}, {next:?}"
+        );
+        assert_eq!(taken[0].kind.value(EffectValue::Gain), Some(12.0));
+        // The same once more: what was chosen is still known as chosen.
+        assert!(taken.take(0, &preset(next, 3)));
+        assert_eq!(side_chain(&taken, 0), then);
+        // As from there, once it was stored there.
+        let mut edited = chain.clone();
+        edited[0].kind.set_value(EffectValue::Gain, 12.0);
+        assert!(edited.is_changed(0));
+        edited.adopt(0, &louder(preset(nameless, 2)));
+        assert_eq!((side_chain(&edited, 0), edited.is_changed(0)), (chosen, false));
+        assert_eq!(side_chain(&edited.presets()[0].effects, 0), nameless);
+    }
+    assert!(!preset(own, 1).is_like(&preset(nameless, 2)), "that one is to be followed");
+}
+
+#[test]
+fn a_chain_that_takes_the_place_of_another_goes_by_its_bus_if_it_names_none() {
+    let old = [keyed(Some("foyer")), keyed(None)];
+    let place = |new: Vec<Effect>| {
+        let mut new = Chain::from(new);
+        new.keep_ids(&old);
+        new.iter().map(|effect| effect.kind.side_chain().map(String::from)).collect::<Vec<_>>()
+    };
+    let [none, foyer, nameless] = [None, Some("foyer".to_owned()), Some(String::new())];
+    assert_eq!(place(vec![keyed(Some("")), keyed(Some(""))]), [foyer, nameless.clone()]);
+    assert_eq!(
+        place(vec![keyed(None), keyed(Some("")), keyed(Some(""))]),
+        [none, nameless.clone(), nameless]
+    );
+}
+
+#[test]
+fn a_side_chain_without_its_bus_is_reported() {
+    use ValueIssue::*;
+    let unknown = |bus: &str| SideChainUnknown { bus: bus.into() };
+    let mut show = Show::default();
+    let of = |effects: &[Effect], show: &Show| check_values(&sound(effects.to_vec().into()), show);
+    assert_eq!(of(&[keyed(None), keyed(Some("main"))], &show), []);
+    assert_eq!(
+        of(&[keyed(Some("gone")), keyed(Some("gone")), keyed(Some(""))], &show),
+        [unknown("gone"), unknown("")]
+    );
+    assert_eq!(of(&[Effect { off: true, ..keyed(Some("gone")) }], &show), []);
+    let mut cue =
+        holding(Targets::BusEffects { bus_effects: "main".into() }, vec![keyed(Some("gone"))].into());
+    assert_eq!(check_values(&cue, &show), [unknown("gone")]);
+    let CueKind::Effect(effect) = &mut cue.kind else { panic!() };
+    effect.set_included(effect.chain[0].id, false);
+    assert_eq!(check_values(&cue, &show), [ChangesNoEffect]);
+    show.busses.extend((1..=crate::MAX_BUSSES).map(|i| crate::Bus::new(format!("b{i}"), format!("Bus {i}"))));
+    let last = format!("b{}", crate::MAX_BUSSES);
+    let beyond = SideChainBeyondLimit { bus: format!("Bus {}", crate::MAX_BUSSES), max: crate::MAX_BUSSES };
+    assert_eq!(of(&[keyed(Some(&last))], &show), [beyond]);
+}

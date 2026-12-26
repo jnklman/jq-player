@@ -22,11 +22,13 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, KeyDownEvent, MouseButton, MouseDownEvent, SharedString,
-    TestSupportExt, Window, canvas, div, px, rgb,
+    AnyElement, App, Context, ElementId, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Role,
+    SharedString, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_core::{EffectState, MeterOf};
-use jq_show::{Chain, CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS};
+use jq_show::{
+    Chain, Compressor, CueId, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue, MAX_EFFECTS,
+};
 
 use super::edit::Shared;
 use super::rows::{FieldGroup, FieldRow, Rows};
@@ -44,8 +46,8 @@ use crate::meters::watch_displays;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Tip, TipExt, commit_typing, focus_handle, focus_outline, focus_visible, fold_row, ghost, ghost_with,
-    hint, icon, switch,
+    Choice, Tip, TipExt, commit_typing, focus_handle, focus_outline, focus_visible, fold_row, ghost,
+    ghost_with, hint, icon, select_or, switch, warning, with_missing,
 };
 use fields::{ValueControl, now_line, now_value};
 use presets::settings_of_new;
@@ -397,6 +399,45 @@ impl ChainView {
         FieldRow::new(label).child(line.children(mixed.then(|| hint(format!("({})", t!("field.mixed"))))))
     }
 
+    /// What a compressor goes by: its own signal, or one of the show's busses; one that is gone, or was never chosen,
+    /// stays and says so.
+    fn side_chain_row(&self, at: usize, effect: &Effect, cx: &App) -> FieldRow {
+        let source = self.shared(at, |effect| effect.kind.side_chain().map(String::from));
+        let show = self.store.read(cx).show.as_ref().map(|show| &show.view.show);
+        let busses = show.map(|show| &show.busses[..]).unwrap_or_default();
+        let own = Choice::new(None, t!("effects.side_chain_own"));
+        let busses = busses.iter().map(|bus| Choice::new(Some(bus.id.clone()), bus.name.clone()));
+        let choices: Vec<Choice<Option<String>>> = std::iter::once(own).chain(busses).collect();
+        let source = source.shown();
+        let (gone, warned) = match &source {
+            Some(Some(bus)) if bus == Compressor::NO_BUS => {
+                (t!("live_main.no_input"), Some(t!("value.side_chain_none")))
+            }
+            Some(Some(bus)) if show.is_some_and(|show| show.bus(bus).is_none()) => {
+                (t!("control_main.deleted"), Some(t!("value.side_chain_unknown")))
+            }
+            _ => (String::new(), None),
+        };
+        let write = self.writer(at, effect.kind.of());
+        let choose = move |bus: Option<String>, _: &mut Window, cx: &mut App| {
+            write(Rc::new(move |kind| kind.set_side_chain(bus.clone())), false, cx);
+        };
+        let select = select_or(
+            ElementId::Name(format!("effect-{}-side-chain", effect.id.0).into()),
+            with_missing(choices, source.as_ref(), gone),
+            source.as_ref(),
+            t!("field.mixed").into(),
+            self.locked(),
+            t!("effects.side_chain_name"),
+            choose,
+        );
+        let warned = warned.map(|told| {
+            let label = SharedString::from(told.clone());
+            warning(told).id("side-chain-warning").role(Role::Label).aria_label(label).test_support()
+        });
+        FieldRow::new(t!("effects.side_chain_source")).child(select).children(warned)
+    }
+
     /// What names the effect to what listens to it; `None` for several cues, of which none is the one to be shown.
     fn heard_of(&self, id: EffectId) -> Option<MeterOf> {
         match &self.edited.as_ref()?.owner {
@@ -426,9 +467,16 @@ impl ChainView {
         if self.shared(at, |effect| effect.kind.clone()).is_mixed() {
             return None;
         }
+        let now = as_playing(&effect.kind, playing);
+        let key = now.as_ref().unwrap_or(&effect.kind).side_chain();
+        let key = key.filter(|_| !playing.map_or(effect.off, |playing| playing.off)).map(|bus| {
+            let show = self.store.read(cx).show.as_ref();
+            show.and_then(|show| Some(show.view.show.bus(bus)?.name.clone())).unwrap_or_default()
+        });
         let shown = DynamicsShown {
             kind: effect.kind.clone(),
-            now: as_playing(&effect.kind, playing),
+            now,
+            key,
             off: effect.off,
             locked: self.locked(),
             of: self.heard_of(effect.id),
@@ -516,6 +564,11 @@ impl ChainView {
                     (value, row)
                 });
                 let mut fields: Vec<_> = fields.collect();
+                if effect.kind.of().has_side_chain() {
+                    let cut = fields.iter().position(|(value, _)| *value == EffectValue::LowCut);
+                    let row = self.side_chain_row(at, effect, cx);
+                    fields.insert(cut.unwrap_or(fields.len()), (EffectValue::LowCut, row));
+                }
                 for (first, title) in groups(effect.kind.of()) {
                     if let Some(at) = fields.iter().position(|(value, _)| *value == first) {
                         fields.insert(at, (first, heading(title)));

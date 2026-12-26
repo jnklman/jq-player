@@ -2,7 +2,7 @@
 //! lies over the saved ones while they run ([`live`]).
 
 use jq_engine::{
-    Band, BandShape, DetectorSettings, EffectId, EffectKind as Played, EffectParams, EffectSettings,
+    Band, BandShape, DetectorSettings, EffectId, EffectKind as Played, EffectParams, EffectSettings, Key,
     LONGEST_TAIL,
 };
 use jq_show::{CueId, Effect, EffectKind, Show};
@@ -10,12 +10,13 @@ use jq_show::{CueId, Effect, EffectKind, Show};
 pub(crate) mod live;
 pub(crate) mod typed;
 
-/// A chain as the engine plays it. The engine tells effects apart within one chain only, as the show does.
-pub(crate) fn params(effects: &[Effect]) -> Vec<EffectParams> {
+/// A chain as the engine plays it; `slot_of` tells the engine's slot of a bus that a side-chain goes by, which hears
+/// nothing if there is none. The engine tells effects apart within one chain only, as the show does.
+pub(crate) fn params(effects: &[Effect], slot_of: impl Fn(&str) -> Option<usize>) -> Vec<EffectParams> {
     let params = |effect: &Effect| EffectParams {
         id: id_of(effect.id),
         on: !effect.off,
-        settings: settings(&effect.kind),
+        settings: settings(&effect.kind, &slot_of),
     };
     effects.iter().map(params).collect()
 }
@@ -30,9 +31,14 @@ pub(crate) fn named(effects: &[Effect], id: EffectId) -> Option<jq_show::EffectI
     effects.iter().find(|effect| id_of(effect.id) == id).map(|effect| effect.id)
 }
 
-/// The chain the show gives cue `id`; `None` without the cue.
-pub(crate) fn chain_of(show: &Show, id: CueId) -> Option<Vec<EffectParams>> {
-    show.cue(id).map(|cue| cue.kind.effects().map_or_else(Vec::new, params))
+/// A chain as a preview plays it: past the busses, so a side-chain hears none.
+pub(crate) fn previewed(effects: &[Effect]) -> Vec<EffectParams> {
+    params(effects, |_| None)
+}
+
+/// [`previewed`] of the chain the show gives cue `id`; `None` without the cue.
+pub(crate) fn preview_of(show: &Show, id: CueId) -> Option<Vec<EffectParams>> {
+    show.cue(id).map(|cue| cue.kind.effects().map_or_else(Vec::new, previewed))
 }
 
 /// About how many seconds a chain rings on after a sound, until that is 60 dB quieter: at most [`LONGEST_TAIL`], where
@@ -108,7 +114,7 @@ impl Budget {
     }
 }
 
-fn settings(kind: &EffectKind) -> EffectSettings {
+fn settings(kind: &EffectKind, slot_of: &impl Fn(&str) -> Option<usize>) -> EffectSettings {
     let (dry, wet, played) = match kind {
         EffectKind::Eq(eq) => {
             let mut bands = [None; jq_engine::MAX_BANDS];
@@ -164,6 +170,10 @@ fn settings(kind: &EffectKind) -> EffectSettings {
                 detector: DetectorSettings {
                     low_cut: compressor.low_cut as f32,
                     high_cut: compressor.high_cut as f32,
+                    key: match &compressor.side_chain {
+                        Some(bus) => slot_of(bus).map_or(Key::Nothing, Key::Bus),
+                        None => Key::Own,
+                    },
                 },
             },
         ),
@@ -204,7 +214,7 @@ mod tests {
         samples[..2].fill(CLICK);
         let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));
         let (mut controller, mut mixer) = engine(EngineConfig::new(RATE, 2));
-        controller.play(VoiceParams { effects: params(effects), ..VoiceParams::new(buffer) }).unwrap();
+        controller.play(VoiceParams { effects: previewed(effects), ..VoiceParams::new(buffer) }).unwrap();
         let mut out = vec![0.0; FRAMES * 2];
         out.chunks_mut(512).for_each(|part| mixer.process(part));
         out.as_chunks().0.to_vec()
@@ -261,7 +271,7 @@ mod tests {
         let level = 10f64.powf(input_db / 20.0) as f32;
         let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, vec![level; FRAMES * 2]));
         let (mut controller, mut mixer) = engine(EngineConfig::new(RATE, 2));
-        let effects = params(&[Effect::new(effect)]);
+        let effects = previewed(&[Effect::new(effect)]);
         // (Lowered behind the effects, as the output ends at 0 dB.)
         controller.play(VoiceParams { effects, trim: 0.05, ..VoiceParams::new(buffer) }).unwrap();
         let mut out = vec![0.0; FRAMES * 2 - 1000];
@@ -280,12 +290,13 @@ mod tests {
         };
         for own in [compressor(-20.0, 4.0, 4.0), compressor(-40.0, 20.0, 0.0), compressor(-6.0, 1.5, 12.0)]
             .into_iter()
-            .flat_map(|own| [6.0, 0.0, 24.0].map(|knee_db| Compressor { knee_db, ..own }))
-            .flat_map(|own| [own, Compressor { dry: 0.8, wet: 0.5, ..own }])
+            .flat_map(|own| [6.0, 0.0, 24.0].map(|knee_db| Compressor { knee_db, ..own.clone() }))
+            .flat_map(|own| [own.clone(), Compressor { dry: 0.8, wet: 0.5, ..own }])
         {
             for around in [-15.0, -11.0, -3.0, -2.0, 0.0, 1.0, 3.0, 5.0] {
                 let input = own.threshold_db + around;
-                let (drawn, played) = (own.output_db(input), settled_db(EffectKind::Compressor(own), input));
+                let (drawn, played) =
+                    (own.output_db(input), settled_db(EffectKind::Compressor(own.clone()), input));
                 assert!((drawn - played).abs() < 0.02, "{own:?} at {input}: {drawn} and {played}");
             }
         }
@@ -308,7 +319,7 @@ mod tests {
             let samples = sine.iter().flat_map(|&sample| [sample as f32; 2]).collect();
             let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));
             let (mut controller, mut mixer) = engine(EngineConfig::new(RATE, 2));
-            let effects = params(&[Effect::new(EffectKind::Lofi(lofi))]);
+            let effects = previewed(&[Effect::new(EffectKind::Lofi(lofi))]);
             controller.play(VoiceParams { effects, trim: 0.5, ..VoiceParams::new(buffer) }).unwrap();
             let mut out = vec![0.0; FRAMES * 2];
             out.chunks_mut(512).for_each(|part| mixer.process(part));
@@ -399,10 +410,10 @@ mod tests {
             }))
         });
         (on.off, off.off) = (false, true);
-        let given = params(&[on, off.clone()]);
+        let given = previewed(&[on, off.clone()]);
         assert_eq!([given[0].on, given[1].on], [true, false]);
         assert!(given[0].id != given[1].id && given[0].settings == given[1].settings);
-        assert_eq!(params(&[off.clone()])[0], given[1], "the same id each time");
+        assert_eq!(previewed(&[off.clone()])[0], given[1], "the same id each time");
         assert!(level_db(&click_through(&[off]), 9000.0).abs() < 0.01);
     }
 }

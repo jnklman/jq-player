@@ -28,6 +28,8 @@ pub(super) struct Detector {
     level: f32,
     before: f32,
     share: Ramp,
+    /// Frames before that begins: a bus nobody has listened to is heard only after them.
+    wait: usize,
     /// The loudest of that on each side since it was last taken; only while it is not the signal itself.
     peak: Option<Frame>,
 }
@@ -42,6 +44,7 @@ impl Detector {
             level: 0.0,
             before: 0.0,
             share: Ramp::constant(1.0),
+            wait: 0,
             peak: None,
         }
     }
@@ -53,6 +56,7 @@ impl Detector {
         if key != self.key {
             (self.key, self.before, self.share) = (key, self.level, Ramp::constant(0.0));
             self.share.start(1.0, frames, Curve::LINEAR);
+            self.wait = if frames > 0 && matches!(key, Key::Bus(_)) { BLOCK_FRAMES } else { 0 };
         }
     }
 
@@ -84,7 +88,10 @@ impl Detector {
         };
         levels.iter_mut().zip(heard).for_each(|(level, frame)| *level = loudest(*frame));
         if !self.share.is_done() {
-            for level in levels.iter_mut() {
+            let waited = self.wait.min(levels.len());
+            self.wait -= waited;
+            levels[..waited].fill(self.before);
+            for level in &mut levels[waited..] {
                 *level = self.before + (*level - self.before) * self.share.tick();
             }
         }

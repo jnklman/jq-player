@@ -265,10 +265,11 @@ cues.
     the presets `telephone`, `old-radio`, `next-room`, `large-church`, `echo`, a stored chain `"My hall"`); each effect by its
     name, a second one of its kind as `reverb 2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `high-cut`,
     `ping-pong`; reverb `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut`; compressor `threshold`, `ratio`, `knee`, `attack`, `release`,
-    `gain`, and `low-cut`, `high-cut` of its side-chain (what it goes by, not what is heard); limiter `ceiling`, `release`; lofi `drive`, `noise`, `crackle`; `eq band 2` with `freq`, `gain`, `q`,
+    `gain`, and of its side-chain (what it goes by, not what is heard) `low-cut`, `high-cut` and `side-chain "Speech"`, a bus
+    in place of its own signal (`none`: that again); limiter `ceiling`, `release`; lofi `drive`, `noise`, `crackle`; `eq band 2` with `freq`, `gain`, `q`,
     `shape low-cut|low-shelf|bell|notch|high-shelf|high-cut`, `slope 6|12|18|24|36|48` (of a cut, dB per octave) or
     `on|off`. Every effect but the limiter has `dry` and `wet`, the levels of the signal without and with it. These, `feedback`, `size`, `damping`, `drive`, `noise` and `crackle` are in
-    percent, frequencies in Hz or `2.5k`; `low-cut` is off at 20 Hz, `high-cut` at 20 kHz. `live` has the switch of an effect and its values, but not `ping-pong`, `shape`, `slope` or the switch of a band.
+    percent, frequencies in Hz or `2.5k`; `low-cut` is off at 20 Hz, `high-cut` at 20 kHz. `live` has the switch of an effect and its values, but not `ping-pong`, `side-chain`, `shape`, `slope` or the switch of a band.
     Of an effect cue they are the state it fades to; naming an effect includes it, `reverb none` leaves it alone
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers and `others`
