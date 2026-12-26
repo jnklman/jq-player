@@ -549,6 +549,8 @@ impl Voice {
 
     pub(crate) fn change_effect(&mut self, effect: EffectId, mut change: EffectChange) {
         if let EffectChange::Set { frames, fade, .. } = &mut change {
+            // (Nothing takes its time while it is paused.)
+            *fade &= !self.silent();
             *frames = if *fade { self.now_if_paused(*frames) } else { self.now_if_unheard(*frames) };
         }
         if let Some(chain) = &mut self.chain {

@@ -526,6 +526,11 @@ impl Reverb {
         self.lines.iter_mut().for_each(Line::clear);
         (self.treble, self.bass, self.early_treble) = ([0.0; LINES], [0.0; LINES], [0.0; 2]);
         self.cuts.clear();
+        // There is nothing to blend from any more.
+        if self.wanted != self.now {
+            (self.now, self.next, self.blend_left, self.waited) = (self.wanted, self.wanted, 0, 0);
+            self.aim_room(0);
+        }
     }
 
     /// Lowers the room as it still sounds to `level` of what it is.

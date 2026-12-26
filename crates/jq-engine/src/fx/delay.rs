@@ -134,6 +134,7 @@ impl Delay {
         self.line.clear();
         self.older.iter_mut().for_each(|old| old.line.clear());
         self.dull = [0.0; 2];
+        self.tap.arrive();
     }
 
     /// Lowers the echoes still to come to `level` of what they are.

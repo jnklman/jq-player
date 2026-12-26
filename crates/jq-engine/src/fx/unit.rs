@@ -392,7 +392,10 @@ impl Unit {
         if parts.has(DRY) || parts.has(WET) {
             self.cross();
         }
-        self.turn(if self.is_heard() { glide.min(self.blend) } else { 0 });
+        // What is there at once although it has sounded, as that is paused, is so within the blend of the resume: a step in
+        // what goes into a memory would click each time it comes back.
+        let least = if fade || self.clean || self.kind.is_keyed() { 0 } else { self.blend / 2 };
+        self.turn(if self.is_heard() { glide.clamp(least, self.blend) } else { 0 });
         if parts.contains(EffectPart::On) {
             if !self.is_heard() {
                 self.set_in(frames.min(self.blend));

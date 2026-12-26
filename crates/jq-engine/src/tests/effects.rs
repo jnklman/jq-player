@@ -333,6 +333,24 @@ fn a_jump_while_paused_leaves_no_tail_of_the_old_place() {
 }
 
 /// The sound is blended in only behind the effects, so they must not hear it begin at once.
+/// Another time set on a paused voice holds from the first frame of the place it jumps to, though it would blend over to it
+/// if it played on from where it is.
+#[test]
+fn a_time_changed_while_paused_is_there_after_a_jump() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = clicks(2000, &[(1012, 1.0)], Sends::NONE);
+    (p.out, p.effects) = (VoiceOut::Direct(0), vec![effect(1, echo(0.02))]);
+    let id = ctl.play(p).unwrap();
+    left(&mut mix, 50);
+    ctl.pause(id).unwrap();
+    left(&mut mix, 20);
+    ctl.set_effects(EffectTarget::Voice(id), &[effect(1, echo(0.2))]).unwrap();
+    ctl.seek(id, 1000, 0).unwrap();
+    ctl.resume(id).unwrap();
+    let heard = left(&mut mix, 300);
+    assert!(all_close(&heard, |i| if [12, 212].contains(&i) { 1.0 } else { 0.0 }), "{heard:?}");
+}
+
 #[test]
 fn what_a_resume_blends_in_comes_back_as_an_echo_without_a_click() {
     for added in [false, true] {

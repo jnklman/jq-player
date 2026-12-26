@@ -321,6 +321,11 @@ impl Tap {
         }
     }
 
+    /// Is where it is wanted: there is nothing to blend.
+    pub(super) fn arrive(&mut self) {
+        self.aim(self.wanted, false);
+    }
+
     /// `frame` gives what was written so many frames ago.
     #[inline]
     pub(super) fn read(&mut self, frame: impl Fn(usize) -> Frame) -> Frame {
