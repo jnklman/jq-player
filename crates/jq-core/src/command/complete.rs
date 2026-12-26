@@ -197,6 +197,12 @@ pub fn complete(line: &str, scene: &Scene) -> Completion {
         }
         let bus = typed.bus.as_ref().and_then(|name| find_bus(scene.show, name).ok());
         let before = completion.suggestions.len();
+        // Single effects are taken out, not the chains of the libraries.
+        let takes_out = |part: &Part| matches!(part, Part::Settings(Verb::Remove | Verb::BusRemove));
+        let scene = match form.parts.iter().any(takes_out) {
+            true => &Scene { chains: &[], ..*scene },
+            false => scene,
+        };
         // More than one thing can be said of an effect.
         let is_said = |field: Field| {
             !matches!(field, Field::Effect(_, EffectPart::Whole))

@@ -421,6 +421,10 @@ fn effects_are_suggested_as_far_as_they_are_there() {
         assert!(chains.iter().any(|next| next == word), "{word}: {chains:?}");
     }
     assert!(!has("cue sound remove effects ", "telephone"));
+    assert!(
+        has("cue sound add effects ", "\"Radio play\"")
+            && !has("cue sound remove effects ", "\"Radio play\"")
+    );
     let off = |line: &str| {
         let completion = Now::default().with(&show, |scene| complete(line, scene));
         completion.suggestions.into_iter().map(|own| (own.insert, own.off)).collect::<Vec<_>>()
