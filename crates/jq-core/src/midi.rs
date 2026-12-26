@@ -442,4 +442,21 @@ mod tests {
         assert_eq!(json, r#"{"trigger":{"kind":"cc","channel":15,"controller":64},"action":"go"}"#);
         assert_eq!(serde_json::from_str::<MidiBinding>(&json).unwrap(), b);
     }
+
+    /// Bytes of any kind, also cut off and longer than a message is.
+    #[test]
+    fn noise_is_harmless() {
+        let mut rng = fastrand::Rng::with_seed(1);
+        let mut decoder = MidiDecoder::default();
+        let show = Show::default();
+        for _ in 0..100_000 {
+            let mut message: Vec<u8> = (0..rng.usize(..12)).map(|_| rng.u8(..)).collect();
+            decoder.event(&message);
+            message.splice(0..0, [0xf0, 0x7f, 0x7f, 0x02, 0x7f, rng.u8(..0x20)]);
+            message.push(0xf7);
+            if let Some(command) = msc(&message, 0) {
+                let _ = msc_actions(&show, &command);
+            }
+        }
+    }
 }

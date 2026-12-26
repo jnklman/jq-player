@@ -1938,4 +1938,82 @@ mod tests {
         assert_eq!(decode(&received)[0].0, "/go");
         drop(listener);
     }
+
+    /// Packets broken in any way, text and what is asked for with any arguments: nothing panics, and what is typed for
+    /// arguments means them again.
+    #[test]
+    fn noise_is_harmless() {
+        let mut rng = fastrand::Rng::with_seed(1);
+        let show = show_with(&["1", "2", "2.5", "10", "[", "ä", "x*"]);
+        let ids: Vec<CueId> = show.cues.iter().map(|cue| cue.id).collect();
+        let named = Named { playhead: Some(ids[0]), active: &|| ids.clone(), selected: Some(&ids) };
+        let floats =
+            [0.0, -0.0, 1.0, 0.1, f32::MAX, f32::MIN, f32::MIN_POSITIVE, f32::NAN, f32::INFINITY, 16777217.0];
+        let texts = [
+            "",
+            " ",
+            "1",
+            "-1,5",
+            "a b",
+            "\"",
+            "\\",
+            "a\\\"b",
+            "\n",
+            "ä\u{202f}",
+            "inf",
+            "-inf",
+            ".",
+            "1e5",
+            "[1-",
+            "*",
+        ];
+        let words = [
+            "cue", "2*", "[1-3]", "volume", "+", "flag", "eq", "band", "9", "go", "", "bus", "main", "%",
+            "?*?*?*x",
+        ];
+        for round in 0..30_000 {
+            let mut args = Vec::new();
+            for _ in 0..rng.usize(..4) {
+                args.push(match rng.usize(..5) {
+                    0 => OscType::Int(rng.i32(..)),
+                    1 => OscType::Float(floats[rng.usize(..floats.len())]),
+                    2 => OscType::Array(rosc::OscArray { content: vec![OscType::Bool(true), OscType::Nil] }),
+                    3 => OscType::Blob(vec![1; rng.usize(..9)]),
+                    _ => OscType::String(texts[rng.usize(..texts.len())].into()),
+                });
+            }
+            let path = (0..rng.usize(1..6)).map(|_| words[rng.usize(..words.len())]);
+            let addr = format!("/{}", path.collect::<Vec<_>>().join("/"));
+            super::incoming(&show, &named, &addr, &args);
+            let typed: Vec<OscArg> = args
+                .iter()
+                .filter_map(|arg| match arg {
+                    OscType::Int(int) => Some(OscArg::Int(*int)),
+                    OscType::Float(float) if float.is_finite() => Some(OscArg::Float(*float)),
+                    OscType::String(text) => Some(OscArg::String(text.clone())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(typed_args(&args_text(&typed)), typed, "{}", args_text(&typed));
+
+            let message = OscPacket::Message(rosc::OscMessage { addr, args });
+            let timetag = rosc::OscTime { seconds: 0, fractional: 1 };
+            let bundle =
+                OscPacket::Bundle(rosc::OscBundle { timetag, content: vec![message.clone(), message] });
+            let mut bytes = rosc::encoder::encode(&bundle).unwrap();
+            assert_eq!(decode(&bytes).len(), 2);
+            for _ in 0..rng.usize(1..4) {
+                let at = rng.usize(..bytes.len());
+                match rng.usize(..4) {
+                    0 => bytes.truncate(at.max(1)),
+                    1 => bytes.insert(at, rng.u8(..)),
+                    2 => bytes[at] = [0, 0xff, 0x7f, b'[', b']', b',', b'b'][rng.usize(..7)],
+                    _ => bytes[at] = rng.u8(..),
+                }
+            }
+            for (address, args) in decode(&bytes).iter().chain(&decode_text(&bytes[round % bytes.len()..])) {
+                super::incoming(&show, &named, address, args);
+            }
+        }
+    }
 }
