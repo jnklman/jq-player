@@ -558,3 +558,72 @@ fn each_part_stands_for_one_value() {
     let beyond = EffectParts::NONE.with(EffectPart::BandQ(MAX_BANDS));
     assert!(beyond.is_empty() && !beyond.contains(EffectPart::BandQ(MAX_BANDS)));
 }
+
+/// What sounds when a chain is fed again in the fade at the end of its longest tail: the new sound as ever, and the old
+/// one from there on at the level the fade had. All kinds of memory are lowered alike, also where they are read at two
+/// places.
+#[test]
+fn what_is_left_of_a_tail_is_lowered_and_nothing_else() {
+    const RATE: u32 = 8000;
+    let (fed_again, rate) = (28 * RATE as usize + 77, RATE as usize);
+    let sounds = |first: bool, again: bool| {
+        let mut input = vec![[0.0; 2]; 32 * rate];
+        let noise = noise(rate);
+        if first {
+            input[..rate].copy_from_slice(&noise);
+        }
+        if again {
+            input[fed_again..][..rate]
+                .iter_mut()
+                .zip(&noise)
+                .for_each(|(to, [l, r])| *to = [r * 0.3, l * 0.3]);
+        }
+        input
+    };
+    let settings = [
+        eq(&[band(BandShape::Bell, 90.0, 12.0, 8.0)]),
+        delay(1.3, 0.95, true, (1.0, 1.0)),
+        room([12.0, 0.1, 0.9, 0.3], [60.0, 3000.0]).mixed(1.0, 1.0),
+    ];
+    // Without a limit: a source that never ends.
+    let endless = |mut input: Vec<Frame>, moves: bool| {
+        let mut chain = chain(RATE, &settings);
+        play(&mut chain, &mut input, moves, |chain, block| chain.run_source(block, block.len()));
+        input
+    };
+    fn play(chain: &mut Chain, input: &mut [Frame], moves: bool, run: impl Fn(&mut Chain, &mut [Frame])) {
+        for (i, block) in input.chunks_mut(100).enumerate() {
+            // Just before it is fed again, so that both are read at two places.
+            if moves && i == 2239 {
+                let params = effect(1, delay(1.1, 0.95, true, (1.0, 1.0)));
+                let change = EffectChange::Set {
+                    params,
+                    parts: EffectParts::ALL,
+                    frames: 20,
+                    curve: Curve::LINEAR,
+                    fade: false,
+                };
+                chain.change(params.id, change);
+            }
+            run(chain, block);
+        }
+    }
+    for moves in [false, true] {
+        let (old, new) = (endless(sounds(true, false), moves), endless(sounds(false, true), moves));
+        let mut heard = sounds(true, true);
+        play(&mut chain(RATE, &settings), &mut heard, moves, Chain::run);
+        let way = (fed_again - 26 * rate) as f32 / (5 * rate) as f32;
+        let level = 1.0 - way * way * (3.0 - 2.0 * way);
+        assert!((0.3..0.7).contains(&level) && loudest(&old[fed_again..]) > 0.05);
+        for i in 0..heard.len() {
+            let limit = if i < 26 * rate { 1.0 } else { level };
+            if (26 * rate..fed_again).contains(&i) {
+                continue;
+            }
+            for side in 0..2 {
+                let want = old[i][side] * limit + new[i][side];
+                assert!((heard[i][side] - want).abs() < 2e-3, "{i}: {}, not {want}", heard[i][side]);
+            }
+        }
+    }
+}

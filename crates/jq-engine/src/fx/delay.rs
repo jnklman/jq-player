@@ -134,6 +134,13 @@ impl Delay {
         self.dull = [0.0; 2];
     }
 
+    /// Lowers the echoes still to come to `level` of what they are.
+    pub(super) fn lower(&mut self, level: f32) {
+        self.line.lower(level);
+        self.older.iter_mut().for_each(|line| line.lower(level));
+        self.dull = self.dull.map(|held| held * level);
+    }
+
     pub(super) fn memory(&self) -> u32 {
         self.tap.furthest() as u32 + 1
     }

@@ -178,6 +178,11 @@ impl Filter {
     pub(crate) fn clear(&mut self) {
         self.state = SILENT;
     }
+
+    /// Lowers what it still holds of what it has heard to `level` of that.
+    pub(crate) fn lower(&mut self, level: f32) {
+        self.state.as_flattened_mut().iter_mut().for_each(|held| *held *= f64::from(level));
+    }
 }
 
 /// A low and a high cut of 12 dB per octave, each of which passes everything unchanged at the end of its range.
@@ -218,5 +223,9 @@ impl Cuts {
 
     pub(crate) fn clear(&mut self) {
         self.filters.iter_mut().for_each(Filter::clear);
+    }
+
+    pub(crate) fn lower(&mut self, level: f32) {
+        self.filters.iter_mut().for_each(|filter| filter.lower(level));
     }
 }

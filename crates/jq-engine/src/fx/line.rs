@@ -129,6 +129,7 @@ pub(super) fn flushed(value: f32) -> f32 {
 pub(super) trait Sample: Copy {
     const ZERO: Self;
     fn flushed(self) -> Self;
+    fn at(self, level: f32) -> Self;
 }
 
 impl Sample for f32 {
@@ -136,12 +137,18 @@ impl Sample for f32 {
     fn flushed(self) -> Self {
         flushed(self)
     }
+    fn at(self, level: f32) -> Self {
+        self * level
+    }
 }
 
 impl Sample for Frame {
     const ZERO: Self = [0.0; 2];
     fn flushed(self) -> Self {
         self.map(flushed)
+    }
+    fn at(self, level: f32) -> Self {
+        self.map(|sample| sample * level)
     }
 }
 
@@ -151,6 +158,10 @@ pub(super) struct Line<S> {
     at: usize,
     /// How many were written since it was cleared; those before count as silence, so clearing costs nothing.
     filled: usize,
+    /// How many were written since what it held was lowered (at most its length, which they are if it never was), and to
+    /// what level: it is brought there where it is read, as doing it to all at once would take the audio thread too long.
+    fresh: usize,
+    level: f32,
 }
 
 impl<S: Sample> Line<S> {
@@ -160,12 +171,12 @@ impl<S: Sample> Line<S> {
         // Zeroed memory only becomes real when it is written, which is not to happen on the audio thread.
         std::hint::black_box(&mut memory[..]).fill(S::ZERO);
         std::hint::black_box(&mut memory[..]);
-        Self { frames: memory.into(), at: 0, filled: 0 }
+        Self { fresh: memory.len(), frames: memory.into(), at: 0, filled: 0, level: 1.0 }
     }
 
     /// Without any memory, which allocates nothing.
     pub(super) fn none() -> Self {
-        Self { frames: Box::default(), at: 0, filled: 0 }
+        Self { frames: Box::default(), at: 0, filled: 0, fresh: 0, level: 1.0 }
     }
 
     /// How many frames it holds.
@@ -178,7 +189,14 @@ impl<S: Sample> Line<S> {
     }
 
     pub(super) fn clear(&mut self) {
-        self.filled = 0;
+        (self.filled, self.fresh, self.level) = (0, self.frames.len(), 1.0);
+    }
+
+    /// Lowers all it holds to `level` of that. (Where a part of it was lowered before and is still there, what came
+    /// behind that is lowered with it; as long as the lines are, that part is gone by then.)
+    pub(super) fn lower(&mut self, level: f32) {
+        self.level = if self.fresh >= self.filled { level } else { self.level * level };
+        self.fresh = 0;
     }
 
     /// It is full, so what was written before may be lost.
@@ -193,7 +211,8 @@ impl<S: Sample> Line<S> {
             return S::ZERO;
         }
         let at = if self.at >= back { self.at - back } else { self.at + self.frames.len() - back };
-        self.frames.get(at).copied().unwrap_or(S::ZERO)
+        let sample = self.frames.get(at).copied().unwrap_or(S::ZERO);
+        if back > self.fresh { sample.at(self.level) } else { sample }
     }
 
     /// Fills `out` with what was written from `back` frames ago on: as [`Line::read`] with one less for each.
@@ -211,6 +230,8 @@ impl<S: Sample> Line<S> {
         let (one, other) = out.split_at_mut(first);
         one.copy_from_slice(&self.frames[from..from + first]);
         other.copy_from_slice(&self.frames[..other.len()]);
+        let lowered = back.saturating_sub(self.fresh).min(out.len());
+        out[..lowered].iter_mut().for_each(|sample| *sample = sample.at(self.level));
     }
 
     /// [`Line::write`] for each of `samples`.
@@ -226,6 +247,7 @@ impl<S: Sample> Line<S> {
             flush(&mut self.frames, other);
             self.at = (self.at + part.len()) % self.frames.len().max(1);
             self.filled = (self.filled + part.len()).min(self.frames.len());
+            self.fresh = (self.fresh + part.len()).min(self.frames.len());
         }
     }
 
@@ -236,6 +258,7 @@ impl<S: Sample> Line<S> {
         }
         self.at = if self.at + 1 >= self.frames.len() { 0 } else { self.at + 1 };
         self.filled = (self.filled + 1).min(self.frames.len());
+        self.fresh = (self.fresh + 1).min(self.frames.len());
     }
 }
 

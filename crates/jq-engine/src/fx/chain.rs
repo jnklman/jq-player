@@ -4,12 +4,18 @@ use crate::bus::{BLOCK_FRAMES, Frame};
 use crate::meter::peak_of;
 use crate::ramp::{Curve, Ramp};
 
+use super::dynamics::loudest;
+use super::longest::Longest;
 use super::settings::{EffectChange, EffectId, EffectPart, MAX_EFFECTS, NewEffect};
 use super::tap::Tap;
 use super::unit::Unit;
 
 /// Up to this (−90 dB) a sound or tail counts as silence.
 pub(super) const QUIET: f32 = 3.2e-5;
+
+/// Up to this (−140 dB, less than the smallest step of 24 bits) nothing is fed to a bus. So much lower than [`QUIET`],
+/// as what an open microphone gives while nobody speaks is something: its level must not come and go.
+const NOTHING: f32 = 1e-7;
 
 /// Room for the effects of a chain and as many on their way out.
 const ROOM: usize = MAX_EFFECTS * 2;
@@ -25,6 +31,7 @@ pub(crate) struct Chain {
     /// Frames for which something may still come out of it.
     rings: u32,
     hush: Option<Hush>,
+    longest: Longest,
 }
 
 /// The level of a chain on its way to silence, where it is cleared, and back up from there.
@@ -53,6 +60,7 @@ impl Chain {
             dry: vec![[0.0; 2]; BLOCK_FRAMES].into(),
             rings: 0,
             hush: None,
+            longest: Longest::new(sample_rate),
         }
     }
 
@@ -91,6 +99,7 @@ impl Chain {
         if let Some(before) = before {
             self.let_go(before, before.units.len(), at, frames);
             (self.rings, self.hush) = (before.rings, before.hush.take());
+            self.longest = before.longest;
             self.ring_on();
             self.keep_taps(before);
         }
@@ -180,6 +189,7 @@ impl Chain {
     pub(crate) fn clear(&mut self) {
         self.units.iter_mut().for_each(|unit| unit.clear());
         (self.rings, self.hush) = (0, None);
+        self.longest.restart(0);
     }
 
     /// The effects that hold nothing yet take in what they hear from silence up, over `frames`: a sound that is blended
@@ -206,8 +216,19 @@ impl Chain {
         self.units.iter_mut().for_each(|unit| unit.skip(frames));
     }
 
-    /// Runs `frames` through it, which must be real numbers.
+    /// Runs `frames` through it, which must be real numbers. Its tail lasts at most [`super::LONGEST_TAIL`] from the
+    /// last one on that is not silent.
     pub(crate) fn run(&mut self, frames: &mut [Frame]) {
+        self.run_fed(frames, None);
+    }
+
+    /// [`Chain::run`] with the first `read` frames from a source, silent or not, and the others from none: its tail
+    /// counts from there.
+    pub(crate) fn run_source(&mut self, frames: &mut [Frame], read: usize) {
+        self.run_fed(frames, Some(read));
+    }
+
+    fn run_fed(&mut self, frames: &mut [Frame], read: Option<usize>) {
         let mut from = 0;
         while from < frames.len() {
             let rest = &mut frames[from..];
@@ -216,9 +237,44 @@ impl Chain {
                 // Up to where it is silent, or back.
                 length = length.min(hush.level.left().max(1) as usize);
             }
+            let read = read.map(|read| read.saturating_sub(from));
+            let (length, silent) = self.unfed(&rest[..length], read);
             self.run_block(&mut rest[..length]);
+            if silent < length {
+                self.longest.restart(silent);
+            } else {
+                self.longest.pass(length);
+            }
+            if self.longest.is_over() {
+                self.clear();
+            }
             from += length;
         }
+    }
+
+    /// How many of `frames` can be run at once, for the longest tail to begin its fade, end and be broken off at the
+    /// very frame, and how many of them at their end feed it nothing.
+    fn unfed(&mut self, frames: &[Frame], read: Option<usize>) -> (usize, usize) {
+        let is_fed = |i: usize| read.map_or_else(|| loudest(frames[i]) > NOTHING, |read| i < read);
+        if self.rings == 0 {
+            self.longest.restart(0);
+        }
+        let left = self.longest.left();
+        if self.longest.is_fading() || left < frames.len() {
+            let silent = (0..frames.len()).position(is_fed).unwrap_or(frames.len());
+            if silent > 0 {
+                let length = silent.min(left);
+                return (length, length);
+            }
+            if self.longest.is_fading() {
+                // What comes is heard as ever, and what is left of the tail as low as it is by now.
+                let level = self.longest.level();
+                self.units.iter_mut().for_each(|unit| unit.lower(level));
+                self.longest.restart(0);
+            }
+        }
+        let silent = (0..frames.len()).rev().take_while(|&i| !is_fed(i)).count();
+        (frames.len(), silent)
     }
 
     fn run_block(&mut self, frames: &mut [Frame]) {
@@ -231,6 +287,12 @@ impl Chain {
         loud |= is_loud(frames);
         let memory = self.memory();
         self.rings = if loud { memory } else { self.rings.saturating_sub(frames.len() as u32).min(memory) };
+        if self.longest.is_fading() {
+            for frame in frames.iter_mut() {
+                let level = self.longest.tick();
+                *frame = frame.map(|sample| sample * level);
+            }
+        }
         let Some(hush) = &mut self.hush else { return };
         for frame in frames {
             let gain = hush.level.tick();

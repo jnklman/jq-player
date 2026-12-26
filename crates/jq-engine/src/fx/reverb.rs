@@ -523,6 +523,17 @@ impl Reverb {
         self.cuts.clear();
     }
 
+    /// Lowers the room as it still sounds to `level` of what it is.
+    pub(super) fn lower(&mut self, level: f32) {
+        self.before.iter_mut().for_each(|line| line.lower(level));
+        let blurs = self.blurs.as_flattened_mut().iter_mut().chain(self.early_blurs.as_flattened_mut());
+        blurs.for_each(|blur| blur.0.lower(level));
+        self.lines.iter_mut().for_each(|line| line.lower(level));
+        let held = self.treble.iter_mut().chain(&mut self.bass).chain(&mut self.early_treble);
+        held.for_each(|held| *held *= level);
+        self.cuts.lower(level);
+    }
+
     /// The pre-delay and the way through the longest line and the all-passes.
     pub(super) fn memory(&self) -> u32 {
         let blurs = self.blurs[1].iter().map(|blur| blur.0.len()).sum::<usize>();

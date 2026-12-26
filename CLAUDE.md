@@ -220,7 +220,11 @@
   voice can do belongs in there. At the source's own end only the tail is left: `Event::SourceEnded` once, then
   `Finished` when `Chain::rings` is over (`Finished` alone: stopped, or it never had effects); a stop cuts the tail as
   well. With all voices taken, a new one takes the place of the oldest tail. A bus's tail keeps its strip `fed`; only
-  `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). What begins to hear a sound in its middle
+  `StopAll`, and `FadeAll` once it is over, silence it (`Chain::silence`). No tail outlasts `LONGEST_TAIL` (`fx/longest.rs`: 30 s,
+  the last 5 a fade): of a voice from the end of its source, of a bus from the last sample above −140 dB fed to it, so an open
+  microphone always feeds and a paused or silent voice never. Fed again in that fade, a bus plays the new sound in full:
+  what the effects hold is lowered to where the fade was (`Unit::lower`, in a `Line` only as it is read), which an effect
+  with a new kind of memory has to do as well. What begins to hear a sound in its middle
   takes it in from silence up (`begin`), or it would click at each echo. An effect with echoes that is blended in, or whose
   dry and wet cross, leaves the signal until its echoes have gathered (`fx/fill.rs`), at most until the sound is
   followed by half a second of silence: nothing an effect cue does may dip, and nothing of the signal may pass where
@@ -284,7 +288,7 @@
   they are held, frozen or found taken over. It is told in `EffectState` (all effects of a bus, of a cue only those
   that differ; `added` names one that is not in the show). `State::tails` is what rings, for the program only. Reductions travel as `LevelMeter`s in dB
   (`MeterOf::is_reduction`). A preview (`PreviewSound::effects`) has the cue's own chain and its tail; a remote
-  device's is as long as `PreviewSound::tail` says, at most `MAX_TAIL` more.
+  device's is as long as `PreviewSound::tail` says, at most `LONGEST_TAIL`.
 - **Effects in the program**: how a value is shown and set (unit, step, slider's spread, name) is
   `crates/jq-app/src/effects/values.rs` alone, what is said of and done to whole chains `chain.rs` beside it, the
   equalizer's curve `eq_plot.rs`. A chain is edited by one view, `ChainView` (`panels/inspector/effects/`), which

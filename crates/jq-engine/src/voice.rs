@@ -1165,7 +1165,7 @@ impl Voice {
         }
         out[read..].fill([0.0; 2]);
         if let Some(chain) = &mut self.chain {
-            chain.run(out);
+            chain.run_source(out, read);
         }
         let mut played = 0;
         for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {

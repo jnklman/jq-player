@@ -13,6 +13,7 @@ mod effect_gaps;
 mod effect_moves;
 mod effects;
 mod fades;
+mod longest;
 mod loops;
 mod meters;
 mod near_end;

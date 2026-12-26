@@ -3,7 +3,7 @@
 //!
 //! The control thread makes each chain with all its memory and frees it again; the audio thread only takes it over.
 //! What is changed while it sounds blends: values glide, an effect comes and goes against the signal without it, and
-//! one whose echoes come later leaves no hole ([`fill`]).
+//! one whose echoes come later leaves no hole ([`fill`]). No tail lasts longer than [`LONGEST_TAIL`].
 
 mod chain;
 mod delay;
@@ -11,6 +11,7 @@ mod dynamics;
 mod eq;
 mod fill;
 mod line;
+mod longest;
 mod reverb;
 mod settings;
 mod tap;
@@ -22,6 +23,7 @@ mod tests;
 use crate::voice::VoiceId;
 
 pub(crate) use chain::Chain;
+pub use longest::LONGEST_TAIL;
 pub use settings::{
     Band, BandShape, EffectId, EffectKind, EffectParams, EffectPart, EffectParts, EffectSettings, MAX_BANDS,
     MAX_EFFECTS, MAX_ORDER,

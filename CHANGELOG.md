@@ -28,7 +28,8 @@ different in the app, not how the code changed). The Release workflow turns
   in and out with the gain reduction between them, and the last five seconds. A delay draws its echoes on the left and
   right, a reverb its decay and that of its treble, both beside the level that comes out.
 - A reverb or an echo rings out after the end of its cue; a stop cuts it. The running cues show it meanwhile in purple,
-  with buttons to fade, pause and stop it.
+  with buttons to fade, pause and stop it. No tail lasts longer than 30 seconds, on a bus after the last sound on it: one
+  that would go on is faded out over the last five.
 - Busses have effects of their own, on everything that goes to them, such as one reverb for several cues: "FX" on the
   strip in the mixer opens the bus in the inspector, with its name and its chain. The strip lists the effects,
   each with a switch: in edit mode it is saved in the show, in show mode it only changes what is heard now, until "Reset

@@ -34,6 +34,11 @@ impl Eq {
         self.filters().for_each(Filter::clear);
     }
 
+    /// Lowers what it still holds to `level` of that.
+    pub(super) fn lower(&mut self, level: f32) {
+        self.filters().for_each(|filter| filter.lower(level));
+    }
+
     fn filters(&mut self) -> impl Iterator<Item = &mut Filter> {
         self.bands.as_flattened_mut().iter_mut()
     }

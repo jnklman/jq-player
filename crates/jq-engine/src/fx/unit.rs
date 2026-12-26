@@ -65,6 +65,17 @@ impl Kind {
         }
     }
 
+    /// Those with a memory lower what is in it to `level` of that. The others then hear it quieter, and go there at
+    /// their own pace.
+    fn lower(&mut self, level: f32) {
+        match self {
+            Self::Eq(eq) => eq.lower(level),
+            Self::Delay(delay) => delay.lower(level),
+            Self::Reverb(reverb) => reverb.lower(level),
+            Self::Compressor(_) | Self::Limiter(_) => {}
+        }
+    }
+
     /// Those with a memory take in what they hear from silence up, over `frames`.
     fn begin(&mut self, frames: u32) {
         match self {
@@ -424,6 +435,13 @@ impl Unit {
         self.fill.end();
         if !std::mem::replace(&mut self.clean, true) {
             self.kind.clear();
+        }
+    }
+
+    /// Lowers what it still holds of what it has heard to `level` of that; what comes next is heard as ever.
+    pub(super) fn lower(&mut self, level: f32) {
+        if !self.clean {
+            self.kind.lower(level);
         }
     }
 
