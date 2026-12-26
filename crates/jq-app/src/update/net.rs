@@ -65,3 +65,46 @@ pub fn download(url: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Result
     }
     Ok(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    use super::*;
+
+    /// The address of a server on this computer that answers one request with `answer` and hangs up.
+    fn answering(answer: &'static [u8]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            // The whole request, or hanging up would reset the connection before the answer is read.
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            stream.write_all(answer).unwrap();
+        });
+        url
+    }
+
+    #[test]
+    fn only_a_whole_file_is_downloaded() {
+        let whole = answering(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\ninstaller");
+        let mut told = Vec::new();
+        assert_eq!(download(&whole, |done, total| told.push((done, total))), Ok(b"installer".to_vec()));
+        assert_eq!(told.last(), Some(&(9, Some(9))));
+        let cut_off = answering(b"HTTP/1.1 200 OK\r\nContent-Length: 900\r\n\r\ninstaller");
+        assert!(download(&cut_off, |_, _| ()).is_err());
+        let missing = answering(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found");
+        assert!(download(&missing, |_, _| ()).is_err());
+        let endless = answering(b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\ninstaller");
+        assert_eq!(download(&endless, |_, _| ()), Err(Detail::UpdateTooLarge));
+        // Nobody listens there any more.
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert!(download(&format!("http://{closed}/file"), |_, _| ()).is_err());
+    }
+}
