@@ -868,6 +868,35 @@ fn a_fade_of_all_silences_the_busses_when_it_is_over() {
     }
 }
 
+/// A voice runs out of data while everything fades, for so long that the echoes on its bus are gone, and is back before
+/// the fade is over: what it sets off then ends with the fade. (It feeds the bus silence meanwhile. One that has not
+/// begun yet, for lack of data, ends as the fade starts.)
+#[test]
+fn a_fade_of_all_silences_what_a_late_file_sets_off() {
+    const BLOCK: usize = 64;
+    const BLOCKS: usize = 160;
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    ctl.set_effects(EffectTarget::Bus(0), &[effect(1, echo(0.1))]).unwrap();
+    let (buffer, data) = stream_buffer(3, &[0]);
+    let mut voice = VoiceParams::new(buffer);
+    voice.out = VoiceOut::Busses(Sends::to(0, 1.0));
+    voice.start = stream::CHUNK_FRAMES - BLOCK;
+    ctl.play(voice).unwrap();
+    let mut blocks = |count: usize| -> Vec<f32> { (0..count).flat_map(|_| left(&mut mix, BLOCK)).collect() };
+    assert!(blocks(1).iter().any(|&s| s > 0.0));
+    // (At 1000 frames per second.)
+    ctl.fade_all(Duration::from_millis((BLOCKS * BLOCK) as u64), Curve::LINEAR).unwrap();
+    let starved = blocks(BLOCKS - 10);
+    assert!(starved[starved.len() - BLOCK..].iter().all(|&s| s == 0.0), "its echoes are gone");
+    for chunk in 1..3 {
+        data.store(chunk, vec![0.5; stream::CHUNK_FRAMES * 2]);
+    }
+    assert!(blocks(9).iter().any(|&s| s > 0.02), "it is back");
+    blocks(2);
+    assert!(blocks(20)[20..].iter().all(|&s| s == 0.0));
+}
+
 /// The tail of a bus is silenced with the last voice, not a whole fade after the second press.
 #[test]
 fn a_second_fade_of_all_does_not_keep_a_bus_ringing() {
@@ -1174,4 +1203,24 @@ fn a_stereo_that_goes_faster_than_it_began_to_does_not_click() {
     let step = out.windows(3).map(|sides| (sides[2] - sides[0]).abs()).fold(0.0, f32::max);
     assert!(step < 0.01, "{step}");
     assert_eq!(out.last(), Some(&0.5));
+}
+
+/// A value put elsewhere in the last moment of a sound is there when the next one begins: the short blend to it goes on in
+/// the silence between them.
+#[test]
+fn a_blend_ends_in_silence() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    let bus = EffectTarget::Bus(0);
+    ctl.set_effects(bus, &[effect(1, EffectKind::Eq([None; MAX_BANDS]).mixed(0.0, 1.0))]).unwrap();
+    let mut short = sent(0.5, Sends::to(0, 1.0));
+    short.end = Some(100);
+    ctl.play(short).unwrap();
+    // In short callbacks, as the bus is fed for the whole of the last one.
+    (0..12).for_each(|_| drop(left(&mut mix, 8)));
+    ctl.set_effect_ramp(bus, EffectId(1), EffectPart::Wet, Ramp::constant(0.25)).unwrap();
+    (0..50).for_each(|_| drop(left(&mut mix, 8)));
+    ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    let heard = left(&mut mix, 50);
+    assert!(heard.iter().all(|&s| (s - 0.125).abs() < 1e-6), "{heard:?}");
 }

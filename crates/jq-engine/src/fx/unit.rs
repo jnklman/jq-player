@@ -241,6 +241,8 @@ pub(super) struct Unit {
     moving: bool,
     /// Frames left of the step begun last, to whose end the values glide.
     step_left: usize,
+    /// Frames left of the blend of a change that is no move.
+    blending: usize,
     /// Its way into and out of the chain, whether or not it is on.
     presence: Ramp,
     /// Frames before `presence` begins to move and it hears anything.
@@ -281,6 +283,7 @@ impl Unit {
             course: Course::new(&params),
             moving: false,
             step_left: 0,
+            blending: 0,
             presence: Ramp::constant(1.0),
             wait: 0,
             leaving: false,
@@ -326,7 +329,7 @@ impl Unit {
 
     /// After a change of its course: from where it is, over `frames`; what moves goes on with the next step.
     fn turn(&mut self, frames: u32) {
-        (self.moving, self.step_left) = (self.course.moves(), 0);
+        (self.moving, self.step_left, self.blending) = (self.course.moves(), 0, frames as usize);
         self.aim(&self.course.values_in(0), frames);
     }
 
@@ -628,7 +631,8 @@ impl Unit {
         if let Kind::Stereo(stereo) = &mut self.kind {
             stereo.skip(frames);
         }
-        if self.moving {
+        // (Nor is the rest of a blend left for the next sound.)
+        if self.moving || self.blending > 0 {
             self.course.skip_values(frames);
             self.turn(0);
         }
@@ -711,6 +715,7 @@ impl Unit {
             if self.step_left == 0 {
                 self.moving = self.course.moves();
             }
+            self.blending = self.blending.saturating_sub(length);
             from += length;
         }
         // Not to happen, but it would stay in the memory of the effect for ever.
