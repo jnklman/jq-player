@@ -774,3 +774,11 @@ fn position_cues_into_a_cue_and_those_that_moved() {
     let remap = split.split_part_at(12.0, FILE);
     assert!(moved_position_cues(&show, id, &before, &split, &remap).is_empty());
 }
+
+#[test]
+fn a_part_a_file_asks_to_play_billions_of_times_does_not_take_all_memory() {
+    let sound = cue(vec![Part::file(0.0, 1.0).times(u32::MAX), Part::file(5.0, 6.0)]);
+    let passes = sound.resolve(FILE);
+    assert_eq!(passes.len(), MAX_PASSES as usize + 1);
+    assert!(close(sound.cue_length(FILE), passes.last().unwrap().at + 1.0), "as long as it plays");
+}

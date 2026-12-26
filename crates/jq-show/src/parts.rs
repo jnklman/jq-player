@@ -29,6 +29,10 @@ pub(crate) const POWER_ABOVE: f64 = 0.010;
 pub const PART_GAIN_MIN: f64 = -60.0;
 pub const PART_GAIN_MAX: f64 = 12.0;
 
+/// The most passes of a part that play, far more than the program lets anybody set: each takes memory, and a file
+/// written by hand can ask for billions.
+const MAX_PASSES: u32 = 10_000;
+
 /// Two positions this close are the same (seconds).
 const EPS: f64 = 1e-9;
 
@@ -111,7 +115,7 @@ impl Part {
     pub fn passes(&self) -> u32 {
         match self.material {
             Material::Silence { .. } => 1,
-            Material::File { times, .. } => times,
+            Material::File { times, .. } => times.min(MAX_PASSES),
         }
     }
 
