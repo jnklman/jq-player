@@ -242,7 +242,7 @@ fn peaks(samples: &[f32], channels: usize, buckets: usize) -> Vec<f32> {
 /// and Wave64 files, which symphonia does not know, are read by jq-media's
 /// own reader (see [`wav64`]), and a WAV file holding MPEG audio, which it
 /// refuses, as the MPEG stream in its `data` chunk (see [`wav_mpeg`]). MPEG
-/// audio without a length in its header is measured (see [`mpeg`]).
+/// audio and AAC without a length in its header is measured (see [`mpeg`]).
 pub(crate) fn open_format(path: &Path) -> Result<Box<dyn FormatReader>, MediaError> {
     let io_err = |source| MediaError::Io { path: path.to_owned(), source };
     let decode_err = |source| MediaError::Decode { path: path.to_owned(), source };

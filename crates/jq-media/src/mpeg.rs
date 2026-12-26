@@ -1,8 +1,9 @@
-//! The length of MPEG audio (MP3, MP2) without a Xing, Info or VBRI header.
-//! symphonia estimates it from the first 17 frames, plays no further than
-//! that and refuses to seek beyond: a file of variable bitrate that starts
-//! with large frames is cut short. Such a file is measured here instead and
-//! read by a reader that knows no length, with the measured one in its track.
+//! The length of MPEG audio (MP3, MP2) without a Xing, Info or VBRI header,
+//! and of AAC as a bare stream (ADTS, `.aac`), which never states it.
+//! symphonia estimates it from the first frames, plays no further than that
+//! and refuses to seek beyond: a file of variable bitrate that starts with
+//! large frames is cut short. Such a file is measured here instead and read
+//! by a reader that knows no length, with the measured one in its track.
 //!
 //! Frames are counted from their headers, without decoding, which reads the
 //! whole file. A long file of constant bitrate is told by looking into it
@@ -16,7 +17,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use symphonia::core::errors::{Error, Result};
 use symphonia::core::formats::prelude::*;
-use symphonia::core::formats::well_known::{FORMAT_ID_MP1, FORMAT_ID_MP2, FORMAT_ID_MP3};
+use symphonia::core::formats::well_known::{FORMAT_ID_ADTS, FORMAT_ID_MP1, FORMAT_ID_MP2, FORMAT_ID_MP3};
 use symphonia::core::io::{MediaSource, MediaSourceStream, ReadBytes};
 use symphonia::core::meta::Metadata;
 use symphonia::core::units::Duration;
@@ -37,7 +38,7 @@ const TOLERANCE: u64 = 2;
 const SAME: u32 = 0xfffe_fc00;
 
 /// `format` (of the file `path`, just opened) with its real length, if it is
-/// MPEG audio that does not state it. `open` opens the same bytes again, and
+/// MPEG audio or AAC that does not state it. `open` opens the same bytes again, and
 /// `probe` finds the reader for them.
 pub(crate) fn with_length(
     path: &Path,
@@ -45,7 +46,7 @@ pub(crate) fn with_length(
     open: impl Fn() -> io::Result<Box<dyn MediaSource>>,
     probe: impl Fn(Box<dyn MediaSource>) -> Result<Box<dyn FormatReader>>,
 ) -> Result<Box<dyn FormatReader>> {
-    if ![FORMAT_ID_MP1, FORMAT_ID_MP2, FORMAT_ID_MP3].contains(&format.format_info().format) {
+    if ![FORMAT_ID_MP1, FORMAT_ID_MP2, FORMAT_ID_MP3, FORMAT_ID_ADTS].contains(&format.format_info().format) {
         return Ok(format);
     }
     // Encoder delay is only told by the header that also tells the length.
@@ -344,6 +345,19 @@ mod tests {
         let mut decoder = StreamDecoder::open(&path, None).unwrap();
         decoder.seek(frames - 1000).unwrap();
         assert_eq!(decoder.read(&mut Vec::new(), 5000).unwrap(), 1000);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn a_bare_aac_stream_keeps_its_length() {
+        // Sound, then silence, whose frames are far smaller.
+        let sound = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formats/adts.aac");
+        let frames = decode_file(&sound, 44_100).unwrap().frames() + 2000 * 1024;
+        let silence = [0xff, 0xf1, 0x50, 0x80, 0x01, 0xbf, 0xfc, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c];
+        let path = test_file("adts", &[std::fs::read(sound).unwrap(), silence.repeat(2000)].concat());
+        assert_eq!(probed(&path), frames as u64);
+        assert_eq!(decode_file(&path, 44_100).unwrap().frames(), frames);
+        assert_eq!(open_stream(&path, 44_100).unwrap().frames(), frames);
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 

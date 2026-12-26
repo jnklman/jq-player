@@ -303,6 +303,8 @@ different in the app, not how the code changed). The Release workflow turns
   the file was played straight through.
 - M4A and MP4 files with AAC sound at 88.2 or 96 kHz play at their own speed and pitch. Before, they played at half
   speed, an octave too low, and were cut off.
+- AAC files (.aac) are played to their end and show their real length. It was guessed from the beginning of the file, so
+  one that begins with a loud passage was cut off, by up to half.
 
 ## 0.10.0 – 2026-12-22
 
