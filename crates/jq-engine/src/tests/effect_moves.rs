@@ -510,3 +510,36 @@ fn moves_never_allocate_on_the_audio_thread() {
     assert_eq!(total, 0);
     assert!(ended > 50, "{ended}");
 }
+
+/// From the signal to its echoes, or back, both are held up on the way, so that nothing dips. Ended or paused there, they
+/// never drop at once.
+#[test]
+fn a_crossing_that_is_ended_or_held_does_not_jump() {
+    // (The echo is none yet, so only the signal is heard.)
+    let delay = |dry: f32| {
+        let kind = EffectKind::Delay { time: 4.0, feedback: 0.0, high_cut: 20_000.0, ping_pong: false };
+        effect(1, kind.mixed(dry, 1.0 - dry))
+    };
+    let both = dry_part().with(EffectPart::Wet);
+    let run = |after: &dyn Fn(&mut Controller, EffectTarget)| {
+        let (mut ctl, mut mix) = setup_hz(0);
+        let buffer = AudioBuffer::from_interleaved_stereo(HZ, vec![0.5; 2 * HZ as usize]);
+        let mut p = VoiceParams::new(Arc::new(buffer));
+        p.effects = vec![delay(1.0)];
+        let target = EffectTarget::Voice(ctl.play(p).unwrap());
+        left(&mut mix, 1000);
+        let parts = [EffectPart::Dry, EffectPart::Wet];
+        ctl.fade_effects(target, &[delay(0.0)], &[step(&parts, 200, Curve::LINEAR)]).unwrap();
+        let mut heard = left(&mut mix, 4800);
+        after(&mut ctl, target);
+        heard.extend(left(&mut mix, 4800));
+        heard
+    };
+    let ended = run(&|ctl, target| ctl.freeze_effect(target, ID, both).unwrap());
+    assert!((ended[4799] - 0.5 * 0.75f32.sqrt()).abs() < 0.01, "{}", ended[4799]);
+    assert!(steepest(&ended) < 0.001, "ended: {}", steepest(&ended));
+    assert!((ended[9599] - 0.25).abs() < 0.001, "{}", ended[9599]);
+    let held = run(&|ctl, target| ctl.hold_effect(target, ID, both, true).unwrap());
+    assert!(steepest(&held) < 0.001, "held: {}", steepest(&held));
+    assert!((held[9599] - held[4799]).abs() < 0.01, "{} {}", held[4799], held[9599]);
+}

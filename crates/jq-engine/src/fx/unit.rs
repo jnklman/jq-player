@@ -629,7 +629,7 @@ impl Unit {
         let all = stands && self.course.share.value() == 1.0;
         let whole = still && self.presence.value() == 1.0 && (shares || all);
         // Its echoes and the signal make room for each other.
-        let fills = self.kind.echoes() && !(whole && self.levels_rest() && self.fill.is_over());
+        let fills = self.kind.echoes() && !(whole && self.levels_rest());
         // Only what the effect makes of it, now and to the end.
         let pure = !self.moving && self.dry.rests_at(0.0) && self.wet.rests_at(1.0);
         let dry = &mut dry[..frames.len()];
@@ -705,7 +705,8 @@ impl Unit {
 
     /// The levels stay as they are, and nothing holds one up.
     fn levels_rest(&self) -> bool {
-        !self.moving && self.dry.is_done() && self.wet.is_done()
+        let (dry, wet) = (&self.dry, &self.wet);
+        !self.moving && dry.is_done() && wet.is_done() && self.fill.is_over(dry.now(), wet.now())
     }
 
     /// What it has taken away since the last report, in dB (see [`ChannelPeak::report`]); nothing once it is on its way

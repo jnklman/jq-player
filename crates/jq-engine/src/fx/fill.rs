@@ -28,6 +28,11 @@ pub(super) struct Fill {
     floor: Glide,
 }
 
+/// What the signal and its echoes at these levels are together.
+fn power(dry: f32, wet: f32) -> f32 {
+    dry * dry + wet * wet
+}
+
 /// As much missing is as good as none (−20 dB).
 const NEARLY: f32 = 0.01;
 
@@ -54,13 +59,13 @@ impl Fill {
         self.missing = 0.0;
     }
 
-    pub(super) fn is_over(&self) -> bool {
-        self.missing == 0.0
+    /// Nothing is held up where the levels are at rest at `dry` and `wet`.
+    pub(super) fn is_over(&self, dry: f32, wet: f32) -> bool {
+        self.missing == 0.0 && self.floor.is_done() && self.floor.now() <= power(dry, wet) + 1e-6
     }
 
     /// The levels go from `dry` and `wet` to others: on the way they are never quieter together than at its quieter end.
     pub(super) fn cross(&mut self, dry: f32, wet: f32, to: [f32; 2], blend: u32) {
-        let power = |dry: f32, wet: f32| dry * dry + wet * wet;
         let floor = self.floor.now();
         let least = power(dry, wet).max(floor).min(power(to[0], to[1]));
         // (Down only slowly, as what it holds up would drop.)
