@@ -155,6 +155,11 @@ fn parts_of_effects_are_set_by_their_names() {
     // Several are made alike.
     done(&mut show, "cue sound + list set reverb toggle").unwrap();
     assert!(!sound(&show)[1].off && !effects_of(&show, "list")[1].off);
+    // An effect cue beside them, whose own effects the line is not for, has no say in it.
+    done(&mut show, "cue fx set effects reverb").unwrap();
+    done(&mut show, "cue fx set reverb off").unwrap();
+    done(&mut show, "cue sound + fx set reverb toggle").unwrap();
+    assert!(sound(&show)[1].off);
 
     let wrong = |line: &str| with_chains().check(&show, line).unwrap_err();
     let part = |kind, part| Field::Effect(EffectRef::first(kind), part);

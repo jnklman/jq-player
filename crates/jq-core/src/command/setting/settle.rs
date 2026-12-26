@@ -112,7 +112,8 @@ pub(in crate::command) fn settle(
             return Err(Problem::NoneHas { field });
         }
         if setting.to == Given::Toggle {
-            setting.to = toggled(&before);
+            let taken = states.iter().zip(&before).filter(|(cue, _)| takers.has(field, cue));
+            setting.to = toggled(&taken.map(|(_, now)| now.clone()).collect::<Vec<_>>());
         }
         if let (Field::Number, Given::Text(number)) = (field, &setting.to) {
             let [cue] = cues else { return Err(Problem::OneCue { count: cues.len() }) };
