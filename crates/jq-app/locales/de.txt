@@ -2559,7 +2559,6 @@ effects.added = Im Moment von einem Effekt-Cue hinzugefügt: {effects}
 effects.is_on = an
 effects.is_off = aus
 effects.now = jetzt {value}
-effects.drag = Verschieben (Alt+Auf/Ab)
 effects.reset = {effect} zurücksetzen
 effects.reset_tip = Zurücksetzen
 effects.reset_tip_preset = Auf das Preset zurücksetzen

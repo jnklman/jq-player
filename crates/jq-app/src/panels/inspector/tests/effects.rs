@@ -171,27 +171,16 @@ fn a_full_chain_says_why_none_is_added(cx: &mut TestAppContext) {
     });
 }
 
-/// Alt+Up and Alt+Down take the effect along whose block has the focus; the handle drags it.
+/// The handle drags an effect to another place.
 #[gpui_kit::test]
-fn an_effect_moves_by_keys_and_by_its_handle(cx: &mut TestAppContext) {
+fn an_effect_moves_by_its_handle(cx: &mut TestAppContext) {
     use EffectType::*;
     let chain = [effect(Eq), effect(Reverb), effect(Limiter)];
     let ids = chain.each_ref().map(|effect| effect.id);
     let rig = effects_of(vec![with_effects("1", &chain)], cx);
     in_window(&rig, cx, |window, cx| {
-        // Closed, and with the focus.
         window.click(fold(ids[0]), cx);
-        window.render_frame(cx);
-        assert_eq!(window.find(fold(ids[0])).focused(), Some(true));
-        window.press("alt-down", cx);
     });
-    assert_eq!(kinds(&chain_of(&applied(&rig, cx)[0][0])), [Reverb, Eq, Limiter]);
-    in_window(&rig, cx, |window, cx| {
-        assert_eq!(window.find(fold(ids[0])).focused(), Some(true), "it keeps the focus");
-        window.press("alt-up", cx);
-    });
-    assert_eq!(kinds(&chain_of(&applied(&rig, cx)[0][0])), [Eq, Reverb, Limiter]);
-
     let (from, to) = in_window(&rig, cx, |window, _| {
         let handle = window.within(block(ids[0])).find("effect-handle").bounds().center();
         (handle, window.find(block(ids[2])).bounds().bottom())

@@ -1,5 +1,5 @@
 //! The effects of the edited cues or of a bus: the chain from top to bottom, each effect a block that folds open, with
-//! a switch, a handle to drag it to another place (Alt+Up and Alt+Down do the same), a button that sets it back to its
+//! a switch, a handle to drag it to another place, a button that sets it back to its
 //! defaults (those of the preset it is from, if any) and one that removes it; above those from a library preset a line about
 //! it ([`presets`]); below them "+ Effect" with the kinds and ready-made chains, and what is worth knowing of the whole.
 //!
@@ -23,8 +23,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, KeyDownEvent, MouseButton, MouseDownEvent,
-    SharedString, TestSupportExt, Window, canvas, div, px, rgb,
+    AnyElement, App, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, SharedString,
+    TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_core::{EffectState, MeterOf};
 use jq_show::{
@@ -726,11 +726,8 @@ impl ChainView {
         };
         let focus = focus_handle(format!("effect-{key}-fold"), window, cx);
         let ring = focus_visible(&focus, window, cx);
-        // A click takes the focus, so that Alt+Up and Alt+Down move this effect.
-        let pressed = focus.clone();
         let fold = move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
             commit_typing(window, cx);
-            pressed.focus(window, cx);
             let _ = this.update(cx, |this, cx| {
                 if !this.open.remove(&id) {
                     this.open.insert(id);
@@ -773,7 +770,6 @@ impl ChainView {
                         cx.notify();
                     }),
                 )
-                .with_tip(Tip::new(t!("effects.drag")))
                 .test_support()
         });
         // As it is in its preset, or when newly added here; it keeps its place and its switch.
@@ -845,21 +841,6 @@ impl ChainView {
             .id(ElementId::Name(format!("effect-{key}").into()))
             .role(gpui_kit::Role::Group)
             .aria_label(SharedString::from(name))
-            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
-                let modifiers = &e.keystroke.modifiers;
-                if !modifiers.alt || modifiers.control || modifiers.shift || modifiers.platform {
-                    return;
-                }
-                let to = match e.keystroke.key.as_str() {
-                    "up" => at.checked_sub(1),
-                    "down" => Some(at + 1),
-                    _ => return,
-                };
-                cx.stop_propagation();
-                if let Some(to) = to.filter(|_| !this.locked()) {
-                    this.move_to(at, to, cx);
-                }
-            }))
             .relative()
             .flex()
             .flex_col()

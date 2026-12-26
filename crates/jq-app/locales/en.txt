@@ -2561,7 +2561,6 @@ effects.added = Added by an effect cue as it plays now: {effects}
 effects.is_on = on
 effects.is_off = off
 effects.now = now {value}
-effects.drag = Move (Alt+Up/Down)
 effects.reset = Reset {effect}
 effects.reset_tip = Reset
 effects.reset_tip_preset = Reset to the preset
