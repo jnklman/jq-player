@@ -166,7 +166,7 @@ impl EffectList {
                     .child(icon(Icon::Power, px(12.0)))
                     .children(dot),
             )
-            .children(added.then(|| {
+            .children((added && look.share.is_none()).then(|| {
                 div().flex().flex_none().text_color(rgb(color::FADE)).child(icon(Icon::Plus, px(10.0)))
             }))
             .child(div().min_w_0().truncate().child(effect_label(named.kind)))

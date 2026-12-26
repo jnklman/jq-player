@@ -9,8 +9,8 @@ use gpui_kit::{
 use jq_backend::library::Libraries;
 use jq_core::{EffectState, EffectValueState};
 use jq_show::{
-    BandShape, Chain, ChainOwner, ChainRef, Effect, EffectId, EffectKind, EffectType, EffectValue, LiveCue,
-    Slope,
+    BandShape, Chain, ChainOwner, ChainRef, Effect, EffectId, EffectKind, EffectRef, EffectType, EffectValue,
+    LiveCue, Slope,
 };
 
 use super::*;
@@ -449,6 +449,26 @@ fn what_plays_is_told_where_it_differs(cx: &mut TestAppContext) {
     });
     assert!(has(&rig, &now, cx));
     assert!(has(&rig, &t!("effects.now", value = t!("effects.is_off")), cx));
+}
+
+/// One that an effect cue has added is none of the chain, but told below it.
+#[gpui_kit::test]
+fn what_was_added_as_it_plays_is_told(cx: &mut TestAppContext) {
+    let cue = with_effects("1", &[]);
+    let id = cue.id;
+    let rig = effects_of(vec![cue], cx);
+    let told = t!("effects.added", effects = t!("fx.eq"));
+    assert!(!has(&rig, &told, cx));
+    rig.store.update(cx, |store, cx| {
+        let eq = effect(EffectType::Eq);
+        let added = Some(EffectRef::first(EffectType::Eq));
+        let kind = Some(eq.kind.clone());
+        let state =
+            EffectState { id: eq.id, off: false, share: 1.0, differs: true, values: Vec::new(), added, kind };
+        store.state.active = vec![Active { cue: id, effects: vec![state], ..Active::default() }];
+        cx.notify();
+    });
+    assert!(has(&rig, &told, cx));
 }
 
 #[gpui_kit::test]

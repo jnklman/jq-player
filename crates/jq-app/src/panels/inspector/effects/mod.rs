@@ -166,10 +166,14 @@ impl ChainView {
         }
     }
 
-    /// Set each time the panel around it is drawn. The first effect of a chain starts open.
+    /// Set each time the panel around it is drawn. The first effect of a chain starts open, of an effect cue the first
+    /// that it includes.
     pub(super) fn show(&mut self, edited: Chains, rows: Rows) {
         if self.edited.is_none()
-            && let Some(first) = edited.chains.first().and_then(|chain| chain.first())
+            && let Some(first) = edited.chains.first().and_then(|chain| {
+                let left_alone = edited.state.as_ref().map(|state| &state.left_alone[..]).unwrap_or_default();
+                chain.iter().find(|effect| !left_alone.contains(&effect.id))
+            })
         {
             self.open.insert(first.id);
         }
@@ -744,8 +748,8 @@ impl ChainView {
             .into_any_element()
     }
 
-    /// How long the chain rings on, and the notes; nothing without effects.
-    fn below(&self) -> Vec<AnyElement> {
+    /// How long the chain rings on, what an effect cue has added to it as it plays, and the notes.
+    fn below(&self, cx: &App) -> Vec<AnyElement> {
         let Some(edited) = &self.edited else { return Vec::new() };
         let mut told = Vec::new();
         if let [chain] = edited.chains.as_slice()
@@ -758,6 +762,11 @@ impl ChainView {
                 (true, false) => t!("effects.tail", time = secs(tail)),
                 (true, true) => t!("effects.tail_bus", time = secs(tail)),
             });
+        }
+        let added: Vec<_> = self.playing(cx).iter().filter_map(|playing| playing.added).collect();
+        if !added.is_empty() {
+            let added = added.into_iter().map(effect_name).collect::<Vec<_>>().join(", ");
+            told.push(t!("effects.added", effects = added));
         }
         told.extend(edited.notes.iter().cloned());
         let line = |(i, told): (usize, String)| {
@@ -815,7 +824,7 @@ impl Render for ChainView {
                         .children(self.reorder_line()),
                 )
                 .child(self.add_menu(cx))
-                .children(self.below())
+                .children(self.below(cx))
         };
         div().flex().flex_col().child(title).child(content).children(self.reorder_listeners(cx))
     }

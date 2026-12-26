@@ -2504,6 +2504,7 @@ effects.preset.echo = Echo
 effects.on = {effect} on
 effects.turn_off = Turn off
 effects.turn_on = Turn on
+effects.added = Added by an effect cue as it plays now: {effects}
 effects.is_on = on
 effects.is_off = off
 effects.now = now {value}

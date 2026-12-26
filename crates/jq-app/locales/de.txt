@@ -2502,6 +2502,7 @@ effects.preset.echo = Echo
 effects.on = {effect} an
 effects.turn_off = Ausschalten
 effects.turn_on = Einschalten
+effects.added = Im Moment von einem Effekt-Cue hinzugefügt: {effects}
 effects.is_on = an
 effects.is_off = aus
 effects.now = jetzt {value}
