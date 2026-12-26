@@ -327,6 +327,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Web remote: a GO tapped while the network stood still is no longer carried out once it is back. Before, it could come up
   to 20 seconds later, although the page had long said that the connection was lost. And a GO or stop no longer waits
   behind previews whose files do not answer.
+- Web remote with a keyboard: holding Space or Enter after GO was clicked gives one GO, no longer a second one as Space
+  is let go of or one after the other for as long as Enter is held.
 
 ## 0.10.0 – 2026-12-22
 

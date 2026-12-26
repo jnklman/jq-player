@@ -284,6 +284,23 @@ describe('own keys', () => {
     expect(backend.actions).toEqual([{ action: 'playhead_next' }, { action: 'scene_prev' }]);
   });
 
+  it('that are held do not click the button in focus as well, a second GO', async () => {
+    await showLoaded();
+    as('control');
+    const button = document.body.appendChild(document.createElement('button'));
+    const press = (code: string, repeat: boolean) => {
+      const event = new KeyboardEvent('keydown', { code, key: code, repeat, bubbles: true, cancelable: true });
+      button.addEventListener('keydown', onRemoteKey, { once: true });
+      button.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect([press('Space', false), press('Space', true)], 'bound to GO').toEqual([true, true]);
+    expect([press('Enter', false), press('Enter', true)], 'clicks once').toEqual([false, true]);
+    button.remove();
+    await settle();
+    expect(backend.actions).toEqual([{ action: 'go' }]);
+  });
+
   it('start from the host keys the remote page carries out, and move a key to the action it is set for', async () => {
     await showLoaded();
     expect(hostKeys()).toEqual([{ chord: chord('Space', { label: ' ' }), action: 'go' }]);

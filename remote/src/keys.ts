@@ -76,9 +76,15 @@ export function onRemoteKey(e: KeyboardEvent): boolean {
   // Typing a name (join form) is not operating.
   const target = e.target as HTMLElement | null;
   if (target?.closest('input, textarea, [contenteditable="true"]')) return false;
+  // A held Enter clicks the focused button again and again: a GO tapped before would go on firing.
+  if (e.repeat && e.code === 'Enter' && target?.closest('button')) e.preventDefault();
   const action = remoteAction(e);
   if (!action || !canControl()) return false;
-  if (e.repeat && !REPEATING.includes(action)) return false;
+  if (e.repeat && !REPEATING.includes(action)) {
+    // Else the browser clicks the focused button as Space lifts, a second GO.
+    if (!document.querySelector('[data-slot="dialog-content"]')) e.preventDefault();
+    return false;
+  }
   // In a dialog (the device's keys) only panic: Space there clicks the focused button. With "close_first" Esc
   // closes the dialog instead (as in the app).
   const inDialog = document.querySelector('[data-slot="dialog-content"]') !== null;
