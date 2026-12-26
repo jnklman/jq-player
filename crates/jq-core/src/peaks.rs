@@ -343,7 +343,7 @@ impl Prewarmer {
         Self { shared }
     }
 
-    /// Queues `path` unless it is queued already.
+    /// Queues `path` unless it is queued already; one that is being read is read again.
     pub fn request(&self, path: PathBuf) {
         let mut files = locked(&self.shared.files);
         if !files.contains(&path) {
@@ -386,16 +386,18 @@ fn prewarm(cache: &PeakCache, shared: &Shared, quiet: Duration) {
                 if closed() {
                     return;
                 }
-                let Some(path) = files.front() else {
+                if files.is_empty() {
                     // Idle meanwhile says nothing about how busy the show was.
                     quiet_since = None;
                     files = shared.wake.wait(files).unwrap_or_else(PoisonError::into_inner);
                     continue;
-                };
+                }
                 if busy() {
                     quiet_since = None;
-                } else if quiet_since.get_or_insert_with(Instant::now).elapsed() >= quiet {
-                    break path.clone();
+                } else if quiet_since.get_or_insert_with(Instant::now).elapsed() >= quiet
+                    && let Some(path) = files.pop_front()
+                {
+                    break path;
                 }
                 files =
                     shared.wake.wait_timeout(files, PREWARM_POLL).unwrap_or_else(PoisonError::into_inner).0;
@@ -403,11 +405,14 @@ fn prewarm(cache: &PeakCache, shared: &Shared, quiet: Duration) {
         };
         // A file that makes the decoder panic is skipped, not retried forever.
         let built = catch_unwind(AssertUnwindSafe(|| cache.loudness(&path, &|| !busy() && !closed())));
-        if !matches!(built, Ok(Err(MediaError::Cancelled))) {
-            let mut files = locked(&shared.files);
-            if files.front() == Some(&path) {
-                files.pop_front();
-            }
+        let mut files = locked(&shared.files);
+        // Asked for again meanwhile: it has changed, and what was measured may be of the file before.
+        if files.contains(&path) {
+            continue;
+        }
+        if matches!(built, Ok(Err(MediaError::Cancelled))) {
+            files.push_front(path);
+        } else {
             locked(&shared.measured).push((path, built.ok().and_then(Result::ok)));
         }
     }
@@ -728,6 +733,36 @@ mod tests {
         assert_eq!(measured.len(), 1);
         assert_eq!(measured[0].0, file);
         assert!(measured[0].1.is_some_and(|l| l.lufs.is_some()));
+        drop(prewarmer);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file that changes while it is measured (one still being written) is measured again.
+    #[test]
+    fn a_file_asked_for_again_while_it_is_measured_is_measured_again() {
+        let dir = test_dir("again");
+        let file = dir.join("media/a.wav");
+        write_wav(&file, 8_000_000, 0.5);
+        let prewarmer = Prewarmer::new(Arc::new(PeakCache::new(dir.join("cache"))), Duration::ZERO);
+        prewarmer.request(file.clone());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(prewarmer.poll().is_empty(), "still at it");
+        let quieter = dir.join("b.wav");
+        write_wav(&quieter, 20_000, 0.05);
+        fs::rename(&quieter, &file).unwrap();
+        prewarmer.request(file.clone());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut measured = Vec::new();
+        while measured.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            measured = prewarmer.poll();
+        }
+        let peaks: Vec<f64> =
+            measured.iter().map(|(_, loudness)| loudness.unwrap().peak_db.unwrap()).collect();
+        assert!(
+            peaks.len() == 1 && (peaks[0] + 26.0).abs() < 0.5,
+            "only that of the file as it is: {peaks:?}"
+        );
         drop(prewarmer);
         fs::remove_dir_all(dir).unwrap();
     }
