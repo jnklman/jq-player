@@ -314,6 +314,21 @@ fn deleting_a_running_group_starts_nothing() {
     assert!(rig.active().is_empty());
 }
 
+#[test]
+fn deleting_a_cue_that_waits_ends_its_wait() {
+    let mut late = sound("1", "len500.wav");
+    late.pre_wait = 60.0;
+    let mut rig = Rig::new(vec![late, sound("2", "len500.wav")]);
+    rig.act(Action::Go);
+    rig.run(20);
+    assert!(!rig.runner.is_quiet());
+    let mut show = rig.runner.show().clone();
+    show.cues.remove(0);
+    rig.runner.set_show(show);
+    rig.run(20);
+    assert!(rig.runner.is_quiet());
+}
+
 /// Deleted, or moved out to the end of the list.
 #[test]
 fn taking_the_only_running_cue_out_of_a_group_starts_nothing() {

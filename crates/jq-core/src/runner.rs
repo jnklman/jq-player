@@ -342,6 +342,9 @@ impl Runner {
             .filter(|group| self.is_running_inside(*group))
             .collect();
         self.show = show;
+        // What waited to start a cue that is gone would only keep the show running.
+        let there = &self.show;
+        self.timers.retain(|timer| there.cue(timer.cue).is_some());
         // A running group deleted or dissolved, or its last cue that runs deleted or moved out of it: what is left of
         // it would count as over at once, and the edit would start its next cue.
         let mut follows = std::mem::take(&mut self.group_follows);
