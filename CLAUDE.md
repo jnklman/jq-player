@@ -6,7 +6,8 @@
   performance is the worst failure.
 - **Audio thread (`Mixer::process` and everything below it):** no allocation, no locks,
   no I/O, no `println!`, no panics from indexing errors. Communication only through the
-  `rtrb` queues; buffers are handed back via `Event::Finished` and freed in the control thread.
+  `rtrb` queues; buffers are handed back via `Event::Finished` and freed in the control thread. Memory it writes to is
+  made by `memory.rs` of jq-engine, which touches it beforehand, or the system would have to find it in the callback.
 - The engine knows no cues, only voices. Cue logic belongs in a separate layer above it.
 - What a cue can have or be read as (follow points, targets, loops) is a method in `jq-show`, asked by the runner, commands,
   checks and the UI alike; the UI adds only the wording.
