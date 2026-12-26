@@ -8,7 +8,7 @@ use super::*;
 const FULL: usize = 25_000;
 const OVER: usize = 30_000;
 
-/// An echo each second, at 95 % of the one before, without the sound itself.
+/// An echo each second, the first as loud as the sound and each next at 95 % of the one before.
 fn endless() -> EffectSettings {
     EffectKind::Delay { time: 1.0, feedback: 0.95, high_cut: 20_000.0, ping_pong: false }.mixed(1.0, 1.0)
 }
@@ -246,9 +246,7 @@ fn a_bus_that_is_fed_keeps_its_echoes() {
 /// The tail of a voice is a sound like any other to its bus.
 #[test]
 fn a_tail_feeds_its_bus_until_it_is_over() {
-    let (mut ctl, mut mix) =
-        with_bus(&[EffectKind::Delay { time: 1.0, feedback: 0.95, high_cut: 20_000.0, ping_pong: false }
-            .mixed(0.0, 1.0)]);
+    let (mut ctl, mut mix) = with_bus(&[EffectSettings { dry: 0.0, ..endless() }]);
     ctl.play(VoiceParams { effects: vec![effect(1, endless())], ..onto_bus(1000, 0.05) }).unwrap();
     let heard = rendered(&mut mix, &mut Dice(8), 1000 + OVER + FULL);
     assert_eq!(mix.active_voices(), 0);
@@ -269,7 +267,7 @@ fn a_bus_fed_again_plays_the_new_sound_in_full() {
         ctl.play(onto_bus(1000, 1.0)).unwrap();
         // Somewhere in a callback, and in a block of the engine.
         let begin = 1000 + after;
-        ctl.play(clicks_on(begin, 1000, 0.5)).unwrap();
+        ctl.play(later_on_bus(begin, 1000, 0.5)).unwrap();
         let heard = rendered(&mut mix, &mut dice, begin + 1000 + FULL);
         let want = |i: usize| match i.checked_sub(begin) {
             None => echoes(i) * limit(i.saturating_sub(1000)),
@@ -288,7 +286,7 @@ fn a_bus_fed_again_plays_the_new_sound_in_full() {
 }
 
 /// `frames` of `value` on the first bus, after `silence`.
-fn clicks_on(silence: usize, frames: usize, value: f32) -> VoiceParams {
+fn later_on_bus(silence: usize, frames: usize, value: f32) -> VoiceParams {
     let mut samples = vec![0.0; silence * 2];
     samples.resize((silence + frames) * 2, value);
     let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));

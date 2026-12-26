@@ -5,8 +5,8 @@ use std::time::Duration;
 use crate::frames_of;
 use crate::ramp::{Curve, Ramp};
 
-/// After so long without anything to hear, what still comes out of a chain of effects is over, the last
-/// [`FADE`] of it faded out.
+/// After so long without anything to hear, what still comes out of a chain of effects is over, faded
+/// out over the last 5 s of it.
 pub const LONGEST_TAIL: Duration = Duration::from_secs(30);
 
 /// The fade at its end.
