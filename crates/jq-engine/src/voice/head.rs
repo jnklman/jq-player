@@ -8,10 +8,10 @@ use crate::edges::Edges;
 use crate::loops::LoopState;
 use crate::pool::Heard;
 
-/// Which of the fades at the edges count: the fade-in, and the end fade from where to where.
+/// The fades at the edges as they count: how far the fade-in is ahead of the file, and the end fade from where to where.
 #[derive(Clone, Copy, Debug)]
 struct Fades {
-    fade_in: bool,
+    ahead: i64,
     end: Option<(f64, f64)>,
 }
 
@@ -107,8 +107,8 @@ pub(super) struct Head {
     /// Jumps made so far, of any kind.
     jumps: u32,
     edges: Edges,
-    /// The fade-in counts (not on a later pass of a loop).
-    fade_in_on: bool,
+    /// How far the fade-in is ahead of the file by the loops played (see [`VoiceParams::fade_in_ahead`]).
+    ahead: i64,
     /// On the last pass (no loop that still repeats ahead), so the end fade
     /// counts; `None` until known after a start or seek.
     last_pass: Option<bool>,
@@ -134,7 +134,7 @@ impl Head {
             outro: None,
             jumps: 0,
             edges: Edges::new(p),
-            fade_in_on: true,
+            ahead: p.fade_in_ahead,
             last_pass: None,
             end_from: p.end_fade_from,
             edge: 1.0,
@@ -158,9 +158,6 @@ impl Head {
             self.end_from = Some(self.pos);
         }
         self.last_pass = Some(last);
-        // (Also behind the loop: it plays on at full level.)
-        self.fade_in_on &=
-            self.loops.pass <= 1 || self.loops.current_loop(loops).is_none_or(|l| self.pos < l.start);
     }
 
     /// The fades that count where the head is.
@@ -169,13 +166,13 @@ impl Head {
         let end = self.loops.end as f64;
         let fade = (self.last_pass == Some(true))
             .then(|| (self.end_from.map_or(self.edges.end_fade_from(end), |from| from as f64), end));
-        Fades { fade_in: self.fade_in_on, end: fade }
+        Fades { ahead: self.ahead, end: fade }
     }
 
     /// The level of `fades` at file frame `at`.
     #[inline]
     fn level_at(&self, at: usize, fades: Fades) -> f32 {
-        self.edges.level(at as f64, fades.fade_in, fades.end)
+        self.edges.level(at as f64, fades.ahead as f64, fades.end)
     }
 
     /// A stream may turn out shorter than its header said: the end moves
@@ -248,8 +245,11 @@ impl Head {
         if self.outro.is_some() {
             return;
         }
-        // The fades as they are there.
-        (self.last_pass, self.end_from, self.fade_in_on) = (None, None, true);
+        // The fades as they are there; on a later pass the fade-in goes on.
+        (self.last_pass, self.end_from) = (None, None);
+        if !self.loops.is_later_pass(loops, self.pos as f64) {
+            self.ahead = 0;
+        }
         self.update_edges(loops);
     }
 
@@ -339,6 +339,12 @@ impl Head {
             }
             self.rise = None;
         }
+        self.go_to(to);
+    }
+
+    /// Moves to `to`, where the fade-in goes on.
+    fn go_to(&mut self, to: usize) {
+        self.ahead += self.pos as i64 - to as i64;
         self.pos = to;
     }
 
@@ -389,7 +395,7 @@ impl Head {
         self.jumps = self.jumps.wrapping_add(1);
         self.gap = None;
         self.rise = (self.crossfade > 0).then_some((0, self.crossfade));
-        self.pos = l.start;
+        self.go_to(l.start);
         self.loops.count_pass();
     }
 

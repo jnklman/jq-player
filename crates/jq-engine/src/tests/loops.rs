@@ -644,19 +644,25 @@ fn a_jump_while_a_pass_comes_in_goes_on_from_its_level() {
     assert!(largest_step(&out) < 0.06 && close(out[70], 0.5), "{out:?}");
 }
 
-/// A fade-in longer than what is played before the loop's first wrap counts no more from then on, also behind the loop.
+/// A fade-in longer than its loop goes on through the passes, with every kind of jump back, and behind the loop.
 #[test]
-fn a_fade_in_cut_short_by_a_loop_is_over_for_good() {
-    let (mut ctl, mut mix) = setup(2);
-    let mut p = VoiceParams::new(constant_buffer(400, 0.5));
-    p.fade_in_frames = 200;
-    p.loops = [vamp(50, 100)].into();
-    p.loop_crossfade_frames = 10;
-    let id = ctl.play(p).unwrap();
-    let mut out = left(&mut mix, 160);
-    assert!(close(out[99], 0.5 * 99.0 / 200.0) && close(out[110], 0.5), "{out:?}");
-    ctl.exit_loop(id, LoopExit::AtLoopEnd, false, false).unwrap();
-    out.extend(left(&mut mix, 100));
-    assert!(largest_step(&out) < 0.03, "{out:?}");
-    assert!(out[110..].iter().all(|x| close(*x, 0.5)), "{out:?}");
+fn a_fade_in_goes_on_through_the_passes_of_a_loop() {
+    for (crossfade, delay) in [(0, 0), (10, 0), (10, -20)] {
+        let (mut ctl, mut mix) = setup(2);
+        let mut p = VoiceParams::new(constant_buffer(600, 0.5));
+        p.fade_in_frames = 400;
+        p.loops = [LoopRegion { delay, ..vamp(50, 100) }].into();
+        p.loop_crossfade_frames = crossfade;
+        let id = ctl.play(p).unwrap();
+        let mut out = left(&mut mix, 160);
+        ctl.exit_loop(id, LoopExit::AtLoopEnd, false, false).unwrap();
+        out.extend(left(&mut mix, 300));
+        // (Under an overlap two passes are heard at once.)
+        let single = |i: &usize| delay == 0 || *i < 80;
+        for i in (0..460).filter(single) {
+            let wanted = 0.5 * (i as f32 / 400.0).min(1.0);
+            assert!((out[i] - wanted).abs() < 0.003, "{crossfade} {delay} at {i}: {}, not {wanted}", out[i]);
+        }
+        assert!(close(out[455], 0.5), "{crossfade} {delay}: {}", out[455]);
+    }
 }

@@ -138,9 +138,13 @@ pub struct VoiceParams {
     pub duck: f32,
     /// Fade-in in output frames at `rate`, from file frame `fade_in_at` (the
     /// cue's start) on: heard as part of the file (see [`crate::Edges`]), so
-    /// a start or seek inside it is heard at its level there.
+    /// a start or seek inside it is heard at its level there. A loop shorter
+    /// than it does not hold it up: it goes on through the passes.
     pub fade_in_frames: u32,
     pub fade_in_at: usize,
+    /// How much further the fade-in is than the file says from the start on, in file frames: what loops have played
+    /// again already (less than 0 where one was left by a jump ahead).
+    pub fade_in_ahead: i64,
     pub fade_in_curve: Curve,
     pub end_fade_curve: Curve,
     /// Crossfade length at loop jumps, to avoid clicks at marks that are not
@@ -209,6 +213,7 @@ impl VoiceParams {
             duck: 1.0,
             fade_in_frames: 0,
             fade_in_at: 0,
+            fade_in_ahead: 0,
             fade_in_curve: Curve::LINEAR,
             end_fade_curve: Curve::LINEAR,
             loop_crossfade_frames: 0,

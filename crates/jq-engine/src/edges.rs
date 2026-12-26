@@ -1,7 +1,7 @@
 //! A voice's fade-in and end fade, heard as if they were part of the file: a level by the position read, whatever
 //! led there (the start, a seek, a jump, a loop's crossfade, the stretcher). The fade-in counts from where it begins
-//! in the file (the cue's start) on the first pass of a loop only, the end fade up to where playback ends on the last
-//! pass only. Both take the voice's curve; a curve in dB keeps its floor where it is for the voice's level, so a fade
+//! in the file (the cue's start) and goes on through the passes of a loop, the end fade up to where playback ends on the
+//! last pass only. Both take the voice's curve; a curve in dB keeps its floor where it is for the voice's level, so a fade
 //! sounds as one of the envelope from that level would. Nothing here allocates.
 
 use crate::ramp::{Curve, Domain, Way, sane_floor};
@@ -83,14 +83,16 @@ impl Edges {
         self.end_fade > 0.0 && at > self.end_fade_from(end) && at < end
     }
 
-    /// The level (0…1) at file position `at`: the fade-in if it counts (`fade_in`), the end fade if it does
-    /// (`end`: from where it begins to where playback ends). Before the fade-in begins it is silent, as the file
+    /// The level (0…1) at file position `at`: the fade-in, which is `ahead` file frames further than there by the loops
+    /// played (see [`VoiceParams::fade_in_ahead`]), and the end fade if it counts (`end`: from where it begins to where
+    /// playback ends). Before the fade-in begins it is silent, as the file
     /// is before the cue's start.
     #[inline]
-    pub fn level(&self, at: f64, fade_in: bool, end: Option<(f64, f64)>) -> f32 {
+    pub fn level(&self, at: f64, ahead: f64, end: Option<(f64, f64)>) -> f32 {
         let mut level = 1.0;
-        if fade_in && self.fade_in > 0.0 && at < self.fade_in_at + self.fade_in {
-            let t = ((at - self.fade_in_at) / self.fade_in).max(0.0) as f32;
+        let into = at + ahead - self.fade_in_at;
+        if self.fade_in > 0.0 && into < self.fade_in {
+            let t = (into / self.fade_in).max(0.0) as f32;
             level = self.rise.at(t);
         }
         if let Some((from, end)) = end

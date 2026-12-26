@@ -486,9 +486,8 @@ struct VirtualVoice {
     gain: Ramp,
     envelope_held: bool,
     stop_after_ramp: bool,
-    /// The fade-in and end fade, and which of them count where it is (as the engine's head has them).
+    /// The fade-in and end fade, and whether the latter counts where it is (as the engine's head has them).
     edges: Edges,
-    fade_in_on: bool,
     last_pass: Option<bool>,
     /// The end fade began part-way, here (a loop released inside it).
     end_from: Option<f64>,
@@ -537,7 +536,6 @@ impl VirtualVoice {
             envelope_held: false,
             stop_after_ramp: false,
             edges: Edges::new(&params),
-            fade_in_on: true,
             last_pass: None,
             end_from: params.end_fade_from.map(|from| from as f64),
             trim: Ramp::constant(1.0),
@@ -619,7 +617,7 @@ impl VirtualVoice {
         self.head.seek(&loops, frame, rearm);
         self.near_end_sent &= self.params.notify_before_end.is_none();
         // The fades as they are there.
-        (self.last_pass, self.end_from, self.fade_in_on) = (None, None, true);
+        (self.last_pass, self.end_from) = (None, None);
         self.settle();
     }
 
@@ -723,6 +721,7 @@ impl VirtualVoice {
         let passes = (to / period).floor();
         let into = to - passes * period;
         h.loops.pass = h.loops.pass.saturating_add(passes.min(f64::from(u32::MAX)) as u32);
+        h.ahead += passes * (len - overlap);
         (h.pos, h.gap) = match into < len - overlap || gap == 0.0 {
             true => (l.start as f64 + into, None),
             false => (l.end as f64, Some(len + gap - into)),
@@ -820,8 +819,6 @@ impl VirtualVoice {
             self.end_from = Some(h.pos);
         }
         self.last_pass = Some(last);
-        self.fade_in_on &=
-            h.loops.pass <= 1 || h.loops.current_loop(loops).is_none_or(|l| h.pos < l.start as f64);
     }
 
     /// The level of the fade-in and end fade where it is.
@@ -829,7 +826,7 @@ impl VirtualVoice {
         let end = self.head.loops.end as f64;
         let fade = (self.last_pass == Some(true))
             .then(|| (self.end_from.unwrap_or_else(|| self.edges.end_fade_from(end)), end));
-        self.edges.level(self.head.pos, self.fade_in_on, fade)
+        self.edges.level(self.head.pos, self.head.ahead, fade)
     }
 
     /// Where it is, as the engine reports it ([`Event::Position`]).
@@ -856,7 +853,7 @@ impl VirtualVoice {
             && let Some(l) = self.head.loops.current_loop(&loops)
         {
             self.head.gap = None;
-            self.head.pos = l.start as f64;
+            self.head.go_to(l.start as f64);
             self.head.loops.count_pass();
         }
         let h = self.head;
@@ -893,11 +890,8 @@ impl VirtualVoice {
                 / f64::from(sane_rate(self.rate.value())))
             .round() as u32
         };
-        // (Behind a loop that wrapped within it, it is over; in one the pass says so.)
-        let pass_says_so =
-            h.loops.pass > 1 && h.loops.current_loop(&loops).is_some_and(|l| h.pos >= l.start as f64);
-        let fade_in = if self.fade_in_on || pass_says_so { params.fade_in_frames } else { 0 };
-        params.fade_in_frames = rescale(fade_in);
+        params.fade_in_frames = rescale(params.fade_in_frames);
+        params.fade_in_ahead = h.ahead.round() as i64;
         params.end_fade_frames = rescale(params.end_fade_frames);
         params.end_fade_from = self.end_from.map(|from| from.round() as usize);
         (params.rate, params.pitch) = (self.rate.value(), self.pitch.value());
@@ -959,11 +953,13 @@ struct Head {
     loops: LoopState,
     /// In the silence after a pass: file frames left of it.
     gap: Option<f64>,
+    /// How far the fade-in is ahead of the file by the loops played (see [`VoiceParams::fade_in_ahead`]).
+    ahead: f64,
 }
 
 impl Head {
     fn new(p: &VoiceParams) -> Self {
-        Self { pos: p.start as f64, loops: LoopState::new(p), gap: None }
+        Self { pos: p.start as f64, loops: LoopState::new(p), gap: None, ahead: p.fade_in_ahead as f64 }
     }
 
     fn exit_loop(&mut self, loops: &[LoopRegion], marks: &[usize], exit: LoopExit, all: bool, stop: bool) {
@@ -975,11 +971,20 @@ impl Head {
     fn seek(&mut self, loops: &[LoopRegion], to: usize, rearm: bool) {
         self.jump(to);
         self.loops.seek(loops, to, rearm);
+        if !self.loops.is_later_pass(loops, self.pos) {
+            self.ahead = 0.0;
+        }
     }
 
     fn jump(&mut self, to: usize) {
         self.gap = None;
-        self.pos = to as f64;
+        self.go_to(to as f64);
+    }
+
+    /// Moves to `to`, where the fade-in goes on.
+    fn go_to(&mut self, to: f64) {
+        self.ahead += self.pos - to;
+        self.pos = to;
     }
 
     /// Moves on by `file` frames: through the silence after a pass first.
@@ -1000,7 +1005,7 @@ impl Head {
             {
                 self.loops.jump_at = None;
                 if let Some(l) = self.loops.current_loop(loops) {
-                    self.pos = l.end as f64 + (self.pos - at as f64);
+                    self.go_to(l.end as f64 + (self.pos - at as f64));
                     moved = true;
                 }
             }
@@ -1011,7 +1016,7 @@ impl Head {
                 && overlap > 0
                 && self.pos >= (l.end - overlap) as f64
             {
-                self.pos = l.start as f64 + (self.pos - (l.end - overlap) as f64);
+                self.go_to(l.start as f64 + (self.pos - (l.end - overlap) as f64));
                 self.loops.count_pass();
                 moved = true;
             }
@@ -1033,14 +1038,15 @@ impl Head {
                         }
                         Some(gap) if gap <= 1e-9 => {
                             self.gap = None;
-                            self.pos = l.start as f64 - gap;
+                            self.go_to(l.start as f64);
+                            self.pos -= gap;
                             self.loops.count_pass();
                             moved = true;
                         }
                         Some(_) => {}
                     }
                 } else {
-                    self.pos = l.start as f64 + (self.pos - l.end as f64);
+                    self.go_to(l.start as f64 + (self.pos - l.end as f64));
                     self.loops.count_pass();
                     moved = true;
                 }
@@ -1179,16 +1185,21 @@ mod tests {
         assert_eq!(over[0].params.loops[0].repeats, Some(0));
     }
 
-    /// A fade-in that a loop wrapped within is over: handed over behind the loop, none begins again there.
+    /// A fade-in goes on through the passes of a loop: handed over behind it or in it, it is as far as it was heard.
     #[test]
-    fn a_fade_in_cut_short_by_a_loop_is_not_handed_over_behind_it() {
-        let mut p = params(1000);
-        p.fade_in_frames = 600;
-        p.loops = Arc::from([LoopRegion { start: 0, end: 100, repeats: Some(1), delay: 0 }]);
-        let (mut e, _) = engine_with(p);
-        e.advance_until(300);
-        let over = e.hand_over();
-        assert_eq!((over[0].params.start, over[0].params.fade_in_frames), (200, 0));
+    fn a_fade_in_longer_than_its_loop_is_handed_over_as_far_as_it_is() {
+        for (repeats, start) in [(Some(1), 200), (None, 0)] {
+            let mut p = params(1000);
+            p.fade_in_frames = 600;
+            p.loops = Arc::from([LoopRegion { start: 0, end: 100, repeats, delay: 0 }]);
+            let (mut e, _) = engine_with(p);
+            e.advance_until(300);
+            let over = &e.hand_over()[0].params;
+            assert_eq!(
+                (over.start, over.fade_in_frames, over.fade_in_ahead),
+                (start, 600, 300 - start as i64)
+            );
+        }
 
         // Without a loop it goes on.
         let mut p = params(1000);

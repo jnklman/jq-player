@@ -277,7 +277,7 @@ different in the app, not how the code changed). The Release workflow turns
 - A jump within a long cue to a part that is not loaded yet no longer leaves a short hole with a click: the old place plays
   on until the new one is there.
 - A jump or the wrap of a loop while an earlier jump still crossfades no longer cuts off what was fading out.
-- A fade-in longer than the first pass of a loop no longer begins again behind the loop, where the level fell back.
+- A fade-in longer than a loop goes on through its passes. Before, the level jumped to full with the first repeat.
 - A loop of a wait, volume or other cue with a duration and a go-to or start cue that starts it again (follow at its
   end) goes on. Before, it broke off after the first time, as the cue counted as still running.
 - Starting a group anew (second trigger "Restart") no longer crashes the program while a cue outside it is still to

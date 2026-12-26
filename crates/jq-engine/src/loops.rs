@@ -87,6 +87,11 @@ impl LoopState {
         self.loop_around(loops, at).map(|_| LoopPass { index: self.current, pass: self.pass })
     }
 
+    /// Whether the position `at` is in a loop on a pass after its first.
+    pub fn is_later_pass(&self, loops: &[LoopRegion], at: f64) -> bool {
+        self.pass > 1 && self.current_loop(loops).is_some_and(|l| at >= l.start as f64)
+    }
+
     /// Whether the position `at` is in a loop that still repeats.
     pub fn is_looping(&self, loops: &[LoopRegion], at: f64) -> bool {
         self.holds() && self.loop_around(loops, at).is_some()
