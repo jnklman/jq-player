@@ -27,6 +27,8 @@ const MAX_LOAD_AT: f64 = 86_400.0;
 /// Steps of a fast-forward at most (a timer, a fade's end or a voice's report each): more and its cues start each
 /// other without end.
 const MAX_FORWARD_STEPS: usize = 1_000_000;
+/// Of those at most without any time passing.
+const MAX_STEPS_AT_ONCE: usize = 10_000;
 
 /// What runs, set aside while a fast-forward plays (see [`Runner::load_at`]), or what the fast-forward left running.
 struct Aside {
@@ -269,9 +271,14 @@ impl Runner {
         self.bus_log = BusLog::default();
         self.go_on(index, t0, go, true);
         let mut settled = false;
+        let mut stands = (0, 0);
         for _ in 0..MAX_FORWARD_STEPS {
             let Some(virtual_engine) = self.forward.as_deref_mut() else { break };
             let clock = virtual_engine.clock();
+            stands = if stands.0 == clock { (clock, stands.1 + 1) } else { (clock, 0) };
+            if stands.1 > MAX_STEPS_AT_ONCE {
+                break;
+            }
             let due = self.next_due().map(|at| {
                 let virtual_engine = self.forward.as_deref().expect("set above");
                 virtual_engine.frames_in(at.saturating_duration_since(t0)).max(clock)
@@ -571,10 +578,12 @@ impl Runner {
         })
     }
 
-    /// When the next timer runs out or a fade or wait ends, of those that run.
+    /// When the next timer runs out, a fade or wait ends, of those that run, or a group is over whose next cue waits for
+    /// the next tick (one that is empty, or whose cues take no time).
     fn next_due(&self) -> Option<Instant> {
         let timers = self.timers.iter().filter(|t| t.paused.is_none()).map(|t| t.at);
         let fades = self.fading.iter().filter(|f| f.paused_at.is_none()).map(|f| f.started + f.duration);
-        timers.chain(fades).min()
+        let over = self.group_follows.iter().filter(|f| !self.is_running_inside(f.group)).map(|f| f.last);
+        timers.chain(fades).chain(over).min()
     }
 }

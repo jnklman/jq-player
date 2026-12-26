@@ -460,3 +460,28 @@ fn a_load_starts_what_comes_before_the_end_of_a_short_cue_at_once() {
     load_at(&mut rig, "1", 2.0, false);
     assert!((elapsed(&rig, "2") - 2.0).abs() < 0.02, "{}", elapsed(&rig, "2"));
 }
+
+/// A group that is empty, or whose cues take no time, holds up a load no more than a GO.
+#[test]
+fn a_load_goes_on_behind_a_group_that_takes_no_time() {
+    for inside in [vec![], vec![osc_cue("a", None, &["/a"])]] {
+        let group = with_follow(group_of("1", GroupMode::All, inside), FollowWhen::End);
+        let mut rig = Rig::new(vec![group, sound("2", "len5000.wav")]);
+        know_lengths(&mut rig, &["len5000.wav"]);
+        load_at(&mut rig, "1", 2.0, false);
+        assert!((elapsed(&rig, "2") - 2.0).abs() < 0.02, "{}", elapsed(&rig, "2"));
+    }
+}
+
+/// Cues that start each other for ever without taking any time are found out at once.
+#[test]
+fn a_load_into_a_loop_that_takes_no_time_is_refused_at_once() {
+    let group = with_follow(group_of("1", GroupMode::All, vec![]), FollowWhen::End);
+    let back = go_to("2", Some(group.id), true);
+    let mut rig = Rig::new(vec![group, back]);
+    let began = Instant::now();
+    load_at(&mut rig, "1", 2.0, false);
+    assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+    let refused = |n: &Notice| matches!(n, Notice::LoadRefused { why: LoadRefusal::Endless, .. });
+    assert!(rig.runner.take_notices().iter().any(refused));
+}
