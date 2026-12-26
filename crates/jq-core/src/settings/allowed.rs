@@ -261,4 +261,85 @@ mod tests {
         let expected = LocalSettings { jump_end: 3.0, channels: Some(8), ..LocalSettings::default() };
         assert_eq!(settings, expected);
     }
+
+    /// Values of any kind anywhere in a file: it is read as far as it goes, and what was read can be set and stored.
+    #[test]
+    fn odd_values_anywhere_cost_only_themselves() {
+        /// Any value in `json`, but not it itself: a file has to be an object.
+        fn place<'a>(json: &'a mut serde_json::Value, rng: &mut fastrand::Rng) -> &'a mut serde_json::Value {
+            let count = match &*json {
+                serde_json::Value::Object(map) => map.len(),
+                serde_json::Value::Array(list) => list.len(),
+                _ => 0,
+            };
+            let at = rng.usize(..count.max(1));
+            let inner = match json {
+                serde_json::Value::Object(map) => map.values_mut().nth(at),
+                serde_json::Value::Array(list) => list.get_mut(at),
+                _ => None,
+            };
+            let inner = inner.expect("something in it");
+            let holds = |value: &serde_json::Value| {
+                value.as_object().is_some_and(|map| !map.is_empty())
+                    || value.as_array().is_some_and(|list| !list.is_empty())
+            };
+            if holds(inner) && rng.usize(..5) > 0 { place(inner, rng) } else { inner }
+        }
+        let dir = crate::tests::tempdir("odd-values");
+        let path = dir.join("settings.json");
+        let mut full = LocalSettings { msc_device: Some(3), channels: Some(4), ..LocalSettings::default() };
+        full.set_pair("main", 3);
+        full.output_levels.set_channel(2, -3.0);
+        full.osc_allowed = vec!["10.0.0.1".into()];
+        full.osc_hosts.insert("desk".into(), "10.0.0.5:8000".into());
+        full.midi = serde_json::from_value(
+            json!([{ "trigger": { "kind": "note", "channel": 0, "note": 60 }, "action": "go" }]),
+        )
+        .unwrap();
+        let source = InputSource::Device { host: None, device: Some("Desk".into()), channels: vec![1, 2] };
+        full.input_routing.insert("mic".into(), InputPatch::new(source));
+        full.save(&path, "a").unwrap();
+        let whole: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let odd = [
+            json!(null),
+            json!(true),
+            json!(0),
+            json!(-1),
+            json!(1e300),
+            json!(-1e300),
+            json!(0.5),
+            json!(70000),
+            json!(u64::MAX),
+            json!(""),
+            json!("x"),
+            json!("auto"),
+            json!([]),
+            json!([1, "a"]),
+            json!({}),
+            json!({ "a": 1 }),
+            json!([[[]]]),
+        ];
+        let mut rng = fastrand::Rng::with_seed(1);
+        for _ in 0..1000 {
+            let mut json = whole.clone();
+            for _ in 0..rng.usize(1..6) {
+                // Mostly in what is not a number or a switch.
+                let of = ["shows", "keys", "midi", "remote", "new_show", "fade_all_curve"][rng.usize(..6)];
+                let part = if rng.bool() { json.get_mut(of) } else { None };
+                let odd = odd[rng.usize(..odd.len())].clone();
+                match part {
+                    Some(part) if part.as_object().is_some_and(|map| !map.is_empty()) => {
+                        *place(part, &mut rng) = odd
+                    }
+                    _ => *place(&mut json, &mut rng) = odd,
+                }
+            }
+            std::fs::write(&path, json.to_string()).unwrap();
+            let read = LocalSettings::load(&path, "a").unwrap_or_else(|e| panic!("{e}: {json}"));
+            assert_eq!(read.check(&Show::default()), Ok(()), "{json}");
+            read.save(&path, "a").unwrap();
+            assert_eq!(LocalSettings::load(&path, "a").unwrap(), read, "{json}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
