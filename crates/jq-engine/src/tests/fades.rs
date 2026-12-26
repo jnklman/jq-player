@@ -646,3 +646,27 @@ fn positions_report_the_pan_as_it_moves() {
         .collect();
     assert!(close(*pans.last().unwrap(), -0.5), "{pans:?}");
 }
+
+/// A second fade of all does not start those under way anew; what was started meanwhile gets the whole time, and a
+/// longer fade-out is cut short.
+#[test]
+fn a_fade_of_all_keeps_the_fades_that_end_sooner() {
+    let (mut ctl, mut mix) = setup(2);
+    let play = |ctl: &mut Controller| ctl.play(VoiceParams::new(constant_buffer(5000, 0.1))).unwrap();
+    let (first, slow) = (play(&mut ctl), play(&mut ctl));
+    played_frames(&mut mix, 1);
+    ctl.fade_out(slow, Duration::from_millis(900), Curve::LINEAR).unwrap();
+    ctl.fade_all(Duration::from_millis(100), Curve::LINEAR).unwrap();
+    played_frames(&mut mix, 60);
+    let late = play(&mut ctl);
+    played_frames(&mut mix, 1);
+    ctl.fade_all(Duration::from_millis(100), Curve::LINEAR).unwrap();
+    played_frames(&mut mix, 42);
+    let mut done = finished(&mut ctl);
+    done.sort();
+    assert_eq!(done, [first, slow]);
+    played_frames(&mut mix, 50);
+    assert_eq!(finished(&mut ctl), []);
+    played_frames(&mut mix, 10);
+    assert_eq!(finished(&mut ctl), [late]);
+}

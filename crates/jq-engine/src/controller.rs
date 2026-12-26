@@ -495,7 +495,7 @@ impl Controller {
         self.send(Command::StopAll)
     }
 
-    /// Fades all voices out and ends them. The tails of a bus's effects are
+    /// Fades all voices out and ends them; one that ends sooner by a fade-out under way keeps that. The tails of a bus's effects are
     /// silenced after `d` (over `STOP_FADE`), unless a voice started since still
     /// plays into it then.
     pub fn fade_all(&mut self, d: Duration, curve: Curve) -> Result<(), EngineError> {

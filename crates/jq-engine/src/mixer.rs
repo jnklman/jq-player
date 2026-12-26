@@ -538,8 +538,19 @@ impl Mixer {
             }
             // Paused voices end at once (see `Voice::ramp`).
             Command::FadeAll { frames, curve } => {
-                self.voices.iter_mut().for_each(|v| v.ramp(0.0, frames, curve, true));
-                self.busses.silence_effects(Some(frames.max(self.stop_frames)), self.stop_frames, true);
+                let (mut faded, mut longest) = (false, 0);
+                for v in &mut self.voices {
+                    match v.ends_within(frames) {
+                        Some(left) => longest = longest.max(left),
+                        None => {
+                            v.ramp(0.0, frames, curve, true);
+                            faded = true;
+                        }
+                    }
+                }
+                let last = frames.max(self.stop_frames);
+                let least = if faded { last } else { longest };
+                self.busses.fade_effects_out(last, least, self.stop_frames);
             }
             Command::ExitLoop { id, exit, all, stop } => {
                 if let Some(v) = self.voice(id) {

@@ -627,6 +627,18 @@ impl Voice {
         self.stop_after_ramp = stop;
     }
 
+    /// Frames until it ends by a fade-out or stop already under way, if that is within `frames`.
+    pub(crate) fn ends_within(&self, frames: u32) -> Option<u32> {
+        let left = if self.stopping {
+            self.hold.left()
+        } else if self.stop_after_ramp && !self.envelope_held && !self.paused {
+            self.gain.left()
+        } else {
+            return None;
+        };
+        (left <= frames).then_some(left)
+    }
+
     /// The envelope from `ramp` on, as it is (see [`crate::Controller::set_envelope`]).
     pub(crate) fn set_envelope(&mut self, ramp: Ramp, stop: bool) {
         self.gain = ramp;

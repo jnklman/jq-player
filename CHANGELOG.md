@@ -132,6 +132,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- FADE ALL pressed again no longer starts the fades under way anew and makes them longer: only what started since the
+  first press gets the whole time. A cue that fades out over less time than FADE ALL keeps its own end too.
 - GO, FADE ALL, PAUSE ALL and STOP ALL, and the buttons that fade or stop the soundboard, act as the mouse or a finger
   presses them, no longer as it lets go, also on the web remote.
 - Shows and cue libraries have a new file format. Shows of older versions are converted when they are opened: they count

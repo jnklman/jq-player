@@ -65,10 +65,12 @@ impl Runner {
         self.fade_all_out(secs(time), self.curve(&self.settings.fade_all_curve), now);
     }
 
-    /// Everything fades out over `fade` along `curve` and stops, with nothing more to start.
+    /// Everything fades out over `fade` along `curve` and stops, with nothing more to start. What ends sooner by a
+    /// fade-out under way keeps that (the engine finds the same, see [`jq_engine::Controller::fade_all`]).
     pub(super) fn fade_all_out(&mut self, fade: Duration, curve: Curve, now: Instant) {
         self.cancel_all();
-        self.active.iter_mut().chain(&mut self.tails).for_each(|a| a.fade_to_stop(fade, now));
+        let all = self.active.iter_mut().chain(&mut self.tails);
+        all.filter(|a| !a.ends_within(fade, now)).for_each(|a| a.fade_to_stop(fade, now));
         self.send(|e| e.fade_all(fade, curve));
         self.end_cut_ducks(None, &[]);
     }

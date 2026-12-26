@@ -868,6 +868,22 @@ fn a_fade_of_all_silences_the_busses_when_it_is_over() {
     }
 }
 
+/// The tail of a bus is silenced with the last voice, not a whole fade after the second press.
+#[test]
+fn a_second_fade_of_all_does_not_keep_a_bus_ringing() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    ctl.set_effects(EffectTarget::Bus(0), &[effect(1, echo(0.1))]).unwrap();
+    ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    left(&mut mix, 350);
+    for _ in 0..2 {
+        ctl.fade_all(Duration::from_millis(200), Curve::LINEAR).unwrap();
+        left(&mut mix, 100);
+    }
+    left(&mut mix, 100);
+    assert!(left(&mut mix, 300).iter().all(|&s| s == 0.0));
+}
+
 /// A tail that has rung out leaves nothing that a longer delay time could bring back.
 #[test]
 fn a_bus_forgets_what_has_rung_out() {

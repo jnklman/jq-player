@@ -372,6 +372,13 @@ impl Active {
             (!d.is_zero() && self.paused_at.is_none()).then_some(FadeLeft { left: d, since: Some(now) });
     }
 
+    /// A fade-out or stop under way ends it within `d`.
+    pub(super) fn ends_within(&self, d: Duration, now: Instant) -> bool {
+        self.stopping
+            && self.paused_at.is_none()
+            && self.fade_left.is_none_or(|left| left.since.is_some() && left.at(now) <= d)
+    }
+
     /// Told to end at once: only the short blend of that is still heard.
     pub(super) fn is_cut_off(&self) -> bool {
         self.stopping && self.fade_left.is_none() && !self.continues

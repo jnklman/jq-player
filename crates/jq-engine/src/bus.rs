@@ -531,6 +531,15 @@ impl Busses {
         self.strips.iter_mut().for_each(|strip| strip.silence(after, blend, voices));
     }
 
+    /// Silences the tails of all effects after a fade of all voices, in `last` frames. A silence to come sooner, of a fade
+    /// before, stays, but not sooner than in `least`, when the last of the voices ends.
+    pub(crate) fn fade_effects_out(&mut self, last: u32, least: u32, blend: u32) {
+        for strip in &mut self.strips {
+            let after = strip.silence_in.map_or(last, |(left, _)| left.max(least).min(last));
+            strip.silence(Some(after), blend, true);
+        }
+    }
+
     /// Slot, effect and dB (see [`crate::Event::Reduction`]). Each counts as reported once the iterator gives it.
     pub(crate) fn take_reductions(&mut self) -> impl Iterator<Item = (usize, EffectId, f32)> {
         let chains = self.strips.iter_mut().enumerate();

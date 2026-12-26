@@ -88,6 +88,28 @@ fn fade_all_fades_everything() {
     assert!(rig.active().is_empty());
 }
 
+/// FADE ALL again does not drag out what fades already; a cue started meanwhile gets the whole time.
+#[test]
+fn fade_all_again_keeps_the_fades_under_way() {
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav")]);
+    rig.runner.set_settings(LocalSettings { fade_all: 0.4, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::FadeAll);
+    rig.run(250);
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::FadeAll);
+    let left: Vec<f64> = rig.runner.state(rig.now()).active.iter().filter_map(|a| a.remaining).collect();
+    assert!((left[0] - 0.1).abs() < 0.03 && (left[1] - 0.4).abs() < 0.03, "{left:?}");
+    rig.run(150);
+    assert_eq!(rig.active(), ["2"]);
+    rig.run(200);
+    assert_eq!(rig.active(), ["2"], "the whole time");
+    rig.run(100);
+    assert!(rig.active().is_empty());
+}
+
 #[test]
 fn fade_all_and_fade_cue_over_a_time_given() {
     let mut rig = Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav")]);
