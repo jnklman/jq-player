@@ -131,6 +131,7 @@ pub fn notice_text(notice: &Notice) -> String {
         N::OscListenFailed { port, error } => {
             t!("notice.osc_listen_failed", port = port, error = detail_text(error))
         }
+        N::OscFromSelf => t!("notice.osc_from_self"),
         N::OscSendUnavailable { error } => t!("notice.osc_send_unavailable", error = detail_text(error)),
         N::MidiFailed { error, .. } | N::MscFailed { error } => detail_text(error),
         N::MidiLost { port: PortKind::Input, name } => t!("notice.midi_in_lost", name = name),
@@ -234,6 +235,7 @@ pub fn notice_key(notice: &Notice) -> String {
         N::PreviewFailed { .. } => "preview_failed",
         N::KeepAwakeFailed { .. } => "keep_awake_failed",
         N::OscSendUnavailable { .. } => "osc_send_unavailable",
+        N::OscFromSelf => "osc_from_self",
         // How the port is now.
         N::MidiFailed { port, .. } | N::MidiLost { port, .. } | N::MidiBack { port, .. } => {
             return format!("midi:{port:?}");

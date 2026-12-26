@@ -2015,6 +2015,7 @@ notice.bus_channels.one = {user} stays silent on channel {list} – the device o
 notice.bus_channels.other = {user} stays silent on channels {list} – the device only has {channels}
 notice.keep_awake_failed = Sleep mode cannot be prevented: {error}
 notice.osc_listen_failed = OSC reception on port {port} is not possible: {error}
+notice.osc_from_self = An OSC cue sends to this jQ Player itself. That does nothing: use another cue for it instead
 notice.osc_send_unavailable = OSC sending is not possible: {error}
 notice.writes_pending = Earlier settings or an autosave are still being written (the disk does not respond); what was read may be out of date.
 notice.settings_ignored = Settings ignored: {error}

@@ -2013,6 +2013,7 @@ notice.bus_channels.one = {user} bleibt auf Kanal {list} stumm – das Gerät ha
 notice.bus_channels.other = {user} bleibt auf Kanälen {list} stumm – das Gerät hat nur {channels}
 notice.keep_awake_failed = Ruhezustand kann nicht verhindert werden: {error}
 notice.osc_listen_failed = OSC-Empfang auf Port {port} nicht möglich: {error}
+notice.osc_from_self = Ein OSC-Cue sendet an diesen jQ Player selbst, das bewirkt nichts: stattdessen einen anderen Cue verwenden
 notice.osc_send_unavailable = OSC-Senden nicht möglich: {error}
 notice.writes_pending = Frühere Einstellungen oder ein Autosave werden noch geschrieben (der Datenträger antwortet nicht); das Gelesene ist womöglich nicht aktuell.
 notice.settings_ignored = Einstellungen ignoriert: {error}

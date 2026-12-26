@@ -7,7 +7,7 @@ use std::time::Instant;
 use jq_core::error::{AppError, Error};
 use jq_core::keys::ControlAction;
 use jq_core::midi::MidiDecoder;
-use jq_core::osc::{self, FlagTo, OscListener, SenderRange, UdpOut};
+use jq_core::osc::{self, FlagTo, OscListener, Received, SenderRange, UdpOut};
 use jq_core::{Control, EffectTo, Notice, PortKind, Runner, midi};
 use jq_i18n::Detail;
 use jq_show::{ButtonAction, ButtonContent, ButtonId, ButtonLink, CueId, PageId};
@@ -442,8 +442,8 @@ pub(super) fn attach_osc_out(runner: &mut Runner, notices: &mut Vec<Notice>) {
 }
 
 /// Packets of an OSC port that may wait for the show thread; more are dropped, as the system does with what nobody
-/// fetches. Far more than a desk sends at once: only a flood that never ends, such as OSC cues that set each other off
-/// through this computer's own port, gets here, and would take up memory and hold up the rest without end.
+/// fetches. Far more than a desk sends at once: only a flood that never ends, such as two computers whose cues set each
+/// other off, gets here, and would take up memory and hold up the rest without end.
 pub(super) const MAX_WAITING_PACKETS: usize = 10_000;
 
 /// Reads the messages out of what an OSC port received.
@@ -481,7 +481,17 @@ impl OscPort {
         let Some(port) = port else { return };
         // One share per packet that waits, given back once it is dealt with.
         let waiting = Arc::new(());
-        let on_packet = move |packet: &[u8]| {
+        let mut told = false;
+        let on_packet = move |received: Received<'_>| {
+            let packet = match received {
+                Received::Packet(packet) => packet,
+                Received::Own => {
+                    if !std::mem::replace(&mut told, true) {
+                        let _ = tx.send(Request::OscFromSelf);
+                    }
+                    return;
+                }
+            };
             if Arc::strong_count(&waiting) > MAX_WAITING_PACKETS {
                 return;
             }

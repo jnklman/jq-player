@@ -178,7 +178,7 @@ fn letting_go_releases_what_the_press_started() {
     edit(&mut session, EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
     let (news, told) = std::sync::mpsc::channel();
     session.midi = Some((crate::midi_port::MidiInput::none(), told));
-    let mut tick = |session: &mut Session, next: PortNews| {
+    let tick = |session: &mut Session, next: PortNews| {
         news.send(next).unwrap();
         let mut notices = Vec::new();
         assert!(session.midi_tick(&mut notices));

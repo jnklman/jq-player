@@ -46,12 +46,45 @@ type Lookups = Mutex<HashMap<String, (Result<SocketAddr, Detail>, Instant)>>;
 /// seconds; messages to a name not looked up yet are sent from there, so a
 /// failed lookup is reported by the next message to that name.
 pub struct UdpOut {
-    socket: Arc<UdpSocket>,
+    socket: Arc<OwnSocket>,
     lookups: Arc<Lookups>,
     /// Messages handed to the lookup thread and not sent yet; while there
     /// are any, the next ones queue behind them, keeping their order.
     queued: Arc<AtomicUsize>,
     resolver: Sender<(String, Vec<u8>)>,
+}
+
+/// The local ports this program sends OSC from, by which [`OscListener`] knows what comes from itself.
+static OWN_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// A socket to send from, noted in [`OWN_PORTS`] while it is there.
+struct OwnSocket {
+    socket: UdpSocket,
+    port: u16,
+}
+
+impl OwnSocket {
+    fn new(socket: UdpSocket) -> std::io::Result<Self> {
+        let port = socket.local_addr()?.port();
+        OWN_PORTS.lock().unwrap_or_else(PoisonError::into_inner).push(port);
+        Ok(Self { socket, port })
+    }
+}
+
+impl Drop for OwnSocket {
+    fn drop(&mut self) {
+        let mut ports = OWN_PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(i) = ports.iter().position(|port| *port == self.port) {
+            ports.swap_remove(i);
+        }
+    }
+}
+
+/// Whether a packet from `sender` was sent by this program: from a port of ours, on this computer.
+fn is_own(sender: SocketAddr) -> bool {
+    OWN_PORTS.lock().unwrap_or_else(PoisonError::into_inner).contains(&sender.port())
+        // Only an address of this computer can be bound.
+        && (sender.ip().is_loopback() || UdpSocket::bind((sender.ip(), 0)).is_ok())
 }
 
 impl UdpOut {
@@ -60,7 +93,7 @@ impl UdpOut {
         socket.set_nonblocking(true)?;
         // Some desks listen on the broadcast address.
         socket.set_broadcast(true)?;
-        let socket = Arc::new(socket);
+        let socket = Arc::new(OwnSocket::new(socket)?);
         let lookups = Arc::new(Lookups::default());
         let queued = Arc::new(AtomicUsize::new(0));
         let (resolver, requests) = mpsc::channel::<(String, Vec<u8>)>();
@@ -76,7 +109,7 @@ impl UdpOut {
                     found
                 });
                 if let Ok(addr) = addr {
-                    let _ = out.send_to(&packet, addr);
+                    let _ = out.socket.send_to(&packet, addr);
                 }
                 waiting.fetch_sub(1, Ordering::AcqRel);
             }
@@ -88,7 +121,11 @@ impl UdpOut {
 impl OscOut for UdpOut {
     fn send(&self, target: &str, packet: &[u8]) -> Result<(), Detail> {
         let send = |addr| {
-            self.socket.send_to(packet, addr).map(|_| ()).map_err(|e| Detail::text(format!("{target}: {e}")))
+            self.socket
+                .socket
+                .send_to(packet, addr)
+                .map(|_| ())
+                .map_err(|e| Detail::text(format!("{target}: {e}")))
         };
         if let Ok(addr) = target.parse::<SocketAddr>() {
             return send(addr);
@@ -903,6 +940,14 @@ fn takes_from(allowed: Option<&[SenderRange]>, sender: IpAddr) -> bool {
     }
 }
 
+/// What an [`OscListener`] received.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Received<'a> {
+    Packet(&'a [u8]),
+    /// An OSC cue of this program sent it here: nothing of it is taken.
+    Own,
+}
+
 /// Receives OSC on a UDP port in its own thread; dropping it stops the thread.
 pub struct OscListener {
     stop: Arc<AtomicBool>,
@@ -915,7 +960,7 @@ impl OscListener {
     pub fn start(
         port: u16,
         allowed: Option<Vec<SenderRange>>,
-        on_packet: impl FnMut(&[u8]) + Send + 'static,
+        on_packet: impl FnMut(Received<'_>) + Send + 'static,
     ) -> std::io::Result<Self> {
         Self::start_polling(port, allowed, LISTEN_POLL, on_packet)
     }
@@ -925,7 +970,7 @@ impl OscListener {
         port: u16,
         allowed: Option<Vec<SenderRange>>,
         poll: Duration,
-        mut on_packet: impl FnMut(&[u8]) + Send + 'static,
+        mut on_packet: impl FnMut(Received<'_>) + Send + 'static,
     ) -> std::io::Result<Self> {
         let socket = UdpSocket::bind(("0.0.0.0", port))?;
         socket.set_read_timeout(Some(poll))?;
@@ -939,8 +984,10 @@ impl OscListener {
                     // Empty: the wake-up of `drop` (no OSC packet is).
                     Ok((0, _)) => {}
                     Ok((len, sender)) => {
-                        if takes_from(allowed.as_deref(), sender.ip()) {
-                            on_packet(&buf[..len]);
+                        if is_own(sender) {
+                            on_packet(Received::Own);
+                        } else if takes_from(allowed.as_deref(), sender.ip()) {
+                            on_packet(Received::Packet(&buf[..len]));
                         }
                     }
                     // The read timeout, or a Windows ICMP "port unreachable" echo.
@@ -1924,19 +1971,44 @@ mod tests {
     }
 
     #[test]
-    fn udp_round_trip_through_the_listener() {
-        let (tx, rx) = mpsc::channel();
-        let listener = OscListener::start(0, None, move |p| tx.send(p.to_vec()).unwrap()).unwrap();
+    fn sends_to_an_address_and_a_name() {
+        let desk = UdpSocket::bind("127.0.0.1:0").unwrap();
+        desk.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        let port = desk.local_addr().unwrap().port();
         let out = UdpOut::new().unwrap();
         let packet = encode(&OscMessage { address: "/go".into(), args: vec![] }).unwrap();
-        out.send(&format!("127.0.0.1:{}", listener.port()), &packet).unwrap();
-        let received = rx.recv_timeout(Duration::from_secs(60)).expect("packet arrives");
-        assert_eq!(received, packet);
-        // By name: looked up off the show thread, then sent from there.
-        out.send(&format!("localhost:{}", listener.port()), &packet).unwrap();
-        let received = rx.recv_timeout(Duration::from_secs(60)).expect("packet arrives by name");
-        assert_eq!(decode(&received)[0].0, "/go");
-        drop(listener);
+        // A name is looked up off the show thread, then sent from there.
+        for host in ["127.0.0.1", "localhost"] {
+            out.send(&format!("{host}:{port}"), &packet).unwrap();
+            let mut received = [0; 64];
+            let len = desk.recv(&mut received).expect("packet arrives");
+            assert_eq!(received[..len], packet, "{host}");
+        }
+    }
+
+    /// Whatever an OSC cue of this program sends to its own port is not taken, by whichever address; what others on this
+    /// computer send is.
+    #[test]
+    fn the_listener_takes_nothing_from_its_own_program() {
+        let (tx, rx) = mpsc::channel();
+        let listener = OscListener::start(0, None, move |received| {
+            tx.send(match received {
+                Received::Packet(packet) => Some(packet.to_vec()),
+                Received::Own => None,
+            })
+            .unwrap();
+        })
+        .unwrap();
+        let next = || rx.recv_timeout(Duration::from_secs(60)).expect("packet arrives");
+        let packet = encode(&OscMessage { address: "/go".into(), args: vec![] }).unwrap();
+        let out = UdpOut::new().unwrap();
+        for host in ["127.0.0.1", "localhost"] {
+            out.send(&format!("{host}:{}", listener.port()), &packet).unwrap();
+            assert_eq!(next(), None, "{host}");
+        }
+        let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+        other.send_to(&packet, ("127.0.0.1", listener.port())).unwrap();
+        assert_eq!(next(), Some(packet));
     }
 
     /// Packets broken in any way, text and what is asked for with any arguments: nothing panics, and what is typed for

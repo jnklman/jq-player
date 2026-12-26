@@ -238,6 +238,8 @@ pub enum Notice {
     OscSendUnavailable {
         error: Detail,
     },
+    /// An OSC cue sends to a port of this program, which takes nothing from itself.
+    OscFromSelf,
     /// The port could not be opened; it is tried again.
     MidiFailed {
         port: PortKind,
