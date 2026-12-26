@@ -254,6 +254,7 @@ different in the app, not how the code changed). The Release workflow turns
 - The web remote names a cue without a number by its title in quotes, or as untitled, as the program does. Before, a
   line such as "after …" could name nothing.
 - The About dialog's list of libraries has its headings and notes in the chosen language; in English they were German.
+- A level, pan or position changed in the moment a cue is being paused no longer clicks.
 
 ## 0.10.0 – 2026-12-22
 

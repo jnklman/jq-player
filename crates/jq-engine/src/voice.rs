@@ -480,9 +480,10 @@ impl Voice {
     }
 
     /// Frames from a paused voice's settings: changes to a voice that is
-    /// paused apply at once, so nothing is left pending for the resume.
+    /// paused apply at once, so nothing is left pending for the resume; while
+    /// it still blends out, by the end of that.
     fn now_if_paused(&self, frames: u32) -> u32 {
-        if self.paused { 0 } else { frames }
+        if self.paused { frames.min(self.hold.left()) } else { frames }
     }
 
     pub(crate) fn is_finished(&self) -> bool {
@@ -681,7 +682,7 @@ impl Voice {
         let mut m = SpeedMove {
             rate: sane_rate(rate),
             pitch: sane_rate(pitch),
-            frames: self.now_if_paused(frames),
+            frames: if self.paused { 0 } else { frames },
             curve: plain_curve(curve),
         };
         self.speed_held = false;

@@ -160,3 +160,24 @@ fn a_stop_during_the_pause_blend_blends_on_down() {
     assert!(stop.windows(2).all(|w| w[1] <= w[0]) && stop[10..] == [0.0, 0.0], "{stop:?}");
     assert_eq!(finished(&mut ctl), [id]);
 }
+
+#[test]
+fn changes_during_the_pause_blend_do_not_jump_and_are_done_with_it() {
+    let changes: [fn(&mut Controller, VoiceId); 3] = [
+        |ctl, id| ctl.set_trim(id, 0.0).unwrap(),
+        |ctl, id| ctl.set_pan(id, 1.0).unwrap(),
+        |ctl, id| ctl.set_duck(id, 0.0, Duration::from_millis(500), Curve::LINEAR).unwrap(),
+    ];
+    for change in changes {
+        let (mut ctl, mut mix) = setup(2);
+        let id = ctl.play(VoiceParams::new(constant_buffer(500, 0.5))).unwrap();
+        let mut out = left(&mut mix, 10);
+        ctl.pause(id).unwrap();
+        out.extend(left(&mut mix, 2));
+        change(&mut ctl, id);
+        out.extend(left(&mut mix, 20));
+        assert!(out.windows(2).all(|pair| (pair[1] - pair[0]).abs() < 0.12), "{out:?}");
+        ctl.resume(id).unwrap();
+        assert!(left(&mut mix, 20).iter().all(|&x| x == 0.0));
+    }
+}
