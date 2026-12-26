@@ -692,6 +692,19 @@ fn stop_all_silences_a_tail_no_voice_feeds_any_more() {
     assert!(left(&mut mix, 100).iter().all(|&s| s == 0.5));
 }
 
+/// What is still heard of a voice that begins in the callback of the stop leaves no echo either.
+#[test]
+fn a_voice_stopped_as_it_begins_leaves_no_tail_after_stop_all() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    ctl.set_effects(EffectTarget::Bus(0), &[effect(1, echo(0.1))]).unwrap();
+    left(&mut mix, 50);
+    ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    ctl.stop_all().unwrap();
+    let heard = left(&mut mix, 1000);
+    assert!(heard[20..].iter().all(|&s| s == 0.0), "{heard:?}");
+}
+
 /// A voice that starts right after a stop of all: no jump where its bus's effects are cleared.
 #[test]
 fn a_voice_started_with_stop_all_comes_in_without_a_click() {

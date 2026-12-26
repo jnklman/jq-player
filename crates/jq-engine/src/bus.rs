@@ -330,13 +330,13 @@ impl Strip {
     }
 
     /// Silences the tail of its effects over `blend` frames: now, or `after` as many frames if no voice is heard here
-    /// by then.
-    fn silence(&mut self, after: Option<u32>, blend: u32) {
+    /// by then. `voices`: some may still be heard, also one that begins only now.
+    fn silence(&mut self, after: Option<u32>, blend: u32, voices: bool) {
         self.silence_in = after.map(|after| (after, blend));
         if let Some(chain) = &mut self.chain
             && after.is_none()
         {
-            if self.fed {
+            if self.fed || voices {
                 chain.silence(blend);
             } else {
                 chain.clear();
@@ -525,8 +525,8 @@ impl Busses {
     }
 
     /// Silences the tails of all effects (see [`Strip::silence`]).
-    pub(crate) fn silence_effects(&mut self, after: Option<u32>, blend: u32) {
-        self.strips.iter_mut().for_each(|strip| strip.silence(after, blend));
+    pub(crate) fn silence_effects(&mut self, after: Option<u32>, blend: u32, voices: bool) {
+        self.strips.iter_mut().for_each(|strip| strip.silence(after, blend, voices));
     }
 
     /// Slot, effect and dB (see [`crate::Event::Reduction`]). Each counts as reported once the iterator gives it.
