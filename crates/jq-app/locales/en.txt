@@ -62,6 +62,9 @@ leave.quit_now = Quit now
 leave.dirty = The show has unsaved changes.
 
 # Unsaved changes in a dialog
+overwrite.title = Save over a changed file?
+overwrite.text = The show file was changed by another program or computer since you opened or last saved it. If you save now, those changes are lost. To keep both, cancel and use “Save as”.
+overwrite.save = Save anyway
 unsaved.title = Apply unsaved changes?
 unsaved.text = The changes in this dialog have not been applied yet.
 unsaved.stay = Keep editing
@@ -1675,6 +1678,7 @@ error.group_not_nested = Groups nest three deep at most
 error.file_invalid = {path}: not a valid show file: {error}
 error.file_wrong_format = {path}: format “{found}” is not a show file
 error.file_too_new = {path} was saved by a newer jQ Player: please update (show format {found}, this one reads up to {current})
+error.file_changed_elsewhere = Not saved: {path} was changed by another program or computer since it was opened or last saved.
 error.original_not_kept = Not saved: the show file is still in the older format, and no copy of it could be kept ({path}: {error}). The file is unchanged; “Save as” saves the show elsewhere.
 error.invalid_name = “{name}” is not possible as a file or folder name
 error.exists = {path} already exists

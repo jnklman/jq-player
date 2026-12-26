@@ -129,7 +129,7 @@ impl Header {
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.saving = Some(Instant::now());
         crate::widgets::commit_typing_in_place(window, cx);
-        let answer = self.store.read(cx).request(Request::Save, cx);
+        let answer = crate::shows::save_show(&self.store, cx);
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -138,12 +138,13 @@ impl Header {
                 cx.notify();
             });
             match answer {
-                Some(Ok(_)) => {}
-                Some(Err(e)) => {
+                Ok(()) => {}
+                // It was asked about.
+                Err(e) if crate::shows::is_changed_elsewhere(&e) => return,
+                Err(e) => {
                     store.update(cx, |store, cx| store.fail(e, cx));
                     return;
                 }
-                None => return,
             }
             let _ = this.update(cx, |this, cx| {
                 this.saved = Some(Instant::now());

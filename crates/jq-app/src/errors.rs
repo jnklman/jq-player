@@ -209,6 +209,7 @@ fn show_error_text(error: &ShowError) -> String {
             t!("error.file_too_new", path = path, found = found, current = current)
         }
         S::OriginalNotKept { path, error } => t!("error.original_not_kept", path = path, error = error),
+        S::FileChangedElsewhere { path } => t!("error.file_changed_elsewhere", path = path),
         S::InvalidName { name } => t!("error.invalid_name", name = name),
         S::Exists { path } => t!("error.exists", path = path),
     }

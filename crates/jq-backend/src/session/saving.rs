@@ -38,22 +38,30 @@ impl Session {
     /// the disk. It runs on the writer thread, after an autosave still
     /// queued, so that one cannot land after the autosave is removed here.
     /// `reply` gets a failure as soon as it happens and "saved" once
-    /// [`Self::collect_saves`] has taken the result.
-    pub fn save(&mut self, reply: Reply) {
-        let file = ShowFile { show: self.editor.show().clone(), ..self.file.clone() };
-        self.write_show(file, reply, None);
+    /// [`Self::collect_saves`] has taken the result. `over`: also over what
+    /// somebody else has made of the file since it was opened or saved.
+    pub fn save(&mut self, over: bool, reply: Reply) {
+        let mut file = self.file.clone();
+        file.show = self.editor.show().clone();
+        self.write_show(file, over, reply, None);
         // The save takes care of the autosave.
         self.autosaved = self.editor.revision();
     }
 
     /// Queues writing `file` (the show as it is now).
-    fn write_show(&mut self, file: ShowFile, reply: Reply, save_as: Option<(Prepared, SaveAsOptions)>) {
+    fn write_show(
+        &mut self,
+        file: ShowFile,
+        over: bool,
+        reply: Reply,
+        save_as: Option<(Prepared, SaveAsOptions)>,
+    ) {
         let (tx, result) = mpsc::channel();
         let remove_autosave = self.recovery.is_none() && save_as.is_none();
         let prepared = save_as.as_ref().map(|(prepared, _)| prepared.clone());
         let (written, answer, done) = (file.clone(), reply.clone(), self.midi_tx.clone());
         self.writer.submit(None, move || {
-            let saved = written.save().map_err(Error::from);
+            let saved = if over { written.save_over() } else { written.save() }.map_err(Error::from);
             let removed = match (&saved, remove_autosave) {
                 (Ok(()), true) => written.remove_autosave().map_err(Error::from),
                 _ => Ok(()),
@@ -277,7 +285,7 @@ impl Session {
         let (id, media_root) = (uuid::Uuid::new_v4(), prepared.media_root.clone());
         let show = Show { id, name, media_root, ..self.editor.show().clone() };
         let file = ShowFile::new(path, show);
-        self.write_show(file, reply, Some((prepared, options)));
+        self.write_show(file, false, reply, Some((prepared, options)));
     }
 
     /// Whether the show can go on in the place `prepared` for it.

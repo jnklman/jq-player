@@ -113,7 +113,7 @@ fn an_explicit_save_comes_after_a_queued_autosave() {
     assert!(!autosave.exists(), "queued, not written yet");
     // Queued behind the autosave, which it removes.
     let (reply, answer) = mpsc::channel();
-    session.save(reply);
+    session.save(false, reply);
     drop(release);
     saved(&mut session, &writer, &answer).unwrap();
     assert!(!autosave.exists(), "the older autosave did not land after the save");
@@ -139,6 +139,31 @@ fn an_explicit_save_comes_after_a_queued_autosave() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Refused, the show stays unsaved and its autosave due; asked to, the save goes over the other one.
+#[test]
+fn a_show_file_changed_elsewhere_is_saved_over_only_when_asked_to() {
+    let dir = tempdir("save-elsewhere");
+    let (writer, _notices) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    save(&mut session, &writer).unwrap();
+    let path = session.file.path.clone();
+    let mut theirs = ShowFile::load(&path).unwrap();
+    theirs.show.name = "Theirs".into();
+    theirs.save().unwrap();
+    session.rename("Ours").unwrap();
+    let refused = save(&mut session, &writer);
+    assert!(matches!(refused, Err(Error::Show(ShowError::FileChangedElsewhere { .. }))), "{refused:?}");
+    assert!(session.editor.is_dirty());
+    assert_eq!(ShowFile::load(&path).unwrap().show.name, "Theirs");
+    let (reply, answer) = mpsc::channel();
+    session.save(true, reply);
+    saved(&mut session, &writer, &answer).unwrap();
+    assert!(!session.editor.is_dirty());
+    assert_eq!(ShowFile::load(&path).unwrap().show.name, "Ours");
+    session.rename("Again").unwrap();
+    save(&mut session, &writer).unwrap();
+}
+
 #[test]
 fn edits_while_a_save_is_under_way_stay_unsaved() {
     let dir = tempdir("save-edit");
@@ -148,7 +173,7 @@ fn edits_while_a_save_is_under_way_stay_unsaved() {
     let release = writer.hold();
     session.rename("Saved").unwrap();
     let (reply, answer) = mpsc::channel();
-    session.save(reply);
+    session.save(false, reply);
     assert!(session.collect_saves(&mut Vec::new()).is_empty() && answer.try_recv().is_err());
     assert!(session.editor.is_dirty(), "not saved before it is on disk");
     // Edited, and autosaved behind the save.
@@ -167,9 +192,9 @@ fn edits_while_a_save_is_under_way_stay_unsaved() {
     let release = writer.hold();
     let ((first, one), (second, two)) = (mpsc::channel(), mpsc::channel());
     session.rename("First").unwrap();
-    session.save(first);
+    session.save(false, first);
     session.rename("Second").unwrap();
-    session.save(second);
+    session.save(false, second);
     drop(release);
     saved(&mut session, &writer, &one).unwrap();
     two.try_recv().unwrap().unwrap();
@@ -234,9 +259,9 @@ fn a_converted_show_is_unsaved_until_a_save_that_keeps_the_original() {
     // Two saves in a row keep it once.
     let release = writer.hold();
     let ((first, one), (second, two)) = (mpsc::channel(), mpsc::channel());
-    session.save(first);
+    session.save(false, first);
     session.rename("Saved").unwrap();
-    session.save(second);
+    session.save(false, second);
     drop(release);
     saved(&mut session, &writer, &one).unwrap();
     two.try_recv().unwrap().unwrap();
@@ -354,7 +379,7 @@ fn a_failed_save_is_told_and_autosaved() {
     // Told also if the show is left meanwhile.
     let release = writer.hold();
     let (reply, answer) = mpsc::channel();
-    session.save(reply);
+    session.save(false, reply);
     drop(session);
     drop(release);
     assert!(answer.recv().unwrap().is_err());

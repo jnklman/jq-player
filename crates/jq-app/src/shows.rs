@@ -16,7 +16,7 @@ use jq_backend::backend::{CloseCheck, Request};
 use jq_backend::save_as::save_as;
 use jq_core::error::{AppError, Error};
 use jq_core::{NewShowOptions, SaveAsOptions};
-use jq_show::SHOW_FILE_EXTENSION;
+use jq_show::{SHOW_FILE_EXTENSION, ShowError};
 
 use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::t;
@@ -83,6 +83,35 @@ fn answered<T>(answer: Option<Result<T, Error>>) -> Result<T, Error> {
     answer.unwrap_or_else(|| Err(Error::from(AppError::ThreadEnded)))
 }
 
+/// Saves the open show. If somebody else has changed its file since, asks first whether to save over that; the refusal is
+/// the answer if not.
+pub fn save_show(store: &Entity<Store>, cx: &mut App) -> Task<Result<(), Error>> {
+    let saved = store.read(cx).request(Request::Save, cx);
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let refused = match answered(saved.await) {
+            Err(e) if is_changed_elsewhere(&e) => e,
+            result => return result.map(drop),
+        };
+        let question = Ask {
+            title: t!("overwrite.title"),
+            text: t!("overwrite.text"),
+            answers: vec![Answer::focused(t!("common.cancel")), Answer::danger(t!("overwrite.save"))],
+            escape: Some(0),
+        };
+        if store.update(cx, |store, cx| store.ask(question, cx)).await != Some(1) {
+            return Err(refused);
+        }
+        let saved = store.read_with(cx, |store, cx| store.request(Request::SaveOver, cx));
+        answered(saved.await).map(drop)
+    })
+}
+
+/// Saving was refused as somebody else has changed the show file.
+pub fn is_changed_elsewhere(error: &Error) -> bool {
+    matches!(error, Error::Show(ShowError::FileChangedElsewhere { .. }))
+}
+
 /// A useful folder for show pickers to start in: the folder of the open show's folder where the show file is named
 /// after its folder, else the show file's folder.
 pub fn shows_dir(path: &Path) -> Option<PathBuf> {
@@ -145,11 +174,11 @@ async fn replace_show(store: Entity<Store>, kind: LeaveKind, load: Load, cx: &mu
 fn switch_proceed(store: Entity<Store>, load: Load) -> Proceed {
     Rc::new(move |save, cx| {
         set_opening(&store, true, cx);
-        let saved = save.then(|| store.read(cx).request(Request::Save, cx));
+        let saved = save.then(|| save_show(&store, cx));
         let (store, load) = (store.clone(), load.clone());
         cx.spawn(async move |cx| {
             let result = match saved {
-                Some(saved) => answered(saved.await).map(drop),
+                Some(saved) => saved.await,
                 None => Ok(()),
             };
             let result = match result {
@@ -299,12 +328,12 @@ pub fn quit(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
 /// in time does not keep the program open: the autosave is then offered on the next start.
 fn quit_proceed(store: Entity<Store>) -> Proceed {
     Rc::new(move |save, cx| {
-        let saved = save.then(|| store.read(cx).request(Request::Save, cx));
+        let saved = save.then(|| save_show(&store, cx));
         let discarded = (!save).then(|| store.read(cx).request(Request::DiscardAutosave, cx));
         let store = store.clone();
         cx.spawn(async move |cx| {
             if let Some(saved) = saved {
-                answered(saved.await)?;
+                saved.await?;
             }
             if let Some(discarded) = discarded {
                 let executor = cx.background_executor().clone();

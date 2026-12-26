@@ -790,6 +790,43 @@ fn quitting_with_changes_asks_first(cx: &mut TestAppContext) {
     assert_eq!(store.read_with(cx, |store, _| store.notices.shown().len()), 1);
 }
 
+/// Saving a show whose file somebody else has changed asks first; only "Save anyway" writes over it.
+#[gpui_kit::test]
+fn saving_over_a_changed_file_asks(cx: &mut TestAppContext) {
+    use jq_show::ShowError;
+    for answer in [0usize, 1] {
+        let (window, store, rx) = open(cx);
+        cx.run_until_parked();
+        requests(&rx);
+        cx.update_window(window, |_, window, cx| window.press("ctrl-s", cx)).unwrap();
+        let Some(Request::Save(reply)) = rx.try_iter().next() else { panic!("no save") };
+        let changed = ShowError::FileChangedElsewhere { path: "Show.jqshow".into() };
+        reply.send(Err(jq_core::error::Error::Show(changed))).unwrap();
+        cx.run_until_parked();
+        // Answers on a thread of its own, as the show thread does: the UI's tasks run on this one.
+        let over = std::thread::spawn(move || {
+            let mut over = 0;
+            while let Ok(request) = rx.recv_timeout(std::time::Duration::from_millis(300)) {
+                if let Request::SaveOver(reply) = request {
+                    over += 1;
+                    let _ = reply.send(Ok(0));
+                }
+            }
+            over
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("answer", answer), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(over.join().unwrap(), answer);
+        if answer == 0 {
+            assert_eq!(store.read_with(cx, |store, _| store.notices.shown().len()), 0);
+        }
+    }
+}
+
 /// A region's question and a choice per clashing file reach the window's dialogs, and their answers the asker.
 #[gpui_kit::test]
 fn questions_asked_through_the_store_are_answered(cx: &mut TestAppContext) {

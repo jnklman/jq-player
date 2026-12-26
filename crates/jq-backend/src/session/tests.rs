@@ -107,7 +107,7 @@ fn saved(session: &mut Session, writer: &Writer, answer: &Receiver<Result<u64, E
 
 fn save(session: &mut Session, writer: &Writer) -> Result<(), Error> {
     let (reply, answer) = mpsc::channel();
-    session.save(reply);
+    session.save(false, reply);
     saved(session, writer, &answer)
 }
 

@@ -62,6 +62,9 @@ leave.quit_now = Jetzt beenden
 leave.dirty = Die Show hat ungespeicherte Änderungen.
 
 # Unsaved changes in a dialog
+overwrite.title = Geänderte Datei überschreiben?
+overwrite.text = Die Showdatei wurde seit dem Öffnen oder letzten Speichern von einem anderen Programm oder Computer geändert. Beim Speichern gehen diese Änderungen verloren. Um beides zu behalten: abbrechen und „Speichern unter“ verwenden.
+overwrite.save = Trotzdem speichern
 unsaved.title = Ungespeicherte Änderungen übernehmen?
 unsaved.text = Die Änderungen in diesem Dialog sind noch nicht übernommen.
 unsaved.stay = Weiter bearbeiten
@@ -1673,6 +1676,7 @@ error.group_not_nested = Gruppen lassen sich höchstens drei Ebenen tief verscha
 error.file_invalid = {path}: keine gültige Showdatei: {error}
 error.file_wrong_format = {path}: Format „{found}“ ist keine Showdatei
 error.file_too_new = {path} wurde mit einem neueren jQ Player gespeichert: bitte aktualisieren (Showformat {found}, dieser liest bis {current})
+error.file_changed_elsewhere = Nicht gespeichert: {path} wurde seit dem Öffnen oder letzten Speichern von einem anderen Programm oder Computer geändert.
 error.original_not_kept = Nicht gespeichert: Die Showdatei hat noch das ältere Format, und es ließ sich keine Kopie davon aufbewahren ({path}: {error}). Die Datei ist unverändert; „Speichern unter“ speichert die Show an einem anderen Ort.
 error.invalid_name = „{name}“ ist als Datei- oder Ordnername nicht möglich
 error.exists = {path} existiert bereits

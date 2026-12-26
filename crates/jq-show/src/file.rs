@@ -3,8 +3,10 @@
 //! name are independent of the show's display name.
 
 use std::fs;
+use std::hash::Hasher;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use crate::files::write_atomic;
@@ -35,6 +37,8 @@ pub enum ShowFileError {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// Not what was read from it or saved to it last: another program or computer has written it since.
+    ChangedElsewhere(PathBuf),
     InvalidName(String),
     Exists(PathBuf),
 }
@@ -70,18 +74,45 @@ pub struct ShowFile {
     /// The version the file has on disk if it is below [`BASE_VERSION`]: `show` was converted from it. [`ShowFile::save`]
     /// keeps a copy of such a file.
     pub converted: Option<u32>,
+    /// What the file held when it was read or saved last.
+    seen: Seen,
+}
+
+/// The contents of a show file, shared by the copies of its [`ShowFile`], as saves are queued one after the other: by
+/// their hash, `None` as long as nothing was read or saved.
+#[derive(Clone, Debug, Default)]
+struct Seen(Arc<Mutex<Option<u64>>>);
+
+impl Seen {
+    fn note(&self, contents: &[u8]) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Self::hash(contents));
+    }
+
+    fn differs(&self, contents: &[u8]) -> bool {
+        let seen = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.is_some_and(|seen| seen != Self::hash(contents))
+    }
+
+    fn hash(contents: &[u8]) -> u64 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        hasher.write(contents);
+        hasher.finish()
+    }
 }
 
 impl ShowFile {
     /// `show` to be written to `path`.
     pub fn new(path: PathBuf, show: Show) -> Self {
-        Self { path, show, converted: None }
+        Self { path, show, converted: None, seen: Seen::default() }
     }
 
     /// Reads the show in `path`; one in an older format is converted, and the file stays as it is.
     pub fn load(path: &Path) -> Result<Self, ShowFileError> {
-        let (show, converted) = read_show(path)?;
-        Ok(Self { path: path.to_owned(), show, converted })
+        let text = read_text(path)?;
+        let (show, converted) = parse_show(path, &text)?;
+        let seen = Seen::default();
+        seen.note(text.as_bytes());
+        Ok(Self { path: path.to_owned(), show, converted, seen })
     }
 
     /// Unsaved changes, written next to the show file while editing.
@@ -105,7 +136,7 @@ impl ShowFile {
         if modified(&self.path).is_ok_and(|show_time| show_time >= saved_at) {
             return Ok(None);
         }
-        let (show, _) = read_show(&path)?;
+        let (show, _) = parse_show(&path, &read_text(&path)?)?;
         Ok((show != self.show).then_some((show, saved_at)))
     }
 
@@ -121,11 +152,29 @@ impl ShowFile {
     /// Saves atomically: write a temporary file next to the target, then
     /// rename it over the target, so a crash never leaves a half-written show.
     /// A file in an older format is copied first (see `original_copy`); if that
-    /// fails, it stays as it is and nothing is saved.
+    /// fails, it stays as it is and nothing is saved. Nor is it if the file is
+    /// no longer what was read or saved last (see [`ShowFile::save_over`]).
     pub fn save(&self) -> Result<(), ShowFileError> {
+        self.write(false)
+    }
+
+    /// [`ShowFile::save`], also over what somebody else has made of the file since.
+    pub fn save_over(&self) -> Result<(), ShowFileError> {
+        self.write(true)
+    }
+
+    fn write(&self, over: bool) -> Result<(), ShowFileError> {
+        let json = crate::model::show_file_json(&self.show);
+        // One that is gone or cannot be read is written anew.
+        let changed = |now: Vec<u8>| self.seen.differs(&now) && now != json;
+        if !over && fs::read(&self.path).is_ok_and(changed) {
+            return Err(ShowFileError::ChangedElsewhere(self.path.clone()));
+        }
         self.keep_original()?;
-        write_atomic(&self.path, &crate::model::show_file_json(&self.show))
-            .map_err(|source| ShowFileError::Io { path: self.path.clone(), source })
+        write_atomic(&self.path, &json)
+            .map_err(|source| ShowFileError::Io { path: self.path.clone(), source })?;
+        self.seen.note(&json);
+        Ok(())
     }
 
     /// Keeps a copy of the file about to be written over if it is in an older
@@ -300,13 +349,15 @@ fn copy_original(path: &Path, version: u32, bytes: &[u8]) -> Result<(), (PathBuf
     }
 }
 
-/// The show in `path`, and the version of the file if it had to be converted.
-fn read_show(path: &Path) -> Result<(Show, Option<u32>), ShowFileError> {
-    let io = |source| ShowFileError::Io { path: path.to_owned(), source };
-    let text = fs::read_to_string(path).map_err(io)?;
+fn read_text(path: &Path) -> Result<String, ShowFileError> {
+    fs::read_to_string(path).map_err(|source| ShowFileError::Io { path: path.to_owned(), source })
+}
+
+/// The show in `text`, what `path` holds, and the version of the file if it had to be converted.
+fn parse_show(path: &Path, text: &str) -> Result<(Show, Option<u32>), ShowFileError> {
     let parse = |source| ShowFileError::Parse { path: path.to_owned(), source };
     // Checked before the rest, which a foreign or newer file may not match.
-    let header = Header::read(&text).map_err(parse)?;
+    let header = Header::read(text).map_err(parse)?;
     if header.format != FORMAT {
         return Err(ShowFileError::WrongFormat { path: path.to_owned(), found: header.format });
     }
@@ -315,11 +366,11 @@ fn read_show(path: &Path) -> Result<(Show, Option<u32>), ShowFileError> {
     }
     let converted = (header.version < BASE_VERSION).then_some(header.version);
     let mut show: Show = if converted.is_some() {
-        let mut json = serde_json::from_str(without_mark(&text)).map_err(parse)?;
+        let mut json = serde_json::from_str(without_mark(text)).map_err(parse)?;
         crate::migrate::show(&mut json);
         serde_json::from_value(json).map_err(parse)?
     } else {
-        serde_json::from_str(without_mark(&text)).map_err(parse)?
+        serde_json::from_str(without_mark(text)).map_err(parse)?
     };
     show.version = VERSION;
     show.separate_ids();
@@ -1171,19 +1222,19 @@ mod tests {
         assert_eq!((saved.converted, &saved.show), (None, &file.show));
 
         // Saves after that, also one queued before the first was done, keep nothing more.
-        file.save().unwrap();
+        file.save_over().unwrap();
         saved.save().unwrap();
         assert_eq!(names(&dir), ["Show.format-5.jqshow.bak", "Show.jqshow"]);
 
         // An older program's show in its place again: a copy already there is never written over.
         let other = String::from_utf8(OLD.to_vec()).unwrap().replace("Every kind", "Other");
         fs::write(&path, &other).unwrap();
-        file.save().unwrap();
+        file.save_over().unwrap();
         assert_eq!(fs::read(&copy).unwrap(), old);
         assert_eq!(fs::read_to_string(dir.join("Show.format-5-2.jqshow.bak")).unwrap(), other);
         // One with the same content does.
         fs::write(&path, &old).unwrap();
-        file.save().unwrap();
+        file.save_over().unwrap();
         assert_eq!(names(&dir).len(), 3);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1211,7 +1262,7 @@ mod tests {
         // Damaged meanwhile it is kept, and one that was deleted leaves nothing to keep.
         let damaged = ShowFile { path: dir.join("Damaged.jqshow"), ..file.clone() };
         fs::write(&damaged.path, "{ damaged").unwrap();
-        damaged.save().unwrap();
+        damaged.save_over().unwrap();
         assert_eq!(fs::read(dir.join("Damaged.format-5.jqshow.bak")).unwrap(), b"{ damaged");
         ShowFile { path: dir.join("New.jqshow"), ..file }.save().unwrap();
         assert!(!dir.join("New.format-5.jqshow.bak").exists());
@@ -1378,5 +1429,39 @@ when: at of secs
         assert!(!dir.join("Zwei.jqshow").exists(), "nothing is left behind");
         assert_eq!(ShowFile::load(&first.path).unwrap().show.name, "Eins");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A show file that somebody else has written since it was read or saved is not written over unasked; one with other
+    /// dates but the same contents, as a synchronised folder leaves it, is, as is one that is gone.
+    #[test]
+    fn a_file_changed_elsewhere_is_not_written_over_unasked() {
+        let dir = tempdir("elsewhere");
+        let path = dir.join("Show.jqshow");
+        let named = |name: &str| Show { name: name.into(), ..Show::default() };
+        ShowFile::new(path.clone(), named("One")).save().unwrap();
+        let mut ours = ShowFile::load(&path).unwrap();
+        fs::write(&path, fs::read(&path).unwrap()).unwrap();
+        ours.show.name = "Two".into();
+        ours.save().unwrap();
+        // The next save, by a copy made before the last one was written.
+        let queued = ours.clone();
+        ours.show.name = "Three".into();
+        ours.save().unwrap();
+        queued.save().unwrap();
+
+        let mut theirs = ShowFile::load(&path).unwrap();
+        theirs.show.name = "Theirs".into();
+        theirs.save().unwrap();
+        assert!(matches!(ours.save(), Err(ShowFileError::ChangedElsewhere(at)) if at == path));
+        assert_eq!(ShowFile::load(&path).unwrap().show.name, "Theirs");
+        ours.save_over().unwrap();
+        ours.save().unwrap();
+        assert_eq!(ShowFile::load(&path).unwrap().show.name, "Three");
+        // The same as theirs is no conflict.
+        theirs.show.name = "Three".into();
+        theirs.save().unwrap();
+        fs::remove_file(&path).unwrap();
+        ours.save().unwrap();
+        assert_eq!(ShowFile::load(&path).unwrap().show.name, "Three");
     }
 }

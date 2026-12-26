@@ -44,6 +44,10 @@ pub enum ShowError {
         path: String,
         error: String,
     },
+    /// Not saved: the show file `path` was written by another program or computer since it was opened or saved.
+    FileChangedElsewhere {
+        path: String,
+    },
     InvalidName {
         name: String,
     },
@@ -69,6 +73,7 @@ impl From<ShowFileError> for ShowError {
             ShowFileError::OriginalNotKept { path, source } => {
                 Self::OriginalNotKept { path: shown(&path), error: source.to_string() }
             }
+            ShowFileError::ChangedElsewhere(path) => Self::FileChangedElsewhere { path: shown(&path) },
             ShowFileError::InvalidName(name) => Self::InvalidName { name },
             ShowFileError::Exists(path) => Self::Exists { path: shown(&path) },
         }
