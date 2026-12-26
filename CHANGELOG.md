@@ -230,6 +230,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A compressor or limiter of a bus lets go over its release when the sound ends, not all at once, so the next sound does
   not begin louder than it should.
 - Effects no longer take many times more processing power while a very quiet tail fades away.
+- An audio driver that hangs while the output is opened no longer holds the program up for good: after 10 seconds it goes
+  on without sound and says so.
 - A cue deleted while it waited to start no longer keeps the show running unseen.
 - OSC to a device by its name goes on when the name cannot be looked up for a while, and messages held up by that for more
   than 5 s are not sent late.

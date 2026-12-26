@@ -28,6 +28,8 @@ pub enum Detail {
         error: String,
     },
     AudioStopped,
+    /// It does not come back from opening or closing the device.
+    AudioDriverHangs,
     AudioChannels,
     AudioDeviceGone,
     AudioStreamInvalidated,

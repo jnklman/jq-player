@@ -13,6 +13,8 @@ pub enum AudioError {
     UnsupportedFormat(String),
     Cpal(cpal::Error),
     Stopped,
+    /// It does not come back from opening or closing the device.
+    DriverHangs,
     Channels,
     NoDefaultInput,
     InputNotFound(String),
@@ -49,6 +51,7 @@ impl AudioError {
             Self::UnsupportedFormat(format) => Detail::AudioUnsupportedFormat { format: format.clone() },
             Self::Cpal(e) => Detail::AudioCpal { error: e.to_string() },
             Self::Stopped => Detail::AudioStopped,
+            Self::DriverHangs => Detail::AudioDriverHangs,
             Self::Channels => Detail::AudioChannels,
             Self::NoDefaultInput => Detail::AudioNoDefaultInput,
             Self::InputNotFound(name) => Detail::AudioInputNotFound { name: name.clone() },

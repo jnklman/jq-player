@@ -1872,6 +1872,7 @@ error.audio_device_not_found = kein Ausgabegerät passt zu „{name}“
 error.audio_unsupported_format = Sampleformat {format} wird nicht unterstützt
 error.audio_cpal = Audio: {error}
 error.audio_stopped = Audio-Thread unerwartet beendet
+error.audio_driver_hangs = der Audiotreiber reagiert nicht; Gerät neu anschließen oder dessen Software neu starten, danach die Audioeinstellungen noch einmal anwenden
 error.audio_channels = mindestens 2 Kanäle nötig
 error.audio_xruns.one = {count} Puffer-Dropout (Xrun)
 error.audio_xruns.other = {count} Puffer-Dropouts (Xruns)

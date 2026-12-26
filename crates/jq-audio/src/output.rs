@@ -1,9 +1,8 @@
 //! The output: a supervisor thread that keeps the engine's mixer playing on a device.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -13,6 +12,7 @@ use jq_i18n::Detail;
 use serde::Serialize;
 
 use self::null::{Home, Lent, NullThread};
+use self::patience::Supervisor;
 use self::stream::build_stream;
 use crate::capture::ProgramOutput;
 use crate::devices::{
@@ -24,6 +24,7 @@ use crate::watch::{CHECK_INTERVAL, DEFAULT_CHANGED, Pulse, RETRY_INTERVAL, Watch
 use crate::{asio, com, realtime};
 
 mod null;
+pub(crate) mod patience;
 mod stream;
 
 /// Channels the engine runs with at least (previews play on a stereo pair, and so does a bus unless routed otherwise).
@@ -149,22 +150,6 @@ struct Shared {
     keep_alive: AtomicU32,
 }
 
-/// Handle of the supervisor thread; dropping it stops the thread and the
-/// stream with it.
-struct Supervisor {
-    stop: Option<Sender<()>>,
-    handle: Option<JoinHandle<()>>,
-}
-
-impl Drop for Supervisor {
-    fn drop(&mut self) {
-        self.stop.take();
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
-}
-
 /// A device resolved and its stream config chosen, not opened yet.
 struct Prepared {
     device: Device,
@@ -217,20 +202,17 @@ enum Link {
 
 impl AudioOutput {
     /// Opens the device and starts the stream with a fresh engine; returns
-    /// the output and the engine's controller.
+    /// the output and the engine's controller. Waits for a driver that hangs
+    /// only so long, and then no more until it is back (module `patience`).
     pub fn open(spec: &OutputSpec, max_voices: usize) -> Result<(Self, Controller), AudioError> {
         realtime::keep_full_speed();
         com::ready();
         let shared = Arc::new(Shared::default());
-        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-        let (stop_tx, stop_rx) = mpsc::channel();
-        let (spec_owned, thread_shared) = (spec.clone(), shared.clone());
-        let handle = std::thread::Builder::new()
-            .name("jq-audio-output".into())
-            .spawn(move || supervise(spec_owned, max_voices, thread_shared, ready_tx, stop_rx))
-            .expect("spawn audio output thread");
-        let supervisor = Supervisor { stop: Some(stop_tx), handle: Some(handle) };
-        let (info, controller) = ready_rx.recv().unwrap_or(Err(AudioError::Stopped))?;
+        let thread_shared = shared.clone();
+        let (supervisor, (info, controller)) =
+            Supervisor::start(spec, patience::LIMIT, move |spec, ready, stop| {
+                supervise(spec, max_voices, thread_shared, ready, stop);
+            })?;
         let fixed_channels = spec.channels.is_some();
         Ok((Self { _backend: Backend::Device(supervisor), info, shared, fixed_channels }, controller))
     }
@@ -239,9 +221,11 @@ impl AudioOutput {
     /// ALSA (lists the cards), so only call when the device changes.
     pub fn probe(spec: &OutputSpec) -> Result<DeviceProbe, AudioError> {
         com::ready();
-        let _gate = asio_gate(spec);
-        let (host, device) = resolve(spec)?;
-        Ok(DeviceProbe { name: describe(&device).0, max_channels: capacity(&host, &device) })
+        patience::ask(spec, patience::LIMIT, |spec| {
+            let _gate = asio_gate(spec);
+            let (host, device) = resolve(spec)?;
+            Ok(DeviceProbe { name: describe(&device).0, max_channels: capacity(&host, &device) })
+        })
     }
 
     /// A silent output that consumes audio in real time, so cues run and end

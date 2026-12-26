@@ -1874,6 +1874,7 @@ error.audio_device_not_found = no output device matches “{name}”
 error.audio_unsupported_format = sample format {format} is not supported
 error.audio_cpal = Audio: {error}
 error.audio_stopped = audio thread ended unexpectedly
+error.audio_driver_hangs = the audio driver does not respond; reconnect the device or restart its software, then apply the audio settings again
 error.audio_channels = at least 2 channels required
 error.audio_xruns.one = {count} buffer underrun or overrun (xrun)
 error.audio_xruns.other = {count} buffer underruns or overruns (xruns)

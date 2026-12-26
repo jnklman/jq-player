@@ -171,5 +171,5 @@ fn main() {
         .detach();
         cx.activate(true);
     });
-    jq_audio::end_without_jack();
+    jq_audio::end_despite_stuck_threads();
 }

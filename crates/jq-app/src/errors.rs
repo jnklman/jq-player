@@ -240,6 +240,7 @@ pub fn detail_text(detail: &Detail) -> String {
         D::AudioUnsupportedFormat { format } => t!("error.audio_unsupported_format", format = format),
         D::AudioCpal { error } => t!("error.audio_cpal", error = error),
         D::AudioStopped => t!("error.audio_stopped"),
+        D::AudioDriverHangs => t!("error.audio_driver_hangs"),
         D::AudioChannels => t!("error.audio_channels"),
         D::AudioDeviceGone => t!("error.audio_device_gone"),
         D::AudioStreamInvalidated => t!("error.audio_stream_invalidated"),

@@ -134,11 +134,11 @@ fn jack_answers(id: HostId) -> bool {
 /// The question [`jack_answers`] still waits for.
 static ASKING_JACK: Mutex<Option<Receiver<bool>>> = Mutex::new(None);
 
-/// Ends the process if a JACK server that was asked has still not answered; called last in `main`. PipeWire's library
-/// cleans up when a process ends as usual, and waits without a limit for the thread that asks.
-pub fn end_without_jack() {
+/// Ends the process if a JACK server that was asked has still not answered, or a driver still hangs; called last in
+/// `main`. PipeWire's library cleans up when a process ends as usual, and waits without a limit for the thread that asks.
+pub fn end_despite_stuck_threads() {
     #[cfg(target_os = "linux")]
-    if is_unanswered(&ASKING_JACK) {
+    if is_unanswered(&ASKING_JACK) || crate::output::patience::is_any_stuck() {
         // SAFETY: it takes any status, and nothing runs after it.
         unsafe { libc::_exit(0) }
     }
