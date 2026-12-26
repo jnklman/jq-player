@@ -804,6 +804,9 @@ fn value_expects(field: Field) -> String {
         let text = |value| value_text(field, value);
         return t!("command.expect.effect_value", min = text(min), max = text(max));
     }
+    if let Field::Effect(_, EffectPart::Whole) = field {
+        return t!("command.expect.effect_switch");
+    }
     let what = match field.kind() {
         Kind::Switch => words(&["on", "off", "toggle"]),
         Kind::Count => t!("command.expect.times_or_forever"),

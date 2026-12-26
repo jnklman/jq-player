@@ -599,10 +599,13 @@ fn lines_about_effects_are_worded(cx: &mut TestAppContext) {
         ("cue 1 add effects 'Hall' ", "No library has an effect chain called “Hall”"),
         ("bus 'main' set reverb off ", "The bus has no such effect: Reverb"),
         ("cue 1 set reverb wet loud ", "0\u{a0}% to 100\u{a0}%, or by and a step"),
+        ("cue 6 set reverb ", "also none, which leaves the effect as it is"),
     ] {
         let (status, _) = status(window, line, cx);
         assert!(status.contains(says), "{line}: {status}");
     }
+    let (status, _) = status(window, "cue 6 set reverb wet none ", cx);
+    assert!(!status.contains("also none"), "only a whole effect can be left alone: {status}");
     let rows = text::help_rows(Some("eq"));
     let band = "set eq band <number> freq <Hz>";
     assert!(rows.iter().any(|(typed, _)| typed == band), "{rows:?}");
