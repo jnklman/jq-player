@@ -11,6 +11,7 @@ mod busses;
 mod ducks;
 mod effect_gaps;
 mod effect_moves;
+mod effect_storm;
 mod effects;
 mod fades;
 mod gate;
