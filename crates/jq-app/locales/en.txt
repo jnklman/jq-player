@@ -2504,6 +2504,7 @@ effects.about.gate = closes below its threshold
 effects.about.limiter = no peak above the ceiling
 effects.about.lofi = distortion, low bit depth and sample rate, noise and crackle
 effects.preset.telephone = Telephone
+effects.preset.old_telephone = Old telephone
 effects.preset.old_radio = Old radio
 effects.preset.next_room = Next room
 effects.preset.large_church = Large church

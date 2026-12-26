@@ -30,8 +30,9 @@ impl EffectPreset {
 }
 
 /// In the order they are offered.
-pub const EFFECT_PRESETS: [EffectPreset; 5] = [
+pub const EFFECT_PRESETS: [EffectPreset; 6] = [
     EffectPreset { key: "telephone", adds: false, kinds: telephone },
+    EffectPreset { key: "old_telephone", adds: false, kinds: old_telephone },
     EffectPreset { key: "old_radio", adds: false, kinds: old_radio },
     EffectPreset { key: "next_room", adds: false, kinds: next_room },
     EffectPreset { key: "large_church", adds: true, kinds: large_church },
@@ -51,11 +52,24 @@ fn cut(shape: BandShape, freq: f64, slope: Slope) -> EqBand {
 }
 
 fn drive(drive: f64) -> EffectKind {
-    EffectKind::Lofi(Lofi { drive, noise: 0.0, crackle: 0.0, ..Lofi::default() })
+    EffectKind::Lofi(Lofi { drive, ..Lofi::default() })
 }
 
-/// The line and the handset at its end, without noise. The microphone gives what the line carries, and a voice at an even
-/// level, so that it is distorted alike whether it is soft or loud; what the drive adds beyond the line is cut again.
+/// A voice at an even level, as handsets make it.
+fn even(gain_db: f64) -> EffectKind {
+    EffectKind::Compressor(Compressor {
+        threshold_db: -30.0,
+        ratio: 5.0,
+        attack: 0.005,
+        release: 0.15,
+        gain_db,
+        ..Compressor::default()
+    })
+}
+
+/// A digital line, which carries the voice in 8 bits, 8000 times a second, and the handset at its end. What the held
+/// samples add beyond the line is cut again but for its edge, which makes the voice a little coarse; in rests there is
+/// nothing.
 fn telephone() -> Vec<EffectKind> {
     let line = |freq, gain_db, q| {
         eq([
@@ -66,16 +80,22 @@ fn telephone() -> Vec<EffectKind> {
     };
     vec![
         line(2000.0, 7.0, 0.8),
-        EffectKind::Compressor(Compressor {
-            threshold_db: -30.0,
-            ratio: 5.0,
-            attack: 0.005,
-            release: 0.15,
-            gain_db: 7.0,
-            ..Compressor::default()
-        }),
-        drive(0.45),
+        even(7.0),
+        EffectKind::Lofi(Lofi { drive: 0.0, bit_depth: 8.0, sample_rate: 8000.0, ..Lofi::default() }),
         line(1000.0, 3.0, 1.2),
+    ]
+}
+
+/// A worn handset: its microphone distorts whether the voice is soft or loud, and its earpiece rings.
+fn old_telephone() -> Vec<EffectKind> {
+    let handset = |bell, high_cut, slope| {
+        eq([cut(BandShape::LowCut, 400.0, Slope::Db24), band(bell), cut(BandShape::HighCut, high_cut, slope)])
+    };
+    vec![
+        even(3.0),
+        handset((BandShape::Bell, 1500.0, 5.0, 0.8), 3000.0, Slope::Db24),
+        drive(0.8),
+        handset((BandShape::Bell, 1100.0, 6.0, 1.8), 2800.0, Slope::Db48),
     ]
 }
 
@@ -95,7 +115,7 @@ fn old_radio() -> Vec<EffectKind> {
             gain_db: 6.0,
             ..Compressor::default()
         }),
-        EffectKind::Lofi(Lofi { drive: 0.0, noise: 0.5, crackle: 0.5, ..Lofi::default() }),
+        EffectKind::Lofi(Lofi { drive: 0.0, noise: 0.53, crackle: 0.5, ..Lofi::default() }),
     ]
 }
 

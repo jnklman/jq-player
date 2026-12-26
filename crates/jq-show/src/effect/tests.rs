@@ -300,6 +300,7 @@ fn only_the_old_radio_is_noisy_and_that_at_its_end() {
     };
     assert_eq!(noisy("old_radio"), [false, false, false, true]);
     assert_eq!(noisy("telephone"), [false; 4]);
+    assert_eq!(noisy("old_telephone"), [false; 4]);
     assert!(!EffectKind::Lofi(Lofi::default()).values().iter().any(|(value, share)| {
         matches!(value, EffectValue::Noise | EffectValue::Crackle) && *share > 0.0
     }));

@@ -34,6 +34,7 @@ const SLOPES: Words<Slope> = &[
 /// The ready-made chains, by their keys ([`EFFECT_PRESETS`]).
 pub const READY: Words<&str> = &[
     ("telephone", "telephone"),
+    ("old-telephone", "old_telephone"),
     ("old-radio", "old_radio"),
     ("next-room", "next_room"),
     ("large-church", "large_church"),

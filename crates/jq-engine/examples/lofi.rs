@@ -1,5 +1,5 @@
 //! How a Lo-fi sounds: passes every `dry-*.wav` of a folder (48 kHz, stereo, 32-bit float) through the ready-made chains
-//! "Telephone" and "Old radio" and through each value of a Lo-fi alone, and writes what is heard beside it. Run it with
+//! "Telephone", "Old telephone" and "Old radio" and through each value of a Lo-fi alone, and writes what is heard beside it. Run it with
 //! `cargo run --release -p jq-engine --example lofi <folder>`.
 
 mod wav;
@@ -26,13 +26,16 @@ fn compressor(threshold_db: f32, [attack, release]: [f32; 2], gain_db: f32) -> E
         .into()
 }
 
-fn lofi([drive, noise, crackle]: [f32; 3]) -> EffectSettings {
-    let (bit_depth, sample_rate) = (FULL_BIT_DEPTH, FULL_SAMPLE_RATE);
+fn lofi(shares: [f32; 3]) -> EffectSettings {
+    grit(shares, FULL_BIT_DEPTH, FULL_SAMPLE_RATE)
+}
+
+fn grit([drive, noise, crackle]: [f32; 3], bit_depth: f32, sample_rate: f32) -> EffectSettings {
     EffectKind::Lofi { drive, bit_depth, sample_rate, noise, crackle }.into()
 }
 
 /// As in jq-show's presets.
-fn chains() -> [(&'static str, [EffectSettings; 4]); 2] {
+fn chains() -> [(&'static str, [EffectSettings; 4]); 3] {
     use BandShape::{Bell, HighCut, LowCut};
     let line = |bell| eq([(LowCut(4), 300.0, 0.0, 0.7), bell, (HighCut(8), 3400.0, 0.0, 0.7)]);
     [
@@ -41,8 +44,17 @@ fn chains() -> [(&'static str, [EffectSettings; 4]); 2] {
             [
                 line((Bell, 2000.0, 7.0, 0.8)),
                 compressor(-30.0, [0.005, 0.15], 7.0),
-                lofi([0.45, 0.0, 0.0]),
+                grit([0.0; 3], 8.0, 8000.0),
                 line((Bell, 1000.0, 3.0, 1.2)),
+            ],
+        ),
+        (
+            "old-telephone",
+            [
+                compressor(-30.0, [0.005, 0.15], 3.0),
+                eq([(LowCut(4), 400.0, 0.0, 0.7), (Bell, 1500.0, 5.0, 0.8), (HighCut(4), 3000.0, 0.0, 0.7)]),
+                lofi([0.8, 0.0, 0.0]),
+                eq([(LowCut(4), 400.0, 0.0, 0.7), (Bell, 1100.0, 6.0, 1.8), (HighCut(8), 2800.0, 0.0, 0.7)]),
             ],
         ),
         (
@@ -51,7 +63,7 @@ fn chains() -> [(&'static str, [EffectSettings; 4]); 2] {
                 lofi([0.75, 0.0, 0.0]),
                 eq([(LowCut(4), 250.0, 0.0, 0.7), (Bell, 900.0, 7.5, 1.2), (HighCut(2), 3400.0, 0.0, 0.7)]),
                 compressor(-28.0, [0.01, 0.2], 6.0),
-                lofi([0.0, 0.5, 0.5]),
+                lofi([0.0, 0.53, 0.5]),
             ],
         ),
     ]
@@ -93,6 +105,12 @@ fn main() {
                 let alone = lofi(std::array::from_fn(|i| if i == value { share } else { 0.0 }));
                 save(&format!("{name}-{percent:03}"), &[alone]);
             }
+        }
+        for bits in [8, 6, 5, 4, 3] {
+            save(&format!("bit-depth-{bits:02}"), &[grit([0.0; 3], bits as f32, FULL_SAMPLE_RATE)]);
+        }
+        for hz in [16_000, 8000, 4000, 2000] {
+            save(&format!("sample-rate-{hz:05}"), &[grit([0.0; 3], FULL_BIT_DEPTH, hz as f32)]);
         }
     }
 }

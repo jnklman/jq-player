@@ -265,7 +265,7 @@ cues.
     static|level`, `others-threshold`, `others-attack`, `others-hold`, `others-release`, `others-hysteresis`,
     `others-low-cut` (setting one of these makes a duck level-controlled)
   - effects, of cues that sound and of busses: `effects` (several with `+`: `eq`, `delay`, `reverb`, `compressor`, `gate`, `limiter`, `lofi`,
-    the presets `telephone`, `old-radio`, `next-room`, `large-church`, `echo`, a stored chain `"My hall"`); each effect by its
+    the presets `telephone`, `old-telephone`, `old-radio`, `next-room`, `large-church`, `echo`, a stored chain `"My hall"`); each effect by its
     name, a second one of its kind as `reverb 2`: `on|off|toggle`, or one of its values: delay `time`, `feedback`, `high-cut`,
     `ping-pong`; reverb `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut`; compressor `threshold`, `ratio`, `knee`, `attack`, `release`,
     `gain`, and of its side-chain (what it goes by, not what is heard) `low-cut`, `high-cut` and `side-chain "Speech"`, a bus

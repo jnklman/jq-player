@@ -213,16 +213,15 @@ mod tests {
         };
         assert_eq!(lofi(0.6, 0.2, 0.0), "Drive 60 %, Noise 20 %");
         assert_eq!(lofi(0.0, 0.0, 0.0), "");
+        let coarse = Lofi { drive: 0.0, bit_depth: 8.0, sample_rate: 8000.0, ..Lofi::default() };
+        assert_eq!(summary(&EffectKind::Lofi(coarse)), "8 bit, 8 kHz");
         // So two of them in a chain can be told apart.
         let lines = |key: &str| -> Vec<_> {
             let preset = EFFECT_PRESETS.iter().find(|preset| preset.key == key).unwrap().effects(false);
             let lofis = preset.iter().filter(|effect| effect.kind.of() == EffectType::Lofi);
             lofis.map(|effect| summary(&effect.kind)).collect()
         };
-        assert_eq!(lines("old_radio"), ["Drive 75 %", "Noise 50 %, Crackle 50 %"]);
-        assert_eq!(lines("telephone"), ["Drive 45 %"]);
-        let coarse = Lofi { drive: 0.0, bit_depth: 8.0, sample_rate: 8000.0, ..Lofi::default() };
-        assert_eq!(summary(&EffectKind::Lofi(coarse)), "8 bit, 8 kHz");
+        assert_eq!(lines("old_radio"), ["Drive 75 %", "Noise 53 %, Crackle 50 %"]);
     }
 
     #[test]

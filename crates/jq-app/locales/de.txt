@@ -2502,6 +2502,7 @@ effects.about.gate = schließt unter dem Threshold
 effects.about.limiter = kein Peak über dem Ceiling
 effects.about.lofi = Verzerrung, geringe Bittiefe und Abtastrate, Rauschen und Knistern
 effects.preset.telephone = Telefon
+effects.preset.old_telephone = Altes Telefon
 effects.preset.old_radio = Altes Radio
 effects.preset.next_room = Nebenzimmer
 effects.preset.large_church = Große Kirche
