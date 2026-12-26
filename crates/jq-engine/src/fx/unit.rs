@@ -557,6 +557,8 @@ impl Unit {
         self.presence.skip((frames as u32 - waited).into());
         self.pass(frames);
         self.fill.end();
+        // What comes next begins behind the silence, so there is nothing to blend in.
+        self.kind.begin(0);
         self.rest_if_silent();
         self.attend(frames, dry, keys);
     }

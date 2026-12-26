@@ -543,3 +543,26 @@ fn a_crossing_that_is_ended_or_held_does_not_jump() {
     assert!(steepest(&held) < 0.001, "held: {}", steepest(&held));
     assert!((held[9599] - held[4799]).abs() < 0.01, "{} {}", held[4799], held[9599]);
 }
+
+/// Blended in while nothing sounds, it hears the next sound from its first frame on.
+#[test]
+fn an_effect_blended_in_on_a_silent_bus_echoes_the_next_sound_in_full() {
+    for (chain, parts) in
+        [(vec![EffectParams { on: false, ..dimmer(1.0, 0.0) }], EffectPart::On), (vec![], EffectPart::Wet)]
+    {
+        let (mut ctl, mut mix) = setup_hz(0);
+        ctl.set_matrix(pairs(1));
+        let target = EffectTarget::Bus(0);
+        ctl.set_effects(target, &chain).unwrap();
+        left(&mut mix, 1000);
+        let delay = EffectKind::Delay { time: 0.1, feedback: 0.0, high_cut: 20_000.0, ping_pong: false };
+        let after = [effect(1, delay.mixed(1.0, 1.0))];
+        ctl.fade_effects(target, &after, &[step(&[parts], 100, Curve::LINEAR)]).unwrap();
+        left(&mut mix, 9600);
+        let mut p = VoiceParams::new(Arc::new(AudioBuffer::from_interleaved_stereo(HZ, vec![0.5; 200])));
+        p.out = VoiceOut::Busses(Sends::to(0, 1.0));
+        ctl.play(p).unwrap();
+        let heard = left(&mut mix, 5000);
+        assert!(heard[4800..4900].iter().all(|&s| close(s, 0.5)), "{:?}", &heard[4798..4810]);
+    }
+}
