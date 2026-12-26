@@ -290,6 +290,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A number of more than 38 digits on the command line is refused. Before, a step by it was announced and nothing came of it.
 - A sound file that changes while its loudness is being measured, such as one that is still being exported, is measured
   again. Before, normalizing could go by the unfinished file.
+- On Linux, media files that went missing because a folder above the media folder was renamed are found again by themselves
+  once it is back.
 
 ## 0.10.0 – 2026-12-22
 

@@ -385,6 +385,10 @@ impl Thread {
         }
         let stamps = Arc::new(now);
         self.last = Some((stamps.clone(), dir_exists));
+        // Also a folder that is gone without an event (one above it was renamed) is looked for from now on.
+        if !dir_exists || stamps.values().any(Option::is_none) {
+            self.update_dirs();
+        }
         let states = paths::check_files(&media_dir, self.stored.iter().map(String::as_str));
         self.snapshots.send(Snapshot { at, media_dir, dir_exists, stamps, states }).is_ok()
     }
@@ -667,6 +671,29 @@ mod tests {
         std::thread::sleep(SETTLE * 3);
         while w.poll().is_some() {}
         std::fs::write(&path, b"one").unwrap();
+        assert!(next(&w)[&path].is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Renaming a folder above the watched ones is no event of theirs; it shows when something else has the files looked
+    /// at. That they are back is noticed all the same.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_above_renamed_and_back_is_noticed() {
+        let dir = tempdir("above");
+        let (above, away) = (dir.join("above"), dir.join("away"));
+        let path = above.join("media").join("a.wav");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"one").unwrap();
+        let w = MediaWatcher::new(WatchMode::Events, Duration::from_millis(10));
+        watch(&w, &path);
+        assert!(next(&w)[&path].is_some());
+
+        std::thread::sleep(SETTLE * 3);
+        std::fs::rename(&above, &away).unwrap();
+        std::fs::write(away.join("media").join("a.wav"), b"two").unwrap();
+        assert_eq!(next(&w)[&path], None);
+        std::fs::rename(&away, &above).unwrap();
         assert!(next(&w)[&path].is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }
