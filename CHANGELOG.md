@@ -187,8 +187,8 @@ different in the app, not how the code changed). The Release workflow turns
 - The choice "after a time (post-wait)" for when the next cue follows is now called "after the start".
 - The web remote's soundboard names an untitled cue by its full type and shows only the time of a running one, like the
   program.
-- The German texts use the terms of mixing desks and plugins: "Preset" (was "Vorlage"). The settings are still found
-  by the old words.
+- The German texts use the terms of mixing desks and plugins: "Preset" (was "Vorlage"), "Vorhören" everywhere (was
+  partly "Preview"). The settings are still found by the old words.
 
 ### Fixed
 
