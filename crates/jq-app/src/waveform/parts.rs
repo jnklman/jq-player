@@ -361,7 +361,8 @@ pub fn trimmed(
         Material::File { from, to, .. } => match edge {
             Edge::Start => {
                 let at = snap(from + delta, targets, near);
-                (round_ms(at.clamp(0.0, to - MIN_PART)), to)
+                // A part may end before that already: a clamp to less than 0 panics.
+                (round_ms(at.clamp(0.0, (to - MIN_PART).max(0.0))), to)
             }
             Edge::End => {
                 let at = snap(to + delta, targets, near);
@@ -489,6 +490,8 @@ mod tests {
         assert_eq!(trimmed(&part, Edge::End, 20.0, FILE, &[], 0.0), (24.0, 40.0), "nor past the file's end");
         assert_eq!(trimmed(&Part::silence(2.0), Edge::End, 1.0, FILE, &[], 0.0), (0.0, 3.0));
         assert_eq!(trimmed(&Part::silence(2.0), Edge::Start, 5.0, FILE, &[], 0.0), (0.0, MIN_PART));
+        let short = Part::file(0.0, 0.004);
+        assert_eq!(trimmed(&short, Edge::Start, 1.0, FILE, &[], 0.0), (0.0, 0.004), "shorter than allowed");
     }
 
     #[test]

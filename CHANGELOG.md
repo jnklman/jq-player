@@ -336,6 +336,7 @@ different in the app, not how the code changed). The Release workflow turns
 - Web remote: devices show a change up to 40 ms earlier.
 - Web remote: a preview on a device plays on after a pause of more than two minutes.
 - Web remote: Enter, or "Go" on a phone's keyboard, sends the request to join. Before, it only left the field.
+- Dragging the start of a part that ends within the first 10 ms of its file no longer closes the program.
 - A slider in the inspector that is still held when another cue is selected (by GO, for example) keeps its new value.
   Before, the cue went on playing with it while the show and the inspector had the old one. Switching to show mode
   meanwhile takes the value back, in what plays too.
