@@ -6,7 +6,10 @@ mod wav;
 
 use std::path::Path;
 
-use jq_engine::{Band, BandShape, DetectorSettings, EffectKind, EffectSettings, MAX_BANDS};
+use jq_engine::{
+    Band, BandShape, DetectorSettings, EffectKind, EffectSettings, FULL_BIT_DEPTH, FULL_SAMPLE_RATE,
+    MAX_BANDS,
+};
 use wav::{read, through, write};
 
 fn eq(bands: [(BandShape, f32, f32, f32); 3]) -> EffectSettings {
@@ -24,7 +27,8 @@ fn compressor(threshold_db: f32, [attack, release]: [f32; 2], gain_db: f32) -> E
 }
 
 fn lofi([drive, noise, crackle]: [f32; 3]) -> EffectSettings {
-    EffectKind::Lofi { drive, noise, crackle }.into()
+    let (bit_depth, sample_rate) = (FULL_BIT_DEPTH, FULL_SAMPLE_RATE);
+    EffectKind::Lofi { drive, bit_depth, sample_rate, noise, crackle }.into()
 }
 
 /// As in jq-show's presets.

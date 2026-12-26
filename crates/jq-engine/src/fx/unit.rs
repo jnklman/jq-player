@@ -41,7 +41,7 @@ enum Kind {
 }
 
 impl Kind {
-    fn new(EffectParams { id, settings, .. }: &EffectParams, memory: f32, rate: f32) -> Self {
+    fn new(EffectParams { id, settings, .. }: &EffectParams, memory: f32, rate: f32, blend: u32) -> Self {
         match &settings.kind {
             EffectKind::Eq(_) => Self::Eq(Eq::new(rate)),
             EffectKind::Delay { .. } => Self::Delay(Delay::new(rate, memory)),
@@ -49,7 +49,7 @@ impl Kind {
             EffectKind::Compressor { .. } => Self::Compressor(Compressor::new(rate)),
             EffectKind::Limiter { .. } => Self::Limiter(Limiter::new(rate)),
             EffectKind::Gate { .. } => Self::Gate(Gate::new(rate)),
-            EffectKind::Lofi { .. } => Self::Lofi(Lofi::new(rate, id.0)),
+            EffectKind::Lofi { .. } => Self::Lofi(Lofi::new(rate, id.0, blend)),
         }
     }
 
@@ -260,6 +260,7 @@ fn is_open(ramp: &Ramp) -> bool {
 
 impl Unit {
     pub(super) fn new(NewEffect { params, changed, memory }: NewEffect, rate: f32) -> Self {
+        let blend = (PARAM_SMOOTHING.as_secs_f32() * rate) as u32;
         let mut unit = Self {
             params,
             changed,
@@ -272,9 +273,9 @@ impl Unit {
             leaving: false,
             clean: true,
             reduction: ChannelPeak::default(),
-            blend: (PARAM_SMOOTHING.as_secs_f32() * rate) as u32,
+            blend,
             tap: None,
-            kind: Kind::new(&params, memory, rate),
+            kind: Kind::new(&params, memory, rate, blend),
             dry: Glide::default(),
             wet: Glide::default(),
             fill: Fill::none(),

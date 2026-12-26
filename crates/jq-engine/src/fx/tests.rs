@@ -8,6 +8,7 @@ use crate::bus::Frame;
 use crate::ramp::Curve;
 
 mod gate;
+mod grit;
 mod lofi;
 mod room;
 
@@ -50,6 +51,10 @@ fn compressor_hearing(
 ) -> EffectSettings {
     let (knee_db, attack, release) = (6.0, 0.001, 0.05);
     EffectKind::Compressor { threshold_db, ratio, knee_db, attack, release, gain_db, detector }.into()
+}
+
+fn lofi([drive, noise, crackle]: [f32; 3], bit_depth: f32, sample_rate: f32) -> EffectSettings {
+    EffectKind::Lofi { drive, bit_depth, sample_rate, noise, crackle }.into()
 }
 
 fn chain(rate: u32, settings: &[EffectSettings]) -> Chain {
@@ -175,7 +180,7 @@ fn what_is_off_or_flat_changes_no_bit() {
         delay(0.02, 0.5, true, (1.0, 1.0)),
         reverb(2.0, 0.0, 0.4, (1.0, 1.0)),
         compressor(-30.0, 8.0, 6.0),
-        EffectKind::Lofi { drive: 0.8, noise: 0.5, crackle: 0.5 }.into(),
+        lofi([0.8, 0.5, 0.5], 6.0, 9000.0),
         EffectKind::Limiter { ceiling_db: -12.0, release: 0.1 }.into(),
     ];
     let off: Vec<_> =
@@ -194,7 +199,7 @@ fn the_signal_and_the_effect_have_levels_of_their_own() {
         delay(0.02, 0.5, true, (0.0, 1.0)),
         reverb(2.0, 0.0, 0.4, (0.0, 1.0)),
         compressor(-30.0, 8.0, 6.0),
-        EffectKind::Lofi { drive: 0.6, noise: 0.5, crackle: 0.5 }.into(),
+        lofi([0.6, 0.5, 0.5], 6.0, 9000.0),
     ] {
         let heard = |dry, wet| through(&mut chain(HZ, &[own.kind.mixed(dry, wet)]), input.clone());
         assert_eq!(own, own.kind.into());
@@ -362,7 +367,7 @@ fn nothing_grows_without_end_at_the_limits() {
             };
             gate.mixed(x, x)
         }));
-        all.extend(wild.map(|x| EffectKind::Lofi { drive: x, noise: x, crackle: x }.mixed(x, x)));
+        all.extend(wild.map(|x| lofi([x; 3], x, x).kind.mixed(x, x)));
         all.extend(wild.map(|x| EffectKind::Limiter { ceiling_db: x, release: x }.mixed(x, x)));
         for settings in all {
             let heard = through(&mut chain(rate, &[settings]), noise(rate as usize / 4));
@@ -627,7 +632,7 @@ fn each_part_stands_for_one_value() {
             .mixed(0.1, 0.8),
             9,
         ),
-        (EffectKind::Lofi { drive: 0.4, noise: 0.3, crackle: 0.5 }.mixed(0.3, 0.8), 5),
+        (lofi([0.4, 0.3, 0.5], 8.0, 8000.0).kind.mixed(0.3, 0.8), 7),
         (EffectKind::Limiter { ceiling_db: -3.0, release: 0.1 }.into(), 2),
     ];
     for (settings, count) in kinds {
@@ -657,6 +662,7 @@ fn each_part_stands_for_one_value() {
                     || part == EffectPart::Ceiling
                     || part == EffectPart::Range
                     || part == EffectPart::Ratio
+                    || matches!(part, EffectPart::BitDepth | EffectPart::SampleRate)
                     || part == EffectPart::PreDelay,
                 "{part:?}"
             );
@@ -691,6 +697,7 @@ fn what_is_left_of_a_tail_is_lowered_and_nothing_else() {
         eq(&[band(BandShape::Bell, 90.0, 12.0, 8.0)]),
         delay(1.3, 0.95, true, (1.0, 1.0)),
         room([12.0, 0.1, 0.9, 0.3], [60.0, 3000.0]).mixed(1.0, 1.0),
+        lofi([0.0; 3], FULL_BIT_DEPTH, 3000.0),
     ];
     // Without a limit: a source that never ends.
     let endless = |mut input: Vec<Frame>, moves: bool| {

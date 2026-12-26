@@ -91,10 +91,14 @@ pub enum EffectKind {
         release: f32,
         detector: DetectorSettings,
     },
-    /// What an old device makes of a sound, all 0 … 1: `drive` bends it, `noise` and `crackle` are added while there is
-    /// one: at 0.5 as of a good device, hardly heard. At 0 each changes nothing.
+    /// What an old device makes of a sound: `drive` (0 … 1) bends it; then it is held at `sample_rate` (Hz, 1000 …
+    /// [`FULL_SAMPLE_RATE`], where that is off) in steps of `bit_depth` (3 … [`FULL_BIT_DEPTH`], where they are off);
+    /// `noise` and `crackle` (0 … 1) are added while there is one: at 0.5 as of a good device, hardly heard. At 0 or off
+    /// each changes nothing.
     Lofi {
         drive: f32,
+        bit_depth: f32,
+        sample_rate: f32,
         noise: f32,
         crackle: f32,
     },
@@ -104,6 +108,10 @@ pub enum EffectKind {
         release: f32,
     },
 }
+
+/// So many bits, and samples per second, of a Lo-Fi are all there are: the signal stays as it is.
+pub const FULL_BIT_DEPTH: f32 = 16.0;
+pub const FULL_SAMPLE_RATE: f32 = 40_000.0;
 
 /// So much below 0 dB the range of a gate is silence.
 pub const GATE_SILENCE_DB: f32 = 80.0;
@@ -182,8 +190,8 @@ pub(crate) const VALUES: usize = WET + 1;
 pub(crate) const DRY: usize = MAX_BANDS * 3;
 pub(crate) const WET: usize = DRY + 1;
 
-/// An effect's values in even steps of what is heard (frequencies, Q and decay as the logarithm to base 2), each in the
-/// place [`EffectPart::index`] gives.
+/// An effect's values in even steps of what is heard (frequencies, the sample rate, Q and decay as the logarithm
+/// to base 2), each in the place [`EffectPart::index`] gives.
 pub(crate) type Values = [f32; VALUES];
 
 /// What of an effect can be moved by itself: whether it is on, or one of its numbers. Bands are counted from 0.
@@ -212,6 +220,8 @@ pub enum EffectPart {
     Gain,
     Ceiling,
     Drive,
+    BitDepth,
+    SampleRate,
     Noise,
     Crackle,
     Dry,
@@ -233,7 +243,8 @@ impl EffectPart {
             Self::Time | Self::Decay | Self::Threshold | Self::Ceiling | Self::Drive => 0,
             Self::Feedback | Self::PreDelay | Self::Ratio | Self::Noise | Self::Range => 1,
             Self::Attack | Self::Size | Self::Crackle => 2,
-            Self::Release | Self::Damping => 3,
+            Self::Release | Self::Damping | Self::BitDepth => 3,
+            Self::SampleRate => 4,
             Self::LowCut => LOW_CUT,
             Self::HighCut => HIGH_CUT,
             Self::Gain => 6,
@@ -256,7 +267,7 @@ impl EffectPart {
 
     fn by_factors(self) -> bool {
         use EffectPart::*;
-        matches!(self, BandFreq(_) | BandQ(_) | Decay | LowCut | HighCut)
+        matches!(self, BandFreq(_) | BandQ(_) | Decay | LowCut | HighCut | SampleRate)
     }
 }
 
@@ -438,8 +449,10 @@ impl EffectSettings {
                 log_hz(detector.high_cut),
                 sane(hold, 0.01, 5.0),
             ]),
-            EffectKind::Lofi { drive, noise, crackle } => {
-                put(&[drive, noise, crackle].map(|share| sane(share, 0.0, 1.0)));
+            EffectKind::Lofi { drive, bit_depth, sample_rate, noise, crackle } => {
+                let [drive, noise, crackle] = [drive, noise, crackle].map(|share| sane(share, 0.0, 1.0));
+                let sample_rate = sane(sample_rate, 1000.0, FULL_SAMPLE_RATE).log2();
+                put(&[drive, noise, crackle, sane(bit_depth, 3.0, FULL_BIT_DEPTH), sample_rate]);
             }
             EffectKind::Limiter { ceiling_db, release } => {
                 put(&[sane(ceiling_db, -24.0, 0.0), 0.0, 0.0, sane(release, 0.005, 5.0)]);
@@ -471,7 +484,7 @@ impl EffectSettings {
             EffectKind::Gate { .. } => {
                 &[P::Threshold, P::Range, P::Attack, P::Hold, P::Release, P::LowCut, P::HighCut]
             }
-            EffectKind::Lofi { .. } => &[P::Drive, P::Noise, P::Crackle],
+            EffectKind::Lofi { .. } => &[P::Drive, P::BitDepth, P::SampleRate, P::Noise, P::Crackle],
             EffectKind::Limiter { .. } => &[P::Ceiling, P::Release],
         };
         parts.iter().copied().find(|part| part.index() == index)
@@ -525,6 +538,8 @@ impl EffectSettings {
                 &mut detector.high_cut
             }
             (EffectKind::Lofi { drive, .. }, P::Drive) => drive,
+            (EffectKind::Lofi { bit_depth, .. }, P::BitDepth) => bit_depth,
+            (EffectKind::Lofi { sample_rate, .. }, P::SampleRate) => sample_rate,
             (EffectKind::Lofi { noise, .. }, P::Noise) => noise,
             (EffectKind::Lofi { crackle, .. }, P::Crackle) => crackle,
             (EffectKind::Limiter { ceiling_db, .. }, P::Ceiling) => ceiling_db,

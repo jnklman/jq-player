@@ -306,7 +306,8 @@ fn a_compressor_shows_what_its_detector_hears() {
 /// Its noise is a level that comes out although nothing goes in.
 #[test]
 fn a_lofi_shows_its_levels() {
-    let lofi = EffectKind::Lofi { drive: 0.5, noise: 1.0, crackle: 0.0 }.into();
+    let lofi =
+        EffectKind::Lofi { drive: 0.5, bit_depth: 8.0, sample_rate: 8000.0, noise: 1.0, crackle: 0.0 }.into();
     let mut samples = sine(48_000, 1000.0);
     samples[48_000 * 4..].fill(0.0);
     let mut rig = Rig::new(48_000, samples, lofi, EffectType::Lofi);

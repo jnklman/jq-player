@@ -3,8 +3,9 @@
 use super::room::spectrum;
 use super::*;
 
-fn lofi([drive, noise, crackle]: [f32; 3]) -> EffectSettings {
-    EffectKind::Lofi { drive, noise, crackle }.into()
+/// With all bits and samples.
+fn lofi(shares: [f32; 3]) -> EffectSettings {
+    super::lofi(shares, FULL_BIT_DEPTH, FULL_SAMPLE_RATE)
 }
 
 /// A second of a sine whose frequency is a whole number of Hz, at that peak.

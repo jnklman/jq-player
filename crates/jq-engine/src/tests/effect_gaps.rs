@@ -1,7 +1,7 @@
 //! No effect leaves a gap or a dip in what plays when it is blended in or out, or its levels are crossed, whether at a
 //! switch or slowly by an effect cue.
 
-use super::effects::{Dice, bell, compressor, effect, gate, lofi, room};
+use super::effects::{Dice, bell, compressor, effect, gate, grit, lofi, room};
 use super::*;
 
 /// Noise that is the same on both sides, as loud all along.
@@ -64,6 +64,9 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
     // One that would take half a second to open.
     let mut slow = gate(-40.0, -80.0, Key::Own);
     slow.set(EffectPart::Attack, 0.5);
+    let low = Band { shape: BandShape::HighCut(8), freq: 3700.0, gain_db: 0.0, q: 0.7 };
+    let steep = EffectKind::Eq(std::array::from_fn(|i| (i == 0).then_some(low)));
+    let telephone = effect(5, grit([0.0; 3], 8.0, 8000.0));
     let chains: Vec<(Vec<EffectParams>, bool)> = vec![
         (vec![hall((0.0, 1.0))], true),
         (vec![hall((1.0, 0.3))], false),
@@ -75,6 +78,9 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
         (vec![hall((0.0, 1.0)), echo(false, (0.0, 1.0)), eq], true),
         (vec![effect(5, lofi([0.9, 0.9, 0.9]))], true),
         (vec![effect(5, lofi([0.5, 0.9, 0.9])), eq, press], false),
+        (vec![telephone], true),
+        (vec![eq, press, effect(5, grit([0.5, 0.0, 0.0], 5.0, 24_000.0))], false),
+        (vec![effect(6, steep.into())], true),
         (vec![effect(6, slow)], true),
         (vec![effect(6, gate(0.0, -80.0, Key::Nothing))], true),
         (vec![eq, effect(6, slow), hall((1.0, 0.3))], false),
@@ -85,8 +91,10 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
     };
     for (i, (chain, everywhere)) in chains.iter().enumerate() {
         let silent: Vec<_> = chain.iter().map(off).collect();
-        // (A delay still has what a room before it gave.)
-        let most = if chain.len() == 1 { 1.0 } else { 3.0 };
+        // (A delay still has what a room before it gave. What a low sample rate or a steep cut leaves of the noise is so
+        // narrow that it is less even by itself: some of its 30 ms are 1.5 dB quieter.)
+        let narrow = chain[0] == telephone || chain[0].settings == steep.into();
+        let most = if chain.len() > 1 { 3.0 } else { 1.0 + f32::from(narrow) };
         for on_bus in [true, false].into_iter().take(1 + usize::from(*everywhere)) {
             check(&format!("{i} on a bus {on_bus}, added"), most, heard(on_bus, &[], chain, &[]));
             check(&format!("{i} on a bus {on_bus}, switched on"), most, heard(on_bus, &silent, chain, &[]));
@@ -119,6 +127,15 @@ fn nothing_that_is_blended_in_or_out_leaves_a_gap() {
             let of = |decay| [effect(1, room([0.3 + 5.0 * decay, 0.02, 0.5, 0.5]).into())];
             let decay = moves(&of(to), &[EffectPart::Decay], ms);
             check(&format!("decay to {to} in {ms} ms"), 2.5, heard(false, &of(from), &of(to), &decay));
+            let of =
+                |few: f32| [effect(5, grit([0.0; 3], 16.0 - 8.0 * few, FULL_SAMPLE_RATE * 0.2f32.powf(few)))];
+            let grit = moves(&of(to), &[EffectPart::BitDepth, EffectPart::SampleRate], ms);
+            // (Narrow noise, as above.)
+            check(
+                &format!("bits and samples to {to} in {ms} ms"),
+                2.0,
+                heard(false, &of(from), &of(to), &grit),
+            );
         }
     }
 }

@@ -190,7 +190,13 @@ fn settings(kind: &EffectKind, slot_of: &impl Fn(&str) -> Option<usize>) -> Effe
         EffectKind::Lofi(lofi) => (
             lofi.dry,
             lofi.wet,
-            Played::Lofi { drive: lofi.drive as f32, noise: lofi.noise as f32, crackle: lofi.crackle as f32 },
+            Played::Lofi {
+                drive: lofi.drive as f32,
+                bit_depth: jq_engine::FULL_BIT_DEPTH,
+                sample_rate: jq_engine::FULL_SAMPLE_RATE,
+                noise: lofi.noise as f32,
+                crackle: lofi.crackle as f32,
+            },
         ),
         EffectKind::Limiter(limiter) => {
             let (ceiling_db, release) = (limiter.ceiling_db as f32, limiter.release as f32);

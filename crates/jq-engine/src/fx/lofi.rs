@@ -6,11 +6,15 @@
 //! cost of a square root. In place of oversampling, whose filters would shift the phase of what the dry signal is heard
 //! beside.
 //!
-//! Noise and crackle are the same on both sides, as from a device with a single speaker. They are heard only while
+//! Behind it come few samples and bits ([`Grit`]), as in a telephone line, whose microphone was distorted before. Noise and
+//! crackle are added last and stay clean of both.
+//!
+//! They are the same on both sides, as from a device with a single speaker. They are heard only while
 //! something is given to the chain ([`Bed`]), so they make no tail.
 
 use crate::bus::Frame;
 
+use super::grit::Grit;
 use super::line::{Glide, one_pole};
 use super::settings::Values;
 
@@ -193,6 +197,7 @@ pub(super) struct Lofi {
     /// What the drive has shifted the middle of each side by.
     middle: Frame,
     settle: f32,
+    grit: Grit,
     noise: Glide,
     hiss: Hiss,
     /// How likely a click is in a frame, and the peak of the loudest.
@@ -204,14 +209,15 @@ pub(super) struct Lofi {
 }
 
 impl Lofi {
-    /// Its noise is another one for each `seed`.
-    pub(super) fn new(rate: f32, seed: u64) -> Self {
+    /// Its noise is another one for each `seed`; `blend`: frames of a short blend, against clicks.
+    pub(super) fn new(rate: f32, seed: u64, blend: u32) -> Self {
         Self {
             a: Glide::default(),
             gain: Glide::default(),
             before: [0.0; 2],
             middle: [0.0; 2],
             settle: one_pole(LOWEST, rate),
+            grit: Grit::new(rate, blend),
             noise: Glide::default(),
             hiss: Hiss::new(rate),
             likely: Glide::default(),
@@ -223,10 +229,11 @@ impl Lofi {
     }
 
     pub(super) fn aim(&mut self, values: &Values, frames: u32) {
-        let [drive, noise, crackle, ..] = *values;
+        let [drive, noise, crackle, bit_depth, sample_rate, ..] = *values;
         let curve = Drive::of(drive);
         self.a.aim(curve.a as f32, frames);
         self.gain.aim(curve.gain as f32, frames);
+        self.grit.aim(bit_depth, sample_rate, frames);
         self.noise.aim(NOISE.at(noise), frames);
         self.likely.aim(CLICKS * crackle * crackle / self.rate, frames);
         self.loudest.aim(CLICK.at(crackle), frames);
@@ -235,6 +242,7 @@ impl Lofi {
     /// `bed`: the level of noise and crackle in each frame ([`Bed`]).
     pub(super) fn run(&mut self, frames: &mut [Frame], bed: &[f32]) {
         self.bend(frames);
+        self.grit.run(frames);
         if self.is_noisy() {
             for (frame, level) in frames.iter_mut().zip(bed) {
                 let sound = self.sound() * level;
@@ -287,11 +295,12 @@ impl Lofi {
 
     /// Frames for which silence may come out of it, beside its noise, before what it still holds does.
     pub(super) fn memory(&self) -> u32 {
-        u32::from(self.middle != [0.0; 2])
+        self.grit.memory().max(u32::from(self.middle != [0.0; 2]))
     }
 
     pub(super) fn clear(&mut self) {
         (self.before, self.middle, self.clicks.held) = ([0.0; 2], [0.0; 2], [[0.0; 2]; 2]);
+        self.grit.clear();
     }
 
     /// Lowers what it still holds of what it has heard to `level` of that.
@@ -299,6 +308,7 @@ impl Lofi {
         for held in [&mut self.before, &mut self.middle] {
             *held = held.map(|held| held * level);
         }
+        self.grit.lower(level);
     }
 }
 

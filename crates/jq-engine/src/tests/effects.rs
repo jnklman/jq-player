@@ -54,7 +54,12 @@ pub(super) fn keyed(threshold_db: f32, key: Key) -> EffectSettings {
 }
 
 pub(super) fn lofi([drive, noise, crackle]: [f32; 3]) -> EffectSettings {
-    EffectKind::Lofi { drive, noise, crackle }.into()
+    grit([drive, noise, crackle], FULL_BIT_DEPTH, FULL_SAMPLE_RATE)
+}
+
+/// A Lo-Fi of so many bits and samples a second.
+pub(super) fn grit([drive, noise, crackle]: [f32; 3], bit_depth: f32, sample_rate: f32) -> EffectSettings {
+    EffectKind::Lofi { drive, bit_depth, sample_rate, noise, crackle }.into()
 }
 
 /// A gate that lowers by `range_db` within 50 ms.
@@ -585,6 +590,13 @@ fn no_change_clicks() {
         ("less drive", vec![effect(1, lofi([1.0, 0.0, 0.0]))], vec![effect(1, lofi([0.1, 0.0, 0.0]))]),
         ("drive on", vec![off(1, lofi([0.7, 0.85, 0.0]))], vec![effect(1, lofi([0.7, 0.85, 0.0]))]),
         ("noise", vec![effect(1, lofi([0.0; 3]))], vec![effect(1, lofi([0.0, 0.9, 0.0]))]),
+        ("samples", vec![effect(1, lofi([0.0; 3]))], vec![effect(1, grit([0.0; 3], 16.0, 20_000.0))]),
+        ("bits", vec![effect(1, lofi([0.0; 3]))], vec![effect(1, grit([0.0; 3], 9.0, 40_000.0))]),
+        (
+            "grit on",
+            vec![off(1, grit([0.5, 0.0, 0.0], 9.0, 20_000.0))],
+            vec![effect(1, grit([0.5, 0.0, 0.0], 9.0, 20_000.0))],
+        ),
         ("added", vec![], vec![effect(1, bell(300.0, 12.0)), effect(2, reverb(2.0))]),
         ("taken out", vec![effect(1, bell(300.0, 12.0)), effect(2, delay(0.1, true, (1.0, 1.0)))], vec![]),
         (
@@ -880,7 +892,7 @@ fn the_length_of_a_callback_is_not_heard() {
         let mut dice = Dice(seed.max(1));
         let (mut ctl, mut mix) = setup_hz(0);
         ctl.set_matrix(pairs(1));
-        let old = effect(4, lofi([0.4, 0.95, 1.0]));
+        let old = effect(4, grit([0.4, 0.95, 1.0], 16.0, 7000.0));
         let by_itself = keyed(-20.0, Key::Bus(0));
         let bus = |time| [effect(1, echo(time)), effect(2, by_itself), effect(3, limiter(-3.0)), old];
         ctl.set_effects(EffectTarget::Bus(0), &bus(0.03)).unwrap();
@@ -889,7 +901,7 @@ fn the_length_of_a_callback_is_not_heard() {
         p.effects = vec![
             effect(1, bell(400.0, 6.0)),
             effect(2, reverb(0.5)),
-            effect(5, lofi([0.7, 0.9, 1.0])),
+            effect(5, grit([0.7, 0.9, 1.0], 7.0, 11_000.0)),
             effect(6, keyed(-30.0, Key::Bus(0))),
             effect(7, gate(-16.0, -30.0, Key::Own)),
             effect(8, gate(-12.0, -20.0, Key::Bus(0))),
@@ -941,7 +953,7 @@ fn effects_never_allocate_on_the_audio_thread() {
             1 => echo(0.01 + dice.roll(900) as f32 / 1000.0),
             2 => reverb(0.3),
             3 => keyed(-20.0, [Key::Own, Key::Bus(0), Key::Bus(1), Key::Nothing][dice.roll(4) as usize]),
-            4 => lofi([0.5, 0.9, 1.0]),
+            4 => grit([0.5, 0.9, 1.0], 3.0 + dice.roll(14) as f32, 1000.0 * (1 + dice.roll(40)) as f32),
             5 => gate(-20.0, -80.0, [Key::Own, Key::Bus(0), Key::Nothing][dice.roll(3) as usize]),
             _ => limiter(-6.0),
         };
