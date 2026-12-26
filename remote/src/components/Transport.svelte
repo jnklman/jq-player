@@ -10,6 +10,7 @@
   import { fmtSecs } from '../lib/format';
   import { t } from '../lib/i18n/index.svelte';
   import { boundKeys, keyboard } from '../lib/keys.svelte';
+  import { onPress } from '../lib/pointers';
   import { allCues, canControl, cueById, cues, globalKeys, pauseResumes, previousOf, ui } from '../lib/store.svelte';
   import { tw } from '../lib/ui';
   import PanelFrame from './layout/PanelFrame.svelte';
@@ -81,8 +82,8 @@
   const sub = tw`text-xs font-medium tracking-normal`;
   // Equally wide; in a narrow panel the label wraps instead of overflowing. Under GO (portrait) they are lower and
   // smaller, so the panel doesn't take the whole height.
-  const compactButton = tw`h-12 min-w-0 px-1.5 text-center text-xs leading-tight font-bold whitespace-normal sm:text-sm`;
-  const stopButton = tw`min-h-16 min-w-0 px-2 text-center text-[15px] leading-tight whitespace-normal @[40rem]:min-h-24 @[40rem]:text-[17px] @[60rem]:min-w-30`;
+  const compactButton = tw`h-12 min-w-0 touch-none px-1.5 text-center text-xs leading-tight font-bold whitespace-normal sm:text-sm`;
+  const stopButton = tw`min-h-16 min-w-0 touch-none px-2 text-center text-[15px] leading-tight whitespace-normal @[40rem]:min-h-24 @[40rem]:text-[17px] @[60rem]:min-w-30`;
 </script>
 
 <!-- Laid out by the panel's width: in one row where all fits; else the next cue on top and all buttons
@@ -94,9 +95,9 @@
   >
     <Button
       variant="go"
-      class={['h-12 min-w-0 gap-2 px-2 text-xl font-bold', rejected && 'ring-4 ring-stop-soft']}
+      class={['h-12 min-w-0 touch-none gap-2 px-2 text-xl font-bold', rejected && 'ring-4 ring-stop-soft']}
       disabled={!next || !canControl()}
-      onclick={() => api.action({ action: 'go' })}
+      {...onPress(() => api.action({ action: 'go' }))}
     >
       GO{#if next?.number}<span class="truncate font-mono text-sm font-medium">{next.number}</span>{/if}
     </Button>
@@ -104,7 +105,7 @@
       variant="fade"
       class={compactButton}
       disabled={!canControl()}
-      onclick={() => api.action({ action: 'fade_all' })}
+      {...onPress(() => api.action({ action: 'fade_all' }))}
     >
       {t('action.fade_all')}
     </Button>
@@ -112,7 +113,7 @@
       variant="pause"
       class={compactButton}
       disabled={!canControl()}
-      onclick={() => api.action({ action: 'toggle_pause_all' })}
+      {...onPress(() => api.action({ action: 'toggle_pause_all' }))}
     >
       {resumes ? t('action.resume_all') : t('action.pause_all')}
     </Button>
@@ -120,7 +121,7 @@
       variant="stop"
       class={compactButton}
       disabled={!canControl()}
-      onclick={() => api.action({ action: 'stop_all' })}
+      {...onPress(() => api.action({ action: 'stop_all' }))}
     >
       {t('action.stop_all')}
     </Button>
@@ -139,11 +140,11 @@
           variant="go"
           size="transport"
           class={[
-            'col-span-3 text-[34px] tracking-[2px] @[40rem]:col-span-1 @[60rem]:min-w-50',
+            'col-span-3 touch-none text-[34px] tracking-[2px] @[40rem]:col-span-1 @[60rem]:min-w-50',
             rejected && 'ring-4 ring-stop-soft',
           ]}
           disabled={!next || !canControl()}
-          onclick={() => api.action({ action: 'go' })}
+          {...onPress(() => api.action({ action: 'go' }))}
         >
           GO{#if goHint}<span class={sub}>{goHint}</span>{/if}
         </Button>
@@ -199,7 +200,7 @@
           size="transport"
           class={stopButton}
           disabled={!canControl()}
-          onclick={() => api.action({ action: 'fade_all' })}
+          {...onPress(() => api.action({ action: 'fade_all' }))}
         >
           {t('action.fade_all')}<span class={sub}>{fadeKeys ? `${fadeKeys} · ` : ''}{fmtSecs(fadeAll)}</span>
         </Button>
@@ -208,7 +209,7 @@
           size="transport"
           class={stopButton}
           disabled={!canControl()}
-          onclick={() => api.action({ action: 'toggle_pause_all' })}
+          {...onPress(() => api.action({ action: 'toggle_pause_all' }))}
         >
           {resumes ? t('action.resume_all') : t('action.pause_all')}{#if pauseHint}<span class={sub}>
               {pauseHint}
@@ -219,7 +220,7 @@
           size="transport"
           class={stopButton}
           disabled={!canControl()}
-          onclick={() => api.action({ action: 'stop_all' })}
+          {...onPress(() => api.action({ action: 'stop_all' }))}
         >
           {t('action.stop_all')}{#if stopHint}<span class={sub}>{stopHint}</span>{/if}
         </Button>

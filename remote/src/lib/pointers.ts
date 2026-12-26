@@ -202,3 +202,19 @@ export function tapWithEveryFinger(): () => void {
     window.removeEventListener('click', click, true);
   };
 }
+
+/**
+ * For a button that acts as it is pressed, like GO, not when it is let go: `{...onPress(act)}`. A click no pointer made
+ * (Space, a screen reader) acts as well. Give the button `touch-none`, or a finger that scrolls there would press it.
+ */
+export function onPress(act: () => void) {
+  return {
+    onpointerdown(event: PointerEvent & { currentTarget: HTMLElement }) {
+      // (Some browsers tell a disabled button of pointers.)
+      if (event.button === 0 && !event.currentTarget.matches(':disabled')) act();
+    },
+    onclick(event: MouseEvent) {
+      if (event.detail === 0) act();
+    },
+  };
+}

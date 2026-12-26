@@ -14,7 +14,7 @@
   import { arranged, cellsOf } from '../../lib/board';
   import { isDown, KEY_FINGER, press, release, releaseAll } from '../../lib/holds.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { OWN_POINTERS, type Point, Pointers } from '../../lib/pointers';
+  import { onPress, OWN_POINTERS, type Point, Pointers } from '../../lib/pointers';
   import {
     act,
     arrangedAny,
@@ -197,18 +197,18 @@
       <Tooltip
         tip={t('board.fade_tip')}
         aria-label={t('board.fade')}
-        class={buttonVariants({ class: [tool, 'border-fade-line bg-transparent text-fade'] })}
+        class={buttonVariants({ class: [tool, 'touch-none border-fade-line bg-transparent text-fade'] })}
         disabled={!operates || !sounding}
-        onclick={() => api.action({ action: 'fade_board' })}
+        {...onPress(() => api.action({ action: 'fade_board' }))}
       >
         {t('type.fade')}
       </Tooltip>
       <Tooltip
         tip={t('board.stop_tip')}
         aria-label={t('board.stop')}
-        class={buttonVariants({ class: [tool, 'border-stop-line bg-transparent text-stop-soft'] })}
+        class={buttonVariants({ class: [tool, 'touch-none border-stop-line bg-transparent text-stop-soft'] })}
         disabled={!operates || !sounding}
-        onclick={() => api.action({ action: 'stop_board' })}
+        {...onPress(() => api.action({ action: 'stop_board' }))}
       >
         {t('type.stop')}
       </Tooltip>

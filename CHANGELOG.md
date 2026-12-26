@@ -132,6 +132,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- GO, FADE ALL, PAUSE ALL and STOP ALL, and the buttons that fade or stop the soundboard, act as the mouse or a finger
+  presses them, no longer as it lets go, also on the web remote.
 - Shows and cue libraries have a new file format. Shows of older versions are converted when they are opened: they count
   as unsaved, their file stays as it is until you save, and the first save keeps a copy of it beside the show
   (`Show.format-5.jqshow.bak`). If that copy cannot be made, nothing is saved. This is one way: 0.10 and older can open

@@ -32,7 +32,8 @@ use crate::model::ShowModel;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font as fonts, radius, space, text};
 use crate::widgets::{
-    Look, Tip, TipExt, badge, baseline, measured_width, tracked, transport_button, transport_hint,
+    Look, Tip, TipExt, acts_on_press, badge, baseline, by_key, measured_width, tracked, transport_button,
+    transport_hint,
 };
 
 /// "loading" shows only once arming takes this long, so stepping through cues doesn't flash it.
@@ -371,8 +372,17 @@ impl Render for Transport {
 
         let go_label = t!("action.go");
         let go_name = name(&go_label, &hints.go);
-        let go = transport_button("go", Look::GO, go_name, has_next, self.rejected, window, cx)
-            .on_click(cx.listener(|this, _, _, cx| this.act(Action::Go, cx)))
+        let pressed = |action: Action| {
+            let store = self.store.clone();
+            move |cx: &mut App| store.read(cx).act(action)
+        };
+        let go = transport_button("go", Look::GO, go_name, has_next, self.rejected, window, cx);
+        let go = acts_on_press(go, has_next, pressed(Action::Go))
+            .on_click(cx.listener(|this, e, _, cx| {
+                if by_key(e) {
+                    this.act(Action::Go, cx);
+                }
+            }))
             .child(tracked(
                 &go_label,
                 weighted(fonts::SANS, FontWeight::BOLD),
@@ -396,8 +406,13 @@ impl Render for Transport {
                           action: Action,
                           window: &mut Window,
                           cx: &mut Context<Self>| {
-            transport_button(id, look, name(&label, &hint), true, false, window, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.act(action, cx)))
+            let button = transport_button(id, look, name(&label, &hint), true, false, window, cx);
+            acts_on_press(button, true, pressed(action))
+                .on_click(cx.listener(move |this, e, _, cx| {
+                    if by_key(e) {
+                        this.act(action, cx);
+                    }
+                }))
                 .min_w_0()
                 .px(space(2.0))
                 .when(shape == Shape::Narrow, |this| this.min_h(space(16.0)))
@@ -607,6 +622,52 @@ mod tests {
         })
         .unwrap();
         assert_eq!(actions(&rx), [Action::Go]);
+    }
+
+    /// They act as the mouse comes down, not again as it is let go, wherever that is; by the keys a click acts.
+    #[gpui_kit::test]
+    fn buttons_act_on_the_press(cx: &mut TestAppContext) {
+        use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point};
+        let (window, store, rx) = transport(cx, show(vec![cue("1", "One")]));
+        store.update(cx, |store, cx| {
+            store.state.playhead = store.show.as_ref().map(|show| show.view.show.cues[0].id);
+            cx.notify();
+        });
+        for (id, action) in [("go", Action::Go), ("stop-all", Action::StopAll)] {
+            for slips in [px(0.0), px(300.0)] {
+                let at = cx
+                    .update_window(window.into(), |_, window, cx| {
+                        window.render_frame(cx);
+                        window.find(id).bounds().center()
+                    })
+                    .unwrap();
+                let button = MouseButton::Left;
+                let mut send = |event: PlatformInput| {
+                    cx.update_window(window.into(), |_, window, cx| window.dispatch_event(event, cx))
+                        .unwrap();
+                    actions(&rx)
+                };
+                let down = MouseDownEvent { button, position: at, click_count: 1, ..Default::default() };
+                assert_eq!(send(PlatformInput::MouseDown(down)), [action]);
+                let position = at + point(px(0.0), slips);
+                let up = MouseUpEvent { button, position, click_count: 1, ..Default::default() };
+                assert_eq!(send(PlatformInput::MouseUp(up)), []);
+            }
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for _ in 0..20 {
+                if window.find("go").focused() == Some(true) {
+                    break;
+                }
+                window.focus_next(cx);
+                window.render_frame(cx);
+            }
+            assert_eq!(window.find("go").focused(), Some(true));
+            window.press("enter", cx);
+        })
+        .unwrap();
+        assert_eq!(actions(&rx), [Action::Go], "by the keys once");
     }
 
     /// PAUSE ALL turns into RESUME ALL while nothing plays and something is paused.

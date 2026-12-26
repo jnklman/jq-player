@@ -33,6 +33,20 @@ describe('Transport', () => {
     expect(screen.getByRole('button', { name: /STOP ALL/i })).toHaveTextContent('Esc');
   });
 
+  it('acts as a finger comes down, wherever it lifts, and on a click by the keys', async () => {
+    await loadShow(view([sound('a')]), runtime({ playhead: 'a', playhead_armed: true }));
+    asControl();
+    const { user } = await renderUi(Transport);
+    const stop = screen.getByRole('button', { name: /STOP ALL/i });
+    await user.pointer({ keys: '[TouchA>]', target: go() });
+    expect(backend.actions).toEqual([{ action: 'go' }]);
+    await user.pointer({ keys: '[/TouchA]', target: stop });
+    await user.pointer({ keys: '[MouseRight]', target: stop });
+    expect(backend.actions).toEqual([{ action: 'go' }]);
+    stop.click();
+    expect(backend.actions).toEqual([{ action: 'go' }, { action: 'stop_all' }]);
+  });
+
   it('shows no keys without a physical keyboard', async () => {
     await loadShow(view([sound('a')]), runtime({ playhead: 'a' }));
     keyboard.present = false;

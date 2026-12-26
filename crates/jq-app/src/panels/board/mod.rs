@@ -50,8 +50,8 @@ use crate::panel_windows::CHROME;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{color, space};
 use crate::widgets::{
-    HoverBar, HoverBarExt, MenuExt, Tip, TipExt, clear_outline, clear_outline_content, context_menu,
-    measured_width, outline_icon, scroll_scope, smooth_wheel,
+    HoverBar, HoverBarExt, MenuExt, Tip, TipExt, acts_on_press, by_key, clear_outline, clear_outline_content,
+    context_menu, measured_width, outline_icon, scroll_scope, smooth_wheel,
 };
 
 /// Widths (px) from which the title row has its buttons in one row with their full names, in edit and in show mode; below,
@@ -229,16 +229,17 @@ impl Soundboard {
                    tip: String,
                    action: Action| {
             let (store, pressed) = (self.store.clone(), self.store.clone());
-            clear_outline(id, tint, line, sounding)
-                // Also while other fingers hold buttons, then as the finger comes down.
-                .when(sounding, |this| {
-                    this.touch_press(false).on_touch_press(move |_, _, cx| pressed.read(cx).act(action))
-                })
+            let button = clear_outline(id, tint, line, sounding);
+            acts_on_press(button, sounding, move |cx| pressed.read(cx).act(action))
                 .px(space(3.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .accessibility_label(name.clone())
                 .with_tip(Tip::new(tip))
-                .on_click(move |_, _, cx| store.read(cx).act(action))
+                .on_click(move |e, _, cx| {
+                    if by_key(e) {
+                        store.read(cx).act(action);
+                    }
+                })
                 .child(clear_outline_content().child(shown(&name, brief)))
         };
         let fade = all(

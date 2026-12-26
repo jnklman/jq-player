@@ -17,8 +17,8 @@ use gpui_kit::base::{
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Corners, Div, Edges, ElementId, FocusHandle, FontWeight, KeyDownEvent,
-    Keystroke, MouseButton, Pixels, Rgba, SharedString, Stateful, Window, canvas, div, px, rgb,
+    AnyElement, App, Bounds, ClickEvent, Corners, Div, Edges, ElementId, FocusHandle, FontWeight,
+    KeyDownEvent, Keystroke, MouseButton, Pixels, Rgba, SharedString, Stateful, Window, canvas, div, px, rgb,
     transparent_black,
 };
 
@@ -36,6 +36,30 @@ const EASE_OUT: Easing = Easing::CubicBezier { x1: 0.0, y1: 0.0, x2: 0.2, y2: 1.
 /// Marks a press as handled by a control and gives it the pointer cursor (see the module documentation).
 pub(super) fn clickable<E: InteractiveElement + Styled>(element: E) -> E {
     element.cursor_pointer().on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// Has a button of the transport act as it is pressed, by the mouse or a finger, instead of when it is let go: GO comes at
+/// the moment meant, and also when the pointer slips off. Its `on_click` goes on with [`by_key`] alone.
+pub fn acts_on_press<E: InteractiveElement>(
+    element: E,
+    enabled: bool,
+    act: impl Fn(&mut App) + Clone + 'static,
+) -> E {
+    if !enabled {
+        return element;
+    }
+    let pressed = act.clone();
+    element
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| pressed(cx))
+        // Also while other fingers hold buttons of the soundboard.
+        .touch_press(false)
+        .on_touch_press(move |_, _, cx| act(cx))
+}
+
+/// Whether a click was made by the keys or an accessibility client, not by a press that has acted already (see
+/// [`acts_on_press`]).
+pub fn by_key(click: &ClickEvent) -> bool {
+    matches!(click, ClickEvent::Keyboard(_))
 }
 
 /// A button as the caller draws it: no fill, border or padding of its own and the height of its content, text and icons
