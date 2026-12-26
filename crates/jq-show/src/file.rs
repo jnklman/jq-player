@@ -809,6 +809,74 @@ mod tests {
         assert_eq!(serde_json::from_str::<Show>(&file).unwrap(), show, "{file}");
     }
 
+    /// The pointers of all values in `json` but the whole.
+    fn pointers(json: &serde_json::Value, at: &str, all: &mut Vec<String>) {
+        let inner: Vec<(String, &serde_json::Value)> = match json {
+            serde_json::Value::Object(map) => map.iter().map(|(key, value)| (key.clone(), value)).collect(),
+            serde_json::Value::Array(list) => {
+                list.iter().enumerate().map(|(i, value)| (i.to_string(), value)).collect()
+            }
+            _ => return,
+        };
+        for (key, value) in inner {
+            let pointer = format!("{at}/{key}");
+            pointers(value, &pointer, all);
+            all.push(pointer);
+        }
+    }
+
+    /// Damages a value anywhere: an odd number, one of another place, something left out or there twice.
+    fn damage(json: &mut serde_json::Value, random: &mut fastrand::Rng) {
+        use serde_json::{Value, json};
+        let mut all = Vec::new();
+        pointers(json, "", &mut all);
+        let (at, other) = (random.choice(&all).unwrap(), random.choice(&all).unwrap());
+        let other = json.pointer(other).unwrap().clone();
+        let odd =
+            [json!(0), json!(-1), json!(1e300), json!(-1e300), json!(1e39), json!(u32::MAX), json!(0.1)];
+        let (index, way) = (random.usize(..), random.u8(..4));
+        match json.pointer_mut(at).unwrap() {
+            number @ Value::Number(_) => *number = random.choice(odd).unwrap(),
+            Value::Array(list) if !list.is_empty() => match (index % list.len(), way) {
+                (index, 0) => drop(list.remove(index)),
+                (index, 1) => list.push(list[index].clone()),
+                (_, 2) => list.reverse(),
+                _ => list.clear(),
+            },
+            Value::Object(map) if way > 0 && !map.is_empty() => {
+                let key = map.keys().nth(index % map.len()).unwrap().clone();
+                map.remove(&key);
+            }
+            value => *value = other,
+        }
+    }
+
+    #[test]
+    fn a_damaged_show_is_refused_or_read_the_same_again_once_saved() {
+        let (dir, mut random) = (tempdir("damaged"), fastrand::Rng::with_seed(7));
+        let path = dir.join("Show.jqshow");
+        let whole: serde_json::Value = serde_json::from_slice(&show_file_json(&every_kind())).unwrap();
+        let mut read = 0;
+        for round in 0..300 {
+            let mut json = whole.clone();
+            (0..random.u8(1..4)).for_each(|_| damage(&mut json, &mut random));
+            fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+            let Ok(file) = ShowFile::load(&path) else { continue };
+            read += 1;
+            for cue in file.show.all() {
+                crate::check_values(cue, &file.show);
+                if let CueKind::Sound(sound) = &cue.kind {
+                    crate::check_timing(sound, 60.0);
+                    sound.resolve(60.0);
+                }
+            }
+            file.save().unwrap();
+            assert!(ShowFile::load(&path).unwrap().show == file.show, "round {round}");
+        }
+        assert!(read > 30, "{read}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn numbers_come_back_as_they_were_written() {
         // Steps on the selected cues and dragged marks are not rounded.

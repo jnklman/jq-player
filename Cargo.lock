@@ -4797,6 +4797,7 @@ dependencies = [
 name = "jq-show"
 version = "0.10.0"
 dependencies = [
+ "fastrand",
  "jq-i18n",
  "serde",
  "serde_json",
