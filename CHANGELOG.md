@@ -279,6 +279,7 @@ different in the app, not how the code changed). The Release workflow turns
   the next one starts: that one starts with it, as after a GO. Before, it started at its end.
 - Loading or starting a cue at a time goes on right behind a group that is empty or whose cues take no time. Before,
   what follows such a group began only at the time loaded, or at the next event before that.
+- Starting a cue at a time says so if its file can no longer be read. Before, nothing played and nothing was said.
 
 ## 0.10.0 – 2026-12-22
 

@@ -485,3 +485,15 @@ fn a_load_into_a_loop_that_takes_no_time_is_refused_at_once() {
     let refused = |n: &Notice| matches!(n, Notice::LoadRefused { why: LoadRefusal::Endless, .. });
     assert!(rig.runner.take_notices().iter().any(refused));
 }
+
+/// Its length was known, but it cannot be read (any more).
+#[test]
+fn a_start_at_a_time_tells_of_a_file_that_cannot_be_read() {
+    let mut rig = Rig::new(vec![sound("1", "missing.wav")]);
+    let path = jq_show::paths::resolve(Path::new("media"), "missing.wav");
+    rig.runner.set_file_lengths([(path, 5.0)].into());
+    load_at(&mut rig, "1", 1.0, true);
+    assert!(rig.active().is_empty());
+    let notices = rig.runner.take_notices();
+    assert!(notices.iter().any(|n| matches!(n, Notice::CueFailed { .. })), "{notices:?}");
+}

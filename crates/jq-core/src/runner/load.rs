@@ -394,7 +394,17 @@ impl Runner {
             let mut p = h.params;
             // A live input is itself; there is no file.
             if p.buffer.live_slot().is_none() {
-                let Ok((file, _)) = self.cache.get_now(&h.file) else { continue };
+                let file = match self.cache.get_now(&h.file) {
+                    Ok((file, _)) => file,
+                    Err(error) => {
+                        let of = played.active.iter().find(|a| a.voice == h.id);
+                        if let Some((a, cue)) = of.and_then(|a| Some((a, self.show.cue(a.cue)?))) {
+                            let item = a.item.map(|item| item.file + 1);
+                            self.notices.push(Notice::CueFailed { cue: CueName::of(cue), item, error });
+                        }
+                        continue;
+                    }
+                };
                 // The file in place of its stand-in, arranged the same way.
                 p.buffer = parts::rearranged(&p.buffer, file);
             }
