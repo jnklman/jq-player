@@ -450,3 +450,13 @@ fn a_load_at_a_time_counts_in_the_parts() {
     rig.run(150);
     assert!(rig.active().is_empty(), "over with the arrangement");
 }
+
+/// What is to start before the end of a cue shorter than that starts with it, on the way of a load too.
+#[test]
+fn a_load_starts_what_comes_before_the_end_of_a_short_cue_at_once() {
+    let short = with_follow(sound("1", "len300.wav"), FollowWhen::BeforeEnd { secs: 0.4 });
+    let mut rig = Rig::new(vec![short, sound("2", "len5000.wav")]);
+    know_lengths(&mut rig, &["len300.wav", "len5000.wav"]);
+    load_at(&mut rig, "1", 2.0, false);
+    assert!((elapsed(&rig, "2") - 2.0).abs() < 0.02, "{}", elapsed(&rig, "2"));
+}

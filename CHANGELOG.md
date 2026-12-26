@@ -275,6 +275,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A paused cue whose pan or speed was being moved goes on with that move when it is resumed, also if another cue was
   loaded or started at a time meanwhile. Before, it stayed part-way.
 - Start cues whose targets lead back to them in more than one way without taking any time no longer freeze the program.
+- Loading or starting a cue at a time counts right behind a cue that is shorter than the time before its end at which
+  the next one starts: that one starts with it, as after a GO. Before, it started at its end.
 
 ## 0.10.0 – 2026-12-22
 

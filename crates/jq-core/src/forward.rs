@@ -746,9 +746,17 @@ impl VirtualVoice {
             }
         }
         if !h.loops.loop_ahead(loops)
-            && let Some(lead) = self.params.notify_before_end.filter(|_| !self.near_end_sent)
+            && !self.near_end_sent
+            && !self.stopping
+            && !self.stop_after_ramp
+            && let Some(lead) = self.params.notify_before_end
         {
-            points.push(h.loops.end as f64 - lead as f64 * rate);
+            let near = h.loops.end as f64 - lead as f64 * rate;
+            // Past it already (a short cue, a jump): it says so at once.
+            if near <= h.pos {
+                return Some(0.0);
+            }
+            points.push(near);
         }
         points.into_iter().map(|p| p - h.pos).filter(|d| *d > 1e-9).reduce(f64::min)
     }
@@ -1088,6 +1096,23 @@ mod tests {
         p.notify_before_end = Some(50);
         let (mut e, _) = engine_with(p);
         assert_eq!(timeline(&mut e, 2000), [(350, "near".to_owned()), (400, "end".to_owned())]);
+    }
+
+    /// Nearer to its end than it is to say so from the start on, or after a jump: said at once, as by the engine.
+    #[test]
+    fn a_near_end_that_is_past_is_said_at_once() {
+        let mut p = params(300);
+        p.notify_before_end = Some(400);
+        let (mut e, _) = engine_with(p);
+        assert_eq!(timeline(&mut e, 2000), [(1, "near".to_owned()), (300, "end".to_owned())]);
+
+        let mut p = params(1000);
+        p.notify_before_end = Some(400);
+        let (mut e, id) = engine_with(p);
+        e.advance_until(100);
+        e.take_events();
+        e.seek(id, 800, 0).unwrap();
+        assert_eq!(timeline(&mut e, 2000), [(100, "near".to_owned()), (300, "end".to_owned())]);
     }
 
     /// A counted loop jumps back as often as it was told, with its silence between passes; a vamp until it is left.
