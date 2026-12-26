@@ -3,12 +3,17 @@
 //! of it, strong what is left of the treble ([`TREBLE`]), which the high cut of a delay takes away; in a room it fades
 //! sooner by the damping, and begins lower by the cuts. At the right the level that comes out now ([`TimeShown::of`]).
 //!
+//! The scale goes by what has to be seen ([`span`]) and glides to another one instead of jumping, its lines with it.
+//!
 //! It is reckoned from the settings; while an effect cue moves them, from what plays, in the colour of that.
 
+use std::time::Duration;
+
+use gpui_kit::base::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, Pixels, Role, SharedString, TestSupportExt, Window, canvas,
-    div, fill, point, px, relative, rgb, size,
+    AnyElement, App, Bounds, Context, ElementId, Entity, Pixels, Role, SharedString, TestSupportExt, Window,
+    canvas, div, fill, point, px, relative, rgb, size,
 };
 use jq_core::MeterOf;
 use jq_show::{Delay, EffectKind, Reverb, TREBLE};
@@ -19,6 +24,7 @@ use crate::format::number;
 use crate::i18n::t;
 use crate::meters::{EffectDisplays, Side, shared_displays};
 use crate::theme::{StyleExt, alpha, color, font, radius, space};
+use crate::widgets::eased;
 
 const HEIGHT: f32 = 90.0;
 /// How far down (dB) below the sound itself is drawn.
@@ -28,6 +34,8 @@ const QUIET_DB: f64 = 40.0;
 const MOST_ECHOES: usize = 16;
 /// The width of a bar.
 const BAR: f32 = 4.0;
+/// How long the scale takes to another one.
+const RESCALE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimeShown {
@@ -81,6 +89,9 @@ pub struct TimePlot {
     displays: Entity<EffectDisplays>,
     /// What comes out now.
     level: [Side; 2],
+    /// The seconds drawn last.
+    #[cfg(test)]
+    span: f64,
 }
 
 impl TimePlot {
@@ -92,7 +103,13 @@ impl TimePlot {
             }
         })
         .detach();
-        Self { shown, displays, level: Default::default() }
+        Self {
+            shown,
+            displays,
+            level: Default::default(),
+            #[cfg(test)]
+            span: 0.0,
+        }
     }
 
     /// Takes what is heard now; whether it looks different.
@@ -160,20 +177,31 @@ fn paint_room(bounds: Bounds<Pixels>, reverb: &Reverb, span: f64, colour: u32, w
     paint_bar(bounds, 0.0, 1.0 - height(reverb.dry), 1.0, rgb(color::FG_2).into(), window);
 }
 
-/// Lines at the quarters of `span`, with their times at the top: at the bottom they would be lost in what is drawn of a
-/// reverb.
+/// The times (s) with a line where `span` is drawn, and how strong each is: the quarters of a scale at rest; between
+/// two, those of the shorter one fade as those of the longer one come, and what both have stays.
+fn marks(span: f64) -> impl Iterator<Item = (f64, f32)> {
+    let doublings = span.log2();
+    let quarter = doublings.floor().exp2() / 4.0;
+    let longer = doublings.fract().rem_euclid(1.0) as f32;
+    [(1.0, 1.0 - longer), (2.0, 1.0), (3.0, 1.0 - longer), (4.0, longer), (6.0, longer)]
+        .into_iter()
+        .map(move |(quarters, strength)| (quarters * quarter, strength))
+        .filter(move |(at, strength)| *at < span && *strength > 0.0)
+}
+
+/// The lines of [`marks`], with their times at the top: at the bottom they would be lost in what is drawn of a reverb.
 fn grid(span: f64) -> impl Iterator<Item = AnyElement> {
-    (1..4).flat_map(move |quarter| {
-        let share = quarter as f32 / 4.0;
-        let at = span * f64::from(share);
+    marks(span).flat_map(move |(at, strength)| {
+        let share = (at / span) as f32;
         let told = if at < 1.0 {
             format!("{} ms", number((at * 1000.0).round(), Some(0)))
         } else {
             format!("{} s", number(at, None))
         };
-        let line = div().absolute().top_0().bottom_0().left(relative(share)).w(px(1.0));
+        let line = div().absolute().top_0().bottom_0().left(relative(share)).w(px(1.0)).opacity(strength);
         let label = div()
             .absolute()
+            .opacity(strength)
             .left(relative(share))
             .ml(px(3.0))
             .top(px(2.0))
@@ -209,7 +237,7 @@ fn sides() -> impl Iterator<Item = AnyElement> {
 }
 
 impl Render for TimePlot {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (moved, off) = (self.shown.now.is_some(), self.shown.off);
         let kind = self.shown.now.as_ref().unwrap_or(&self.shown.kind).clone();
         let colour = match (off, moved) {
@@ -218,7 +246,14 @@ impl Render for TimePlot {
             (false, false) => color::PRIMARY,
         };
         let is_delay = matches!(kind, EffectKind::Delay(_));
-        let span = span(needed(&kind));
+        // In doublings, so that it goes evenly. Named by whose it is: that of another cue is there at once.
+        let scale = ElementId::Name(format!("time-scale-{:?}", self.shown.of).into());
+        let doublings = span(needed(&kind)).log2() as f32;
+        let span = f64::from(transition(scale, doublings, eased(RESCALE), window, cx)).exp2();
+        #[cfg(test)]
+        {
+            self.span = span;
+        }
         let drawing = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| match &kind {
@@ -255,6 +290,7 @@ impl Render for TimePlot {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::test::TestWindowExt;
     use jq_show::EffectValue;
 
     use super::*;
@@ -264,6 +300,51 @@ mod tests {
         assert_eq!([0.1, 0.25, 0.3, 3.0, 17.0].map(span), [0.25, 0.25, 0.5, 4.0, 32.0]);
         assert_eq!((height(1.0), height(0.001), height(0.0)), (1.0, 0.0, 0.0));
         assert!((height(0.1) - 2.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_lines_of_two_scales_blend_into_each_other() {
+        let marks = |span: f64| marks(span).collect::<Vec<_>>();
+        assert_eq!(marks(0.25), [(0.0625, 1.0), (0.125, 1.0), (0.1875, 1.0)]);
+        assert_eq!(marks(4.0), [(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]);
+        let between = marks(2f64.powf(1.75));
+        assert_eq!(between.iter().map(|(at, _)| *at).collect::<Vec<_>>(), [0.5, 1.0, 1.5, 2.0, 3.0]);
+        let strengths = between.iter().map(|(_, strength)| *strength).zip([0.25, 1.0, 0.25, 0.75, 0.75]);
+        assert!(strengths.into_iter().all(|(strength, wanted)| (strength - wanted).abs() < 1e-6));
+    }
+
+    /// The scale is on its way for a moment, and then exactly the new one; that of another cue is there at once.
+    #[gpui_kit::test]
+    fn the_scale_glides_to_another(cx: &mut gpui_kit::TestAppContext) {
+        crate::theme::init_test(cx);
+        let shown = |time: f64, of: Option<MeterOf>| {
+            let mut kind = EffectKind::new(jq_show::EffectType::Delay, false);
+            for (value, to) in [(EffectValue::Time, time), (EffectValue::Feedback, 0.0)] {
+                kind.set_value(value, to);
+            }
+            TimeShown { kind, now: None, off: false, of }
+        };
+        let window = cx.add_window(|_, cx| TimePlot::new(shown(0.2, None), cx));
+        let spans = |shown: Option<TimeShown>, cx: &mut gpui_kit::TestAppContext| {
+            if let Some(shown) = shown {
+                window
+                    .update(cx, |plot, _, cx| {
+                        plot.show(shown, cx);
+                        cx.notify();
+                    })
+                    .unwrap();
+            }
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            window.read_with(cx, |plot, _| plot.span).unwrap()
+        };
+        assert_eq!(spans(None, cx), 0.25);
+        assert_eq!(spans(Some(shown(0.9, None)), cx), 0.25);
+        cx.executor().advance_clock(RESCALE / 2);
+        let between = spans(None, cx);
+        assert!(between > 0.25 && between < 1.0, "{between}");
+        cx.executor().advance_clock(RESCALE);
+        assert_eq!(spans(None, cx), 1.0);
+        assert_eq!(spans(Some(shown(0.2, Some(MeterOf::Channel(1)))), cx), 0.25);
     }
 
     /// Without feedback one echo has to be seen, with much of it no more than there is room for; without any level the
