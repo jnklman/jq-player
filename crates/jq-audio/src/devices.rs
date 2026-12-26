@@ -2,6 +2,8 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, DeviceDirection, DeviceId, Host, HostId, SupportedBufferSize};
@@ -96,23 +98,61 @@ pub fn default_host_name() -> String {
     cpal::default_host().id().name().to_string()
 }
 
-/// cpal's available hosts, without
+/// cpal's available hosts that are offered (see [`is_offered`]).
+fn hosts() -> Vec<HostId> {
+    let available = cpal::available_hosts();
+    available.iter().copied().filter(|&id| is_offered(id, &available)).collect()
+}
+
+/// Not offered of the `available` hosts are
 /// - JACK when no server answers: cpal always reports it, and choosing it
 ///   then only leads to an empty device list;
 /// - PulseAudio next to PipeWire: it is pipewire-pulse then, and cpal gives
 ///   its streams a fixed surround channel map, so on a card with `aux`
 ///   channels (pro profiles) the server mixes everything down to 1/2.
-fn hosts() -> Vec<HostId> {
-    let available = cpal::available_hosts();
-    let pipewire = available.iter().any(|h| h.name() == "PipeWire");
-    available
-        .into_iter()
-        .filter(|&id| match id.name() {
-            "JACK" => cpal::host_from_id(id).is_ok_and(|h| h.devices().is_ok_and(|mut d| d.next().is_some())),
-            "PulseAudio" => !pipewire,
-            _ => true,
-        })
-        .collect()
+fn is_offered(id: HostId, available: &[HostId]) -> bool {
+    match id.name() {
+        "JACK" => jack_answers(id),
+        "PulseAudio" => !available.iter().any(|h| h.name() == "PipeWire"),
+        _ => true,
+    }
+}
+
+/// How long a JACK server may take to answer; it does within milliseconds, on a busy computer in half a second.
+const JACK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Whether a JACK server answers.
+///
+/// Only a client of it can tell, and JACK's library waits for the server without a limit, while everybody else who is or
+/// was to be a client waits for that. So a thread of its own asks.
+fn jack_answers(id: HostId) -> bool {
+    static ASKING: Mutex<Option<Receiver<bool>>> = Mutex::new(None);
+    let has_devices =
+        move || cpal::host_from_id(id).is_ok_and(|h| h.devices().is_ok_and(|mut d| d.next().is_some()));
+    answers_in_time(has_devices, &ASKING, JACK_TIMEOUT)
+}
+
+/// What `ask` says on a thread of its own, `false` if that takes longer than `limit`. As long as one that did is still not
+/// back, the answer is `false` at once, so at most one thread is ever stuck. Those who ask meanwhile wait for their turn.
+fn answers_in_time(
+    ask: impl FnOnce() -> bool + Send + 'static,
+    asking: &Mutex<Option<Receiver<bool>>>,
+    limit: Duration,
+) -> bool {
+    let mut asking = lock(asking);
+    if asking.as_ref().is_some_and(|before| matches!(before.try_recv(), Err(TryRecvError::Empty))) {
+        return false;
+    }
+    let (tell, answer) = channel();
+    let asks = std::thread::Builder::new().name("jq-jack-probe".into()).spawn(move || {
+        let _ = tell.send(ask());
+    });
+    if asks.is_err() {
+        return false;
+    }
+    let told = answer.recv_timeout(limit);
+    *asking = (told == Err(RecvTimeoutError::Timeout)).then_some(answer);
+    told.unwrap_or(false)
 }
 
 pub fn list_devices(host: Option<&str>) -> Result<Vec<DeviceInfo>, AudioError> {
@@ -249,8 +289,13 @@ pub(crate) fn describe(device: &Device) -> (String, String) {
 
 pub(crate) fn pick_host(name: Option<&str>) -> Result<Host, AudioError> {
     let Some(name) = name else { return Ok(cpal::default_host()) };
-    let id = hosts().into_iter().find(|h| h.name().eq_ignore_ascii_case(name)).ok_or_else(|| {
-        AudioError::HostUnavailable { name: name.into(), available: host_names().join(", ") }
+    // Only the one meant is looked at: the output is opened through here, which must not wait for a JACK server that
+    // nobody has chosen.
+    let available = cpal::available_hosts();
+    let named = available.iter().copied().find(|h| h.name().eq_ignore_ascii_case(name));
+    let id = named.filter(|&id| is_offered(id, &available)).ok_or_else(|| AudioError::HostUnavailable {
+        name: name.into(),
+        available: host_names().join(", "),
     })?;
     Ok(cpal::host_from_id(id)?)
 }
@@ -329,7 +374,42 @@ pub(crate) fn concrete_default(host: &Host, default: Device) -> Result<Device, A
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Instant;
+
     use super::*;
+
+    #[test]
+    fn who_asks_a_server_that_never_answers_goes_on() {
+        let asking = Arc::new(Mutex::new(None));
+        let soon = Duration::from_secs(10);
+        for answer in [true, false, true, true] {
+            assert_eq!(answers_in_time(move || answer, &asking, soon), answer);
+        }
+        // One hangs; those that ask with it and after it go on, and none asks as well.
+        let (let_go, held) = channel::<()>();
+        let held = Arc::new(Mutex::new(held));
+        let limit = Duration::from_millis(50);
+        let began = Instant::now();
+        let together: Vec<_> = (0..4)
+            .map(|_| {
+                let (asking, held) = (asking.clone(), held.clone());
+                std::thread::spawn(move || {
+                    answers_in_time(move || lock(&held).recv().is_err(), &asking, limit)
+                })
+            })
+            .collect();
+        assert!(together.into_iter().all(|asks| !asks.join().unwrap()));
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(!answers_in_time(|| unreachable!("the first is not back"), &asking, limit));
+        // Once it is back, it is asked anew.
+        drop(let_go);
+        let deadline = Instant::now() + soon;
+        while !answers_in_time(|| true, &asking, soon) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
 
     #[test]
     fn alsa_listing() {

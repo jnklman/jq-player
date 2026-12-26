@@ -213,6 +213,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- On Linux, a JACK server that does not answer can no longer hold up the program. Before, it was asked whenever the audio
+  devices were listed, and with an audio system chosen in the settings also whenever the output was opened, even if that
+  was another one, and waited for without a limit.
 - When two cues end at the very same moment and the end of one fades or stops the others while that of the other starts a
   cue, the cue started first now always comes first. Before, it was up to what had played earlier whether the new cue
   was heard.
