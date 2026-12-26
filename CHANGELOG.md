@@ -260,6 +260,8 @@ different in the app, not how the code changed). The Release workflow turns
   the last moment of the cue.
 - A jump or the wrap of a loop while an earlier jump still crossfades no longer cuts off what was fading out.
 - A fade-in longer than the first pass of a loop no longer begins again behind the loop, where the level fell back.
+- A loop of a wait, volume or other cue with a duration and a go-to or start cue that starts it again (follow at its
+  end) goes on. Before, it broke off after the first time, as the cue counted as still running.
 
 ## 0.10.0 – 2026-12-22
 

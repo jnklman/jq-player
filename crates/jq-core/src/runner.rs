@@ -1219,6 +1219,7 @@ impl Runner {
             .min_by_key(|(_, t)| t.at)
         {
             let t = self.timers.remove(i);
+            self.end_fadings_by(t.at);
             let at = if caught_up < CATCH_UP_TIMERS { caught_up_to(t.at, now) } else { now };
             caught_up += 1;
             let outer = std::mem::replace(&mut self.goto_depth, t.depth);
@@ -1277,6 +1278,23 @@ impl Runner {
         }
         if self.forward.is_none() {
             self.sync_taps();
+        }
+    }
+
+    /// Volume, wait and other cues with a duration that is over by `at` no longer run: what follows them then may start
+    /// them again.
+    fn end_fadings_by(&mut self, at: Instant) {
+        let mut ended = Vec::new();
+        self.fading.retain(|f| {
+            let end = f.started + f.duration;
+            let over = f.paused_at.is_none() && end <= at;
+            if over {
+                ended.push((f.cue, end));
+            }
+            !over
+        });
+        for (cue, end) in ended {
+            self.note_in_groups(cue, end);
         }
     }
 

@@ -1110,3 +1110,21 @@ fn after_a_long_stall_a_chain_counts_from_now() {
     rig.run(20);
     assert_eq!(rig.active(), ["4"]);
 }
+
+#[test]
+fn a_wait_or_fade_that_starts_itself_again_goes_on() {
+    let music = with_follow(sound("0", "len9000.wav"), FollowWhen::Start);
+    let to_music = Targets::Cues(vec![music.id]);
+    for step in [wait("1", 0.3), fade("1", to_music, VolumeAction::FadeTo, Some(0.3))] {
+        let step = with_follow(step, FollowWhen::End);
+        let id = step.id;
+        let mut rig = Rig::new(vec![music.clone(), step, go_to("2", Some(id), true)]);
+        rig.act(Action::Go);
+        for _ in 0..5 {
+            rig.run(300);
+            assert_eq!(rig.runner.state(rig.now()).fading.len(), 1);
+        }
+        let notices = rig.runner.take_notices();
+        assert!(!notices.iter().any(|n| matches!(n, Notice::AlreadyRunning { .. })), "{notices:?}");
+    }
+}
