@@ -274,6 +274,7 @@ different in the app, not how the code changed). The Release workflow turns
   speed of another one.
 - A paused cue whose pan or speed was being moved goes on with that move when it is resumed, also if another cue was
   loaded or started at a time meanwhile. Before, it stayed part-way.
+- Start cues whose targets lead back to them in more than one way without taking any time no longer freeze the program.
 
 ## 0.10.0 – 2026-12-22
 

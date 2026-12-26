@@ -1128,3 +1128,20 @@ fn a_wait_or_fade_that_starts_itself_again_goes_on() {
         assert!(!notices.iter().any(|n| matches!(n, Notice::AlreadyRunning { .. })), "{notices:?}");
     }
 }
+
+/// Each of its two targets leads back to it, in no time or after a while: that must not double with each round.
+#[test]
+fn a_start_cue_that_comes_back_in_two_ways_does_not_hold_up_the_program() {
+    for (when, ms) in [(FollowWhen::BeforeEnd { secs: 0.0 }, 100), (FollowWhen::AfterEnd { secs: 0.1 }, 4000)]
+    {
+        // (With nothing to fade it is over at once.)
+        let step = with_follow(pan_cue("1", Targets::Cues(vec![]), 0.5, 0.2), when);
+        let back = start_cue("2", Targets::Cues(vec![step.id, step.id]), None);
+        let mut rig = Rig::new(vec![step, back]);
+        let began = Instant::now();
+        rig.act(Action::Go);
+        rig.run(ms);
+        assert!(began.elapsed() < Duration::from_secs(2), "{when:?}: {:?}", began.elapsed());
+        assert!(following(&rig).len() <= 1);
+    }
+}

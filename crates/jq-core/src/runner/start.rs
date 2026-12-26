@@ -358,8 +358,17 @@ impl Runner {
         None
     }
 
-    /// Sets timer `t`; one due at once keeps the go-to/start nesting.
+    /// Sets timer `t`; one due at once keeps the go-to/start nesting. What is to follow the same cue at the same moment
+    /// already follows once: where start cues lead back to themselves in more than one way it would double each time
+    /// round.
     pub(super) fn add_timer(&mut self, now: Instant, mut t: Timer) {
+        let same = |other: &Timer| {
+            other.kind == TimerKind::Follow
+                && (other.cue, other.owner, other.go, other.at) == (t.cue, t.owner, t.go, t.at)
+        };
+        if t.kind == TimerKind::Follow && self.timers.iter().any(same) {
+            return;
+        }
         if t.at <= now {
             t.depth = self.goto_depth;
         }
