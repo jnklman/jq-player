@@ -187,7 +187,8 @@ fn a_pause_holds_and_a_stop_leaves_what_is_blended_in() {
 
 #[test]
 fn resets_take_out_what_was_added() {
-    let resets: [(bool, fn(&mut Rig)); 4] = [
+    type Touch = fn(&mut Rig);
+    let resets: [(bool, Touch); 4] = [
         (false, |rig| start(rig, "3")),
         (false, |rig| rig.act(Action::ResetShow)),
         (true, |rig| rig.act(Action::ResetShow)),
