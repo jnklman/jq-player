@@ -52,12 +52,14 @@ pub fn parse_clock(text: &str) -> Option<f64> {
     if numbers.iter().any(|number| *number < 0.0) {
         return None;
     }
-    Some(match numbers[..] {
+    let secs = match numbers[..] {
         [minutes] => minutes * 60.0,
         [minutes, seconds] => minutes * 60.0 + seconds,
         [hours, minutes, seconds] => hours * 3600.0 + minutes * 60.0 + seconds,
         _ => return None,
-    })
+    };
+    // (`1e308`: a show with an endless time could not be read again.)
+    secs.is_finite().then_some(secs)
 }
 
 /// A time typed as seconds, `m:ss` or `h:mm:ss`, in seconds: "90" → 90, "1:30" → 90, "1:00:00" → 3600; `None` for
@@ -121,7 +123,7 @@ mod tests {
         assert_eq!(parse_clock(" 2:30 "), Some(150.0));
         assert_eq!(parse_clock("1:30:00"), Some(5400.0));
         assert_eq!(parse_clock("1,5"), Some(90.0));
-        for text in ["", "never", "1:", ":30", "-1:00", "1:2:3:4"] {
+        for text in ["", "never", "1:", ":30", "-1:00", "1:2:3:4", "1e308"] {
             assert_eq!(parse_clock(text), None, "{text:?}");
         }
     }
