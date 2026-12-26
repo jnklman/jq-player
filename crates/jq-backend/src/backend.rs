@@ -927,11 +927,15 @@ mod tests {
     use crate::remote::{self, Registry};
     use crate::testing::tempdir;
 
+    mod storm;
+
     /// Passes on what the show thread tells the program.
     struct TestSink {
         shows: Sender<ShowEvent>,
         states: Sender<RuntimeState>,
         meters: Sender<(Instant, Vec<LevelMeter>)>,
+        /// Internal errors.
+        failures: Arc<AtomicU64>,
     }
 
     impl EventSink for TestSink {
@@ -944,7 +948,11 @@ mod tests {
         fn meters(&self, meters: Vec<LevelMeter>) {
             let _ = self.meters.send((Instant::now(), meters));
         }
-        fn notice(&self, _: Notice) {}
+        fn notice(&self, notice: Notice) {
+            if notice == Notice::InternalError {
+                self.failures.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         fn control(&self, _: ControlAction) {}
         fn osc_on_selected(&self, _: jq_core::osc::Message) {}
         fn language(&self, _: &LanguageInfo) {}
@@ -963,6 +971,7 @@ mod tests {
         writer: Writer,
         recent: Arc<RecentShows>,
         dir: PathBuf,
+        failures: Arc<AtomicU64>,
     }
 
     impl Running {
@@ -1019,7 +1028,9 @@ mod tests {
         let hub = services.hub.clone();
         let ((shows_tx, shows), (states_tx, states)) = (mpsc::channel(), mpsc::channel());
         let (meters_tx, meters) = mpsc::channel();
-        let sink = TestSink { shows: shows_tx, states: states_tx, meters: meters_tx };
+        let failures = Arc::new(AtomicU64::new(0));
+        let sink =
+            TestSink { shows: shows_tx, states: states_tx, meters: meters_tx, failures: failures.clone() };
         let previews = Arc::new(remote::Previews::new(dir.join("previews")));
         let tx = spawn(sink, services, writes, move |backend| {
             let assets = Arc::new(|_: &str| None);
@@ -1027,7 +1038,7 @@ mod tests {
             Remote::new(shared, Arc::new(|_| {}))
         });
         let (backend, dir) = (Backend::new(tx), dir.to_owned());
-        Running { backend, shows, states, meters, displays, hub, writer, recent, dir }
+        Running { backend, shows, states, meters, displays, hub, writer, recent, dir, failures }
     }
 
     /// The playhead moved by the operator is in the next state at once, not at the next state interval, so a held
