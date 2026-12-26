@@ -217,6 +217,10 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Opus files begin with their sound. Before, they had 6.5 ms of silence at the start, which a loop over the whole file
+  repeated. Marks, loops and times set in an Opus file now lie 6.5 ms later in its sound; set them again where that
+  matters.
+- Ogg Vorbis files with surround sound no longer play distorted.
 - A MIDI device that is unplugged, or goes for another reason, is noticed, told and connected again by itself once it is
   back, also while cues play. Cues that a held note keeps playing are let go. Before, it stayed dead until another port was
   chosen in the settings.

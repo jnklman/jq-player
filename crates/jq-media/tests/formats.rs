@@ -50,7 +50,7 @@ const fn opus(file: &'static str) -> Fixture {
     Fixture { seek: 2e-3, ..lossy(file, 48_000) }
 }
 
-const FIXTURES: [Fixture; 29] = [
+const FIXTURES: [Fixture; 30] = [
     lossless("pcm16.wav", 44_100, 0.25, 16),
     // 24 bit: WAVE_FORMAT_EXTENSIBLE.
     lossless("pcm24.wav", 44_100, 0.25, 24),
@@ -74,7 +74,9 @@ const FIXTURES: [Fixture; 29] = [
     lossy("aac96.m4a", 96_000),
     lossy("adts.aac", 44_100),
     lossy("vorbis.ogg", 44_100),
-    // Decoded by jq-media's `opus` (libopus); the Ogg reader trims the pre-skip.
+    // 7.1, by our copy of the decoder (`vendor/README.md`).
+    lossy("surround.ogg", 48_000),
+    // Decoded by jq-media's `opus` (libopus).
     opus("opus.ogg"),
     opus("opus.opus"),
     // 5.1 in Vorbis channel order (L C R …): front left and right must come first.
@@ -493,6 +495,42 @@ fn symphonia_still_has_no_opus_decoder() {
             !symphonia_alone_reads(file),
             "symphonia decodes {file} now: remove jq-media's Opus decoder (see this test's comment)"
         );
+    }
+}
+
+/// How far one channel of `samples` at 48 kHz is from its sine at most, away from the ends.
+fn off_by(samples: &[f32], channel: usize, (freq, amp): (f64, f64)) -> f64 {
+    (4_800..19_200)
+        .map(|i| {
+            let phase = std::f64::consts::TAU * freq * i as f64 / 48_000.0;
+            (f64::from(samples[i * 2 + channel]) - amp * phase.sin()).abs()
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Vorbis with many channels is as clean as any: symphonia's own decoder is off by 0.46 here. When a release of it
+/// has the fixes, our copy can go (`vendor/README.md`).
+#[test]
+fn surround_vorbis_is_clean() {
+    let samples = decode_all("surround.ogg", 48_000);
+    for (channel, sine) in [LEFT, RIGHT].into_iter().enumerate() {
+        let worst = off_by(&samples, channel, sine);
+        assert!(worst < 0.05, "channel {channel}: off by {worst}");
+    }
+}
+
+/// Opus begins with the sound, not with what the encoder put before it (the pre-skip, 312 frames here), and is as
+/// long as what was encoded. When symphonia's Ogg reader takes it off itself, this fails: remove `lead_in` in
+/// `src/stream.rs`.
+#[test]
+fn opus_begins_with_its_sound() {
+    for file in ["opus.ogg", "opus.opus", "surround.opus"] {
+        let secs = probe_duration(&path(file)).unwrap().unwrap();
+        assert!((secs - 0.5).abs() < 1e-9, "{file}: {secs} s");
+        let samples = decode_all(file, 48_000);
+        assert_eq!(samples.len() / 2, 24_000, "{file}");
+        let worst = off_by(&samples, 0, LEFT);
+        assert!(worst < 0.05, "{file}: off by {worst}");
     }
 }
 

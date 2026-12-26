@@ -193,3 +193,15 @@ finishing a refused offer is a protocol error, which would end the program.
 
 `src/linux/x11/window.rs` (`WmSizeHints`): a window's least size is given to the window manager in device pixels.
 Upstream passes the logical size, so on a scaled display a window could be made smaller than the app allows.
+
+## symphonia-codec-vorbis 0.6.1 (MPL-2.0, Ogg Vorbis; used by `crates/jq-media` through symphonia)
+
+Kept: the manifest, licence, README and `src`. Surround files played distorted. Upstream has fixed both reasons since 0.6.1:
+drop this copy once a release has them.
+
+- `lib.rs`: channels coupled in several steps are taken apart from the last step to the first
+  (https://github.com/pdeljanov/Symphonia/pull/604).
+- `residue.rs`: the classes read for one channel do not run on into those of the next
+  (https://github.com/pdeljanov/Symphonia/pull/592, without its part for more than 8 channels).
+- `residue.rs`: a pair of channels that does not begin with the first one is not taken for another, or beyond the last
+  (https://github.com/pdeljanov/Symphonia/pull/685, open).

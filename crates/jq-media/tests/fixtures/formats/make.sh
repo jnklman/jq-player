@@ -40,6 +40,8 @@ make "$LR" 44100 aac.m4a -c:a aac -b:a 128k -aac_pns 0
 make "$LR" 96000 aac96.m4a -c:a aac -aac_coder fast -b:a 192k -aac_pns 0
 make "$LR" 44100 adts.aac -c:a aac -b:a 128k -aac_pns 0 -f adts
 make "$LR" 44100 vorbis.ogg -c:a libvorbis -q:a 4
+# 7.1 Vorbis: symphonia's own decoder distorts it (see `vendor/README.md`).
+make "$SURROUND|0.5*sin(2*PI*900*t)|0.5*sin(2*PI*600*t)" 48000 surround.ogg -c:a libvorbis -q:a 1 -channel_layout 7.1
 # Opus in Ogg, offered as .ogg as well: decoded by jq-media's `opus`.
 make "$LR" 48000 opus.ogg -c:a libopus -b:a 96k
 make "$LR" 48000 opus.opus -c:a libopus -b:a 64k

@@ -16,8 +16,9 @@ use rubato::{
     WindowFunction,
 };
 use symphonia::core::codecs::audio::AudioDecoder;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::errors::{Error as SymError, SeekErrorKind};
-use symphonia::core::formats::well_known::FORMAT_ID_ISOMP4;
+use symphonia::core::formats::well_known::{FORMAT_ID_ISOMP4, FORMAT_ID_OGG};
 use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::units::{Time, TimeBase};
 
@@ -71,6 +72,10 @@ pub struct StreamDecoder {
     source_rate: u32,
     target_rate: u32,
     duration: Option<f64>,
+    /// Source frames before the sound that the container counts as sound (Opus' pre-skip).
+    lead_in: usize,
+    /// What is left of them to drop when read from the start.
+    skip_input: usize,
     resampler: Option<Async<f32>>,
     /// A decoded packet with all its channels, reused between packets.
     packet: Vec<f32>,
@@ -112,7 +117,12 @@ impl StreamDecoder {
         let source_rate = decoder.codec_params().sample_rate.unwrap_or(stated_rate);
         // An MP4 file in fragments, as streams are recorded in, says 0.
         let unstated = |secs: &f64| *secs == 0.0 && format.format_info().format == FORMAT_ID_ISOMP4;
-        let duration = stated_secs(track).filter(|secs| !unstated(secs));
+        // The Ogg reader counts Opus' pre-skip, what the encoder put before the sound, as sound.
+        let is_opus = params.codec == CODEC_ID_OPUS && format.format_info().format == FORMAT_ID_OGG;
+        let lead_in = track.delay.filter(|_| is_opus).unwrap_or(0) as usize;
+        let duration = stated_secs(track)
+            .filter(|secs| !unstated(secs))
+            .map(|secs| (secs - lead_in as f64 / source_rate as f64).max(0.0));
         let (track_id, time_base) = (track.id, track.time_base);
         let target_rate = target_rate.unwrap_or(source_rate);
         let mut d = Self {
@@ -124,6 +134,8 @@ impl StreamDecoder {
             source_rate,
             target_rate,
             duration,
+            lead_in,
+            skip_input: lead_in,
             resampler: None,
             packet: Vec::new(),
             input: Vec::new(),
@@ -195,7 +207,8 @@ impl StreamDecoder {
     pub fn seek(&mut self, frame: usize) -> Result<(), MediaError> {
         let (source_frame, lead) = self.seek_point(frame);
         let from = source_frame.saturating_sub(SEEK_PREROLL);
-        let time = Time::try_from_secs_f64(from as f64 / self.source_rate as f64).unwrap_or(Time::ZERO);
+        let in_container = (from + if from > 0 { self.lead_in } else { 0 }) as f64;
+        let time = Time::try_from_secs_f64(in_container / self.source_rate as f64).unwrap_or(Time::ZERO);
         self.decode_from = None;
         let mut sought = self.seek_container(time);
         if matches!(sought, Err(SymError::SeekError(SeekErrorKind::OutOfRange)))
@@ -210,6 +223,7 @@ impl StreamDecoder {
         sought.map_err(|source| MediaError::Decode { path: self.path.clone(), source })?;
         self.decoder.reset();
         self.seek_to = Some(source_frame);
+        self.skip_input = 0;
         self.input.clear();
         self.output.clear();
         self.out_pos = 0;
@@ -251,12 +265,12 @@ impl StreamDecoder {
         (periods * source_period, frame - periods * output_period)
     }
 
-    /// A timestamp of the track in source frames.
+    /// A timestamp of the track in source frames from where the sound begins.
     fn ts_frames(&self, ts: i64) -> i64 {
         let tick_secs = self
             .time_base
             .map_or(1.0 / self.source_rate as f64, |tb| tb.numer.get() as f64 / tb.denom.get() as f64);
-        (ts as f64 * tick_secs * self.source_rate as f64).round() as i64
+        (ts as f64 * tick_secs * self.source_rate as f64).round() as i64 - self.lead_in as i64
     }
 
     /// Decodes the next packet (or flushes at the end).
@@ -324,7 +338,11 @@ impl StreamDecoder {
                 }
                 skip
             }
-            None => 0,
+            None => {
+                let skip = self.skip_input.min(frames);
+                self.skip_input -= skip;
+                skip
+            }
         };
         self.fed += frames - skip;
         let source = &self.packet[skip * channels..frames * channels];

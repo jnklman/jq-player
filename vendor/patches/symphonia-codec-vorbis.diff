@@ -1,0 +1,47 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index a47a8cc..fefc251 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -249,7 +249,8 @@ impl VorbisDecoder {
+ 
+         // Section 4.3.5 - Inverse Coupling
+ 
+-        for coupling in mapping.couplings.iter() {
++        // jq-player patch: from the last step to the first (upstream #604).
++        for coupling in mapping.couplings.iter().rev() {
+             debug_assert!(coupling.magnitude_ch != coupling.angle_ch);
+ 
+             // Get mutable reference to each channel in the pair.
+diff --git a/src/residue.rs b/src/residue.rs
+index e3bc9f3..487fcee 100644
+--- a/src/residue.rs
++++ b/src/residue.rs
+@@ -186,7 +186,7 @@ impl Residue {
+                     let ch1 = iter.next().expect("residue_channels.count() == 2");
+ 
+                     // Get references to the channels.
+-                    let (a, b) = channels.split_at_mut(ch0).1.split_at_mut(ch1);
++                    let (a, b) = channels.split_at_mut(ch0).1.split_at_mut(ch1 - ch0); // jq-player patch (upstream #685)
+ 
+                     (&mut a[0], &mut b[0])
+                 };
+@@ -274,7 +274,7 @@ impl Residue {
+                         code,
+                         parts_per_classword,
+                         self.setup.residue_classifications as u32,
+-                        &mut self.part_classes[part_first..],
++                        &mut self.part_classes[part_first..parts_to_read], // jq-player patch (as below)
+                     );
+                 }
+ 
+@@ -377,7 +377,9 @@ impl Residue {
+                             code,
+                             parts_per_classword,
+                             self.setup.residue_classifications as u32,
+-                            &mut self.part_classes[part_first + i * parts_to_read..],
++                            // jq-player patch: no further than this channel's (upstream #592).
++                            &mut self.part_classes
++                                [part_first + i * parts_to_read..(i + 1) * parts_to_read],
+                         );
+                     }
+                 }

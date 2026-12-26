@@ -43,3 +43,5 @@ cpal = { path = "vendor/cpal" }
 gpui = { path = "vendor/gpui" }
 gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+# Surround files (until a release has the fixes).
+symphonia-codec-vorbis = { path = "vendor/symphonia-codec-vorbis" }

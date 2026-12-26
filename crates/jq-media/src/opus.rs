@@ -1,9 +1,9 @@
 //! Opus, decoded by libopus (through `opusic-sys`): symphonia reads Opus
 //! from Ogg (and other containers) but has no decoder for it.
 //!
-//! The container takes care of the pre-skip: symphonia's Ogg reader marks
-//! those frames for trimming in the packets, as for any codec with an
-//! encoder delay. What the identification header (`OpusHead`) adds is read
+//! The pre-skip, what the encoder put before the sound, is taken off by
+//! `StreamDecoder`: symphonia's Ogg reader tells how long it is, but neither
+//! marks it for trimming nor leaves it out of its times. What the identification header (`OpusHead`) adds is read
 //! here: the output gain, applied by libopus, and for surround the streams
 //! and the channel mapping, reordered so that the decoded channels come out
 //! in symphonia's order (front left and right first).
