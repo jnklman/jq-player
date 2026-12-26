@@ -95,6 +95,11 @@ fn replace(path: &Path, data: &[u8], sync: bool) -> std::io::Result<()> {
             f.sync_all()?;
         }
         drop(f);
+        // As the file it takes the place of; where that cannot be, the content counts.
+        #[cfg(unix)]
+        if let Ok(before) = fs::metadata(path) {
+            let _ = fs::set_permissions(&tmp, before.permissions());
+        }
         fs::rename(&tmp, path)
     })();
     if result.is_err() {
@@ -131,6 +136,19 @@ mod tests {
         fs::create_dir(&target).unwrap();
         assert!(write_atomic(&target, b"x").is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = tempdir("mode").join("a.json");
+        write_atomic(&path, b"one").unwrap();
+        for mode in [0o664, 0o600] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            write_atomic(&path, b"two").unwrap();
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, mode);
+        }
     }
 
     #[cfg(unix)]
