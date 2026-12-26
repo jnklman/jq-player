@@ -270,6 +270,8 @@ different in the app, not how the code changed). The Release workflow turns
   start. Before, the cue only stopped, with the notice that it was already running.
 - Deleting the only running cue of a group, or moving it out of the group, no longer starts the cue that follows the
   group.
+- Moving, adding or removing items of a playlist while it plays no longer gives the item that plays the gain, pan and
+  speed of another one.
 
 ## 0.10.0 – 2026-12-22
 

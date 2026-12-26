@@ -952,3 +952,34 @@ fn a_playlist_cut_short_while_its_new_last_item_plays_goes_on_to_the_next_cue() 
         }
     }
 }
+
+/// Moved, with an item put in front of it, or taken out: what plays keeps its own gain, pan and rate.
+#[test]
+fn an_item_that_plays_keeps_its_settings_when_the_list_is_rearranged() {
+    type Edit = fn(&mut PlaylistCue);
+    let edits: [(Edit, Option<usize>); 3] = [
+        (|p| p.items.swap(0, 1), Some(1)),
+        (|p| p.items.insert(0, p.items[1].clone()), Some(1)),
+        (|p| drop(p.items.remove(0)), None),
+    ];
+    for (edit, place) in edits {
+        let other = ItemOverrides { gain_db: -20.0, pan: Some(1.0), ..ItemOverrides::default() };
+        let list = with_overrides(playlist("1", &["len3000.wav", "len400.wav"], 0.0, false), 1, other);
+        let id = list.id;
+        let mut rig = Rig::new(vec![list]);
+        rig.act(Action::Go);
+        rig.run(100);
+        let mut show = rig.runner.show().clone();
+        let CueKind::Playlist(p) = &mut show.cues[0].kind else { panic!("not a playlist cue") };
+        edit(p);
+        rig.runner.set_show(show);
+        rig.run(100);
+        assert!(level_db(&rig).abs() < 0.01, "{place:?}: {}", level_db(&rig));
+        assert_eq!(active_state(&rig, "1").unwrap().pan, 0.0);
+        assert_eq!(rig.runner.playing_item(id), place);
+        // Its playlist's own volume it follows on.
+        edit_playlist(&mut rig, "1", |p| p.volume_db = -6.0);
+        rig.run(100);
+        assert!((level_db(&rig) + 6.0).abs() < 0.01, "{place:?}: {}", level_db(&rig));
+    }
+}

@@ -440,6 +440,8 @@ pub(super) struct Item {
     pub(super) file: usize,
     /// Files in the list.
     pub(super) count: usize,
+    /// It was taken out of the list while it plays.
+    pub(super) removed: bool,
 }
 
 impl Item {

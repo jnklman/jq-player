@@ -586,8 +586,13 @@ impl Runner {
                     Some(GapState {
                         cue: t.cue,
                         remaining: t.left(now),
-                        next: Item { step, file: step_file(self.orders.get(&t.cue), step, count)?, count }
-                            .state(),
+                        next: Item {
+                            step,
+                            file: step_file(self.orders.get(&t.cue), step, count)?,
+                            count,
+                            removed: false,
+                        }
+                        .state(),
                         paused: t.paused.is_some(),
                     })
                 }

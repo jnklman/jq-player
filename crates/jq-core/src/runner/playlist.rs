@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use jq_engine::Held;
-use jq_show::{CueId, CueKind, RATE_MAX, RATE_MIN};
+use jq_show::{CueId, CueKind, PlaylistItem, RATE_MAX, RATE_MIN, Show};
 
 use super::active::{Carry, Item, Timer, TimerKind, at_end, near_end};
 use super::{Runner, secs};
@@ -13,7 +13,29 @@ use crate::order::{Order, step_file};
 impl Runner {
     /// The item (its index in the playlist) that playlist `cue` plays now, unless it is on its way out.
     pub fn playing_item(&self, cue: CueId) -> Option<usize> {
-        self.active.iter().find(|a| a.cue == cue && !a.stopping).and_then(|a| a.item).map(|item| item.file)
+        let playing = self.active.iter().find(|a| a.cue == cue && !a.stopping)?;
+        playing.item.filter(|item| !item.removed).map(|item| item.file)
+    }
+
+    /// Before `show` takes the place of the show: finds the items that play in their lists again, if an edit has moved
+    /// them there or taken them out.
+    pub(super) fn follow_items(&mut self, show: &Show) {
+        for a in self.active.iter_mut().chain(&mut self.tails) {
+            let Some(item) = a.item.as_mut().filter(|item| !item.removed) else { continue };
+            let (Some(was), Some(now)) = (items_of(&self.show, a.cue), items_of(show, a.cue)) else {
+                continue;
+            };
+            let Some(old) = was.get(item.file).filter(|_| was != now) else { continue };
+            // Edited where it is.
+            if now.get(item.file).is_some_and(|new| new.file == old.file) {
+                continue;
+            }
+            match now.iter().position(|new| new == old) {
+                Some(file) => item.file = file,
+                // (With as many as before it was given another file.)
+                None => item.removed = now.len() < was.len(),
+            }
+        }
     }
 
     /// After a playlist item: step `step` (after the gap), the next pass's
@@ -158,7 +180,7 @@ impl Runner {
             match self.start_sound(id, &item, &name, carry.level, speed, kept, go, lead, None, paused) {
                 Ok(()) => {
                     if let Some(a) = self.active.last_mut() {
-                        (a.item, a.continues) = (Some(Item { step, file, count }), !last);
+                        (a.item, a.continues) = (Some(Item { step, file, count, removed: false }), !last);
                         // Live edits compare against the item's own pan.
                         (a.level, a.pan_set, a.pan) = (carry.level, pan_set, own_pan);
                         (a.pan_offset, a.rate_offset) =
@@ -176,6 +198,14 @@ impl Runner {
             }
         }
         false
+    }
+}
+
+/// The items of cue `id`, if it is a playlist.
+fn items_of(show: &Show, id: CueId) -> Option<&[PlaylistItem]> {
+    match show.cue(id).map(|cue| &cue.kind) {
+        Some(CueKind::Playlist(p)) => Some(&p.items),
+        _ => None,
     }
 }
 

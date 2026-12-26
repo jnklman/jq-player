@@ -337,6 +337,7 @@ impl Runner {
         let current = self.playhead_cue();
         let ducked = self.ducking_cues();
         self.faders.follow_edit(&self.show, &show);
+        self.follow_items(&show);
         let going: Vec<CueId> = (self.group_follows.iter().map(|f| f.group))
             .filter(|group| self.is_running_inside(*group))
             .collect();
@@ -435,7 +436,10 @@ impl Runner {
         for a in self.active.iter_mut().chain(&mut self.tails) {
             // Rate, pitch and transposition of sound and playlist cues; a
             // value changed on the cue replaces what a rate cue set.
+            // (An item taken out of its list keeps what it had.)
+            let removed = a.item.is_some_and(|item| item.removed);
             let own = match self.show.cue(a.cue).map(|c| &c.kind) {
+                Some(CueKind::Playlist(_)) if removed => None,
                 Some(CueKind::Sound(s)) => Some(s.speed),
                 Some(CueKind::Playlist(p)) => {
                     p.items.get(item_file(a)).map(|item| item.overrides.speed_over(p.speed))
@@ -461,6 +465,7 @@ impl Runner {
             let (volume_db, normalize_db, pan) = match self.show.cue(a.cue).map(|c| &c.kind) {
                 Some(CueKind::Sound(s)) => (s.volume_db, s.normalize_db.unwrap_or(0.0) + a.part_db, s.pan),
                 Some(CueKind::Live(l)) => (l.volume_db, a.normalize_db, l.pan),
+                Some(CueKind::Playlist(p)) if removed => (p.volume_db, a.normalize_db, a.pan),
                 Some(CueKind::Playlist(p)) => {
                     let (offset_db, pan) = item_offset_pan(p, item_file(a));
                     (p.volume_db, offset_db + a.part_db, pan)
