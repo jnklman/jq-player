@@ -311,22 +311,55 @@ impl Render for PresetBox {
 mod tests {
     use super::*;
 
-    /// What an effect cue has of its own is named in both languages where it differs from the preset.
+    /// Whatever can differ from a preset has a name in both languages, not that of the file.
     #[test]
-    fn the_fields_of_an_effect_cue_have_names() {
-        let cue = jq_show::EffectCue::new(jq_show::Targets::Previous(jq_show::PreviousKeyword::Previous));
-        let id = jq_show::EffectId::new();
-        let cue = jq_show::EffectCue { left_alone: vec![id], duration: 2.0, ..cue };
-        let fields = serde_json::to_value(cue).unwrap();
-        // (Which presets its effects are from is never one that differs.)
-        let fields = fields.as_object().unwrap().keys().map(String::as_str);
-        let fields: Vec<&str> = fields.filter(|field| *field != "effect_presets").collect();
-        assert!(fields.contains(&"left_alone"), "{fields:?}");
+    fn every_field_of_a_cue_has_a_name() {
+        use ControlKind::*;
+        use jq_show::*;
+        let targets = || Targets::Previous(PreviousKeyword::Previous);
+        let mut kinds: Vec<CueKind> = [Volume, Pan, Rate, Position, ExitLoop, Pause, Reset, Stopwatch]
+            .into_iter()
+            .map(|kind| CueKind::control(kind, targets()))
+            .collect();
+        let from = StartStopCue::new(targets(), StartStopAction::Start);
+        kinds.extend([
+            CueKind::StartStop(StartStopCue { from: Some(1.0), fade_in: Some(1.0), ..from }),
+            CueKind::Sound(SoundCue {
+                end: Some(1.0),
+                normalize_db: Some(1.0),
+                marks: vec![1.0],
+                vamps: vec![Vamp { start: 1.0, end: 2.0 }],
+                parts: vec![Part::file(0.0, 1.0)],
+                ..SoundCue::new("a.wav")
+            }),
+            CueKind::Live(LiveCue { duration: Some(1.0), ..LiveCue::new("mic") }),
+            CueKind::Effect(EffectCue { left_alone: vec![EffectId::new()], ..EffectCue::new(targets()) }),
+            CueKind::Playlist(PlaylistCue::new(vec!["a.wav".into()])),
+            CueKind::Group(GroupCue::default()),
+            CueKind::GoTo(GoToCue::default()),
+            CueKind::Wait(WaitCue { duration: 1.0 }),
+            CueKind::Osc(OscCue::default()),
+            CueKind::Midi(MidiCue::default()),
+            CueKind::Scene(SceneCue::default()),
+        ]);
+        let mut fields = std::collections::BTreeSet::new();
+        for kind in kinds {
+            let mut cue = Cue::new(kind);
+            cue.release_trigger = true;
+            // Against nothing at all, everything differs.
+            let written = serde_json::to_value(&cue).unwrap();
+            fields.extend(written.as_object().unwrap().keys().cloned());
+        }
+        // Of its place in the show, and which presets its effects are from: never what differs.
+        // The curves of two fades count as one.
+        for own in jq_library::INSTANCE_FIELDS.into_iter().chain(["fade_in_curve", "fade_out_curve"]) {
+            fields.remove(own);
+        }
+        assert!(fields.len() > 50, "{fields:?}");
         for lang in [jq_i18n::Lang::En, jq_i18n::Lang::De] {
             crate::i18n::testing::speak(lang);
-            for field in fields.iter().chain(&["effects"]) {
-                assert_ne!(field_name(field), *field, "{lang:?}");
-            }
+            let unnamed: Vec<_> = fields.iter().filter(|field| field_name(field) == **field).collect();
+            assert!(unnamed.is_empty(), "{lang:?}: {unnamed:?}");
         }
     }
 }

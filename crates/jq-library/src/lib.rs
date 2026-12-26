@@ -521,7 +521,7 @@ pub fn map_devices(cue: &mut Cue, map: &impl Fn(&str) -> Option<String>) {
 }
 
 /// Fields that belong to a cue's place in the show, not to its preset.
-const INSTANCE_FIELDS: [&str; 10] = [
+pub const INSTANCE_FIELDS: [&str; 10] = [
     "id",
     "number",
     "link",

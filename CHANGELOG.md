@@ -232,6 +232,9 @@ different in the app, not how the code changed). The Release workflow turns
 - Effects no longer take many times more processing power while a very quiet tail fades away.
 - An audio driver that hangs while the output is opened no longer holds the program up for good: after 10 seconds it goes
   on without sound and says so.
+- The box of a cue made from a preset names every field that differs in words, no longer some as in the show file.
+- An audio driver that hangs while the output is opened no longer holds the program up for good: after 10 seconds it goes
+  on without sound and says so.
 - A cue deleted while it waited to start no longer keeps the show running unseen.
 - OSC to a device by its name goes on when the name cannot be looked up for a while, and messages held up by that for more
   than 5 s are not sent late.
