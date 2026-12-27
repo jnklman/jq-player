@@ -332,11 +332,15 @@ impl Runner {
             let mut started = false;
             for i in (0..self.repairs.awaited.len()).rev() {
                 let name = self.repairs.awaited[i].voice;
+                let old = self.voice_there(name);
                 match theirs.voice(name) {
-                    Some(voice) if self.voice_there(name).is_none() => {
+                    // (What plays elsewhere goes on until it can play where it has to be.)
+                    Some(voice) if old.is_none() || self.is_elsewhere(name, &theirs, age, now) => {
                         // (Dropped while nothing of it played.)
-                        self.take_order(name.0, &theirs);
-                        started |= self.start_there(voice, None, age, now, &numbers);
+                        if old.is_none() {
+                            self.take_order(name.0, &theirs);
+                        }
+                        started |= self.start_there(voice, old, age, now, &numbers);
                     }
                     _ => drop(self.repairs.awaited.remove(i)),
                 }
@@ -346,6 +350,11 @@ impl Runner {
             }
         }
         self.repairs.report = Some((theirs, at));
+    }
+
+    /// The voice plays here as well, but elsewhere in its file.
+    fn is_elsewhere(&self, name: VoiceName, theirs: &Snapshot, age: Duration, now: Instant) -> bool {
+        self.differences(&self.snapshot(now), theirs, age).contains(&Differs::Elsewhere(name))
     }
 
     /// The order the playlist `cue` plays in there.

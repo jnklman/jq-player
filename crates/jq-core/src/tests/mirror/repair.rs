@@ -558,6 +558,38 @@ fn a_streamed_file_starts_once_it_is_read_there() {
     assert!((lead - beside).abs() < 0.05, "{lead} {beside}");
 }
 
+/// The same of one that plays, but elsewhere: it was begun anew for ever, each time as if the place had never been asked for.
+#[test]
+fn a_streamed_file_that_plays_elsewhere_is_moved_once_it_is_read_there() {
+    let chunk = jq_engine::stream::CHUNK_FRAMES;
+    let mut pair = Pair::new(vec![sound("1", "stream.wav")]);
+    let id = pair.id("1");
+    for rig in [&mut pair.lead, &mut pair.beside] {
+        rig.wait_armed(id);
+        let path = jq_show::paths::resolve(Path::new("media"), "stream.wav");
+        rig.runner.set_file_lengths([(path, 2.0 * chunk as f64 / f64::from(RATE))].into());
+    }
+    let second = |rig: &Rig| {
+        for data in rig.loader.streams.lock().unwrap().iter() {
+            data.store(1, vec![0.5; chunk * 2]);
+        }
+    };
+    second(&pair.lead);
+    pair.deaf = true;
+    pair.act(Action::StartAt(id, chunk as u64 + 500));
+    pair.run(100);
+    pair.deaf = false;
+    pair.beside.act(Action::StartCue(id));
+    pair.join();
+    pair.run(100);
+    assert!(elapsed(&pair.beside, "1") < 1.0, "it plays on where it is");
+    assert!(pair.beside.runner.awaits_files());
+    second(&pair.beside);
+    pair.run(50);
+    let (lead, beside) = (elapsed(&pair.lead, "1"), elapsed(&pair.beside, "1"));
+    assert!((lead - beside).abs() < 0.05, "{lead} {beside}");
+}
+
 #[test]
 fn a_file_that_is_not_here_is_told() {
     let mut pair = Pair::deaf(vec![sound("1", "len9000.wav")]);
