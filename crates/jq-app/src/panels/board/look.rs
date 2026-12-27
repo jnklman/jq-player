@@ -105,7 +105,8 @@ impl ButtonLook {
             Some(active) => running_live(active).unwrap_or_else(|| {
                 format!("\u{2212}{}", format::running(active.elapsed, active.remaining).1)
             }),
-            None => status.text,
+            // Of these two, what became of the last press.
+            None => status.info.clone().filter(|_| status.held.is_some()).unwrap_or(status.text),
         };
         // A press does nothing then, unless it still runs.
         let disarmed = cue.disarmed && !live;

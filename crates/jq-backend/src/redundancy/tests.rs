@@ -688,7 +688,7 @@ fn a_show_edited_on_both_is_decided_by_the_user() {
 
 #[test]
 fn messages_go_out_once_and_what_was_missed_can_be_sent() {
-    let (pair, _) = pair("messages");
+    let (pair, cues) = pair("messages");
     let (primary, backup) = (&pair.primary, &pair.backup);
     let desk = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     desk.set_read_timeout(Some(Duration::from_millis(400))).unwrap();
@@ -713,7 +713,11 @@ fn messages_go_out_once_and_what_was_missed_can_be_sent() {
     primary.edit(EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
     primary.act(Action::StartCue(id));
     assert_eq!(came(), 1);
+    backup.until_state("marked as held", |state| state.held == [id]);
     assert!(backup.state().unsent.is_empty(), "the primary was there");
+    assert!(primary.state().held.is_empty());
+    primary.act(Action::StartCue(cues[0]));
+    backup.until_state("until the next step", |state| state.held.is_empty());
 
     // It hangs just as a cue that has begun is about to send.
     let mut late = primary.cues().last().unwrap().clone();

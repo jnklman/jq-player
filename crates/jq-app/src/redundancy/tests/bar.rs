@@ -221,8 +221,18 @@ fn unsent_messages_are_sent_or_dismissed_by_hand(cx: &mut TestAppContext) {
     let mut state = of_role(RedundancyRole::Backup, Phase::Leading);
     state.unsent = unsent(&view);
     let window = Window::new(Some(view), state, true, cx);
+    let top_of = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(window.handle.into(), |_, window, _| window.find(id).bounds().top()).unwrap()
+    };
+    let go = top_of("go", cx);
     window.click("redundancy-unsent", cx);
     window.settle(cx);
+    let (list, below) = cx
+        .update_window(window.handle.into(), |_, window, _| {
+            (window.find("unsent").bounds(), window.find("go").bounds())
+        })
+        .unwrap();
+    assert!(below.top() > go && below.top() >= list.bottom(), "it covers nothing: {list:?} {below:?}");
     assert_eq!(window.calls(cx), [], "nothing by itself");
     window.click(("unsent-send", 2usize), cx);
     window.click(("unsent-dismiss", 1usize), cx);
@@ -238,8 +248,32 @@ fn unsent_messages_are_sent_or_dismissed_by_hand(cx: &mut TestAppContext) {
             Call::DismissUnsent(None)
         ]
     );
+    window.click("redundancy-unsent", cx);
+    window.settle(cx);
+    assert!(!window.found("unsent-send-all", cx) && top_of("go", cx) == go, "folded");
+    window.click("redundancy-unsent", cx);
     window.changed(|state| state.unsent = Arc::default(), cx);
     assert!(!window.found("unsent-send-all", cx) && !window.found("redundancy-unsent", cx));
+}
+
+/// Many of them in a small window: they scroll, and the transport stays in it.
+#[gpui_kit::test]
+fn a_long_list_of_unsent_messages_leaves_the_transport_room(cx: &mut TestAppContext) {
+    let view = show();
+    let mut state = of_role(RedundancyRole::Backup, Phase::Leading);
+    let two = unsent(&view);
+    let many = (0..40).map(|i| jq_backend::redundancy::Unsent { id: i, ..two[i as usize % 2].clone() });
+    state.unsent = Arc::new(many.collect());
+    let window = Window::new(Some(view), state, true, cx);
+    cx.simulate_window_resize(window.handle.into(), gpui_kit::size(gpui_kit::px(960.0), gpui_kit::px(600.0)));
+    window.settle(cx);
+    window.click("redundancy-unsent", cx);
+    window.settle(cx);
+    cx.update_window(window.handle.into(), |_, window, _| {
+        let (list, stop) = (window.find("unsent").bounds(), window.find("stop-all").bounds());
+        assert!(stop.top() >= list.bottom() && stop.bottom() <= gpui_kit::px(600.0), "{list:?} {stop:?}");
+    })
+    .unwrap();
 }
 
 /// GO goes to the backend all the same, which refuses it: so the bar can say who is in control.

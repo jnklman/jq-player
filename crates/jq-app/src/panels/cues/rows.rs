@@ -24,6 +24,7 @@ use super::drag::FilesLook;
 use super::entries::group_caret;
 use super::grid::{CUE_ROW, Col, SCENE_ROW, cell, grid, span};
 use super::look::{Arrow, Background, Badge, CueLook, Nesting, SceneLook};
+use super::status::Held;
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::model::Progress;
@@ -324,7 +325,11 @@ fn status_cell(look: &CueLook) -> Stateful<Div> {
     } else if status.vamp {
         color::VAMP_SOFT
     } else {
-        color::PRIMARY
+        match status.held {
+            Some(Held::Back) => color::MUTED_FOREGROUND,
+            Some(Held::Unsent) => color::FADE_SOFT,
+            None => color::PRIMARY,
+        }
     };
     let text_colour = if status.bad || status.dry {
         color::STOP_SOFT

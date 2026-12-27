@@ -383,6 +383,9 @@ pub struct RedundancyState {
     /// What was held back here and may not have been sent by the other computer: on a backup that hears nothing of the
     /// primary what it is so far, after a takeover what can be sent ([`super::Call::SendUnsent`]).
     pub unsent: Arc<Vec<Unsent>>,
+    /// While this computer does not lead: the cues whose messages were held back here since the last GO or other start by
+    /// hand, each once.
+    pub held: Vec<CueId>,
     pub last_go: Option<LastGo>,
     pub last_command: Option<LastCommand>,
     /// The primary's show has changes that are not in its file.

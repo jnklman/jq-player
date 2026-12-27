@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
-use jq_core::{Compared, Missed, RunnerSnapshot, Told};
+use jq_core::{Commanded, Compared, Missed, RunnerSnapshot, Told};
 use jq_link::Stamp;
 use serde::{Deserialize, Serialize};
 
@@ -187,6 +187,9 @@ impl Redundancy {
         // It is in what this computer has begun with.
         if told.number <= session.runner.told_number() {
             return;
+        }
+        if matches!(told.commanded(), Some(Commanded::Go(_) | Commanded::Start(_))) {
+            self.step = Some(now);
         }
         match session.obey(told, now) {
             Ok(()) => {}

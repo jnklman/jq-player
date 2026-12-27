@@ -33,6 +33,34 @@ pub struct Status {
     pub silent: bool,
     /// On its way out: `info` says so.
     pub fading_out: bool,
+    /// Its message did not go out from this computer: `info` says so.
+    pub held: Option<Held>,
+}
+
+/// What became of a MIDI or OSC cue's message on a computer that is not in control, or was not when the cue ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// Held back here, as the other computer sends it.
+    Back,
+    /// The other one may not have sent it either; it waits to be sent or dismissed.
+    Unsent,
+}
+
+impl Held {
+    fn of(cue: CueId, state: &RunState) -> Option<Self> {
+        let state = &state.redundancy;
+        if state.unsent.iter().any(|unsent| unsent.cue == cue) {
+            return Some(Self::Unsent);
+        }
+        state.held.contains(&cue).then_some(Self::Back)
+    }
+
+    fn text(self) -> String {
+        match self {
+            Self::Back => t!("status.held"),
+            Self::Unsent => t!("status.not_sent"),
+        }
+    }
 }
 
 impl Status {
@@ -92,12 +120,18 @@ pub fn row_running(cue: &Cue, state: &RunState) -> bool {
 }
 
 /// The status column of a cue: while it runs its times, else what it is set to. `live`: it runs; a resting cue's status
-/// only reads from the runtime state whether a chain is to start it.
+/// only reads from the runtime state whether a chain is to start it, and whether its message was held back.
 pub fn cue_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> Status {
     live.then(|| running_status(show, state, cue)).flatten().unwrap_or_else(|| {
         match state.following(cue.id) {
             Some(follow) if !live => queued_status(resting_status(show, state, cue, live), follow),
-            _ => resting_status(show, state, cue, live),
+            _ => {
+                let resting = resting_status(show, state, cue, live);
+                match Held::of(cue.id, state) {
+                    Some(held) => Status { info: Some(held.text()), held: Some(held), ..resting },
+                    None => resting,
+                }
+            }
         }
     })
 }
@@ -404,6 +438,7 @@ pub fn repeat_badge(cue: &Cue, state: &RunState) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     use jq_show::{Follow, FollowWhen, SoundCue, WaitCue};
 
@@ -439,6 +474,27 @@ mod tests {
         assert!(status(1).bad && status(1).text == t!("status.file_missing"));
         assert_eq!(status(2).info, Some(t!("status.placeholder")));
         assert_eq!(status(3).text.replace(',', "."), "2.0 s");
+    }
+
+    /// On the backup, for as long as the backend says.
+    #[test]
+    fn a_cue_says_that_its_message_was_held_back() {
+        use crate::redundancy::fixtures;
+        let view = fixtures::show();
+        let (desk, strobe) = (view.show.cues[1].clone(), view.show.cues[3].clone());
+        let mut redundancy = fixtures::following(&view);
+        redundancy.held = vec![strobe.id];
+        let mut state = RunState { redundancy: Arc::new(redundancy.clone()), ..RunState::default() };
+        let unsent = fixtures::unsent(&view);
+        let show = ShowModel::new(view);
+        let held = cue_status(&show, &state, &strobe, false);
+        assert_eq!((held.info, held.held), (Some(t!("status.held")), Some(Held::Back)));
+        assert!(held.text.contains("PC 4"), "what it sends is still there");
+        assert_eq!(cue_status(&show, &state, &desk, false).held, None);
+        redundancy.unsent = unsent;
+        state.redundancy = Arc::new(redundancy);
+        let missed = cue_status(&show, &state, &strobe, false);
+        assert_eq!((missed.info, missed.held), (Some(t!("status.not_sent")), Some(Held::Unsent)));
     }
 
     #[test]

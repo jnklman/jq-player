@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, Context, Div, Entity, FontWeight, Role, SharedString, Subscription, TestSupportExt, Window,
-    canvas, div, px, rgb,
+    Context, Div, Entity, FontWeight, Role, SharedString, Subscription, TestSupportExt, Window, canvas, div,
+    px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::redundancy::{Call, Hears, LinkState, NotReady, Phase, RedundancyState};
@@ -27,7 +27,7 @@ use crate::dialogs::settings::SettingsTab;
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
-use crate::widgets::{Button, DialogHost, PopoverExt, Side, Tip, TipExt, filled, icon_button, pill};
+use crate::widgets::{Button, DialogHost, Side, Tip, TipExt, filled, icon, icon_button, pill};
 
 /// How long the bar lights up when something was refused.
 const FLASH: Duration = Duration::from_millis(350);
@@ -217,6 +217,8 @@ pub struct RedundancyBar {
     main: bool,
     refused: u32,
     lit: Option<Instant>,
+    /// The messages that were not sent, while they are unfolded.
+    unsent: Option<Entity<UnsentList>>,
     _observe: Subscription,
 }
 
@@ -234,9 +236,14 @@ impl RedundancyBar {
                 this.light_up(cx);
             }
             this.refused = refused;
+            // Nothing left of them: later ones are folded again.
+            let state = &store.read(cx).state.redundancy;
+            if state.unsent.is_empty() || !state.phase.leads() {
+                this.unsent = None;
+            }
             cx.notify();
         });
-        Self { store, dialogs, main, refused, lit: None, _observe: observe }
+        Self { store, dialogs, main, refused, lit: None, unsent: None, _observe: observe }
     }
 
     fn light_up(&mut self, cx: &mut Context<Self>) {
@@ -367,7 +374,7 @@ impl Render for RedundancyBar {
         });
         let unsent = (bar.unsent > 0).then(|| {
             let label = t!("redundancy.unsent.count", count = bar.unsent);
-            let store = self.store.clone();
+            let caret = if self.unsent.is_some() { Icon::CaretUp } else { Icon::CaretDown };
             pill("redundancy-unsent", color::FADE_SOFT)
                 .rounded(radius::LG)
                 .tab_stop(false)
@@ -375,11 +382,14 @@ impl Render for RedundancyBar {
                 .px(space(3.0))
                 .text(text::SM)
                 .accessibility_label(label.clone())
-                .child(label)
-                .popover(Anchor::TopRight, move |_, cx| {
-                    let store = store.clone();
-                    cx.new(|cx| UnsentList::new(store, cx))
-                })
+                .toggled(self.unsent.is_some())
+                .child(div().flex().items_center().gap(space(2.0)).child(label).child(icon(caret, px(12.0))))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let store = this.store.clone();
+                    let folded = this.unsent.take().is_none();
+                    this.unsent = folded.then(|| cx.new(|cx| UnsentList::new(store, cx)));
+                    cx.notify();
+                }))
         });
         let join = bar.join.map(|possible| {
             let label = t!("redundancy.join");
@@ -445,6 +455,13 @@ impl Render for RedundancyBar {
             .child(words)
             .children(buttons)
             .test_support();
-        bar.into_any_element()
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .w_full()
+            .child(bar)
+            .children(self.unsent.clone())
+            .into_any_element()
     }
 }

@@ -17,7 +17,7 @@ use jq_core::{HeldMessage, Notice, PeakCache, RedundancyRole, RedundancySettings
 use jq_i18n::Detail;
 use jq_link::{Config, Event, Hello, Link, Opener, Peer, Search};
 pub use jq_link::{Found, Lost, PairingError, Refusal, Tcp};
-use jq_show::{MediaPlace, Show, ShowFile, files};
+use jq_show::{CueId, MediaPlace, Show, ShowFile, files};
 
 use crate::backend::{Reply, Request};
 use crate::random::random_hex;
@@ -209,6 +209,8 @@ pub(crate) struct Redundancy {
     following: Following,
     last_go: Option<LastGo>,
     last_command: Option<LastCommand>,
+    /// When the last cue was started by hand, on the primary, or this computer has stood down.
+    step: Option<Instant>,
     unsaved_there: bool,
     readiness: Option<Vec<NotReady>>,
 
@@ -285,6 +287,7 @@ impl Redundancy {
             following: Following::default(),
             last_go: None,
             last_command: None,
+            step: None,
             unsaved_there: false,
             readiness: None,
             unsent: Vec::new(),
@@ -981,6 +984,7 @@ impl Redundancy {
         (self.watching.followed, self.watching.accepts) = (false, true);
         self.unsent.clear();
         self.show_unsent();
+        self.step = Some(now);
         if let Some(session) = stage.session.as_mut() {
             session.runner.hold_messages(true);
             session.runner.take_held_messages();
@@ -1169,7 +1173,7 @@ impl Redundancy {
         if role != before.role {
             self.course = Course::new(role, self.course.term, self.course.seen_term);
             (self.shared, self.their_settings) = (None, None);
-            (self.last_go, self.last_command, self.taken) = (None, None, None);
+            (self.last_go, self.last_command, self.taken, self.step) = (None, None, None, None);
             self.send(Message::Leaves);
             self.take_able(None);
             self.forget_watching();
@@ -1222,6 +1226,21 @@ impl Redundancy {
             self.unsent = self.kept(missed.into_iter().cloned(), now);
             self.show_unsent();
         }
+    }
+
+    /// The cues whose messages were held back since the last step of the show.
+    fn held(&self, session: Option<&Session>) -> Vec<CueId> {
+        if self.course.phase.leads() {
+            return Vec::new();
+        }
+        let held = session.into_iter().flat_map(|session| session.runner.held_messages());
+        let mut cues: Vec<CueId> = Vec::new();
+        for held in held.filter(|held| self.step.is_none_or(|step| held.at >= step)) {
+            if !cues.contains(&held.cue) {
+                cues.push(held.cue);
+            }
+        }
+        cues
     }
 
     /// Sends one of what was not sent, or all; what cannot be stays, with why.
@@ -1353,6 +1372,7 @@ impl Redundancy {
             limits: self.limits(session),
             media,
             unsent: self.unsent_shown.clone(),
+            held: self.held(session),
             last_go: self.last_go,
             last_command: self.last_command,
             unsaved_there: self.unsaved_there,
