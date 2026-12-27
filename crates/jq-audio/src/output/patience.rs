@@ -281,7 +281,7 @@ mod tests {
         assert!(waits.is_waiting(), "for something else");
         drop(other);
         assert!(!waits.is_waiting());
-        ask(&slow, LONG, move |_| Ok(assert!(waits.is_waiting()))).unwrap();
+        assert!(ask(&slow, LONG, move |_| Ok(waits.is_waiting())).unwrap());
     }
 
     #[test]
