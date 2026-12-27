@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use cpal::traits::DeviceTrait;
 use cpal::{Device, FromSample, SizedSample, StreamConfig};
@@ -50,6 +51,14 @@ fn device_sample<T: SizedSample + FromSample<f32>>(s: f32) -> T {
     T::from_sample(if T::FORMAT.is_float() { s } else { s.min(INT_MAX) })
 }
 
+/// How long after a callback of `frames` its last frame is heard, in microseconds: the first is by `delay`; 0 if the
+/// device does not say.
+fn latency_micros(delay: Option<Duration>, frames: u32, rate: u32) -> u32 {
+    let Some(delay) = delay.filter(|delay| !delay.is_zero()) else { return 0 };
+    let buffer = u64::from(frames) * 1_000_000 / u64::from(rate.max(1));
+    u32::try_from(delay.as_micros() as u64 + buffer).unwrap_or(0)
+}
+
 pub(super) fn build_stream<T>(
     device: &Device,
     config: &StreamConfig,
@@ -62,6 +71,7 @@ where
     T: SizedSample + FromSample<f32>,
 {
     let channels = config.channels as usize;
+    let rate = config.sample_rate;
     // The mixer's channels; more than the stream's only for a mono device,
     // which gets the mean of the first pair.
     let engine_channels = channels.max(MIN_ENGINE_CHANNELS as usize);
@@ -74,12 +84,16 @@ where
     let mut noise = Noise::default();
     let stream = device.build_output_stream(
         *config,
-        move |data: &mut [T], _| {
+        move |data: &mut [T], info| {
             if std::mem::take(&mut join_pro_audio) {
                 realtime::join_pro_audio();
             }
             beat.beats.fetch_add(1, Ordering::Relaxed);
-            frames.callback_frames.store((data.len() / channels) as u32, Ordering::Relaxed);
+            let count = (data.len() / channels) as u32;
+            frames.callback_frames.store(count, Ordering::Relaxed);
+            let told = info.timestamp();
+            let delay = told.playback.checked_duration_since(told.callback);
+            frames.latency.store(latency_micros(delay, count, rate), Ordering::Relaxed);
             let keep_alive = f32::from_bits(frames.keep_alive.load(Ordering::Relaxed));
             let mut out_sample = |s: f32| {
                 let s = if keep_alive > 0.0 { (s + noise.sample() * keep_alive).clamp(-1.0, 1.0) } else { s };
@@ -150,6 +164,15 @@ mod tests {
         stream_error(&cpal::ErrorKind::BackendError.into(), &pulse, &shared);
         assert_eq!(pulse.failure.load(Ordering::Relaxed), 0);
         assert_eq!(shared.errors.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_latency_is_that_of_the_last_frame_or_not_known() {
+        let delay = |ms| Some(Duration::from_millis(ms));
+        assert_eq!(latency_micros(delay(10), 480, 48_000), 20_000);
+        for unknown in [None, delay(0), delay(1 << 40)] {
+            assert_eq!(latency_micros(unknown, 480, 48_000), 0);
+        }
     }
 
     #[test]

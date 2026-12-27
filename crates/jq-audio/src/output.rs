@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{BufferSize, Device, Host, I24, SampleFormat, StreamConfig, SupportedBufferSize};
@@ -145,6 +145,8 @@ struct Shared {
     reopened: Mutex<Option<OutputInfo>>,
     /// Frames of the last callback; 0 before the first.
     callback_frames: AtomicU32,
+    /// How long after its callback the last frame of it is heard, in microseconds, by what the device says; 0 = not known.
+    latency: AtomicU32,
     /// Peak of the keep-alive noise, linear, as `f32` bits; 0 = off (see
     /// [`AudioOutput::set_keep_alive`]).
     keep_alive: AtomicU32,
@@ -259,6 +261,12 @@ impl AudioOutput {
     /// callback (and for the null output).
     pub fn callback_frames(&self) -> Option<u32> {
         Some(self.shared.callback_frames.load(Ordering::Relaxed)).filter(|&f| f > 0)
+    }
+
+    /// How long after a callback its last frame is heard; `None` if the device does not say, or there is none.
+    pub fn latency(&self) -> Option<Duration> {
+        let micros = self.shared.latency.load(Ordering::Relaxed);
+        (micros > 0).then(|| Duration::from_micros(micros.into()))
     }
 
     /// Mixes inaudible noise with a peak of `level_db` dBFS into the stream
@@ -452,6 +460,9 @@ fn supervise(
 }
 
 fn set_lost(shared: &Shared, reason: Option<Detail>) {
+    if reason.is_some() {
+        shared.latency.store(0, Ordering::Relaxed);
+    }
     if let Ok(mut lost) = shared.lost.lock() {
         *lost = reason;
     }
