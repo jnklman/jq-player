@@ -511,6 +511,13 @@
   a message that may be lost: `Redundancy::take_turns` has the two meet again whatever each believes. `redundancy/tests.rs` runs two show threads over the simulated network,
   with the output device `@silent`, which never exists: new behaviour of the two belongs there; what they cannot have (sound, a pilot tone, a slow machine) is
   pretended (`pulse::Pretended`), and `tests/anything.rs` does anything in any order (run the ignored long one after larger changes).
+  **Pilot tones**: the output's callback plays `ToneOut` (`output/pilot.rs` in jq-audio) in place of whatever is on its channel, only as
+  long as the show thread gives signs (`AudioOutput::give_sign`, after the other computer's news were read, so one that was taken over
+  from while it hung stays silent). The other one's comes in through `Captures::listen` to an `Ear` (`pilot.rs`; `pilot/detector.rs`
+  is tested with synthetic signals: run the ignored tests, which count false ones, after changes). When it is sent and what a
+  missing one means is `redundancy/tone.rs`: it is gone only if the other computer said that it sends (`Beat::sends`), so whatever
+  silences it on purpose is a `Silence`. In tests `sinks::plug_in` makes an output whose callback plays into the test, and
+  `FakeInputs::feed` is what comes in.
 
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`). What the program has sent itself is not
