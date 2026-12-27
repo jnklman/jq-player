@@ -129,6 +129,9 @@ different in the app, not how the code changed). The Release workflow turns
   side-chain level against the threshold while the cue runs, and changes are heard at once. In the command line:
   `others-mode level`, `others-threshold -35` and so on. Where a level-controlled and a static ducker would duck each
   other, the static one gives way.
+- Cues with sound can ignore exclusive and ducking of other cues (inspector, "Other cues"; in the command line
+  `ignore-others on`): an atmosphere plays on at its level whatever starts. On a group it counts for all in it. Stops,
+  volume cues and FADE ALL still reach them.
 - The fade-in and the fade-out of a cue each have a curve of their own.
 - FADE ALL, panic, and the fade or ducking of the other cues when a cue starts have curves you can choose.
 - Curves can be stored as presets in your cue libraries and shared with them. A cue keeps its curve when the preset

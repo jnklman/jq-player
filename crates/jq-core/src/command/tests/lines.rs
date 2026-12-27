@@ -151,6 +151,7 @@ const VALUES: &[&str] = &[
     "others-release 2",
     "others-hysteresis 6",
     "others-low-cut off",
+    "ignore-others on",
     "type pan",
     "targets cue 5 + 6",
     "action fade-to",

@@ -214,3 +214,66 @@ fn a_cue_fading_out_for_an_exclusive_one_can_be_started_again() {
     assert_eq!(rig.active(), ["2", "1"]);
     assert!((elapsed(&rig, "1") - 1.0).abs() < 0.05, "from the top: {}", elapsed(&rig, "1"));
 }
+
+fn ignoring(mut cue: Cue) -> Cue {
+    cue.ignore_others = true;
+    cue
+}
+
+/// By the show's exclusive mode or by a cue's own effect; for a group it counts for what is in it, and a stop still
+/// reaches it.
+#[test]
+fn a_cue_that_ignores_the_others_plays_on_past_an_exclusive_one() {
+    for by_show in [false, true] {
+        let group =
+            group_of("2", GroupMode::All, vec![sound("2.1", "len5000.wav"), sound("2.2", "len5000.wav")]);
+        let mut last = sound("4", "len5000.wav");
+        if !by_show {
+            last = with_others(last, effect(OthersAction::FadeOut, 0.1));
+        }
+        let first = ignoring(sound("1", "len5000.wav"));
+        let mut rig = Rig::new(vec![first, ignoring(group), sound("3", "len5000.wav"), last]);
+        for number in ["1", "2", "3"] {
+            let id = id_of(&rig, number);
+            rig.act(Action::StartCue(id));
+            rig.run(50);
+        }
+        let mut show = rig.runner.show().clone();
+        show.exclusive = Exclusive { on: by_show, fade: 0.1, ..Default::default() };
+        rig.runner.set_show(show);
+        let id = id_of(&rig, "4");
+        rig.act(Action::StartCue(id));
+        rig.run(300);
+        assert_eq!(sorted(rig.active()), ["1", "2.1", "2.2", "4"], "by the show: {by_show}");
+        let id = id_of(&rig, "1");
+        rig.act(Action::StopCue(id));
+        rig.run(100);
+        assert_eq!(sorted(rig.active()), ["2.1", "2.2", "4"]);
+    }
+}
+
+/// Ducked neither from its start nor by one that starts later, while the rest is; switched while they run, it follows.
+#[test]
+fn a_cue_that_ignores_the_others_is_not_ducked() {
+    let duck = OthersEffect { duck_db: -12.0, ..effect(OthersAction::Duck, 0.05) };
+    // The first ducks too: as nothing lowers it, it does not give way to the second.
+    let mut rig = Rig::new(vec![
+        ignoring(with_others(sound("1", "len5000.wav"), OthersEffect { duck_db: -6.0, ..duck.clone() })),
+        with_others(sound("2", "len5000.wav"), duck),
+        sound("3", "len5000.wav"),
+        ignoring(sound("4", "len5000.wav")),
+    ]);
+    for _ in 0..4 {
+        rig.act(Action::Go);
+        rig.run(100);
+    }
+    let levels = |rig: &Rig| ["1", "2", "3", "4"].map(|number| level_of(rig, number).round() as i32);
+    assert_eq!(levels(&rig), [0, -6, -12, 0]);
+    for (ignores, level) in [(false, -12), (true, 0)] {
+        let mut cue = rig.runner.show().cue(id_of(&rig, "4")).unwrap().clone();
+        cue.ignore_others = ignores;
+        assert!(rig.runner.live_edit(cue));
+        rig.run(200);
+        assert_eq!(levels(&rig), [0, -6, -12, level]);
+    }
+}

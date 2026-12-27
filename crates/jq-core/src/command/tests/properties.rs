@@ -142,6 +142,7 @@ fn properties_are_set_and_read_back() {
         ("sound", "set others-hold 0:45", F::OthersHold, number(45.0)),
         ("sound", "set others-release by 0.5", F::OthersRelease, number(1.5)),
         ("sound", "set others-low-cut off", F::OthersLowCut, word("off")),
+        ("sound", "set ignore-others on", F::IgnoreOthers, word("on")),
         ("sound", "set others-mode static", F::OthersThreshold, Given::Unset),
         ("sound", "set others default", F::Others, word("default")),
         ("sound", "set bus 'foyer'", F::Bus, Given::Sends(vec![send("o2", "Foyer", 0.0)])),

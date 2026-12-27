@@ -568,6 +568,7 @@ mod tests {
         cue.midi_trigger = Some(MidiTrigger::Program { channel: 3, program: 12 });
         cue.release_trigger = true;
         cue.keep_loaded = true;
+        cue.ignore_others = true;
         cue.flag = Some("Too loud?".into());
         cue.disarmed = true;
         show.cues.push(cue);
@@ -1328,7 +1329,7 @@ position: crossfade_ms targets to
 preset: library name preset
 rate: curve duration rate relative targets transpose
 reset: duration targets
-scene: color disarmed flag follow hotkey id keep_loaded midi_trigger notes number others pre_wait preset release_trigger repeat script_ref second_trigger title type
+scene: color disarmed flag follow hotkey id ignore_others keep_loaded midi_trigger notes number others pre_wait preset release_trigger repeat script_ref second_trigger title type
 second_trigger: action exit
 sends: bus level_db
 show: busses cues devices exclusive format id inputs level_limits loudness_target media_root name normalize_on_import numbering show_mode_locked soundboard stopwatches version

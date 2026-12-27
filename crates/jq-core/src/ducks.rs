@@ -1,9 +1,10 @@
 //! Which running cue ducks which ([`Ducks`]), and the engine's duck slots that go with it ([`DuckSlots`]).
 //!
 //! A duck lasts as long as its cue runs and reaches every cue in its scope, whenever that starts; exempt are the cue's
-//! own tree and the cues of the same GO. Of two cues that would duck each other only one gives way: one that ducks only
-//! while it sounds (a key, [`jq_show::DuckKey`]) wins over one that always does, else the one started later. So what a
-//! voice is lowered by follows from the ducks there are ([`Ducks::wanted`]); the runner compares that with what the
+//! own tree, the cues of the same GO and those that ignore the others ([`Cue::ignore_others`]).
+//! Of two cues that would duck each other only one gives way: one that ducks only while it sounds (a key,
+//! [`jq_show::DuckKey`]) wins over one that always does, else the one started later. So what a voice is lowered by
+//! follows from the ducks there are ([`Ducks::wanted`]); the runner compares that with what the
 //! engine was told of the voice ([`Ducked`]) whenever something of it may have changed, and never on a mere tick.
 //!
 //! A duck without a key is each reached voice's own duck. One with a key has a slot of the engine, which its cue's
@@ -33,6 +34,8 @@ pub(crate) struct Reach {
     busses: Vec<BusSend>,
     /// The soundboard's cues, if they are the scope.
     board: HashSet<CueId>,
+    /// The cues that ignore what others do.
+    ignoring: HashSet<CueId>,
 }
 
 impl Reach {
@@ -47,7 +50,7 @@ impl Reach {
             OthersScope::Board => with_inner(show.board_cues()).into_iter().map(|cue| cue.id).collect(),
             OthersScope::All | OthersScope::Bus => HashSet::new(),
         };
-        Self { cue: cue.id, tree, scope, busses, board }
+        Self { cue: cue.id, tree, scope, busses, board, ignoring: show.ignoring_others() }
     }
 
     pub(crate) fn cue(&self) -> CueId {
@@ -61,6 +64,7 @@ impl Reach {
     /// `cue`, heard on `busses`, is one of the others it is meant for.
     pub(crate) fn hits(&self, cue: CueId, busses: &[BusSend]) -> bool {
         !self.tree.contains(&cue)
+            && !self.ignoring.contains(&cue)
             && match self.scope {
                 OthersScope::All => true,
                 OthersScope::Bus => share_bus(&self.busses, busses),

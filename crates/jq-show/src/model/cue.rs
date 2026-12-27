@@ -129,6 +129,10 @@ pub struct Cue {
     /// show's [`super::Show::exclusive`].
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub others: Option<OthersEffect>,
+    /// What other cues do to the running ones when they start leaves this one alone, with everything in it: they
+    /// neither fade it out nor duck it. What is aimed at it (stops, volume cues, FADE ALL) still reaches it.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub ignore_others: bool,
     /// Cues with the same link share everything [`Cue::copy_shared`] copies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<LinkId>,
@@ -422,7 +426,7 @@ impl Cue {
 
     /// Takes the part of `from` that linked cues share. Number, title,
     /// script reference, notes, color, flag, being disarmed, hotkey, MIDI trigger, follow, repeat,
-    /// second trigger (with its release), being kept loaded and the effect on others belong to
+    /// second trigger (with its release), being kept loaded, the effect on others and ignoring theirs belong to
     /// the instance (its place in the list); the rest is shared.
     pub fn copy_shared(&mut self, from: &Cue) {
         // Spelled out so a new field has to be sorted in here.
@@ -444,6 +448,7 @@ impl Cue {
             release_trigger: _,
             keep_loaded: _,
             others: _,
+            ignore_others: _,
             link: _,
             preset,
             kind,
@@ -477,6 +482,7 @@ impl Cue {
             release_trigger: false,
             keep_loaded: false,
             others: None,
+            ignore_others: false,
             link: None,
             preset: None,
             kind,

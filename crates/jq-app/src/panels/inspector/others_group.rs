@@ -1,7 +1,8 @@
 //! What a cue that sounds does to the other running cues when it starts (exclusive, ducking), or the show's exclusive
 //! mode for that: the choice for every edited cue, and for one cue with an effect its scope, (ducking) reduction and mode,
 //! static or level-controlled, and last its fade. A level-controlled one has settings of its own in place of the fade
-//! ([`DuckKey`]), with the threshold under a meter of the sidechain level ([`KeyMeter`]).
+//! ([`DuckKey`]), with the threshold under a meter of the sidechain level ([`KeyMeter`]). Last, whether the cue ignores
+//! what others do to it.
 
 use std::ops::RangeInclusive;
 
@@ -56,8 +57,31 @@ pub fn others_after(cue: &Cue, next: OthersChoice, show: &Exclusive) -> Option<O
     Some(OthersEffect { effect, ..own })
 }
 
-/// The group. The show's default is for the cues of the main list: inside a group and on the soundboard it does nothing.
+/// The group: what the cues do to the others, and whether they ignore what those do.
 pub fn others_group(
+    edit: &CueEdit,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldGroup {
+    let ignore = switch_line(
+        rows,
+        "ignore-others",
+        t!("others_group.ignore_name"),
+        t!("others_group.ignore_text"),
+        edit.value(|cue| cue.ignore_others),
+        rows.setter.write(|cue, on: &bool| cue.ignore_others = *on),
+        window,
+        cx,
+    );
+    let ignore = FieldRow::new(t!("others_group.ignore")).own(true).child(ignore);
+    on_start(edit, rows, store, window, cx).row(ignore)
+}
+
+/// What the cues do to the others when they start. The show's default is for the cues of the main list: inside a group
+/// and on the soundboard it does nothing.
+fn on_start(
     edit: &CueEdit,
     rows: &Rows,
     store: &Entity<Store>,
@@ -97,8 +121,8 @@ pub fn others_group(
             setter.set(patch(move |cue| cue.others = others_after(cue, next, &show)), false, cx)
         },
     );
-    let mut group = FieldGroup::new(t!("others_group.on_start"))
-        .row(FieldRow::new(t!("others_group.other_cues")).own(true).child(select));
+    let mut group = FieldGroup::new(t!("others_group.other_cues"))
+        .row(FieldRow::new(t!("others_group.on_start")).own(true).child(select));
     let Some(others) =
         edit.single().and_then(|cue| cue.others.clone()).filter(|others| others.effect != OthersAction::None)
     else {

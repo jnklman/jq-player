@@ -237,6 +237,7 @@ pub(super) fn check_scene(show: &Show, cue: &mut Cue) -> Result<(), Error> {
     cue.keep_loaded = false;
     cue.disarmed = false;
     cue.others = None;
+    cue.ignore_others = false;
     cue.link = None;
     Ok(())
 }

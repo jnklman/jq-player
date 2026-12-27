@@ -29,7 +29,8 @@ in English and German.
 - **Other running cues** on start: leave alone, fade out (exclusive) or duck, set per cue. The show's **Exclusive
   mode** makes fading them out the default. A ducker is static (for the cue's whole run) or level-controlled
   (side-chain) with threshold, attack, hold, release, hysteresis and side-chain low cut; the inspector shows the side-chain
-  level against the threshold while the cue runs.
+  level against the threshold while the cue runs. A cue (or a group with all in it) can ignore this: others then neither
+  fade it out nor duck it, while stops, volume cues and FADE ALL still reach it.
 - **Configurable keys:** up to two keys and a MIDI command per action (transport, playhead,
   selected cues, jumps, level/pan/rate steps); keys also for panels and views.
 - **Running cues** panel with elapsed/remaining time, level, loops and fades; rehearsal jumps
@@ -271,7 +272,8 @@ cues.
     where the cue began to where it ended), `gap`, `shuffle`, `second-trigger`, `release-trigger`, `keep-loaded`,
     `others`, `others-fade`, `others-curve`, `others-reduction`, `others-scope`, and for ducking `others-mode
     static|level`, `others-threshold`, `others-attack`, `others-hold`, `others-release`, `others-hysteresis`,
-    `others-low-cut` (setting one of these makes a duck level-controlled)
+    `others-low-cut` (setting one of these makes a duck level-controlled); `ignore-others on` keeps a cue from being
+    faded out or ducked by others
   - effects, of cues that sound and of busses: `effects` (several with `+`: `eq`, `delay`, `reverb`, `compressor`,
     `gate`, `limiter`, `lofi`, `stereo`, the presets `microphone`, `telephone`, `old-telephone`, `old-radio`, `next-room`,
     `large-church`, `echo`, a stored chain `"My hall"`); each effect by its name, a second one of its kind as `reverb
@@ -290,7 +292,7 @@ cues.
     `ping-pong`, `mode`, `side-chain`, `source`, `swap`, `invert-left`, `invert-right`, `shape`, `slope` or the switch of a
     band. Of an effect cue they are the state it fades to; naming an effect includes it, `reverb none` leaves it alone
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
-    triggers and `others`
+    triggers, `others` and `ignore-others`
   - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|bus-effects "Main"|cue 5 + 6` (`bus`: the cues on
     it; `bus-fader`: its fader, only for volume cues that `fade-to` or `fade-by`; `bus-effects`: its effects, only for effect
     cues), `action` (volume:

@@ -341,7 +341,8 @@
   the callback's length matters. Set a slot before links to it (bits of slots not in use are dropped), and use one that
   was let go for something else only after its `Event::DuckFree`.
   Who ducks whom is `crates/jq-core/src/ducks.rs`: a duck lasts as long as its cue runs and reaches every cue in its scope,
-  whenever that starts, but its own tree and its GO; of two that would duck each other one gives way (a key wins, else the
+  whenever that starts, but its own tree, its GO and what ignores the others (`Cue::ignore_others`, asked in
+  `Reach::hits`, so for exclusive cues alike); of two that would duck each other one gives way (a key wins, else the
   later). `Ducks::wanted` says what a voice needs, `Active::ducked` is what the engine was told, `Runner::sync_ducks`
   sends the difference: call it (with how the voices move) after whatever may change them; a tick only looks for ducks
   that are over. A duck without a key (`OthersEffect.key`, `DuckKey`) is the voice's own `set_duck`, one with a key has a

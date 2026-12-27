@@ -101,6 +101,7 @@ pub enum Field {
     OthersRelease,
     OthersHysteresis,
     OthersLowCut,
+    IgnoreOthers,
     /// Of a control cue.
     Type,
     Targets,
@@ -257,6 +258,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::OthersRelease, "others-release", Kind::Time),
         (F::OthersHysteresis, "others-hysteresis", Kind::Decibels),
         (F::OthersLowCut, "others-low-cut", Kind::Switch),
+        (F::IgnoreOthers, "ignore-others", Kind::Switch),
         (
             F::Type,
             "type",

@@ -712,7 +712,8 @@ pub(super) fn access(
         | F::OthersHold
         | F::OthersRelease
         | F::OthersHysteresis
-        | F::OthersLowCut => cue.is_sounding(),
+        | F::OthersLowCut
+        | F::IgnoreOthers => cue.is_sounding(),
         _ => true,
     };
     if !has {
@@ -787,6 +788,7 @@ pub(super) fn access(
         | F::OthersRelease
         | F::OthersHysteresis
         | F::OthersLowCut => others(cue, field, show, to),
+        F::IgnoreOthers => choice(&mut cue.ignore_others, ON_OFF, to),
         F::Targets => target(cue, on_board, show, to),
         F::Exit => choice(&mut exit_of(cue)?.mode, EXITS, to),
         F::ExitLevel => choice(&mut exit_of(cue)?.level, LEVELS, to),

@@ -62,6 +62,12 @@ impl Show {
         with_inner(self.roots())
     }
 
+    /// The cues that what others do when they start leaves alone ([`Cue::ignore_others`]), with everything in them.
+    pub fn ignoring_others(&self) -> HashSet<CueId> {
+        let ignoring = self.all().into_iter().filter(|cue| cue.ignore_others);
+        with_inner(ignoring).into_iter().map(|cue| cue.id).collect()
+    }
+
     /// Index in the top-level list (the playhead's list).
     pub fn index_of(&self, id: CueId) -> Option<usize> {
         self.cues.iter().position(|c| c.id == id)

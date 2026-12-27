@@ -108,3 +108,21 @@ fn the_tooltips_of_a_duck_sit_on_its_inputs(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+/// The switch is there whatever the cue does to the others, for several cues as well.
+#[gpui_kit::test]
+fn cues_are_made_to_ignore_the_others(cx: &mut TestAppContext) {
+    let cues = vec![sound("1", "Rain", "main"), sound("2", "Wind", "main")];
+    let ids = [cues[0].id, cues[1].id];
+    let (window, store, rx) = harness(cues, |_| {}, cx);
+    select(&store, &ids, cx);
+    cx.simulate_window_resize(window.into(), size(px(900.0), px(1600.0)));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("switch-ignore-others", cx);
+    })
+    .unwrap();
+    let sent = edits(&rx);
+    let [EditOp::UpdateCues { cues }] = sent.as_slice() else { panic!("one edit of both: {sent:?}") };
+    assert!(cues.len() == 2 && cues.iter().all(|cue| cue.ignore_others), "{cues:?}");
+}
