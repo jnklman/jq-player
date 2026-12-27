@@ -5,14 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use jq_audio::ToneOut;
 use jq_core::command::{self, Command, Plan};
 use jq_core::midi;
 use jq_core::osc::{self, Incoming};
-use jq_core::{Compared, Missed, Notice, RunnerSnapshot, SharedSettings, Told};
+use jq_core::{Compared, LocalSettings, Missed, Notice, RunnerSnapshot, SharedSettings, Told};
 use jq_show::paths::MediaIssue;
 use jq_show::{Apart, CueId, MediaPlace, Outside, Show, ShowFile};
 
-use super::Session;
+use super::checks::{preview_channels, used_channels};
+use super::{Session, ToneIn};
+use crate::redundancy::Crossed;
 use crate::writer::Key;
 
 /// The number of a newly opened session.
@@ -256,12 +259,57 @@ impl Session {
     }
 
     /// Notes what this computer is, and returns whether that is news; the settings file is written by whoever has changed it.
-    pub fn note_redundancy(&mut self, redundancy: &jq_core::RedundancySettings) -> bool {
-        let changed = self.settings.redundancy != *redundancy;
-        if changed {
-            self.settings.redundancy = redundancy.clone();
+    /// The output is opened again if the pilot tones need more of it than it was opened with and no cue runs; else that waits
+    /// until settings are applied again.
+    pub fn note_redundancy(
+        &mut self,
+        redundancy: &jq_core::RedundancySettings,
+        notices: &mut Vec<Notice>,
+    ) -> bool {
+        if self.settings.redundancy == *redundancy {
+            return false;
         }
-        changed
+        let tone = |settings: &LocalSettings| (settings.tone_channel(), settings.tone_source());
+        let before = tone(&self.settings);
+        self.settings.redundancy = redundancy.clone();
+        if tone(&self.settings) != before {
+            self.runner.set_settings(self.settings.clone());
+            let lacks = self.output.needs_channels(self.settings.wanted_channels())
+                || (!self.asio_inputs && self.needs_asio_inputs(&self.settings));
+            if lacks && self.has_audio() && self.runner.is_idle() {
+                self.reopen_audio(notices);
+                self.open_preview(notices);
+            }
+        }
+        true
+    }
+
+    /// Plays this pilot tone, and tells the output that the show thread moves.
+    pub fn play_tone(&self, tone: Option<ToneOut>) {
+        self.output.set_tone(tone);
+        self.output.give_sign();
+    }
+
+    /// Listens for the other computer's pilot tone where the settings say, and notices this one's own (in Hz).
+    pub fn listen_for_tone(&mut self, tones: (f64, f64)) {
+        self.captures.listen(self.settings.tone_source(), tones);
+    }
+
+    pub fn tone_in(&self) -> Option<&ToneIn> {
+        self.captures.tone()
+    }
+
+    /// What is routed onto the pilot tone's channel.
+    pub fn on_tone_channel(&self) -> Vec<Crossed> {
+        let Some(tone) = self.settings.tone_channel() else { return Vec::new() };
+        let used = used_channels(self.editor.show(), &self.settings).into_iter();
+        let busses = used.filter(|(_, channels)| channels.contains(&tone));
+        let mut crossed: Vec<Crossed> = busses.filter_map(|(bus, _)| bus.map(Crossed::Bus)).collect();
+        // (Also where the preview goes without a setting.)
+        if self.settings.preview_device.is_none() && preview_channels(&self.settings).contains(&tone) {
+            crossed.push(Crossed::Preview);
+        }
+        crossed
     }
 
     /// Lets go of all that is held by controls, as they do nothing any more, or are other ones now.

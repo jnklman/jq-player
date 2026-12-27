@@ -1,14 +1,16 @@
 //! How the two computers are doing: what each tells of itself with every heartbeat, which goes out also while its show
 //! thread stands still, and what the backup makes of it ([`super::alarm`]).
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use jq_audio::Waits;
 use jq_link::Lost;
 use serde::{Deserialize, Serialize};
 
-use super::alarm::{Alarm, Decision, Failure, Line, Senses, Sound, Tone, hangs};
+#[cfg(test)]
+use super::alarm::Tone;
+use super::alarm::{Alarm, Decision, Failure, Line, Senses, Sound, hangs};
 use super::state::{Health, TakenBy, Trouble};
 use super::{Redundancy, Stage, UNHEARD};
 use crate::session::{OutputNow, Session};
@@ -22,6 +24,8 @@ pub struct Beat {
     pub sound: Sound,
     /// Its show thread waits for something that may take its time: a driver, or a show being opened.
     pub waits: bool,
+    /// Its pilot tone goes out, for so long that it can be heard.
+    pub sends: bool,
 }
 
 /// Where the link's threads read it.
@@ -29,6 +33,7 @@ pub struct Beat {
 pub struct Pulse {
     sound: AtomicU8,
     pub waits: Waits,
+    sends: AtomicBool,
 }
 
 impl Pulse {
@@ -36,7 +41,15 @@ impl Pulse {
 
     pub fn beat(&self) -> Beat {
         let sound = Self::SOUNDS.get(usize::from(self.sound.load(Ordering::Relaxed)));
-        Beat { sound: sound.copied().unwrap_or_default(), waits: self.waits.is_waiting() }
+        Beat {
+            sound: sound.copied().unwrap_or_default(),
+            waits: self.waits.is_waiting(),
+            sends: self.sends.load(Ordering::Relaxed),
+        }
+    }
+
+    pub fn set_sends(&self, sends: bool) {
+        self.sends.store(sends, Ordering::Relaxed);
     }
 
     fn set_sound(&self, sound: Sound) {
@@ -107,7 +120,8 @@ pub struct Watching {
 pub struct Pretended {
     /// In place of what this computer's output does.
     pub sound: Option<Sound>,
-    pub tone: Tone,
+    /// In place of what this computer's input hears.
+    pub tone: Option<Tone>,
     /// What each report came to.
     pub compared: Vec<(Instant, jq_core::Compared)>,
     /// What this computer has room for, in place of what was measured.
@@ -119,6 +133,13 @@ pub struct Pretended {
 #[cfg(test)]
 pub type Pretence = std::sync::Arc<std::sync::Mutex<Pretended>>;
 
+impl Watching {
+    /// How this computer's own output does.
+    pub fn sound(&self) -> Sound {
+        self.sound
+    }
+}
+
 impl Redundancy {
     /// Looks how this computer's output does, for the heartbeats.
     pub(super) fn look_at_output(&mut self, session: Option<&Session>, now: Instant) {
@@ -129,17 +150,13 @@ impl Redundancy {
         self.pulse.set_sound(sound);
     }
 
-    /// Whether the other computer's pilot tone is heard here.
-    pub(super) fn tone(&self) -> Tone {
-        #[cfg(test)]
-        return self.services.pretence.lock().unwrap().tone;
-        #[cfg(not(test))]
-        Tone::Unknown
-    }
-
     /// Notes when the show thread of the other computer last moved, by its heartbeats.
     pub(super) fn listen(&mut self) {
         let alive = self.link.as_ref().and_then(|link| link.peer_beat());
+        if let Some(beat) = &alive {
+            // (While it waits for a driver its output may be gone already.)
+            self.tones.they_send = beat.value.sends && !beat.value.waits;
+        }
         if let Some(at) = alive.and_then(|beat| beat.at.checked_sub(beat.idle)) {
             self.heard = self.heard.max(Some(at));
         }
@@ -151,7 +168,7 @@ impl Redundancy {
         self.peer.is_none() || self.heard.is_some_and(silent)
     }
 
-    fn senses(&self) -> Senses {
+    fn senses(&self, session: Option<&Session>) -> Senses {
         let beat = self.link.as_ref().and_then(|link| link.peer_beat());
         let line = match self.watching.lost {
             _ if self.peer.is_some() => Line::There,
@@ -164,16 +181,16 @@ impl Redundancy {
             idle: beat.as_ref().map_or(Duration::ZERO, |beat| beat.idle),
             waits: beat.as_ref().is_some_and(|beat| beat.value.waits),
             sound: beat.map_or(Sound::default(), |beat| beat.value.sound),
-            tone: self.tone(),
+            tone: self.tone(session),
             own_sound: self.watching.sound == Sound::Plays,
         }
     }
 
     /// This backup follows from now on. If it was led before by this one, its user knows how it is doing.
-    pub(super) fn begin_watching(&mut self) {
+    pub(super) fn begin_watching(&mut self, session: Option<&Session>) {
         self.watching.followed = true;
         if std::mem::take(&mut self.watching.accepts) {
-            let senses = self.senses();
+            let senses = self.senses(session);
             self.watching.alarm.accept(&senses);
         }
     }
@@ -189,7 +206,7 @@ impl Redundancy {
             self.watching.alarm.clear();
             return;
         }
-        let senses = self.senses();
+        let senses = self.senses(stage.session.as_ref());
         let failure = self.watching.alarm.look(&senses, now);
         if let Some((failure, _)) = failure
             && self.watching.alarm.decide(self.settings.takeover, &senses) == Some(Decision::TakesOver)
@@ -204,12 +221,12 @@ impl Redundancy {
     }
 
     /// The primary's failure, for a frontend.
-    pub(super) fn trouble(&mut self, now: Instant) -> Option<Trouble> {
+    pub(super) fn trouble(&mut self, session: Option<&Session>, now: Instant) -> Option<Trouble> {
         if !self.course.phase.is_backup() {
             self.watching.shown = None;
             return None;
         }
-        let senses = self.senses();
+        let senses = self.senses(session);
         let (failure, since) = self.watching.alarm.failure()?;
         let asks = self.watching.alarm.decide(self.settings.takeover, &senses) == Some(Decision::Asks);
         // (Told once, or it would be another moment each time.)

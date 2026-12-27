@@ -13,6 +13,9 @@
 //! output. An output of ASIO cannot be told to be the same hardware as one of the system's, so there it is another one,
 //! as is that of the preview, which the hall does not hear.
 //!
+//! The other computer's pilot tone comes in the same way: a route of its own beside the runner's, whose reader goes to an
+//! [`Ear`], so an input can be a cue's and the tone's at once.
+//!
 //! Nothing here waits: opening, too, happens on the capture's own thread.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,8 +24,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use jq_audio::{
-    AudioError, Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels,
-    InputDevice, InputDeviceInfo, OutputInfo, OutputSpec, ProgramInfo, ProgramOutput, RouteId,
+    AudioError, Capture, CaptureInfo, CaptureSource, CaptureSpec, CaptureState, CaptureStatus, Channels, Ear,
+    Heard, InputDevice, InputDeviceInfo, OutputInfo, OutputSpec, ProgramInfo, ProgramOutput, RouteId,
 };
 use jq_core::{InputEngine, InputPatches, InputSource, InputStatus, LocalSettings, Runner};
 use jq_engine::InputReader;
@@ -37,6 +40,12 @@ const GRACE: Duration = Duration::from_secs(2);
 const LOOK: Duration = Duration::from_millis(50);
 /// Until a route gets another reader after the runner refused one.
 const REFUSED: Duration = Duration::from_millis(100);
+/// The route of the other computer's pilot tone; the runner's count up from 0.
+const TONE: RouteId = RouteId::MAX;
+/// After a dropout of the input so long it is not known whether a missing tone is due to that.
+const UNSURE: Duration = Duration::from_secs(2);
+/// So long after the last sound on any channel a device counts as alive: it is looked at that often, with room to spare.
+const ALIVE: Duration = Duration::from_millis(400);
 /// How long the output waits for inputs to leave its card. (It takes a few milliseconds.)
 const LEAVING: Duration = Duration::from_millis(500);
 
@@ -189,10 +198,37 @@ pub(super) fn wanted_sources<'a>(
     used.chain(tried.into_iter().flat_map(|tried| tried.values())).map(|patch| &patch.source)
 }
 
-/// A route of the runner.
+/// What a route is for.
+enum For {
+    /// An input of the show, in this engine.
+    Input(String, InputEngine),
+    Tone,
+}
+
+/// What comes in where the other computer's pilot tone is expected.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToneIn {
+    pub input: InputState,
+    pub heard: Heard,
+    /// The input itself is in question (no signal at all, dropouts), so that nothing is known of a tone that is missing.
+    pub unsure: bool,
+}
+
+/// How the other computer's pilot tone is listened for.
+struct Listening {
+    source: InputSource,
+    /// The tones listened for and noticed: the other computer's and this one's, in Hz.
+    tones: (f64, f64),
+    ear: Ear,
+    now: ToneIn,
+    xruns: u32,
+    /// Until then a missing tone may be due to a dropout.
+    unsure: Option<Instant>,
+}
+
+/// A route of the runner, or that of the pilot tone.
 struct Line {
-    input: String,
-    engine: InputEngine,
+    of: For,
     /// As the runner has it.
     patched: InputSource,
     source: CaptureSource,
@@ -204,6 +240,11 @@ struct Line {
 }
 
 impl Line {
+    fn new(of: For, patched: InputSource) -> Self {
+        let (source, channels) = capture_of(&patched);
+        Self { of, patched, source, channels, served: false, again: None }
+    }
+
     fn is_from(&self, source: &CaptureSource) -> bool {
         self.source == *source
     }
@@ -243,6 +284,25 @@ pub(super) struct Captures {
     names: BTreeMap<String, String>,
     /// Heard in place of the settings' ([`Runner::hear_inputs`]).
     pub tried: Option<InputPatches>,
+    tone: Option<Listening>,
+}
+
+impl Listening {
+    /// `sound`: when the device last had anything but digital silence, on any channel.
+    fn note(&mut self, input: InputState, sound: Option<Instant>, now: Instant) {
+        if input.xruns > self.xruns {
+            self.unsure = Some(now + UNSURE);
+        }
+        self.xruns = input.xruns;
+        let heard = self.ear.heard();
+        // With digital silence on all channels it is the device that is muted. If the others sound it is well, and what is
+        // missing is missing at the other end.
+        let is_alive = sound.is_some_and(|at| now.saturating_duration_since(at) < ALIVE);
+        let unsure = !matches!(input.status, InputStatus::Running | InputStatus::Silent)
+            || (heard.blank && !is_alive)
+            || self.unsure.is_some_and(|until| now < until);
+        self.now = ToneIn { input, heard, unsure };
+    }
 }
 
 impl Captures {
@@ -258,6 +318,42 @@ impl Captures {
             states: Arc::default(),
             names,
             tried: None,
+            tone: None,
+        }
+    }
+
+    /// Listens for the pilot tone at `tones.0` Hz on `source`, noticing this computer's own at `tones.1`; `None`: no more.
+    /// To be called again and again.
+    pub fn listen(&mut self, source: Option<InputSource>, tones: (f64, f64)) {
+        let is_same = |on: &Listening| Some(&on.source) == source.as_ref() && on.tones == tones;
+        if self.tone.as_ref().map_or(source.is_none(), is_same) {
+            return;
+        }
+        // (With another ear the input gets a new route as well.)
+        self.drop_line(TONE);
+        self.tone = source.map(|source| Listening {
+            source,
+            tones,
+            ear: Ear::new(tones.0, tones.1),
+            now: ToneIn::default(),
+            xruns: 0,
+            unsure: None,
+        });
+        if let Some(tone) = &self.tone {
+            self.lines.insert(TONE, Line::new(For::Tone, tone.source.clone()));
+        }
+        self.look = None;
+    }
+
+    /// What comes in where the other computer's pilot tone is listened for, if it is.
+    pub fn tone(&self) -> Option<&ToneIn> {
+        self.tone.as_ref().map(|tone| &tone.now)
+    }
+
+    fn drop_line(&mut self, id: RouteId) {
+        if let Some(line) = self.lines.remove(&id).filter(|line| line.served) {
+            let open = self.open.iter().filter(|open| line.is_from(&open.source));
+            open.for_each(|open| open.capture.remove_route(id));
         }
     }
 
@@ -286,7 +382,7 @@ impl Captures {
         if self.rate != rate {
             // At another rate the devices are opened anew, as they run at the engine's if they can.
             self.close_where(|_| true);
-            self.lines.clear();
+            self.lines.retain(|&id, _| id == TONE);
             self.rate = rate;
         }
         let changed = self.follow(runner);
@@ -297,7 +393,7 @@ impl Captures {
             self.serve();
         }
         self.hand_in(runner, now);
-        if look { self.report(runner, output) } else { Synced::default() }
+        if look { self.report(runner, output, now) } else { Synced::default() }
     }
 
     /// Takes the runner's routes over; whether there were changes.
@@ -307,29 +403,16 @@ impl Captures {
             count += 1;
             self.lines.contains_key(&route.id)
         });
-        if known && count == self.lines.len() {
+        if known && count == self.lines.keys().filter(|&&id| id != TONE).count() {
             return false;
         }
-        let open = &self.open;
-        self.lines.retain(|&id, line| {
-            let listed = runner.input_routes().any(|route| route.id == id);
-            if !listed && line.served {
-                open.iter().filter(|o| line.is_from(&o.source)).for_each(|o| o.capture.remove_route(id));
-            }
-            listed
-        });
+        let gone: Vec<RouteId> = (self.lines.keys().copied())
+            .filter(|&id| id != TONE && !runner.input_routes().any(|route| route.id == id))
+            .collect();
+        gone.into_iter().for_each(|id| self.drop_line(id));
         for route in runner.input_routes() {
             self.lines.entry(route.id).or_insert_with(|| {
-                let (source, channels) = capture_of(&route.source);
-                Line {
-                    input: route.input.clone(),
-                    engine: route.engine,
-                    patched: route.source.clone(),
-                    source,
-                    channels,
-                    served: false,
-                    again: None,
-                }
+                Line::new(For::Input(route.input.clone(), route.engine), route.source.clone())
             });
         }
         self.agree();
@@ -407,7 +490,11 @@ impl Captures {
         for open in &self.open {
             for (id, reader) in open.capture.take_readers() {
                 // (One of a route that has just gone is dropped.)
-                if let Some(line) = self.lines.get_mut(&id) {
+                if id == TONE {
+                    if let Some(tone) = &self.tone {
+                        tone.ear.connect(reader);
+                    }
+                } else if let Some(line) = self.lines.get_mut(&id) {
                     line.again = (!runner.connect_input(id, reader)).then(|| now + REFUSED);
                 }
             }
@@ -423,7 +510,7 @@ impl Captures {
     }
 
     /// Tells the runner how the inputs are doing; it knows itself what is news.
-    fn report(&mut self, runner: &mut Runner, output: &OutputInfo) -> Synced {
+    fn report(&mut self, runner: &mut Runner, output: &OutputInfo, now: Instant) -> Synced {
         let mut synced = Synced::default();
         let captures: Vec<(&CaptureSource, CaptureState)> =
             self.open.iter().map(|open| (&open.source, open.capture.state())).collect();
@@ -440,12 +527,20 @@ impl Captures {
             let state = capture
                 .map(|state| state_of(*id, state, &line.patched, &self.names, output))
                 .unwrap_or_default();
-            if line.engine == InputEngine::Main {
-                runner.set_input_doubled(&line.input, state.direct == Some(DirectSound::Doubled));
-                synced.problems |= runner.set_input_status(&line.input, state.status.clone());
-                states.insert(line.input.clone(), state);
-            } else {
-                states.entry(line.input.clone()).or_insert(state);
+            match &line.of {
+                For::Input(input, InputEngine::Main) => {
+                    runner.set_input_doubled(input, state.direct == Some(DirectSound::Doubled));
+                    synced.problems |= runner.set_input_status(input, state.status.clone());
+                    states.insert(input.clone(), state);
+                }
+                For::Input(input, _) => {
+                    states.entry(input.clone()).or_insert(state);
+                }
+                For::Tone => {
+                    if let Some(tone) = &mut self.tone {
+                        tone.note(state, capture.and_then(|state| state.sound), now);
+                    }
+                }
             }
         }
         if states != *self.states {

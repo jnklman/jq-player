@@ -38,6 +38,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
 [dev-dependencies]
+jq-audio = { path = "../jq-audio", features = ["sim"] }
 jq-link = { path = "../jq-link", features = ["sim"] }
 jq-testdir = { path = "../jq-testdir" }
 fastrand = "2.5.0"

@@ -60,7 +60,7 @@ fn plays(sound: Sound) -> impl FnOnce(&mut pulse::Pretended) {
 }
 
 fn hears(tone: Tone) -> impl FnOnce(&mut pulse::Pretended) {
-    move |pretended| pretended.tone = tone
+    move |pretended| pretended.tone = Some(tone)
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn what_is_meant_or_short_is_no_failure() {
     let (pair, _) = pair("calm");
     let (primary, backup) = (&pair.primary, &pair.backup);
     backup.mode(TakeoverMode::Automatic);
-    backup.pretend(|pretended| (pretended.sound, pretended.tone) = (Some(Sound::Plays), Tone::Heard));
+    backup.pretend(|pretended| (pretended.sound, pretended.tone) = (Some(Sound::Plays), Some(Tone::Heard)));
     // Another device is opened.
     primary.pretend(plays(Sound::Lost));
     std::thread::sleep(Duration::from_millis(1500));

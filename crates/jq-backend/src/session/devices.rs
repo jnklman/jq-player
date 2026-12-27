@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use jq_audio::{AudioError, AudioOutput, DeviceProbe, OutputSpec};
 use jq_core::error::{AppError, Error};
-use jq_core::{DeviceRole, FileLoader, LocalSettings, Notice, Runner};
+use jq_core::{DeviceRole, FileLoader, InputSource, LocalSettings, Notice, Runner};
 use jq_engine::Controller;
 use jq_i18n::Detail;
 
@@ -130,8 +130,9 @@ impl Session {
 
     /// Notes the names of the inputs' devices and programs, as [`Session::remember_device_names`] does for the outputs.
     pub(super) fn remember_input_names(&mut self) {
-        let set: HashSet<String> =
-            self.settings.input_routing.values().filter_map(|patch| patch.source.name_key()).collect();
+        let tone = self.settings.tone_source();
+        let sources = self.settings.input_routing.values().map(|patch| &patch.source).chain(&tone);
+        let set: HashSet<String> = sources.filter_map(InputSource::name_key).collect();
         let mut names = self.captures.names().clone();
         names.retain(|key, _| set.contains(key));
         if names != self.settings.input_names {
@@ -224,9 +225,11 @@ impl Session {
     pub(super) fn needs_asio_inputs(&self, settings: &LocalSettings) -> bool {
         let output = main_spec(settings);
         // (What the runner has now is among it, so that [`Session::open_asio_inputs`] never asks twice.)
+        let tone = settings.tone_source();
         needs_asio_inputs(
             &output,
             wanted_sources(self.editor.show(), settings, self.captures.tried.as_ref())
+                .chain(&tone)
                 .chain(self.captures.sources()),
         )
     }
@@ -264,7 +267,12 @@ pub(super) fn open_output(
     notices: &mut Vec<Notice>,
 ) -> (AudioOutput, Controller, Option<AudioError>) {
     let spec = OutputSpec { asio_inputs, ..main_spec(settings) };
-    match AudioOutput::open(&spec, MAX_VOICES) {
+    #[cfg(test)]
+    let opened =
+        super::tests::sinks::open(&spec, MAX_VOICES).unwrap_or_else(|| AudioOutput::open(&spec, MAX_VOICES));
+    #[cfg(not(test))]
+    let opened = AudioOutput::open(&spec, MAX_VOICES);
+    match opened {
         Ok((output, controller)) => {
             output.set_keep_alive(settings.keep_alive());
             (output, controller, None)
@@ -284,7 +292,7 @@ pub(super) fn main_spec(settings: &LocalSettings) -> OutputSpec {
         host: settings.host.clone(),
         device: settings.device.clone(),
         channels: settings.channels,
-        min_channels: settings.needed_channels(),
+        min_channels: settings.wanted_channels(),
         buffer_frames: settings.buffer_frames,
         ..Default::default()
     }

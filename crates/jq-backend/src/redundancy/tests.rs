@@ -23,6 +23,7 @@ mod anything;
 mod failures;
 mod joining;
 mod media;
+mod tone;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -100,6 +101,7 @@ struct Computer {
     told: Arc<Mutex<Told>>,
     writer: Writer,
     pretence: pulse::Pretence,
+    inputs: FakeInputs,
 }
 
 fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
@@ -112,6 +114,7 @@ fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
     }
     let (writer, writes) = Writer::spawn();
     let pretence = pulse::Pretence::default();
+    let inputs = FakeInputs::default();
     let services = backend::Services {
         settings_file,
         peaks: Arc::new(PeakCache::disabled()),
@@ -119,7 +122,7 @@ fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
         libraries: Arc::new(crate::library::Libraries::bundled()),
         recent: Arc::new(RecentShows::default()),
         hub: Hub::default(),
-        inputs: Arc::new(FakeInputs::default()),
+        inputs: Arc::new(inputs.clone()),
         displays: Arc::new(|_| {}),
         redundancy: Services {
             file: dir.join("redundancy.json"),
@@ -142,6 +145,7 @@ fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
         told,
         writer,
         pretence,
+        inputs,
     }
 }
 
@@ -289,7 +293,10 @@ struct Pair {
 
 /// Two that are paired, the backup following the primary's show with two wait cues.
 fn pair(name: &str) -> (Pair, Vec<CueId>) {
-    let dir = tempdir(&format!("redundancy-{name}"));
+    pair_in(tempdir(&format!("redundancy-{name}")))
+}
+
+fn pair_in(dir: PathBuf) -> (Pair, Vec<CueId>) {
     let lan = Lan::new();
     let primary = start(&lan, "primary", &dir.join("primary"));
     let backup = start(&lan, "backup", &dir.join("backup"));

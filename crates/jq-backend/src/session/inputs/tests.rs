@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::thread::ThreadId;
 
-use jq_audio::AudioOutput;
+use jq_audio::{AudioOutput, Sense};
 use jq_core::error::AppError;
 use jq_core::{Action, InputPatch, InputProblem, Notice};
 use jq_engine::{InputSettings, InputWriter, input_queue};
@@ -135,6 +135,31 @@ impl InputOpener for FakeInputs {
 }
 
 impl FakeInputs {
+    /// Whatever is open is there, with as many channels as `samples` are for, and gets them (interleaved). Without it an
+    /// input stays as it is: a device that is there never stops.
+    pub(crate) fn feed(&self, samples: &[f32], channels: usize) {
+        let worlds: Vec<_> = self.0.lock().unwrap().iter().map(Arc::clone).collect();
+        for world in worlds {
+            let mut world = world.lock().unwrap();
+            if world.closed.is_some() {
+                continue;
+            }
+            if !world.is_running() {
+                world.run();
+            }
+            let world = &mut *world;
+            if samples.iter().any(|sample| *sample != 0.0) {
+                world.state.sound = Some(Instant::now());
+            }
+            for (id, writer) in &mut world.writers {
+                let Channels { left, right } = world.routes[id];
+                let pick = |frame: &[f32], of: u16| frame.get(usize::from(of) - 1).copied().unwrap_or(0.0);
+                let frames = samples.chunks_exact(channels);
+                writer.push_frames(frames.map(|frame| [pick(frame, left), pick(frame, right)]));
+            }
+        }
+    }
+
     fn count(&self) -> usize {
         self.0.lock().unwrap().len()
     }
@@ -827,4 +852,86 @@ fn inputs_leave_the_card_before_the_output_is_opened_again() {
     assert!(expected.contains(&true) && expected.contains(&false));
     rig.tick(100);
     rig.inputs.wait_for_open(2);
+}
+
+/// Of the other computer's tone and of this one's.
+const TONES: (f64, f64) = (jq_audio::BACKUP_TONE, jq_audio::PRIMARY_TONE);
+
+fn tone_on(channel: u16) -> Option<InputSource> {
+    Some(InputSource::Device { host: None, device: Some("desk".into()), channels: vec![channel] })
+}
+
+impl Rig {
+    /// Real time passes with `sound` on the channels of the desk (at a frame's time in seconds), until `done`.
+    #[track_caller]
+    fn hears_until(&mut self, sound: impl Fn(f64) -> [f32; 3], mut done: impl FnMut(&mut Self) -> bool) {
+        let start = Instant::now();
+        let mut frame = 0u32;
+        while !done(self) {
+            assert!(start.elapsed() < PATIENCE, "{:?}", self.captures.tone());
+            std::thread::sleep(Duration::from_millis(5));
+            let passed = Instant::now().saturating_duration_since(self.now).as_millis() as u64;
+            let frames = passed as u32 * RATE / 1_000;
+            let samples: Vec<f32> =
+                (frame..frame + frames).flat_map(|at| sound(f64::from(at) / f64::from(RATE))).collect();
+            frame += frames;
+            self.inputs.feed(&samples, 3);
+            self.tick(passed);
+        }
+    }
+
+    fn hears(&self) -> (jq_audio::Sense, bool) {
+        self.captures.tone().map(|tone| (tone.heard.other, tone.unsure)).unwrap()
+    }
+}
+
+fn sine(frequency: f64, at: f64) -> f32 {
+    (0.01 * (std::f64::consts::TAU * frequency * at).sin()) as f32
+}
+
+#[test]
+fn the_pilot_tone_comes_in_beside_the_cues_inputs() {
+    let mut rig = Rig::new("inputs-tone", &["mic"]);
+    rig.captures.listen(tone_on(3), TONES);
+    rig.tick(10);
+    assert_eq!(rig.inputs.count(), 1, "one device for both");
+    assert_eq!(rig.world(0, |world| world.opened_with.len()), 2);
+    assert_eq!(rig.captures.tone().unwrap().input.status, InputStatus::Opening);
+    rig.hears_until(|at| [0.1, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
+    assert_eq!(rig.status("mic"), Some(InputStatus::Running));
+    assert_eq!(rig.input_states().len(), 1, "the tone is no input of the show");
+    // The input goes on without the cue, and the same way to listen changes nothing.
+    rig.use_inputs(&[]);
+    rig.captures.listen(tone_on(3), TONES);
+    rig.hears_until(|at| [0.0, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
+    // On another channel it has yet to be heard.
+    rig.captures.listen(tone_on(1), TONES);
+    assert_eq!(rig.hears().0, Sense::Never);
+    rig.hears_until(|at| [sine(TONES.0, at), 0.0, 0.0], |rig| rig.hears().0 == Sense::Heard);
+    assert_eq!(rig.inputs.count(), 1);
+    rig.captures.listen(None, TONES);
+    assert!(rig.captures.tone().is_none());
+    rig.tick(10);
+    rig.tick(2_000);
+    rig.inputs.wait_for_open(0);
+}
+
+#[test]
+fn a_tone_that_is_missing_with_the_input_in_question_says_nothing() {
+    let mut rig = Rig::new("inputs-tone-unsure", &[]);
+    rig.captures.listen(tone_on(3), TONES);
+    rig.hears_until(|at| [0.0, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
+    // Nothing at all comes in: the device is muted, or its cable is out. On its other channels there is still sound.
+    rig.hears_until(|_| [0.0; 3], |rig| rig.hears() == (Sense::Gone, true));
+    rig.hears_until(|_| [0.01, 0.0, 0.0], |rig| rig.hears() == (Sense::Gone, false));
+    // Dropouts just before.
+    rig.hears_until(|at| [0.0, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
+    rig.world(0, |world| world.state.xruns += 1);
+    rig.hears_until(|_| [0.01, 0.0, 0.0], |rig| rig.hears() == (Sense::Gone, true));
+    rig.hears_until(|_| [0.01, 0.0, 0.0], |rig| rig.hears() == (Sense::Gone, false));
+    // The device is gone, and back.
+    rig.world(0, |world| world.fail(CaptureStatus::Opening));
+    rig.tick(50);
+    assert!(rig.hears().1);
+    rig.hears_until(|at| [0.0, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
 }

@@ -119,7 +119,7 @@ impl Redundancy {
         let anew = self.following.anew;
         let repairs = self.following.together.repairs;
         self.following = Following { anew, ..Following::default() };
-        self.begin_watching();
+        self.begin_watching(Some(&*session));
         let compared = session.take_over_state(&report.runs, self.age(report, now), now);
         // (What it takes to begin is nothing that had come apart.)
         self.following.together.repairs = if begins { 0 } else { repairs + compared.repairs.len() as u32 };

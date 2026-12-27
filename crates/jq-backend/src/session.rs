@@ -57,7 +57,9 @@ use edit::LastRun;
 pub(crate) use import::stored_media_root;
 pub use import::{Import, ImportCheck, ImportClash, ImportState, OnClash, check_import};
 use inputs::{Captures, needs_asio_inputs, wanted_sources};
-pub use inputs::{DirectSound, InputDevices, InputOpener, InputState, InputStates, OpenInput, SystemInputs};
+pub use inputs::{
+    DirectSound, InputDevices, InputOpener, InputState, InputStates, OpenInput, SystemInputs, ToneIn,
+};
 pub use loudness::FileLoudness;
 use media::MediaFile;
 pub use media::UsedMedia;
@@ -237,8 +239,9 @@ impl Session {
                 notices.push(Notice::LinkSynced { cue: CueName::of(cue) });
             }
         }
-        let asio_inputs =
-            needs_asio_inputs(&main_spec(&settings), wanted_sources(&file.show, &settings, None));
+        let tone = settings.tone_source();
+        let sources = wanted_sources(&file.show, &settings, None).chain(&tone);
+        let asio_inputs = needs_asio_inputs(&main_spec(&settings), sources);
         let (output, controller, audio_error) = open_output(&settings, asio_inputs, None, notices);
         let mut keep_alive = KeepAlive::new();
         if let KeepAliveState::Failed(e) = keep_alive.set_enabled(settings.keep_awake) {

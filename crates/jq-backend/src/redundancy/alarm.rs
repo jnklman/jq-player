@@ -7,13 +7,15 @@
 
 use std::time::{Duration, Instant};
 
+use jq_audio::{HANGS, HANGS_WAITING};
 use jq_core::TakeoverMode;
 use serde::{Deserialize, Serialize};
 
 /// Whether the pilot tone of the other computer is heard on an input of this one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tone {
-    /// None is listened for, it has not been heard steadily yet, or the input is not there.
+    /// None is listened for, it has not been heard steadily yet, the input is not there or in question, this computer hears
+    /// only itself, or the other one says that it sends none.
     #[default]
     Unknown,
     Heard,
@@ -91,10 +93,6 @@ pub enum Decision {
 
 /// A connection that is back within this time was never gone, and neither was the tone.
 const GAP: Duration = Duration::from_secs(1);
-/// A show thread that has not moved for so long hangs, if it does not say what it waits for, ...
-const HANGS: Duration = Duration::from_secs(2);
-/// ... and in any case after this: a driver is waited for up to 10 s, and to change the output more than one may be.
-const HANGS_WAITING: Duration = Duration::from_secs(30);
 /// An audio output that is back within this time was not lost: the device is tried again every second.
 const SOUND_GAP: Duration = Duration::from_secs(3);
 

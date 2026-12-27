@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::alarm::{Failure, Sound, Tone};
 use super::media::{MediaProblem, Trial};
+use crate::session::InputState;
 
 /// Which part this computer has at the moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -246,6 +247,82 @@ pub struct Health {
     pub waits: bool,
 }
 
+/// Why this computer sends no pilot tone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Silence {
+    /// No channel is set for it.
+    NoChannelSet,
+    /// Without a show there is no audio output.
+    NoShow,
+    /// The audio output is not there.
+    NoDevice,
+    /// The output is open with only so many. If the device has more, they are opened when settings are applied while no cue
+    /// runs.
+    NoChannel { channels: usize },
+    /// The other computer has taken over.
+    StoodDown,
+    /// This backup does not yet do what the primary does.
+    Preparing,
+    /// Just started, this primary looks for the backup first, for some seconds.
+    Meeting,
+    /// Just started, and the backup plays on what ran before ([`Question::PrimaryRestarted`] there).
+    BackupPlaysOn,
+    /// The program stood still and has just come back.
+    Hung,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sends {
+    On,
+    Off(Silence),
+}
+
+/// What is heard where the other computer's pilot tone is expected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hears {
+    /// No tone so far.
+    #[default]
+    Nothing,
+    Other,
+    /// The other one's, and this computer's own.
+    Both,
+    /// Only this computer's own: it is wired or routed to itself. Nothing is known of the other one.
+    Itself,
+    /// The other one's is gone.
+    Gone,
+    /// It is gone, but the other computer says that it sends none.
+    Stopped,
+    /// It is missing, but the input itself is in question: digital silence on all channels, or dropouts.
+    Unsure,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listens {
+    /// How the input does.
+    pub input: InputState,
+    pub hears: Hears,
+    /// Of the tone heard, in dBFS.
+    pub level_db: Option<i32>,
+}
+
+/// What is routed onto the pilot tone's channel, and not heard there for as long as that is set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Crossed {
+    /// A bus, by its name.
+    Bus(String),
+    Preview,
+}
+
+/// The pilot tones, while they are on and there is another computer for them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pilot {
+    /// This computer's own.
+    pub sends: Sends,
+    /// The other one's; `None`: no input is set, or no show is open, without which no device is.
+    pub listens: Option<Listens>,
+    pub crossed: Vec<Crossed>,
+}
+
 /// How many of something cues get at once; `None`: any number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit {
@@ -291,6 +368,8 @@ pub struct RedundancyState {
     pub trouble: Option<Trouble>,
     /// Whether the other one's pilot tone is heard.
     pub tone: Tone,
+    /// Both tones in detail; `None`: they are off.
+    pub pilot: Option<Pilot>,
     /// Of this computer's last takeover, as long as it leads by it.
     pub taken: Option<Taken>,
     /// On the backup, while it follows.

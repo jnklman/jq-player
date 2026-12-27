@@ -44,6 +44,7 @@ impl Session {
             settings.audio_differs(&self.settings) || self.output.needs_channels(settings.needed_channels()),
             self.audio_error.is_some()
                 || self.output.lost().is_some()
+                || self.output.needs_channels(settings.wanted_channels())
                 || (!self.asio_inputs && self.needs_asio_inputs(&settings)),
             self.runner.is_idle(),
         )?;

@@ -48,6 +48,7 @@ mod presets;
 mod problems;
 mod saving;
 mod settings;
+pub(crate) mod sinks;
 mod storm;
 
 fn device(max_channels: Option<u16>) -> DeviceProbe {

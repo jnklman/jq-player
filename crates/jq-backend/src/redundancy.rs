@@ -40,6 +40,7 @@ mod reports;
 mod state;
 #[cfg(test)]
 pub(crate) mod tests;
+mod tone;
 mod versions;
 
 pub use alarm::{Failure, Sound, Tone};
@@ -56,9 +57,11 @@ pub use pulse::Beat;
 use pulse::{Pulse, Watching};
 use reports::Following;
 pub use state::{
-    Answer, FolderQuestion, Health, LastCommand, LastGo, Limit, Limits, LinkState, MediaCopy, NotReady,
-    PeerState, Phase, Question, RedundancyState, Taken, TakenBy, Together, Trouble, Unsent, VersionInfo,
+    Answer, Crossed, FolderQuestion, Health, Hears, LastCommand, LastGo, Limit, Limits, LinkState, Listens,
+    MediaCopy, NotReady, PeerState, Phase, Pilot, Question, RedundancyState, Sends, Silence, Taken, TakenBy,
+    Together, Trouble, Unsent, VersionInfo,
 };
+use tone::Tones;
 use versions::{Relation, Version, changes_since, relation};
 
 /// The settings that both have, in the folder of a copy.
@@ -177,6 +180,7 @@ pub(crate) struct Redundancy {
     /// What this computer tells of itself with each heartbeat, and what it makes of the other one's.
     pulse: Arc<Pulse>,
     watching: Watching,
+    tones: Tones,
     /// The other one was told what this one has room for.
     told_able: Option<Able>,
     taken: Option<Taken>,
@@ -263,6 +267,7 @@ impl Redundancy {
             heard: None,
             pulse: Arc::default(),
             watching: Watching::default(),
+            tones: Tones::default(),
             told_able: None,
             taken: None,
             packer,
@@ -366,6 +371,7 @@ impl Redundancy {
         self.catch_up(stage);
         self.take_turns(stage.notices, now);
         self.look_at_output(stage.session.as_ref(), now);
+        self.look_after_tone(stage.session.as_mut(), now);
         self.watch(stage, now);
         if self.waiting && is_quiet(stage.session.as_ref()) {
             changed |= self.follow(stage);
@@ -379,7 +385,7 @@ impl Redundancy {
     fn settle(&mut self, stage: &mut Stage<'_>) {
         self.changed |= self.go_on_as_own(stage);
         let Some(session) = stage.session.as_mut() else { return };
-        self.changed |= session.note_redundancy(&self.settings);
+        self.changed |= session.note_redundancy(&self.settings, stage.notices);
         session.runner.hold_messages(!self.course.phase.leads());
         self.agree(session);
         if session.has_shared_settings() != self.shared.is_some() {
@@ -1154,6 +1160,7 @@ impl Redundancy {
         if settings.port == 0 || settings.address_port == 0 {
             return Err(AppError::RedundancyPort.into());
         }
+        settings.mend_tone()?;
         settings.address =
             settings.address.map(|address| address.trim().to_owned()).filter(|address| !address.is_empty());
         let before = std::mem::replace(&mut self.settings, settings);
@@ -1166,6 +1173,7 @@ impl Redundancy {
             self.send(Message::Leaves);
             self.take_able(None);
             self.forget_watching();
+            self.tones = Tones::at_once();
             (self.yields, self.unsaved_there, self.heard, self.search) = (false, false, None, None);
             self.unsent.clear();
             self.show_unsent();
@@ -1311,7 +1319,8 @@ impl Redundancy {
             self.pairing_code = None;
         }
         let lacks = self.lacks(session);
-        if self.peer.is_some() && self.course.phase.is_backup() && self.readiness.as_ref() != Some(&lacks) {
+        // (Before it is known how the other one stands, neither is whether this one plays on.)
+        if self.theirs.is_some() && self.course.phase.is_backup() && self.readiness.as_ref() != Some(&lacks) {
             self.send(Message::Readiness(lacks.clone()));
             self.readiness = Some(lacks.clone());
         }
@@ -1324,7 +1333,7 @@ impl Redundancy {
             lacks: self.follower.as_ref().and_then(|follower| follower.lacks.clone()),
             health: self.health(),
         });
-        let trouble = self.trouble(now);
+        let trouble = self.trouble(session, now);
         let state = RedundancyState {
             role: self.settings.role,
             phase: self.course.phase,
@@ -1336,7 +1345,8 @@ impl Redundancy {
             lacks,
             question: self.question(session),
             trouble,
-            tone: self.tone(),
+            tone: self.tone(session),
+            pilot: self.pilot(session),
             taken: self.taken,
             together: self.together(),
             limits: self.limits(session),
