@@ -13,7 +13,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jq_core::error::{AppError, Error};
-use jq_core::{Action, HeldMessage, Notice, PeakCache, RedundancyRole, RedundancySettings, SharedSettings};
+use jq_core::{HeldMessage, Notice, PeakCache, RedundancyRole, RedundancySettings, SharedSettings};
 use jq_i18n::Detail;
 pub use jq_link::Tcp;
 use jq_link::{Config, Event, Hello, Link, Opener, PairingError, Peer, Refusal, Search};
@@ -26,29 +26,38 @@ use crate::session::Session;
 use crate::session::redundancy::{copy_folder, copy_path};
 use crate::writer::{self, Writer};
 
+mod alarm;
 mod course;
 pub(crate) mod gate;
 mod known;
 mod lead;
+mod limits;
 mod media;
 mod message;
 mod packer;
+mod pulse;
+mod reports;
 mod state;
 #[cfg(test)]
 pub(crate) mod tests;
 mod versions;
 
+pub use alarm::{Failure, Sound, Tone};
 use course::{Course, Step};
 use known::KnownFile;
 use lead::{Follower, Tracked};
+use limits::Able;
 use media::MediaPart;
 pub use media::{ContentHash, Media, MediaFile, MediaProblem, Trial};
 pub use message::Message;
 use message::{Offer, SentShow, Standing};
 use packer::{Mark, Packer};
+pub use pulse::Beat;
+use pulse::{Pulse, Watching};
+use reports::Following;
 pub use state::{
-    Answer, FolderQuestion, LastGo, LinkState, MediaCopy, NotReady, PeerState, Phase, Question,
-    RedundancyState, Unsent, VersionInfo,
+    Answer, FolderQuestion, Health, LastCommand, LastGo, Limit, Limits, LinkState, MediaCopy, NotReady,
+    PeerState, Phase, Question, RedundancyState, Taken, TakenBy, Together, Trouble, Unsent, VersionInfo,
 };
 use versions::{Relation, Version, changes_since, relation};
 
@@ -56,6 +65,9 @@ use versions::{Relation, Version, changes_since, relation};
 const SETTINGS: &str = "settings.json";
 /// How soon the primary tries again to listen on a port that could not be opened.
 const RETRY: Duration = Duration::from_secs(3);
+/// After it has made way for the other one ([`Redundancy::make_way`]) a computer listens for so long, then tries for as long to
+/// reach the other one as before, and so on until they meet.
+const TURN: Duration = Duration::from_secs(2);
 /// How long a link that is given up has to say so to the other side.
 const GOODBYE: Duration = Duration::from_millis(500);
 /// How often the state is looked at while nothing happens.
@@ -66,7 +78,7 @@ const SLOW_LOOK: Duration = Duration::from_secs(2);
 /// After so long without a beat of the other computer it may not have sent what it should have.
 const UNHEARD: Duration = Duration::from_millis(3 * jq_link::BEAT_EVERY.as_millis() as u64);
 
-type Connection = Link<Message, ()>;
+type Connection = Link<Message, Beat>;
 
 /// What it needs of the rest of the program.
 #[derive(Clone)]
@@ -76,7 +88,9 @@ pub struct Services {
     /// The folder of the copies of the primary's shows.
     pub copies: PathBuf,
     /// Opens the connection.
-    pub opener: Arc<dyn Opener<Message, ()> + Send + Sync>,
+    pub opener: Arc<dyn Opener<Message, Beat> + Send + Sync>,
+    #[cfg(test)]
+    pub pretence: pulse::Pretence,
 }
 
 /// What the user asks for.
@@ -108,6 +122,9 @@ pub enum Call {
     TakeOver {
         by_control: bool,
     },
+    /// On the backup: the question whether it is to take over ([`Trouble::asks`]) is not asked again until something else is
+    /// wrong.
+    KeepWaiting,
     /// The primary that was taken over from becomes the backup of the other one.
     Join,
 }
@@ -148,11 +165,21 @@ pub(crate) struct Redundancy {
     link: Option<Connection>,
     link_state: LinkState,
     retry: Option<Instant>,
+    /// While it is not known whether the other one has changed places ([`known::Known::unsure`]): this one is trying to reach
+    /// it as before, and since when it does that or listens.
+    reaches_back: bool,
+    turned: Option<Instant>,
     /// The other computer, while it is connected, and how it stands once it has said so.
     peer: Option<Peer>,
     theirs: Option<Standing>,
-    /// When it was last heard.
+    /// When its show thread last did something, as far as is known here.
     heard: Option<Instant>,
+    /// What this computer tells of itself with each heartbeat, and what it makes of the other one's.
+    pulse: Arc<Pulse>,
+    watching: Watching,
+    /// The other one was told what this one has room for.
+    told_able: Option<Able>,
+    taken: Option<Taken>,
 
     // Leading:
     packer: Packer,
@@ -175,7 +202,9 @@ pub(crate) struct Redundancy {
     their_settings: Option<SharedSettings>,
     /// Of [`Self::their_settings`], those that count here.
     shared: Option<SharedSettings>,
+    following: Following,
     last_go: Option<LastGo>,
+    last_command: Option<LastCommand>,
     unsaved_there: bool,
     readiness: Option<Vec<NotReady>>,
 
@@ -227,9 +256,15 @@ impl Redundancy {
             link: None,
             link_state: LinkState::Off,
             retry: None,
+            reaches_back: false,
+            turned: None,
             peer: None,
             theirs: None,
             heard: None,
+            pulse: Arc::default(),
+            watching: Watching::default(),
+            told_able: None,
+            taken: None,
             packer,
             tracked: None,
             follower: None,
@@ -242,7 +277,9 @@ impl Redundancy {
             yields: false,
             their_settings: None,
             shared: None,
+            following: Following::default(),
             last_go: None,
+            last_command: None,
             unsaved_there: false,
             readiness: None,
             unsent: Vec::new(),
@@ -265,6 +302,13 @@ impl Redundancy {
 
     pub fn phase(&self) -> Phase {
         self.course.phase
+    }
+
+    /// The thread that calls this is the show thread, which the other computer is told of.
+    pub fn follow_this_thread(&self) {
+        self.pulse.waits.follow_this_thread();
+        #[cfg(test)]
+        self.services.pretence.lock().unwrap().waits.replace(self.pulse.waits.clone());
     }
 
     /// Whether [`Self::poll`] has to be called all the time.
@@ -293,11 +337,23 @@ impl Redundancy {
         took_over && !has_all
     }
 
-    /// Does what the other computer has told since the last call. For every pass of the show thread, before the runner's
-    /// tick. Returns whether the show view changed.
-    pub fn poll(&mut self, stage: &mut Stage<'_>) -> bool {
+    /// Does what the other computer has told since the last call. [`Self::poll`] does so too; before a request it is for the
+    /// one that may have been taken over from while its show thread stood still.
+    pub fn catch_up(&mut self, stage: &mut Stage<'_>) {
         let now = Instant::now();
         self.woken.store(false, Ordering::Relaxed);
+        self.listen();
+        let events = self.link.as_ref().map(Link::poll).unwrap_or_default();
+        self.touched |= !events.is_empty();
+        for event in events {
+            self.changed |= self.hear(event, stage, now);
+        }
+    }
+
+    /// Keeps the two together, for every pass of the show thread before the runner's tick. Returns whether the show view
+    /// changed.
+    pub fn poll(&mut self, stage: &mut Stage<'_>) -> bool {
+        let now = Instant::now();
         let mut changed = false;
         if !self.started {
             self.started = true;
@@ -307,19 +363,10 @@ impl Redundancy {
         if self.retry.is_some_and(|at| now >= at) {
             self.open_link(stage.notices);
         }
-        let events = match &self.link {
-            Some(link) => {
-                if let Some(silent) = link.silent_for() {
-                    self.heard = now.checked_sub(silent);
-                }
-                link.poll()
-            }
-            None => Vec::new(),
-        };
-        self.touched |= !events.is_empty();
-        for event in events {
-            changed |= self.hear(event, stage, now);
-        }
+        self.catch_up(stage);
+        self.take_turns(stage.notices, now);
+        self.look_at_output(stage.session.as_ref(), now);
+        self.watch(stage, now);
         if self.waiting && is_quiet(stage.session.as_ref()) {
             changed |= self.follow(stage);
         }
@@ -332,8 +379,9 @@ impl Redundancy {
     fn settle(&mut self, stage: &mut Stage<'_>) {
         self.changed |= self.go_on_as_own(stage);
         let Some(session) = stage.session.as_mut() else { return };
-        session.note_redundancy(&self.settings);
+        self.changed |= session.note_redundancy(&self.settings);
         session.runner.hold_messages(!self.course.phase.leads());
+        self.agree(session);
         if session.has_shared_settings() != self.shared.is_some() {
             session.share_settings(self.shared.as_ref(), stage.notices);
             self.changed = true;
@@ -389,6 +437,7 @@ impl Redundancy {
     fn open_link(&mut self, notices: &mut Vec<Notice>) {
         self.close_link();
         self.media.forget_fetches();
+        let pulse = self.pulse.clone();
         let config = Config {
             version: env!("CARGO_PKG_VERSION").into(),
             hello: Hello {
@@ -398,11 +447,12 @@ impl Redundancy {
                 term: self.course.term,
             },
             key: self.file.known.key.clone(),
-            beat: (),
+            beat: Arc::new(move || pulse.beat()),
             wake: Some(Arc::new(waker(&self.requests, &self.woken))),
         };
         let opener = &self.services.opener;
-        let opened = match (self.settings.role, &self.settings.address) {
+        let role = if self.reaches_back { RedundancyRole::Backup } else { self.settings.role };
+        let opened = match (role, &self.settings.address) {
             (RedundancyRole::Standalone, _) | (RedundancyRole::Backup, None) => return,
             (RedundancyRole::Primary, _) => {
                 let at = std::net::SocketAddr::from(([0, 0, 0, 0], self.settings.port));
@@ -431,10 +481,13 @@ impl Redundancy {
         self.retry = None;
         self.pairing_code = None;
         self.disconnected();
+        self.watching.lost = None;
         if !matches!(self.link_state, LinkState::NotListening(_)) {
             self.link_state = LinkState::Off;
         }
         if let Some(link) = self.link.take() {
+            // (The port may be wanted again at once.)
+            link.close();
             // (Without a thread it is dropped, which says goodbye as well as it can.)
             let _ = std::thread::Builder::new().name("jq-goodbye".into()).spawn(move || link.finish(GOODBYE));
         }
@@ -458,7 +511,7 @@ impl Redundancy {
     fn disconnected(&mut self) {
         (self.peer, self.theirs, self.follower, self.newer) = (None, None, None, None);
         (self.offer, self.wanted, self.waiting, self.readiness) = (None, false, false, None);
-        (self.holdup, self.latency_ms) = (None, None);
+        (self.holdup, self.latency_ms, self.told_able) = (None, None, None);
         self.course.lost();
     }
 
@@ -496,12 +549,13 @@ impl Redundancy {
             Event::Connected(peer) => {
                 let changed = self.let_go(stage);
                 self.disconnected();
-                self.link_state = LinkState::Connected;
+                (self.link_state, self.watching.lost) = (LinkState::Connected, None);
                 if self.file.known.peer.as_ref() != Some(&peer.hello.name) {
                     self.file.known.peer = Some(peer.hello.name.clone());
                     self.file.save();
                 }
                 self.peer = Some(peer);
+                self.settle_role();
                 self.slow_look = None;
                 self.say_standing();
                 return changed;
@@ -510,7 +564,7 @@ impl Redundancy {
             Event::Lost(why) => {
                 let changed = self.let_go(stage);
                 self.disconnected();
-                self.link_state = LinkState::Lost(why);
+                (self.link_state, self.watching.lost) = (LinkState::Lost(why), Some(why));
                 return changed;
             }
             Event::Refused { why: Refusal::SameMachine, .. } => {
@@ -519,11 +573,16 @@ impl Redundancy {
                 self.file.save();
                 self.open_link(stage.notices);
             }
-            Event::Refused { why, .. } if self.peer.is_none() => self.link_state = LinkState::Refused(why),
+            Event::Refused { why, .. } if self.peer.is_none() => {
+                // (Whatever it was, the program there runs.)
+                (self.link_state, self.watching.lost) = (LinkState::Refused(why), None);
+            }
             Event::Refused { .. } => {}
             Event::Unreachable(why) => self.link_state = LinkState::Unreachable(why),
             Event::Paired { key, peer } => {
                 (self.file.known.key, self.file.known.peer) = (Some(key), Some(peer.hello.name));
+                // (It may be another one.)
+                self.file.known.other_able = None;
                 self.file.save();
                 (self.pairing_code, self.pairing_error) = (None, None);
             }
@@ -542,6 +601,17 @@ impl Redundancy {
     }
 
     fn message(&mut self, message: Message, stage: &mut Stage<'_>, now: Instant) -> bool {
+        match message {
+            Message::Able(able) => {
+                self.take_able(Some(able));
+                return false;
+            }
+            Message::Leaves => {
+                self.take_able(None);
+                return false;
+            }
+            _ => {}
+        }
         // From the backup, to the one that leads.
         if self.course.phase == Phase::Leading {
             match message {
@@ -551,10 +621,13 @@ impl Redundancy {
                     }
                 }
                 Message::Follows => {
-                    if let (Some(follower), Some(session)) = (&mut self.follower, stage.session.as_mut())
-                        && let Some(place) = follower.begin(session, now)
-                    {
-                        self.send(Message::Begin(place));
+                    if let Some(follower) = &mut self.follower {
+                        follower.begins = true;
+                    }
+                }
+                Message::Compare => {
+                    if let Some(follower) = &mut self.follower {
+                        follower.wants_report = true;
                     }
                 }
                 Message::Newer(versions) => self.newer = Some(versions),
@@ -581,7 +654,9 @@ impl Redundancy {
             _ if !self.course.phase.is_backup() => {}
             Message::Offer(offer) => {
                 self.offer = Some(offer);
-                if !self.waiting {
+                if self.waiting {
+                    self.compare_versions(stage);
+                } else {
                     return self.consider(stage) | let_go;
                 }
             }
@@ -594,27 +669,9 @@ impl Redundancy {
             }
             Message::Show(sent) => return self.receive(*sent, stage),
             Message::Media(media) => self.take_media(*media),
-            Message::Begin(place) => {
-                self.course.begin();
-                (self.holdup, self.yields) = (None, false);
-                if let Some(session) = stage.session.as_mut() {
-                    if let Some(page) = place.page {
-                        session.runner.handle(Action::OpenPage(page), now);
-                    }
-                    session.runner.stand_at(place.playhead);
-                }
-            }
-            Message::Told(told) => {
-                if let Some(session) = stage.session.as_mut()
-                    && self.course.phase == Phase::Following
-                {
-                    // (What cannot be done here, as a cue has ended already, sets the show back in no way.)
-                    let _ = session.obey(&told, now);
-                    if let Some(cue) = told.go_cue() {
-                        self.last_go = Some(LastGo { cue, at: SystemTime::now() });
-                    }
-                }
-            }
+            Message::Begin(report) => self.take_begin(&report, stage, now),
+            Message::Told(told) => self.take_told(&told, stage, now),
+            Message::Report(report) => self.take_report(&report, stage, now),
             Message::Unsaved(unsaved) => self.unsaved_there = unsaved,
             Message::Give => self.give(stage),
             _ => {}
@@ -697,11 +754,7 @@ impl Redundancy {
         if open.is_none() && self.course.phase == Phase::Following {
             self.course.prepare();
         }
-        if let Some(session) = open.filter(|session| !session.is_copy()) {
-            let hash = versions::hash(&session.show().file_json());
-            let term = self.course.term;
-            self.file.show(&id).history.edit(&hash, term, now_ms());
-        }
+        self.note_own_version(open);
         let is_copy = open.is_some_and(Session::is_copy);
         let known = self.file.show(&id);
         let mine = known.history.versions();
@@ -725,6 +778,29 @@ impl Redundancy {
         (self.holdup, self.wanted) = (Some(NotReady::Show), true);
         self.send(Message::Want);
         false
+    }
+
+    /// A show of this computer's own that is open is the version it has.
+    fn note_own_version(&mut self, open: Option<&Session>) {
+        if let Some(session) = open.filter(|session| !session.is_copy()) {
+            let hash = versions::hash(&session.show().file_json());
+            let term = self.course.term;
+            self.file.show(&session.show().id.to_string()).history.edit(&hash, term, now_ms());
+        }
+    }
+
+    /// While a primary started anew is not followed yet: tells it at once if this computer has a newer version of its show,
+    /// so that its user can choose.
+    fn compare_versions(&mut self, stage: &Stage<'_>) {
+        let Some(Offer::Show { id, versions, chosen }) = self.offer.clone() else { return };
+        let open = stage.session.as_ref().filter(|session| session.show().id.to_string() == id);
+        self.note_own_version(open);
+        let mine = self.file.show(&id).history.versions();
+        let is_newer = matches!(relation(mine, &versions), Relation::MineNewer | Relation::Diverged);
+        if is_newer && !chosen && !self.yields {
+            let mine = mine.to_vec();
+            self.send(Message::Newer(mine));
+        }
     }
 
     /// This computer's version of the show `id`, as its file has it: the open one, or the copy.
@@ -762,7 +838,9 @@ impl Redundancy {
         let Some(Offer::Show { id, .. }) = self.offer.clone() else { return };
         let Some((file, json)) = self.own_version(&id, stage) else { return };
         let Some(version) = self.file.show(&id).history.present().cloned() else { return };
-        self.holdup = Some(NotReady::Show);
+        if !self.waiting {
+            self.holdup = Some(NotReady::Show);
+        }
         self.send(Message::Show(Box::new(SentShow {
             id,
             version,
@@ -862,13 +940,13 @@ impl Redundancy {
     }
 
     /// The backup leads from now on, or the primary again.
-    pub fn take_over(&mut self, by_control: bool, stage: &mut Stage<'_>) -> Result<(), Error> {
+    pub fn take_over(&mut self, by: TakenBy, stage: &mut Stage<'_>) -> Result<(), Error> {
         let now = Instant::now();
         self.changed |= self.let_go(stage);
         let Some(session) = stage.session.as_mut().filter(|_| !self.course.phase.leads()) else {
             return Err(AppError::NothingToTakeOver.into());
         };
-        if by_control && !self.course.control_may_take_over(now) {
+        if by == TakenBy::Control && !self.course.control_may_take_over(now) {
             return Err(self.refusal());
         }
         self.course.take_over();
@@ -877,13 +955,14 @@ impl Redundancy {
         let held = session.runner.take_held_messages();
         self.unsent.clear();
         // As long as it is heard the other one has sent them.
-        let silent = |heard: &Instant| self.peer.is_none() || now.saturating_duration_since(*heard) > UNHEARD;
-        if let Some(heard) = self.heard.filter(silent) {
-            self.keep_unsent(held.into_iter().filter(|held| held.at > heard).collect(), now);
+        if let Some(heard) = self.heard.filter(|_| self.is_unheard(now)) {
+            self.unsent = self.kept(held.into_iter().filter(|held| held.at > heard), now);
+            self.unsent_count += self.unsent.len() as u64;
         }
         self.show_unsent();
         session.release_controls(now);
         (self.waiting, self.holdup, self.wanted, self.offer) = (false, None, false, None);
+        self.taken = Some(Taken { by, at: SystemTime::now() });
         self.say_standing();
         self.touched = true;
         Ok(())
@@ -891,7 +970,9 @@ impl Redundancy {
 
     /// The other one has taken over: this one plays on, but is not operated and sends nothing.
     fn stand_down(&mut self, stage: &mut Stage<'_>, now: Instant) {
-        (self.follower, self.newer) = (None, None);
+        (self.follower, self.newer, self.taken) = (None, None, None);
+        // (Until it follows, nothing the other one does is a failure.)
+        (self.watching.followed, self.watching.accepts) = (false, true);
         self.unsent.clear();
         self.show_unsent();
         if let Some(session) = stage.session.as_mut() {
@@ -916,8 +997,37 @@ impl Redundancy {
         self.send(Message::Swapped);
         self.settings.role = RedundancyRole::Primary;
         self.course.role = RedundancyRole::Primary;
+        self.taken = None;
         self.store_settings();
+        // (That may not get there, or too late: its user has taken over again meanwhile.)
+        (self.file.known.unsure, self.reaches_back, self.turned) = (true, false, Some(Instant::now()));
+        self.file.save();
         self.open_link(stage.notices);
+    }
+
+    /// While it is not known which place the other one has: listens and tries to reach it by turns, or two that listen would
+    /// never meet.
+    fn take_turns(&mut self, notices: &mut Vec<Notice>, now: Instant) {
+        if !self.file.known.unsure || self.peer.is_some() || self.settings.address.is_none() {
+            return;
+        }
+        if now.saturating_duration_since(*self.turned.get_or_insert(now)) >= TURN {
+            (self.reaches_back, self.turned) = (!self.reaches_back, Some(now));
+            self.open_link(notices);
+        }
+    }
+
+    /// The two have met, so each has its place: if this one had to reach the other, that is the primary still.
+    fn settle_role(&mut self) {
+        if !std::mem::take(&mut self.file.known.unsure) {
+            return;
+        }
+        self.file.save();
+        if std::mem::take(&mut self.reaches_back) {
+            self.settings.role = RedundancyRole::Backup;
+            self.course.role = RedundancyRole::Backup;
+            self.store_settings();
+        }
     }
 
     /// It is: this one is its backup.
@@ -985,11 +1095,12 @@ impl Redundancy {
                 link.pair(&code);
             }
             Call::Unpair => {
-                (self.file.known.key, self.file.known.peer) = (None, None);
+                self.send(Message::Leaves);
+                let known = &mut self.file.known;
+                (known.key, known.peer, known.other_able) = (None, None, None);
+                (known.unsure, self.reaches_back) = (false, false);
                 self.file.save();
-                if let Some(link) = &self.link {
-                    link.set_key(None);
-                }
+                self.open_link(stage.notices);
             }
             Call::Search(search) => {
                 self.search = match search {
@@ -1023,7 +1134,11 @@ impl Redundancy {
                 self.unsent.retain(|kept| which.is_some_and(|id| kept.id != id));
                 self.show_unsent();
             }
-            Call::TakeOver { by_control } => return self.take_over(by_control, stage),
+            Call::TakeOver { by_control } => {
+                let by = if by_control { TakenBy::Control } else { TakenBy::User };
+                return self.take_over(by, stage);
+            }
+            Call::KeepWaiting => self.keep_waiting(),
             Call::Join => {
                 let leads = self.theirs.as_ref().is_some_and(|theirs| theirs.leads);
                 if self.course.phase != Phase::StoodDown || !leads {
@@ -1046,7 +1161,11 @@ impl Redundancy {
         let role = self.settings.role;
         if role != before.role {
             self.course = Course::new(role, self.course.term, self.course.seen_term);
-            (self.shared, self.their_settings, self.last_go) = (None, None, None);
+            (self.shared, self.their_settings) = (None, None);
+            (self.last_go, self.last_command, self.taken) = (None, None, None);
+            self.send(Message::Leaves);
+            self.take_able(None);
+            self.forget_watching();
             (self.yields, self.unsaved_there, self.heard, self.search) = (false, false, None, None);
             self.unsent.clear();
             self.show_unsent();
@@ -1062,18 +1181,38 @@ impl Redundancy {
             RedundancyRole::Backup => (of.role, of.address.clone(), of.address_port),
         };
         if link(&before) != link(&self.settings) {
+            (self.file.known.unsure, self.reaches_back) = (false, false);
+            self.file.save();
             self.open_link(stage.notices);
         }
         self.settle(stage);
         Ok(())
     }
 
-    fn keep_unsent(&mut self, held: Vec<HeldMessage>, now: Instant) {
+    /// Messages that were held back, with the numbers they get in the list of what was not sent.
+    fn kept(&self, held: impl Iterator<Item = HeldMessage>, now: Instant) -> Vec<Kept> {
         let today = SystemTime::now();
-        for message in held {
-            self.unsent_count += 1;
-            let ago = now.saturating_duration_since(message.at);
-            self.unsent.push(Kept { id: self.unsent_count, at: today - ago, message });
+        let kept = |(id, message): (u64, HeldMessage)| Kept {
+            id,
+            at: today - now.saturating_duration_since(message.at),
+            message,
+        };
+        (self.unsent_count + 1..).zip(held).map(kept).collect()
+    }
+
+    /// On a backup that hears nothing of the primary: lists what has not been sent so far.
+    fn look_at_held(&mut self, session: Option<&Session>, now: Instant) {
+        if !self.course.phase.is_backup() {
+            return;
+        }
+        let heard = self.heard.filter(|_| self.is_unheard(now));
+        let held = session.into_iter().flat_map(|session| session.runner.held_messages());
+        let missed = held.filter(|held| heard.is_some_and(|heard| held.at > heard));
+        let missed: Vec<&HeldMessage> = missed.collect();
+        let last = self.unsent.last().map(|kept| kept.message.at);
+        if (missed.len(), missed.last().map(|held| held.at)) != (self.unsent.len(), last) {
+            self.unsent = self.kept(missed.into_iter().cloned(), now);
+            self.show_unsent();
         }
     }
 
@@ -1112,6 +1251,7 @@ impl Redundancy {
             () if self.settings.address.is_none() => Some(NotReady::NoAddress),
             () if self.file.known.key.is_none() => Some(NotReady::NotPaired),
             () if self.peer.is_none() => Some(NotReady::NotConnected),
+            () if self.waiting => Some(NotReady::PlaysOn),
             () if self.newer_there() => Some(NotReady::Question),
             () => self.holdup,
         };
@@ -1157,6 +1297,7 @@ impl Redundancy {
             return &self.state;
         }
         (self.touched, self.looked) = (false, Some(now));
+        self.look_at_held(session, now);
         if due(self.slow_look, SLOW_LOOK) && self.settings.role != RedundancyRole::Standalone {
             let clock = self.link.as_ref().and_then(Link::clock);
             self.latency_ms = clock.map(|clock| (clock.rtt.as_secs_f64() * 500.0).round() as u32);
@@ -1181,7 +1322,9 @@ impl Redundancy {
             latency_ms: self.latency_ms,
             leads: self.theirs.as_ref().is_some_and(|theirs| theirs.leads),
             lacks: self.follower.as_ref().and_then(|follower| follower.lacks.clone()),
+            health: self.health(),
         });
+        let trouble = self.trouble(now);
         let state = RedundancyState {
             role: self.settings.role,
             phase: self.course.phase,
@@ -1192,9 +1335,15 @@ impl Redundancy {
             peer,
             lacks,
             question: self.question(session),
+            trouble,
+            tone: self.tone(),
+            taken: self.taken,
+            together: self.together(),
+            limits: self.limits(session),
             media,
             unsent: self.unsent_shown.clone(),
             last_go: self.last_go,
+            last_command: self.last_command,
             unsaved_there: self.unsaved_there,
             term: self.course.seen_term,
             refused: self.refused,

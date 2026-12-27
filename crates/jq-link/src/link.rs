@@ -74,17 +74,10 @@ impl<M: Payload, B: Payload + Clone> Link<M, B> {
     }
 }
 
-impl<M, B: Clone + serde::Serialize> Link<M, B> {
-    #[cfg(any(test, feature = "sim"))]
+#[cfg(any(test, feature = "sim"))]
+impl<M, B> Link<M, B> {
     pub(crate) fn simulated(shared: Arc<Shared<M, B>>) -> Self {
         Self { shared, sockets: None, port: None }
-    }
-
-    /// The state sent with every heartbeat from now on. Between two calls the link goes on sending the last one, along
-    /// with how long its owner has not polled it.
-    pub fn set_beat(&self, beat: B) {
-        // (Nobody has to wake up for it.)
-        self.shared.lock().set_beat(beat);
     }
 }
 
@@ -240,9 +233,9 @@ impl<M, B> Link<M, B> {
         }
     }
 
-    fn close(&self) {
+    /// Has the goodbye said after all that was sent, and lets go of the port at once. [`Self::finish`] waits for it.
+    pub fn close(&self) {
         if let Some(sockets) = &self.sockets {
-            // The port is free again at once.
             sockets.lock().unwrap_or_else(PoisonError::into_inner).take();
         }
         let now = self.shared.time.now();

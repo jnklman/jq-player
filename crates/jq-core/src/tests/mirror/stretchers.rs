@@ -99,3 +99,33 @@ fn without_a_number_the_engine_gives_what_it_has() {
     assert_eq!(unstretched(&rig), of(&[("1", false), ("2", true)]));
     assert_eq!(warnings(&mut rig), 1);
 }
+
+/// Of reverbs there are only so many as well. How many ring at a moment is not quite the same on both.
+#[test]
+fn a_cue_gets_its_reverb_if_it_got_it_on_the_first() {
+    let with_reverb = |number: &str| {
+        let mut cue = sound(number, "len9000.wav");
+        *cue.kind.effects_mut().unwrap() = vec![crate::tests::effects::reverb()].into();
+        cue
+    };
+    for busy in [true, false] {
+        let mut pair = Pair::new(vec![with_reverb("1"), with_reverb("2")]);
+        let other = pair.id("2");
+        // There is room for one, which one of the two has given away.
+        for rig in [&mut pair.lead, &mut pair.beside] {
+            rig.runner.set_reverb_cost(Some(0.15));
+        }
+        let rig = if busy { &mut pair.beside } else { &mut pair.lead };
+        let telling = rig.runner.is_telling();
+        rig.runner.set_telling(None);
+        rig.runner.handle(Action::StartCue(other), rig.now());
+        rig.runner.set_telling(telling.then(|| rig.now()));
+        pair.act(Action::Go);
+        pair.run(100);
+        for rig in [&pair.lead, &pair.beside] {
+            let voices = rig.runner.snapshot(rig.now()).voices;
+            let first = voices.iter().find(|voice| voice.name.0 != other).unwrap();
+            assert_eq!(first.dry.is_empty(), busy);
+        }
+    }
+}

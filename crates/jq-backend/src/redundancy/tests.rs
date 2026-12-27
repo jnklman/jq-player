@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 use jq_core::keys::ControlAction;
-use jq_core::{Control, LevelMeter, LocalSettings, NewShowOptions, PeakCache};
+use jq_core::{Action, Control, LevelMeter, LocalSettings, NewShowOptions, PeakCache, TakeoverMode};
 use jq_link::sim::{Machine, Network};
 use jq_show::{Cue, CueId, CueKind, NetDevice, OscMessage};
 
@@ -19,18 +19,26 @@ use crate::remote::{self, Hub, Registry, Remote};
 use crate::session::{EditOp, FakeInputs, ShowView};
 use crate::testing::tempdir;
 
+mod anything;
+mod failures;
+mod joining;
 mod media;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// For show threads that work alone.
 pub(crate) fn alone(dir: &Path) -> Services {
-    Services { file: dir.join("redundancy.json"), copies: dir.join("copies"), opener: Arc::new(Tcp) }
+    Services {
+        file: dir.join("redundancy.json"),
+        copies: dir.join("copies"),
+        opener: Arc::new(Tcp),
+        pretence: Arc::default(),
+    }
 }
 
 /// The network, whose time goes with the real one.
 struct Lan {
-    network: Network<Message, ()>,
+    network: Network<Message, Beat>,
     over: Arc<AtomicBool>,
     clock: Option<JoinHandle<()>>,
 }
@@ -87,10 +95,11 @@ impl EventSink for Sink {
 /// One start of the program on a computer whose files are in `dir`.
 struct Computer {
     dir: PathBuf,
-    machine: Machine<Message, ()>,
+    machine: Machine<Message, Beat>,
     backend: Backend,
     told: Arc<Mutex<Told>>,
     writer: Writer,
+    pretence: pulse::Pretence,
 }
 
 fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
@@ -102,6 +111,7 @@ fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
         std::fs::write(&settings_file, settings).unwrap();
     }
     let (writer, writes) = Writer::spawn();
+    let pretence = pulse::Pretence::default();
     let services = backend::Services {
         settings_file,
         peaks: Arc::new(PeakCache::disabled()),
@@ -115,6 +125,7 @@ fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
             file: dir.join("redundancy.json"),
             copies: dir.join("copies"),
             opener: Arc::new(lan.network.machine(host)),
+            pretence: pretence.clone(),
         },
     };
     let told = Arc::<Mutex<Told>>::default();
@@ -124,7 +135,14 @@ fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
         let shared = remote::Shared::new(backend, Hub::default(), Registry::detached(), assets, previews);
         Remote::new(shared, Arc::new(|_| {}))
     });
-    Computer { dir: dir.into(), machine: lan.network.machine(host), backend: Backend::new(tx), told, writer }
+    Computer {
+        dir: dir.into(),
+        machine: lan.network.machine(host),
+        backend: Backend::new(tx),
+        told,
+        writer,
+        pretence,
+    }
 }
 
 impl Computer {
@@ -185,6 +203,18 @@ impl Computer {
     fn become_role(&self, role: RedundancyRole) {
         let address = (role == RedundancyRole::Backup).then(|| "primary".into());
         self.call(Call::Set(RedundancySettings { role, address, ..Default::default() })).unwrap();
+    }
+
+    fn mode(&self, takeover: TakeoverMode) {
+        self.until("its settings", |told| {
+            told.view.as_ref().is_some_and(|view| view.settings.redundancy.role == told.state.redundancy.role)
+        });
+        let settings = RedundancySettings { takeover, ..self.settings().redundancy };
+        self.call(Call::Set(settings)).unwrap();
+    }
+
+    fn pretend(&self, change: impl FnOnce(&mut pulse::Pretended)) {
+        change(&mut self.pretence.lock().unwrap());
     }
 
     fn edit(&self, op: EditOp) -> Result<u64, Error> {

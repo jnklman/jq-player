@@ -518,6 +518,10 @@ impl Redundancy {
         true
     }
 
+    pub(super) fn is_holding_show(&self) -> bool {
+        self.media.held.is_some()
+    }
+
     /// The same if its files are there by now, or have taken too long.
     fn let_go_if_there(&mut self, stage: &mut Stage<'_>) -> bool {
         let Some(held) = &self.media.held else { return false };

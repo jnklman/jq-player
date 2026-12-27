@@ -9,7 +9,7 @@ use crate::error::{Lost, PairingError, Refusal};
 use crate::files::Files;
 use crate::key::Code;
 use crate::record::{self, Arrived, Beat, Parts};
-use crate::{BEAT_EVERY, Config, Event, Hello, Key, Peer, SILENCE};
+use crate::{BEAT_EVERY, Config, Event, Hello, Key, Peer, SILENCE, Tell};
 
 /// Messages waiting to be sent, and how long the first may wait. Whoever falls behind further is cut off, as what
 /// comes so late is worth nothing and has to be made good otherwise.
@@ -96,7 +96,7 @@ pub(crate) struct State<M, B> {
     pub code: Option<Code>,
     /// The code to pair with next, on the connecting side.
     pub pair_with: Option<String>,
-    beat: B,
+    beat: Tell<B>,
     polled: Stamp,
     inbox: VecDeque<Entry<M>>,
     inbox_bytes: usize,
@@ -130,15 +130,11 @@ impl<M, B: Clone + serde::Serialize> State<M, B> {
         }
     }
 
-    pub fn set_beat(&mut self, beat: B) {
-        self.beat = beat;
-    }
-
     /// The next thing for the sending side of connection `id`, of which `parts` is the message being sent.
     pub fn next(&mut self, id: u64, parts: &mut Option<Parts>, now: Stamp) -> Next<M> {
         let idle = now.since(self.polled);
         let closed = self.closed;
-        let value = &self.beat;
+        let tell = &self.beat;
         let Some(connection) = self.connection.as_mut().filter(|connection| connection.id == id) else {
             return Next::Gone;
         };
@@ -150,7 +146,7 @@ impl<M, B: Clone + serde::Serialize> State<M, B> {
             connection.beats = connection.beats.saturating_add(1);
             connection.next_beat = now.after(every);
             let idle = idle.as_micros() as u64;
-            let beat = Beat { sent: now, heard: connection.echo, idle, value: value.clone() };
+            let beat = Beat { sent: now, heard: connection.echo, idle, value: tell() };
             if let Some(record) = record::beat(&beat) {
                 return Next::Record(record);
             }

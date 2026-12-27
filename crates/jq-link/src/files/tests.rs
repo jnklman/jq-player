@@ -25,7 +25,7 @@ impl Both {
             version: "1".into(),
             hello: Hello { machine: machine.into(), name: machine.into(), run: "1".into(), term: 0 },
             key: Some(key.clone()),
-            beat: (),
+            beat: std::sync::Arc::new(|| ()),
             wake: None,
         };
         let giving = network.machine("a").listen(([0, 0, 0, 0], 1).into(), config("a")).unwrap();

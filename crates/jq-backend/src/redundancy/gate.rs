@@ -6,7 +6,7 @@ use jq_core::error::{AppError, Error};
 use jq_core::osc::Incoming;
 use jq_core::{Action, SharedSettings};
 
-use super::{Call, Redundancy, Stage};
+use super::{Call, Redundancy, Stage, TakenBy};
 use crate::backend::{Reply, Request};
 use crate::session::redundancy::Pressed;
 use crate::session::{EditOp, Session};
@@ -175,7 +175,7 @@ fn control(pressed: Pressed, redundancy: &mut Redundancy, stage: &mut Stage<'_>)
     let refused = match pressed {
         Pressed::Nothing => false,
         Pressed::Control => true,
-        Pressed::TakeOver => redundancy.take_over(true, stage).is_err(),
+        Pressed::TakeOver => redundancy.take_over(TakenBy::Control, stage).is_err(),
     };
     if refused {
         redundancy.refuse();

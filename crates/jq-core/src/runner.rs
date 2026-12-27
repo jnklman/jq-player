@@ -231,6 +231,8 @@ pub struct Runner {
     following: Following,
     /// When what the engine tells was so.
     clock: EngineClock,
+    /// See [`Runner::set_reverb_cost`].
+    reverb_cost: Option<f64>,
     /// See [`Runner::set_stretchers`].
     stretchers: Option<usize>,
     /// GOs taken on the playhead cue (Repeat); any playhead move resets it.
@@ -339,6 +341,7 @@ impl Runner {
             repairs: Repairs::default(),
             following: Following::new(now),
             clock: EngineClock::default(),
+            reverb_cost: None,
             stretchers: None,
             repeat_done: 0,
             roots: Vec::new(),
@@ -583,7 +586,7 @@ impl Runner {
     pub fn carry_over(&mut self, next: &mut Runner) {
         self.meters.retain(|_| false);
         next.meters = std::mem::take(&mut self.meters);
-        next.stretchers = self.stretchers;
+        (next.stretchers, next.reverb_cost) = (self.stretchers, self.reverb_cost);
         if next.show.id == self.show.id {
             // What is tried goes on (the settings dialog is still open).
             next.preview_level = self.preview_level;

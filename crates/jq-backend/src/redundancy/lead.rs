@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use jq_core::{LocalSettings, SharedSettings, Told};
 
-use super::message::{Message, Offer, Place, SentShow};
+use super::message::{Message, Offer, SentShow};
 use super::packer::Mark;
 use super::state::NotReady;
 use super::versions::Version;
@@ -32,7 +32,7 @@ impl Tracked {
     }
 
     /// The show as sent, if it is not older than `mark`.
-    fn packed(&self, mark: Mark) -> Option<&(Mark, SentShow)> {
+    pub fn packed(&self, mark: Mark) -> Option<&(Mark, SentShow)> {
         self.packed.as_ref().filter(|(at, _)| at.serial == mark.serial && at.revision >= mark.revision)
     }
 }
@@ -55,9 +55,14 @@ pub struct Follower {
     /// It asks for the show offered.
     pub wants: bool,
     /// What the backup has.
-    given: Option<Mark>,
+    pub given: Option<Mark>,
+    /// It wants to begin with what runs now.
+    pub begins: bool,
     /// It is told all from now on.
     begun: bool,
+    /// When it was last told what runs, and whether it wants to know that at once.
+    pub reported: Option<Instant>,
+    pub wants_report: bool,
     queue: VecDeque<Item>,
     /// The newest version in the queue or sent.
     queued: Option<Mark>,
@@ -89,18 +94,18 @@ impl Follower {
         self.begun && self.given == Some(mark)
     }
 
-    /// The backup has the show: from now on it is told what `session` does. Where it has to begin.
-    pub fn begin(&mut self, session: &mut Session, now: Instant) -> Option<Place> {
-        let Some(Offered::Show(serial)) = self.offered else { return None };
-        if serial != session.serial() || self.given.is_none() {
-            return None;
-        }
-        self.begun = true;
-        self.queue.clear();
+    /// The backup has the show as it is, and gets all that runs: what was still to be told is in that, but for settings.
+    pub fn begin(&mut self) -> Vec<Message> {
+        (self.begun, self.begins) = (true, false);
         self.queued = self.given;
-        session.runner.set_telling(None);
-        session.runner.set_telling(Some(now));
-        Some(Place { playhead: session.runner.playhead_cue(), page: session.runner.page() })
+        let settings =
+            |item| if let Item::Settings(shared) = item { Some(Message::Settings(shared)) } else { None };
+        std::mem::take(&mut self.queue).into_iter().filter_map(settings).collect()
+    }
+
+    /// It has the show as it is at `mark`, and nothing is still to be told.
+    pub fn has_all(&self, mark: Mark) -> bool {
+        self.has(mark) && self.queue.is_empty()
     }
 
     /// Puts what has changed into the queue: the show and the settings before what was done, which may go by them.
@@ -211,11 +216,15 @@ impl Redundancy {
             }
             return;
         }
+        if follower.begins {
+            self.begin(follower, session, at, now);
+        }
         if !follower.begun {
             return;
         }
         follower.gather(session);
         self.drain(follower);
+        self.tell_report(follower, session, at, now);
         if let Some(unsaved) = follower.saved_news(session, now) {
             if !unsaved {
                 self.note_original(session);

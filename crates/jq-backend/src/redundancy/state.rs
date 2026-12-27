@@ -4,12 +4,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use jq_core::{CueName, OutgoingMessage, RedundancyRole, TakeoverMode};
+use jq_core::{Commanded, CueName, OutgoingMessage, RedundancyRole, TakeoverMode};
 use jq_i18n::Detail;
 use jq_link::{Found, Lost, PairingError, Refusal};
 use jq_show::CueId;
 use serde::{Deserialize, Serialize};
 
+use super::alarm::{Failure, Sound, Tone};
 use super::media::{MediaProblem, Trial};
 
 /// Which part this computer has at the moment.
@@ -73,6 +74,8 @@ pub enum NotReady {
     Question,
     /// The show is on its way.
     Show,
+    /// The primary was started anew, and this computer plays on what that knows nothing of.
+    PlaysOn,
     /// So many media files are not there.
     MediaMissing(usize),
     /// Media files are still being looked at.
@@ -108,7 +111,8 @@ pub struct VersionInfo {
 pub enum Question {
     /// The backup has a version of the show that this one is not newer than. `diverged`: both have changes of their own.
     Version { mine: VersionInfo, theirs: VersionInfo, diverged: bool },
-    /// The primary has been started anew while cues still run here: follow it at once? Otherwise as soon as none runs.
+    /// The primary has been started anew while cues still run here: follow it at once, which stops them? Otherwise as soon
+    /// as none runs.
     PrimaryRestarted,
 }
 
@@ -163,6 +167,8 @@ pub struct PeerState {
     pub leads: bool,
     /// What the backup lacks, as it tells the primary; `None`: it has not yet.
     pub lacks: Option<Vec<NotReady>>,
+    /// While it is connected.
+    pub health: Option<Health>,
 }
 
 /// Something a MIDI or OSC cue would have sent after the other computer was last heard of.
@@ -184,6 +190,89 @@ pub struct LastGo {
     pub at: SystemTime,
 }
 
+/// The last thing done on the primary that this backup has heard of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastCommand {
+    pub what: Commanded,
+    pub at: SystemTime,
+}
+
+/// Something is wrong with the primary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Trouble {
+    pub failure: Failure,
+    pub since: SystemTime,
+    /// The user is to say whether this computer takes over: [`super::Call::TakeOver`] or [`super::Call::KeepWaiting`]. Else it
+    /// is only shown.
+    pub asks: bool,
+}
+
+/// Why this computer took over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakenBy {
+    /// Its user clicked on it, or typed the command.
+    User,
+    /// A key, MIDI or OSC.
+    Control,
+    /// Nobody: the primary failed, and it is set to do so.
+    Itself(Failure),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub by: TakenBy,
+    pub at: SystemTime,
+}
+
+/// How well this backup follows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Together {
+    /// How far the cue that is furthest from where the primary has it is off; `None`: none plays on both.
+    pub apart_ms: Option<u32>,
+    /// Cues that run there and cannot here, as their files are missing or cannot be read, or as they were deleted from the
+    /// show while they ran.
+    pub lacks: Vec<CueId>,
+    /// How many differences had to be set right since it began to follow.
+    pub repairs: u32,
+}
+
+/// How the other computer is doing by its last heartbeat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Health {
+    pub sound: Sound,
+    /// Its program stands still.
+    pub hangs: bool,
+    /// It stands still as well, but waits for an audio driver or a show being opened.
+    pub waits: bool,
+}
+
+/// How many of something cues get at once; `None`: any number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit {
+    /// This computer has room for so many, ...
+    pub own: Option<usize>,
+    /// ... the other one for so many.
+    pub other: Option<usize>,
+}
+
+impl Limit {
+    /// What counts on both.
+    pub fn agreed(self) -> Option<usize> {
+        self.own.into_iter().chain(self.other).min()
+    }
+
+    /// It is the other one that has room for fewer.
+    pub fn is_by_other(self) -> bool {
+        self.agreed() != self.own
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub reverbs: Limit,
+    pub stretchers: Limit,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RedundancyState {
     pub role: RedundancyRole,
@@ -198,10 +287,23 @@ pub struct RedundancyState {
     /// What this backup lacks; empty: it is ready to take over.
     pub lacks: Vec<NotReady>,
     pub question: Option<Question>,
+    /// On the backup: the primary has failed, or seems to have.
+    pub trouble: Option<Trouble>,
+    /// Whether the other one's pilot tone is heard.
+    pub tone: Tone,
+    /// Of this computer's last takeover, as long as it leads by it.
+    pub taken: Option<Taken>,
+    /// On the backup, while it follows.
+    pub together: Option<Together>,
+    /// What both agreed on, while a show is open and the other one has said what it has room for.
+    pub limits: Option<Limits>,
     /// On the backup, while it has a show of the primary's.
     pub media: Option<MediaCopy>,
+    /// What was held back here and may not have been sent by the other computer: on a backup that hears nothing of the
+    /// primary what it is so far, after a takeover what can be sent ([`super::Call::SendUnsent`]).
     pub unsent: Arc<Vec<Unsent>>,
     pub last_go: Option<LastGo>,
+    pub last_command: Option<LastCommand>,
     /// The primary's show has changes that are not in its file.
     pub unsaved_there: bool,
     /// The number of the last takeover, of either.

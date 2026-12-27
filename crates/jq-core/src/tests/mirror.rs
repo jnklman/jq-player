@@ -7,6 +7,7 @@ use super::*;
 use crate::mirror::{Choice, Did, GoWay, Left, Place, Playhead, Skipped, Started, ValueOf};
 
 mod anything;
+mod cost;
 mod drift;
 mod messages;
 mod repair;
@@ -1008,6 +1009,39 @@ fn what_is_not_there_is_reported_and_the_rest_done() {
     pair.act(Action::JumpForward(pair.id("2")));
     pair.run(100);
     assert_eq!(pair.missed[0].1, Missed::NotRunning);
+}
+
+#[test]
+fn what_was_done_can_be_read() {
+    let mut pair = Pair::new(vec![sound("1", "len9000.wav"), sound("2", "len9000.wav")]);
+    let (first, second) = (pair.id("1"), pair.id("2"));
+    for action in [
+        Action::Go,
+        Action::SetPlayhead(first),
+        Action::StartCue(second),
+        Action::TogglePauseCue(first),
+        Action::StopCue(second),
+        Action::PlayheadNext,
+        Action::VolumeUp(first),
+        Action::Panic,
+        Action::StopAll,
+    ] {
+        pair.act(action);
+        pair.run(20);
+    }
+    let done: Vec<Commanded> = pair.told.iter().filter_map(Told::commanded).collect();
+    let expected = [
+        Commanded::Go(first),
+        Commanded::Playhead(Some(first)),
+        Commanded::Start(second),
+        Commanded::Pause(first),
+        Commanded::Stop(second),
+        Commanded::Playhead(Some(second)),
+        Commanded::Other,
+        Commanded::Panic,
+        Commanded::StopAll,
+    ];
+    assert_eq!(done, expected);
 }
 
 /// Another output is opened: the counting goes on.

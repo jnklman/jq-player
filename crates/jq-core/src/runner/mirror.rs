@@ -548,11 +548,6 @@ impl Runner {
         }
     }
 
-    /// Puts the playhead where the other runner has it; `None`: past the last cue, where a GO starts nothing.
-    pub fn stand_at(&mut self, cue: Option<CueId>) {
-        self.take_playhead(Playhead { cue, ..self.playhead_now() });
-    }
-
     pub(super) fn take_playhead(&mut self, told: Playhead) {
         let index = told.cue.and_then(|cue| self.show.index_of(cue));
         if index.is_none() && told.cue.is_some() {

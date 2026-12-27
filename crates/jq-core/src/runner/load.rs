@@ -525,10 +525,10 @@ impl Runner {
         p.effects = effects::params(&a.live_effects.over(&a.chain), |bus| self.slots.slot_of(bus));
         let ducked = self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked);
         (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
-        let others = self.reverbs_running() + how.reverbs;
         let dry = match how.dry {
-            None => self.reverb_budget().fit(&mut p.effects, &[], &[], others),
+            None => self.fit_reverbs(a.cue, &mut p.effects, how.reverbs),
             Some(dry) => {
+                let others = self.reverbs_running() + how.reverbs;
                 // (All others count as there already.)
                 let told: Vec<_> = p.effects.iter().filter(|own| !dry.contains(&own.id)).copied().collect();
                 self.reverb_budget().fit(&mut p.effects, &told, dry, others)

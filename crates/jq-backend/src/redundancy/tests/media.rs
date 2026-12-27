@@ -6,14 +6,14 @@ use super::*;
 use crate::session::Import;
 
 /// `seconds` of 16-bit stereo, all samples `level`: silent ones and others have the same size.
-fn wav(seconds: f64, level: u8) -> Vec<u8> {
+pub(super) fn wav(seconds: f64, level: u8) -> Vec<u8> {
     let frames = (seconds * 48000.0) as usize;
     let mut wav = remote::render::wav_header(frames).to_vec();
     wav.resize(wav.len() + frames * 4, level);
     wav
 }
 
-fn sound(file: &str) -> Cue {
+pub(super) fn sound(file: &str) -> Cue {
     Cue::new(CueKind::Sound(jq_show::SoundCue::new(file.to_owned())))
 }
 
@@ -37,7 +37,7 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// The show "Hamlet" in `dir` with these files, one cue for each.
-fn write_show(dir: &Path, media: &[(&str, Vec<u8>)]) -> PathBuf {
+pub(super) fn write_show(dir: &Path, media: &[(&str, Vec<u8>)]) -> PathBuf {
     let folder = dir.join("Hamlet");
     std::fs::create_dir_all(folder.join("media")).unwrap();
     for (name, bytes) in media {
@@ -52,7 +52,7 @@ fn write_show(dir: &Path, media: &[(&str, Vec<u8>)]) -> PathBuf {
 }
 
 /// Two that are paired, the primary with [`write_show`]'s show, and nowhere on the backup's way to find its folder.
-fn with_media(name: &str, media: &[(&str, Vec<u8>)]) -> Pair {
+pub(super) fn with_media(name: &str, media: &[(&str, Vec<u8>)]) -> Pair {
     let (pair, _) = pair(&format!("media-{name}"));
     let path = write_show(&pair.dir.join("primary/show"), media);
     pair.primary.backend.ask_blocking(|reply| Request::Open(path, reply), PATIENCE).unwrap();
@@ -73,7 +73,7 @@ fn question(state: &RedundancyState) -> Option<&FolderQuestion> {
 
 impl Computer {
     /// Has all copied into a new folder, which is returned once it is known.
-    fn copy_all(&self) -> PathBuf {
+    pub(super) fn copy_all(&self) -> PathBuf {
         self.until_state("a folder is asked for", |state| question(state).is_some());
         std::fs::create_dir_all(self.dir.join("shows")).unwrap();
         self.call(Call::CopyAll(self.dir.join("shows"))).unwrap();
@@ -84,7 +84,7 @@ impl Computer {
     }
 
     #[track_caller]
-    fn until_ready(&self) {
+    pub(super) fn until_ready(&self) {
         self.until_state("ready", |state| state.lacks == [NotReady::NoAudio]);
     }
 

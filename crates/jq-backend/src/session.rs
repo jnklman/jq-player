@@ -50,6 +50,7 @@ pub(crate) use checks::check_preset;
 use checks::limits_in_range;
 pub use control::LearnTarget;
 use control::{Held, OscPort, attach_osc_out};
+pub use devices::OutputNow;
 use devices::{main_spec, open_output};
 pub use edit::EditOp;
 use edit::LastRun;

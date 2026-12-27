@@ -76,6 +76,11 @@ pub(crate) fn tail(chain: &[EffectParams]) -> f64 {
 /// Share of real time that the reverbs of running cues may take together. Those of busses run always and do not count.
 const REVERB_SHARE: f64 = 0.15;
 
+/// How many reverbs cues may have at once where one takes the share `cost` of real time; `None`: any number.
+pub fn most_reverbs(cost: f64) -> Option<usize> {
+    (cost > 0.0).then_some((REVERB_SHARE / cost + 1e-9) as usize)
+}
+
 /// The reverbs on in a chain.
 pub(crate) fn reverbs(chain: &[EffectParams]) -> usize {
     chain.iter().filter(|effect| is_reverb(effect)).count()

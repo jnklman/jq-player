@@ -9,6 +9,7 @@ use jq_link::Key;
 use jq_show::files;
 use serde::{Deserialize, Serialize};
 
+use super::limits::Able;
 use super::versions::History;
 use crate::random::random_hex;
 use crate::writer::{self, Writer};
@@ -37,6 +38,11 @@ pub struct Known {
     pub key: Option<Key>,
     /// The name of the one it is paired with.
     pub peer: Option<String>,
+    /// What that has room for.
+    pub other_able: Option<Able>,
+    /// This computer has become the primary for the one it took over from, which has not been its backup yet and may not even
+    /// know.
+    pub unsure: bool,
     /// The number of this computer's last takeover: the one with the higher leads.
     pub term: u64,
     /// The highest number heard of.

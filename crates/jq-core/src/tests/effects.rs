@@ -491,7 +491,7 @@ fn a_load_goes_through_cues_with_effects_as_live() {
 }
 
 /// Audible for a good second after the sound has ended.
-fn reverb() -> Effect {
+pub(super) fn reverb() -> Effect {
     Effect::new(EffectKind::Reverb(Reverb { decay: 1.0, wet: 1.0, ..Reverb::default() }))
 }
 
@@ -565,6 +565,27 @@ fn reverbs_added_and_switched_on_while_cues_run_need_room_too() {
     assert_eq!(dry(&mut rig), NONE);
     rig.run(1000);
     assert_eq!(ringing(&rig), ["2", "3", "4"]);
+}
+
+/// Another computer is to do the same, on which a reverb is dearer.
+#[test]
+fn as_many_reverbs_as_another_machine_has_room_for() {
+    for (other, most) in [(0.075, 2), (0.01, 3), (0.0, 3)] {
+        assert_eq!(crate::most_reverbs(f64::max(0.05, other)), Some(most));
+        let mut rig = with_reverbs(4, 0.05);
+        start(&mut rig, "1");
+        start(&mut rig, "2");
+        start(&mut rig, "3");
+        assert_eq!(dry(&mut rig), NONE);
+        // What runs keeps its reverbs.
+        rig.runner.set_reverb_cost(Some(other));
+        rig.run(1050);
+        assert_eq!(ringing(&rig), ["1", "2", "3"]);
+        rig.run(2000);
+        (1..=4).for_each(|i| start(&mut rig, &i.to_string()));
+        assert_eq!(dry(&mut rig).len(), 4 - most);
+    }
+    assert_eq!((crate::most_reverbs(0.0), crate::most_reverbs(f64::NAN)), (None, None));
 }
 
 #[test]

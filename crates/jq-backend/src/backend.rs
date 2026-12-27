@@ -347,6 +347,7 @@ fn run<S: EventSink>(
         out.services.recent.clone(),
         midi_tx.clone(),
     );
+    redundancy.follow_this_thread();
     let mut last_state = Instant::now();
     // A tick looked at the show but its state was not due yet. The next
     // state must not wait for an idle poll: the last change before the show
@@ -385,6 +386,11 @@ fn run<S: EventSink>(
         let mut notices = Vec::new();
         // A bug in one request must not take the running show down.
         let mut failed = false;
+        if redundancy.is_active() && !requests.is_empty() {
+            let mut host = ShowHost { out: &out, midi_tx: &midi_tx };
+            let mut stage = Stage { session: &mut session, host: &mut host, notices: &mut notices };
+            failed |= catch_unwind(AssertUnwindSafe(|| redundancy.catch_up(&mut stage))).is_err();
+        }
         let mut handle = |session: &mut Option<Session>, r| {
             let handled = catch_unwind(AssertUnwindSafe(|| {
                 handle(&out, session, r, &midi_tx, &mut redundancy, &mut notices)
@@ -928,6 +934,7 @@ fn open<S: EventSink>(
     midi_tx: &Sender<Request>,
     notices: &mut Vec<Notice>,
 ) -> Session {
+    let _waiting = jq_audio::this_thread_waits();
     let services = &out.services;
     Session::open(
         file,

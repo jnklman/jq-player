@@ -18,7 +18,7 @@ const HOME: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOS
 fn config(machine: &str, key: Option<&Key>) -> Config<u32> {
     let hello =
         Hello { machine: machine.into(), name: format!("Machine {machine}"), run: "1".into(), term: 3 };
-    Config { version: "1.2.3".into(), hello, key: key.cloned(), beat: 0, wake: None }
+    Config { version: "1.2.3".into(), hello, key: key.cloned(), beat: std::sync::Arc::new(|| 0), wake: None }
 }
 
 /// A listening link and one that connects to it, paired already.

@@ -22,7 +22,25 @@ const PREVIEW_VOICES: usize = 2;
 /// How long nothing has played before the output is opened again for an ASIO driver's inputs.
 const ASIO_QUIET: Duration = Duration::from_secs(2);
 
+/// How the main output does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputNow {
+    /// It has a device, whose driver has asked for sound so often.
+    Open { callbacks: u32 },
+    /// The device that is set is not there.
+    Gone,
+}
+
 impl Session {
+    /// The main output's host and device as they are set, and how it does.
+    pub fn output_now(&self) -> ((Option<String>, Option<String>), OutputNow) {
+        let now = match self.has_audio() {
+            true => OutputNow::Open { callbacks: self.output.callbacks() },
+            false => OutputNow::Gone,
+        };
+        ((self.settings.host.clone(), self.settings.device.clone()), now)
+    }
+
     /// Reports stream errors, a device lost or back again and a changed
     /// callback size. Returns true if the show view changed.
     pub fn audio_tick(&mut self, notices: &mut Vec<Notice>) -> bool {

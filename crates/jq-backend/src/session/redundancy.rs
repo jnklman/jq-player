@@ -3,12 +3,12 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use jq_core::command::{self, Command, Plan};
 use jq_core::midi;
 use jq_core::osc::{self, Incoming};
-use jq_core::{Missed, Notice, SharedSettings, Told};
+use jq_core::{Compared, Missed, Notice, RunnerSnapshot, SharedSettings, Told};
 use jq_show::paths::MediaIssue;
 use jq_show::{Apart, CueId, MediaPlace, Outside, Show, ShowFile};
 
@@ -255,11 +255,13 @@ impl Session {
         self.own_settings.is_some()
     }
 
-    /// Notes what this computer is; the settings file is written by whoever has changed it.
-    pub fn note_redundancy(&mut self, redundancy: &jq_core::RedundancySettings) {
-        if self.settings.redundancy != *redundancy {
+    /// Notes what this computer is, and returns whether that is news; the settings file is written by whoever has changed it.
+    pub fn note_redundancy(&mut self, redundancy: &jq_core::RedundancySettings) -> bool {
+        let changed = self.settings.redundancy != *redundancy;
+        if changed {
             self.settings.redundancy = redundancy.clone();
         }
+        changed
     }
 
     /// Lets go of all that is held by controls, as they do nothing any more, or are other ones now.
@@ -302,6 +304,12 @@ impl Session {
             self.runner.set_file_lengths(self.file_lengths());
         }
         self.runner.obey(told, now)
+    }
+
+    /// Becomes what the other computer's runner was `age` ago ([`jq_core::Runner::take_over_state`]).
+    pub fn take_over_state(&mut self, theirs: &RunnerSnapshot, age: Duration, now: Instant) -> Compared {
+        self.runner.set_file_lengths(self.file_lengths());
+        self.runner.take_over_state(theirs, age, now)
     }
 
     /// What a line of the command panel would do now.

@@ -1000,7 +1000,7 @@ impl Runner {
         // (What a fast-forward leaves is asked in `hand_over`.)
         let dry = match self.forward {
             Some(_) => Vec::new(),
-            None => self.reverb_budget().fit(&mut p.effects, &[], &[], self.reverbs_running()),
+            None => self.fit_reverbs(id, &mut p.effects, 0),
         };
         let effects = p.effects.clone();
 

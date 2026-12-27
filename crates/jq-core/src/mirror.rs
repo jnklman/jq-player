@@ -54,6 +54,68 @@ impl Told {
             _ => None,
         }
     }
+
+    /// What was done, for who wants to read it; `None` for what no operator has done.
+    pub fn commanded(&self) -> Option<Commanded> {
+        use Commanded as Is;
+        let one = |cues: &[CueId]| cues.first().copied().filter(|_| cues.len() == 1);
+        Some(match &self.did {
+            Did::Go { cue } => Is::Go(*cue),
+            Did::Load { cue, start, .. } => {
+                if *start {
+                    Is::Start(*cue)
+                } else {
+                    Is::Load(*cue)
+                }
+            }
+            Did::Panic { .. } => Is::Panic,
+            Did::Oops { cue, .. } => Is::Oops(*cue),
+            Did::Stop { cues } => one(cues).map_or(Is::Other, Is::Stop),
+            Did::Fade { cues, .. } => one(cues).map_or(Is::Other, Is::Fade),
+            Did::Control(Control::FadeAll { .. }) => Is::FadeAll,
+            Did::Act(action) => match *action {
+                Action::StartCue(cue) | Action::RestartCue(cue) => Is::Start(cue),
+                Action::PauseCue(cue) => Is::Pause(cue),
+                Action::ResumeCue(cue) => Is::Resume(cue),
+                Action::PauseAll => Is::PauseAll,
+                Action::ResumeAll => Is::ResumeAll,
+                Action::StopAll => Is::StopAll,
+                Action::ResetShow => Is::ResetShow,
+                _ => Is::Other,
+            },
+            Did::Playhead => Is::Playhead(self.playhead.and_then(|playhead| playhead.cue)),
+            Did::Drawn { .. } | Did::Begun(_) => return None,
+            _ => Is::Other,
+        })
+    }
+}
+
+/// What an operator has done ([`Told::commanded`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Commanded {
+    /// A GO on the list.
+    Go(CueId),
+    /// A cue was started by itself, from its beginning or from a time.
+    Start(CueId),
+    Stop(CueId),
+    /// Faded out.
+    Fade(CueId),
+    Pause(CueId),
+    Resume(CueId),
+    /// Loaded at a time, waiting for its GO.
+    Load(CueId),
+    /// A GO on this cue was taken back.
+    Oops(CueId),
+    PauseAll,
+    ResumeAll,
+    StopAll,
+    FadeAll,
+    Panic,
+    ResetShow,
+    /// The playhead was moved to this cue; `None`: behind the last one.
+    Playhead(Option<CueId>),
+    /// Anything else, such as a level or a jump, or something done to several cues.
+    Other,
 }
 
 /// Why [`crate::Runner::obey`] could not do all it was told. The rest is done.
@@ -162,6 +224,8 @@ pub(crate) enum Choice {
     Stopwatch(String, f64, bool),
     /// Whether a voice of this cue got a stretcher, of which only so many are given out.
     Stretches(CueId, bool),
+    /// How many reverbs there were already when a voice of this cue with some began: there may only be so many.
+    Reverbs(CueId, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -418,6 +482,16 @@ impl Mirror {
         self.note(|| Choice::Stretches(cue, own));
         let told = self.take(|choice| match choice {
             Choice::Stretches(of, gets) if *of == cue => Some(*gets),
+            _ => None,
+        });
+        told.unwrap_or(own)
+    }
+
+    /// How many reverbs count as running as a voice of `cue` that has some begins, here `own`.
+    pub fn reverbs(&mut self, cue: CueId, own: usize) -> usize {
+        self.note(|| Choice::Reverbs(cue, own));
+        let told = self.take(|choice| match choice {
+            Choice::Reverbs(of, others) if *of == cue => Some(*others),
             _ => None,
         });
         told.unwrap_or(own)

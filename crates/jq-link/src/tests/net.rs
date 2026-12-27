@@ -1,6 +1,8 @@
 //! Over real TCP on this machine.
 
 use std::net::{Ipv4Addr, TcpListener};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -181,8 +183,16 @@ fn nobody_there_is_told_once_and_dropping_takes_no_time() {
 
 #[test]
 fn heartbeats_go_on_while_the_owner_stands_still() {
-    let (primary, backup) = pair_of_links();
-    primary.set_beat(7);
+    let key = Key::random();
+    let value = Arc::new(AtomicU32::new(0));
+    let told = value.clone();
+    let beat = Arc::new(move || told.load(Ordering::Relaxed));
+    let primary = Link::listen(HOME, Config { beat, ..config("a", Some(&key)) }).unwrap();
+    let backup: TestLink =
+        Link::connect("127.0.0.1", primary.port().unwrap(), config("b", Some(&key))).unwrap();
+    connected(&primary);
+    connected(&backup);
+    value.store(7, Ordering::Relaxed);
     let started = Instant::now();
     let mut idle = Duration::ZERO;
     while idle < Duration::from_millis(1500) {

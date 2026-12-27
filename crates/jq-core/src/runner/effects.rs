@@ -6,7 +6,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jq_engine::{Curve, EffectPart, EffectTarget, Held, PARAM_SMOOTHING, VoiceId, gain_to_db};
+use jq_engine::{
+    Curve, EffectId, EffectParams, EffectPart, EffectTarget, Held, PARAM_SMOOTHING, VoiceId, gain_to_db,
+};
 use jq_show::{CueId, Effect, EffectCue, EffectRef, Show};
 
 use super::action::EffectTo;
@@ -488,8 +490,36 @@ impl Runner {
         }
     }
 
+    /// The cues get only as many reverbs from now on as a computer has room for on which one costs `cost`
+    /// ([`Runner::own_reverb_cost`]), if that is dearer than here. What runs keeps its reverbs. `None`: as many as this one
+    /// has room for.
+    pub fn set_reverb_cost(&mut self, cost: Option<f64>) {
+        self.reverb_cost = cost;
+    }
+
+    /// The share of real time one reverb takes on this machine.
+    pub fn own_reverb_cost(&self) -> f64 {
+        self.engine.config().reverb_cost
+    }
+
     pub(super) fn reverb_budget(&self) -> Budget {
-        Budget { cost: self.engine.config().reverb_cost }
+        let own = self.own_reverb_cost();
+        Budget { cost: self.reverb_cost.map_or(own, |cost| own.max(cost)) }
+    }
+
+    /// Switches those reverbs of a voice of `cue` that begins off there is no room for, `more` of others not yet being among
+    /// those that run, and gives them.
+    pub(super) fn fit_reverbs(
+        &mut self,
+        cue: CueId,
+        wanted: &mut [EffectParams],
+        more: usize,
+    ) -> Vec<EffectId> {
+        if effects::reverbs(wanted) == 0 {
+            return Vec::new();
+        }
+        let others = self.mirror.reverbs(cue, self.reverbs_running() + more);
+        self.reverb_budget().fit(wanted, &[], &[], others)
     }
 
     /// The reverbs of all cues that are heard. (What is cut off has only its last moment.)

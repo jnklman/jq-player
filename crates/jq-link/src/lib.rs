@@ -80,6 +80,10 @@ pub struct Peer {
 /// Called by the link's threads when there is something to [`Link::poll`]. It must return at once.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// What the next heartbeat tells of this side. Asked by the link's threads, also while the owner stands still; it must
+/// return at once and not call the link.
+pub type Tell<B> = Arc<dyn Fn() -> B + Send + Sync>;
+
 /// What a link is opened with.
 #[derive(Clone)]
 pub struct Config<B> {
@@ -88,15 +92,14 @@ pub struct Config<B> {
     pub hello: Hello,
     /// `None`: not paired yet.
     pub key: Option<Key>,
-    /// See [`Link::set_beat`].
-    pub beat: B,
+    pub beat: Tell<B>,
     pub wake: Option<Wake>,
 }
 
 /// What the heartbeats tell of the peer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeerBeat<B> {
-    /// As the peer's owner has last set it.
+    /// As it was there at that moment ([`Config::beat`]).
     pub value: B,
     /// How long the peer's owner had not polled its link when this was sent: its standstill.
     pub idle: Duration,
