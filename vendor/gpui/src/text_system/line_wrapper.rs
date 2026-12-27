@@ -1,4 +1,4 @@
-use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
+use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, WordBreak, px};
 use gpui_util::collections::FxHashMap;
 use std::{borrow::Cow, iter, ops::Range, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
@@ -370,6 +370,28 @@ impl LineWrapper {
         runs: &'a [TextRun],
         truncate_from: TruncateFrom,
     ) -> (SharedString, Cow<'a, [TextRun]>) {
+        self.truncate_wrapped_line_with(
+            text,
+            wrap_width,
+            max_lines,
+            truncation_affix,
+            runs,
+            truncate_from,
+            WordBreak::Normal,
+        )
+    }
+
+    /// jq-player patch: [`Self::truncate_wrapped_line`] with where its lines may break.
+    pub fn truncate_wrapped_line_with<'a>(
+        &mut self,
+        text: SharedString,
+        wrap_width: Pixels,
+        max_lines: usize,
+        truncation_affix: &str,
+        runs: &'a [TextRun],
+        truncate_from: TruncateFrom,
+        word_break: WordBreak,
+    ) -> (SharedString, Cow<'a, [TextRun]>) {
         if max_lines <= 1 || truncate_from == TruncateFrom::Start {
             return self.truncate_line(
                 text,
@@ -397,7 +419,7 @@ impl LineWrapper {
         let mut indent: Option<u32> = None;
         let mut truncate_ix = 0usize;
 
-        let mut break_indices = Self::break_indices(&text).peekable();
+        let mut break_indices = Self::preferred_breaks(&text, word_break).peekable();
         for (ix, grapheme) in text.grapheme_indices(true) {
             // Consume boundaries on newlines too, so skipping an empty line does not
             // leave the iterator stuck before subsequent text.
@@ -515,6 +537,17 @@ impl LineWrapper {
     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
         icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
             .segment_str(text)
+    }
+
+    /// jq-player patch: where a line breaks rather than at the character that no longer fits.
+    pub(crate) fn preferred_breaks(
+        text: &str,
+        word_break: WordBreak,
+    ) -> impl Iterator<Item = usize> {
+        (word_break == WordBreak::Normal)
+            .then(|| Self::break_indices(text))
+            .into_iter()
+            .flatten()
     }
 
     #[inline(always)]

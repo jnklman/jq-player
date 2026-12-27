@@ -323,7 +323,7 @@ impl Render for ShowMenu {
                             .child(text_input(&self.name, locked).aria_label(t!("showmenu.name")))
                             .children(rename),
                     ))
-                    .child(hint(path)),
+                    .child(hint(path).break_all()),
             )
             .child(
                 div()

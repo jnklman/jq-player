@@ -162,6 +162,41 @@ index 7d67693..7f8c3bd 100644
          for listener in self.mouse_exit_listeners.drain(..) {
              let hitbox = hitbox.clone();
              window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
+diff --git a/src/elements/text.rs b/src/elements/text.rs
+index 096e304..a42a1d2 100644
+--- a/src/elements/text.rs
++++ b/src/elements/text.rs
+@@ -714,13 +714,14 @@ impl TextMeasure {
+             if let Some(max_lines) = text_style.line_clamp
+                 && let Some(wrap_width) = wrap_width
+             {
+-                line_wrapper.truncate_wrapped_line(
++                line_wrapper.truncate_wrapped_line_with(
+                     text.clone(),
+                     wrap_width,
+                     max_lines,
+                     &truncation_affix,
+                     &runs,
+                     truncate_from,
++                    text_style.word_break,
+                 )
+             } else if let Some(unclipped) = window
+                 .text_system()
+@@ -754,12 +755,13 @@ impl TextMeasure {
+         // Text that fails to shape is measured as empty.
+         let (lines, len) = window
+             .text_system()
+-            .shape_text(
++            .shape_text_with(
+                 text,
+                 font_size,
+                 &runs,
+                 wrap_width,            // Wrap if we know the width.
+                 text_style.line_clamp, // Limit the number of lines if line_clamp is set.
++                text_style.word_break,
+             )
+             .log_err()
+             .map(|lines| (lines, len))
 diff --git a/src/gestures.rs b/src/gestures.rs
 index 24062d2..a0b2101 100644
 --- a/src/gestures.rs
@@ -939,7 +974,7 @@ index b9f2d82..70a351c 100644
      fn a_native_view_in_a_layer_is_covered_by_what_the_layer_paints_after_it() {
          let mut scene = Scene::default();
 diff --git a/src/style.rs b/src/style.rs
-index 7ec12d3..7fe124a 100644
+index 7ec12d3..1b44f94 100644
 --- a/src/style.rs
 +++ b/src/style.rs
 @@ -301,6 +301,15 @@ pub struct Style {
@@ -958,7 +993,43 @@ index 7ec12d3..7fe124a 100644
      /// The grid columns of this element
      /// Roughly equivalent to the Tailwind `grid-cols-<number>`
      pub grid_cols: Option<GridTemplate>,
-@@ -768,6 +777,18 @@ impl Style {
+@@ -402,6 +411,17 @@ pub enum WhiteSpace {
+     Nowrap,
+ }
+ 
++/// jq-player patch: where a line that is wrapped may break
++#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
++pub enum WordBreak {
++    /// Between words, by the rules of Unicode (also after a dash), and within a word only if it is
++    /// longer than a line
++    #[default]
++    Normal,
++    /// Before whichever character no longer fits, so every line is as full as it gets
++    BreakAll,
++}
++
+ /// How to truncate text that overflows the width of the element
+ #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+ pub enum TextOverflow {
+@@ -472,6 +492,9 @@ pub struct TextStyle {
+     /// How to handle whitespace in the text
+     pub white_space: WhiteSpace,
+ 
++    /// jq-player patch: where a line that is wrapped may break
++    pub word_break: WordBreak,
++
+     /// The text should be truncated if it overflows the width of the element
+     pub text_overflow: Option<TextOverflow>,
+ 
+@@ -498,6 +521,7 @@ impl Default for TextStyle {
+             underline: None,
+             strikethrough: None,
+             white_space: WhiteSpace::Normal,
++            word_break: WordBreak::Normal,
+             text_overflow: None,
+             text_align: TextAlign::default(),
+             line_clamp: None,
+@@ -768,6 +792,18 @@ impl Style {
      }
  }
  
@@ -977,7 +1048,7 @@ index 7ec12d3..7fe124a 100644
  impl Default for Style {
      fn default() -> Self {
          Style {
-@@ -809,6 +830,8 @@ impl Default for Style {
+@@ -809,6 +845,8 @@ impl Default for Style {
              text: TextStyleRefinement::default(),
              mouse_cursor: None,
              opacity: None,
@@ -987,7 +1058,7 @@ index 7ec12d3..7fe124a 100644
              grid_cols: None,
              grid_location: None,
 diff --git a/src/styled.rs b/src/styled.rs
-index b9c7cc8..2c70d89 100644
+index b9c7cc8..a79804b 100644
 --- a/src/styled.rs
 +++ b/src/styled.rs
 @@ -1,9 +1,9 @@
@@ -999,11 +1070,25 @@ index b9c7cc8..2c70d89 100644
 -    UnderlineStyle, WhiteSpace, px, relative, rems,
 +    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, Point,
 +    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
-+    TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
++    TextStyleRefinement, UnderlineStyle, WhiteSpace, WordBreak, px, relative, rems,
  };
  pub use gpui_macros::{
      border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
-@@ -748,6 +748,22 @@ pub trait Styled: Sized {
+@@ -84,6 +84,13 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// jq-player patch: breaks lines before whichever character no longer fits, instead of between words.
++    /// [Docs](https://tailwindcss.com/docs/word-break#break-all)
++    fn break_all(mut self) -> Self {
++        self.text_style().word_break = Some(WordBreak::BreakAll);
++        self
++    }
++
+     /// Sets the truncate overflowing text with an ellipsis (…) at the end if needed.
+     /// [Docs](https://tailwindcss.com/docs/text-overflow#ellipsis)
+     fn text_ellipsis(mut self) -> Self {
+@@ -748,6 +755,22 @@ pub trait Styled: Sized {
          self
      }
  
@@ -1026,6 +1111,335 @@ index b9c7cc8..2c70d89 100644
      /// Sets the grid columns of this element.
      fn grid_cols(mut self, cols: u16) -> Self {
          self.style().grid_cols = Some(GridTemplate {
+diff --git a/src/text_system/line_layout.rs b/src/text_system/line_layout.rs
+index 5f586d1..3e8aed2 100644
+--- a/src/text_system/line_layout.rs
++++ b/src/text_system/line_layout.rs
+@@ -1,4 +1,6 @@
+-use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
++use crate::{
++    FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, WordBreak, point, px,
++};
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use itertools::Itertools;
+ use smallvec::SmallVec;
+@@ -375,6 +377,7 @@ impl LineLayout {
+         text: &str,
+         wrap_width: Pixels,
+         max_lines: Option<usize>,
++        word_break: WordBreak,
+         scratch: &mut WrapScratch,
+     ) -> SmallVec<[WrapBoundary; 1]> {
+         let mut boundaries = SmallVec::new();
+@@ -399,8 +402,10 @@ impl LineLayout {
+                 .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index)),
+         );
+         break_indices.clear();
+-        break_indices
+-            .extend(LineWrapper::break_indices(text).filter(|index| glyph_indices.contains(index)));
++        break_indices.extend(
++            LineWrapper::preferred_breaks(text, word_break)
++                .filter(|index| glyph_indices.contains(index)),
++        );
+         let mut glyphs = self
+             .runs
+             .iter()
+@@ -802,6 +807,7 @@ impl LineLayoutCache {
+         runs: &[FontRun],
+         wrap_width: Option<Pixels>,
+         max_lines: Option<usize>,
++        word_break: WordBreak,
+     ) -> Arc<WrappedLineLayout>
+     where
+         Text: AsRef<str>,
+@@ -814,6 +820,7 @@ impl LineLayoutCache {
+             runs,
+             wrap_width,
+             max_lines,
++            word_break,
+             force_width: None,
+         } as &dyn AsCacheKeyRef;
+ 
+@@ -841,6 +848,7 @@ impl LineLayoutCache {
+                     text.as_ref(),
+                     wrap_width,
+                     max_lines,
++                    word_break,
+                     &mut self.wrap_scratch.borrow_mut(),
+                 )
+             } else {
+@@ -857,6 +865,7 @@ impl LineLayoutCache {
+                 runs: SmallVec::from(runs),
+                 wrap_width,
+                 max_lines,
++                word_break,
+                 force_width: None,
+             });
+ 
+@@ -889,6 +898,7 @@ impl LineLayoutCache {
+             runs,
+             wrap_width: None,
+             max_lines: None,
++            word_break: WordBreak::Normal,
+             force_width,
+         } as &dyn AsCacheKeyRef;
+ 
+@@ -923,6 +933,7 @@ impl LineLayoutCache {
+                 runs: SmallVec::from(runs),
+                 wrap_width: None,
+                 max_lines: None,
++                word_break: WordBreak::Normal,
+                 force_width,
+             });
+             let layout = Arc::new(layout);
+@@ -999,6 +1010,7 @@ struct CacheKey {
+     runs: SmallVec<[FontRun; 1]>,
+     wrap_width: Option<Pixels>,
+     max_lines: Option<usize>,
++    word_break: WordBreak,
+     force_width: Option<Pixels>,
+ }
+ 
+@@ -1009,6 +1021,7 @@ struct CacheKeyRef<'a> {
+     runs: &'a [FontRun],
+     wrap_width: Option<Pixels>,
+     max_lines: Option<usize>,
++    word_break: WordBreak,
+     force_width: Option<Pixels>,
+ }
+ 
+@@ -1034,6 +1047,7 @@ impl AsCacheKeyRef for CacheKey {
+             runs: self.runs.as_slice(),
+             wrap_width: self.wrap_width,
+             max_lines: self.max_lines,
++            word_break: self.word_break,
+             force_width: self.force_width,
+         }
+     }
+@@ -1201,7 +1215,13 @@ mod tests {
+         layout.len = "你好".len();
+         assert_eq!(
+             layout
+-                .compute_wrap_boundaries("你好", px(15.), None, &mut WrapScratch::default())
++                .compute_wrap_boundaries(
++                    "你好",
++                    px(15.),
++                    None,
++                    WordBreak::Normal,
++                    &mut WrapScratch::default()
++                )
+                 .as_slice(),
+             &[WrapBoundary {
+                 run_ix: 0,
+@@ -1214,7 +1234,13 @@ mod tests {
+         layout.len = 1;
+         assert!(
+             layout
+-                .compute_wrap_boundaries("a", px(10.), None, &mut WrapScratch::default())
++                .compute_wrap_boundaries(
++                    "a",
++                    px(10.),
++                    None,
++                    WordBreak::Normal,
++                    &mut WrapScratch::default()
++                )
+                 .is_empty()
+         );
+     }
+@@ -1235,7 +1261,13 @@ mod tests {
+             layout.width = px(indices.len() as f32 * 10.);
+             layout.len = text.len();
+             assert_eq!(
+-                layout.compute_wrap_boundaries(text, px(40.), None, &mut WrapScratch::default()),
++                layout.compute_wrap_boundaries(
++                    text,
++                    px(40.),
++                    None,
++                    WordBreak::Normal,
++                    &mut WrapScratch::default()
++                ),
+                 expected_boundaries
+                     .into_iter()
+                     .map(|glyph_ix| WrapBoundary {
+@@ -1261,7 +1293,13 @@ mod tests {
+         layout.len = text.len();
+         assert_eq!(
+             layout
+-                .compute_wrap_boundaries(text, px(60.), None, &mut WrapScratch::default())
++                .compute_wrap_boundaries(
++                    text,
++                    px(60.),
++                    None,
++                    WordBreak::Normal,
++                    &mut WrapScratch::default()
++                )
+                 .as_slice(),
+             &[WrapBoundary {
+                 run_ix: 0,
+@@ -1361,11 +1399,25 @@ mod tests {
+         }];
+ 
+         let cold_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+-        let cold = cold_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
++        let cold = cold_cache.layout_wrapped_line(
++            "ab",
++            px(0.),
++            &runs,
++            Some(px(0.)),
++            None,
++            WordBreak::Normal,
++        );
+ 
+         let warm_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+-        warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(-px(0.)), None);
+-        let warm = warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
++        warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(-px(0.)), None, WordBreak::Normal);
++        let warm = warm_cache.layout_wrapped_line(
++            "ab",
++            px(0.),
++            &runs,
++            Some(px(0.)),
++            None,
++            WordBreak::Normal,
++        );
+ 
+         assert_eq!(warm.wrap_boundaries, cold.wrap_boundaries);
+     }
+@@ -1379,10 +1431,18 @@ mod tests {
+         }];
+         let cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+ 
+-        let unclamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), None);
++        let unclamped =
++            cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), None, WordBreak::Normal);
+         assert!(unclamped.wrap_boundaries.len() > 1);
+ 
+-        let clamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), Some(1));
++        let clamped = cache.layout_wrapped_line(
++            text,
++            px(14.),
++            &runs,
++            Some(px(50.)),
++            Some(1),
++            WordBreak::Normal,
++        );
+         assert!(clamped.wrap_boundaries.is_empty());
+     }
+ }
+diff --git a/src/text_system/line_wrapper.rs b/src/text_system/line_wrapper.rs
+index d66919a..699d53b 100644
+--- a/src/text_system/line_wrapper.rs
++++ b/src/text_system/line_wrapper.rs
+@@ -1,4 +1,4 @@
+-use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
++use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, WordBreak, px};
+ use gpui_util::collections::FxHashMap;
+ use std::{borrow::Cow, iter, ops::Range, sync::Arc};
+ use unicode_segmentation::UnicodeSegmentation;
+@@ -369,6 +369,28 @@ impl LineWrapper {
+         truncation_affix: &str,
+         runs: &'a [TextRun],
+         truncate_from: TruncateFrom,
++    ) -> (SharedString, Cow<'a, [TextRun]>) {
++        self.truncate_wrapped_line_with(
++            text,
++            wrap_width,
++            max_lines,
++            truncation_affix,
++            runs,
++            truncate_from,
++            WordBreak::Normal,
++        )
++    }
++
++    /// jq-player patch: [`Self::truncate_wrapped_line`] with where its lines may break.
++    pub fn truncate_wrapped_line_with<'a>(
++        &mut self,
++        text: SharedString,
++        wrap_width: Pixels,
++        max_lines: usize,
++        truncation_affix: &str,
++        runs: &'a [TextRun],
++        truncate_from: TruncateFrom,
++        word_break: WordBreak,
+     ) -> (SharedString, Cow<'a, [TextRun]>) {
+         if max_lines <= 1 || truncate_from == TruncateFrom::Start {
+             return self.truncate_line(
+@@ -397,7 +419,7 @@ impl LineWrapper {
+         let mut indent: Option<u32> = None;
+         let mut truncate_ix = 0usize;
+ 
+-        let mut break_indices = Self::break_indices(&text).peekable();
++        let mut break_indices = Self::preferred_breaks(&text, word_break).peekable();
+         for (ix, grapheme) in text.grapheme_indices(true) {
+             // Consume boundaries on newlines too, so skipping an empty line does not
+             // leave the iterator stuck before subsequent text.
+@@ -517,6 +539,17 @@ impl LineWrapper {
+             .segment_str(text)
+     }
+ 
++    /// jq-player patch: where a line breaks rather than at the character that no longer fits.
++    pub(crate) fn preferred_breaks(
++        text: &str,
++        word_break: WordBreak,
++    ) -> impl Iterator<Item = usize> {
++        (word_break == WordBreak::Normal)
++            .then(|| Self::break_indices(text))
++            .into_iter()
++            .flatten()
++    }
++
+     #[inline(always)]
+     fn width_for_char(&mut self, c: char) -> Pixels {
+         width_for_char(
+diff --git a/src/text_system.rs b/src/text_system.rs
+index b42d762..103ed3a 100644
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
+ 
+ use crate::{
+     Bounds, DevicePixels, Hsla, Pixels, PlatformTextSystem, Point, Result, SharedString, Size,
+-    StrikethroughStyle, TextRenderingMode, UnderlineStyle, px,
++    StrikethroughStyle, TextRenderingMode, UnderlineStyle, WordBreak, px,
+ };
+ use anyhow::Context as _;
+ use core::fmt;
+@@ -832,6 +832,26 @@ impl WindowTextSystem {
+         runs: &[TextRun],
+         wrap_width: Option<Pixels>,
+         line_clamp: Option<usize>,
++    ) -> Result<SmallVec<[WrappedLine; 1]>> {
++        self.shape_text_with(
++            text,
++            font_size,
++            runs,
++            wrap_width,
++            line_clamp,
++            WordBreak::Normal,
++        )
++    }
++
++    /// jq-player patch: [`Self::shape_text`] with where its lines may break.
++    pub fn shape_text_with(
++        &self,
++        text: SharedString,
++        font_size: Pixels,
++        runs: &[TextRun],
++        wrap_width: Option<Pixels>,
++        line_clamp: Option<usize>,
++        word_break: WordBreak,
+     ) -> Result<SmallVec<[WrappedLine; 1]>> {
+         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
+         let mut font_runs = self.font_runs_buffer.take();
+@@ -899,6 +919,7 @@ impl WindowTextSystem {
+                 &font_runs,
+                 wrap_width,
+                 max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
++                word_break,
+             );
+             wrapped_lines += layout.wrap_boundaries.len();
+ 
 diff --git a/src/view.rs b/src/view.rs
 index 8173b28..e6e47ee 100644
 --- a/src/view.rs

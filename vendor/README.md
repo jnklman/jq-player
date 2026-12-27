@@ -95,6 +95,13 @@ one from the start (`a11y_init` in `src/platform/test/window.rs`), so every test
 the panic names their id and where they were made (`A11yNodeBuilder::assert_new` in `src/window/a11y.rs`, called in
 `src/element.rs`) instead of a hash.
 
+Lines can break anywhere, as with the web's `word-break: break-all` and `line-break: anywhere`, for paths: `Styled::break_all`
+(`TextStyle::word_break`, a `WordBreak`, in `src/style.rs`). The wrapping then gets no preferred places to break
+(`LineWrapper::preferred_breaks`), so each line ends before the character that no longer fits, which upstream does only
+within a word longer than a line; a clamped text with an ellipsis breaks the same way. It is part of the key of the
+wrapped lines' cache (`src/text_system/line_layout.rs`). `shape_text` and `truncate_wrapped_line` keep their arguments,
+as gpui-base calls the former; the ones that take a `WordBreak` are beside them (`…_with`).
+
 ## gpui_platform_windows 0.3.0 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen
