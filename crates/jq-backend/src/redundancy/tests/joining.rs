@@ -29,14 +29,16 @@ impl Computer {
     /// As the backup: the reports from now on find nothing that differs, `ALIKE` of them in a row.
     #[track_caller]
     pub(super) fn until_alike(&self) {
-        // (What was deleted while it ran is unknown to who joins later.)
+        // (What was deleted while it ran cannot be started again: it is unknown to who joins later, and stays where it is.)
         let cues: Vec<CueId> = self.cues().iter().map(|cue| cue.id).collect();
         let (start, began) = (Instant::now(), self.pretence.lock().unwrap().compared.len());
         loop {
             let pretence = self.pretence.lock().unwrap();
             let since = pretence.compared.get(began..).unwrap_or_default();
             let last = since.iter().rev().take(ALIKE);
-            let close = |offset: &jq_core::Offset| offset.paused || offset.secs.abs() < 0.06;
+            let close = |offset: &jq_core::Offset| {
+                offset.paused || offset.secs.abs() < 0.06 || !cues.contains(&offset.cue)
+            };
             let alike = |compared: &jq_core::Compared| {
                 compared.repairs.is_empty()
                     && !compared.lacks.iter().any(|cue| cues.contains(cue))
@@ -48,15 +50,15 @@ impl Computer {
             let last: Vec<_> = last.map(|(_, compared)| compared.clone()).collect();
             drop(pretence);
             if start.elapsed() > PATIENCE {
-                let pretence = self.pretence.lock().unwrap();
-                let repaired =
-                    pretence.compared.iter().enumerate().filter(|(_, (_, is))| !is.repairs.is_empty());
+                // (Not held on to in a panic, or the show thread would fail as well.)
+                let compared = self.pretence.lock().unwrap().compared.clone();
+                let repaired = compared.iter().enumerate().filter(|(_, (_, is))| !is.repairs.is_empty());
                 let repaired: Vec<_> =
                     repaired.map(|(i, (at, is))| (i, start - *at, &is.repairs, &is.offsets)).collect();
-                let active = &self.told.lock().unwrap().state.run.active.clone();
+                let active = self.told.lock().unwrap().state.run.active.clone();
                 panic!(
                     "not alike, {began} to {}: {last:#?}\nrepaired: {repaired:#?}\nplays: {active:#?}\n{:#?}\n{:#?}",
-                    pretence.compared.len(),
+                    compared.len(),
                     self.cues(),
                     self.state()
                 );
