@@ -447,6 +447,16 @@
   are listed under, as two spellings of one device would be two captures. In its tests take `Request::ListInputs` out of
   the queue before `run_until_parked`.
 
+- **Redundancy**: two computers run the same show, a primary and a backup. `crates/jq-link` is the connection between them; it
+  knows neither show nor runner, its owner defines the messages and what a heartbeat carries. Every call of a `Link`
+  returns at once, whatever the network does (threads of its own do the work, what happens is an `Event` of `poll`), and
+  `send` never waits: who falls behind loses the connection. What a link does is in `state.rs` and `files.rs`, without
+  sockets or a clock, so that TCP (`net.rs`) and the simulated network (`sim.rs`, feature `sim`, for tests: time passes only by
+  `Network::advance`) behave alike: something new goes there, not into one of the two. Nobody without the key gets more
+  than the version (`handshake.rs`; its first exchange must never change its form), and whatever comes in is limited in size and
+  number. A file is asked for by a name, which only the giving side's owner turns into a path. Times travel as `Stamp`s and
+  are read with `Link::instant`. Its errors are enums of its own (`error.rs`), to be worded by the UI.
+
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`). What the program has sent itself is not
   taken (`is_own`, by the ports of `OwnSocket`): cues play cues by triggers and cue types, never by OSC to ourselves.
