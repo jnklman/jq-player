@@ -1,5 +1,6 @@
 //! What a frontend is shown of the two computers. No key is in it, and no text: the frontend words it.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -8,6 +9,8 @@ use jq_i18n::Detail;
 use jq_link::{Found, Lost, PairingError, Refusal};
 use jq_show::CueId;
 use serde::{Deserialize, Serialize};
+
+use super::media::{MediaProblem, Trial};
 
 /// Which part this computer has at the moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -74,6 +77,19 @@ pub enum NotReady {
     MediaMissing(usize),
     /// Media files are still being looked at.
     MediaUnread,
+    /// The user has yet to say where the show's files are on this computer, or that folder is not there.
+    Folder,
+    /// So many media files are not the same as on the primary.
+    MediaWrong(usize),
+    /// So many are still to come from there.
+    MediaCopying {
+        files: usize,
+        bytes: u64,
+    },
+    /// So many cannot be brought to their place; it is tried again.
+    MediaFailed(usize),
+    /// The cue that the next GO starts is still being loaded.
+    NotLoaded,
     /// It has no audio output.
     NoAudio,
 }
@@ -103,6 +119,37 @@ pub enum Answer {
     /// The other one's; this one is kept as a copy.
     Theirs,
     Follow,
+}
+
+/// Where the show's media files are on this computer, asked before anything is copied: answered by
+/// [`super::Call::AcceptFolder`] or [`super::Call::CopyAll`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FolderQuestion {
+    pub show: String,
+    /// How many files it needs, and how large they are together.
+    pub files: usize,
+    pub bytes: u64,
+    /// The folder that was in use and is not there. It is used again once it is back.
+    pub gone: Option<PathBuf>,
+    /// What came of the folder suggested, or tried last ([`super::Call::TryFolder`]).
+    pub trial: Option<Trial>,
+    /// Why no new folder could be made.
+    pub error: Option<Detail>,
+}
+
+/// The media files of the primary's show on this backup.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MediaCopy {
+    pub question: Option<FolderQuestion>,
+    /// Where they are, once the user has said so.
+    pub folder: Option<PathBuf>,
+    /// What is still to come from the primary.
+    pub left: usize,
+    pub bytes: u64,
+    /// So many are there, but not yet compared by what they hold.
+    pub unread: usize,
+    /// A file that cannot be brought to its place, and why; it is tried again.
+    pub problem: Option<(String, MediaProblem)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,6 +198,8 @@ pub struct RedundancyState {
     /// What this backup lacks; empty: it is ready to take over.
     pub lacks: Vec<NotReady>,
     pub question: Option<Question>,
+    /// On the backup, while it has a show of the primary's.
+    pub media: Option<MediaCopy>,
     pub unsent: Arc<Vec<Unsent>>,
     pub last_go: Option<LastGo>,
     /// The primary's show has changes that are not in its file.

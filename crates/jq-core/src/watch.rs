@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use jq_show::MediaPlace;
 use jq_show::paths::{self, FileStamp, FileState};
 use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -32,7 +33,7 @@ pub type Stamps = Arc<HashMap<PathBuf, Option<FileStamp>>>;
 pub struct Snapshot {
     /// When the look began: what is known from later is newer.
     pub at: Instant,
-    pub media_dir: PathBuf,
+    pub media: MediaPlace,
     /// The media folder is there.
     pub dir_exists: bool,
     pub stamps: Stamps,
@@ -50,8 +51,8 @@ const SETTLE_LONGEST: Duration = Duration::from_secs(1);
 const DIR_PASSES: usize = 10;
 
 enum Msg {
-    /// The media folder and the stored paths of the files.
-    Files(PathBuf, Vec<String>),
+    /// Where the files are and their stored paths.
+    Files(MediaPlace, Vec<String>),
     Mode(WatchMode),
     Rescan,
     /// The watcher was dropped. The thread holds a sender itself (for the
@@ -86,7 +87,7 @@ impl MediaWatcher {
                     interval,
                     mode,
                     system: None,
-                    media_dir: None,
+                    media: None,
                     stored: Vec::new(),
                     files: Vec::new(),
                     dirs: HashMap::new(),
@@ -100,10 +101,10 @@ impl MediaWatcher {
         Self { msgs: msg_tx, snapshots: snap_rx, warnings: warn_rx }
     }
 
-    /// Watches the files stored as `files` in `media_dir`, and the folder
+    /// Watches the files stored as `files` in `media`, and the folder
     /// itself, instead of those before; they are looked at right away.
-    pub fn watch(&self, media_dir: PathBuf, files: Vec<String>) {
-        let _ = self.msgs.send(Msg::Files(media_dir, files));
+    pub fn watch(&self, media: impl Into<MediaPlace>, files: Vec<String>) {
+        let _ = self.msgs.send(Msg::Files(media.into(), files));
     }
 
     pub fn set_mode(&self, mode: WatchMode) {
@@ -157,7 +158,7 @@ struct Thread {
     /// `None` while polling (by choice or because it failed).
     system: Option<RecommendedWatcher>,
     /// `None` until there is something to watch.
-    media_dir: Option<PathBuf>,
+    media: Option<MediaPlace>,
     /// The files as stored, and where they are.
     stored: Vec<String>,
     files: Vec<PathBuf>,
@@ -216,11 +217,11 @@ impl Thread {
 
     fn take(&mut self, msg: Msg, pending: &mut Pending) {
         match msg {
-            Msg::Files(media_dir, stored) => {
-                self.files = stored.iter().map(|file| paths::resolve(&media_dir, file)).collect();
+            Msg::Files(media, stored) => {
+                self.files = stored.iter().map(|file| media.resolve(file)).collect();
                 self.files.sort();
                 self.files.dedup();
-                (self.media_dir, self.stored) = (Some(media_dir), stored);
+                (self.media, self.stored) = (Some(media), stored);
                 self.last = None;
                 (pending.look, pending.force, pending.dirs) = (true, true, true);
             }
@@ -263,13 +264,17 @@ impl Thread {
         }
     }
 
+    fn dir(&self) -> Option<&PathBuf> {
+        self.media.as_ref().map(|media| &media.dir)
+    }
+
     /// Whether `event` may change a watched file or the folders to watch:
     /// it names a file or a folder above one. Events of other files in the
     /// media folder are ignored.
     fn concerns(&self, event: &notify::Event) -> bool {
         event.need_rescan()
             || event.paths.is_empty()
-            || event.paths.iter().any(|p| self.files.iter().chain(&self.media_dir).any(|f| f.starts_with(p)))
+            || event.paths.iter().any(|p| self.files.iter().chain(self.dir()).any(|f| f.starts_with(p)))
     }
 
     /// Starts or stops the system's watcher to match the mode.
@@ -336,8 +341,12 @@ impl Thread {
 
     /// One pass of [`Self::update_dirs`]; whether it changed anything.
     fn update_dirs_once(&mut self) -> notify::Result<bool> {
-        let parents: HashSet<&Path> =
-            self.files.iter().filter_map(|f| f.parent()).chain(self.media_dir.as_deref()).collect();
+        let parents: HashSet<&Path> = self
+            .files
+            .iter()
+            .filter_map(|f| f.parent())
+            .chain(self.media.as_ref().map(|media| media.dir.as_path()))
+            .collect();
         self.missing.clear();
         let mut wanted: HashMap<PathBuf, DirId> = HashMap::new();
         for dir in parents {
@@ -377,8 +386,8 @@ impl Thread {
     /// differs from the last one (or `force`). False once nobody listens any
     /// more.
     fn look(&mut self, force: bool) -> bool {
-        let Some(media_dir) = self.media_dir.clone() else { return true };
-        let (at, dir_exists) = (Instant::now(), media_dir.is_dir());
+        let Some(media) = self.media.clone() else { return true };
+        let (at, dir_exists) = (Instant::now(), media.dir.is_dir());
         let now: HashMap<_, _> = self.files.iter().map(|p| (p.clone(), paths::stamp(p))).collect();
         if !force && self.last.as_ref().is_some_and(|(last, there)| **last == now && *there == dir_exists) {
             return true;
@@ -389,8 +398,8 @@ impl Thread {
         if !dir_exists || stamps.values().any(Option::is_none) {
             self.update_dirs();
         }
-        let states = paths::check_files(&media_dir, self.stored.iter().map(String::as_str));
-        self.snapshots.send(Snapshot { at, media_dir, dir_exists, stamps, states }).is_ok()
+        let states = paths::check_files(&media, self.stored.iter().map(String::as_str));
+        self.snapshots.send(Snapshot { at, media, dir_exists, stamps, states }).is_ok()
     }
 }
 
@@ -576,7 +585,7 @@ mod tests {
         let w = MediaWatcher::new(WatchMode::Events, Duration::from_millis(10));
         w.watch(media.clone(), ["Wind.wav", "wind.wav", "gone.wav"].map(String::from).to_vec());
         let seen = next_snapshot(&w);
-        assert_eq!((seen.dir_exists, &seen.media_dir), (true, &media));
+        assert_eq!((seen.dir_exists, &seen.media.dir), (true, &media));
         assert_eq!(seen.states["Wind.wav"], FileState::Found);
         assert_eq!(seen.states["wind.wav"], FileState::CaseMismatch("Wind.wav".into()));
         assert_eq!(seen.states["gone.wav"], FileState::Missing);

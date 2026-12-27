@@ -113,6 +113,7 @@ impl Session {
         }
         self.issues = paths::media_issues(self.editor.show(), &self.states);
         self.watcher.rescan();
+        self.media_news += 1;
         self.runner.set_importing(self.importing_paths());
         true
     }
@@ -122,10 +123,11 @@ impl Session {
         for (from, to, stored) in self.planned.drain(..) {
             self.copies.push(self.copier.copy(from, to, stored));
         }
+        self.media_news += 1;
         self.runner.set_importing(self.importing_paths());
     }
 
-    pub(super) fn importing_paths(&self) -> HashSet<PathBuf> {
+    pub fn importing_paths(&self) -> HashSet<PathBuf> {
         self.copies.iter().map(|c| c.target.clone()).collect()
     }
 
@@ -176,7 +178,7 @@ impl Session {
         if stored != name && choice != Some(OnClash::Rename) {
             notices.push(Notice::NameTaken { name: name.to_string(), stored: stored.clone() });
         }
-        self.planned.push((canonical, paths::resolve(&media, &stored), stored.clone()));
+        self.planned.push((canonical, self.file.media_place().resolve(&stored), stored.clone()));
         Ok(Some(stored))
     }
 

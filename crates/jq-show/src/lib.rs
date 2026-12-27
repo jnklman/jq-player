@@ -15,6 +15,7 @@ mod model;
 mod number;
 pub mod parts;
 pub mod paths;
+mod place;
 mod timing;
 
 pub use board::*;
@@ -29,4 +30,5 @@ pub use input::{Input, LiveCue, MAX_INPUTS};
 pub use model::*;
 pub use number::{new_numbers, number_inside};
 pub use parts::{Material, Part, Pass, Remap};
+pub use place::{Apart, MediaPlace, Outside, is_inside};
 pub use timing::{TimingIssue, check_timing};

@@ -117,7 +117,7 @@ impl Session {
 
     /// The files are in another folder: nothing is known of them yet.
     pub(super) fn media_dir_changed(&mut self) {
-        self.runner.set_media_dir(self.file.media_dir());
+        self.runner.set_media_place(self.file.media_place());
         self.media.clear();
         self.states.clear();
     }
@@ -138,7 +138,7 @@ impl Session {
     /// Takes what the watcher saw. Returns true if the show view changed.
     fn files_changed(&mut self, snapshot: Snapshot, notices: &mut Vec<Notice>) -> bool {
         // Of the media folder before; one of the new folder follows.
-        if snapshot.media_dir != self.file.media_dir() {
+        if snapshot.media != self.file.media_place() {
             return false;
         }
         let playing = self.runner.media_changed(snapshot.stamps.clone());
@@ -154,6 +154,7 @@ impl Session {
         self.states = states;
         let issues = paths::media_issues(self.editor.show(), &self.states);
         let before = std::mem::replace(&mut self.issues, issues);
+        self.media_news += u64::from(!changed.is_empty() || before != self.issues);
         let dir_changed = self.media_dir_exists != snapshot.dir_exists;
         self.media_dir_exists = snapshot.dir_exists;
         if changed.is_empty() {
@@ -165,7 +166,8 @@ impl Session {
                 notices.push(Notice::ChangedWhilePlaying { cue: CueName::of(cue) });
             }
         }
-        for file in &changed {
+        // (Those of a copy come and go with the other computer's.)
+        for file in changed.iter().filter(|_| !self.is_copy) {
             let missing = |issues: &[MediaIssue]| {
                 issues.iter().any(|i| matches!(i, MediaIssue::Missing { stored, .. } if stored == file))
             };
@@ -183,10 +185,10 @@ impl Session {
     /// last seen; returns their stored paths, except of those back in the
     /// show. Timing issues are reported once they are read.
     fn reread_changed(&mut self, snapshot: &Snapshot) -> Vec<String> {
-        let media_dir = self.file.media_dir();
+        let media = self.file.media_place();
         let mut changed = Vec::new();
         for (stored, file) in &mut self.media {
-            let path = paths::resolve(&media_dir, stored);
+            let path = media.resolve(stored);
             let Some(&now) = snapshot.stamps.get(&path) else { continue };
             if file.since.is_some_and(|since| since > snapshot.at) {
                 continue;
@@ -214,7 +216,7 @@ impl Session {
     fn collect_probes(&mut self, notices: &mut Vec<Notice>) -> bool {
         let mut report = Vec::new();
         let mut any = false;
-        let media_dir = self.file.media_dir();
+        let media = self.file.media_place();
         for p in self.prober.poll() {
             let Some(file) = self.media.get_mut(&p.stored).filter(|f| f.requested == p.version) else {
                 continue;
@@ -222,7 +224,7 @@ impl Session {
             // New, changed or copied in: its peaks and loudness are built (or
             // checked) next.
             if p.stamp.is_some() {
-                self.prewarmer.request(paths::resolve(&media_dir, &p.stored));
+                self.prewarmer.request(media.resolve(&p.stored));
                 file.measuring = true;
             }
             // Changed between the look and the reading: another look says
@@ -255,10 +257,10 @@ impl Session {
             }
             return false;
         }
-        let media_dir = self.file.media_dir();
+        let media = self.file.media_place();
         for (path, loudness) in measured {
             for (stored, file) in &mut self.media {
-                if paths::resolve(&media_dir, stored) == path {
+                if media.resolve(stored) == path {
                     (file.loudness, file.measuring) = (loudness, false);
                 }
             }
@@ -332,12 +334,12 @@ impl Session {
         self.start_copies();
         self.show_changed();
         let importing = self.importing_paths();
-        let media = self.file.media_dir();
+        let media = self.file.media_place();
         let missing = self
             .issues
             .iter()
             .filter(|i| {
-                matches!(i, MediaIssue::Missing { stored, .. } if !importing.contains(&paths::resolve(&media, stored)))
+                matches!(i, MediaIssue::Missing { stored, .. } if !importing.contains(&media.resolve(stored)))
             })
             .count();
         if missing > 0 {
@@ -360,8 +362,10 @@ impl Session {
             .history()
             .chain(std::iter::once(&self.file.show))
             .chain(self.recovery.as_ref().map(|(s, _)| s));
+        let place = self.file.media_place();
+        let files = media_in(shows, &self.clipboard).into_iter();
         Ok(UsedMedia {
-            files: media_in(shows, &self.clipboard),
+            files: files.map(|stored| place.inside(&stored).unwrap_or(stored)).collect(),
             media_dir: self.file.media_dir(),
             show_file: self.file.path.clone(),
         })
@@ -433,11 +437,11 @@ impl Session {
     /// The seconds of the show's files, by path. A file whose length is still being read in the background is read now
     /// (only its header), so it does not count as missing, unless its drive or folder does not answer in time.
     pub(super) fn file_lengths(&self) -> HashMap<PathBuf, f64> {
-        let media_dir = self.file.media_dir();
+        let media = self.file.media_place();
         let mut lengths = HashMap::new();
         let mut unread = Vec::new();
         for (stored, file) in &self.media {
-            let path = paths::resolve(&media_dir, stored);
+            let path = media.resolve(stored);
             match file.duration {
                 Some(duration) => drop(lengths.insert(path, duration)),
                 None if file.probing => unread.push(path),
@@ -470,11 +474,11 @@ impl Session {
     /// the background: what is missing or changed comes in with
     /// [`Self::media_tick`].
     pub(super) fn refresh_media(&mut self, report: bool) {
-        let media = self.file.media_dir();
+        let media = self.file.media_place();
         self.issues = paths::media_issues(self.editor.show(), &self.states);
         let (mut files, mut watched) = (Vec::new(), Vec::new());
         for file in self.editor.show().roots().flat_map(Cue::media_files) {
-            let path = paths::resolve(&media, file);
+            let path = media.resolve(file);
             match self.media.get_mut(file) {
                 None => {
                     self.media.insert(file.clone(), MediaFile::new(report));
@@ -488,9 +492,10 @@ impl Session {
         }
         watched.sort();
         watched.dedup();
-        if watched != self.watched || media != self.watched_dir {
+        if watched != self.watched || media != self.watched_place {
+            self.media_news += 1;
             self.watcher.watch(media.clone(), files);
-            (self.watched, self.watched_dir) = (watched, media);
+            (self.watched, self.watched_place) = (watched, media);
         } else {
             self.watcher.rescan();
         }

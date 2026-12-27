@@ -91,7 +91,7 @@ fn moved_media_dir_arms_from_new_place() {
     let id = cue.id;
     let mut rig = Rig::new(vec![cue]);
     rig.wait_armed(id);
-    rig.runner.set_media_dir(PathBuf::from("renamed/media"));
+    rig.runner.set_media_place(PathBuf::from("renamed/media"));
     rig.wait_armed(id);
     let loads = rig.loader.loads.lock().unwrap();
     assert_eq!(loads.last().unwrap(), &Path::new("renamed/media").join("len100.wav"));

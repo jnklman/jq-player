@@ -118,12 +118,14 @@ pub struct Fetch {
     /// What the peer's owner knows it by; not a path the peer would open.
     pub name: String,
     /// Where it is written; the owner moves it to its place once it is there. What a cut transfer has left at this path
-    /// is gone on with if `sha256` is known, else overwritten.
+    /// is gone on with if `sha256` is known or `resume` is set, else overwritten.
     pub to: PathBuf,
     /// If given, a file of another size is not taken.
     pub size: Option<u64>,
     /// If given, contents with another hash are not taken.
     pub sha256: Option<[u8; 32]>,
+    /// What is at `to` was left of the same file: the owner knows, and checks the whole itself.
+    pub resume: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -698,7 +698,7 @@ impl WaveformDialog {
         let (Some(show), Some(file)) = (self.store.read(cx).show.as_ref(), self.current(cx)) else {
             return;
         };
-        let (media_dir, file) = (show.view.media_dir.clone(), file.file);
+        let (media_dir, file) = (show.view.media_dir.clone(), show.view.media_file(&file.file));
         let cache = Peaks::cache(cx);
         self.trimming = true;
         cx.notify();
@@ -1070,7 +1070,7 @@ impl Render for WaveformDialog {
         };
         let shown = Shown {
             media_dir: show.view.media_dir.clone(),
-            file: sound.file.clone(),
+            file: show.view.media_file(&sound.file),
             version,
             file_duration,
             times: self.draft.clone(),

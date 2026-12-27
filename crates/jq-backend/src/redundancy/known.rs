@@ -18,8 +18,11 @@ use crate::writer::{self, Writer};
 #[serde(default)]
 pub struct KnownShow {
     pub history: History,
-    /// Where its media files are on this computer, if that is not where the show says.
+    /// Where its media files are on this computer, as the user has said. Anything may be copied there.
     pub folder: Option<PathBuf>,
+    /// This computer's own file of the show, and which version is in it.
+    pub original: Option<PathBuf>,
+    pub original_version: u64,
     /// This computer's own copy of it, by the name of its file in the show's folder among the copies.
     pub copy: Option<String>,
 }

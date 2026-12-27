@@ -81,5 +81,5 @@ fn file(name: &str, length: usize) -> (PathBuf, Vec<u8>, [u8; 32]) {
 }
 
 fn fetch(link: &TestLink, name: &str, to: &std::path::Path, sha256: Option<[u8; 32]>) -> FileId {
-    link.fetch(Fetch { name: name.into(), to: to.to_owned(), size: None, sha256 })
+    link.fetch(Fetch { name: name.into(), to: to.to_owned(), size: None, sha256, resume: false })
 }

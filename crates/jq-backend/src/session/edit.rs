@@ -367,7 +367,7 @@ impl Session {
     pub fn set_media_dir(&mut self, dir: PathBuf) -> Result<(), Error> {
         self.check_media_at_rest(AppError::MediaDirBusyCue, AppError::MediaDirBusyFiles)?;
         if self.is_copy {
-            self.set_media_at(dir);
+            self.set_media_at(dir.into());
             return Ok(());
         }
         let show_dir = real_path(self.file.dir())
@@ -377,6 +377,8 @@ impl Session {
             return Ok(());
         }
 
+        // What came from another computer may be somewhere else, but the files are in this folder now.
+        self.file.media_at = None;
         self.editor.change(|show| show.media_root = media_root);
         self.show_changed();
         self.media_dir_exists = true;

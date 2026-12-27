@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use jq_core::error::{AppError, Error};
 use jq_core::{Notice, SaveAsOptions};
-use jq_show::ShowFile;
 use jq_show::paths;
+use jq_show::{MediaPlace, ShowFile};
 
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
@@ -46,8 +46,8 @@ impl Prepared {
 /// Blocks until done (copying may take long), so never on a UI thread or an
 /// async runtime's own threads.
 pub fn save_as(backend: &Backend, dir: &Path, name: &str, options: SaveAsOptions) -> Result<u64, Error> {
-    let (media_dir, files) = backend.ask_blocking(Request::SaveAsPlan, REPLY_TIMEOUT)?;
-    let prepared = prepare(dir, name, &media_dir, files, options)?;
+    let (media, files) = backend.ask_blocking(Request::SaveAsPlan, REPLY_TIMEOUT)?;
+    let prepared = prepare(dir, name, &media, files, options)?;
     // From here on the show thread undoes it if it fails.
     backend.ask_blocking(|reply| Request::SaveAs { prepared, options, reply }, REPLY_TIMEOUT)
 }
@@ -57,7 +57,7 @@ pub fn save_as(backend: &Backend, dir: &Path, name: &str, options: SaveAsOptions
 fn prepare(
     dir: &Path,
     name: &str,
-    media_dir: &Path,
+    from: &MediaPlace,
     files: Vec<String>,
     options: SaveAsOptions,
 ) -> Result<Prepared, Error> {
@@ -73,7 +73,7 @@ fn prepare(
         warnings: Vec::new(),
     };
     if !options.copy_media {
-        prepared.media_root = linked_root(&folder, media_dir);
+        prepared.media_root = linked_root(&folder, &from.dir);
         return Ok(prepared);
     }
     let media = folder.join("media");
@@ -86,7 +86,7 @@ fn prepare(
         });
     }
     prepared.created.get_or_insert_with(|| media.clone());
-    match copy(media_dir, &media, &files) {
+    match copy(from, &media, &files) {
         Ok(warnings) => prepared.warnings = warnings,
         Err(e) => {
             prepared.undo();
@@ -99,7 +99,7 @@ fn prepare(
 }
 
 /// Copies `files` into the empty folder `to`; what was not copied is a warning.
-fn copy(from: &Path, to: &Path, files: &[String]) -> Result<Vec<Notice>, Error> {
+fn copy(from: &MediaPlace, to: &Path, files: &[String]) -> Result<Vec<Notice>, Error> {
     let copied = paths::copy_media(from, to, files.iter().map(String::as_str))
         .map_err(|e| Error::from(AppError::MediaNotCopied { error: e }))?;
     let mut warnings = Vec::new();
@@ -139,10 +139,11 @@ mod tests {
     fn links_or_copies_the_media() {
         let dir = tempdir("save-as");
         let (media, files) = old_show(&dir);
+        let media = MediaPlace::from(media);
 
         let linked = prepare(&dir, "Verknüpft", &media, files.clone(), LINK).unwrap();
         assert_eq!(linked.path, dir.join("Verknüpft/Verknüpft.jqshow"));
-        let media_root = real_or_given(&media).to_str().unwrap().replace('\\', "/");
+        let media_root = real_or_given(&media.dir).to_str().unwrap().replace('\\', "/");
         assert_eq!((linked.media_root.as_str(), linked.warnings.len()), (media_root.as_str(), 0));
         assert!(linked.copied.is_none() && !dir.join("Verknüpft/media").exists());
         assert!(paths::resolve(linked.path.parent().unwrap(), &linked.media_root).join("a.wav").is_file());
@@ -168,18 +169,19 @@ mod tests {
     fn saves_directly_in_the_chosen_folder() {
         let dir = tempdir("save-as-direct");
         let (media, files) = old_show(&dir);
+        let media = MediaPlace::from(media);
         let direct = |options| SaveAsOptions { create_folder: false, ..options };
 
         // Next to the old show file its media folder stays relative.
         let linked = prepare(&dir.join("Alt"), "Neu", &media, files.clone(), direct(LINK)).unwrap();
         assert_eq!((linked.path.clone(), linked.media_root.as_str()), (dir.join("Alt/Neu.jqshow"), "media"));
         linked.undo();
-        assert!(media.join("a.wav").is_file(), "nothing was made, nothing goes");
+        assert!(media.dir.join("a.wav").is_file(), "nothing was made, nothing goes");
 
         // A media folder already there is not mixed with the copies, nor removed.
         let taken = prepare(&dir.join("Alt"), "Neu", &media, files.clone(), direct(COPY));
         assert!(matches!(taken, Err(Error::Show(jq_show::ShowError::Exists { .. }))));
-        assert!(media.join("a.wav").is_file());
+        assert!(media.dir.join("a.wav").is_file());
 
         let target = dir.join("Ziel");
         std::fs::create_dir(&target).unwrap();

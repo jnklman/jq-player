@@ -116,7 +116,8 @@ impl Giver {
                 None => (0, None),
             };
             // What an earlier run of the program has left can only be trusted if the whole can be checked.
-            let look = next.partial.is_none() && !next.afresh && next.fetch.sha256.is_some();
+            let look =
+                next.partial.is_none() && !next.afresh && (next.fetch.sha256.is_some() || next.fetch.resume);
             let look_at = look.then(|| next.fetch.to.clone());
             return Ok(Todo::Ask { id: next.id, name: next.fetch.name.clone(), look_at, offset, of });
         }

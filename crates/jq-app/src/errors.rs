@@ -183,6 +183,7 @@ fn app_error_text(error: &AppError) -> String {
         A::IsBackup => t!("error.is_backup"),
         A::StoodDown => t!("error.stood_down"),
         A::NothingToTakeOver => t!("error.nothing_to_take_over"),
+        A::NoFolderWanted => t!("error.no_folder_wanted"),
         A::NoPeer => t!("error.no_peer"),
         A::RedundancyAddress => t!("error.redundancy_address"),
         A::RedundancyPort => t!("error.redundancy_port"),

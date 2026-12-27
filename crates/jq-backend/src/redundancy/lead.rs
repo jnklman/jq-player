@@ -67,6 +67,8 @@ pub struct Follower {
     saved_mark: Option<(u64, u64)>,
     saved_look: Option<Instant>,
     pub lacks: Option<Vec<NotReady>>,
+    /// It knows which files the show needs.
+    media: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -153,9 +155,13 @@ impl Redundancy {
             }
             return;
         };
-        let has_follower = self.follower.is_some() && self.course.phase == Phase::Leading;
+        let leads = self.course.phase == Phase::Leading;
+        let has_follower = self.follower.is_some() && leads;
         self.track(session, has_follower, now);
         if !has_follower {
+            if leads {
+                self.tell_media(session, None);
+            }
             if session.runner.is_telling() {
                 session.runner.set_telling(None);
             }
@@ -196,6 +202,7 @@ impl Redundancy {
             self.send(Message::Offer(Offer::Show { id, versions, chosen }));
             return;
         }
+        self.tell_media(session, Some(&mut follower.media));
         if follower.wants {
             if let Some((packed, sent)) = self.tracked.as_ref().and_then(|tracked| tracked.packed(at)) {
                 follower.wants = false;
@@ -210,6 +217,9 @@ impl Redundancy {
         follower.gather(session);
         self.drain(follower);
         if let Some(unsaved) = follower.saved_news(session, now) {
+            if !unsaved {
+                self.note_original(session);
+            }
             self.send(Message::Unsaved(unsaved));
         }
     }
@@ -293,6 +303,7 @@ impl Redundancy {
             media_dir: session.media_dir().to_string_lossy().into(),
         };
         tracked.packed = Some((packed.mark, sent));
+        self.note_original(session);
         self.file.save();
     }
 }

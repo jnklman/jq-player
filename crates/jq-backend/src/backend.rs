@@ -17,7 +17,7 @@ use jq_core::{
     Action, InputPatches, LevelMeter, LocalSettings, MeterOf, NewShowOptions, Notice, OutputMatrix,
     PeakCache, SaveAsOptions, SelectionMode, Startup, State,
 };
-use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, Vamp};
+use jq_show::{Cue, CueId, LevelChanges, LevelLimits, MediaPlace, ShowFile, SoundCue, Vamp};
 
 use jq_audio::ProgramInfo;
 use jq_core::error::{AppError, Error};
@@ -186,7 +186,7 @@ pub enum Request {
     Rename(String, Reply),
     /// The media folder and the stored paths to copy for "save as"
     /// (see `Session::save_as_plan`).
-    SaveAsPlan(Reply<(PathBuf, Vec<String>)>),
+    SaveAsPlan(Reply<(MediaPlace, Vec<String>)>),
     /// Goes on as a new show (see `Session::save_as`), prepared as
     /// `options` say, which are remembered for the next time.
     SaveAs {
@@ -343,6 +343,8 @@ fn run<S: EventSink>(
         out.services.writer.clone(),
         out.services.settings_file.clone(),
         general.redundancy.clone(),
+        out.services.peaks.clone(),
+        out.services.recent.clone(),
         midi_tx.clone(),
     );
     let mut last_state = Instant::now();

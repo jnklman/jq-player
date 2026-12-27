@@ -15,7 +15,7 @@ use jq_core::{
 };
 use jq_i18n::Detail;
 use jq_show::paths::{self, FileState, MediaIssue};
-use jq_show::{Cue, CueId, Editor, Show, ShowFile};
+use jq_show::{Cue, CueId, Editor, MediaPlace, Show, ShowFile};
 
 use crate::backend::{CloseCheck, Request};
 use crate::jobs::{Copier, Copy, Found, Prober};
@@ -132,8 +132,10 @@ pub(crate) struct Session {
     states: HashMap<String, FileState>,
     /// The media folder was there when last looked at.
     media_dir_exists: bool,
+    /// See `Session::media_news`.
+    media_news: u64,
     /// The media folder and the files the watcher was given last.
-    watched_dir: PathBuf,
+    watched_place: MediaPlace,
     watched: Vec<PathBuf>,
     /// Held in show mode; see [`MediaLock`].
     locks: Vec<MediaLock>,
@@ -243,7 +245,7 @@ impl Session {
         }
         let mut runner = Runner::new(
             file.show.clone(),
-            file.media_dir(),
+            file.media_place(),
             settings.clone(),
             controller,
             Arc::new(FileLoader),
@@ -281,7 +283,8 @@ impl Session {
             watcher,
             states: HashMap::new(),
             media_dir_exists: false,
-            watched_dir: PathBuf::new(),
+            media_news: 0,
+            watched_place: MediaPlace::default(),
             watched: Vec::new(),
             locks: Vec::new(),
             recovery: None,
@@ -330,10 +333,10 @@ impl Session {
             None
         });
         // Looked at here, so what is missing is told with the show.
-        let media_dir = session.file.media_dir();
-        session.media_dir_exists = media_dir.is_dir();
+        let media = session.file.media_place();
+        session.media_dir_exists = media.dir.is_dir();
         let files = session.editor.show().roots().flat_map(Cue::media_files);
-        session.states = paths::check_files(&media_dir, files.map(String::as_str));
+        session.states = paths::check_files(&media, files.map(String::as_str));
         session.refresh_media(true);
         for issue in &session.issues {
             notices.push(match issue {
@@ -353,8 +356,11 @@ impl Session {
     fn show_changed(&mut self) {
         self.runner.set_show(self.editor.show().clone());
         if self.file.show.media_root != self.editor.show().media_root {
+            let before = self.file.media_place();
             self.file.show.media_root = self.editor.show().media_root.clone();
-            self.media_dir_changed();
+            if self.file.media_place() != before {
+                self.media_dir_changed();
+            }
         }
         self.refresh_media(false);
     }

@@ -19,6 +19,8 @@ use crate::remote::{self, Hub, Registry, Remote};
 use crate::session::{EditOp, FakeInputs, ShowView};
 use crate::testing::tempdir;
 
+mod media;
+
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// For show threads that work alone.
@@ -770,12 +772,11 @@ fn a_show_taken_over_can_be_saved_as_a_complete_one() {
         told.state.imports.is_empty() && told.view.as_ref().is_some_and(|view| view.show.cues.len() == 3)
     });
     backup.until_cues(&primary.cues().iter().map(|cue| cue.id).collect::<Vec<_>>());
-    backup.until_state("the file is found where the primary has it", |state| {
-        state.lacks == [NotReady::NoAudio]
-    });
-
     let own = backup.dir.join("own");
     std::fs::create_dir_all(&own).unwrap();
+    backup.until_state("asks for a folder", |state| state.lacks.contains(&NotReady::Folder));
+    backup.call(Call::CopyAll(own.clone())).unwrap();
+    backup.until_state("the file is here", |state| state.lacks == [NotReady::NoAudio]);
     let options = jq_core::SaveAsOptions::default();
     let refused = crate::save_as::save_as(&backup.backend, &own, "Mine", options);
     assert_eq!(refused, Err(AppError::IsBackup.into()));

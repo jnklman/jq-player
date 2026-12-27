@@ -215,7 +215,7 @@ impl Session {
     pub(super) fn new_runner(&self, controller: Controller) -> Runner {
         Runner::new(
             self.editor.show().clone(),
-            self.file.media_dir(),
+            self.file.media_place(),
             self.settings.clone(),
             controller,
             Arc::new(FileLoader),

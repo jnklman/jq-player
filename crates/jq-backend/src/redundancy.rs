@@ -13,22 +13,24 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jq_core::error::{AppError, Error};
-use jq_core::{Action, HeldMessage, Notice, RedundancyRole, RedundancySettings, SharedSettings};
+use jq_core::{Action, HeldMessage, Notice, PeakCache, RedundancyRole, RedundancySettings, SharedSettings};
 use jq_i18n::Detail;
 pub use jq_link::Tcp;
 use jq_link::{Config, Event, Hello, Link, Opener, PairingError, Peer, Refusal, Search};
-use jq_show::{Show, ShowFile};
+use jq_show::{MediaPlace, Show, ShowFile, files};
 
 use crate::backend::{Reply, Request};
 use crate::random::random_hex;
+use crate::recent::RecentShows;
 use crate::session::Session;
-use crate::session::redundancy::copy_path;
+use crate::session::redundancy::{copy_folder, copy_path};
 use crate::writer::{self, Writer};
 
 mod course;
 pub(crate) mod gate;
 mod known;
 mod lead;
+mod media;
 mod message;
 mod packer;
 mod state;
@@ -39,14 +41,19 @@ mod versions;
 use course::{Course, Step};
 use known::KnownFile;
 use lead::{Follower, Tracked};
+use media::MediaPart;
+pub use media::{ContentHash, Media, MediaFile, MediaProblem, Trial};
 pub use message::Message;
 use message::{Offer, SentShow, Standing};
 use packer::{Mark, Packer};
 pub use state::{
-    Answer, LastGo, LinkState, NotReady, PeerState, Phase, Question, RedundancyState, Unsent, VersionInfo,
+    Answer, FolderQuestion, LastGo, LinkState, MediaCopy, NotReady, PeerState, Phase, Question,
+    RedundancyState, Unsent, VersionInfo,
 };
 use versions::{Relation, Version, changes_since, relation};
 
+/// The settings that both have, in the folder of a copy.
+const SETTINGS: &str = "settings.json";
 /// How soon the primary tries again to listen on a port that could not be opened.
 const RETRY: Duration = Duration::from_secs(3);
 /// How long a link that is given up has to say so to the other side.
@@ -88,6 +95,12 @@ pub enum Call {
     /// Looks for primaries on the network, or no more.
     Search(bool),
     Answer(Answer),
+    /// On the backup: looks what of the show's files is in this folder, that of a show or the media folder itself.
+    TryFolder(PathBuf),
+    /// Takes the folder tried last, or suggested: what is missing or differs is copied there from now on.
+    AcceptFolder,
+    /// Has all files copied into a new folder in this one.
+    CopyAll(PathBuf),
     /// Sends what was not sent since the other computer was last heard of: one of them, or all.
     SendUnsent(Option<u64>),
     DismissUnsent(Option<u64>),
@@ -148,6 +161,8 @@ pub(crate) struct Redundancy {
     /// The backup's versions of the show, not older than the one here.
     newer: Option<Vec<Version>>,
 
+    media: MediaPart,
+
     // As the backup:
     /// The primary was started anew, and is not followed yet.
     waiting: bool,
@@ -190,11 +205,14 @@ impl Redundancy {
         writer: Writer,
         settings_file: PathBuf,
         settings: RedundancySettings,
+        peaks: Arc<PeakCache>,
+        recent: Arc<RecentShows>,
         requests: Sender<Request>,
     ) -> Self {
         let file = KnownFile::read(services.file.clone(), writer.clone());
         let woken = Arc::new(AtomicBool::new(false));
         let packer = Packer::new(waker(&requests, &woken));
+        let media = MediaPart::new(&services.copies, peaks, recent, waker(&requests, &woken));
         let course = Course::new(settings.role, file.known.term, file.known.seen_term);
         Self {
             services,
@@ -216,6 +234,7 @@ impl Redundancy {
             tracked: None,
             follower: None,
             newer: None,
+            media,
             waiting: false,
             offer: None,
             wanted: false,
@@ -274,20 +293,6 @@ impl Redundancy {
         took_over && !has_all
     }
 
-    /// Where the media files of the show `file` are on this computer, if it is a copy of another one's.
-    pub fn media_of(&self, file: &ShowFile) -> Option<PathBuf> {
-        let known = self.file.known.shows.get(&file.show.id.to_string())?;
-        file.path.starts_with(&self.services.copies).then(|| known.folder.clone()).flatten()
-    }
-
-    /// The user has said where the media files of the open copy are.
-    pub fn note_folder(&mut self, session: &Session) {
-        if session.is_copy() {
-            self.file.show(&session.show().id.to_string()).folder = Some(session.media_dir());
-            self.file.save();
-        }
-    }
-
     /// Does what the other computer has told since the last call. For every pass of the show thread, before the runner's
     /// tick. Returns whether the show view changed.
     pub fn poll(&mut self, stage: &mut Stage<'_>) -> bool {
@@ -318,12 +323,14 @@ impl Redundancy {
         if self.waiting && is_quiet(stage.session.as_ref()) {
             changed |= self.follow(stage);
         }
+        changed |= self.look_after_media(stage);
         self.settle(stage);
         changed | std::mem::take(&mut self.changed)
     }
 
     /// Has the open show go by which part this computer has, also one just opened and a runner just made.
     fn settle(&mut self, stage: &mut Stage<'_>) {
+        self.changed |= self.go_on_as_own(stage);
         let Some(session) = stage.session.as_mut() else { return };
         session.note_redundancy(&self.settings);
         session.runner.hold_messages(!self.course.phase.leads());
@@ -351,7 +358,8 @@ impl Redundancy {
                 return false;
             }
         };
-        let media = known.folder.clone().unwrap_or_else(|| file.media_dir());
+        self.shared = files::read_json(&self.copy_folder(&id).join(SETTINGS));
+        let media = self.media_of(&file).unwrap_or_else(|| self.place_of(&id));
         self.open_copy(file, media, stage);
         if let Some(session) = stage.session.as_ref() {
             let hash = versions::hash(&session.show().file_json());
@@ -361,9 +369,16 @@ impl Redundancy {
         true
     }
 
-    fn open_copy(&mut self, mut file: ShowFile, media: PathBuf, stage: &mut Stage<'_>) {
+    fn open_copy(&mut self, mut file: ShowFile, media: MediaPlace, stage: &mut Stage<'_>) {
         file.media_at = Some(media.clone());
+        let told = stage.notices.len();
         stage.host.open(stage.session, file, stage.notices);
+        // What it lacks is on its way, and part of the state.
+        let mut i = 0;
+        stage.notices.retain(|notice| {
+            i += 1;
+            i <= told || !matches!(notice, Notice::FileMissing { .. } | Notice::CaseMismatch { .. })
+        });
         if let Some(session) = stage.session.as_mut() {
             session.become_copy(media, stage.notices);
         }
@@ -373,6 +388,7 @@ impl Redundancy {
     /// Opens the connection that the role asks for, in place of the one there is.
     fn open_link(&mut self, notices: &mut Vec<Notice>) {
         self.close_link();
+        self.media.forget_fetches();
         let config = Config {
             version: env!("CARGO_PKG_VERSION").into(),
             hello: Hello {
@@ -478,6 +494,7 @@ impl Redundancy {
     fn hear(&mut self, event: Event<Message>, stage: &mut Stage<'_>, now: Instant) -> bool {
         match event {
             Event::Connected(peer) => {
+                let changed = self.let_go(stage);
                 self.disconnected();
                 self.link_state = LinkState::Connected;
                 if self.file.known.peer.as_ref() != Some(&peer.hello.name) {
@@ -487,11 +504,14 @@ impl Redundancy {
                 self.peer = Some(peer);
                 self.slow_look = None;
                 self.say_standing();
+                return changed;
             }
             Event::Message(message) => return self.message(message, stage, now),
             Event::Lost(why) => {
+                let changed = self.let_go(stage);
                 self.disconnected();
                 self.link_state = LinkState::Lost(why);
+                return changed;
             }
             Event::Refused { why: Refusal::SameMachine, .. } => {
                 // The other one is a copy of this one, or this one of it.
@@ -508,12 +528,15 @@ impl Redundancy {
                 (self.pairing_code, self.pairing_error) = (None, None);
             }
             Event::PairingFailed(why) => self.pairing_error = Some(why),
-            Event::FileWanted { id, .. } => {
+            Event::FileWanted { id, name } => {
+                let path = self.file_for_backup(&name);
                 if let Some(link) = &self.link {
-                    link.serve(id, None);
+                    link.serve(id, path);
                 }
             }
-            Event::FileProgress { .. } | Event::FileDone { .. } | Event::FileFailed { .. } => {}
+            Event::FileProgress { id, bytes, .. } => self.file_comes(id, bytes),
+            Event::FileDone { id, .. } => self.file_came(id, None),
+            Event::FileFailed { id, error } => self.file_came(id, Some(error)),
         }
         false
     }
@@ -541,12 +564,17 @@ impl Redundancy {
                     }
                 }
                 Message::Show(sent) => return self.take_theirs(*sent, stage),
+                Message::LookAgain(files) => self.look_again(files),
                 Message::Join => self.make_way(stage),
                 Message::Standing(theirs) => return self.met(theirs, stage, now),
                 _ => {}
             }
             return false;
         }
+        // What follows may go by a show that still waits for its files.
+        let let_go =
+            matches!(message, Message::Told(_) | Message::Begin(_) | Message::Offer(_) | Message::Give)
+                && self.let_go(stage);
         match message {
             Message::Standing(theirs) => return self.met(theirs, stage, now),
             Message::Swapped if self.course.phase == Phase::StoodDown => self.join(stage),
@@ -554,7 +582,7 @@ impl Redundancy {
             Message::Offer(offer) => {
                 self.offer = Some(offer);
                 if !self.waiting {
-                    return self.consider(stage);
+                    return self.consider(stage) | let_go;
                 }
             }
             Message::Settings(shared) => {
@@ -565,6 +593,7 @@ impl Redundancy {
                 }
             }
             Message::Show(sent) => return self.receive(*sent, stage),
+            Message::Media(media) => self.take_media(*media),
             Message::Begin(place) => {
                 self.course.begin();
                 (self.holdup, self.yields) = (None, false);
@@ -590,7 +619,7 @@ impl Redundancy {
             Message::Give => self.give(stage),
             _ => {}
         }
-        false
+        let_go
     }
 
     /// The other computer has said how it stands.
@@ -635,6 +664,7 @@ impl Redundancy {
     fn share(&mut self, stage: &mut Stage<'_>) {
         if self.their_settings.is_some() {
             self.shared.clone_from(&self.their_settings);
+            self.keep_shared();
             if let Some(session) = stage.session.as_mut() {
                 session.share_settings(self.shared.as_ref(), stage.notices);
             }
@@ -753,9 +783,23 @@ impl Redundancy {
                 return false;
             }
         };
+        self.note_their_folder(&sent);
+        let waits = match self.wanted {
+            true => Some((sent, show)),
+            false => self.hold(sent, show, stage.session.as_ref()),
+        };
+        if let Some((sent, show)) = waits {
+            self.go_on_with(sent, show, stage);
+        }
+        true
+    }
+
+    fn go_on_with(&mut self, sent: SentShow, show: Show, stage: &mut Stage<'_>) {
+        let path = copy_path(&self.services.copies, &sent.id, &sent.file);
         let is_open = stage.session.as_ref().is_some_and(|session| session.show().id == show.id);
         if let Some(session) = stage.session.as_ref().filter(|session| is_open && !session.is_copy()) {
             // Its media files are found where they are here.
+            self.note_original(session);
             self.file.show(&sent.id).folder = Some(session.media_dir());
         }
         let known = self.file.show(&sent.id);
@@ -767,21 +811,27 @@ impl Redundancy {
         }
         known.history.add(sent.version.clone());
         known.copy = path.file_name().map(|name| name.to_string_lossy().into_owned());
-        let media = known.folder.clone().unwrap_or_else(|| PathBuf::from(&sent.media_dir));
+        let has_folder = known.folder.is_some();
         self.file.known.last = Some(sent.id.clone());
         self.file.save();
+        self.keep_shared();
+        let media = self.place_of(&sent.id);
         match stage.session.as_mut() {
-            Some(session) if is_open && session.is_copy() => session.set_media_at(media),
+            // (Its keeper knows it better.)
+            Some(session) if is_open && session.is_copy() => {
+                if !has_folder {
+                    session.set_media_at(media);
+                }
+            }
             Some(session) if is_open => session.go_on_as_copy(path, media),
             _ => self.open_copy(ShowFile::new(path, show.clone()), media, stage),
         }
-        let Some(session) = stage.session.as_mut() else { return true };
+        let Some(session) = stage.session.as_mut() else { return };
         session.receive(show, sent.json.clone());
         self.tracked = Some(Tracked::received(mark(session), sent));
         if std::mem::take(&mut self.wanted) {
             self.send(Message::Follows);
         }
-        true
     }
 
     /// As the one that leads: takes the backup's version of the show, which the user has chosen.
@@ -814,6 +864,7 @@ impl Redundancy {
     /// The backup leads from now on, or the primary again.
     pub fn take_over(&mut self, by_control: bool, stage: &mut Stage<'_>) -> Result<(), Error> {
         let now = Instant::now();
+        self.changed |= self.let_go(stage);
         let Some(session) = stage.session.as_mut().filter(|_| !self.course.phase.leads()) else {
             return Err(AppError::NothingToTakeOver.into());
         };
@@ -879,6 +930,23 @@ impl Redundancy {
         self.yields = true;
         self.store_settings();
         self.open_link(stage.notices);
+    }
+
+    /// The folder of the copy of the show `id`.
+    fn copy_folder(&self, id: &str) -> PathBuf {
+        copy_folder(&self.services.copies, id)
+    }
+
+    /// Writes the primary's settings beside the copy, for a start without it.
+    fn keep_shared(&self) {
+        let (Some(id), Some(shared)) = (&self.file.known.last, &self.shared) else { return };
+        let (path, shared) = (self.copy_folder(id).join(SETTINGS), shared.clone());
+        self.writer.submit(Some(writer::Key::new(path.clone(), "shared")), move || {
+            let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(|e| e.to_string());
+            written
+                .and_then(|()| files::write_json(&path, &shared))
+                .map_err(|error| Notice::RedundancyNotSaved { error: error.into() })
+        });
     }
 
     /// Writes the settings of the redundancy and nothing else to the settings file.
@@ -947,6 +1015,9 @@ impl Redundancy {
                     self.follow(stage);
                 }
             }
+            Call::TryFolder(folder) => return self.try_folder(folder, stage.session.as_ref()),
+            Call::AcceptFolder => return self.accept_folder(stage.session.as_ref()),
+            Call::CopyAll(dir) => return self.copy_all(dir, stage.session.as_ref()),
             Call::SendUnsent(which) => self.send_unsent(which, stage),
             Call::DismissUnsent(which) => {
                 self.unsent.retain(|kept| which.is_some_and(|id| kept.id != id));
@@ -1033,7 +1104,7 @@ impl Redundancy {
     }
 
     /// What this backup lacks to be able to take over at any moment.
-    fn lacks(&self, session: Option<&Session>) -> Vec<NotReady> {
+    fn lacks(&mut self, session: Option<&Session>) -> Vec<NotReady> {
         if !self.course.phase.is_backup() {
             return Vec::new();
         }
@@ -1046,13 +1117,7 @@ impl Redundancy {
         };
         let mut lacks: Vec<NotReady> = connection.into_iter().collect();
         if let Some(session) = session {
-            let media = session.media_state();
-            if media.missing > 0 {
-                lacks.push(NotReady::MediaMissing(media.missing));
-            }
-            if media.unread {
-                lacks.push(NotReady::MediaUnread);
-            }
+            self.media_lacks(session, &mut lacks);
             if !session.has_audio() {
                 lacks.push(NotReady::NoAudio);
             }
@@ -1109,6 +1174,7 @@ impl Redundancy {
             self.send(Message::Readiness(lacks.clone()));
             self.readiness = Some(lacks.clone());
         }
+        let media = session.and_then(|session| self.media_copy(session));
         let peer = self.file.known.peer.clone().map(|name| PeerState {
             name,
             address: self.peer.as_ref().map(|peer| peer.address.clone()),
@@ -1126,6 +1192,7 @@ impl Redundancy {
             peer,
             lacks,
             question: self.question(session),
+            media,
             unsent: self.unsent_shown.clone(),
             last_go: self.last_go,
             unsaved_there: self.unsaved_there,

@@ -166,7 +166,7 @@ fn waveform(
     };
     let shown = Shown {
         media_dir: show.view.media_dir.clone(),
-        file: sound.file.clone(),
+        file: show.view.media_file(&sound.file),
         version: info.file_version,
         times: Times::of(sound),
         locked: rows.locked,

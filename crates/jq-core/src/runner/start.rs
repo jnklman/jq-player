@@ -875,7 +875,7 @@ impl Runner {
         from: Option<StartFrom>,
         paused: Option<Instant>,
     ) -> Result<(), Detail> {
-        let path = jq_show::paths::resolve(&self.media_dir, &s.file);
+        let path = self.media.resolve(&s.file);
         if self.importing.contains(&path) {
             return Err(Detail::RunnerStillCopying);
         }

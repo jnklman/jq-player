@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use jq_audio::{AudioError, AudioOutput, OutputInfo};
@@ -10,7 +11,10 @@ use jq_core::error::{AppError, Error};
 use jq_core::{InputProblem, LocalSettings, keys};
 use jq_i18n::Detail;
 use jq_show::paths::MediaIssue;
-use jq_show::{Chord, Cue, CueId, CueKind, PresetRef, Repeat, Show, SoundCue, TimingIssue, check_values};
+use jq_show::{
+    Chord, Cue, CueId, CueKind, MediaPlace, Outside, PresetRef, Repeat, Show, SoundCue, TimingIssue,
+    check_values,
+};
 
 use super::Session;
 use super::control::LearnTarget;
@@ -26,6 +30,8 @@ pub struct ShowView {
     pub name: String,
     /// The media folder, resolved.
     pub media_dir: PathBuf,
+    /// Files that are not where the show says ([`Self::media_file`]).
+    pub media_outside: Option<Arc<Outside>>,
     pub media_dir_exists: bool,
     pub show: Show,
     pub dirty: bool,
@@ -170,6 +176,15 @@ pub enum PresetState {
     },
 }
 
+impl ShowView {
+    /// By which path the file `stored` is found from [`Self::media_dir`]: by itself, or the absolute one of a file that is
+    /// kept apart.
+    pub fn media_file(&self, stored: &str) -> String {
+        let place = MediaPlace { dir: self.media_dir.clone(), outside: self.media_outside.clone() };
+        place.elsewhere(stored).map_or_else(|| stored.to_owned(), |path| path.to_string_lossy().into_owned())
+    }
+}
+
 impl Session {
     pub fn view(&self) -> ShowView {
         let show = self.editor.show();
@@ -179,6 +194,7 @@ impl Session {
             name: show.name.clone(),
             media_dir_exists: self.media_dir_exists,
             media_dir: self.file.media_dir(),
+            media_outside: self.file.media_place().outside,
             show: show.clone(),
             dirty: self.editor.is_dirty(),
             can_undo: self.editor.can_undo(),

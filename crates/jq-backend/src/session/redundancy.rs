@@ -1,5 +1,6 @@
 //! A show that is open on two computers: what the backup's session takes from the primary's, and what is asked of either.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -8,8 +9,8 @@ use jq_core::command::{self, Command, Plan};
 use jq_core::midi;
 use jq_core::osc::{self, Incoming};
 use jq_core::{Missed, Notice, SharedSettings, Told};
-use jq_show::paths::{self, MediaIssue};
-use jq_show::{CueId, Show, ShowFile};
+use jq_show::paths::MediaIssue;
+use jq_show::{Apart, CueId, MediaPlace, Outside, Show, ShowFile};
 
 use super::Session;
 use crate::writer::Key;
@@ -18,14 +19,6 @@ use crate::writer::Key;
 pub(super) fn next_serial() -> u64 {
     static OPENED: AtomicU64 = AtomicU64::new(0);
     OPENED.fetch_add(1, Ordering::Relaxed) + 1
-}
-
-/// How far the media files of the show are there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MediaState {
-    pub missing: usize,
-    /// Some are still being looked at.
-    pub unread: bool,
 }
 
 /// What a MIDI or OSC message asks for.
@@ -77,13 +70,57 @@ impl Session {
         self.file.media_dir()
     }
 
-    pub fn media_state(&self) -> MediaState {
+    pub fn media_place(&self) -> MediaPlace {
+        self.file.media_place()
+    }
+
+    pub fn file_path(&self) -> &Path {
+        &self.file.path
+    }
+
+    /// The media files of the show, by their stored paths, once for each use.
+    pub fn used_files(&self) -> impl Iterator<Item = &String> {
+        self.editor.show().roots().flat_map(jq_show::Cue::media_files)
+    }
+
+    /// Counted up whenever other files are used, or one of them may have changed on the disk.
+    pub fn media_news(&self) -> u64 {
+        self.media_news
+    }
+
+    pub fn missing_files(&self) -> HashSet<&String> {
         let missing = self.issues.iter().filter_map(|issue| match issue {
             MediaIssue::Missing { stored, .. } => Some(stored),
             MediaIssue::CaseMismatch { .. } => None,
         });
-        let missing: std::collections::HashSet<&String> = missing.collect();
-        MediaState { missing: missing.len(), unread: self.media.values().any(|file| file.probing) }
+        missing.collect()
+    }
+
+    /// Some media files are still being looked at.
+    pub fn is_reading_media(&self) -> bool {
+        let is_unseen = |file: &String| !self.states.contains_key(file);
+        self.media.values().any(|file| file.probing) || self.used_files().any(is_unseen)
+    }
+
+    /// Whether the file at `path` can be replaced: nothing plays from it, and this program holds it no longer against
+    /// changes, until [`Self::media_placed`].
+    pub fn free_media(&mut self, path: &Path) -> bool {
+        if self.runner.plays_file(path) {
+            return false;
+        }
+        self.locks.iter_mut().for_each(|lock| lock.release(path));
+        true
+    }
+
+    /// Files were put in their place: they are held against changes in show mode.
+    pub fn media_placed(&mut self, files: Vec<PathBuf>) {
+        if self.settings.show_mode {
+            for path in &files {
+                self.locks.iter_mut().for_each(|lock| lock.release(path));
+            }
+            // (One that cannot be locked is only less safe.)
+            self.lock_files(files, &mut Vec::new());
+        }
     }
 
     pub fn has_audio(&self) -> bool {
@@ -92,7 +129,7 @@ impl Session {
 
     /// Makes this the session of a show sent by another computer: its media files are in `media`, it is not among the
     /// shows of this computer, and nobody is asked about changes lost in a crash, which are simply restored.
-    pub fn become_copy(&mut self, media: PathBuf, notices: &mut Vec<Notice>) {
+    pub fn become_copy(&mut self, media: MediaPlace, notices: &mut Vec<Notice>) {
         self.is_copy = true;
         self.set_media_at(media);
         self.recover(true, notices);
@@ -100,11 +137,11 @@ impl Session {
 
     /// The same for a show of this computer's own that goes on as the other one's: what plays plays on. Its file stays as
     /// it is, with the changes not saved in an autosave beside it.
-    pub fn go_on_as_copy(&mut self, path: PathBuf, media: PathBuf) {
+    pub fn go_on_as_copy(&mut self, path: PathBuf, media: MediaPlace) {
         self.keep_autosave();
         self.recovery = None;
         self.is_copy = true;
-        let before = self.media_dir();
+        let before = self.media_place();
         self.file = ShowFile::new(path, self.editor.show().clone());
         self.file.media_at = Some(before);
         self.set_media_at(media);
@@ -123,15 +160,49 @@ impl Session {
     }
 
     /// The media files of a copy are in `media`, whatever the show says.
-    pub fn set_media_at(&mut self, media: PathBuf) {
+    pub fn set_media_at(&mut self, media: MediaPlace) {
         if self.file.media_at.as_ref() == Some(&media) {
             return;
         }
         self.file.media_at = Some(media);
         self.media_dir_changed();
-        let files = self.editor.show().roots().flat_map(jq_show::Cue::media_files);
-        self.states = paths::check_files(&self.file.media_dir(), files.map(String::as_str));
+        // (What is there comes in with the watcher: the folder may be one that does not answer.)
         self.refresh_media(false);
+    }
+
+    /// The show is edited here from now on: files added from outside the media folder are this computer's own.
+    pub fn edit_media_here(&mut self) {
+        let place = self.file.media_place();
+        let is_elsewhere = |outside: &Outside| matches!(outside.which, Apart::AllBut(_));
+        if place.outside.as_deref().is_some_and(is_elsewhere) {
+            let own =
+                place.as_own(self.editor.history().flat_map(Show::roots).flat_map(jq_show::Cue::media_files));
+            self.file.media_at = Some(own.clone());
+            self.runner.set_media_place(own);
+            self.refresh_media(false);
+        }
+    }
+
+    /// The other way round: the copy goes on in this computer's own file of the show, which has `version` and is kept
+    /// beside it when the show is saved. Until then its changes count as not saved.
+    pub fn go_on_as_own(&mut self, path: PathBuf, version: u64) {
+        let media = self.file.media_place();
+        self.is_copy = false;
+        self.file = ShowFile::new(path, self.editor.show().clone());
+        let own = self.file.media_place();
+        let is_apart = self.used_files().any(|stored| media.elsewhere(stored).is_some());
+        if media.dir != own.dir || is_apart {
+            self.file.media_at = Some(media);
+        } else {
+            self.media_dir_changed();
+            self.refresh_media(false);
+        }
+        self.file.replaces_version(version);
+        self.editor.mark_converted();
+        self.saves += 1;
+        // An autosave beside it is due.
+        self.autosaved = u64::MAX;
+        self.remember_path();
     }
 
     /// Goes on with `show` as it was edited on the other computer, and writes it (`json`) to this one's copy.
@@ -243,6 +314,10 @@ impl Session {
 pub fn copy_path(copies: &Path, id: &str, name: &str) -> PathBuf {
     // (It came over the network.)
     let name = Path::new(name).file_name().map_or_else(|| "Show.jqshow".into(), ToOwned::to_owned);
-    let id: String = id.chars().filter(|char| char.is_ascii_alphanumeric() || *char == '-').collect();
-    copies.join(id).join(name)
+    copy_folder(copies, id).join(name)
+}
+
+/// The folder of that copy.
+pub fn copy_folder(copies: &Path, id: &str) -> PathBuf {
+    copies.join(id.chars().filter(|char| char.is_ascii_alphanumeric() || *char == '-').collect::<String>())
 }

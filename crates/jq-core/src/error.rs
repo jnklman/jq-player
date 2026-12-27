@@ -304,6 +304,8 @@ pub enum AppError {
     StoodDown,
     /// It leads already, or has no show.
     NothingToTakeOver,
+    /// No folder is asked for on this backup, or none has been tried yet.
+    NoFolderWanted,
     /// The other computer is not connected.
     NoPeer,
     RedundancyAddress,

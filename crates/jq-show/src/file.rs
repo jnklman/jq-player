@@ -11,6 +11,7 @@ use std::time::SystemTime;
 
 use crate::files::write_atomic;
 use crate::model::{BASE_VERSION, FORMAT, Show, VERSION};
+use crate::place::MediaPlace;
 
 pub const SHOW_FILE_EXTENSION: &str = "jqshow";
 
@@ -75,9 +76,12 @@ pub struct ShowFile {
     /// keeps a copy of such a file.
     pub converted: Option<u32>,
     /// The media folder on this computer, if it is another than the show says (a copy of a show from elsewhere).
-    pub media_at: Option<PathBuf>,
+    pub media_at: Option<MediaPlace>,
     /// What the file held when it was read or saved last.
     seen: Seen,
+    /// The file holds another version of the show, with this number, that the next save keeps beside it. Shared like
+    /// [`Self::seen`].
+    other_version: Arc<Mutex<Option<u64>>>,
 }
 
 /// The contents of a show file, shared by the copies of its [`ShowFile`], as saves are queued one after the other: by
@@ -105,7 +109,14 @@ impl Seen {
 impl ShowFile {
     /// `show` to be written to `path`.
     pub fn new(path: PathBuf, show: Show) -> Self {
-        Self { path, show, converted: None, media_at: None, seen: Seen::default() }
+        Self {
+            path,
+            show,
+            converted: None,
+            media_at: None,
+            seen: Seen::default(),
+            other_version: Arc::default(),
+        }
     }
 
     /// Reads the show in `path`; one in an older format is converted, and the file stays as it is.
@@ -114,7 +125,14 @@ impl ShowFile {
         let (show, converted) = parse_show(path, &text)?;
         let seen = Seen::default();
         seen.note(text.as_bytes());
-        Ok(Self { path: path.to_owned(), show, converted, media_at: None, seen })
+        Ok(Self {
+            path: path.to_owned(),
+            show,
+            converted,
+            media_at: None,
+            seen,
+            other_version: Arc::default(),
+        })
     }
 
     /// Unsaved changes, written next to the show file while editing.
@@ -173,6 +191,7 @@ impl ShowFile {
             return Err(ShowFileError::ChangedElsewhere(self.path.clone()));
         }
         self.keep_original()?;
+        self.keep_other_version(&json)?;
         write_atomic(&self.path, &json)
             .map_err(|source| ShowFileError::Io { path: self.path.clone(), source })?;
         self.seen.note(&json);
@@ -212,6 +231,32 @@ impl ShowFile {
         }
     }
 
+    /// The file holds version `version` of the show, and [`Self::show`] is another one: the next save keeps it beside the
+    /// file, or is refused.
+    pub fn replaces_version(&self, version: u64) {
+        *self.other_version.lock().unwrap_or_else(PoisonError::into_inner) = Some(version);
+    }
+
+    fn keep_other_version(&self, json: &[u8]) -> Result<(), ShowFileError> {
+        let mut other = self.other_version.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(version) = *other else { return Ok(()) };
+        match fs::read(&self.path) {
+            Ok(before) if before != json => {
+                self.keep_version(version, &before).map_err(|e| match e {
+                    ShowFileError::Io { path, source } => ShowFileError::OriginalNotKept { path, source },
+                    other => other,
+                })?;
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(ShowFileError::OriginalNotKept { path: self.path.clone(), source });
+            }
+        }
+        *other = None;
+        Ok(())
+    }
+
     /// Keeps a copy of the file about to be written over if it is in an older
     /// format. What counts is the file as it is now, not as it was opened: of
     /// saves queued one after the other only the first replaces it.
@@ -242,7 +287,12 @@ impl ShowFile {
     }
 
     pub fn media_dir(&self) -> PathBuf {
-        let own = || crate::paths::resolve(self.dir(), &self.show.media_root);
+        self.media_place().dir
+    }
+
+    /// Where the files of its cues are.
+    pub fn media_place(&self) -> MediaPlace {
+        let own = || crate::paths::resolve(self.dir(), &self.show.media_root).into();
         self.media_at.clone().unwrap_or_else(own)
     }
 
@@ -479,12 +529,29 @@ mod tests {
     }
 
     #[test]
+    fn the_version_in_the_file_is_kept_by_the_first_save_over_it() {
+        let dir = tempdir("version-replaced");
+        let file = create(&dir, "Show", false).unwrap();
+        let before = fs::read(&file.path).unwrap();
+        let mut newer = file.clone();
+        newer.show.name = "Newer".into();
+        newer.replaces_version(4);
+        let mut newest = newer.clone();
+        newest.show.name = "Newest".into();
+        newer.save().unwrap();
+        newest.save().unwrap();
+        assert_eq!(fs::read(dir.join("Show.version-4.jqshow")).unwrap(), before);
+        assert!(!dir.join("Show.version-4-2.jqshow").exists());
+        assert_eq!(ShowFile::load(&file.path).unwrap().show.name, "Newest");
+    }
+
+    #[test]
     fn a_show_from_elsewhere_is_saved_and_finds_its_media_here() {
         let dir = tempdir("from-elsewhere");
         let show = Show { name: "Hamlet".into(), ..Show::default() };
         let mut file = ShowFile::new(dir.join("Hamlet.jqshow"), show.clone());
         assert_eq!(file.media_dir(), dir.join("media"));
-        file.media_at = Some(dir.join("elsewhere"));
+        file.media_at = Some(dir.join("elsewhere").into());
         assert_eq!(file.media_dir(), dir.join("elsewhere"));
         let json = show.file_json();
         file.save_json(&json).unwrap();

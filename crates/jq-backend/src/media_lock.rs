@@ -8,10 +8,11 @@
 
 use std::fs::File;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct MediaLock {
-    _files: Vec<File>,
+    /// Held open, by their paths.
+    files: Vec<(PathBuf, File)>,
 }
 
 impl MediaLock {
@@ -27,12 +28,17 @@ impl MediaLock {
         if Self::SUPPORTED {
             for path in paths.into_iter().filter(|p| p.is_file()) {
                 match open_locked(&path) {
-                    Ok(f) => files.push(f),
+                    Ok(f) => files.push((path, f)),
                     Err(e) => failed.push((path, e)),
                 }
             }
         }
-        (Self { _files: files }, failed)
+        (Self { files }, failed)
+    }
+
+    /// Releases this one alone.
+    pub fn release(&mut self, path: &Path) {
+        self.files.retain(|(locked, _)| locked != path);
     }
 }
 

@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use jq_i18n::Detail;
 
 use crate::model::{Cue, CueId, CueKind, Show};
+use crate::place::MediaPlace;
 
 /// Joins a stored `/`-separated path onto `base`. Absolute paths (from shows
 /// built by hand) are taken as they are.
@@ -311,9 +312,9 @@ pub enum FileState {
     CaseMismatch(String),
 }
 
-/// Looks for every stored path of `files` below `media_dir`.
+/// Looks for every stored path of `files` in `place`.
 pub fn check_files<'a>(
-    media_dir: &Path,
+    place: &MediaPlace,
     files: impl IntoIterator<Item = &'a str>,
 ) -> HashMap<String, FileState> {
     // Names in each folder, read once: shows keep hundreds of files in one.
@@ -323,10 +324,12 @@ pub fn check_files<'a>(
         if states.contains_key(file) {
             continue;
         }
-        let state = if is_exact_file(media_dir, &resolve(media_dir, file), &mut listings) {
+        let state = if is_exact_file(&place.dir, &place.resolve(file), &mut listings) {
             FileState::Found
+        } else if place.elsewhere(file).is_some() {
+            FileState::Missing
         } else {
-            find_ignoring_case(media_dir, file).map_or(FileState::Missing, FileState::CaseMismatch)
+            find_ignoring_case(&place.dir, file).map_or(FileState::Missing, FileState::CaseMismatch)
         };
         states.insert(file.to_owned(), state);
     }
@@ -358,7 +361,7 @@ pub fn media_issues(show: &Show, states: &HashMap<String, FileState>) -> Vec<Med
 /// Checks every media file of every cue below `media_dir`.
 pub(crate) fn check_media(show: &Show, media_dir: &Path) -> Vec<MediaIssue> {
     let files = show.roots().flat_map(Cue::media_files).map(String::as_str);
-    media_issues(show, &check_files(media_dir, files))
+    media_issues(show, &check_files(&media_dir.to_owned().into(), files))
 }
 
 /// True only if the file exists with exactly this spelling (its folders
@@ -539,10 +542,10 @@ pub struct MediaCopy {
 }
 
 /// Copies the media files `stored` from the media folder `from` to the same
-/// places below `to`, each once, never overwriting. Stops at the first
-/// failed copy.
+/// places below `to`, each once, never overwriting; those kept apart by `from`
+/// go where [`MediaPlace::inside`] says. Stops at the first failed copy.
 pub fn copy_media<'a>(
-    from: &Path,
+    from: &MediaPlace,
     to: &Path,
     stored: impl IntoIterator<Item = &'a str>,
 ) -> Result<MediaCopy, Detail> {
@@ -553,11 +556,12 @@ pub fn copy_media<'a>(
             continue;
         }
         let absolute = Path::new(file).is_absolute() || file.starts_with('/');
-        let Some(rel) = normalize(file).filter(|_| !absolute) else {
+        let inside = from.inside(file).or_else(|| normalize(file).filter(|_| !absolute));
+        let Some(rel) = inside else {
             result.outside.push(file.to_owned());
             continue;
         };
-        let source = resolve(from, &rel);
+        let source = resolve(&from.dir, &rel);
         if !source.is_file() {
             result.missing.push(file.to_owned());
             continue;
@@ -745,7 +749,7 @@ pub(crate) mod tests {
         let outside = dir.join("draussen.wav").to_string_lossy().replace('\\', "/");
         let files = ["a.wav", "sfx/b.wav", "./a.wav", "sfx/../a.wav", "weg.wav", "../x.wav", &outside];
 
-        let copied = copy_media(&from, &to, files).unwrap();
+        let copied = copy_media(&from.clone().into(), &to, files).unwrap();
         assert_eq!(copied.copied, 2);
         assert_eq!(copied.missing, ["weg.wav"]);
         assert_eq!(copied.outside, ["../x.wav".to_string(), outside]);

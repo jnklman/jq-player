@@ -141,7 +141,7 @@ impl PeakCache {
         // one waited for), or else by its content.
         let (hash, recorded) = match self.record_hash(path, &before) {
             Some(hash) => (hash, true),
-            None => (hash_file(path, keep_going)?, false),
+            None => (hash_file(path, &|_| keep_going())?, false),
         };
         // Stored only if the file stayed as it was hashed, so a file still
         // being written is never kept half done.
@@ -174,6 +174,11 @@ impl PeakCache {
     /// The content hash recorded for `path` as it is now.
     fn stored_hash(&self, path: &Path) -> Option<u128> {
         paths::stamp(path).and_then(|stamp| self.record_hash(path, &stamp))
+    }
+
+    /// The [`hash_file`] of `path` with this `stamp`, if it is known without reading it.
+    pub fn known_hash(&self, path: &Path, stamp: &FileStamp) -> Option<u128> {
+        self.record_hash(&canonical(path), stamp)
     }
 
     /// The content hash recorded for `path` if it still has `stamp`.
@@ -436,17 +441,21 @@ fn canonical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
-fn hash_file(path: &Path, keep_going: &dyn Fn() -> bool) -> Result<u128, MediaError> {
+/// The hash of the contents of `path`, by which files are the same for this cache and between two computers. `read` is
+/// told of each piece, may take its time and ends it with `false`.
+pub fn hash_file(path: &Path, read: &dyn Fn(usize) -> bool) -> Result<u128, MediaError> {
     let io = |source| MediaError::Io { path: path.to_owned(), source };
     let mut file = File::open(path).map_err(io)?;
     let (mut hasher, mut buffer) = (Xxh3::new(), vec![0; 1 << 20]);
     loop {
-        if !keep_going() {
-            return Err(MediaError::Cancelled);
-        }
         match file.read(&mut buffer) {
             Ok(0) => return Ok(hasher.digest128()),
-            Ok(read) => hasher.update(&buffer[..read]),
+            Ok(length) => {
+                hasher.update(&buffer[..length]);
+                if !read(length) {
+                    return Err(MediaError::Cancelled);
+                }
+            }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(io(e)),
         }

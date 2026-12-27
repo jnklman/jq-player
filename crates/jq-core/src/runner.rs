@@ -4,14 +4,14 @@
 //! to the show and settings.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jq_engine::{Controller, Curve, Event, Held, Shape, VoiceId, db_to_gain};
 use jq_show::{
-    Cue, CueId, CueKind, ExitLoop, FadeCurve, FadeDomain, FadeShape, PageId, SILENCE_DB, Show, SoundCue,
-    Stopwatch, StopwatchAction, Targets, VolumeAction, VolumeCue,
+    Cue, CueId, CueKind, ExitLoop, FadeCurve, FadeDomain, FadeShape, MediaPlace, PageId, SILENCE_DB, Show,
+    SoundCue, Stopwatch, StopwatchAction, Targets, VolumeAction, VolumeCue,
 };
 
 use crate::busses::Slots;
@@ -130,7 +130,7 @@ pub(crate) fn curve_from(curve: &FadeCurve, min_db: f64) -> Curve {
 
 pub struct Runner {
     show: Show,
-    media_dir: PathBuf,
+    media: MediaPlace,
     settings: LocalSettings,
     engine: Controller,
     /// The show's busses in the engine.
@@ -260,7 +260,7 @@ pub struct Runner {
 impl Runner {
     pub fn new(
         show: Show,
-        media_dir: PathBuf,
+        media: impl Into<MediaPlace>,
         settings: LocalSettings,
         engine: Controller,
         loader: Arc<dyn MediaLoader>,
@@ -270,7 +270,7 @@ impl Runner {
         let mut runner = Self {
             playhead: show.playable_from(0),
             show,
-            media_dir,
+            media: media.into(),
             settings,
             engine,
             slots: Slots::new(rate, now),
@@ -398,10 +398,10 @@ impl Runner {
         if changed.is_empty() {
             return Vec::new();
         }
-        let (show, media_dir) = (&self.show, &self.media_dir);
+        let (show, media) = (&self.show, &self.media);
         let path_of = |a: &Active| {
             let files = show.cue(a.cue)?.media_files();
-            Some(jq_show::paths::resolve(media_dir, files.get(item_file(a))?))
+            Some(media.resolve(files.get(item_file(a))?))
         };
         let mut playing: Vec<CueId> = self
             .active
@@ -415,6 +415,17 @@ impl Runner {
         playing.dedup();
         self.arm();
         playing
+    }
+
+    /// Whether something that sounds, is paused or fades out reads the file at `path`, the preview included.
+    pub fn plays_file(&self, path: &Path) -> bool {
+        let of = |playing: &Active| {
+            let files = self.show.cue(playing.cue)?.media_files();
+            Some(self.media.resolve(files.get(item_file(playing))?))
+        };
+        let sounds =
+            self.active.iter().chain(&self.tails).any(|playing| of(playing).is_some_and(|of| of == path));
+        sounds || self.preview.as_ref().is_some_and(|preview| preview.voice.is_some() && preview.path == path)
     }
 
     /// Files that were read as something else than the media watcher's
@@ -520,8 +531,8 @@ impl Runner {
     }
 
     /// After the show folder moved; files are armed again from there.
-    pub fn set_media_dir(&mut self, media_dir: PathBuf) {
-        self.media_dir = media_dir;
+    pub fn set_media_place(&mut self, media: impl Into<MediaPlace>) {
+        self.media = media.into();
         self.arm();
     }
 

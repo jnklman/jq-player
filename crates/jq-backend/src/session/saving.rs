@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use jq_core::error::{AppError, Error};
 use jq_core::{Notice, SaveAsOptions};
-use jq_show::{Show, ShowFile, paths};
+use jq_show::{Cue, CueKind, MediaPlace, Show, ShowFile, paths};
 
 use super::Session;
 use super::checks::*;
@@ -261,9 +261,9 @@ impl Session {
     /// The media folder and every stored path the show may need after
     /// saving it elsewhere: in its undo history too, and on the clipboard.
     /// Refused where renaming is.
-    pub fn save_as_plan(&self) -> Result<(PathBuf, Vec<String>), Error> {
+    pub fn save_as_plan(&self) -> Result<(MediaPlace, Vec<String>), Error> {
         self.check_save_as()?;
-        Ok((self.file.media_dir(), media_in(self.editor.history(), &self.clipboard)))
+        Ok((self.file.media_place(), media_in(self.editor.history(), &self.clipboard)))
     }
 
     fn check_save_as(&self) -> Result<(), Error> {
@@ -306,7 +306,9 @@ impl Session {
         let path = prepared.path.clone();
         let name = paths::title_of(&path);
         let (id, media_root) = (uuid::Uuid::new_v4(), prepared.media_root.clone());
-        let show = Show { id, name, media_root, ..self.editor.show().clone() };
+        let mut show = Show { id, name, media_root, ..self.editor.show().clone() };
+        let place = self.file.media_place();
+        show.roots_mut().for_each(|cue| bring_inside(cue, &place));
         let file = ShowFile::new(path, show);
         self.write_show(file, false, reply, Some((prepared, options)));
     }
@@ -352,6 +354,8 @@ impl Session {
             let _ = old.remove_autosave();
             Ok(())
         });
+        let place = self.file.media_place();
+        self.clipboard.iter_mut().for_each(|cue| bring_inside(cue, &place));
         self.file = file;
         self.is_copy = false;
         // Another show to whoever goes by it.
@@ -362,6 +366,7 @@ impl Session {
             s.id = id;
             s.name = show_name.clone();
             s.media_root = media_root.clone();
+            s.roots_mut().for_each(|cue| bring_inside(cue, &place));
         });
         self.save_settings();
         self.editor.mark_saved(self.file.show.clone());
@@ -375,5 +380,21 @@ impl Session {
         self.remember_save_as(options);
         notices.append(&mut prepared.warnings);
         Ok(())
+    }
+}
+
+/// Has the sound and playlist cues in `cue` find the files that `place` keeps apart by where they are in the media folder.
+fn bring_inside(cue: &mut Cue, place: &MediaPlace) {
+    if place.outside.is_none() {
+        return;
+    }
+    if let CueKind::Group(group) = &mut cue.kind {
+        group.cues.iter_mut().for_each(|child| bring_inside(child, place));
+        return;
+    }
+    for file in cue.media_files_mut() {
+        if let Some(inside) = place.inside(file) {
+            *file = inside;
+        }
     }
 }

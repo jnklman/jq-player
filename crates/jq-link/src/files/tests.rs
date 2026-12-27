@@ -53,7 +53,7 @@ impl Both {
     }
 
     fn fetch(&self, to: &Path, size: Option<u64>, sha256: Option<[u8; 32]>) -> FileId {
-        self.asking.fetch(Fetch { name: "file".into(), to: to.to_owned(), size, sha256 })
+        self.asking.fetch(Fetch { name: "file".into(), to: to.to_owned(), size, sha256, resume: false })
     }
 }
 
@@ -98,6 +98,20 @@ fn what_an_earlier_run_has_left_is_gone_on_with_if_it_can_be_checked() {
         assert_eq!(both.pass(MOMENT, &path), done(id));
         assert!(std::fs::read(&to).unwrap() == bytes);
     }
+}
+
+#[test]
+fn what_an_earlier_run_has_left_is_gone_on_with_if_the_owner_checks_it() {
+    let both = Both::new();
+    let (folder, path, bytes, _) = made(300_000);
+    let to = folder.join("part");
+    std::fs::write(&to, vec![1; 100_000]).unwrap();
+    let (name, size) = ("file".into(), Some(300_000));
+    let id = both.asking.fetch(Fetch { name, to: to.clone(), size, sha256: None, resume: true });
+    let told = both.pass(MOMENT, &path);
+    assert!(matches!(told[..], [Event::FileDone { id: done, size: 300_000, .. }] if done == id), "{told:?}");
+    let come = std::fs::read(&to).unwrap();
+    assert!(come[..100_000] == vec![1; 100_000] && come[100_000..] == bytes[100_000..]);
 }
 
 #[test]

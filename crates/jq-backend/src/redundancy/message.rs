@@ -4,6 +4,7 @@ use jq_core::{RedundancyRole, SharedSettings, Told};
 use jq_show::{CueId, PageId};
 use serde::{Deserialize, Serialize};
 
+use super::media::Media;
 use super::state::NotReady;
 use super::versions::Version;
 
@@ -31,6 +32,10 @@ pub enum Message {
     Unsaved(bool),
     /// What the backup still lacks.
     Readiness(Vec<NotReady>),
+    /// The files that the open show needs.
+    Media(Box<Media>),
+    /// These came otherwise than listed.
+    LookAgain(Vec<String>),
     /// The one that was taken over from asks to be the backup from now on.
     Join,
     /// Granted: the other one listens as the primary.

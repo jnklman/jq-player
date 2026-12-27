@@ -24,7 +24,7 @@ impl Runner {
     /// file its first seconds read).
     pub fn is_armed(&self, id: CueId) -> bool {
         let ready = |file: &str, start: f64, sound: Option<&SoundCue>| {
-            let path = jq_show::paths::resolve(&self.media_dir, file);
+            let path = self.media.resolve(file);
             let start = self.frame_at(start);
             self.cache.buffer(&path).is_some_and(|b| match sound {
                 Some(s) => self.sound_places(s, &path, start).into_iter().all(|f| b.is_ready_at(f)),
@@ -221,8 +221,7 @@ impl Runner {
     fn file_of(&self, id: CueId, index: usize) -> Option<(PathBuf, Vec<usize>)> {
         let cue = self.show.cue(id)?;
         let files = cue.media_files();
-        let path =
-            files.get(index % files.len().max(1)).map(|f| jq_show::paths::resolve(&self.media_dir, f))?;
+        let path = files.get(index % files.len().max(1)).map(|f| self.media.resolve(f))?;
         let places = match &cue.kind {
             CueKind::Sound(s) => self.sound_places(s, &path, self.frame_at(s.start)),
             CueKind::Playlist(p) => match p.item(index % p.items.len().max(1)) {
@@ -271,7 +270,7 @@ impl Runner {
     /// Adds to `cues` what start cues among them start; returns the files started from a position of the start cue's
     /// instead, with that position.
     fn started_elsewhere(&self, cues: &mut Vec<CueId>) -> Vec<(PathBuf, usize)> {
-        let (show, media_dir) = (&self.show, &self.media_dir);
+        let (show, media) = (&self.show, &self.media);
         let rate = self.engine.config().sample_rate as f64;
         let mut wanted = Vec::new();
         // What start cues to come start, from where they start it.
@@ -292,7 +291,7 @@ impl Runner {
             if let (Some(from), Some(CueKind::Sound(s))) = (from, show.cue(target).map(|c| &c.kind))
                 && !s.is_placeholder()
             {
-                let path = jq_show::paths::resolve(media_dir, &s.file);
+                let path = media.resolve(&s.file);
                 let start = frames_of(from.max(s.start), rate);
                 let places = self.sound_places(s, &path, start);
                 wanted.extend(places.into_iter().map(|place| (path.clone(), place)));

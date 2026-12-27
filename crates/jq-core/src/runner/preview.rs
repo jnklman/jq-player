@@ -211,7 +211,7 @@ impl Runner {
     fn preview_of(&self, s: &SoundCue) -> PreviewSound {
         let (rate, pitch) = s.speed.factors();
         PreviewSound {
-            path: jq_show::paths::resolve(&self.media_dir, &s.file),
+            path: self.media.resolve(&s.file),
             arranged: s.has_parts().then(|| Arc::new(s.clone())),
             start: s.start,
             end: s.end,
@@ -254,7 +254,7 @@ impl Runner {
             self.notices.push(Notice::NoPreviewOutput);
             return;
         }
-        let path = jq_show::paths::resolve(&self.media_dir, &s.file);
+        let path = self.media.resolve(&s.file);
         let start = from.unwrap_or_else(|| self.frame_at(s.start));
         let mut places = self.sound_places(s, &path, start);
         if let Some(point) = loop_point {

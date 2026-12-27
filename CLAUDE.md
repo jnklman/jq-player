@@ -472,8 +472,17 @@
   A computer that does not lead does nothing by itself: each `Request` is decided in `gate.rs`, without a catch-all, so a
   new one has to be sorted in there. The backup's show is a copy in the program's own folder (`Session::is_copy`,
   `ShowFile::media_at` says where its media files are), which is no show of this computer: not in the recent ones, not opened at the
-  next start. What both share of the settings is `SharedSettings`; it lies over the backup's own and is never written to its
-  file. No version of a show is lost: one that gives way is kept beside it (`ShowFile::keep_version`). The key is only in
+  next start. If this computer has a file of the show itself (`KnownShow::original`), it goes on in that one as soon as it leads
+  (`Session::go_on_as_own`), unsaved. What both share of the settings is `SharedSettings`; it lies over the backup's own and is never written to its
+  file, but beside the copy for a start without the primary. No version of a show is lost: one that gives way is kept beside
+  it (`ShowFile::keep_version`).
+  The show's media files are `redundancy/media.rs`: the leading side lists them with their hashes (`media/stock.rs`), the backup
+  brings the folder its user has confirmed to that (`media/keeper.rs`; before that, `media/folder.rs` only looks). All reading and
+  writing is done on threads of these, never on the show thread, which only has the link and says whether a file is in use
+  (`Wish`, `Order`). Nothing of the user's is deleted or written over: what differs is moved into a folder of its own, once the right
+  one is there and checked. Where a stored path leads is always asked of `MediaPlace::resolve` (`jq-show`), never of
+  `paths::resolve`: a path from the other computer must not lead out of the media folder. A show with new files waits for them for a
+  moment (`Redundancy::hold`), but never holds up what was done after it: a new ordered `Message` has to let it go. The key is only in
   `redundancy.json`, never in a state, log or error. `redundancy/tests.rs` runs two show threads over the simulated network,
   with the output device `@silent`, which never exists: new behaviour of the two belongs there.
 
