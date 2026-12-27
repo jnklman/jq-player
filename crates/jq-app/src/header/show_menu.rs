@@ -26,8 +26,8 @@ use crate::show_settings::{Change, SettingsFields, SettingsOwner, heading, secti
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    Tip, TipExt, checkbox, field, ghost, hint, icon, in_step_run, outline, outline_content, popover_panel,
-    primary, scrolling_panel, step_run, text_input,
+    Tip, TipExt, field, ghost, hint, icon, in_step_run, outline, outline_content, popover_panel, primary,
+    scrolling_panel, step_run, switch_field, text_input,
 };
 
 pub struct ShowMenu {
@@ -289,6 +289,18 @@ impl Render for ShowMenu {
                 .on_click(cx.listener(|this, _, _, cx| this.rename(cx)))
                 .child(icon(Icon::Check, px(19.2)))
         });
+        let store = self.store.clone();
+        let lock_mode = switch_field(
+            "lock-mode",
+            show.show_mode_locked,
+            false,
+            t!("showmenu.lock_mode"),
+            move |locked, _, cx| {
+                store.update(cx, |store, cx| store.edit(EditOp::LockShowMode { locked }, |_, _| {}, cx))
+            },
+            window,
+            cx,
+        );
         let identity = div()
             .flex()
             .flex_col()
@@ -318,14 +330,7 @@ impl Render for ShowMenu {
                     .flex()
                     .flex_col()
                     .gap(space(1.0))
-                    .child(checkbox("lock-mode", show.show_mode_locked, false, t!("showmenu.lock_mode"), {
-                        let store = self.store.clone();
-                        move |checked, _, cx| {
-                            store.update(cx, |store, cx| {
-                                store.edit(EditOp::LockShowMode { locked: checked }, |_, _| {}, cx)
-                            })
-                        }
-                    }))
+                    .child(lock_mode)
                     .child(hint(t!("showmenu.lock_mode_hint"))),
             );
 

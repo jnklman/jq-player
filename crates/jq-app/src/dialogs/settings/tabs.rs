@@ -31,8 +31,8 @@ use crate::theme::{StyleExt, color, radius, space, text};
 use crate::waveform::peaks::Peaks;
 use crate::widgets::{
     Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Status, Tip, TipExt,
-    checkbox, digits_only, fill_bar, ghost, hint, link, outline, select, show_placeholder, status_dot,
-    stepping, text_input, warning,
+    digits_only, fill_bar, ghost, hint, link, outline, select, show_placeholder, status_dot, stepping,
+    switch_field, text_input, warning,
 };
 
 /// The languages offered, each named in itself, so it can be found in any.
@@ -296,7 +296,7 @@ pub fn fill(
     match panel.tab() {
         SettingsTab::Device => device_tab(this, panel, window, cx),
         SettingsTab::Show => show_tab(this, panel, window, cx),
-        SettingsTab::Ui => ui_tab(this, panel, cx),
+        SettingsTab::Ui => ui_tab(this, panel, window, cx),
         SettingsTab::Media => media_tab(this, panel, window, cx),
         SettingsTab::Inputs => super::inputs::inputs_tab(this, panel, window, cx),
         SettingsTab::Routing => super::routing::routing_tab(this, panel, window, cx),
@@ -328,25 +328,31 @@ pub(super) fn draft_select<T: Clone + PartialEq + 'static>(
     div().w_full().max_w(space(SELECT_WIDTH)).child(select).into_any_element()
 }
 
-/// A checkbox that writes into the draft.
-pub(super) fn draft_checkbox(
+/// A switch that writes into the draft.
+pub(super) fn draft_switch(
     id: &'static str,
     checked: bool,
     label: String,
     write: impl Fn(&mut LocalSettings, bool) + 'static,
+    window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
     let this = cx.weak_entity();
-    div()
-        .pt(space(1.5))
-        .flex()
-        .child(checkbox(id, checked, false, label, move |checked, _, cx| {
+    let toggle = switch_field(
+        id,
+        checked,
+        false,
+        label,
+        move |checked, _, cx| {
             let _ = this.update(cx, |this, cx| {
                 write(&mut this.draft, checked);
                 cx.notify();
             });
-        }))
-        .into_any_element()
+        },
+        window,
+        cx,
+    );
+    div().pt(space(1.5)).flex().child(toggle).into_any_element()
 }
 
 /// A short field for a whole number over `min..=max`.
@@ -601,22 +607,24 @@ fn device_tab(
     });
 
     panel.row(t!("device.underruns"), t!("device.underruns_keywords"), || {
-        let check = draft_checkbox(
+        let toggle = draft_switch(
             "settings-underruns",
             draft.underrun_warning,
             t!("device.underrun_warning"),
             |draft, on| draft.underrun_warning = on,
+            window,
             cx,
         );
-        with_hints(check, [hint(t!("device.underruns_hint")).into_any_element()])
+        with_hints(toggle, [hint(t!("device.underruns_hint")).into_any_element()])
     });
 
     panel.row(t!("device.keep_alive"), t!("device.keep_alive_keywords"), || {
-        let check = draft_checkbox(
+        let toggle = draft_switch(
             "settings-keep-alive",
             draft.keep_alive_signal,
             t!("device.keep_alive_signal"),
             |draft, on| draft.keep_alive_signal = on,
+            window,
             cx,
         );
         let level = draft.keep_alive_level_db;
@@ -625,7 +633,7 @@ fn device_tab(
             slider.show(level, level, !draft.keep_alive_signal, window, cx);
         });
         let slider = div().w_full().max_w(space(SELECT_WIDTH)).child(this.fields.keep_alive.clone());
-        with_hints(check, [slider.into_any_element(), hint(t!("device.keep_alive_hint")).into_any_element()])
+        with_hints(toggle, [slider.into_any_element(), hint(t!("device.keep_alive_hint")).into_any_element()])
     });
 }
 
@@ -717,7 +725,12 @@ fn show_tab(
 }
 
 /// How the program starts, reacts to the mouse and Esc and warns about a lost focus.
-fn ui_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<SettingsDialog>) {
+fn ui_tab(
+    this: &mut SettingsDialog,
+    panel: &mut Panel,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) {
     let draft = this.draft.clone();
     panel.group(None);
 
@@ -793,24 +806,26 @@ fn ui_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Setting
     });
 
     panel.row(t!("ui_tab.focus"), t!("ui_tab.focus_keywords"), || {
-        draft_checkbox(
+        draft_switch(
             "settings-focus-warning",
             draft.focus_warning,
             t!("ui_tab.focus_warning"),
             |draft, on| draft.focus_warning = on,
+            window,
             cx,
         )
     });
 
     panel.row(t!("ui_tab.updates"), t!("ui_tab.updates_keywords"), || {
-        let check = draft_checkbox(
+        let toggle = draft_switch(
             "settings-check-updates",
             draft.check_updates,
             t!("ui_tab.check_updates"),
             |draft, on| draft.check_updates = on,
+            window,
             cx,
         );
-        with_hints(check, [hint(t!("ui_tab.updates_hint")).into_any_element()])
+        with_hints(toggle, [hint(t!("ui_tab.updates_hint")).into_any_element()])
     });
 }
 

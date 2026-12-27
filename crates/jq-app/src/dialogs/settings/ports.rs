@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscr
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
 use super::tabs::{
-    SELECT_WIDTH, draft_checkbox, draft_select, live_input, short_field, show_live, status_bar, tab_link,
+    SELECT_WIDTH, draft_select, draft_switch, live_input, short_field, show_live, status_bar, tab_link,
     with_hints,
 };
 use crate::audio_setup::positive_or_none;
@@ -373,15 +373,16 @@ pub fn osc_tab(
         short_field(input, t!("osc_tab.text_port_label"), 1, Some(65535)).into_any_element()
     });
     panel.row(t!("osc_tab.senders"), t!("osc_tab.senders_keywords"), || {
-        let check = draft_checkbox(
+        let toggle = draft_switch(
             "settings-osc-allow-only",
             draft.osc_allow_only,
             t!("osc_tab.allow_only"),
             |draft, on| draft.osc_allow_only = on,
+            window,
             cx,
         );
         if !draft.osc_allow_only {
-            return check;
+            return toggle;
         }
         let fields = &mut this.fields.ports.osc_allowed;
         arrange_addresses(fields, &draft.osc_allowed, window, cx);
@@ -399,7 +400,7 @@ pub fn osc_tab(
             .gap(space(1.5))
             .children(inputs)
             .into_any_element();
-        with_hints(check, [list, hint(t!("osc_tab.allowed_hint")).into_any_element()])
+        with_hints(toggle, [list, hint(t!("osc_tab.allowed_hint")).into_any_element()])
     });
     panel.row(t!("osc_tab.commands"), t!("osc_tab.commands_keywords"), || {
         div()

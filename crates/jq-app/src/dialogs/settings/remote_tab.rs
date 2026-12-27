@@ -17,7 +17,7 @@ use jq_core::keys::KeyBinding;
 
 use super::SettingsDialog;
 use super::search::Panel;
-use super::tabs::{draft_checkbox, live_input, short_field, show_live, status_bar, with_hints};
+use super::tabs::{draft_switch, live_input, short_field, show_live, status_bar, with_hints};
 use crate::assets::Icon;
 use crate::audio_setup::positive_or_none;
 use crate::i18n::t;
@@ -25,7 +25,7 @@ use crate::keys::{action_name, key_text};
 use crate::notices::notice_text;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    Choice, Status, Tip, TipExt, checkbox_with, destructive, hint, icon_button, primary, select,
+    Choice, Status, Tip, TipExt, destructive, hint, icon_button, primary, select, switch_field_named,
 };
 
 /// What the tab keeps between frames: the port field and where the server is found.
@@ -166,14 +166,15 @@ pub fn remote_tab(
 
     panel.group(Some(t!("remote_tab.server")));
     panel.row(t!("remote_tab.enabled"), t!("remote_tab.enabled_keywords"), || {
-        let check = draft_checkbox(
+        let toggle = draft_switch(
             "remote-enabled",
             draft.enabled,
             t!("remote_tab.enable"),
             |draft, on| draft.remote.enabled = on,
+            window,
             cx,
         );
-        with_hints(check, [hint(t!("remote_tab.enable_hint")).into_any_element()])
+        with_hints(toggle, [hint(t!("remote_tab.enable_hint")).into_any_element()])
     });
     panel.row(t!("midi_tab.port"), t!("remote_tab.port_keywords"), || {
         let input = &this.fields.remote.port;
@@ -254,14 +255,15 @@ pub fn remote_tab(
         });
     }
     panel.row(t!("remote_tab.preview"), t!("remote_tab.preview_keywords"), || {
-        let check = draft_checkbox(
+        let toggle = draft_switch(
             "remote-preview-idle",
             draft.preview_idle_only,
             t!("remote_tab.preview_idle_only"),
             |draft, on| draft.remote.preview_idle_only = on,
+            window,
             cx,
         );
-        with_hints(check, [hint(t!("remote_tab.preview_hint")).into_any_element()])
+        with_hints(toggle, [hint(t!("remote_tab.preview_hint")).into_any_element()])
     });
 
     let (requests, known): (Vec<_>, Vec<_>) =
@@ -335,17 +337,19 @@ pub fn remote_tab(
             };
             let preview = {
                 let (store, id) = (store.clone(), client.id.clone());
-                checkbox_with(
-                    element("preview"),
+                switch_field_named(
+                    format!("remote-preview-{id}"),
                     client.preview,
                     false,
                     t!("remote_tab.preview_of", name = client.name.as_str()),
-                    div().child(t!("remote_tab.preview_allow")),
+                    t!("remote_tab.preview_allow"),
                     move |allowed, _, cx| {
                         store.update(cx, |store, cx| {
                             store.change_remote(|registry| registry.set_preview(&id, allowed), cx)
                         });
                     },
+                    window,
+                    cx,
                 )
             };
             let remove = {

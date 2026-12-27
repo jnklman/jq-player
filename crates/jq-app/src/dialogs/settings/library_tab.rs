@@ -9,8 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, Pixels, ScrollHandle, TestSupportExt, Window, canvas, div,
-    point, px, rgb,
+    AnyElement, App, ClickEvent, Context, Entity, Pixels, ScrollHandle, Window, canvas, div, point, px, rgb,
 };
 use jq_backend::library::{LibrarySummary, Source};
 use jq_core::error::AppError;
@@ -28,7 +27,7 @@ use crate::library::{
 };
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, space, text};
-use crate::widgets::{Tip, TipExt, ghost, hint, icon, outline, switch};
+use crate::widgets::{Tip, TipExt, ghost, hint, icon, outline, switch_field};
 
 /// Keeps the rows after the list of libraries where they are when the list changes length (a new library, a copy, one
 /// installed or removed), as GPUI has no scroll anchoring. Without it a new row pushes "New library" down under the
@@ -147,46 +146,29 @@ fn library_row(
 
     let mut controls: Vec<AnyElement> = Vec::new();
     if let (Some(library_id), true) = (library.id, library.active) {
-        // The label is part of the switch: a click on its text switches too.
-        let enabled = library.enabled;
-        let set = move |store: &Entity<Store>, on: bool, cx: &mut App| {
-            store.update(cx, |store, cx| {
-                store.change_libraries(
-                    |libraries| {
-                        libraries.set_enabled(library_id, on);
-                        Ok(())
-                    },
-                    cx,
-                )
-            });
-        };
-        let toggle = {
+        let offer = {
             let store = store.clone();
-            switch(
+            switch_field(
                 format!("library-offer-{at}"),
-                enabled,
+                library.enabled,
                 false,
-                t!("library_tab.offer").into(),
-                move |on, _, cx| set(&store, on, cx),
+                t!("library_tab.offer"),
+                move |on, _, cx| {
+                    store.update(cx, |store, cx| {
+                        store.change_libraries(
+                            |libraries| {
+                                libraries.set_enabled(library_id, on);
+                                Ok(())
+                            },
+                            cx,
+                        )
+                    });
+                },
                 window,
                 cx,
             )
         };
-        controls.push(
-            div()
-                .id(id("offer-label"))
-                .flex()
-                .items_center()
-                .gap(space(2.0))
-                .text(text::SM)
-                .text_color(rgb(color::FG_2))
-                .cursor_pointer()
-                .on_click(on(store, move |store, _, cx| set(store, !enabled, cx)))
-                .child(toggle)
-                .child(t!("library_tab.offer"))
-                .test_support()
-                .into_any_element(),
-        );
+        controls.push(offer);
         if library.own {
             controls.push(
                 outline(id("edit"), true)

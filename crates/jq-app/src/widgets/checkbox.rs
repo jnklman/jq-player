@@ -1,4 +1,5 @@
-//! The checkbox with its label (13 px, `fg_2`).
+//! The checkbox with its label (13 px, `fg_2`): for ticking entries of a list and what stands in one dialog with them. A
+//! setting that is on or off is a `switch_field`.
 
 use gpui_kit::base::Checkbox as BaseCheckbox;
 use gpui_kit::prelude::*;

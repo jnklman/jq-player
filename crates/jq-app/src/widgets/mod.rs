@@ -44,8 +44,8 @@ pub use controls::{
     Toggle, ToggleLook, acts_on_press, button, button_group, by_key, clear_outline, clear_outline_content,
     colour_transition, destructive, eased, field_focus_visible, filled, focus_handle, focus_outline,
     focus_visible, ghost, ghost_with, grouped, icon_button, key_pressed, keyboard_input, link, outline,
-    outline_content, outline_icon, pill, pill_button, pointer_pressed, primary, switch, toggle_group,
-    toggle_group_with, track_input,
+    outline_content, outline_icon, pill, pill_button, pointer_pressed, primary, switch, switch_field,
+    switch_field_named, toggle_group, toggle_group_with, track_input,
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, closer, closing_header,

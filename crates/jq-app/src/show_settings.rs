@@ -12,9 +12,9 @@ use crate::curve::Way;
 use crate::curve::button::{CurveHooks, CurveSpec, curve_button};
 use crate::i18n::t;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font as fonts, space, text};
+use crate::theme::{color, font as fonts, space};
 use crate::widgets::{
-    Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, switch, tracked,
+    Choice, NumberEvent, NumberField, NumberSpec, field, hint, select, switch_field, tracked,
 };
 
 /// A view with these fields.
@@ -154,32 +154,16 @@ impl SettingsFields {
     ) -> Div {
         let exclusive = &settings.exclusive;
         let on = exclusive.on;
-        let toggle = {
-            let owner = cx.entity().downgrade();
-            switch(
-                "exclusive",
-                on,
-                false,
-                t!("showmenu.exclusive").into(),
-                move |on, _, cx| set_exclusive(&owner, on, cx),
-                window,
-                cx,
-            )
-            .disabled(locked)
-        };
         let owner = cx.entity().downgrade();
-        let row = div()
-            .id("exclusive-row")
-            .flex()
-            .items_center()
-            .gap(space(2.0))
-            .text(text::SM)
-            .text_color(rgb(color::FG_2))
-            .when(!locked, |this| {
-                this.cursor_pointer().on_click(move |_, _, cx| set_exclusive(&owner, !on, cx))
-            })
-            .child(toggle)
-            .child(t!("showmenu.exclusive"));
+        let row = switch_field(
+            "exclusive",
+            on,
+            locked,
+            t!("showmenu.exclusive"),
+            move |on, _, cx| set_exclusive(&owner, on, cx),
+            window,
+            cx,
+        );
         let section = section(2.5).child(heading(t!("showmenu.cue_start"), lock, window)).child(row);
         let section = if on { section.child(self.exclusive_fields(settings, locked, cx)) } else { section };
         section.child(hint(t!("showmenu.exclusive_hint")).mt(space(-1.0)))
@@ -288,11 +272,11 @@ impl SettingsFields {
         settings: &ShowPreset,
         locked: bool,
         lock: Option<AnyElement>,
-        window: &Window,
-        cx: &Context<V>,
+        window: &mut Window,
+        cx: &mut Context<V>,
     ) -> Div {
         let owner = cx.entity().downgrade();
-        let normalize_new = checkbox(
+        let normalize_new = switch_field(
             "normalize-new",
             settings.normalize_on_import,
             locked,
@@ -304,6 +288,8 @@ impl SettingsFields {
                     cx,
                 );
             },
+            window,
+            cx,
         );
         section(2.5)
             .child(heading(t!("showmenu.normalization"), lock, window))

@@ -524,6 +524,57 @@ pub fn switch(
     Switch { focus, base: switch }
 }
 
+/// A [`switch`] with its label beside it (13 px, `fg_2`), for a setting that is on or off; a click on the label switches
+/// too. What is ticked in a list is a `checkbox`. The switch has `id`, the line around it `{id}-row`.
+pub fn switch_field(
+    id: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    label: impl Into<SharedString>,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let label: SharedString = label.into();
+    switch_field_named(id, checked, disabled, label.clone(), label, on_change, window, cx)
+}
+
+/// A [`switch_field`] whose accessible name is `name`, where the label alone does not say what it belongs to.
+#[allow(clippy::too_many_arguments)]
+pub fn switch_field_named(
+    id: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let id: SharedString = id.into();
+    let row = ElementId::Name(format!("{id}-row").into());
+    let on_change = Rc::new(on_change);
+    let toggle = on_change.clone();
+    let control =
+        switch(id, checked, false, name.into(), move |on, window, cx| toggle(on, window, cx), window, cx)
+            .disabled(disabled);
+    div()
+        .id(row)
+        .flex()
+        .items_center()
+        .gap(space(2.0))
+        .text_size(px(13.0))
+        .line_height(px(13.0 * 20.0 / 14.0))
+        .text_color(rgb(color::FG_2))
+        .map(|this| if disabled { this.cursor_not_allowed() } else { this.cursor_pointer() })
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .when(!disabled, |this| this.on_click(move |_, window, cx| on_change(!checked, window, cx)))
+        .child(control)
+        .child(div().min_w_0().child(label.into()))
+        .test_support()
+        .into_any_element()
+}
+
 /// The element of [`switch`]: gpui-base's, scrolled into view when it gets the focus ([`reveal_focus`]).
 #[derive(IntoElement)]
 pub struct Switch {

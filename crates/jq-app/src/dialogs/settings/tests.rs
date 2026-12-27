@@ -602,7 +602,7 @@ fn lists_switches_and_makes_libraries(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(found(window, "library-offer-0"));
-        window.click("library-offer-label-0", cx);
+        window.click("library-offer-0-row", cx);
         window.click("library-new", cx);
         window.render_frame(cx);
     })

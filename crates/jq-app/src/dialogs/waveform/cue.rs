@@ -17,7 +17,7 @@ use crate::i18n::t;
 use crate::theme::{StyleExt, color, space, text};
 use crate::waveform::selection::Selection;
 use crate::waveform::{Edge, Times};
-use crate::widgets::{NumberField, Tip, TipExt, checkbox, field, outline, outline_content};
+use crate::widgets::{NumberField, Tip, TipExt, field, outline, outline_content, switch_field};
 
 impl WaveformDialog {
     pub(super) fn cue_card(
@@ -103,9 +103,17 @@ impl WaveformDialog {
 
         let end_fade = sound.then(|| {
             let this = cx.entity().downgrade();
-            checkbox("wf-end-fade", times.end_fade, locked, t!("wave.end_fade"), move |on, _, cx| {
-                let _ = this.update(cx, |this, cx| this.change(|times| times.end_fade = on, cx));
-            })
+            switch_field(
+                "wf-end-fade",
+                times.end_fade,
+                locked,
+                t!("wave.end_fade"),
+                move |on, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.change(|times| times.end_fade = on, cx));
+                },
+                window,
+                cx,
+            )
         });
 
         let can = !locked && self.file_secs(cx) > 0.0;

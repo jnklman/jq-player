@@ -138,6 +138,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- What is switched on or off has a switch everywhere: in the show menu, the settings and the waveform editor some of it
+  had a checkbox. Checkboxes are only for ticking entries of a list and what goes with it.
 - An OSC cue that sends to this jQ Player itself no longer does anything there, and a notice says so. OSC of other
   programs on the same computer is taken as before.
 - On Linux, the audio runs with real-time priority where the user may use it (on most systems as a member of the group
