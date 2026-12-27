@@ -128,6 +128,9 @@
         <Badge variant="outline" class={connected ? 'text-go' : 'text-stop-soft'}>
           {connected ? t('remote.connected') : t('remote.disconnected_short')}
         </Badge>
+        {#if ui.runtime?.computer}
+          <span class="max-w-32 truncate text-xs text-muted-foreground">{ui.runtime.computer}</span>
+        {/if}
         {#if standby}
           <Badge variant="outline" class="text-fade">{t(`remote.standby.${standby}`)}</Badge>
         {:else}

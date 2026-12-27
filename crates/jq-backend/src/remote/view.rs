@@ -11,7 +11,9 @@
 use std::collections::HashMap;
 
 use jq_core::keys::KeyBinding;
-use jq_core::{EscapeMode, FollowState, LocalSettings, PassState, StopwatchState, WaitingState};
+use jq_core::{
+    EscapeMode, FollowState, LocalSettings, PassState, RedundancyRole, StopwatchState, WaitingState,
+};
 use jq_show::{
     BoardAction, BoardButton, ButtonContent, ButtonId, Cell, CueId, CueKind, EffectRef, ExitMode, Follow,
     GroupMode, LevelLimits, LoopLevel, MscCommand, PageId, PauseAction, PositionTo, Repeat, StartStopAction,
@@ -527,6 +529,8 @@ pub struct State<'a> {
     page: Option<PageId>,
     /// Why no device operates the show here, although it may.
     standby: Option<Standby>,
+    /// The name of this computer while there is a second one, so that nobody operates the wrong one.
+    computer: Option<&'a str>,
 }
 
 /// This computer has the same show as another one, which is operated.
@@ -610,6 +614,8 @@ impl<'a> State<'a> {
                 Phase::Preparing | Phase::Following | Phase::OnItsOwn => Some(Standby::Backup),
                 Phase::StoodDown => Some(Standby::StoodDown),
             },
+            computer: (state.redundancy.role != RedundancyRole::Standalone)
+                .then_some(state.redundancy.name.as_str()),
             go_rejected: run.go_rejected,
             any_paused: run.any_paused,
             active: run.active.iter().map(Active::of).collect(),

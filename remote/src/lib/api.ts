@@ -712,6 +712,8 @@ export interface RuntimeState {
   page: PageId | null;
   /** Why no device operates the show on this computer: another one with the same show is operated. */
   standby: 'backup' | 'stood_down' | null;
+  /** The name of this computer while there is a second one with the same show. */
+  computer: string | null;
   /** Something is paused; the PAUSE ALL toggle then resumes. */
   any_paused: boolean;
   following: FollowState[];

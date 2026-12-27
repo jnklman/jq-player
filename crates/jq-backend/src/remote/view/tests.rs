@@ -135,10 +135,19 @@ fn full_state(show: &jq_show::Show) -> RuntimeState {
     let device = jq_audio::CaptureInfo { device: "secret desk".into(), ..Default::default() };
     let input = session::InputState { device: Some(device), ..Default::default() };
     let inputs = std::sync::Arc::new([("mic".to_owned(), input)].into());
-    // Of a second computer only that this one is the backup.
+    // Of a second computer only that this one is the backup, and how it is called.
     let redundancy = crate::redundancy::RedundancyState {
+        role: jq_core::RedundancyRole::Backup,
         phase: Phase::Following,
-        name: "secret computer".into(),
+        name: "FOH-2".into(),
+        peer: Some(crate::redundancy::PeerState {
+            name: "secret computer".into(),
+            address: Some("secret address".into()),
+            latency_ms: None,
+            leads: true,
+            lacks: None,
+            health: None,
+        }),
         addresses: vec!["secret address".into()],
         pairing_code: Some("secret code".into()),
         ..Default::default()
@@ -319,10 +328,10 @@ fn a_device_gets_these_fields_of_the_state_and_no_others() {
         gaps[].cue gaps[].remaining gaps[].next.index gaps[].next.count gaps[].paused
         following[].cue following[].after following[].root following[].paused following[].remaining
         stopwatches[].id stopwatches[].elapsed stopwatches[].remaining stopwatches[].running
-        imports[].cue imports[].progress preview_busy page standby",
+        imports[].cue imports[].progress preview_busy page standby computer",
     );
     assert_eq!(sent["active"][0]["level_db"], Value::Null, "silence");
-    assert_eq!(sent["standby"], "backup");
+    assert_eq!((&sent["standby"], &sent["computer"]), (&json!("backup"), &json!("FOH-2")));
     assert_eq!(
         sent["imports"],
         json!([{ "cue": show.cues[0].id, "progress": 0.5 }]),

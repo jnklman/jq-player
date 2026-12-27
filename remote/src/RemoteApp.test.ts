@@ -83,8 +83,9 @@ describe('RemoteApp', () => {
   ] as const)('only watches on a computer that is not operated (%s)', async (standby, text) => {
     await showLoaded();
     as('control');
-    ui.runtime = runtime({ standby });
+    ui.runtime = runtime({ standby, computer: 'FOH-1' });
     await renderUi(RemoteApp);
+    expect(screen.getByText('FOH-1')).toBeInTheDocument();
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(go()).toBeDisabled();
     expect(canControl()).toBe(false);
