@@ -120,6 +120,25 @@ fn a_show_thread_that_hangs_is_noticed_and_finds_itself_taken_over() {
     pair.end();
 }
 
+/// The whole program stood still, its link as well: it hears of the takeover before it does what was pressed meanwhile.
+#[test]
+fn a_program_that_stood_still_asks_first_whether_it_still_leads() {
+    let (pair, cues) = pair("stood-still");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    let hangs = primary.hang();
+    pair.lan.network.stall(true);
+    backup.until_phase(Phase::OnItsOwn);
+    primary.act(Action::StartCue(cues[1]));
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    backup.until_phase(Phase::Leading);
+    pair.lan.network.rejoin();
+    drop(hangs);
+    primary.until_phase(Phase::StoodDown);
+    primary.until_state("refused", |state| state.refused == 1);
+    primary.until_runs(cues[1], false);
+    pair.end();
+}
+
 #[test]
 fn in_automatic_mode_a_hanging_primary_is_taken_over_from() {
     let (pair, _) = pair("hangs-automatic");

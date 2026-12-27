@@ -80,6 +80,8 @@ const SLOW_LOOK: Duration = Duration::from_secs(2);
 
 /// After so long without a beat of the other computer it may not have sent what it should have.
 const UNHEARD: Duration = Duration::from_millis(3 * jq_link::BEAT_EVERY.as_millis() as u64);
+/// How long a primary that stood still waits to hear whether it still leads, before it does anything.
+const CATCH_UP: Duration = Duration::from_millis(500);
 
 type Connection = Link<Message, Beat>;
 
@@ -177,6 +179,9 @@ pub(crate) struct Redundancy {
     theirs: Option<Standing>,
     /// When its show thread last did something, as far as is known here.
     heard: Option<Instant>,
+    /// When the show thread last asked for news, and whether the other computer was there then.
+    last_pass: Option<Instant>,
+    was_met: bool,
     /// What this computer tells of itself with each heartbeat, and what it makes of the other one's.
     pulse: Arc<Pulse>,
     watching: Watching,
@@ -267,6 +272,8 @@ impl Redundancy {
             peer: None,
             theirs: None,
             heard: None,
+            last_pass: None,
+            was_met: false,
             pulse: Arc::default(),
             watching: Watching::default(),
             tones: Tones::default(),
@@ -349,6 +356,26 @@ impl Redundancy {
     /// one that may have been taken over from while its show thread stood still.
     pub fn catch_up(&mut self, stage: &mut Stage<'_>) {
         let now = Instant::now();
+        let before = self.last_pass.replace(now);
+        self.take_news(stage, now);
+        // So long a silence may have cost it the lead. If the whole program stood still, the link has to learn it first.
+        let stood = before.is_some_and(|before| now.saturating_duration_since(before) >= jq_link::SILENCE);
+        if stood && self.course.phase == Phase::Leading && self.was_met {
+            while self.is_out_of_touch() && now.elapsed() < CATCH_UP {
+                std::thread::sleep(Duration::from_millis(1));
+                self.take_news(stage, Instant::now());
+            }
+            self.last_pass = Some(Instant::now());
+        }
+        self.was_met = self.theirs.is_some();
+    }
+
+    /// Whether the other computer has not said yet how it stands now.
+    fn is_out_of_touch(&self) -> bool {
+        self.theirs.is_none() || self.is_unheard(Instant::now())
+    }
+
+    fn take_news(&mut self, stage: &mut Stage<'_>, now: Instant) {
         self.woken.store(false, Ordering::Relaxed);
         self.listen();
         let events = self.link.as_ref().map(Link::poll).unwrap_or_default();
