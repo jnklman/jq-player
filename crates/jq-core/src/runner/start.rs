@@ -22,6 +22,7 @@ use super::active::{
 };
 use super::standby::ready_at;
 use super::state::gap_busses;
+use super::ways::{FadeIn, Ways};
 use super::{ROOTS_KEPT, Runner, curve_from, frames_of, normalize_of, secs};
 use crate::busses::LiveSend;
 use crate::ducks::{Ducked, Reach};
@@ -47,10 +48,10 @@ pub(super) const GOTO_DEPTH: u32 = 16;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct StartFrom {
     /// Seconds in cue time.
-    secs: f64,
-    fade: StartFade,
+    pub(super) secs: f64,
+    pub(super) fade: StartFade,
     /// Its own time for [`StartFade::Here`], not the cue's.
-    fade_in: Option<f64>,
+    pub(super) fade_in: Option<f64>,
 }
 
 impl StartFrom {
@@ -895,7 +896,7 @@ impl Runner {
     /// Plays a live cue as part of GO `go`, at once, whatever its input does: a voice on a slot nothing comes from is
     /// silent, and joins in when something does. `from` counts as elapsed already. False if its duration is over by
     /// then, so there is nothing to play.
-    fn start_live(
+    pub(super) fn start_live(
         &mut self,
         id: CueId,
         live: &LiveCue,
@@ -1006,7 +1007,14 @@ impl Runner {
                 started = Some(now.checked_sub(secs(played)).unwrap_or(now));
                 virtual_engine.play(p, path)
             }
-            None => self.engine.play(p).map_err(|e| e.detail())?,
+            None => {
+                let mut ways =
+                    Ways::new(VoiceId(0), p.gain, p.pan, (p.rate, p.pitch), sends, p.paused, self.now);
+                ways.fade_in = FadeIn { frames: p.fade_in_frames, at: p.fade_in_at };
+                let voice = self.engine.play(p).map_err(|e| e.detail())?;
+                self.ways.begin(ways.of_voice(voice));
+                voice
+            }
         };
         self.active.push(Active {
             cue: id,
@@ -1067,6 +1075,7 @@ impl Runner {
             live_effects,
             effects,
             dry,
+            unstretched: false,
             rings: false,
         });
         if self.active.last().is_some_and(|a| a.live_effects.is_due()) {

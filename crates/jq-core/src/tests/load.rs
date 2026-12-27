@@ -299,6 +299,21 @@ fn a_start_at_a_time_acts_on_the_cues_that_run_already() {
 }
 
 /// A volume cue on the way of a start at a time fades a cue that ran already for the rest of its time.
+/// The stretcher takes a moment before anything is heard, which must not end what is just fading out.
+#[test]
+fn a_start_inside_a_fade_out_of_a_stretched_cue_is_heard_to_its_end() {
+    let first = with_speed(sound("1", "len9000.wav"), 80.0, true, 0.0);
+    let first = with_follow(first, FollowWhen::After { secs: 1.0 });
+    let out = fade("2", Targets::Cues(vec![first.id]), VolumeAction::FadeOut, Some(2.0));
+    let mut rig = Rig::new(vec![first, out]);
+    know_lengths(&mut rig, &["len9000.wav"]);
+    load_at(&mut rig, "1", 2.0, true);
+    rig.run(300);
+    assert!(rig.active().contains(&"1".to_owned()), "{:?}", rig.active());
+    rig.run(1200);
+    assert!(rig.active().is_empty(), "{:?}", rig.active());
+}
+
 #[test]
 fn a_start_at_a_time_goes_on_with_a_fade_of_a_cue_that_ran_already() {
     let target = sound("1", "len20000.wav");

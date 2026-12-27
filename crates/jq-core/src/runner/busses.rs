@@ -7,6 +7,7 @@ use jq_show::{BusSend, CueId, EffectId, FadeCurve, SILENCE_DB, VolumeAction, Vol
 
 use super::active::{BusMove, FadeLeft, Fading, Way, find_voice};
 use super::effects::effects_of;
+use super::ways::Noted;
 use super::{Runner, curve_from, secs, time_of};
 use crate::busses::{LiveSend, send_gain};
 use crate::faders::{self, BusLog, Done, Step};
@@ -352,6 +353,7 @@ impl Runner {
                 Ok(()) => {
                     a.send_ways.retain(|way| sends.gain(way.slot) == a.sends.gain(way.slot));
                     a.sends = sends;
+                    self.ways.set_sends(a.voice, sends);
                 }
                 Err(e) => failed = Some(e),
             }
@@ -426,9 +428,10 @@ impl Runner {
     fn try_send(&mut self, send: &LostSend) -> Result<(), jq_engine::EngineError> {
         let (voice, slot) = (send.voice, send.slot);
         let now = self.clock();
+        let mut engine = Noted { engine: &mut self.engine, ways: &mut self.ways, now };
         let voices: &mut dyn Voices = match self.forward.as_deref_mut() {
             Some(virtual_engine) => virtual_engine,
-            None => &mut self.engine,
+            None => &mut engine,
         };
         // (The engine knows no voice that has ended.)
         let Some(a) = self.active.iter().chain(&self.tails).find(|a| a.voice == voice) else { return Ok(()) };

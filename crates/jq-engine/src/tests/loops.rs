@@ -476,6 +476,45 @@ fn positions_report_the_silence_left_before_the_next_pass() {
     assert_eq!(gaps, [None, None, None, None, None, Some(2), Some(1), Some(0), None, None]);
 }
 
+/// A voice started in the silence after a pass is silent for the rest of it, then plays the next one, as the one whose
+/// place it takes.
+#[test]
+fn a_voice_can_start_in_the_gap() {
+    for crossfade in [0, 2] {
+        let whole = |start: usize, pass: u32, gap: usize, repeats: u32| {
+            let mut p = VoiceParams::new(ramp_buffer(12));
+            p.loops = [delayed(2, 6, Some(repeats), 5)].into();
+            (p.start, p.pass, p.gap, p.loop_crossfade_frames) = (start, pass, gap, crossfade);
+            let (mut ctl, mix) = setup(2);
+            let id = ctl.play(p).unwrap();
+            (ctl, mix, id)
+        };
+        let (_first, mut played, _) = whole(0, 1, 0, 3);
+        // Six frames, two of the silence, in which the pass's end is over.
+        left(&mut played, 8);
+        let (mut ctl, mut taken_over, id) = whole(2, 1, 3, 3);
+        let frames = left(&mut played, 40);
+        assert_eq!(frames[..3], [0.0; 3]);
+        assert_eq!(left(&mut taken_over, 40), frames, "{crossfade}");
+        assert_eq!(finished(&mut ctl), [id]);
+    }
+    // Left in it, it plays on past the loop; and a gap where there is none, or no loop, is none.
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(ramp_buffer(8));
+    (p.loops, p.start, p.gap) = ([delayed(2, 5, None, 9)].into(), 3, 7);
+    let id = ctl.play(p).unwrap();
+    assert_eq!(played_frames(&mut mix, 2), [0, 0]);
+    ctl.exit_loop(id, LoopExit::AtLoopEnd, false, false).unwrap();
+    assert_eq!(played_frames(&mut mix, 4), [5, 6, 7, 0]);
+    for region in [vec![], vec![delayed(2, 5, None, 0)], vec![delayed(4, 6, None, 9)]] {
+        let (mut ctl, mut mix) = setup(2);
+        let mut p = VoiceParams::new(ramp_buffer(8));
+        (p.loops, p.start, p.gap) = (region.into(), 3, 7);
+        ctl.play(p).unwrap();
+        assert_eq!(played_frames(&mut mix, 2), [3, 4]);
+    }
+}
+
 #[test]
 fn an_exit_in_the_gap_plays_on_past_the_loop_end() {
     let (mut ctl, mut mix) = setup(2);

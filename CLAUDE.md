@@ -465,6 +465,14 @@
   inside the runner call `act` and `apply`. `tests/mirror/anything.rs` does anything in any order to a pair: what is new for the
   operator to do belongs in its `act` (run the ignored long one after larger changes). It is sent as MessagePack with names,
   never JSON, as levels can be −∞. `hold_messages` has MIDI and OSC cues take their course without sending.
+  Where the two come apart all the same, a `Snapshot` of all that runs (`mirror/snapshot.rs`, made by `Runner::snapshot`) brings the
+  second back (`runner/repair.rs`): `take_over_state` at once, `compare` only what two reports in a row find different. It
+  takes `Active`, `Timer`, `Fading` and the like apart in full: a new field is told there, and compared and set right in
+  `repair.rs`, or left out with a reason. A repair never goes through `fire` or `trigger` (nothing follows it, nothing is sent), a
+  voice that is right already is not touched, and whatever is read is brought within the show's limits first (`Snapshot::sane`,
+  `sane_…`). Where the engine moves a voice's gain, pan, speed or sends, `runner/ways.rs` notes the way, as the engine does not
+  tell it: a new command that moves one has to go there as well. Places in files are not corrected but told (`Offset`).
+  Tested in `tests/mirror/repair.rs`.
   `Redundancy` (`crates/jq-backend/src/redundancy.rs`) belongs to the show thread's loop and has the link: `poll` before the runner's
   tick, `tell` after it. Who leads is `course.rs` (the higher number of takeovers wins), which version of a show is newer
   `versions.rs`; both know neither link nor show. A show goes over only packed by a thread of its own (`packer.rs`) and in one

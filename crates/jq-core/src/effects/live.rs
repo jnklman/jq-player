@@ -20,11 +20,15 @@ use jq_show::{
     BandShape, Effect, EffectCue, EffectId, EffectKind, EffectRef, EffectValue, EqBand, Equalizer,
     MAX_EFFECTS,
 };
+use serde::{Deserialize, Serialize};
 
 use super::id_of;
 
+mod told;
+pub(crate) use told::{ToldEffects, Which};
+
 /// What of an effect can lie over what is saved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Part {
     /// Whether it is on: 0 or 1.
     On,

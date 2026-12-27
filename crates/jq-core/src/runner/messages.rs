@@ -8,6 +8,7 @@ use jq_i18n::Detail;
 use jq_show::{Cue, CueId, CueKind, MidiCue, OscCue};
 
 use super::Runner;
+use super::repair::Repairs;
 use crate::notice::CueName;
 use crate::{midi, osc};
 
@@ -46,8 +47,12 @@ impl HeldMessages {
 
 impl Runner {
     /// Holds back what MIDI and OSC cues send from now on, or lets them send again. Those listed so far stay listed.
+    /// Who sends follows nobody: what was still to be brought in line with another runner is left as it is.
     pub fn hold_messages(&mut self, held: bool) {
         self.messages.held = held;
+        if !held {
+            self.repairs = Repairs::default();
+        }
     }
 
     /// What was held back, the latest last.

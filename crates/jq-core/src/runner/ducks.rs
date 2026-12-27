@@ -23,6 +23,7 @@ impl Runner {
             (&self.active, &self.timers, &self.fading, &self.group_follows);
         let over: Vec<CueId> = (self.ducks.iter())
             .filter(|duck| !still_ducks(duck.by, duck.tree(), active, timers, fading, follows))
+            .filter(|duck| !duck.tree().iter().any(|cue| self.repairs.awaits(*cue)))
             .map(|duck| duck.by)
             .collect();
         self.end_ducks_of(|duck| over.contains(&duck.by));

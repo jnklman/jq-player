@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use jq_engine::{Curve, Held, LoopExit, PARAM_SMOOTHING, VoiceId, gain_to_db};
+use jq_engine::{Curve, Held, LoopExit, LoopRegion, PARAM_SMOOTHING, VoiceId, gain_to_db};
 use jq_show::{
     BusSend, Cue, CueId, CueKind, ExitLoop, ExitMode, FadeCurve, LoopLevel, PauseAction, PositionTo,
     RATE_MAX, RATE_MIN, Show, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue, sends_to,
@@ -15,6 +15,7 @@ use super::active::{
 use super::busses::{SendTold, send_step};
 use super::start::{GOTO_DEPTH, LOOP_CROSSFADE, StartFrom, level_gain};
 use super::state::gap_busses;
+use super::ways::Leaving;
 use super::{Runner, engine_shape, frames_of, secs};
 use crate::busses::{LiveSend, send_gain};
 use crate::mirror::{Choice, Left, Place, Started, ValueOf, VoiceName};
@@ -963,6 +964,13 @@ impl Runner {
 
     pub(super) fn send_exit(&mut self, voice: VoiceId, exit: ExitLoop) {
         let (all, stop) = (exit.level == LoopLevel::All, exit.stop);
+        // (Before the loop, or in the silence after a pass, there is no mark to leave it at.)
+        let inside = self.active.iter().find(|a| a.voice == voice).is_some_and(|a| {
+            let around = |region: &LoopRegion| (region.start..region.end).contains(&a.frame);
+            a.gap.is_none() && a.loops.iter().any(around)
+        });
+        let at_mark = inside && exit.mode == ExitMode::NextMark;
+        self.ways.leave(voice, Leaving { at_mark, stop });
         let exit = match exit.mode {
             ExitMode::LoopEnd => LoopExit::AtLoopEnd,
             ExitMode::NextMark => {

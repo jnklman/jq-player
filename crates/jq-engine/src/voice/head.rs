@@ -120,16 +120,18 @@ pub(super) struct Head {
 
 impl Head {
     pub(super) fn new(p: &VoiceParams) -> Self {
+        let loops = LoopState::new(p);
+        let silent = loops.starts_in_gap(p);
         Self {
-            pos: p.start,
-            loops: LoopState::new(p),
+            pos: silent.unwrap_or(p.start),
+            loops,
             crossfade: p.loop_crossfade_frames,
             file_end: p.buffer.frames(),
             tails: [None; TAILS],
             layer: None,
             rise: None,
             held: 0,
-            gap: None,
+            gap: silent.map(|_| p.gap),
             end_blend: 0,
             outro: None,
             jumps: 0,

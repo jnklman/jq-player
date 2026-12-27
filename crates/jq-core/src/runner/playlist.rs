@@ -177,11 +177,8 @@ impl Runner {
         let tries = if p.looping { count } else { count.saturating_sub(from) };
         for step in from..from + tries {
             let Some(file) = step_file(self.orders.get(&id), step, count) else { break };
-            let Some(mut item) = p.item(file) else { continue };
-            // The item's gain plays like a normalization offset, below the
-            // playlist's volume: it stays through fades and volume edits.
-            let (offset_db, own_pan) = item_offset_pan(p, file);
-            (item.volume_db, item.normalize_db) = (p.volume_db, Some(offset_db));
+            let Some(mut item) = item_sound(p, file) else { continue };
+            let own_pan = item.pan;
             let pan_set = carry.pan.or(carry.pan_by.map(|by| (own_pan + by).clamp(-1.0, 1.0)));
             item.pan = pan_set.unwrap_or(own_pan);
             let mut speed = carry.speed;
@@ -224,6 +221,15 @@ fn items_of(show: &Show, id: CueId) -> Option<&[PlaylistItem]> {
         Some(CueKind::Playlist(p)) => Some(&p.items),
         _ => None,
     }
+}
+
+/// Item `file` of a playlist as a sound cue. Its gain plays like a normalization offset, below the playlist's volume: it
+/// stays through fades and volume edits.
+pub(super) fn item_sound(p: &jq_show::PlaylistCue, file: usize) -> Option<jq_show::SoundCue> {
+    let (offset_db, pan) = item_offset_pan(p, file);
+    let mut item = p.item(file)?;
+    (item.volume_db, item.normalize_db, item.pan) = (p.volume_db, Some(offset_db), pan);
+    Some(item)
 }
 
 /// Offset below the playlist's volume (normalization plus the item's gain)

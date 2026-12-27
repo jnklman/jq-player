@@ -212,6 +212,30 @@ pub struct Ramp {
     elapsed: u32,
 }
 
+/// What a [`Ramp`] is made of, to be handed to another program.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RampParts {
+    pub from: f32,
+    pub to: f32,
+    pub curve: Curve,
+    pub frames: u32,
+    /// Frames of them already gone.
+    pub done: u32,
+}
+
+impl From<Ramp> for RampParts {
+    fn from(ramp: Ramp) -> Self {
+        let Ramp { way: Way { from, to, curve, .. }, total, elapsed } = ramp;
+        Self { from, to, curve, frames: total, done: elapsed }
+    }
+}
+
+impl From<RampParts> for Ramp {
+    fn from(RampParts { from, to, curve, frames, done }: RampParts) -> Self {
+        Self { way: Way::new(from, to, curve), total: frames, elapsed: done.min(frames) }
+    }
+}
+
 impl Ramp {
     /// At rest at 1.
     pub(crate) const UNITY: Self = Self {
@@ -315,6 +339,19 @@ mod tests {
         r.tick();
         r.start(1.0, 2, Curve::S);
         assert_eq!(r.tick(), 0.5);
+    }
+
+    #[test]
+    fn a_ramp_made_of_its_parts_goes_the_same_way() {
+        for curve in [Curve::S, Curve::decibel(-60.0, Shape::SlowTop), Curve::fader(-60.0, Shape::Linear)] {
+            for (from, to) in [(0.0, 1.0), (1.0, 0.0), (0.3, 0.7), (0.0, 0.0), (0.0001, 0.0005)] {
+                let mut ramp = Ramp::constant(from);
+                ramp.start(to, 100, curve);
+                ramp.skip(30);
+                let mut again = Ramp::from(RampParts::from(ramp));
+                assert!((0..80).all(|_| ramp.tick() == again.tick()), "{curve:?} {from} {to}");
+            }
+        }
     }
 
     #[test]

@@ -192,6 +192,9 @@ pub struct VoiceParams {
     /// that takes over where another one would be); its `repeats` are the
     /// jumps back still to come.
     pub pass: u32,
+    /// It begins in the silence after that pass (see [`LoopRegion::delay`]), so many file frames before the next one; the
+    /// loop is the one `start` lies in, wherever in it. 0 = at `start`.
+    pub gap: usize,
     /// The duck slots that listen to it, a bit for each, and those that lower
     /// it, from its first frame on (see [`crate::Controller::set_duck_links`]).
     pub feeds: u64,
@@ -230,6 +233,7 @@ impl VoiceParams {
             pitch: 1.0,
             paused: false,
             pass: 1,
+            gap: 0,
             feeds: 0,
             obeys: 0,
             effects: Vec::new(),
@@ -246,7 +250,7 @@ impl VoiceParams {
         self
     }
 
-    pub(crate) fn end_frame(&self) -> usize {
+    pub fn end_frame(&self) -> usize {
         self.end.unwrap_or(self.buffer.frames()).min(self.buffer.frames())
     }
 }

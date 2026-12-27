@@ -213,6 +213,16 @@ impl Ducks {
         self.ducks.iter()
     }
 
+    /// They count as started in this order; what is not in it, last.
+    pub(crate) fn order_as(&mut self, order: &[CueId]) {
+        self.ducks.sort_by_key(|duck| order.iter().position(|by| *by == duck.by).unwrap_or(usize::MAX));
+        let first = self.last + 1;
+        self.last += self.ducks.len() as u64;
+        for (duck, number) in self.ducks.iter_mut().zip(first..) {
+            duck.number = number;
+        }
+    }
+
     /// Takes all ducks out (a fast-forward has its own); the slots stay with the engine.
     pub(crate) fn set_aside(&mut self) -> Vec<Duck> {
         std::mem::take(&mut self.ducks)

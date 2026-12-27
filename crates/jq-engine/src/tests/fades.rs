@@ -56,6 +56,26 @@ fn an_envelope_part_way_through_a_fade_goes_on_from_there() {
     }
 }
 
+/// The stretcher takes a while until its voice is heard, which must not end a voice that begins in the middle of a fade to
+/// a stop.
+#[test]
+fn a_stretched_voice_can_start_within_a_fade_to_a_stop() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(4000, 1.0));
+    (p.start, p.rate) = (1000, 0.5);
+    let id = ctl.play(p).unwrap();
+    let mut ramp = Ramp::constant(1.0);
+    ramp.start(0.0, 1000, Curve::LINEAR);
+    ramp.skip(400);
+    ctl.set_envelope(id, ramp, true).unwrap();
+    let mut out = vec![0.0; 2000 * 2];
+    mix.process(&mut out);
+    let heard = out.chunks(2).filter(|frame| frame[0].abs() > 1e-3).count();
+    assert!((560..=605).contains(&heard), "{heard}");
+    assert!(out.iter().all(|sample| sample.abs() < 0.8));
+    assert_eq!(finished(&mut ctl), [id]);
+}
+
 #[test]
 fn stop_all_and_fade_all() {
     let (mut ctl, mut mix) = setup(2);

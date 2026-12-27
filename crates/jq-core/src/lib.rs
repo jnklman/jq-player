@@ -28,7 +28,7 @@ pub use inputs::{InputEngine, InputProblem, InputRoute, InputStatus};
 pub use jq_media::EXTENSIONS as AUDIO_EXTENSIONS;
 pub use loader::{FileLoader, Hold, MediaLoader};
 pub use meters::{LevelMeter, MeterOf, Meters};
-pub use mirror::{Missed, Told};
+pub use mirror::{Compared, Missed, Offset, Repair, Repaired, Snapshot as RunnerSnapshot, Told};
 pub use notice::{CueName, DeviceRole, FadingIgnores, Level, LoadRefusal, Notice, PortKind};
 pub use peaks::{PeakCache, Prewarmer};
 pub use preload::PreloadState;

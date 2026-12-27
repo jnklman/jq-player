@@ -5,18 +5,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jq_engine::{AudioBuffer, Controller, Curve, Held, VoiceId};
+use jq_engine::{AudioBuffer, Curve, EffectId, EngineError, Held, LoopExit, Ramp, VoiceId, VoiceOut};
 use jq_i18n::Detail;
 use jq_show::{CueId, CueKind, OthersAction, StartStopAction, StopwatchAction};
 
 use super::active::{Active, ChainOf, Fading, GroupFollow, Timer, TimerKind, Way};
 use super::standby::ready_at;
 use super::start::START_WAIT;
+use super::ways::{Course, FadeIn, Leaving, Ways};
 use super::{Runner, frames_of, secs, time_of};
-use crate::ducks::{Duck, Ducked};
+use crate::ducks::Duck;
 use crate::effects;
 use crate::faders::{BusLog, Faders};
-use crate::forward::VirtualEngine;
+use crate::forward::{Handover, VirtualEngine, Voices};
 use crate::loader::{BufferCache, Hold, MediaLoader};
 use crate::notice::{CueName, LoadRefusal, Notice};
 use crate::order::Order;
@@ -191,8 +192,7 @@ pub(super) enum PendingMove {
 }
 
 impl PendingMove {
-    fn send(self, voice: VoiceId, engine: &mut Controller) {
-        let a_second = engine.config().sample_rate;
+    fn send(self, voice: VoiceId, engine: &mut dyn Voices, a_second: u32) {
         let _ = match self {
             Self::Pan(to, frames, curve) => engine.pan_to(voice, to, time_of(frames, a_second), curve),
             Self::Speed(rate, pitch, frames, curve) => {
@@ -200,6 +200,18 @@ impl PendingMove {
             }
         };
     }
+}
+
+/// How [`Runner::place`] starts a voice.
+pub(super) struct Placing<'a> {
+    /// Paused, whatever it was.
+    pub(super) paused: bool,
+    /// Reverbs of voices started before it that the runner does not count yet.
+    pub(super) reverbs: usize,
+    /// The reverbs that are off for want of room, whatever room there is; `None`: as there is room.
+    pub(super) dry: Option<&'a [EffectId]>,
+    /// It comes in with a short blend, as in the middle of something.
+    pub(super) blend: bool,
 }
 
 /// Files as a fast-forward needs them: their length only.
@@ -218,7 +230,9 @@ impl MediaLoader for Lengths {
 /// if it had just come to where it is by that time.
 pub(super) struct HeldEffects {
     /// The load's GO.
-    go: u64,
+    pub(super) go: u64,
+    /// The seconds after its GO it was loaded at.
+    pub(super) secs: f64,
     /// When it was loaded.
     since: Instant,
     /// Each stopwatch, what was done to it, and when.
@@ -395,7 +409,7 @@ impl Runner {
             self.last_list_go = Some((go, id));
         } else {
             self.loaded = Some((go, id));
-            self.held_effects = Some(HeldEffects { go, since: now, watches, busses });
+            self.held_effects = Some(HeldEffects { go, secs: secs_ago, since: now, watches, busses });
             let held = self.cues_of_gos(&[go]);
             self.set_paused(Some(&held), true, now);
             self.set_playhead(index);
@@ -426,71 +440,27 @@ impl Runner {
         // Of the voices handed over so far.
         let mut reverbs = 0;
         for h in virtual_engine.hand_over() {
-            let mut p = h.params;
+            let id = h.id;
             // A live input is itself; there is no file.
-            if p.buffer.live_slot().is_none() {
-                let file = match self.cache.get_now(&h.file) {
-                    Ok((file, _)) => file,
+            let file = match h.params.buffer.live_slot() {
+                Some(_) => None,
+                None => match self.cache.get_now(&h.file) {
+                    Ok((file, _)) => Some(file),
                     Err(error) => {
-                        let of = played.active.iter().find(|a| a.voice == h.id);
+                        let of = played.active.iter().find(|a| a.voice == id);
                         if let Some((a, cue)) = of.and_then(|a| Some((a, self.show.cue(a.cue)?))) {
                             let item = a.item.map(|item| item.file + 1);
                             self.notices.push(Notice::CueFailed { cue: CueName::of(cue), item, error });
                         }
                         continue;
                     }
-                };
-                // The file in place of its stand-in, arranged the same way.
-                p.buffer = parts::rearranged(&p.buffer, file);
-            }
-            p.paused |= !start;
-            p.wait_frames = self.engine.frames(START_WAIT) as usize;
-            let loading = !ready_at(&p.buffer, p.start);
-            let (frame, paused) = (p.start, p.paused);
-            let of = played.active.iter().find(|a| a.voice == h.id);
-            if let Some(a) = of {
-                p.effects = effects::params(&a.live_effects.over(&a.chain), |bus| self.slots.slot_of(bus));
-            }
-            let ducked =
-                of.map_or(Ducked::default(), |a| self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked));
-            (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
-            let others = self.reverbs_running() + reverbs;
-            let dry = self.reverb_budget().fit(&mut p.effects, &[], &[], others);
-            let effects = p.effects.clone();
-            let Ok(voice) = self.engine.play(p) else { continue };
-            reverbs += effects::reverbs(&effects);
-            let engine = &mut self.engine;
-            let _ = engine.set_envelope(voice, h.envelope, h.stop);
-            let _ = engine.hold_fade(voice, h.envelope_held);
-            let _ = engine.set_trim(voice, h.trim);
-            let _ = engine.hold_pan(voice, h.pan_held);
-            let _ = engine.hold_speed(voice, h.speed_held);
-            // On their own ways, a paused voice's too: the engine knows where they go, as the runner does, so an edit
-            // moves only the send it is about.
-            for send in &h.sends {
-                let _ = engine.set_send_ramp(voice, send.slot, send.gain);
-                let _ = engine.hold_send(voice, send.slot, send.held);
-            }
-            for exit in &h.exits {
-                let _ = engine.exit_loop(voice, *exit, false, h.stop_on_exit);
-            }
-            // The rest of its other moves; a paused voice would take them at once, so it gets them when it is resumed.
-            let moves =
-                (h.pan.map(|((pan, frames), curve)| PendingMove::Pan(pan, frames, curve))).into_iter().chain(
-                    h.speed
-                        .map(|(rate, pitch, frames, curve)| PendingMove::Speed(rate, pitch, frames, curve)),
-                );
-            if paused {
-                self.pending_moves.extend(moves.map(|m| (voice, m)));
-            } else {
-                moves.for_each(|m| m.send(voice, &mut self.engine));
-            }
-            if let Some(a) = played.active.iter_mut().find(|a| a.voice == h.id) {
-                (a.voice, a.frame, a.loading, a.pass, a.frame_at) = (voice, frame, loading, h.pass, None);
-                (a.ducked, a.effects, a.dry) = (ducked, effects, dry);
-                a.live_effects.anew(self.now);
-            }
-            voices.insert(h.id, voice);
+                },
+            };
+            let Some(a) = played.active.iter_mut().find(|a| a.voice == id) else { continue };
+            let how = Placing { paused: !start, reverbs, dry: None, blend: false };
+            let Ok(voice) = self.place(h, file, a, how) else { continue };
+            reverbs += effects::reverbs(&a.effects);
+            voices.insert(id, voice);
         }
         played.active.retain(|a| voices.values().any(|v| *v == a.voice));
         let started: Vec<(CueId, VoiceId)> = played.active.iter().map(|a| (a.cue, a.voice)).collect();
@@ -518,6 +488,107 @@ impl Runner {
         }
     }
 
+    /// Starts the voice `h` on the engine where it is, playing from `file` (none for a live input), and enters it in its
+    /// record `a`.
+    pub(super) fn place(
+        &mut self,
+        h: Handover,
+        file: Option<Arc<AudioBuffer>>,
+        a: &mut Active,
+        how: Placing,
+    ) -> Result<VoiceId, EngineError> {
+        let mut p = h.params;
+        if let Some(file) = file {
+            // In place of its stand-in, arranged the same way.
+            p.buffer = parts::rearranged(&p.buffer, file);
+        }
+        p.paused |= how.paused;
+        p.wait_frames = self.engine.frames(START_WAIT) as usize;
+        let loading = !ready_at(&p.buffer, p.start);
+        let around = p.loops.iter().find(|region| p.gap > 0 && region.end > p.start);
+        let (frame, gap) = (around.map_or(p.start, |region| region.end), around.map(|_| p.gap));
+        let paused = p.paused;
+        p.effects = effects::params(&a.live_effects.over(&a.chain), |bus| self.slots.slot_of(bus));
+        let ducked = self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked);
+        (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
+        let others = self.reverbs_running() + how.reverbs;
+        let dry = match how.dry {
+            None => self.reverb_budget().fit(&mut p.effects, &[], &[], others),
+            Some(dry) => {
+                // (All others count as there already.)
+                let told: Vec<_> = p.effects.iter().filter(|own| !dry.contains(&own.id)).copied().collect();
+                self.reverb_budget().fit(&mut p.effects, &told, dry, others)
+            }
+        };
+        let effects = p.effects.clone();
+        let sends = if let VoiceOut::Busses(sends) = &p.out { *sends } else { a.sends };
+        let (rate, pitch) = (h.speed.map(|(rate, ..)| rate), h.speed.map(|(_, pitch, ..)| pitch));
+        let mut ways = Ways::new(h.id, p.gain, p.pan, (p.rate, p.pitch), sends, paused, self.now);
+        ways.gain = Course { ramp: h.envelope, held: h.envelope_held };
+        ways.stop = h.stop;
+        ways.fade_in = FadeIn { frames: p.fade_in_frames, at: p.fade_in_at };
+        let rest = |from: f32, to: Option<f32>, way: Option<(u32, Curve)>, held: bool| {
+            let mut ramp = Ramp::constant(from);
+            if let (Some(to), Some((frames, curve))) = (to, way) {
+                ramp.start(to, frames, curve);
+            }
+            Course { ramp, held }
+        };
+        let speed_way = h.speed.map(|(_, _, frames, curve)| (frames, curve));
+        ways.pan = rest(
+            p.pan,
+            h.pan.map(|((to, _), _)| to),
+            h.pan.map(|((_, left), curve)| (left, curve)),
+            h.pan_held,
+        );
+        ways.rate = rest(p.rate, rate, speed_way, h.speed_held);
+        ways.pitch = rest(p.pitch, pitch, speed_way, h.speed_held);
+        ways.sends =
+            h.sends.iter().map(|send| (send.slot, Course { ramp: send.gain, held: send.held })).collect();
+        ways.leaving = Leaving {
+            at_mark: matches!(h.exits.first(), Some(LoopExit::AtNextMark { .. })),
+            stop: h.stop_on_exit,
+        };
+        // Resumed from a pause it comes in without a click.
+        p.paused |= how.blend;
+        let voice = self.engine.play(p)?;
+        self.ways.begin(ways.of_voice(voice));
+        let engine = &mut self.engine;
+        let _ = engine.set_envelope(voice, h.envelope, h.stop);
+        let _ = engine.hold_fade(voice, h.envelope_held);
+        let _ = engine.set_trim(voice, h.trim);
+        // On their own ways, a paused voice's too: the engine knows where they go, as the runner does, so an edit
+        // moves only the send it is about.
+        for send in &h.sends {
+            let _ = engine.set_send_ramp(voice, send.slot, send.gain);
+            let _ = engine.hold_send(voice, send.slot, send.held);
+        }
+        for exit in &h.exits {
+            let _ = engine.exit_loop(voice, *exit, false, h.stop_on_exit);
+        }
+        if how.blend && !paused {
+            let _ = engine.resume(voice);
+        }
+        // The rest of its other moves; a paused voice would take them at once, so it gets them when it is resumed.
+        let moves =
+            (h.pan.map(|((pan, frames), curve)| PendingMove::Pan(pan, frames, curve))).into_iter().chain(
+                h.speed.map(|(rate, pitch, frames, curve)| PendingMove::Speed(rate, pitch, frames, curve)),
+            );
+        if paused {
+            self.pending_moves.extend(moves.map(|m| (voice, m)));
+        } else {
+            let a_second = self.engine.config().sample_rate;
+            moves.for_each(|m| m.send(voice, &mut self.engine, a_second));
+        }
+        // (A move of its own would end that.)
+        let _ = self.engine.hold_pan(voice, h.pan_held);
+        let _ = self.engine.hold_speed(voice, h.speed_held);
+        (a.voice, a.frame, a.gap, a.loading, a.pass, a.frame_at) = (voice, frame, gap, loading, h.pass, None);
+        (a.ducked, a.effects, a.dry) = (ducked, effects, dry);
+        a.live_effects.anew(self.now);
+        Ok(voice)
+    }
+
     /// Sends the voices `voices`, just resumed, the rest of the moves a load handed them over with (see
     /// [`PendingMove`]), unless something newer moves them by now.
     pub(super) fn send_pending_moves(&mut self, voices: &[VoiceId]) {
@@ -532,10 +603,19 @@ impl Runner {
                 PendingMove::Pan(..) => Held::Pan,
                 PendingMove::Speed(..) => Held::Speed,
             };
-            let moves = self.fading.iter().flat_map(|f| &f.moves);
-            if moves.filter(|m| m.voice == voice && m.ramp == ramp).any(|m| !m.over) {
-                m.send(voice, &mut self.engine);
-            }
+            let a_second = self.engine.config().sample_rate;
+            let moves = |f: &&Fading| f.moves.iter().any(|m| m.voice == voice && m.ramp == ramp && !m.over);
+            let Some(stands) = self.fading.iter().find(moves).map(|f| f.paused_at.is_some()) else {
+                continue;
+            };
+            self.send(|e| {
+                m.send(voice, e, a_second);
+                match ramp {
+                    _ if !stands => Ok(()),
+                    Held::Pan => e.hold_pan(voice, true),
+                    _ => e.hold_speed(voice, true),
+                }
+            });
         }
     }
 

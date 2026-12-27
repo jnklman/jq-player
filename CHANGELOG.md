@@ -240,6 +240,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Starting a show at a time at which a cue is just fading out: if the cue keeps its pitch at another rate, it is heard to
+  the end of its fade. Before, it was missing.
 - An audio driver that hangs while the output is opened no longer holds the program up for good: after 10 seconds it goes
   on without sound and says so.
 - The box of a cue made from a preset names every field that differs in words, no longer some as in the show file.

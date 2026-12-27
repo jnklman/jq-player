@@ -81,6 +81,13 @@ impl Order {
         (self.count, self.per_pass) == (other.count, other.per_pass)
     }
 
+    /// What is played from step `step` on, as far as it is drawn, and the step it begins with (0 if every pass is the
+    /// same).
+    pub fn known_from(&self, step: usize) -> (usize, Vec<usize>) {
+        let from = if self.per_pass { step.min(self.files.len()) } else { 0 };
+        (from, self.files[from..].to_vec())
+    }
+
     pub fn count(&self) -> usize {
         self.count
     }

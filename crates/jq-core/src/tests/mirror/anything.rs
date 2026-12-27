@@ -5,13 +5,16 @@ use super::*;
 
 /// The two may differ for so long while something is on its way or about to end.
 const SETTLES: u64 = 250;
+/// While nothing is done, no difference lasts longer: two reports that find it, on their way.
+pub(super) const REPAIRED: u64 = 650;
 
 /// How a show went.
 #[derive(Debug, PartialEq)]
 enum Course {
     Alike,
-    /// They differ since something was done while another thing had just come to its end on one of them only.
-    Raced,
+    /// Something was repaired though nothing had come to its end on one of the two only when a command came. So it is where a
+    /// cue of the show leaves a loop just as its pass ends: the two may do that a pass apart.
+    Unexplained,
 }
 
 fn all_mut(cues: &mut [Cue], change: &mut impl FnMut(&mut Cue)) {
@@ -52,7 +55,7 @@ fn enriched(mut show: Show, dice: &mut Dice) -> Show {
     show
 }
 
-fn act(pair: &mut Pair, dice: &mut Dice, shows: &mut Vec<Show>) {
+pub(super) fn act(pair: &mut Pair, dice: &mut Dice, shows: &mut Vec<Show>) {
     let show = pair.lead.runner.show().clone();
     let ids: Vec<CueId> = show.all().iter().map(|cue| cue.id).collect();
     let (cue, page) = (dice.pick(&ids), dice.pick(&show.soundboard).id);
@@ -172,62 +175,86 @@ fn act(pair: &mut Pair, dice: &mut Dice, shows: &mut Vec<Show>) {
     }
 }
 
-/// Does anything to a show of `seed`, `turns` times; an error if the two come apart without a reason.
-fn course(seed: u64, turns: usize, way: Way, effects: bool) -> Result<Course, String> {
-    let mut dice = Dice::new(seed);
+/// Two with a random show, whose lengths are known.
+pub(super) fn pair(seed: u64, dice: &mut Dice, way: Way, effects: bool) -> Pair {
     let show = if effects {
         long_run::show(&mut long_run::Dice::new(seed))
     } else {
         let cues = 3 + dice.roll(10);
         dice.show(cues, 2)
     };
-    let mut show = enriched(show, &mut dice);
+    let mut show = enriched(show, dice);
     if effects {
         show.busses.push(Bus::new("aux", "aux"));
     }
     let mut pair = Pair::with(show, way);
     [&mut pair.lead, &mut pair.beside].into_iter().for_each(know_all_lengths);
-    pair.watched = true;
-    let mut shows = Vec::new();
-    let mut since = None;
+    pair
+}
+
+/// Does anything to a show of `seed`, `turns` times, and leaves it alone for a while now and then: no difference may last
+/// for long then. Without a reason, they may not even come apart.
+fn course(seed: u64, turns: usize, way: Way, effects: bool) -> Result<Course, String> {
+    let steady = matches!(way, Way::Constant(_));
+    let mut dice = Dice::new(seed);
+    let mut pair = pair(seed, &mut dice, way, effects);
+    (pair.watched, pair.reports) = (true, Some(250));
+    let (mut shows, mut since, mut unlike, mut raced) = (Vec::new(), None, repair::Unlike::default(), false);
     for turn in 0..turns {
         act(&mut pair, &mut dice, &mut shows);
-        // Now and then one after the other, else with some time between.
-        let ms = if dice.one_in(5) { 0 } else { 10 * dice.roll(60) as u64 };
+        // Now and then one after the other, or long after, else with some time between.
+        let rests = dice.one_in(10);
+        let ms = match dice.roll(5) {
+            _ if rests => 2 * REPAIRED,
+            0 => 0,
+            _ => 10 * dice.roll(60) as u64,
+        };
         for _ in 0..ms / 10 {
             pair.run(10);
+            raced |= pair.raced.is_some();
             if let Some((told, missed)) = pair.missed.pop()
                 && pair.raced.is_none()
+                && steady
             {
                 return Err(format!("{seed}, turn {turn}: missed {missed:?} of {told:?}"));
             }
-            if pair.lead.ms % 50 == 0 {
+            if pair.lead.ms.is_multiple_of(50) {
                 if pair.apart().iter().all(Vec::is_empty) {
                     since = None;
                     pair.raced = pair.raced.filter(|raced| raced + 1000 > pair.lead.ms);
-                } else if pair.lead.ms - *since.get_or_insert(pair.lead.ms) >= SETTLES {
-                    if pair.raced.is_some() {
-                        return Ok(Course::Raced);
-                    }
-                    return Err(differs(seed, turn, &pair));
+                } else if pair.lead.ms - *since.get_or_insert(pair.lead.ms) >= SETTLES && steady && !raced {
+                    return Err(differs(seed, turn, &mut pair));
                 }
             }
+            if rests && unlike.lasts(&mut pair, REPAIRED) {
+                return Err(differs(seed, turn, &mut pair));
+            }
         }
+        unlike = repair::Unlike::default();
         pair.lead.runner.take_notices();
         pair.beside.runner.take_notices();
+    }
+    let repaired = pair.repaired();
+    if steady && !raced && !repaired.is_empty() {
+        return Ok(Course::Unexplained);
     }
     Ok(Course::Alike)
 }
 
-fn differs(seed: u64, turn: usize, pair: &Pair) -> String {
+fn differs(seed: u64, turn: usize, pair: &mut Pair) -> String {
+    let unlike = pair.unlike();
     let [first, other] = pair.apart();
     let last: Vec<_> = pair.told.iter().rev().take(5).rev().collect();
-    format!("{seed}, turn {turn} at {}:\n first {first:?}\n other {other:?}\n told {last:?}", pair.lead.ms)
+    let at = pair.lead.ms;
+    let compared: Vec<_> = pair.compared.iter().rev().take(4).map(|compared| &compared.repairs).collect();
+    format!(
+        "{seed}, turn {turn} at {at}: {unlike:?}\n repaired {compared:?}\n first {first:?}\n other {other:?}\n told {last:?}"
+    )
 }
 
 /// Plays the shows of `seeds`, over all kinds of ways.
 fn play(seeds: std::ops::Range<u64>, turns: usize, effects: bool) {
-    let (mut raced, mut differ, mut apart) = (0, Vec::new(), Vec::new());
+    let (mut unexplained, mut wrong) = (0, Vec::new());
     let count = seeds.end - seeds.start;
     for seed in seeds {
         let way = match seed % 4 {
@@ -236,20 +263,15 @@ fn play(seeds: std::ops::Range<u64>, turns: usize, effects: bool) {
             2 => Way::Bursts,
             _ => Way::Jitter(fastrand::Rng::with_seed(seed)),
         };
-        match (course(seed, turns, way, effects), seed % 4) {
-            (Ok(Course::Alike), _) => {}
-            (Ok(Course::Raced), _) => raced += 1,
-            (Err(why), 0 | 1) => differ.push(why),
-            (Err(why), _) => apart.push(why),
+        match course(seed, turns, way, effects) {
+            Ok(Course::Alike) => {}
+            Ok(Course::Unexplained) => unexplained += 1,
+            Err(why) => wrong.push(why),
         }
     }
-    println!("{raced} raced, {} differ, {} came apart, of {count}", differ.len(), apart.len());
-    assert!(differ.is_empty(), "{}", differ.join("\n\n"));
-    // Of two commands one can take longer than the other: what the cues of both then do to each other by themselves may come
-    // in another order, and what a pause holds, or a jump leaves, stands elsewhere.
-    let most = if effects { 50 } else { 5 };
-    assert!(apart.len() as u64 * 1000 <= count * most, "{}", apart.join("\n\n"));
-    assert!(raced * 5 <= count, "{raced} of {count}");
+    println!("{unexplained} repaired without a reason, {} wrong, of {count}", wrong.len());
+    assert!(wrong.is_empty(), "{} of {count}:\n{}", wrong.len(), wrong.join("\n\n"));
+    assert!(unexplained * 500 <= count, "{unexplained} of {count}");
 }
 
 #[test]

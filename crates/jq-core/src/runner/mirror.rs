@@ -553,7 +553,7 @@ impl Runner {
         self.take_playhead(Playhead { cue, ..self.playhead_now() });
     }
 
-    fn take_playhead(&mut self, told: Playhead) {
+    pub(super) fn take_playhead(&mut self, told: Playhead) {
         let index = told.cue.and_then(|cue| self.show.index_of(cue));
         if index.is_none() && told.cue.is_some() {
             return self.mirror.miss(Missed::Gone);

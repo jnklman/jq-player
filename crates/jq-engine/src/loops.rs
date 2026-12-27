@@ -56,6 +56,12 @@ impl LoopState {
         state
     }
 
+    /// The end of the loop a voice starts in the silence after a pass of ([`VoiceParams::gap`]), if it does.
+    pub fn starts_in_gap(&self, p: &VoiceParams) -> Option<usize> {
+        let around = self.current_loop(&p.loops).filter(|l| l.start <= p.start);
+        around.filter(|l| p.gap > 0 && l.gap() > 0 && self.holds()).map(|l| l.end)
+    }
+
     /// Sets up the counters for the loop at `current`.
     fn enter_loop(&mut self, loops: &[LoopRegion]) {
         let Some(l) = loops.get(self.current) else { return };

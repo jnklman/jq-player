@@ -99,3 +99,29 @@ fn only_the_latest_are_kept() {
     assert_eq!(held[199].cue, ids[999 % 3]);
     assert!(held[0].at < held[199].at);
 }
+
+#[test]
+fn a_state_that_is_taken_on_sends_and_lists_nothing() {
+    let (mut lead, _) = rig();
+    lead.act(Action::Go);
+    lead.run(300);
+    let (mut beside, sent) = rig();
+    beside.runner.set_osc_out(Box::new(Out(sent.clone())));
+    beside.runner.set_midi_out(Some(Box::new(Out(sent.clone()))));
+    beside.runner.hold_messages(true);
+    // The cues have ids of their own in each show.
+    beside.runner.set_show(lead.runner.show().clone());
+    (beside.t0, beside.ms) = (lead.t0, lead.ms);
+    let snapshot = lead.runner.snapshot(lead.now());
+    beside.runner.take_over_state(&snapshot, Duration::ZERO, lead.now());
+    for _ in 0..200 {
+        if beside.active().is_empty() {
+            std::thread::sleep(Duration::from_millis(5));
+            beside.run(10);
+        }
+    }
+    beside.run(200);
+    assert_eq!(beside.active(), ["3"]);
+    assert_eq!(sent.load(Ordering::Relaxed), 0);
+    assert!(beside.runner.held_messages().len() == 0 && beside.runner.take_held_messages().is_empty());
+}

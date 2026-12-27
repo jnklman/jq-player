@@ -20,6 +20,14 @@ use serde::{Deserialize, Serialize};
 use crate::order::Order;
 use crate::runner::{Action, Control};
 
+mod snapshot;
+pub use snapshot::{Compared, Offset, Repair, Repaired, Snapshot};
+pub(crate) use snapshot::{
+    Spot, ToldBus, ToldCarry, ToldChain, ToldCurve, ToldDuck, ToldExit, ToldFade, ToldGroup, ToldItem,
+    ToldKind, ToldLoad, ToldMove, ToldNext, ToldOrder, ToldRamp, ToldRange, ToldSend, ToldTimer, ToldVoice,
+    ToldWay, same_gain, same_level,
+};
+
 /// One command, or a playing order, as it came out.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Told {

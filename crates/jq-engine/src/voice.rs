@@ -214,6 +214,8 @@ pub(crate) struct Voice {
     /// The pan move stands still (a paused pan cue) until a new one.
     pan_held: bool,
     stop_after_ramp: bool,
+    /// It was started in the middle of such a fade, which is to be heard, however long it takes to start.
+    starts_fading: bool,
     end_blend: u32,
     /// How long before the end that begins: less if the last loop was only released within it.
     blend_from: usize,
@@ -308,6 +310,7 @@ impl Voice {
             envelope_held: false,
             pan_held: false,
             stop_after_ramp: false,
+            starts_fading: false,
             end_blend: p.end_blend_frames,
             blend_from: p.end_blend_frames as usize,
             looped: false,
@@ -583,7 +586,7 @@ impl Voice {
             return false;
         }
         // Nothing was heard yet: a stop or fade to a stop ends it at once.
-        if self.stopping || self.stop_after_ramp {
+        if self.ends_unheard() {
             self.finished = true;
             return true;
         }
@@ -624,7 +627,12 @@ impl Voice {
         }
         self.gain.start(sane_gain(gain), frames, curve);
         self.envelope_held = false;
-        self.stop_after_ramp = stop;
+        (self.stop_after_ramp, self.starts_fading) = (stop, false);
+    }
+
+    /// It is to end though nothing of it was heard yet.
+    fn ends_unheard(&self) -> bool {
+        self.stopping || (self.stop_after_ramp && !self.starts_fading)
     }
 
     /// Frames until it ends by a fade-out or stop already under way, if that is within `frames`.
@@ -643,7 +651,7 @@ impl Voice {
     pub(crate) fn set_envelope(&mut self, ramp: Ramp, stop: bool) {
         self.gain = ramp;
         self.envelope_held = false;
-        self.stop_after_ramp = stop;
+        (self.stop_after_ramp, self.starts_fading) = (stop, !ramp.is_done());
     }
 
     pub(crate) fn set_trim(&mut self, gain: f32, frames: u32) {
@@ -1135,7 +1143,7 @@ impl Voice {
         }
         self.take_over_speed();
         if self.starting() {
-            if self.stopping || self.stop_after_ramp {
+            if self.ends_unheard() {
                 self.finished = true;
                 return;
             }

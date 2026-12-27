@@ -8,6 +8,7 @@ use crate::mirror::{Choice, Did, GoWay, Left, Place, Playhead, Skipped, Started,
 
 mod anything;
 mod messages;
+mod repair;
 
 /// How long the way takes, in ms.
 enum Way {
@@ -37,6 +38,8 @@ const LATELY: usize = 17;
 enum Sent {
     Told(Box<Told>, Option<Before>),
     Show(Box<Show>, Before),
+    /// All that runs, and when that was so.
+    Report(Box<RunnerSnapshot>, Instant),
 }
 
 /// What ran on the first when a command came.
@@ -84,6 +87,12 @@ struct Pair {
     /// Both in the last time, if that is `watched`; the latest first.
     lately: [VecDeque<View>; 2],
     watched: bool,
+    /// The other hears nothing.
+    deaf: bool,
+    /// The first tells all that runs every so many ms.
+    reports: Option<u64>,
+    /// What came of it.
+    compared: Vec<Compared>,
 }
 
 /// What runs, without any numbers.
@@ -157,7 +166,20 @@ impl Pair {
         lead.runner.set_telling(Some(lead.t0));
         let (on_way, missed, told) = (VecDeque::new(), Vec::new(), Vec::new());
         let (raced, lately, watched) = (None, Default::default(), false);
-        let mut pair = Self { lead, beside, way, on_way, missed, told, raced, lately, watched };
+        let mut pair = Self {
+            lead,
+            beside,
+            way,
+            on_way,
+            missed,
+            told,
+            raced,
+            lately,
+            watched,
+            deaf: false,
+            reports: None,
+            compared: Vec::new(),
+        };
         // What it begins with is there from the start.
         pair.send();
         pair.on_way.iter_mut().for_each(|(at, _)| *at = 0);
@@ -186,6 +208,9 @@ impl Pair {
             let packed = rmp_serde::to_vec_named(&told).unwrap();
             let told = rmp_serde::from_slice(&packed).unwrap();
             let before = if i + 1 == count { before.take() } else { None };
+            if self.deaf {
+                continue;
+            }
             self.queue(Sent::Told(Box::new(told), before));
         }
     }
@@ -199,6 +224,7 @@ impl Pair {
                     before.as_ref().is_some_and(|before| before.races(&self.beside, Some(told)))
                 }
                 Sent::Show(_, before) => before.races(&self.beside, None),
+                Sent::Report(..) => false,
             };
             if races {
                 self.raced = Some(self.beside.ms);
@@ -210,6 +236,10 @@ impl Pair {
                     }
                 }
                 Sent::Show(show, _) => self.beside.runner.set_show(*show),
+                Sent::Report(snapshot, of) => {
+                    let compared = self.beside.runner.compare(&snapshot, now - of, now);
+                    self.compared.push(compared);
+                }
             }
         }
     }
@@ -241,6 +271,10 @@ impl Pair {
         for _ in 0..ms / 10 {
             self.lead.run(10);
             self.send();
+            if self.reports.is_some_and(|every| self.lead.ms.is_multiple_of(every)) {
+                let now = self.lead.now();
+                self.queue(Sent::Report(Box::new(repair::sent(&self.lead.runner.snapshot(now))), now));
+            }
             self.beside.mixer.process(&mut [0.0; 20]);
             self.beside.ms += 10;
             // (As the first does what it is told after a tick.)

@@ -234,6 +234,8 @@ pub(super) struct Active {
     pub(super) effects: Vec<EffectParams>,
     /// The reverbs in it (the engine's ids) that are off as there was no room for them (see [`crate::effects::Budget`]).
     pub(super) dry: Vec<EffectId>,
+    /// The engine had no stretcher left for it, so its pitch follows its rate.
+    pub(super) unstretched: bool,
     /// What it plays is over and only the tail of its effects is left: it is one of the [`super::Runner`]'s `tails`.
     pub(super) rings: bool,
 }

@@ -78,7 +78,8 @@ impl MediaLoader for FakeLoader {
             self.streams.lock().unwrap().push(data.clone());
             return Ok(AudioBuffer::streamed(rate, data));
         }
-        let frames: usize = name.trim_start_matches("len").parse().unwrap_or(1000);
+        let frames: usize =
+            name.trim_start_matches("hanging").trim_start_matches("len").parse().unwrap_or(1000);
         Ok(AudioBuffer::from_interleaved_stereo(rate, vec![0.5; frames * 2]))
     }
 }
@@ -501,7 +502,12 @@ fn know_lengths(rig: &mut Rig, files: &[&str]) {
     let lengths = files
         .iter()
         .map(|f| {
-            let frames: f64 = f.trim_start_matches("len").trim_end_matches(".wav").parse().unwrap();
+            let frames: f64 = f
+                .trim_start_matches("hanging")
+                .trim_start_matches("len")
+                .trim_end_matches(".wav")
+                .parse()
+                .unwrap();
             (jq_show::paths::resolve(Path::new("media"), f), frames / f64::from(RATE))
         })
         .collect();

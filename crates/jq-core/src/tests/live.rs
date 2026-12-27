@@ -886,3 +886,26 @@ fn a_live_cue_rings_on_without_its_input() {
     assert!(rig.runner.input_routes().all(|route| route.input != "mic"));
     assert!(rig.run(20)[0] > 0.05, "still heard");
 }
+
+#[test]
+fn a_state_with_a_live_cue_is_taken_on() {
+    let cues = vec![live_with("1", "mic", |live| live.duration = Some(2.0)), live("2", "line")];
+    let mut lead = Live::new(cues);
+    lead.act(Action::Go);
+    lead.act(Action::Go);
+    lead.run(400);
+    let mut beside = Live::new(Vec::new());
+    beside.rig.runner.set_show(lead.runner.show().clone());
+    beside.plays.insert("mic", 0.5);
+    let snapshot = lead.runner.snapshot(lead.now());
+    let now = beside.now();
+    let compared = beside.runner.take_over_state(&snapshot, Duration::ZERO, now);
+    assert!(compared.lacks.is_empty(), "{compared:?}");
+    beside.run(300);
+    assert_eq!(beside.active(), ["1", "2"]);
+    assert!((elapsed(&beside, "1") - 0.7).abs() < 0.03, "{}", elapsed(&beside, "1"));
+    let last = beside.run(10);
+    assert!(last.iter().any(|sample| *sample > 0.1), "its input is heard: {last:?}");
+    beside.run(1400);
+    assert_eq!(beside.active(), ["2"], "the one with a duration is over");
+}

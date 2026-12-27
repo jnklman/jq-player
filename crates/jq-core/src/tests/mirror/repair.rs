@@ -1,0 +1,861 @@
+//! The one beside comes to what the first is: joining in the middle of anything, and where the two have come apart.
+
+use super::*;
+use crate::mirror::Repaired;
+
+/// As it goes over the line.
+pub(super) fn sent(snapshot: &RunnerSnapshot) -> RunnerSnapshot {
+    rmp_serde::from_slice(&rmp_serde::to_vec_named(snapshot).unwrap()).unwrap()
+}
+
+/// So far two may be from each other in a file, in seconds: ticks and callbacks don't come together.
+const NEAR: f64 = 0.025;
+/// The same of what was done while both ran: a command takes 30 ms.
+const DONE: f64 = NEAR + 0.03;
+
+impl Pair {
+    /// One that hears nothing until it joins.
+    fn deaf(cues: Vec<Cue>) -> Self {
+        Self::deaf_with(Show { cues, ..Show::default() })
+    }
+
+    fn deaf_with(show: Show) -> Self {
+        let mut pair = Self::with(show, Way::Constant(30));
+        pair.deaf = true;
+        pair
+    }
+
+    /// The other takes all over, 30 ms later, and hears of everything from then on.
+    pub(super) fn join(&mut self) -> Compared {
+        self.send();
+        self.on_way.clear();
+        self.deaf = false;
+        let at = self.lead.now();
+        let snapshot = sent(&self.lead.runner.snapshot(at));
+        self.run(30);
+        let now = self.beside.now();
+        let on_way = std::mem::take(&mut self.on_way);
+        let compared = self.beside.runner.take_over_state(&snapshot, now - at, now);
+        self.on_way = on_way;
+        compared
+    }
+
+    /// The files it needs are read (which takes no time here).
+    fn read(&mut self) {
+        let now = self.beside.now();
+        for _ in 0..400 {
+            if !self.beside.runner.awaits_files() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            self.beside.runner.tick(now);
+        }
+    }
+
+    /// What differs at this moment, as the runner sees it.
+    pub(super) fn unlike(&mut self) -> Vec<String> {
+        let (at, now) = (self.lead.now(), self.beside.now());
+        let snapshot = sent(&self.lead.runner.snapshot(at));
+        self.beside.runner.unlike(&snapshot, now - at, now)
+    }
+
+    /// Both are the same, to the ear as well.
+    #[track_caller]
+    pub(super) fn is_same(&mut self) {
+        self.is_within(DONE);
+    }
+
+    #[track_caller]
+    fn is_within(&mut self, near: f64) {
+        let unlike = self.unlike();
+        assert!(unlike.is_empty(), "at {}: {unlike:#?}", self.lead.ms);
+        let (lead, beside) = (view(&self.lead), view(&self.beside));
+        assert!(cue_storm::alike(&lead, &beside), "{lead:#?}\n{beside:#?}");
+        let (at, now) = (self.lead.now(), self.beside.now());
+        let snapshot = self.lead.runner.snapshot(at);
+        for offset in self.beside.runner.offsets_to(&snapshot, now - at, now) {
+            assert!(offset.secs.abs() < near, "at {}: {offset:?}", self.lead.ms);
+        }
+    }
+
+    /// (Something may just have begun on one of them.)
+    fn settle(&mut self) {
+        for _ in 0..10 {
+            if !self.unlike().is_empty() || !self.is_alike() {
+                self.run(10);
+            }
+        }
+    }
+
+    /// Joins, is the same soon, and at every step for `ms` from then on but where something is just on its way.
+    #[track_caller]
+    fn joins(&mut self, ms: u64) {
+        let compared = self.join();
+        self.read();
+        assert!(compared.lacks.is_empty(), "{compared:?}");
+        self.run(20);
+        self.settle();
+        self.is_within(NEAR);
+        self.goes_on(ms);
+    }
+
+    #[track_caller]
+    fn goes_on(&mut self, ms: u64) {
+        let mut unlike = 0;
+        for _ in 0..ms / 10 {
+            self.run(10);
+            unlike = if self.unlike().is_empty() && self.is_alike() { 0 } else { unlike + 1 };
+            if unlike >= 10 {
+                let (lead, beside) = (view(&self.lead), view(&self.beside));
+                let (at, unlike) = (self.lead.ms, self.unlike());
+                panic!("at {at}: {unlike:?}\n{lead:#?}\n{beside:#?}");
+            }
+        }
+        assert!(self.missed.is_empty(), "{:?}", self.missed);
+        self.run(100);
+        self.settle();
+        self.is_same();
+    }
+
+    pub(super) fn repaired(&self) -> Vec<Repaired> {
+        self.compared.iter().flat_map(|compared| compared.repairs.iter().map(|repair| repair.what)).collect()
+    }
+}
+
+#[test]
+fn a_cue_goes_on_where_it_is() {
+    let mut pair = Pair::deaf(vec![sound("1", "len3000.wav"), sound("2", "len1000.wav")]);
+    pair.act(Action::Go);
+    pair.run(700);
+    pair.joins(3000);
+    pair.act(Action::Go);
+    pair.goes_on(1200);
+}
+
+#[test]
+fn what_runs_right_already_is_left_alone() {
+    let mut pair = Pair::new(vec![sound("1", "len3000.wav"), sound("2", "len2000.wav")]);
+    pair.act(Action::Go);
+    pair.run(300);
+    pair.deaf = true;
+    pair.act(Action::Go);
+    pair.run(100);
+    let cue = pair.id("1");
+    let voice = pair.beside.runner.voice_of(cue);
+    let compared = pair.join();
+    pair.read();
+    let kinds: Vec<_> = compared.repairs.iter().map(|repair| repair.what).collect();
+    assert_eq!(kinds, [Repaired::Started, Repaired::Playhead]);
+    assert_eq!(pair.beside.runner.voice_of(cue), voice);
+    pair.goes_on(3000);
+}
+
+#[test]
+fn what_is_not_to_run_ends_and_nothing_follows_it() {
+    let follows = with_follow(sound("1", "len1000.wav"), FollowWhen::End);
+    let mut pair = Pair::deaf(vec![follows, sound("2", "len2000.wav"), sound("3", "len2000.wav")]);
+    pair.beside.act(Action::Go);
+    pair.beside.runner.tick(pair.beside.now());
+    pair.run(200);
+    let compared = pair.join();
+    assert!(compared.repairs.iter().any(|repair| repair.what == Repaired::Stopped));
+    pair.run(1500);
+    pair.is_same();
+    assert!(pair.beside.active().is_empty());
+}
+
+#[test]
+fn a_paused_cue_stands_where_it_stands() {
+    let mut pair = Pair::deaf(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);
+    pair.act(Action::Go);
+    pair.act(Action::Go);
+    pair.run(400);
+    pair.act(Action::PauseCue(pair.id("1")));
+    pair.run(300);
+    pair.joins(300);
+    pair.act(Action::ResumeAll);
+    pair.goes_on(2000);
+}
+
+#[test]
+fn levels_pans_and_speeds_are_as_they_were_set() {
+    let mut pair = Pair::deaf(vec![with_speed(sound("1", "len9000.wav"), 100.0, false, 0.0)]);
+    pair.act(Action::Go);
+    pair.run(100);
+    let cue = pair.id("1");
+    pair.control(Control::Volume { cue, db: -12.0, fade: 0.0, relative: false });
+    pair.control(Control::Pan { cue, pan: -0.5, fade: 0.0, relative: false });
+    pair.control(Control::Rate { cue, rate: Some(80.0), transpose: None, relative: false, fade: 0.0 });
+    pair.run(500);
+    pair.joins(500);
+    assert!((level_of(&pair.beside, "1") + 12.0).abs() < 0.1, "{}", level_of(&pair.beside, "1"));
+    pair.control(Control::Reset { cue, fade: 0.5 });
+    pair.goes_on(1000);
+}
+
+#[test]
+fn a_transposed_cue_goes_on_transposed() {
+    let mut pair = Pair::deaf(vec![with_speed(sound("1", "len9000.wav"), 100.0, true, 0.0)]);
+    pair.act(Action::Go);
+    pair.run(100);
+    let cue = pair.id("1");
+    pair.control(Control::Rate { cue, rate: Some(80.0), transpose: Some(2.0), relative: false, fade: 0.0 });
+    pair.run(500);
+    pair.join();
+    pair.read();
+    pair.run(200);
+    // (The stretcher takes the file in blocks, which are long at the rate of the tests.)
+    pair.is_within(0.1);
+    let state = active_state(&pair.beside, "1").unwrap();
+    assert!((state.transpose - 2.0).abs() < 0.01 && (state.rate - 80.0).abs() < 0.1, "{state:?}");
+}
+
+#[test]
+fn fades_under_way_go_on() {
+    let one = sound("1", "len9000.wav");
+    let id = one.id;
+    let cues = vec![
+        one,
+        fade("2", Targets::Cues(vec![id]), VolumeAction::FadeTo, Some(1.0)),
+        pan_cue("3", Targets::Cues(vec![id]), 0.8, 1.2),
+        rate_cue("4", Targets::Cues(vec![id]), Some(120.0), None, 1.4),
+        fade("5", Targets::Cues(vec![id]), VolumeAction::FadeOut, Some(1.0)),
+    ];
+    let mut pair = Pair::deaf(cues);
+    pair.act(Action::Go);
+    pair.run(100);
+    (0..3).for_each(|_| pair.act(Action::Go));
+    pair.run(400);
+    pair.joins(2000);
+    // And one that stops it.
+    pair.deaf = true;
+    pair.act(Action::Go);
+    pair.run(300);
+    pair.joins(1500);
+    assert!(pair.beside.active().is_empty());
+}
+
+#[test]
+fn fades_that_are_held_go_on_once_let_go() {
+    let one = sound("1", "len9000.wav");
+    let two = fade("2", Targets::Cues(vec![one.id]), VolumeAction::FadeTo, Some(1.0));
+    let mut pair = Pair::deaf(vec![one, two]);
+    pair.act(Action::Go);
+    pair.run(100);
+    pair.act(Action::Go);
+    pair.run(400);
+    pair.act(Action::PauseAll);
+    pair.run(200);
+    pair.joins(300);
+    pair.act(Action::ResumeAll);
+    pair.goes_on(1500);
+}
+
+#[test]
+fn a_cue_that_fades_in_and_one_that_fades_out_go_on() {
+    let edges = |sound: &mut SoundCue| (sound.fade_in, sound.fade_out) = (1.0, 1.0);
+    let mut pair = Pair::deaf(vec![with_sound(sound("1", "len3000.wav"), edges)]);
+    pair.act(Action::Go);
+    pair.run(400);
+    pair.joins(300);
+    pair.run(1800);
+    pair.deaf = true;
+    pair.beside.act(Action::StopAll);
+    pair.run(50);
+    pair.joins(1000);
+}
+
+#[test]
+fn a_cue_that_is_being_faded_out_ends_at_the_same_time() {
+    let mut pair = Pair::deaf(vec![sound("1", "len9000.wav"), sound("2", "len9000.wav")]);
+    pair.act(Action::Go);
+    pair.act(Action::Go);
+    pair.run(100);
+    pair.control(Control::FadeCue { cue: pair.id("1"), time: 1.0 });
+    pair.run(400);
+    pair.joins(800);
+    assert_eq!(pair.beside.active(), ["2"]);
+    pair.act(Action::Panic);
+    pair.goes_on(3000);
+}
+
+#[test]
+fn a_vamp_is_on_its_pass_and_left_with_it() {
+    let mut pair = Pair::deaf(vec![vamped("1", "len3000.wav", &[(0.5, 1.0), (1.5, 2.0)], &[])]);
+    pair.act(Action::Go);
+    pair.run(1700);
+    pair.joins(300);
+    let pass = |rig: &Rig| active_state(rig, "1").unwrap().pass.map(|pass| pass.pass);
+    assert!(pass(&pair.beside).is_some_and(|pass| pass > 1));
+    pair.act(Action::ExitLoopCue(pair.id("1")));
+    pair.goes_on(1200);
+    // Left once already, and told to leave the next.
+    pair.deaf = true;
+    pair.act(Action::ExitLoopCue(pair.id("1")));
+    pair.beside.act(Action::StopAll);
+    pair.run(20);
+    pair.joins(2000);
+    assert!(pair.beside.active().is_empty());
+}
+
+#[test]
+fn a_counted_loop_has_as_many_passes_left() {
+    for ms in [300, 1300, 2300] {
+        let mut pair = Pair::deaf(vec![counted("1", 4)]);
+        pair.act(Action::Go);
+        pair.run(ms);
+        pair.joins(4000);
+    }
+    let mut pair = Pair::deaf(vec![counted("1", 9)]);
+    pair.act(Action::Go);
+    pair.run(300);
+    pair.act(Action::ExitLoopCue(pair.id("1")));
+    pair.run(20);
+    pair.joins(2000);
+}
+
+#[test]
+fn the_silence_between_two_passes_goes_on() {
+    let twice = |sound: &mut SoundCue| (sound.loop_mode, sound.loop_gap) = (Repeat::Times(3), 0.6);
+    for ms in [800, 1300, 1900] {
+        let mut pair = Pair::deaf(vec![with_sound(sound("1", "len500.wav"), twice)]);
+        pair.act(Action::Go);
+        pair.run(ms);
+        pair.joins(4000);
+        assert!(pair.beside.active().is_empty());
+    }
+}
+
+#[test]
+fn a_playlist_goes_on_with_its_item_and_in_its_order() {
+    for ms in [100, 450, 900, 1700] {
+        let mut pair = Pair::deaf(vec![shuffled(Shuffle::PerPass, true), sound("2", "len300.wav")]);
+        pair.act(Action::Go);
+        pair.run(ms);
+        pair.joins(4000);
+        assert!(!pair.beside.active().is_empty());
+        pair.act(Action::RestartCue(pair.id("1")));
+        pair.goes_on(2000);
+    }
+}
+
+#[test]
+fn the_silence_before_the_next_item_goes_on_as_it_was_carried() {
+    let mut pair = Pair::deaf(vec![playlist("1", &["len500.wav", "len700.wav"], 0.6, true)]);
+    pair.act(Action::Go);
+    pair.run(100);
+    pair.control(Control::Volume { cue: pair.id("1"), db: -9.0, fade: 0.0, relative: false });
+    pair.run(600);
+    assert!(pair.lead.active().is_empty());
+    pair.joins(3000);
+    assert!(
+        (pair.beside.runner.state(pair.beside.now()).active.first().map_or(-9.0, |cue| cue.level_db) + 9.0)
+            .abs()
+            < 0.1
+    );
+}
+
+#[test]
+fn what_follows_a_cue_comes_once() {
+    for when in [
+        FollowWhen::End,
+        FollowWhen::BeforeEnd { secs: 0.3 },
+        FollowWhen::AfterEnd { secs: 0.5 },
+        FollowWhen::After { secs: 0.9 },
+        FollowWhen::After { secs: 0.1 },
+    ] {
+        let mut pair =
+            Pair::deaf(vec![with_follow(sound("1", "len1000.wav"), when), sound("2", "len800.wav")]);
+        pair.act(Action::Go);
+        pair.run(500);
+        pair.joins(2500);
+        assert!(pair.beside.active().is_empty());
+    }
+}
+
+#[test]
+fn a_follow_on_that_was_called_off_does_not_come() {
+    let first = with_follow(sound("1", "len1000.wav"), FollowWhen::End);
+    let mut pair = Pair::deaf(vec![first, sound("2", "len800.wav")]);
+    pair.act(Action::Go);
+    pair.run(300);
+    pair.act(Action::CancelFollow(pair.id("1")));
+    pair.run(100);
+    pair.joins(1500);
+    assert!(pair.beside.active().is_empty());
+}
+
+#[test]
+fn a_wait_and_a_group_go_on() {
+    let group = |mode| {
+        let cues = vec![wait("1.1", 0.8), sound("1.2", "len600.wav"), sound("1.3", "len500.wav")];
+        group_of("1", mode, cues)
+    };
+    for mode in [GroupMode::All, GroupMode::Sequence] {
+        for ms in [200, 1000] {
+            let mut pair = Pair::deaf(vec![
+                with_follow(group(mode), FollowWhen::AfterEnd { secs: 0.2 }),
+                sound("2", "len900.wav"),
+            ]);
+            pair.act(Action::Go);
+            pair.act(Action::Go);
+            pair.run(ms);
+            pair.joins(3000);
+        }
+    }
+}
+
+#[test]
+fn ducks_hold_what_they_lower() {
+    let speech = with_others(
+        sound("2", "len2000.wav"),
+        OthersEffect { duck_db: -12.0, ..effect(OthersAction::Duck, 0.2) },
+    );
+    let mut pair = Pair::deaf(vec![sound("1", "len9000.wav"), speech]);
+    pair.act(Action::Go);
+    pair.act(Action::Go);
+    pair.run(600);
+    pair.joins(3000);
+}
+
+#[test]
+fn stopwatches_the_playhead_and_the_page_are_taken_on() {
+    let watch = Stopwatch { id: "a".into(), name: "a".into(), countdown: None };
+    let cues = (1..5).map(|i| sound(&i.to_string(), "len500.wav")).collect();
+    let soundboard = vec![BoardPage::new("one".into()), BoardPage::new("two".into())];
+    let show = Show { cues, stopwatches: vec![watch], soundboard, ..Show::default() };
+    let mut pair = Pair::deaf_with(show);
+    pair.control(Control::Stopwatch { watch: "a".into(), action: StopwatchAction::Start });
+    pair.act(Action::PlayheadNext);
+    pair.act(Action::PlayheadNext);
+    pair.act(Action::PageNext);
+    pair.run(1500);
+    pair.joins(500);
+    assert_eq!(pair.beside.playhead().as_deref(), Some("3"));
+}
+
+#[test]
+fn repeats_are_counted_on() {
+    let repeats = with_repeat(sound("1", "len300.wav"), Repeat::Times(3), SecondTrigger::Restart);
+    let mut pair = Pair::deaf(vec![repeats, sound("2", "len300.wav")]);
+    pair.act(Action::Go);
+    pair.run(400);
+    pair.joins(100);
+    for _ in 0..3 {
+        pair.act(Action::Go);
+        pair.goes_on(400);
+    }
+}
+
+#[test]
+fn busses_and_effects_are_as_they_were_moved() {
+    let mut show = long_run::show(&mut long_run::Dice::new(3));
+    show.busses.push(Bus::new("aux", "aux"));
+    let mut pair = Pair::deaf_with(show);
+    let level = Control::BusLevel { bus: "aux".into(), db: -6.0, fade: 0.0, relative: false };
+    pair.control(level);
+    pair.control(Control::BusLevel { bus: "main".into(), db: -20.0, fade: 2.0, relative: false });
+    pair.control(Control::BusMute { bus: "aux".into(), muted: Some(true) });
+    let effect = EffectRef::first(EffectType::Delay);
+    let to = EffectTo::Value { value: EffectValue::Wet, to: 0.4, relative: false };
+    pair.control(Control::BusEffect { bus: "main".into(), effect, to, fade: 1.0 });
+    pair.run(700);
+    pair.joins(2500);
+    pair.control(Control::BusReset { bus: None });
+    pair.goes_on(500);
+}
+
+#[test]
+fn a_load_waits_for_its_go() {
+    let first = with_follow(sound("1", "len3000.wav"), FollowWhen::After { secs: 0.5 });
+    let mut pair = Pair::deaf(vec![first, sound("2", "len3000.wav"), sound("3", "len500.wav")]);
+    [&mut pair.lead, &mut pair.beside]
+        .into_iter()
+        .for_each(|rig| know_lengths(rig, &["len3000.wav", "len500.wav"]));
+    let first = pair.id("1");
+    pair.act(Action::LoadAt(first, 1200));
+    pair.run(100);
+    assert_eq!(pair.lead.active().len(), 2);
+    pair.joins(200);
+    pair.act(Action::Go);
+    pair.goes_on(3000);
+}
+
+#[test]
+fn a_file_that_is_not_read_yet_starts_where_it_has_to_be_then() {
+    let mut pair = Pair::deaf(vec![sound("1", "len9000.wav"), sound("2", "len9000.wav")]);
+    let loader = pair.beside.loader.clone();
+    let hang = loader.hang.lock().unwrap();
+    let mut show = pair.lead.runner.show().clone();
+    if let CueKind::Sound(sound) = &mut show.cues[0].kind {
+        sound.file = "hanging9000.wav".into();
+    }
+    [&mut pair.lead, &mut pair.beside].into_iter().for_each(|rig| rig.runner.set_show(show.clone()));
+    pair.lead.wait_armed(pair.id("1"));
+    pair.act(Action::Go);
+    pair.run(100);
+    let compared = pair.join();
+    assert!(compared.lacks.is_empty());
+    pair.run(200);
+    assert!(pair.beside.active().is_empty());
+    drop(hang);
+    for _ in 0..40 {
+        if pair.beside.active().is_empty() {
+            std::thread::sleep(Duration::from_millis(20));
+            pair.run(10);
+        }
+    }
+    pair.run(20);
+    pair.is_same();
+}
+
+#[test]
+fn a_streamed_file_starts_once_it_is_read_there() {
+    let chunk = jq_engine::stream::CHUNK_FRAMES;
+    let mut pair = Pair::deaf(vec![sound("1", "stream.wav")]);
+    for rig in [&mut pair.lead, &mut pair.beside] {
+        rig.wait_armed(id_of(rig, "1"));
+        let path = jq_show::paths::resolve(Path::new("media"), "stream.wav");
+        rig.runner.set_file_lengths([(path, 2.0 * chunk as f64 / f64::from(RATE))].into());
+    }
+    let second = |rig: &Rig| {
+        for data in rig.loader.streams.lock().unwrap().iter() {
+            data.store(1, vec![0.5; chunk * 2]);
+        }
+    };
+    second(&pair.lead);
+    let ms = chunk as u64 + 500;
+    pair.act(Action::StartAt(pair.id("1"), ms));
+    pair.run(300);
+    assert!(pair.lead.render(10).iter().any(|sample| *sample > 0.1));
+    let compared = pair.join();
+    assert!(compared.lacks.is_empty());
+    pair.run(200);
+    assert!(pair.beside.active().is_empty(), "nothing is there yet to play");
+    second(&pair.beside);
+    pair.run(50);
+    assert!(pair.beside.render(10).iter().any(|sample| *sample > 0.1));
+    let (lead, beside) = (elapsed(&pair.lead, "1"), elapsed(&pair.beside, "1"));
+    assert!((lead - beside).abs() < 0.05, "{lead} {beside}");
+}
+
+#[test]
+fn a_file_that_is_not_here_is_told() {
+    let mut pair = Pair::deaf(vec![sound("1", "len9000.wav")]);
+    pair.act(Action::Go);
+    pair.run(100);
+    let mut show = pair.beside.runner.show().clone();
+    if let CueKind::Sound(sound) = &mut show.cues[0].kind {
+        sound.file = "missing.wav".into();
+    }
+    pair.beside.runner.set_show(show);
+    pair.join();
+    pair.read();
+    let compared = pair.join();
+    assert_eq!(compared.lacks, [pair.id("1")]);
+    assert!(compared.repairs.iter().all(|repair| repair.what != Repaired::Started));
+}
+
+#[test]
+fn a_cue_that_only_one_plays_is_repaired_after_two_reports() {
+    let mut pair = Pair::new(vec![sound("1", "len9000.wav"), sound("2", "len9000.wav")]);
+    pair.reports = Some(250);
+    pair.act(Action::Go);
+    pair.run(400);
+    pair.beside.act(Action::StopCue(pair.id("1")));
+    pair.run(100);
+    assert!(pair.beside.active().is_empty());
+    pair.run(600);
+    assert_eq!(pair.repaired(), [Repaired::Started]);
+    pair.is_same();
+    pair.beside.act(Action::StartCue(pair.id("2")));
+    pair.run(700);
+    assert_eq!(pair.repaired()[1..], [Repaired::Stopped]);
+    pair.goes_on(500);
+}
+
+#[test]
+fn a_pause_a_level_and_a_fader_that_went_missing_are_set_right_singly() {
+    let mut pair = Pair::new(vec![sound("1", "len9000.wav"), sound("2", "len9000.wav")]);
+    pair.reports = Some(250);
+    pair.act(Action::Go);
+    pair.run(500);
+    let cue = pair.id("1");
+    let now = pair.beside.now();
+    pair.beside.runner.control(Control::Volume { cue, db: -20.0, fade: 0.0, relative: false }, now);
+    pair.beside
+        .runner
+        .control(Control::BusLevel { bus: "main".into(), db: -9.0, fade: 0.0, relative: false }, now);
+    pair.beside.act(Action::PlayheadPrev);
+    pair.run(700);
+    let mut repaired = pair.repaired();
+    repaired.sort_by_key(|what| format!("{what:?}"));
+    assert_eq!(repaired, [Repaired::Bus, Repaired::Level, Repaired::Playhead]);
+    assert!(pair.compared.iter().all(|compared| !compared.whole));
+    pair.is_same();
+    pair.beside.act(Action::PauseCue(cue));
+    pair.run(700);
+    assert_eq!(pair.repaired().last(), Some(&Repaired::Moved));
+    pair.goes_on(300);
+}
+
+#[test]
+fn much_at_once_is_taken_on_as_a_whole() {
+    let cues = (1..8).map(|i| sound(&i.to_string(), "len9000.wav")).collect();
+    let mut pair = Pair::new(cues);
+    pair.reports = Some(250);
+    (0..6).for_each(|_| pair.act(Action::Go));
+    pair.run(400);
+    pair.beside.act(Action::StopAll);
+    pair.run(800);
+    assert!(pair.compared.iter().any(|compared| compared.whole));
+    pair.is_same();
+}
+
+#[test]
+fn it_is_only_judged_once_the_same_was_told() {
+    let mut pair = Pair::new(vec![sound("1", "len9000.wav")]);
+    pair.act(Action::Go);
+    let (at, now) = (pair.lead.now(), pair.beside.now());
+    let snapshot = pair.lead.runner.snapshot(at);
+    assert!(!pair.beside.runner.compare(&snapshot, now - at, now).judged);
+    pair.run(100);
+    let now = pair.beside.now();
+    assert!(pair.beside.runner.compare(&snapshot, now - at, now).judged);
+}
+
+#[test]
+fn a_pause_just_before_the_end_leaves_the_same_on_both() {
+    for left in [10, 20, 30] {
+        let first = with_follow(sound("1", "len1000.wav"), FollowWhen::End);
+        let mut pair = Pair::new(vec![first, sound("2", "len9000.wav")]);
+        pair.reports = Some(250);
+        pair.act(Action::Go);
+        pair.run(1000 - left);
+        pair.act(Action::PauseCue(pair.id("1")));
+        pair.run(1000);
+        pair.is_same();
+    }
+}
+
+#[test]
+fn a_state_that_is_there_already_changes_nothing() {
+    let edges = |sound: &mut SoundCue| (sound.fade_in, sound.fade_out) = (1.0, 1.0);
+    let mut pair = Pair::new(vec![
+        with_sound(sound("1", "len3000.wav"), edges),
+        vamped("2", "len3000.wav", &[(0.5, 1.0)], &[]),
+        playlist("3", &["len500.wav", "len700.wav"], 0.3, true),
+        with_follow(sound("4", "len2000.wav"), FollowWhen::AfterEnd { secs: 0.5 }),
+        sound("5", "len900.wav"),
+    ]);
+    for _ in 0..4 {
+        pair.act(Action::Go);
+        pair.run(200);
+    }
+    for _ in 0..30 {
+        let compared = pair.join();
+        assert!(compared.repairs.is_empty(), "at {}: {compared:?}", pair.lead.ms);
+        pair.run(170);
+    }
+}
+
+/// The other had started what follows before the stop came.
+#[test]
+fn a_stop_just_before_the_end_ends_what_followed_there() {
+    let first = with_follow(sound("1", "len1000.wav"), FollowWhen::End);
+    let show = Show { cues: vec![first, sound("2", "len9000.wav")], ..Show::default() };
+    let mut pair = Pair::with(show, Way::Constant(0));
+    pair.reports = Some(250);
+    pair.act(Action::Go);
+    pair.run(980);
+    pair.way = Way::Constant(60);
+    pair.act(Action::StopCue(pair.id("1")));
+    pair.run(100);
+    assert_eq!((pair.lead.active().len(), pair.beside.active().len()), (0, 1));
+    pair.run(600);
+    assert_eq!(pair.repaired(), [Repaired::Stopped]);
+    pair.is_same();
+}
+
+/// Since when each thing has been different.
+#[derive(Default)]
+pub(super) struct Unlike(std::collections::HashMap<String, u64>);
+
+impl Unlike {
+    /// Something has been different for longer than `ms`.
+    pub(super) fn lasts(&mut self, pair: &mut Pair, ms: u64) -> bool {
+        let (unlike, at) = (pair.unlike(), pair.lead.ms);
+        self.0.retain(|what, _| unlike.contains(what));
+        unlike.into_iter().any(|what| at - *self.0.entry(what).or_insert(at) > ms)
+    }
+}
+
+/// What the first of random shows is like when another joins at any time: both go on alike.
+fn joins_anywhere(seed: u64, effects: bool) -> Result<usize, String> {
+    let mut dice = cue_storm::Dice::new(seed);
+    let (mut pair, mut shows) = (anything::pair(seed, &mut dice, Way::Constant(30), effects), Vec::new());
+    pair.deaf = true;
+    for _ in 0..5 + dice.roll(25) {
+        anything::act(&mut pair, &mut dice, &mut shows);
+        pair.run(10 * dice.roll(60) as u64);
+    }
+    // (It has the show as it is by then.)
+    pair.beside.runner.set_show(pair.lead.runner.show().clone());
+    let compared = pair.join();
+    pair.read();
+    pair.reports = Some(250);
+    let mut unlike = Unlike::default();
+    for _ in 0..200 {
+        pair.run(10);
+        if unlike.lasts(&mut pair, anything::REPAIRED) {
+            let (lead, beside) = (view(&pair.lead), view(&pair.beside));
+            let unlike = pair.unlike();
+            return Err(format!(
+                "{seed} at {}: {unlike:#?}\n{compared:?}\n{lead:?}\n{beside:?}",
+                pair.lead.ms
+            ));
+        }
+    }
+    let repairs = pair.repaired();
+    Ok(repairs.len())
+}
+
+fn all_join(seeds: std::ops::Range<u64>, effects: bool) {
+    let count = seeds.end - seeds.start;
+    let (mut repaired, mut wrong) = (0, Vec::new());
+    for seed in seeds {
+        match joins_anywhere(seed, effects) {
+            Ok(repairs) => repaired += u64::from(repairs > 0),
+            Err(why) => wrong.push(why),
+        }
+    }
+    println!("{repaired} repaired once joined, {} wrong, of {count}", wrong.len());
+    assert!(wrong.is_empty(), "{} of {count}:\n{}", wrong.len(), wrong.join("\n\n"));
+    // (What was just moved there, or done while a file was still being read.)
+    assert!(repaired * 20 <= count, "{repaired} of {count}");
+}
+
+#[test]
+fn one_joins_random_shows_anywhere() {
+    all_join(0..60, false);
+    all_join(0..20, true);
+}
+
+#[test]
+#[ignore = "takes minutes"]
+fn one_joins_many_random_shows_anywhere() {
+    all_join(1000..3000, false);
+}
+
+#[test]
+#[ignore = "takes minutes"]
+fn one_joins_many_random_shows_with_effects_anywhere() {
+    all_join(1000..1500, true);
+}
+
+/// Puts absurd numbers into some of the floats of a packed snapshot, and other bytes in some places.
+fn broken(packed: &[u8], dice: &mut cue_storm::Dice) -> Vec<u8> {
+    let absurd = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300, 1e9, -1e-300, 0.0, -1.0, 40.0];
+    let mut packed = packed.to_vec();
+    let sparse = 1 + dice.roll(20);
+    for i in 0..packed.len().saturating_sub(9) {
+        // The marks of a double, a single, and larger whole numbers.
+        match packed[i] {
+            0xcb if dice.one_in(sparse) => {
+                packed[i + 1..i + 9].copy_from_slice(&dice.pick(&absurd).to_be_bytes());
+            }
+            0xca if dice.one_in(sparse) => {
+                packed[i + 1..i + 5].copy_from_slice(&(dice.pick(&absurd) as f32).to_be_bytes());
+            }
+            0xcf if dice.one_in(sparse) => packed[i + 1..i + 9].fill(dice.pick(&[0xff, 0x7f, 0])),
+            0xce if dice.one_in(sparse) => packed[i + 1..i + 5].fill(dice.pick(&[0xff, 0x7f, 0])),
+            // (Counts, and lists that begin at another number.)
+            0..=9 if dice.one_in(40 * sparse) => packed[i] = dice.roll(128) as u8,
+            _ => {}
+        }
+    }
+    packed
+}
+
+/// Takes on and compares broken states, also of another show: nothing panics or hangs, and nothing is louder than the show
+/// may set it.
+fn survives(seed: u64) -> bool {
+    let mut dice = cue_storm::Dice::new(seed);
+    let effects = dice.one_in(3);
+    let (mut pair, mut shows) = (anything::pair(seed, &mut dice, Way::Constant(0), effects), Vec::new());
+    for _ in 0..dice.roll(20) {
+        anything::act(&mut pair, &mut dice, &mut shows);
+        pair.run(10 * dice.roll(40) as u64);
+    }
+    let packed = rmp_serde::to_vec_named(&pair.lead.runner.snapshot(pair.lead.now())).unwrap();
+    let mut rig = if dice.one_in(4) {
+        anything::pair(seed + 1, &mut dice, Way::Constant(0), effects).beside
+    } else {
+        pair.beside
+    };
+    let mut read = false;
+    let limits = rig.runner.show().level_limits;
+    let most = jq_engine::db_to_gain(limits.max_db as f32);
+    for round in 0..4 {
+        let Ok(snapshot) = rmp_serde::from_slice::<RunnerSnapshot>(&broken(&packed, &mut dice)) else {
+            continue;
+        };
+        read = true;
+        let age = dice.pick(&[Duration::ZERO, Duration::from_millis(30), Duration::MAX]);
+        let now = rig.now();
+        let _ = if round % 2 == 0 {
+            rig.runner.take_over_state(&snapshot, age, now)
+        } else {
+            rig.runner.compare(&snapshot, age, now)
+        };
+        for _ in 0..30 {
+            let peak = rig.render(10).into_iter().fold(0.0_f32, |peak, sample| {
+                assert!(sample.is_finite(), "{seed}");
+                peak.max(sample.abs())
+            });
+            let state = rig.runner.state(rig.now());
+            for cue in &state.active {
+                assert!(cue.level_db <= limits.max_db as f32 + 0.1, "{seed}: {} dB", cue.level_db);
+            }
+            if !effects {
+                // (Sends and faders have limits of their own above that.)
+                let sounding = (state.active.len() + 4) as f32;
+                assert!(peak <= sounding * 0.5 * most * jq_engine::db_to_gain(30.0), "{seed}: {peak}");
+            }
+        }
+        rig.act(Action::Go);
+    }
+    read
+}
+
+#[test]
+fn broken_states_do_no_harm() {
+    let read = (0..200).filter(|seed| survives(*seed)).count();
+    assert!(read > 100, "{read}");
+}
+
+/// Prints its size and what it takes, which is done some times a second on the thread of the show.
+#[test]
+fn a_state_of_many_cues_is_small() {
+    let cues = (0..50).map(|i| with_sound(sound(&i.to_string(), "len9000.wav"), |sound| sound.fade_in = 2.0));
+    let mut pair = Pair::new(cues.collect());
+    for _ in 0..50 {
+        pair.act(Action::Go);
+    }
+    pair.run(500);
+    assert_eq!(pair.lead.active().len(), 50);
+    let now = pair.lead.now();
+    let timed = |what: &str, mut run: Box<dyn FnMut() + '_>| {
+        let start = Instant::now();
+        (0..100).for_each(|_| run());
+        println!("{what}: {:?}", start.elapsed() / 100);
+    };
+    let snapshot = pair.lead.runner.snapshot(now);
+    let packed = rmp_serde::to_vec_named(&snapshot).unwrap();
+    println!("{} bytes", packed.len());
+    timed("made", Box::new(|| drop(pair.lead.runner.snapshot(now))));
+    timed("packed", Box::new(|| drop(rmp_serde::to_vec_named(&snapshot).unwrap())));
+    let beside = pair.beside.now();
+    timed("compared", Box::new(|| drop(pair.beside.runner.compare(&snapshot, beside - now, beside))));
+    assert!(packed.len() < 64 * 1024, "{}", packed.len());
+}

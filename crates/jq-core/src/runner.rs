@@ -41,11 +41,14 @@ mod messages;
 mod mirror;
 mod playlist;
 mod preview;
+mod repair;
+mod snapshot;
 mod standby;
 mod start;
 mod state;
 mod taps;
 mod targets;
+mod ways;
 
 pub use action::{Action, Control, EffectTo, press_of};
 use active::{
@@ -58,6 +61,7 @@ pub use messages::{HeldMessage, OutgoingMessage};
 use playlist::item_offset_pan;
 use preview::Preview;
 pub use preview::{NoPreview, PreviewSound};
+use repair::Repairs;
 pub use state::{
     ActiveState, BusState, EffectState, EffectValueState, FadeOut, FadingState, FollowState, GapState,
     ItemState, LiveState, LoopGapState, PassState, PreviewState, RepeatState, State, StopwatchState,
@@ -67,6 +71,7 @@ use state::{carried_on, reported_at};
 pub use taps::EffectTap;
 use taps::Taps;
 use targets::JUMP_CROSSFADE;
+use ways::{AllWays, Noted};
 
 /// Longest time a show value is taken as (about 115 days): anything longer
 /// is a typo, and must neither panic nor overflow `Instant`.
@@ -166,6 +171,8 @@ pub struct Runner {
     /// What rings on: voices whose sound has come to its end while the tail of their effects is still heard, the latest
     /// last (see [`effects`]).
     tails: Vec<Active>,
+    /// Where what moves of all of them is.
+    ways: AllWays,
     /// The engine had no room for the effects of a voice (see [`Runner::sync_effects`]).
     effects_behind: bool,
     /// The number of the last move of effects a cue made, also in a fast-forward (see
@@ -213,6 +220,8 @@ pub struct Runner {
     messages: HeldMessages,
     /// For telling another runner what is done here, or doing what another one tells.
     mirror: Mirror,
+    /// For coming to what the other one is, where the two have come apart.
+    repairs: Repairs,
     /// GOs taken on the playhead cue (Repeat); any playhead move resets it.
     repeat_done: u32,
     /// The cue each recent GO started first, and whether it was a direct
@@ -289,6 +298,7 @@ impl Runner {
             played: Vec::new(),
             active: Vec::new(),
             tails: Vec::new(),
+            ways: AllWays::default(),
             effects_behind: false,
             last_effect_move: 0,
             reduced: Vec::new(),
@@ -315,6 +325,7 @@ impl Runner {
             held: Vec::new(),
             messages: HeldMessages::default(),
             mirror: Mirror::default(),
+            repairs: Repairs::default(),
             repeat_done: 0,
             roots: Vec::new(),
             goto_depth: 0,
@@ -1220,9 +1231,12 @@ impl Runner {
                 // (What it gives back is freed here.)
                 Event::InputClosed { slot, .. } => self.inputs.closed(InputEngine::Main, slot),
                 Event::NoStretcher(v) => {
-                    if let Some(cue) =
-                        self.active.iter().find(|a| a.voice == v).and_then(|a| self.show.cue(a.cue))
-                    {
+                    let of = self.active.iter_mut().find(|a| a.voice == v);
+                    let of = of.map(|a| {
+                        a.unstretched = true;
+                        a.cue
+                    });
+                    if let Some(cue) = of.and_then(|cue| self.show.cue(cue)) {
                         self.notices.push(Notice::TooManyStretchers { cue: CueName::of(cue) });
                     }
                 }
@@ -1375,8 +1389,12 @@ impl Runner {
             self.pending_moves.retain(|(v, _)| active.iter().any(|a| a.voice == *v));
         }
         if self.forward.is_none() {
+            self.ways.tidy(&self.active, &self.tails);
             self.sync_taps();
             self.tell_orders(now);
+            if self.repairs_wait() {
+                self.tend_repairs(now);
+            }
         }
     }
 
@@ -1413,7 +1431,8 @@ impl Runner {
     /// follow timer (which may outlast the cue before it).
     fn is_running_inside(&self, id: CueId) -> bool {
         let inside = self.show.cue(id).map(Cue::descendants).unwrap_or_default();
-        inside.iter().any(|d| self.is_running(*d)) || self.timers.iter().any(|t| inside.contains(&t.cue))
+        inside.iter().any(|d| self.is_running(*d) || self.repairs.awaits(*d))
+            || self.timers.iter().any(|t| inside.contains(&t.cue))
     }
 
     /// Everything of the cue (a group: of its cues) is fading out to a stop
@@ -1505,9 +1524,10 @@ impl Runner {
     }
 
     fn send(&mut self, f: impl FnOnce(&mut dyn Voices) -> Result<(), jq_engine::EngineError>) {
+        let mut engine = Noted { engine: &mut self.engine, ways: &mut self.ways, now: self.now };
         let voices: &mut dyn Voices = match self.forward.as_deref_mut() {
             Some(virtual_engine) => virtual_engine,
-            None => &mut self.engine,
+            None => &mut engine,
         };
         if let Err(e) = f(voices) {
             self.notices.push(Notice::EngineFailed { error: e.detail() });

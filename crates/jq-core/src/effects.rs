@@ -98,7 +98,7 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    fn allows(self, reverbs: usize) -> bool {
+    pub(crate) fn allows(self, reverbs: usize) -> bool {
         // (A little more, for what rounding does to the sum.)
         self.cost.is_nan() || reverbs as f64 * self.cost <= REVERB_SHARE + 1e-9
     }
@@ -113,7 +113,9 @@ impl Budget {
         dry: &[EffectId],
         others: usize,
     ) -> Vec<EffectId> {
-        let has = |id: EffectId| told.iter().any(|effect| effect.id == id && is_reverb(effect));
+        let has = |id: EffectId| {
+            !dry.contains(&id) && told.iter().any(|effect| effect.id == id && is_reverb(effect))
+        };
         let mut count = others + wanted.iter().filter(|effect| is_reverb(effect) && has(effect.id)).count();
         let mut refused = Vec::new();
         for effect in wanted.iter_mut().filter(|effect| is_reverb(effect) && !has(effect.id)) {

@@ -9,8 +9,7 @@
 //!
 //! Left out, as too short to matter for a rehearsal: the blends of a stop, a pause and a loop's crossfade, and the
 //! latency of a stretcher. Ducking is left to the handover: a cue ducks only those of other GOs, so nothing in a
-//! fast-forward, which is one GO, ducks anything else in it. A voice handed over in the silence between two passes
-//! starts the next pass at once.
+//! fast-forward, which is one GO, ducks anything else in it.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -270,6 +269,21 @@ impl VirtualEngine {
         self.voices.into_iter().map(VirtualVoice::hand_over).collect()
     }
 
+    /// Puts a voice just started where `placed` says, and lets it play on for `frames` output frames, but not up to
+    /// anything it would report: that is for the engine it is handed to.
+    pub(crate) fn place(&mut self, id: VoiceId, placed: Placed, frames: u64) {
+        self.events.clear();
+        if let Some(voice) = self.voices.iter_mut().find(|voice| voice.id == id) {
+            voice.place(placed);
+            let (played, event) = voice.clone().run(frames);
+            let on = if event { played.saturating_sub(1) } else { frames };
+            if on > 0 {
+                voice.run(on);
+            }
+            voice.events.clear();
+        }
+    }
+
     fn voice(&mut self, id: VoiceId) -> Option<&mut VirtualVoice> {
         self.voices.iter_mut().find(|v| v.id == id)
     }
@@ -477,6 +491,34 @@ pub(crate) struct MovedSend {
     pub held: bool,
 }
 
+/// Where a voice is that plays elsewhere, for [`VirtualEngine::place`].
+pub(crate) struct Placed {
+    /// The frame, or in the silence after a pass (`gap`: file frames left of it) the start of its loop.
+    pub start: usize,
+    pub gap: usize,
+    /// Which pass of the loop there it is on, and how often it still goes back (`None`: until it is released).
+    pub pass: u32,
+    pub repeats: Option<u32>,
+    /// Loops it was told to leave, those passed among them: the first of the rest `first`.
+    pub exits: usize,
+    pub first: LoopExit,
+    pub stop_on_exit: bool,
+    /// The file's fade-in: output frames, and where in the file it begins.
+    pub fade_in: (u32, usize),
+    pub gain: Ramp,
+    pub gain_held: bool,
+    pub stop: bool,
+    pub pan: Ramp,
+    pub pan_curve: Curve,
+    pub pan_held: bool,
+    pub rate: Ramp,
+    pub pitch: Ramp,
+    pub speed_curve: Curve,
+    pub speed_held: bool,
+    pub sends: Vec<MovedSend>,
+    pub paused: bool,
+}
+
 /// A voice of the virtual engine: where its read head is, and what moves it.
 struct VirtualVoice {
     id: VoiceId,
@@ -560,6 +602,36 @@ impl VirtualVoice {
             voice.finish();
         }
         voice
+    }
+
+    fn place(&mut self, placed: Placed) {
+        let mut params = self.params.clone();
+        params.start = placed.start.min(params.end_frame().saturating_sub(1));
+        (params.gap, params.pass, params.paused) = (placed.gap, placed.pass.max(1), placed.paused);
+        (params.fade_in_frames, params.fade_in_at) = placed.fade_in;
+        let current = params.loops.iter().position(|region| region.end > params.start);
+        if let Some(i) = current.filter(|i| params.loops[*i].start <= params.start) {
+            let mut regions = params.loops.to_vec();
+            // How far the fade-in is ahead by the passes before.
+            let len = regions[i].end.min(params.end_frame()) - regions[i].start;
+            let step = len.saturating_sub(regions[i].overlap(params.loop_crossfade_frames)) as i64;
+            params.fade_in_ahead = i64::from(params.pass - 1).saturating_mul(step);
+            regions[i].repeats = placed.repeats;
+            params.loops = regions.into();
+        }
+        let mut voice = Self::new(self.id, params, std::mem::take(&mut self.file));
+        let (loops, marks) = (voice.params.loops.clone(), voice.params.marks.clone());
+        for i in voice.head.loops.current..placed.exits.min(loops.len()) {
+            let exit = if i == voice.head.loops.current { placed.first } else { LoopExit::AtLoopEnd };
+            voice.head.exit_loop(&loops, &marks, exit, false, placed.stop_on_exit);
+        }
+        (voice.gain, voice.envelope_held, voice.stop_after_ramp) =
+            (placed.gain, placed.gain_held, placed.stop);
+        (voice.pan, voice.pan_curve, voice.pan_held) = (placed.pan, placed.pan_curve, placed.pan_held);
+        (voice.rate, voice.pitch) = (placed.rate, placed.pitch);
+        (voice.speed_curve, voice.speed_held) = (placed.speed_curve, placed.speed_held);
+        voice.sends = placed.sends;
+        *self = voice;
     }
 
     fn ramp(&mut self, gain: f32, frames: u32, curve: Curve, stop: bool) {
@@ -848,14 +920,6 @@ impl VirtualVoice {
     /// What the real engine needs to go on where this voice is.
     fn hand_over(mut self) -> Handover {
         let loops = self.params.loops.clone();
-        // In the silence between two passes: the next pass begins.
-        if self.head.gap.is_some()
-            && let Some(l) = self.head.loops.current_loop(&loops)
-        {
-            self.head.gap = None;
-            self.head.go_to(l.start as f64);
-            self.head.loops.count_pass();
-        }
         let h = self.head;
         let mut regions: Vec<LoopRegion> = loops.to_vec();
         let repeats = if !h.loops.holds() && h.loops.current >= h.loops.exit_released {
@@ -876,6 +940,13 @@ impl VirtualVoice {
         };
         let mut params = self.params.clone();
         params.start = (h.pos.round() as usize).min(h.loops.end);
+        params.gap = h.gap.map_or(0, |left| left.round() as usize);
+        if params.gap > 0
+            && let Some(l) = h.loops.current_loop(&loops)
+        {
+            // In the silence after a pass: the loop is told by a place in it.
+            params.start = l.start;
+        }
         params.loops = regions.into();
         params.pass = h.loops.pass;
         params.gain = self.gain.value();
@@ -959,7 +1030,14 @@ struct Head {
 
 impl Head {
     fn new(p: &VoiceParams) -> Self {
-        Self { pos: p.start as f64, loops: LoopState::new(p), gap: None, ahead: p.fade_in_ahead as f64 }
+        let loops = LoopState::new(p);
+        let silent = loops.starts_in_gap(p);
+        Self {
+            pos: silent.unwrap_or(p.start) as f64,
+            loops,
+            gap: silent.map(|_| p.gap as f64),
+            ahead: p.fade_in_ahead as f64,
+        }
     }
 
     fn exit_loop(&mut self, loops: &[LoopRegion], marks: &[usize], exit: LoopExit, all: bool, stop: bool) {
@@ -1183,6 +1261,21 @@ mod tests {
         assert_eq!(over[0].params.start, 150);
         assert_eq!(over[0].params.pass, 4);
         assert_eq!(over[0].params.loops[0].repeats, Some(0));
+    }
+
+    /// Handed over in the silence between two passes, it is silent for the rest of that.
+    #[test]
+    fn a_voice_in_a_gap_is_handed_over_in_it() {
+        let mut p = params(1000);
+        p.loops = Arc::from([LoopRegion { start: 100, end: 200, repeats: Some(3), delay: 50 }]);
+        let (mut e, _) = engine_with(p);
+        // 200, the silence up to 250, pass 2 up to 350, 20 of its silence.
+        e.advance_until(370);
+        let over = e.hand_over().remove(0).params;
+        assert_eq!((over.start, over.gap, over.pass, over.loops[0].repeats), (100, 30, 2, Some(2)));
+        let (mut e, _) = engine_with(over);
+        // 30, two passes with the silence between, and the 800 after the loop.
+        assert_eq!(timeline(&mut e, 5000), [(1080, "end".to_owned())]);
     }
 
     /// A fade-in goes on through the passes of a loop: handed over behind it or in it, it is as far as it was heard.

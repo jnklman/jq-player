@@ -62,7 +62,18 @@ pub(crate) struct Fader {
     pub(crate) last: Move,
 }
 
+/// What was done to a fader ([`Fader::over`]).
+pub(crate) struct LevelOver {
+    pub(crate) level_db: Option<f64>,
+    pub(crate) muted: bool,
+}
+
 impl Fader {
+    pub(crate) fn over(&self) -> LevelOver {
+        let Self { level, muted, last: _ } = *self;
+        LevelOver { level_db: level, muted }
+    }
+
     /// Where the fader stands or is going, dB; `saved` is the show's level.
     pub(crate) fn level(&self, saved: f64, limits: LevelLimits) -> f64 {
         limits.level(self.level.unwrap_or(saved), 0.0).unwrap_or(SILENCE_DB)
