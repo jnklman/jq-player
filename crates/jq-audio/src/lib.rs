@@ -26,6 +26,7 @@ pub use devices::{
 };
 pub use error::AudioError;
 pub use lists::ListWatch;
+pub use output::patience::{Waiting, Waits, this_thread_waits};
 pub use output::{AudioOutput, DeviceProbe, OutputInfo, OutputSpec};
 
 /// The contents of `mutex`, also after a thread has panicked with it.

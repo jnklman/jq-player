@@ -145,6 +145,8 @@ struct Shared {
     reopened: Mutex<Option<OutputInfo>>,
     /// Frames of the last callback; 0 before the first.
     callback_frames: AtomicU32,
+    /// Counts the device's callbacks, from 0 again after the last number.
+    callbacks: AtomicU32,
     /// How long after its callback the last frame of it is heard, in microseconds, by what the device says; 0 = not known.
     latency: AtomicU32,
     /// Peak of the keep-alive noise, linear, as `f32` bits; 0 = off (see
@@ -261,6 +263,12 @@ impl AudioOutput {
     /// callback (and for the null output).
     pub fn callback_frames(&self) -> Option<u32> {
         Some(self.shared.callback_frames.load(Ordering::Relaxed)).filter(|&f| f > 0)
+    }
+
+    /// Counts up with every callback of the device: it stands still while that does, or none is open. Of the silent
+    /// output always 0.
+    pub fn callbacks(&self) -> u32 {
+        self.shared.callbacks.load(Ordering::Relaxed)
     }
 
     /// How long after a callback its last frame is heard; `None` if the device does not say, or there is none.

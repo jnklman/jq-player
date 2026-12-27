@@ -91,6 +91,7 @@ where
             beat.beats.fetch_add(1, Ordering::Relaxed);
             let count = (data.len() / channels) as u32;
             frames.callback_frames.store(count, Ordering::Relaxed);
+            frames.callbacks.fetch_add(1, Ordering::Relaxed);
             let told = info.timestamp();
             let delay = told.playback.checked_duration_since(told.callback);
             frames.latency.store(latency_micros(delay, count, rate), Ordering::Relaxed);

@@ -2,8 +2,10 @@
 //! still cannot even stop it. So a driver is only ever waited for a while; the thread that is stuck in it is left alone,
 //! and until it is back nothing else is asked of that driver, which would only get stuck as well.
 
-use std::sync::Mutex;
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -17,6 +19,49 @@ pub(super) const LIMIT: Duration = Duration::from_secs(10);
 
 /// The threads that were left in a driver.
 static LEFT: Mutex<Vec<(OutputSpec, JoinHandle<()>)>> = Mutex::new(Vec::new());
+
+thread_local! {
+    /// Where this thread tells that it waits.
+    static TELLS: RefCell<Option<Waits>> = const { RefCell::new(None) };
+}
+
+/// Whether a thread that others watch waits for something that may take its time, so that it does not hang. Clones are of
+/// the same thread.
+#[derive(Clone, Debug, Default)]
+pub struct Waits(Arc<AtomicU32>);
+
+/// As long as it is there the thread counts as waiting.
+pub struct Waiting(Waits);
+
+impl Waits {
+    /// The thread that calls this is the one: whenever it waits for a driver from now on, that is told here.
+    pub fn follow_this_thread(&self) {
+        TELLS.with(|tells| tells.replace(Some(self.clone())));
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.0.load(Ordering::Relaxed) > 0
+    }
+
+    /// The thread begins to wait for something else.
+    #[must_use]
+    pub fn begin(&self) -> Waiting {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Waiting(self.clone())
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Tells for as long as the result is there that this thread waits, if somebody wants to know ([`Waits::follow_this_thread`]).
+pub fn this_thread_waits() -> Option<Waiting> {
+    // (An output may be closed as the thread ends.)
+    TELLS.try_with(|tells| tells.borrow().as_ref().map(Waits::begin)).ok().flatten()
+}
 
 /// Whether both go through the same driver. Of ASIO there can be only one at a time, whichever it is.
 fn shares_driver(one: &OutputSpec, other: &OutputSpec) -> bool {
@@ -47,6 +92,7 @@ pub(super) fn ask<T: Send + 'static>(
     ask: impl FnOnce(&OutputSpec) -> Result<T, AudioError> + Send + 'static,
 ) -> Result<T, AudioError> {
     is_free(spec)?;
+    let _waiting = this_thread_waits();
     let (tell, told) = channel();
     let asked = spec.clone();
     let thread = std::thread::Builder::new()
@@ -96,6 +142,7 @@ impl Supervisor {
             })
             .map_err(|_| AudioError::Stopped)?;
         let mut this = Self { spec: spec.clone(), limit, stop: Some(stop), ended, handle: Some(handle) };
+        let _waiting = this_thread_waits();
         match opened.recv_timeout(limit) {
             Ok(opened) => Ok((this, opened?)),
             Err(RecvTimeoutError::Disconnected) => Err(AudioError::Stopped),
@@ -112,6 +159,7 @@ impl Drop for Supervisor {
     fn drop(&mut self) {
         self.stop.take();
         let Some(thread) = self.handle.take() else { return };
+        let _waiting = this_thread_waits();
         if self.ended.recv_timeout(self.limit) == Err(RecvTimeoutError::Timeout) {
             lock(&LEFT).push((self.spec.clone(), thread));
         } else {
@@ -208,6 +256,32 @@ mod tests {
         assert!(hangs(ask(&hung, SHORT, move |_| Ok(goes_on.recv().is_ok()))));
         drop(go_on);
         until_free(&hung);
+    }
+
+    #[test]
+    fn a_thread_that_waits_for_a_driver_says_so() {
+        let slow = spec("takes its time");
+        let waits = Waits::default();
+        waits.follow_this_thread();
+        let is_waiting = waits.clone();
+        // It is told while the driver opens, and while it closes.
+        let (output, _) = start(&slow, LONG, move |ready, stop| {
+            while !is_waiting.is_waiting() {
+                std::thread::yield_now();
+            }
+            well(ready, stop);
+            while !is_waiting.is_waiting() {
+                std::thread::yield_now();
+            }
+        })
+        .unwrap();
+        assert!(!waits.is_waiting());
+        let other = waits.begin();
+        drop(output);
+        assert!(waits.is_waiting(), "for something else");
+        drop(other);
+        assert!(!waits.is_waiting());
+        ask(&slow, LONG, move |_| Ok(assert!(waits.is_waiting()))).unwrap();
     }
 
     #[test]
