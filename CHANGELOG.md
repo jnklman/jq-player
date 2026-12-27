@@ -383,6 +383,7 @@ different in the app, not how the code changed). The Release workflow turns
 - A slider in the inspector that is still held when another cue is selected (by GO, for example) keeps its new value.
   Before, the cue went on playing with it while the show and the inspector had the old one. Switching to show mode
   meanwhile takes the value back, in what plays too.
+- The note in the audio device menu that show mode is locked wraps instead of running out of the menu.
 
 ## 0.10.0 – 2026-12-22
 

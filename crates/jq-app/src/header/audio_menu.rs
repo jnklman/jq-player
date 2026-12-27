@@ -211,7 +211,7 @@ impl Render for AudioMenu {
                 .text(text::XS)
                 .text_color(muted)
                 .child(div().flex().flex_none().child(icon(Icon::LockSimple, px(16.0))))
-                .child(t!("header.audio_show_locked"))
+                .child(div().flex_1().min_w_0().child(t!("header.audio_show_locked")))
         });
 
         let mut device = div()
