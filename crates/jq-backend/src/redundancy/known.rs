@@ -24,6 +24,8 @@ pub struct KnownShow {
     /// This computer's own file of the show, and which version is in it.
     pub original: Option<PathBuf>,
     pub original_version: u64,
+    /// The media folder of that file, which is this computer's own as well.
+    pub original_media: Option<PathBuf>,
     /// This computer's own copy of it, by the name of its file in the show's folder among the copies.
     pub copy: Option<String>,
 }

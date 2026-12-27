@@ -898,6 +898,10 @@ impl Redundancy {
         }
         known.history.add(sent.version.clone());
         known.copy = path.file_name().map(|name| name.to_string_lossy().into_owned());
+        if known.folder.is_none() {
+            // It was this computer's own show, which is not open any more: its files are where they were.
+            known.folder = known.original_media.clone().filter(|folder| folder.is_dir());
+        }
         let has_folder = known.folder.is_some();
         self.file.known.last = Some(sent.id.clone());
         self.file.save();

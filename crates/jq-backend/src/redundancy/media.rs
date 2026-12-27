@@ -17,6 +17,7 @@ use jq_link::{Fetch, FileError, FileId, UNLIMITED};
 use jq_show::{Apart, MediaPlace, Show, ShowFile};
 use serde::{Deserialize, Serialize};
 
+use super::known::KnownShow;
 use super::message::{Message, SentShow};
 use super::state::{FolderQuestion, MediaCopy, NotReady, Phase};
 use super::{Redundancy, Stage, is_quiet, waker};
@@ -108,7 +109,7 @@ struct Held {
     first: u64,
 }
 
-/// The folder in use, as [`super::known::KnownShow`] will have it.
+/// The folder in use, as [`KnownShow`] will have it.
 struct Chosen {
     media: PathBuf,
     original: Option<PathBuf>,
@@ -687,15 +688,19 @@ impl Redundancy {
         let path = session.file_path();
         let known = self.file.show(&id);
         let version = known.history.present().map_or(0, |present| present.edits);
-        let before = (known.original.clone(), known.original_version);
+        let own = |known: &KnownShow| {
+            (known.original.clone(), known.original_version, known.original_media.clone())
+        };
+        let before = own(known);
         if known.original.as_deref() != Some(path) {
             known.original = Some(path.to_owned());
         }
+        known.original_media = Some(session.media_dir());
         // Which one the file has.
         if !session.is_unsaved() {
             known.original_version = version;
         }
-        if before != (known.original.clone(), known.original_version) {
+        if before != own(known) {
             self.file.save();
         }
     }

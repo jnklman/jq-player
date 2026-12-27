@@ -370,6 +370,28 @@ fn the_folder_known_is_used_again_and_asked_for_if_it_is_gone() {
     pair.end();
 }
 
+/// The one that had the show was started anew and has nothing open: it still knows where the files of its own show are.
+#[test]
+fn a_restarted_primary_is_not_asked_for_the_folder_of_its_own_show() {
+    let pair = with_media("restarted", &[("a.wav", wav(0.1, 0))]);
+    let own = there(&pair);
+    let Pair { primary, backup, lan, dir } = pair;
+    backup.copy_all();
+    backup.until_ready();
+    let folder = primary.crash();
+    backup.until_phase(Phase::OnItsOwn);
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    backup.edits();
+    backup.add_wait();
+    let primary = start(&lan, "primary", &folder);
+    primary.until_phase(Phase::StoodDown);
+    primary.call(Call::Join).unwrap();
+    primary.until("the show", |told| told.view.as_ref().is_some_and(|view| view.show.cues.len() == 2));
+    primary.until_ready();
+    assert_eq!(primary.state().media.as_ref().unwrap().folder, Some(own));
+    Pair { primary, backup, lan, dir }.end();
+}
+
 /// The one that had the show goes on in its own file, and its file before is kept.
 #[test]
 fn a_show_that_was_this_computers_own_is_so_again_once_it_leads() {
