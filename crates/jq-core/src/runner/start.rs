@@ -26,6 +26,7 @@ use super::{ROOTS_KEPT, Runner, curve_from, frames_of, normalize_of, secs};
 use crate::busses::LiveSend;
 use crate::ducks::{Ducked, Reach};
 use crate::inputs::{self, InputEngine};
+use crate::mirror::{Choice, GoWay, Started};
 use crate::notice::{CueName, Notice};
 use crate::{effects, midi, osc, parts};
 
@@ -88,7 +89,8 @@ impl Runner {
 
     /// A new GO number, starting with cue `id` (`direct`: see [`Runner::roots`]).
     pub(super) fn new_go(&mut self, id: CueId, direct: bool) -> u64 {
-        self.last_go_id += 1;
+        // (The same as where the command comes from.)
+        self.last_go_id = self.mirror.go().unwrap_or(self.last_go_id + 1);
         if self.roots.len() == ROOTS_KEPT {
             self.roots.remove(0);
         }
@@ -106,8 +108,8 @@ impl Runner {
         let Some(mode) = self.show.cue(id).map(|c| c.second_trigger) else { return };
         match mode {
             SecondTrigger::Ignore => {}
-            SecondTrigger::Pause => self.handle(Action::TogglePauseCue(id), now),
-            SecondTrigger::Stop => self.handle(Action::StopCue(id), now),
+            SecondTrigger::Pause => self.act(Action::TogglePauseCue(id), now),
+            SecondTrigger::Stop => self.act(Action::StopCue(id), now),
             SecondTrigger::FadeOut => self.fade_cue(id, None, now),
             SecondTrigger::Restart => {
                 self.remove_now(&self.with_descendants(id));
@@ -179,10 +181,18 @@ impl Runner {
         if self.go_locked_out(now) {
             return;
         }
+        match self.playhead {
+            Some(i) => self.take_go(i, now),
+            None => (self.last_go, self.panic_until) = (Some(now), None),
+        }
+    }
+
+    /// A GO on cue `i` of the list, where the playhead is.
+    pub(super) fn take_go(&mut self, i: usize, now: Instant) {
         self.last_go = Some(now);
         // A panic after this GO fades again, also what it starts.
         self.panic_until = None;
-        let Some(i) = self.playhead else { return };
+        let told = self.mirror.went();
         let cue = &self.show.cues[i];
         let (id, passes, restarts) = (cue.id, cue.repeat, cue.second_trigger == SecondTrigger::Restart);
         // A GO that plays a load on is the GO an oops takes back.
@@ -192,18 +202,25 @@ impl Runner {
             // cue the others (fade, stop, pause, ignore) are its second
             // trigger, and the playhead stays. A cue fading out to a stop
             // starts anew.
-            if self.resume_paused(id, now) {
+            let resumes = told.is_none_or(|way| way == GoWay::Resumed);
+            if resumes && self.resume_paused(id, now, told.is_some()) {
+                self.note_go(GoWay::Resumed);
                 if load.is_some() && self.loaded.is_none() {
                     self.last_list_go = load;
                 }
                 return;
             }
-            if !restarts && self.is_running_tree(id) && !self.is_fading_out(id) {
+            let second = || !restarts && self.is_running_tree(id) && !self.is_fading_out(id);
+            if told.map_or_else(second, |way| way == GoWay::Second) {
+                self.note_go(GoWay::Second);
                 self.second_trigger(id, now, 0);
                 return;
             }
             self.repeat_done += 1;
-            if passes == Repeat::Forever || matches!(passes, Repeat::Times(n) if self.repeat_done < n) {
+            let stays =
+                passes == Repeat::Forever || matches!(passes, Repeat::Times(n) if self.repeat_done < n);
+            if told.map_or(stays, |way| way == GoWay::Pass) {
+                self.note_go(GoWay::Pass);
                 let go = self.new_go(id, false);
                 self.last_list_go = Some((go, id));
                 self.trigger(id, now, true, go);
@@ -211,6 +228,7 @@ impl Runner {
                 return;
             }
         }
+        self.note_go(GoWay::On);
         let go = self.new_go(id, false);
         self.last_list_go = Some((go, id));
         self.go_on(i, now, go, true);
@@ -294,14 +312,36 @@ impl Runner {
         go: u64,
         from: Option<StartFrom>,
     ) -> Option<CueId> {
+        let told = self.mirror.started(id);
+        let mut again = told == Some(Started::Again);
         // A GO on a cue fading out to a stop breaks the fade off and starts
         // the cue again from the top, whatever its second trigger; so does its
         // chain on a cue that an oops fades out, or that a cue has just stopped.
-        if (direct || self.oops_faded.contains(&id)) && self.is_fading_out(id) || self.is_just_stopped(id) {
+        again |= told.is_none()
+            && ((direct || self.oops_faded.contains(&id)) && self.is_fading_out(id)
+                || self.is_just_stopped(id));
+        if again {
             self.remove_now(&self.with_descendants(id));
         }
-        if direct && self.loaded.is_some_and(|(_, cue)| cue == id) && self.resume_paused(id, now) {
-            return None;
+        if direct && matches!(told, Some(Started::Anew | Started::Again)) {
+            // (Nothing was left of what a load held.)
+            self.loaded = self.loaded.filter(|(_, cue)| *cue != id);
+        }
+        match told {
+            // It has ended there.
+            Some(Started::Anew) if self.is_running_tree(id) => self.end_as_there(id, now),
+            Some(Started::Resumed) => {
+                self.resume_paused(id, now, true);
+                return None;
+            }
+            None if direct
+                && self.loaded.is_some_and(|(_, cue)| cue == id)
+                && self.resume_paused(id, now, false) =>
+            {
+                self.mirror.note(|| Choice::Started(id, Started::Resumed));
+                return None;
+            }
+            _ => {}
         }
         let cue = self.show.cue(id)?;
         // A scene marker is only a heading: starting it does nothing.
@@ -309,13 +349,22 @@ impl Runner {
             return None;
         }
         // A cue runs at most once at a time; the running cue list can show it only once.
-        if self.is_running_tree(id) {
-            if direct {
-                if !self.resume_paused(id, now) {
+        let runs = match told {
+            Some(told) => matches!(told, Started::Second | Started::Refused),
+            None => self.is_running_tree(id),
+        };
+        if runs {
+            if told.map_or(direct, |told| told == Started::Second) {
+                if told.is_none() && self.resume_paused(id, now, false) {
+                    self.mirror.note(|| Choice::Started(id, Started::Resumed));
+                } else {
+                    self.mirror.note(|| Choice::Started(id, Started::Second));
                     self.second_trigger(id, now, go);
                 }
                 return None;
             }
+            self.mirror.note(|| Choice::Started(id, Started::Refused));
+            let cue = self.show.cue(id)?;
             self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
             // Like a broken cue, a blocked one must not break the chain; at
             // later points the running instance carries it on.
@@ -324,6 +373,7 @@ impl Runner {
                 _ => None,
             };
         }
+        self.mirror.note(|| Choice::Started(id, if again { Started::Again } else { Started::Anew }));
         if cue.disarmed {
             if direct {
                 self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });
@@ -506,6 +556,10 @@ impl Runner {
             }
             // A fast-forward passes them by: a burst of what they would have sent is no rehearsal.
             CueKind::Osc(_) | CueKind::Midi(_) if self.forward.is_some() => ended = true,
+            CueKind::Osc(_) | CueKind::Midi(_) if self.messages.are_held() => {
+                self.hold_message(&cue, now);
+                ended = true;
+            }
             CueKind::Osc(o) => {
                 if let Err(e) = self.send_osc(o) {
                     self.cue_failed(&cue, e);
@@ -1039,7 +1093,17 @@ impl Runner {
     }
 
     /// Sends all messages of an OSC cue; stops at the first failure.
-    fn send_osc(&self, cue: &jq_show::OscCue) -> Result<(), Detail> {
+    pub(super) fn send_osc(&self, cue: &jq_show::OscCue) -> Result<(), Detail> {
+        let (target, out) =
+            (self.osc_target(cue)?, self.osc_out.as_ref().ok_or(Detail::RunnerOscUnavailable)?);
+        for message in &cue.messages {
+            out.send(&target, &osc::encode(message)?)?;
+        }
+        Ok(())
+    }
+
+    /// Where an OSC cue sends to.
+    pub(super) fn osc_target(&self, cue: &jq_show::OscCue) -> Result<String, Detail> {
         let device = cue.device.as_deref().ok_or(Detail::RunnerNoOscDevice)?;
         if !self.settings.osc_hosts.contains_key(device)
             && let Some(unset) = self.show.device(device).filter(|known| known.host.trim().is_empty())
@@ -1047,18 +1111,13 @@ impl Runner {
             // Added by a library preset; the operator has yet to set it.
             return Err(Detail::RunnerOscNoAddress { device: unset.name.clone() });
         }
-        let target = osc::device_target(&self.show, &self.settings, device)
-            .ok_or_else(|| Detail::RunnerOscDeviceMissing { device: device.to_owned() })?;
-        let out = self.osc_out.as_ref().ok_or(Detail::RunnerOscUnavailable)?;
-        for message in &cue.messages {
-            out.send(&target, &osc::encode(message)?)?;
-        }
-        Ok(())
+        osc::device_target(&self.show, &self.settings, device)
+            .ok_or_else(|| Detail::RunnerOscDeviceMissing { device: device.to_owned() })
     }
 
     /// Hands all messages of MIDI cue `name` to the output, up to the first
     /// one with a value out of range.
-    fn send_midi(&mut self, name: &CueName, cue: &jq_show::MidiCue) -> Result<(), Detail> {
+    pub(super) fn send_midi(&mut self, name: &CueName, cue: &jq_show::MidiCue) -> Result<(), Detail> {
         let out = self.midi_out.as_mut().ok_or(Detail::RunnerNoMidiOutput)?;
         let mut messages = Vec::with_capacity(cue.messages.len());
         let mut bad = None;

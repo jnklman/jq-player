@@ -17,6 +17,7 @@ use super::start::{GOTO_DEPTH, LOOP_CROSSFADE, StartFrom, level_gain};
 use super::state::gap_busses;
 use super::{Runner, engine_shape, frames_of, secs};
 use crate::busses::{LiveSend, send_gain};
+use crate::mirror::{Choice, Left, Place, Started, ValueOf, VoiceName};
 use crate::notice::{CueName, FadingIgnores, Notice};
 
 /// Crossfade of an exit "immediate" from the current position to the exit.
@@ -174,8 +175,9 @@ impl Runner {
 
     /// A GO or direct start of a cue that is paused, with nothing of it playing: resumes it together with what the
     /// GOs that started it started (its chain), whatever its second trigger. False if it is not paused so (nothing of
-    /// it runs, or some of it still plays: then its second trigger applies).
-    pub(super) fn resume_paused(&mut self, id: CueId, now: Instant) -> bool {
+    /// it runs, or some of it still plays: then its second trigger applies). `told`: it is so where the command comes from,
+    /// whatever plays here.
+    pub(super) fn resume_paused(&mut self, id: CueId, now: Instant, told: bool) -> bool {
         // A cue loaded to a time: what the load holds, also when the cue itself has ended by then.
         if let Some((go, cue)) = self.loaded
             && cue == id
@@ -189,7 +191,7 @@ impl Runner {
             }
         }
         let ids = self.with_descendants(id);
-        if !self.is_paused(Some(&ids)) || self.is_playing(Some(&ids)) {
+        if !told && (!self.is_paused(Some(&ids)) || self.is_playing(Some(&ids))) {
             return false;
         }
         let mut gos: Vec<u64> = (self.active.iter().filter(|a| ids.contains(&a.cue)).map(|a| a.go))
@@ -472,7 +474,9 @@ impl Runner {
             if self.endless == Some((go, now)) {
                 return;
             }
-            if !self.is_running_tree(target) || self.is_just_stopped(target) {
+            let runs = self.is_running_tree(target) && !self.is_just_stopped(target);
+            let told = self.mirror.target(target);
+            if told.map_or(!runs, |told| told == Started::Anew) {
                 // Like one that starts it by hand: nothing of it, nor of its chain.
                 if let Some(cue) = self.show.cue(target).filter(|cue| cue.disarmed) {
                     self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });
@@ -490,9 +494,12 @@ impl Runner {
                 continue;
             }
             let ids = self.with_descendants(target);
-            if self.is_paused(Some(&ids)) && !self.is_playing(Some(&ids)) {
+            let resumes = || self.is_paused(Some(&ids)) && !self.is_playing(Some(&ids));
+            if told.map_or_else(resumes, |told| told == Started::Resumed) {
+                self.mirror.note(|| Choice::Started(target, Started::Resumed));
                 self.pause(Some(&ids), false, now);
             } else if let Some(cue) = self.show.cue(target) {
+                self.mirror.note(|| Choice::Started(target, Started::Refused));
                 self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
             }
         }
@@ -521,6 +528,7 @@ impl Runner {
                 _ => self.toggle_pauses(ids.as_deref()),
             },
         };
+        let pause = if action == PauseAction::Toggle { self.mirror.pauses(pause) } else { pause };
         self.pause(ids.as_deref(), pause, now);
         // (What rings on there of cues that no longer run.)
         self.pause_tails(|a| hit.hits(a.cue, &a.busses), pause, now);
@@ -551,7 +559,7 @@ impl Runner {
             self.warn_stopping(hit, if by { FadingIgnores::FadeByStep } else { FadingIgnores::FadeToLevel });
         }
         let show = &self.show;
-        let targets: Vec<(VoiceId, f64, f64, f64, f64, bool)> = (self.active.iter_mut())
+        let targets: Vec<(VoiceId, VoiceName, f64, f64, f64, f64, bool)> = (self.active.iter_mut())
             .chain(&mut self.tails)
             // "Fade to" would undo a fade to a stop.
             .filter(|a| hit.hits(a.cue, &a.busses) && (stop || !a.stopping))
@@ -561,6 +569,7 @@ impl Runner {
                 a.stopping |= stop;
                 (
                     if stop { cancel_follow(a) } else { a.voice },
+                    a.name(),
                     a.fade_out,
                     envelope_trim_db(a),
                     a.normalize_db,
@@ -576,7 +585,7 @@ impl Runner {
         }
         let c = self.curve(&f.curve);
         let mut moved = Vec::new();
-        for (voice, own_fade, trim_db, normalize_db, current, plays) in targets {
+        for (voice, name, own_fade, trim_db, normalize_db, current, plays) in targets {
             let d = secs(f.duration.unwrap_or(own_fade)).saturating_sub(late);
             let slots = self.fade_sends(voice, f, d, c);
             // The engine applies a fade to a paused voice at once. What only rings on is moved as well, but the cue does
@@ -596,7 +605,8 @@ impl Runner {
                         // From silence, a step up starts at the minimum; below it
                         // nothing is counted that steps up would have to undo.
                         let min = self.show.level_limits.min_db;
-                        (current.max(min) + f.volume_db.unwrap_or(0.0)).max(min)
+                        let to = (current.max(min) + f.volume_db.unwrap_or(0.0)).max(min);
+                        self.mirror.value(|| ValueOf::Level(name), to)
                     } else {
                         f.volume_db.unwrap_or(f64::NEG_INFINITY)
                     };
@@ -636,7 +646,8 @@ impl Runner {
                     continue;
                 }
                 let going = a.live_send(&own.bus).map_or(own.level_db, |live| live.level_db);
-                level_db = send_step(going, level_db, min);
+                let to = || ValueOf::Send(a.name(), own.bus.clone());
+                level_db = self.mirror.value(to, send_step(going, level_db, min));
             }
             let gain = send_gain(level_db);
             // One without a slot is silent, and gets this gain with its slot.
@@ -678,12 +689,16 @@ impl Runner {
         curve: &FadeCurve,
     ) -> Vec<VoiceId> {
         let pan = if pan.is_nan() { 0.0 } else { pan };
+        let mirror = &mut self.mirror;
         let moves: Vec<(VoiceId, f64)> = (self.active.iter_mut())
             .chain(&mut self.tails)
             .filter(|a| hit.hits(a.cue, &a.busses))
             .map(|a| {
                 let to = if relative { a.pan_set.unwrap_or(a.pan) + pan } else { pan };
-                let to = to.clamp(-1.0, 1.0);
+                let mut to = to.clamp(-1.0, 1.0);
+                if relative {
+                    to = mirror.value(|| ValueOf::Pan(a.name()), to);
+                }
                 // Steps from the item's own pan carry over as steps; a value set (a cue's) as that value.
                 a.pan_offset = relative && (a.pan_set.is_none() || a.pan_offset);
                 a.pan_set = Some(to);
@@ -716,16 +731,23 @@ impl Runner {
             rate: set.rate.filter(|r| !r.is_nan()),
             transpose: set.transpose.filter(|t| !t.is_nan()),
         };
+        let mirror = &mut self.mirror;
         let moves: Vec<(VoiceId, f32, f32)> = self
             .active
             .iter_mut()
             .filter(|a| a.plays_file() && hit.hits(a.cue, &a.busses))
             .map(|a| {
                 let current = a.speed_set.over(a.speed).clamped();
-                let rate = set.rate.map(|r| if relative { current.rate + r } else { r });
+                let rate = set.rate.map(|r| match relative {
+                    true => mirror.value(|| ValueOf::Rate(a.name()), current.rate + r),
+                    false => r,
+                });
                 // A step stays in the range, so nothing beyond it is counted that steps back would have to undo.
                 let transpose = set.transpose.map(|t| match relative {
-                    true => (current.transpose + t).clamp(-TRANSPOSE_MAX, TRANSPOSE_MAX),
+                    true => mirror.value(
+                        || ValueOf::Transpose(a.name()),
+                        (current.transpose + t).clamp(-TRANSPOSE_MAX, TRANSPOSE_MAX),
+                    ),
                     false => t,
                 });
                 if rate.is_some() {
@@ -814,12 +836,15 @@ impl Runner {
     /// Jumps within the hit cues' voices; a playlist only relative, within
     /// its current item.
     pub(super) fn apply_position(&mut self, hit: &Hit, to: PositionTo, crossfade: u32, now: Instant) {
+        if let Some(places) = self.mirror.jump() {
+            return self.jump_as_told(&places, now, crossfade);
+        }
         let rate = self.engine.config().sample_rate as f64;
         let mut seeks = Vec::new();
         let mut missing = Vec::new();
         for a in self.active.iter().filter(|a| hit.hits(a.cue, &a.busses)) {
             match position_target(&self.show, a, to, rate) {
-                Some(Some(t)) => seeks.push((a.voice, t)),
+                Some(Some(t)) => seeks.push((a.voice, t, None)),
                 Some(None) => missing.push(a.cue),
                 None => {}
             }
@@ -839,18 +864,25 @@ impl Runner {
         let step = frames_of(by, rate);
         let ids = self.with_descendants(id);
         let hit = self.active.iter().filter(|a| ids.contains(&a.cue) && !a.is_endless());
-        let seeks: Vec<(VoiceId, usize)> = hit.map(|a| (a.voice, to(a, step))).collect();
+        let seeks: Vec<_> = hit.map(|a| (a.voice, to(a, step), None)).collect();
         let crossfade = self.engine.frames(JUMP_CROSSFADE);
         self.seek_voices(&seeks, now, crossfade);
     }
 
     /// Moves voices to frames; vamps jumped over count as left, and a
     /// jump back before vamps left already holds there again (as does a
-    /// counted loop left early).
-    fn seek_voices(&mut self, seeks: &[(VoiceId, usize)], now: Instant, crossfade: u32) {
+    /// counted loop left early). What it comes to is told with the frame, or
+    /// goes by where the voice is.
+    pub(super) fn seek_voices(
+        &mut self,
+        seeks: &[(VoiceId, usize, Option<Place>)],
+        now: Instant,
+        crossfade: u32,
+    ) {
         let rate = self.engine.config().sample_rate as f64;
         let mut sends = Vec::new();
-        for &(voice, to) in seeks {
+        let mut places = Vec::new();
+        for &(voice, to, told) in seeks {
             let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) else { continue };
             let target = to.min(a.end_frame);
             // Elapsed time follows the jump (in real time at the cue's rate).
@@ -862,7 +894,14 @@ impl Runner {
                     (started + secs(-delta)).min(a.paused_at.unwrap_or(now))
                 });
             }
-            let back = target < a.frame;
+            let at = a.paused_at.unwrap_or(now);
+            if let Some(told) = told {
+                a.started = a.started.map(|started| at.checked_sub(secs(told.elapsed)).unwrap_or(started));
+            }
+            let back = told.map_or(target < a.frame, |told| told.back);
+            let elapsed =
+                a.started.map_or(0.0, |started| at.saturating_duration_since(started).as_secs_f64());
+            places.push(Place { voice: a.name(), secs: target as f64 / rate, back, elapsed });
             let passed = a.loops.iter().filter(|l| l.repeats.is_none() && l.end <= target).count();
             a.exits = if back { passed } else { a.exits.max(passed) };
             // A counted loop left early holds again for the passes it had
@@ -871,6 +910,7 @@ impl Runner {
             (a.frame, a.frame_at) = (target, Some(now));
             sends.push((a.voice, target, back));
         }
+        self.mirror.note(|| Choice::Jump(places));
         for (v, frame, back) in sends {
             self.send(
                 |e| if back { e.seek_rearming(v, frame, crossfade) } else { e.seek(v, frame, crossfade) },
@@ -885,6 +925,43 @@ impl Runner {
     /// success. Exit-loop cues and second triggers share it. Returns the
     /// voices that leave a loop.
     pub(super) fn exit_loops(&mut self, ids: &[CueId], exit: ExitLoop) -> Vec<VoiceId> {
+        if let Some(left) = self.mirror.left() {
+            return self.exit_as_told(left, exit);
+        }
+        let all = exit.level == LoopLevel::All;
+        let leaves = |a: &Active| ids.contains(&a.cue) && (a.exits < a.open_loops || a.counted_left());
+        let mut left: Vec<Left> = Vec::new();
+        if self.mirror.call.is_some() {
+            let now = self.clock();
+            left.extend(self.active.iter().filter(|a| leaves(a)).map(|a| {
+                let (pass, secs) = self.pass_of(a, now);
+                Left { voice: a.name(), exits: 0, cut_short: false, pass, secs }
+            }));
+        }
+        let voices: Vec<VoiceId> = self
+            .active
+            .iter_mut()
+            .filter(|a| leaves(a))
+            .map(|a| {
+                if a.exits < a.open_loops {
+                    a.exits = if all { a.open_loops } else { a.exits + 1 };
+                } else {
+                    a.cut_short = true;
+                }
+                if let Some(left) = left.iter_mut().find(|left| left.voice == a.name()) {
+                    (left.exits, left.cut_short) = (a.exits, a.cut_short);
+                }
+                a.voice
+            })
+            .collect();
+        self.mirror.note(|| Choice::Left(left));
+        for &v in &voices {
+            self.send_exit(v, exit);
+        }
+        voices
+    }
+
+    pub(super) fn send_exit(&mut self, voice: VoiceId, exit: ExitLoop) {
         let (all, stop) = (exit.level == LoopLevel::All, exit.stop);
         let exit = match exit.mode {
             ExitMode::LoopEnd => LoopExit::AtLoopEnd,
@@ -895,23 +972,7 @@ impl Runner {
                 LoopExit::Immediate { crossfade_frames: self.engine.frames(EXIT_CROSSFADE) }
             }
         };
-        let voices: Vec<VoiceId> = self
-            .active
-            .iter_mut()
-            .filter(|a| ids.contains(&a.cue) && (a.exits < a.open_loops || a.counted_left()))
-            .map(|a| {
-                if a.exits < a.open_loops {
-                    a.exits = if all { a.open_loops } else { a.exits + 1 };
-                } else {
-                    a.cut_short = true;
-                }
-                a.voice
-            })
-            .collect();
-        for &v in &voices {
-            self.send(|e| e.exit_loop(v, exit, all, stop));
-        }
-        voices
+        self.send(|e| e.exit_loop(voice, exit, all, stop));
     }
 
     /// Fades one cue out and stops it, or what rings on of it, over `time` seconds or else its own fade-out time

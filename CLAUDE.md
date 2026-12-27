@@ -456,6 +456,15 @@
   than the version (`handshake.rs`; its first exchange must never change its form), and whatever comes in is limited in size and
   number. A file is asked for by a name, which only the giving side's owner turns into a path. Times travel as `Stamp`s and
   are read with `Link::instant`. Its errors are enums of its own (`error.rs`), to be worded by the UI.
+  What one runner does the other does by `mirror` (`crates/jq-core/src/mirror.rs`, `runner/mirror.rs`): the first notes what came
+  of each command (`Told`: a `Did`, with the `Choice`s taken on the way), `Runner::obey` does just that. A new `Action` or
+  `Control` is decided in `resolve_action`/`resolve_control`: resolve what depends on settings, playhead or the moment, give
+  `None` if it has no effect. Where a command's code asks what runs just now (a new second trigger, a toggle, a relative step), it
+  notes the answer as a `Choice` and takes the told one while obeying. Follows, waits and all else cues do by themselves are not
+  told, except for shuffled orders (`Did::Drawn`), as both do them alike. `handle` and `control` are for commands from outside;
+  inside the runner call `act` and `apply`. `tests/mirror/anything.rs` does anything in any order to a pair: what is new for the
+  operator to do belongs in its `act` (run the ignored long one after larger changes). It is sent as MessagePack with names,
+  never JSON, as levels can be −∞. `hold_messages` has MIDI and OSC cues take their course without sending.
 
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`). What the program has sent itself is not

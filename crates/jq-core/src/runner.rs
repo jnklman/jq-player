@@ -22,6 +22,7 @@ use crate::inputs::{InputEngine, Inputs};
 use crate::loader::{BufferCache, MediaLoader};
 use crate::meters::{LevelMeter, MeterOf, Meters};
 use crate::midi::MidiSink;
+use crate::mirror::Mirror;
 use crate::notice::{CueName, Notice};
 use crate::order::Order;
 use crate::osc::{OscOut, same_name};
@@ -36,6 +37,8 @@ mod ducks;
 mod effects;
 mod inputs;
 mod load;
+mod messages;
+mod mirror;
 mod playlist;
 mod preview;
 mod standby;
@@ -50,6 +53,8 @@ use active::{
 };
 use busses::LostSend;
 use load::{HeldEffects, PendingMove};
+use messages::HeldMessages;
+pub use messages::{HeldMessage, OutgoingMessage};
 use playlist::item_offset_pan;
 use preview::Preview;
 pub use preview::{NoPreview, PreviewSound};
@@ -202,6 +207,12 @@ pub struct Runner {
     oops_faded: Vec<CueId>,
     /// The cues whose last start by hand ([`Action::StartCue`]) ends with a release ([`Action::ReleaseCue`]).
     releases: HashSet<CueId>,
+    /// Those of them that were not let go of yet, as long as they run.
+    held: Vec<CueId>,
+    /// What MIDI and OSC cues would have sent, while that is held back.
+    messages: HeldMessages,
+    /// For telling another runner what is done here, or doing what another one tells.
+    mirror: Mirror,
     /// GOs taken on the playhead cue (Repeat); any playhead move resets it.
     repeat_done: u32,
     /// The cue each recent GO started first, and whether it was a direct
@@ -301,6 +312,9 @@ impl Runner {
             oops_until: None,
             oops_faded: Vec::new(),
             releases: HashSet::new(),
+            held: Vec::new(),
+            messages: HeldMessages::default(),
+            mirror: Mirror::default(),
             repeat_done: 0,
             roots: Vec::new(),
             goto_depth: 0,
@@ -573,6 +587,8 @@ impl Runner {
         next.page = self.page;
         next.played = std::mem::take(&mut self.played);
         next.importing = std::mem::take(&mut self.importing);
+        next.messages = std::mem::take(&mut self.messages);
+        next.mirror = std::mem::take(&mut self.mirror);
         next.arm();
     }
 
@@ -657,7 +673,8 @@ impl Runner {
         std::mem::take(&mut self.notices)
     }
 
-    pub fn handle(&mut self, action: Action, now: Instant) {
+    /// Does `action` ([`Runner::handle`]).
+    fn act(&mut self, action: Action, now: Instant) {
         // (A cue of a fast-forward may have its second trigger do something.)
         if self.forward.is_none() {
             self.now = now;
@@ -667,17 +684,12 @@ impl Runner {
             Action::Go => self.go(now),
             Action::StopAll => self.stop_all(),
             Action::FadeAll => self.fade_all(self.settings.fade_all, now),
-            Action::Panic => {
-                let fade = secs(self.settings.panic_fade);
-                if fade.is_zero() || self.panic_until.is_some_and(|until| now < until) {
-                    self.panic_until = None;
-                    self.stop_all();
-                } else {
-                    self.panic_until = Some(now + fade);
-                    self.fade_all_out(fade, self.curve(&self.settings.panic_curve), now);
+            Action::Panic => self.panic(self.panic_fade(now), now),
+            Action::Oops => {
+                if let Some((go, cue)) = self.last_list_go {
+                    self.take_back(go, cue, self.oops_fade(go, now), now);
                 }
             }
-            Action::Oops => self.oops(now),
             Action::ResetShow => {
                 self.stop_all();
                 (self.panic_until, self.last_list_go, self.oops_until) = (None, None, None);
@@ -728,21 +740,14 @@ impl Runner {
                 }
             }
             Action::LoadAt(id, ms) => {
-                self.control(Control::LoadAt { cue: Some(id), secs: ms as f64 / 1000.0 }, now);
+                self.apply(Control::LoadAt { cue: Some(id), secs: ms as f64 / 1000.0 }, now);
             }
             Action::StartAt(id, ms) => {
-                self.control(Control::StartAt { cue: Some(id), secs: ms as f64 / 1000.0 }, now);
+                self.apply(Control::StartAt { cue: Some(id), secs: ms as f64 / 1000.0 }, now);
             }
             Action::FadeCue(id) => self.fade_cue(id, Some(self.settings.fade_all), now),
             Action::FadeBoard => {
-                let running = |cue: &&Cue| {
-                    let tree = self.with_descendants(cue.id);
-                    self.active.iter().any(|a| tree.contains(&a.cue) && !a.stopping)
-                        || self.tails.iter().any(|a| tree.contains(&a.cue) && !a.stopping)
-                        || self.timers.iter().any(|t| tree.contains(&t.cue))
-                };
-                let ids: Vec<CueId> = self.show.board_cues().filter(running).map(|cue| cue.id).collect();
-                for id in ids {
+                for id in self.fading_board() {
                     self.fade_cue(id, Some(self.settings.fade_all), now);
                 }
             }
@@ -770,8 +775,10 @@ impl Runner {
             Action::NextItem(id) => self.skip_item(id, now),
             Action::StartCue(id) => {
                 let Some(cue) = self.show.cue(id) else { return self.notices.push(Notice::CueGone) };
+                self.held.retain(|held| *held != id);
                 if cue.release_trigger {
                     self.releases.insert(id);
+                    self.held.push(id);
                 } else {
                     self.releases.remove(&id);
                 }
@@ -811,6 +818,7 @@ impl Runner {
                 self.exit_loops(&self.with_descendants(id), ExitLoop::default());
             }
             Action::ReleaseCue(id) => {
+                self.held.retain(|held| *held != id);
                 if self.releases.contains(&id) && self.is_running_tree(id) {
                     let go = self.new_go(id, true);
                     self.second_trigger(id, now, go);
@@ -826,23 +834,64 @@ impl Runner {
                     a.on_exit.clear();
                 }
             }
-            Action::VolumeUp(cue) | Action::VolumeDown(cue) => {
-                let step = self.settings.volume_step_db.abs();
-                let db = if matches!(action, Action::VolumeUp(_)) { step } else { -step };
-                self.control(Control::Volume { cue, db, fade: 0.0, relative: true }, now);
-            }
-            Action::PanLeft(cue) | Action::PanRight(cue) => {
-                let step = self.settings.pan_step.abs();
-                let pan = if matches!(action, Action::PanRight(_)) { step } else { -step };
-                self.control(Control::Pan { cue, pan, fade: 0.0, relative: true }, now);
-            }
-            Action::RateUp(cue) | Action::RateDown(cue) => {
-                let step = self.settings.rate_step.abs();
-                let rate = if matches!(action, Action::RateUp(_)) { step } else { -step };
-                let rate = Some(rate);
-                self.control(Control::Rate { cue, rate, transpose: None, relative: true, fade: 0.0 }, now);
+            Action::VolumeUp(_)
+            | Action::VolumeDown(_)
+            | Action::PanLeft(_)
+            | Action::PanRight(_)
+            | Action::RateUp(_)
+            | Action::RateDown(_) => {
+                if let Some(control) = self.step_of(action) {
+                    self.apply(control, now);
+                }
             }
         }
+    }
+
+    /// The step by the settings that `action` stands for.
+    fn step_of(&self, action: Action) -> Option<Control> {
+        let (volume, pan, rate) =
+            (self.settings.volume_step_db.abs(), self.settings.pan_step.abs(), self.settings.rate_step.abs());
+        let (fade, relative) = (0.0, true);
+        let faster = |cue, rate| Control::Rate { cue, rate: Some(rate), transpose: None, relative, fade };
+        Some(match action {
+            Action::VolumeUp(cue) => Control::Volume { cue, db: volume, fade, relative },
+            Action::VolumeDown(cue) => Control::Volume { cue, db: -volume, fade, relative },
+            Action::PanLeft(cue) => Control::Pan { cue, pan: -pan, fade, relative },
+            Action::PanRight(cue) => Control::Pan { cue, pan, fade, relative },
+            Action::RateUp(cue) => faster(cue, rate),
+            Action::RateDown(cue) => faster(cue, -rate),
+            _ => return None,
+        })
+    }
+
+    /// The seconds a panic now fades out over; `None`: it stops at once.
+    fn panic_fade(&self, now: Instant) -> Option<f64> {
+        let again = self.panic_until.is_some_and(|until| now < until);
+        Some(self.settings.panic_fade).filter(|fade| !again && !secs(*fade).is_zero())
+    }
+
+    fn panic(&mut self, fade: Option<f64>, now: Instant) {
+        match fade.map(secs) {
+            None => {
+                self.panic_until = None;
+                self.stop_all();
+            }
+            Some(fade) => {
+                self.panic_until = Some(now + fade);
+                self.fade_all_out(fade, self.curve(&self.settings.panic_curve), now);
+            }
+        }
+    }
+
+    /// The soundboard's own cues that run and are not on their way out.
+    fn fading_board(&self) -> Vec<CueId> {
+        let running = |cue: &&Cue| {
+            let tree = self.with_descendants(cue.id);
+            self.active.iter().any(|a| tree.contains(&a.cue) && !a.stopping)
+                || self.tails.iter().any(|a| tree.contains(&a.cue) && !a.stopping)
+                || self.timers.iter().any(|t| tree.contains(&t.cue))
+        };
+        self.show.board_cues().filter(running).map(|cue| cue.id).collect()
     }
 
     /// The GO `go` has something that plays (not paused) or runs its time.
@@ -896,10 +945,8 @@ impl Runner {
 
     /// [`Action::Oops`]: what the last GO on the list started and still runs or waits to start fades out over the
     /// panic time (stops at once with none, or on a second oops while that fade runs); the playhead goes back to the
-    /// GO's cue, if it is still in the list.
-    fn oops(&mut self, now: Instant) {
-        let Some((go, cue)) = self.last_list_go else { return };
-        let again = self.oops_until.is_some_and(|(of, until)| of == go && now < until);
+    /// GO's cue, if it is still in the list. `fade`: see [`Runner::oops_fade`].
+    fn take_back(&mut self, go: u64, cue: CueId, fade: Option<f64>, now: Instant) {
         let mut ids: Vec<CueId> = Vec::new();
         let mut add = |id: CueId| {
             if !ids.contains(&id) {
@@ -910,13 +957,9 @@ impl Runner {
         self.fading.iter().filter(|f| f.go == go).for_each(|f| add(f.cue));
         self.timers.iter().filter(|t| t.go == go).for_each(|t| add(t.cue));
         self.group_follows.iter().filter(|f| f.go == go).for_each(|f| add(f.group));
-        let fade = self.settings.panic_fade;
         self.oops_faded = ids.iter().flat_map(|id| self.with_descendants(*id)).collect();
-        if again || fade <= 0.0 {
-            self.oops_until = None;
-            self.stop_hit(&self.cues_hit(ids), None);
-        } else {
-            self.oops_until = Some((go, now + secs(fade)));
+        self.oops_until = fade.map(|fade| (go, now + secs(fade)));
+        if let Some(fade) = fade {
             // What it would still start, and moves of volume, pan and rate cues, end now; what sounds (a group: anything
             // in it) fades out, each cue once.
             let sounds = |id: CueId| {
@@ -932,21 +975,30 @@ impl Runner {
             for id in fading {
                 self.fade_cue(id, Some(fade), now);
             }
+        } else {
+            self.stop_hit(&self.cues_hit(ids), None);
         }
         // What of it only rings on, whether or not its cue runs.
-        if self.oops_until.is_none() {
-            self.stop_tails(|a| a.go == go);
-        } else {
-            self.fade_tails(|a| a.go == go, |_| secs(fade), self.curve(&self.settings.fade_all_curve), now);
+        match fade {
+            None => self.stop_tails(|a| a.go == go),
+            Some(fade) => {
+                let curve = self.curve(&self.settings.fade_all_curve);
+                self.fade_tails(|a| a.go == go, |_| secs(fade), curve, now);
+            }
         }
         if let Some(i) = self.show.index_of(cue) {
             self.set_playhead(i);
         }
     }
 
-    /// Applies a remote control's value to a cue, a stopwatch or a bus. What is done to busses the engine is told by
-    /// the next [`Runner::tick`], or before anything else is done, so of many moves in a row it only gets the last.
-    pub fn control(&mut self, control: Control, now: Instant) {
+    /// The seconds an oops of the GO `go` now fades out over; `None`: it stops at once.
+    fn oops_fade(&self, go: u64, now: Instant) -> Option<f64> {
+        let again = self.oops_until.is_some_and(|(of, until)| of == go && now < until);
+        Some(self.settings.panic_fade).filter(|fade| !again && *fade > 0.0)
+    }
+
+    /// Applies `control` ([`Runner::control`]).
+    fn apply(&mut self, control: Control, now: Instant) {
         self.now = now;
         if !matches!(
             control,
@@ -984,7 +1036,7 @@ impl Runner {
             Control::LoadAt { cue, secs } | Control::StartAt { cue, secs } => {
                 let start = matches!(control, Control::StartAt { .. });
                 if let Some(id) = cue.or_else(|| self.playhead_cue()) {
-                    self.load_at(id, secs, start, now);
+                    let _ = self.load_at(id, secs, start, now);
                 }
             }
             Control::FadeCue { cue, time } => self.fade_cue(cue, Some(time.max(0.0)), now),
@@ -1020,7 +1072,7 @@ impl Runner {
     }
 
     /// Starts, stops or resets one of the show's stopwatches (by id).
-    pub fn stopwatch(&mut self, id: &str, action: StopwatchAction, now: Instant) {
+    pub(crate) fn stopwatch(&mut self, id: &str, action: StopwatchAction, now: Instant) {
         if self.show.stopwatch(id).is_none() {
             return;
         }
@@ -1032,6 +1084,13 @@ impl Runner {
             StopwatchAction::Stop => *w = Watch { since: None, total: w.elapsed(now) },
             StopwatchAction::Reset => *w = Watch::default(),
             StopwatchAction::Restart => *w = Watch { since: Some(now), total: Duration::ZERO },
+        }
+        if self.mirror.call.is_some() {
+            let own = (w.elapsed(self.now).as_secs_f64(), w.since.is_some());
+            let told = self.mirror.stopwatch(id, own);
+            if told != own {
+                *w = Watch { since: told.1.then_some(self.now), total: secs(told.0) };
+            }
         }
     }
 
@@ -1069,6 +1128,10 @@ impl Runner {
         if self.page_turned.is_some_and(|at| now.saturating_duration_since(at) >= PAGE_SETTLES) {
             self.page_turned = None;
             self.arm();
+        }
+        if !self.held.is_empty() && self.forward.is_none() {
+            let held = std::mem::take(&mut self.held);
+            self.held = held.into_iter().filter(|cue| self.is_running_tree(*cue)).collect();
         }
         // Taken even when not reported, so they do not pile up.
         let mut underruns = self.cache.take_underruns(now);
@@ -1228,6 +1291,9 @@ impl Runner {
                 self.sync_effects();
             }
             self.end_gone_reductions();
+            if !self.mirror.late_exits.is_empty() {
+                self.tend_late_exits(now);
+            }
         }
 
         // The earliest first: after a stall several are due.
@@ -1252,6 +1318,9 @@ impl Runner {
             }
             self.goto_depth = outer;
             self.note_in_groups(t.cue, at);
+        }
+        if self.forward.is_some() {
+            self.tell_orders(now);
         }
         // Orders of the playlists that have ended (or go on with no next item).
         let (active, timers) = (&self.active, &self.timers);
@@ -1296,6 +1365,7 @@ impl Runner {
         }
         if self.forward.is_none() {
             self.sync_taps();
+            self.tell_orders(now);
         }
     }
 

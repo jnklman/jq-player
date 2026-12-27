@@ -12,6 +12,7 @@ use crate::busses::{LiveSend, send_gain};
 use crate::faders::{self, BusLog, Done, Step};
 use crate::forward::Voices;
 use crate::meters::{LevelMeter, MeterOf};
+use crate::mirror::ValueOf;
 use crate::notice::Notice;
 use crate::settings::OutputMatrix;
 
@@ -93,7 +94,7 @@ impl Runner {
 
     /// [`super::Control::BusLevel`].
     pub(super) fn move_bus(&mut self, id: &str, db: f64, fade: f64, relative: bool) {
-        if db.is_nan() || db == f64::INFINITY || (relative && db.is_infinite()) {
+        if !is_level(db, relative) {
             return;
         }
         self.step_bus(id, Step { db, relative }, fade, &FadeCurve::default());
@@ -106,7 +107,10 @@ impl Runner {
         let limits = self.show.level_limits.of_busses();
         let time = (fade.is_finite() && fade > 0.0)
             .then(|| (secs(fade).max(PARAM_SMOOTHING), curve_from(curve, limits.min_db)));
-        let level = step.level(self.faders.get(id).level(saved, limits), limits);
+        let mut level = step.level(self.faders.get(id).level(saved, limits), limits);
+        if step.relative {
+            level = self.mirror.value(|| ValueOf::Bus(id.to_owned()), level);
+        }
         let number = self.faders.set_level(id, Some(level), time);
         self.note_bus(id, Done::Moved(number, step, time));
         Some(number)
@@ -265,11 +269,13 @@ impl Runner {
 
     /// The saved level of a bus was set, if only to what it was: it takes the place of a live one.
     pub fn follow_saved_level(&mut self, bus: &str) {
+        self.saved_again(bus, None);
         self.faders.set_level(bus, None, None);
     }
 
     /// The saved switch of an effect of a bus was set, if only to what it was: it takes the place of a live one.
     pub fn follow_saved_effect(&mut self, bus: &str, effect: EffectId) {
+        self.saved_again(bus, Some(effect));
         let effects = self.show.bus(bus).map_or(&[][..], |bus| &bus.effects);
         if let Some(effect) = effects.iter().find(|own| own.id == effect) {
             self.faders.switch_effect(bus, effect, None, self.now);
@@ -489,6 +495,11 @@ impl Runner {
             self.sync_busses();
         }
     }
+}
+
+/// Whether a fader can be sent there: not to what is no level.
+pub(super) fn is_level(db: f64, relative: bool) -> bool {
+    !(db.is_nan() || db == f64::INFINITY || (relative && db.is_infinite()))
 }
 
 /// Where a step takes a send that is going to `going`. From silence, a step up starts at the show's minimum `min`; one

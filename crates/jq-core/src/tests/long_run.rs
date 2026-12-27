@@ -3,10 +3,10 @@
 
 use super::*;
 
-struct Dice(fastrand::Rng);
+pub(super) struct Dice(fastrand::Rng);
 
 impl Dice {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self(fastrand::Rng::with_seed(seed))
     }
 
@@ -140,10 +140,10 @@ impl Dice {
     }
 }
 
-const BUSSES: [&str; 4] = ["main", "a", "b", "c"];
+pub(super) const BUSSES: [&str; 4] = ["main", "a", "b", "c"];
 
 /// Sounds, playlists and a group, each with a follow, on busses with effects, and the cues that act on them.
-fn show(dice: &mut Dice) -> Show {
+pub(super) fn show(dice: &mut Dice) -> Show {
     let follow = |dice: &mut Dice, cue: Cue| match dice.roll(5) {
         0 => with_follow(cue, FollowWhen::End),
         1 => with_follow(cue, FollowWhen::After { secs: dice.secs(1.0) }),

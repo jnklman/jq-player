@@ -20,6 +20,7 @@ use crate::ducks::Way as DuckWay;
 use crate::effects::live::{self, Fade, LiveEffects, Part};
 use crate::effects::{self, Budget};
 use crate::meters::MeterOf;
+use crate::mirror::ValueOf;
 use crate::notice::{CueName, Notice};
 
 impl Runner {
@@ -291,7 +292,7 @@ impl Runner {
         named.iter().all(|&(cue, effect)| self.is_effect_on(&self.cue_hit(cue), effect))
     }
 
-    fn is_effect_on(&self, hit: &Hit, effect: EffectRef) -> bool {
+    pub(super) fn is_effect_on(&self, hit: &Hit, effect: EffectRef) -> bool {
         let voices = self.active.iter().chain(&self.tails);
         let mut voices = voices.filter(|a| !a.is_cut_off() && hit.hits(a.cue, &a.busses));
         voices.all(|a| {
@@ -307,12 +308,17 @@ impl Runner {
             to => to,
         };
         let now = self.clock();
+        let mirror = &mut self.mirror;
         for a in self.active.iter_mut().chain(&mut self.tails) {
             if a.is_cut_off() || !hit.hits(a.cue, &a.busses) {
                 continue;
             }
             let Some(own) = a.live_effects.find(&a.chain, effect) else { continue };
-            let Some((part, to)) = goal(&own, &a.live_effects, to) else { continue };
+            let Some((part, mut goal)) = goal(&own, &a.live_effects, to) else { continue };
+            if is_step(to) {
+                goal = mirror.value(|| ValueOf::Effect(a.name()), goal);
+            }
+            let to = goal;
             if part == Part::On && to > 0.5 {
                 a.dry.retain(|id| *id != effects::id_of(own.id));
             }
@@ -334,8 +340,11 @@ impl Runner {
         let Some(saved) = self.show.bus(bus) else { return };
         let live = self.faders.effects_mut(bus);
         let Some(own) = live.find(&saved.effects, effect) else { return };
-        if let Some((part, to)) = goal(&own, live, to) {
-            live.start(&own, part, to, by_hand(duration), now);
+        if let Some((part, mut goal)) = goal(&own, live, to) {
+            if is_step(to) {
+                goal = self.mirror.value(|| ValueOf::BusEffect(bus.to_owned()), goal);
+            }
+            live.start(&own, part, goal, by_hand(duration), now);
         }
     }
 
@@ -526,6 +535,10 @@ impl Runner {
 /// The way of a value moved by a command or from outside, by no cue.
 fn by_hand(duration: Duration) -> Fade {
     Fade { id: 0, time: duration.max(PARAM_SMOOTHING), curve: Curve::S }
+}
+
+fn is_step(to: EffectTo) -> bool {
+    matches!(to, EffectTo::Value { relative: true, .. })
 }
 
 /// What of `effect` goes where, if it has it; `live` lies over what is saved of it.

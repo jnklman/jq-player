@@ -4960,6 +4960,7 @@ dependencies = [
  "jq-testdir",
  "libc",
  "notify",
+ "rmp-serde",
  "rosc",
  "serde",
  "serde_json",

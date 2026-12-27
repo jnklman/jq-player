@@ -15,6 +15,8 @@ pub(crate) struct Order {
     /// File per step: one pass or, reshuffled every pass, the passes drawn
     /// so far.
     files: Vec<usize>,
+    /// The steps from … to (exclusive) drawn since [`Order::take_untold`] was last asked.
+    untold: Vec<(usize, usize)>,
 }
 
 impl Order {
@@ -25,7 +27,7 @@ impl Order {
             Shuffle::PerStart => false,
             Shuffle::PerPass => list.looping,
         };
-        let mut order = Self { count: list.items.len(), per_pass, files: Vec::new() };
+        let mut order = Self { count: list.items.len(), per_pass, files: Vec::new(), untold: Vec::new() };
         order.add_pass(rng);
         Some(order)
     }
@@ -53,6 +55,49 @@ impl Order {
         self.reach(from + by + self.count - 1, rng);
         let pass = from..from + self.count;
         self.files.copy_within(pass, from + by);
+        // Nobody needs to know the passes between either.
+        let (before, after) = (from + self.count, from + by);
+        let heard = |(start, end): (usize, usize)| [(start, end.min(before)), (start.max(after), end)];
+        let known = std::mem::take(&mut self.untold);
+        self.untold = known.into_iter().flat_map(heard).filter(|(start, end)| start < end).collect();
+    }
+
+    /// An order somebody else has drawn, as yet without files ([`Order::take`]).
+    pub fn told(count: usize, per_pass: bool) -> Self {
+        Self { count, per_pass, files: Vec::new(), untold: Vec::new() }
+    }
+
+    /// Takes the files told from step `from` on in place of its own. What is missing before them is never played.
+    pub fn take(&mut self, from: usize, files: &[usize]) {
+        let missing = from.saturating_sub(self.files.len());
+        self.files.extend((0..missing).map(|step| step % self.count.max(1)));
+        self.files.truncate(from);
+        self.files.extend(files.iter().map(|file| (*file).min(self.count.saturating_sub(1))));
+        self.untold.clear();
+    }
+
+    /// Of as many files, and shuffled as often.
+    pub fn is_like(&self, other: &Self) -> bool {
+        (self.count, self.per_pass) == (other.count, other.per_pass)
+    }
+
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_per_pass(&self) -> bool {
+        self.per_pass
+    }
+
+    /// All of it counts as not told yet.
+    pub fn tell_all(&mut self) {
+        self.untold = vec![(0, self.files.len())];
+    }
+
+    /// What was drawn since the last call: files, from which step on.
+    pub fn take_untold(&mut self) -> Vec<(usize, Vec<usize>)> {
+        let untold = std::mem::take(&mut self.untold);
+        untold.into_iter().map(|(from, to)| (from, self.files[from..to].to_vec())).collect()
     }
 
     fn add_pass(&mut self, rng: &mut fastrand::Rng) {
@@ -62,7 +107,12 @@ impl Order {
         if self.count > 1 && self.files.last().is_some_and(|last| pass.first() == Some(last)) {
             pass.swap(0, rng.usize(1..self.count));
         }
+        let from = self.files.len();
         self.files.extend(pass);
+        match self.untold.last_mut() {
+            Some((_, end)) if *end == from => *end = self.files.len(),
+            _ => self.untold.push((from, self.files.len())),
+        }
     }
 
     fn file(&self, step: usize) -> Option<usize> {
@@ -109,6 +159,33 @@ mod tests {
         let third = pass(&order, 2, 4);
         order.jump(8, 400, &mut rng);
         assert_eq!(pass(&order, 102, 4), third);
+    }
+
+    /// Somebody who takes what is told as it is drawn plays the same, also after a jump, and gets little of it.
+    #[test]
+    fn what_is_told_makes_the_same_order() {
+        let mut rng = fastrand::Rng::with_seed(7);
+        let mut order = Order::draw(&list(4, Shuffle::PerPass, true), &mut rng).unwrap();
+        let mut told = Order::told(order.count(), order.is_per_pass());
+        let mut tell = |order: &mut Order| {
+            let drawn = order.take_untold();
+            drawn.iter().for_each(|(from, files)| told.take(*from, files));
+            (told.clone(), drawn.into_iter().map(|(_, files)| files.len()).sum::<usize>())
+        };
+        assert_eq!(tell(&mut order), (order.clone(), 4));
+        order.reach(11, &mut rng);
+        assert_eq!(tell(&mut order), (order.clone(), 8));
+        assert_eq!(tell(&mut order).1, 0);
+        order.reach(15, &mut rng);
+        order.jump(12, 4000, &mut rng);
+        let (told, count) = tell(&mut order);
+        assert!(count <= 12, "{count}");
+        assert!([0, 1, 2, 3, 1003].iter().all(|at| pass(&told, *at, 4) == pass(&order, *at, 4)));
+        // Begun again from the start.
+        order.tell_all();
+        let mut late = Order::told(4, true);
+        order.take_untold().iter().for_each(|(from, files)| late.take(*from, files));
+        assert_eq!(late, order);
     }
 
     #[test]

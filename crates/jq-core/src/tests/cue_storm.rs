@@ -4,27 +4,27 @@
 
 use super::*;
 
-struct Dice(fastrand::Rng);
+pub(super) struct Dice(fastrand::Rng);
 
 impl Dice {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self(fastrand::Rng::with_seed(seed))
     }
 
-    fn roll(&mut self, sides: usize) -> usize {
+    pub(super) fn roll(&mut self, sides: usize) -> usize {
         self.0.usize(..sides)
     }
 
-    fn one_in(&mut self, sides: usize) -> bool {
+    pub(super) fn one_in(&mut self, sides: usize) -> bool {
         self.roll(sides) == 0
     }
 
-    fn pick<T: Clone>(&mut self, of: &[T]) -> T {
+    pub(super) fn pick<T: Clone>(&mut self, of: &[T]) -> T {
         of[self.roll(of.len())].clone()
     }
 
     /// Whole hundredths, often none.
-    fn secs(&mut self, most: f64) -> f64 {
+    pub(super) fn secs(&mut self, most: f64) -> f64 {
         if self.one_in(4) { 0.0 } else { (self.0.f64() * most * 100.0).round() / 100.0 }
     }
 
@@ -169,7 +169,7 @@ impl Dice {
     }
 
     /// One of `follows` cues has one that follows it.
-    fn show(&mut self, cues: usize, follows: usize) -> Show {
+    pub(super) fn show(&mut self, cues: usize, follows: usize) -> Show {
         let ids: Vec<CueId> = (0..cues).map(|_| CueId::new()).collect();
         let cue = |(i, id): (usize, &CueId)| self.cue(&i.to_string(), *id, &ids, follows);
         let mut show = Show { cues: ids.iter().enumerate().map(cue).collect(), ..Show::default() };
@@ -178,7 +178,7 @@ impl Dice {
     }
 
     /// `show` with one cue moved, taken out, added or made another.
-    fn edited(&mut self, mut show: Show) -> Show {
+    pub(super) fn edited(&mut self, mut show: Show) -> Show {
         let ids: Vec<CueId> = show.all().iter().map(|cue| cue.id).collect();
         let index = self.roll(show.cues.len());
         match self.roll(6) {
@@ -211,8 +211,8 @@ impl Dice {
 }
 
 /// The lengths of all files a show may have.
-fn know_all_lengths(rig: &mut Rig) {
-    let files: Vec<String> = (0..150).map(|i| format!("len{}.wav", 50 + 10 * i)).collect();
+pub(super) fn know_all_lengths(rig: &mut Rig) {
+    let files: Vec<String> = (0..=245).map(|i| format!("len{}.wav", 50 + 10 * i)).collect();
     know_lengths(rig, &files.iter().map(String::as_str).collect::<Vec<_>>());
 }
 
@@ -327,9 +327,9 @@ fn whatever_cues_do_to_each_other_all_ends_and_the_next_go_comes() {
 }
 
 /// What runs, waits and is to follow, and numbers of it that may differ a little.
-fn running(rig: &Rig) -> Vec<(String, Vec<f64>)> {
+pub(super) fn running(rig: &Rig) -> Vec<(String, Vec<f64>)> {
     let show = rig.runner.show();
-    let name = |id: CueId| &show.cue(id).unwrap().number;
+    let name = |id: CueId| show.cue(id).map_or("gone", |cue| &cue.number);
     let state = rig.runner.state(rig.now());
     let mut all = Vec::new();
     for a in &state.active {
@@ -356,7 +356,7 @@ fn running(rig: &Rig) -> Vec<(String, Vec<f64>)> {
     all
 }
 
-fn alike(one: &[(String, Vec<f64>)], other: &[(String, Vec<f64>)]) -> bool {
+pub(super) fn alike(one: &[(String, Vec<f64>)], other: &[(String, Vec<f64>)]) -> bool {
     let near =
         |one: &[f64], other: &[f64]| one.iter().zip(other).all(|(one, other)| (one - other).abs() < 0.08);
     one.len() == other.len()

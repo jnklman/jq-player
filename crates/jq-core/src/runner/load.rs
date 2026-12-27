@@ -234,24 +234,32 @@ impl Runner {
 
     /// Plays cue `id` of the list from its GO `secs` ago to now without sound, on a virtual engine (see
     /// [`crate::forward`]), with what runs set aside meanwhile; then starts what plays now where it is, paused for a
-    /// load (`start` false) or playing. OSC and MIDI cues on the way send nothing.
-    pub(super) fn load_at(&mut self, id: CueId, secs_ago: f64, start: bool, now: Instant) {
-        let Some(cue) = self.show.cue(id) else { return self.notices.push(Notice::CueGone) };
+    /// load (`start` false) or playing. OSC and MIDI cues on the way send nothing. Whether it was not refused.
+    pub(super) fn load_at(&mut self, id: CueId, secs_ago: f64, start: bool, now: Instant) -> bool {
+        let Some(cue) = self.show.cue(id) else {
+            self.notices.push(Notice::CueGone);
+            return false;
+        };
         let name = CueName::of(cue);
-        let refuse = |r: &mut Self, why| r.notices.push(Notice::LoadRefused { cue: name.clone(), why });
+        let refuse = |r: &mut Self, why| {
+            r.notices.push(Notice::LoadRefused { cue: name.clone(), why });
+            false
+        };
         let Some(index) = self.show.index_of(id) else { return refuse(self, LoadRefusal::NotInList) };
         if cue.disarmed {
-            return self.notices.push(Notice::Disarmed { cue: name });
+            self.notices.push(Notice::Disarmed { cue: name });
+            return false;
         }
-        // The load before ends first, unless it plays by now (resumed some other way): the cue may be one it holds.
-        if let Some((go, _)) = self.loaded.take()
-            && !self.go_plays(go)
-        {
-            self.remove_go(go);
-            self.held_effects = None;
+        // The load before ends first: the cue may be one it holds.
+        if self.loaded.is_some() {
+            self.mirror.note_load(false);
+            self.drop_load();
         }
         if self.is_running_tree(id) {
-            return refuse(self, LoadRefusal::Running);
+            if !self.mirror.obeys() {
+                return refuse(self, LoadRefusal::Running);
+            }
+            self.end_as_there(id, now);
         }
         let ago = secs(secs_ago.clamp(0.0, MAX_LOAD_AT));
         let t0 = now.checked_sub(ago).unwrap_or(now);
@@ -267,6 +275,10 @@ impl Runner {
         let mut until = now;
         let mut skip = RepeatSkip::default();
         let go = self.new_go(id, true);
+        // What happens in it depends on nothing that runs. (If it is refused, no playlist has started.)
+        self.mirror.count_as_told();
+        let call = self.mirror.call.take();
+        let (begun, orders) = (self.mirror.begun.clone(), self.mirror.orders.clone());
         self.fired.clear();
         self.bus_log = BusLog::default();
         self.go_on(index, t0, go, true);
@@ -339,19 +351,31 @@ impl Runner {
         }
         self.cache = cache;
         live.put_back(self);
+        self.mirror.call = call;
         if !settled {
+            (self.mirror.begun, self.mirror.orders) = (begun, orders);
             return refuse(self, LoadRefusal::Endless);
         }
         // A cue runs at most once at a time: what the time leaves running must not run already.
-        let clash = (played.active.iter().map(|a| a.cue))
+        let mut clashing = (played.active.iter().map(|a| a.cue))
             .chain(played.fading.iter().map(|f| f.cue))
             .chain(played.timers.iter().filter(|t| t.kind != TimerKind::Follow).map(|t| t.cue))
-            .chain(played.group_follows.iter().map(|f| f.group))
-            .find(|cue| self.is_running_tree(*cue));
-        if let Some(cue) = clash.and_then(|cue| self.show.cue(cue)) {
-            let cue = CueName::of(cue);
-            return self.notices.push(Notice::LoadRefused { cue, why: LoadRefusal::Running });
+            .chain(played.group_follows.iter().map(|f| f.group));
+        if self.mirror.obeys() {
+            for cue in clashing.collect::<Vec<_>>() {
+                if self.is_running_tree(cue) {
+                    self.end_as_there(cue, now);
+                }
+            }
+        } else if let Some(cue) = clashing.find(|cue| self.is_running_tree(*cue)) {
+            (self.mirror.begun, self.mirror.orders) = (begun, orders);
+            if let Some(cue) = self.show.cue(cue).map(CueName::of) {
+                self.notices.push(Notice::LoadRefused { cue, why: LoadRefusal::Running });
+            }
+            return false;
         }
+        self.mirror.note_load(true);
+        self.mirror.note_begun(&begun);
         let watches = self.watches_of(&fired);
         if start {
             // What the cues on the way did to those that ran already, done now.
@@ -377,6 +401,17 @@ impl Runner {
             self.set_playhead(index);
         }
         self.arm();
+        true
+    }
+
+    /// Lets go of the load there is, and ends what it holds, unless that plays by now (resumed some other way).
+    pub(super) fn drop_load(&mut self) {
+        if let Some((go, _)) = self.loaded.take()
+            && !self.go_plays(go)
+        {
+            self.remove_go(go);
+            self.held_effects = None;
+        }
     }
 
     /// Starts the voices of a fast-forward on the engine where they are and takes on what the fast-forward left

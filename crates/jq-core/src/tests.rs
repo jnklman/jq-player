@@ -20,6 +20,7 @@ mod live;
 mod load;
 mod long_run;
 mod loops;
+mod mirror;
 mod others;
 mod playlist;
 mod preview;

@@ -313,13 +313,15 @@ impl Runner {
                 Some(CueKind::Playlist(p)) => {
                     let order = match self.drawn.get(&id).filter(|order| order.fits(p)) {
                         Some(order) => Some(order),
-                        None => match Order::draw(p, &mut self.rng) {
-                            Some(order) => Some(&*self.drawn.entry(id).insert_entry(order).into_mut()),
-                            None => {
-                                self.drawn.remove(&id);
-                                None
+                        None => {
+                            match self.mirror.told_next(id, p).or_else(|| Order::draw(p, &mut self.rng)) {
+                                Some(order) => Some(&*self.drawn.entry(id).insert_entry(order).into_mut()),
+                                None => {
+                                    self.drawn.remove(&id);
+                                    None
+                                }
                             }
-                        },
+                        }
                     };
                     let first = step_file(order, 0, p.items.len());
                     files.extend(each_place(first.and_then(|index| self.file_of(id, index))));

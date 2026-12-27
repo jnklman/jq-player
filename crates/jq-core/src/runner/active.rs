@@ -15,6 +15,7 @@ use crate::busses::LiveSend;
 use crate::ducks::Ducked;
 use crate::effects::{self, live::LiveEffects};
 use crate::faders::Faders;
+use crate::mirror::VoiceName;
 
 pub(super) struct Fading {
     pub(super) cue: CueId,
@@ -297,6 +298,11 @@ pub(super) struct LiveVoice {
 }
 
 impl Active {
+    /// What it is called where another runner plays the same.
+    pub(super) fn name(&self) -> VoiceName {
+        (self.cue, self.item.map(|item| item.step))
+    }
+
     /// The reverbs of its chain that run, also one that is still fading out.
     pub(super) fn reverbs(&self, now: Instant) -> usize {
         let fades = |effect: &&EffectParams| {

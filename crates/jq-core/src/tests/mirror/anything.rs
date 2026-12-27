@@ -1,0 +1,275 @@
+//! Anything the operator can do, in any order, to random shows of cues of every kind: the one beside comes to the same.
+
+use super::cue_storm::{Dice, know_all_lengths};
+use super::*;
+
+/// The two may differ for so long while something is on its way or about to end.
+const SETTLES: u64 = 250;
+
+/// How a show went.
+#[derive(Debug, PartialEq)]
+enum Course {
+    Alike,
+    /// They differ since something was done while another thing had just come to its end on one of them only.
+    Raced,
+}
+
+fn all_mut(cues: &mut [Cue], change: &mut impl FnMut(&mut Cue)) {
+    for cue in cues {
+        change(cue);
+        if let CueKind::Group(group) = &mut cue.kind {
+            all_mut(&mut group.cues, change);
+        }
+    }
+}
+
+/// More that depends on what has been before: orders drawn, repeats, holding, stopwatches, pages, relative levels.
+fn enriched(mut show: Show, dice: &mut Dice) -> Show {
+    all_mut(&mut show.cues, &mut |cue| {
+        if let CueKind::Playlist(list) = &mut cue.kind {
+            list.shuffle = dice.pick(&[Shuffle::Off, Shuffle::PerStart, Shuffle::PerPass]);
+        }
+        if dice.one_in(6) {
+            cue.repeat = dice.pick(&[Repeat::Times(2), Repeat::Times(3), Repeat::Forever]);
+        }
+        cue.release_trigger = dice.one_in(6);
+    });
+    let watch = |id: &str| Stopwatch { id: id.into(), name: id.into(), countdown: None };
+    show.stopwatches = vec![watch("a"), watch("b")];
+    let act = StopwatchCue { stopwatch: Some("a".into()), action: StopwatchAction::Start };
+    show.cues.push(control("watch", CueKind::Stopwatch(act)));
+    for page in 0..3 {
+        let mut made = BoardPage::new(format!("{page}"));
+        let cells: Vec<_> = made.cells().take(3).collect();
+        for (i, cell) in cells.into_iter().enumerate() {
+            let mut cue = sound(&format!("B{page}.{i}"), &format!("len{}.wav", 200 + 100 * i));
+            cue.second_trigger = dice.pick(&[SecondTrigger::Stop, SecondTrigger::Restart]);
+            cue.release_trigger = dice.one_in(3);
+            made.buttons.push(BoardButton::own(cell, cue));
+        }
+        show.soundboard.push(made);
+    }
+    show
+}
+
+fn act(pair: &mut Pair, dice: &mut Dice, shows: &mut Vec<Show>) {
+    let show = pair.lead.runner.show().clone();
+    let ids: Vec<CueId> = show.all().iter().map(|cue| cue.id).collect();
+    let (cue, page) = (dice.pick(&ids), dice.pick(&show.soundboard).id);
+    let (fade, ms) = (dice.secs(0.5), dice.roll(2500) as u64);
+    let relative = dice.one_in(2);
+    let running: Vec<CueId> =
+        pair.lead.runner.state(pair.lead.now()).active.iter().map(|active| active.cue).collect();
+    // Mostly something that runs.
+    let on = if running.is_empty() || dice.one_in(4) { cue } else { dice.pick(&running) };
+    let bus = dice.pick(&["main", "aux"]).to_owned();
+    let effect = EffectRef::first(dice.pick(&[EffectType::Eq, EffectType::Delay, EffectType::Reverb]));
+    let to = match dice.roll(3) {
+        0 => EffectTo::On(dice.pick(&[None, Some(true), Some(false)])),
+        _ => EffectTo::Value { value: EffectValue::Wet, to: 0.2, relative },
+    };
+    let position = dice.pick(&[
+        PositionTo::Absolute { secs: fade },
+        PositionTo::Relative { secs: 0.1 },
+        PositionTo::Relative { secs: -0.1 },
+        PositionTo::NextMark,
+        PositionTo::PreviousMark,
+        PositionTo::Mark { index: 1 },
+    ]);
+    let action = dice.pick(&[
+        StopwatchAction::Start,
+        StopwatchAction::Stop,
+        StopwatchAction::Reset,
+        StopwatchAction::Restart,
+    ]);
+    let watch = dice.pick(&["a", "b"]).to_owned();
+    let actions = [
+        Action::StopAll,
+        Action::FadeAll,
+        Action::Panic,
+        Action::Oops,
+        Action::ResetShow,
+        Action::FadeBoard,
+        Action::StopBoard,
+        Action::OpenPage(page),
+        Action::PageNext,
+        Action::PagePrev,
+        Action::PlayheadNext,
+        Action::PlayheadPrev,
+        Action::SceneNext,
+        Action::ScenePrev,
+        Action::PlayheadToRunning,
+        Action::GoCue(cue),
+        Action::StartAt(cue, ms),
+        Action::LoadAt(cue, ms),
+        Action::StopCue(on),
+        Action::FadeCue(on),
+        Action::KeepCue(on),
+        Action::JumpBack(on),
+        Action::JumpForward(on),
+        Action::JumpEnd(on),
+        Action::NextItem(on),
+        Action::NextItem(on),
+        Action::PauseCue(on),
+        Action::ResumeCue(on),
+        Action::TogglePauseCue(on),
+        Action::PauseAll,
+        Action::ResumeAll,
+        Action::TogglePauseAll,
+        Action::RestartCue(on),
+        Action::ExitLoopCue(on),
+        Action::ExitLoopCue(on),
+        Action::ReleaseCue(on),
+        Action::CancelFollow(on),
+        Action::Preview(cue),
+        Action::VolumeUp(on),
+        Action::VolumeDown(on),
+        Action::PanLeft(on),
+        Action::PanRight(on),
+        Action::RateUp(on),
+        Action::RateDown(on),
+        Action::StartCue(on),
+        Action::StartCue(cue),
+    ];
+    let controls = [
+        Control::Volume { cue: on, db: -3.0, fade, relative },
+        Control::Pan { cue: on, pan: 0.2, fade, relative },
+        Control::Rate {
+            cue: on,
+            rate: Some(if relative { 5.0 } else { 105.0 }),
+            transpose: Some(1.0),
+            relative,
+            fade,
+        },
+        Control::Position { cue: on, to: position },
+        Control::Reset { cue: on, fade },
+        Control::FadeCue { cue: on, time: fade },
+        Control::FadeAll { time: fade },
+        Control::Stopwatch { watch, action },
+        Control::BusLevel { bus: bus.clone(), db: -4.0, fade, relative },
+        Control::BusMute { bus: bus.clone(), muted: None },
+        Control::BusReset { bus: Some(bus.clone()) },
+        Control::CueEffect { cue: on, effect, to, fade },
+        Control::BusEffect { bus, effect, to, fade },
+    ];
+    match dice.roll(40) {
+        0..=16 => pair.act(dice.pick(&actions)),
+        17..=22 => pair.control(dice.pick(&controls)),
+        23..=25 => pair.act(Action::StartCue(cue)),
+        26 | 27 => pair.act(Action::SetPlayhead(cue)),
+        28 => {
+            let edited = dice.edited(show.clone());
+            shows.push(show);
+            pair.set_show(edited);
+        }
+        29 => {
+            // Undone.
+            if let Some(show) = shows.pop() {
+                pair.set_show(show);
+            }
+        }
+        _ => pair.act(Action::Go),
+    }
+}
+
+/// Does anything to a show of `seed`, `turns` times; an error if the two come apart without a reason.
+fn course(seed: u64, turns: usize, way: Way, effects: bool) -> Result<Course, String> {
+    let mut dice = Dice::new(seed);
+    let show = if effects {
+        long_run::show(&mut long_run::Dice::new(seed))
+    } else {
+        let cues = 3 + dice.roll(10);
+        dice.show(cues, 2)
+    };
+    let mut show = enriched(show, &mut dice);
+    if effects {
+        show.busses.push(Bus::new("aux", "aux"));
+    }
+    let mut pair = Pair::with(show, way);
+    [&mut pair.lead, &mut pair.beside].into_iter().for_each(know_all_lengths);
+    pair.watched = true;
+    let mut shows = Vec::new();
+    let mut since = None;
+    for turn in 0..turns {
+        act(&mut pair, &mut dice, &mut shows);
+        // Now and then one after the other, else with some time between.
+        let ms = if dice.one_in(5) { 0 } else { 10 * dice.roll(60) as u64 };
+        for _ in 0..ms / 10 {
+            pair.run(10);
+            if let Some((told, missed)) = pair.missed.pop()
+                && pair.raced.is_none()
+            {
+                return Err(format!("{seed}, turn {turn}: missed {missed:?} of {told:?}"));
+            }
+            if pair.lead.ms % 50 == 0 {
+                if pair.apart().iter().all(Vec::is_empty) {
+                    since = None;
+                    pair.raced = pair.raced.filter(|raced| raced + 1000 > pair.lead.ms);
+                } else if pair.lead.ms - *since.get_or_insert(pair.lead.ms) >= SETTLES {
+                    if pair.raced.is_some() {
+                        return Ok(Course::Raced);
+                    }
+                    return Err(differs(seed, turn, &pair));
+                }
+            }
+        }
+        pair.lead.runner.take_notices();
+        pair.beside.runner.take_notices();
+    }
+    Ok(Course::Alike)
+}
+
+fn differs(seed: u64, turn: usize, pair: &Pair) -> String {
+    let [first, other] = pair.apart();
+    let last: Vec<_> = pair.told.iter().rev().take(5).rev().collect();
+    format!("{seed}, turn {turn} at {}:\n first {first:?}\n other {other:?}\n told {last:?}", pair.lead.ms)
+}
+
+/// Plays the shows of `seeds`, over all kinds of ways.
+fn play(seeds: std::ops::Range<u64>, turns: usize, effects: bool) {
+    let (mut raced, mut differ, mut apart) = (0, Vec::new(), Vec::new());
+    let count = seeds.end - seeds.start;
+    for seed in seeds {
+        let way = match seed % 4 {
+            0 => Way::Constant(0),
+            1 => Way::Constant(30),
+            2 => Way::Bursts,
+            _ => Way::Jitter(fastrand::Rng::with_seed(seed)),
+        };
+        match (course(seed, turns, way, effects), seed % 4) {
+            (Ok(Course::Alike), _) => {}
+            (Ok(Course::Raced), _) => raced += 1,
+            (Err(why), 0 | 1) => differ.push(why),
+            (Err(why), _) => apart.push(why),
+        }
+    }
+    println!("{raced} raced, {} differ, {} came apart, of {count}", differ.len(), apart.len());
+    assert!(differ.is_empty(), "{}", differ.join("\n\n"));
+    // Of two commands one can take longer than the other: what the cues of both then do to each other by themselves may come
+    // in another order, and what a pause holds, or a jump leaves, stands elsewhere.
+    let most = if effects { 50 } else { 5 };
+    assert!(apart.len() as u64 * 1000 <= count * most, "{}", apart.join("\n\n"));
+    assert!(raced * 5 <= count, "{raced} of {count}");
+}
+
+#[test]
+fn whatever_is_done_comes_to_the_same_beside() {
+    play(0..60, 40, false);
+}
+
+#[test]
+fn whatever_is_done_to_effects_comes_to_the_same_beside() {
+    play(0..20, 40, true);
+}
+
+#[test]
+#[ignore = "takes minutes"]
+fn whatever_is_done_for_long_comes_to_the_same_beside() {
+    play(1000..5000, 60, false);
+}
+
+#[test]
+#[ignore = "takes minutes"]
+fn whatever_is_done_to_effects_for_long_comes_to_the_same_beside() {
+    play(1000..2000, 60, true);
+}

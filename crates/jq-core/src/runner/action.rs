@@ -4,10 +4,11 @@ use jq_show::{
     BoardAction, BoardButton, ButtonContent, CueId, EffectId, EffectRef, EffectValue, PageId, PositionTo,
     StopwatchAction,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// What needs no value but a cue, a page or a time: the same for keys, MIDI, OSC, commands, buttons and the web remote.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+/// What a new one is to a runner on another computer is decided in `runner/mirror.rs`, as for a [`Control`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", content = "cue", rename_all = "snake_case")]
 pub enum Action {
     Go,
@@ -135,7 +136,7 @@ impl From<BoardAction> for Action {
 
 /// What remote control does with values (OSC), the way control cues do;
 /// not a cue in the list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Control {
     /// FADE ALL over `time` seconds instead of the FADE ALL time.
     FadeAll {
@@ -238,7 +239,7 @@ pub enum Control {
 }
 
 /// What a [`Control`] makes of an effect.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EffectTo {
     /// On or off; `None` toggles (of several effects: off if all are on, else on).
     On(Option<bool>),

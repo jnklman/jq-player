@@ -7,6 +7,7 @@ use jq_show::{CueId, CueKind, PlaylistItem, RATE_MAX, RATE_MIN, Show};
 
 use super::active::{Carry, Item, Timer, TimerKind, at_end, near_end};
 use super::{Runner, secs};
+use crate::mirror::{Choice, Skipped};
 use crate::notice::{CueName, Notice};
 use crate::order::{Order, step_file};
 
@@ -57,10 +58,17 @@ impl Runner {
     /// end starts the next one after the gap), or ends its gap now. Paused,
     /// the next item starts at once, paused at its start.
     pub(super) fn skip_item(&mut self, id: CueId, now: Instant) {
+        if let Some(told) = self.mirror.skipped(id)
+            && !self.skip_as_told(id, told, now)
+        {
+            return;
+        }
         let gap = self.timers.iter().position(|t| t.cue == id && matches!(t.kind, TimerKind::Item { .. }));
         if let Some(i) = gap {
             let t = self.timers.remove(i);
             if let TimerKind::Item { step, carry } = t.kind {
+                let paused = t.paused.is_some();
+                self.mirror.note(|| Choice::Skipped(id, Skipped::Begins { step, paused }));
                 self.next_items_from(id, step, carry, t.go, t.paused.map(|_| now), now);
             }
             return;
@@ -75,10 +83,15 @@ impl Runner {
             let a = self.active.remove(i);
             self.send(|e| e.stop(a.voice));
             let Some(item) = a.item else { return };
+            let step = item.step + 1;
+            self.mirror.note(|| Choice::Skipped(id, Skipped::Begins { step, paused: true }));
             self.next_items_from(id, item.step + 1, a.carry(now), a.go, Some(now), now);
             return;
         }
         let a = &mut self.active[i];
+        if let Some(item) = a.item {
+            self.mirror.note(|| Choice::Skipped(id, Skipped::Ends(item.step)));
+        }
         // Stopping, so that a reset or "fade to" leaves the fade alone.
         let (voice, fade) = (a.voice, secs(a.fade_out));
         a.fade_to_stop(fade, now);
@@ -102,9 +115,13 @@ impl Runner {
     /// A playlist starts: shuffled, in the order drawn for it (or a new one).
     pub(super) fn begin_order(&mut self, id: CueId) {
         self.orders.remove(&id);
+        let start = self.mirror.begin(id);
         let drawn = self.drawn.remove(&id);
+        let told = self.mirror.orders.remove(&(id, start));
+        self.mirror.orders.retain(|(cue, of), _| *cue != id || *of > start);
         let Some(CueKind::Playlist(p)) = self.show.cue(id).map(|c| &c.kind) else { return };
-        let order = drawn.filter(|order| order.fits(p)).or_else(|| Order::draw(p, &mut self.rng));
+        let drawn = told.into_iter().chain(drawn).find(|order| order.fits(p));
+        let order = drawn.or_else(|| Order::draw(p, &mut self.rng));
         if let Some(order) = order {
             self.orders.insert(id, order);
         }

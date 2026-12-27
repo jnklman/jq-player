@@ -12,6 +12,7 @@ pub mod keys;
 mod loader;
 mod meters;
 pub mod midi;
+mod mirror;
 mod notice;
 mod order;
 pub mod osc;
@@ -27,14 +28,15 @@ pub use inputs::{InputEngine, InputProblem, InputRoute, InputStatus};
 pub use jq_media::EXTENSIONS as AUDIO_EXTENSIONS;
 pub use loader::{FileLoader, Hold, MediaLoader};
 pub use meters::{LevelMeter, MeterOf, Meters};
+pub use mirror::{Missed, Told};
 pub use notice::{CueName, DeviceRole, FadingIgnores, Level, LoadRefusal, Notice, PortKind};
 pub use peaks::{PeakCache, Prewarmer};
 pub use preload::PreloadState;
 pub use runner::{
     Action, ActiveState, BusState, Control, EffectState, EffectTap, EffectTo, EffectValueState, FadeOut,
-    FadingState, FollowState, GapState, ItemState, LiveState, LoopGapState, NoPreview, PassState,
-    PreviewSound, PreviewState, RepeatState, Runner, State, StopwatchState, TailState, WaitingState,
-    press_of,
+    FadingState, FollowState, GapState, HeldMessage, ItemState, LiveState, LoopGapState, NoPreview,
+    OutgoingMessage, PassState, PreviewSound, PreviewState, RepeatState, Runner, State, StopwatchState,
+    TailState, WaitingState, press_of,
 };
 pub use settings::{
     BusSide, EscapeMode, InputPatch, InputPatches, InputSource, KEEP_ALIVE_RANGE, LocalSettings,

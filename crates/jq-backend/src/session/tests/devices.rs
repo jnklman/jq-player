@@ -109,7 +109,8 @@ fn a_reopened_runner_keeps_the_stopwatches() {
     let mut outputs = Vec::new();
     let mut old = runner(&mut outputs);
     let start = Instant::now();
-    old.stopwatch("w", jq_show::StopwatchAction::Start, start);
+    let action = jq_show::StopwatchAction::Start;
+    old.control(jq_core::Control::Stopwatch { watch: "w".into(), action }, start);
     let mut new = runner(&mut outputs);
     old.carry_over(&mut new);
     let later = start + Duration::from_secs(90);
