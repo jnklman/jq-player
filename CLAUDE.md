@@ -518,6 +518,16 @@
   missing one means is `redundancy/tone.rs`: it is gone only if the other computer said that it sends (`Beat::sends`), so whatever
   silences it on purpose is a `Silence`. In tests `sinks::plug_in` makes an output whose callback plays into the test, and
   `FakeInputs::feed` is what comes in.
+  In the program it is `crates/jq-app/src/redundancy/`: the bar (`bar.rs`, `Bar::of` is what it says and offers), the questions
+  (`matter.rs`), the unsent messages (`unsent.rs`) and all words for the typed kinds (`texts.rs`, matches without a catch-all). The bar
+  is in every window that can be operated, and dialogs leave its strip free (`DialogHost::spare`), so "Take over" is always one
+  click; no key presses it. A question is a `Matter`, the most urgent first, one at a time; it comes and goes with the backend's state,
+  takes no click for the first `GUARD` and no key of the show, and on a computer in control it never comes up by itself in show mode or
+  while something runs (the bar has a button then). `Store::operated` says whether this computer is in control: without it the show is
+  in show mode (`ShowModel::guided`), so all that is edited is locked by `Store::locked`; a new live control asks `operated` itself.
+  GO, the ALL buttons and the soundboard only look disabled: the press is sent and refused, which lights up the bar. The settings
+  (`dialogs/settings/redundancy_tab.rs`) are part of the dialog's draft but go by `Call::Set`; pairing, search and the computer's name
+  act at once. The states for tests are in `redundancy/fixtures.rs`.
 
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`). What the program has sent itself is not

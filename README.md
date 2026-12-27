@@ -179,6 +179,29 @@ Shows from version 0.10 and older are converted when they are opened. Their file
 first save keeps a copy of it beside the show (`Show.format-5.jqshow.bak`), as older versions cannot open the new
 format. Remove the `.bak` to open the copy in an older version.
 
+### Two computers
+
+Two computers with jQ Player run the same show, a **primary** and a **backup**, connected by the network. The show is
+operated on the primary; the backup has its show, edits included, and its media files, and plays the same at the same
+time through its own audio device. If the primary fails, the backup plays on without a gap and is operated from then on.
+
+- **Setting up** (Settings › Redundancy): one computer is given the role Primary and shows a pairing code, the other the role
+  Backup; it searches for the primary or gets its address, and the code. Then it asks whether the show's media files are
+  on it already, in which folder, and copies what is missing. Output and input routing are set on each computer.
+- A **bar** over the whole window says on both how it stands: on the primary whether the backup is ready, on the
+  backup what it lacks and how far the two are apart, with "Take over".
+- **Taking over** is one click, a key or MIDI control of your choice, or `/takeOver` by OSC. When the primary fails or
+  cannot be reached, the backup does nothing by itself, asks, or takes over by itself, as set. Without a connection
+  it cannot see whether the primary still plays. The primary's controls are locked from then on until it joins as backup or takes
+  over again.
+- **MIDI and OSC** are sent by the computer that is in control. Messages the other one may not have sent before it failed are
+  listed after the takeover, to be sent or dismissed.
+- **Pilot tone:** each computer can send a tone (2563 Hz the primary, 3229 Hz the backup) on a channel of its output that is
+  used for nothing else, and listen for the other one's on an input. So it is noticed that no sound comes out although the
+  program runs, and an audio changeover unit can switch by it.
+- What brings the sound of the two together (a changeover unit, or two inputs of the desk) is up to you. Both need the
+  same version of the program.
+
 ### Command line
 
 A line in the "Command line" panel says who, what is done, which property, the value and how:
