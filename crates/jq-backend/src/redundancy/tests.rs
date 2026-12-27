@@ -812,3 +812,34 @@ fn a_takeover_lets_go_of_held_cues() {
     }
     pair.end();
 }
+
+/// A GO after a takeover must not start the show from the top.
+#[test]
+fn a_backup_that_joins_after_the_last_cue_stands_there_too() {
+    let (pair, cues) = pair("end");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    primary.act(Action::Go);
+    primary.act(Action::Go);
+    backup.until("the end", |told| told.state.run.playhead.is_none());
+    primary.act(Action::StopAll);
+    // It follows anew, with a session of its own.
+    pair.lan.network.cut();
+    let folder = pair.backup.dir.clone();
+    backup.until_phase(Phase::OnItsOwn);
+    backup.machine.crash();
+    backup.writer.flush_all();
+    pair.lan.network.rejoin();
+    let again = start(&pair.lan, "backup", &folder);
+    again.until_phase(Phase::Following);
+    again.until("the end again", |told| told.state.run.playhead.is_none());
+    again.call(Call::TakeOver { by_control: false }).unwrap();
+    again.act(Action::Go);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(again.told.lock().unwrap().state.run.fading.is_empty());
+    primary.until_phase(Phase::StoodDown);
+    again.act(Action::StartCue(cues[0]));
+    again.until_runs(cues[0], true);
+    again.machine.crash();
+    again.writer.flush_all();
+    pair.end();
+}

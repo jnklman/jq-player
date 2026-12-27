@@ -569,8 +569,10 @@ impl Redundancy {
                 self.course.begin();
                 (self.holdup, self.yields) = (None, false);
                 if let Some(session) = stage.session.as_mut() {
-                    let steps = [place.page.map(Action::OpenPage), place.playhead.map(Action::SetPlayhead)];
-                    steps.into_iter().flatten().for_each(|step| session.runner.handle(step, now));
+                    if let Some(page) = place.page {
+                        session.runner.handle(Action::OpenPage(page), now);
+                    }
+                    session.runner.stand_at(place.playhead);
                 }
             }
             Message::Told(told) => {
