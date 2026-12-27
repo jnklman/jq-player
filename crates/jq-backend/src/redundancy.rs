@@ -15,8 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use jq_core::error::{AppError, Error};
 use jq_core::{HeldMessage, Notice, PeakCache, RedundancyRole, RedundancySettings, SharedSettings};
 use jq_i18n::Detail;
-pub use jq_link::Tcp;
-use jq_link::{Config, Event, Hello, Link, Opener, PairingError, Peer, Refusal, Search};
+use jq_link::{Config, Event, Hello, Link, Opener, Peer, Search};
+pub use jq_link::{Found, Lost, PairingError, Refusal, Tcp};
 use jq_show::{MediaPlace, Show, ShowFile, files};
 
 use crate::backend::{Reply, Request};

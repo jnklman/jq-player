@@ -768,7 +768,10 @@ fn handle<S: EventSink>(
         Request::CloseCheck(reply) => {
             let _ = reply.send(session.as_ref().map(|s| {
                 let other_lacks_changes = redundancy.other_lacks_changes(s);
-                CloseCheck { other_lacks_changes, ..s.close_check(Instant::now()) }
+                let check = s.close_check(Instant::now());
+                // What is unsaved in a copy is the other computer's to save, as long as it leads.
+                let dirty = check.dirty && (redundancy.phase().leads() || !s.is_copy());
+                CloseCheck { other_lacks_changes, dirty, ..check }
             }));
         }
         Request::UsedMedia(reply) => {

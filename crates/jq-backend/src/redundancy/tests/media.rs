@@ -404,6 +404,13 @@ fn a_show_that_was_this_computers_own_is_so_again_once_it_leads() {
     primary.until_ready();
     assert!(is_copy(primary) && is_copy(backup));
     assert_eq!(std::fs::read(&original).unwrap(), before);
+    // What is unsaved here is so on the computer that leads, which asks about it.
+    let is_dirty = |of: &Computer| {
+        let (reply, check) = std::sync::mpsc::channel();
+        of.backend.send(Request::CloseCheck(reply)).unwrap();
+        check.recv_timeout(PATIENCE).unwrap().unwrap().dirty
+    };
+    assert_eq!((is_dirty(primary), is_dirty(backup)), (false, true));
     // The copy has it all, whatever happens.
     primary.writer.flush_all();
     let copy = primary.told.lock().unwrap().view.as_ref().unwrap().path.clone();
@@ -417,6 +424,7 @@ fn a_show_that_was_this_computers_own_is_so_again_once_it_leads() {
             .is_some_and(|view| view.path == original && view.dirty && view.show.cues.len() == 3)
     });
     assert_eq!(std::fs::read(&original).unwrap(), before, "not saved yet");
+    assert!(is_dirty(primary));
     primary.edits();
     primary.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
     let saved = ShowFile::load(&original).unwrap();

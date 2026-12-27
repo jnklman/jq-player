@@ -34,6 +34,8 @@ pub struct ShowView {
     pub media_outside: Option<Arc<Outside>>,
     pub media_dir_exists: bool,
     pub show: Show,
+    /// It is the copy of another computer's show, which only that one saves.
+    pub is_copy: bool,
     pub dirty: bool,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -196,6 +198,7 @@ impl Session {
             media_dir: self.file.media_dir(),
             media_outside: self.file.media_place().outside,
             show: show.clone(),
+            is_copy: self.is_copy,
             dirty: self.editor.is_dirty(),
             can_undo: self.editor.can_undo(),
             can_redo: self.editor.can_redo(),
