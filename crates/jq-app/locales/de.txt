@@ -1745,6 +1745,7 @@ error.is_backup = Dieser Computer ist das Backup: Der Primary steuert.
 error.stood_down = Das Backup hat übernommen: Die Bedienung dieses Computers ist gesperrt.
 error.nothing_to_take_over = Es gibt nichts zu übernehmen: Dieser Computer steuert bereits oder hat keine Show geöffnet.
 error.no_folder_wanted = Gerade wird kein Ordner für Mediendateien gebraucht, oder es ist noch keiner gewählt.
+error.no_space = Zu wenig Speicherplatz: {needed} nötig, {free} frei
 error.no_peer = Der andere Computer ist nicht verbunden.
 error.redundancy_address = Bitte die Adresse des Primary eingeben.
 error.redundancy_port = Bitte einen Port von 1 bis 65535 wählen.

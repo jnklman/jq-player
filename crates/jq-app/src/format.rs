@@ -233,6 +233,16 @@ pub fn megabytes(bytes: u64) -> String {
     if tenths < 10.0 { format!("{} MB", number(tenths, Some(1))) } else { format!("{} MB", tenths.round()) }
 }
 
+/// What files take, or what is left on a drive: [`megabytes`], and gigabytes from 1000 MB, "9,4 GB".
+pub fn file_size(bytes: u64) -> String {
+    let tenths = (bytes as f64 / f64::from(1u32 << 30) * 10.0).round() / 10.0;
+    if bytes < 1000 << 20 {
+        megabytes(bytes)
+    } else {
+        format!("{} GB", number(tenths, Some(usize::from(tenths < 100.0))))
+    }
+}
+
 /// A device's default format, "48000 Hz, 2 channels, F32".
 pub fn default_config(config: &jq_audio::DefaultConfig) -> String {
     t!(
@@ -300,6 +310,9 @@ mod tests {
         assert_eq!(megabytes(0).replace(',', "."), "0.0 MB");
         assert_eq!(megabytes(3 << 20).replace(',', "."), "3.0 MB");
         assert_eq!(megabytes(120 << 20), "120 MB");
+        assert_eq!(file_size(999 << 20), "999 MB");
+        assert_eq!(file_size(1000 << 20).replace(',', "."), "1.0 GB");
+        assert_eq!(file_size(1200 << 30), "1200 GB");
     }
 
     #[test]

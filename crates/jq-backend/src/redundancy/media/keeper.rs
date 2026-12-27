@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use jq_core::free_space;
 use jq_i18n::Detail;
 use jq_link::FileError;
 use jq_show::MediaPlace;
@@ -72,8 +73,10 @@ pub enum Wish {
 /// Why a file cannot be brought to its place; it is tried again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MediaProblem {
-    /// The folder or disk here: full, write-protected …
+    /// The folder or disk here: write-protected, …
     Unwritable(Detail),
+    /// The disk here is full: it has room for `free` of the `needed` bytes that are still to come.
+    NoSpace { needed: u64, free: u64 },
     /// The primary cannot read it.
     Unreadable(Detail),
     /// It comes otherwise than the primary has listed it.
@@ -474,10 +477,32 @@ impl Work {
     }
 
     fn fail(&mut self, i: usize, why: MediaProblem) {
+        let why = match why {
+            MediaProblem::Unwritable(_) => self.shortage(self.files[i].size).unwrap_or(why),
+            why => why,
+        };
         let file = &mut self.files[i];
         let other = matches!(file.stand, Stand::Coming { other: true } | Stand::Lacks { other: true });
         let other = other || matches!(file.stand, Stand::Waits { .. });
         file.stand = Stand::Failed { why, at: Instant::now(), other };
+    }
+
+    /// The disk has no room for `size` bytes more, beside what is on its way.
+    fn shortage(&self, size: u64) -> Option<MediaProblem> {
+        let sum = |of: fn(&Stand) -> bool| {
+            self.files
+                .iter()
+                .filter(|file| of(&file.stand))
+                .map(|file| file.size)
+                .fold(0, u64::saturating_add)
+        };
+        // (Of what is on its way, some is there already: the least that can be said is said.)
+        let left = |stand: &Stand| {
+            matches!(stand, Stand::Lacks { .. } | Stand::Coming { .. } | Stand::Failed { .. })
+        };
+        let coming = sum(|stand| matches!(stand, Stand::Coming { .. }));
+        let free = free_space(&self.place.dir)?;
+        (free < size.saturating_add(coming)).then(|| MediaProblem::NoSpace { needed: sum(left), free })
     }
 
     /// Does the next thing there is to do; false: nothing, for now.
@@ -613,6 +638,11 @@ impl Work {
             && let Err(e) = std::fs::create_dir_all(folder)
         {
             return self.fail(i, MediaProblem::Unwritable(Detail::text(e.to_string())));
+        }
+        // What has come of it before takes no more room.
+        let come = paths::stamp(&part).map_or(0, |stamp| stamp.len);
+        if let Some(shortage) = self.shortage(size.saturating_sub(come)) {
+            return self.fail(i, shortage);
         }
         let index = self.index.get_or_insert_with(|| Index::of(&self.place.dir, &self.pace));
         let path = &self.files[i].path;
@@ -857,6 +887,23 @@ mod tests {
         fn fetched(&self) -> usize {
             self.wished.iter().filter(|wish| matches!(wish, Wish::Fetch { .. })).count()
         }
+    }
+
+    /// Nothing is begun that cannot come whole; it goes on by itself once there is room, or less to come.
+    #[test]
+    fn a_full_disk_is_told() {
+        let mut rig = Rig::new("full");
+        let huge = 1 << 60;
+        let hash = Some(rig.hash(b"huge"));
+        let files = vec![MediaFile { stored: "huge.wav".into(), size: huge, hash }];
+        rig.keeper.order(Order::Files(Media { show: "id".into(), whole: true, files, lacking: vec![] }));
+        rig.until("it is told", |status| {
+            let Some((file, MediaProblem::NoSpace { needed, free })) = &status.problem else { return false };
+            file == "huge.wav" && *needed == huge && *free < huge
+        });
+        assert_eq!(rig.fetched(), 0);
+        rig.list(&[("a.wav", b"new")]);
+        rig.until_done();
     }
 
     #[test]

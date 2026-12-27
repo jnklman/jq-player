@@ -49,7 +49,7 @@ use known::KnownFile;
 use lead::{Follower, Tracked};
 use limits::Able;
 use media::MediaPart;
-pub use media::{ContentHash, Media, MediaFile, MediaProblem, Trial};
+pub use media::{ContentHash, Media, MediaFile, MediaProblem, NoFolder, Trial};
 pub use message::Message;
 use message::{Offer, SentShow, Standing};
 use packer::{Mark, Packer};
@@ -1336,6 +1336,7 @@ impl Redundancy {
         let trouble = self.trouble(session, now);
         let state = RedundancyState {
             role: self.settings.role,
+            settings: self.settings.clone(),
             phase: self.course.phase,
             takeover: self.settings.takeover,
             name: self.file.name(),

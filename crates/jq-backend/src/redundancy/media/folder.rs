@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use jq_core::free_space;
 use jq_i18n::Detail;
 use jq_show::paths::{self, file_detail};
 use jq_show::{Apart, MediaPlace, Outside, SHOW_FILE_EXTENSION, ShowFile, is_inside};
@@ -111,12 +112,34 @@ pub struct Trial {
     pub elsewhere: usize,
     /// What would have to be copied from the primary, in bytes.
     pub bytes: u64,
+    /// So much room all that is copied takes, from there or from elsewhere in the folder, ...
+    pub needed: u64,
+    /// ... and so much the drive has left; `None`: it does not say.
+    pub free: Option<u64>,
     /// So many files have been compared by what they hold.
     pub compared: usize,
     /// Nothing more is found out.
     pub done: bool,
     /// The folder cannot be read.
     pub error: Option<Detail>,
+}
+
+impl Trial {
+    /// Whether the drive has no room for what is to be copied.
+    pub fn is_short(&self) -> bool {
+        self.free.is_some_and(|free| free < self.needed)
+    }
+}
+
+/// Why no new folder was made for the show.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoFolder {
+    Unwritable(Detail),
+    /// The drive has only so many bytes left of those needed.
+    NoSpace {
+        needed: u64,
+        free: u64,
+    },
 }
 
 /// A trial under way.
@@ -244,10 +267,14 @@ fn try_folder(shared: &Mutex<Trial>, wanted: &Wanted, hashes: &Hashes, pace: &Pa
         let copied = files.iter().zip(found).zip(elsewhere).filter(|((file, found), elsewhere)| {
             **found != Found::Here && !**elsewhere && file.hash.is_none_or(|hash| hashes.insert(hash))
         });
-        trial.bytes = copied.map(|((file, _), _)| file.size).sum();
+        trial.bytes = copied.map(|((file, _), _)| file.size).fold(0, u64::saturating_add);
+        let lacks = files.iter().zip(found).filter(|(_, found)| **found != Found::Here);
+        trial.needed = lacks.map(|(file, _)| file.size).fold(0, u64::saturating_add);
         trial.compared = compared;
     };
+    let free = free_space(&media);
     change(&mut |trial| {
+        trial.free = free;
         (trial.media, trial.original, trial.files) = (Some(media.clone()), original.clone(), files.len());
         count(trial, &found, &elsewhere, 0);
     });
@@ -327,8 +354,12 @@ fn is_show(path: &Path, id: &str) -> bool {
     ShowFile::load(path).is_ok_and(|file| file.show.id.to_string() == id)
 }
 
-/// Makes a new folder for the show `name` in `dir`, with a media folder in it, which is returned.
-pub fn make(dir: &Path, name: &str) -> Result<PathBuf, Detail> {
+/// Makes a new folder for the show `name` in `dir`, with a media folder in it, which is returned, if there is room for the
+/// `needed` bytes.
+pub fn make(dir: &Path, name: &str, needed: u64) -> Result<PathBuf, NoFolder> {
+    if let Some(free) = free_space(dir).filter(|free| *free < needed) {
+        return Err(NoFolder::NoSpace { needed, free });
+    }
     let name: String = name
         .chars()
         .map(|char| if char.is_control() || r#"<>:"/\|?*"#.contains(char) { '_' } else { char })
@@ -339,6 +370,25 @@ pub fn make(dir: &Path, name: &str) -> Result<PathBuf, Detail> {
     let folder = dir.join(paths::free_name(dir, name, |_| false));
     let media = folder.join("media");
     let made = std::fs::create_dir(&folder).and_then(|()| std::fs::create_dir(&media));
-    made.map_err(|e| file_detail(media.display(), Detail::text(e.to_string())))?;
+    made.map_err(|e| NoFolder::Unwritable(file_detail(media.display(), Detail::text(e.to_string()))))?;
     Ok(media)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::tempdir;
+
+    /// Nothing is made where not all has room.
+    #[test]
+    fn a_new_folder_needs_room() {
+        let dir = tempdir("folder-room");
+        let refused = make(&dir, "Hamlet", 1 << 60);
+        assert!(
+            matches!(refused, Err(NoFolder::NoSpace { needed, free }) if needed == 1 << 60 && free < needed)
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert_eq!(make(&dir, "Hamlet", 1), Ok(dir.join("Hamlet/media")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -306,6 +306,11 @@ pub enum AppError {
     NothingToTakeOver,
     /// No folder is asked for on this backup, or none has been tried yet.
     NoFolderWanted,
+    /// The drive has only `free` bytes left of those needed for what is to be copied.
+    NoSpace {
+        needed: u64,
+        free: u64,
+    },
     /// The other computer is not connected.
     NoPeer,
     RedundancyAddress,

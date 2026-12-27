@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 
 use jq_core::PeakCache;
 use jq_core::error::{AppError, Error};
-use jq_i18n::Detail;
 use jq_link::{Fetch, FileError, FileId, UNLIMITED};
 use jq_show::{Apart, MediaPlace, Show, ShowFile};
 use serde::{Deserialize, Serialize};
@@ -29,7 +28,7 @@ mod hashes;
 mod keeper;
 mod stock;
 
-pub use folder::Trial;
+pub use folder::{NoFolder, Trial};
 use folder::{Trying, Wanted, own_place, place_in};
 pub use hashes::ContentHash;
 use hashes::{Hashes, Pace};
@@ -70,6 +69,11 @@ pub struct Media {
 }
 
 impl Media {
+    /// How many bytes all files take in a folder of their own.
+    fn copied(&self) -> u64 {
+        self.files.iter().map(|file| file.size).fold(0, u64::saturating_add)
+    }
+
     /// Takes what `news` says.
     fn update(&mut self, news: &Media) {
         for new in &news.files {
@@ -132,8 +136,8 @@ pub struct MediaPart {
     /// A suggestion was looked for already, for the show with this id.
     suggested: Option<String>,
     /// A new folder is being made.
-    making: Option<Receiver<Result<PathBuf, Detail>>>,
-    make_error: Option<Detail>,
+    making: Option<Receiver<Result<PathBuf, NoFolder>>>,
+    make_error: Option<NoFolder>,
     held: Option<Held>,
     firsts: u64,
     /// The number of the last change of the files that the keeper was told of.
@@ -549,6 +553,10 @@ impl Redundancy {
     pub(super) fn accept_folder(&mut self, session: Option<&Session>) -> Result<(), Error> {
         let id = self.asked_for(session)?.show().id.to_string();
         let trial = self.media.trying.as_ref().map(Trying::so_far);
+        if let Some(Trial { needed, free: Some(free), .. }) = trial.as_ref().filter(|trial| trial.is_short())
+        {
+            return Err(AppError::NoSpace { needed: *needed, free: *free }.into());
+        }
         let chosen = trial.and_then(|trial| Some(Chosen { media: trial.media?, original: trial.original }));
         self.confirm(&id, chosen.ok_or(AppError::NoFolderWanted)?);
         Ok(())
@@ -556,14 +564,16 @@ impl Redundancy {
 
     /// Has all copied into a new folder in `dir`.
     pub(super) fn copy_all(&mut self, dir: PathBuf, session: Option<&Session>) -> Result<(), Error> {
-        let name = self.asked_for(session)?.show().name.clone();
+        let show = self.asked_for(session)?.show();
+        let name = show.name.clone();
+        let needed = self.media.theirs(&show.id.to_string()).map_or(0, Media::copied);
         let (tell, made) = mpsc::channel();
         let wake = waker(&self.requests, &self.woken);
         (self.media.making, self.media.make_error) = (Some(made), None);
         std::thread::Builder::new()
             .name("jq-media-folder".into())
             .spawn(move || {
-                let _ = tell.send(folder::make(&dir, &name));
+                let _ = tell.send(folder::make(&dir, &name, needed));
                 wake();
             })
             .map_err(|e| Error::from(e.to_string()))?;
@@ -642,7 +652,7 @@ impl Redundancy {
             needed.filter(|_| folder.is_none() || media.status.gone).map(|theirs| FolderQuestion {
                 show: session.show().name.clone(),
                 files: theirs.files.len(),
-                bytes: theirs.files.iter().map(|file| file.size).sum(),
+                bytes: theirs.copied(),
                 gone: folder.clone(),
                 // (One that has found nothing is none.)
                 trial: trial.filter(|trial| !trial.folder.as_os_str().is_empty()),

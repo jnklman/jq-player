@@ -23,8 +23,8 @@ xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
-# Gives freed memory back to the system (`trim.rs`). Already in the tree.
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+# Gives freed memory back to the system (`trim.rs`), says how full a drive is (`space.rs`). Already in the tree.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
 [dev-dependencies]

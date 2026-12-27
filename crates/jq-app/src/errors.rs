@@ -10,7 +10,7 @@ use jq_library::{CueProblem, LibraryError, ParamProblem};
 use jq_show::ShowError;
 
 use crate::cue::cue_name;
-use crate::format::{channel_list, device_name, number};
+use crate::format::{channel_list, device_name, file_size, number};
 use crate::i18n::t;
 use crate::keys::{action_name, key_text};
 
@@ -184,6 +184,9 @@ fn app_error_text(error: &AppError) -> String {
         A::StoodDown => t!("error.stood_down"),
         A::NothingToTakeOver => t!("error.nothing_to_take_over"),
         A::NoFolderWanted => t!("error.no_folder_wanted"),
+        A::NoSpace { needed, free } => {
+            t!("error.no_space", needed = file_size(*needed), free = file_size(*free))
+        }
         A::NoPeer => t!("error.no_peer"),
         A::RedundancyAddress => t!("error.redundancy_address"),
         A::RedundancyPort => t!("error.redundancy_port"),

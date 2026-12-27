@@ -21,6 +21,7 @@ pub mod peaks;
 mod preload;
 mod runner;
 mod settings;
+mod space;
 mod trim;
 mod watch;
 
@@ -45,6 +46,7 @@ pub use settings::{
     RedundancyRole, RedundancySettings, RemoteSettings, Route, Routing, SaveAsOptions, SelectionMode,
     SharedSettings, Startup, TakeoverMode, ToneInput, WatchMode, WheelMode,
 };
+pub use space::free_space;
 pub use watch::{MediaWatcher, Snapshot, Stamps};
 
 #[cfg(test)]

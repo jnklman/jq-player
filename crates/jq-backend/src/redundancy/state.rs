@@ -4,14 +4,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use jq_core::{Commanded, CueName, OutgoingMessage, RedundancyRole, TakeoverMode};
+use jq_core::{Commanded, CueName, OutgoingMessage, RedundancyRole, RedundancySettings, TakeoverMode};
 use jq_i18n::Detail;
 use jq_link::{Found, Lost, PairingError, Refusal};
 use jq_show::CueId;
 use serde::{Deserialize, Serialize};
 
 use super::alarm::{Failure, Sound, Tone};
-use super::media::{MediaProblem, Trial};
+use super::media::{MediaProblem, NoFolder, Trial};
 use crate::session::InputState;
 
 /// Which part this computer has at the moment.
@@ -139,7 +139,7 @@ pub struct FolderQuestion {
     /// What came of the folder suggested, or tried last ([`super::Call::TryFolder`]).
     pub trial: Option<Trial>,
     /// Why no new folder could be made.
-    pub error: Option<Detail>,
+    pub error: Option<NoFolder>,
 }
 
 /// The media files of the primary's show on this backup.
@@ -353,6 +353,8 @@ pub struct Limits {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RedundancyState {
     pub role: RedundancyRole,
+    /// What is set on this computer, also while no show is open.
+    pub settings: RedundancySettings,
     pub phase: Phase,
     pub takeover: TakeoverMode,
     /// How others see this computer.
