@@ -500,8 +500,17 @@
   one is there and checked. Where a stored path leads is always asked of `MediaPlace::resolve` (`jq-show`), never of
   `paths::resolve`: a path from the other computer must not lead out of the media folder. A show with new files waits for them for a
   moment (`Redundancy::hold`), but never holds up what was done after it: a new ordered `Message` has to let it go. The key is only in
-  `redundancy.json`, never in a state, log or error. `redundancy/tests.rs` runs two show threads over the simulated network,
-  with the output device `@silent`, which never exists: new behaviour of the two belongs there.
+  `redundancy.json`, never in a state, log or error.
+  How well the two follow is `redundancy/reports.rs`: `Message::Begin` carries all that runs, and so does a report four times a second
+  (`Link::report`, the latest wins, never while something is still to be told); what the backup cannot do or loses track of leads to a report
+  at once or to `Follows` again, which is always answered with the show as it is, if need be, and all that runs. What a computer tells of itself with each
+  heartbeat is `Beat` (`pulse.rs`), read by the link's threads also while the show thread stands still: whatever has the show thread wait for
+  long holds a `jq_audio::this_thread_waits()`, or it counts as hanging. What counts as a failure, how long it has to last and what each `TakeoverMode`
+  makes of it is `alarm.rs`, pure rules with the tables as tests: never take over by itself on a mere lost link. What both have room for (reverbs,
+  stretchers) is agreed in `limits.rs` and kept until the pair is given up. Changing places (`Join`) is
+  a message that may be lost: `Redundancy::take_turns` has the two meet again whatever each believes. `redundancy/tests.rs` runs two show threads over the simulated network,
+  with the output device `@silent`, which never exists: new behaviour of the two belongs there; what they cannot have (sound, a pilot tone, a slow machine) is
+  pretended (`pulse::Pretended`), and `tests/anything.rs` does anything in any order (run the ignored long one after larger changes).
 
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`). What the program has sent itself is not
