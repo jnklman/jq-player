@@ -640,7 +640,8 @@ impl Runner {
     pub fn set_settings(&mut self, settings: LocalSettings) {
         let replan = settings.preload_memory_mb != self.settings.preload_memory_mb;
         let reroute = settings.output_routing != self.settings.output_routing
-            || settings.output_levels != self.settings.output_levels;
+            || settings.output_levels != self.settings.output_levels
+            || settings.tone_channel() != self.settings.tone_channel();
         let repatch = settings.input_routing != self.settings.input_routing;
         let preview_moved = settings.preview_level_db != self.settings.preview_level_db;
         self.settings = settings;

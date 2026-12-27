@@ -135,6 +135,9 @@ impl LocalSettings {
                 refused.note(AppError::RedundancyPort);
             }
         }
+        if let Err(e) = self.redundancy.mend_tone() {
+            refused.note(e);
+        }
         refused.keep(&mut self.preview_channel, |channel| *channel >= 1, AppError::ChannelsFromOne);
         refused.level(&mut self.preview_level_db);
         refused.keep(&mut self.channels, |channels| *channels >= 2, AppError::MinChannels);

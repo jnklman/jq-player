@@ -195,6 +195,30 @@ fn a_tried_matrix_is_heard_until_taken_back() {
     assert_eq!(levels(&mut next, 50), [OFF, OFF, -3.0, -3.0]);
 }
 
+/// Nothing is heard on the pilot tone's channel for as long as it is one, whatever is routed there or tried; the settings
+/// stay as they are.
+#[test]
+fn a_pilot_tones_channel_is_kept_free_of_busses() {
+    let show = show_of(vec![on_busses("1", &[send("main", 0.0)])], &[("main", 0.0)]);
+    let mut rig = rig_with(show, on_pairs(&[("main", 3)]), 4);
+    rig.act(Action::Go);
+    assert_eq!(levels(&mut rig, 50), [OFF, OFF, 0.0, 0.0]);
+    let routing = rig.runner.settings().output_routing.clone();
+    route(&mut rig, |settings| {
+        settings.redundancy.role = RedundancyRole::Primary;
+        settings.redundancy.tone = PilotTone { on: true, channel: Some(4), ..PilotTone::default() };
+    });
+    assert_eq!(levels(&mut rig, 50), [OFF, OFF, 0.0, OFF]);
+    let mut tried = on_pairs(&[("main", 4)]);
+    tried.output_levels.overall = -10.0;
+    rig.runner.hear_matrix(Some(OutputMatrix::of(&tried)));
+    assert_eq!(levels(&mut rig, 50), [OFF; 4]);
+    rig.runner.hear_matrix(None);
+    assert_eq!(rig.runner.settings().output_routing, routing);
+    route(&mut rig, |settings| settings.redundancy.tone.on = false);
+    assert_eq!(levels(&mut rig, 50), [OFF, OFF, 0.0, 0.0]);
+}
+
 /// A send lifts a cue to the show's maximum at most, also when that is lowered while the cue runs.
 #[test]
 fn a_send_never_exceeds_the_shows_maximum() {

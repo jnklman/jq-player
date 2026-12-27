@@ -1,12 +1,14 @@
 //! Two computers with the same show: what this one is, and the settings the backup takes over from the primary.
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use jq_show::FadeCurve;
 use serde::{Deserialize, Serialize};
 
-use super::{EscapeMode, LocalSettings, SettingsFile};
+use super::{EscapeMode, InputSource, LocalSettings, SettingsFile};
+use crate::error::AppError;
 use crate::keys::KeyBinding;
 use crate::midi::MidiBinding;
 
@@ -38,7 +40,7 @@ pub enum TakeoverMode {
 
 /// The part of the settings about a second computer with the same show. Whom it is paired with is kept apart from them
 /// (`redundancy.json` in the config folder).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RedundancySettings {
     pub role: RedundancyRole,
@@ -49,6 +51,7 @@ pub struct RedundancySettings {
     /// The primary's port.
     pub address_port: u16,
     pub takeover: TakeoverMode,
+    pub tone: PilotTone,
 }
 
 impl Default for RedundancySettings {
@@ -59,7 +62,45 @@ impl Default for RedundancySettings {
             address: None,
             address_port: DEFAULT_REDUNDANCY_PORT,
             takeover: TakeoverMode::Ask,
+            tone: PilotTone::default(),
         }
+    }
+}
+
+/// The pilot tones, by which a changeover unit and the other computer notice that an output is silent: this computer's own
+/// goes out on a channel of the main output, which nothing else then plays on, and the other one's is listened for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PilotTone {
+    pub on: bool,
+    /// Channel of the main output (1-based); `None`: this computer sends none.
+    pub channel: Option<usize>,
+    pub level_db: f64,
+    /// `None`: the other computer's is not listened for.
+    pub input: Option<ToneInput>,
+}
+
+/// Where the other computer's pilot tone comes in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToneInput {
+    /// Audio host, as [`LocalSettings::host`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Part of the device's name or its id; `None` = the system's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// 1-based.
+    pub channel: u16,
+}
+
+impl PilotTone {
+    /// Loud enough for a changeover unit, and to be heard over what crosses over from the channels beside it.
+    pub const LEVEL_RANGE: RangeInclusive<f64> = -40.0..=0.0;
+}
+
+impl Default for PilotTone {
+    fn default() -> Self {
+        Self { on: false, channel: None, level_db: -20.0, input: None }
     }
 }
 
@@ -69,6 +110,39 @@ impl RedundancySettings {
         let mut file = SettingsFile::read(path)?.unwrap_or_default();
         file.general.redundancy = self.clone();
         file.write(path)
+    }
+
+    /// The pilot tones, while there is another computer for them.
+    fn active_tone(&self) -> Option<&PilotTone> {
+        Some(&self.tone).filter(|tone| tone.on && self.role != RedundancyRole::Standalone)
+    }
+
+    /// Brings the pilot tone to what can be set. The error is the first of what could not stay.
+    pub fn mend_tone(&mut self) -> Result<(), AppError> {
+        let tone = &mut self.tone;
+        let from_one = tone.channel.is_none_or(|channel| channel >= 1)
+            && tone.input.as_ref().is_none_or(|input| input.channel >= 1);
+        tone.channel = tone.channel.filter(|channel| *channel >= 1);
+        tone.input = tone.input.take().filter(|input| input.channel >= 1);
+        if !tone.level_db.is_finite() {
+            tone.level_db = PilotTone::default().level_db;
+        }
+        tone.level_db = tone.level_db.clamp(*PilotTone::LEVEL_RANGE.start(), *PilotTone::LEVEL_RANGE.end());
+        if from_one { Ok(()) } else { Err(AppError::ChannelsFromOne) }
+    }
+}
+
+impl LocalSettings {
+    /// The channel of the main output (1-based) that is the pilot tone's, also while that is silent: no bus and no preview
+    /// is heard there.
+    pub fn tone_channel(&self) -> Option<usize> {
+        self.redundancy.active_tone()?.channel
+    }
+
+    /// Where the other computer's pilot tone is listened for.
+    pub fn tone_source(&self) -> Option<InputSource> {
+        let ToneInput { host, device, channel } = self.redundancy.active_tone()?.input.clone()?;
+        Some(InputSource::Device { host, device, channels: vec![channel] })
     }
 }
 
@@ -202,5 +276,30 @@ mod tests {
         redundancy.save(&path).unwrap();
         let read = LocalSettings::load(&path, "show").unwrap();
         assert_eq!(read, LocalSettings { redundancy, ..settings });
+    }
+
+    #[test]
+    fn a_pilot_tone_counts_only_with_another_computer() {
+        let input = ToneInput { host: None, device: Some("desk".into()), channel: 8 };
+        let tone = PilotTone { on: true, channel: Some(7), input: Some(input), ..PilotTone::default() };
+        let mut settings = LocalSettings::default();
+        settings.redundancy.tone = tone;
+        assert_eq!((settings.tone_channel(), settings.tone_source()), (None, None));
+        settings.redundancy.role = RedundancyRole::Primary;
+        assert_eq!(
+            (settings.tone_channel(), settings.wanted_channels(), settings.needed_channels()),
+            (Some(7), 7, 2)
+        );
+        assert_eq!(settings.tone_source().unwrap().name_key().as_deref(), Some("desk"));
+        settings.redundancy.tone.on = false;
+        assert_eq!((settings.tone_channel(), settings.wanted_channels()), (None, 2));
+
+        let read = serde_json::from_str::<RedundancySettings>(r#"{ "role": "backup" }"#).unwrap();
+        assert_eq!(read.tone, PilotTone::default(), "off where it is not set");
+        let json = r#"{ "tone": { "on": true, "channel": 0, "level_db": 12.0, "input": { "channel": 0 } } }"#;
+        let mut read = serde_json::from_str::<RedundancySettings>(json).unwrap();
+        assert_eq!(read.mend_tone(), Err(AppError::ChannelsFromOne));
+        assert_eq!(read.tone, PilotTone { on: true, level_db: 0.0, ..PilotTone::default() });
+        assert_eq!(read.mend_tone(), Ok(()));
     }
 }

@@ -21,7 +21,9 @@ use crate::osc::SenderRange;
 mod allowed;
 mod redundancy;
 
-pub use redundancy::{RedundancyRole, RedundancySettings, SharedSettings, TakeoverMode};
+pub use redundancy::{
+    PilotTone, RedundancyRole, RedundancySettings, SharedSettings, TakeoverMode, ToneInput,
+};
 
 /// A side of a stereo bus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -734,6 +736,12 @@ impl LocalSettings {
         let preview = preview.map(|first| first.saturating_add(1));
         let last = routes.map(|route| route.channel).chain(preview).max().unwrap_or(2);
         u16::try_from(last).unwrap_or(u16::MAX).max(2)
+    }
+
+    /// Device channels that are wanted: those needed, and that of the pilot tone.
+    pub fn wanted_channels(&self) -> u16 {
+        let tone = self.tone_channel().map_or(0, |channel| u16::try_from(channel).unwrap_or(u16::MAX));
+        self.needed_channels().max(tone)
     }
 
     /// Zero-based first channel of the preview pair.
