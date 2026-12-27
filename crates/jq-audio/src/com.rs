@@ -10,7 +10,7 @@
 //! lives as long as the process, it stays valid.
 //!
 //! The same thread registers for device changes; the callback only counts them
-//! (see [`default_changes`] and [`list_changes`]). That replaces cpal's callbacks for
+//! (see [`default_changes`] and `list_changes`). That replaces cpal's callbacks for
 //! its virtual default device (issue #1402, see `concrete_default` in
 //! `devices.rs`) and goes once that is fixed; the enumerator part goes once
 //! #1302 is. Elsewhere all of this is a no-op.

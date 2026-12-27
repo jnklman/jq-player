@@ -7,7 +7,7 @@
 //! PulseAudio cpal passes nothing on.
 //!
 //! **Programs**: on Linux by the same registry. On Windows each output would have to be asked for its sessions, and each
-//! session for its end, so there it is simply time to look again every [`PROGRAMS_AGE`].
+//! session for its end, so there it is simply time to look again every `PROGRAMS_AGE`.
 
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
