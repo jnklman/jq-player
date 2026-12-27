@@ -12,7 +12,8 @@ use jq_i18n::Detail;
 use serde::Serialize;
 
 use self::null::{Home, Lent, NullThread};
-use self::patience::Supervisor;
+use self::patience::{Supervisor, Waits};
+pub use self::pilot::ToneOut;
 use self::stream::build_stream;
 use crate::capture::ProgramOutput;
 use crate::devices::{
@@ -25,10 +26,16 @@ use crate::{asio, com, realtime};
 
 mod null;
 pub(crate) mod patience;
+mod pilot;
 mod stream;
 
 /// Channels the engine runs with at least (previews play on a stereo pair, and so does a bus unless routed otherwise).
 const MIN_ENGINE_CHANNELS: u16 = 2;
+
+/// A show thread that has not moved for so long hangs, if it does not say what it waits for, ...
+pub const HANGS: Duration = Duration::from_secs(2);
+/// ... and in any case after this: a driver is waited for up to 10 s, and to change the output more than one may be.
+pub const HANGS_WAITING: Duration = Duration::from_secs(30);
 
 /// Which output to open; every field falls back to the system default.
 #[derive(Clone, Debug, Default)]
@@ -152,6 +159,9 @@ struct Shared {
     /// Peak of the keep-alive noise, linear, as `f32` bits; 0 = off (see
     /// [`AudioOutput::set_keep_alive`]).
     keep_alive: AtomicU32,
+    pilot: pilot::Told,
+    /// Channels of the stream; 0 before there is one.
+    stream_channels: AtomicU32,
 }
 
 /// A device resolved and its stream config chosen, not opened yet.
@@ -211,7 +221,8 @@ impl AudioOutput {
     pub fn open(spec: &OutputSpec, max_voices: usize) -> Result<(Self, Controller), AudioError> {
         realtime::keep_full_speed();
         com::ready();
-        let shared = Arc::new(Shared::default());
+        let pilot = pilot::Told::of(Waits::of_this_thread());
+        let shared = Arc::new(Shared { pilot, ..Shared::default() });
         let thread_shared = shared.clone();
         let (supervisor, (info, controller)) =
             Supervisor::start(spec, patience::LIMIT, move |spec, ready, stop| {
@@ -255,6 +266,36 @@ impl AudioOutput {
         (Self { _backend: backend, info, shared: Arc::default(), fixed_channels: true }, controller)
     }
 
+    /// Plays into `sink`, which gets the interleaved samples of each callback, as fast as a device would take them, which
+    /// could be opened with `max_channels`. For tests, which then need no device; the callback is that of a device.
+    #[cfg(any(test, feature = "sim"))]
+    pub fn into_sink(
+        sample_rate: u32,
+        channels: u16,
+        max_channels: u16,
+        max_voices: usize,
+        sink: impl FnMut(&[f32]) + Send + 'static,
+    ) -> (Self, Controller) {
+        let (controller, mixer) = jq_engine::engine(EngineConfig {
+            max_voices,
+            ..EngineConfig::measured(sample_rate, channels as usize)
+        });
+        let lent = Lent { mixer: Some(mixer), home: Home::default() };
+        let info = OutputInfo {
+            host: "sink".into(),
+            device: "sink".into(),
+            sample_rate,
+            channels,
+            max_channels: Some(max_channels),
+            ..OutputInfo::default()
+        };
+        let pilot = pilot::Told::of(Waits::of_this_thread());
+        let shared = Arc::new(Shared { pilot, ..Shared::default() });
+        let player = stream::Player::new(lent, shared.clone(), channels, sample_rate);
+        let backend = Backend::Null(NullThread::start_into(player, sample_rate, channels, sink));
+        (Self { _backend: backend, info, shared, fixed_channels: false }, controller)
+    }
+
     pub fn info(&self) -> &OutputInfo {
         &self.info
     }
@@ -284,6 +325,32 @@ impl AudioOutput {
     pub fn set_keep_alive(&self, level_db: Option<f64>) {
         let peak = level_db.map_or(0.0, |db| 10f64.powf(db / 20.0).min(1.0) as f32);
         self.shared.keep_alive.store(peak.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Plays this pilot tone from now on, fading over to it; `None`: none. Nothing else is heard on its channel.
+    pub fn set_tone(&self, tone: Option<ToneOut>) {
+        self.shared.pilot.set(tone);
+    }
+
+    /// The show thread moves. Without this for [`HANGS`] ([`HANGS_WAITING`] while that waits for a driver) the pilot tone
+    /// stops until it does again.
+    pub fn give_sign(&self) {
+        self.shared.pilot.give_sign();
+    }
+
+    /// Whether the pilot tone goes out by the last callback.
+    pub fn plays_tone(&self) -> bool {
+        self.shared.pilot.sounds()
+    }
+
+    /// Whether the callback has stopped the pilot tone because no sign came for too long, until one does.
+    pub fn tone_hangs(&self) -> bool {
+        self.shared.pilot.hangs()
+    }
+
+    /// Channels the device is open with, which may be fewer than the engine's; `None` before it is.
+    pub fn stream_channels(&self) -> Option<usize> {
+        Some(self.shared.stream_channels.load(Ordering::Relaxed) as usize).filter(|&channels| channels > 0)
     }
 
     /// Takes the device the output opened again since the last call (the
@@ -470,6 +537,7 @@ fn supervise(
 fn set_lost(shared: &Shared, reason: Option<Detail>) {
     if reason.is_some() {
         shared.latency.store(0, Ordering::Relaxed);
+        shared.pilot.over();
     }
     if let Ok(mut lost) = shared.lost.lock() {
         *lost = reason;

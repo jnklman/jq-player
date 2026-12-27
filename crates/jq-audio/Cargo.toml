@@ -51,3 +51,5 @@ windows-core = "0.62"
 # ASIO on Windows needs the ASIO SDK (CPAL_ASIO_DIR) and LLVM, so it is opt-in.
 [features]
 asio = ["cpal/asio"]
+# An output without a device, for the tests of other crates.
+sim = []

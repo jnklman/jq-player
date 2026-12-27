@@ -77,6 +77,34 @@ impl NullThread {
             .expect("spawn null output thread");
         Self { stop, handle: Some(handle) }
     }
+
+    /// Runs the callback of a device at real-time pace into `sink`.
+    #[cfg(any(test, feature = "sim"))]
+    pub(super) fn start_into(
+        mut player: super::stream::Player,
+        sample_rate: u32,
+        channels: u16,
+        mut sink: impl FnMut(&[f32]) + Send + 'static,
+    ) -> Self {
+        const BLOCK: usize = 480;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let handle = std::thread::Builder::new()
+            .name("jq-sink-output".into())
+            .spawn(move || {
+                let mut buf = vec![0.0f32; BLOCK * channels as usize];
+                let block = Duration::from_secs_f64(BLOCK as f64 / sample_rate as f64);
+                let mut next = Instant::now();
+                while !flag.load(Ordering::Relaxed) {
+                    player.fill(&mut buf);
+                    sink(&buf);
+                    next = pace(next, Instant::now(), block);
+                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                }
+            })
+            .expect("spawn sink output thread");
+        Self { stop, handle: Some(handle) }
+    }
 }
 
 impl Drop for NullThread {

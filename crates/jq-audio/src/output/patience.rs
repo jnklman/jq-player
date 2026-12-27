@@ -39,6 +39,11 @@ impl Waits {
         TELLS.with(|tells| tells.replace(Some(self.clone())));
     }
 
+    /// Those that follow the thread that calls this, or else that of nobody.
+    pub(super) fn of_this_thread() -> Self {
+        TELLS.try_with(|tells| tells.borrow().clone()).ok().flatten().unwrap_or_default()
+    }
+
     pub fn is_waiting(&self) -> bool {
         self.0.load(Ordering::Relaxed) > 0
     }

@@ -9,6 +9,7 @@ use cpal::{Device, FromSample, SizedSample, StreamConfig};
 use jq_i18n::Detail;
 
 use super::null::Lent;
+use super::pilot::Pilot;
 use super::{MIN_ENGINE_CHANNELS, Shared};
 use crate::error::AudioError;
 use crate::realtime;
@@ -59,10 +60,75 @@ fn latency_micros(delay: Option<Duration>, frames: u32, rate: u32) -> u32 {
     u32::try_from(delay.as_micros() as u64 + buffer).unwrap_or(0)
 }
 
+/// What a callback plays: the mixer's sound, the pilot tone and the keep-alive noise.
+pub(super) struct Player {
+    lent: Lent,
+    shared: Arc<Shared>,
+    /// Of the device.
+    channels: usize,
+    /// The mixer's; more than the device's only for a mono one, which gets the mean of the first pair.
+    engine_channels: usize,
+    scratch: Vec<f32>,
+    noise: Noise,
+    pilot: Pilot,
+}
+
+impl Player {
+    pub(super) fn new(lent: Lent, shared: Arc<Shared>, channels: u16, rate: u32) -> Self {
+        shared.stream_channels.store(channels.into(), Ordering::Relaxed);
+        let channels = usize::from(channels);
+        let engine_channels = channels.max(MIN_ENGINE_CHANNELS as usize);
+        let pilot = Pilot::new(shared.clone(), rate);
+        let scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * engine_channels];
+        Self { lent, shared, channels, engine_channels, scratch, noise: Noise::default(), pilot }
+    }
+
+    fn frames_of<T>(&self, data: &[T]) -> u32 {
+        (data.len() / self.channels) as u32
+    }
+
+    /// The callback's work (audio thread).
+    pub(super) fn fill<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
+        let frames = self.frames_of(data);
+        self.shared.callback_frames.store(frames, Ordering::Relaxed);
+        self.shared.callbacks.fetch_add(1, Ordering::Relaxed);
+        let keep_alive = f32::from_bits(self.shared.keep_alive.load(Ordering::Relaxed));
+        let noise = &mut self.noise;
+        let mut out_sample = |s: f32| {
+            let s = if keep_alive > 0.0 { (s + noise.sample() * keep_alive).clamp(-1.0, 1.0) } else { s };
+            device_sample(s)
+        };
+        self.pilot.begin(frames as usize);
+        if self.engine_channels == self.channels {
+            for out in data.chunks_mut(self.scratch.len()) {
+                let buf = &mut self.scratch[..out.len()];
+                self.lent.process(buf);
+                self.pilot.play(buf, self.channels);
+                for (o, s) in out.iter_mut().zip(buf.iter()) {
+                    *o = out_sample(*s);
+                }
+            }
+        } else {
+            for out in data.chunks_mut(MAX_CALLBACK_FRAMES) {
+                let buf = &mut self.scratch[..out.len() * self.engine_channels];
+                self.lent.process(buf);
+                // The mean stands in the first half from here on, as the device has it.
+                for i in 0..out.len() {
+                    buf[i] = (buf[2 * i] + buf[2 * i + 1]) * 0.5;
+                }
+                self.pilot.play(&mut buf[..out.len()], 1);
+                for (o, s) in out.iter_mut().zip(buf.iter()) {
+                    *o = out_sample(*s);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn build_stream<T>(
     device: &Device,
     config: &StreamConfig,
-    mut lent: Lent,
+    lent: Lent,
     shared: Arc<Shared>,
     pulse: Arc<Pulse>,
     pro_audio: bool,
@@ -70,18 +136,11 @@ pub(super) fn build_stream<T>(
 where
     T: SizedSample + FromSample<f32>,
 {
-    let channels = config.channels as usize;
-    let rate = config.sample_rate;
-    // The mixer's channels; more than the stream's only for a mono device,
-    // which gets the mean of the first pair.
-    let engine_channels = channels.max(MIN_ENGINE_CHANNELS as usize);
-    let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * engine_channels];
-    let beat = pulse.clone();
-    let frames = shared.clone();
     // The callback thread joins MMCSS in its first callback (one system call
     // per stream, before any audio of it is due).
     let mut join_pro_audio = pro_audio;
-    let mut noise = Noise::default();
+    let (beat, rate) = (pulse.clone(), config.sample_rate);
+    let mut player = Player::new(lent, shared.clone(), config.channels, rate);
     let stream = device.build_output_stream(
         *config,
         move |data: &mut [T], info| {
@@ -89,34 +148,11 @@ where
                 realtime::join_pro_audio();
             }
             beat.beats.fetch_add(1, Ordering::Relaxed);
-            let count = (data.len() / channels) as u32;
-            frames.callback_frames.store(count, Ordering::Relaxed);
-            frames.callbacks.fetch_add(1, Ordering::Relaxed);
             let told = info.timestamp();
             let delay = told.playback.checked_duration_since(told.callback);
-            frames.latency.store(latency_micros(delay, count, rate), Ordering::Relaxed);
-            let keep_alive = f32::from_bits(frames.keep_alive.load(Ordering::Relaxed));
-            let mut out_sample = |s: f32| {
-                let s = if keep_alive > 0.0 { (s + noise.sample() * keep_alive).clamp(-1.0, 1.0) } else { s };
-                device_sample(s)
-            };
-            if engine_channels == channels {
-                for out in data.chunks_mut(scratch.len()) {
-                    let buf = &mut scratch[..out.len()];
-                    lent.process(buf);
-                    for (o, s) in out.iter_mut().zip(buf.iter()) {
-                        *o = out_sample(*s);
-                    }
-                }
-            } else {
-                for out in data.chunks_mut(MAX_CALLBACK_FRAMES) {
-                    let buf = &mut scratch[..out.len() * engine_channels];
-                    lent.process(buf);
-                    for (o, frame) in out.iter_mut().zip(buf.chunks_exact(engine_channels)) {
-                        *o = out_sample((frame[0] + frame[1]) * 0.5);
-                    }
-                }
-            }
+            let latency = latency_micros(delay, player.frames_of(data), rate);
+            player.shared.latency.store(latency, Ordering::Relaxed);
+            player.fill(data);
         },
         move |err: cpal::Error| stream_error(&err, &pulse, &shared),
         None,
@@ -201,5 +237,150 @@ mod tests {
         assert!(device_sample::<i32>(1.0) > i32::MAX - 512);
         let i24 = |s| device_sample::<I24>(s).inner();
         assert_eq!((i24(1.0), i24(0.5), i24(-1.0)), ((1 << 23) - 1, 1 << 22, -(1 << 23)));
+    }
+
+    use std::time::Duration as Span;
+
+    use jq_engine::EngineConfig;
+
+    use crate::output::ToneOut;
+    use crate::output::null::Home;
+    use crate::output::patience::Waits;
+
+    const RATE: u32 = 48_000;
+
+    /// A callback as a device calls it. The mixer plays nothing, so all but the tone is silence.
+    fn player(channels: u16) -> (Player, Arc<Shared>, Waits) {
+        let (_, mixer) = jq_engine::engine(EngineConfig::new(RATE, usize::from(channels.max(2))));
+        let shared = Arc::new(Shared::default());
+        let lent = Lent { mixer: Some(mixer), home: Home::default() };
+        let waits = shared.pilot.waits.clone();
+        (Player::new(lent, shared.clone(), channels, RATE), shared, waits)
+    }
+
+    /// What `channel` (from 0) plays in the next `ms`, in callbacks of 480 frames; all others are silent.
+    fn heard(player: &mut Player, ms: usize, channel: usize) -> Vec<f32> {
+        let channels = player.channels;
+        let mut heard = Vec::new();
+        for _ in 0..ms / 10 {
+            let mut data = vec![9.0f32; 480 * channels];
+            player.fill(&mut data);
+            for frame in data.chunks_exact(channels) {
+                assert!(frame.iter().enumerate().all(|(i, s)| i == channel || *s == 0.0));
+                heard.push(frame[channel]);
+            }
+        }
+        heard
+    }
+
+    fn peak(samples: &[f32]) -> f32 {
+        samples.iter().fold(0.0, |peak, s| peak.max(s.abs()))
+    }
+
+    /// No step is larger than that of a sine of this amplitude and frequency.
+    fn is_smooth(samples: &[f32], amplitude: f32, frequency: f32) -> bool {
+        let most = amplitude * std::f32::consts::TAU * frequency / RATE as f32 + amplitude / 200.0;
+        samples.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= most)
+    }
+
+    fn tone(channel: usize, frequency: f32, level_db: impl Into<Option<f64>>) -> Option<ToneOut> {
+        Some(ToneOut { channel, frequency, level_db: level_db.into() })
+    }
+
+    #[test]
+    fn the_callback_plays_the_tone_on_its_channel_and_fades_it() {
+        let (mut player, shared, _) = player(8);
+        assert_eq!(peak(&heard(&mut player, 100, 7)), 0.0);
+        shared.pilot.set(tone(8, 2_563.0, -20.0));
+        let begins = heard(&mut player, 1000, 7);
+        assert!(shared.pilot.sounds() && is_smooth(&begins, 0.1, 2_563.0));
+        assert!((peak(&begins) - 0.1).abs() < 1e-4 && peak(&begins[..48]) < 0.03);
+        let turns = begins.windows(2).filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0).count();
+        assert!((2_562..=2_564).contains(&turns), "{turns}");
+        // Another level, then silence, in which the channel stays its own.
+        shared.pilot.set(tone(8, 2_563.0, -6.0));
+        let louder = heard(&mut player, 100, 7);
+        assert!(is_smooth(&louder, 0.5012, 2_563.0) && (peak(&louder) - 0.5012).abs() < 1e-3);
+        shared.pilot.set(tone(8, 2_563.0, None));
+        let ends = heard(&mut player, 100, 7);
+        assert!(is_smooth(&ends, 0.5012, 2_563.0) && !shared.pilot.sounds());
+        assert_eq!(peak(&ends[300..]), 0.0);
+    }
+
+    #[test]
+    fn another_channel_or_frequency_is_faded_over_to() {
+        let (mut player, shared, _) = player(4);
+        shared.pilot.set(tone(3, 2_563.0, -20.0));
+        heard(&mut player, 50, 2);
+        shared.pilot.set(tone(3, 3_229.0, -20.0));
+        let other = heard(&mut player, 1000, 2);
+        assert!(is_smooth(&other, 0.1, 3_229.0));
+        let turns = other.windows(2).filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0).count();
+        assert!((3_180..=3_230).contains(&turns), "{turns}");
+        shared.pilot.set(tone(1, 3_229.0, -20.0));
+        heard(&mut player, 10, 2);
+        assert!(peak(&heard(&mut player, 50, 0)) > 0.09);
+        // One that the device does not have plays nowhere.
+        shared.pilot.set(tone(9, 3_229.0, -20.0));
+        heard(&mut player, 10, 0);
+        assert_eq!(peak(&heard(&mut player, 50, 0)), 0.0);
+        assert!(!shared.pilot.sounds());
+        shared.pilot.set(None);
+        assert_eq!(peak(&heard(&mut player, 50, 0)), 0.0);
+    }
+
+    #[test]
+    fn the_tone_stops_while_the_show_thread_stands_still_but_not_while_that_waits() {
+        let (mut player, shared, waits) = player(2);
+        shared.pilot.set(tone(2, 2_563.0, -20.0));
+        // Signs come, if irregularly.
+        for _ in 0..5 {
+            assert!(peak(&heard(&mut player, 1900, 1)[480..]) > 0.09);
+            shared.pilot.give_sign();
+        }
+        assert!(peak(&heard(&mut player, 2000, 1)[480..]) > 0.09);
+        let stops = heard(&mut player, 100, 1);
+        assert!(is_smooth(&stops, 0.1, 2_563.0));
+        assert!(peak(&heard(&mut player, 100, 1)) == 0.0 && !shared.pilot.sounds());
+        shared.pilot.give_sign();
+        assert!(peak(&heard(&mut player, 100, 1)) > 0.09 && shared.pilot.sounds());
+
+        let waiting = waits.begin();
+        assert!(peak(&heard(&mut player, 29_000, 1)[1_300_000..]) > 0.09);
+        heard(&mut player, 2_000, 1);
+        assert_eq!(peak(&heard(&mut player, 100, 1)), 0.0, "no driver takes so long");
+        drop(waiting);
+        // Back from the driver it gives a sign.
+        shared.pilot.give_sign();
+        assert!(peak(&heard(&mut player, 1000, 1)) > 0.09);
+        assert!(Span::from_secs(2) == crate::output::HANGS);
+    }
+
+    #[test]
+    fn it_takes_the_place_of_what_the_mixer_plays_there() {
+        let (player, shared, _) = player(2);
+        let (mut controller, mixer) = jq_engine::engine(EngineConfig::new(RATE, 2));
+        let buffer = jq_engine::AudioBuffer::from_interleaved_stereo(RATE, vec![0.5; 96_000]);
+        // (Straight to the channels, as a preview.)
+        controller.play(jq_engine::VoiceParams::new(Arc::new(buffer))).unwrap();
+        let mut player = Player { lent: Lent { mixer: Some(mixer), home: Home::default() }, ..player };
+        shared.pilot.set(tone(2, 2_563.0, None));
+        let mut data = vec![0.0f32; 9_600];
+        player.fill(&mut data);
+        assert!(data.as_chunks::<2>().0.iter().all(|frame| frame[1] == 0.0) && data[9_000] != 0.0);
+        // Integers as well, beside the noise that keeps a device awake.
+        shared.keep_alive.store(1e-4f32.to_bits(), Ordering::Relaxed);
+        shared.pilot.set(tone(2, 2_563.0, 0.0));
+        let mut data = vec![0i16; 9_600];
+        player.fill(&mut data);
+        assert!(data.as_chunks::<2>().0.iter().map(|frame| frame[1]).max().unwrap() > 32_700);
+    }
+
+    #[test]
+    fn a_mono_device_can_have_it_too() {
+        let (mut player, shared, _) = player(1);
+        shared.pilot.set(tone(1, 2_563.0, -20.0));
+        let heard = heard(&mut player, 100, 0);
+        assert!((peak(&heard) - 0.1).abs() < 1e-3 && is_smooth(&heard, 0.1, 2_563.0));
     }
 }

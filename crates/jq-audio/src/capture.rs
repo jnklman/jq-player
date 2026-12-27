@@ -156,6 +156,8 @@ pub struct CaptureState {
     /// It is running, but for a while nothing but digital silence has come in: muted, not plugged in, or the system
     /// keeps the signal back.
     pub silent: bool,
+    /// When anything but digital silence last came in, on whatever channel; as it was opened if none has.
+    pub sound: Option<Instant>,
     /// Gaps in what came in since it was opened, as far as the host tells (xruns).
     pub xruns: u32,
     /// Of a program: where else it is heard.
@@ -408,6 +410,7 @@ impl<S: Source> Worker<S> {
                         info: Some(up.info.clone()),
                         problems: problems(&self.routes, up.info.channels),
                         silent: now.duration_since(up.sound) >= SILENCE,
+                        sound: Some(up.sound),
                         xruns: up.lines.pulse.xruns.load(Ordering::Relaxed),
                         direct: self.source.direct_sound(),
                     };

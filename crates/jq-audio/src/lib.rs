@@ -10,6 +10,7 @@ mod devices;
 mod error;
 mod lists;
 mod output;
+mod pilot;
 #[cfg(target_os = "linux")]
 mod pipewire_default;
 mod realtime;
@@ -27,7 +28,8 @@ pub use devices::{
 pub use error::AudioError;
 pub use lists::ListWatch;
 pub use output::patience::{Waiting, Waits, this_thread_waits};
-pub use output::{AudioOutput, DeviceProbe, OutputInfo, OutputSpec};
+pub use output::{AudioOutput, DeviceProbe, HANGS, HANGS_WAITING, OutputInfo, OutputSpec, ToneOut};
+pub use pilot::{BACKUP_TONE, Detector, Ear, Heard, PRIMARY_TONE, Sense};
 
 /// The contents of `mutex`, also after a thread has panicked with it.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

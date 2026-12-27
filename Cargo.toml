@@ -30,6 +30,10 @@ opt-level = 3
 [profile.dev.package.jq-engine]
 opt-level = 3
 
+# What is made in that callback beside it, and the listening for a pilot tone.
+[profile.dev.package.jq-audio]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1
 lto = true

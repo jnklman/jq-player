@@ -154,6 +154,15 @@ impl InputReader {
         self.settings
     }
 
+    /// For whoever listens to an input without an engine: adds all that has come in to `frames`. Whether some was lost
+    /// since the last call, so that this does not go on where the last ended.
+    pub fn read(&mut self, frames: &mut Vec<[f32; 2]>) -> bool {
+        if let Ok(chunk) = self.frames.read_chunk(self.frames.slots()) {
+            frames.extend(chunk);
+        }
+        self.take_gap()
+    }
+
     fn drop_frames(&mut self, frames: usize) {
         if let Ok(chunk) = self.frames.read_chunk(frames.min(self.frames.slots())) {
             chunk.commit_all();
