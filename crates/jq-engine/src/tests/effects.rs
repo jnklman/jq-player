@@ -170,7 +170,7 @@ fn idle_effects_change_nothing_whatever_is_done() {
                 ][dice.roll(3) as usize];
                 let time = Duration::from_millis(u64::from(dice.roll(30)));
                 let level = dice.roll(100) as f32 / 100.0;
-                match dice.roll(14) {
+                match dice.roll(16) {
                     0 | 1 => ctl.pause(id),
                     2..5 => ctl.resume(id),
                     5 if dice.roll(3) == 0 => ctl.stop(id),
@@ -181,6 +181,8 @@ fn idle_effects_change_nothing_whatever_is_done() {
                     10 => ctl.speed_to(id, 0.7 + level, 0.7 + level, time, Curve::LINEAR),
                     11 if dice.roll(3) == 0 => ctl.set_speed(id, 1.0, 1.2),
                     12 => ctl.hold_fade(id, dice.roll(2) == 0),
+                    13 => ctl.set_correction(id, 0.003 * (level - 0.5), time),
+                    14 => ctl.shift(id, i64::from(dice.roll(300)) - 150, time),
                     _ => ctl.set_pan(id, level - 0.5),
                 }
                 .unwrap();

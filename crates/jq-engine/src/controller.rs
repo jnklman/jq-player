@@ -477,6 +477,30 @@ impl Controller {
         self.send(Command::Hold { id, ramp: Held::Speed, held })
     }
 
+    /// Has a voice that plays a file read it by `share` faster than at its rate (0.001: by a thousandth, below 0 slower;
+    /// at most [`crate::MAX_CORRECTION`]), for following another clock. The speed glides there over `d`, at once in a voice
+    /// that is not heard yet or stands, beside the rate and its moves, and the pitch of a stretched voice stays. Positions
+    /// are the real ones; the rate that is told and [`Event::NearEnd`] go by the rate alone, so what depends on a place in
+    /// the file comes there.
+    ///
+    /// At 0 a voice sounds as it does without: one at a rate of 1 then plays the frames of the file as they are, after a
+    /// last bit of the way (at most a quarter of a second) to a whole one.
+    pub fn set_correction(&mut self, id: VoiceId, share: f32, d: Duration) -> Result<(), EngineError> {
+        let frames = self.frames(d);
+        self.send(Command::SetCorrection { id, share, frames })
+    }
+
+    /// Has a voice play on `by` frames of the file from where it is (below 0: before that), crossfading. Unlike
+    /// [`Controller::seek`] nothing else comes of it: loops and their passes, exits waiting for a mark and the effects
+    /// stay as they are. For small ways, and only where playback simply runs from one place to the other: nothing is
+    /// done across a loop's end or its start on a later pass, at a mark that is waited for, within another crossfade or a
+    /// loop's delay, at the end, where a stream is not loaded, or to a voice that is starting, stands or stops. The
+    /// next [`Event::Position`]s tell whether it was.
+    pub fn shift(&mut self, id: VoiceId, by: i64, crossfade: Duration) -> Result<(), EngineError> {
+        let crossfade_frames = self.frames(crossfade);
+        self.send(Command::Shift { id, by, crossfade_frames })
+    }
+
     /// Moves a voice's balance to `pan` over `d` (a pan cue).
     pub fn pan_to(&mut self, id: VoiceId, pan: f32, d: Duration, curve: Curve) -> Result<(), EngineError> {
         let frames = self.frames(d);

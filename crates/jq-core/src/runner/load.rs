@@ -208,6 +208,8 @@ pub(super) struct Placing<'a> {
     pub(super) paused: bool,
     /// Reverbs of voices started before it that the runner does not count yet.
     pub(super) reverbs: usize,
+    /// The same of voices with a stretcher.
+    pub(super) stretched: usize,
     /// The reverbs that are off for want of room, whatever room there is; `None`: as there is room.
     pub(super) dry: Option<&'a [EffectId]>,
     /// It comes in with a short blend, as in the middle of something.
@@ -438,7 +440,7 @@ impl Runner {
             self.sync_ducks(way);
         }
         // Of the voices handed over so far.
-        let mut reverbs = 0;
+        let (mut reverbs, mut stretched) = (0, 0);
         for h in virtual_engine.hand_over() {
             let id = h.id;
             // A live input is itself; there is no file.
@@ -457,9 +459,10 @@ impl Runner {
                 },
             };
             let Some(a) = played.active.iter_mut().find(|a| a.voice == id) else { continue };
-            let how = Placing { paused: !start, reverbs, dry: None, blend: false };
+            let how = Placing { paused: !start, reverbs, stretched, dry: None, blend: false };
             let Ok(voice) = self.place(h, file, a, how) else { continue };
             reverbs += effects::reverbs(&a.effects);
+            stretched += usize::from(a.stretched);
             voices.insert(id, voice);
         }
         played.active.retain(|a| voices.values().any(|v| *v == a.voice));
@@ -492,12 +495,23 @@ impl Runner {
     /// record `a`.
     pub(super) fn place(
         &mut self,
-        h: Handover,
+        mut h: Handover,
         file: Option<Arc<AudioBuffer>>,
         a: &mut Active,
         how: Placing,
     ) -> Result<VoiceId, EngineError> {
         let mut p = h.params;
+        let needs = p.pitch != p.rate || h.speed.is_some_and(|(rate, pitch, ..)| pitch != rate);
+        // (What another runner told has one there.)
+        a.stretched = needs && (how.dry.is_some() || self.has_stretcher(a.cue, how.stretched));
+        if needs && !a.stretched {
+            a.unstretched = true;
+            p.pitch = p.rate;
+            if let Some((rate, pitch, ..)) = &mut h.speed {
+                *pitch = *rate;
+            }
+            self.tell_unstretched(a.cue);
+        }
         if let Some(file) = file {
             // In place of its stand-in, arranged the same way.
             p.buffer = parts::rearranged(&p.buffer, file);
@@ -553,6 +567,7 @@ impl Runner {
         p.paused |= how.blend;
         let voice = self.engine.play(p)?;
         self.ways.begin(ways.of_voice(voice));
+        self.follow_from_start(voice, a.stretched);
         let engine = &mut self.engine;
         let _ = engine.set_envelope(voice, h.envelope, h.stop);
         let _ = engine.hold_fade(voice, h.envelope_held);

@@ -55,6 +55,9 @@ impl Hit {
     }
 }
 
+/// A voice so near (seconds) to where a jump that was told leads is there already.
+const THERE: f64 = 0.01;
+
 impl Runner {
     /// Whether toggling the pause of `cues` together pauses them: if any of them still plays; else it resumes them all.
     pub fn toggling_pauses(&self, cues: &[CueId]) -> bool {
@@ -768,6 +771,7 @@ impl Runner {
         let d = d.max(PARAM_SMOOTHING);
         for &(v, rate, pitch) in &moves {
             self.take_over(v, Held::Speed);
+            let pitch = self.pitch_for(v, rate, pitch);
             self.send(|e| e.speed_to(v, rate, pitch, d, curve));
         }
         moves.into_iter().map(|(v, ..)| v).collect()
@@ -823,6 +827,7 @@ impl Runner {
             moved.extend([(v, Held::Gain), (v, Held::Pan)]);
             if let Some((rate, pitch)) = speed {
                 self.take_over(v, Held::Speed);
+                let pitch = self.pitch_for(v, rate, pitch);
                 self.send(|e| e.speed_to(v, rate, pitch, d, Curve::S));
                 moved.push((v, Held::Speed));
             }
@@ -904,7 +909,17 @@ impl Runner {
                 a.started.map_or(0.0, |started| at.saturating_duration_since(started).as_secs_f64());
             places.push(Place { voice: a.name(), secs: target as f64 / rate, back, elapsed });
             let passed = a.loops.iter().filter(|l| l.repeats.is_none() && l.end <= target).count();
-            a.exits = if back { passed } else { a.exits.max(passed) };
+            let exits = if back { passed } else { a.exits.max(passed) };
+            // It may only just have begun, so that it is there: another jump would be heard.
+            let near = (target as f64 - a.frame as f64).abs() < THERE * rate;
+            if told.is_some()
+                && near
+                && (exits, a.cut_short && !back) == (a.exits, a.cut_short)
+                && a.pass.is_none()
+            {
+                continue;
+            }
+            a.exits = exits;
             // A counted loop left early holds again for the passes it had
             // left (the engine keeps its pass).
             a.cut_short &= !back;
@@ -913,6 +928,7 @@ impl Runner {
         }
         self.mirror.note(|| Choice::Jump(places));
         for (v, frame, back) in sends {
+            self.no_longer_there(v);
             self.send(
                 |e| if back { e.seek_rearming(v, frame, crossfade) } else { e.seek(v, frame, crossfade) },
             );

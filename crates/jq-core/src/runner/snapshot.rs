@@ -199,6 +199,7 @@ impl Runner {
         roots.retain(|(go, ..)| self.names_go(*go));
         Snapshot {
             number: self.mirror.number,
+            latency: self.clock.latency(),
             voices: self.active.iter().filter(|a| !a.is_cut_off()).map(|a| self.told_voice(a, now)).collect(),
             timers: self.timers.iter().map(|timer| self.told_timer(timer, now)).collect(),
             fades: self.fading.iter().map(|fading| self.told_fade(fading, now)).collect(),
@@ -321,6 +322,8 @@ impl Runner {
             effects: _,
             dry,
             unstretched,
+            // (Those that are not have one if they need it.)
+            stretched: _,
             // (Never among what runs.)
             rings: _,
         } = a;

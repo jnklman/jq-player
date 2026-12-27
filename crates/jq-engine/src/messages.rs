@@ -149,6 +149,18 @@ pub(crate) enum Command {
         frames: u32,
         curve: Curve,
     },
+    /// Reads a voice's file by `share` faster than at its rate, gliding there.
+    SetCorrection {
+        id: VoiceId,
+        share: f32,
+        frames: u32,
+    },
+    /// Moves on by so many frames of the file, with all else as it was.
+    Shift {
+        id: VoiceId,
+        by: i64,
+        crossfade_frames: u32,
+    },
     /// Moves a voice's gains for the busses. One whose target is the given gain
     /// already is left alone: its move goes on in its own time, or stays held.
     SetSends {
@@ -274,6 +286,8 @@ pub enum Event {
     },
     Position {
         id: VoiceId,
+        /// Frames the engine had given out by then: `frame` comes with the next one.
+        at: u64,
         frame: usize,
         gain: f32,
         looping: bool,

@@ -717,3 +717,28 @@ fn a_hold_before_the_stretcher_takes_over_holds_the_speed_move() {
     ctl.hold_speed(id, false).unwrap();
     assert_eq!(rate(&mut ctl, &mut mix, &mut out), 0.5, "goes on");
 }
+
+/// Whatever the callback's length, and between the stretcher's blocks as well.
+#[test]
+fn a_stretched_voice_tells_where_it_is_to_the_frame() {
+    let config =
+        EngineConfig { report_rate_hz: HZ, stretchers: 1, prime_ratio: 16, ..EngineConfig::new(HZ, 2) };
+    let (mut ctl, mut mix) = engine(config);
+    let mut voice = VoiceParams::new(sine_buffer(440.0, 1.0));
+    (voice.rate, voice.pitch) = (1.25, 1.0);
+    ctl.play(voice).unwrap();
+    let mut out = vec![0.0; 7 * 2];
+    let mut reports = Vec::new();
+    for _ in 0..3000 {
+        mix.process(&mut out);
+        reports.extend(ctl.poll_events().filter_map(|e| match e {
+            Event::Position { at, frame, .. } => Some((at as f64, frame as f64)),
+            _ => None,
+        }));
+    }
+    let (from, first) = reports[1000];
+    for (at, frame) in &reports[1000..] {
+        let expected = first + (at - from) * 1.25;
+        assert!((frame - expected).abs() <= 2.0, "at {at}: {frame} instead of {expected}");
+    }
+}

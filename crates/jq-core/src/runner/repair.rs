@@ -35,9 +35,9 @@ use crate::order::Order;
 use crate::parts;
 
 /// Times (of waits, fades, stopwatches) may be so many seconds apart: a command takes its time to get here.
-const LATE: f64 = 0.1;
+pub(super) const LATE: f64 = 0.1;
 /// So far from its place a voice is started anew there; what is less is told as an [`Offset`].
-const FAR: f64 = 0.15;
+pub(super) const FAR: f64 = 0.15;
 /// The same of a paused one, which is not heard.
 const FAR_PAUSED: f64 = 0.05;
 /// A difference counts once two reports have it, this long after each other at least.
@@ -94,7 +94,7 @@ impl Differs {
 }
 
 /// The cue it starts, whose it is, the step of a playlist (or whether it is a follow), and which of several such.
-type TimerName = (CueId, CueId, Result<usize, bool>, usize);
+pub(super) type TimerName = (CueId, CueId, Result<usize, bool>, usize);
 
 /// What a runner keeps for coming to what another one is.
 #[derive(Default)]
@@ -164,7 +164,7 @@ enum Can {
     Never,
 }
 
-fn timer_names(timers: &[ToldTimer]) -> Vec<TimerName> {
+pub(super) fn timer_names(timers: &[ToldTimer]) -> Vec<TimerName> {
     let mut names: Vec<TimerName> = Vec::new();
     for timer in timers {
         let kind = match timer.kind {
@@ -188,6 +188,11 @@ fn alike<T>(one: Option<T>, other: Option<T>, near: impl Fn(T, T) -> bool) -> bo
     }
 }
 
+/// How much later than there what is given out here is heard, as far as both know.
+fn lag(mine: &Snapshot, theirs: &Snapshot) -> f64 {
+    mine.latency.zip(theirs.latency).map_or(0.0, |(own, there)| own - there)
+}
+
 fn close(one: f64, other: f64) -> bool {
     (one - other).abs() <= 0.02
 }
@@ -208,6 +213,7 @@ impl Runner {
         if theirs.number != self.mirror.number {
             self.repairs.report = None;
             self.repairs.suspects.clear();
+            self.still_follows(now);
             return Compared::default();
         }
         let mine = self.snapshot(now);
@@ -215,6 +221,7 @@ impl Runner {
         let lacks = self.lacking(&theirs, &mut found);
         let offsets = self.offsets(&mine, &theirs, age);
         self.agree_quietly(&theirs, age, now);
+        self.keep_time(&theirs, &mine, age, now);
         let known = std::mem::take(&mut self.repairs.suspects);
         let since = |differs: &Differs| {
             known.iter().find(|(is, _)| is.is_same_matter(differs)).map_or(now, |(_, since)| *since)
@@ -240,6 +247,7 @@ impl Runner {
             self.repairs.suspects = rest;
         }
         let repairs = self.set_right(due, whole, age, now);
+        self.follow(&offsets, now);
         Compared { judged: true, whole, repairs, offsets, lacks }
     }
 
@@ -355,7 +363,7 @@ impl Runner {
     }
 
     /// The voice of this name, unless it is just being cut off.
-    fn voice_there(&self, name: VoiceName) -> Option<usize> {
+    pub(super) fn voice_there(&self, name: VoiceName) -> Option<usize> {
         self.active.iter().position(|a| a.name() == name && !a.is_cut_off())
     }
 
@@ -390,8 +398,16 @@ impl Runner {
         self.oops_until = theirs.oops.map(|(go, left)| (go, until(left)));
     }
 
-    /// How a voice here and there are apart, in seconds of the file; both `None`: that cannot be told.
-    fn apart(&self, a: &Active, mine: &ToldVoice, theirs: &ToldVoice, age: Duration) -> Option<f64> {
+    /// How far a voice here and there are apart as they are heard, in seconds of the file, what is given out here being heard
+    /// by `lag` seconds later than there; `None`: that cannot be told.
+    fn apart(
+        &self,
+        a: &Active,
+        mine: &ToldVoice,
+        theirs: &ToldVoice,
+        age: Duration,
+        lag: f64,
+    ) -> Option<f64> {
         let rounds = self.rounds(a);
         let age = if theirs.paused { Duration::ZERO } else { age };
         let again = a.again(theirs.at.pass, theirs.exits, theirs.cut_short);
@@ -405,7 +421,9 @@ impl Runner {
             }
             Again::Forever => again,
         };
-        rounds.ahead(&(mine.at, own), &(there, left(again, theirs.at.pass, there.pass)))
+        let ahead = rounds.ahead(&(mine.at, own), &(there, left(again, theirs.at.pass, there.pass)))?;
+        let lag = if mine.paused { 0.0 } else { lag * f64::from(a.rate_now) };
+        Some(ahead - lag)
     }
 
     /// The voices that run on both, each by its place in `self.active`.
@@ -421,12 +439,13 @@ impl Runner {
     }
 
     fn offsets(&self, mine: &Snapshot, theirs: &Snapshot, age: Duration) -> Vec<Offset> {
+        let lag = lag(mine, theirs);
         let of = |(a, mine, theirs): (&Active, &ToldVoice, &ToldVoice)| {
             let plays = mine.elapsed.is_some() && theirs.elapsed.is_some() && !a.is_endless();
             if !plays || mine.paused != theirs.paused || mine.next.continues != theirs.next.continues {
                 return None;
             }
-            let apart = self.apart(a, mine, theirs, age)?;
+            let apart = self.apart(a, mine, theirs, age, lag)?;
             let rests = |way: &ToldWay, age| way.left(age).is_zero();
             let rate = f64::from(mine.rate.to).max(0.01);
             let steady = rests(&mine.rate, Duration::ZERO)
@@ -509,7 +528,7 @@ impl Runner {
             }
         }
         for (a, own, there) in self.both(mine, theirs) {
-            self.voice_differs(a, own, there, age, &mut found);
+            self.voice_differs(a, own, there, (age, lag(mine, theirs)), &mut found);
         }
         self.timers_differ(mine, theirs, age, &mut found);
         self.fades_differ(mine, theirs, age, &mut found);
@@ -544,7 +563,7 @@ impl Runner {
         a: &Active,
         own: &ToldVoice,
         there: &ToldVoice,
-        age: Duration,
+        (age, lag): (Duration, f64),
         found: &mut Vec<Differs>,
     ) {
         let name = own.name;
@@ -552,7 +571,8 @@ impl Runner {
         let plays = own.elapsed.is_some() && there.elapsed.is_some();
         let far = if own.paused { FAR_PAUSED } else { FAR };
         let rate = f64::from(a.rate_now).max(0.01);
-        let in_place = || self.apart(a, own, there, age).is_some_and(|apart| (apart / rate).abs() <= far);
+        let in_place =
+            || self.apart(a, own, there, age, lag).is_some_and(|apart| (apart / rate).abs() <= far);
         let elsewhere = own.paused != there.paused
             || (file(own) != file(there) && file(there).is_some())
             || (own.input != there.input && there.input.is_some())
@@ -584,6 +604,8 @@ impl Runner {
             && (!own.rate.is_like(&there.rate, age, value(0.002), LATE)
                 || !(pitch || there.unstretched)
                 || (there.unstretched && !own.unstretched)
+                // (The same number of stretchers is given out on both.)
+                || (self.stretchers.is_some() && own.unstretched && !there.unstretched)
                 || own.rate_offset != there.rate_offset
                 || !alike(own.speed_set.0, there.speed_set.0, |one, other| (one - other).abs() <= 0.2)
                 || !alike(own.speed_set.1, there.speed_set.1, close))
@@ -1038,8 +1060,12 @@ impl Runner {
             e.speed_to(voice, rate, pitch, left, curve)?;
             if told.rate.held { e.hold_speed(voice, true) } else { Ok(()) }
         });
-        self.active[i].take_speed(told);
-        self.active[i].speed_moved = true;
+        let a = &mut self.active[i];
+        a.take_speed(told);
+        a.speed_moved = true;
+        if pitch != rate {
+            (a.stretched, a.unstretched) = (true, false);
+        }
     }
 
     fn set_send(&mut self, told: &ToldVoice, bus: &str, age: Duration) {
@@ -1296,7 +1322,7 @@ impl Runner {
         let Some(handover) = virtual_engine.hand_over().into_iter().next() else { return false };
         a.live_effects.become_told(&a.chain, &told.effects, |there| numbers.of(there), (now, age), stands);
         let dry = dry_there(&a.live_effects, told);
-        let how = Placing { paused: false, reverbs: 0, dry: Some(&dry), blend: true };
+        let how = Placing { paused: false, reverbs: 0, stretched: 0, dry: Some(&dry), blend: true };
         if self.place(handover, ready.file, &mut a, how).is_err() {
             return false;
         }
@@ -1340,6 +1366,8 @@ impl Runner {
         let region = at.pass.and_then(|(index, _)| a.loops.get(index));
         let gap = at.gap.filter(|_| region.is_some()).map_or(0, |gap| frames_of(gap, a_second).max(1));
         let start = if gap > 0 { region.map_or(frame, |region| region.start) } else { frame };
+        // (At the very end of its pass it is still in that one.)
+        let start = region.map_or(start, |region| start.min(region.end.saturating_sub(1)));
         let around = a.loops.iter().position(|region| region.end > start);
         let same = around.is_some() && around == at.pass.map(|(index, _)| index);
         let (pass, repeats) = match at.pass.filter(|_| same) {

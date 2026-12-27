@@ -50,6 +50,32 @@ fn kernel(table: &[f32], u: f64) -> f64 {
     }
 }
 
+/// The taps on one side of the output, a frame each from the next, for the kernel at its full width.
+struct Taps {
+    /// Where the first one is in the table, and how far on to the next value.
+    first: usize,
+    between: f64,
+}
+
+impl Taps {
+    /// The first one is `distance` (0…1) away.
+    #[inline]
+    fn from(distance: f64) -> Self {
+        let at = distance * RESOLUTION as f64;
+        Self { first: at as usize, between: at - (at as usize) as f64 }
+    }
+
+    /// [`kernel`] at the `tap`th.
+    #[inline]
+    fn weight(&self, table: &[f32], tap: usize) -> f64 {
+        let i = self.first + tap * RESOLUTION;
+        match table.get(i..i + 2) {
+            Some(&[a, b]) => a as f64 + (b as f64 - a as f64) * self.between,
+            _ => 0.0,
+        }
+    }
+}
+
 /// How wide the kernel is for a rate, so that nothing folds back.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Band {
@@ -120,7 +146,7 @@ impl Resampler {
         self.phase = 0.0;
     }
 
-    /// Frames still to push before [`Resampler::next`] can run.
+    /// Frames still to push before [`Resampler::next_in`] can run.
     #[inline]
     pub(crate) fn wanted(&self) -> usize {
         (self.center + HALF_MAX + 1).saturating_sub(self.pushed)
@@ -161,13 +187,6 @@ impl Resampler {
         if self.center < self.pushed { self.positions[self.center % RING] } else { next }
     }
 
-    /// The output frame at the current position, then steps `rate` frames
-    /// ahead. Call only with [`Resampler::wanted`] at 0.
-    #[inline]
-    pub(crate) fn next(&mut self, table: &[f32], rate: f64) -> (f32, f32) {
-        self.next_in(table, rate, &Band::of(rate))
-    }
-
     /// [`Resampler::wanted`] for [`Resampler::next_in`] alone, which looks ahead no further than `band` needs.
     #[inline]
     pub(crate) fn wanted_by(&self, band: &Band) -> usize {
@@ -185,8 +204,25 @@ impl Resampler {
         near
     }
 
-    /// [`Resampler::next`] with a given `band`, for a rate that moves a little around a nominal one: the sound does
-    /// not change with it.
+    /// Goes to the nearest frame if the output stands less than `within` off it, before or after: as [`Resampler::snap`]
+    /// for a rate that comes near 1 from either side.
+    #[inline]
+    pub(crate) fn settle(&mut self, within: f64) -> bool {
+        if self.phase > 1.0 - within {
+            self.center += 1;
+            self.phase = 0.0;
+        }
+        self.snap(within)
+    }
+
+    /// Whether the head has nothing more to deliver.
+    pub(crate) fn is_ending(&self) -> bool {
+        self.ended_at.is_some()
+    }
+
+    /// The output frame at the current position, then steps `rate` frames
+    /// ahead. Call only with [`Resampler::wanted`] at 0, or [`Resampler::wanted_by`] for `band`. That is given apart, as for
+    /// a rate that moves a little around a nominal one it stays that of the nominal one, or the sound would change with it.
     #[inline]
     pub(crate) fn next_in(&mut self, table: &[f32], rate: f64, band: &Band) -> (f32, f32) {
         let out = if self.phase == 0.0 && rate == 1.0 {
@@ -194,13 +230,25 @@ impl Resampler {
         } else {
             let Band { cutoff, half } = *band;
             let (mut l, mut r, mut sum) = (0.0f64, 0.0f64, 0.0f64);
-            for k in 0..2 * half {
-                let offset = k as isize - half as isize + 1;
-                let w = kernel(table, (offset as f64 - self.phase) * cutoff);
+            let mut add = |offset: isize, weight: f64| {
                 let (fl, fr) = self.frames[(self.center as isize + offset) as usize % RING];
-                l += fl as f64 * w;
-                r += fr as f64 * w;
-                sum += w;
+                l += fl as f64 * weight;
+                r += fr as f64 * weight;
+                sum += weight;
+            };
+            if cutoff == 1.0 {
+                // The taps are whole steps of the table apart, so all of a side lie at the same place between two values.
+                let before = Taps::from(self.phase);
+                let after = Taps::from(1.0 - self.phase);
+                for tap in 0..half {
+                    add(-(tap as isize), before.weight(table, tap));
+                    add(tap as isize + 1, after.weight(table, tap));
+                }
+            } else {
+                for k in 0..2 * half {
+                    let offset = k as isize - half as isize + 1;
+                    add(offset, kernel(table, (offset as f64 - self.phase) * cutoff));
+                }
             }
             // Normalized, so the level stays exact at every phase.
             if sum.abs() > 1e-9 { ((l / sum) as f32, (r / sum) as f32) } else { (0.0, 0.0) }

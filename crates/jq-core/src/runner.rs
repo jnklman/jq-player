@@ -33,8 +33,11 @@ use crate::watch::Stamps;
 mod action;
 mod active;
 mod busses;
+mod clock;
+mod drift;
 mod ducks;
 mod effects;
+mod follow;
 mod inputs;
 mod load;
 mod messages;
@@ -46,6 +49,7 @@ mod snapshot;
 mod standby;
 mod start;
 mod state;
+mod stretchers;
 mod taps;
 mod targets;
 mod ways;
@@ -55,6 +59,8 @@ use active::{
     Active, ChainOf, Fading, GroupFollow, SpeedSet, Timer, TimerKind, cancel_follow, find_voice, item_file,
 };
 use busses::LostSend;
+use clock::EngineClock;
+use follow::Following;
 use load::{HeldEffects, PendingMove};
 use messages::HeldMessages;
 pub use messages::{HeldMessage, OutgoingMessage};
@@ -67,7 +73,6 @@ pub use state::{
     ItemState, LiveState, LoopGapState, PassState, PreviewState, RepeatState, State, StopwatchState,
     TailState, WaitingState,
 };
-use state::{carried_on, reported_at};
 pub use taps::EffectTap;
 use taps::Taps;
 use targets::JUMP_CROSSFADE;
@@ -222,6 +227,12 @@ pub struct Runner {
     mirror: Mirror,
     /// For coming to what the other one is, where the two have come apart.
     repairs: Repairs,
+    /// For playing at the same places as the other one.
+    following: Following,
+    /// When what the engine tells was so.
+    clock: EngineClock,
+    /// See [`Runner::set_stretchers`].
+    stretchers: Option<usize>,
     /// GOs taken on the playhead cue (Repeat); any playhead move resets it.
     repeat_done: u32,
     /// The cue each recent GO started first, and whether it was a direct
@@ -326,6 +337,9 @@ impl Runner {
             messages: HeldMessages::default(),
             mirror: Mirror::default(),
             repairs: Repairs::default(),
+            following: Following::new(now),
+            clock: EngineClock::default(),
+            stretchers: None,
             repeat_done: 0,
             roots: Vec::new(),
             goto_depth: 0,
@@ -535,6 +549,7 @@ impl Runner {
         }
         for (v, rate, pitch) in speeds {
             self.take_over(v, Held::Speed);
+            let pitch = self.pitch_for(v, rate, pitch);
             self.send(|e| e.set_speed(v, rate, pitch));
         }
         self.apply_sends();
@@ -568,6 +583,7 @@ impl Runner {
     pub fn carry_over(&mut self, next: &mut Runner) {
         self.meters.retain(|_| false);
         next.meters = std::mem::take(&mut self.meters);
+        next.stretchers = self.stretchers;
         if next.show.id == self.show.id {
             // What is tried goes on (the settings dialog is still open).
             next.preview_level = self.preview_level;
@@ -1190,12 +1206,12 @@ impl Runner {
                     }
                     self.preview_event(&Event::Started(v), now);
                 }
-                Event::Position { id, frame, gain, looping, pass, gap, pan, rate, pitch } => {
-                    let per_sec = self.engine.config().sample_rate as f64 * (rate as f64).max(0.01);
+                Event::Position { id, at, frame, gain, looping, pass, gap, pan, rate, pitch } => {
+                    let at = match self.forward {
+                        Some(_) => now,
+                        None => self.clock.told(at, self.engine.config().sample_rate, now),
+                    };
                     if let Some(a) = find_voice(&mut self.active, &mut self.tails, id) {
-                        let expected = (a.paused_at.is_none() && gap.is_none())
-                            .then(|| a.frame as f64 + carried_on(a.frame_at, now) * per_sec);
-                        let at = reported_at(expected, frame, per_sec, now);
                         (a.frame, a.gain, a.looping, a.pass, a.gap, a.pan_now) =
                             (frame, gain, looping, pass, gap, pan);
                         (a.rate_now, a.pitch_now, a.frame_at) = (rate, pitch, Some(at));
@@ -1233,11 +1249,11 @@ impl Runner {
                 Event::NoStretcher(v) => {
                     let of = self.active.iter_mut().find(|a| a.voice == v);
                     let of = of.map(|a| {
-                        a.unstretched = true;
+                        (a.unstretched, a.stretched) = (true, false);
                         a.cue
                     });
-                    if let Some(cue) = of.and_then(|cue| self.show.cue(cue)) {
-                        self.notices.push(Notice::TooManyStretchers { cue: CueName::of(cue) });
+                    if let Some(cue) = of {
+                        self.tell_unstretched(cue);
                     }
                 }
                 Event::Finished { id, .. } => {
@@ -1395,6 +1411,7 @@ impl Runner {
             if self.repairs_wait() {
                 self.tend_repairs(now);
             }
+            self.tend_following(now);
         }
     }
 

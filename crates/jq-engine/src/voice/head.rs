@@ -255,6 +255,54 @@ impl Head {
         self.update_edges(loops);
     }
 
+    /// Reads on `by` frames from where it is, crossfading, with everything else as it was: loops, their passes, pending
+    /// exits and the fades. Only where playback simply runs around both places, and all of it is loaded; false where
+    /// nothing was done.
+    pub(super) fn shift(
+        &mut self,
+        loops: &[LoopRegion],
+        by: i64,
+        crossfade: u32,
+        buffer: &AudioBuffer,
+    ) -> bool {
+        let blended = self.tails[0].is_some() || self.layer.is_some() || self.rise.is_some();
+        if blended || self.held > 0 || self.gap.is_some() || self.outro.is_some() || self.loops.stop_request {
+            return false;
+        }
+        let Some(to) = usize::try_from(by)
+            .map_or_else(|_| self.pos.checked_sub(by.unsigned_abs() as usize), |by| self.pos.checked_add(by))
+        else {
+            return false;
+        };
+        let first = to.min(self.pos);
+        let Some(last) = to.max(self.pos).checked_add(crossfade as usize) else { return false };
+        let mut from = self.loops.current.checked_sub(1).and_then(|i| loops.get(i)).map_or(0, |l| l.end);
+        let mut until = self.loops.end.saturating_sub(self.end_blend);
+        if let Some(l) = self.loops.current_loop(loops) {
+            until = until.min(l.end - l.overlap(self.crossfade).min(l.end));
+            if self.loops.is_later_pass(loops, self.pos as f64) {
+                from = l.start;
+            }
+        }
+        if let Some((mark, _)) = self.loops.jump_at {
+            until = until.min(mark);
+        }
+        let ready = |at: usize| buffer.is_ready_at(at);
+        if first < from
+            || last >= until
+            || ![to, to.saturating_add(READY_AHEAD).min(last)].into_iter().all(ready)
+        {
+            return false;
+        }
+        if crossfade > 0 {
+            let (pos, fades) = (self.pos, self.fades());
+            self.add_tail(Tail { pos, fades, level: 1.0, remaining: crossfade, total: crossfade });
+        }
+        self.jumps = self.jumps.wrapping_add(1);
+        self.pos = to;
+        true
+    }
+
     /// Lets the crossfade of a jump begin once the place it went to is loaded.
     pub(super) fn follow_data(&mut self, buffer: &AudioBuffer) {
         if self.held > 0 && self.is_loaded(buffer) {

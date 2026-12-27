@@ -906,6 +906,8 @@ impl VirtualVoice {
         let (h, loops) = (&self.head, &self.params.loops);
         Event::Position {
             id: self.id,
+            // (Who asks knows when that is.)
+            at: 0,
             frame: (h.pos.round().max(0.0) as usize).min(h.loops.end),
             gain: self.gain.value() * self.trim.value() * self.edge(),
             looping: h.loops.is_looping(loops, h.pos),

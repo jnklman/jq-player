@@ -160,6 +160,8 @@ pub(crate) enum Choice {
     Value(ValueOf, f64),
     /// A stopwatch: seconds, and whether it runs.
     Stopwatch(String, f64, bool),
+    /// Whether a voice of this cue got a stretcher, of which only so many are given out.
+    Stretches(CueId, bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,6 +409,16 @@ impl Mirror {
                 Choice::Value(is, value) if fits(is) => Some(*value),
                 _ => None,
             })
+        });
+        told.unwrap_or(own)
+    }
+
+    /// Whether a voice of `cue` gets a stretcher, which it would here if `own`.
+    pub fn stretches(&mut self, cue: CueId, own: bool) -> bool {
+        self.note(|| Choice::Stretches(cue, own));
+        let told = self.take(|choice| match choice {
+            Choice::Stretches(of, gets) if *of == cue => Some(*gets),
+            _ => None,
         });
         told.unwrap_or(own)
     }

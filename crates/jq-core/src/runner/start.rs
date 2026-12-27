@@ -982,6 +982,13 @@ impl Runner {
         let speed = speed_set.over(s.speed);
         let (rate_factor, pitch_factor) = speed.factors();
         (p.rate, p.pitch) = (rate_factor as f32, pitch_factor as f32);
+        // (Of a voice a fast-forward starts, `place` says so.)
+        let stretched = p.pitch != p.rate && self.forward.is_none() && self.has_stretcher(id, 0);
+        let unstretched = p.pitch != p.rate && self.forward.is_none() && !stretched;
+        if unstretched {
+            p.pitch = p.rate;
+            self.tell_unstretched(id);
+        }
         p.paused = paused.is_some();
         let loading = !ready_at(&p.buffer, play_from);
         // Ducked from its first frame on by what runs already.
@@ -1013,6 +1020,7 @@ impl Runner {
                 ways.fade_in = FadeIn { frames: p.fade_in_frames, at: p.fade_in_at };
                 let voice = self.engine.play(p).map_err(|e| e.detail())?;
                 self.ways.begin(ways.of_voice(voice));
+                self.follow_from_start(voice, stretched);
                 voice
             }
         };
@@ -1075,7 +1083,8 @@ impl Runner {
             live_effects,
             effects,
             dry,
-            unstretched: false,
+            unstretched,
+            stretched,
             rings: false,
         });
         if self.active.last().is_some_and(|a| a.live_effects.is_due()) {

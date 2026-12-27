@@ -338,6 +338,25 @@ fn main() {
     };
     show("... without effects, each ducking by its level", slot, &passes(ducking));
 
+    // As the second of two computers has them that play the same.
+    let corrected = |over: bool| {
+        let mut desk = Desk::new(rate, frames, &[], 0);
+        let correct = |desk: &mut Desk, share| {
+            for voice in desk.voices.clone() {
+                desk.controller.set_correction(voice, share, Duration::from_millis(100)).unwrap();
+            }
+        };
+        correct(&mut desk, 0.0015);
+        desk.run(1000);
+        if over {
+            correct(&mut desk, 0.0);
+            desk.run(1000);
+        }
+        desk.run(CALLBACKS)
+    };
+    show("... without effects, following another clock", slot, &passes(|| corrected(false)));
+    show("... without effects, no longer following it", slot, &passes(|| corrected(true)));
+
     // As the program does with the effects of the chain that is open.
     let looked_at = || {
         let mut desk = Desk::new(rate, frames, &some, 0);

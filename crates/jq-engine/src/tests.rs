@@ -15,6 +15,7 @@ mod effect_moves;
 mod effect_storm;
 mod effects;
 mod fades;
+mod follow;
 mod gate;
 mod lofi;
 mod longest;

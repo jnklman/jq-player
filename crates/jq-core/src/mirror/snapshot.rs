@@ -26,6 +26,8 @@ const DRAWN: usize = 64;
 pub struct Snapshot {
     /// The number of the last [`super::Told`] whose doing is in it.
     pub number: u64,
+    /// Seconds after which what the engine gives out is heard; `None`: that is not known.
+    pub(crate) latency: Option<f64>,
     pub(crate) voices: Vec<ToldVoice>,
     pub(crate) timers: Vec<ToldTimer>,
     pub(crate) fades: Vec<ToldFade>,
@@ -54,6 +56,7 @@ impl Snapshot {
     /// Without what no runner could have told.
     pub(crate) fn sane(mut self) -> Self {
         let go = |go: &u64| *go <= MOST;
+        self.latency = self.latency.filter(|latency| (0.0..=1.0).contains(latency));
         self.voices.retain(|voice| go(&voice.go) && voice.name.1.is_none_or(|step| step < MOST_STEPS));
         self.timers.retain(|timer| {
             go(&timer.go) && !matches!(timer.kind, ToldKind::Item { step, .. } if step >= MOST_STEPS)

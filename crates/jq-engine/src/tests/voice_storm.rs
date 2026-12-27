@@ -103,7 +103,7 @@ fn meddle(dice: &mut Dice, ctl: &mut Controller, id: VoiceId, stretched: bool, s
     let (all, stop) = (dice.roll(3) == 0, dice.roll(3) == 0);
     let held = [Held::Gain, Held::Pan, Held::Speed][dice.roll(3) as usize];
     let to = frames(dice);
-    match dice.roll(20) {
+    match dice.roll(22) {
         0 => ctl.pause(id),
         1..=3 => ctl.resume(id),
         4 | 5 => ctl.seek(id, to, 960),
@@ -125,6 +125,8 @@ fn meddle(dice: &mut Dice, ctl: &mut Controller, id: VoiceId, stretched: bool, s
             _ => ctl.hold_speed(id, stop),
         },
         18 => ctl.freeze(id, held),
+        19 => ctl.set_correction(id, 0.0015 * (gain * 2.0 - 1.0), time),
+        20 => ctl.shift(id, i64::from(dice.roll(9000)) - 4500, Duration::from_millis(15)),
         _ if all => ctl.stop(id),
         _ if stop => ctl.fade_out(id, time, Curve::S),
         _ => ctl.set_duck(id, gain, time, Curve::S),
@@ -145,6 +147,7 @@ fn storm(seed: u32, stretched: bool, steady: bool) {
             if taken.is_none() && !over && dice.roll(4) == 0 {
                 let mut p = voice(&mut dice, stretched, if steady { LONG } else { 0 });
                 p.out = VoiceOut::Direct(place * 2);
+
                 let buffer = p.buffer.clone();
                 *taken = Some((ctl.play(p).unwrap(), buffer));
                 started += 1;

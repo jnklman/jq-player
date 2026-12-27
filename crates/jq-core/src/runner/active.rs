@@ -195,7 +195,7 @@ pub(super) struct Active {
     /// The rate changed while playing: times are counted from the position
     /// instead of the clock.
     pub(super) speed_moved: bool,
-    /// When `frame` was right (see [`super::reported_at`]).
+    /// When `frame` was right (see [`super::clock`]).
     pub(super) frame_at: Option<Instant>,
     /// Fading out to a stop (fade out, FADE ALL, panic, exclusive): a reset
     /// leaves it alone, or it would undo the stop.
@@ -234,8 +234,10 @@ pub(super) struct Active {
     pub(super) effects: Vec<EffectParams>,
     /// The reverbs in it (the engine's ids) that are off as there was no room for them (see [`crate::effects::Budget`]).
     pub(super) dry: Vec<EffectId>,
-    /// The engine had no stretcher left for it, so its pitch follows its rate.
+    /// There was no stretcher left for it, so its pitch follows its rate.
     pub(super) unstretched: bool,
+    /// It has one, which it keeps until its end.
+    pub(super) stretched: bool,
     /// What it plays is over and only the tail of its effects is left: it is one of the [`super::Runner`]'s `tails`.
     pub(super) rings: bool,
 }

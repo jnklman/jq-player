@@ -52,7 +52,8 @@ pub use ramp::{
     Curve, Domain, Ramp, RampParts, Shape, TAPER, Table, db_to_gain, fader_db, fader_position, gain_to_db,
 };
 pub use voice::{
-    LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
+    LoopExit, LoopPass, LoopRegion, MAX_CORRECTION, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan,
+    sane_rate,
 };
 
 /// `d` in frames at `sample_rate`, to the nearest.

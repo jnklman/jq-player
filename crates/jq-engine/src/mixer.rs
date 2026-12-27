@@ -112,6 +112,7 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         channel_peaks: filled(ChannelPeak::default(), config.channels).into(),
         report_every,
         since_report: 0,
+        clock: 0,
         stop_frames: frames_of(STOP_FADE, config.sample_rate),
         switch_frames: frames_of(SWITCH_FADE, config.sample_rate),
         pool: (0..config.stretchers).map(|_| StretchUnit::new(config.sample_rate)).collect(),
@@ -146,6 +147,8 @@ pub struct Mixer {
     channel_peaks: Box<[ChannelPeak]>,
     report_every: usize,
     since_report: usize,
+    /// Frames given out so far.
+    clock: u64,
     /// [`STOP_FADE`] in frames.
     stop_frames: u32,
     /// [`SWITCH_FADE`] in frames.
@@ -244,6 +247,7 @@ impl Mixer {
         self.tell_of_ends();
         self.hand_back();
         self.since_report += frames;
+        self.clock += frames as u64;
         // A control thread that has not polled for a while must not lose a
         // `Finished` (whose buffer would then be freed here) to reports.
         if self.since_report >= self.report_every && self.events.slots() > self.reserve + self.voices.len() {
@@ -373,6 +377,7 @@ impl Mixer {
         for v in &self.voices {
             let _ = self.events.push(Event::Position {
                 id: v.id,
+                at: self.clock,
                 frame: v.position(),
                 gain: v.gain(&self.ducks),
                 looping: v.is_looping(),
@@ -624,6 +629,16 @@ impl Mixer {
             Command::SetSpeed { id, rate, pitch, frames, curve } => {
                 if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
                     v.set_speed(rate, pitch, frames, curve, &mut self.pool);
+                }
+            }
+            Command::SetCorrection { id, share, frames } => {
+                if let Some(v) = self.voice(id) {
+                    v.set_correction(share, frames);
+                }
+            }
+            Command::Shift { id, by, crossfade_frames } => {
+                if let Some(v) = self.voice(id) {
+                    v.shift(by, crossfade_frames);
                 }
             }
             Command::SetSends { id, sends, frames } => {

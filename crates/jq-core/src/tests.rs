@@ -78,6 +78,25 @@ impl MediaLoader for FakeLoader {
             self.streams.lock().unwrap().push(data.clone());
             return Ok(AudioBuffer::streamed(rate, data));
         }
+        if let Some(secs) = name.strip_prefix("place") {
+            // Tells by itself where it is in each second: up to half of full scale.
+            let frames = secs.parse::<u32>().unwrap() * rate;
+            let samples = (0..frames).flat_map(|i| [(i % rate) as f32 / rate as f32 / 2.0; 2]);
+            return Ok(AudioBuffer::from_interleaved_stereo(rate, samples.collect()));
+        }
+        if let Some(secs) = name.strip_prefix("pulse") {
+            // A burst of 30 ms in the middle of each second.
+            let frames = secs.parse::<u32>().unwrap() * rate;
+            let sample = |i: u32| {
+                let at = f64::from(i % rate) / f64::from(rate) - 0.5;
+                let tone = (at * 1000.0 * std::f64::consts::TAU).sin() as f32 / 2.0;
+                if (0.0..0.03).contains(&at) { tone } else { 0.0 }
+            };
+            return Ok(AudioBuffer::from_interleaved_stereo(
+                rate,
+                (0..frames).flat_map(|i| [sample(i); 2]).collect(),
+            ));
+        }
         let frames: usize =
             name.trim_start_matches("hanging").trim_start_matches("len").parse().unwrap_or(1000);
         Ok(AudioBuffer::from_interleaved_stereo(rate, vec![0.5; frames * 2]))

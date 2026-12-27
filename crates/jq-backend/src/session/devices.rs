@@ -43,6 +43,7 @@ impl Session {
         // A device opened again may be another one: the default device follows the system's.
         let switched =
             (self.output.refresh(), self.preview_output.as_mut().is_some_and(AudioOutput::refresh));
+        self.runner.set_output_latency(self.output.latency(), Instant::now());
         let frames = self.output.callback_frames();
         let frames_changed = frames != self.frames_seen;
         self.frames_seen = frames;

@@ -164,6 +164,25 @@ fn what_is_not_to_run_ends_and_nothing_follows_it() {
     assert!(pair.beside.active().is_empty());
 }
 
+/// Paused where its last pass ends: it is not in the first one again.
+#[test]
+fn a_cue_paused_at_the_very_end_of_a_loop_is_in_its_last_pass() {
+    let looped = with_sound(sound("1", "len400.wav"), |sound| sound.loop_mode = Repeat::Times(2));
+    let mut pair = Pair::deaf(vec![looped]);
+    pair.act(Action::Go);
+    pair.run(600);
+    pair.act(Action::PauseAll);
+    pair.run(100);
+    let pass = |rig: &Rig| active_state(rig, "1").and_then(|cue| cue.pass).map(|pass| pass.pass);
+    assert_eq!(pass(&pair.lead), Some(2));
+    let mut snapshot = pair.lead.runner.snapshot(pair.lead.now());
+    snapshot.voices[0].at.secs = 0.4;
+    pair.beside.runner.take_over_state(&snapshot, Duration::ZERO, pair.beside.now());
+    pair.read();
+    pair.run(100);
+    assert_eq!(pass(&pair.beside), Some(2));
+}
+
 #[test]
 fn a_paused_cue_stands_where_it_stands() {
     let mut pair = Pair::deaf(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);

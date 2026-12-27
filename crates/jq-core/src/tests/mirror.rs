@@ -7,8 +7,10 @@ use super::*;
 use crate::mirror::{Choice, Did, GoWay, Left, Place, Playhead, Skipped, Started, ValueOf};
 
 mod anything;
+mod drift;
 mod messages;
 mod repair;
+mod stretchers;
 
 /// How long the way takes, in ms.
 enum Way {
@@ -93,6 +95,9 @@ struct Pair {
     reports: Option<u64>,
     /// What came of it.
     compared: Vec<Compared>,
+    /// How much faster the sound card of the other one runs, and the part of a frame that is due.
+    ppm: f64,
+    due: f64,
 }
 
 /// What runs, without any numbers.
@@ -179,6 +184,8 @@ impl Pair {
             deaf: false,
             reports: None,
             compared: Vec::new(),
+            ppm: 0.0,
+            due: 0.0,
         };
         // What it begins with is there from the start.
         pair.send();
@@ -275,7 +282,10 @@ impl Pair {
                 let now = self.lead.now();
                 self.queue(Sent::Report(Box::new(repair::sent(&self.lead.runner.snapshot(now))), now));
             }
-            self.beside.mixer.process(&mut [0.0; 20]);
+            self.due += 10.0 * (1.0 + self.ppm / 1e6);
+            let frames = self.due as usize;
+            self.due -= frames as f64;
+            self.beside.mixer.process(&mut vec![0.0; frames * 2]);
             self.beside.ms += 10;
             // (As the first does what it is told after a tick.)
             let now = self.beside.now();

@@ -118,6 +118,24 @@ impl StretchUnit {
         self.heard.map(|h| self.trail[h % TRAIL].1)
     }
 
+    /// The file position heard at `clock`, `heard` being the block that is: between its start and that of the next one, if
+    /// playback simply runs on to that.
+    pub(crate) fn within(&self, heard: Heard, clock: i64) -> usize {
+        let next = self.heard.map(|i| i + 1).filter(|next| *next < self.noted);
+        let Some((i, next)) = next.map(|next| (next - 1, next)) else { return heard.pos };
+        let ((from, _), (to, then)) = (self.trail[i % TRAIL], self.trail[next % TRAIL]);
+        if then.section != heard.section
+            || then.pos < heard.pos
+            || then.gap.is_some()
+            || heard.gap.is_some()
+            || to <= from
+        {
+            return heard.pos;
+        }
+        let gone = (clock - from).clamp(0, to - from) as usize;
+        heard.pos + (then.pos - heard.pos) * gone / (to - from) as usize
+    }
+
     /// Input frames that fit into [`StretchUnit::input`].
     pub(crate) fn input_frames(&self) -> usize {
         self.input.len() / CHANNELS

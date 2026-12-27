@@ -10,7 +10,7 @@ use crate::duck::{DuckLinks, Ducks, Link};
 use crate::fx::{Chain, EffectChange, EffectId, EffectPart, KeyAt, Tap};
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
-use crate::resample::Resampler;
+use crate::resample::{Band, Resampler};
 
 mod head;
 mod params;
@@ -39,6 +39,12 @@ pub(crate) struct Context<'a> {
     pub(crate) keys: KeyAt<'a>,
 }
 
+/// Most that a voice is read faster or slower than its rate, to follow another clock: 2.6 cents.
+pub const MAX_CORRECTION: f32 = 0.0015;
+
+/// A correction that ends is let go of within so much of a frame, which is far below what can be heard.
+const SETTLED: f32 = 1e-4;
+
 /// The head, optionally read through the varispeed interpolation.
 #[derive(Clone, Copy)]
 struct Feed {
@@ -48,7 +54,7 @@ struct Feed {
 }
 
 impl Feed {
-    /// The next frame of the head (resampled at `rate`); `None` once all of
+    /// The next frame of the head (resampled at `rate`, as wide as `band`); `None` once all of
     /// it was delivered.
     #[inline]
     fn pull(
@@ -57,6 +63,7 @@ impl Feed {
         loops: &[LoopRegion],
         table: &[f32],
         rate: f64,
+        band: &Band,
     ) -> Option<(f32, f32)> {
         if !self.resampled {
             return self.head.prepare(loops).then(|| self.head.read(buffer));
@@ -70,7 +77,7 @@ impl Feed {
                 self.resampler.push_end(self.head.pos);
             }
         }
-        (!self.resampler.drained()).then(|| self.resampler.next(table, rate))
+        (!self.resampler.drained()).then(|| self.resampler.next_in(table, rate, band))
     }
 
     /// File position of what this feed delivers next.
@@ -164,6 +171,10 @@ pub(crate) struct Voice {
     pitch: Ramp,
     /// A paused rate cue holds both where they are.
     speed_held: bool,
+    /// How much faster than at its rate it is read (0.001: by a thousandth), see [`crate::Controller::set_correction`].
+    correction: Ramp,
+    /// The correction has ended but for the rest of a frame, see [`Voice::settle`].
+    settling: bool,
     /// The resampler's rate while stretched (fixed from the switch on); the
     /// stretcher does the rest.
     base_rate: f64,
@@ -286,6 +297,8 @@ impl Voice {
             rate: Ramp::constant(rate),
             pitch: Ramp::constant(pitch),
             speed_held: false,
+            correction: Ramp::constant(0.0),
+            settling: false,
             base_rate: 1.0,
             pending: None,
             outdated: false,
@@ -378,7 +391,7 @@ impl Voice {
             self.rate.freeze();
             self.pitch.freeze();
         }
-        let stretch_rate = self.rate.value() as f64 / self.base_rate;
+        let stretch_rate = self.read_rate() / self.base_rate;
         unit.stretcher.reset();
         unit.stretcher.set_pitch((self.pitch.value() as f64 / self.base_rate) as f32);
         unit.carry = 0.0;
@@ -448,7 +461,8 @@ impl Voice {
 
     /// File position heard now.
     pub(crate) fn position(&self) -> usize {
-        self.heard_now().map_or_else(|| self.feed.position(), |h| h.pos)
+        let Some(heard) = self.heard_now() else { return self.feed.position() };
+        self.stretch.as_ref().map_or(heard.pos, |unit| unit.within(heard, self.clock))
     }
 
     /// What the stretcher plays now, its feed being ahead of that; `None`
@@ -739,6 +753,68 @@ impl Voice {
         self.start_speed(m);
     }
 
+    /// Reads the file by `share` faster than at the voice's rate, gliding there over `frames`; everything that goes by
+    /// the rate goes on by the rate alone. A voice played directly goes over to the varispeed interpolation, where it
+    /// stays: once the correction is over, every frame comes out unchanged there too (see [`Voice::settle`]).
+    pub(crate) fn set_correction(&mut self, share: f32, frames: u32) {
+        if self.live.is_some() || self.source_ended {
+            return;
+        }
+        let share = if share.is_nan() { 0.0 } else { share.clamp(-MAX_CORRECTION, MAX_CORRECTION) };
+        let unheard = self.clock == 0 || self.silent();
+        self.settling = false;
+        let now = self.correction.value();
+        if share == 0.0 && now != 0.0 && self.path == Path::Resampled && self.is_at_own_speed() {
+            if unheard {
+                self.correction = Ramp::constant(0.0);
+                self.feed.resampler.settle(1.0);
+            } else {
+                self.settling = true;
+                self.correction.start(SETTLED.copysign(now), frames, Curve::LINEAR);
+            }
+            return;
+        }
+        if share != 0.0 && self.path == Path::Direct {
+            self.resample();
+        }
+        self.correction.start(share, if unheard { 0 } else { frames }, Curve::LINEAR);
+    }
+
+    /// At a rate of exactly 1, which nothing moves.
+    fn is_at_own_speed(&self) -> bool {
+        self.rate.value() == 1.0 && self.rate.target() == 1.0 && self.switch.is_none()
+    }
+
+    /// The end of a correction: once the position comes past a whole frame it is that frame, and from then on every
+    /// frame is heard as it is in the file.
+    #[inline]
+    fn settle(&mut self) {
+        if !self.is_at_own_speed() {
+            self.settling = false;
+            self.correction.start(0.0, self.switch_frames, Curve::LINEAR);
+        } else if self.correction.is_done() && self.feed.resampler.settle(f64::from(SETTLED)) {
+            self.settling = false;
+            self.correction = Ramp::constant(0.0);
+        }
+    }
+
+    /// File frames read per output frame.
+    #[inline]
+    fn read_rate(&self) -> f64 {
+        self.rate.value() as f64 * (1.0 + self.correction.value() as f64)
+    }
+
+    /// Plays on `by` file frames from where it is, crossfading, with all else as it was (see [`Head::shift`]). Not while
+    /// the voice is starting, stands or ends.
+    pub(crate) fn shift(&mut self, by: i64, crossfade: u32) {
+        let starts = self.clock == 0 || self.waiting || self.switch.is_some();
+        let ends = self.source_ended || self.finished || self.stopping || self.end_heard_at.is_some();
+        if starts || ends || self.paused || self.live.is_some() || self.feed.resampler.is_ending() {
+            return;
+        }
+        self.feed.head.shift(&self.loops, by, crossfade, &self.buffer);
+    }
+
     fn start_speed(&mut self, m: SpeedMove) {
         self.rate.start(m.rate, m.frames, m.curve);
         self.pitch.start(m.pitch, m.frames, m.curve);
@@ -837,7 +913,8 @@ impl Voice {
         }
     }
 
-    /// Output frames left until the end is heard, at the rate of now; `None`
+    /// Output frames left until the end is heard, at the rate of now (without a correction, so that what goes by it comes
+    /// at the same place in the file); `None`
     /// while a loop that still repeats lies ahead (of what is read, which is
     /// ahead of what is heard).
     fn remaining(&self) -> Option<usize> {
@@ -996,7 +1073,7 @@ impl Voice {
     /// Computes the stretcher's next block from `feed` (the switch's while
     /// it runs), noting the heard position and the exits it passes.
     fn produce(&mut self, table: &[f32], switching: bool) {
-        let rate = self.rate.value() as f64;
+        let rate = self.read_rate();
         let (base, origin, produced) = (self.base_rate, self.origin, self.produced);
         let pitch = self.pitch.value() as f64 / base;
         let (Some(unit), feed) = (
@@ -1012,6 +1089,7 @@ impl Voice {
         unit.carry += BLOCK as f64 * stretch_rate;
         let take = (unit.carry as usize).min(unit.input_frames());
         unit.carry -= take as f64;
+        let band = Band::of(base);
         let from = Heard {
             pos: feed.position(),
             pass: feed.head.loop_pass(&self.loops),
@@ -1020,7 +1098,7 @@ impl Voice {
         };
         let mut ended = None;
         for i in 0..take {
-            let (l, r) = match feed.pull(&self.buffer, &self.loops, table, base) {
+            let (l, r) = match feed.pull(&self.buffer, &self.loops, table, base, &band) {
                 Some(frame) => frame,
                 None => {
                     ended = ended.or(Some(i));
@@ -1100,6 +1178,9 @@ impl Voice {
             // The feed is ahead now: report what is heard (also while paused).
             if let Some(unit) = self.stretch.as_mut() {
                 self.heard = unit.heard_at(self.clock).or(self.heard);
+            }
+            if std::mem::take(&mut self.settling) {
+                self.correction.start(0.0, self.switch_frames, Curve::LINEAR);
             }
             if let Some(m) = self.pending.take() {
                 self.start_speed(m);
@@ -1298,6 +1379,9 @@ impl Voice {
             self.rate.tick();
             self.pitch.tick();
         }
+        if !self.correction.is_done() {
+            self.correction.tick();
+        }
         if CHAINED {
             *frame = [l, r];
         } else {
@@ -1460,8 +1544,11 @@ impl Voice {
                     self.read_direct()
                 }
                 Path::Resampled => {
-                    let rate = self.rate.value() as f64;
-                    match self.feed.pull(&self.buffer, &self.loops, ctx.table, rate) {
+                    if self.settling {
+                        self.settle();
+                    }
+                    let (rate, band) = (self.read_rate(), Band::of(self.rate.value() as f64));
+                    match self.feed.pull(&self.buffer, &self.loops, ctx.table, rate, &band) {
                         Some(frame) => {
                             self.stop_if_requested::<CHAINED>(played);
                             frame

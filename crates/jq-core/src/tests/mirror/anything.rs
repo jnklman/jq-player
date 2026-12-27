@@ -189,16 +189,25 @@ pub(super) fn pair(seed: u64, dice: &mut Dice, way: Way, effects: bool) -> Pair 
     }
     let mut pair = Pair::with(show, way);
     [&mut pair.lead, &mut pair.beside].into_iter().for_each(know_all_lengths);
+    // (The seeds say as well how long the way takes, by fours.)
+    pair.ppm = [0.0, 100.0, -500.0, 1000.0][(seed / 4 % 4) as usize];
     pair
 }
 
 /// Does anything to a show of `seed`, `turns` times, and leaves it alone for a while now and then: no difference may last
-/// for long then. Without a reason, they may not even come apart.
-fn course(seed: u64, turns: usize, way: Way, effects: bool) -> Result<Course, String> {
-    let steady = matches!(way, Way::Constant(_));
+/// for long then. Without a reason, they may not even come apart, unless the second has a clock of its own (`clocks`) and
+/// follows the first by it: it then no longer does all just as much later, and may be at a follow point before the
+/// command that came first there.
+fn course(seed: u64, turns: usize, way: Way, (effects, clocks): (bool, bool)) -> Result<Course, String> {
+    let constant = matches!(way, Way::Constant(_));
+    let steady = constant && !clocks;
     let mut dice = Dice::new(seed);
     let mut pair = pair(seed, &mut dice, way, effects);
     (pair.watched, pair.reports) = (true, Some(250));
+    if !clocks {
+        pair.ppm = 0.0;
+        pair.beside.runner.follow_nobody();
+    }
     let (mut shows, mut since, mut unlike, mut raced) = (Vec::new(), None, repair::Unlike::default(), false);
     for turn in 0..turns {
         act(&mut pair, &mut dice, &mut shows);
@@ -235,7 +244,7 @@ fn course(seed: u64, turns: usize, way: Way, effects: bool) -> Result<Course, St
         pair.beside.runner.take_notices();
     }
     let repaired = pair.repaired();
-    if steady && !raced && !repaired.is_empty() {
+    if constant && !raced && !repaired.is_empty() {
         return Ok(Course::Unexplained);
     }
     Ok(Course::Alike)
@@ -252,46 +261,76 @@ fn differs(seed: u64, turn: usize, pair: &mut Pair) -> String {
     )
 }
 
-/// Plays the shows of `seeds`, over all kinds of ways.
-fn play(seeds: std::ops::Range<u64>, turns: usize, effects: bool) {
-    let (mut unexplained, mut wrong) = (0, Vec::new());
+/// Plays the shows of `seeds`, over all kinds of ways, some at once.
+fn play(seeds: std::ops::Range<u64>, turns: usize, effects: bool, clocks: bool) {
     let count = seeds.end - seeds.start;
-    for seed in seeds {
-        let way = match seed % 4 {
-            0 => Way::Constant(0),
-            1 => Way::Constant(30),
-            2 => Way::Bursts,
-            _ => Way::Jitter(fastrand::Rng::with_seed(seed)),
-        };
-        match course(seed, turns, way, effects) {
-            Ok(Course::Alike) => {}
-            Ok(Course::Unexplained) => unexplained += 1,
-            Err(why) => wrong.push(why),
+    let next = std::sync::atomic::AtomicU64::new(seeds.start);
+    let some = || {
+        let (mut unexplained, mut wrong) = (Vec::new(), Vec::new());
+        loop {
+            let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if seed >= seeds.end {
+                return (unexplained, wrong);
+            }
+            let way = match seed % 4 {
+                0 => Way::Constant(0),
+                1 => Way::Constant(30),
+                2 => Way::Bursts,
+                _ => Way::Jitter(fastrand::Rng::with_seed(seed)),
+            };
+            match course(seed, turns, way, (effects, clocks)) {
+                Ok(Course::Alike) => {}
+                Ok(Course::Unexplained) => unexplained.push(seed),
+                Err(why) => wrong.push(why),
+            }
         }
-    }
-    println!("{unexplained} repaired without a reason, {} wrong, of {count}", wrong.len());
+    };
+    let (mut unexplained, mut wrong) = (Vec::new(), Vec::new());
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..6).map(|_| scope.spawn(some)).collect();
+        for thread in threads {
+            let (more, others) = thread.join().unwrap();
+            unexplained.extend(more);
+            wrong.extend(others);
+        }
+    });
+    println!("{unexplained:?} repaired without a reason, {} wrong, of {count}", wrong.len());
     assert!(wrong.is_empty(), "{} of {count}:\n{}", wrong.len(), wrong.join("\n\n"));
-    assert!(unexplained * 500 <= count, "{unexplained} of {count}");
+    let one_in = if clocks { 20 } else { 500 };
+    assert!(unexplained.len() as u64 * one_in <= count, "{unexplained:?} of {count}");
 }
 
 #[test]
 fn whatever_is_done_comes_to_the_same_beside() {
-    play(0..60, 40, false);
+    play(0..60, 40, false, false);
 }
 
 #[test]
 fn whatever_is_done_to_effects_comes_to_the_same_beside() {
-    play(0..20, 40, true);
+    play(0..20, 40, true, false);
+}
+
+#[test]
+fn whatever_is_done_comes_to_the_same_by_another_clock() {
+    play(0..60, 40, false, true);
+    play(0..20, 40, true, true);
 }
 
 #[test]
 #[ignore = "takes minutes"]
 fn whatever_is_done_for_long_comes_to_the_same_beside() {
-    play(1000..5000, 60, false);
+    play(1000..5000, 60, false, false);
 }
 
 #[test]
 #[ignore = "takes minutes"]
 fn whatever_is_done_to_effects_for_long_comes_to_the_same_beside() {
-    play(1000..2000, 60, true);
+    play(1000..2000, 60, true, false);
+}
+
+#[test]
+#[ignore = "takes minutes"]
+fn whatever_is_done_for_long_comes_to_the_same_by_another_clock() {
+    play(1000..5000, 60, false, true);
+    play(1000..2000, 60, true, true);
 }

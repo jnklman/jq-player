@@ -471,8 +471,17 @@
   `repair.rs`, or left out with a reason. A repair never goes through `fire` or `trigger` (nothing follows it, nothing is sent), a
   voice that is right already is not touched, and whatever is read is brought within the show's limits first (`Snapshot::sane`,
   `sane_…`). Where the engine moves a voice's gain, pan, speed or sends, `runner/ways.rs` notes the way, as the engine does not
-  tell it: a new command that moves one has to go there as well. Places in files are not corrected but told (`Offset`).
-  Tested in `tests/mirror/repair.rs`.
+  tell it: a new command that moves one has to go there as well. Places in files are told (`Offset`), and up to 0.15 s
+  apart corrected by speed. Tested in `tests/mirror/repair.rs`.
+  `runner/drift.rs` (pure logic) says how much faster or slower each voice is read, at most `MAX_CORRECTION`, and learns from all of them how the
+  two sound cards differ, so that the next voice is right from its first frame; `runner/follow.rs` has the engine do it, shifts a voice that is
+  more than 50 ms off (`Controller::shift`: one crossfade, no other effect), and brings timers, fades and stopwatches along. It ends by itself
+  without reports and with `hold_messages(false)`. In the engine a correction lies beside the rate: whatever goes by the rate (remaining time, near end) goes on
+  by that alone, and once it is over every frame is that of the file again (`Voice::settle`). Positions are told with the
+  engine's count of frames (`Event::Position::at`), of which `runner/clock.rs` makes the time; what each output adds until it is heard is
+  `AudioOutput::latency`. `Runner::set_stretchers` limits the stretchers, so that both computers have as many; who gets one is told
+  (`Choice::Stretches`). `tests/mirror/drift.rs` measures the sound of two computers with clocks of their own: run it (also the ignored one) after
+  changes to any of this.
   `Redundancy` (`crates/jq-backend/src/redundancy.rs`) belongs to the show thread's loop and has the link: `poll` before the runner's
   tick, `tell` after it. Who leads is `course.rs` (the higher number of takeovers wins), which version of a show is newer
   `versions.rs`; both know neither link nor show. A show goes over only packed by a thread of its own (`packer.rs`) and in one
