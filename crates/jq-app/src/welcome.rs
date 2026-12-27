@@ -14,6 +14,7 @@ use jq_show::SHOW_FILE_EXTENSION;
 use crate::assets::{APP_ICON, Icon};
 use crate::dialogs::DialogKind;
 use crate::dialogs::question::{Answer, Ask};
+use crate::dialogs::settings::SettingsTab;
 use crate::header::drag::{Moving, title_bar};
 use crate::header::window_controls::window_controls;
 use crate::i18n::t;
@@ -152,7 +153,7 @@ impl Welcome {
 
     /// The shows opened last, each with its folder and × to take it off the list, under their heading with "Clear
     /// list"; nothing without any.
-    fn recent(&self, opening: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn recent(&self, can_open: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let shows = self.store.read(cx).recent_shows();
         if shows.is_empty() {
             return None;
@@ -169,7 +170,7 @@ impl Welcome {
                 let (open_path, remove_path) = (show.path.clone(), show.path);
                 let open = button(("welcome-recent", at), color::FG, Some(color::HOVER))
                     .accessibility_label(format!("{}, {folder}", show.name))
-                    .disabled(opening)
+                    .disabled(!can_open)
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -242,14 +243,16 @@ impl Welcome {
 
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let opening = self.store.read(cx).opening;
+        let store = self.store.read(cx);
+        let (opening, operated) = (store.opening, store.operated());
+        let can_open = operated && !opening;
         let open_label = if opening { t!("appmenu.opening") } else { t!("appmenu.open") };
         // A GO-coloured button, 44 px high, bold `text::SM`.
         let open = ledge_button(
             "welcome-open",
             Look::GO,
             open_label.clone(),
-            !opening,
+            can_open,
             false,
             radius::LG,
             window,
@@ -271,16 +274,24 @@ impl Render for Welcome {
             .px(space(3.0))
             .text_size(px(13.0))
             .accessibility_label(t!("welcome.create"))
-            .disabled(opening)
+            .disabled(!can_open)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, |store, cx| store.open_dialog(DialogKind::NewShow, cx))
             }))
             .child(t!("welcome.create"));
-        let about = div().flex().justify_center().child(
-            link("welcome-about", t!("welcome.about"), text::XS, true).on_click(cx.listener(
-                |this, _, _, cx| this.store.update(cx, |store, cx| store.open_dialog(DialogKind::About, cx)),
-            )),
-        );
+        let to_dialog = |id: &'static str, label: String, kind: DialogKind| {
+            let store = self.store.clone();
+            link(id, label, text::XS, true)
+                .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_dialog(kind, cx)))
+        };
+        // A backup often has no show of its own: what is set about the two computers is reached from here too.
+        let redundancy = DialogKind::Settings(Some(SettingsTab::Redundancy));
+        let about = div()
+            .flex()
+            .justify_center()
+            .gap(space(5.0))
+            .child(to_dialog("welcome-redundancy", t!("settings.tab.redundancy"), redundancy))
+            .child(to_dialog("welcome-about", t!("welcome.about"), DialogKind::About));
         let panel = div()
             .flex()
             .flex_col()
@@ -296,7 +307,7 @@ impl Render for Welcome {
             .child(self.intro())
             .child(open)
             .child(create)
-            .children(self.recent(opening, cx))
+            .children(self.recent(can_open, cx))
             .child(about);
         // The title bar along the top, empty but for the window's buttons.
         let controls = window_controls(&self.store, window.is_maximized(), window, cx);

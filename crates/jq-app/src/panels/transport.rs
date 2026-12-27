@@ -368,6 +368,9 @@ impl Render for Transport {
         let resumes = state.resumes();
         let hints = Hints::of(keys, fade_all, resumes, self.rejected);
         let has_next = matches!(next, Next::Cue(_));
+        // Of a computer that is not in control they look disabled, but a press is still sent: refused, it shows at the bar.
+        let operated = store.operated();
+        let look = move |look: Look| if operated { look } else { look.disabled() };
         let next_box = self.next_box(&next, window);
 
         let go_label = t!("action.go");
@@ -376,8 +379,9 @@ impl Render for Transport {
             let store = self.store.clone();
             move |cx: &mut App| store.read(cx).act(action)
         };
-        let go = transport_button("go", Look::GO, go_name, has_next, self.rejected, window, cx);
+        let go = transport_button("go", look(Look::GO), go_name, has_next, self.rejected, window, cx);
         let go = acts_on_press(go, has_next, pressed(Action::Go))
+            .when(!operated, |this| this.cursor_not_allowed())
             .on_click(cx.listener(|this, e, _, cx| {
                 if by_key(e) {
                     this.act(Action::Go, cx);
@@ -397,7 +401,7 @@ impl Render for Transport {
         // overflowing. Below GO (narrow) they are lower and smaller, so the panel doesn't take the whole height.
         let all_text = if shape == Shape::Narrow { 15.0 } else { 17.0 };
         let all_button = |id: &'static str,
-                          look: Look,
+                          own: Look,
                           label: String,
                           // The other label of a button that changes it (PAUSE/RESUME ALL): reserved, so the
                           // button keeps its width.
@@ -406,8 +410,9 @@ impl Render for Transport {
                           action: Action,
                           window: &mut Window,
                           cx: &mut Context<Self>| {
-            let button = transport_button(id, look, name(&label, &hint), true, false, window, cx);
+            let button = transport_button(id, look(own), name(&label, &hint), true, false, window, cx);
             acts_on_press(button, true, pressed(action))
+                .when(!operated, |this| this.cursor_not_allowed())
                 .on_click(cx.listener(move |this, e, _, cx| {
                     if by_key(e) {
                         this.act(action, cx);

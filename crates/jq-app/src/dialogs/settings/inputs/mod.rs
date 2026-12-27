@@ -19,12 +19,10 @@ use jq_backend::session::InputState as LiveInput;
 use jq_core::{InputPatch, InputPatches, InputSource, InputStatus, MeterOf};
 use jq_show::Input;
 
-use self::lists::InputLists;
+pub use self::lists::InputLists;
 pub use self::lists::refresh as refresh_lists;
-use self::patch::{
-    SourceChoice, as_stereo, asio_output, channel_choices, is_asio, set_take_over, source_choices, to_device,
-    to_program, usable,
-};
+use self::patch::{SourceChoice, as_stereo, is_asio, set_take_over, source_choices, to_device, to_program};
+pub use self::patch::{asio_output, channel_choices, usable};
 use super::SettingsDialog;
 use super::search::{Panel, SettingsTab};
 use super::tabs::list_group;
@@ -72,6 +70,12 @@ impl Default for InputsFields {
     }
 }
 
+impl InputsFields {
+    pub fn lists(&self) -> &InputLists {
+        &self.lists
+    }
+}
+
 /// What the inputs are tried as in place of the settings: the draft's patches, while they differ or the tab is open. Not
 /// of inputs the show does not have.
 pub fn heard(this: &SettingsDialog, cx: &App) -> Option<InputPatches> {
@@ -87,8 +91,15 @@ pub fn heard(this: &SettingsDialog, cx: &App) -> Option<InputPatches> {
     (differs || !patches.is_empty()).then_some(patches)
 }
 
-/// Looks for the devices and programs the tab shows as soon as it does. This opens none.
+/// Looks for the devices and programs the tab shows as soon as it does, and for the devices of the pilot tone's input on
+/// that tab. This opens none.
 pub fn list_devices(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) {
+    if this.tab == SettingsTab::Redundancy
+        && let Some(host) = super::redundancy_tab::wanted_host(this)
+        && let Some(host) = this.fields.inputs.lists.missing([host])
+    {
+        lists::load(this, host, cx);
+    }
     if this.tab != SettingsTab::Inputs || this.store.read(cx).show.is_none() {
         return;
     }

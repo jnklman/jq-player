@@ -28,6 +28,8 @@ pub struct Columns {
     limit: Option<u16>,
     /// The first channel of the preview's pair, where it plays on this device.
     preview: Option<usize>,
+    /// The channel of the pilot tone.
+    tone: Option<usize>,
 }
 
 impl Columns {
@@ -41,11 +43,11 @@ impl Columns {
         used.dedup();
         let whole = limit.map(usize::from).unwrap_or_else(|| {
             let preview = preview.map(|first| first.saturating_add(1));
-            used.last().copied().max(preview).unwrap_or(0)
+            used.last().copied().max(preview).max(draft.tone_channel()).unwrap_or(0)
         });
         let whole = whole.clamp(2, MOST);
         used.retain(|channel| *channel > whole);
-        Self { whole, beyond: used, limit, preview }
+        Self { whole, beyond: used, limit, preview, tone: draft.tone_channel() }
     }
 
     pub fn count(&self) -> usize {
@@ -70,6 +72,11 @@ impl Columns {
     /// The preview plays on the channel.
     pub fn previews(&self, channel: usize) -> bool {
         self.preview.is_some_and(|first| channel == first || channel == first.saturating_add(1))
+    }
+
+    /// The pilot tone is on the channel, and no bus is heard there.
+    pub fn has_tone(&self, channel: usize) -> bool {
+        self.tone == Some(channel)
     }
 
     /// The channels shown that the device lacks.

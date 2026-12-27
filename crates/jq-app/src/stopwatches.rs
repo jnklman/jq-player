@@ -58,8 +58,14 @@ fn act(store: &Store, id: &str, action: StopwatchAction) {
 }
 
 /// The buttons of the stopwatch `id`, as the panel and the header's popover show them: Start or Stop, Restart and Reset.
-/// `key` tells them from those of other stopwatches in the same view.
-pub fn watch_buttons(key: usize, id: &str, running: bool, store: &Entity<Store>) -> [Button; 3] {
+/// `key` tells them from those of other stopwatches in the same view; `enabled`: this computer is in control.
+pub fn watch_buttons(
+    key: usize,
+    id: &str,
+    running: bool,
+    enabled: bool,
+    store: &Entity<Store>,
+) -> [Button; 3] {
     let send = |action: StopwatchAction| {
         let (store, id) = (store.clone(), id.to_owned());
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| act(store.read(cx), &id, action)
@@ -70,13 +76,13 @@ pub fn watch_buttons(key: usize, id: &str, running: bool, store: &Entity<Store>)
         (StopwatchAction::Start, Icon::PlayFill, t!("stopwatch_action.start"))
     };
     [
-        outline(("watch-toggle", key), true)
+        outline(("watch-toggle", key), enabled)
             .labelled_with(icon(glyph, px(14.0)), label)
             .on_click(send(action)),
-        outline(("watch-restart", key), true)
+        outline(("watch-restart", key), enabled)
             .labelled(t!("stopwatches.restart"))
             .on_click(send(StopwatchAction::Restart)),
-        ghost(("watch-reset", key), true)
+        ghost(("watch-reset", key), enabled)
             .labelled_with(icon(Icon::ArrowCounterClockwise, px(14.0)), t!("common.reset"))
             .on_click(send(StopwatchAction::Reset)),
     ]

@@ -27,11 +27,27 @@ pub struct AppMenuState {
     pub saving_as: bool,
     /// Show mode: no "save as".
     pub show_mode: bool,
+    /// Another computer is in control: the show stays open, and nothing of it is reset.
+    pub guided: bool,
+    /// The show is another computer's, which saves it.
+    pub saved_there: bool,
 }
 
 impl AppMenuState {
     pub fn of(store: &Store) -> Self {
-        Self { opening: store.opening, saving_as: store.saving_as, show_mode: store.locked() }
+        let guided = !store.operated();
+        Self {
+            opening: store.opening,
+            saving_as: store.saving_as,
+            show_mode: store.locked(),
+            guided,
+            saved_there: guided && store.show.as_ref().is_some_and(|show| show.view.is_copy),
+        }
+    }
+
+    /// Whether another show may take the place of the open one.
+    pub fn may_change_show(&self) -> bool {
+        !self.opening && !self.guided
     }
 
     pub fn save_as_enabled(&self) -> bool {
@@ -87,7 +103,7 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
                 MenuItem::new(t!("appmenu.new_show"))
                     .icon(Icon::FilePlus)
                     .keys(format!("{ctrl} + N"))
-                    .disabled(now.opening)
+                    .disabled(!now.may_change_show())
                     .on_click(move |_, cx| {
                         new_store.update(cx, |store, cx| store.open_dialog(DialogKind::NewShow, cx))
                     }),
@@ -96,22 +112,24 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
                 MenuItem::new(open_label)
                     .icon(Icon::FolderOpen)
                     .keys(format!("{ctrl} + O"))
-                    .disabled(now.opening)
+                    .disabled(!now.may_change_show())
                     .on_click(move |window, cx| shows::open_show(&open_store, window, cx)),
             )
             .submenu_of(
                 MenuItem::new(t!("recent.shows"))
                     .icon(Icon::ClockCounterClockwise)
-                    .disabled(now.opening || recent.is_empty()),
+                    .disabled(!now.may_change_show() || recent.is_empty()),
                 recent_menu(&store, recent),
             )
             .separator()
             .item(
-                MenuItem::new(t!("common.save")).icon(Icon::FloppyDisk).keys(format!("{ctrl} + S")).on_click(
-                    move |window, cx| {
+                MenuItem::new(t!("common.save"))
+                    .icon(Icon::FloppyDisk)
+                    .keys(format!("{ctrl} + S"))
+                    .disabled(now.saved_there)
+                    .on_click(move |window, cx| {
                         let _ = save_header.update(cx, |header, cx| header.save(window, cx));
-                    },
-                ),
+                    }),
             )
             .item(
                 MenuItem::new(save_as_label)
@@ -126,14 +144,14 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
             .item(
                 MenuItem::new(t!("appmenu.reset_show"))
                     .icon(Icon::ArrowCounterClockwise)
-                    .disabled(!has_show || now.opening)
+                    .disabled(!has_show || !now.may_change_show())
                     .on_click(move |_, cx| reset_store.update(cx, crate::commands::reset_show)),
             )
             .item(
                 MenuItem::new(t!("appmenu.close_show"))
                     .icon(Icon::X)
                     .keys(format!("{ctrl} + W"))
-                    .disabled(now.opening)
+                    .disabled(!now.may_change_show())
                     .on_click(move |window, cx| shows::close_show(&close_store, window, cx)),
             )
             .separator()

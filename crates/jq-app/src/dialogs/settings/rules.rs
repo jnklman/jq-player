@@ -23,6 +23,12 @@ macro_rules! fields {
     };
 }
 
+/// How the two computers find each other.
+fn connection(settings: &LocalSettings) -> (u16, &Option<String>, u16) {
+    let settings = &settings.redundancy;
+    (settings.port, &settings.address, settings.address_port)
+}
+
 /// The draft fields each tab edits (the peak cache applies at once and is not among them).
 fn tab_fields(tab: SettingsTab) -> &'static [Field] {
     match tab {
@@ -44,6 +50,15 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
         }
         SettingsTab::Keys => {
             fields![keys, jump_back, jump_forward, jump_end, volume_step_db, pan_step, rate_step]
+        }
+        SettingsTab::Redundancy => {
+            // (Counted as the others are, but sent apart from them: `redundancy_tab.rs`.)
+            &[
+                Field { differs: |a, b| a.redundancy.role != b.redundancy.role, take: |_, _| {} },
+                Field { differs: |a, b| connection(a) != connection(b), take: |_, _| {} },
+                Field { differs: |a, b| a.redundancy.takeover != b.redundancy.takeover, take: |_, _| {} },
+                Field { differs: |a, b| a.redundancy.tone != b.redundancy.tone, take: |_, _| {} },
+            ]
         }
         SettingsTab::Midi => fields![midi_in, msc_device, midi_out],
         SettingsTab::Osc => fields![osc_listen, osc_text_listen, osc_allow_only, osc_allowed, osc_hosts],

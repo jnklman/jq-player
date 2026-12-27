@@ -34,6 +34,8 @@
 //! while it has the focus), lays out title, content and footer with its own paddings and gaps instead of a bordered
 //! header and footer, sits at a tenth of the window's height instead of its middle, and names its × "Close" in English.
 //!
+//! What has to stay in reach whatever is open (the bar of the two computers) is left free: [`DialogHost::spare`].
+//!
 //! Stacking: a dialog covers, dims and takes the pointer from all that was open before it, popovers and other dialogs,
 //! and what opens inside it lies above it. GPUI paints deferred elements by priority and, within one priority, in the
 //! order they were deferred; it lays out (and hit-tests, the last on top) one depth of nesting after the other. So a
@@ -165,6 +167,8 @@ impl Shown {
 #[derive(Default)]
 pub struct DialogHost {
     stack: Vec<Shown>,
+    /// A strip over the window's whole width that dialogs leave free ([`DialogHost::spare`]).
+    spared: Option<Bounds<Pixels>>,
 }
 
 /// What popups need to know of the dialogs over them (see the module documentation).
@@ -219,6 +223,17 @@ fn nested(element: impl IntoElement, layer: usize) -> AnyElement {
 }
 
 impl DialogHost {
+    /// Keeps dialogs off `strip`, which goes over the window's whole width: it is neither dimmed nor covered, and takes
+    /// clicks while a dialog is open. The dialogs are laid out in the larger part beside it. Called while the strip is
+    /// drawn; `None`: there is none.
+    pub fn spare(&mut self, strip: Option<Bounds<Pixels>>, window: &Window) {
+        if self.spared != strip {
+            self.spared = strip;
+            // (`notify` does nothing while drawing.)
+            window.request_animation_frame();
+        }
+    }
+
     /// Opens `view` on top of the open dialogs; the focus moves into it.
     pub fn open<V: DialogView>(&mut self, view: Entity<V>, window: &mut Window, cx: &mut Context<Self>) {
         let id = view.entity_id();
@@ -435,6 +450,9 @@ impl Render for DialogHost {
         }
         let top = self.top().map(|top| top.id);
         let frame = window_frame(window);
+        let parts = beside(self.spared, frame);
+        let room = parts.iter().copied().reduce(|most, part| if part.1 > most.1 { part } else { most });
+        let (room_top, room_height) = room.unwrap_or((px(0.0), frame.size.height));
         let corners = gpui_kit::component::window_corner_radii(window, cx);
         let dialogs: Vec<_> = self
             .stack
@@ -452,23 +470,41 @@ impl Render for DialogHost {
                     (None, None) => 0.0,
                 };
                 // Covers the window: nothing behind it reacts to the pointer; a click on it closes.
-                let overlay = div()
-                    .id(("dialog-overlay", key))
+                let overlays = parts.clone().into_iter().enumerate().map(move |(part, (top, height))| {
+                    let close = close.clone();
+                    div()
+                        .id(ElementId::Name(format!("dialog-overlay-{key}-{part}").into()))
+                        .absolute()
+                        .left_0()
+                        .top(top)
+                        .w_full()
+                        .h(height)
+                        .when(top == px(0.0), |this| {
+                            this.rounded_tl(corners.top_left).rounded_tr(corners.top_right)
+                        })
+                        .when(top + height >= frame.size.height, |this| {
+                            this.rounded_bl(corners.bottom_left).rounded_br(corners.bottom_right)
+                        })
+                        .occlude()
+                        .bg(alpha(0x000000, 0.55))
+                        .opacity(delta)
+                        .on_any_mouse_down(move |e, window, cx| {
+                            cx.stop_propagation();
+                            if closes && e.button == MouseButton::Left {
+                                close(window, cx);
+                            }
+                        })
+                });
+                // Where the box is centred.
+                let middle = div()
                     .absolute()
-                    .size_full()
-                    .rounded_tl(corners.top_left)
-                    .rounded_tr(corners.top_right)
-                    .rounded_bl(corners.bottom_left)
-                    .rounded_br(corners.bottom_right)
-                    .occlude()
-                    .bg(alpha(0x000000, 0.55))
-                    .opacity(delta)
-                    .on_any_mouse_down(move |e, window, cx| {
-                        cx.stop_propagation();
-                        if closes && e.button == MouseButton::Left {
-                            close(window, cx);
-                        }
-                    });
+                    .left_0()
+                    .top(room_top)
+                    .w_full()
+                    .h(room_height)
+                    .flex()
+                    .items_center()
+                    .justify_center();
                 // The box's shadow is drawn here, to fade in after it (`reveal`). A press on the box stays in it (the
                 // overlay behind does not see it); one that no control inside took the focus with (they take it first,
                 // bubbling) gives the focus to the dialog itself, so a text field loses it: to its own focus, inside
@@ -477,6 +513,9 @@ impl Render for DialogHost {
                 let popup = div()
                     .id(("dialog-popup", key))
                     .relative()
+                    .flex()
+                    .flex_col()
+                    .max_h(room_height - space(4.0) * 2.0)
                     .rounded(radius::XL)
                     .occlude()
                     .on_any_mouse_down(move |_, window, cx| {
@@ -498,11 +537,8 @@ impl Render for DialogHost {
                                 .left_0()
                                 .w(frame.size.width)
                                 .h(frame.size.height)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(overlay)
-                                .child(popup.child(shield)),
+                                .children(overlays)
+                                .child(middle.child(popup.child(shield))),
                         ),
                         i,
                     );
@@ -518,9 +554,6 @@ impl Render for DialogHost {
                     .left_0()
                     .w(frame.size.width)
                     .h(frame.size.height)
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .role(if shown.alert { Role::AlertDialog } else { Role::Dialog })
                     .aria_label(label)
                     .when(topmost, |this| {
@@ -528,13 +561,23 @@ impl Render for DialogHost {
                     })
                     .track_focus(&shown.container)
                     .focus_trap(format!("dialog-{i}"), &shown.container)
-                    .child(overlay)
-                    .child(popup);
+                    .children(overlays)
+                    .child(middle.child(popup));
                 nested(anchored().position(frame.origin).child(host), i)
             })
             .collect();
         div().children(dialogs)
     }
+}
+
+/// The parts of the window (`frame`) above and below `strip`, each by its top in the window and its height; those without
+/// any are left out.
+fn beside(strip: Option<Bounds<Pixels>>, frame: Bounds<Pixels>) -> Vec<(Pixels, Pixels)> {
+    let height = frame.size.height;
+    let Some(strip) = strip else { return vec![(px(0.0), height)] };
+    let top = (strip.top() - frame.origin.y).clamp(px(0.0), height);
+    let bottom = (strip.bottom() - frame.origin.y).clamp(top, height);
+    [(px(0.0), top), (bottom, height - bottom)].into_iter().filter(|(_, height)| *height > px(0.0)).collect()
 }
 
 /// Where the window is seen, inside its viewport: on Linux a window that draws its own decorations draws a shadow

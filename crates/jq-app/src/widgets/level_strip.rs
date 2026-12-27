@@ -28,6 +28,8 @@ pub struct StripLevel {
     /// Where a double click puts the fader.
     pub home: f64,
     pub level: f64,
+    /// It only shows the level.
+    pub disabled: bool,
 }
 
 pub struct LevelStrip {
@@ -80,8 +82,11 @@ impl LevelStrip {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let StripLevel { name, limits, home, level } = level;
-        self.fader.update(cx, |fader, cx| fader.show(name.clone(), limits, home, level, window, cx));
+        let StripLevel { name, limits, home, level, disabled } = level;
+        self.fader.update(cx, |fader, cx| {
+            fader.show(name.clone(), limits, home, level, window, cx);
+            fader.set_disabled(disabled, cx);
+        });
         let unit = (self.look == StripLook::Full).then(|| "dB".into());
         self.number.update(cx, |field, cx| {
             field.set_name(name, cx);
@@ -92,7 +97,7 @@ impl LevelStrip {
                 let Some(level) = level else { return };
                 typed(if level <= limits.min_db { SILENCE_DB } else { level }, cx);
             });
-            field.show((level > SILENCE_DB).then_some(level), false, window, cx);
+            field.show((level > SILENCE_DB).then_some(level), disabled, window, cx);
         });
     }
 

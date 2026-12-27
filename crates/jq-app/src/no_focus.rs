@@ -84,9 +84,10 @@ pub fn focused(cx: &App) -> bool {
     cx.try_global::<AppFocus>().is_none_or(|focus| focus.focused || !focus.active.is_empty())
 }
 
-/// Whether the program warns while the keys don't reach it: a show is open and the setting asks for it.
+/// Whether the program warns while the keys don't reach it: a show is open, the setting asks for it, and this computer
+/// is in control (on another the keys would do nothing either).
 pub fn warns(store: &Store) -> bool {
-    store.show.as_ref().is_some_and(|show| show.view.settings.focus_warning)
+    store.operated() && store.show.as_ref().is_some_and(|show| show.view.settings.focus_warning)
 }
 
 /// Whether `window` warns that the keys don't reach the program: a show is open, the setting asks for it, and neither

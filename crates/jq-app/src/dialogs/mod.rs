@@ -27,6 +27,7 @@ pub mod waveform;
 use gpui_kit::{App, AppContext, Context, Entity, Window};
 use jq_show::CueId;
 
+use crate::redundancy::{Matter, MatterDialog};
 use crate::store::{Asked, Store};
 use crate::widgets::{DialogHost, DialogView};
 use about::AboutDialog;
@@ -92,6 +93,8 @@ pub enum DialogKind {
     FlagNote,
     /// Stores the chain of effects in [`Store::saving_chain`] in a library.
     SaveChain,
+    /// What has to be decided about the two computers with the same show, also without one open.
+    Redundancy(Matter),
 }
 
 /// Which of the waiting questions a window asks: whether to leave the show only the main window, the others the window
@@ -170,7 +173,10 @@ pub fn show_replaced(host: &Entity<DialogHost>, window: &mut Window, cx: &mut Ap
         host.close_all::<RelinkDialog>(window, cx);
         host.close_all::<SaveChainDialog>(window, cx);
         host.close_all::<SavePresetDialog>(window, cx);
-        host.close_all::<SettingsDialog>(window, cx);
+        let settings = host.find::<SettingsDialog>();
+        if !settings.is_some_and(|settings| settings.update(cx, |settings, cx| settings.renew(window, cx))) {
+            host.close_all::<SettingsDialog>(window, cx);
+        }
         host.close_all::<StopwatchesDialog>(window, cx);
         host.close_all::<WaveformDialog>(window, cx);
     });
@@ -186,8 +192,8 @@ pub fn ask_recovery(store: &Entity<Store>, host: &Entity<DialogHost>, window: &m
     open_once(host, window, cx, |_, cx| RecoveryDialog::new(store, saved_at, cx));
 }
 
-/// Opens the dialog `kind` on `host`, unless it is open already or (but About, a new show and a library to
-/// install) no show is.
+/// Opens the dialog `kind` on `host`, unless it is open already or (but About, a new show, a library to
+/// install and what is about the two computers) no show is.
 pub fn open(
     kind: DialogKind,
     store: &Entity<Store>,
@@ -195,7 +201,14 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let without_show = matches!(kind, DialogKind::About | DialogKind::NewShow | DialogKind::LibraryImport);
+    let without_show = matches!(
+        kind,
+        DialogKind::About
+            | DialogKind::NewShow
+            | DialogKind::LibraryImport
+            | DialogKind::Settings(Some(SettingsTab::Redundancy))
+            | DialogKind::Redundancy(_)
+    );
     if !without_show && store.read(cx).show.is_none() {
         return;
     }
@@ -214,6 +227,9 @@ pub fn open(
                 return;
             }
             open_once(host, window, cx, |window, cx| SettingsDialog::new(own, weak, tab, window, cx));
+        }
+        DialogKind::Redundancy(matter) => {
+            open_once(host, window, cx, |_, cx| MatterDialog::new(own, matter, cx));
         }
         DialogKind::Inputs => {
             open_once(host, window, cx, |window, cx| InputsDialog::new(own, weak, window, cx));

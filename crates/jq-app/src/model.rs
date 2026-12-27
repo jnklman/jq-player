@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use jq_backend::backend::{RuntimeState, ShowEvent};
+use jq_backend::redundancy::RedundancyState;
 use jq_backend::session::InputStates;
 pub use jq_backend::session::{
     CueInfo, ImportState as Import, KeepAliveState as KeepAlive, PresetState, ShowView as View,
@@ -26,6 +27,8 @@ pub struct ShowModel {
     pub revision: u64,
     /// Place of each cue of the main list in it.
     pub index: HashMap<CueId, usize>,
+    /// Another computer is in control of the show ([`Store::operated`](crate::store::Store::operated)).
+    pub guided: bool,
 }
 
 impl ShowModel {
@@ -37,11 +40,12 @@ impl ShowModel {
 
     pub fn new(view: View) -> Self {
         let index = view.show.cues.iter().enumerate().map(|(i, cue)| (cue.id, i)).collect();
-        Self { view, revision: 0, index }
+        Self { view, revision: 0, index, guided: false }
     }
 
+    /// Show mode too while another computer is in control: nothing can be edited here then.
     pub fn mode(&self) -> Mode {
-        if self.view.settings.show_mode { Mode::Show } else { Mode::Edit }
+        if self.view.settings.show_mode || self.guided { Mode::Show } else { Mode::Edit }
     }
 
     /// The main list: groups' cues are inside their group.
@@ -170,6 +174,8 @@ pub struct RunState {
     pub preload: jq_core::PreloadState,
     /// How the live inputs in use are doing, and those the settings try, by the input's id.
     pub inputs: Arc<InputStates>,
+    /// The other computer with the same show, and which part this one has; also without a show.
+    pub redundancy: Arc<RedundancyState>,
     /// The soundboard's open page; `None` without pages.
     pub page: Option<PageId>,
     /// The cue on the preview output.
@@ -213,7 +219,7 @@ impl RunState {
             preview_busy: _,
             preload,
             inputs,
-            redundancy: _,
+            redundancy,
         } = state;
         Self {
             playhead: run.playhead,
@@ -233,6 +239,7 @@ impl RunState {
             searching,
             preload,
             inputs,
+            redundancy,
             page: run.page,
             preview: run.preview,
             at: Some(at),

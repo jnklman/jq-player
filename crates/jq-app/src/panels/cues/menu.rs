@@ -198,8 +198,8 @@ fn jump_to_target(store: &Entity<Store>, id: CueId, cx: &App) -> MenuItem {
 /// Asks for a time to load `cue` at: a cue of the main list, not one inside a group (the runner refuses a running one
 /// with a notice).
 fn load_at(store: &Entity<Store>, cue: Option<CueId>, cx: &App) -> MenuItem {
-    let show = store.read(cx).show.as_ref();
-    let id = cue.filter(|id| show.is_some_and(|show| show.position(*id).is_some()));
+    let (show, operated) = (store.read(cx).show.as_ref(), store.read(cx).operated());
+    let id = cue.filter(|id| operated && show.is_some_and(|show| show.position(*id).is_some()));
     let store = store.clone();
     MenuItem::new(t!("cuemenu.load_at")).icon(Icon::ClockCountdown).disabled(id.is_none()).on_click(
         move |_, cx| {

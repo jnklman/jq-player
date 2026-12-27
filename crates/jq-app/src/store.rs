@@ -34,6 +34,7 @@ use crate::model::{ListRow, RunState, ShowModel};
 use crate::notices::Shelf;
 use crate::panels::PanelId;
 use crate::panels::commands::Entry;
+use crate::redundancy::Asking;
 use crate::selection::{Move, Selection, keys_move_playhead, selection_follows};
 use crate::shows::Leaving;
 
@@ -80,6 +81,8 @@ pub struct Store {
     after_edit: Vec<(u64, AfterEdit)>,
     /// Questions waiting for the main view to put them on screen.
     pub asked: Vec<Asked>,
+    /// How far the operator is with what has to be decided about the two computers.
+    pub asking: Asking,
     /// A show is being picked, created or opened: one at a time.
     pub opening: bool,
     /// The show is being saved as a new one.
@@ -191,6 +194,12 @@ impl Store {
         self.show.as_ref().is_some_and(|show| show.mode() == Mode::Show)
     }
 
+    /// Whether this computer is in control: it is the only one, or the one that leads. Otherwise its controls are locked, and
+    /// what is pressed all the same is refused by the backend.
+    pub fn operated(&self) -> bool {
+        self.state.redundancy.phase.leads()
+    }
+
     /// Whether there are cues on the backend's clipboard.
     pub fn can_paste(&self) -> bool {
         self.show.as_ref().is_some_and(|show| show.view.can_paste)
@@ -218,6 +227,7 @@ impl Store {
             copied_effects: None,
             after_edit: Vec::new(),
             asked: Vec::new(),
+            asking: Asking::default(),
             opening: false,
             saving_as: false,
             quitting: false,
@@ -444,13 +454,15 @@ impl Store {
     }
 
     /// What selecting does to the playhead: nothing for a cue inside a group or a disarmed one, where the playhead
-    /// never stands (its group, or the next cue, would take the selection back, were it to follow the playhead).
+    /// never stands (its group, or the next cue, would take the selection back, were it to follow the playhead), and nothing
+    /// where another computer is in control.
     fn playhead_at(&self, action: Option<Action>) -> Option<Action> {
         match action {
             Some(Action::SetPlayhead(id))
-                if self.show.as_ref().is_some_and(|show| {
-                    show.position(id).is_none() || show.cue(id).is_some_and(|cue| cue.disarmed)
-                }) =>
+                if !self.operated()
+                    || self.show.as_ref().is_some_and(|show| {
+                        show.position(id).is_none() || show.cue(id).is_some_and(|cue| cue.disarmed)
+                    }) =>
             {
                 None
             }
@@ -801,14 +813,19 @@ impl Store {
     }
 
     /// Takes a new view: forgets selected cues that are gone and runs what waited for it.
-    pub fn set_show(&mut self, model: Option<ShowModel>, cx: &mut Context<Self>) {
+    pub fn set_show(&mut self, mut model: Option<ShowModel>, cx: &mut Context<Self>) {
         let following = selection_follows(self.selection_mode());
+        if let Some(model) = &mut model {
+            model.guided = !self.operated();
+        }
+        let id = |show: &ShowModel| show.view.show.id;
+        let replaced = self.show.is_some() && self.show.as_ref().map(id) != model.as_ref().map(id);
         if model.is_none() {
             // The show was closed: nothing can be stored any more, nothing runs, and the next new show starts from what
             // its settings say.
             self.layout_save = None;
             self.new_show = self.new_show_options();
-            self.state = RunState::default();
+            self.state = RunState { redundancy: self.state.redundancy.clone(), ..RunState::default() };
         }
         let seen = Self::layout_key(model.as_ref());
         if seen != self.layout_seen {
@@ -822,6 +839,10 @@ impl Store {
             self.layout_seen = seen;
         }
         let old = std::mem::replace(&mut self.show, model);
+        // (Opened or closed here, that is told once it is done.)
+        if replaced && !self.opening && !self.saving_as {
+            self.show_replaced(cx);
+        }
         self.settle_pick(old.as_ref().map(|old| &old.view.show));
         self.settle_bus();
         let Some(show) = self.show.as_ref() else {
@@ -845,6 +866,24 @@ impl Store {
         for (_, then) in due {
             then(self, cx);
         }
+    }
+
+    /// This computer has come to be in control, or is no longer: with it the mode may be another one, with its layout.
+    fn settle_control(&mut self, cx: &mut Context<Self>) {
+        let guided = !self.operated();
+        if self.show.as_ref().is_none_or(|show| show.guided == guided) {
+            return;
+        }
+        // (The mode of the layout that waits to be stored is the one before.)
+        self.flush_layout(cx).detach();
+        if let Some(show) = &mut self.show {
+            show.guided = guided;
+        }
+        self.layout = Self::layout_of(self.show.as_ref());
+        self.layout_seen = Self::layout_key(self.show.as_ref());
+        let shown = self.show.as_ref().map(|show| show.view.show.clone());
+        self.settle_pick(shown.as_ref());
+        self.settle_bus();
     }
 
     fn layout_key(show: Option<&ShowModel>) -> Option<(Mode, Option<serde_json::Value>)> {
@@ -1107,6 +1146,7 @@ impl Store {
         if let Some((state, at)) = inbox.state {
             let (before, page) = (self.state.playhead, self.state.page);
             self.state = RunState::new(state, at);
+            self.settle_control(cx);
             if self.state.page != page {
                 self.page_opened(self.state.page);
             }

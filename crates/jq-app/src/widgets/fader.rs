@@ -32,7 +32,7 @@ use jq_show::{LevelLimits, SILENCE_DB};
 use super::{commit_typing, focus_outline, focus_visible, reveal_focus};
 use crate::fader::{FADER_STEP_DB, db_to_fader, fader_to_db, round_fader_db};
 use crate::format::number;
-use crate::theme::{StyleExt, color, radius};
+use crate::theme::{DISABLED, StyleExt, color, radius};
 
 /// The key context of a fader that has the focus.
 pub const FADER: &str = "BusFader";
@@ -86,6 +86,7 @@ pub struct Fader {
     name: SharedString,
     pub focus: FocusHandle,
     grab: Option<Grab>,
+    disabled: bool,
     /// The way of the cap's middle, as last drawn.
     travel: Rc<Cell<Bounds<Pixels>>>,
     _subscription: Subscription,
@@ -104,6 +105,7 @@ impl Fader {
             name,
             focus: cx.focus_handle().tab_stop(true),
             grab: None,
+            disabled: false,
             travel: Rc::default(),
             _subscription: subscription,
         }
@@ -180,6 +182,14 @@ impl Fader {
         }
     }
 
+    /// Whether it only shows its level; a drag under way ends.
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            self.abort(cx);
+        }
+    }
+
     /// Puts the cap to `level`.
     fn put(&mut self, level: f64, window: &mut Window, cx: &mut Context<Self>) {
         let value = level.clamp(self.limits.min_db, self.limits.max_db) as f32;
@@ -207,6 +217,9 @@ impl Fader {
 
     fn pressed(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        if self.disabled {
+            return;
+        }
         if e.click_count == 2 {
             self.grab = None;
             // As it is, not in the fader's steps: a saved level may lie between them.
@@ -354,7 +367,7 @@ impl Render for Fader {
             .border_1()
             .border_color(rgb(if dragged { color::PRIMARY } else { color::DIM }))
             // While it is dragged the whole window has the closed one.
-            .cursor(CursorStyle::OpenHand)
+            .when(!self.disabled, |this| this.cursor(CursorStyle::OpenHand))
             .bg(rgb(color::MODE))
             // The line that points at the scale.
             .child(div().w_full().h(px(2.0)).bg(rgb(color::FG)))
@@ -392,6 +405,7 @@ impl Render for Fader {
             .child(travel);
         let slider = Slider::new(&self.state)
             .vertical()
+            .disabled(self.disabled)
             .track_focus(&self.focus)
             .accessibility_label(self.name.clone())
             .relative()
@@ -404,6 +418,7 @@ impl Render for Fader {
             .h_full()
             .w(px(width))
             .touch_drag()
+            .when(self.disabled, |this| this.opacity(DISABLED))
             // No focus: the keys stay the window's. Before the slider in it, which would take it. A field being typed
             // into, which loses none then, is done.
             .capture_any_mouse_down(|_, window, cx| {

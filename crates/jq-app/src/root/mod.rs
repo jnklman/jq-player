@@ -10,6 +10,7 @@ use crate::footer::Footer;
 use crate::header::Header;
 use crate::keys::Key;
 use crate::model::ShowModel;
+use crate::redundancy::{self, RedundancyBar};
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, font, text};
 use crate::welcome::Welcome;
@@ -25,6 +26,8 @@ pub struct Root {
     /// Focus, keys, dialogs, notices (see [`crate::window_base`]).
     base: WindowBase,
     header: Entity<Header>,
+    /// Which part this computer has beside another one, whatever else is shown.
+    redundancy: Entity<RedundancyBar>,
     workspace: Entity<Workspace>,
     /// Shown in place of header, panels and footer while no show is open.
     welcome: Entity<Welcome>,
@@ -108,7 +111,7 @@ impl Root {
         Self::with_store(store, window, cx)
     }
 
-    fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let base = WindowBase::new(&store, true, window, cx);
         Store::watch_failures(&store, cx);
         panel_windows::set_main(window.window_handle(), cx);
@@ -124,6 +127,7 @@ impl Root {
             // windows of the current layout.
             cx.observe_in(&store, window, |this, store, window, cx| {
                 dialogs::ask_recovery(&store, &this.base.dialogs, window, cx);
+                redundancy::ask(&store, &this.base.dialogs, window, cx);
                 panel_windows::sync(&store, window.display(cx).map(|display| display.id()), cx);
             }),
             // The keyboard layout may have been switched while another program had the keys.
@@ -164,6 +168,7 @@ impl Root {
         panel_windows::sync(&store, window.display(cx).map(|display| display.id()), cx);
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
+            redundancy: cx.new(|cx| RedundancyBar::new(store.clone(), base.dialogs.clone(), true, cx)),
             workspace: cx.new(|cx| Workspace::new(store.clone(), window, cx)),
             welcome: cx.new(|cx| Welcome::new(store.clone(), window, cx)),
             footer: cx.new(|cx| Footer::new(store.clone(), cx)),
@@ -261,11 +266,12 @@ impl Render for Root {
             .map(|this| {
                 if self.store.read(cx).show.is_some() {
                     this.child(self.header.clone())
+                        .child(self.redundancy.clone())
                         .child(self.workspace.clone())
                         .child(self.footer.clone())
                         .child(Workspace::overlay(&self.workspace, window, cx))
                 } else {
-                    this.child(self.welcome.clone())
+                    this.child(self.welcome.clone()).child(self.redundancy.clone())
                 }
             })
             .children(layers)

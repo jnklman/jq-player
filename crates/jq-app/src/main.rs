@@ -49,6 +49,7 @@ mod paths;
 mod pick;
 mod preset_draft;
 mod problems;
+mod redundancy;
 mod rich_text;
 mod root;
 mod running;

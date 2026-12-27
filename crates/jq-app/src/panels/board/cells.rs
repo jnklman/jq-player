@@ -20,7 +20,7 @@ use crate::assets::Icon;
 use crate::board::{self, Pick};
 use crate::i18n::t;
 use crate::store::{ClickKey, Store};
-use crate::theme::{StyleExt, alpha, color, radius, space, text};
+use crate::theme::{DISABLED, StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
     LEDGE, Tip, TipExt, focus_handle, focus_outline, focus_visible, icon, ledge, outline, sunk,
 };
@@ -69,6 +69,8 @@ impl Soundboard {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (id, cue, does) = (button.id, look.cue, press_of(button));
+        // (A press is sent all the same: refused, it shows at the bar of the two computers.)
+        let operated = self.store.read(cx).operated();
         // Where it would go, as a dragged row of the cue list: tinted, what is in it faded.
         let dragged = self.dragging.is_some_and(|dragging| dragging.button == id);
         let selected = editing && !dragged && self.store.read(cx).board == Some(Pick::Button(id));
@@ -84,7 +86,9 @@ impl Soundboard {
             .track_focus(&focus)
             .hover(|style| style.bg(face.hover))
             .when(dragged, |this| this.opacity(0.3))
-            .cursor_pointer()
+            // What runs keeps its look: only what could be started fades.
+            .when(!operated && look.doing == look::Doing::Nothing, |this| this.opacity(DISABLED))
+            .map(|this| if operated { this.cursor_pointer() } else { this.cursor_not_allowed() })
             .top(sunk)
             .shadow(vec![ledge(face.ledge, sunk)])
             .children(look::content(look, &face, scale, selected, editing));

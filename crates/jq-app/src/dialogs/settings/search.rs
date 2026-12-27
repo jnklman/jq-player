@@ -23,6 +23,7 @@ pub enum SettingsTab {
     Inputs,
     Show,
     Keys,
+    Redundancy,
     Midi,
     Osc,
     Remote,
@@ -34,7 +35,7 @@ pub enum SettingsTab {
 /// The tabs in the dialog's order, under the key of their group's heading.
 pub const GROUPS: [(&str, &[SettingsTab]); 4] = [
     ("settings.group.audio", &[SettingsTab::Device, SettingsTab::Routing, SettingsTab::Inputs]),
-    ("settings.group.show", &[SettingsTab::Show, SettingsTab::Keys]),
+    ("settings.group.show", &[SettingsTab::Show, SettingsTab::Keys, SettingsTab::Redundancy]),
     (
         "settings.group.remote",
         &[SettingsTab::Midi, SettingsTab::Osc, SettingsTab::Remote, SettingsTab::Library],
@@ -56,6 +57,7 @@ impl SettingsTab {
             Self::Routing => "routing",
             Self::Show => "show",
             Self::Keys => "keys",
+            Self::Redundancy => "redundancy",
             Self::Midi => "midi",
             Self::Osc => "osc",
             Self::Remote => "remote",
@@ -77,6 +79,7 @@ impl SettingsTab {
             Self::Routing => Icon::ArrowsSplit,
             Self::Show => Icon::Play,
             Self::Keys => Icon::Keyboard,
+            Self::Redundancy => Icon::Swap,
             Self::Midi => Icon::PianoKeys,
             Self::Osc => Icon::BroadcastRegular,
             Self::Remote => Icon::DeviceTablet,
@@ -583,7 +586,7 @@ mod tests {
 
     #[test]
     fn the_arrows_go_round_all_tabs() {
-        assert_eq!(SettingsTab::all().count(), 11);
+        assert_eq!(SettingsTab::all().count(), 12);
         assert_eq!(SettingsTab::Device.step(-1), SettingsTab::Media);
         assert_eq!(SettingsTab::Inputs.step(1), SettingsTab::Show);
         assert_eq!(SettingsTab::Media.step(1), SettingsTab::Device);

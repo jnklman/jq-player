@@ -84,7 +84,7 @@ impl DialogView for LoadAtDialog {
 impl Render for LoadAtDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self.store.read(cx).show.as_ref().and_then(|show| show.cue(self.cue)).map(cue_label);
-        let valid = self.secs(cx).is_some();
+        let valid = self.secs(cx).is_some() && self.store.read(cx).operated();
         let content = div()
             .flex()
             .flex_col()

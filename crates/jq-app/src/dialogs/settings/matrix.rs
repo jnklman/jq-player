@@ -345,11 +345,12 @@ fn side_name(side: BusSide) -> String {
     }
 }
 
-/// What is to be said of a channel: that the device lacks it, that the preview plays on it.
+/// What is to be said of a channel: that the device lacks it, that the preview plays on it, that it is the pilot tone's.
 fn channel_notes(columns: &Columns, channel: usize) -> Vec<String> {
     let missing = columns.lacks(channel).then(|| t!("routing.is_missing"));
     let preview = columns.previews(channel).then(|| t!("routing.is_preview"));
-    missing.into_iter().chain(preview).collect()
+    let tone = columns.has_tone(channel).then(|| t!("routing.is_tone"));
+    missing.into_iter().chain(preview).chain(tone).collect()
 }
 
 /// `name` and the notes on `channel`, separated by commas.
@@ -564,14 +565,15 @@ fn rule(at: usize) -> gpui_kit::Div {
 }
 
 /// A channel's number over its column; red with a warning sign where the device lacks it, with a speaker where the
-/// preview plays, and a tooltip that says so.
+/// preview plays, a wave where the pilot tone does, and a tooltip that says so.
 fn channel_head(columns: &Columns, at: usize) -> AnyElement {
     let channel = columns.channel(at);
     let (missing, preview) = (columns.lacks(channel), columns.previews(channel));
+    let tone = columns.has_tone(channel);
     let notes = channel_notes(columns, channel);
     let colour = if missing {
         color::STOP_SOFT
-    } else if preview {
+    } else if preview || tone {
         color::FADE_SOFT
     } else {
         color::FG_2
@@ -598,6 +600,7 @@ fn channel_head(columns: &Columns, at: usize) -> AnyElement {
         })
         .children(missing.then(|| icon(Icon::WarningFill, px(12.0))))
         .children(preview.then(|| icon(Icon::SpeakerHighFill, px(12.0))))
+        .children(tone.then(|| icon(Icon::WaveformRegular, px(12.0))))
         .child(channel.to_string())
         .test_support()
         .into_any_element()
@@ -726,7 +729,7 @@ fn bus_menu(
 }
 
 /// The crosspoint of `line` and column `at`: a box, empty while off; on, it is filled and has a check for 0 dB, else its
-/// level, red where the device lacks the channel or the preview plays on it. Or the open field for its level.
+/// level, red where the device lacks the channel or the preview or the pilot tone plays on it. Or the open field for its level.
 fn cell(
     this: &SettingsDialog,
     bus: &Bus,
@@ -769,7 +772,7 @@ fn cell(
         channel = channel,
         level = level.map_or_else(|| t!("common.off"), |level| db(Some(level)))
     );
-    let wrong = columns.lacks(channel) || columns.previews(channel);
+    let wrong = columns.lacks(channel) || columns.previews(channel) || columns.has_tone(channel);
     let (fill, line_colour, foreground) = match (on, wrong) {
         (true, false) => (rgb(color::PRIMARY).into(), color::PRIMARY, color::PRIMARY_FOREGROUND),
         (true, true) => (rgb(color::STOP_BG).into(), color::STOP_SOFT, color::FG),

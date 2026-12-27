@@ -33,7 +33,7 @@ impl StopwatchesPanel {
         Self { store, scroll: ScrollHandle::new(), bar: HoverBar::default() }
     }
 
-    fn watch(&self, i: usize, watch: Watch) -> impl IntoElement {
+    fn watch(&self, i: usize, watch: Watch, enabled: bool) -> impl IntoElement {
         let muted = rgb(color::MUTED_FOREGROUND);
         let time_color = if watch.overtime {
             color::STOP_SOFT
@@ -73,6 +73,7 @@ impl StopwatchesPanel {
             i,
             &watch.id,
             watch.running,
+            enabled,
             &self.store,
         ));
         div()
@@ -125,13 +126,14 @@ impl Render for StopwatchesPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.read(cx);
         let shown = store.show.as_ref().map(|show| watches(&show.view, &store.state)).unwrap_or_default();
+        let enabled = store.operated();
         let content = if shown.is_empty() {
             self.empty().into_any_element()
         } else {
             let rows: Vec<_> = shown
                 .into_iter()
                 .enumerate()
-                .map(|(i, watch)| self.watch(i, watch).into_any_element())
+                .map(|(i, watch)| self.watch(i, watch, enabled).into_any_element())
                 .collect();
             div()
                 .flex()

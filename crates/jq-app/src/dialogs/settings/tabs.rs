@@ -16,6 +16,7 @@ use super::SettingsDialog;
 use super::inputs::InputsFields;
 use super::keys_tab::KeysFields;
 use super::ports::PortFields;
+use super::redundancy_tab::RedundancyFields;
 use super::remote_tab::RemoteFields;
 use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
@@ -114,6 +115,7 @@ pub struct Fields {
     pub(super) ports: PortFields,
     pub(super) keys: KeysFields,
     pub(super) remote: RemoteFields,
+    pub(super) redundancy: RedundancyFields,
     /// Where the libraries tab's "Add" rows were last drawn ([`super::library_tab::ListAnchor`]).
     pub(super) library_anchor: super::library_tab::ListAnchor,
     /// Of the fields made when first shown (one per device of the show).
@@ -228,6 +230,7 @@ impl Fields {
         let ports = PortFields::new(subscriptions, window, cx);
         let keys = KeysFields::new(subscriptions, window, cx);
         let remote = RemoteFields::new(subscriptions, window, cx);
+        let redundancy = RedundancyFields::new(subscriptions, window, cx);
         Self {
             seconds,
             channels,
@@ -240,6 +243,7 @@ impl Fields {
             ports,
             keys,
             remote,
+            redundancy,
             library_anchor: Default::default(),
             subscriptions: Vec::new(),
         }
@@ -301,6 +305,7 @@ pub fn fill(
         SettingsTab::Inputs => super::inputs::inputs_tab(this, panel, window, cx),
         SettingsTab::Routing => super::routing::routing_tab(this, panel, window, cx),
         SettingsTab::Keys => super::keys_tab::keys_tab(this, panel, window, cx),
+        SettingsTab::Redundancy => super::redundancy_tab::redundancy_tab(this, panel, window, cx),
         SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),
         SettingsTab::Osc => super::ports::osc_tab(this, panel, window, cx),
         SettingsTab::Remote => super::remote_tab::remote_tab(this, panel, window, cx),

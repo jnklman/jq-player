@@ -189,10 +189,11 @@ impl ShowMenu {
 
     fn rename(&mut self, cx: &mut Context<Self>) {
         let typed = self.name.read(cx).value().trim().to_owned();
-        let Some(view) = self.store.read(cx).show.as_ref().map(|show| &show.view) else {
+        let store = self.store.read(cx);
+        let Some(view) = store.show.as_ref().map(|show| &show.view) else {
             return;
         };
-        if !can_rename(&typed, &view.name, view.settings.show_mode) {
+        if !can_rename(&typed, &view.name, store.locked()) {
             return;
         }
         let answer = self.store.read(cx).request(|reply| Request::Rename(typed, reply), cx);
@@ -268,7 +269,7 @@ impl Render for ShowMenu {
                 .w(space(80.0))
                 .test_support();
         };
-        let locked = view.settings.show_mode;
+        let (locked, operated) = (store.locked(), store.operated());
         let show = view.show.clone();
         let (name, path) = (view.name.clone(), view.path.display().to_string());
         let settings = ShowPreset::of(&show);
@@ -293,7 +294,7 @@ impl Render for ShowMenu {
         let lock_mode = switch_field(
             "lock-mode",
             show.show_mode_locked,
-            false,
+            !operated,
             t!("showmenu.lock_mode"),
             move |locked, _, cx| {
                 store.update(cx, |store, cx| store.edit(EditOp::LockShowMode { locked }, |_, _| {}, cx))

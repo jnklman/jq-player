@@ -35,7 +35,7 @@ pub struct Look {
 
 impl Look {
     /// The colours of the disabled button over the panel it sits on.
-    fn disabled(self) -> Look {
+    pub fn disabled(self) -> Look {
         let fade = |value: u32| over(value, DISABLED, color::PANEL);
         Look { fill: fade(self.fill), foreground: fade(self.foreground), ledge: fade(self.ledge) }
     }

@@ -31,6 +31,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Entity, FontWeight, Pixels, Role, ScrollHandle, SharedString, Size,
@@ -396,8 +397,10 @@ impl Mixer {
             .unwrap_or_default();
         let level = self.level(bus, cx);
         let home = if self.store.read(cx).editing() { 0.0 } else { bus.level_db };
+        let disabled = !self.store.read(cx).operated();
         let name: SharedString = bus.name.clone().into();
-        let shown = StripLevel { name: t!("mixer.fader", bus = &bus.name).into(), limits, home, level };
+        let shown =
+            StripLevel { name: t!("mixer.fader", bus = &bus.name).into(), limits, home, level, disabled };
         let id = bus.id.clone();
         let this = cx.weak_entity();
         let strip = self.strips.entry(bus.id.clone()).or_insert_with(|| {
@@ -415,15 +418,18 @@ impl Mixer {
         strip
     }
 
-    fn mute_button(&self, bus: &Bus, muted: bool) -> impl IntoElement + use<> {
+    fn mute_button(&self, bus: &Bus, muted: bool, enabled: bool) -> impl IntoElement + use<> {
         let label =
             if muted { t!("mixer.unmute", bus = &bus.name) } else { t!("mixer.mute", bus = &bus.name) };
         let glyph = if muted { Icon::SpeakerSlash } else { Icon::SpeakerHigh };
         // Both looks have a border and the same least height, so the button keeps its size.
         let button = if muted {
-            filled("mute", color::STOP_BG, color::FG).border_1().border_color(rgb(color::STOP))
+            filled("mute", color::STOP_BG, color::FG)
+                .border_1()
+                .border_color(rgb(color::STOP))
+                .disabled(!enabled)
         } else {
-            outline("mute", true)
+            outline("mute", enabled)
         };
         let (store, id) = (self.store.clone(), bus.id.clone());
         div().flex_none().flex().flex_1().min_w_0().child(
@@ -540,7 +546,7 @@ impl Mixer {
         let state = state_of(self.store.read(cx), &bus.id);
         let muted = state.is_some_and(|state| state.muted);
         let has_effects = !listed(bus, state).is_empty();
-        let mute = self.mute_button(bus, muted);
+        let mute = self.mute_button(bus, muted, self.store.read(cx).operated());
         let effects = self.effects_button(bus, cx);
         let buttons = div().flex_none().flex().w_full().gap(space(1.0)).child(effects).child(mute);
         let name = div()
@@ -623,14 +629,15 @@ impl Mixer {
                 .with_tip(Tip::new(tip))
                 .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_dialog(kind, cx)))
         };
-        let reset = outline_icon("mixer-reset", Icon::ArrowCounterClockwise, moved)
-            .accessibility_label(t!("mixer.reset_all"))
-            .with_tip(Tip::new(t!("mixer.reset_all")))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.sent.clear();
-                this.store.read(cx).control(Control::BusReset { bus: None });
-                cx.notify();
-            }));
+        let reset =
+            outline_icon("mixer-reset", Icon::ArrowCounterClockwise, moved && self.store.read(cx).operated())
+                .accessibility_label(t!("mixer.reset_all"))
+                .with_tip(Tip::new(t!("mixer.reset_all")))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.sent.clear();
+                    this.store.read(cx).control(Control::BusReset { bus: None });
+                    cx.notify();
+                }));
         let (busses, routing) = (t!("busses.title"), t!("mixer.routing"));
         div()
             .flex()

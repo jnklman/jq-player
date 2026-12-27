@@ -680,7 +680,7 @@ fn applies_what_is_being_typed_and_keeps_later_edits(cx: &mut TestAppContext) {
     window
         .update(cx, |dialog, _, cx| {
             dialog.draft.panic_fade = 1.5;
-            dialog.settle(Some((settings.clone(), settings.clone())), cx);
+            dialog.settle(Some((settings.clone(), settings)), Some(settings), cx);
             assert_eq!((dialog.draft.fade_all, dialog.draft.panic_fade), (4.0, 1.5));
             let state = dialog.draft_state(cx);
             assert!(state.dirty && !state.saving);

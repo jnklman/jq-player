@@ -42,6 +42,8 @@ pub struct Rows<'a> {
     pub show: Option<&'a ShowModel>,
     pub state: &'a RunState,
     pub store: &'a Entity<Store>,
+    /// This computer is in control; else the buttons are disabled.
+    pub operated: bool,
 }
 
 /// A badge as a row shows it: text, an optional time after it in the monospaced font, colour.
@@ -254,7 +256,9 @@ impl Rows<'_> {
         fade: Option<FadeButton>,
     ) -> Vec<AnyElement> {
         let small = |id: &'static str, foreground: u32, border: u32| {
-            clear_outline(id, foreground, border, true).px(space(3.0)).font_weight(FontWeight::SEMIBOLD)
+            clear_outline(id, foreground, border, self.operated)
+                .px(space(3.0))
+                .font_weight(FontWeight::SEMIBOLD)
         };
         let mut buttons = Vec::new();
         // One button (one id, so it keeps the focus) that turns the fade back while it runs.
@@ -303,7 +307,7 @@ impl Rows<'_> {
 
     /// Goes on to a playlist's next item; stays, disabled, while none can follow.
     fn next_item(&self, cue: CueId, number: &str, enabled: bool) -> Button {
-        clear_outline("next-item", color::FG_2, color::INPUT, enabled)
+        clear_outline("next-item", color::FG_2, color::INPUT, enabled && self.operated)
             .px(space(2.0))
             .accessibility_label(t!("active.next_item_label", number = number))
             .child(clear_outline_content().child(icon(Icon::SkipForward, px(14.0))).child(t!("active.next")))
@@ -410,7 +414,7 @@ impl Rows<'_> {
             |settings| (secs(settings.jump_back), secs(settings.jump_forward), secs(settings.jump_end)),
         );
         let jump = |id: &'static str, at: usize, text: String, name: String, tip: String, action: Action| {
-            grouped(clear_outline(id, color::FG_2, color::INPUT, true).px(space(2.0)), at, 3)
+            grouped(clear_outline(id, color::FG_2, color::INPUT, self.operated).px(space(2.0)), at, 3)
                 .accessibility_label(name)
                 .child(clear_outline_content().child(text))
                 .with_tip(Tip::new(tip))
@@ -558,7 +562,7 @@ impl Rows<'_> {
             Some(remaining) => BadgeLook::timed(format!("{state} {}", t!("active.in")), remaining, tint),
             None => BadgeLook::new(state, tint),
         };
-        let halt = clear_outline("halt", color::FG_2, color::INPUT, true)
+        let halt = clear_outline("halt", color::FG_2, color::INPUT, self.operated)
             .px(space(2.0))
             .accessibility_label(t!("active.halt_label", number = number.as_str()))
             .child(clear_outline_content().child(t!("active.halt")))

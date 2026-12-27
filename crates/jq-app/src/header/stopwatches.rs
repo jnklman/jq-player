@@ -91,7 +91,13 @@ impl Render for WatchPopover {
             .w_auto()
             .gap(space(1.5))
             .p(space(2.0))
-            .children(watch_buttons(0, &self.id, self.running(cx), &self.store))
+            .children(watch_buttons(
+                0,
+                &self.id,
+                self.running(cx),
+                self.store.read(cx).operated(),
+                &self.store,
+            ))
             .test_support()
     }
 }

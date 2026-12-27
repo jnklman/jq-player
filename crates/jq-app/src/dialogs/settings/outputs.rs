@@ -108,7 +108,13 @@ impl OutputFaders {
                 t!("routing.channel_level", channel = channel),
             ),
         };
-        let shown = StripLevel { name: name.into(), limits: LIMITS, home: 0.0, level: self.levels.get(of) };
+        let shown = StripLevel {
+            name: name.into(),
+            limits: LIMITS,
+            home: 0.0,
+            level: self.levels.get(of),
+            disabled: false,
+        };
         let this = cx.weak_entity();
         let strip = self.strips.entry(of).or_insert_with(|| {
             let moved = move |this: &mut Self, event, cx: &mut Context<Self>| this.on_fader(of, event, cx);

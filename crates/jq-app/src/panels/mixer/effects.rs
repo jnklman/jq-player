@@ -172,17 +172,21 @@ impl EffectList {
             .child(div().min_w_0().truncate().child(effect_label(named.kind)))
             .children(number)
             .children(share);
-        let button = ghost_with("effect-switch", true, if on { color::FG } else { color::MUTED_FOREGROUND })
-            .w_full()
-            .h(px(ROW))
-            .px(space(0.5))
-            .rounded(radius::SM)
-            .ring_offset(-2.0)
-            .toggled(on)
-            .accessibility_label(t!("effects.on", effect = &name))
-            .with_tip(Tip::new(look.tip))
-            .on_click(cx.listener(move |this, _, _, cx| this.switch(id, on, added, cx)))
-            .child(content);
+        let button = ghost_with(
+            "effect-switch",
+            self.store.read(cx).operated(),
+            if on { color::FG } else { color::MUTED_FOREGROUND },
+        )
+        .w_full()
+        .h(px(ROW))
+        .px(space(0.5))
+        .rounded(radius::SM)
+        .ring_offset(-2.0)
+        .toggled(on)
+        .accessibility_label(t!("effects.on", effect = &name))
+        .with_tip(Tip::new(look.tip))
+        .on_click(cx.listener(move |this, _, _, cx| this.switch(id, on, added, cx)))
+        .child(content);
         let meter = self.meter(effect, cx).filter(|_| on);
         div()
             .id(("bus-effect", at))

@@ -28,13 +28,14 @@ use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::layout::Mode;
-use crate::model::{KeepAlive, RunState, View};
+use crate::model::{KeepAlive, RunState, ShowModel};
 use crate::panels::cues::entries::ctrl;
 use crate::stopwatches::watches;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    PopoverExt, Side, Tip, TipExt, Toggle, button, icon, icon_button, pill_button, switch, toggle_group,
+    PopoverExt, Side, Tip, TipExt, Toggle, ToggleLook, button, icon, icon_button, pill_button, switch,
+    toggle_group_with,
 };
 use app_menu::app_menu;
 use audio::{AudioStatus, audio_status};
@@ -83,16 +84,19 @@ pub struct Controls {
 impl Controls {
     /// `saving`: a save was just asked for. The unsaved mark waits for its answer: the field it sent first is an edit,
     /// which the show reports as unsaved a moment before the save's answer.
-    pub fn of(view: &View, just_saved: bool, saving: bool) -> Self {
-        let show_mode = view.settings.show_mode;
+    pub fn of(show: &ShowModel, just_saved: bool, saving: bool) -> Self {
+        let view = &show.view;
+        let show_mode = show.mode() == Mode::Show;
+        // The copy of another computer's show is saved there, as long as that one is in control.
+        let can_save = !(show.guided && view.is_copy);
         Self {
             history: !show_mode,
             can_undo: view.can_undo,
             can_redo: view.can_redo,
-            save: !show_mode || view.dirty,
-            dirty: view.dirty && !saving,
+            save: can_save && (!show_mode || view.dirty),
+            dirty: can_save && view.dirty && !saving,
             saved: just_saved && !view.dirty,
-            locked: view.show.show_mode_locked,
+            locked: view.show.show_mode_locked && !show.guided,
             mode: if show_mode { Mode::Show } else { Mode::Edit },
         }
     }
@@ -163,8 +167,9 @@ impl Header {
     }
 
     /// Row 1: menus, history and save; the clock in the middle; the window's buttons.
-    fn title_row(&self, view: Option<&View>, window_controls: Div, cx: &Context<Self>) -> Stateful<Div> {
-        let controls = view.map(|view| Controls::of(view, self.just_saved(), self.just_saving()));
+    fn title_row(&self, show: Option<&ShowModel>, window_controls: Div, cx: &Context<Self>) -> Stateful<Div> {
+        let controls = show.map(|show| Controls::of(show, self.just_saved(), self.just_saving()));
+        let view = show.map(|show| &show.view);
         let ctrl = t!("key.ctrl");
         // A menu's trigger occludes the drag area through a wrapper: occluding the button itself would also hide it
         // from the popover around it, which opens on a press of its own.
@@ -298,13 +303,14 @@ impl Header {
     }
 
     /// Row 2: the tools, at least 50 px high, wrapping.
-    fn tool_row(&self, view: Option<&View>, state: &RunState, parts: Parts, cx: &Context<Self>) -> Div {
+    fn tool_row(&self, show: Option<&ShowModel>, state: &RunState, parts: Parts, cx: &Context<Self>) -> Div {
         let row = div().flex().flex_wrap().items_center().gap(space(4.0)).min_h(px(50.0)).px(space(5.0));
         let row = row.pt(space(1.5)).pb(space(2.5));
-        let Some(view) = view else {
+        let Some(show) = show else {
             return row;
         };
-        let controls = Controls::of(view, false, false);
+        let view = &show.view;
+        let controls = Controls::of(show, false, false);
         let row = if controls.locked {
             row.child(
                 div()
@@ -431,6 +437,7 @@ pub fn toggle_mode(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     let Some(show) = store.read(cx).show.as_ref().filter(|show| !show.view.show.show_mode_locked) else {
         return;
     };
+    // (Where another computer is in control the backend refuses it.)
     let mode = match show.mode() {
         Mode::Edit => Mode::Show,
         Mode::Show => Mode::Edit,
@@ -446,22 +453,24 @@ struct Parts {
 
 impl Header {
     fn parts(&self, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let operated = self.store.read(cx).operated();
         let (mode, locked, keep_alive) = match self.store.read(cx).show.as_ref() {
             Some(show) => {
                 let view = &show.view;
-                (show.mode(), view.show.show_mode_locked, view.keep_alive.clone())
+                (show.mode(), view.show.show_mode_locked && operated, view.keep_alive.clone())
             }
             None => (Mode::Show, false, KeepAlive::Off),
         };
         let store = self.store.clone();
         let mode = (!locked).then(|| {
-            toggle_group(
+            toggle_group_with(
                 "mode",
                 vec![
                     Toggle { value: Mode::Edit, label: t!("header.edit").into() },
                     Toggle { value: Mode::Show, label: t!("header.show").into() },
                 ],
-                mode,
+                Some(mode),
+                ToggleLook { disabled: !operated, ..ToggleLook::default() },
                 move |mode, window, cx| set_mode(&store, mode, window, cx),
                 window,
                 cx,
@@ -496,9 +505,9 @@ impl Render for Header {
         let controls = window_controls(&self.store, window.is_maximized(), window, cx);
         let store = self.store.clone();
         let store = store.read(cx);
-        let view = store.show.as_ref().map(|show| &show.view);
-        let title = self.title_row(view, controls, cx);
-        let tools = self.tool_row(view, &store.state, parts, cx);
+        let show = store.show.as_ref();
+        let title = self.title_row(show, controls, cx);
+        let tools = self.tool_row(show, &store.state, parts, cx);
         div()
             .id("header")
             .flex()
@@ -515,11 +524,12 @@ impl Render for Header {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::View;
 
     #[test]
     fn edit_mode_offers_history_and_save() {
-        let mut view = View { can_undo: true, ..View::default() };
-        let controls = Controls::of(&view, false, false);
+        let mut show = ShowModel::new(View { can_undo: true, ..View::default() });
+        let controls = Controls::of(&show, false, false);
         assert_eq!(
             controls,
             Controls {
@@ -533,24 +543,39 @@ mod tests {
                 mode: Mode::Edit,
             }
         );
-        view.dirty = true;
-        assert!(!Controls::of(&view, true, false).saved, "no \"Saved\" over newer changes");
-        assert!(Controls::of(&view, false, false).dirty);
-        assert!(!Controls::of(&view, false, true).dirty, "not while a save is under way");
-        view.dirty = false;
-        assert!(Controls::of(&view, true, false).saved);
+        show.view.dirty = true;
+        assert!(!Controls::of(&show, true, false).saved, "no \"Saved\" over newer changes");
+        assert!(Controls::of(&show, false, false).dirty);
+        assert!(!Controls::of(&show, false, true).dirty, "not while a save is under way");
+        show.view.dirty = false;
+        assert!(Controls::of(&show, true, false).saved);
     }
 
     #[test]
     fn show_mode_hides_history_and_saves_only_changes() {
-        let mut view = View::default();
-        view.settings.show_mode = true;
-        view.show.show_mode_locked = true;
-        let controls = Controls::of(&view, false, false);
+        let mut show = ShowModel::new(View::default());
+        show.view.settings.show_mode = true;
+        show.view.show.show_mode_locked = true;
+        let controls = Controls::of(&show, false, false);
         assert!(!controls.history && !controls.save && controls.locked);
         assert_eq!(controls.mode, Mode::Show);
-        view.dirty = true;
-        assert!(Controls::of(&view, false, false).save);
+        show.view.dirty = true;
+        assert!(Controls::of(&show, false, false).save);
+    }
+
+    #[test]
+    fn a_guided_computer_edits_nothing_and_saves_only_a_show_of_its_own() {
+        let mut show = ShowModel::new(View { can_undo: true, dirty: true, ..View::default() });
+        show.view.show.show_mode_locked = true;
+        show.guided = true;
+        let controls = Controls::of(&show, false, false);
+        assert_eq!((controls.mode, controls.history, controls.locked), (Mode::Show, false, false));
+        assert!(controls.save);
+        show.view.is_copy = true;
+        let controls = Controls::of(&show, false, false);
+        assert!(!controls.save && !controls.dirty);
+        show.guided = false;
+        assert!(Controls::of(&show, false, false).save, "it leads: the show is its own now");
     }
 }
 
@@ -562,6 +587,7 @@ mod render_tests {
     use gpui_kit::{AppContext, TestAppContext};
 
     use super::*;
+    use crate::model::View;
 
     fn header(cx: &mut TestAppContext, view: View) -> (gpui_kit::WindowHandle<Header>, Receiver<Request>) {
         let (store, rx) = crate::testing::store_of(view, cx);

@@ -586,11 +586,14 @@ impl CueList {
                     if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
                         return;
                     }
+                    // (The playhead is not to be moved where another computer is in control.)
                     let wheel = store
                         .read(cx)
                         .show
                         .as_ref()
-                        .map_or(WheelMode::Scroll, |show| show.view.settings.wheel);
+                        .map(|show| show.view.settings.wheel)
+                        .filter(|wheel| *wheel != WheelMode::Playhead || store.read(cx).operated())
+                        .unwrap_or(WheelMode::Scroll);
                     let scrolls = wheel == WheelMode::Scroll || e.modifiers.control;
                     let rows_most = (total - f32::from(list.bounds().size.height)).max(0.0);
                     if let (true, ScrollDelta::Pixels(delta)) = (scrolls, e.delta) {
