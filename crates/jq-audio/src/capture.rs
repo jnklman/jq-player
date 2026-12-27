@@ -34,6 +34,8 @@ pub(crate) use device::held_input;
 pub use device::{InputDeviceInfo, list_input_devices};
 use feed::{Feed, Lines, Packets, feed};
 pub(crate) use program::OWN_NODES;
+#[cfg(target_os = "linux")]
+pub(crate) use program::follow_graph;
 pub use program::{
     DirectSound, ProgramInfo, ProgramOutput, is_same_program, list_programs, release_programs,
 };

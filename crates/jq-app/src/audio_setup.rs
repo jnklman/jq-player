@@ -3,9 +3,10 @@
 //! open device from the view; whether the draft's channels and channel pairs fit them.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-use gpui_kit::{Context, Entity};
-use jq_audio::DeviceInfo;
+use gpui_kit::{Context, Entity, Task};
+use jq_audio::{DeviceInfo, ListWatch};
 use jq_core::LocalSettings;
 
 use crate::format::{device_name, number};
@@ -18,7 +19,7 @@ use crate::widgets::{Choice, with_missing};
 const BUFFER_SIZES: [u32; 8] = [32, 64, 128, 256, 512, 1024, 2048, 4096];
 
 /// `AudioDevices`: the hosts, the listed one (the system default if none was asked for) and its devices.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioDevices {
     pub hosts: Vec<String>,
     pub host: String,
@@ -58,6 +59,53 @@ pub struct AudioSetup {
     loads: u64,
     /// The host whose devices are listed (or being loaded).
     listed: Option<Option<String>>,
+    seen: Seen,
+}
+
+/// How often the lists shown are compared with what [`ListWatch`] has counted.
+const LOOK: Duration = Duration::from_millis(500);
+
+/// Up to which change a list has been read.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Seen {
+    read: u64,
+    /// The count at the last look.
+    last: u64,
+}
+
+impl Seen {
+    /// Whether to read the list again now that `count` changes have been counted: if there are new ones and none has come
+    /// since the last look, as one device that is plugged in makes several. While `free` is false it is put off.
+    pub fn is_due(&mut self, count: u64, free: bool) -> bool {
+        let calm = count == self.last;
+        self.last = count;
+        let due = free && calm && count != self.read;
+        if due {
+            self.read = count;
+        }
+        due
+    }
+}
+
+/// Has `refresh` look, for as long as the view is there, whether its lists are to be read again. What it starts is
+/// waited for before the next look, so a slow list is never asked for twice at a time.
+pub fn follow_lists<V: 'static>(
+    cx: &mut Context<V>,
+    refresh: impl Fn(&mut V, &ListWatch, &mut Context<V>) -> Vec<Task<()>> + 'static,
+) {
+    let watch = ListWatch::new();
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(LOOK).await;
+            let Ok(reading) = this.update(cx, |this, cx| refresh(this, &watch, cx)) else {
+                return;
+            };
+            for list in reading {
+                list.await;
+            }
+        }
+    })
+    .detach();
 }
 
 /// A view with a draft of the settings that lists the devices of its host.
@@ -94,6 +142,29 @@ pub trait ListsDevices: Sized + 'static {
             });
         })
         .detach();
+    }
+
+    /// Lists the devices again if they have changed and their host tells. Nothing shows of it but the new list: a failure
+    /// leaves the one there is.
+    fn refresh_devices(&mut self, watch: &ListWatch, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let (setup, host, _) = self.listing();
+        let name = host.as_deref().or(setup.devices.as_ref().map(|devices| devices.host.as_str()))?;
+        if !setup.seen.is_due(watch.devices(name)?, !setup.loading) {
+            return None;
+        }
+        setup.loads += 1;
+        let (mine, host) = (setup.loads, host.clone());
+        let listing = cx.background_executor().spawn(async move { list_devices(host) });
+        Some(cx.spawn(async move |this, cx| {
+            let Ok(devices) = listing.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let (setup, ..) = this.listing();
+                if mine == setup.loads && setup.devices.as_ref() != Some(&devices) {
+                    setup.devices = Some(devices);
+                    cx.notify();
+                }
+            });
+        }))
     }
 
     /// Lists the draft host's devices if another host's are listed (after the draft was set back).

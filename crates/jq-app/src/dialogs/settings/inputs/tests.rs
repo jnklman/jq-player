@@ -641,3 +641,42 @@ fn the_rows_follow_the_language(cx: &mut TestAppContext) {
         SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), Some(SettingsTab::Inputs), window, cx)
     });
 }
+
+/// Lists that are read again by themselves lock nothing meanwhile, and a failure leaves them as they are.
+#[gpui_kit::test]
+fn lists_are_refreshed_quietly(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, view(), SettingsTab::Inputs);
+    list(window, &rx, vec![device("desk", 2)], cx);
+    let refresh = |cx: &mut TestAppContext| {
+        window
+            .update(cx, |dialog, _, cx| {
+                lists::refresh_devices(dialog, None, cx).detach();
+                lists::refresh_programs(dialog, cx).detach();
+                let lists = &dialog.fields.inputs.lists;
+                assert!(!lists.is_loading(None) && !lists.is_loading_programs());
+            })
+            .unwrap();
+    };
+    let known = |cx: &mut TestAppContext| {
+        window
+            .update(cx, |dialog, _, _| {
+                let lists = &dialog.fields.inputs.lists;
+                (lists.devices(None).map(<[_]>::len), lists.programs().len())
+            })
+            .unwrap()
+    };
+    refresh(cx);
+    let asked = list(window, &rx, vec![device("desk", 2), device("box", 8)], cx);
+    assert_eq!((asked.listed, asked.programs), (vec![None], 1));
+    assert_eq!(known(cx), (Some(2), 2));
+    refresh(cx);
+    for request in rx.try_iter() {
+        match request {
+            Request::ListInputs(_, reply) => drop(reply.send(Err(Error::from(Detail::AudioNoDefaultDevice)))),
+            Request::ListPrograms(reply) => drop(reply.send(Err(Error::from(Detail::AudioNoDefaultDevice)))),
+            _ => {}
+        }
+    }
+    cx.run_until_parked();
+    assert_eq!(known(cx), (Some(2), 2));
+}

@@ -244,3 +244,22 @@ fn a_path_ends_in_the_name() {
     assert_eq!(file_name("/opt/a player/player.bin (deleted)"), "player.bin");
     assert_eq!(file_name("player"), "player");
 }
+
+/// Streams that come and go are no change of the devices, nor are the nodes that programs are taken over with.
+#[test]
+fn only_devices_change_the_devices() {
+    let mut graph = graph();
+    let before = graph.devices();
+    client(&mut graph, 3, "player", "Player");
+    stream(&mut graph, 4, 3, &[]);
+    sink(&mut graph, 40, &format!("{OWN_NODES}1"));
+    assert_eq!(graph.devices(), before);
+    graph.node(31, props(&[("media.class", "Audio/Source"), ("node.name", "mic")]));
+    let with_mic = graph.devices();
+    assert_ne!(with_mic, before);
+    graph.default_source(Some("mic".into()));
+    assert_ne!(graph.devices(), with_mic);
+    graph.default_source(None);
+    graph.removed(31);
+    assert_eq!(graph.devices(), before);
+}

@@ -70,6 +70,15 @@ struct Port {
     props: Props,
 }
 
+/// See [`Graph::devices`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Devices {
+    /// Class, name and description of each.
+    nodes: BTreeSet<[String; 3]>,
+    default_sink: Option<String>,
+    default_source: Option<String>,
+}
+
 /// The objects there are, by their ids.
 pub(super) struct Graph {
     own: Own,
@@ -84,6 +93,8 @@ pub(super) struct Graph {
     managers: u32,
     /// The name of the default output's node.
     default_sink: Option<String>,
+    /// The same of the default input's.
+    default_source: Option<String>,
     /// The ids of objects that have gone, until they are taken: they may be others' by then.
     gone: BTreeSet<u32>,
 }
@@ -135,6 +146,7 @@ impl Graph {
             targets: None,
             managers: 0,
             default_sink: None,
+            default_source: None,
             gone: BTreeSet::new(),
         }
     }
@@ -167,6 +179,11 @@ impl Graph {
         self.default_sink = name;
     }
 
+    /// The name of the default input's node, by the session manager.
+    pub(super) fn default_source(&mut self, name: Option<String>) {
+        self.default_source = name;
+    }
+
     pub(super) fn port(&mut self, id: u32, props: Props) {
         if let Some(node) = number(&props, "node.id") {
             self.ports.insert(id, Port { node, props });
@@ -183,6 +200,7 @@ impl Graph {
     pub(super) fn manager(&mut self, there: bool) {
         self.targets = there.then(BTreeMap::new);
         self.default_sink = None;
+        self.default_source = None;
         self.managers += u32::from(there);
     }
 
@@ -311,6 +329,20 @@ impl Graph {
 
     fn title_of<'a>(&'a self, node: &'a Node) -> Option<&'a str> {
         title(&node.props).or_else(|| title(self.client_of(node)?))
+    }
+
+    /// What the lists of the system's devices show, to tell whether they have changed.
+    pub(super) fn devices(&self) -> Devices {
+        let of = |node: &Node, key| text(&node.props, key).unwrap_or_default().to_owned();
+        let nodes = (self.nodes.values())
+            .map(|node| ["media.class", "node.name", "node.description"].map(|key| of(node, key)))
+            .filter(|[class, name, _]| class.starts_with("Audio/") && !name.starts_with(OWN_NODES))
+            .collect();
+        Devices {
+            nodes,
+            default_sink: self.default_sink.clone(),
+            default_source: self.default_source.clone(),
+        }
     }
 
     /// The programs that have a stream open, each once, those that play first.

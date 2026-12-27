@@ -80,6 +80,14 @@ pub fn list_programs() -> Result<Option<Vec<ProgramInfo>>, AudioError> {
     Ok(None)
 }
 
+/// Follows PipeWire's graph on this thread: `tell` is given the devices and programs there are, at once and then
+/// several times a second whether or not they have changed, until it returns false or the server is gone. Without a
+/// server it is not called.
+#[cfg(target_os = "linux")]
+pub(crate) fn follow_graph(tell: impl FnMut(graph::Devices, Vec<ProgramInfo>) -> bool) {
+    linux::follow(tell);
+}
+
 /// Ends the captures of programs when this one ends, so that those taken over play where they did before. It waits for
 /// that, but not for long. None can be opened after it.
 pub fn release_programs() {

@@ -20,6 +20,7 @@ use jq_core::{InputPatch, InputPatches, InputSource, InputStatus, MeterOf};
 use jq_show::Input;
 
 use self::lists::InputLists;
+pub use self::lists::refresh as refresh_lists;
 use self::patch::{
     SourceChoice, as_stereo, asio_output, channel_choices, is_asio, set_take_over, source_choices, to_device,
     to_program, usable,

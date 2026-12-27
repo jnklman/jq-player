@@ -8,6 +8,7 @@ mod capture;
 mod com;
 mod devices;
 mod error;
+mod lists;
 mod output;
 #[cfg(target_os = "linux")]
 mod pipewire_default;
@@ -24,6 +25,7 @@ pub use devices::{
     host_names, list_devices,
 };
 pub use error::AudioError;
+pub use lists::ListWatch;
 pub use output::{AudioOutput, DeviceProbe, OutputInfo, OutputSpec};
 
 /// The contents of `mutex`, also after a thread has panicked with it.

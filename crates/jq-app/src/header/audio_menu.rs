@@ -18,7 +18,7 @@ use jq_core::LocalSettings;
 
 use crate::assets::Icon;
 use crate::audio_setup::{
-    AudioSetup, ListsDevices, MIN_CHANNELS, channels_text, positive_or_none, typed_channels,
+    AudioSetup, ListsDevices, MIN_CHANNELS, channels_text, follow_lists, positive_or_none, typed_channels,
 };
 use crate::errors::detail_text;
 use crate::format::device_detail;
@@ -103,6 +103,7 @@ impl AudioMenu {
             channels,
             _subscriptions: subscriptions,
         };
+        follow_lists(cx, |menu: &mut Self, watch, cx| menu.refresh_devices(watch, cx).into_iter().collect());
         menu.load_devices(cx);
         menu
     }

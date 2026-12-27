@@ -138,6 +138,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- The lists of audio devices in the audio menu and the settings, and that of programs in Settings › Input routing, follow
+  by themselves what is plugged in and what plays, with WASAPI on Windows and PipeWire on Linux. The buttons that search
+  again stay, for the other audio systems and as a backup.
 - What is switched on or off has a switch everywhere: in the show menu, the settings and the waveform editor some of it
   had a checkbox. Checkboxes are only for ticking entries of a list and what goes with it.
 - The path of the show file in the show menu fills its lines instead of breaking at dashes and spaces.

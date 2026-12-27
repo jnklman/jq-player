@@ -314,6 +314,11 @@
 - **Drivers that hang** (`crates/jq-audio/src/output/patience.rs`): the show thread waits for one to open, close or answer
   only `LIMIT`; the stuck thread is left behind, and until it is back nothing else is asked of that driver. Whatever else
   the show thread has a driver do goes through there.
+- **Lists that follow the system** (`ListWatch`, `crates/jq-audio/src/lists.rs`): it only counts changes of devices (WASAPI's
+  notifications in `com.rs`, PipeWire's registry) and programs (the same registry; on Windows simply every 2 s). The audio
+  menu and the settings compare the counts while they are open (`follow_lists`, `Seen` in jq-app's `audio_setup.rs`) and read
+  the list again without a loading state or an error notice. A host that does not tell gives `None` and is only listed by
+  hand: never list ASIO by itself, as that loads drivers.
 - **Effects in the program**: how a value is shown and set (unit, step, slider's spread, name) is
   `crates/jq-app/src/effects/values.rs` alone, what is said of and done to whole chains `chain.rs` beside it, the
   equalizer's curve `eq_plot.rs`. A chain is edited by one view, `ChainView` (`panels/inspector/effects/`), which

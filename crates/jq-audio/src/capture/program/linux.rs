@@ -46,7 +46,7 @@ use pw::stream::{StreamFlags, StreamListener, StreamRc, StreamState};
 use pw::types::ObjectType;
 
 use super::direct::{DirectSound, Found};
-use super::graph::{Graph, Own, Props, Wire, file_name, is_sink};
+use super::graph::{Devices, Graph, Own, Props, Wire, file_name, is_sink};
 use super::tap::{Step, Tap};
 use super::{OWN_NODES, ProgramInfo};
 use crate::capture::feed::InputPulse;
@@ -354,6 +354,9 @@ fn found(registry: &RegistryRc, notes: &Weak<RefCell<Notes>>, global: &GlobalObj
                             Some("default.audio.sink") => {
                                 notes.graph.default_sink(value.and_then(node_name));
                             }
+                            Some("default.audio.source") => {
+                                notes.graph.default_source(value.and_then(node_name));
+                            }
                             key => notes.graph.metadata(subject, key, kind, value),
                         });
                         0
@@ -417,6 +420,30 @@ pub(super) fn list() -> Result<Option<Vec<ProgramInfo>>, AudioError> {
     connection.read_graph();
     let programs = connection.notes.borrow().graph.programs();
     Ok(Some(programs))
+}
+
+/// See [`super::follow_graph`].
+pub(super) fn follow(mut tell: impl FnMut(Devices, Vec<ProgramInfo>) -> bool) {
+    let Some(connection) = Connection::open() else { return };
+    // (Until all is there, it would look as if devices came one by one.)
+    if !connection.read_graph() {
+        return;
+    }
+    loop {
+        let (devices, programs) = {
+            let mut notes = connection.notes.borrow_mut();
+            if notes.lost {
+                return;
+            }
+            // Nobody asks for these here, and they would pile up.
+            notes.graph.take_gone();
+            (notes.graph.devices(), notes.graph.programs())
+        };
+        if !tell(devices, programs) {
+            return;
+        }
+        connection.turn(TURN);
+    }
 }
 
 /// The samples of a buffer. For the audio thread.

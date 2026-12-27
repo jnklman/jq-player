@@ -38,7 +38,7 @@ pub use self::search::SettingsTab;
 use self::search::{GROUPS, Panel, Search};
 use self::tabs::Fields;
 use super::edit::{Draft, edit_footer_status, leave};
-use crate::audio_setup::{AudioSetup, ListsDevices};
+use crate::audio_setup::{AudioSetup, ListsDevices, follow_lists};
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
@@ -157,6 +157,11 @@ impl SettingsDialog {
             _subscriptions: subscriptions,
         };
         inputs::follow_show(&mut dialog, window, cx);
+        follow_lists(cx, |this: &mut Self, watch, cx| {
+            let mut reading = inputs::refresh_lists(this, watch, cx);
+            reading.extend(this.refresh_devices(watch, cx));
+            reading
+        });
         dialog.load_devices(cx);
         dialog.fields.load_peak_size(cx);
         ports::load_ports(cx);
