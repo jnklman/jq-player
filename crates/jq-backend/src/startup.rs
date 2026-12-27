@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
-use jq_core::{Notice, Startup};
+use jq_core::{LocalSettings, Notice, RedundancyRole, Startup};
 
 use crate::backend::Request;
 use crate::writer::{Key, Writer};
@@ -40,7 +40,11 @@ pub fn plan(
             Ok(())
         });
     };
-    Ok(match Startup::read(settings, cli.is_some()) {
+    // A backup has the primary's shows, or the one it had last (`crate::redundancy`).
+    let is_backup = LocalSettings::load_general(settings)
+        .is_ok_and(|settings| settings.redundancy.role == RedundancyRole::Backup);
+    let last = if is_backup { Startup::Nothing } else { Startup::read(settings, cli.is_some()) };
+    Ok(match last {
         Startup::Open(path) => {
             // Cleared once the show has run for a while; still set on the next start, it is only offered then.
             set_pending(true);

@@ -100,6 +100,8 @@ pub enum Key {
     Step(Action),
     /// An action on the selected cues ([`crate::store::Store::act_on_selected`]).
     Selected(ControlAction),
+    /// The backup takes over from the primary.
+    TakeOver,
     /// Moves the selection (or, following it, the playhead); `extend` moves the end of a range.
     Move(Move, bool),
     /// Moves the soundboard's selection by so many columns and rows.
@@ -495,6 +497,9 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
             _ => true,
         };
         return ((possible && !now.in_dialog) || bound == C::FullScreen).then_some(Key::Ui(bound));
+    }
+    if bound == ControlAction::TakeOver {
+        return Some(Key::TakeOver);
     }
     let Some(action) = bound.action(None) else {
         // An action on the selected cues: nothing without one.

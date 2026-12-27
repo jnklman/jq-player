@@ -58,12 +58,18 @@ type Load = Rc<dyn Fn(&mut App) -> Task<Result<(), Error>>>;
 
 /// Whether leaving asks first.
 pub fn asks(check: &CloseCheck) -> bool {
-    check.show_mode || check.dirty || check.running > 0 || check.imports > 0
+    check.show_mode || check.dirty || check.running > 0 || check.imports > 0 || check.other_lacks_changes
 }
 
 /// The check that stands for a show thread that does not answer: something may be running.
-const UNANSWERED: CloseCheck =
-    CloseCheck { show_mode: true, show_mode_locked: true, dirty: false, running: 1, imports: 0 };
+const UNANSWERED: CloseCheck = CloseCheck {
+    show_mode: true,
+    show_mode_locked: true,
+    dirty: false,
+    running: 1,
+    imports: 0,
+    other_lacks_changes: false,
+};
 
 /// What leaving the show would interrupt, asked of the show thread behind what was sent before; `None` without a show
 /// (or a show thread that has ended: nothing is left to lose).
@@ -367,7 +373,7 @@ fn quit_proceed(store: Entity<Store>) -> Proceed {
 }
 
 /// Queues what still waits to be stored before the program ends: a resize of the layout and the main window's place,
-/// and lets MIDI cues just fired go out. A show thread that does not answer in time loses the resize, a hanging MIDI
+/// lets MIDI cues just fired go out and says goodbye to a second computer. A show thread that does not answer in time loses the resize, a hanging MIDI
 /// output its cues.
 pub async fn queue_pending(store: &Entity<Store>, cx: &mut AsyncApp) {
     let layout = store.update(cx, |store, cx| store.flush_layout(cx));
@@ -375,6 +381,9 @@ pub async fn queue_pending(store: &Entity<Store>, cx: &mut AsyncApp) {
     let _ = layout.with_timeout(CHECK_TIMEOUT, &executor).await;
     let midi = store.read_with(cx, |store, cx| store.request(Request::FlushMidi, cx));
     let _ = midi.with_timeout(MIDI_TIMEOUT, &executor).await;
+    // A second computer learns that this one has not crashed.
+    let link = store.read_with(cx, |store, cx| store.request(Request::FinishLink, cx));
+    let _ = link.with_timeout(CHECK_TIMEOUT, &executor).await;
     cx.update(crate::main_window::flush);
 }
 
@@ -418,13 +427,20 @@ mod tests {
 
     #[test]
     fn leaving_asks_with_changes_in_show_mode_and_while_something_runs() {
-        let calm =
-            CloseCheck { show_mode: false, show_mode_locked: false, dirty: false, running: 0, imports: 0 };
+        let calm = CloseCheck {
+            show_mode: false,
+            show_mode_locked: false,
+            dirty: false,
+            running: 0,
+            imports: 0,
+            other_lacks_changes: false,
+        };
         assert!(!asks(&calm));
         assert!(asks(&CloseCheck { dirty: true, ..calm }));
         assert!(asks(&CloseCheck { show_mode: true, ..calm }));
         assert!(asks(&CloseCheck { running: 2, ..calm }));
         assert!(asks(&CloseCheck { imports: 1, ..calm }));
+        assert!(asks(&CloseCheck { other_lacks_changes: true, ..calm }));
         assert!(asks(&UNANSWERED), "a show thread that does not answer may be running cues");
     }
 }

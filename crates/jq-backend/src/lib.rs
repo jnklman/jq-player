@@ -19,6 +19,7 @@ mod midi_port;
 mod new_show;
 mod random;
 pub mod recent;
+pub mod redundancy;
 pub mod remote;
 pub mod save_as;
 pub mod session;

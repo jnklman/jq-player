@@ -34,6 +34,7 @@ impl Session {
         // Set as shows are created.
         settings.new_show = self.settings.new_show.clone();
         settings.save_as = self.settings.save_as;
+        settings.redundancy = self.settings.redundancy.clone();
         if !settings.show_mode && self.editor.show().show_mode_locked {
             return Err(AppError::SettingsShowModeLocked.into());
         }
@@ -165,7 +166,7 @@ impl Session {
 
     /// Notes this show as the one opened last (for opening it on startup).
     pub fn remember_path(&mut self) {
-        if self.settings.last_show.as_ref() != Some(&self.file.path) {
+        if !self.is_copy && self.settings.last_show.as_ref() != Some(&self.file.path) {
             self.settings.last_show = Some(self.file.path.clone());
             self.save_settings();
         }
@@ -173,6 +174,9 @@ impl Session {
 
     /// Forgets this show as the one opened last: it was closed, and the next start opens none.
     pub fn forget_path(&mut self) {
+        if self.is_copy {
+            return;
+        }
         self.settings.last_show = None;
         self.save_settings();
     }
@@ -202,8 +206,11 @@ impl Session {
     /// Only the newest of several queued states is written; a failure comes
     /// back as a notice from the writer.
     pub(super) fn save_settings(&self) {
-        let (settings, path, show) =
+        let (mut settings, path, show) =
             (self.settings.clone(), self.settings_path.clone(), self.file.show.id.to_string());
+        if let Some(own) = &self.own_settings {
+            own.lay_over(&mut settings);
+        }
         let key = Key::new(path.clone(), format!("settings {show}"));
         self.writer.submit(Some(key), move || {
             settings.save(&path, &show).map_err(|e| Notice::SettingsNotSaved { error: e.to_string().into() })

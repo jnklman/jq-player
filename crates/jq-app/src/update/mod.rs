@@ -354,7 +354,14 @@ mod tests {
     use super::*;
 
     fn check(locked: bool, running: usize, imports: usize, dirty: bool) -> Option<CloseCheck> {
-        Some(CloseCheck { show_mode: true, show_mode_locked: locked, dirty, running, imports })
+        Some(CloseCheck {
+            show_mode: true,
+            show_mode_locked: locked,
+            dirty,
+            running,
+            imports,
+            other_lacks_changes: false,
+        })
     }
 
     #[test]

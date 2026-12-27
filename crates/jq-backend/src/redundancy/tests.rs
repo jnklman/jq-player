@@ -1,0 +1,814 @@
+//! Two whole show threads in one process, over the simulated network and with silent outputs.
+
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+
+use jq_core::keys::ControlAction;
+use jq_core::{Control, LevelMeter, LocalSettings, NewShowOptions, PeakCache};
+use jq_link::sim::{Machine, Network};
+use jq_show::{Cue, CueId, CueKind, NetDevice, OscMessage};
+
+use super::*;
+use crate::backend::{self, EventSink, RuntimeState, ShowEvent};
+use crate::channel::Backend;
+use crate::language::LanguageInfo;
+use crate::recent::RecentShows;
+use crate::remote::{self, Hub, Registry, Remote};
+use crate::session::{EditOp, FakeInputs, ShowView};
+use crate::testing::tempdir;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// For show threads that work alone.
+pub(crate) fn alone(dir: &Path) -> Services {
+    Services { file: dir.join("redundancy.json"), copies: dir.join("copies"), opener: Arc::new(Tcp) }
+}
+
+/// The network, whose time goes with the real one.
+struct Lan {
+    network: Network<Message, ()>,
+    over: Arc<AtomicBool>,
+    clock: Option<JoinHandle<()>>,
+}
+
+impl Lan {
+    fn new() -> Self {
+        let start = Instant::now();
+        let network = Network::new(start, 1);
+        let over = Arc::new(AtomicBool::new(false));
+        let (runs, stop) = (network.clone(), over.clone());
+        let clock = std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(2));
+                runs.advance(Instant::now().saturating_duration_since(runs.now()));
+            }
+        });
+        Self { network, over, clock: Some(clock) }
+    }
+}
+
+impl Drop for Lan {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::Relaxed);
+        let _ = self.clock.take().unwrap().join();
+    }
+}
+
+/// What a show thread has told last.
+#[derive(Default)]
+struct Told {
+    state: RuntimeState,
+    view: Option<Box<ShowView>>,
+    notices: Vec<Notice>,
+}
+
+struct Sink(Arc<Mutex<Told>>);
+
+impl EventSink for Sink {
+    fn show(&self, event: ShowEvent) {
+        self.0.lock().unwrap().view = event.view;
+    }
+    fn state(&self, state: &RuntimeState) {
+        self.0.lock().unwrap().state = state.clone();
+    }
+    fn meters(&self, _: Vec<LevelMeter>) {}
+    fn notice(&self, notice: Notice) {
+        self.0.lock().unwrap().notices.push(notice);
+    }
+    fn control(&self, _: ControlAction) {}
+    fn osc_on_selected(&self, _: jq_core::osc::Message) {}
+    fn language(&self, _: &LanguageInfo) {}
+}
+
+/// One start of the program on a computer whose files are in `dir`.
+struct Computer {
+    dir: PathBuf,
+    machine: Machine<Message, ()>,
+    backend: Backend,
+    told: Arc<Mutex<Told>>,
+    writer: Writer,
+}
+
+fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
+    std::fs::create_dir_all(dir).unwrap();
+    let settings_file = dir.join("settings.json");
+    if !settings_file.exists() {
+        // No device has that name, so nothing is ever heard. (The language is that of all tests.)
+        let settings = r#"{"device": "@silent", "go_lockout": 0.0, "language": "en"}"#;
+        std::fs::write(&settings_file, settings).unwrap();
+    }
+    let (writer, writes) = Writer::spawn();
+    let services = backend::Services {
+        settings_file,
+        peaks: Arc::new(PeakCache::disabled()),
+        writer: writer.clone(),
+        libraries: Arc::new(crate::library::Libraries::bundled()),
+        recent: Arc::new(RecentShows::default()),
+        hub: Hub::default(),
+        inputs: Arc::new(FakeInputs::default()),
+        displays: Arc::new(|_| {}),
+        redundancy: Services {
+            file: dir.join("redundancy.json"),
+            copies: dir.join("copies"),
+            opener: Arc::new(lan.network.machine(host)),
+        },
+    };
+    let told = Arc::<Mutex<Told>>::default();
+    let previews = Arc::new(remote::Previews::new(dir.join("previews")));
+    let tx = backend::spawn(Sink(told.clone()), services, writes, move |backend| {
+        let assets = Arc::new(|_: &str| None);
+        let shared = remote::Shared::new(backend, Hub::default(), Registry::detached(), assets, previews);
+        Remote::new(shared, Arc::new(|_| {}))
+    });
+    Computer { dir: dir.into(), machine: lan.network.machine(host), backend: Backend::new(tx), told, writer }
+}
+
+impl Computer {
+    /// Waits until what it has told is as `done` wants it.
+    #[track_caller]
+    fn until(&self, what: &str, done: impl Fn(&Told) -> bool) {
+        let start = Instant::now();
+        while !done(&self.told.lock().unwrap()) {
+            if start.elapsed() > PATIENCE {
+                let told = self.told.lock().unwrap();
+                let view = told.view.as_ref().map(|view| (&view.name, view.show.cues.len()));
+                panic!(
+                    "{what}: {:#?}\n{view:?}\n{:?}\n{:?}",
+                    told.state.redundancy, told.notices, told.state.run
+                );
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[track_caller]
+    fn until_state(&self, what: &str, done: impl Fn(&RedundancyState) -> bool) {
+        self.until(what, |told| done(&told.state.redundancy));
+    }
+
+    #[track_caller]
+    fn until_phase(&self, phase: Phase) {
+        self.until_state(&format!("{phase:?}"), |state| state.phase == phase);
+    }
+
+    #[track_caller]
+    fn until_cues(&self, cues: &[CueId]) {
+        self.until("the cues", |told| {
+            let has = told.view.iter().flat_map(|view| &view.show.cues).map(|cue| cue.id);
+            told.view.is_some() && has.eq(cues.iter().copied())
+        });
+    }
+
+    #[track_caller]
+    fn until_runs(&self, cue: CueId, runs: bool) {
+        self.until(&format!("running: {runs}"), |told| {
+            told.state.run.fading.iter().any(|fading| fading.cue == cue) == runs
+        });
+    }
+
+    fn state(&self) -> Arc<RedundancyState> {
+        self.told.lock().unwrap().state.redundancy.clone()
+    }
+
+    fn has_notice(&self, of: impl Fn(&Notice) -> bool) -> bool {
+        self.told.lock().unwrap().notices.iter().any(of)
+    }
+
+    fn call(&self, call: Call) -> Result<(), Error> {
+        self.backend.ask_blocking(|reply| Request::Redundancy(call, reply), PATIENCE)
+    }
+
+    fn become_role(&self, role: RedundancyRole) {
+        let address = (role == RedundancyRole::Backup).then(|| "primary".into());
+        self.call(Call::Set(RedundancySettings { role, address, ..Default::default() })).unwrap();
+    }
+
+    fn edit(&self, op: EditOp) -> Result<u64, Error> {
+        self.backend.ask_blocking(|reply| Request::Edit(Box::new(op), reply), PATIENCE)
+    }
+
+    fn act(&self, action: Action) {
+        self.backend.send(Request::Action(action)).unwrap();
+    }
+
+    fn new_show(&self, name: &str) {
+        let options = Box::new(NewShowOptions { dir: Some(self.dir.clone()), ..Default::default() });
+        let request = |reply| Request::New { name: name.into(), options, reply };
+        self.backend.ask_blocking(request, PATIENCE).unwrap();
+    }
+
+    /// Leaves show mode, in which a backup's show opens.
+    fn edits(&self) {
+        self.backend.ask_blocking(|reply| Request::SetShowMode(false, reply), PATIENCE).unwrap();
+    }
+
+    fn cues(&self) -> Vec<Cue> {
+        self.told.lock().unwrap().view.as_ref().unwrap().show.cues.clone()
+    }
+
+    /// Adds a cue that runs for a minute.
+    fn add_wait(&self) -> CueId {
+        self.edit(EditOp::AddWait { index: None, group: None }).unwrap();
+        let mut cue = self.cues().last().unwrap().clone();
+        let CueKind::Wait(wait) = &mut cue.kind else { panic!() };
+        wait.duration = 60.0;
+        cue.follow = jq_show::Follow::default();
+        let id = cue.id;
+        self.edit(EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
+        id
+    }
+
+    fn settings(&self) -> LocalSettings {
+        self.told.lock().unwrap().view.as_ref().unwrap().settings.clone()
+    }
+
+    fn set(&self, change: impl Fn(&mut LocalSettings)) {
+        let mut settings = self.settings();
+        change(&mut settings);
+        self.backend.ask_blocking(|reply| Request::SetSettings(Box::new(settings), reply), PATIENCE).unwrap();
+    }
+
+    /// The show `name` as it is in the file.
+    fn file(&self, name: &str) -> Show {
+        self.writer.flush_all();
+        ShowFile::load(&self.dir.join(name).join(format!("{name}.jqshow"))).unwrap().show
+    }
+
+    /// The program is gone from one moment to the next, with what the disk has at that moment.
+    fn crash(self) -> PathBuf {
+        self.machine.crash();
+        self.writer.flush_all();
+        self.dir
+    }
+}
+
+fn ids(show: &Show) -> Vec<CueId> {
+    show.cues.iter().map(|cue| cue.id).collect()
+}
+
+struct Pair {
+    primary: Computer,
+    backup: Computer,
+    lan: Lan,
+    dir: PathBuf,
+}
+
+/// Two that are paired, the backup following the primary's show with two wait cues.
+fn pair(name: &str) -> (Pair, Vec<CueId>) {
+    let dir = tempdir(&format!("redundancy-{name}"));
+    let lan = Lan::new();
+    let primary = start(&lan, "primary", &dir.join("primary"));
+    let backup = start(&lan, "backup", &dir.join("backup"));
+    primary.new_show("Hamlet");
+    let cues = vec![primary.add_wait(), primary.add_wait()];
+    primary.act(Action::SetPlayhead(cues[0]));
+    primary.become_role(RedundancyRole::Primary);
+    backup.become_role(RedundancyRole::Backup);
+    backup.until_state("not paired", |state| state.lacks == [NotReady::NotPaired]);
+    primary.call(Call::ShowCode(true)).unwrap();
+    primary.until_state("a code", |state| state.pairing_code.is_some());
+    backup.call(Call::Pair(primary.state().pairing_code.clone().unwrap())).unwrap();
+    let pair = Pair { primary, backup, lan, dir };
+    pair.follows(&cues);
+    assert_eq!(pair.primary.state().pairing_code, None);
+    (pair, cues)
+}
+
+impl Pair {
+    #[track_caller]
+    fn follows(&self, cues: &[CueId]) {
+        self.backup.until_phase(Phase::Following);
+        self.backup.until_cues(cues);
+    }
+
+    fn end(self) {
+        for computer in [&self.primary, &self.backup] {
+            assert!(!computer.has_notice(|notice| *notice == Notice::InternalError));
+            // No show of the test goes on in the background.
+            computer.machine.crash();
+            computer.writer.flush_all();
+        }
+        drop(self.lan);
+        let _ = std::fs::remove_dir_all(self.dir);
+    }
+}
+
+#[test]
+fn the_backup_gets_the_show_and_does_what_the_primary_does() {
+    let (pair, mut cues) = pair("follows");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    // (The outputs of the test are silent ones.)
+    backup.until_state("ready", |state| state.lacks == [NotReady::NoAudio]);
+    primary.until_state("told so", |state| {
+        state.peer.as_ref().is_some_and(|peer| peer.lacks == Some(vec![NotReady::NoAudio]))
+    });
+    assert!(backup.state().unsaved_there);
+
+    primary.act(Action::Go);
+    backup.until_runs(cues[0], true);
+    assert_eq!(backup.state().last_go.unwrap().cue, cues[0]);
+    // An edit while it runs, and what is done after it.
+    cues.push(primary.add_wait());
+    backup.until_cues(&cues);
+    primary.act(Action::StartCue(cues[2]));
+    backup.until_runs(cues[2], true);
+    backup.until_runs(cues[0], true);
+    primary.act(Action::StopAll);
+    backup.until_runs(cues[0], false);
+    primary.edit(EditOp::Undo).unwrap();
+    primary.edit(EditOp::Undo).unwrap();
+    backup.until_cues(&cues[..2]);
+    primary.backend.ask_blocking(|reply| Request::Rename("Macbeth".into(), reply), PATIENCE).unwrap();
+    backup.until("the new name", |told| told.view.as_ref().is_some_and(|view| view.show.name == "Macbeth"));
+
+    primary.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
+    backup.until_state("saved there", |state| !state.unsaved_there);
+    // Nothing of it is among this computer's own shows.
+    let settings = LocalSettings::load_general(&backup.dir.join("settings.json")).unwrap();
+    assert_eq!(settings.last_show, None);
+    assert!(!backup.told.lock().unwrap().view.as_ref().unwrap().dirty);
+
+    // Another show there is another one here, and none is none.
+    primary.new_show("Lear");
+    let cue = primary.add_wait();
+    backup.until_cues(&[cue]);
+    backup.until_phase(Phase::Following);
+    primary.act(Action::SetPlayhead(cue));
+    primary.act(Action::Go);
+    backup.until_runs(cue, true);
+    primary.backend.ask_blocking(Request::CloseShow, PATIENCE).unwrap();
+    backup.until("closed", |told| told.view.is_none());
+    backup.until_state("no show", |state| state.lacks.contains(&NotReady::NoShow));
+    pair.end();
+}
+
+#[test]
+fn edits_in_a_row_all_arrive() {
+    let (pair, mut cues) = pair("edits");
+    pair.lan.network.set_delay(Duration::from_millis(10), Duration::from_millis(10));
+    for i in 0..30 {
+        pair.primary.edit(EditOp::AddWait { index: Some(0), group: None }).unwrap();
+        cues.insert(0, pair.primary.cues()[0].id);
+        if i % 7 == 0 {
+            pair.primary.act(Action::StartCue(cues[0]));
+        }
+    }
+    pair.follows(&cues);
+    pair.end();
+}
+
+#[test]
+fn the_backup_does_nothing_by_itself() {
+    let (pair, cues) = pair("gate");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    let is_backup = || Error::from(AppError::IsBackup);
+    let refused = backup.state().refused;
+    backup.act(Action::Go);
+    backup.act(Action::StopAll);
+    backup.backend.send(Request::Control(Control::FadeAll { time: 0.0 })).unwrap();
+    backup.until_state("three refused", |state| state.refused == refused + 3);
+    backup.act(Action::StopPreview);
+    assert_eq!(backup.edit(EditOp::Delete { ids: cues.clone() }), Err(is_backup()));
+    let ask = |make: fn(Reply) -> Request| backup.backend.ask_blocking(make, PATIENCE);
+    assert_eq!(ask(Request::CloseShow), Err(is_backup()));
+    assert_eq!(ask(Request::Save), Err(is_backup()));
+    assert_eq!(ask(|reply| Request::SetShowMode(false, reply)), Err(is_backup()));
+    let go = |by: &Computer| {
+        let line = Box::new(jq_core::command::parse("go").unwrap().ok().unwrap());
+        by.backend.ask_blocking(|reply| Request::Command(line, Vec::new(), reply), PATIENCE)
+    };
+    assert_eq!(go(backup).err(), Some(is_backup()));
+    let osc = |address: &str| {
+        let message = (address.to_owned(), Vec::new());
+        backup.backend.send(Request::Osc(vec![message], Arc::new(()))).unwrap();
+    };
+    osc("/go");
+    osc("/nothing");
+    backup.until_state("OSC too", |state| state.refused == refused + 4);
+    assert_eq!(backup.cues().len(), 2);
+    assert!(backup.told.lock().unwrap().state.run.fading.is_empty());
+
+    // OSC takes over.
+    osc("/takeOver");
+    backup.until_phase(Phase::Leading);
+    primary.until_phase(Phase::StoodDown);
+    assert!(go(primary).is_err_and(|e| e == AppError::StoodDown.into()));
+    assert!(go(backup).unwrap().is_ok());
+    backup.until_runs(cues[0], true);
+    pair.end();
+}
+
+#[test]
+fn shared_settings_count_on_the_backup_but_are_not_its_own() {
+    let (pair, cues) = pair("settings");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    let own = |of: &Computer| {
+        of.writer.flush_all();
+        LocalSettings::load_general(&of.dir.join("settings.json")).unwrap()
+    };
+    let before = own(backup).fade_all;
+    primary.set(|settings| settings.fade_all = 7.5);
+    backup.until("the primary's time", |told| {
+        told.view.as_ref().is_some_and(|view| view.settings.fade_all == 7.5)
+    });
+    assert_eq!(own(backup).fade_all, before);
+    // Its own settings can be changed, those of both cannot.
+    backup.set(|settings| (settings.fade_all, settings.preview_channel) = (3.0, Some(2)));
+    assert_eq!((backup.settings().fade_all, own(backup).fade_all), (7.5, before));
+    assert_eq!(own(backup).preview_channel, Some(2));
+    assert_eq!(own(backup).device.as_deref(), Some("@silent"));
+    // They stay after a takeover.
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    primary.until_phase(Phase::StoodDown);
+    backup.edits();
+    backup.edit(EditOp::Delete { ids: cues }).unwrap();
+    assert_eq!((backup.settings().fade_all, own(backup).fade_all), (7.5, before));
+    // Alone again it has its own.
+    backup.become_role(RedundancyRole::Standalone);
+    backup.until("its own", |told| told.view.as_ref().is_some_and(|view| view.settings.fade_all == before));
+    backup.set(|_| {});
+    assert_eq!(own(backup).fade_all, before);
+    pair.end();
+}
+
+#[test]
+fn a_takeover_with_the_link_and_back() {
+    let (pair, mut cues) = pair("takeover");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    let no_takeover = Err(AppError::NothingToTakeOver.into());
+    assert_eq!(primary.call(Call::TakeOver { by_control: false }), no_takeover);
+    primary.act(Action::Go);
+    backup.until_runs(cues[0], true);
+    backup.call(Call::TakeOver { by_control: true }).unwrap();
+    primary.until_phase(Phase::StoodDown);
+    assert!(primary.has_notice(|notice| matches!(notice, Notice::StoodDown { .. })));
+    // Both play on; only one is operated.
+    backup.until_runs(cues[0], true);
+    primary.until_runs(cues[0], true);
+    primary.act(Action::Go);
+    primary.until_state("refused", |state| state.refused == 1);
+    backup.act(Action::Go);
+    backup.until_runs(cues[1], true);
+    backup.edits();
+    cues.push(backup.add_wait());
+    let (check, checked) = mpsc::channel();
+    backup.backend.send(Request::CloseCheck(check)).unwrap();
+    let checked = checked.recv_timeout(PATIENCE).unwrap().unwrap();
+    assert!(checked.dirty && checked.other_lacks_changes);
+    // Save saves this computer's copy.
+    backup.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
+    assert_eq!(primary.cues().len(), 2);
+
+    // The one that was taken over from becomes the backup, and gets the changes.
+    primary.call(Call::Join).unwrap();
+    primary.until_phase(Phase::Following);
+    primary.until_cues(&cues);
+    assert_eq!(
+        (primary.state().role, backup.state().role),
+        (RedundancyRole::Backup, RedundancyRole::Primary)
+    );
+    backup.act(Action::StopAll);
+    backup.act(Action::StartCue(cues[2]));
+    primary.until_runs(cues[2], true);
+    let role = |of: &Computer| {
+        of.writer.flush_all();
+        LocalSettings::load_general(&of.dir.join("settings.json")).unwrap().redundancy.role
+    };
+    assert_eq!((role(primary), role(backup)), (RedundancyRole::Backup, RedundancyRole::Primary));
+    // What it had is kept beside it.
+    assert_eq!(primary.file("Hamlet").cues.len(), 0, "its file is as it was saved last");
+    pair.end();
+}
+
+#[test]
+fn a_backup_plays_on_after_a_crash_and_takes_over() {
+    let (pair, mut cues) = pair("crash");
+    let Pair { primary, backup, lan, dir } = pair;
+    primary.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
+    primary.act(Action::Go);
+    backup.until_runs(cues[0], true);
+    let primary = primary.crash();
+    backup.until_phase(Phase::OnItsOwn);
+    assert!(!backup.state().lacks.is_empty());
+    backup.until_runs(cues[0], true);
+    backup.call(Call::TakeOver { by_control: true }).unwrap();
+    backup.until_phase(Phase::Leading);
+    backup.act(Action::Go);
+    backup.until_runs(cues[1], true);
+    backup.edits();
+    cues.push(backup.add_wait());
+
+    // The primary is back with the show as it was saved, and stands down.
+    let primary = start(&lan, "primary", &primary);
+    let file = primary.dir.join("Hamlet/Hamlet.jqshow");
+    primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
+    primary.until_phase(Phase::StoodDown);
+    primary.call(Call::Join).unwrap();
+    primary.until_phase(Phase::Following);
+    primary.until_cues(&cues);
+    Pair { primary, backup, lan, dir }.end();
+}
+
+#[test]
+fn a_pulled_cable_is_no_reason_to_stop() {
+    let (pair, cues) = pair("cable");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    pair.lan.network.stall(true);
+    backup.until_phase(Phase::OnItsOwn);
+    primary.act(Action::Go);
+    primary.until_runs(cues[0], true);
+    // Without a takeover it goes on with the primary.
+    pair.lan.network.stall(false);
+    pair.lan.network.rejoin();
+    backup.until_phase(Phase::Following);
+    primary.act(Action::Go);
+    backup.until_runs(cues[1], true);
+
+    pair.lan.network.stall(true);
+    backup.until_phase(Phase::OnItsOwn);
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    assert_eq!(primary.state().phase, Phase::Leading, "it cannot know");
+    pair.lan.network.stall(false);
+    pair.lan.network.rejoin();
+    primary.until_phase(Phase::StoodDown);
+    assert_eq!(backup.state().phase, Phase::Leading);
+    // And back.
+    std::thread::sleep(Duration::from_millis(50));
+    primary.call(Call::TakeOver { by_control: false }).unwrap();
+    pair.follows(&cues);
+    primary.until_phase(Phase::Leading);
+    pair.end();
+}
+
+#[test]
+fn a_restarted_primary_waits_for_what_runs() {
+    let (pair, cues) = pair("restart");
+    let Pair { primary, backup, lan, dir } = pair;
+    primary.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
+    primary.act(Action::Go);
+    backup.until_runs(cues[0], true);
+    let folder = primary.crash();
+    backup.until_phase(Phase::OnItsOwn);
+    let primary = start(&lan, "primary", &folder);
+    primary.until_phase(Phase::Leading);
+    backup.until_state("asks", |state| state.question == Some(Question::PrimaryRestarted));
+    backup.until_runs(cues[0], true);
+    let file = folder.join("Hamlet/Hamlet.jqshow");
+    primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    backup.until_runs(cues[0], true);
+    assert_eq!(backup.state().phase, Phase::OnItsOwn);
+    backup.call(Call::Answer(Answer::Follow)).unwrap();
+    backup.until_phase(Phase::Following);
+    assert_eq!(backup.state().question, None);
+    primary.act(Action::StartCue(cues[1]));
+    backup.until_runs(cues[1], true);
+    Pair { primary, backup, lan, dir }.end();
+}
+
+/// The primary crashed before it had saved, so its show is older than the backup's.
+#[test]
+fn an_older_show_never_replaces_a_newer_one_by_itself() {
+    for answer in [Answer::Theirs, Answer::Mine] {
+        let (pair, mut cues) = pair("older");
+        let Pair { primary, backup, lan, dir } = pair;
+        primary.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
+        let saved = cues.clone();
+        cues.push(primary.add_wait());
+        backup.until_cues(&cues);
+        let folder = primary.crash();
+        // (No autosave had been written yet, or there would be another question first.)
+        let _ = std::fs::remove_file(
+            ShowFile::load(&folder.join("Hamlet/Hamlet.jqshow")).unwrap().autosave_path(),
+        );
+        backup.until_phase(Phase::OnItsOwn);
+        let primary = start(&lan, "primary", &folder);
+        let file = folder.join("Hamlet/Hamlet.jqshow");
+        primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
+        primary.until_cues(&saved);
+        primary.until_state("asks", |state| {
+            matches!(&state.question, Some(Question::Version { mine, theirs, diverged: false })
+                if theirs.changes > 0 && mine.changes == 0)
+        });
+        backup.until_state("waits", |state| state.lacks.contains(&NotReady::Question));
+        backup.until_cues(&cues);
+
+        primary.call(Call::Answer(answer)).unwrap();
+        let chosen = if answer == Answer::Theirs { &cues } else { &saved };
+        primary.until_cues(chosen);
+        backup.until_phase(Phase::Following);
+        backup.until_cues(chosen);
+        // The other one is kept, on the computer that had it.
+        let loser = if answer == Answer::Theirs { &primary } else { &backup };
+        loser.until("kept", |told| told.notices.iter().any(|n| matches!(n, Notice::VersionKept { .. })));
+        let kept = loser.told.lock().unwrap().notices.iter().find_map(|notice| match notice {
+            Notice::VersionKept { file } => Some(file.clone()),
+            _ => None,
+        });
+        let path = loser.told.lock().unwrap().view.as_ref().unwrap().path.with_file_name(kept.unwrap());
+        let other = if answer == Answer::Theirs { &saved } else { &cues };
+        assert_eq!(ids(&ShowFile::load(&path).unwrap().show), *other);
+        // From here on it is one show again.
+        primary.act(Action::StartCue(saved[0]));
+        backup.until_runs(saved[0], true);
+        Pair { primary, backup, lan, dir }.end();
+    }
+}
+
+#[test]
+fn a_show_edited_on_both_is_decided_by_the_user() {
+    let (pair, cues) = pair("diverged");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    primary.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
+    pair.lan.network.stall(true);
+    backup.until_phase(Phase::OnItsOwn);
+    let mut mine = cues.clone();
+    mine.push(primary.add_wait());
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    backup.edits();
+    let mut theirs = cues.clone();
+    theirs.push(backup.add_wait());
+    // Each has noted its version.
+    std::thread::sleep(Duration::from_millis(1500));
+    pair.lan.network.stall(false);
+    pair.lan.network.rejoin();
+    primary.until_phase(Phase::StoodDown);
+    // By taking over again the primary leads with its show, but does not write over the other one's.
+    primary.call(Call::TakeOver { by_control: false }).unwrap();
+    primary.until_state("asks", |state| {
+        matches!(state.question, Some(Question::Version { diverged: true, .. }))
+    });
+    backup.until_cues(&theirs);
+    primary.call(Call::Answer(Answer::Mine)).unwrap();
+    pair.follows(&mine);
+    backup.until("kept", |told| told.notices.iter().any(|n| matches!(n, Notice::VersionKept { .. })));
+    pair.end();
+}
+
+#[test]
+fn messages_go_out_once_and_what_was_missed_can_be_sent() {
+    let (pair, _) = pair("messages");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    let desk = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    desk.set_read_timeout(Some(Duration::from_millis(400))).unwrap();
+    let came = || {
+        let mut buffer = [0; 256];
+        std::iter::from_fn(|| desk.recv(&mut buffer).ok()).count()
+    };
+    let device = NetDevice {
+        id: "desk".into(),
+        name: "Desk".into(),
+        host: "127.0.0.1".into(),
+        port: desk.local_addr().unwrap().port(),
+        template: None,
+    };
+    primary.edit(EditOp::SetDevices { devices: vec![device] }).unwrap();
+    primary.edit(EditOp::AddOsc { index: None, group: None }).unwrap();
+    let mut cue = primary.cues().last().unwrap().clone();
+    let CueKind::Osc(osc) = &mut cue.kind else { panic!() };
+    osc.device = Some("desk".into());
+    osc.messages = vec![OscMessage { address: "/light".into(), args: Vec::new() }];
+    let id = cue.id;
+    primary.edit(EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
+    primary.act(Action::StartCue(id));
+    assert_eq!(came(), 1);
+    assert!(backup.state().unsent.is_empty(), "the primary was there");
+
+    // It hangs just as a cue that has begun is about to send.
+    let mut late = primary.cues().last().unwrap().clone();
+    late.pre_wait = 1.5;
+    primary.edit(EditOp::UpdateCue { cue: Box::new(late) }).unwrap();
+    primary.act(Action::StartCue(id));
+    backup.until("it waits", |told| told.state.run.waiting.iter().any(|waiting| waiting.cue == id));
+    primary.machine.power_off();
+    std::thread::sleep(Duration::from_millis(1700));
+    assert_eq!(came(), 1, "the primary's");
+    backup.until_phase(Phase::OnItsOwn);
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    backup.until_state("one is listed", |state| state.unsent.len() == 1);
+    let unsent = backup.state().unsent[0].clone();
+    assert_eq!((unsent.cue, unsent.problem), (id, None));
+    assert_eq!(came(), 0, "nothing by itself");
+    backup.call(Call::SendUnsent(Some(unsent.id))).unwrap();
+    assert_eq!(came(), 1);
+    backup.until_state("sent", |state| state.unsent.is_empty());
+    // It sends itself now.
+    backup.act(Action::StartCue(id));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(came(), 1);
+    pair.end();
+}
+
+#[test]
+fn quitting_is_no_crash_and_the_backup_starts_with_what_it_had() {
+    let (pair, cues) = pair("quit");
+    let Pair { primary, backup, lan, dir } = pair;
+    primary.backend.ask_blocking(Request::FinishLink, PATIENCE).unwrap();
+    backup.until_state("left", |state| state.link == LinkState::Lost(jq_link::Lost::Left));
+    assert_eq!(backup.state().phase, Phase::OnItsOwn);
+    let folder = backup.crash();
+    let backup = start(&lan, "backup", &folder);
+    // Before anything else, though the primary is not there.
+    backup.until_cues(&cues);
+    backup.until_phase(Phase::Preparing);
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    backup.act(Action::Go);
+    backup.until_runs(cues[0], true);
+    // The key is nowhere to be seen.
+    let key = std::fs::read_to_string(folder.join("redundancy.json")).unwrap();
+    let key: serde_json::Value = serde_json::from_str(&key).unwrap();
+    let key = key["key"].as_str().unwrap().to_owned();
+    assert_eq!(key.len(), 64);
+    assert!(!format!("{:?}", backup.state()).contains(&key));
+    assert!(!std::fs::read_to_string(folder.join("settings.json")).unwrap().contains(&key));
+    Pair { primary, backup, lan, dir }.end();
+}
+
+/// Changes lost in the primary's crash are offered there first; until that is decided no show is sent.
+#[test]
+fn a_recovered_autosave_is_the_show_the_backup_has() {
+    let (pair, mut cues) = pair("autosave");
+    let Pair { primary, backup, lan, dir } = pair;
+    primary.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
+    cues.push(primary.add_wait());
+    backup.until_cues(&cues);
+    let path = ShowFile::load(&primary.dir.join("Hamlet/Hamlet.jqshow")).unwrap().autosave_path();
+    let edited = Instant::now();
+    while ShowFile::load(&path).map_or(0, |autosave| autosave.show.cues.len()) < cues.len() {
+        assert!(edited.elapsed() < PATIENCE, "no autosave");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let folder = primary.crash();
+    backup.until_phase(Phase::OnItsOwn);
+    let primary = start(&lan, "primary", &folder);
+    let file = folder.join("Hamlet/Hamlet.jqshow");
+    primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
+    backup.until_state("undecided", |state| state.lacks.contains(&NotReady::Undecided));
+    backup.until_cues(&cues);
+    primary.backend.ask_blocking(|reply| Request::Recover(true, reply), PATIENCE).unwrap();
+    backup.until_phase(Phase::Following);
+    backup.until_cues(&cues);
+    assert_eq!((primary.state().question, primary.cues().len()), (None, 3));
+    assert!(!backup.has_notice(|notice| matches!(notice, Notice::VersionKept { .. })));
+    Pair { primary, backup, lan, dir }.end();
+}
+
+/// What the backup has is a show of the program's own until it is saved as another one, which has all it needs.
+#[test]
+fn a_show_taken_over_can_be_saved_as_a_complete_one() {
+    let (pair, _) = pair("save-as");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    let sound = pair.dir.join("silence.wav");
+    let mut wav = remote::render::wav_header(4800).to_vec();
+    wav.resize(wav.len() + 4800 * 4, 0);
+    std::fs::write(&sound, wav).unwrap();
+    let import = crate::session::Import { copy_outside: true, ..Default::default() };
+    primary.edit(EditOp::AddSounds { paths: vec![sound], index: None, import, group: None }).unwrap();
+    primary.until("copied", |told| {
+        told.state.imports.is_empty() && told.view.as_ref().is_some_and(|view| view.show.cues.len() == 3)
+    });
+    backup.until_cues(&primary.cues().iter().map(|cue| cue.id).collect::<Vec<_>>());
+    backup.until_state("the file is found where the primary has it", |state| {
+        state.lacks == [NotReady::NoAudio]
+    });
+
+    let own = backup.dir.join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    let options = jq_core::SaveAsOptions::default();
+    let refused = crate::save_as::save_as(&backup.backend, &own, "Mine", options);
+    assert_eq!(refused, Err(AppError::IsBackup.into()));
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    primary.until_phase(Phase::StoodDown);
+    backup.edits();
+    crate::save_as::save_as(&backup.backend, &own, "Mine", options).unwrap();
+    let saved = ShowFile::load(&own.join("Mine/Mine.jqshow")).unwrap();
+    let CueKind::Sound(sound) = &saved.show.cues[2].kind else { panic!() };
+    assert!(saved.media_dir().starts_with(&own) && saved.media_dir().join(&sound.file).exists());
+    backup.until("goes on there", |told| told.view.as_ref().is_some_and(|view| view.path == saved.path));
+    backup.writer.flush_all();
+    let settings = LocalSettings::load_general(&backup.dir.join("settings.json")).unwrap();
+    assert_eq!(settings.last_show, Some(saved.path));
+    pair.end();
+}
+
+/// Nobody can tell any more whether the button is still held, so the cue does what it does when it is let go.
+#[test]
+fn a_takeover_lets_go_of_held_cues() {
+    let (pair, cues) = pair("held");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    let mut held = primary.cues()[0].clone();
+    (held.release_trigger, held.second_trigger) = (true, jq_show::SecondTrigger::Stop);
+    primary.edit(EditOp::UpdateCue { cue: Box::new(held) }).unwrap();
+    primary.act(Action::StartCue(cues[0]));
+    primary.act(Action::StartCue(cues[1]));
+    backup.until_runs(cues[0], true);
+    backup.until_runs(cues[1], true);
+    backup.call(Call::TakeOver { by_control: true }).unwrap();
+    for computer in [primary, backup] {
+        computer.until_runs(cues[0], false);
+        computer.until_runs(cues[1], true);
+    }
+    pair.end();
+}

@@ -1,0 +1,1183 @@
+//! Two computers with the same show: the primary is operated, the backup does the same beside it and can take over.
+//!
+//! `Redundancy` belongs to the show thread, beside the session, and outlives the shows. It has the connection
+//! ([`jq_link`]) and keeps the two together: `Redundancy::poll` does what the other one has told, before the runner's
+//! tick, and `Redundancy::tell` tells what was done here, after it. Nothing here waits for the network, the disk or the
+//! packing of a show. Who leads is decided in `course`, which version of a show is the newer one in `versions`, and
+//! what a computer that does not lead still does in `gate`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use jq_core::error::{AppError, Error};
+use jq_core::{Action, HeldMessage, Notice, RedundancyRole, RedundancySettings, SharedSettings};
+use jq_i18n::Detail;
+pub use jq_link::Tcp;
+use jq_link::{Config, Event, Hello, Link, Opener, PairingError, Peer, Refusal, Search};
+use jq_show::{Show, ShowFile};
+
+use crate::backend::{Reply, Request};
+use crate::random::random_hex;
+use crate::session::Session;
+use crate::session::redundancy::copy_path;
+use crate::writer::{self, Writer};
+
+mod course;
+pub(crate) mod gate;
+mod known;
+mod lead;
+mod message;
+mod packer;
+mod state;
+#[cfg(test)]
+pub(crate) mod tests;
+mod versions;
+
+use course::{Course, Step};
+use known::KnownFile;
+use lead::{Follower, Tracked};
+pub use message::Message;
+use message::{Offer, SentShow, Standing};
+use packer::{Mark, Packer};
+pub use state::{
+    Answer, LastGo, LinkState, NotReady, PeerState, Phase, Question, RedundancyState, Unsent, VersionInfo,
+};
+use versions::{Relation, Version, changes_since, relation};
+
+/// How soon the primary tries again to listen on a port that could not be opened.
+const RETRY: Duration = Duration::from_secs(3);
+/// How long a link that is given up has to say so to the other side.
+const GOODBYE: Duration = Duration::from_millis(500);
+/// How often the state is looked at while nothing happens.
+const LOOK: Duration = Duration::from_millis(100);
+/// How often numbers that move all the time are looked at: the latency, this computer's addresses.
+const SLOW_LOOK: Duration = Duration::from_secs(2);
+
+/// After so long without a beat of the other computer it may not have sent what it should have.
+const UNHEARD: Duration = Duration::from_millis(3 * jq_link::BEAT_EVERY.as_millis() as u64);
+
+type Connection = Link<Message, ()>;
+
+/// What it needs of the rest of the program.
+#[derive(Clone)]
+pub struct Services {
+    /// What is known of the other computer, with the key (`redundancy.json`).
+    pub file: PathBuf,
+    /// The folder of the copies of the primary's shows.
+    pub copies: PathBuf,
+    /// Opens the connection.
+    pub opener: Arc<dyn Opener<Message, ()> + Send + Sync>,
+}
+
+/// What the user asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Call {
+    /// The role, the ports, the address and what happens without the primary.
+    Set(RedundancySettings),
+    /// How others see this computer; `None`: as the system calls it.
+    Rename(Option<String>),
+    /// On the primary: shows a code, or no more.
+    ShowCode(bool),
+    /// On the backup: pairs by that code.
+    Pair(String),
+    /// Forgets the other computer.
+    Unpair,
+    /// Looks for primaries on the network, or no more.
+    Search(bool),
+    Answer(Answer),
+    /// Sends what was not sent since the other computer was last heard of: one of them, or all.
+    SendUnsent(Option<u64>),
+    DismissUnsent(Option<u64>),
+    /// `by_control`: by a key, not on the page of the two computers.
+    TakeOver {
+        by_control: bool,
+    },
+    /// The primary that was taken over from becomes the backup of the other one.
+    Join,
+}
+
+/// Opens and closes shows, which the show thread does.
+pub(crate) trait Host {
+    /// Opens `file`, sent by the other computer, in place of the show that is open.
+    fn open(&mut self, session: &mut Option<Session>, file: ShowFile, notices: &mut Vec<Notice>);
+    fn close(&mut self, session: &mut Option<Session>, notices: &mut Vec<Notice>);
+}
+
+/// What the show thread does things with.
+pub(crate) struct Stage<'a> {
+    pub session: &'a mut Option<Session>,
+    pub host: &'a mut dyn Host,
+    pub notices: &'a mut Vec<Notice>,
+}
+
+/// A message that was held back, for the user to send.
+struct Kept {
+    id: u64,
+    at: SystemTime,
+    message: HeldMessage,
+}
+
+pub(crate) struct Redundancy {
+    services: Services,
+    writer: Writer,
+    settings_file: PathBuf,
+    requests: Sender<Request>,
+    /// A wake-up is on its way.
+    woken: Arc<AtomicBool>,
+    settings: RedundancySettings,
+    file: KnownFile,
+    /// This start of the program.
+    run: String,
+    course: Course,
+    link: Option<Connection>,
+    link_state: LinkState,
+    retry: Option<Instant>,
+    /// The other computer, while it is connected, and how it stands once it has said so.
+    peer: Option<Peer>,
+    theirs: Option<Standing>,
+    /// When it was last heard.
+    heard: Option<Instant>,
+
+    // Leading:
+    packer: Packer,
+    tracked: Option<Tracked>,
+    follower: Option<Follower>,
+    /// The backup's versions of the show, not older than the one here.
+    newer: Option<Vec<Version>>,
+
+    // As the backup:
+    /// The primary was started anew, and is not followed yet.
+    waiting: bool,
+    offer: Option<Offer>,
+    /// The show it is about to send.
+    wanted: bool,
+    holdup: Option<NotReady>,
+    /// The user has chosen the other one's show already.
+    yields: bool,
+    their_settings: Option<SharedSettings>,
+    /// Of [`Self::their_settings`], those that count here.
+    shared: Option<SharedSettings>,
+    last_go: Option<LastGo>,
+    unsaved_there: bool,
+    readiness: Option<Vec<NotReady>>,
+
+    unsent: Vec<Kept>,
+    unsent_shown: Arc<Vec<Unsent>>,
+    unsent_count: u64,
+    refused: u32,
+    pairing_code: Option<String>,
+    pairing_error: Option<PairingError>,
+    search: Option<Search>,
+    addresses: Vec<String>,
+    latency_ms: Option<u32>,
+    slow_look: Option<Instant>,
+
+    started: bool,
+    /// The show view is another one since the last [`Self::poll`].
+    changed: bool,
+    /// Something has happened since the state was last looked at.
+    touched: bool,
+    looked: Option<Instant>,
+    state: Arc<RedundancyState>,
+}
+
+impl Redundancy {
+    pub fn new(
+        services: Services,
+        writer: Writer,
+        settings_file: PathBuf,
+        settings: RedundancySettings,
+        requests: Sender<Request>,
+    ) -> Self {
+        let file = KnownFile::read(services.file.clone(), writer.clone());
+        let woken = Arc::new(AtomicBool::new(false));
+        let packer = Packer::new(waker(&requests, &woken));
+        let course = Course::new(settings.role, file.known.term, file.known.seen_term);
+        Self {
+            services,
+            writer,
+            settings_file,
+            requests,
+            woken,
+            settings,
+            file,
+            run: random_hex(8),
+            course,
+            link: None,
+            link_state: LinkState::Off,
+            retry: None,
+            peer: None,
+            theirs: None,
+            heard: None,
+            packer,
+            tracked: None,
+            follower: None,
+            newer: None,
+            waiting: false,
+            offer: None,
+            wanted: false,
+            holdup: None,
+            yields: false,
+            their_settings: None,
+            shared: None,
+            last_go: None,
+            unsaved_there: false,
+            readiness: None,
+            unsent: Vec::new(),
+            unsent_shown: Arc::default(),
+            unsent_count: 0,
+            refused: 0,
+            pairing_code: None,
+            pairing_error: None,
+            search: None,
+            addresses: Vec::new(),
+            latency_ms: None,
+            slow_look: None,
+            started: false,
+            changed: false,
+            touched: true,
+            looked: None,
+            state: Arc::default(),
+        }
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.course.phase
+    }
+
+    /// Whether [`Self::poll`] has to be called all the time.
+    pub fn is_active(&self) -> bool {
+        self.link.is_some() || self.search.is_some() || self.retry.is_some()
+    }
+
+    /// Notes that a control was refused.
+    pub fn refuse(&mut self) {
+        self.refused = self.refused.wrapping_add(1);
+        self.touched = true;
+    }
+
+    /// What is said to who asks for something that only the computer that leads does.
+    pub fn refusal(&self) -> Error {
+        match self.course.phase {
+            Phase::StoodDown => AppError::StoodDown.into(),
+            _ => AppError::IsBackup.into(),
+        }
+    }
+
+    /// Whether this computer has changes of the show that the other one, which it has taken over from, has not.
+    pub fn other_lacks_changes(&self, session: &Session) -> bool {
+        let took_over = self.course.phase == Phase::Leading && self.settings.role == RedundancyRole::Backup;
+        let has_all = self.follower.as_ref().is_some_and(|follower| follower.has(mark(session)));
+        took_over && !has_all
+    }
+
+    /// Where the media files of the show `file` are on this computer, if it is a copy of another one's.
+    pub fn media_of(&self, file: &ShowFile) -> Option<PathBuf> {
+        let known = self.file.known.shows.get(&file.show.id.to_string())?;
+        file.path.starts_with(&self.services.copies).then(|| known.folder.clone()).flatten()
+    }
+
+    /// The user has said where the media files of the open copy are.
+    pub fn note_folder(&mut self, session: &Session) {
+        if session.is_copy() {
+            self.file.show(&session.show().id.to_string()).folder = Some(session.media_dir());
+            self.file.save();
+        }
+    }
+
+    /// Does what the other computer has told since the last call. For every pass of the show thread, before the runner's
+    /// tick. Returns whether the show view changed.
+    pub fn poll(&mut self, stage: &mut Stage<'_>) -> bool {
+        let now = Instant::now();
+        self.woken.store(false, Ordering::Relaxed);
+        let mut changed = false;
+        if !self.started {
+            self.started = true;
+            changed |= self.open_last(stage);
+            self.open_link(stage.notices);
+        }
+        if self.retry.is_some_and(|at| now >= at) {
+            self.open_link(stage.notices);
+        }
+        let events = match &self.link {
+            Some(link) => {
+                if let Some(silent) = link.silent_for() {
+                    self.heard = now.checked_sub(silent);
+                }
+                link.poll()
+            }
+            None => Vec::new(),
+        };
+        self.touched |= !events.is_empty();
+        for event in events {
+            changed |= self.hear(event, stage, now);
+        }
+        if self.waiting && is_quiet(stage.session.as_ref()) {
+            changed |= self.follow(stage);
+        }
+        self.settle(stage);
+        changed | std::mem::take(&mut self.changed)
+    }
+
+    /// Has the open show go by which part this computer has, also one just opened and a runner just made.
+    fn settle(&mut self, stage: &mut Stage<'_>) {
+        let Some(session) = stage.session.as_mut() else { return };
+        session.note_redundancy(&self.settings);
+        session.runner.hold_messages(!self.course.phase.leads());
+        if session.has_shared_settings() != self.shared.is_some() {
+            session.share_settings(self.shared.as_ref(), stage.notices);
+            self.changed = true;
+        }
+    }
+
+    /// Opens what the backup had last, so that it can take over although the primary is not there.
+    fn open_last(&mut self, stage: &mut Stage<'_>) -> bool {
+        let Some(id) = self.file.known.last.clone().filter(|_| self.course.phase.is_backup()) else {
+            return false;
+        };
+        let known = self.file.show(&id);
+        let Some(name) = &known.copy else { return false };
+        let path = copy_path(&self.services.copies, &id, name);
+        if stage.session.is_some() || !path.exists() {
+            return false;
+        }
+        let file = match ShowFile::load(&path) {
+            Ok(file) => file,
+            Err(e) => {
+                stage.notices.push(Notice::ShowNotTaken { error: e.into() });
+                return false;
+            }
+        };
+        let media = known.folder.clone().unwrap_or_else(|| file.media_dir());
+        self.open_copy(file, media, stage);
+        if let Some(session) = stage.session.as_ref() {
+            let hash = versions::hash(&session.show().file_json());
+            let term = self.course.term;
+            self.file.show(&id).history.open(&hash, term, now_ms());
+        }
+        true
+    }
+
+    fn open_copy(&mut self, mut file: ShowFile, media: PathBuf, stage: &mut Stage<'_>) {
+        file.media_at = Some(media.clone());
+        stage.host.open(stage.session, file, stage.notices);
+        if let Some(session) = stage.session.as_mut() {
+            session.become_copy(media, stage.notices);
+        }
+        self.settle(stage);
+    }
+
+    /// Opens the connection that the role asks for, in place of the one there is.
+    fn open_link(&mut self, notices: &mut Vec<Notice>) {
+        self.close_link();
+        let config = Config {
+            version: env!("CARGO_PKG_VERSION").into(),
+            hello: Hello {
+                machine: self.file.known.machine.clone(),
+                name: self.file.name(),
+                run: self.run.clone(),
+                term: self.course.term,
+            },
+            key: self.file.known.key.clone(),
+            beat: (),
+            wake: Some(Arc::new(waker(&self.requests, &self.woken))),
+        };
+        let opener = &self.services.opener;
+        let opened = match (self.settings.role, &self.settings.address) {
+            (RedundancyRole::Standalone, _) | (RedundancyRole::Backup, None) => return,
+            (RedundancyRole::Primary, _) => {
+                let at = std::net::SocketAddr::from(([0, 0, 0, 0], self.settings.port));
+                opener.listen(at, config).map(|link| (link, LinkState::Listening))
+            }
+            (RedundancyRole::Backup, Some(address)) => opener
+                .connect(address, self.settings.address_port, config)
+                .map(|link| (link, LinkState::Connecting)),
+        };
+        match opened {
+            Ok((link, state)) => (self.link, self.link_state) = (Some(link), state),
+            Err(e) => {
+                let error = Detail::text(e.to_string());
+                let failed = LinkState::NotListening(error.clone());
+                if self.link_state != failed {
+                    notices.push(Notice::RedundancyListenFailed { port: self.settings.port, error });
+                }
+                self.link_state = failed;
+                self.retry = Some(Instant::now() + RETRY);
+            }
+        }
+    }
+
+    /// Ends the connection; the goodbye goes out in the background.
+    fn close_link(&mut self) {
+        self.retry = None;
+        self.pairing_code = None;
+        self.disconnected();
+        if !matches!(self.link_state, LinkState::NotListening(_)) {
+            self.link_state = LinkState::Off;
+        }
+        if let Some(link) = self.link.take() {
+            // (Without a thread it is dropped, which says goodbye as well as it can.)
+            let _ = std::thread::Builder::new().name("jq-goodbye".into()).spawn(move || link.finish(GOODBYE));
+        }
+        self.touched = true;
+    }
+
+    /// Before the program ends: `done` is answered once the other computer knows of it, or cannot be told.
+    pub fn finish(&mut self, done: Reply<()>) {
+        let link = self.link.take();
+        self.disconnected();
+        (self.link_state, self.retry) = (LinkState::Off, None);
+        let _ = std::thread::Builder::new().name("jq-goodbye".into()).spawn(move || {
+            if let Some(link) = link {
+                link.finish(GOODBYE);
+            }
+            let _ = done.send(Ok(()));
+        });
+    }
+
+    /// What is known only while there is a connection is over.
+    fn disconnected(&mut self) {
+        (self.peer, self.theirs, self.follower, self.newer) = (None, None, None, None);
+        (self.offer, self.wanted, self.waiting, self.readiness) = (None, false, false, None);
+        (self.holdup, self.latency_ms) = (None, None);
+        self.course.lost();
+    }
+
+    fn send(&self, message: Message) {
+        if let Some(link) = &self.link {
+            link.send(message);
+        }
+    }
+
+    fn say_standing(&self) {
+        self.send(Message::Standing(Standing {
+            role: self.settings.role,
+            leads: self.course.phase == Phase::Leading,
+            follows: self.course.phase.is_backup(),
+            term: self.course.term,
+            port: self.settings.port,
+            yields: self.yields,
+        }));
+    }
+
+    /// Keeps the numbers of the takeovers for the next start.
+    fn note_terms(&mut self) {
+        let known = &mut self.file.known;
+        if (known.term, known.seen_term) != (self.course.term, self.course.seen_term) {
+            (known.term, known.seen_term) = (self.course.term, self.course.seen_term);
+            self.file.save();
+            if let Some(link) = &self.link {
+                link.set_term(self.course.term);
+            }
+        }
+    }
+
+    fn hear(&mut self, event: Event<Message>, stage: &mut Stage<'_>, now: Instant) -> bool {
+        match event {
+            Event::Connected(peer) => {
+                self.disconnected();
+                self.link_state = LinkState::Connected;
+                if self.file.known.peer.as_ref() != Some(&peer.hello.name) {
+                    self.file.known.peer = Some(peer.hello.name.clone());
+                    self.file.save();
+                }
+                self.peer = Some(peer);
+                self.slow_look = None;
+                self.say_standing();
+            }
+            Event::Message(message) => return self.message(message, stage, now),
+            Event::Lost(why) => {
+                self.disconnected();
+                self.link_state = LinkState::Lost(why);
+            }
+            Event::Refused { why: Refusal::SameMachine, .. } => {
+                // The other one is a copy of this one, or this one of it.
+                self.file.known.machine = random_hex(16);
+                self.file.save();
+                self.open_link(stage.notices);
+            }
+            Event::Refused { why, .. } if self.peer.is_none() => self.link_state = LinkState::Refused(why),
+            Event::Refused { .. } => {}
+            Event::Unreachable(why) => self.link_state = LinkState::Unreachable(why),
+            Event::Paired { key, peer } => {
+                (self.file.known.key, self.file.known.peer) = (Some(key), Some(peer.hello.name));
+                self.file.save();
+                (self.pairing_code, self.pairing_error) = (None, None);
+            }
+            Event::PairingFailed(why) => self.pairing_error = Some(why),
+            Event::FileWanted { id, .. } => {
+                if let Some(link) = &self.link {
+                    link.serve(id, None);
+                }
+            }
+            Event::FileProgress { .. } | Event::FileDone { .. } | Event::FileFailed { .. } => {}
+        }
+        false
+    }
+
+    fn message(&mut self, message: Message, stage: &mut Stage<'_>, now: Instant) -> bool {
+        // From the backup, to the one that leads.
+        if self.course.phase == Phase::Leading {
+            match message {
+                Message::Want => {
+                    if let Some(follower) = &mut self.follower {
+                        follower.wants = true;
+                    }
+                }
+                Message::Follows => {
+                    if let (Some(follower), Some(session)) = (&mut self.follower, stage.session.as_mut())
+                        && let Some(place) = follower.begin(session, now)
+                    {
+                        self.send(Message::Begin(place));
+                    }
+                }
+                Message::Newer(versions) => self.newer = Some(versions),
+                Message::Readiness(lacks) => {
+                    if let Some(follower) = &mut self.follower {
+                        follower.lacks = Some(lacks);
+                    }
+                }
+                Message::Show(sent) => return self.take_theirs(*sent, stage),
+                Message::Join => self.make_way(stage),
+                Message::Standing(theirs) => return self.met(theirs, stage, now),
+                _ => {}
+            }
+            return false;
+        }
+        match message {
+            Message::Standing(theirs) => return self.met(theirs, stage, now),
+            Message::Swapped if self.course.phase == Phase::StoodDown => self.join(stage),
+            _ if !self.course.phase.is_backup() => {}
+            Message::Offer(offer) => {
+                self.offer = Some(offer);
+                if !self.waiting {
+                    return self.consider(stage);
+                }
+            }
+            Message::Settings(shared) => {
+                self.their_settings = Some(*shared);
+                if !self.waiting {
+                    self.share(stage);
+                    return true;
+                }
+            }
+            Message::Show(sent) => return self.receive(*sent, stage),
+            Message::Begin(place) => {
+                self.course.begin();
+                (self.holdup, self.yields) = (None, false);
+                if let Some(session) = stage.session.as_mut() {
+                    let steps = [place.page.map(Action::OpenPage), place.playhead.map(Action::SetPlayhead)];
+                    steps.into_iter().flatten().for_each(|step| session.runner.handle(step, now));
+                }
+            }
+            Message::Told(told) => {
+                if let Some(session) = stage.session.as_mut()
+                    && self.course.phase == Phase::Following
+                {
+                    // (What cannot be done here, as a cue has ended already, sets the show back in no way.)
+                    let _ = session.obey(&told, now);
+                    if let Some(cue) = told.go_cue() {
+                        self.last_go = Some(LastGo { cue, at: SystemTime::now() });
+                    }
+                }
+            }
+            Message::Unsaved(unsaved) => self.unsaved_there = unsaved,
+            Message::Give => self.give(stage),
+            _ => {}
+        }
+        false
+    }
+
+    /// The other computer has said how it stands.
+    fn met(&mut self, theirs: Standing, stage: &mut Stage<'_>, now: Instant) -> bool {
+        let Some(peer) = &self.peer else { return false };
+        let quiet = is_quiet(stage.session.as_ref());
+        let step = self.course.met(&theirs, &peer.hello.run, quiet, now);
+        self.theirs = Some(theirs);
+        self.note_terms();
+        self.waiting = false;
+        match step {
+            Step::Lead => {
+                self.follower = Some(Follower::default());
+                self.newer = None;
+            }
+            Step::Follow => return self.follow(stage),
+            Step::Wait => self.waiting = true,
+            Step::StandDown => {
+                self.stand_down(stage, now);
+                self.say_standing();
+            }
+            Step::Rest => self.follower = None,
+        }
+        false
+    }
+
+    /// Takes what the primary has offered, if it has yet.
+    fn follow(&mut self, stage: &mut Stage<'_>) -> bool {
+        self.waiting = false;
+        self.touched = true;
+        self.holdup.get_or_insert(NotReady::Show);
+        self.share(stage);
+        if let Some(peer) = &self.peer {
+            // (By the user's choice, or as nothing runs any more.)
+            if let Some(theirs) = &self.theirs {
+                self.course.met(theirs, &peer.hello.run, true, Instant::now());
+            }
+        }
+        self.offer.is_some() && self.consider(stage)
+    }
+
+    fn share(&mut self, stage: &mut Stage<'_>) {
+        if self.their_settings.is_some() {
+            self.shared.clone_from(&self.their_settings);
+            if let Some(session) = stage.session.as_mut() {
+                session.share_settings(self.shared.as_ref(), stage.notices);
+            }
+        }
+    }
+
+    /// Decides what to do with the show offered.
+    fn consider(&mut self, stage: &mut Stage<'_>) -> bool {
+        let (id, versions, chosen) = match self.offer.clone() {
+            None => return false,
+            Some(Offer::Undecided) => {
+                self.holdup = Some(NotReady::Undecided);
+                return false;
+            }
+            Some(Offer::NoShow) => {
+                self.holdup = Some(NotReady::NoShow);
+                // It was closed there. (A primary just started has none open yet: what there is here stays.)
+                if self.course.phase != Phase::Following {
+                    return false;
+                }
+                self.course.prepare();
+                self.file.known.last = None;
+                self.file.save();
+                stage.host.close(stage.session, stage.notices);
+                return true;
+            }
+            Some(Offer::Show { id, versions, chosen }) => (id, versions, chosen),
+        };
+        let open = stage.session.as_ref().filter(|session| session.show().id.to_string() == id);
+        if open.is_none() && self.course.phase == Phase::Following {
+            self.course.prepare();
+        }
+        if let Some(session) = open.filter(|session| !session.is_copy()) {
+            let hash = versions::hash(&session.show().file_json());
+            let term = self.course.term;
+            self.file.show(&id).history.edit(&hash, term, now_ms());
+        }
+        let is_copy = open.is_some_and(Session::is_copy);
+        let known = self.file.show(&id);
+        let mine = known.history.versions();
+        match relation(mine, &versions) {
+            Relation::Same if is_copy => {
+                known.history.take(versions);
+                self.file.known.last = Some(id);
+                self.file.save();
+                self.send(Message::Follows);
+                return false;
+            }
+            Relation::Same | Relation::TheirsNewer => {}
+            Relation::MineNewer | Relation::Diverged if chosen || self.yields => self.keep_own(&id, stage),
+            Relation::MineNewer | Relation::Diverged => {
+                self.holdup = Some(NotReady::Question);
+                let mine = mine.to_vec();
+                self.send(Message::Newer(mine));
+                return false;
+            }
+        }
+        (self.holdup, self.wanted) = (Some(NotReady::Show), true);
+        self.send(Message::Want);
+        false
+    }
+
+    /// This computer's version of the show `id`, as its file has it: the open one, or the copy.
+    fn own_version(&mut self, id: &str, stage: &Stage<'_>) -> Option<(ShowFile, String)> {
+        let open = stage.session.as_ref().filter(|session| session.show().id.to_string() == id);
+        let file = match open {
+            Some(session) => session.edited_file(),
+            None => {
+                let name = self.file.show(id).copy.clone()?;
+                ShowFile::load(&copy_path(&self.services.copies, id, &name)).ok()?
+            }
+        };
+        let json = String::from_utf8(file.show.file_json()).ok()?;
+        Some((file, json))
+    }
+
+    /// Keeps this computer's version of the show `id` beside it, as the other one takes its place.
+    fn keep_own(&mut self, id: &str, stage: &Stage<'_>) {
+        let Some((file, json)) = self.own_version(id, stage) else { return };
+        let number = self.file.show(id).history.present().map_or(0, |present| present.edits);
+        self.writer.submit(None, move || {
+            // (Both are told the way of the writer's failures.)
+            Err(match file.keep_version(number, json.as_bytes()) {
+                Ok(path) => {
+                    let file = path.file_name().unwrap_or_default().to_string_lossy().into();
+                    Notice::VersionKept { file }
+                }
+                Err(e) => Notice::VersionNotKept { error: e.to_string().into() },
+            })
+        });
+    }
+
+    /// As the backup: sends its version, which the primary's user has chosen.
+    fn give(&mut self, stage: &Stage<'_>) {
+        let Some(Offer::Show { id, .. }) = self.offer.clone() else { return };
+        let Some((file, json)) = self.own_version(&id, stage) else { return };
+        let Some(version) = self.file.show(&id).history.present().cloned() else { return };
+        self.holdup = Some(NotReady::Show);
+        self.send(Message::Show(Box::new(SentShow {
+            id,
+            version,
+            json,
+            file: file_name(&file),
+            media_dir: file.media_dir().to_string_lossy().into(),
+        })));
+    }
+
+    /// As the backup: goes on with the show the primary has sent.
+    fn receive(&mut self, sent: SentShow, stage: &mut Stage<'_>) -> bool {
+        let path = copy_path(&self.services.copies, &sent.id, &sent.file);
+        let show = match Show::from_file_json(&path, &sent.json) {
+            Ok(show) if show.id.to_string() == sent.id => show,
+            Ok(_) => return false,
+            Err(e) => {
+                stage.notices.push(Notice::ShowNotTaken { error: e.into() });
+                return false;
+            }
+        };
+        let is_open = stage.session.as_ref().is_some_and(|session| session.show().id == show.id);
+        if let Some(session) = stage.session.as_ref().filter(|session| is_open && !session.is_copy()) {
+            // Its media files are found where they are here.
+            self.file.show(&sent.id).folder = Some(session.media_dir());
+        }
+        let known = self.file.show(&sent.id);
+        if let Some(Offer::Show { id, versions, .. }) = &mut self.offer
+            && *id == sent.id
+            && !versions.is_empty()
+        {
+            known.history.take(std::mem::take(versions));
+        }
+        known.history.add(sent.version.clone());
+        known.copy = path.file_name().map(|name| name.to_string_lossy().into_owned());
+        let media = known.folder.clone().unwrap_or_else(|| PathBuf::from(&sent.media_dir));
+        self.file.known.last = Some(sent.id.clone());
+        self.file.save();
+        match stage.session.as_mut() {
+            Some(session) if is_open && session.is_copy() => session.set_media_at(media),
+            Some(session) if is_open => session.go_on_as_copy(path, media),
+            _ => self.open_copy(ShowFile::new(path, show.clone()), media, stage),
+        }
+        let Some(session) = stage.session.as_mut() else { return true };
+        session.receive(show, sent.json.clone());
+        self.tracked = Some(Tracked::received(mark(session), sent));
+        if std::mem::take(&mut self.wanted) {
+            self.send(Message::Follows);
+        }
+        true
+    }
+
+    /// As the one that leads: takes the backup's version of the show, which the user has chosen.
+    fn take_theirs(&mut self, sent: SentShow, stage: &mut Stage<'_>) -> bool {
+        let Some(versions) = self.newer.take() else { return false };
+        let open = stage.session.as_ref().is_some_and(|session| session.show().id.to_string() == sent.id);
+        if !open {
+            return false;
+        }
+        let show = match Show::from_file_json(std::path::Path::new(&sent.file), &sent.json) {
+            Ok(show) => show,
+            Err(e) => {
+                stage.notices.push(Notice::ShowNotTaken { error: e.into() });
+                return false;
+            }
+        };
+        self.keep_own(&sent.id, stage);
+        let history = &mut self.file.show(&sent.id).history;
+        history.take(versions);
+        history.add(sent.version.clone());
+        self.file.save();
+        if let Some(session) = stage.session.as_mut() {
+            session.take_version(show, stage.notices);
+            self.tracked = Some(Tracked::received(mark(session), sent));
+        }
+        self.follower = Some(Follower::default());
+        true
+    }
+
+    /// The backup leads from now on, or the primary again.
+    pub fn take_over(&mut self, by_control: bool, stage: &mut Stage<'_>) -> Result<(), Error> {
+        let now = Instant::now();
+        let Some(session) = stage.session.as_mut().filter(|_| !self.course.phase.leads()) else {
+            return Err(AppError::NothingToTakeOver.into());
+        };
+        if by_control && !self.course.control_may_take_over(now) {
+            return Err(self.refusal());
+        }
+        self.course.take_over();
+        self.note_terms();
+        session.runner.hold_messages(false);
+        let held = session.runner.take_held_messages();
+        self.unsent.clear();
+        // As long as it is heard the other one has sent them.
+        let silent = |heard: &Instant| self.peer.is_none() || now.saturating_duration_since(*heard) > UNHEARD;
+        if let Some(heard) = self.heard.filter(silent) {
+            self.keep_unsent(held.into_iter().filter(|held| held.at > heard).collect(), now);
+        }
+        self.show_unsent();
+        session.release_controls(now);
+        (self.waiting, self.holdup, self.wanted, self.offer) = (false, None, false, None);
+        self.say_standing();
+        self.touched = true;
+        Ok(())
+    }
+
+    /// The other one has taken over: this one plays on, but is not operated and sends nothing.
+    fn stand_down(&mut self, stage: &mut Stage<'_>, now: Instant) {
+        (self.follower, self.newer) = (None, None);
+        self.unsent.clear();
+        self.show_unsent();
+        if let Some(session) = stage.session.as_mut() {
+            session.runner.hold_messages(true);
+            session.runner.take_held_messages();
+            session.runner.set_telling(None);
+            session.release_controls(now);
+        }
+        if self.settings.role == RedundancyRole::Primary {
+            let name = self.peer.as_ref().map(|peer| peer.hello.name.clone()).unwrap_or_default();
+            stage.notices.push(Notice::StoodDown { name });
+        }
+    }
+
+    /// The one that was taken over from asks to be the backup: this one is the primary from now on, which the other one
+    /// connects to.
+    fn make_way(&mut self, stage: &mut Stage<'_>) {
+        let stood_down = self.theirs.as_ref().is_some_and(|theirs| !theirs.leads && !theirs.follows);
+        if !stood_down || self.settings.role != RedundancyRole::Backup {
+            return;
+        }
+        self.send(Message::Swapped);
+        self.settings.role = RedundancyRole::Primary;
+        self.course.role = RedundancyRole::Primary;
+        self.store_settings();
+        self.open_link(stage.notices);
+    }
+
+    /// It is: this one is its backup.
+    fn join(&mut self, stage: &mut Stage<'_>) {
+        let (Some(peer), Some(theirs)) = (self.peer.clone(), self.theirs.clone()) else { return };
+        self.settings.role = RedundancyRole::Backup;
+        self.settings.address = Some(peer.address);
+        self.settings.address_port = theirs.port;
+        self.course = Course::new(RedundancyRole::Backup, self.course.term, self.course.seen_term);
+        self.yields = true;
+        self.store_settings();
+        self.open_link(stage.notices);
+    }
+
+    /// Writes the settings of the redundancy and nothing else to the settings file.
+    fn store_settings(&self) {
+        let (path, settings) = (self.settings_file.clone(), self.settings.clone());
+        let key = writer::Key::new(path.clone(), "redundancy");
+        self.writer.submit(Some(key), move || {
+            settings.save(&path).map_err(|e| Notice::SettingsNotSaved { error: e.to_string().into() })
+        });
+    }
+
+    /// Does what the user asks for.
+    pub fn call(&mut self, call: Call, stage: &mut Stage<'_>) -> Result<(), Error> {
+        self.touched = true;
+        match call {
+            Call::Set(settings) => return self.set(settings, stage),
+            Call::Rename(name) => {
+                self.file.known.name =
+                    name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+                self.file.save();
+                self.open_link(stage.notices);
+            }
+            Call::ShowCode(show) => {
+                let primary = self.settings.role == RedundancyRole::Primary;
+                let link = self.link.as_ref().filter(|_| primary).ok_or(AppError::NoPeer)?;
+                self.pairing_error = None;
+                self.pairing_code = show.then(|| link.start_pairing());
+                if !show {
+                    link.stop_pairing();
+                }
+            }
+            Call::Pair(code) => {
+                let backup = self.settings.role == RedundancyRole::Backup;
+                let link = self.link.as_ref().filter(|_| backup).ok_or(AppError::RedundancyAddress)?;
+                self.pairing_error = None;
+                link.pair(&code);
+            }
+            Call::Unpair => {
+                (self.file.known.key, self.file.known.peer) = (None, None);
+                self.file.save();
+                if let Some(link) = &self.link {
+                    link.set_key(None);
+                }
+            }
+            Call::Search(search) => {
+                self.search = match search {
+                    true => {
+                        let port = self.settings.address_port;
+                        Some(Search::start(port).map_err(|e| Error::from(e.to_string()))?)
+                    }
+                    false => None,
+                };
+            }
+            Call::Answer(Answer::Mine) => {
+                if self.newer.take().is_some() {
+                    self.follower = Some(Follower::chosen());
+                }
+            }
+            Call::Answer(Answer::Theirs) => {
+                if self.newer.is_some() {
+                    self.send(Message::Give);
+                }
+            }
+            Call::Answer(Answer::Follow) => {
+                if self.waiting {
+                    self.follow(stage);
+                }
+            }
+            Call::SendUnsent(which) => self.send_unsent(which, stage),
+            Call::DismissUnsent(which) => {
+                self.unsent.retain(|kept| which.is_some_and(|id| kept.id != id));
+                self.show_unsent();
+            }
+            Call::TakeOver { by_control } => return self.take_over(by_control, stage),
+            Call::Join => {
+                let leads = self.theirs.as_ref().is_some_and(|theirs| theirs.leads);
+                if self.course.phase != Phase::StoodDown || !leads {
+                    return Err(AppError::NoPeer.into());
+                }
+                self.send(Message::Join);
+            }
+        }
+        Ok(())
+    }
+
+    fn set(&mut self, mut settings: RedundancySettings, stage: &mut Stage<'_>) -> Result<(), Error> {
+        if settings.port == 0 || settings.address_port == 0 {
+            return Err(AppError::RedundancyPort.into());
+        }
+        settings.address =
+            settings.address.map(|address| address.trim().to_owned()).filter(|address| !address.is_empty());
+        let before = std::mem::replace(&mut self.settings, settings);
+        self.store_settings();
+        let role = self.settings.role;
+        if role != before.role {
+            self.course = Course::new(role, self.course.term, self.course.seen_term);
+            (self.shared, self.their_settings, self.last_go) = (None, None, None);
+            (self.yields, self.unsaved_there, self.heard, self.search) = (false, false, None, None);
+            self.unsent.clear();
+            self.show_unsent();
+            if let Some(session) = stage.session.as_mut() {
+                session.runner.set_telling(None);
+                session.runner.take_held_messages();
+                session.release_controls(Instant::now());
+            }
+        }
+        let link = |of: &RedundancySettings| match of.role {
+            RedundancyRole::Standalone => (of.role, None, 0),
+            RedundancyRole::Primary => (of.role, None, of.port),
+            RedundancyRole::Backup => (of.role, of.address.clone(), of.address_port),
+        };
+        if link(&before) != link(&self.settings) {
+            self.open_link(stage.notices);
+        }
+        self.settle(stage);
+        Ok(())
+    }
+
+    fn keep_unsent(&mut self, held: Vec<HeldMessage>, now: Instant) {
+        let today = SystemTime::now();
+        for message in held {
+            self.unsent_count += 1;
+            let ago = now.saturating_duration_since(message.at);
+            self.unsent.push(Kept { id: self.unsent_count, at: today - ago, message });
+        }
+    }
+
+    /// Sends one of what was not sent, or all; what cannot be stays, with why.
+    fn send_unsent(&mut self, which: Option<u64>, stage: &mut Stage<'_>) {
+        let Some(session) = stage.session.as_mut().filter(|_| self.course.phase.leads()) else { return };
+        self.unsent.retain_mut(|kept| {
+            if which.is_some_and(|id| kept.id != id) {
+                return true;
+            }
+            kept.message.problem = session.runner.send_held(&kept.message).err();
+            kept.message.problem.is_some()
+        });
+        self.show_unsent();
+    }
+
+    fn show_unsent(&mut self) {
+        let shown = |kept: &Kept| Unsent {
+            id: kept.id,
+            cue: kept.message.cue,
+            name: kept.message.name.clone(),
+            message: kept.message.message.clone(),
+            at: kept.at,
+            problem: kept.message.problem.clone(),
+        };
+        self.unsent_shown = Arc::new(self.unsent.iter().map(shown).collect());
+        self.touched = true;
+    }
+
+    /// What this backup lacks to be able to take over at any moment.
+    fn lacks(&self, session: Option<&Session>) -> Vec<NotReady> {
+        if !self.course.phase.is_backup() {
+            return Vec::new();
+        }
+        let connection = match () {
+            () if self.settings.address.is_none() => Some(NotReady::NoAddress),
+            () if self.file.known.key.is_none() => Some(NotReady::NotPaired),
+            () if self.peer.is_none() => Some(NotReady::NotConnected),
+            () if self.newer_there() => Some(NotReady::Question),
+            () => self.holdup,
+        };
+        let mut lacks: Vec<NotReady> = connection.into_iter().collect();
+        if let Some(session) = session {
+            let media = session.media_state();
+            if media.missing > 0 {
+                lacks.push(NotReady::MediaMissing(media.missing));
+            }
+            if media.unread {
+                lacks.push(NotReady::MediaUnread);
+            }
+            if !session.has_audio() {
+                lacks.push(NotReady::NoAudio);
+            }
+        }
+        lacks
+    }
+
+    fn newer_there(&self) -> bool {
+        self.holdup == Some(NotReady::Question)
+    }
+
+    fn question(&self, session: Option<&Session>) -> Option<Question> {
+        if self.waiting {
+            return Some(Question::PrimaryRestarted);
+        }
+        let theirs = self.newer.as_ref()?;
+        let known = self.file.known.shows.get(&session?.show().id.to_string())?;
+        let mine = known.history.versions();
+        let info = |own: &[Version], other: &[Version]| VersionInfo {
+            at: own.last().map_or(0, |last| last.at),
+            changes: changes_since(own, other),
+        };
+        Some(Question::Version {
+            mine: info(mine, theirs),
+            theirs: info(theirs, mine),
+            diverged: relation(mine, theirs) == Relation::Diverged,
+        })
+    }
+
+    /// How the two stand, for a frontend; tells the primary what this backup lacks.
+    pub fn state(&mut self, session: Option<&Session>) -> &Arc<RedundancyState> {
+        let now = Instant::now();
+        let due = |last: Option<Instant>, every| {
+            last.is_none_or(|last| now.saturating_duration_since(last) >= every)
+        };
+        if !self.touched && !due(self.looked, LOOK) {
+            return &self.state;
+        }
+        (self.touched, self.looked) = (false, Some(now));
+        if due(self.slow_look, SLOW_LOOK) && self.settings.role != RedundancyRole::Standalone {
+            let clock = self.link.as_ref().and_then(Link::clock);
+            self.latency_ms = clock.map(|clock| (clock.rtt.as_secs_f64() * 500.0).round() as u32);
+            // (Soon after connecting there is none yet.)
+            self.slow_look = (self.peer.is_none() || clock.is_some()).then_some(now);
+            if self.settings.role == RedundancyRole::Primary {
+                self.addresses = own_addresses();
+            }
+        }
+        if self.link.as_ref().is_some_and(|link| !link.is_pairing()) {
+            self.pairing_code = None;
+        }
+        let lacks = self.lacks(session);
+        if self.peer.is_some() && self.course.phase.is_backup() && self.readiness.as_ref() != Some(&lacks) {
+            self.send(Message::Readiness(lacks.clone()));
+            self.readiness = Some(lacks.clone());
+        }
+        let peer = self.file.known.peer.clone().map(|name| PeerState {
+            name,
+            address: self.peer.as_ref().map(|peer| peer.address.clone()),
+            latency_ms: self.latency_ms,
+            leads: self.theirs.as_ref().is_some_and(|theirs| theirs.leads),
+            lacks: self.follower.as_ref().and_then(|follower| follower.lacks.clone()),
+        });
+        let state = RedundancyState {
+            role: self.settings.role,
+            phase: self.course.phase,
+            takeover: self.settings.takeover,
+            name: self.file.name(),
+            link: self.link_state.clone(),
+            paired: self.file.known.key.is_some(),
+            peer,
+            lacks,
+            question: self.question(session),
+            unsent: self.unsent_shown.clone(),
+            last_go: self.last_go,
+            unsaved_there: self.unsaved_there,
+            term: self.course.seen_term,
+            refused: self.refused,
+            addresses: self.addresses.clone(),
+            port: self.settings.port,
+            pairing_code: self.pairing_code.clone(),
+            pairing_error: self.pairing_error.clone(),
+            found: self.search.as_ref().map(Search::found).unwrap_or_default(),
+        };
+        if *self.state != state {
+            self.state = Arc::new(state);
+        }
+        &self.state
+    }
+}
+
+/// Which version of which open show there is at the moment.
+fn mark(session: &Session) -> Mark {
+    Mark { serial: session.serial(), revision: session.revision() }
+}
+
+/// No cue runs, also none that makes no sound.
+fn is_quiet(session: Option<&Session>) -> bool {
+    session.is_none_or(|session| session.runner.is_idle() && session.runner.running_roots().is_empty())
+}
+
+fn file_name(file: &ShowFile) -> String {
+    file.path.file_name().unwrap_or_default().to_string_lossy().into()
+}
+
+/// Now, in ms since 1970.
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
+}
+
+/// Wakes the show thread, once until it has looked.
+fn waker(requests: &Sender<Request>, woken: &Arc<AtomicBool>) -> impl Fn() + Send + Sync + 'static {
+    let (requests, woken) = (requests.clone(), woken.clone());
+    move || {
+        if !woken.swap(true, Ordering::Relaxed) {
+            let _ = requests.send(Request::LinkNews);
+        }
+    }
+}
+
+/// The IPv4 addresses at which this computer is found.
+fn own_addresses() -> Vec<String> {
+    let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
+    let reachable = interfaces
+        .iter()
+        .filter(|i| i.ip().is_ipv4() && !i.is_loopback() && !i.is_link_local() && i.is_oper_up());
+    let mut addresses: Vec<String> = reachable.map(|interface| interface.ip().to_string()).collect();
+    addresses.dedup();
+    addresses
+}

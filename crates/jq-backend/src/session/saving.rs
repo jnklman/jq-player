@@ -12,6 +12,7 @@ use jq_show::{Show, ShowFile, paths};
 use super::Session;
 use super::checks::*;
 use super::media::media_in;
+use super::redundancy::next_serial;
 use crate::backend::{Reply, Request};
 use crate::save_as::Prepared;
 use crate::writer::Key;
@@ -51,7 +52,8 @@ impl Session {
     /// Saves the show as [`Self::save`] does, but into the file `path` in its folder; once that is done it goes on there,
     /// and its file so far stays as it is.
     pub fn save_copy(&mut self, path: PathBuf, reply: Reply) {
-        let file = ShowFile::new(path, self.editor.show().clone());
+        let mut file = ShowFile::new(path, self.editor.show().clone());
+        file.media_at = self.file.media_at.clone();
         self.write_show(file, false, reply, None);
         self.autosaved = self.editor.revision();
     }
@@ -134,7 +136,9 @@ impl Session {
                         // Its changes are in the new file.
                         self.remove_autosave(None);
                     }
+                    let media_at = self.file.media_at.take();
                     self.file = file;
+                    self.file.media_at = media_at;
                     if moved {
                         self.remember_path();
                         let file = self.file.path.file_name().unwrap_or_default().to_string_lossy().into();
@@ -157,6 +161,7 @@ impl Session {
                     Err(error)
                 }
             };
+            self.saves += 1;
             done.push((reply, result));
         }
         done
@@ -348,6 +353,9 @@ impl Session {
             Ok(())
         });
         self.file = file;
+        self.is_copy = false;
+        // Another show to whoever goes by it.
+        self.serial = next_serial();
         let (id, show_name) = (self.file.show.id, self.file.show.name.clone());
         let media_root = self.file.show.media_root.clone();
         self.editor.change_history(|s| {

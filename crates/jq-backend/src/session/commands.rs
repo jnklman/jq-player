@@ -20,6 +20,29 @@ impl Session {
         selected: &[CueId],
         notices: &mut Vec<Notice>,
     ) -> (bool, Result<Result<Done, command::Problem>, Error>) {
+        let mut plan = match self.command_plan(command, selected) {
+            Ok(plan) => plan,
+            Err(problem) => return (false, Ok(Err(problem))),
+        };
+        let (rejected, revision) = (self.runner.go_rejected(), self.editor.revision());
+        let (show_mode, clipboard) = (self.settings.show_mode, self.clipboard.is_empty());
+        let before = adds_cues(plan.edit.as_ref()).then(|| self.listed_cues());
+        let done = match &mut plan.edit {
+            Some(command::Edit::Undo(count)) => self.history_steps(count, true, notices),
+            Some(command::Edit::Redo(count)) => self.history_steps(count, false, notices),
+            Some(edit) => self.command_edit(edit, &plan.cues, notices),
+            None => self.run_incoming(plan.incoming.clone(), notices).map(|_| ()),
+        };
+        let locked_out = self.runner.go_rejected() != rejected;
+        let changed = self.editor.revision() != revision
+            || self.settings.show_mode != show_mode
+            || self.clipboard.is_empty() != clipboard;
+        let added = before.map(|before| self.added_since(&before)).unwrap_or_default();
+        (changed, done.map(|()| Ok(Done { plan, locked_out, added, revision: 0 })))
+    }
+
+    /// Lets `ask` look at what a command is about, `selected` being the selected cues.
+    pub(super) fn with_scene<T>(&self, selected: &[CueId], ask: impl FnOnce(&Scene<'_>) -> T) -> T {
         let runner = &self.runner;
         let (curves, chains) = (self.libraries.curves(), self.libraries.chains());
         let scene = Scene {
@@ -36,25 +59,7 @@ impl Session {
             curves: &curves,
             chains: &chains,
         };
-        let mut plan = match command.check(&scene) {
-            Ok(plan) => plan,
-            Err(problem) => return (false, Ok(Err(problem))),
-        };
-        let (rejected, revision) = (runner.go_rejected(), self.editor.revision());
-        let (show_mode, clipboard) = (self.settings.show_mode, self.clipboard.is_empty());
-        let before = adds_cues(plan.edit.as_ref()).then(|| self.listed_cues());
-        let done = match &mut plan.edit {
-            Some(command::Edit::Undo(count)) => self.history_steps(count, true, notices),
-            Some(command::Edit::Redo(count)) => self.history_steps(count, false, notices),
-            Some(edit) => self.command_edit(edit, &plan.cues, notices),
-            None => self.run_incoming(plan.incoming.clone(), notices).map(|_| ()),
-        };
-        let locked_out = self.runner.go_rejected() != rejected;
-        let changed = self.editor.revision() != revision
-            || self.settings.show_mode != show_mode
-            || self.clipboard.is_empty() != clipboard;
-        let added = before.map(|before| self.added_since(&before)).unwrap_or_default();
-        (changed, done.map(|()| Ok(Done { plan, locked_out, added, revision: 0 })))
+        ask(&scene)
     }
 
     /// Every cue of the list, those in groups too.

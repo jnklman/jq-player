@@ -13,6 +13,8 @@ use gpui_kit::{
     AnyElement, Context, DispatchPhase, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseDownEvent,
     Subscription, Window, canvas,
 };
+use jq_backend::backend::Request;
+use jq_backend::redundancy::Call;
 use jq_core::keys::ControlAction;
 use jq_core::{Action, EscapeMode};
 use jq_show::CueId;
@@ -260,6 +262,10 @@ impl WindowBase {
         store.update(cx, |store, cx| match key {
             Key::Act(action) | Key::Step(action) => store.act(action),
             Key::Selected(action) => store.act_on_selected(action, cx),
+            Key::TakeOver => {
+                let call = Call::TakeOver { by_control: true };
+                store.send(|reply| Request::Redundancy(call, reply), cx);
+            }
             Key::Move(to, extend) => store.move_selection(to, extend, cx),
             Key::OnBoard(columns, rows) => board::step(store, columns, rows, cx),
             Key::Delete => commands::remove(store, false, cx),

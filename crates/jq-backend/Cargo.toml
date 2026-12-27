@@ -15,9 +15,12 @@ jq-core = { path = "../jq-core" }
 jq-engine = { path = "../jq-engine" }
 jq-i18n = { path = "../jq-i18n" }
 jq-library = { path = "../jq-library" }
+jq-link = { path = "../jq-link" }
 jq-media = { path = "../jq-media" }
 jq-midi = { path = "../jq-midi" }
 jq-show = { path = "../jq-show" }
+# What this computer is called, for the other one of a pair.
+gethostname = "1.1"
 keepawake = "0.6.1"
 # The spectrum in the displays of equalizers.
 realfft = "3.5"
@@ -35,6 +38,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
 [dev-dependencies]
+jq-link = { path = "../jq-link", features = ["sim"] }
 jq-testdir = { path = "../jq-testdir" }
 fastrand = "2.5.0"
 # A WebSocket client for the remote server's tests.

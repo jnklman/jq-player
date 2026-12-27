@@ -366,6 +366,10 @@ impl Session {
     /// Refused in show mode, and while anything still uses the old one.
     pub fn set_media_dir(&mut self, dir: PathBuf) -> Result<(), Error> {
         self.check_media_at_rest(AppError::MediaDirBusyCue, AppError::MediaDirBusyFiles)?;
+        if self.is_copy {
+            self.set_media_at(dir);
+            return Ok(());
+        }
         let show_dir = real_path(self.file.dir())
             .map_err(|e| Error::from(AppError::ShowDirUnreachable { error: e.to_string() }))?;
         let media_root = stored_media_root(&show_dir, &dir)?;

@@ -205,8 +205,16 @@ impl RunState {
 
     /// The state `at` the time it came.
     pub fn new(state: RuntimeState, at: Instant) -> Self {
-        let RuntimeState { run, playhead_armed, imports, searching, preview_busy: _, preload, inputs } =
-            state;
+        let RuntimeState {
+            run,
+            playhead_armed,
+            imports,
+            searching,
+            preview_busy: _,
+            preload,
+            inputs,
+            redundancy: _,
+        } = state;
         Self {
             playhead: run.playhead,
             active: run.active,

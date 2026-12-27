@@ -183,7 +183,14 @@ fn the_start_screen_lists_the_shows_opened_last(cx: &mut TestAppContext) {
 fn closing_the_show_goes_to_the_start_screen(cx: &mut TestAppContext) {
     use jq_backend::backend::CloseCheck;
     let (window, store, rx) = open(cx);
-    let check = CloseCheck { show_mode: false, show_mode_locked: false, dirty: true, running: 0, imports: 0 };
+    let check = CloseCheck {
+        show_mode: false,
+        show_mode_locked: false,
+        dirty: true,
+        running: 0,
+        imports: 0,
+        other_lacks_changes: false,
+    };
     let closed = answering(rx, Some(check));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -732,7 +739,14 @@ fn quitting_with_changes_asks_first(cx: &mut TestAppContext) {
     use jq_core::error::{AppError, Error};
 
     let (window, store, rx) = open(cx);
-    let dirty = CloseCheck { show_mode: false, show_mode_locked: false, dirty: true, running: 0, imports: 0 };
+    let dirty = CloseCheck {
+        show_mode: false,
+        show_mode_locked: false,
+        dirty: true,
+        running: 0,
+        imports: 0,
+        other_lacks_changes: false,
+    };
     let quit_and_answer = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, cx| shows::quit(&store, window, cx)).unwrap();
         let checks: Vec<_> = rx
@@ -1131,6 +1145,7 @@ fn the_taskbar_button_blinks_while_the_operator_is_needed(cx: &mut TestAppContex
         dirty: true,
         running: 0,
         imports: 0,
+        other_lacks_changes: false,
     };
     let proceed: shows::Proceed = std::rc::Rc::new(|_, _| gpui_kit::Task::ready(Ok(())));
     let leaving = shows::Leaving { kind: shows::LeaveKind::Quit, check, proceed };

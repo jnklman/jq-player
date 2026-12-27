@@ -41,6 +41,14 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
+/// Copies of the shows of another computer that this one is the backup of.
+pub fn data_dir() -> Option<PathBuf> {
+    match portable_dir() {
+        Some(dir) => Some(dir.join("data")),
+        None => dirs::data_local_dir().map(|dir| dir.join(APP_FOLDER)),
+    }
+}
+
 /// Waveform peaks, rendered previews of remote devices.
 pub fn cache_dir() -> Option<PathBuf> {
     match portable_dir() {

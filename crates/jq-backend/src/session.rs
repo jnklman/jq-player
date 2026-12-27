@@ -10,7 +10,9 @@ use std::time::{Duration, Instant, SystemTime};
 use jq_audio::{AudioError, AudioOutput};
 use jq_core::error::{AppError, Error};
 use jq_core::midi::MidiDecoder;
-use jq_core::{CueName, FileLoader, LocalSettings, MediaWatcher, Notice, PeakCache, Prewarmer, Runner};
+use jq_core::{
+    CueName, FileLoader, LocalSettings, MediaWatcher, Notice, PeakCache, Prewarmer, Runner, SharedSettings,
+};
 use jq_i18n::Detail;
 use jq_show::paths::{self, FileState, MediaIssue};
 use jq_show::{Cue, CueId, Editor, Show, ShowFile};
@@ -38,6 +40,7 @@ mod inputs;
 mod loudness;
 mod media;
 mod problems;
+pub(crate) mod redundancy;
 mod saving;
 mod settings;
 mod view;
@@ -74,6 +77,14 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 const PREWARM_QUIET: Duration = Duration::from_secs(3);
 
 pub(crate) struct Session {
+    /// See [`Session::serial`].
+    serial: u64,
+    /// See [`Session::is_copy`].
+    is_copy: bool,
+    /// How many saves have come to their end.
+    saves: u64,
+    /// This computer's own settings, while those another one shares with it lie over them.
+    own_settings: Option<Box<SharedSettings>>,
     /// What the live inputs come from. Before the outputs, as captures leave an ASIO driver before its last output.
     captures: Captures,
     file: ShowFile,
@@ -244,6 +255,10 @@ impl Session {
             editor.mark_converted();
         }
         let mut session = Self {
+            serial: redundancy::next_serial(),
+            is_copy: false,
+            saves: 0,
+            own_settings: None,
             captures: Captures::new(inputs, settings.input_names.clone()),
             libraries,
             editor,
@@ -384,13 +399,8 @@ impl Session {
             dirty: self.editor.is_dirty(),
             running: state.active.len() + state.waiting.len() + state.gaps.len(),
             imports: self.copies.len(),
+            other_lacks_changes: false,
         }
-    }
-
-    /// The media folder, resolved.
-    #[cfg(test)]
-    pub fn media_dir(&self) -> PathBuf {
-        self.file.media_dir()
     }
 
     /// The show file.

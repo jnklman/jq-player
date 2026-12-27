@@ -465,6 +465,17 @@
   inside the runner call `act` and `apply`. `tests/mirror/anything.rs` does anything in any order to a pair: what is new for the
   operator to do belongs in its `act` (run the ignored long one after larger changes). It is sent as MessagePack with names,
   never JSON, as levels can be −∞. `hold_messages` has MIDI and OSC cues take their course without sending.
+  `Redundancy` (`crates/jq-backend/src/redundancy.rs`) belongs to the show thread's loop and has the link: `poll` before the runner's
+  tick, `tell` after it. Who leads is `course.rs` (the higher number of takeovers wins), which version of a show is newer
+  `versions.rs`; both know neither link nor show. A show goes over only packed by a thread of its own (`packer.rs`) and in one
+  queue with the commands (`lead.rs`), as a GO after an edit needs the edit; never serialize or hash one on the show thread.
+  A computer that does not lead does nothing by itself: each `Request` is decided in `gate.rs`, without a catch-all, so a
+  new one has to be sorted in there. The backup's show is a copy in the program's own folder (`Session::is_copy`,
+  `ShowFile::media_at` says where its media files are), which is no show of this computer: not in the recent ones, not opened at the
+  next start. What both share of the settings is `SharedSettings`; it lies over the backup's own and is never written to its
+  file. No version of a show is lost: one that gives way is kept beside it (`ShowFile::keep_version`). The key is only in
+  `redundancy.json`, never in a state, log or error. `redundancy/tests.rs` runs two show threads over the simulated network,
+  with the output device `@silent`, which never exists: new behaviour of the two belongs there.
 
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`). What the program has sent itself is not

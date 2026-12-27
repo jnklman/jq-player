@@ -262,6 +262,11 @@ pub fn start(cli: Option<PathBuf>) -> Started {
             let mailbox = mailbox.clone();
             Arc::new(move |shown| mailbox.put_displays(shown))
         },
+        redundancy: jq_backend::redundancy::Services {
+            file: config.as_deref().unwrap_or(std::path::Path::new(".")).join("redundancy.json"),
+            copies: crate::paths::data_dir().unwrap_or_else(|| ".".into()).join("redundancy"),
+            opener: Arc::new(jq_backend::redundancy::Tcp),
+        },
     };
     let tx = backend::spawn(Sink(mailbox.clone()), services, writes, remote);
     let plan = startup::plan(&settings_file, &writer, &tx, cli).unwrap_or_else(|e| {

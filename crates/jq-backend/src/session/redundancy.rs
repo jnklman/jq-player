@@ -1,0 +1,248 @@
+//! A show that is open on two computers: what the backup's session takes from the primary's, and what is asked of either.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use jq_core::command::{self, Command, Plan};
+use jq_core::midi;
+use jq_core::osc::{self, Incoming};
+use jq_core::{Missed, Notice, SharedSettings, Told};
+use jq_show::paths::{self, MediaIssue};
+use jq_show::{CueId, Show, ShowFile};
+
+use super::Session;
+use crate::writer::Key;
+
+/// The number of a newly opened session.
+pub(super) fn next_serial() -> u64 {
+    static OPENED: AtomicU64 = AtomicU64::new(0);
+    OPENED.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// How far the media files of the show are there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MediaState {
+    pub missing: usize,
+    /// Some are still being looked at.
+    pub unread: bool,
+}
+
+/// What a MIDI or OSC message asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Nothing,
+    /// Something that only the computer that leads does.
+    Control,
+    TakeOver,
+}
+
+impl Session {
+    /// Another number for each show opened, also for the same one opened again.
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.editor.revision()
+    }
+
+    /// Changes whenever [`Self::is_unsaved`] may.
+    pub fn saved_mark(&self) -> (u64, u64) {
+        (self.editor.revision(), self.saves)
+    }
+
+    pub fn is_unsaved(&self) -> bool {
+        self.editor.is_dirty()
+    }
+
+    /// The user has yet to say whether changes lost in a crash are to be restored.
+    pub fn is_undecided(&self) -> bool {
+        self.recovery.is_some()
+    }
+
+    /// The show was sent by another computer and is kept in a file of the program's own.
+    pub fn is_copy(&self) -> bool {
+        self.is_copy
+    }
+
+    /// The show's file, with the show as edited.
+    pub fn edited_file(&self) -> ShowFile {
+        let mut file = self.file.clone();
+        file.show = self.editor.show().clone();
+        file
+    }
+
+    pub fn media_dir(&self) -> PathBuf {
+        self.file.media_dir()
+    }
+
+    pub fn media_state(&self) -> MediaState {
+        let missing = self.issues.iter().filter_map(|issue| match issue {
+            MediaIssue::Missing { stored, .. } => Some(stored),
+            MediaIssue::CaseMismatch { .. } => None,
+        });
+        let missing: std::collections::HashSet<&String> = missing.collect();
+        MediaState { missing: missing.len(), unread: self.media.values().any(|file| file.probing) }
+    }
+
+    pub fn has_audio(&self) -> bool {
+        self.audio_error.is_none() && self.output.lost().is_none()
+    }
+
+    /// Makes this the session of a show sent by another computer: its media files are in `media`, it is not among the
+    /// shows of this computer, and nobody is asked about changes lost in a crash, which are simply restored.
+    pub fn become_copy(&mut self, media: PathBuf, notices: &mut Vec<Notice>) {
+        self.is_copy = true;
+        self.set_media_at(media);
+        self.recover(true, notices);
+    }
+
+    /// The same for a show of this computer's own that goes on as the other one's: what plays plays on. Its file stays as
+    /// it is, with the changes not saved in an autosave beside it.
+    pub fn go_on_as_copy(&mut self, path: PathBuf, media: PathBuf) {
+        self.keep_autosave();
+        self.recovery = None;
+        self.is_copy = true;
+        let before = self.media_dir();
+        self.file = ShowFile::new(path, self.editor.show().clone());
+        self.file.media_at = Some(before);
+        self.set_media_at(media);
+    }
+
+    /// Writes an autosave of what is not saved, to be offered when the show is opened again.
+    pub fn keep_autosave(&self) {
+        if self.is_copy || self.recovery.is_some() || !self.editor.is_dirty() {
+            return;
+        }
+        let file = self.edited_file();
+        self.writer.submit(Some(Key::new(file.autosave_path(), "autosave")), move || {
+            file.write_autosave(&file.show)
+                .map_err(|e| Notice::AutosaveFailed { error: e.to_string().into() })
+        });
+    }
+
+    /// The media files of a copy are in `media`, whatever the show says.
+    pub fn set_media_at(&mut self, media: PathBuf) {
+        if self.file.media_at.as_ref() == Some(&media) {
+            return;
+        }
+        self.file.media_at = Some(media);
+        self.media_dir_changed();
+        let files = self.editor.show().roots().flat_map(jq_show::Cue::media_files);
+        self.states = paths::check_files(&self.file.media_dir(), files.map(String::as_str));
+        self.refresh_media(false);
+    }
+
+    /// Goes on with `show` as it was edited on the other computer, and writes it (`json`) to this one's copy.
+    pub fn receive(&mut self, show: Show, json: String) {
+        self.editor.receive(show);
+        self.autosaved = self.editor.revision();
+        self.last_run = None;
+        self.clipboard.clear();
+        self.auto_normalize.clear();
+        (self.search, self.found) = (None, None);
+        self.show_changed();
+        let file = self.edited_file();
+        self.writer.submit(Some(Key::new(file.path.clone(), "copy")), move || {
+            let folder = std::fs::create_dir_all(file.dir());
+            let written = folder.map_err(|e| e.to_string());
+            written
+                .and_then(|()| file.save_json(json.as_bytes()).map_err(|e| e.to_string()))
+                .and_then(|()| file.remove_autosave().map_err(|e| e.to_string()))
+                .map_err(|error| Notice::AutosaveFailed { error: error.into() })
+        });
+    }
+
+    /// Takes the other computer's version of the show in place of this one, as an edit that is not saved yet.
+    pub fn take_version(&mut self, show: Show, notices: &mut Vec<Notice>) {
+        self.editor.change(|own| *own = show);
+        self.show_changed();
+        self.update_lock(notices);
+        self.enforce_show_mode_lock(notices);
+    }
+
+    /// Lets `shared` settings of the other computer lie over this one's own, which stay as they are in the settings file;
+    /// `None`: this one's own again.
+    pub fn share_settings(&mut self, shared: Option<&SharedSettings>, notices: &mut Vec<Notice>) {
+        let own = self.own_settings.take();
+        if shared.is_none() && own.is_none() {
+            return;
+        }
+        let own = own.unwrap_or_else(|| Box::new(SharedSettings::of(&self.settings)));
+        let mut settings = self.settings.clone();
+        shared.unwrap_or(&own).lay_over(&mut settings);
+        self.own_settings = shared.map(|_| own);
+        if settings != self.settings {
+            self.settings = settings;
+            self.runner.set_settings(self.settings.clone());
+            self.listen_osc(notices);
+        }
+    }
+
+    pub fn has_shared_settings(&self) -> bool {
+        self.own_settings.is_some()
+    }
+
+    /// Notes what this computer is; the settings file is written by whoever has changed it.
+    pub fn note_redundancy(&mut self, redundancy: &jq_core::RedundancySettings) {
+        if self.settings.redundancy != *redundancy {
+            self.settings.redundancy = redundancy.clone();
+        }
+    }
+
+    /// Lets go of all that is held by controls, as they do nothing any more, or are other ones now.
+    pub fn release_controls(&mut self, now: Instant) {
+        self.held.clear();
+        self.learning = None;
+        self.runner.release_held(now);
+    }
+
+    /// What a MIDI message is for, on a computer that does nothing of it.
+    pub fn midi_press(&mut self, message: &[u8]) -> Pressed {
+        if let Some(device) = self.settings.msc_device
+            && midi::msc(message, device).is_some()
+        {
+            return Pressed::Control;
+        }
+        let Some(event) = self.midi_decoder.event(message) else { return Pressed::Nothing };
+        if midi::takes_over(&self.settings.midi, event) {
+            return Pressed::TakeOver;
+        }
+        let does = midi::on_selected_cue(&self.settings.midi, event).is_some()
+            || !midi::actions(self.editor.show(), &self.settings.midi, event).is_empty();
+        if does { Pressed::Control } else { Pressed::Nothing }
+    }
+
+    /// The same of an OSC message.
+    pub fn osc_press(&self, message: &osc::Message) -> Pressed {
+        let running = || self.runner.running_roots();
+        let named = osc::Named { playhead: self.runner.playhead_cue(), active: &running, selected: None };
+        match osc::incoming(self.runner.show(), &named, &message.0, &message.1)[..] {
+            [] => Pressed::Nothing,
+            [Incoming::TakeOver] => Pressed::TakeOver,
+            _ => Pressed::Control,
+        }
+    }
+
+    /// Does what was done on the other computer. An error: not all of it could be done here.
+    pub fn obey(&mut self, told: &Told, now: Instant) -> Result<(), Missed> {
+        if told.needs_lengths() {
+            self.runner.set_file_lengths(self.file_lengths());
+        }
+        self.runner.obey(told, now)
+    }
+
+    /// What a line of the command panel would do now.
+    pub fn command_plan(&self, command: &Command, selected: &[CueId]) -> Result<Plan, command::Problem> {
+        self.with_scene(selected, |scene| command.check(scene))
+    }
+}
+
+/// Where the copy of the show `id` is kept in the folder `copies`; `name`: of its file.
+pub fn copy_path(copies: &Path, id: &str, name: &str) -> PathBuf {
+    // (It came over the network.)
+    let name = Path::new(name).file_name().map_or_else(|| "Show.jqshow".into(), ToOwned::to_owned);
+    let id: String = id.chars().filter(|char| char.is_ascii_alphanumeric() || *char == '-').collect();
+    copies.join(id).join(name)
+}

@@ -28,6 +28,7 @@ use crate::language::{self, LanguageInfo};
 use crate::library;
 use crate::new_show;
 use crate::recent::RecentShows;
+use crate::redundancy::{self, Redundancy, RedundancyState, Stage, gate};
 use crate::remote::{Hub, Remote};
 use crate::save_as::Prepared;
 use crate::session::{
@@ -112,6 +113,8 @@ pub struct Services {
     pub inputs: Arc<dyn InputOpener>,
     /// Takes what the displays of effects show ([`Request::WatchEffects`]).
     pub displays: DisplayFeed,
+    /// The connection to a second computer with the same show.
+    pub redundancy: redundancy::Services,
 }
 
 /// The machine's settings file in the app's config folder (`.` without one).
@@ -126,6 +129,8 @@ struct Out<S> {
     /// The state last sent; an unchanged one (a quiet show) is not sent again, so the UI does not render 20 times a
     /// second for nothing. A reloaded UI gets the state with `Request::View`.
     sent_state: RefCell<Option<RuntimeState>>,
+    /// How this computer and a second one stand, as of the last tick.
+    redundancy: RefCell<Arc<RedundancyState>>,
 }
 
 /// Where a request's answer goes: for one that changes the show the revision of the view that shows the change
@@ -239,6 +244,12 @@ pub enum Request {
     /// The media folder and the stored paths the show may still need
     /// (see `Session::used_media`), for tidying up the media folder.
     UsedMedia(Reply<UsedMedia>),
+    /// Something about the second computer with the same show, also without a show.
+    Redundancy(redundancy::Call, Reply<()>),
+    /// The connection to it has news: wakes the show thread to take them.
+    LinkNews,
+    /// Before the program ends: answered once the second computer knows of it, or cannot be told.
+    FinishLink(Reply<()>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -251,6 +262,8 @@ pub struct CloseCheck {
     pub running: usize,
     /// Files still being copied into the media folder; closing stops them.
     pub imports: usize,
+    /// This backup has taken over, and the primary has not got all changes of the show.
+    pub other_lacks_changes: bool,
 }
 
 /// The runner's state and what else changes by itself; sent whenever it changed, up to 20 times a second.
@@ -269,6 +282,8 @@ pub struct RuntimeState {
     pub preload: jq_core::PreloadState,
     /// How the live inputs in use are doing, and those tried ([`Request::HearInputs`]). Only for the program.
     pub inputs: Arc<InputStates>,
+    /// How this computer and a second one stand. All there is while no show is open.
+    pub redundancy: Arc<RedundancyState>,
 }
 
 /// The show view with its number, so a window can tell which of two views is
@@ -295,7 +310,13 @@ pub fn spawn(
         .name("jq-show".into())
         .spawn(move || {
             let remote = remote(Backend::new(midi_tx.clone()));
-            run(Out { sink, services, sent_state: RefCell::default() }, rx, midi_tx, writes, remote)
+            run(
+                Out { sink, services, sent_state: RefCell::default(), redundancy: RefCell::default() },
+                rx,
+                midi_tx,
+                writes,
+                remote,
+            )
         })
         .expect("spawn show thread");
     tx
@@ -317,6 +338,13 @@ fn run<S: EventSink>(
     for n in startup_notices {
         out.sink.notice(n);
     }
+    let mut redundancy = Redundancy::new(
+        out.services.redundancy.clone(),
+        out.services.writer.clone(),
+        out.services.settings_file.clone(),
+        general.redundancy.clone(),
+        midi_tx.clone(),
+    );
     let mut last_state = Instant::now();
     // A tick looked at the show but its state was not due yet. The next
     // state must not wait for an idle poll: the last change before the show
@@ -335,6 +363,8 @@ fn run<S: EventSink>(
             Some(s) if !s.runner.is_quiet() => POLL,
             // A meter still up waits for its end.
             Some(s) if s.runner.is_lively() || s.runner.is_metering() || s.is_opening_inputs() => LIVELY_POLL,
+            // The other computer sees how regularly this one looks.
+            _ if redundancy.is_active() => LIVELY_POLL,
             _ => IDLE_POLL,
         };
         let wait = match state_pending {
@@ -354,7 +384,9 @@ fn run<S: EventSink>(
         // A bug in one request must not take the running show down.
         let mut failed = false;
         let mut handle = |session: &mut Option<Session>, r| {
-            let handled = catch_unwind(AssertUnwindSafe(|| handle(&out, session, r, &midi_tx, &mut notices)));
+            let handled = catch_unwind(AssertUnwindSafe(|| {
+                handle(&out, session, r, &midi_tx, &mut redundancy, &mut notices)
+            }));
             failed |= handled.is_err();
         };
         let now = Instant::now();
@@ -387,6 +419,10 @@ fn run<S: EventSink>(
             if let Some(s) = session.as_ref() {
                 remote.apply(&s.settings().remote, &mut notices);
             }
+            let mut host = ShowHost { out: &out, midi_tx: &midi_tx };
+            view_changed |=
+                redundancy.poll(&mut Stage { session: &mut session, host: &mut host, notices: &mut notices });
+            let leads = redundancy.phase().leads();
             state_pending = false;
             if let Some(s) = session.as_mut() {
                 let now = Instant::now();
@@ -394,7 +430,10 @@ fn run<S: EventSink>(
                 s.runner.tick(now);
                 s.runner.take_taps().into_iter().for_each(|tap| displays.tap(tap));
                 view_changed |= s.input_tick(now, &mut notices);
-                view_changed |= s.follow_presets(&mut notices);
+                // (The primary's show already does.)
+                view_changed |= leads && s.follow_presets(&mut notices);
+                redundancy.tell(Some(s));
+                out.redundancy.replace(redundancy.state(Some(s)).clone());
                 let since = now.saturating_duration_since(last_meters);
                 if s.runner.has_meters() && since >= s.runner.report_interval() {
                     last_meters = now;
@@ -413,10 +452,18 @@ fn run<S: EventSink>(
                 state_pending = !operated && now.duration_since(last_state) < STATE_INTERVAL;
                 if !state_pending {
                     last_state = now;
-                    let state = runtime_state(s, now);
+                    let state = runtime_state(&out, s, now);
                     if out.sent_state.borrow().as_ref() != Some(&state) {
                         emit_state(&out, s, state);
                     }
+                }
+            } else {
+                redundancy.tell(None);
+                let state = redundancy.state(None).clone();
+                if *out.redundancy.borrow() != state {
+                    out.redundancy.replace(state.clone());
+                    out.sink.state(&RuntimeState { redundancy: state, ..RuntimeState::default() });
+                    out.sent_state.replace(None);
                 }
             }
             if view_changed {
@@ -454,6 +501,7 @@ fn from_operator(request: &Request) -> bool {
             | Request::OscOnSelected(..)
             | Request::Command(..)
             | Request::SetShowMode(..)
+            | Request::Redundancy(..)
     )
 }
 
@@ -515,12 +563,17 @@ fn handle<S: EventSink>(
     session: &mut Option<Session>,
     request: Request,
     midi_tx: &Sender<Request>,
+    redundancy: &mut Redundancy,
     notices: &mut Vec<Notice>,
 ) {
+    let mut host = ShowHost { out, midi_tx };
+    let mut stage = Stage { session, host: &mut host, notices };
+    let Some(request) = gate::admit(request, redundancy, &mut stage) else { return };
     match request {
         Request::Open(path, reply) => {
             // A show opens ready to run; a new one ready to fill.
-            let result = ShowFile::load(&path).map_err(Error::from).map(|file| {
+            let result = ShowFile::load(&path).map_err(Error::from).map(|mut file| {
+                file.media_at = redundancy.media_of(&file);
                 replace(out, session, file, true, midi_tx, notices);
             });
             let _ = reply.send(result.map(|()| publish(out, session)));
@@ -560,7 +613,7 @@ fn handle<S: EventSink>(
         Request::View(reply) => {
             // The UI asks on start (also after a reload), the state comes with it.
             if let Some(s) = session {
-                let state = runtime_state(s, Instant::now());
+                let state = runtime_state(out, s, Instant::now());
                 out.sink.state(&state);
                 out.services.hub.state_anew(&state, s.show());
                 out.sent_state.replace(Some(state));
@@ -705,7 +758,10 @@ fn handle<S: EventSink>(
             answer(out, session, reply, |s| s.set_show_mode(enabled, notices));
         }
         Request::CloseCheck(reply) => {
-            let _ = reply.send(session.as_ref().map(|s| s.close_check(Instant::now())));
+            let _ = reply.send(session.as_ref().map(|s| {
+                let other_lacks_changes = redundancy.other_lacks_changes(s);
+                CloseCheck { other_lacks_changes, ..s.close_check(Instant::now()) }
+            }));
         }
         Request::UsedMedia(reply) => {
             let _ = reply.send(session.as_ref().ok_or_else(no_show).and_then(Session::used_media));
@@ -735,7 +791,11 @@ fn handle<S: EventSink>(
             });
         }
         Request::SetMediaDir(dir, reply) => {
-            answer(out, session, reply, |s| s.set_media_dir(dir));
+            answer(out, session, reply, |s| {
+                s.set_media_dir(dir)?;
+                redundancy.note_folder(s);
+                Ok(())
+            });
         }
         Request::SetLayout(layout, reply) => {
             answer(out, session, reply, |s| {
@@ -789,6 +849,8 @@ fn handle<S: EventSink>(
         }
         // (Taken before, in `run`: it concerns no show.)
         Request::WatchEffects(_) => {}
+        // (Done by the gate.)
+        Request::Redundancy(..) | Request::LinkNews | Request::FinishLink(_) => {}
     }
 }
 
@@ -853,8 +915,19 @@ fn replace<S: EventSink>(
         end_meters(out, &mut old);
         old.discard_autosave(None);
     }
+    let opened = session.insert(open(out, file, show_mode, midi_tx, notices));
+    opened.remember_path();
+}
+
+fn open<S: EventSink>(
+    out: &Out<S>,
+    file: ShowFile,
+    show_mode: bool,
+    midi_tx: &Sender<Request>,
+    notices: &mut Vec<Notice>,
+) -> Session {
     let services = &out.services;
-    let mut opened = Session::open(
+    Session::open(
         file,
         show_mode,
         services.settings_file.clone(),
@@ -864,9 +937,29 @@ fn replace<S: EventSink>(
         services.libraries.clone(),
         services.inputs.clone(),
         notices,
-    );
-    opened.remember_path();
-    *session = Some(opened);
+    )
+}
+
+/// Opens and closes shows as the other computer does.
+struct ShowHost<'a, S> {
+    out: &'a Out<S>,
+    midi_tx: &'a Sender<Request>,
+}
+
+impl<S: EventSink> redundancy::Host for ShowHost<'_, S> {
+    fn open(&mut self, session: &mut Option<Session>, file: ShowFile, notices: &mut Vec<Notice>) {
+        self.close(session, notices);
+        *session = Some(open(self.out, file, true, self.midi_tx, notices));
+    }
+
+    /// Nobody was asked before: what is not saved is offered when the show is opened again.
+    fn close(&mut self, session: &mut Option<Session>, notices: &mut Vec<Notice>) {
+        finish_saves(self.out, session, notices);
+        if let Some(mut old) = session.take() {
+            end_meters(self.out, &mut old);
+            old.keep_autosave();
+        }
+    }
 }
 
 /// No meter of a show that goes stays up.
@@ -878,7 +971,7 @@ fn end_meters<S: EventSink>(out: &Out<S>, session: &mut Session) {
 }
 
 /// The runtime state (playhead, running cues) as it is `now`.
-fn runtime_state(s: &Session, now: Instant) -> RuntimeState {
+fn runtime_state<S>(out: &Out<S>, s: &Session, now: Instant) -> RuntimeState {
     let run = s.runner.state(now);
     let playhead_armed = run.playhead.is_none_or(|id| s.runner.is_armed(id));
     RuntimeState {
@@ -889,6 +982,7 @@ fn runtime_state(s: &Session, now: Instant) -> RuntimeState {
         preview_busy: s.preview_busy(),
         preload: s.runner.preload(),
         inputs: s.input_states().clone(),
+        redundancy: out.redundancy.borrow().clone(),
     }
 }
 
@@ -920,9 +1014,11 @@ fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> u64 {
 /// its number is an older one.
 fn publish_to<S: EventSink>(out: &Out<S>, session: &Option<Session>, devices: bool) -> u64 {
     if let Some(s) = session {
-        emit_state(out, s, runtime_state(s, Instant::now()));
+        emit_state(out, s, runtime_state(out, s, Instant::now()));
         // Opened, created, saved as another or renamed.
-        out.services.recent.note(s.path(), &s.show().name);
+        if !s.is_copy() {
+            out.services.recent.note(s.path(), &s.show().name);
+        }
     }
     let next = revision() + 1;
     let event = show_event(next, session);
@@ -1045,6 +1141,7 @@ mod tests {
             hub: Hub::default(),
             inputs: Arc::new(crate::session::FakeInputs::default()),
             displays: Arc::new(move |shown| drop(displays_tx.send(shown))),
+            redundancy: redundancy::tests::alone(dir),
         };
         let hub = services.hub.clone();
         let ((shows_tx, shows), (states_tx, states)) = (mpsc::channel(), mpsc::channel());

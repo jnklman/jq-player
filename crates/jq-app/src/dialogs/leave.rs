@@ -47,6 +47,9 @@ pub fn reasons(check: &CloseCheck) -> Vec<String> {
     if check.dirty {
         reasons.push(t!("leave.dirty"));
     }
+    if check.other_lacks_changes {
+        reasons.push(t!("leave.other_lacks_changes"));
+    }
     reasons
 }
 
@@ -178,18 +181,31 @@ mod tests {
 
     #[test]
     fn says_every_reason_in_order() {
-        let calm =
-            CloseCheck { show_mode: false, show_mode_locked: false, dirty: false, running: 0, imports: 0 };
+        let calm = CloseCheck {
+            show_mode: false,
+            show_mode_locked: false,
+            dirty: false,
+            running: 0,
+            imports: 0,
+            other_lacks_changes: false,
+        };
         assert!(reasons(&calm).is_empty());
-        let all =
-            CloseCheck { show_mode: true, show_mode_locked: false, dirty: true, running: 2, imports: 1 };
+        let all = CloseCheck {
+            show_mode: true,
+            show_mode_locked: false,
+            dirty: true,
+            running: 2,
+            imports: 1,
+            other_lacks_changes: true,
+        };
         assert_eq!(
             reasons(&all),
             [
                 t!("leave.show_mode"),
                 t!("leave.running", count = 2),
                 t!("leave.imports", count = 1),
-                t!("leave.dirty")
+                t!("leave.dirty"),
+                t!("leave.other_lacks_changes")
             ]
         );
     }
