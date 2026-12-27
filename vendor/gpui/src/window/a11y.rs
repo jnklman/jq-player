@@ -409,6 +409,27 @@ impl A11yNodeBuilder {
         self.node_info.insert(id, info);
     }
 
+    /// jq-player patch: names the elements when two have the same id, which the number in [`Self::can_push`] does not.
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_new(
+        &self,
+        id: NodeId,
+        path: &crate::GlobalElementId,
+        source: Option<&'static std::panic::Location<'static>>,
+    ) {
+        if self.seen_ids.contains(&id) {
+            let first = self.node_info.get(&id);
+            let place = |at: Option<&std::panic::Location>| at.map_or("?".to_owned(), |at| at.to_string());
+            panic!(
+                "Duplicate a11y node: two elements have the id {:?} (view {}), made at {} and {}",
+                &**path,
+                first.and_then(|info| info.view).unwrap_or("?"),
+                place(first.and_then(|info| info.source_location)),
+                place(source),
+            );
+        }
+    }
+
     #[must_use]
     fn can_push(&mut self, id: NodeId) -> bool {
         debug_assert!(!self.ids_stack.is_empty(), "node pushed before push_root");

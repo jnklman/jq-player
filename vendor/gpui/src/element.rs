@@ -454,6 +454,13 @@ impl<E: Element> Drawable<E> {
                             });
                             self.element.write_a11y_info(&mut node);
                             window.a11y.node_bounds.insert(node_id, bounds);
+                            // jq-player patch
+                            #[cfg(debug_assertions)]
+                            window.a11y.nodes.assert_new(
+                                node_id,
+                                global_id,
+                                self.element.source_location(),
+                            );
                             pushed_a11y_node = window.a11y.nodes.push(node_id, node);
                             #[cfg(debug_assertions)]
                             if pushed_a11y_node {

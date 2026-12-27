@@ -33,7 +33,7 @@ use jq_show::{
 };
 
 use super::edit::Shared;
-use super::rows::{FieldGroup, FieldRow, Rows};
+use super::rows::{FieldGroup, FieldRow, Rows, render_rows};
 use crate::assets::Icon;
 use crate::control::effect_name;
 use crate::effects::chain::{self, alike, boosts, summary, tail_secs};
@@ -626,10 +626,7 @@ impl ChainView {
                 (fields, plot)
             }
         };
-        let count = fields.len();
-        let fields =
-            fields.into_iter().enumerate().map(|(i, row)| row.render(i + 1 == count, None, &rows, cx));
-        let fields: Vec<_> = fields.collect();
+        let fields = render_rows(fields, None, &rows, cx);
         Some(
             div()
                 .flex()

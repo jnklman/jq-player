@@ -401,6 +401,7 @@ impl TestWindow {
 
 impl PlatformWindow for TestWindow {
     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
+        (callbacks.activation)(); // jq-player patch: always, so that every test finds duplicate ids
         self.0.lock().a11y_callbacks = Some(callbacks);
     }
 

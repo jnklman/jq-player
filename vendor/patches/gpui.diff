@@ -12,6 +12,24 @@ index 3bd893f..245d1e8 100644
  }
  
  impl std::fmt::Debug for Background {
+diff --git a/src/element.rs b/src/element.rs
+index e81be0c..787f6fc 100644
+--- a/src/element.rs
++++ b/src/element.rs
+@@ -454,6 +454,13 @@ impl<E: Element> Drawable<E> {
+                             });
+                             self.element.write_a11y_info(&mut node);
+                             window.a11y.node_bounds.insert(node_id, bounds);
++                            // jq-player patch
++                            #[cfg(debug_assertions)]
++                            window.a11y.nodes.assert_new(
++                                node_id,
++                                global_id,
++                                self.element.source_location(),
++                            );
+                             pushed_a11y_node = window.a11y.nodes.push(node_id, node);
+                             #[cfg(debug_assertions)]
+                             if pushed_a11y_node {
 diff --git a/src/elements/div.rs b/src/elements/div.rs
 index 7d67693..7f8c3bd 100644
 --- a/src/elements/div.rs
@@ -361,6 +379,18 @@ index 0000000..fb6b97a
 +}
 +
 +static LAYOUT_LABELS: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
+diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
+index 23603da..0d02587 100644
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -401,6 +401,7 @@ impl TestWindow {
+ 
+ impl PlatformWindow for TestWindow {
+     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
++        (callbacks.activation)(); // jq-player patch: always, so that every test finds duplicate ids
+         self.0.lock().a11y_callbacks = Some(callbacks);
+     }
+ 
 diff --git a/src/platform.rs b/src/platform.rs
 index 5607135..7af88f7 100644
 --- a/src/platform.rs
@@ -1064,6 +1094,38 @@ index 8173b28..e6e47ee 100644
                              window.request_animation_frame();
                          }
                      }
+diff --git a/src/window/a11y.rs b/src/window/a11y.rs
+index 882e661..8dac673 100644
+--- a/src/window/a11y.rs
++++ b/src/window/a11y.rs
+@@ -409,6 +409,27 @@ impl A11yNodeBuilder {
+         self.node_info.insert(id, info);
+     }
+ 
++    /// jq-player patch: names the elements when two have the same id, which the number in [`Self::can_push`] does not.
++    #[cfg(debug_assertions)]
++    pub(crate) fn assert_new(
++        &self,
++        id: NodeId,
++        path: &crate::GlobalElementId,
++        source: Option<&'static std::panic::Location<'static>>,
++    ) {
++        if self.seen_ids.contains(&id) {
++            let first = self.node_info.get(&id);
++            let place = |at: Option<&std::panic::Location>| at.map_or("?".to_owned(), |at| at.to_string());
++            panic!(
++                "Duplicate a11y node: two elements have the id {:?} (view {}), made at {} and {}",
++                &**path,
++                first.and_then(|info| info.view).unwrap_or("?"),
++                place(first.and_then(|info| info.source_location)),
++                place(source),
++            );
++        }
++    }
++
+     #[must_use]
+     fn can_push(&mut self, id: NodeId) -> bool {
+         debug_assert!(!self.ids_stack.is_empty(), "node pushed before push_root");
 diff --git a/src/window.rs b/src/window.rs
 index 1e993e6..2c96e9f 100644
 --- a/src/window.rs

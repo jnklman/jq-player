@@ -198,12 +198,9 @@ impl FieldRow {
     }
 
     /// The label (13 px, `fg_2`) in a 112 px column (`sub`: indented `space(3.5)`, the column that much narrower), the
-    /// control beside it; a `ROW_LINE` under every row but the last. `group` is its group's title, which tells a row
-    /// with neither label nor field from those of other groups: elements with equal ids are a duplicate accessibility
-    /// node, which ends a debug build.
-    pub fn render(self, last: bool, group: Option<&SharedString>, rows: &Rows, cx: &App) -> AnyElement {
-        let name = self.field.map(SharedString::from).or(self.label.clone());
-        let name = name.unwrap_or_else(|| format!("in-{}", group.cloned().unwrap_or_default()).into());
+    /// control beside it; a `ROW_LINE` under every row but the last. `name` tells it from the other rows, see
+    /// [`render_rows`].
+    fn render(self, name: &str, last: bool, rows: &Rows, cx: &App) -> AnyElement {
         let id = |part: &str| ElementId::Name(format!("field-{part}-{name}").into());
         let control = div()
             .id(id("control"))
@@ -270,6 +267,27 @@ impl ParentElement for FieldRow {
     }
 }
 
+/// Draws `fields` below each other. Each needs a name of its own, as elements with equal ids are a duplicate
+/// accessibility node, which ends a debug build: its field or its label, and for a row with neither the title of its
+/// `group` and which of such rows it is.
+pub fn render_rows(
+    fields: Vec<FieldRow>,
+    group: Option<&SharedString>,
+    rows: &Rows,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let count = fields.len();
+    let mut nameless = 0;
+    let draw = |(i, row): (usize, FieldRow)| {
+        let name = row.field.map(SharedString::from).or(row.label.clone()).unwrap_or_else(|| {
+            nameless += 1;
+            format!("in-{}-{nameless}", group.cloned().unwrap_or_default()).into()
+        });
+        row.render(&name, i + 1 == count, rows, cx)
+    };
+    fields.into_iter().enumerate().map(draw).collect()
+}
+
 /// A titled group of rows in a tab, in the look of the settings' groups: the title (semibold `text::XS` in `fg_2`, a
 /// `line` under it) with `aside` at its right (`muted_foreground`).
 #[derive(Default)]
@@ -334,13 +352,7 @@ impl FieldGroup {
                 .child(title)
                 .children(aside)
         });
-        let count = self.rows.len();
-        let drawn: Vec<AnyElement> = self
-            .rows
-            .into_iter()
-            .enumerate()
-            .map(|(i, row)| row.render(i + 1 == count, name.as_ref(), rows, cx))
-            .collect();
+        let drawn = render_rows(self.rows, name.as_ref(), rows, cx);
         div()
             .flex()
             .flex_col()

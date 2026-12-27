@@ -89,6 +89,12 @@ A pointer that left the window (`MouseExited`) hovers nothing until it comes bac
 `pointer_hit_test` in `src/window.rs`): upstream kept hit-testing at the last position seen inside the window, so the
 next frame hovered the element there again, and its tooltip stayed open while the pointer was on another window.
 
+Two elements with one id are a duplicate accessibility node, which ends a debug build, but only once an accessibility
+client is connected (on Windows a touch or the file picker connects one). A window of the test platform therefore has
+one from the start (`a11y_init` in `src/platform/test/window.rs`), so every test that draws such elements fails, and
+the panic names their id and where they were made (`A11yNodeBuilder::assert_new` in `src/window/a11y.rs`, called in
+`src/element.rs`) instead of a hash.
+
 ## gpui_platform_windows 0.3.0 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen
