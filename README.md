@@ -319,6 +319,7 @@ cues.
   | `/fade/{s}`, `/cue/{no}/fade/{s}` | FADE ALL, or fade out one cue, over that many seconds |
   | `/oops` | Take back the last GO: fade out what it started, playhead back to its cue (again: stop at once) |
   | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset, busses back to their saved levels and effects and not muted; `edits` also undoes the changes since the show was last saved (one undo step) |
+  | `/takeOver` | On the backup of two computers with the same show: take over from the primary |
   | `/go/{no}`, `/cue/{no}/go` (or `/go` with `{no}` as a string) | Playhead to the cue, then GO |
   | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`, `/playbackPosition/…`) | Move or set the playhead; for a cue inside a group to the group |
   | `/playhead/nextscene`, `/playhead/previousscene` | Playhead to the next scene, or to the start of this one |

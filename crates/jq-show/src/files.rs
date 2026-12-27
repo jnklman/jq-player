@@ -70,16 +70,22 @@ pub fn readable_part(value: &mut Value, fits: &dyn Fn(&Value) -> bool) -> bool {
 /// share it. The temporary file is removed if writing fails. Where `path` is a
 /// link, the file it leads to is replaced, not the link.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    replace(path, data, true)
+    replace(path, data, true, false)
+}
+
+/// [`write_atomic`] for what nobody but the user may read, where the system knows such a thing (elsewhere the folder it is
+/// in has to see to that).
+pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    replace(path, data, true, true)
 }
 
 /// [`write_atomic`] without waiting for the disk, for what can be made again: readers never see half of it, but a power
 /// failure may leave it damaged.
 pub fn write_cached(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    replace(path, data, false)
+    replace(path, data, false, false)
 }
 
-fn replace(path: &Path, data: &[u8], sync: bool) -> std::io::Result<()> {
+fn replace(path: &Path, data: &[u8], sync: bool, private: bool) -> std::io::Result<()> {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // One that leads nowhere is replaced.
     let real = path.is_symlink().then(|| real_or_given(path));
@@ -88,8 +94,16 @@ fn replace(path: &Path, data: &[u8], sync: bool) -> std::io::Result<()> {
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     tmp.push(format!(".{}.{n}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
+    #[cfg(not(unix))]
+    let _ = private;
     let result = (|| {
-        let mut f = fs::File::create(&tmp)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        if private {
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        }
+        let mut f = options.open(&tmp)?;
         f.write_all(data)?;
         if sync {
             f.sync_all()?;
@@ -97,7 +111,7 @@ fn replace(path: &Path, data: &[u8], sync: bool) -> std::io::Result<()> {
         drop(f);
         // As the file it takes the place of; where that cannot be, the content counts.
         #[cfg(unix)]
-        if let Ok(before) = fs::metadata(path) {
+        if !private && let Ok(before) = fs::metadata(path) {
             let _ = fs::set_permissions(&tmp, before.permissions());
         }
         fs::rename(&tmp, path)
@@ -149,6 +163,17 @@ mod tests {
             write_atomic(&path, b"two").unwrap();
             assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, mode);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_is_only_the_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = tempdir("private").join("a.json");
+        write_atomic(&path, b"one").unwrap();
+        write_private(&path, b"two").unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(&path).unwrap(), b"two");
     }
 
     #[cfg(unix)]

@@ -349,6 +349,8 @@ pub enum Incoming {
     Control(Control),
     /// Brings back the show as last saved (unsaved edits undone, as one undo step), then [`Action::ResetShow`].
     ResetEdits,
+    /// Of two computers with the same show, this one takes over.
+    TakeOver,
     /// Arms or disarms a cue; `None`: the other way round. Changes the show.
     Arm(CueId, Option<bool>),
     /// Flags a cue or takes its flag off. Changes the show, but as a note for use during it also in show mode.
@@ -875,6 +877,7 @@ pub(crate) fn on_show(
         ["oops"] => Action::Oops,
         ["reset"] => Action::ResetShow,
         ["reset", "edits"] => return Some(Incoming::ResetEdits),
+        ["takeover"] => return Some(Incoming::TakeOver),
         ["fade"] => Action::FadeAll,
         ["pause"] => Action::PauseAll,
         ["resume"] => Action::ResumeAll,
@@ -1603,6 +1606,7 @@ mod tests {
             "/panic",
             "/fade/2.5",
             "/reset/edits",
+            "/takeOver",
             "/togglePause",
             "/loadAt",
             "/startAt",

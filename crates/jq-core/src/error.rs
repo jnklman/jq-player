@@ -297,6 +297,23 @@ pub enum AppError {
     PreviewNotSound,
     PreviewPlaceholder,
 
+    // Two computers with the same show
+    /// This computer is the backup: the primary leads.
+    IsBackup,
+    /// This computer was the primary until the backup took over.
+    StoodDown,
+    /// It leads already, or has no show.
+    NothingToTakeOver,
+    /// The other computer is not connected.
+    NoPeer,
+    RedundancyAddress,
+    RedundancyPort,
+    /// The primary cannot listen on `port`.
+    RedundancyListen {
+        port: u16,
+        error: Detail,
+    },
+
     // Updates (the program's own updater, `jq-app/src/update`)
     UpdateCheckFailed {
         error: Detail,

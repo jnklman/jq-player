@@ -8,7 +8,7 @@ use jq_show::{SILENCE_DB, Show};
 
 use super::{
     InputPatch, InputPatches, InputSource, KEEP_ALIVE_RANGE, LocalSettings, OutputLevels, PRELOAD_RANGE,
-    RemoteSettings, Route, Routing,
+    RedundancySettings, RemoteSettings, Route, Routing,
 };
 use crate::error::{AppError, Error, Setting};
 use crate::keys::check_key;
@@ -125,6 +125,15 @@ impl LocalSettings {
         if self.remote.port == 0 {
             self.remote.port = RemoteSettings::default().port;
             refused.note(AppError::RemotePort);
+        }
+        let ports = RedundancySettings::default();
+        for (port, default) in
+            [(&mut self.redundancy.port, ports.port), (&mut self.redundancy.address_port, ports.address_port)]
+        {
+            if *port == 0 {
+                *port = default;
+                refused.note(AppError::RedundancyPort);
+            }
         }
         refused.keep(&mut self.preview_channel, |channel| *channel >= 1, AppError::ChannelsFromOne);
         refused.level(&mut self.preview_level_db);

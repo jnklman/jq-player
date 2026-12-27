@@ -27,7 +27,7 @@ pub const ACTION_GROUPS: [ActionGroup; 11] = [
         title: "actions.group.flow",
         scope: None,
         keywords: None,
-        actions: &[A::Go, A::StopAll, A::Panic, A::Oops, A::FadeAll, A::ResetShow],
+        actions: &[A::Go, A::StopAll, A::Panic, A::Oops, A::FadeAll, A::ResetShow, A::TakeOver],
     },
     ActionGroup {
         id: "pause",

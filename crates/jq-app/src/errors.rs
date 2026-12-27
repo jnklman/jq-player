@@ -180,6 +180,15 @@ fn app_error_text(error: &AppError) -> String {
         A::RemoteKeyAction { action } => t!("error.remote_key_action", action = action_name(*action)),
         A::PreviewNotSound => t!("error.preview_not_sound"),
         A::PreviewPlaceholder => t!("notice.preview_placeholder"),
+        A::IsBackup => t!("error.is_backup"),
+        A::StoodDown => t!("error.stood_down"),
+        A::NothingToTakeOver => t!("error.nothing_to_take_over"),
+        A::NoPeer => t!("error.no_peer"),
+        A::RedundancyAddress => t!("error.redundancy_address"),
+        A::RedundancyPort => t!("error.redundancy_port"),
+        A::RedundancyListen { port, error } => {
+            t!("notice.redundancy_listen_failed", port = port, error = detail_text(error))
+        }
         A::UpdateCheckFailed { error } => t!("error.update_check_failed", error = detail_text(error)),
         A::UpdateInstallFailed { error } => t!("error.update_install_failed", error = detail_text(error)),
         A::UpdateBusy => t!("error.update_busy"),

@@ -275,6 +275,8 @@ impl Session {
                 osc::Incoming::Control(control) => self.control(control, now),
                 // Asked of the UI before ([`Self::osc_message`]).
                 osc::Incoming::OnSelected => {}
+                // Where it can take over that is done before (`backend::gate`).
+                osc::Incoming::TakeOver => return Err(AppError::NothingToTakeOver.into()),
                 osc::Incoming::Arm(cue, to) => {
                     let disarmed = !to.unwrap_or(arm);
                     armed.extend(self.editor.show().cue(cue).and_then(|cue| cue.with_disarmed(disarmed)));

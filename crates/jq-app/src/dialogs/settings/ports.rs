@@ -22,7 +22,7 @@ use crate::widgets::{Choice, Status, address_only, hint, kbd, show_placeholder, 
 
 /// The addresses OSC takes (`jq_core::osc::incoming`; the README says what each does), shown as they are typed, with
 /// `|` between alternatives. Other programs' names for the same are left out.
-const OSC_COMMANDS: [&str; 55] = [
+const OSC_COMMANDS: [&str; 56] = [
     "/go",
     "/go/{No.}",
     "/stop",
@@ -33,6 +33,7 @@ const OSC_COMMANDS: [&str; 55] = [
     "/oops",
     "/reset",
     "/reset/edits",
+    "/takeOver",
     "/loadAt|startAt {s}",
     "/playhead/next|previous|{No.}",
     "/playhead/nextscene|previousscene|running",

@@ -394,6 +394,31 @@ pub enum Notice {
     RemoteJoinRequest {
         name: String,
     },
+
+    // Two computers with the same show
+    /// The other computer has taken over; this one plays on without its controls.
+    StoodDown {
+        name: String,
+    },
+    /// Of two versions of the show the other one was chosen; this one is in `file` beside it.
+    VersionKept {
+        file: String,
+    },
+    VersionNotKept {
+        error: Detail,
+    },
+    RedundancyNotSaved {
+        error: Detail,
+    },
+    /// The primary cannot listen on `port`.
+    RedundancyListenFailed {
+        port: u16,
+        error: Detail,
+    },
+    /// The show the other computer sent cannot be read.
+    ShowNotTaken {
+        error: Error,
+    },
 }
 
 impl Notice {
@@ -419,7 +444,11 @@ impl Notice {
             | StartupOpenFailed { .. }
             | WriterPanicked
             | InternalError
-            | RemoteStopped { .. } => Level::Error,
+            | RemoteStopped { .. }
+            | StoodDown { .. }
+            | VersionNotKept { .. }
+            | RedundancyListenFailed { .. }
+            | ShowNotTaken { .. } => Level::Error,
             DeviceBack { .. }
             | MidiBack { .. }
             | DeviceSwitched { .. }
@@ -430,7 +459,8 @@ impl Notice {
             | LinkSynced { .. }
             | ShowCopied { .. }
             | NameTaken { .. }
-            | RemoteJoinRequest { .. } => Level::Info,
+            | RemoteJoinRequest { .. }
+            | VersionKept { .. } => Level::Info,
             _ => Level::Warning,
         }
     }

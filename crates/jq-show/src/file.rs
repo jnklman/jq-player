@@ -74,6 +74,8 @@ pub struct ShowFile {
     /// The version the file has on disk if it is below [`BASE_VERSION`]: `show` was converted from it. [`ShowFile::save`]
     /// keeps a copy of such a file.
     pub converted: Option<u32>,
+    /// The media folder on this computer, if it is another than the show says (a copy of a show from elsewhere).
+    pub media_at: Option<PathBuf>,
     /// What the file held when it was read or saved last.
     seen: Seen,
 }
@@ -103,7 +105,7 @@ impl Seen {
 impl ShowFile {
     /// `show` to be written to `path`.
     pub fn new(path: PathBuf, show: Show) -> Self {
-        Self { path, show, converted: None, seen: Seen::default() }
+        Self { path, show, converted: None, media_at: None, seen: Seen::default() }
     }
 
     /// Reads the show in `path`; one in an older format is converted, and the file stays as it is.
@@ -112,7 +114,7 @@ impl ShowFile {
         let (show, converted) = parse_show(path, &text)?;
         let seen = Seen::default();
         seen.note(text.as_bytes());
-        Ok(Self { path: path.to_owned(), show, converted, seen })
+        Ok(Self { path: path.to_owned(), show, converted, media_at: None, seen })
     }
 
     /// Unsaved changes, written next to the show file while editing.
@@ -177,6 +179,39 @@ impl ShowFile {
         Ok(())
     }
 
+    /// Writes `json`, a show as [`Show::file_json`] gives it, over whatever the file holds.
+    pub fn save_json(&self, json: &[u8]) -> Result<(), ShowFileError> {
+        write_atomic(&self.path, json)
+            .map_err(|source| ShowFileError::Io { path: self.path.clone(), source })?;
+        self.seen.note(json);
+        Ok(())
+    }
+
+    /// Keeps `json`, another version of the show, in a file of its own beside this one (`Show.version-12.jqshow`), never
+    /// over an existing one. Returns where.
+    pub fn keep_version(&self, version: u64, json: &[u8]) -> Result<PathBuf, ShowFileError> {
+        let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
+        let mut same = 1;
+        loop {
+            let name = match same {
+                1 => format!("{stem}.version-{version}.{SHOW_FILE_EXTENSION}"),
+                _ => format!("{stem}.version-{version}-{same}.{SHOW_FILE_EXTENSION}"),
+            };
+            let path = self.path.with_file_name(name);
+            match fs::read(&path) {
+                Ok(kept) if kept == json => return Ok(path),
+                Ok(_) => same += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return match write_atomic(&path, json) {
+                        Ok(()) => Ok(path),
+                        Err(source) => Err(ShowFileError::Io { path, source }),
+                    };
+                }
+                Err(source) => return Err(ShowFileError::Io { path, source }),
+            }
+        }
+    }
+
     /// Keeps a copy of the file about to be written over if it is in an older
     /// format. What counts is the file as it is now, not as it was opened: of
     /// saves queued one after the other only the first replaces it.
@@ -207,7 +242,8 @@ impl ShowFile {
     }
 
     pub fn media_dir(&self) -> PathBuf {
-        crate::paths::resolve(self.dir(), &self.show.media_root)
+        let own = || crate::paths::resolve(self.dir(), &self.show.media_root);
+        self.media_at.clone().unwrap_or_else(own)
     }
 
     /// Saves the new `show` in `<dir>/<name>/` (`create_folder`) or directly
@@ -349,6 +385,18 @@ fn copy_original(path: &Path, version: u32, bytes: &[u8]) -> Result<(), (PathBuf
     }
 }
 
+impl Show {
+    /// The show as it is written to its file. Equal shows give the same bytes.
+    pub fn file_json(&self) -> Vec<u8> {
+        crate::model::show_file_json(self)
+    }
+
+    /// Reads what [`Show::file_json`] has given; `path`: whose it is, for the error.
+    pub fn from_file_json(path: &Path, json: &str) -> Result<Self, ShowFileError> {
+        parse_show(path, json).map(|(show, _)| show)
+    }
+}
+
 fn read_text(path: &Path) -> Result<String, ShowFileError> {
     fs::read_to_string(path).map_err(|source| ShowFileError::Io { path: path.to_owned(), source })
 }
@@ -416,6 +464,36 @@ mod tests {
     /// A new show `name` with a media folder of its own.
     fn create(dir: &Path, name: &str, create_folder: bool) -> Result<ShowFile, ShowFileError> {
         ShowFile::create(dir, Show { name: name.into(), ..Show::default() }, create_folder, true)
+    }
+
+    #[test]
+    fn another_version_is_kept_beside_the_show() {
+        let dir = tempdir("version-kept");
+        let file =
+            ShowFile::create(&dir, Show { name: "Hamlet".into(), ..Show::default() }, true, true).unwrap();
+        let name = |path: PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(name(file.keep_version(12, b"one").unwrap()), "Hamlet.version-12.jqshow");
+        assert_eq!(name(file.keep_version(12, b"one").unwrap()), "Hamlet.version-12.jqshow", "the same");
+        assert_eq!(name(file.keep_version(12, b"two").unwrap()), "Hamlet.version-12-2.jqshow");
+        assert_eq!(fs::read(file.path.with_file_name("Hamlet.version-12.jqshow")).unwrap(), b"one");
+    }
+
+    #[test]
+    fn a_show_from_elsewhere_is_saved_and_finds_its_media_here() {
+        let dir = tempdir("from-elsewhere");
+        let show = Show { name: "Hamlet".into(), ..Show::default() };
+        let mut file = ShowFile::new(dir.join("Hamlet.jqshow"), show.clone());
+        assert_eq!(file.media_dir(), dir.join("media"));
+        file.media_at = Some(dir.join("elsewhere"));
+        assert_eq!(file.media_dir(), dir.join("elsewhere"));
+        let json = show.file_json();
+        file.save_json(&json).unwrap();
+        let read = Show::from_file_json(&file.path, std::str::from_utf8(&json).unwrap()).unwrap();
+        assert_eq!((&read, read.file_json()), (&show, json));
+        // It counts as the one saved last.
+        file.show.name = "Macbeth".into();
+        file.save().unwrap();
+        assert_eq!(ShowFile::load(&file.path).unwrap().show.name, "Macbeth");
     }
 
     #[test]

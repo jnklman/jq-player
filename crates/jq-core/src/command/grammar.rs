@@ -416,6 +416,7 @@ pub(super) const FORMS: &[Form] = &[
     Form::osc("toggle_pause_all", &[Word("toggle-pause-all")], "pausetoggle"),
     Form::osc("panic", &[Word("panic")], "panic"),
     Form::osc("oops", &[Word("oops")], "oops"),
+    Form::osc("take_over", &[Word("take-over")], "takeover"),
     Form::osc("goto.next", &[GOTO, Word("next")], "playhead/next"),
     Form::osc("goto.previous", &[GOTO, Word("previous")], "playhead/previous"),
     Form::osc("goto.next_scene", &[GOTO, Word("next-scene")], "playhead/nextscene"),

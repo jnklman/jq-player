@@ -276,6 +276,7 @@ const LINES: &[(&str, &str)] = &[
     ("show.close", "show close"),
     ("show.renumber", "show renumber"),
     ("show.reset", "show reset"),
+    ("take_over", "take-over"),
     ("show.revert", "show revert"),
     ("show.set", "show set mode show"),
     ("show.set", "show set mode edit"),

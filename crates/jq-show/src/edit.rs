@@ -115,6 +115,11 @@ impl Editor {
         result
     }
 
+    /// Puts `show` in the place of the one here, as the show as saved and without a history: it was edited elsewhere.
+    pub fn receive(&mut self, show: Show) {
+        *self = Self { revision: self.revision + 1, ..Self::new(show) };
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo.pop() else { return false };
         self.redo.push(std::mem::replace(&mut self.show, prev));

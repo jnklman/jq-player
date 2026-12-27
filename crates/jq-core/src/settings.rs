@@ -19,6 +19,9 @@ use crate::midi::MidiBinding;
 use crate::osc::SenderRange;
 
 mod allowed;
+mod redundancy;
+
+pub use redundancy::{RedundancyRole, RedundancySettings, SharedSettings, TakeoverMode};
 
 /// A side of a stereo bus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,6 +346,8 @@ pub struct LocalSettings {
     pub keep_alive_level_db: f64,
     /// The remote-control server for other devices on the network.
     pub remote: RemoteSettings,
+    /// A second computer with the same show. Set by the backend, not by `set_settings`.
+    pub redundancy: RedundancySettings,
     /// How the last new show was created: what the next one starts from. Set
     /// by the backend, not by `set_settings`.
     pub new_show: NewShowOptions,
@@ -553,6 +558,7 @@ impl Default for LocalSettings {
             keep_alive_signal: false,
             keep_alive_level_db: -80.0,
             remote: RemoteSettings::default(),
+            redundancy: RedundancySettings::default(),
             new_show: NewShowOptions::default(),
             save_as: SaveAsOptions::default(),
         }

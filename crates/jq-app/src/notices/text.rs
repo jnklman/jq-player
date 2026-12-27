@@ -201,6 +201,14 @@ pub fn notice_text(notice: &Notice) -> String {
             t!("notice.remote_clients_not_saved", error = detail_text(error))
         }
         N::RemoteJoinRequest { name } => t!("notice.remote_join_request", name = name),
+        N::StoodDown { name } => t!("notice.stood_down", name = name),
+        N::VersionKept { file } => t!("notice.version_kept", file = file),
+        N::VersionNotKept { error } => t!("notice.version_not_kept", error = detail_text(error)),
+        N::RedundancyNotSaved { error } => t!("notice.redundancy_not_saved", error = detail_text(error)),
+        N::RedundancyListenFailed { port, error } => {
+            t!("notice.redundancy_listen_failed", port = port, error = detail_text(error))
+        }
+        N::ShowNotTaken { error } => t!("notice.show_not_taken", error = error_text(error)),
     }
 }
 
@@ -248,6 +256,10 @@ pub fn notice_key(notice: &Notice) -> String {
         N::RelinkedSome { .. } => "relinked_some",
         N::NormalizeWaiting { .. } => "normalize_waiting",
         N::WritesPending => "writes_pending",
+        N::RedundancyNotSaved { .. } => "redundancy_not_saved",
+        N::RedundancyListenFailed { .. } => "redundancy_listen_failed",
+        N::StoodDown { .. } => "stood_down",
+        N::ShowNotTaken { .. } => "show_not_taken",
         N::RemoteClientsNotSaved { .. } => "remote_clients_not_saved",
         // Whether the web remote runs: the newer state replaces the older.
         N::RemoteStopped { .. } | N::RemoteListenFailed { .. } => "remote_server",

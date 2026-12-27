@@ -21,6 +21,7 @@ fn lines_do_what_their_osc_messages_do() {
         ("panic", "/panic"),
         ("oops", "/oops"),
         ("show reset", "/reset"),
+        ("take-over", "/takeOver"),
         ("show revert", "/reset/edits"),
         ("goto next", "/playhead/next"),
         ("goto previous", "/playhead/previous"),

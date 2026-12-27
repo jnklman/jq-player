@@ -76,6 +76,11 @@ pub fn on_selected_cue(bindings: &[MidiBinding], event: MidiEvent) -> Option<Con
     bound(bindings, event.trigger).filter(|action| event.pressed && action.on_selected_cue())
 }
 
+/// Whether a MIDI event has this computer take over from another one with the same show.
+pub fn takes_over(bindings: &[MidiBinding], event: MidiEvent) -> bool {
+    event.pressed && bound(bindings, event.trigger) == Some(ControlAction::TakeOver)
+}
+
 /// What a MIDI event does: a globally bound control only its action (when
 /// pressed; one on the selected cues is the UI's, see [`on_selected_cue`]), any other presses the buttons and starts the
 /// cues with that trigger and opens the first soundboard page that has it.

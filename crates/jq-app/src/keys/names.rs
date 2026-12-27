@@ -90,6 +90,7 @@ pub fn action_name(action: ControlAction) -> String {
         C::Panic => t!("action.panic"),
         C::Oops => t!("action.oops"),
         C::ResetShow => t!("action.reset_show"),
+        C::TakeOver => t!("action.take_over"),
         C::FadeAll => t!("action.fade_all"),
         C::PauseAll => t!("action.pause_all"),
         C::ResumeAll => t!("action.resume_all"),

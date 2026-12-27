@@ -23,6 +23,8 @@ pub enum ControlAction {
     Oops,
     /// Stops everything and puts the playhead on the first cue (the show's edits stay).
     ResetShow,
+    /// Of two computers with the same show, this one takes over from the other.
+    TakeOver,
     FadeAll,
     PauseAll,
     ResumeAll,
@@ -89,12 +91,13 @@ pub enum ControlAction {
 
 impl ControlAction {
     /// Every action, in the order they are declared.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::Go,
         Self::StopAll,
         Self::Panic,
         Self::Oops,
         Self::ResetShow,
+        Self::TakeOver,
         Self::FadeAll,
         Self::PauseAll,
         Self::ResumeAll,
@@ -173,7 +176,7 @@ impl ControlAction {
     /// Works on the selected cues, which only the UI knows: from MIDI the UI
     /// carries it out.
     pub fn on_selected_cue(self) -> bool {
-        !self.keys_only() && self.action(None).is_none()
+        !self.keys_only() && self != Self::TakeOver && self.action(None).is_none()
     }
 
     /// What the runner does for this action on the cues `selected`: it to each of them, or to the first what can only be
@@ -185,7 +188,7 @@ impl ControlAction {
     }
 
     /// The runner's action; `None` if it needs a cue and `selected` is none,
-    /// or if it is the UI's own.
+    /// or if it is the UI's own or [`ControlAction::TakeOver`], which is none of the runner's.
     pub fn action(self, selected: Option<CueId>) -> Option<Action> {
         use ControlAction as C;
         Some(match self {
@@ -206,6 +209,7 @@ impl ControlAction {
             C::PageNext => Action::PageNext,
             C::PagePrev => Action::PagePrev,
             C::StopPreview => Action::StopPreview,
+            C::TakeOver => return None,
             own if own.keys_only() => return None,
             on_cue => {
                 let cue = selected?;
@@ -546,7 +550,8 @@ mod tests {
         let id = CueId::new();
         for action in ControlAction::ALL {
             let Some(with) = action.action(Some(id)) else {
-                assert!(action.keys_only(), "only the UI's own has no runner action: {action:?}");
+                let own = action.keys_only() || action == ControlAction::TakeOver;
+                assert!(own, "only the UI's own and the takeover have no runner action: {action:?}");
                 continue;
             };
             let on_cue = format!("{with:?}").contains(&format!("{id:?}"));
