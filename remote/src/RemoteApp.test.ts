@@ -77,6 +77,19 @@ describe('RemoteApp', () => {
     expect(go()).toBeEnabled();
   });
 
+  it.each([
+    ['backup', 'Backup – watch only'],
+    ['stood_down', 'Backup has taken over – watch only'],
+  ] as const)('only watches on a computer that is not operated (%s)', async (standby, text) => {
+    await showLoaded();
+    as('control');
+    ui.runtime = runtime({ standby });
+    await renderUi(RemoteApp);
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(go()).toBeDisabled();
+    expect(canControl()).toBe(false);
+  });
+
   it('covers everything while the connection is lost', async () => {
     await showLoaded();
     as('control', { connected: false });

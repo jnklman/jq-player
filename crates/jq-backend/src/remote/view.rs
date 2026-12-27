@@ -21,6 +21,7 @@ use serde::Serialize;
 
 use super::protocol::REMOTE_ACTIONS;
 use crate::backend::{self, RuntimeState};
+use crate::redundancy::Phase;
 use crate::session::{self, ImportState, ShowView};
 
 /// The `show` event and the answer to `get_show`.
@@ -524,6 +525,17 @@ pub struct State<'a> {
     preview_busy: bool,
     /// The soundboard page open in the program, for a device that follows it.
     page: Option<PageId>,
+    /// Why no device operates the show here, although it may.
+    standby: Option<Standby>,
+}
+
+/// This computer has the same show as another one, which is operated.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Standby {
+    Backup,
+    /// The primary, after the backup has taken over.
+    StoodDown,
 }
 
 #[derive(Serialize)]
@@ -593,6 +605,11 @@ impl<'a> State<'a> {
             playhead_armed: state.playhead_armed,
             preview_busy: state.preview_busy,
             page: run.page,
+            standby: match state.redundancy.phase {
+                Phase::Alone | Phase::Leading => None,
+                Phase::Preparing | Phase::Following | Phase::OnItsOwn => Some(Standby::Backup),
+                Phase::StoodDown => Some(Standby::StoodDown),
+            },
             go_rejected: run.go_rejected,
             any_paused: run.any_paused,
             active: run.active.iter().map(Active::of).collect(),

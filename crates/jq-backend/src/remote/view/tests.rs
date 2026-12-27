@@ -135,7 +135,15 @@ fn full_state(show: &jq_show::Show) -> RuntimeState {
     let device = jq_audio::CaptureInfo { device: "secret desk".into(), ..Default::default() };
     let input = session::InputState { device: Some(device), ..Default::default() };
     let inputs = std::sync::Arc::new([("mic".to_owned(), input)].into());
-    RuntimeState { run, imports, inputs, ..RuntimeState::default() }
+    // Of a second computer only that this one is the backup.
+    let redundancy = crate::redundancy::RedundancyState {
+        phase: Phase::Following,
+        name: "secret computer".into(),
+        addresses: vec!["secret address".into()],
+        pairing_code: Some("secret code".into()),
+        ..Default::default()
+    };
+    RuntimeState { run, imports, inputs, redundancy: redundancy.into(), ..RuntimeState::default() }
 }
 
 /// The path of every field in `value`: `[]` stands for an array's entries
@@ -311,9 +319,10 @@ fn a_device_gets_these_fields_of_the_state_and_no_others() {
         gaps[].cue gaps[].remaining gaps[].next.index gaps[].next.count gaps[].paused
         following[].cue following[].after following[].root following[].paused following[].remaining
         stopwatches[].id stopwatches[].elapsed stopwatches[].remaining stopwatches[].running
-        imports[].cue imports[].progress preview_busy page",
+        imports[].cue imports[].progress preview_busy page standby",
     );
     assert_eq!(sent["active"][0]["level_db"], Value::Null, "silence");
+    assert_eq!(sent["standby"], "backup");
     assert_eq!(
         sent["imports"],
         json!([{ "cue": show.cues[0].id, "progress": 0.5 }]),

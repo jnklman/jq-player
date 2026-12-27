@@ -45,6 +45,7 @@
 
   const role = $derived(ui.remote?.role ?? 'pending');
   const connected = $derived(ui.remote?.connected ?? false);
+  const standby = $derived(ui.runtime?.standby);
   const locked = $derived(ui.remote?.locked ?? false);
   // The device's own keys: only where it operates and has a keyboard.
   let keysOpen = $state(false);
@@ -127,7 +128,11 @@
         <Badge variant="outline" class={connected ? 'text-go' : 'text-stop-soft'}>
           {connected ? t('remote.connected') : t('remote.disconnected_short')}
         </Badge>
-        <Badge variant="outline" class="hidden sm:inline-flex">{t(`remote.role.${role}`)}</Badge>
+        {#if standby}
+          <Badge variant="outline" class="text-fade">{t(`remote.standby.${standby}`)}</Badge>
+        {:else}
+          <Badge variant="outline" class="hidden sm:inline-flex">{t(`remote.role.${role}`)}</Badge>
+        {/if}
         {#if keysOffered}
           <Button size="sm" variant="outline" aria-label={t('remote.keys_title')} onclick={() => (keysOpen = true)}>
             <Keyboard class="size-3.5" />

@@ -710,6 +710,8 @@ export interface RuntimeState {
   go_rejected: number;
   /** The soundboard page open in the program. */
   page: PageId | null;
+  /** Why no device operates the show on this computer: another one with the same show is operated. */
+  standby: 'backup' | 'stood_down' | null;
   /** Something is paused; the PAUSE ALL toggle then resumes. */
   any_paused: boolean;
   following: FollowState[];

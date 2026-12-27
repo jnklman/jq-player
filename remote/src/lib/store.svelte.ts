@@ -70,11 +70,11 @@ export const ui = $state({
   remote: null as RemoteState | null,
 });
 
-/** Whether the controls operate the show: only with the role "control", while connected and not locked on the
- * device. */
+/** Whether the controls operate the show: only with the role "control", while connected, not locked on the
+ * device, and on the computer that is operated. */
 export function canControl(): boolean {
   const remote = ui.remote;
-  return !!remote && remote.role === 'control' && remote.connected && !remote.locked;
+  return !!remote && remote.role === 'control' && remote.connected && !remote.locked && !ui.runtime?.standby;
 }
 
 /** Whether PAUSE ALL resumes, as the backend's toggle: nothing plays and something is paused. */
