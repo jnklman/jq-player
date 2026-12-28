@@ -137,8 +137,10 @@ pub(crate) struct Session {
     media_dir_exists: bool,
     /// See `Session::media_news`.
     media_news: u64,
-    /// The media folder and the files the watcher was given last.
+    /// The media folder and the files the watcher was given last, as stored and where they are: one file can have
+    /// several names.
     watched_place: MediaPlace,
+    watched_names: Vec<String>,
     watched: Vec<PathBuf>,
     /// Held in show mode; see [`MediaLock`].
     locks: Vec<MediaLock>,
@@ -289,6 +291,7 @@ impl Session {
             media_dir_exists: false,
             media_news: 0,
             watched_place: MediaPlace::default(),
+            watched_names: Vec::new(),
             watched: Vec::new(),
             locks: Vec::new(),
             recovery: None,

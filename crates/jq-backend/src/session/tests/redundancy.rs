@@ -86,3 +86,30 @@ fn files_of_a_version_taken_from_the_other_computer_are_not_looked_up_outside() 
     assert_eq!(session.files_apart().into_iter().collect::<Vec<_>>(), ["../sounds/secret.wav"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Once the other computer goes on in its own file of the show, it names a file that came to it by where it is there: here
+/// that is the same file under another name.
+#[test]
+fn a_file_with_another_name_at_the_same_place_is_looked_at() {
+    let (dir, own) = with_file_outside("redundancy-renamed");
+    let (writer, _notices) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let media = dir.join("media");
+    let outside = Outside { folder: media.join("jq-player-outside"), which: Apart::default() };
+    let place = MediaPlace { dir: media, outside: Some(Arc::new(outside)) };
+    let here = place.resolve(&own);
+    std::fs::create_dir_all(here.parent().unwrap()).unwrap();
+    std::fs::write(&here, b"theirs").unwrap();
+    session.go_on_as_copy(dir.join("copies/Show.jqshow"), place.clone());
+    tick_until(&mut session, &mut Vec::new(), |session| !session.is_reading_media());
+
+    let renamed = place.inside(&own).unwrap();
+    assert_eq!(place.resolve(&renamed), here);
+    let show = Show { cues: vec![sound(&renamed)], ..session.show().clone() };
+    session.receive(show, String::new());
+    assert!(session.is_reading_media());
+    tick_until(&mut session, &mut Vec::new(), |session| !session.is_reading_media());
+    assert!(session.missing_files().is_empty());
+    drop(session);
+    std::fs::remove_dir_all(dir).unwrap();
+}

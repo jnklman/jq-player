@@ -492,10 +492,12 @@ impl Session {
         }
         watched.sort();
         watched.dedup();
-        if watched != self.watched || media != self.watched_place {
+        files.sort();
+        files.dedup();
+        if watched != self.watched || files != self.watched_names || media != self.watched_place {
             self.media_news += 1;
-            self.watcher.watch(media.clone(), files);
-            (self.watched, self.watched_place) = (watched, media);
+            self.watcher.watch(media.clone(), files.clone());
+            (self.watched, self.watched_names, self.watched_place) = (watched, files, media);
         } else {
             self.watcher.rescan();
         }
