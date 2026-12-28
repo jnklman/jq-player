@@ -6,6 +6,10 @@ use sha2::{Digest, Sha256};
 
 /// How many versions are remembered. From then on those that were soon replaced by another go first.
 const MOST: usize = 500;
+/// The same of a show that has not been open for long.
+const MOST_IDLE: usize = 50;
+/// No show gets that far, nor is taken over so often: such a number of the other computer is nonsense.
+pub const ABSURD: u64 = 1 << 48;
 /// A version replaced sooner than this (ms) was only a step of an edit, such as a fader being dragged.
 const STEP: u64 = 1000;
 
@@ -23,6 +27,11 @@ pub struct Version {
 }
 
 impl Version {
+    /// Whether this program could have made it.
+    pub fn is_sane(&self) -> bool {
+        self.term < ABSURD && self.edits < ABSURD && self.hash.len() <= 64
+    }
+
     fn is(&self, other: &Self) -> bool {
         (self.term, self.edits, &self.hash) == (other.term, other.edits, &other.hash)
     }
@@ -94,7 +103,7 @@ impl History {
             self.present = i + 1;
             return;
         }
-        let edits = self.versions.last().map_or(0, |last| last.edits) + 1;
+        let edits = self.versions.last().map_or(0, |last| last.edits).saturating_add(1);
         self.versions = vec![Version { term, edits, hash: hash.to_owned(), at: now }];
         self.present = 1;
     }
@@ -110,7 +119,7 @@ impl History {
             self.present = i + 1;
             return;
         }
-        let edits = self.present().map_or(0, |present| present.edits) + 1;
+        let edits = self.present().map_or(0, |present| present.edits).saturating_add(1);
         self.add(Version { term, edits, hash: hash.to_owned(), at: now });
     }
 
@@ -120,19 +129,33 @@ impl History {
         if self.versions.last().is_none_or(|last| !last.is(&version)) {
             self.versions.push(version);
         }
-        while self.versions.len() > MOST {
+        self.present = self.versions.len();
+        self.shorten(MOST);
+    }
+
+    fn shorten(&mut self, most: usize) {
+        while self.versions.len() > most {
             let is_step = |pair: &[Version]| pair[1].at.saturating_sub(pair[0].at) < STEP;
             // (Not the last few: the other computer may be a little behind.)
-            let step = self.versions[..MOST / 2].windows(2).position(is_step);
-            self.versions.remove(step.unwrap_or(0));
+            let early = most / 2;
+            let step = self.versions[..early].windows(2).position(is_step).unwrap_or(0);
+            // (Nor the present one, if many after it were lost.)
+            let first = if step + 1 == self.present { self.present } else { step };
+            self.versions.remove(first);
+            self.present -= usize::from(first < self.present);
         }
-        self.present = self.versions.len();
+    }
+
+    /// Of a show that was not open for long less is remembered: at worst the user is asked which version is to count.
+    pub fn go_idle(&mut self) {
+        self.shorten(MOST_IDLE);
     }
 
     /// Goes on with the other computer's versions.
     pub fn take(&mut self, versions: Vec<Version>) {
         self.present = versions.len();
         self.versions = versions;
+        self.shorten(MOST);
     }
 }
 
@@ -189,6 +212,21 @@ mod tests {
         primary.open("x", 0, 0);
         assert_eq!(relation(primary.versions(), backup.versions()), Relation::Diverged);
         assert_eq!(primary.present().unwrap().edits, 3);
+    }
+
+    #[test]
+    fn little_is_remembered_of_an_idle_show_but_its_present_version() {
+        let hashes: Vec<String> = (0..400).map(|i| i.to_string()).collect();
+        let hashes: Vec<&str> = hashes.iter().map(String::as_str).collect();
+        for present in [1, 2, 24, 25, 26, 200, 400] {
+            let mut history = history(&hashes);
+            history.open(hashes[present - 1], 0, 0);
+            history.go_idle();
+            assert_eq!(
+                (history.versions.len(), &*history.present().unwrap().hash),
+                (MOST_IDLE, hashes[present - 1])
+            );
+        }
     }
 
     #[test]

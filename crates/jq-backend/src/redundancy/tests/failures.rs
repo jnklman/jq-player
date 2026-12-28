@@ -93,6 +93,26 @@ fn a_crash_and_a_dead_computer_are_asked_about() {
     }
 }
 
+/// What answers at the primary's address says nothing of how the primary is, and cues run here.
+#[test]
+fn a_refusal_does_not_end_the_question() {
+    let (pair, cues) = pair("refused");
+    let Pair { primary, backup, lan, dir } = pair;
+    primary.act(Action::Go);
+    backup.until_runs(cues[0], true);
+    primary.crash();
+    backup.until_asked(Failure::Crashed);
+    let stranger = start(&lan, "primary", &dir.join("stranger"));
+    stranger.become_role(RedundancyRole::Primary);
+    backup.until_state("refused", |state| matches!(state.link, LinkState::Refused(_)));
+    let since = Instant::now();
+    while since.elapsed() < Duration::from_secs(1) {
+        assert!(backup.state().trouble.is_some_and(|trouble| trouble.asks));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Pair { primary: stranger, backup, lan, dir }.end();
+}
+
 #[test]
 fn a_show_thread_that_hangs_is_noticed_and_finds_itself_taken_over() {
     let (pair, cues) = pair("hangs");

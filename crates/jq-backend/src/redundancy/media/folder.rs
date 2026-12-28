@@ -364,7 +364,7 @@ fn own_file(dir: &Path, wanted: &Wanted) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// Whether `path` is one that [`ShowFile::keep_version`] has made.
-fn is_kept_version(path: &Path) -> bool {
+pub fn is_kept_version(path: &Path) -> bool {
     let title = paths::title_of(path);
     title.rsplit_once(".version-").is_some_and(|(_, number)| {
         !number.is_empty() && number.chars().all(|char| char.is_ascii_digit() || char == '-')

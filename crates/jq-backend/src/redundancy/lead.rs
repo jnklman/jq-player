@@ -312,6 +312,7 @@ impl Redundancy {
             media_dir: session.media_dir().to_string_lossy().into(),
         };
         tracked.packed = Some((packed.mark, sent));
+        self.file.show(&session.show().id.to_string()).used = now_ms();
         self.note_original(session);
         self.file.save();
     }

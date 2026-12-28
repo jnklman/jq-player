@@ -15,6 +15,7 @@ use super::{Clock, Level, Link, Shown, WARNING_TIME};
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::i18n::{t, translate};
+use crate::media::open_folder;
 use crate::model::Progress;
 use crate::store::Store;
 use crate::theme::text;
@@ -84,17 +85,17 @@ impl Notices {
         let bar =
             notice.clock.zip(now).map(|(clock, now)| Self::time_bar(id, bar_progress(clock, now), border));
         // Follows the link and takes the notice away: what it says is dealt with there.
-        let follow = notice.link.map(|(label, to)| {
+        let follow = notice.link.clone().map(|(label, to)| {
             let store = store.clone();
             link(format!("notice-link-{id}"), translate(label, &[]), text::arbitrary(13.0), true).on_click(
                 move |_, _, cx| {
-                    store.update(cx, |store, cx| {
-                        store.dismiss(id, cx);
-                        match to {
-                            Link::About => store.open_dialog(DialogKind::About, cx),
-                            Link::Settings(tab) => store.open_dialog(DialogKind::Settings(Some(tab)), cx),
-                        }
-                    })
+                    store.update(cx, |store, cx| store.dismiss(id, cx));
+                    let dialog = match &to {
+                        Link::About => DialogKind::About,
+                        Link::Settings(tab) => DialogKind::Settings(Some(*tab)),
+                        Link::Folder(folder) => return open_folder(&store, folder, cx),
+                    };
+                    store.update(cx, |store, cx| store.open_dialog(dialog, cx));
                 },
             )
         });

@@ -20,6 +20,7 @@ use crate::session::{EditOp, FakeInputs, ShowView};
 use crate::testing::tempdir;
 
 mod anything;
+mod copies;
 mod failures;
 mod joining;
 mod media;
@@ -254,6 +255,17 @@ impl Computer {
         let id = cue.id;
         self.edit(EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
         id
+    }
+
+    /// Waits until the version that gave way is kept, and returns where.
+    #[track_caller]
+    fn until_kept(&self) -> PathBuf {
+        let kept = |notice: &Notice| match notice {
+            Notice::VersionKept { file, folder } => Some(folder.join(file)),
+            _ => None,
+        };
+        self.until("kept", |told| told.notices.iter().any(|notice| kept(notice).is_some()));
+        self.told.lock().unwrap().notices.iter().find_map(kept).unwrap()
     }
 
     fn settings(&self) -> LocalSettings {
@@ -607,32 +619,37 @@ fn a_restarted_primary_waits_for_what_runs() {
     Pair { primary, backup, lan, dir }.end();
 }
 
-/// The primary crashed before it had saved, so its show is older than the backup's.
+/// The primary crashed before it had saved, so its show is older than the backup's, and its user is asked. Also the cues that
+/// were saved, and all.
+fn older(name: &str) -> (Pair, Vec<CueId>, Vec<CueId>) {
+    let (pair, mut cues) = pair(name);
+    let Pair { primary, backup, lan, dir } = pair;
+    primary.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
+    let saved = cues.clone();
+    cues.push(primary.add_wait());
+    backup.until_cues(&cues);
+    let folder = primary.crash();
+    // (No autosave had been written yet, or there would be another question first.)
+    let _ =
+        std::fs::remove_file(ShowFile::load(&folder.join("Hamlet/Hamlet.jqshow")).unwrap().autosave_path());
+    backup.until_phase(Phase::OnItsOwn);
+    let primary = start(&lan, "primary", &folder);
+    let file = folder.join("Hamlet/Hamlet.jqshow");
+    primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
+    primary.until_cues(&saved);
+    primary.until_state("asks", |state| {
+        matches!(&state.question, Some(Question::Version { mine, theirs, diverged: false })
+            if theirs.changes > 0 && mine.changes == 0)
+    });
+    backup.until_state("waits", |state| state.lacks.contains(&NotReady::Question));
+    backup.until_cues(&cues);
+    (Pair { primary, backup, lan, dir }, saved, cues)
+}
+
 #[test]
 fn an_older_show_never_replaces_a_newer_one_by_itself() {
     for answer in [Answer::Theirs, Answer::Mine] {
-        let (pair, mut cues) = pair("older");
-        let Pair { primary, backup, lan, dir } = pair;
-        primary.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
-        let saved = cues.clone();
-        cues.push(primary.add_wait());
-        backup.until_cues(&cues);
-        let folder = primary.crash();
-        // (No autosave had been written yet, or there would be another question first.)
-        let _ = std::fs::remove_file(
-            ShowFile::load(&folder.join("Hamlet/Hamlet.jqshow")).unwrap().autosave_path(),
-        );
-        backup.until_phase(Phase::OnItsOwn);
-        let primary = start(&lan, "primary", &folder);
-        let file = folder.join("Hamlet/Hamlet.jqshow");
-        primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
-        primary.until_cues(&saved);
-        primary.until_state("asks", |state| {
-            matches!(&state.question, Some(Question::Version { mine, theirs, diverged: false })
-                if theirs.changes > 0 && mine.changes == 0)
-        });
-        backup.until_state("waits", |state| state.lacks.contains(&NotReady::Question));
-        backup.until_cues(&cues);
+        let (Pair { primary, backup, lan, dir }, saved, cues) = older("older");
 
         primary.call(Call::Answer(answer)).unwrap();
         let chosen = if answer == Answer::Theirs { &cues } else { &saved };
@@ -641,12 +658,7 @@ fn an_older_show_never_replaces_a_newer_one_by_itself() {
         backup.until_cues(chosen);
         // The other one is kept, on the computer that had it.
         let loser = if answer == Answer::Theirs { &primary } else { &backup };
-        loser.until("kept", |told| told.notices.iter().any(|n| matches!(n, Notice::VersionKept { .. })));
-        let kept = loser.told.lock().unwrap().notices.iter().find_map(|notice| match notice {
-            Notice::VersionKept { file } => Some(file.clone()),
-            _ => None,
-        });
-        let path = loser.told.lock().unwrap().view.as_ref().unwrap().path.with_file_name(kept.unwrap());
+        let path = loser.until_kept();
         let other = if answer == Answer::Theirs { &saved } else { &cues };
         assert_eq!(ids(&ShowFile::load(&path).unwrap().show), *other);
         // From here on it is one show again.

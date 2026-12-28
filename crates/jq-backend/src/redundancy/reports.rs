@@ -100,9 +100,9 @@ impl Redundancy {
     }
 
     /// Whether the show here is the one `report` goes by.
-    fn goes_by_our_show(&mut self, report: &Report, session: &Session) -> bool {
-        let known = self.file.show(&session.show().id.to_string());
-        known.history.present().is_some_and(|present| present.hash == report.version)
+    fn goes_by_our_show(&self, report: &Report, session: &Session) -> bool {
+        let known = self.file.of(&session.show().id.to_string());
+        known.and_then(|known| known.history.present()).is_some_and(|present| present.hash == report.version)
     }
 
     /// From here on this computer does what the primary does, beginning with all that runs there.

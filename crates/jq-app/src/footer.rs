@@ -59,7 +59,7 @@ impl Footer {
                     .item(
                         item(t!("footer.open_in_manager"), Icon::ArrowSquareOut)
                             .disabled(!exists)
-                            .on_click(move |_, cx| media::open_folder(&open, cx)),
+                            .on_click(move |_, cx| media::open_media_folder(&open, cx)),
                     )
                     .item(
                         item(t!("footer.rescan"), Icon::ArrowClockwise)

@@ -7,7 +7,7 @@ use super::limits::Able;
 use super::media::Media;
 use super::reports::Report;
 use super::state::NotReady;
-use super::versions::Version;
+use super::versions::{self, Version};
 
 /// In what order what is said: each tells how it stands (`Standing`) as they connect and whenever that changes. The one
 /// that leads offers its show (`Offer`). The other takes it ([`Message::Want`], [`Message::Show`]) unless it has it, or
@@ -52,6 +52,24 @@ pub enum Message {
     Swapped,
 }
 
+/// More versions are never told.
+const MOST_VERSIONS: usize = 1000;
+
+impl Message {
+    /// Whether the numbers in it, by which versions and takeovers are told apart, are some that this program could have come
+    /// to. (What runs is checked by the runner.)
+    pub fn is_sane(&self) -> bool {
+        let all =
+            |versions: &[Version]| versions.len() <= MOST_VERSIONS && versions.iter().all(Version::is_sane);
+        match self {
+            Self::Standing(standing) => standing.term < versions::ABSURD,
+            Self::Offer(Offer::Show { versions, .. }) | Self::Newer(versions) => all(versions),
+            Self::Show(sent) => sent.version.is_sane(),
+            _ => true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Standing {
     pub role: RedundancyRole,
@@ -93,4 +111,30 @@ pub struct SentShow {
     pub file: String,
     /// The media folder there.
     pub media_dir: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_nobody_can_have_come_to_are_refused() {
+        let standing = |term| {
+            Message::Standing(Standing {
+                role: RedundancyRole::Primary,
+                leads: true,
+                follows: false,
+                term,
+                port: 1,
+                yields: false,
+                tones_swapped: false,
+            })
+        };
+        assert!(standing(12).is_sane() && !standing(u64::MAX).is_sane());
+        let version = |edits| Version { term: 0, edits, hash: "a".into(), at: 0 };
+        let offer = |versions| Message::Offer(Offer::Show { id: "a".into(), versions, chosen: false });
+        assert!(offer(vec![version(1), version(2)]).is_sane());
+        assert!(!offer(vec![version(1), version(u64::MAX)]).is_sane());
+        assert!(!Message::Newer(vec![version(1); MOST_VERSIONS + 1]).is_sane());
+    }
 }

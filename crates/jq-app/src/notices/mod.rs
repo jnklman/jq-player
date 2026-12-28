@@ -10,6 +10,7 @@
 mod layer;
 mod text;
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use jq_backend::redundancy::{LinkState, Phase, RedundancyState};
@@ -37,12 +38,14 @@ pub enum Level {
 }
 
 /// Where an info notice's link leads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
     /// The About dialog, which checks for and installs updates.
     About,
     /// The settings, at this tab.
     Settings(SettingsTab),
+    /// This folder, in the system's file manager.
+    Folder(PathBuf),
 }
 
 /// The link of a notice from the backend: its label's key and where it leads.
@@ -50,6 +53,9 @@ pub fn notice_link(notice: &Notice) -> Option<(&'static str, Link)> {
     match notice {
         Notice::RemoteJoinRequest { .. } => {
             Some(("notice.remote_join_request_action", Link::Settings(SettingsTab::Remote)))
+        }
+        Notice::VersionKept { folder, .. } => {
+            Some(("notice.version_kept_action", Link::Folder(folder.clone())))
         }
         _ => None,
     }
@@ -109,9 +115,10 @@ pub struct Shown {
 
 impl Shown {
     /// Whether it calls for the operator: an error, or a notice of the backend's that leads to where it is dealt with
-    /// (a device asking to be let in). The UI's own news (an update) can wait.
+    /// (a device asking to be let in). The UI's own news (an update) and a folder to look into can wait.
     fn calls(&self) -> bool {
-        self.level == Level::Error || (matches!(self.message, Message::Notice(_)) && self.link.is_some())
+        let leads = matches!(self.link, Some((_, Link::About | Link::Settings(_))));
+        self.level == Level::Error || (matches!(self.message, Message::Notice(_)) && leads)
     }
 
     /// The text, in the current language.
@@ -394,10 +401,10 @@ mod tests {
         shelf.notify(Notice::FileBack { file: "a.wav".into() });
         shelf.notify(Notice::RemoteJoinRequest { name: "Phone".into() });
         let [back, join] = shelf.shown() else { panic!("two notices") };
-        assert_eq!((back.level, back.fades, back.link), (Level::Info, true, None));
+        assert_eq!((back.level, back.fades, back.link.clone()), (Level::Info, true, None));
         assert_eq!(join.level, Level::Info);
         assert!(!join.fades);
-        assert_eq!(join.link.map(|(_, to)| to), Some(Link::Settings(SettingsTab::Remote)));
+        assert_eq!(join.link.as_ref().map(|(_, to)| to), Some(&Link::Settings(SettingsTab::Remote)));
         assert!(!join.text().contains('→'), "the link says where, not the text: {}", join.text());
         shelf.note("library.installed", vec![("name", "Rain".into())]);
         assert!(shelf.shown()[2].fades);

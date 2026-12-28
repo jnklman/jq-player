@@ -2,6 +2,8 @@
 //! words it (and decides which notices replace each other). Details that
 //! come as text from below (device, file and network errors) stay text.
 
+use std::path::PathBuf;
+
 use jq_i18n::Detail;
 use jq_show::{Cue, EffectRef, TimingIssue};
 use serde::Serialize;
@@ -405,12 +407,18 @@ pub enum Notice {
     NotTakenOver {
         cue: CueName,
     },
-    /// Of two versions of the show the other one was chosen; this one is in `file` beside it.
+    /// Of two versions of the show the other one was chosen; this one is in `file` in `folder`.
     VersionKept {
         file: String,
+        folder: PathBuf,
     },
+    /// It could not be written, which is tried again until it can.
     VersionNotKept {
         error: Detail,
+    },
+    /// The backup finds no copy of the show it had last, called `show` (empty: not known).
+    CopyGone {
+        show: String,
     },
     RedundancyNotSaved {
         error: Detail,
@@ -453,6 +461,7 @@ impl Notice {
             | StoodDown { .. }
             | NotTakenOver { .. }
             | VersionNotKept { .. }
+            | CopyGone { .. }
             | RedundancyListenFailed { .. }
             | ShowNotTaken { .. } => Level::Error,
             DeviceBack { .. }

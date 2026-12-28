@@ -114,12 +114,16 @@ pub fn rescan(store: &Entity<Store>, cx: &mut App) {
 }
 
 /// Opens the media folder in the system's file manager; a missing folder is an error notice.
-pub fn open_folder(store: &Entity<Store>, cx: &mut App) {
-    let Some(dir) = store.read(cx).show.as_ref().map(|show| show.view.media_dir.clone()) else {
-        return;
-    };
+pub fn open_media_folder(store: &Entity<Store>, cx: &mut App) {
+    if let Some(dir) = store.read(cx).show.as_ref().map(|show| show.view.media_dir.clone()) {
+        open_folder(store, &dir, cx);
+    }
+}
+
+/// The same with any folder.
+pub fn open_folder(store: &Entity<Store>, dir: &Path, cx: &mut App) {
     if dir.is_dir() {
-        cx.open_with_system(&dir);
+        cx.open_with_system(dir);
     } else {
         let error = AppError::MediaDirNotFound { path: dir.display().to_string() };
         store.update(cx, |store, cx| store.fail(error, cx));

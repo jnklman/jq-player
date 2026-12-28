@@ -17,7 +17,7 @@ use jq_core::{HeldMessage, Notice, PeakCache, RedundancyRole, RedundancySettings
 use jq_i18n::Detail;
 use jq_link::{Config, Event, Hello, Link, Opener, Peer, Search};
 pub use jq_link::{Found, Lost, PairingError, Refusal, Tcp};
-use jq_show::{CueId, MediaPlace, Show, ShowFile, files};
+use jq_show::{CueId, MediaPlace, SHOW_FILE_EXTENSION, Show, ShowFile, files, paths};
 
 use crate::backend::{Reply, Request};
 use crate::random::random_hex;
@@ -34,6 +34,7 @@ mod lead;
 mod limits;
 mod media;
 mod message;
+mod old;
 mod packer;
 mod pulse;
 mod reports;
@@ -51,9 +52,10 @@ use limits::Able;
 use media::MediaPart;
 pub(crate) use media::place_but;
 pub use media::{ContentHash, Media, MediaFile, MediaProblem, NoFolder, Trial};
-use media::{own_path, place_with};
+use media::{is_kept_version, own_path, place_with};
 pub use message::Message;
 use message::{Offer, SentShow, Standing};
+use old::{OldVersion, OldVersions};
 use packer::{Mark, Packer};
 pub use pulse::Beat;
 use pulse::{Pulse, Watching};
@@ -222,6 +224,8 @@ pub(crate) struct Redundancy {
     unsaved_there: bool,
     readiness: Option<Vec<NotReady>>,
 
+    versions: OldVersions,
+
     unsent: Vec<Kept>,
     unsent_shown: Arc<Vec<Unsent>>,
     unsent_count: u64,
@@ -300,6 +304,7 @@ impl Redundancy {
             step: None,
             unsaved_there: false,
             readiness: None,
+            versions: OldVersions::default(),
             unsent: Vec::new(),
             unsent_shown: Arc::default(),
             unsent_count: 0,
@@ -331,7 +336,7 @@ impl Redundancy {
 
     /// Whether [`Self::poll`] has to be called all the time.
     pub fn is_active(&self) -> bool {
-        self.link.is_some() || self.search.is_some() || self.retry.is_some()
+        self.link.is_some() || self.search.is_some() || self.retry.is_some() || self.versions.waits()
     }
 
     /// Notes that a control was refused.
@@ -403,6 +408,7 @@ impl Redundancy {
         }
         self.catch_up(stage);
         self.take_turns(stage.notices, now);
+        self.versions.try_again(&self.writer, now);
         self.look_at_output(stage.session.as_ref(), now);
         self.look_after_tone(stage.session.as_mut(), now);
         self.watch(stage, now);
@@ -432,18 +438,27 @@ impl Redundancy {
         let Some(id) = self.file.known.last.clone().filter(|_| self.course.phase.is_backup()) else {
             return false;
         };
-        let known = self.file.show(&id);
-        let Some(name) = &known.copy else { return false };
-        let path = copy_path(&self.services.copies, &id, name);
-        if stage.session.is_some() || !path.exists() {
+        if stage.session.is_some() {
             return false;
         }
-        let file = match ShowFile::load(&path) {
-            Ok(file) => file,
+        let mut failed = None;
+        let found = self.copies_of(&id).into_iter().find_map(|path| match ShowFile::load(&path) {
+            Ok(file) => Some(file).filter(|file| file.show.id.to_string() == id),
             Err(e) => {
-                stage.notices.push(Notice::ShowNotTaken { error: e.into() });
-                return false;
+                failed.get_or_insert(e);
+                None
             }
+        });
+        let Some(file) = found else {
+            stage.notices.push(match failed {
+                Some(e) => Notice::ShowNotTaken { error: e.into() },
+                None => {
+                    let known = self.file.of(&id).and_then(|known| known.copy.as_ref());
+                    let show = known.map(|name| paths::title_of(name.as_ref())).unwrap_or_default();
+                    Notice::CopyGone { show }
+                }
+            });
+            return false;
         };
         self.shared = files::read_json(&self.copy_folder(&id).join(SETTINGS));
         let media = self.media_of(&file).unwrap_or_else(|| self.place_of(&id));
@@ -454,6 +469,22 @@ impl Redundancy {
             self.file.show(&id).history.open(&hash, term, now_ms());
         }
         true
+    }
+
+    /// The files of the copy of show `id`: that written last as far as is known, then what else is in its folder, the newest
+    /// first.
+    fn copies_of(&self, id: &str) -> Vec<PathBuf> {
+        let known = self.file.of(id).and_then(|known| known.copy.as_ref());
+        let known =
+            known.map(|name| copy_path(&self.services.copies, id, name)).filter(|path| path.is_file());
+        let entries = std::fs::read_dir(self.copy_folder(id)).into_iter().flatten().flatten();
+        let mut others: Vec<PathBuf> = entries
+            .map(|entry| entry.path())
+            .filter(|path| paths::has_extension(path, SHOW_FILE_EXTENSION) && !is_kept_version(path))
+            .filter(|path| Some(path) != known.as_ref())
+            .collect();
+        others.sort_by_key(|path| std::cmp::Reverse(paths::stamp(path).and_then(|stamp| stamp.modified)));
+        known.into_iter().chain(others).collect()
     }
 
     fn open_copy(&mut self, mut file: ShowFile, media: MediaPlace, stage: &mut Stage<'_>) {
@@ -614,8 +645,8 @@ impl Redundancy {
                 self.open_link(stage.notices);
             }
             Event::Refused { why, .. } if self.peer.is_none() => {
-                // (Whatever it was, the program there runs.)
-                (self.link_state, self.watching.lost) = (LinkState::Refused(why), None);
+                // (That is no answer to how the primary that was followed is doing: the question about it stays.)
+                self.link_state = LinkState::Refused(why);
             }
             Event::Refused { .. } => {}
             Event::Unreachable(why) => self.link_state = LinkState::Unreachable(why),
@@ -641,6 +672,9 @@ impl Redundancy {
     }
 
     fn message(&mut self, message: Message, stage: &mut Stage<'_>, now: Instant) -> bool {
+        if !message.is_sane() {
+            return false;
+        }
         match message {
             Message::Able(able) => {
                 self.take_able(Some(able));
@@ -851,40 +885,35 @@ impl Redundancy {
     }
 
     /// This computer's version of the show `id`, as its file has it: the open one, or the copy.
-    fn own_version(&mut self, id: &str, stage: &Stage<'_>) -> Option<(ShowFile, String)> {
+    fn own_version(&self, id: &str, stage: &Stage<'_>) -> Option<(ShowFile, String)> {
         let open = stage.session.as_ref().filter(|session| session.show().id.to_string() == id);
         let file = match open {
             Some(session) => session.edited_file(),
             None => {
-                let name = self.file.show(id).copy.clone()?;
-                ShowFile::load(&copy_path(&self.services.copies, id, &name)).ok()?
+                let is_it = |file: &ShowFile| file.show.id.to_string() == id;
+                self.copies_of(id).iter().find_map(|path| ShowFile::load(path).ok().filter(is_it))?
             }
         };
         let json = String::from_utf8(file.show.file_json()).ok()?;
         Some((file, json))
     }
 
-    /// Keeps this computer's version of the show `id` beside it, as the other one takes its place.
+    /// Keeps this computer's version of the show `id`, as the other one takes its place.
     fn keep_own(&mut self, id: &str, stage: &Stage<'_>) {
         let Some((file, json)) = self.own_version(id, stage) else { return };
-        let number = self.file.show(id).history.present().map_or(0, |present| present.edits);
-        self.writer.submit(None, move || {
-            // (Both are told the way of the writer's failures.)
-            Err(match file.keep_version(number, json.as_bytes()) {
-                Ok(path) => {
-                    let file = path.file_name().unwrap_or_default().to_string_lossy().into();
-                    Notice::VersionKept { file }
-                }
-                Err(e) => Notice::VersionNotKept { error: e.to_string().into() },
-            })
-        });
+        let present = self.file.of(id).and_then(|known| known.history.present());
+        let number = present.map_or(0, |present| present.edits);
+        let copy = copy_path(&self.services.copies, id, &file_name(&file));
+        let copy = ShowFile::new(copy, file.show.clone());
+        self.versions.keep(OldVersion::new([file, copy], number, json), &self.writer);
     }
 
     /// As the backup: sends its version, which the primary's user has chosen.
     fn give(&mut self, stage: &Stage<'_>) {
         let Some(Offer::Show { id, .. }) = self.offer.clone() else { return };
         let Some((file, json)) = self.own_version(&id, stage) else { return };
-        let Some(version) = self.file.show(&id).history.present().cloned() else { return };
+        let present = self.file.of(&id).and_then(|known| known.history.present());
+        let Some(version) = present.cloned() else { return };
         if !self.waiting {
             self.holdup = Some(NotReady::Show);
         }
@@ -922,6 +951,8 @@ impl Redundancy {
     fn go_on_with(&mut self, sent: SentShow, show: Show, stage: &mut Stage<'_>) {
         let path = copy_path(&self.services.copies, &sent.id, &sent.file);
         let is_open = stage.session.as_ref().is_some_and(|session| session.show().id == show.id);
+        let open_copy = stage.session.as_ref().filter(|session| is_open && session.is_copy());
+        let open_copy = open_copy.map(|session| session.file_path().to_owned());
         if let Some(session) = stage.session.as_ref().filter(|session| is_open && !session.is_copy()) {
             // Its media files are found where they are here.
             self.note_original(session);
@@ -935,7 +966,10 @@ impl Redundancy {
             known.history.take(std::mem::take(versions));
         }
         known.history.add(sent.version.clone());
-        known.copy = path.file_name().map(|name| name.to_string_lossy().into_owned());
+        // (An open one goes on in its file, whatever the other one's is called by now.)
+        known.copy =
+            open_copy.as_deref().unwrap_or(&path).file_name().map(|name| name.to_string_lossy().into_owned());
+        known.used = now_ms();
         if known.folder.is_none() {
             // It was this computer's own show, which is not open any more: its files are where they were.
             known.folder = known.original_media.clone().filter(|folder| folder.is_dir());
@@ -1367,7 +1401,7 @@ impl Redundancy {
             return Some(Question::PrimaryRestarted);
         }
         let theirs = self.newer.as_ref()?;
-        let known = self.file.known.shows.get(&session?.show().id.to_string())?;
+        let known = self.file.of(&session?.show().id.to_string())?;
         let mine = known.history.versions();
         let info = |own: &[Version], other: &[Version]| VersionInfo {
             at: own.last().map_or(0, |last| last.at),

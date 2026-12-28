@@ -33,7 +33,7 @@ mod writes;
 pub(crate) use folder::place_but;
 pub use folder::{NoFolder, Trial};
 use folder::{Trying, Wanted, place_alone, place_in};
-pub(super) use folder::{own_path, place_with};
+pub(super) use folder::{is_kept_version, own_path, place_with};
 pub use hashes::ContentHash;
 use hashes::{Hashes, Pace};
 pub use keeper::MediaProblem;
@@ -220,7 +220,7 @@ impl Redundancy {
     /// Where the media files of the copy of show `id` are here: in the confirmed folder, for now in the one that is
     /// suggested, or nowhere.
     pub(super) fn place_of(&mut self, id: &str) -> MediaPlace {
-        if let Some(folder) = &self.file.show(id).folder {
+        if let Some(folder) = self.file.of(id).and_then(|known| known.folder.as_ref()) {
             return place_in(folder.clone());
         }
         let suggested = self.media.trying.as_ref().map(Trying::so_far).filter(|trial| trial.suggested);
@@ -232,7 +232,7 @@ impl Redundancy {
     /// Where the media files of the show `file`, which is being opened, are if that is not where the show says: it is a copy
     /// of another computer's, or has files that came from there.
     pub fn media_of(&self, file: &ShowFile) -> Option<MediaPlace> {
-        let known = self.file.known.shows.get(&file.show.id.to_string())?;
+        let known = self.file.of(&file.show.id.to_string())?;
         let files = || file.show.roots().flat_map(jq_show::Cue::media_files);
         if file.path.starts_with(&self.services.copies) {
             let folder = known.folder.clone()?;
@@ -299,7 +299,7 @@ impl Redundancy {
             self.media.keeper = None;
         }
         self.take_made(&id);
-        match self.file.show(&id).folder.clone() {
+        match self.file.of(&id).and_then(|known| known.folder.clone()) {
             Some(folder) => self.keep(&id, folder, session),
             None => self.suggest(&id, session),
         }
@@ -321,7 +321,7 @@ impl Redundancy {
     fn keep(&mut self, id: &str, folder: PathBuf, session: &mut Session) {
         let news = (session.serial(), session.media_news());
         if self.media.keeper.is_none() {
-            let has_own = self.file.show(id).original.is_some();
+            let has_own = self.file.of(id).is_some_and(|known| known.original.is_some());
             let media = &mut self.media;
             // (Perhaps it is known already what outside of it is this computer's own.)
             let before = session.media_place();
@@ -649,7 +649,7 @@ impl Redundancy {
             return None;
         }
         let id = session.show().id.to_string();
-        let folder = self.file.show(&id).folder.clone();
+        let folder = self.file.of(&id).and_then(|known| known.folder.clone());
         let media = &mut self.media;
         let status = &media.status;
         let come: u64 = media.fetching.values().map(|fetching| fetching.come).sum();
@@ -685,7 +685,7 @@ impl Redundancy {
             return false;
         }
         session.edit_media_here();
-        let known = self.file.show(&session.show().id.to_string());
+        let Some(known) = self.file.of(&session.show().id.to_string()) else { return false };
         let Some(original) = known.original.clone() else { return false };
         session.go_on_as_own(original, known.original_version);
         true

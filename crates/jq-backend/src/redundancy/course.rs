@@ -115,7 +115,7 @@ impl Course {
 
     /// This one leads from now on.
     pub fn take_over(&mut self) {
-        self.term = self.seen_term.max(self.term) + 1;
+        self.term = self.seen_term.max(self.term).saturating_add(1);
         self.seen_term = self.term;
         self.phase = Phase::Leading;
     }
@@ -209,5 +209,12 @@ mod tests {
         primary.met(&standing(&backup), "backup", true, now);
         assert!(!primary.control_may_take_over(now + Duration::from_millis(20)));
         assert!(primary.control_may_take_over(now + SAME_PRESS * 2));
+    }
+
+    #[test]
+    fn no_number_of_a_takeover_overflows() {
+        let mut course = Course::new(Backup, 3, u64::MAX);
+        course.take_over();
+        assert_eq!((course.term, course.phase), (u64::MAX, Phase::Leading));
     }
 }
