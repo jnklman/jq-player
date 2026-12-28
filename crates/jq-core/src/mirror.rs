@@ -22,6 +22,7 @@ use crate::runner::{Action, Control};
 
 mod snapshot;
 pub use snapshot::{Compared, Offset, Repair, Repaired, Snapshot};
+use snapshot::{MOST, MOST_STEPS};
 pub(crate) use snapshot::{
     Spot, ToldBus, ToldCarry, ToldChain, ToldCurve, ToldDuck, ToldExit, ToldFade, ToldGroup, ToldItem,
     ToldKind, ToldLoad, ToldMove, ToldNext, ToldOrder, ToldRamp, ToldRange, ToldSend, ToldTimer, ToldVoice,
@@ -53,6 +54,40 @@ impl Told {
             Did::Go { cue } => Some(cue),
             _ => None,
         }
+    }
+
+    /// Whether a runner could have told it: it comes from outside, and its counts and steps are reckoned and kept orders with.
+    /// (Times and values are brought into their range where they are used.)
+    pub(crate) fn is_sane(&self) -> bool {
+        let count = |count: u64| count <= MOST;
+        let step = |step: usize| step < MOST_STEPS;
+        let voice = |name: &VoiceName| name.1.is_none_or(step);
+        let of_did = match &self.did {
+            Did::Drawn { start, count: files_in_list, from, files, .. } => {
+                count(*start) && [*files_in_list, *from, files.len()].into_iter().all(step)
+            }
+            Did::Begun(begun) => begun.iter().all(|(_, start)| count(*start)),
+            Did::Oops { go, .. } => count(*go),
+            Did::Load { secs, .. } => secs.is_finite(),
+            _ => true,
+        };
+        let of_choices = self.choices.iter().all(|choice| match choice {
+            Choice::Begun(_, start) => count(*start),
+            Choice::Skipped(_, Skipped::Ends(at) | Skipped::Begins { step: at, .. }) => step(*at),
+            Choice::Jump(places) => places
+                .iter()
+                .all(|place| voice(&place.voice) && place.secs.is_finite() && place.elapsed.is_finite()),
+            Choice::Left(left) => left.iter().all(|left| voice(&left.voice) && left.secs.is_finite()),
+            // (A level may be −∞.)
+            Choice::Value(_, value) => !value.is_nan(),
+            Choice::Stopwatch(_, secs, _) => secs.is_finite(),
+            Choice::Reverbs(_, running) => step(*running),
+            _ => true,
+        });
+        let of_playhead = self.playhead.is_none_or(|playhead| {
+            playhead.repeat_done <= 1 << 30 && playhead.go.is_none_or(|(go, _)| count(go))
+        });
+        count(self.number) && self.go.is_none_or(count) && of_did && of_choices && of_playhead
     }
 
     /// What was done, for who wants to read it; `None` for what no operator has done.

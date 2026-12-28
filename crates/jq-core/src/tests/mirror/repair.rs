@@ -1001,6 +1001,7 @@ fn survives(seed: u64) -> bool {
                 assert!(peak <= sounding * 0.5 * most * jq_engine::db_to_gain(30.0), "{seed}: {peak}");
             }
         }
+        assert!(rig.runner.known_drift().is_finite(), "{seed}");
         rig.act(Action::Go);
     }
     read
@@ -1010,6 +1011,82 @@ fn survives(seed: u64) -> bool {
 fn broken_states_do_no_harm() {
     let read = (0..200).filter(|seed| survives(*seed)).count();
     assert!(read > 100, "{read}");
+}
+
+/// Reads commands with absurd numbers, some of another show: nothing panics or hangs, or takes memory without end.
+fn obeys_broken(seed: u64) -> usize {
+    let mut dice = cue_storm::Dice::new(seed);
+    let (mut pair, mut shows) = (anything::pair(seed, &mut dice, Way::Constant(0), false), Vec::new());
+    for _ in 0..30 {
+        anything::act(&mut pair, &mut dice, &mut shows);
+        pair.run(10 * dice.roll(20) as u64);
+    }
+    let mut rig = pair.beside;
+    let mut read = 0;
+    for told in &pair.told {
+        let packed = broken(&rmp_serde::to_vec_named(told).unwrap(), &mut dice);
+        let Ok(told) = rmp_serde::from_slice::<Told>(&packed) else { continue };
+        read += 1;
+        let now = rig.now();
+        let _ = rig.runner.obey(&told, now);
+        let samples = rig.render(10);
+        assert!(samples.iter().all(|sample| sample.is_finite()), "{seed}: {told:?}");
+        rig.runner.state(rig.now());
+        rig.runner.snapshot(rig.now());
+    }
+    rig.act(Action::Go);
+    rig.run(100);
+    read
+}
+
+#[test]
+fn broken_commands_do_no_harm() {
+    let read: usize = (0..100).map(obeys_broken).sum();
+    assert!(read > 1000, "{read}");
+}
+
+/// `did` as the next command.
+fn told_next(rig: &Rig, did: Did) -> Told {
+    let number = rig.runner.told_number() + 1;
+    Told { number, at: Duration::ZERO, did, go: None, choices: Vec::new(), playhead: None }
+}
+
+#[test]
+fn orders_from_an_absurd_step_or_for_absurd_starts_are_not_kept() {
+    let mut rig = Rig::new(vec![shuffled(Shuffle::PerPass, true)]);
+    let cue = rig.runner.show().cues[0].id;
+    let drawn = |start, count, from| Did::Drawn { cue, start, count, per_pass: true, from, files: vec![0] };
+    for did in [drawn(1, 3, 1 << 40), drawn(1, 1 << 40, 0), drawn(u64::MAX, 3, 0)] {
+        let (told, now) = (told_next(&rig, did), rig.now());
+        assert_eq!(rig.runner.obey(&told, now), Err(Missed::Gone));
+    }
+    for start in 1..10_000 {
+        let (told, now) = (told_next(&rig, drawn(start, 3, 0)), rig.now());
+        let _ = rig.runner.obey(&told, now);
+    }
+    assert!(rig.runner.orders_kept() <= 64, "{}", rig.runner.orders_kept());
+}
+
+#[test]
+fn a_place_that_is_no_number_does_not_count_for_the_clocks() {
+    let mut pair = Pair::new(vec![sound("1", "len9000.wav")]);
+    pair.act(Action::Go);
+    pair.run(1000);
+    let now = pair.beside.now();
+    let mut theirs = pair.lead.runner.snapshot(pair.lead.now());
+    for absurd in [f64::NAN, f64::INFINITY] {
+        theirs.voices[0].at.secs = absurd;
+        pair.beside.runner.compare(&theirs, Duration::ZERO, now);
+    }
+    let id = pair.id("1");
+    let offset = |secs| crate::mirror::Offset { cue: id, step: None, secs, steady: true, paused: false };
+    for _ in 0..30 {
+        pair.beside.run(200);
+        let now = pair.beside.now();
+        pair.beside.runner.follow(&[offset(f64::NAN)], now);
+        assert!(pair.beside.runner.known_drift().is_finite());
+    }
+    assert_eq!(pair.beside.active(), ["1"]);
 }
 
 /// Prints its size and what it takes, which is done some times a second on the thread of the show.

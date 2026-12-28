@@ -20,6 +20,9 @@ const EXIT_WAIT: Duration = Duration::from_millis(150);
 /// Items or cues inside a cue that are ended one after the other at most ([`Runner::end_as_there`]).
 const MAX_ENDS: usize = 64;
 
+/// Orders are kept for so many starts of a playlist to come: the other computer is only ever a little ahead.
+const STARTS_AHEAD: u64 = 64;
+
 /// What a command may change besides what runs.
 struct Before {
     playhead: Playhead,
@@ -57,6 +60,11 @@ impl Runner {
     /// The number of the last [`Told`] that this runner gave or obeyed.
     pub fn told_number(&self) -> u64 {
         self.mirror.number
+    }
+
+    #[cfg(test)]
+    pub(crate) fn orders_kept(&self) -> usize {
+        self.mirror.orders.len()
     }
 
     fn push_told(
@@ -384,10 +392,14 @@ impl Runner {
     }
 
     /// Does what the runner on the other computer has done, just so: without the GO lockout, and wherever it matters what
-    /// runs, the way it went there. An error says that not all could be done here. Before a load at a time
+    /// runs, the way it went there. An error says that not all could be done here; of what no runner
+    /// could have told ([`Told::is_sane`]) nothing is done, nor does it count as obeyed. Before a load at a time
     /// ([`Told::needs_lengths`]) the files' lengths have to be known ([`Runner::set_file_lengths`]).
     pub fn obey(&mut self, told: &Told, now: Instant) -> Result<(), Missed> {
         self.now = now;
+        if !told.is_sane() {
+            return Err(Missed::Gone);
+        }
         self.mirror.number = told.number;
         self.mirror.call = Some(Call::Obeys { choices: told.choices.clone(), go: told.go, missed: None });
         self.do_told(&told.did, now);
@@ -521,7 +533,8 @@ impl Runner {
                         running.take(*from, files);
                         self.arm();
                     }
-                } else if *start > begun {
+                } else if (begun + 1..=begun + STARTS_AHEAD).contains(start) && self.show.cue(*cue).is_some()
+                {
                     let order = match self.mirror.orders.entry((*cue, *start)) {
                         Entry::Occupied(told) if *from > 0 => told.into_mut(),
                         entry => entry.insert_entry(order()).into_mut(),

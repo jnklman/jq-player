@@ -13,9 +13,9 @@ use crate::effects::live::ToldEffects;
 use crate::runner::secs;
 
 /// Counts above it (GOs, commands) are taken as nonsense.
-const MOST: u64 = 1 << 53;
+pub(super) const MOST: u64 = 1 << 53;
 /// The same for the steps of a playlist: its order is kept for each.
-const MOST_STEPS: usize = 1_000_000;
+pub(super) const MOST_STEPS: usize = 1_000_000;
 /// Entries of one kind at most.
 const MOST_ENTRIES: usize = 4096;
 /// Values a drawn curve is told by.
@@ -65,7 +65,8 @@ impl Snapshot {
         self.groups.retain(|group| go(&group.go));
         self.ducks.retain(|duck| go(&duck.go));
         self.orders.retain(|order| {
-            go(&order.start) && order.from < MOST_STEPS && order.files.len() < MOST_STEPS && order.count > 0
+            let steps = [order.from, order.files.len(), order.count];
+            go(&order.start) && steps.iter().all(|steps| *steps < MOST_STEPS) && order.count > 0
         });
         self.begun.retain(|(_, begun)| go(begun));
         self.roots.retain(|(of, ..)| go(of));
@@ -76,7 +77,22 @@ impl Snapshot {
             playhead.repeat_done = playhead.repeat_done.min(1 << 30);
             playhead.go = playhead.go.filter(|(of, _)| go(of));
         }
+        for (_, elapsed, _) in &mut self.watches {
+            *elapsed = number(*elapsed);
+        }
+        for timer in &mut self.timers {
+            timer.left = number(timer.left);
+        }
+        for fade in &mut self.fades {
+            (fade.elapsed, fade.duration) = (number(fade.elapsed), number(fade.duration));
+        }
+        for group in &mut self.groups {
+            (group.wait, group.since) = (number(group.wait), number(group.since));
+        }
         for voice in &mut self.voices {
+            voice.at.secs = number(voice.at.secs);
+            voice.at.gap = voice.at.gap.map(number);
+            voice.elapsed = voice.elapsed.map(number);
             voice.at.pass = voice.at.pass.map(|(index, pass)| (index, pass.clamp(1, 1 << 30)));
             voice.item = voice.item.filter(|item| item.count > 0);
             voice.sends.truncate(MOST_ENTRIES);
@@ -88,6 +104,7 @@ impl Snapshot {
         self.groups.truncate(MOST_ENTRIES);
         self.ducks.truncate(MOST_ENTRIES);
         self.roots.truncate(MOST_ENTRIES);
+        self.orders.truncate(MOST_ENTRIES);
         self
     }
 
@@ -95,6 +112,11 @@ impl Snapshot {
     pub(crate) fn voice(&self, name: VoiceName) -> Option<&ToldVoice> {
         self.voices.iter().find(|voice| voice.name == name)
     }
+}
+
+/// A time that is none is 0.
+fn number(secs: f64) -> f64 {
+    if secs.is_finite() { secs } else { 0.0 }
 }
 
 /// Where a voice is in its file.

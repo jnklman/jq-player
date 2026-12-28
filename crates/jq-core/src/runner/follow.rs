@@ -128,7 +128,7 @@ impl Runner {
     }
 
     /// Brings the voices closer to where they are there.
-    pub(super) fn follow(&mut self, offsets: &[Offset], now: Instant) {
+    pub(crate) fn follow(&mut self, offsets: &[Offset], now: Instant) {
         #[cfg(test)]
         if self.following.off {
             return;
@@ -140,7 +140,8 @@ impl Runner {
             let a = &self.active[i];
             let (voice, stretched) = (a.voice, a.stretched);
             // (What is further off is another matter, see `super::repair`.)
-            if !offset.steady || offset.paused || offset.secs.abs() > super::repair::FAR {
+            let near = offset.secs.abs() <= super::repair::FAR;
+            if !offset.steady || offset.paused || !near {
                 self.following.drift.moved(voice);
                 continue;
             }
