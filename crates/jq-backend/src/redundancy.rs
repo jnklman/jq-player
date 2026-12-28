@@ -1157,7 +1157,7 @@ impl Redundancy {
                 self.send(Message::Leaves);
                 let known = &mut self.file.known;
                 (known.key, known.peer, known.other_able) = (None, None, None);
-                (known.unsure, self.reaches_back) = (false, false);
+                (known.unsure, known.tones_swapped, self.reaches_back) = (false, false, false);
                 self.file.save();
                 self.open_link(stage.notices);
             }
