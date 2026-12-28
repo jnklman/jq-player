@@ -470,7 +470,9 @@
   takes `Active`, `Timer`, `Fading` and the like apart in full: a new field is told there, and compared and set right in
   `repair.rs`, or left out with a reason. A repair never goes through `fire` or `trigger` (nothing follows it, nothing is sent), a
   voice that is right already is not touched, and whatever is read is brought within the show's limits first (`Snapshot::sane`,
-  `sane_…`). Where the engine moves a voice's gain, pan, speed or sends, `runner/ways.rs` notes the way, as the engine does not
+  `sane_…`). A `Told` with counts or places no runner could have told is not obeyed (`Told::is_sane`): a new number by which something is
+  reckoned or kept has to be checked there. What still waits for its file when this computer takes over starts all the same
+  (`Repairs::awaited`), but for what the operator does meanwhile. Where the engine moves a voice's gain, pan, speed or sends, `runner/ways.rs` notes the way, as the engine does not
   tell it: a new command that moves one has to go there as well. Places in files are told (`Offset`), and up to 0.15 s
   apart corrected by speed. Tested in `tests/mirror/repair.rs`.
   `runner/drift.rs` (pure logic) says how much faster or slower each voice is read, at most `MAX_CORRECTION`, and learns from all of them how the
@@ -492,13 +494,21 @@
   next start. If this computer has a file of the show itself (`KnownShow::original`), it goes on in that one as soon as it leads
   (`Session::go_on_as_own`), unsaved. What both share of the settings is `SharedSettings`; it lies over the backup's own and is never written to its
   file, but beside the copy for a start without the primary. No version of a show is lost: one that gives way is kept beside
-  it (`ShowFile::keep_version`).
+  it (`ShowFile::keep_version`), else among the copies, else in memory until it can be written (`old.rs`).
+  What a computer knows of the shows (`known.rs`, `redundancy.json`) is written after each edit: only so many shows and versions are
+  remembered, a `KnownShow` is copied only if it changes, and forgetting one costs at worst a question. `Message::is_sane` refuses
+  numbers of versions and takeovers nobody can have come to: a new one in a `Message` belongs there.
   The show's media files are `redundancy/media.rs`: the leading side lists them with their hashes (`media/stock.rs`), the backup
   brings the folder its user has confirmed to that (`media/keeper.rs`; before that, `media/folder.rs` only looks). All reading and
   writing is done on threads of these, never on the show thread, which only has the link and says whether a file is in use
   (`Wish`, `Order`). Nothing of the user's is deleted or written over: what differs is moved into a folder of its own, once the right
   one is there and checked. Where a stored path leads is always asked of `MediaPlace::resolve` (`jq-show`), never of
-  `paths::resolve`: a path from the other computer must not lead out of the media folder. A show with new files waits for them for a
+  `paths::resolve`: a path from the other computer must not lead out of the media folder.
+  All that is written, moved or removed goes through `media/writes.rs`, which refuses whatever is not really in the media folder, links
+  included. What this computer has of the show outside it is only read: the keeper uses it if it holds the same as the primary's, else
+  the primary's comes into `jq-player-outside`, which the show names once this computer goes on in its own file. Of a version
+  taken from the backup (`Session::take_version`), paths this computer's own did not have are not looked up here
+  (`KnownShow::apart`) until the user picks the file, and never given out. A show with new files waits for them for a
   moment (`Redundancy::hold`), but never holds up what was done after it: a new ordered `Message` has to let it go. The key is only in
   `redundancy.json`, never in a state, log or error.
   How well the two follow is `redundancy/reports.rs`: `Message::Begin` carries all that runs, and so does a report four times a second
