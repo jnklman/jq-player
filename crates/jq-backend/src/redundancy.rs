@@ -534,7 +534,10 @@ impl Redundancy {
         let opener = &self.services.opener;
         let role = if self.reaches_back { RedundancyRole::Backup } else { self.settings.role };
         let opened = match (role, &self.settings.address) {
-            (RedundancyRole::Standalone, _) | (RedundancyRole::Backup, None) => return,
+            (RedundancyRole::Standalone, _) | (RedundancyRole::Backup, None) => {
+                self.link_state = LinkState::Off;
+                return;
+            }
             (RedundancyRole::Primary, _) => {
                 let at = std::net::SocketAddr::from(([0, 0, 0, 0], self.settings.port));
                 opener.listen(at, config).map(|link| (link, LinkState::Listening))

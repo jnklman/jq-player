@@ -268,17 +268,19 @@ impl Shelf {
         self.shown.retain(|notice| notice.id != id);
     }
 
-    /// Takes away what stays until dismissed but is not so any more: that the other computer has taken over, and that it
-    /// cannot connect. (Only as that ends: a notice may be here before the state it belongs to.)
+    /// Takes away what stays until dismissed but is not so any more: that the other computer has taken over, that it cannot
+    /// connect, and that the copy of its show is missing. (Only as that ends: a notice may be here before the state it belongs to.)
     pub fn settle(&mut self, before: &RedundancyState, now: &RedundancyState) {
         let stood_down = |state: &RedundancyState| state.phase == Phase::StoodDown;
-        let listens =
-            |state: &RedundancyState| matches!(state.link, LinkState::Listening | LinkState::Connected);
+        let fails = |state: &RedundancyState| matches!(state.link, LinkState::NotListening(_));
+        let follows = |state: &RedundancyState| state.phase == Phase::Following;
         let joined = stood_down(before) && !stood_down(now);
-        let reachable = !listens(before) && listens(now);
+        let reachable = fails(before) && !fails(now);
+        let has_copy = !follows(before) && follows(now);
         self.shown.retain(|shown| match &shown.message {
             Message::Notice(Notice::StoodDown { .. }) => !joined,
             Message::Notice(Notice::RedundancyListenFailed { .. }) => !reachable,
+            Message::Notice(Notice::CopyGone { .. }) => !has_copy,
             _ => true,
         });
     }
@@ -338,7 +340,14 @@ mod tests {
         shelf.notify(Notice::RedundancyListenFailed { port: 47_650, error });
         shelf.settle(&deaf, &deaf);
         assert_eq!(shelf.shown().len(), 1);
-        shelf.settle(&deaf, &of(Phase::Leading, LinkState::Listening));
+        shelf.settle(&deaf, &of(Phase::Alone, LinkState::Off));
+        assert!(shelf.shown().is_empty());
+
+        let alone = of(Phase::Preparing, LinkState::Connecting);
+        shelf.notify(Notice::CopyGone { show: "Hamlet".into() });
+        shelf.settle(&alone, &alone);
+        assert_eq!(shelf.shown().len(), 1);
+        shelf.settle(&alone, &of(Phase::Following, LinkState::Connected));
         assert!(shelf.shown().is_empty());
     }
 

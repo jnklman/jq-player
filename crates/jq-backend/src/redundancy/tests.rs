@@ -953,3 +953,21 @@ fn two_primaries_are_told_from_a_backup_that_is_off() {
     primary.until_state("no more", |state| state.also_primary.is_none());
     pair.end();
 }
+
+#[test]
+fn a_port_that_is_taken_is_no_matter_once_it_is_not_wanted() {
+    let (pair, _) = pair("port");
+    let dir = pair.dir.join("second");
+    // Another program on the primary's computer.
+    let second = start(&pair.lan, "primary", &dir);
+    second.become_role(RedundancyRole::Primary);
+    second.until_state("told", |state| matches!(state.link, LinkState::NotListening(_)));
+    assert!(second.has_notice(|notice| matches!(notice, Notice::RedundancyListenFailed { .. })));
+    second
+        .call(Call::Set(RedundancySettings { role: RedundancyRole::Backup, ..Default::default() }))
+        .unwrap();
+    second.until_state("no address", |state| state.link == LinkState::Off);
+    second.become_role(RedundancyRole::Standalone);
+    second.writer.flush_all();
+    pair.end();
+}

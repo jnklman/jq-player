@@ -489,7 +489,10 @@ impl Captures {
     fn hand_in(&mut self, runner: &mut Runner, now: Instant) {
         for open in &self.open {
             for (id, reader) in open.capture.take_readers() {
-                // (One of a route that has just gone is dropped.)
+                // (One of a route that has just gone, or goes to another source by now, is dropped.)
+                if !self.lines.get(&id).is_some_and(|line| line.is_from(&open.source)) {
+                    continue;
+                }
                 if id == TONE {
                     if let Some(tone) = &self.tone {
                         tone.ear.connect(reader);

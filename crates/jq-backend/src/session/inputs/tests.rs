@@ -916,6 +916,25 @@ fn the_pilot_tone_comes_in_beside_the_cues_inputs() {
     rig.inputs.wait_for_open(0);
 }
 
+/// A device that opens late may still give a reader for the tone, though that is listened for on another one by now.
+#[test]
+fn the_tone_is_not_taken_from_a_device_chosen_before() {
+    let mut rig = Rig::new("inputs-tone-late", &["mic"]);
+    rig.captures.listen(tone_on(3), TONES);
+    rig.tick(10);
+    let other = InputSource::Device { host: None, device: Some("other".into()), channels: vec![3] };
+    rig.captures.listen(Some(other), TONES);
+    let tone = |at: f64| [0.0, 0.0, sine(TONES.0, at)];
+    rig.hears_until(tone, |rig| rig.hears() == (Sense::Heard, false));
+    let (_writer, late) = input_queue(InputSettings::new(RATE, PACKET));
+    rig.world(0, |world| world.readers.push((TONE, late)));
+    let until = Instant::now() + Duration::from_millis(500);
+    rig.hears_until(tone, |rig| {
+        assert_eq!(rig.hears().0, Sense::Heard);
+        Instant::now() >= until
+    });
+}
+
 #[test]
 fn a_tone_that_is_missing_with_the_input_in_question_says_nothing() {
     let mut rig = Rig::new("inputs-tone-unsure", &[]);
