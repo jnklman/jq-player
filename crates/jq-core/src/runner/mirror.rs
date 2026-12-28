@@ -393,7 +393,7 @@ impl Runner {
 
     /// Does what the runner on the other computer has done, just so: without the GO lockout, and wherever it matters what
     /// runs, the way it went there. An error says that not all could be done here; of what no runner
-    /// could have told ([`Told::is_sane`]) nothing is done, nor does it count as obeyed. Before a load at a time
+    /// could have told (`Told::is_sane`) nothing is done, nor does it count as obeyed. Before a load at a time
     /// ([`Told::needs_lengths`]) the files' lengths have to be known ([`Runner::set_file_lengths`]).
     pub fn obey(&mut self, told: &Told, now: Instant) -> Result<(), Missed> {
         self.now = now;

@@ -138,6 +138,15 @@ fn what_runs_right_already_is_left_alone() {
     pair.act(Action::Go);
     pair.run(300);
     pair.deaf = true;
+    // (With its file in memory it is started at once, not only once that is read.)
+    let (next, now) = (pair.id("2"), pair.beside.now());
+    for _ in 0..400 {
+        if pair.beside.runner.is_armed(next) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        pair.beside.runner.tick(now);
+    }
     pair.act(Action::Go);
     pair.run(100);
     let cue = pair.id("1");

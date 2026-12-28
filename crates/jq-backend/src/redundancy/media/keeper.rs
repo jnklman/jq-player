@@ -956,11 +956,12 @@ mod tests {
 
         /// Where the show finds the file `stored`, as last told.
         fn plays(&self, stored: &str) -> PathBuf {
-            let places = self.wished.iter().filter_map(|wish| match wish {
+            let mut places = self.wished.iter().filter_map(|wish| match wish {
                 Wish::Place(place) => Some(place.clone()),
                 _ => None,
             });
-            let place = places.last().unwrap_or_else(|| place_with(self.folder.clone(), BTreeSet::new()));
+            let place =
+                places.next_back().unwrap_or_else(|| place_with(self.folder.clone(), BTreeSet::new()));
             place.resolve(stored)
         }
 
