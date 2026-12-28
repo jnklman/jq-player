@@ -701,6 +701,12 @@ fn since_report(a: &Active, now: Instant) -> f64 {
     }
 }
 
+/// Where the cue `id` sounds, by the show.
+pub(super) fn cue_busses(show: &Show, id: CueId) -> Vec<BusSend> {
+    let busses = show.cue(id).and_then(|cue| cue.kind.busses());
+    busses.map(|busses| show.heard_sends(busses)).unwrap_or_default()
+}
+
 /// The busses the playlist that waits in the gap `timer` times is heard on; `None` for any other timer.
 pub(super) fn gap_busses(show: &Show, timer: &Timer) -> Option<Vec<BusSend>> {
     match show.cue(timer.cue).map(|cue| &cue.kind) {

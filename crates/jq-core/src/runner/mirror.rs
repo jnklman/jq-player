@@ -362,6 +362,7 @@ impl Runner {
         self.timers.iter().any(|t| ids.contains(&t.cue) || ids.contains(&t.owner))
             || self.fading.iter().any(|f| ids.contains(&f.cue))
             || self.group_follows.iter().any(|f| ids.contains(&f.group))
+            || ids.iter().any(|id| self.repairs.awaits(*id))
     }
 
     /// A pause (or its end) of a cue, or of all, if anything changes by it.
@@ -371,7 +372,8 @@ impl Runner {
         let changes =
             self.active.iter().chain(&self.tails).any(|a| hit(a.cue) && a.paused_at.is_some() != pause)
                 || self.timers.iter().any(|t| hit(t.owner) && t.paused.is_some() != pause)
-                || self.fading.iter().any(|f| hit(f.cue) && f.paused_at.is_some() != pause);
+                || self.fading.iter().any(|f| hit(f.cue) && f.paused_at.is_some() != pause)
+                || self.repairs.turns(hit, pause);
         let action = match (cue, pause) {
             (Some(cue), true) => Action::PauseCue(cue),
             (Some(cue), false) => Action::ResumeCue(cue),

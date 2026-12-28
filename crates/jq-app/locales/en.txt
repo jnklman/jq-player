@@ -2085,6 +2085,7 @@ notice.remote_listen_failed = The web remote on port {port} is not possible: {er
 notice.remote_clients_not_saved = The devices of the web remote were not saved: {error}
 notice.remote_join_request = “{name}” asks for remote access.
 notice.stood_down = {name} has taken over. Controls are locked, MIDI and OSC are held.
+notice.not_taken_over = Cue {cue} ran on the other computer but could not go on here: its file did not load in time
 notice.version_kept = The other version of the show was kept as “{file}”
 notice.version_not_kept = No copy could be kept of the other version of the show: {error}
 notice.redundancy_not_saved = What this computer knows of the redundancy could not be saved: {error}

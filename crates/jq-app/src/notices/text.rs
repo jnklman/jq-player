@@ -202,6 +202,7 @@ pub fn notice_text(notice: &Notice) -> String {
         }
         N::RemoteJoinRequest { name } => t!("notice.remote_join_request", name = name),
         N::StoodDown { name } => t!("notice.stood_down", name = name),
+        N::NotTakenOver { cue } => t!("notice.not_taken_over", cue = cue_name(cue)),
         N::VersionKept { file } => t!("notice.version_kept", file = file),
         N::VersionNotKept { error } => t!("notice.version_not_kept", error = detail_text(error)),
         N::RedundancyNotSaved { error } => t!("notice.redundancy_not_saved", error = detail_text(error)),

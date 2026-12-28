@@ -590,6 +590,133 @@ fn a_streamed_file_that_plays_elsewhere_is_moved_once_it_is_read_there() {
     assert!((lead - beside).abs() < 0.05, "{lead} {beside}");
 }
 
+/// Joined while these cues ran, whose files are not here yet, and has taken over since.
+fn taken_over_without_files(cues: Vec<Cue>, before: impl FnOnce(&mut Pair)) -> (Pair, impl Fn(&mut Pair)) {
+    let mut pair = Pair::deaf(cues);
+    pair.beside.runner.hold_messages(true);
+    before(&mut pair);
+    let files = pair.beside.runner.show().cues.iter().flat_map(Cue::media_files);
+    let files = files.map(|file| jq_show::paths::resolve(Path::new("media"), file)).collect();
+    pair.beside.runner.set_importing(files);
+    pair.join();
+    pair.run(300);
+    pair.beside.runner.take_notices();
+    // (As the show thread does, again and again.)
+    (0..3).for_each(|_| pair.beside.runner.hold_messages(false));
+    pair.deaf = true;
+    pair.run(200);
+    assert!(pair.beside.active().is_empty() && pair.beside.runner.awaits_files());
+    (pair, |pair| {
+        pair.beside.runner.set_importing(std::collections::HashSet::new());
+        pair.read();
+        pair.run(50);
+    })
+}
+
+fn starts(pair: &mut Pair) {
+    let ids: Vec<CueId> = pair.lead.runner.show().cues.iter().map(|cue| cue.id).collect();
+    ids.into_iter().for_each(|id| pair.act(Action::StartCue(id)));
+    pair.run(400);
+}
+
+fn not_taken_over(pair: &mut Pair) -> usize {
+    let notices = pair.beside.runner.take_notices();
+    notices.iter().filter(|notice| matches!(notice, Notice::NotTakenOver { .. })).count()
+}
+
+/// It sounded on the other one until that failed, and has to go on here.
+#[test]
+fn a_cue_that_waits_for_its_file_starts_after_a_takeover_too() {
+    let (mut pair, read) = taken_over_without_files(vec![sound("1", "len9000.wav")], starts);
+    // What else is done meanwhile does not matter.
+    pair.beside.act(Action::PlayheadNext);
+    read(&mut pair);
+    assert_eq!(pair.beside.active(), ["1"]);
+    let (lead, beside) = (elapsed(&pair.lead, "1"), elapsed(&pair.beside, "1"));
+    assert!((lead - beside).abs() < 0.05, "{lead} {beside}");
+    assert_eq!(not_taken_over(&mut pair), 0);
+}
+
+#[test]
+fn what_the_operator_does_wins_over_a_cue_that_waits_for_its_file() {
+    let two = || vec![sound("1", "len9000.wav"), sound("2", "len9000.wav")];
+    for action in [Action::StopAll, Action::FadeAll, Action::Panic, Action::ResetShow] {
+        let (mut pair, read) = taken_over_without_files(two(), starts);
+        pair.beside.act(action);
+        read(&mut pair);
+        assert!(pair.beside.active().is_empty(), "{action:?}");
+        assert_eq!(not_taken_over(&mut pair), 0, "{action:?}");
+    }
+    for by_stop in [true, false] {
+        let (mut pair, read) = taken_over_without_files(two(), starts);
+        let id = pair.id("1");
+        // Told to the others as well, as they may play it.
+        pair.beside.runner.set_telling(Some(pair.beside.t0));
+        pair.beside.runner.take_told();
+        pair.beside.act(if by_stop { Action::StopCue(id) } else { Action::FadeCue(id) });
+        assert_eq!(pair.beside.runner.take_told().len(), 1);
+        read(&mut pair);
+        assert_eq!(pair.beside.active(), ["2"]);
+    }
+    // Started anew, it plays from its beginning.
+    let (mut pair, read) = taken_over_without_files(two(), starts);
+    pair.beside.runner.set_importing(std::collections::HashSet::new());
+    let id = pair.id("1");
+    pair.beside.act(Action::StartCue(id));
+    read(&mut pair);
+    assert!(elapsed(&pair.beside, "1") < 0.3 && elapsed(&pair.beside, "2") > 0.8);
+}
+
+#[test]
+fn a_cue_that_waits_for_its_file_can_be_paused() {
+    let (mut pair, read) = taken_over_without_files(vec![sound("1", "len9000.wav")], starts);
+    pair.beside.act(Action::PauseAll);
+    let at = elapsed(&pair.lead, "1");
+    pair.run(500);
+    read(&mut pair);
+    let paused = elapsed(&pair.beside, "1");
+    assert!((paused - at).abs() < 0.05, "{paused} {at}");
+    pair.run(300);
+    assert_eq!(elapsed(&pair.beside, "1"), paused);
+    pair.beside.act(Action::ResumeAll);
+    pair.run(300);
+    assert!((elapsed(&pair.beside, "1") - paused - 0.3).abs() < 0.03);
+
+    // Paused there, and let go on here before it was to be heard.
+    let (mut pair, read) = taken_over_without_files(vec![sound("1", "len9000.wav")], |pair| {
+        starts(pair);
+        pair.act(Action::PauseAll);
+        pair.run(300);
+    });
+    pair.beside.act(Action::TogglePauseAll);
+    pair.run(1000);
+    read(&mut pair);
+    let (lead, beside) = (elapsed(&pair.lead, "1"), elapsed(&pair.beside, "1"));
+    assert!((beside - lead - 1.05).abs() < 0.05, "{lead} {beside}");
+}
+
+/// Its file does not come: the operator learns of it, and what waits for the cue goes on.
+#[test]
+fn a_cue_that_could_not_go_on_after_a_takeover_is_told() {
+    let (mut pair, _) = taken_over_without_files(vec![sound("1", "len20000.wav")], starts);
+    pair.run(8_000);
+    assert_eq!(not_taken_over(&mut pair), 0);
+    pair.run(3_000);
+    assert_eq!(not_taken_over(&mut pair), 1);
+    assert!(pair.beside.active().is_empty() && !pair.beside.runner.awaits_files());
+    // One that cannot be read at all at once.
+    let (mut pair, read) = taken_over_without_files(vec![sound("1", "len20000.wav")], |pair| {
+        starts(pair);
+        let mut show = pair.beside.runner.show().clone();
+        if let CueKind::Sound(sound) = &mut show.cues[0].kind {
+            sound.file = "missing.wav".into();
+        }
+        pair.beside.runner.set_show(show);
+    });
+    read(&mut pair);
+    assert_eq!(not_taken_over(&mut pair), 1);
+}
+
 #[test]
 fn a_file_that_is_not_here_is_told() {
     let mut pair = Pair::deaf(vec![sound("1", "len9000.wav")]);

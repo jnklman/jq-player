@@ -21,7 +21,7 @@ use super::active::{
     Timer, TimerKind, at_end, cancel_follow, near_end,
 };
 use super::standby::ready_at;
-use super::state::gap_busses;
+use super::state::{cue_busses, gap_busses};
 use super::ways::{FadeIn, Ways};
 use super::{ROOTS_KEPT, Runner, curve_from, frames_of, normalize_of, secs};
 use crate::busses::LiveSend;
@@ -375,6 +375,7 @@ impl Runner {
             };
         }
         self.mirror.note(|| Choice::Started(id, if again { Started::Again } else { Started::Anew }));
+        self.repairs.forget(|cue, _| cue == id);
         if cue.disarmed {
             if direct {
                 self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });
@@ -845,6 +846,7 @@ impl Runner {
             }
             !stops
         });
+        self.repairs.forget(|other, other_go| hit(&cue_busses(show, other), other_go, other));
         self.end_group_chains(&cues, Some(cue.id));
         let c = self.curve(&effect.curve());
         for v in voices {

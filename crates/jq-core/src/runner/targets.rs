@@ -14,7 +14,7 @@ use super::active::{
 };
 use super::busses::{SendTold, send_step};
 use super::start::{GOTO_DEPTH, LOOP_CROSSFADE, StartFrom, level_gain};
-use super::state::gap_busses;
+use super::state::{cue_busses, gap_busses};
 use super::ways::Leaving;
 use super::{Runner, engine_shape, frames_of, secs};
 use crate::busses::{LiveSend, send_gain};
@@ -85,6 +85,7 @@ impl Runner {
     /// their times stand still meanwhile.
     pub(super) fn set_paused(&mut self, ids: Option<&[CueId]>, pause: bool, now: Instant) {
         let hit = |id: CueId| ids.is_none_or(|ids| ids.contains(&id));
+        self.repairs.pause(hit, pause, now);
         let mut voices = Vec::new();
         for a in self.active.iter_mut().filter(|a| hit(a.cue)) {
             match (pause, a.paused_at) {
@@ -167,6 +168,7 @@ impl Runner {
         self.active.iter().any(|a| hit(a.cue) && a.paused_at.is_none())
             || self.timers.iter().any(|t| hit(t.owner) && t.paused.is_none())
             || self.fading.iter().any(|f| hit(f.cue) && f.paused_at.is_none())
+            || self.repairs.turns(hit, true)
     }
 
     /// True if anything of the cues `ids` (`None` = all) is paused.
@@ -175,6 +177,7 @@ impl Runner {
         self.active.iter().any(|a| hit(a.cue) && a.paused_at.is_some())
             || self.timers.iter().any(|t| hit(t.owner) && t.paused.is_some())
             || self.fading.iter().any(|f| hit(f.cue) && f.paused_at.is_some())
+            || self.repairs.turns(hit, false)
     }
 
     /// A GO or direct start of a cue that is paused, with nothing of it playing: resumes it together with what the
@@ -253,6 +256,7 @@ impl Runner {
     fn drop_pending(&mut self, ids: &[CueId]) {
         self.timers.retain(|t| !ids.contains(&t.cue) && !ids.contains(&t.owner));
         self.group_follows.retain(|f| !ids.contains(&f.group));
+        self.repairs.forget(|cue, _| ids.contains(&cue));
         self.end_moves(ids);
     }
 
@@ -376,6 +380,7 @@ impl Runner {
                 // Playlists waiting in a gap stop as well.
                 let show = &self.show;
                 self.timers.retain(|t| gap_busses(show, t).is_none_or(|busses| !hit.hits(t.cue, &busses)));
+                self.repairs.forget(|cue, _| hit.hits(cue, &cue_busses(show, cue)));
             }
         }
     }
@@ -392,7 +397,8 @@ impl Runner {
     fn still_going(&self, hit: &Hit) -> Vec<CueId> {
         if let Hit::Cues { ids, .. } = hit {
             let waits = |id: CueId| self.timers.iter().any(|t| t.cue == id || t.owner == id);
-            return ids.iter().copied().filter(|id| self.is_running(*id) || waits(*id)).collect();
+            let goes = |id: CueId| self.is_running(id) || waits(id) || self.repairs.awaits(id);
+            return ids.iter().copied().filter(|id| goes(*id)).collect();
         }
         self.hit_cues(hit).into_iter().chain(self.in_gap(hit)).collect()
     }
@@ -429,6 +435,7 @@ impl Runner {
             let goes_on = self.active.iter().any(|a| inside.contains(&a.cue) && plays_on(a))
                 || self.timers.iter().any(|t| inside.contains(&t.cue))
                 || self.group_follows.iter().any(|f| inside.contains(&f.group))
+                || inside.iter().any(|id| self.repairs.awaits(*id))
                 // A fade ends with the voices it moves.
                 || self.fading.iter().any(|f| {
                     let plays = |voice| self.active.iter().find(|a| a.voice == voice && plays_on(a));

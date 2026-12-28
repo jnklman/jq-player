@@ -965,6 +965,7 @@ impl Runner {
         self.timers.retain(|t| t.go != go);
         self.end_fadings(|f| f.go == go);
         self.group_follows.retain(|f| f.go != go);
+        self.repairs.forget(|_, of| of == go);
         self.end_ducks();
     }
 
@@ -1001,6 +1002,7 @@ impl Runner {
         self.group_follows.iter().filter(|f| f.go == go).for_each(|f| add(f.group));
         self.oops_faded = ids.iter().flat_map(|id| self.with_descendants(*id)).collect();
         self.oops_until = fade.map(|fade| (go, now + secs(fade)));
+        self.repairs.forget(|_, of| of == go);
         if let Some(fade) = fade {
             // What it would still start, and moves of volume, pan and rate cues, end now; what sounds (a group: anything
             // in it) fades out, each cue once.
@@ -1142,6 +1144,7 @@ impl Runner {
         // Also what a cue outside (one that was moved since) is still to start inside a group.
         let inside = ids.get(1..).unwrap_or_default();
         self.timers.retain(|t| !ids.contains(&t.owner) && !inside.contains(&t.cue));
+        self.repairs.forget(|cue, _| ids.contains(&cue));
         self.end_moves(ids);
         self.group_follows.retain(|f| !ids.contains(&f.group));
         let voices: Vec<VoiceId> =
@@ -1526,6 +1529,7 @@ impl Runner {
         self.timers.clear();
         self.end_fadings(|_| true);
         self.group_follows.clear();
+        self.repairs.forget(|_, _| true);
         self.active.iter_mut().for_each(|a| {
             cancel_follow(a);
         });

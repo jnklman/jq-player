@@ -400,6 +400,11 @@ pub enum Notice {
     StoodDown {
         name: String,
     },
+    /// The cue ran on the other computer when this one took over, and was to go on here as soon as its file was read, which
+    /// it could not be, or not in time.
+    NotTakenOver {
+        cue: CueName,
+    },
     /// Of two versions of the show the other one was chosen; this one is in `file` beside it.
     VersionKept {
         file: String,
@@ -446,6 +451,7 @@ impl Notice {
             | InternalError
             | RemoteStopped { .. }
             | StoodDown { .. }
+            | NotTakenOver { .. }
             | VersionNotKept { .. }
             | RedundancyListenFailed { .. }
             | ShowNotTaken { .. } => Level::Error,

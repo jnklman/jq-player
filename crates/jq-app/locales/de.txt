@@ -2083,6 +2083,7 @@ notice.remote_listen_failed = Web-Fernsteuerung auf Port {port} nicht möglich: 
 notice.remote_clients_not_saved = Die Geräte der Web-Fernsteuerung wurden nicht gespeichert: {error}
 notice.remote_join_request = „{name}“ bittet um Fernzugriff.
 notice.stood_down = {name} hat die Show übernommen. Die Bedienung ist gesperrt, MIDI und OSC werden zurückgehalten.
+notice.not_taken_over = Cue {cue} lief auf dem anderen Rechner, konnte hier aber nicht weiterspielen: Datei nicht rechtzeitig geladen
 notice.version_kept = Die andere Version der Show wurde als „{file}“ aufbewahrt
 notice.version_not_kept = Von der anderen Version der Show konnte keine Kopie aufbewahrt werden: {error}
 notice.redundancy_not_saved = Was dieser Computer über die Redundanz weiß, konnte nicht gespeichert werden: {error}

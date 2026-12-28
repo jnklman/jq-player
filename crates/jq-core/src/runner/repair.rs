@@ -30,7 +30,7 @@ use crate::mirror::{
     Call, Choice, Compared, Offset, Repair, Repaired, Snapshot, ToldBus, ToldChain, ToldFade, ToldKind,
     ToldOrder, ToldRamp, ToldRange, ToldTimer, ToldVoice, ToldWay, VoiceName, same_gain, same_level,
 };
-use crate::notice::CueName;
+use crate::notice::{CueName, Notice};
 use crate::order::Order;
 use crate::parts;
 
@@ -107,20 +107,80 @@ pub(super) struct Repairs {
     awaited: Vec<Awaited>,
     /// What was set right lately, and when.
     done: Vec<(Differs, Instant)>,
+    /// Nobody is followed any more: no other report comes, and what is done here counts.
+    alone: bool,
 }
 
 pub(super) struct Awaited {
     voice: VoiceName,
+    /// The GO it belongs to.
+    go: u64,
     pub(super) path: PathBuf,
     /// Where in the file it would start.
     pub(super) frame: usize,
     since: Instant,
+    /// It was paused or resumed since the report.
+    turned: Option<Turned>,
+}
+
+/// Where a voice that is not here yet has come to by a pause, or the end of one.
+#[derive(Clone, Copy)]
+struct Turned {
+    paused: bool,
+    /// How long it had gone on since the report, and when that was.
+    gone: Duration,
+    at: Instant,
+}
+
+impl Awaited {
+    /// The voice as it was told and has been paused or resumed since: how old that is, and whether it stands.
+    fn stands(&self, told: &ToldVoice, age: Duration, now: Instant) -> (Duration, bool) {
+        match self.turned {
+            Some(Turned { paused: true, gone, .. }) => (gone, true),
+            Some(Turned { gone, at, .. }) => (gone + now.saturating_duration_since(at), false),
+            None if told.paused => (Duration::ZERO, true),
+            None => (age, false),
+        }
+    }
 }
 
 impl Repairs {
     /// A voice of this cue starts once its file is read.
     pub(super) fn awaits(&self, cue: CueId) -> bool {
         self.awaited.iter().any(|awaited| awaited.voice.0 == cue)
+    }
+
+    /// Those voices are not started any more: something was done to them (by cue and GO).
+    pub(super) fn forget(&mut self, which: impl Fn(CueId, u64) -> bool) {
+        self.awaited.retain(|awaited| !which(awaited.voice.0, awaited.go));
+    }
+
+    /// Those of the cues `hit` stand where they have come to, or go on from there.
+    pub(super) fn pause(&mut self, hit: impl Fn(CueId) -> bool, pause: bool, now: Instant) {
+        let Some((theirs, at)) = &self.report else { return };
+        let age = now.saturating_duration_since(*at);
+        for awaited in self.awaited.iter_mut().filter(|awaited| hit(awaited.voice.0)) {
+            let Some(told) = theirs.voice(awaited.voice) else { continue };
+            let (gone, paused) = awaited.stands(told, age, now);
+            if paused != pause {
+                awaited.turned = Some(Turned { paused: pause, gone, at: now });
+            }
+        }
+    }
+
+    /// The cues `hit` have voices that pausing (or its end) would change.
+    pub(super) fn turns(&self, hit: impl Fn(CueId) -> bool, pause: bool) -> bool {
+        self.awaited.iter().filter(|awaited| hit(awaited.voice.0)).any(|awaited| {
+            let told = self.report.as_ref().and_then(|(theirs, _)| theirs.voice(awaited.voice));
+            let paused = awaited.turned.map_or(told.is_some_and(|told| told.paused), |turned| turned.paused);
+            paused != pause
+        })
+    }
+
+    /// Another report says how all is: what was done here before is in it.
+    fn take_report(&mut self, theirs: Snapshot, at: Instant) {
+        self.awaited.iter_mut().for_each(|awaited| awaited.turned = None);
+        (self.report, self.alone) = (Some((theirs, at)), false);
     }
 
     pub(super) fn awaited(&self) -> impl Iterator<Item = &Awaited> {
@@ -230,7 +290,7 @@ impl Runner {
             found.into_iter().map(|differs| (differs.clone(), since(&differs))).collect();
         let (due, rest): (Vec<_>, Vec<_>) =
             suspects.into_iter().partition(|(_, since)| now.saturating_duration_since(*since) >= LASTS);
-        self.repairs.report = Some((theirs, now.checked_sub(age).unwrap_or(now)));
+        self.repairs.take_report(theirs, now.checked_sub(age).unwrap_or(now));
         // What does not become the same whatever is done is left as it is, rather than begun anew for ever.
         let done = &mut self.repairs.done;
         done.retain(|(_, at)| now.saturating_duration_since(*at) < FUTILE);
@@ -277,7 +337,7 @@ impl Runner {
         let mine = self.snapshot(now);
         let mut found = self.differences(&mine, &theirs, age);
         let lacks = self.lacking(&theirs, &mut found);
-        self.repairs.report = Some((theirs, now.checked_sub(age).unwrap_or(now)));
+        self.repairs.take_report(theirs, now.checked_sub(age).unwrap_or(now));
         let repairs = self.set_right(found, true, age, now);
         self.arm();
         Compared { judged: true, whole: true, repairs, offsets: Vec::new(), lacks }
@@ -317,6 +377,9 @@ impl Runner {
 
     /// Between two reports: forgets what was different only for a moment, and starts what has waited for its file.
     pub(super) fn tend_repairs(&mut self, now: Instant) {
+        if self.repairs.alone {
+            return self.tend_awaited(now);
+        }
         self.repairs.awaited.retain(|awaited| now.saturating_duration_since(awaited.since) < GIVE_UP);
         let Some((theirs, at)) = self.repairs.report.take() else { return };
         // (Something was told since: the next report says what is right.)
@@ -350,6 +413,82 @@ impl Runner {
             }
         }
         self.repairs.report = Some((theirs, at));
+    }
+
+    /// Nobody is followed from now on. What was not the same is left as it is, but a cue that was to be heard here as soon
+    /// as its file is read still is.
+    pub(super) fn follow_no_longer(&mut self) {
+        (self.repairs.suspects, self.repairs.done) = (Vec::new(), Vec::new());
+        self.repairs.alone = true;
+        // (One that plays already, if elsewhere, plays on.)
+        let mut awaited = std::mem::take(&mut self.repairs.awaited);
+        awaited.retain(|awaited| self.voice_there(awaited.voice).is_none());
+        self.repairs.awaited = awaited;
+    }
+
+    /// The voices still to be started when nobody was followed any more, by the last report; what cannot be is told.
+    fn tend_awaited(&mut self, now: Instant) {
+        let Some((theirs, at)) = self.repairs.report.take() else { return self.repairs.awaited.clear() };
+        let age = now.saturating_duration_since(at);
+        let numbers = self.numbers(&theirs);
+        let voices: Vec<ToldVoice> =
+            self.repairs.awaited.iter().filter_map(|awaited| theirs.voice(awaited.voice).cloned()).collect();
+        for mut told in voices {
+            let name = told.name;
+            let Some(awaited) = self.repairs.awaited.iter().find(|awaited| awaited.voice == name) else {
+                continue;
+            };
+            let late = now.saturating_duration_since(awaited.since) >= GIVE_UP;
+            let (age, stands) = awaited.stands(&told, age, now);
+            // (What stands has to be brought to where it was paused first.)
+            let turned = std::mem::take(&mut told.paused) != stands || awaited.turned.is_some();
+            told.paused = stands && !turned;
+            if self.voice_there(name).is_none() {
+                self.take_order(name.0, &theirs);
+                if self.start_there(&told, None, age, now, &numbers) {
+                    if stands && turned {
+                        self.set_paused(Some(&[name.0]), true, now);
+                    }
+                    self.move_with(name, &theirs, age, now, &numbers);
+                    continue;
+                }
+                if !late && !matches!(self.can_start(&told), Can::Never) {
+                    continue;
+                }
+                if let Some(cue) = self.show.cue(name.0) {
+                    self.notices.push(Notice::NotTakenOver { cue: CueName::of(cue) });
+                }
+            }
+            self.repairs.awaited.retain(|awaited| awaited.voice != name);
+        }
+        if !self.repairs.awaited.is_empty() {
+            self.repairs.report = Some((theirs, at));
+        }
+    }
+
+    /// The voice `name` was started by an older report: what moved it there does so here, if that still runs.
+    fn move_with(
+        &mut self,
+        name: VoiceName,
+        theirs: &Snapshot,
+        age: Duration,
+        now: Instant,
+        numbers: &Numbers,
+    ) {
+        let Some(voice) = self.voice_there(name).map(|i| self.active[i].voice) else { return };
+        for fade in theirs.fades.iter().filter(|fade| !fade.loaded) {
+            let there = self.fading_there(fade, age, now, numbers);
+            let own = self.fading.iter_mut().find(|own| (own.cue, own.go) == (fade.cue, fade.go));
+            if let Some(own) = own {
+                own.moves.extend(there.moves.into_iter().filter(|of| of.voice == voice));
+                let is_its = |chain: &ChainMove| matches!(chain.of, ChainOf::Voice(of) if of == voice);
+                own.chains.extend(there.chains.into_iter().filter(is_its));
+            }
+        }
+        self.last_effect_move = self.last_effect_move.max(*numbers.last.borrow());
+        self.sync_effects();
+        self.sync_ducks(DuckWay::SMOOTH);
+        self.arm();
     }
 
     /// The voice plays here as well, but elsewhere in its file.
@@ -1237,10 +1376,10 @@ impl Runner {
         let Some(file) = files.get(told.item.map_or(0, |item| item.file)) else { return };
         let path = self.media.resolve(file);
         let known = self.repairs.awaited.iter().find(|awaited| awaited.voice == told.name);
-        let since = known.map_or(now, |awaited| awaited.since);
+        let (since, turned) = known.map_or((now, None), |awaited| (awaited.since, awaited.turned));
         let frame = self.frame_at((told.at.secs + age.as_secs_f64()).max(0.0));
         self.repairs.awaited.retain(|awaited| awaited.voice != told.name);
-        self.repairs.awaited.push(Awaited { voice: told.name, path, frame, since });
+        self.repairs.awaited.push(Awaited { voice: told.name, go: told.go, path, frame, since, turned });
         if known_new(since, now) {
             self.arm();
         }
