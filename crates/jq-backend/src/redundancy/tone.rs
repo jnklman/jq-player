@@ -58,7 +58,7 @@ impl Tones {
 }
 
 /// The frequencies of the other computer's tone and of the own one, for one with this role; `swapped`: the two have changed
-/// places ([`RedundancyState::tones_swapped`]).
+/// places ([`super::RedundancyState::tones_swapped`]).
 pub fn tones_of(role: RedundancyRole, swapped: bool) -> (f64, f64) {
     match (role == RedundancyRole::Backup) != swapped {
         true => (PRIMARY_TONE, BACKUP_TONE),

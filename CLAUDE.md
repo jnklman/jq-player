@@ -516,7 +516,8 @@
   from while it hung stays silent). The other one's comes in through `Captures::listen` to an `Ear` (`pilot.rs`; `pilot/detector.rs`
   is tested with synthetic signals: run the ignored tests, which count false ones, after changes). When it is sent and what a
   missing one means is `redundancy/tone.rs`: it is gone only if the other computer said that it sends (`Beat::sends`), so whatever
-  silences it on purpose is a `Silence`. In tests `sinks::plug_in` makes an output whose callback plays into the test, and
+  silences it on purpose is a `Silence`. Which tone is whose goes by the role the user gave (`tones_of`); two that change places after
+  a takeover keep theirs (`Known::tones_swapped`), as a changeover unit is set to them. In tests `sinks::plug_in` makes an output whose callback plays into the test, and
   `FakeInputs::feed` is what comes in.
   In the program it is `crates/jq-app/src/redundancy/`: the bar (`bar.rs`, `Bar::of` is what it says and offers), the questions
   (`matter.rs`), the unsent messages (`unsent.rs`) and all words for the typed kinds (`texts.rs`, matches without a catch-all). The bar
@@ -562,6 +563,8 @@
   --workspace --no-deps --document-private-items`), `cargo coverage` (alias in `.cargo/config.toml`
   for `cargo llvm-cov`; once: `cargo install cargo-llvm-cov`, `rustup component add llvm-tools-preview`;
   report in `target/llvm-cov/html/`)
+- `cargo run -p jq-backend --example computer -- <folder>`: the program without its window, operated by lines of JSON, to try
+  two of them as real processes (redundancy).
 - Remote page: `cd remote && npm run lint` (ESLint; `lint:fix` fixes), `npm run format` (Prettier, check only;
   `format:fix` writes and also sorts Tailwind classes), `npm run check` (types), `npm test` (Vitest),
   `npm run dev` (dev server for a development build of the program), `npm run build` (into `remote/dist`),
