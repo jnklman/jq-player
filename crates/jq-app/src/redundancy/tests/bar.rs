@@ -1,5 +1,6 @@
 use jq_backend::redundancy::{
-    Hears, Limit, Limits, LinkState, Listens, Lost, NotReady, Phase, Pilot, Sends, Silence, Taken, TakenBy,
+    Hears, Limit, Limits, LinkState, Listens, Lost, NotReady, Phase, Pilot, Question, Sends, Silence, Taken,
+    TakenBy,
 };
 use jq_core::{Action, RedundancyRole};
 
@@ -191,6 +192,27 @@ fn a_refused_press_lights_the_bar_up(cx: &mut TestAppContext) {
     assert!(lit(cx));
     cx.executor().advance_clock(std::time::Duration::from_secs(1));
     assert!(!lit(cx));
+}
+
+/// The buttons that come and go in the primary's bar move nothing below it.
+#[gpui_kit::test]
+fn the_quiet_bar_keeps_its_height(cx: &mut TestAppContext) {
+    let view = show();
+    let messages = unsent(&view);
+    let window = Window::new(Some(view), primary(), true, cx);
+    let height = |cx: &mut TestAppContext| {
+        cx.update_window(window.handle.into(), |_, window, _| {
+            window.find("redundancy-bar").bounds().size.height
+        })
+        .unwrap()
+    };
+    let before = height(cx);
+    window.changed(|state| state.question = Some(Question::PrimaryRestarted), cx);
+    assert!(window.found("redundancy-question", cx));
+    assert_eq!(height(cx), before);
+    window.changed(|state| state.unsent = messages, cx);
+    assert!(window.found("redundancy-unsent", cx));
+    assert_eq!(height(cx), before);
 }
 
 /// In a narrow window everything stays inside, and the button keeps its size.

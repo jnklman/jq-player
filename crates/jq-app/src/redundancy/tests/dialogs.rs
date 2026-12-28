@@ -174,6 +174,44 @@ fn a_computer_in_control_is_only_asked_when_nothing_runs(cx: &mut TestAppContext
     assert!(window.found(DIALOG, cx));
 }
 
+/// Opened by the operator it stays while cues run, as after taking control back in the middle of one; what came up by
+/// itself goes when one starts.
+#[gpui_kit::test]
+fn a_question_that_was_opened_stays_while_cues_run(cx: &mut TestAppContext) {
+    for show_mode in [true, false] {
+        let mut view = show();
+        view.settings.show_mode = show_mode;
+        let mut state = primary();
+        state.question = versions();
+        let window = Window::new(Some(view), state, true, cx);
+        assert!(!window.found(DIALOG, cx));
+        window.click("redundancy-question", cx);
+        window.settle(cx);
+        window.changed(|state| state.refused += 1, cx);
+        assert!(window.found(DIALOG, cx), "show mode: {show_mode}");
+        window.click("matter-theirs", cx);
+        assert_eq!(window.calls(cx), [Call::Answer(Answer::Theirs)]);
+        window.changed(|state| state.question = None, cx);
+        assert!(!window.found(DIALOG, cx), "answered");
+        // Asked anew, it is not open by itself.
+        window.changed(|state| state.question = versions(), cx);
+        assert!(!window.found(DIALOG, cx));
+    }
+
+    let mut view = show();
+    view.settings.show_mode = false;
+    let storm = view.show.cues[2].id;
+    let mut state = primary();
+    state.question = versions();
+    let window = Window::new(Some(view), state, false, cx);
+    assert!(window.found(DIALOG, cx));
+    window.store.update(cx, |store, _| {
+        store.state.active = vec![jq_core::ActiveState { cue: storm, ..Default::default() }];
+    });
+    window.changed(|_| {}, cx);
+    assert!(!window.found(DIALOG, cx), "it came by itself");
+}
+
 #[gpui_kit::test]
 fn the_folder_is_asked_for_and_can_be_put_off(cx: &mut TestAppContext) {
     let window = Window::new(Some(show()), folder_question(), false, cx);

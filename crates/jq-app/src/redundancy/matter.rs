@@ -6,7 +6,8 @@
 //! click. Keys do in it what they do elsewhere.
 //!
 //! On a computer that is in control of the show no question comes up in show mode or while something runs, as a dialog
-//! covers the controls; the bar then has a button for it ([`waiting`]). So it has for a question that was put off.
+//! covers the controls; the bar then has a button for it ([`waiting`]). So it has for a question that was put off. One the
+//! operator has opened by that button stays, whatever runs.
 
 use std::time::{Duration, Instant};
 
@@ -90,6 +91,8 @@ impl Matter {
 pub struct Asking {
     /// Asked in the dialog.
     now: Option<Matter>,
+    /// Opened by the operator, until the dialog is there.
+    opened: Option<Matter>,
     /// Not asked again by itself, for as long as it stays.
     put_off: Vec<Matter>,
 }
@@ -102,6 +105,7 @@ pub fn waiting(store: &Store) -> Option<Matter> {
 /// Opens the dialog for `matter`, in the main window.
 pub fn open(store: &mut Store, matter: Matter, cx: &mut Context<Store>) {
     store.asking.put_off.retain(|other| *other != matter);
+    store.asking.opened = Some(matter);
     store.open_dialog(DialogKind::Redundancy(matter), cx);
 }
 
@@ -123,6 +127,8 @@ pub fn ask(store: &Entity<Store>, host: &Entity<DialogHost>, window: &mut Window
 pub struct MatterDialog {
     store: Entity<Store>,
     matter: Matter,
+    /// The operator has opened it for this: it stays while cues run.
+    opened: bool,
     /// When it began to ask this.
     since: Instant,
     focus: FocusHandle,
@@ -134,9 +140,10 @@ impl EventEmitter<DismissEvent> for MatterDialog {}
 
 impl MatterDialog {
     pub fn new(store: Entity<Store>, matter: Matter, cx: &mut Context<Self>) -> Self {
-        store.update(cx, |store, cx| {
+        let opened = store.update(cx, |store, cx| {
             store.asking.now = Some(matter);
             cx.notify();
+            store.asking.opened.take() == Some(matter)
         });
         let subscriptions = vec![
             cx.observe(&store, |this: &mut Self, store, cx| this.follow(&store, cx)),
@@ -150,6 +157,7 @@ impl MatterDialog {
         Self {
             store,
             matter,
+            opened,
             since: cx.background_executor().now(),
             focus: cx.focus_handle(),
             close: cx.focus_handle(),
@@ -163,10 +171,11 @@ impl MatterDialog {
         let all = Matter::all(now);
         let first = all.iter().copied().find(|matter| *matter == self.matter || matter.comes_up(now));
         let covers = now.operated() && !now.state.is_idle();
-        match first.filter(|_| !covers) {
+        let stays = |matter: &Matter| !covers || self.opened && *matter == self.matter;
+        match first.filter(stays) {
             None => cx.emit(DismissEvent),
             Some(matter) if matter != self.matter => {
-                (self.matter, self.since) = (matter, cx.background_executor().now());
+                (self.matter, self.opened, self.since) = (matter, false, cx.background_executor().now());
                 store.update(cx, |store, _| store.asking.now = Some(matter));
                 cx.notify();
             }

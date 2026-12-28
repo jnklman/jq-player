@@ -359,16 +359,18 @@ impl Render for RedundancyBar {
             .children((quiet && !bar.said.is_empty()).then(dot))
             .child(said.test_support())
             .test_support();
+        // In the quiet bar no higher than its other content, or the bar would grow as they come.
+        let small = if quiet { 6.0 } else { 9.0 };
         let question = bar.question.map(|matter| {
-            let small = pill("redundancy-question", color::FADE_SOFT)
+            let button = pill("redundancy-question", color::FADE_SOFT)
                 .rounded(radius::LG)
                 .tab_stop(false)
-                .min_h(space(if quiet { 7.0 } else { 9.0 }))
+                .min_h(space(small))
                 .px(space(3.0))
                 .text(text::SM)
                 .accessibility_label(matter.short())
                 .child(matter.short());
-            small.on_click(cx.listener(move |this, _, _, cx| {
+            button.on_click(cx.listener(move |this, _, _, cx| {
                 this.store.update(cx, |store, cx| super::matter::open(store, matter, cx));
             }))
         });
@@ -378,7 +380,7 @@ impl Render for RedundancyBar {
             pill("redundancy-unsent", color::FADE_SOFT)
                 .rounded(radius::LG)
                 .tab_stop(false)
-                .min_h(space(if quiet { 7.0 } else { 9.0 }))
+                .min_h(space(small))
                 .px(space(3.0))
                 .text(text::SM)
                 .accessibility_label(label.clone())

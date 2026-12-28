@@ -674,6 +674,32 @@ fn an_older_show_never_replaces_a_newer_one_by_itself() {
     }
 }
 
+/// The backup took over and edited; control is taken back and its version chosen while a cue runs, which goes on.
+#[test]
+fn the_backups_version_can_be_taken_while_a_cue_runs() {
+    let (pair, mut cues) = pair("taken-back");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    primary.act(Action::StartCue(cues[0]));
+    backup.until_runs(cues[0], true);
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    primary.until_phase(Phase::StoodDown);
+    backup.edits();
+    cues.push(backup.add_wait());
+    // It has noted its version.
+    std::thread::sleep(Duration::from_millis(1500));
+    primary.call(Call::TakeOver { by_control: false }).unwrap();
+    primary.until_state("asks", |state| matches!(state.question, Some(Question::Version { .. })));
+    primary.until_runs(cues[0], true);
+    primary.call(Call::Answer(Answer::Theirs)).unwrap();
+    primary.until_cues(&cues);
+    primary.until_state("is answered", |state| state.question.is_none());
+    primary.until_runs(cues[0], true);
+    backup.until_phase(Phase::Following);
+    backup.until_cues(&cues);
+    backup.until_runs(cues[0], true);
+    pair.end();
+}
+
 #[test]
 fn a_show_edited_on_both_is_decided_by_the_user() {
     let (pair, cues) = pair("diverged");
