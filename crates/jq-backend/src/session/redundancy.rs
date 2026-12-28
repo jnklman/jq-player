@@ -340,9 +340,9 @@ impl Session {
         self.output.give_sign();
     }
 
-    /// Listens for the other computer's pilot tone where the settings say, and notices this one's own (in Hz).
-    pub fn listen_for_tone(&mut self, tones: (f64, f64)) {
-        self.captures.listen(self.settings.tone_source(), tones);
+    /// Has the other computer's pilot tone listened for where the settings say, or not.
+    pub fn listen_for_tone(&mut self, listens: bool) {
+        self.captures.listen(self.settings.tone_source().filter(|_| listens));
     }
 
     pub fn tone_in(&self) -> Option<&ToneIn> {

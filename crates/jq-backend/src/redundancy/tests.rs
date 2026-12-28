@@ -444,8 +444,8 @@ fn the_backup_does_nothing_by_itself() {
     // OSC takes over.
     osc("/takeOver");
     backup.until_phase(Phase::Leading);
-    primary.until_phase(Phase::StoodDown);
-    assert!(go(primary).is_err_and(|e| e == AppError::StoodDown.into()));
+    primary.until_phase(Phase::Following);
+    assert!(go(primary).is_err_and(|e| e == AppError::IsBackup.into()));
     assert!(go(backup).unwrap().is_ok());
     backup.until_runs(cues[0], true);
     pair.end();
@@ -472,7 +472,7 @@ fn shared_settings_count_on_the_backup_but_are_not_its_own() {
     assert_eq!(own(backup).device.as_deref(), Some("@silent"));
     // They stay after a takeover.
     backup.call(Call::TakeOver { by_control: false }).unwrap();
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     backup.edits();
     backup.edit(EditOp::Delete { ids: cues }).unwrap();
     assert_eq!((backup.settings().fade_all, own(backup).fade_all), (7.5, before));
@@ -493,16 +493,26 @@ fn a_takeover_with_the_link_and_back() {
     primary.act(Action::Go);
     backup.until_runs(cues[0], true);
     backup.call(Call::TakeOver { by_control: true }).unwrap();
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     assert!(primary.has_notice(|notice| matches!(notice, Notice::StoodDown { .. })));
     // Both play on; only one is operated.
     backup.until_runs(cues[0], true);
     primary.until_runs(cues[0], true);
     primary.act(Action::Go);
     primary.until_state("refused", |state| state.refused == 1);
+    // The one that was taken over from has become the backup by itself.
+    assert_eq!(
+        (primary.state().role, backup.state().role),
+        (RedundancyRole::Backup, RedundancyRole::Primary)
+    );
     backup.act(Action::Go);
     backup.until_runs(cues[1], true);
+    primary.until_runs(cues[1], true);
     backup.edits();
+    cues.push(backup.add_wait());
+    primary.until_cues(&cues);
+    pair.lan.network.stall(true);
+    primary.until_phase(Phase::OnItsOwn);
     cues.push(backup.add_wait());
     let (check, checked) = mpsc::channel();
     backup.backend.send(Request::CloseCheck(check)).unwrap();
@@ -510,16 +520,11 @@ fn a_takeover_with_the_link_and_back() {
     assert!(checked.dirty && checked.other_lacks_changes);
     // Save saves this computer's copy.
     backup.backend.ask_blocking(Request::Save, PATIENCE).unwrap();
-    assert_eq!(primary.cues().len(), 2);
-
-    // The one that was taken over from becomes the backup, and gets the changes.
-    primary.call(Call::Join).unwrap();
+    assert_eq!(primary.cues().len(), 3);
+    pair.lan.network.stall(false);
+    pair.lan.network.rejoin();
     primary.until_phase(Phase::Following);
     primary.until_cues(&cues);
-    assert_eq!(
-        (primary.state().role, backup.state().role),
-        (RedundancyRole::Backup, RedundancyRole::Primary)
-    );
     backup.act(Action::StopAll);
     backup.act(Action::StartCue(cues[2]));
     primary.until_runs(cues[2], true);
@@ -555,8 +560,6 @@ fn a_backup_plays_on_after_a_crash_and_takes_over() {
     let primary = start(&lan, "primary", &primary);
     let file = primary.dir.join("Hamlet/Hamlet.jqshow");
     primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
-    primary.until_phase(Phase::StoodDown);
-    primary.call(Call::Join).unwrap();
     primary.until_phase(Phase::Following);
     primary.until_cues(&cues);
     Pair { primary, backup, lan, dir }.end();
@@ -583,7 +586,7 @@ fn a_pulled_cable_is_no_reason_to_stop() {
     assert_eq!(primary.state().phase, Phase::Leading, "it cannot know");
     pair.lan.network.stall(false);
     pair.lan.network.rejoin();
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     assert_eq!(backup.state().phase, Phase::Leading);
     // And back.
     std::thread::sleep(Duration::from_millis(50));
@@ -674,7 +677,56 @@ fn an_older_show_never_replaces_a_newer_one_by_itself() {
     }
 }
 
-/// The backup took over and edited; control is taken back and its version chosen while a cue runs, which goes on.
+/// Taking over again goes on where the show is by then, not where this computer was as it was taken over from.
+#[test]
+fn control_taken_back_goes_on_where_the_other_one_was() {
+    let (pair, mut cues) = pair("back-in-step");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    primary.act(Action::Go);
+    backup.until_runs(cues[0], true);
+    backup.call(Call::TakeOver { by_control: false }).unwrap();
+    primary.until_phase(Phase::Following);
+    backup.act(Action::StopCue(cues[0]));
+    backup.act(Action::Go);
+    backup.edits();
+    cues.push(backup.add_wait());
+    backup.act(Action::SetPlayhead(cues[2]));
+    primary.until_cues(&cues);
+    primary.until("the playhead", |told| told.state.run.playhead == Some(cues[2]));
+    primary.call(Call::TakeOver { by_control: false }).unwrap();
+    backup.until_phase(Phase::Following);
+    assert_eq!(
+        (primary.state().role, backup.state().role),
+        (RedundancyRole::Primary, RedundancyRole::Backup)
+    );
+    assert_eq!((primary.state().question, primary.cues().len()), (None, 3));
+    for computer in [primary, backup] {
+        computer.until_runs(cues[0], false);
+        computer.until_runs(cues[1], true);
+    }
+    primary.act(Action::Go);
+    backup.until_runs(cues[2], true);
+    pair.end();
+}
+
+/// A press that comes in on both, a little later on the one that is taken over from, does not take the lead back, though
+/// that one is the backup by then.
+#[test]
+fn one_press_on_both_takes_over_once() {
+    let (pair, _) = pair("one-press");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    let press = |on: &Computer| {
+        on.backend.send(Request::Osc(vec![("/takeOver".to_owned(), Vec::new())], Arc::new(()))).unwrap();
+    };
+    press(backup);
+    primary.until_phase(Phase::Following);
+    press(primary);
+    primary.until_state("refused", |state| state.refused == 1);
+    assert_eq!((primary.state().phase, backup.state().phase), (Phase::Following, Phase::Leading));
+    pair.end();
+}
+
+/// The two led apart from each other; the version of the one that has to follow is chosen while a cue runs, which goes on.
 #[test]
 fn the_backups_version_can_be_taken_while_a_cue_runs() {
     let (pair, mut cues) = pair("taken-back");
@@ -682,12 +734,16 @@ fn the_backups_version_can_be_taken_while_a_cue_runs() {
     primary.act(Action::StartCue(cues[0]));
     backup.until_runs(cues[0], true);
     backup.call(Call::TakeOver { by_control: false }).unwrap();
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
+    pair.lan.network.stall(true);
+    primary.until_phase(Phase::OnItsOwn);
     backup.edits();
     cues.push(backup.add_wait());
     // It has noted its version.
     std::thread::sleep(Duration::from_millis(1500));
     primary.call(Call::TakeOver { by_control: false }).unwrap();
+    pair.lan.network.stall(false);
+    pair.lan.network.rejoin();
     primary.until_state("asks", |state| matches!(state.question, Some(Question::Version { .. })));
     primary.until_runs(cues[0], true);
     primary.call(Call::Answer(Answer::Theirs)).unwrap();
@@ -717,16 +773,16 @@ fn a_show_edited_on_both_is_decided_by_the_user() {
     std::thread::sleep(Duration::from_millis(1500));
     pair.lan.network.stall(false);
     pair.lan.network.rejoin();
-    primary.until_phase(Phase::StoodDown);
-    // By taking over again the primary leads with its show, but does not write over the other one's.
-    primary.call(Call::TakeOver { by_control: false }).unwrap();
-    primary.until_state("asks", |state| {
+    // The primary is to follow, but what was edited there is not given up without a question.
+    backup.until_state("asks", |state| {
         matches!(state.question, Some(Question::Version { diverged: true, .. }))
     });
-    backup.until_cues(&theirs);
-    primary.call(Call::Answer(Answer::Mine)).unwrap();
-    pair.follows(&mine);
-    backup.until("kept", |told| told.notices.iter().any(|n| matches!(n, Notice::VersionKept { .. })));
+    primary.until_phase(Phase::Preparing);
+    primary.until_cues(&mine);
+    backup.call(Call::Answer(Answer::Mine)).unwrap();
+    primary.until_phase(Phase::Following);
+    primary.until_cues(&theirs);
+    primary.until("kept", |told| told.notices.iter().any(|n| matches!(n, Notice::VersionKept { .. })));
     pair.end();
 }
 
@@ -866,7 +922,7 @@ fn a_show_taken_over_can_be_saved_as_a_complete_one() {
     let refused = crate::save_as::save_as(&backup.backend, &own, "Mine", options);
     assert_eq!(refused, Err(AppError::IsBackup.into()));
     backup.call(Call::TakeOver { by_control: false }).unwrap();
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     backup.edits();
     crate::save_as::save_as(&backup.backend, &own, "Mine", options).unwrap();
     let saved = ShowFile::load(&own.join("Mine/Mine.jqshow")).unwrap();
@@ -922,7 +978,7 @@ fn a_backup_that_joins_after_the_last_cue_stands_there_too() {
     again.act(Action::Go);
     std::thread::sleep(Duration::from_millis(200));
     assert!(again.told.lock().unwrap().state.run.fading.is_empty());
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     again.act(Action::StartCue(cues[0]));
     again.until_runs(cues[0], true);
     again.machine.crash();

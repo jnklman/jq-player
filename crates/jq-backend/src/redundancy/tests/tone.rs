@@ -1,4 +1,4 @@
-//! The pilot tones of two computers whose outputs and inputs are wired to each other: what comes out of the real callback of
+//! The pilot tone between two computers whose outputs and inputs are wired to each other: what comes out of the real callback of
 //! one gets to the captures of the other, only without devices.
 
 use std::collections::VecDeque;
@@ -12,7 +12,7 @@ const RATE: usize = 48_000;
 const CHANNELS: usize = 4;
 /// The tone's.
 const CHANNEL: usize = 4;
-/// Both computers hear the tone, and each knows that the other one sends it.
+/// The backup hears the tone, and knows that the primary sends it.
 const KNOWN: Duration = Duration::from_millis(3_500);
 const LONG: Duration = Duration::from_millis(4_500);
 
@@ -114,7 +114,7 @@ fn hears(state: &RedundancyState) -> Option<Hears> {
     Some(state.pilot.as_ref()?.listens.as_ref()?.hears)
 }
 
-/// Two that hear each other's tone.
+/// Two that are wired to each other, the backup hearing the primary's tone.
 fn wired(name: &str) -> Wired {
     let (there, back) = (Cable::default(), Cable::default());
     let sink = |which: &str| format!("@{which}-of-{name}");
@@ -138,17 +138,15 @@ fn wired(name: &str) -> Wired {
         computer.set_tone(tone("desk"));
     }
     let wired = Wired { pair, cues, there, back, over, cables };
-    wired.hear_each_other();
+    wired.is_heard();
     wired
 }
 
 impl Wired {
     #[track_caller]
-    fn hear_each_other(&self) {
-        for computer in [&self.pair.primary, &self.pair.backup] {
-            computer.until_sends(Sends::On);
-            computer.until_hears(Hears::Other);
-        }
+    fn is_heard(&self) {
+        self.pair.primary.until_sends(Sends::On);
+        self.pair.backup.until_hears(Hears::Other);
         std::thread::sleep(KNOWN);
     }
 
@@ -163,47 +161,40 @@ impl Wired {
 fn one_press_on_take_over_switches_the_sound_as_well() {
     let wired = wired("tone-takeover");
     let (primary, backup) = (&wired.pair.primary, &wired.pair.backup);
-    for computer in [primary, backup] {
-        let state = computer.state();
-        assert_eq!(state.tone, Tone::Heard);
-        let pilot = state.pilot.clone().unwrap();
-        assert!(pilot.crossed.is_empty());
-        let listens = pilot.listens.unwrap();
-        assert_eq!((listens.input.status, listens.level_db), (InputStatus::Running, Some(-20)));
-    }
+    assert_eq!((primary.state().tone, backup.state().tone), (Tone::Unknown, Tone::Heard));
+    let pilot = |of: &Computer| of.state().pilot.clone().unwrap();
+    // Only the one in control sends, and only the other one listens.
+    assert_eq!((pilot(primary).sends, pilot(primary).listens), (Sends::On, None));
+    let (pilot, listens) = (pilot(backup), pilot(backup).listens.unwrap());
+    assert!(pilot.crossed.is_empty());
+    assert_eq!(pilot.sends, Sends::Off(Silence::NotInControl));
+    assert_eq!((listens.input.status, listens.level_db), (InputStatus::Running, Some(-20)));
     primary.act(Action::Go);
     backup.until_runs(wired.cues[0], true);
 
+    // Back and forth: the sound goes over each time, and there are never two tones.
+    let (mut leader, mut follower) = ((primary, &wired.there), (backup, &wired.back));
+    for _ in 0..2 {
+        let frequency = leader.1.frequency();
+        assert!((frequency - jq_audio::PILOT_TONE).abs() < 60.0, "{frequency} Hz");
+        assert!(!follower.1.sounds());
+        follower.0.call(Call::TakeOver { by_control: false }).unwrap();
+        (leader, follower) = (follower, leader);
+        leader.0.until_taken_over();
+        leader.0.until_sends(Sends::On);
+        follower.0.until_phase(Phase::Following);
+        follower.0.until_sends(Sends::Off(Silence::NotInControl));
+        follower.0.until_hears(Hears::Other);
+        std::thread::sleep(KNOWN);
+        assert_eq!((leader.0.state().trouble, follower.0.state().trouble), (None, None));
+    }
+    // On its own it sends none either, until it takes over.
+    wired.pair.lan.network.stall(true);
+    backup.until_phase(Phase::OnItsOwn);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!wired.back.sounds());
     backup.call(Call::TakeOver { by_control: false }).unwrap();
-    backup.until_taken_over();
-    // What was the primary's falls silent, and a unit that looks for it goes over to this one, which has never stopped.
-    primary.until_sends(Sends::Off(Silence::StoodDown));
-    backup.until_hears(Hears::Stopped);
-    assert_eq!(backup.state().tone, Tone::Unknown);
-    primary.until_hears(Hears::Other);
-    assert_eq!(hears(&primary.state()), Some(Hears::Other));
-
-    // As the backup of the one that leads now it has one again.
-    primary.call(Call::Join).unwrap();
-    primary.until_phase(Phase::Following);
-    primary.until_sends(Sends::On);
-    wired.hear_each_other();
-    assert_eq!(
-        (primary.state().role, backup.state().role),
-        (RedundancyRole::Backup, RedundancyRole::Primary)
-    );
-    // Each has the tone it had, or a changeover unit would have to be set anew.
-    for (cable, tone) in [(&wired.there, jq_audio::PRIMARY_TONE), (&wired.back, jq_audio::BACKUP_TONE)] {
-        let frequency = cable.frequency();
-        assert!((frequency - tone).abs() < 60.0, "{frequency} Hz in place of {tone}");
-    }
-    // The user says anew which is which.
-    let settings = RedundancySettings { role: RedundancyRole::Standalone, ..backup.settings().redundancy };
-    backup.call(Call::Set(settings)).unwrap();
-    backup.become_role(RedundancyRole::Primary);
-    for computer in [primary, backup] {
-        computer.until_state("its own tone", |state| !state.tones_swapped);
-    }
+    backup.until_sends(Sends::On);
     wired.end();
 }
 
@@ -237,7 +228,7 @@ fn a_tone_that_stops_for_a_reason_is_no_failure() {
     primary.new_show("Lear");
     let cue = primary.add_wait();
     backup.until_cues(&[cue]);
-    wired.hear_each_other();
+    wired.is_heard();
 
     let off = PilotTone { on: false, ..tone("desk") };
     primary.set_tone(off);
@@ -276,7 +267,7 @@ fn a_cut_network_is_told_from_a_dead_primary() {
     backup.until_state("took over", |state| {
         state.taken.is_some_and(|taken| taken.by == TakenBy::Itself(Failure::Dead))
     });
-    assert_eq!(backup.state().pilot.as_ref().unwrap().sends, Sends::On);
+    backup.until_sends(Sends::On);
     wired.end();
 }
 
@@ -287,12 +278,9 @@ fn a_tone_that_is_gone_with_the_link_there_is_asked_about() {
     let backup = &wired.pair.backup;
     backup.mode(TakeoverMode::Automatic);
     wired.there.cut.store(true, Ordering::Relaxed);
-    wired.back.cut.store(true, Ordering::Relaxed);
     backup.until_state("asks", |state| {
         state.trouble.is_some_and(|trouble| trouble.failure == Failure::ToneGone && trouble.asks)
     });
-    // The primary sees it as well, of the backup.
-    wired.pair.primary.until_hears(Hears::Gone);
     let start = Instant::now();
     while start.elapsed() < LONG {
         assert!(!backup.state().phase.leads());
@@ -339,7 +327,7 @@ fn the_tone_stops_while_the_show_thread_hangs() {
     backup.until_taken_over();
     let sounded = wired.there.listen_for_tone();
     drop(hangs);
-    primary.until_sends(Sends::Off(Silence::StoodDown));
+    primary.until_sends(Sends::Off(Silence::NotInControl));
     std::thread::sleep(Duration::from_millis(1_500));
     assert!(!sounded.load(Ordering::Relaxed));
     wired.end();
@@ -353,6 +341,11 @@ impl Cable {
         crossings as f64 * RATE as f64 / samples.len() as f64
     }
 
+    /// Whether anything but silence is on it. (0.001: far below the tone, far above the keep-alive noise.)
+    fn sounds(&self) -> bool {
+        self.samples.lock().unwrap().iter().any(|sample| sample.abs() > 0.001)
+    }
+
     /// Whether anything but silence is put in from now on. (The feeding end takes it all the same.)
     fn listen_for_tone(&self) -> Arc<AtomicBool> {
         let (sounded, cable) = (Arc::new(AtomicBool::new(false)), self.clone());
@@ -360,8 +353,7 @@ impl Cable {
         std::thread::spawn(move || {
             let start = Instant::now();
             while start.elapsed() < Duration::from_secs(8) {
-                // (0.001: far below the tone, far above the keep-alive noise.)
-                if cable.samples.lock().unwrap().iter().any(|sample| sample.abs() > 0.001) {
+                if cable.sounds() {
                     tell.store(true, Ordering::Relaxed);
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -369,22 +361,6 @@ impl Cable {
         });
         sounded
     }
-}
-
-/// Wired to itself a computer knows nothing of the other one, however well it hears.
-#[test]
-fn its_own_tone_is_not_taken_for_the_other_ones() {
-    let wired = wired("tone-itself");
-    let backup = &wired.pair.backup;
-    wired.there.cut.store(true, Ordering::Relaxed);
-    let loops = Cable { samples: wired.there.samples.clone(), cut: Arc::default() };
-    let device = "@itself-of-tone-itself";
-    sinks::plug_in(device, CHANNELS as u16, move |samples, count| loops.put(samples, count));
-    backup.set(|settings| settings.device = Some(device.into()));
-    backup.until_hears(Hears::Itself);
-    let state = backup.state();
-    assert_eq!((state.tone, state.trouble), (Tone::Unknown, None));
-    wired.end();
 }
 
 /// A primary started anew does not take the sound from the backup that plays on.
@@ -442,12 +418,10 @@ fn the_state_says_why_there_is_no_tone() {
     primary.set_tone(PilotTone { channel: Some(7), ..tone("desk") });
     primary.until_sends(Sends::Off(Silence::NoChannel { channels: 2 }));
     primary.until_state("nothing crosses", |state| state.pilot.as_ref().unwrap().crossed.is_empty());
-    primary.until_state("listens", |state| {
-        let listens = state.pilot.as_ref().unwrap().listens.as_ref();
-        listens.is_some_and(|listens| {
-            listens.hears == Hears::Nothing && listens.input.status == InputStatus::Opening
-        })
-    });
+    // (A backup says so before it is needed.)
+    pair.backup.set_tone(PilotTone { input: None, ..tone("desk") });
+    pair.backup.until_sends(Sends::Off(Silence::NoDevice));
+    assert_eq!(primary.state().pilot.as_ref().unwrap().listens, None, "only the backup listens");
     let nowhere = RedundancySettings {
         tone: PilotTone { channel: Some(0), ..tone("desk") },
         ..primary.settings().redundancy

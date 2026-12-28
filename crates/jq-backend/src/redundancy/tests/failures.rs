@@ -133,7 +133,7 @@ fn a_show_thread_that_hangs_is_noticed_and_finds_itself_taken_over() {
     backup.until_taken(TakenBy::Control);
     std::thread::sleep(Duration::from_millis(100));
     drop(hangs);
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     primary.until_state("refused", |state| state.refused == 1);
     primary.until_runs(cues[1], false);
     backup.until_runs(cues[1], false);
@@ -153,7 +153,7 @@ fn a_program_that_stood_still_asks_first_whether_it_still_leads() {
     backup.until_phase(Phase::Leading);
     pair.lan.network.rejoin();
     drop(hangs);
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     primary.until_state("refused", |state| state.refused == 1);
     primary.until_runs(cues[1], false);
     pair.end();
@@ -167,7 +167,7 @@ fn in_automatic_mode_a_hanging_primary_is_taken_over_from() {
     let hangs = primary.hang();
     backup.until_taken(TakenBy::Itself(Failure::Hangs));
     drop(hangs);
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     pair.end();
 }
 
@@ -194,7 +194,7 @@ fn a_lost_interface_is_told_by_the_primary_itself() {
     backup.until_runs(cues[0], true);
     backup.pretend(plays(Sound::Plays));
     backup.until_taken(TakenBy::Itself(Failure::SoundLost));
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     // Its user takes the lead back although nothing is better: that is no reason to take over once more.
     primary.call(Call::TakeOver { by_control: false }).unwrap();
     backup.until_phase(Phase::Following);
@@ -342,7 +342,7 @@ fn what_was_not_sent_is_listed_before_a_takeover() {
     // Heard of again, there is nothing to send from the one that has stood down.
     pair.lan.network.stall(false);
     pair.lan.network.rejoin();
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     assert!(primary.state().unsent.is_empty());
     pair.end();
 }

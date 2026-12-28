@@ -1,21 +1,20 @@
-//! The pilot tones: when this computer sends its own, and what it makes of the other one's.
+//! The pilot tone: when this computer sends it, and what the backup makes of the other one's.
 //!
-//! A tone says that what comes out of an output is worth hearing: a changeover unit that finds none goes over to the other
-//! computer. So whoever leads sends one, and so does the backup once it does what the primary does, by which the primary
-//! knows as well that the backup's sound comes out. One that was taken over from sends none, which switches the sound with
-//! the takeover, and neither does a backup that has yet to get there. A primary started anew waits a moment before it begins: the
-//! backup may play on what it knows nothing of.
+//! A tone says which output is to be heard, so only the computer in control sends one: a changeover unit never has two
+//! to choose from, and the sound goes over with the takeover. The backup listens for it, to know whether sound really comes
+//! out of the primary; how the backup does the primary knows from the network alone. A primary started anew waits a moment
+//! before it begins: the backup may play on what it knows nothing of.
 //!
 //! With each heartbeat a computer says whether it sends. A tone that is missing while it does not (another device is being
 //! opened, no show is open) says nothing, also if the connection is lost right then.
 
 use std::time::{Duration, Instant};
 
-use jq_audio::{BACKUP_TONE, PRIMARY_TONE, Sense, ToneOut};
+use jq_audio::{PILOT_TONE, Sense, ToneOut};
 use jq_core::{InputStatus, RedundancyRole};
 
 use super::alarm::{Sound, Tone};
-use super::state::{Hears, Listens, NotReady, Phase, Pilot, Sends, Silence};
+use super::state::{Hears, Listens, NotReady, Pilot, Sends, Silence};
 use super::{Redundancy, is_quiet};
 use crate::session::{Session, ToneIn};
 
@@ -57,27 +56,16 @@ impl Tones {
     }
 }
 
-/// The frequencies of the other computer's tone and of the own one, for one with this role; `swapped`: the two have changed
-/// places ([`super::RedundancyState::tones_swapped`]).
-pub fn tones_of(role: RedundancyRole, swapped: bool) -> (f64, f64) {
-    match (role == RedundancyRole::Backup) != swapped {
-        true => (PRIMARY_TONE, BACKUP_TONE),
-        false => (BACKUP_TONE, PRIMARY_TONE),
-    }
-}
-
 fn hears(tone: &ToneIn, they_send: bool) -> Hears {
     if !matches!(tone.input.status, InputStatus::Running | InputStatus::Silent) {
         return Hears::Nothing;
     }
-    match (tone.heard.other, tone.heard.own) {
-        (Sense::Heard, Sense::Heard) => Hears::Both,
-        (Sense::Heard, _) => Hears::Other,
-        (_, Sense::Heard) => Hears::Itself,
-        (Sense::Gone, _) if tone.unsure => Hears::Unsure,
-        (Sense::Gone, _) if !they_send => Hears::Stopped,
-        (Sense::Gone, _) => Hears::Gone,
-        (Sense::Never, _) => Hears::Nothing,
+    match tone.heard.sense {
+        Sense::Heard => Hears::Other,
+        Sense::Gone if tone.unsure => Hears::Unsure,
+        Sense::Gone if !they_send => Hears::Stopped,
+        Sense::Gone => Hears::Gone,
+        Sense::Never => Hears::Nothing,
     }
 }
 
@@ -93,20 +81,19 @@ impl Redundancy {
             None => Sends::On,
             Some(why) => Sends::Off(why),
         });
-        self.tones.begun |= matches!(sends, Some(Sends::On | Sends::Off(Silence::StoodDown)));
+        self.tones.begun |= matches!(sends, Some(Sends::On | Sends::Off(Silence::NotInControl)));
         self.touched |= self.tones.sends != sends;
         self.tones.sends = sends;
         let mut goes_out = false;
         if let Some(session) = session {
-            let (other, own) = tones_of(self.settings.role, self.file.known.tones_swapped);
             let level = (sends == Some(Sends::On)).then_some(self.settings.tone.level_db);
             let channel = self.settings.tone.channel.filter(|_| self.has_tones());
             session.play_tone(channel.map(|channel| ToneOut {
                 channel,
-                frequency: own as f32,
+                frequency: PILOT_TONE as f32,
                 level_db: level,
             }));
-            session.listen_for_tone((other, own));
+            session.listen_for_tone(self.has_tones() && self.course.phase.is_backup());
             goes_out = session.output.plays_tone() && self.watching.output_plays();
         }
         self.tones.since = if goes_out { self.tones.since.or(Some(now)) } else { None };
@@ -118,16 +105,14 @@ impl Redundancy {
     fn why_silent(&mut self, session: Option<&Session>, now: Instant) -> Option<Silence> {
         let Some(channel) = self.settings.tone.channel else { return Some(Silence::NoChannelSet) };
         let Some(session) = session else { return Some(Silence::NoShow) };
-        match self.course.phase {
-            Phase::StoodDown => return Some(Silence::StoodDown),
-            Phase::Preparing => return Some(Silence::Preparing),
-            Phase::Alone | Phase::Leading | Phase::Following | Phase::OnItsOwn => {}
-        }
         if !session.has_audio() {
             return Some(Silence::NoDevice);
         }
         if let Some(channels) = session.output.stream_channels().filter(|&channels| channel > channels) {
             return Some(Silence::NoChannel { channels });
+        }
+        if !self.course.phase.leads() {
+            return Some(Silence::NotInControl);
         }
         if !self.tones.begun
             && let Some(why) = self.waits_for_backup(session, now)
@@ -171,13 +156,13 @@ impl Redundancy {
         }
         let tone = session.and_then(Session::tone_in).map(|tone| hears(tone, self.tones.they_send));
         match tone {
-            Some(Hears::Other | Hears::Both) => Tone::Heard,
+            Some(Hears::Other) => Tone::Heard,
             Some(Hears::Gone) => Tone::Gone,
             _ => Tone::Unknown,
         }
     }
 
-    /// Both tones, for a frontend.
+    /// For a frontend.
     pub(super) fn pilot(&mut self, session: Option<&Session>) -> Option<Pilot> {
         let sends = self.tones.sends?;
         let listens = session.and_then(Session::tone_in).map(|tone| Listens {
@@ -205,31 +190,24 @@ mod tests {
     #[test]
     fn a_missing_tone_counts_only_if_it_is_sent_and_the_input_is_well() {
         let running = InputState { status: InputStatus::Running, ..InputState::default() };
-        let of = |other, own| ToneIn {
+        let of = |sense| ToneIn {
             input: running.clone(),
-            heard: Heard { other, own, ..Heard::default() },
+            heard: Heard { sense, ..Heard::default() },
             unsure: false,
         };
         let (never, heard, gone) = (Sense::Never, Sense::Heard, Sense::Gone);
-        assert_eq!(hears(&of(never, never), true), Hears::Nothing);
-        assert_eq!(hears(&of(heard, never), false), Hears::Other);
-        assert_eq!(hears(&of(heard, heard), true), Hears::Both);
-        assert_eq!(hears(&of(never, heard), true), Hears::Itself);
-        assert_eq!(hears(&of(gone, heard), true), Hears::Itself);
-        assert_eq!(hears(&of(gone, never), true), Hears::Gone);
-        assert_eq!(hears(&of(gone, gone), false), Hears::Stopped);
-        assert_eq!(hears(&ToneIn { unsure: true, ..of(gone, never) }, true), Hears::Unsure);
-        assert_eq!(hears(&ToneIn { unsure: true, ..of(heard, never) }, true), Hears::Other);
+        assert_eq!(hears(&of(never), true), Hears::Nothing);
+        assert_eq!(hears(&of(heard), false), Hears::Other);
+        assert_eq!(hears(&of(gone), true), Hears::Gone);
+        assert_eq!(hears(&of(gone), false), Hears::Stopped);
+        assert_eq!(hears(&ToneIn { unsure: true, ..of(gone) }, true), Hears::Unsure);
+        assert_eq!(hears(&ToneIn { unsure: true, ..of(heard) }, true), Hears::Other);
         let lost = InputState { status: InputStatus::Opening, ..InputState::default() };
-        assert_eq!(hears(&ToneIn { input: lost, ..of(gone, never) }, true), Hears::Nothing);
+        assert_eq!(hears(&ToneIn { input: lost, ..of(gone) }, true), Hears::Nothing);
     }
 
     #[test]
-    fn the_two_never_have_the_same_tone_and_a_level_does_not_flicker() {
-        let [primary, backup] =
-            [RedundancyRole::Primary, RedundancyRole::Backup].map(|role| tones_of(role, false));
-        assert_eq!(primary, (backup.1, backup.0));
-        assert_ne!(primary.0, primary.1);
+    fn a_level_does_not_flicker() {
         let mut tones = Tones::default();
         let shown = [-20.4, -20.6, -20.4, -21.0, -20.5].map(|db| tones.shown_level(Some(db)));
         assert_eq!(shown, [-20, -20, -20, -21, -21].map(Some));

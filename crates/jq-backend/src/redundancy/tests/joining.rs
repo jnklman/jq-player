@@ -214,10 +214,9 @@ fn taking_over_back_and_forth_leaves_no_gap() {
         let (mut leader, mut backup) = (one, other);
         for round in 0..6 {
             backup.call(Call::TakeOver { by_control: false }).unwrap();
-            leader.until_phase(Phase::StoodDown);
+            leader.until_phase(Phase::Following);
             if round % 2 == 0 {
                 // It joins the other one, and gets its place.
-                leader.call(Call::Join).unwrap();
                 leader.until_phase(Phase::Following);
                 (leader, backup) = (backup, leader);
             } else {
@@ -242,8 +241,7 @@ fn changing_places_may_go_wrong_halfway() {
     pair.lan.network.set_delay(Duration::from_millis(150), Duration::ZERO);
     backup.call(Call::TakeOver { by_control: false }).unwrap();
     primary.until_phase(Phase::StoodDown);
-    // The user thinks better of it before the other one has answered.
-    primary.call(Call::Join).unwrap();
+    // Its user takes the lead back before the other one has answered that it may join.
     std::thread::sleep(Duration::from_millis(50));
     primary.call(Call::TakeOver { by_control: false }).unwrap();
     backup.until_phase(Phase::Following);
@@ -253,14 +251,9 @@ fn changing_places_may_go_wrong_halfway() {
     // The answer is lost.
     backup.call(Call::TakeOver { by_control: false }).unwrap();
     primary.until_phase(Phase::StoodDown);
-    primary.call(Call::Join).unwrap();
     backup.until_state("changed", |state| state.role == RedundancyRole::Primary);
     pair.lan.network.cut();
     pair.lan.network.rejoin();
-    backup.until_state("met again", |state| state.link == LinkState::Connected);
-    primary.until_state("the other one leads", |state| state.peer.as_ref().is_some_and(|peer| peer.leads));
-    assert_eq!(roles(), (RedundancyRole::Primary, RedundancyRole::Backup));
-    primary.call(Call::Join).unwrap();
     same(backup, primary);
     assert_eq!(roles(), (RedundancyRole::Backup, RedundancyRole::Primary));
     pair.end();
@@ -284,19 +277,17 @@ fn a_former_primary_joins_in_the_middle() {
     let primary = start(&lan, "primary", &folder);
     let file = folder.join("show/Hamlet/Hamlet.jqshow");
     primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
-    primary.until_phase(Phase::StoodDown);
-    assert!(plays(&primary).is_empty());
-    primary.call(Call::Join).unwrap();
+    primary.until_phase(Phase::Following);
     primary.until_cues(&cues);
     same(&backup, &primary);
     primary.until_plays(&cues[..2]);
     primary.until_runs(cues[2], true);
     // And leads again, with all of it.
     primary.call(Call::TakeOver { by_control: false }).unwrap();
-    backup.until_phase(Phase::StoodDown);
+    backup.until_phase(Phase::Following);
     primary.act(Action::StopCue(cues[0]));
     primary.until_plays(&cues[1..2]);
-    backup.until_plays(&cues[..2]);
+    backup.until_plays(&cues[1..2]);
     Pair { primary, backup, lan, dir }.end();
 }
 
@@ -376,7 +367,7 @@ fn both_go_by_what_both_have_room_for() {
     primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
     agreed(&primary, reverbs, 6);
     lan.network.rejoin();
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     // Until the pair is no more, on both.
     backup.call(Call::Unpair).unwrap();
     for computer in [&primary, &backup] {

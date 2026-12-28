@@ -271,14 +271,14 @@ impl Shelf {
     /// Takes away what stays until dismissed but is not so any more: that the other computer has taken over, that it cannot
     /// connect, and that the copy of its show is missing. (Only as that ends: a notice may be here before the state it belongs to.)
     pub fn settle(&mut self, before: &RedundancyState, now: &RedundancyState) {
-        let stood_down = |state: &RedundancyState| state.phase == Phase::StoodDown;
         let fails = |state: &RedundancyState| matches!(state.link, LinkState::NotListening(_));
         let follows = |state: &RedundancyState| state.phase == Phase::Following;
-        let joined = stood_down(before) && !stood_down(now);
+        // (It is still so once this one follows as the backup.)
+        let leads_again = !before.phase.leads() && now.phase.leads();
         let reachable = fails(before) && !fails(now);
         let has_copy = !follows(before) && follows(now);
         self.shown.retain(|shown| match &shown.message {
-            Message::Notice(Notice::StoodDown { .. }) => !joined,
+            Message::Notice(Notice::StoodDown { .. }) => !leads_again,
             Message::Notice(Notice::RedundancyListenFailed { .. }) => !reachable,
             Message::Notice(Notice::CopyGone { .. }) => !has_copy,
             _ => true,
@@ -332,7 +332,10 @@ mod tests {
         shelf.settle(&leads, &leads);
         shelf.settle(&leads, &stood_down);
         assert_eq!(shelf.shown().len(), 1);
-        shelf.settle(&stood_down, &of(Phase::Preparing, LinkState::Connecting));
+        let joins = of(Phase::Preparing, LinkState::Connecting);
+        shelf.settle(&stood_down, &joins);
+        assert_eq!(shelf.shown().len(), 1, "it is told, though this one follows by itself");
+        shelf.settle(&joins, &leads);
         assert!(shelf.shown().is_empty());
 
         let error = jq_i18n::Detail::Text("in use".into());

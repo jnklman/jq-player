@@ -22,7 +22,8 @@ pub enum Phase {
     Alone,
     /// It is operated, and the other one follows it.
     Leading,
-    /// The primary that the backup has taken over from: it plays on, but is not operated.
+    /// The primary that the backup has taken over from: it plays on, but is not operated. Once the two have changed places,
+    /// which they do by themselves while they are connected, it is the backup.
     StoodDown,
     /// The backup, not yet with all it needs to follow.
     Preparing,
@@ -261,10 +262,8 @@ pub enum Silence {
     /// The output is open with only so many. If the device has more, they are opened when settings are applied while no cue
     /// runs.
     NoChannel { channels: usize },
-    /// The other computer has taken over.
-    StoodDown,
-    /// This backup does not yet do what the primary does.
-    Preparing,
+    /// The other computer is in control, or was until it was lost: only the one that is sends a tone.
+    NotInControl,
     /// Just started, this primary looks for the backup first, for some seconds.
     Meeting,
     /// Just started, and the backup plays on what ran before ([`Question::PrimaryRestarted`] there).
@@ -286,10 +285,6 @@ pub enum Hears {
     #[default]
     Nothing,
     Other,
-    /// The other one's, and this computer's own.
-    Both,
-    /// Only this computer's own: it is wired or routed to itself. Nothing is known of the other one.
-    Itself,
     /// The other one's is gone.
     Gone,
     /// It is gone, but the other computer says that it sends none.
@@ -315,12 +310,12 @@ pub enum Crossed {
     Preview,
 }
 
-/// The pilot tones, while they are on and there is another computer for them.
+/// The pilot tone, while it is on and there is another computer for it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pilot {
-    /// This computer's own.
+    /// Of the computer in control.
     pub sends: Sends,
-    /// The other one's; `None`: no input is set, or no show is open, without which no device is.
+    /// Of the backup; `None`: this one is in control, no input is set, or no show is open, without which no device is.
     pub listens: Option<Listens>,
     pub crossed: Vec<Crossed>,
 }
@@ -372,10 +367,8 @@ pub struct RedundancyState {
     pub trouble: Option<Trouble>,
     /// Whether the other one's pilot tone is heard.
     pub tone: Tone,
-    /// Both tones in detail; `None`: they are off.
+    /// The tone in detail; `None`: it is off.
     pub pilot: Option<Pilot>,
-    /// The two have changed places and each has kept its tone ([`super::tones_of`]).
-    pub tones_swapped: bool,
     /// Of this computer's last takeover, as long as it leads by it.
     pub taken: Option<Taken>,
     /// On the backup, while it follows.

@@ -339,7 +339,7 @@ fn files_from_anywhere_go_nowhere_else_on_the_backup() {
 
     // Saved as a show of its own it has them all.
     backup.call(Call::TakeOver { by_control: false }).unwrap();
-    primary.until_phase(Phase::StoodDown);
+    primary.until_phase(Phase::Following);
     backup.edits();
     let options = jq_core::SaveAsOptions::default();
     crate::save_as::save_as(&backup.backend, &backup.dir, "Mine", options).unwrap();
@@ -391,8 +391,7 @@ fn a_restarted_primary_is_not_asked_for_the_folder_of_its_own_show() {
     backup.edits();
     backup.add_wait();
     let primary = start(&lan, "primary", &folder);
-    primary.until_phase(Phase::StoodDown);
-    primary.call(Call::Join).unwrap();
+    primary.until_phase(Phase::Following);
     primary.until("the show", |told| told.view.as_ref().is_some_and(|view| view.show.cues.len() == 2));
     primary.until_ready();
     assert_eq!(primary.state().media.as_ref().unwrap().folder, Some(own));
@@ -410,8 +409,6 @@ fn a_show_that_was_this_computers_own_is_so_again_once_it_leads() {
     let before = std::fs::read(&original).unwrap();
 
     backup.call(Call::TakeOver { by_control: false }).unwrap();
-    primary.until_phase(Phase::StoodDown);
-    primary.call(Call::Join).unwrap();
     primary.until_phase(Phase::Following);
     primary.until_ready();
     backup.edits();
@@ -446,7 +443,7 @@ fn a_show_that_was_this_computers_own_is_so_again_once_it_leads() {
     assert_eq!(ShowFile::load(&copy).unwrap().show.cues.len(), 3);
 
     primary.call(Call::TakeOver { by_control: false }).unwrap();
-    backup.until_phase(Phase::StoodDown);
+    backup.until_phase(Phase::Following);
     primary.until("its own file again", |told| {
         told.view
             .as_ref()

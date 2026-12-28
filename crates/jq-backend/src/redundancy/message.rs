@@ -48,7 +48,7 @@ pub enum Message {
     LookAgain(Vec<String>),
     /// The other one is called so from now on.
     Renamed(String),
-    /// The one that was taken over from asks to be the backup from now on.
+    /// The one that was taken over from is to be the backup from now on, which it asks for by itself.
     Join,
     /// Granted: the other one listens as the primary.
     Swapped,
@@ -82,10 +82,6 @@ pub struct Standing {
     pub term: u64,
     /// Where it listens as the primary.
     pub port: u16,
-    /// Its user has already chosen the other's show, whatever versions there are.
-    pub yields: bool,
-    /// Its [`super::known::Known::tones_swapped`].
-    pub tones_swapped: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,8 +124,6 @@ mod tests {
                 follows: false,
                 term,
                 port: 1,
-                yields: false,
-                tones_swapped: false,
             })
         };
         assert!(standing(12).is_sane() && !standing(u64::MAX).is_sane());

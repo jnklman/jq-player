@@ -16,10 +16,8 @@ const PIECE: f64 = 0.1;
 const AROUND: usize = 200;
 /// From one place to the next there. As wide as each hears, so that nothing is left out between them.
 const SPACING: usize = 20;
-/// The places of one tone: its own first.
+/// The places: the tone's own first.
 const PLACES: usize = 1 + 2 * AROUND / SPACING;
-/// Those of both.
-const ALL: usize = 2 * PLACES;
 /// What a place takes in of noise is as wide as this, in Hz (the window's).
 const WIDTH: f64 = 1.5 / PIECE;
 
@@ -41,7 +39,7 @@ const GOES_ON_LEAST: f64 = 1e-7;
 /// It has to be missing in so many pieces in a row to be gone (half a second).
 const MISSING: u32 = 10;
 
-/// What became of one tone.
+/// What became of the tone.
 #[derive(Clone, Copy, Debug, Default)]
 struct Track {
     sense: Sense,
@@ -101,18 +99,18 @@ impl Track {
     }
 }
 
-/// Listens for the tone of the other computer, and for this one's own.
+/// Listens for a tone.
 pub struct Detector {
     window: Vec<f64>,
     /// What came in and is still to be looked at.
     samples: Vec<f32>,
     step: usize,
     /// Of each place, for the recursion.
-    factors: [f64; ALL],
-    /// Of the tones' own places: sine and cosine for the angle, how far that goes on in a step and how long that is, in
+    factors: [f64; PLACES],
+    /// Of the tone's own place: sine and cosine for the angle, how far that goes on in a step and how long that is, in
     /// turns.
-    turns: [Turn; 2],
-    tracks: [Track; 2],
+    turn: Turn,
+    track: Track,
     /// Pieces in a row with nothing but zeros.
     blank: u32,
 }
@@ -126,33 +124,28 @@ struct Turn {
 }
 
 impl Detector {
-    /// For a signal at `rate`; the frequencies are in Hz.
-    pub fn new(rate: u32, other: f64, own: f64) -> Self {
+    /// For a signal at `rate`; the tone's frequency is in Hz.
+    pub fn new(rate: u32, tone: f64) -> Self {
         let rate = f64::from(rate.max(8_000));
         let step = (rate * PIECE / 2.0).round() as usize;
         let length = 2 * step;
         let window = (0..length).map(|i| 0.5 - 0.5 * (TAU * i as f64 / length as f64).cos()).collect();
-        let place = |of: f64, i: usize| match i {
-            0 => of,
-            i if i <= PLACES / 2 => of - (i * SPACING) as f64,
-            i => of + ((i - PLACES / 2) * SPACING) as f64,
+        let place = |i: usize| match i {
+            0 => tone,
+            i if i <= PLACES / 2 => tone - (i * SPACING) as f64,
+            i => tone + ((i - PLACES / 2) * SPACING) as f64,
         };
-        let factors = std::array::from_fn(|i| {
-            let tone = if i < PLACES { other } else { own };
-            2.0 * (TAU * place(tone, i % PLACES) / rate).cos()
-        });
-        let turns = [other, own].map(|tone| {
-            let (sin, cos) = (TAU * tone / rate).sin_cos();
-            let length = tone * step as f64 / rate;
-            Turn { sin, cos, expected: length.fract(), length }
-        });
+        let factors = std::array::from_fn(|i| 2.0 * (TAU * place(i) / rate).cos());
+        let (sin, cos) = (TAU * tone / rate).sin_cos();
+        let turned = tone * step as f64 / rate;
+        let turn = Turn { sin, cos, expected: turned.fract(), length: turned };
         Self {
             window,
             samples: Vec::with_capacity(2 * length),
             step,
             factors,
-            turns,
-            tracks: [Track::default(); 2],
+            turn,
+            track: Track::default(),
             blank: 0,
         }
     }
@@ -171,44 +164,39 @@ impl Detector {
     /// Something is missing before what comes next.
     pub fn interrupt(&mut self) {
         self.samples.clear();
-        self.tracks.iter_mut().for_each(|track| track.angle = None);
+        self.track.angle = None;
     }
 
     /// Looks at the piece from `from` on.
     fn look(&mut self, from: usize) {
         let piece = &self.samples[from..from + self.window.len()];
         self.blank = if piece.iter().all(|sample| *sample == 0.0) { self.blank + 1 } else { 0 };
-        let (mut last, mut before) = ([0.0f64; ALL], [0.0f64; ALL]);
+        let (mut last, mut before) = ([0.0f64; PLACES], [0.0f64; PLACES]);
         for (sample, weight) in piece.iter().zip(&self.window) {
             let sample = f64::from(*sample) * weight;
-            for i in 0..ALL {
+            for i in 0..PLACES {
                 let next = sample + self.factors[i] * last[i] - before[i];
                 (before[i], last[i]) = (last[i], next);
             }
         }
         // (A sine of full scale has the power 1.)
         let scale = (4.0 / self.window.len() as f64).powi(2);
-        let powers: [f64; ALL] = std::array::from_fn(|i| {
+        let powers: [f64; PLACES] = std::array::from_fn(|i| {
             let power = last[i] * last[i] + before[i] * before[i] - self.factors[i] * last[i] * before[i];
             power.max(0.0) * scale
         });
-        for (i, track) in self.tracks.iter_mut().enumerate() {
-            let first = i * PLACES;
-            let around: f64 = powers[first + 1..first + PLACES].iter().sum();
-            let turn = self.turns[i];
-            let (real, imaginary) = (last[first] - before[first] * turn.cos, before[first] * turn.sin);
-            let angle = imaginary.atan2(real) / TAU;
-            track.take(powers[first], angle, around * SPACING as f64 / WIDTH, turn.expected, turn.length);
-        }
+        let around: f64 = powers[1..].iter().sum();
+        let turn = self.turn;
+        let (real, imaginary) = (last[0] - before[0] * turn.cos, before[0] * turn.sin);
+        let angle = imaginary.atan2(real) / TAU;
+        self.track.take(powers[0], angle, around * SPACING as f64 / WIDTH, turn.expected, turn.length);
     }
 
     pub fn heard(&self) -> Heard {
-        let [other, own] = self.tracks;
-        let of = |track: Track| (track.sense == Sense::Heard).then(|| 10.0 * track.power.log10());
+        let Track { sense, power, .. } = self.track;
         Heard {
-            other: other.sense,
-            own: own.sense,
-            level_db: of(other).or_else(|| of(own)),
+            sense,
+            level_db: (sense == Sense::Heard).then(|| 10.0 * power.log10()),
             blank: self.blank >= MISSING,
         }
     }

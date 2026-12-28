@@ -125,8 +125,7 @@ fn every_kind_has_words_in_both_languages() {
         Silence::NoShow,
         Silence::NoDevice,
         Silence::NoChannel { channels: 2 },
-        Silence::StoodDown,
-        Silence::Preparing,
+        Silence::NotInControl,
         Silence::Meeting,
         Silence::BackupPlaysOn,
         Silence::Hung,
@@ -135,15 +134,7 @@ fn every_kind_has_words_in_both_languages() {
         let sends = silences.into_iter().map(Sends::Off).chain([Sends::On]);
         sends.map(|sends| sends_text(sends).1).collect()
     });
-    let hears = [
-        Hears::Nothing,
-        Hears::Other,
-        Hears::Both,
-        Hears::Itself,
-        Hears::Gone,
-        Hears::Stopped,
-        Hears::Unsure,
-    ];
+    let hears = [Hears::Nothing, Hears::Other, Hears::Gone, Hears::Stopped, Hears::Unsure];
     worded("the other tone", || hears.into_iter().map(|hears| hears_text(hears, "FOH-1").1).collect());
     let crossed = [Crossed::Bus("Main".into()), Crossed::Preview];
     worded("what is on the tone's channel", || crossed.iter().map(crossed_text).collect());

@@ -48,6 +48,7 @@ mod versions;
 use addresses::Addresses;
 pub use alarm::{Failure, Sound, Tone};
 use course::{Course, Step};
+pub use jq_audio::PILOT_TONE;
 use known::KnownFile;
 use lead::{Follower, Tracked};
 use limits::Able;
@@ -68,7 +69,6 @@ pub use state::{
     Together, Trouble, Unsent, VersionInfo,
 };
 use tone::Tones;
-pub use tone::tones_of;
 use versions::{Relation, Version, changes_since, relation};
 
 /// The settings that both have, in the folder of a copy.
@@ -139,8 +139,6 @@ pub enum Call {
     /// On the backup: the question whether it is to take over ([`Trouble::asks`]) is not asked again until something else is
     /// wrong.
     KeepWaiting,
-    /// The primary that was taken over from becomes the backup of the other one.
-    Join,
 }
 
 /// Opens and closes shows, which the show thread does.
@@ -215,8 +213,6 @@ pub(crate) struct Redundancy {
     /// The show it is about to send.
     wanted: bool,
     holdup: Option<NotReady>,
-    /// The user has chosen the other one's show already.
-    yields: bool,
     their_settings: Option<SharedSettings>,
     /// Of [`Self::their_settings`], those that count here.
     shared: Option<SharedSettings>,
@@ -303,7 +299,6 @@ impl Redundancy {
             offer: None,
             wanted: false,
             holdup: None,
-            yields: false,
             their_settings: None,
             shared: None,
             following: Following::default(),
@@ -365,7 +360,7 @@ impl Redundancy {
 
     /// Whether this computer has changes of the show that the other one, which it has taken over from, has not.
     pub fn other_lacks_changes(&self, session: &Session) -> bool {
-        let took_over = self.course.phase == Phase::Leading && self.settings.role == RedundancyRole::Backup;
+        let took_over = self.course.phase == Phase::Leading && self.taken.is_some();
         let has_all = self.follower.as_ref().is_some_and(|follower| follower.has(mark(session)));
         took_over && !has_all
     }
@@ -612,8 +607,6 @@ impl Redundancy {
             follows: self.course.phase.is_backup(),
             term: self.course.term,
             port: self.settings.port,
-            yields: self.yields,
-            tones_swapped: self.file.known.tones_swapped,
         }));
     }
 
@@ -783,13 +776,6 @@ impl Redundancy {
     fn met(&mut self, theirs: Standing, stage: &mut Stage<'_>, now: Instant) -> bool {
         let Some(peer) = &self.peer else { return false };
         let quiet = is_quiet(stage.session.as_ref());
-        let known = &mut self.file.known;
-        let is_its_backup =
-            (self.settings.role, theirs.role) == (RedundancyRole::Backup, RedundancyRole::Primary);
-        if is_its_backup && known.tones_swapped != theirs.tones_swapped {
-            known.tones_swapped = theirs.tones_swapped;
-            self.file.save();
-        }
         let step = self.course.met(&theirs, &peer.hello.run, quiet, now);
         self.theirs = Some(theirs);
         self.note_terms();
@@ -806,6 +792,11 @@ impl Redundancy {
                 self.say_standing();
             }
             Step::Rest => self.follower = None,
+        }
+        // The primary that was taken over from follows by itself, as the backup of the one that leads now. (Also if they
+        // had lost each other before the places were changed.)
+        if self.course.phase == Phase::StoodDown {
+            self.send(Message::Join);
         }
         false
     }
@@ -874,7 +865,7 @@ impl Redundancy {
                 return false;
             }
             Relation::Same | Relation::TheirsNewer => {}
-            Relation::MineNewer | Relation::Diverged if chosen || self.yields => self.keep_own(&id, stage),
+            Relation::MineNewer | Relation::Diverged if chosen => self.keep_own(&id, stage),
             Relation::MineNewer | Relation::Diverged => {
                 self.holdup = Some(NotReady::Question);
                 let mine = mine.to_vec();
@@ -904,7 +895,7 @@ impl Redundancy {
         self.note_own_version(open);
         let mine = self.file.show(&id).history.versions();
         let is_newer = matches!(relation(mine, &versions), Relation::MineNewer | Relation::Diverged);
-        if is_newer && !chosen && !self.yields {
+        if is_newer && !chosen {
             let mine = mine.to_vec();
             self.send(Message::Newer(mine));
         }
@@ -1089,7 +1080,7 @@ impl Redundancy {
         Ok(())
     }
 
-    /// The other one has taken over: this one plays on, but is not operated and sends nothing.
+    /// The other one has taken over: this one plays on, but is not operated and sends nothing. It joins the other one next.
     fn stand_down(&mut self, stage: &mut Stage<'_>, now: Instant) {
         (self.follower, self.newer, self.taken) = (None, None, None);
         // (Until it follows, nothing the other one does is a failure.)
@@ -1117,9 +1108,8 @@ impl Redundancy {
             return;
         }
         self.send(Message::Swapped);
-        self.change_place(RedundancyRole::Primary);
+        self.settings.role = RedundancyRole::Primary;
         self.course.role = RedundancyRole::Primary;
-        self.taken = None;
         self.store_settings();
         // (That may not get there, or too late: its user has taken over again meanwhile.)
         (self.file.known.unsure, self.reaches_back, self.turned) = (true, false, Some(Instant::now()));
@@ -1181,29 +1171,19 @@ impl Redundancy {
         }
         self.file.save();
         if std::mem::take(&mut self.reaches_back) {
-            self.change_place(RedundancyRole::Backup);
+            self.settings.role = RedundancyRole::Backup;
             self.course.role = RedundancyRole::Backup;
             self.store_settings();
         }
     }
 
-    /// Takes the other role, as the other computer does, and keeps its tone.
-    fn change_place(&mut self, role: RedundancyRole) {
-        if self.settings.role != role {
-            self.file.known.tones_swapped ^= true;
-            self.file.save();
-        }
-        self.settings.role = role;
-    }
-
     /// It is: this one is its backup.
     fn join(&mut self, stage: &mut Stage<'_>) {
         let (Some(peer), Some(theirs)) = (self.peer.clone(), self.theirs.clone()) else { return };
-        self.change_place(RedundancyRole::Backup);
+        self.settings.role = RedundancyRole::Backup;
         self.settings.address = Some(peer.address);
         self.settings.address_port = theirs.port;
-        self.course = Course::new(RedundancyRole::Backup, self.course.term, self.course.seen_term);
-        self.yields = true;
+        self.course.join();
         self.store_settings();
         self.open_link(stage.notices);
     }
@@ -1269,7 +1249,7 @@ impl Redundancy {
                 self.send(Message::Leaves);
                 let known = &mut self.file.known;
                 (known.key, known.peer, known.peer_machine, known.other_able) = (None, None, None, None);
-                (known.unsure, known.tones_swapped, self.reaches_back) = (false, false, false);
+                (known.unsure, self.reaches_back) = (false, false);
                 self.file.save();
                 self.open_link(stage.notices);
             }
@@ -1310,13 +1290,6 @@ impl Redundancy {
                 return self.take_over(by, stage);
             }
             Call::KeepWaiting => self.keep_waiting(),
-            Call::Join => {
-                let leads = self.theirs.as_ref().is_some_and(|theirs| theirs.leads);
-                if self.course.phase != Phase::StoodDown || !leads {
-                    return Err(AppError::NoPeer.into());
-                }
-                self.send(Message::Join);
-            }
         }
         Ok(())
     }
@@ -1333,16 +1306,13 @@ impl Redundancy {
         let role = self.settings.role;
         if role != before.role {
             self.course = Course::new(role, self.course.term, self.course.seen_term);
-            // (The user has said anew which is which.)
-            self.file.known.tones_swapped = false;
-            self.file.save();
             (self.shared, self.their_settings) = (None, None);
             (self.last_go, self.last_command, self.taken, self.step) = (None, None, None, None);
             self.send(Message::Leaves);
             self.take_able(None);
             self.forget_watching();
             self.tones = Tones::at_once();
-            (self.yields, self.unsaved_there, self.heard) = (false, false, None);
+            (self.unsaved_there, self.heard) = (false, None);
             // (Which a backup may be made with, while the page still searches.)
             self.search = self.search.take().filter(|_| role == RedundancyRole::Backup);
             self.unsent.clear();
@@ -1530,7 +1500,6 @@ impl Redundancy {
             trouble,
             tone: self.tone(session),
             pilot: self.pilot(session),
-            tones_swapped: self.file.known.tones_swapped,
             taken: self.taken,
             together: self.together(),
             limits: self.limits(session),

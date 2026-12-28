@@ -254,7 +254,6 @@ impl Computer {
             "dismiss-unsent" => self.call(Call::DismissUnsent(value.as_u64())),
             "take-over" => self.call(Call::TakeOver { by_control: value == true }),
             "keep-waiting" => self.call(Call::KeepWaiting),
-            "join" => self.call(Call::Join),
             "allow" => {
                 let role = from(words.get(2).unwrap_or(&none))?;
                 for client in

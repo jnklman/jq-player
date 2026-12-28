@@ -280,8 +280,7 @@ pub fn silence_text(silence: Silence) -> String {
         Silence::NoShow => t!("redundancy.silence.no_show"),
         Silence::NoDevice => t!("redundancy.silence.no_device"),
         Silence::NoChannel { channels } => t!("redundancy.silence.no_channel", count = channels),
-        Silence::StoodDown => t!("redundancy.silence.stood_down"),
-        Silence::Preparing => t!("redundancy.silence.preparing"),
+        Silence::NotInControl => t!("redundancy.silence.not_in_control"),
         Silence::Meeting => t!("redundancy.silence.meeting"),
         Silence::BackupPlaysOn => t!("redundancy.silence.backup_plays_on"),
         Silence::Hung => t!("redundancy.silence.hung"),
@@ -305,8 +304,7 @@ fn is_wrong(silence: Silence) -> bool {
         Silence::NoDevice | Silence::NoChannel { .. } | Silence::Hung => true,
         Silence::NoChannelSet
         | Silence::NoShow
-        | Silence::StoodDown
-        | Silence::Preparing
+        | Silence::NotInControl
         | Silence::Meeting
         | Silence::BackupPlaysOn => false,
     }
@@ -317,8 +315,6 @@ pub fn hears_text(hears: Hears, name: &str) -> Said {
     match hears {
         Hears::Nothing => (Tone::Plain, t!("redundancy.hears.nothing")),
         Hears::Other => (Tone::Good, t!("redundancy.hears.other", name = name)),
-        Hears::Both => (Tone::Warning, t!("redundancy.hears.both", name = name)),
-        Hears::Itself => (Tone::Warning, t!("redundancy.hears.itself")),
         Hears::Gone => (Tone::Warning, t!("redundancy.hears.gone", name = name)),
         Hears::Stopped => (Tone::Plain, t!("redundancy.hears.stopped", name = name)),
         Hears::Unsure => (Tone::Warning, t!("redundancy.hears.unsure")),
@@ -341,7 +337,7 @@ pub fn crossed_text(crossed: &Crossed) -> String {
     }
 }
 
-/// What is wrong with the pilot tones, for the bar.
+/// What is wrong with the pilot tone, for the bar.
 pub fn tone_warnings(pilot: &Pilot, name: &str) -> Vec<String> {
     let sends = match pilot.sends {
         Sends::Off(silence) if is_wrong(silence) => {

@@ -108,6 +108,11 @@ impl Course {
         }
     }
 
+    /// The one that has stood down is the backup from now on. (A press that came in on both may still be on its way here.)
+    pub fn join(&mut self) {
+        (self.role, self.phase, self.run) = (RedundancyRole::Backup, Phase::Preparing, None);
+    }
+
     /// Whether a control may take over now; the user's own click always may.
     pub fn control_may_take_over(&self, now: Instant) -> bool {
         self.stood_down.is_none_or(|at| now.saturating_duration_since(at) > SAME_PRESS)
@@ -133,8 +138,6 @@ mod tests {
             follows: course.phase.is_backup(),
             term: course.term,
             port: 1,
-            yields: false,
-            tones_swapped: false,
         }
     }
 
@@ -207,6 +210,8 @@ mod tests {
         backup.take_over();
         let now = Instant::now();
         primary.met(&standing(&backup), "backup", true, now);
+        primary.join();
+        assert_eq!((primary.role, primary.phase), (Backup, Phase::Preparing));
         assert!(!primary.control_may_take_over(now + Duration::from_millis(20)));
         assert!(primary.control_may_take_over(now + SAME_PRESS * 2));
     }

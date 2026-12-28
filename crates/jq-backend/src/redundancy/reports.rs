@@ -115,7 +115,7 @@ impl Redundancy {
         }
         let begins = self.course.phase != Phase::Following;
         self.course.begin();
-        (self.holdup, self.yields) = (None, false);
+        self.holdup = None;
         let anew = self.following.anew;
         let repairs = self.following.together.repairs;
         self.following = Following { anew, ..Following::default() };

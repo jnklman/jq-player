@@ -547,13 +547,7 @@ fn found_list(found: &[Found], cx: &mut Context<SettingsDialog>) -> AnyElement {
         .into_any_element()
 }
 
-/// The frequency of this computer's own tone, which a changeover unit may have to be set to.
-fn own_tone(state: &RedundancyState) -> String {
-    let (_, frequency) = jq_backend::redundancy::tones_of(state.role, state.tones_swapped);
-    format!("{frequency:.0} Hz")
-}
-
-/// The pilot tones: this computer's own and where the other one's comes in.
+/// The pilot tone: where it goes out while this computer is in control, and where the other one's comes in.
 fn tone_rows(
     this: &mut SettingsDialog,
     panel: &mut Panel,
@@ -605,7 +599,11 @@ fn tone_rows(
                 let (tone, text_) = texts::sends_text(pilot.sends);
                 (
                     tone,
-                    if pilot.sends == Sends::On { format!("{text_} · {}", own_tone(state)) } else { text_ },
+                    if pilot.sends == Sends::On {
+                        format!("{text_} · {:.0} Hz", jq_backend::redundancy::PILOT_TONE)
+                    } else {
+                        text_
+                    },
                 )
             })
             .into_iter()

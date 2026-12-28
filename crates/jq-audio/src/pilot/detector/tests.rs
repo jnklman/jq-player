@@ -1,7 +1,7 @@
 //! Made-up signals: the tone alone, under and beside other sounds, and long stretches without it.
 
 use super::*;
-use crate::pilot::{BACKUP_TONE, PRIMARY_TONE};
+use crate::pilot::PILOT_TONE;
 
 const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 
@@ -28,7 +28,6 @@ impl Random {
     }
 }
 
-/// Listens for the primary's tone, as the backup.
 struct Rig {
     detector: Detector,
     rate: f64,
@@ -37,11 +36,11 @@ struct Rig {
 
 impl Rig {
     fn new(rate: u32) -> Self {
-        Self { detector: Detector::new(rate, PRIMARY_TONE, BACKUP_TONE), rate: rate.into(), at: 0 }
+        Self { detector: Detector::new(rate, PILOT_TONE), rate: rate.into(), at: 0 }
     }
 
     /// `ms` of a signal, given by the time in seconds; what is heard then.
-    fn hear(&mut self, ms: u64, mut signal: impl FnMut(f64) -> f64) -> (Sense, Sense) {
+    fn hear(&mut self, ms: u64, mut signal: impl FnMut(f64) -> f64) -> Sense {
         let count = (ms as f64 * self.rate / 1000.0) as u64;
         // (In pieces as an odd device gives them.)
         for begin in (self.at..self.at + count).step_by(441) {
@@ -49,8 +48,7 @@ impl Rig {
             self.detector.push((begin..end).map(|i| signal(i as f64 / self.rate) as f32));
         }
         self.at += count;
-        let heard = self.detector.heard();
-        (heard.other, heard.own)
+        self.detector.heard().sense
     }
 
     fn level(&self) -> f64 {
@@ -63,8 +61,8 @@ fn sine(frequency: f64, db: f64) -> impl Fn(f64) -> f64 {
     move |time| (TAU * frequency * time).sin() * gain
 }
 
-const NOTHING: (Sense, Sense) = (Sense::Never, Sense::Never);
-const HEARD: (Sense, Sense) = (Sense::Heard, Sense::Never);
+const NOTHING: Sense = Sense::Never;
+const HEARD: Sense = Sense::Heard;
 
 #[test]
 fn a_tone_is_heard_at_all_rates_levels_and_clocks() {
@@ -72,13 +70,13 @@ fn a_tone_is_heard_at_all_rates_levels_and_clocks() {
         for db in [0.0, -20.0, -40.0, -60.0] {
             for clock in [-500e-6, 0.0, 500e-6] {
                 let mut rig = Rig::new(rate);
-                let tone = sine(PRIMARY_TONE * (1.0 + clock), db);
+                let tone = sine(PILOT_TONE * (1.0 + clock), db);
                 assert_eq!(rig.hear(900, &tone), NOTHING, "not at once");
                 assert_eq!(rig.hear(300, &tone), HEARD, "{rate} {db} {clock}");
                 assert!((rig.level() - db).abs() < 0.1, "{}", rig.level());
                 assert_eq!(rig.hear(400, |_| 0.0), HEARD, "nor is it gone at once");
-                assert_eq!(rig.hear(250, |_| 0.0), (Sense::Gone, Sense::Never));
-                assert_eq!(rig.hear(900, &tone), (Sense::Gone, Sense::Never));
+                assert_eq!(rig.hear(250, |_| 0.0), Sense::Gone);
+                assert_eq!(rig.hear(900, &tone), Sense::Gone);
                 assert_eq!(rig.hear(300, &tone), HEARD);
             }
         }
@@ -86,21 +84,9 @@ fn a_tone_is_heard_at_all_rates_levels_and_clocks() {
 }
 
 #[test]
-fn each_hears_its_own_and_both_at_once() {
-    for rate in [44_100, 192_000] {
-        let (other, own) = (sine(PRIMARY_TONE, -40.0), sine(BACKUP_TONE, -3.0));
-        assert_eq!(Rig::new(rate).hear(2000, &own), (Sense::Never, Sense::Heard));
-        let mut rig = Rig::new(rate);
-        assert_eq!(rig.hear(2000, |time| other(time) + own(time)), (Sense::Heard, Sense::Heard));
-        assert!((rig.level() + 40.0).abs() < 0.2, "of the other: {}", rig.level());
-        assert_eq!(rig.hear(1000, &own), (Sense::Gone, Sense::Heard));
-    }
-}
-
-#[test]
 fn tones_beside_it_are_not_taken_for_it() {
     let off = [1000.0, 2489.0, 2500.0, 2550.0, 2600.0, 2637.0, 3136.0, 3322.0, 10_000.0];
-    let near = [-20.0, -10.0, -7.5, -5.0, 5.0, 7.5, 10.0, 20.0, 40.0].map(|by| PRIMARY_TONE + by);
+    let near = [-20.0, -10.0, -7.5, -5.0, 5.0, 7.5, 10.0, 20.0, 40.0].map(|by| PILOT_TONE + by);
     for rate in [44_100, 48_000, 96_000] {
         for frequency in off.into_iter().chain(near) {
             let mut rig = Rig::new(rate);
@@ -110,9 +96,9 @@ fn tones_beside_it_are_not_taken_for_it() {
     // Nor does one keep up a tone that is gone.
     for frequency in near {
         let mut rig = Rig::new(48_000);
-        rig.hear(1500, sine(PRIMARY_TONE, -20.0));
+        rig.hear(1500, sine(PILOT_TONE, -20.0));
         rig.hear(1500, sine(frequency, -20.0));
-        assert_ne!(rig.hear(500, sine(frequency, -20.0)).0, Sense::Heard, "{frequency} Hz");
+        assert_ne!(rig.hear(500, sine(frequency, -20.0)), Sense::Heard, "{frequency} Hz");
     }
 }
 
@@ -122,24 +108,24 @@ fn hum_clipping_and_noise_do_not_hide_it() {
         // Hum far louder than the tone, with all its harmonics.
         let hum = move |time: f64| (2.0 * (TAU * hertz * time).sin()).clamp(-1.0, 1.0) * 0.7;
         assert_eq!(Rig::new(48_000).hear(5000, hum), NOTHING);
-        let tone = sine(PRIMARY_TONE, -20.0);
+        let tone = sine(PILOT_TONE, -20.0);
         assert_eq!(Rig::new(48_000).hear(1500, |time| hum(time) + tone(time)), HEARD);
     }
     // Driven far too hot.
     for rate in RATES {
-        let tone = sine(PRIMARY_TONE, 20.0);
+        let tone = sine(PILOT_TONE, 20.0);
         assert_eq!(Rig::new(rate).hear(1500, |time| tone(time).clamp(-1.0, 1.0)), HEARD);
         let mut random = Random(1);
         // White noise more than 10 dB above it, as of a very bad line.
-        let (quiet, mut rig) = (sine(PRIMARY_TONE, -60.0), Rig::new(rate));
+        let (quiet, mut rig) = (sine(PILOT_TONE, -60.0), Rig::new(rate));
         assert_eq!(rig.hear(2500, |time| quiet(time) + random.noise() * 0.004), HEARD, "{rate}");
-        assert_eq!(rig.hear(1000, |_| random.noise() * 0.004).0, Sense::Gone);
+        assert_eq!(rig.hear(1000, |_| random.noise() * 0.004), Sense::Gone);
     }
 }
 
 #[test]
 fn short_dropouts_do_not_count_and_long_ones_do() {
-    let tone = sine(PRIMARY_TONE, -20.0);
+    let tone = sine(PILOT_TONE, -20.0);
     let mut rig = Rig::new(48_000);
     assert_eq!(rig.hear(1500, &tone), HEARD);
     for _ in 0..10 {
@@ -152,7 +138,7 @@ fn short_dropouts_do_not_count_and_long_ones_do() {
         rig.detector.interrupt();
         assert_eq!(rig.hear(300, &tone), HEARD);
     }
-    assert_eq!(rig.hear(700, |_| 0.0).0, Sense::Gone);
+    assert_eq!(rig.hear(700, |_| 0.0), Sense::Gone);
     assert!(rig.detector.heard().blank);
     rig.hear(100, |_| 1e-6);
     assert!(!rig.detector.heard().blank);
@@ -166,7 +152,7 @@ fn short_dropouts_do_not_count_and_long_ones_do() {
 
 #[test]
 fn what_is_covered_is_not_known_to_be_gone() {
-    let (tone, mut random) = (sine(PRIMARY_TONE, -40.0), Random(2));
+    let (tone, mut random) = (sine(PILOT_TONE, -40.0), Random(2));
     let mut rig = Rig::new(48_000);
     assert_eq!(rig.hear(1500, &tone), HEARD);
     assert_eq!(rig.hear(1500, |time| tone(time) + random.noise()), NOTHING);
@@ -178,7 +164,7 @@ fn nonsense_does_no_harm() {
     let mut rig = Rig::new(48_000);
     rig.hear(500, |time| if time > 0.2 { f64::NAN } else { f64::INFINITY });
     rig.hear(500, |_| 1e30);
-    let tone = sine(PRIMARY_TONE, -20.0);
+    let tone = sine(PILOT_TONE, -20.0);
     assert_eq!(rig.hear(1500, &tone), HEARD);
 }
 
@@ -253,7 +239,7 @@ impl Music {
         self.drum *= 1.0 - 12.0 / rate;
         self.pitch = (self.pitch + self.random.noise() * 400.0 / rate.sqrt() * 0.2).clamp(80.0, 320.0);
         self.phase = (self.phase + self.pitch / rate).fract();
-        // A buzz through a resonance near the tones, where speech has its third formant.
+        // A buzz through a resonance near the tone, where speech has its third formant.
         let (turn, narrow) = (TAU * 2_700.0 / rate, 0.997f64.powf(48_000.0 / rate));
         let buzz = (self.phase * 2.0 - 1.0) * 0.02 + self.random.noise() * 0.002;
         let formed = buzz + 2.0 * narrow * turn.cos() * self.formant[0] - narrow * narrow * self.formant[1];
@@ -267,12 +253,11 @@ fn false_ones(rate: u32, seconds: u64, mut signal: impl FnMut(f64) -> f64) -> (u
     let (mut rig, mut count, mut longest) = (Rig::new(rate), 0, 0);
     for _ in 0..seconds * 10 {
         rig.hear(100, &mut signal);
-        for track in &mut rig.detector.tracks {
-            longest = longest.max(track.run);
-            if track.sense != Sense::Never {
-                count += 1;
-                *track = Track::default();
-            }
+        let track = &mut rig.detector.track;
+        longest = longest.max(track.run);
+        if track.sense != Sense::Never {
+            count += 1;
+            *track = Track::default();
         }
     }
     (count, longest)
@@ -319,15 +304,15 @@ fn hours_of_noise_and_music_are_no_tone() {
 fn a_tone_under_music_for_long() {
     for db in [-20.0, -30.0, -40.0] {
         for music_db in [0.0, -20.0, -40.0] {
-            let (tone, gain) = (sine(PRIMARY_TONE, db), 10f64.powf(music_db / 20.0));
+            let (tone, gain) = (sine(PILOT_TONE, db), 10f64.powf(music_db / 20.0));
             let (mut gone, mut heard, mut turns) = (0, 0, 0);
             for seed in 0..20 {
                 let (mut music, mut rig) = (Music::new(seed), Rig::new(48_000));
                 for _ in 0..600 {
-                    let (other, _) = rig.hear(100, |time| tone(time) + music.sample(time, 48_000.0) * gain);
+                    let sense = rig.hear(100, |time| tone(time) + music.sample(time, 48_000.0) * gain);
                     turns += 1;
-                    gone += u32::from(other == Sense::Gone);
-                    heard += u32::from(other == Sense::Heard);
+                    gone += u32::from(sense == Sense::Gone);
+                    heard += u32::from(sense == Sense::Heard);
                 }
             }
             println!("tone {db} dB, music {music_db} dB: heard {heard}, thought gone {gone} of {turns}");
@@ -340,10 +325,9 @@ fn a_tone_under_music_for_long() {
 #[ignore = "a measurement"]
 fn cost_of_listening() {
     for rate in RATES {
-        let samples: Vec<f32> = (0..rate * 10)
-            .map(|i| sine(PRIMARY_TONE, -20.0)(f64::from(i) / f64::from(rate)) as f32)
-            .collect();
-        let mut detector = Detector::new(rate, PRIMARY_TONE, BACKUP_TONE);
+        let samples: Vec<f32> =
+            (0..rate * 10).map(|i| sine(PILOT_TONE, -20.0)(f64::from(i) / f64::from(rate)) as f32).collect();
+        let mut detector = Detector::new(rate, PILOT_TONE);
         let start = std::time::Instant::now();
         detector.push(samples);
         println!("{rate} Hz: {:.2} ms per second", start.elapsed().as_secs_f64() * 100.0);

@@ -29,7 +29,7 @@ pub use error::AudioError;
 pub use lists::ListWatch;
 pub use output::patience::{Waiting, Waits, this_thread_waits};
 pub use output::{AudioOutput, DeviceProbe, HANGS, HANGS_WAITING, OutputInfo, OutputSpec, ToneOut};
-pub use pilot::{BACKUP_TONE, Detector, Ear, Heard, PRIMARY_TONE, Sense};
+pub use pilot::{Detector, Ear, Heard, PILOT_TONE, Sense};
 
 /// The contents of `mutex`, also after a thread has panicked with it.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

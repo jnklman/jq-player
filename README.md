@@ -196,16 +196,19 @@ time through its own audio device. If the primary fails, the backup plays on wit
   cannot be reached, the backup does nothing by itself, asks, or takes over by itself, as set. Automatically it takes over only
   if the primary reports a failure (it hangs, or its audio output is gone or stands still), or if connection and pilot tone
   are both gone. A lost connection alone does not tell whether the primary still plays, so then it asks (while the pilot
-  tone is still heard it only says so). The primary's controls are locked from the takeover on until it joins as backup or takes
-  over again.
+  tone is still heard it only says so).
+- **After a takeover** the two change roles as soon as they are connected: the former primary becomes the backup by itself, with
+  its controls locked, and follows whatever is done and edited on the other one. "Take over" there goes on from
+  where the show is by then, and changes the roles back. If the show was edited there in a way the other one never got, that
+  one asks which version counts.
 - **MIDI and OSC** are sent by the computer that is in control. Messages the other one may not have sent before it failed are
   listed after the takeover, to be sent or dismissed.
 - **Controls** go to both: send OSC to both computers, give each its MIDI input, and let tablets in on both. The one that is not
   in control ignores them all but a takeover; a tablet connected to it shows the show, and operates it after a takeover.
-- **Pilot tone:** each computer can send a tone (2563 Hz the primary, 3229 Hz the backup) on a channel of its output that is
-  used for nothing else, and listen for the other one's on an input. So it is noticed that no sound comes out although the
-  program runs, and an audio changeover unit can switch by it: set the unit to these frequencies and to the
-  level set here. A computer keeps its frequency when the two change places after a takeover.
+- **Pilot tone:** the computer in control can send a tone (2563 Hz) on a channel of its output that is used for nothing else,
+  and the backup listens for it on an input. So it is noticed that no sound comes out although the program runs, and an audio
+  changeover unit can switch by it: set the unit to this frequency and to the level set here. The backup sends none, so the
+  unit goes over with the takeover, not before. Set output and input on both computers, as they may change places.
 - What brings the sound of the two together (a changeover unit, or two inputs of the desk) is up to you. Only one of them may be
   heard at a time: they are up to some milliseconds apart. Both need the same version of the program.
 

@@ -1,6 +1,6 @@
 //! The bar that says which part this computer has while there is another one with the same show, over the whole width of a
-//! window: quiet on the primary, violet on the backup, red on a primary that was taken over from. It stays as long as there
-//! is a second computer, whatever else is open: dialogs leave it free ([`DialogHost::spare`]), so that "Take over"
+//! window: quiet on the primary, violet on the backup, red on a primary that was taken over from,
+//! until it follows as the backup. It stays as long as there is a second computer, whatever else is open: dialogs leave it free ([`DialogHost::spare`]), so that "Take over"
 //! takes one click at any time. No key presses that button, not even one that has the focus: it takes none, as Space and
 //! Enter may be GO.
 //!
@@ -8,7 +8,6 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Context, Div, Entity, FontWeight, Role, SharedString, Subscription, TestSupportExt, Window, canvas, div,
@@ -48,8 +47,6 @@ pub struct Bar {
     pub headline: String,
     pub said: Vec<Said>,
     pub take_over: Option<TakeOver>,
-    /// The other computer has the show, and this one can become its backup; `false`: not at the moment.
-    pub join: Option<bool>,
     /// A question that waits and has no dialog open.
     pub question: Option<Matter>,
     /// So many messages of cues can be sent, as the other computer may not have.
@@ -80,7 +77,6 @@ impl Bar {
             headline: String::new(),
             said: Vec::new(),
             take_over: None,
-            join: None,
             question: waiting(store),
             unsent: if state.phase.leads() { state.unsent.len() } else { 0 },
         };
@@ -92,9 +88,6 @@ impl Bar {
                 headline: t!("redundancy.bar.stood_down", name = name),
                 said: stood_down(state, &name),
                 take_over: store.show.is_some().then_some(TakeOver::Second),
-                join: Some(
-                    state.link == LinkState::Connected && state.peer.as_ref().is_some_and(|peer| peer.leads),
-                ),
                 ..bar
             },
             Phase::Preparing | Phase::Following | Phase::OnItsOwn => bar.backup(store, state, &name),
@@ -115,6 +108,10 @@ impl Bar {
                 LinkState::NotListening(_) => said.push(texts::link_text(state)),
                 _ => said.push((Tone::Plain, t!("redundancy.bar.not_paired"))),
             },
+        }
+        // (The two have changed places since, so the headline does not say it.)
+        if let Some(taken) = state.taken.filter(|_| is_primary) {
+            said.push((Tone::Plain, t!("redundancy.bar.took_over", time = texts::clock(taken.at))));
         }
         if let Some(limits) = &state.limits {
             said.extend(texts::limits_text(limits, name, true).into_iter().map(warning));
@@ -393,12 +390,6 @@ impl Render for RedundancyBar {
                     cx.notify();
                 }))
         });
-        let join = bar.join.map(|possible| {
-            let label = t!("redundancy.join");
-            self.large(filled("redundancy-join", color::FG, color::STOP_FG), label)
-                .disabled(!possible)
-                .on_click(cx.listener(|this, _, _, cx| this.call(Call::Join, cx)))
-        });
         let take_over = bar.take_over.map(|which| self.take_over(which, cx));
         let settings = self.main.then(|| {
             let label = t!("redundancy.settings");
@@ -411,8 +402,7 @@ impl Render for RedundancyBar {
                     this.store.update(cx, |store, cx| store.open_dialog(settings, cx));
                 }))
         });
-        let any =
-            [question.is_some(), unsent.is_some(), join.is_some(), take_over.is_some(), settings.is_some()];
+        let any = [question.is_some(), unsent.is_some(), take_over.is_some(), settings.is_some()];
         // Together: in a narrow window all of them go below, at the right.
         let buttons = any.contains(&true).then(|| {
             div()
@@ -424,7 +414,6 @@ impl Render for RedundancyBar {
                 .gap(space(3.0))
                 .children(question)
                 .children(unsent)
-                .children(join)
                 .children(take_over)
                 .children(settings)
         });

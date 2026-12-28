@@ -33,7 +33,7 @@ fn the_primary_says_how_the_backup_is(cx: &mut TestAppContext) {
     let quiet = bar(Some(show()), primary(), cx).unwrap();
     assert_eq!((quiet.look, quiet.headline.as_str()), (Look::Quiet, "Primary"));
     assert_eq!(said(&quiet), ["Backup FOH-2 ready"]);
-    assert_eq!((quiet.take_over, quiet.join), (None, None));
+    assert_eq!(quiet.take_over, None);
 
     let mut state = primary();
     let copying = NotReady::MediaCopying { files: 9, bytes: 180_000_000 };
@@ -99,10 +99,14 @@ fn after_a_takeover_each_says_who_leads(cx: &mut TestAppContext) {
 
     let locked = bar(Some(show()), stood_down(), cx).unwrap();
     assert_eq!((locked.look, locked.headline.as_str()), (Look::Alarm, "FOH-2 has taken over"));
-    assert_eq!((locked.join, locked.take_over), (Some(true), Some(TakeOver::Second)));
-    let mut state = stood_down();
-    state.link = LinkState::Lost(Lost::Silent);
-    assert_eq!(bar(Some(show()), state, cx).unwrap().join, Some(false), "nobody to join");
+    assert_eq!(locked.take_over, Some(TakeOver::Second));
+
+    // The two have changed places.
+    let mut state = primary();
+    state.taken = Some(Taken { by: TakenBy::User, at: evening() });
+    let leads = bar(Some(show()), state, cx).unwrap();
+    assert_eq!((leads.look, leads.headline.as_str()), (Look::Quiet, "Primary"));
+    assert!(said(&leads).contains(&format!("Took over at {}", clock(evening())).as_str()));
 }
 
 /// A tone that has no channel yet, or pauses for a reason, is no warning; one that ought to be there is.
@@ -117,7 +121,7 @@ fn only_what_is_wrong_with_the_pilot_tone_is_said(cx: &mut TestAppContext) {
     assert_eq!(with(Sends::On, Hears::Other, cx), 0);
     assert_eq!(with(Sends::Off(Silence::NoChannelSet), Hears::Nothing, cx), 0);
     assert_eq!(with(Sends::Off(Silence::NoDevice), Hears::Other, cx), 1);
-    assert_eq!(with(Sends::On, Hears::Itself, cx), 1);
+    assert_eq!(with(Sends::On, Hears::Gone, cx), 1);
 }
 
 #[gpui_kit::test]
@@ -129,12 +133,8 @@ fn the_buttons_send_what_they_say(cx: &mut TestAppContext) {
     assert_eq!(window.calls(cx), [Call::TakeOver { by_control: false }], "one click");
 
     let window = Window::new(Some(show()), stood_down(), true, cx);
-    window.click("redundancy-join", cx);
     window.click("take-over", cx);
-    assert_eq!(window.calls(cx), [Call::Join, Call::TakeOver { by_control: false }]);
-    window.changed(|state| state.link = LinkState::Lost(Lost::Silent), cx);
-    window.click("redundancy-join", cx);
-    assert_eq!(window.calls(cx), [], "not connected");
+    assert_eq!(window.calls(cx), [Call::TakeOver { by_control: false }]);
 }
 
 /// Space and Enter are GO even when the button was just clicked; the keys of the show go to the backend, which refuses them.
@@ -234,7 +234,7 @@ fn a_narrow_window_has_room_for_the_backups_button(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_narrow_window_has_room_for_both_ways_back(cx: &mut TestAppContext) {
+fn a_narrow_window_has_room_for_the_way_back(cx: &mut TestAppContext) {
     has_room(stood_down(), cx);
 }
 

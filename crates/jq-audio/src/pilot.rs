@@ -1,11 +1,10 @@
 //! Hearing the pilot tone of another computer: a [`Detector`] for samples as they come, and the thread that feeds it from a
 //! capture ([`Ear`]).
 //!
-//! Each part has a frequency of its own, so that a computer that hears itself by a wrong connection notices. Both lie in the
-//! middle of the audible range, which transformers, converters at any rate and level detectors pass alike, far from where a
-//! filter at either end begins. They are between two notes and between the harmonics of 50 and 60 Hz mains, no round
-//! number that a test tone or an oscillator of a desk would have, and neither a harmonic of the other. A third apart, they are
-//! told apart by far even in a short piece of the signal.
+//! Only the computer in control sends one, so there is one frequency. It lies in the middle of the audible range, which
+//! transformers, converters at any rate and level detectors pass alike, far from where a filter at either end begins, between
+//! two notes and between the harmonics of 50 and 60 Hz mains, and is no round number that a test tone or an oscillator of a
+//! desk would have.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -19,17 +18,15 @@ mod detector;
 
 pub use detector::Detector;
 
-/// The pilot tone of the primary, in Hz.
-pub const PRIMARY_TONE: f64 = 2_563.0;
-/// That of the backup.
-pub const BACKUP_TONE: f64 = 3_229.0;
+/// The frequency of the pilot tone, in Hz.
+pub const PILOT_TONE: f64 = 2_563.0;
 
 /// How often what has come in is looked at.
 const LISTEN: Duration = Duration::from_millis(30);
 /// So long without any samples the input itself is in question, not what it hears.
 const DRY: Duration = Duration::from_millis(300);
 
-/// Whether one tone is heard.
+/// Whether the tone is heard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sense {
     /// It has not been heard steadily yet, or something louder covers where it was.
@@ -43,11 +40,8 @@ pub enum Sense {
 /// What is heard on an input.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Heard {
-    /// The tone listened for, ...
-    pub other: Sense,
-    /// ... and this computer's own.
-    pub own: Sense,
-    /// Peak of the one listened for in dBFS, or else of the own one, while it is heard.
+    pub sense: Sense,
+    /// Peak of the tone in dBFS, while it is heard.
     pub level_db: Option<f64>,
     /// Nothing but digital silence comes in.
     pub blank: bool,
@@ -60,15 +54,16 @@ pub struct Ear {
 }
 
 impl Ear {
-    /// For the tone at `other` Hz, noticing the one at `own` as well. Without an input it hears nothing.
-    pub fn new(other: f64, own: f64) -> Self {
+    /// Without an input it hears nothing.
+    #[expect(clippy::new_without_default, reason = "it starts a thread")]
+    pub fn new() -> Self {
         let (readers, came) = channel();
         let heard = Arc::<Mutex<Heard>>::default();
         let tells = heard.clone();
         // (Without a thread it never hears anything.)
         let _ = std::thread::Builder::new()
             .name("jq-pilot-tone".into())
-            .spawn(move || listen(&came, &tells, |rate| Detector::new(rate, other, own)));
+            .spawn(move || listen(&came, &tells, |rate| Detector::new(rate, PILOT_TONE)));
         Self { readers, heard }
     }
 
@@ -123,7 +118,7 @@ mod tests {
 
     #[test]
     fn the_ear_hears_a_connected_input_and_begins_anew_with_another() {
-        let ear = Ear::new(PRIMARY_TONE, BACKUP_TONE);
+        let ear = Ear::new();
         assert_eq!(ear.heard(), Heard::default());
         let connect = || {
             let (writer, reader) = input_queue(InputSettings::new(48_000, 4_800));
@@ -134,7 +129,7 @@ mod tests {
         let mut at = 0u32;
         let mut push = |writer: &mut jq_engine::InputWriter| {
             let sine =
-                |i: u32| (f64::from(i) * PRIMARY_TONE / 48_000.0 * std::f64::consts::TAU).sin() as f32 * 0.1;
+                |i: u32| (f64::from(i) * PILOT_TONE / 48_000.0 * std::f64::consts::TAU).sin() as f32 * 0.1;
             let frames: Vec<[f32; 2]> = (at..at + 4_800).map(|i| [sine(i); 2]).collect();
             at += 4_800;
             // (Faster than real time.)
@@ -144,7 +139,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(40));
         };
         let start = Instant::now();
-        while ear.heard().other != Sense::Heard {
+        while ear.heard().sense != Sense::Heard {
             push(&mut writer);
             assert!(start.elapsed() < PATIENCE);
         }
@@ -152,11 +147,11 @@ mod tests {
         // It delivers nothing any more: nothing is known, rather than that the tone is gone.
         while ear.heard() != Heard::default() {
             std::thread::sleep(Duration::from_millis(5));
-            assert_ne!(ear.heard().other, Sense::Gone);
+            assert_ne!(ear.heard().sense, Sense::Gone);
             assert!(start.elapsed() < PATIENCE);
         }
         let mut writer = connect();
-        while ear.heard().other != Sense::Heard {
+        while ear.heard().sense != Sense::Heard {
             push(&mut writer);
             assert!(start.elapsed() < 2 * PATIENCE);
         }

@@ -217,8 +217,6 @@ pub struct ToneIn {
 /// How the other computer's pilot tone is listened for.
 struct Listening {
     source: InputSource,
-    /// The tones listened for and noticed: the other computer's and this one's, in Hz.
-    tones: (f64, f64),
     ear: Ear,
     now: ToneIn,
     xruns: u32,
@@ -322,19 +320,16 @@ impl Captures {
         }
     }
 
-    /// Listens for the pilot tone at `tones.0` Hz on `source`, noticing this computer's own at `tones.1`; `None`: no more.
-    /// To be called again and again.
-    pub fn listen(&mut self, source: Option<InputSource>, tones: (f64, f64)) {
-        let is_same = |on: &Listening| Some(&on.source) == source.as_ref() && on.tones == tones;
-        if self.tone.as_ref().map_or(source.is_none(), is_same) {
+    /// Listens for the pilot tone on `source`; `None`: no more. To be called again and again.
+    pub fn listen(&mut self, source: Option<InputSource>) {
+        if self.tone.as_ref().map(|tone| &tone.source) == source.as_ref() {
             return;
         }
         // (With another ear the input gets a new route as well.)
         self.drop_line(TONE);
         self.tone = source.map(|source| Listening {
             source,
-            tones,
-            ear: Ear::new(tones.0, tones.1),
+            ear: Ear::new(),
             now: ToneIn::default(),
             xruns: 0,
             unsure: None,

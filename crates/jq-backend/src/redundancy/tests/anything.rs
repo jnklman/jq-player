@@ -127,10 +127,6 @@ fn anything(name: &str, seed: u64, turns: usize) {
                     }
                     15 | 16 => drop(computer.call(Call::TakeOver { by_control: random.bool() })),
                     17 => drop(other.call(Call::TakeOver { by_control: false })),
-                    18..=21 => {
-                        drop(one.call(Call::Join));
-                        drop(other.call(Call::Join));
-                    }
                     22 => {
                         let answer = if random.bool() { Answer::Mine } else { Answer::Theirs };
                         drop(computer.call(Call::Answer(answer)));
@@ -162,9 +158,6 @@ fn anything(name: &str, seed: u64, turns: usize) {
                 }
                 for computer in [&one, &other] {
                     let state = computer.state();
-                    if state.phase == Phase::StoodDown {
-                        drop(computer.call(Call::Join));
-                    }
                     if matches!(state.question, Some(Question::Version { .. })) {
                         drop(computer.call(Call::Answer(Answer::Theirs)));
                     }

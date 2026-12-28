@@ -854,9 +854,6 @@ fn inputs_leave_the_card_before_the_output_is_opened_again() {
     rig.inputs.wait_for_open(2);
 }
 
-/// Of the other computer's tone and of this one's.
-const TONES: (f64, f64) = (jq_audio::BACKUP_TONE, jq_audio::PRIMARY_TONE);
-
 fn tone_on(channel: u16) -> Option<InputSource> {
     Some(InputSource::Device { host: None, device: Some("desk".into()), channels: vec![channel] })
 }
@@ -881,35 +878,35 @@ impl Rig {
     }
 
     fn hears(&self) -> (jq_audio::Sense, bool) {
-        self.captures.tone().map(|tone| (tone.heard.other, tone.unsure)).unwrap()
+        self.captures.tone().map(|tone| (tone.heard.sense, tone.unsure)).unwrap()
     }
 }
 
-fn sine(frequency: f64, at: f64) -> f32 {
-    (0.01 * (std::f64::consts::TAU * frequency * at).sin()) as f32
+fn sine(at: f64) -> f32 {
+    (0.01 * (std::f64::consts::TAU * jq_audio::PILOT_TONE * at).sin()) as f32
 }
 
 #[test]
 fn the_pilot_tone_comes_in_beside_the_cues_inputs() {
     let mut rig = Rig::new("inputs-tone", &["mic"]);
-    rig.captures.listen(tone_on(3), TONES);
+    rig.captures.listen(tone_on(3));
     rig.tick(10);
     assert_eq!(rig.inputs.count(), 1, "one device for both");
     assert_eq!(rig.world(0, |world| world.opened_with.len()), 2);
     assert_eq!(rig.captures.tone().unwrap().input.status, InputStatus::Opening);
-    rig.hears_until(|at| [0.1, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
+    rig.hears_until(|at| [0.1, 0.0, sine(at)], |rig| rig.hears() == (Sense::Heard, false));
     assert_eq!(rig.status("mic"), Some(InputStatus::Running));
     assert_eq!(rig.input_states().len(), 1, "the tone is no input of the show");
     // The input goes on without the cue, and the same way to listen changes nothing.
     rig.use_inputs(&[]);
-    rig.captures.listen(tone_on(3), TONES);
-    rig.hears_until(|at| [0.0, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
+    rig.captures.listen(tone_on(3));
+    rig.hears_until(|at| [0.0, 0.0, sine(at)], |rig| rig.hears() == (Sense::Heard, false));
     // On another channel it has yet to be heard.
-    rig.captures.listen(tone_on(1), TONES);
+    rig.captures.listen(tone_on(1));
     assert_eq!(rig.hears().0, Sense::Never);
-    rig.hears_until(|at| [sine(TONES.0, at), 0.0, 0.0], |rig| rig.hears().0 == Sense::Heard);
+    rig.hears_until(|at| [sine(at), 0.0, 0.0], |rig| rig.hears().0 == Sense::Heard);
     assert_eq!(rig.inputs.count(), 1);
-    rig.captures.listen(None, TONES);
+    rig.captures.listen(None);
     assert!(rig.captures.tone().is_none());
     rig.tick(10);
     rig.tick(2_000);
@@ -920,11 +917,11 @@ fn the_pilot_tone_comes_in_beside_the_cues_inputs() {
 #[test]
 fn the_tone_is_not_taken_from_a_device_chosen_before() {
     let mut rig = Rig::new("inputs-tone-late", &["mic"]);
-    rig.captures.listen(tone_on(3), TONES);
+    rig.captures.listen(tone_on(3));
     rig.tick(10);
     let other = InputSource::Device { host: None, device: Some("other".into()), channels: vec![3] };
-    rig.captures.listen(Some(other), TONES);
-    let tone = |at: f64| [0.0, 0.0, sine(TONES.0, at)];
+    rig.captures.listen(Some(other));
+    let tone = |at: f64| [0.0, 0.0, sine(at)];
     rig.hears_until(tone, |rig| rig.hears() == (Sense::Heard, false));
     let (_writer, late) = input_queue(InputSettings::new(RATE, PACKET));
     rig.world(0, |world| world.readers.push((TONE, late)));
@@ -938,13 +935,13 @@ fn the_tone_is_not_taken_from_a_device_chosen_before() {
 #[test]
 fn a_tone_that_is_missing_with_the_input_in_question_says_nothing() {
     let mut rig = Rig::new("inputs-tone-unsure", &[]);
-    rig.captures.listen(tone_on(3), TONES);
-    rig.hears_until(|at| [0.0, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
+    rig.captures.listen(tone_on(3));
+    rig.hears_until(|at| [0.0, 0.0, sine(at)], |rig| rig.hears() == (Sense::Heard, false));
     // Nothing at all comes in: the device is muted, or its cable is out. On its other channels there is still sound.
     rig.hears_until(|_| [0.0; 3], |rig| rig.hears() == (Sense::Gone, true));
     rig.hears_until(|_| [0.01, 0.0, 0.0], |rig| rig.hears() == (Sense::Gone, false));
     // Dropouts just before.
-    rig.hears_until(|at| [0.0, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
+    rig.hears_until(|at| [0.0, 0.0, sine(at)], |rig| rig.hears() == (Sense::Heard, false));
     rig.world(0, |world| world.state.xruns += 1);
     rig.hears_until(|_| [0.01, 0.0, 0.0], |rig| rig.hears() == (Sense::Gone, true));
     rig.hears_until(|_| [0.01, 0.0, 0.0], |rig| rig.hears() == (Sense::Gone, false));
@@ -952,5 +949,5 @@ fn a_tone_that_is_missing_with_the_input_in_question_says_nothing() {
     rig.world(0, |world| world.fail(CaptureStatus::Opening));
     rig.tick(50);
     assert!(rig.hears().1);
-    rig.hears_until(|at| [0.0, 0.0, sine(TONES.0, at)], |rig| rig.hears() == (Sense::Heard, false));
+    rig.hears_until(|at| [0.0, 0.0, sine(at)], |rig| rig.hears() == (Sense::Heard, false));
 }
