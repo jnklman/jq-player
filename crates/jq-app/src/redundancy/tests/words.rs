@@ -113,6 +113,7 @@ fn every_kind_has_words_in_both_languages() {
         MediaProblem::Unreadable(detail()),
         MediaProblem::Corrupt,
         MediaProblem::SameName,
+        MediaProblem::LinkedOut,
     ];
     worded("a problem with a file", || problems.iter().map(problem_text).collect());
     let folders =

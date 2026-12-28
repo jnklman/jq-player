@@ -28,9 +28,12 @@ mod folder;
 mod hashes;
 mod keeper;
 mod stock;
+mod writes;
 
+pub(crate) use folder::place_but;
 pub use folder::{NoFolder, Trial};
-use folder::{Trying, Wanted, own_place, place_in};
+use folder::{Trying, Wanted, place_alone, place_in};
+pub(super) use folder::{own_path, place_with};
 pub use hashes::ContentHash;
 use hashes::{Hashes, Pace};
 pub use keeper::MediaProblem;
@@ -230,17 +233,25 @@ impl Redundancy {
     /// of another computer's, or has files that came from there.
     pub fn media_of(&self, file: &ShowFile) -> Option<MediaPlace> {
         let known = self.file.known.shows.get(&file.show.id.to_string())?;
-        let folder = known.folder.clone()?;
         let files = || file.show.roots().flat_map(jq_show::Cue::media_files);
-        let place = own_place(folder.clone(), files().map(String::as_str));
         if file.path.starts_with(&self.services.copies) {
-            return Some(place);
+            let folder = known.folder.clone()?;
+            return Some(match known.original {
+                Some(_) => place_alone(folder, files()),
+                None => place_in(folder),
+            });
         }
-        // Only what did come from there.
-        let came = files().filter(|stored| place.elsewhere(stored).is_some_and(|path| path.is_file()));
-        let place = place.as_own(came);
-        let differs = file.media_dir() != folder || files().any(|stored| place.elsewhere(stored).is_some());
-        (known.original.as_ref() == Some(&file.path) && differs).then_some(place)
+        if known.original.as_ref() != Some(&file.path) {
+            return None;
+        }
+        let own = file.media_dir();
+        let folder = known.folder.clone().unwrap_or_else(|| own.clone());
+        let apart: BTreeSet<String> =
+            files().filter(|stored| known.apart.contains(*stored)).cloned().collect();
+        match apart.is_empty() {
+            true => (folder != own).then(|| folder.into()),
+            false => Some(place_but(folder, apart)),
+        }
     }
 
     /// The user has said where the media files of the open copy are.
@@ -315,7 +326,8 @@ impl Redundancy {
             // (Perhaps it is known already what outside of it is this computer's own.)
             let before = session.media_place();
             let is_there = |outside: &jq_show::Outside| matches!(outside.which, Apart::AllBut(_));
-            let place = match before.dir == folder && before.outside.as_deref().is_some_and(is_there) {
+            let is_known = has_own && before.outside.as_deref().is_some_and(is_there);
+            let place = match before.dir == folder && is_known {
                 true => before,
                 false => place_in(folder),
             };
@@ -689,12 +701,18 @@ impl Redundancy {
         let known = self.file.show(&id);
         let version = known.history.present().map_or(0, |present| present.edits);
         let own = |known: &KnownShow| {
-            (known.original.clone(), known.original_version, known.original_media.clone())
+            (
+                known.original.clone(),
+                known.original_version,
+                known.original_media.clone(),
+                known.apart.clone(),
+            )
         };
         let before = own(known);
         if known.original.as_deref() != Some(path) {
             known.original = Some(path.to_owned());
         }
+        known.apart = session.files_apart();
         known.original_media = Some(session.media_dir());
         // Which one the file has.
         if !session.is_unsaved() {

@@ -23,19 +23,35 @@ const MOST: usize = 50_000;
 
 /// The place of the files of another computer's show whose media folder here is `dir`.
 pub fn place_in(dir: PathBuf) -> MediaPlace {
-    let outside = Outside { folder: dir.join(OUTSIDE), which: Apart::default() };
+    place_with(dir, BTreeSet::new())
+}
+
+/// [`place_in`], but `own` of them are this computer's own outside the media folder.
+pub fn place_with(dir: PathBuf, own: BTreeSet<String>) -> MediaPlace {
+    let outside = Outside { folder: dir.join(OUTSIDE), which: Apart::AllBut(own) };
     MediaPlace { dir, outside: Some(Arc::new(outside)) }
 }
 
-/// [`place_in`] on a computer with a show file of its own: of `stored`, what is where the show says is taken from there.
-pub fn own_place<'a>(dir: PathBuf, stored: impl IntoIterator<Item = &'a str>) -> MediaPlace {
-    let there = |stored: &&str| {
-        let path = Path::new(stored);
-        !is_inside(stored) && path.is_absolute() && path.is_file()
-    };
-    let own: BTreeSet<String> = stored.into_iter().filter(there).map(str::to_owned).collect();
-    let outside = Outside { folder: dir.join(OUTSIDE), which: Apart::AllBut(own) };
+/// Of a show of this computer's own, the files `apart` are not looked up where it says.
+pub fn place_but(dir: PathBuf, apart: BTreeSet<String>) -> MediaPlace {
+    let outside = Outside { folder: dir.join(OUTSIDE), which: Apart::Only(apart) };
     MediaPlace { dir, outside: Some(Arc::new(outside)) }
+}
+
+/// Where a computer with a show file of its own has the file `stored` if not in its media folder.
+pub fn own_path(stored: &str) -> Option<PathBuf> {
+    let path = Path::new(stored);
+    (!is_inside(stored) && path.is_absolute()).then(|| path.to_owned())
+}
+
+/// The place of a show sent by another computer while that is not there to say what its files hold: one of `stored` that
+/// did not come from it is this computer's own, if it has it.
+pub fn place_alone<'a>(dir: PathBuf, stored: impl IntoIterator<Item = &'a String>) -> MediaPlace {
+    let place = place_in(dir.clone());
+    let is_own = |stored: &&String| {
+        own_path(stored).is_some_and(|own| own.is_file()) && !place.resolve(stored).is_file()
+    };
+    place_with(dir, stored.into_iter().filter(is_own).cloned().collect())
 }
 
 /// Which files a folder has, by their size.
@@ -254,7 +270,12 @@ fn try_folder(shared: &Mutex<Trial>, wanted: &Wanted, hashes: &Hashes, pace: &Pa
         return;
     }
     let (media, original) = media_folder(&folder, wanted);
-    let place = place_in(media.clone());
+    let is_own = |file: &&MediaFile| {
+        let stamp = own_path(&file.stored).and_then(|own| paths::stamp(&own));
+        original.is_some() && stamp.is_some_and(|stamp| stamp.len == file.size)
+    };
+    let own = files.iter().filter(is_own).map(|file| file.stored.clone()).collect();
+    let place = place_with(media.clone(), own);
     let mut found: Vec<Found> = files.iter().map(|file| by_size(&place, file)).collect();
     let mut elsewhere: Vec<bool> = vec![false; files.len()];
     let count = |trial: &mut Trial, found: &[Found], elsewhere: &[bool], compared: usize| {

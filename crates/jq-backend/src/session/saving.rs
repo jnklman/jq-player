@@ -384,7 +384,7 @@ impl Session {
 }
 
 /// Has the sound and playlist cues in `cue` find the files that `place` keeps apart by where they are in the media folder.
-fn bring_inside(cue: &mut Cue, place: &MediaPlace) {
+pub(super) fn bring_inside(cue: &mut Cue, place: &MediaPlace) {
     if place.outside.is_none() {
         return;
     }

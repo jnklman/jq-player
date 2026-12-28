@@ -1,6 +1,6 @@
 //! A show that is open on two computers: what the backup's session takes from the primary's, and what is asked of either.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -11,11 +11,12 @@ use jq_core::midi;
 use jq_core::osc::{self, Incoming};
 use jq_core::{Compared, LocalSettings, Missed, Notice, RunnerSnapshot, SharedSettings, Told};
 use jq_show::paths::MediaIssue;
-use jq_show::{Apart, CueId, MediaPlace, Outside, Show, ShowFile};
+use jq_show::{Apart, CueId, MediaPlace, Outside, Show, ShowFile, is_inside};
 
 use super::checks::{preview_channels, used_channels};
+use super::saving::bring_inside;
 use super::{Session, ToneIn};
-use crate::redundancy::Crossed;
+use crate::redundancy::{Crossed, place_but};
 use crate::writer::Key;
 
 /// The number of a newly opened session.
@@ -187,19 +188,30 @@ impl Session {
     }
 
     /// The other way round: the copy goes on in this computer's own file of the show, which has `version` and is kept
-    /// beside it when the show is saved. Until then its changes count as not saved.
+    /// beside it when the show is saved. Until then its changes count as not saved. The show names the files that came from
+    /// outside the other one's media folder by where they are in this one's from now on, so that they are found without
+    /// anything else known: at the path they had there may be another file of this computer's.
     pub fn go_on_as_own(&mut self, path: PathBuf, version: u64) {
         let media = self.file.media_place();
         self.is_copy = false;
-        self.file = ShowFile::new(path, self.editor.show().clone());
-        let own = self.file.media_place();
-        let is_apart = self.used_files().any(|stored| media.elsewhere(stored).is_some());
-        if media.dir != own.dir || is_apart {
-            self.file.media_at = Some(media);
-        } else {
-            self.media_dir_changed();
-            self.refresh_media(false);
+        if self
+            .editor
+            .history()
+            .flat_map(Show::roots)
+            .flat_map(jq_show::Cue::media_files)
+            .any(|stored| media.elsewhere(stored).is_some())
+        {
+            self.clipboard.iter_mut().for_each(|cue| bring_inside(cue, &media));
+            self.editor.amend(|show| show.roots_mut().for_each(|cue| bring_inside(cue, &media)));
+            // (What is in memory stays there: the files are the same.)
+            self.runner.set_show(self.editor.show().clone());
         }
+        self.file = ShowFile::new(path, self.editor.show().clone());
+        if media.dir != self.file.media_dir() {
+            self.file.media_at = Some(media.dir.into());
+        }
+        self.runner.set_media_place(self.file.media_place());
+        self.refresh_media(false);
         self.file.replaces_version(version);
         self.editor.mark_converted();
         self.saves += 1;
@@ -229,11 +241,49 @@ impl Session {
     }
 
     /// Takes the other computer's version of the show in place of this one, as an edit that is not saved yet.
+    ///
+    /// Of the files outside the media folder, those that this computer's own version does not have are the other one's: what
+    /// is at their paths here is not theirs, so they are missing until the user picks them.
     pub fn take_version(&mut self, show: Show, notices: &mut Vec<Notice>) {
+        let own: HashSet<&String> =
+            self.editor.history().flat_map(Show::roots).flat_map(jq_show::Cue::media_files).collect();
+        let is_theirs = |stored: &&String| !is_inside(stored) && !own.contains(stored);
+        let theirs = show.roots().flat_map(jq_show::Cue::media_files).filter(is_theirs).cloned();
+        let mut apart = self.files_apart();
+        apart.extend(theirs);
+        self.set_apart(apart);
         self.editor.change(|own| *own = show);
         self.show_changed();
         self.update_lock(notices);
         self.enforce_show_mode_lock(notices);
+    }
+
+    /// The files outside the media folder that are not looked up where the show says.
+    pub fn files_apart(&self) -> BTreeSet<String> {
+        match self.file.media_place().outside.as_deref() {
+            Some(Outside { which: Apart::Only(apart), .. }) => apart.clone(),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    fn set_apart(&mut self, apart: BTreeSet<String>) {
+        if apart == self.files_apart() {
+            return;
+        }
+        let place = place_but(self.media_dir(), apart);
+        self.runner.set_media_place(place.clone());
+        self.file.media_at = Some(place);
+    }
+
+    /// The user has picked the file `stored` on this computer.
+    pub(super) fn is_picked(&mut self, stored: &str) {
+        let mut apart = self.files_apart();
+        if apart.remove(stored) {
+            self.set_apart(apart);
+            // (At its path it is another file from now on.)
+            self.media.remove(stored);
+            self.states.remove(stored);
+        }
     }
 
     /// Lets `shared` settings of the other computer lie over this one's own, which stay as they are in the settings file;

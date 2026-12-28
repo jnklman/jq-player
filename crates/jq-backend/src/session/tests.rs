@@ -46,6 +46,7 @@ mod follow;
 mod media;
 mod presets;
 mod problems;
+mod redundancy;
 mod saving;
 mod settings;
 pub(crate) mod sinks;

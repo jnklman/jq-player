@@ -49,7 +49,9 @@ use known::KnownFile;
 use lead::{Follower, Tracked};
 use limits::Able;
 use media::MediaPart;
+pub(crate) use media::place_but;
 pub use media::{ContentHash, Media, MediaFile, MediaProblem, NoFolder, Trial};
+use media::{own_path, place_with};
 pub use message::Message;
 use message::{Offer, SentShow, Standing};
 use packer::{Mark, Packer};
@@ -942,7 +944,17 @@ impl Redundancy {
         self.file.known.last = Some(sent.id.clone());
         self.file.save();
         self.keep_shared();
-        let media = self.place_of(&sent.id);
+        let media = match stage.session.as_ref().filter(|session| is_open && !session.is_copy()) {
+            // (What it has is used as before, until it is known whether the other one has the same.)
+            Some(session) => {
+                let before = session.media_place();
+                let is_own =
+                    |stored: &&String| own_path(stored).is_some() && before.elsewhere(stored).is_none();
+                let own = session.used_files().filter(is_own).cloned().collect();
+                place_with(before.dir.clone(), own)
+            }
+            None => self.place_of(&sent.id),
+        };
         match stage.session.as_mut() {
             // (Its keeper knows it better.)
             Some(session) if is_open && session.is_copy() => {

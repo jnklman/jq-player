@@ -1,7 +1,7 @@
 //! What this computer knows of itself and of the one it is paired with (`redundancy.json` in the config folder). Not part
 //! of the settings, as the key is in it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use jq_core::Notice;
@@ -26,6 +26,9 @@ pub struct KnownShow {
     pub original_version: u64,
     /// The media folder of that file, which is this computer's own as well.
     pub original_media: Option<PathBuf>,
+    /// Of the files that file has outside the media folder, those that came with the other computer's version: what is at such
+    /// a path here is another matter, and is neither played nor given out.
+    pub apart: BTreeSet<String>,
     /// This computer's own copy of it, by the name of its file in the show's folder among the copies.
     pub copy: Option<String>,
 }

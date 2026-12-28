@@ -153,7 +153,9 @@ impl Session {
         }
         if !import.copy_outside {
             notices.push(Notice::OutsideShowFolder { path: path.display().to_string() });
-            return Ok(Some(canonical.to_string_lossy().replace('\\', "/")));
+            let stored = canonical.to_string_lossy().replace('\\', "/");
+            self.is_picked(&stored);
+            return Ok(Some(stored));
         }
         let choice = import.on_clash.get(path).copied();
         let name = canonical

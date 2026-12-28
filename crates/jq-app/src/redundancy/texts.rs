@@ -183,6 +183,7 @@ pub fn problem_text(problem: &MediaProblem) -> String {
         MediaProblem::Unreadable(error) => t!("redundancy.media.unreadable", error = detail_text(error)),
         MediaProblem::Corrupt => t!("redundancy.media.corrupt"),
         MediaProblem::SameName => t!("redundancy.media.same_name"),
+        MediaProblem::LinkedOut => t!("redundancy.media.linked_out"),
     }
 }
 

@@ -3279,6 +3279,7 @@ redundancy.media.unwritable = can’t be written: {error}
 redundancy.media.unreadable = can’t be read there: {error}
 redundancy.media.corrupt = arrived damaged, copying again
 redundancy.media.same_name = another file differs only in upper and lower case
+redundancy.media.linked_out = its folder is a link that leads out of the media folder
 redundancy.trial.here.one = One file is here
 redundancy.trial.here.other = {count} files are here
 redundancy.trial.missing.one = one missing

@@ -3277,6 +3277,7 @@ redundancy.media.unwritable = nicht schreibbar: {error}
 redundancy.media.unreadable = dort nicht lesbar: {error}
 redundancy.media.corrupt = beschädigt angekommen, wird neu kopiert
 redundancy.media.same_name = eine andere Datei unterscheidet sich nur in Groß- und Kleinschreibung
+redundancy.media.linked_out = ihr Ordner ist ein Link, der aus dem Medienordner hinausführt
 redundancy.trial.here.one = Eine Datei ist hier
 redundancy.trial.here.other = {count} Dateien sind hier
 redundancy.trial.missing.one = eine fehlt

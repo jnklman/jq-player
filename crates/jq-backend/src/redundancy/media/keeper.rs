@@ -3,9 +3,11 @@
 //! show it asks the show thread for ([`Wish`]).
 //!
 //! Nothing is ever deleted: a file that differs is moved to a folder of its own once the right one is there, whole and
-//! checked, under a hidden name beside its place.
+//! checked, under a hidden name beside its place. Nothing outside the media folder is written, moved or removed
+//! ([`Writes`]): what this computer has there of the show itself is used if it holds the same as the primary's. Otherwise
+//! the primary's comes into the folder for those from outside, and is used from there.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,8 +19,9 @@ use jq_link::FileError;
 use jq_show::MediaPlace;
 use jq_show::paths::{self, CopyError};
 
-use super::folder::{self, Index, REPLACED};
+use super::folder::{Index, REPLACED, own_path, place_with};
 use super::hashes::{Hashes, NoHash, Pace, copy_checked};
+use super::writes::Writes;
 use super::{ContentHash, Media};
 
 /// How many files are asked for at a time.
@@ -83,6 +86,8 @@ pub enum MediaProblem {
     Corrupt,
     /// This computer takes its name for that of another file of the show.
     SameName,
+    /// Its folder here is a link to one outside the media folder, where nothing is written.
+    LinkedOut,
 }
 
 /// How far the folder is.
@@ -121,7 +126,7 @@ impl Drop for Keeper {
 }
 
 impl Keeper {
-    /// `has_own`: this computer has a file of the show, so that what lies outside the media folder is its own.
+    /// `has_own`: this computer has a file of the show, so that what lies outside the media folder may be its own.
     pub fn new(
         show: String,
         place: MediaPlace,
@@ -141,6 +146,7 @@ impl Keeper {
             wake: Box::new(wake),
             status: status.clone(),
             told: Status::default(),
+            writes: Writes::new(place.dir.clone()),
             place,
             has_own,
             hashes,
@@ -148,6 +154,8 @@ impl Keeper {
             files: Vec::new(),
             by_name: HashMap::new(),
             lacking: HashSet::new(),
+            lacking_own: BTreeSet::new(),
+            listed: false,
             first: (0, Vec::new()),
             index: None,
             swept: false,
@@ -222,8 +230,23 @@ struct File {
     stored: String,
     size: u64,
     hash: Option<ContentHash>,
+    /// Its place in the media folder, the only one that is written.
     path: PathBuf,
+    /// This computer has a file of its own for it here, outside the media folder.
+    own: Option<PathBuf>,
+    /// That one is played, not the one at `path`.
+    uses_own: bool,
     stand: Stand,
+}
+
+/// What is at a path, against what the primary has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Holds {
+    Nothing,
+    Other,
+    /// Not known yet.
+    Maybe,
+    Same,
 }
 
 impl File {
@@ -251,6 +274,8 @@ struct Work {
     wake: Box<dyn Fn() + Send>,
     status: Arc<Mutex<Status>>,
     told: Status,
+    writes: Writes,
+    /// As last told.
     place: MediaPlace,
     has_own: bool,
     hashes: Arc<Hashes>,
@@ -260,6 +285,10 @@ struct Work {
     by_name: HashMap<String, usize>,
     /// The primary does not have them either.
     lacking: HashSet<String>,
+    /// Those of them that this computer has outside the media folder.
+    lacking_own: BTreeSet<String>,
+    /// The primary has said what the show needs.
+    listed: bool,
     first: (u64, Vec<String>),
     index: Option<Index>,
     /// Nothing is left of files that were no longer wanted while they came.
@@ -299,12 +328,18 @@ impl Work {
             return;
         }
         self.swept = true;
+        for file in self.files.iter().filter(|file| file.uses_own && file.stand == Stand::Good) {
+            // What came before this computer's own was the same: once the primary is not there, it would be taken for the right one.
+            if file.path.symlink_metadata().is_ok() {
+                let _ = self.writes.move_away(&file.path, REPLACED);
+            }
+        }
         let folders: HashSet<&Path> = self.files.iter().filter_map(|file| file.path.parent()).collect();
         for entry in folders.into_iter().flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten()) {
             if let Ok(entry) = entry
                 && is_part(&entry.file_name().to_string_lossy())
             {
-                let _ = std::fs::remove_file(entry.path());
+                let _ = self.writes.remove(&entry.path());
             }
         }
     }
@@ -343,6 +378,7 @@ impl Work {
                     }
                     self.lacking.insert(stored);
                 }
+                self.look_at_lacking();
             }
             Order::First(number, stored) => self.first = (number, stored),
             Order::Look => {
@@ -393,7 +429,8 @@ impl Work {
             }
             Order::Read(path, read) => {
                 for file in &mut self.files {
-                    if file.path == path && matches!(file.stand, Stand::Here { read: true }) {
+                    let read_from = file.own.as_ref().filter(|_| file.uses_own).unwrap_or(&file.path);
+                    if *read_from == path && matches!(file.stand, Stand::Here { read: true }) {
                         file.stand = match &read {
                             Err(NoHash::Unreadable(_)) => Stand::Lacks { other: true },
                             _ => Stand::Unknown,
@@ -413,14 +450,6 @@ impl Work {
     }
 
     fn take_all(&mut self, media: Media) {
-        if self.has_own {
-            let all = media.files.iter().map(|file| &file.stored).chain(&media.lacking);
-            let place = folder::own_place(self.place.dir.clone(), all.map(String::as_str));
-            if place != self.place {
-                self.place = place.clone();
-                self.wish(Wish::Place(place));
-            }
-        }
         let stored: HashSet<&String> = media.files.iter().map(|file| &file.stored).collect();
         for i in 0..self.files.len() {
             if !stored.contains(&self.files[i].stored) {
@@ -430,8 +459,10 @@ impl Work {
         let mut before: HashMap<String, File> =
             std::mem::take(&mut self.files).into_iter().map(|file| (file.stored.clone(), file)).collect();
         self.by_name.clear();
+        let kept = place_with(self.place.dir.clone(), BTreeSet::new());
         for new in media.files {
-            let path = self.place.resolve(&new.stored);
+            let path = kept.resolve(&new.stored);
+            let own = own_path(&new.stored).filter(|_| self.has_own);
             let i = self.files.len();
             self.by_name.insert(new.stored.clone(), i);
             match before.remove(&new.stored).filter(|file| file.path == path) {
@@ -444,12 +475,37 @@ impl Work {
                     size: new.size,
                     hash: new.hash,
                     path,
+                    own,
+                    uses_own: false,
                     stand: Stand::Unknown,
                 }),
             }
         }
         self.lacking = media.lacking.into_iter().collect();
+        self.look_at_lacking();
+        self.listed = true;
         self.index = None;
+    }
+
+    /// What the primary has not either may be here: that is better than nothing.
+    fn look_at_lacking(&mut self) {
+        let is_there = |stored: &&String| own_path(stored).is_some_and(|path| path.is_file());
+        self.lacking_own = self.lacking.iter().filter(is_there).cloned().collect();
+    }
+
+    /// Tells where the files are played from, if that is news.
+    fn settle_place(&mut self) {
+        if !self.listed {
+            return;
+        }
+        let own = self.files.iter().filter(|file| file.uses_own && !self.lacking.contains(&file.stored));
+        let own = own.map(|file| &file.stored).chain(&self.lacking_own).cloned().collect();
+        let place = place_with(self.place.dir.clone(), own);
+        if place != self.place {
+            self.place = place.clone();
+            self.swept = false;
+            self.wish(Wish::Place(place));
+        }
     }
 
     /// The primary has file `i` with these contents.
@@ -472,7 +528,7 @@ impl Work {
                 Stand::Waits { .. } => self.wish(Wish::Placed(file.path.clone())),
                 _ => return,
             }
-            let _ = std::fs::remove_file(file.part(hash));
+            let _ = self.writes.remove(&file.part(hash));
         }
     }
 
@@ -527,6 +583,7 @@ impl Work {
                 _ => {}
             }
         }
+        self.settle_place();
         // (So that it is told what is here before something large is read.)
         self.tell();
         match self.next() {
@@ -567,23 +624,36 @@ impl Work {
         }
     }
 
-    /// Looks what is in the place of file `i`.
+    /// Looks what there is for file `i`: this computer's own if that is the same, else what is in its place.
     fn look(&mut self, i: usize) {
         let file = &self.files[i];
-        let stand = match paths::stamp(&file.path) {
-            None => Stand::Lacks { other: false },
-            Some(stamp) if stamp.len != file.size => Stand::Lacks { other: true },
-            Some(stamp) => match (file.hash, self.hashes.known(&file.path, &stamp)) {
-                (Some(hash), Some(own)) if hash == own => Stand::Good,
-                (Some(_), Some(_)) => Stand::Lacks { other: true },
-                (Some(_), None) => {
-                    let read = self.reader.send(file.path.clone()).is_ok();
-                    Stand::Here { read }
-                }
-                (None, _) => Stand::Here { read: false },
-            },
+        let own = file.own.as_deref().map_or(Holds::Nothing, |own| self.holds(file, own));
+        let here = self.holds(file, &file.path);
+        let read =
+            |path: &Path| Stand::Here { read: file.hash.is_some() && self.reader.send(path.into()).is_ok() };
+        let (uses_own, stand) = match (own, here) {
+            (Holds::Same, _) => (true, Stand::Good),
+            (_, Holds::Same) => (false, Stand::Good),
+            (Holds::Maybe, _) => (true, read(file.own.as_deref().unwrap_or(&file.path))),
+            (_, Holds::Maybe) => (false, read(&file.path)),
+            // Until the right one is here, the other one is better than nothing.
+            (Holds::Other, Holds::Nothing) => (true, Stand::Lacks { other: true }),
+            (_, Holds::Other) => (false, Stand::Lacks { other: true }),
+            (Holds::Nothing, Holds::Nothing) => (false, Stand::Lacks { other: false }),
         };
-        self.files[i].stand = stand;
+        (self.files[i].uses_own, self.files[i].stand) = (uses_own, stand);
+    }
+
+    fn holds(&self, file: &File, path: &Path) -> Holds {
+        match paths::stamp(path) {
+            None => Holds::Nothing,
+            Some(stamp) if stamp.len != file.size => Holds::Other,
+            Some(stamp) => match (file.hash, self.hashes.known(path, &stamp)) {
+                (Some(hash), Some(is)) if hash == is => Holds::Same,
+                (Some(_), Some(_)) => Holds::Other,
+                (None, _) | (Some(_), None) => Holds::Maybe,
+            },
+        }
     }
 
     /// The next file to be brought here: those needed first, then in the order of the show.
@@ -634,9 +704,10 @@ impl Work {
         if other && self.shares_its_place(i) {
             return self.fail(i, MediaProblem::SameName);
         }
-        if let Some(folder) = file.path.parent()
-            && let Err(e) = std::fs::create_dir_all(folder)
-        {
+        if !self.writes.may(&part) {
+            return self.fail(i, MediaProblem::LinkedOut);
+        }
+        if let Err(e) = self.writes.make_folder_of(&part).and_then(|()| self.writes.open_way(&part)) {
             return self.fail(i, MediaProblem::Unwritable(Detail::text(e.to_string())));
         }
         // What has come of it before takes no more room.
@@ -668,7 +739,7 @@ impl Work {
             Ok((_, came)) if came == hash => self.put(i, hash, false),
             Err(NoHash::Ended) => {}
             Ok(_) | Err(NoHash::Changed | NoHash::Gone) => {
-                let _ = std::fs::remove_file(&part);
+                let _ = self.writes.remove(&part);
                 self.fail(i, MediaProblem::Corrupt);
                 self.wish(Wish::LookThere(self.files[i].stored.clone()));
             }
@@ -684,9 +755,8 @@ impl Work {
             // Another one may have put it there meanwhile: both computers may use one folder.
             let own = self.hashes.of(&path, &|bytes| self.pace.spend(bytes)).ok().map(|(_, own)| own);
             if own == Some(hash) {
-                let _ = std::fs::remove_file(&part);
-                self.files[i].stand = Stand::Good;
-                return;
+                let _ = self.writes.remove(&part);
+                return self.has_come(i);
             }
             if self.shares_its_place(i) {
                 return self.fail(i, MediaProblem::SameName);
@@ -695,19 +765,19 @@ impl Work {
                 self.files[i].stand = Stand::Waits { asked: Instant::now() };
                 return self.wish(Wish::Free(path));
             }
-            match self.move_away(&path) {
+            match self.writes.move_away(&path, REPLACED) {
                 Ok(moved) => {
                     if let (Some(index), true) = (&mut self.index, own.is_some()) {
                         index.add(stamp.len, moved.clone());
                     }
-                    if let Err(e) = std::fs::rename(&part, &path) {
-                        let _ = std::fs::rename(&moved, &path);
+                    if let Err(e) = self.writes.rename(&part, &path) {
+                        let _ = self.writes.rename(&moved, &path);
                         return self.fail(i, MediaProblem::Unwritable(Detail::text(e.to_string())));
                     }
                 }
                 Err(e) => return self.fail(i, MediaProblem::Unwritable(Detail::text(e.to_string()))),
             }
-        } else if let Err(e) = std::fs::rename(&part, &path) {
+        } else if let Err(e) = self.writes.rename(&part, &path) {
             return self.fail(i, MediaProblem::Unwritable(Detail::text(e.to_string())));
         }
         if let Some(stamp) = paths::stamp(&path) {
@@ -716,18 +786,14 @@ impl Work {
         if let Some(index) = &mut self.index {
             index.add(self.files[i].size, path);
         }
-        self.files[i].stand = Stand::Good;
+        self.has_come(i);
         self.wish(Wish::Placed(self.files[i].path.clone()));
     }
 
-    /// Moves a file that differs into a folder of its own, where it stays.
-    fn move_away(&self, path: &Path) -> std::io::Result<PathBuf> {
-        let folder = self.place.dir.join(REPLACED);
-        std::fs::create_dir_all(&folder)?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let to = folder.join(paths::free_name(&folder, &name, |_| false));
-        std::fs::rename(path, &to)?;
-        Ok(to)
+    /// File `i` is in its place in the media folder, and is played from there.
+    fn has_come(&mut self, i: usize) {
+        (self.files[i].stand, self.files[i].uses_own) = (Stand::Good, false);
+        self.settle_place();
     }
 
     fn tell(&mut self) {
@@ -791,6 +857,10 @@ mod tests {
 
     impl Rig {
         fn new(name: &str) -> Self {
+            Self::with(name, false)
+        }
+
+        fn with(name: &str, has_own: bool) -> Self {
             let dir = tempdir(&format!("keeper-{name}"));
             let folder = dir.join("media");
             std::fs::create_dir_all(&folder).unwrap();
@@ -798,8 +868,8 @@ mod tests {
             let pace = Pace::new(jq_link::UNLIMITED);
             let keeper = Keeper::new(
                 "id".into(),
-                folder::place_in(folder.clone()),
-                false,
+                place_with(folder.clone(), BTreeSet::new()),
+                has_own,
                 hashes.clone(),
                 &pace,
                 || (),
@@ -882,6 +952,16 @@ mod tests {
 
         fn read(&self, name: &str) -> Vec<u8> {
             std::fs::read(self.folder.join(name)).unwrap()
+        }
+
+        /// Where the show finds the file `stored`, as last told.
+        fn plays(&self, stored: &str) -> PathBuf {
+            let places = self.wished.iter().filter_map(|wish| match wish {
+                Wish::Place(place) => Some(place.clone()),
+                _ => None,
+            });
+            let place = places.last().unwrap_or_else(|| place_with(self.folder.clone(), BTreeSet::new()));
+            place.resolve(stored)
         }
 
         fn fetched(&self) -> usize {
@@ -1010,6 +1090,71 @@ mod tests {
         let outside = std::fs::read_dir(rig.folder.join("jq-player-outside")).unwrap().count();
         assert_eq!((outside, rig.read("ok/a.wav")), (5, b"ok/a.wav".to_vec()));
         assert!(!rig.dir.join("up.wav").exists());
+    }
+
+    /// Whatever this computer has outside the media folder may belong to other shows.
+    #[test]
+    fn this_computers_own_files_outside_the_folder_are_only_read() {
+        let mut rig = Rig::with("own", true);
+        let sounds = rig.dir.join("sounds");
+        std::fs::create_dir(&sounds).unwrap();
+        let stored = |name: &str| sounds.join(name).to_string_lossy().into_owned();
+        let (same, other, shorter) = (stored("same.wav"), stored("other.wav"), stored("shorter.wav"));
+        std::fs::write(&same, b"wind").unwrap();
+        std::fs::write(&other, b"mine").unwrap();
+        std::fs::write(&shorter, b"my").unwrap();
+        rig.list(&[(&same, b"wind"), (&other, b"rain"), (&shorter, b"snow")]);
+        rig.until_done();
+        rig.until("told where", |_| true);
+        assert_eq!(rig.fetched(), 2);
+        assert_eq!(rig.plays(&same), sounds.join("same.wav"));
+        let outside = rig.folder.join("jq-player-outside");
+        for (stored, bytes) in [(&other, b"rain"), (&shorter, b"snow")] {
+            let plays = rig.plays(stored);
+            assert_eq!((plays.parent(), std::fs::read(&plays).unwrap()), (Some(&*outside), bytes.to_vec()));
+        }
+        let is_untouched = |own: &[(&String, &[u8])]| {
+            assert_eq!(std::fs::read_dir(&sounds).unwrap().count(), 3);
+            own.iter().for_each(|(path, bytes)| assert_eq!(std::fs::read(path).unwrap(), *bytes));
+        };
+        is_untouched(&[(&same, b"wind"), (&other, b"mine"), (&shorter, b"my")]);
+
+        // One that is changed here is no longer the right one, and one that the primary has as well by now is.
+        std::fs::write(&same, b"hail and more").unwrap();
+        rig.list(&[(&same, b"wind"), (&other, b"mine"), (&shorter, b"snow")]);
+        rig.keeper.order(Order::Look);
+        rig.until_done();
+        rig.until("told where", |_| true);
+        assert_eq!(std::fs::read(rig.plays(&same)).unwrap(), b"wind");
+        assert_eq!(rig.plays(&same).parent(), Some(&*outside));
+        assert_eq!(rig.plays(&other), sounds.join("other.wav"));
+        is_untouched(&[(&same, b"hail and more"), (&other, b"mine"), (&shorter, b"my")]);
+        // What came for it before cannot be taken for the right one any more.
+        let start = Instant::now();
+        while std::fs::read_dir(&outside).unwrap().count() != 2 {
+            assert!(start.elapsed() < PATIENCE);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_folder_leads_nothing_out_of_it() {
+        let mut rig = Rig::new("linked");
+        let sounds = rig.dir.join("sounds");
+        std::fs::create_dir(&sounds).unwrap();
+        std::fs::write(sounds.join("a.wav"), b"mine").unwrap();
+        std::os::unix::fs::symlink(&sounds, rig.folder.join("Act 1")).unwrap();
+        std::os::unix::fs::symlink(sounds.join("a.wav"), rig.folder.join("b.wav")).unwrap();
+        rig.list(&[("Act 1/a.wav", b"rain"), ("b.wav", b"snow")]);
+        let problem = Some(("Act 1/a.wav".to_owned(), MediaProblem::LinkedOut));
+        rig.until("failed", |status| status.problem == problem && status.left == 1);
+        assert_eq!(rig.read("b.wav"), b"snow");
+        assert_eq!(std::fs::read(sounds.join("a.wav")).unwrap(), b"mine");
+        assert_eq!(std::fs::read_dir(&sounds).unwrap().count(), 1);
+        // The same through the link is fine.
+        rig.list(&[("Act 1/a.wav", b"mine")]);
+        rig.until_done();
     }
 
     #[test]
