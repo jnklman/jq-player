@@ -94,6 +94,8 @@ pub(super) struct Pilot {
     /// Another one is wanted.
     changes: bool,
     target: f32,
+    /// What the gain moves by with each frame until it is there; the same all the way, however short the callbacks are.
+    step: f32,
     signs: u32,
     /// Frames since the last sign.
     still: u64,
@@ -113,6 +115,7 @@ impl Pilot {
             gain: 0.0,
             changes: false,
             target: 0.0,
+            step: 0.0,
             signs,
             still: 0,
         }
@@ -133,7 +136,10 @@ impl Pilot {
         if self.changes && self.gain == 0.0 {
             (self.channel, self.frequency, self.phase, self.changes) = (channel, frequency, 0.0, false);
         }
-        self.target = if hangs || self.changes || channel == 0 { 0.0 } else { bits(&told.gain) };
+        let target = if hangs || self.changes || channel == 0 { 0.0 } else { bits(&told.gain) };
+        if target != self.target {
+            (self.target, self.step) = (target, (target - self.gain).abs() / self.fade);
+        }
     }
 
     /// Puts the tone in its place in `frames`, interleaved with `channels` channels.
@@ -141,13 +147,12 @@ impl Pilot {
         let place = (self.channel as usize).wrapping_sub(1);
         let is_there = place < channels;
         if is_there {
-            let step = self.gain.max(self.target) / self.fade;
             let turn = f64::from(self.frequency) / self.rate;
             for frame in frames.chunks_exact_mut(channels) {
                 self.gain = if self.gain < self.target {
-                    (self.gain + step).min(self.target)
+                    (self.gain + self.step).min(self.target)
                 } else {
-                    (self.gain - step).max(self.target)
+                    (self.gain - self.step).max(self.target)
                 };
                 if let Some(sample) = frame.get_mut(place) {
                     *sample = (self.phase * TAU).sin() as f32 * self.gain;

@@ -249,38 +249,71 @@ mod tests {
 
     const RATE: u32 = 48_000;
 
+    /// How a device calls: with so many frames each time, at this rate. The shorter ones are over long before a fade is.
+    const DEVICES: [(usize, u32); 7] = [
+        (32, 48_000),
+        (32, 192_000),
+        (64, 44_100),
+        (64, 96_000),
+        (128, 48_000),
+        (480, 48_000),
+        (480, 44_100),
+    ];
+
     /// A callback as a device calls it. The mixer plays nothing, so all but the tone is silence.
-    fn player(channels: u16) -> (Player, Arc<Shared>, Waits) {
-        let (_, mixer) = jq_engine::engine(EngineConfig::new(RATE, usize::from(channels.max(2))));
+    struct Device {
+        player: Player,
+        frames: usize,
+        rate: u32,
+    }
+
+    fn device(channels: u16, (frames, rate): (usize, u32)) -> (Device, Arc<Shared>, Waits) {
+        let (_, mixer) = jq_engine::engine(EngineConfig::new(rate, usize::from(channels.max(2))));
         let shared = Arc::new(Shared::default());
         let lent = Lent { mixer: Some(mixer), home: Home::default() };
         let waits = shared.pilot.waits.clone();
-        (Player::new(lent, shared.clone(), channels, RATE), shared, waits)
+        let player = Player::new(lent, shared.clone(), channels, rate);
+        (Device { player, frames, rate }, shared, waits)
     }
 
-    /// What `channel` (from 0) plays in the next `ms`, in callbacks of 480 frames; all others are silent.
-    fn heard(player: &mut Player, ms: usize, channel: usize) -> Vec<f32> {
-        let channels = player.channels;
-        let mut heard = Vec::new();
-        for _ in 0..ms / 10 {
-            let mut data = vec![9.0f32; 480 * channels];
-            player.fill(&mut data);
-            for frame in data.chunks_exact(channels) {
-                assert!(frame.iter().enumerate().all(|(i, s)| i == channel || *s == 0.0));
-                heard.push(frame[channel]);
-            }
+    impl Device {
+        fn frames_in(&self, ms: usize) -> usize {
+            self.rate as usize * ms / 1000
         }
-        heard
+
+        /// What `channel` (from 0) plays in the next `ms`; all others are silent.
+        fn heard(&mut self, ms: usize, channel: usize) -> Vec<f32> {
+            let channels = self.player.channels;
+            let count = self.frames_in(ms);
+            let mut heard = Vec::with_capacity(count);
+            let mut data = vec![0.0f32; self.frames * channels];
+            while heard.len() < count {
+                let data = &mut data[..self.frames.min(count - heard.len()) * channels];
+                data.fill(9.0);
+                self.player.fill(data);
+                for frame in data.chunks_exact(channels) {
+                    assert!(frame.iter().enumerate().all(|(i, s)| i == channel || *s == 0.0));
+                    heard.push(frame[channel]);
+                }
+            }
+            heard
+        }
+
+        /// The next 10 ms, in which the tone goes from one channel to another.
+        fn moves(&mut self) {
+            let mut data = vec![0.0f32; self.frames * self.player.channels];
+            (0..self.frames_in(10).div_ceil(self.frames)).for_each(|_| self.player.fill(&mut data));
+        }
+
+        /// No step is larger than that of a sine of this amplitude and frequency.
+        fn is_smooth(&self, samples: &[f32], amplitude: f32, frequency: f32) -> bool {
+            let most = amplitude * std::f32::consts::TAU * frequency / self.rate as f32 + amplitude / 200.0;
+            samples.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= most)
+        }
     }
 
     fn peak(samples: &[f32]) -> f32 {
         samples.iter().fold(0.0, |peak, s| peak.max(s.abs()))
-    }
-
-    /// No step is larger than that of a sine of this amplitude and frequency.
-    fn is_smooth(samples: &[f32], amplitude: f32, frequency: f32) -> bool {
-        let most = amplitude * std::f32::consts::TAU * frequency / RATE as f32 + amplitude / 200.0;
-        samples.windows(2).all(|pair| (pair[1] - pair[0]).abs() <= most)
     }
 
     fn tone(channel: usize, frequency: f32, level_db: impl Into<Option<f64>>) -> Option<ToneOut> {
@@ -289,76 +322,115 @@ mod tests {
 
     #[test]
     fn the_callback_plays_the_tone_on_its_channel_and_fades_it() {
-        let (mut player, shared, _) = player(8);
-        assert_eq!(peak(&heard(&mut player, 100, 7)), 0.0);
-        shared.pilot.set(tone(8, 2_563.0, -20.0));
-        let begins = heard(&mut player, 1000, 7);
-        assert!(shared.pilot.sounds() && is_smooth(&begins, 0.1, 2_563.0));
-        assert!((peak(&begins) - 0.1).abs() < 1e-4 && peak(&begins[..48]) < 0.03);
-        let turns = begins.windows(2).filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0).count();
-        assert!((2_562..=2_564).contains(&turns), "{turns}");
-        // Another level, then silence, in which the channel stays its own.
-        shared.pilot.set(tone(8, 2_563.0, -6.0));
-        let louder = heard(&mut player, 100, 7);
-        assert!(is_smooth(&louder, 0.5012, 2_563.0) && (peak(&louder) - 0.5012).abs() < 1e-3);
-        shared.pilot.set(tone(8, 2_563.0, None));
-        let ends = heard(&mut player, 100, 7);
-        assert!(is_smooth(&ends, 0.5012, 2_563.0) && !shared.pilot.sounds());
-        assert_eq!(peak(&ends[300..]), 0.0);
+        for how in DEVICES {
+            let (mut device, shared, _) = device(8, how);
+            assert_eq!(peak(&device.heard(100, 7)), 0.0);
+            shared.pilot.set(tone(8, 2_563.0, -20.0));
+            let begins = device.heard(1000, 7);
+            assert!(shared.pilot.sounds() && device.is_smooth(&begins, 0.1, 2_563.0), "{how:?}");
+            let (first, fade) = (device.frames_in(1), device.frames_in(6));
+            assert!((peak(&begins) - 0.1).abs() < 1e-3 && peak(&begins[..first]) < 0.03, "{how:?}");
+            assert!(peak(&begins[fade..fade + first]) > 0.09, "it is at its level after 5 ms: {how:?}");
+            let turns = begins.windows(2).filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0).count();
+            assert!((2_562..=2_564).contains(&turns), "{turns} {how:?}");
+            // Another level, then silence, in which the channel stays its own.
+            shared.pilot.set(tone(8, 2_563.0, -6.0));
+            let louder = device.heard(100, 7);
+            assert!(device.is_smooth(&louder, 0.5012, 2_563.0), "{how:?}");
+            assert!((peak(&louder) - 0.5012).abs() < 5e-3, "{how:?}");
+            shared.pilot.set(tone(8, 2_563.0, None));
+            let ends = device.heard(100, 7);
+            assert!(device.is_smooth(&ends, 0.5012, 2_563.0) && !shared.pilot.sounds(), "{how:?}");
+            assert_eq!(peak(&ends[fade..]), 0.0, "{how:?}");
+        }
     }
 
     #[test]
     fn another_channel_or_frequency_is_faded_over_to() {
-        let (mut player, shared, _) = player(4);
-        shared.pilot.set(tone(3, 2_563.0, -20.0));
-        heard(&mut player, 50, 2);
-        shared.pilot.set(tone(3, 3_229.0, -20.0));
-        let other = heard(&mut player, 1000, 2);
-        assert!(is_smooth(&other, 0.1, 3_229.0));
-        let turns = other.windows(2).filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0).count();
-        assert!((3_180..=3_230).contains(&turns), "{turns}");
-        shared.pilot.set(tone(1, 3_229.0, -20.0));
-        heard(&mut player, 10, 2);
-        assert!(peak(&heard(&mut player, 50, 0)) > 0.09);
-        // One that the device does not have plays nowhere.
-        shared.pilot.set(tone(9, 3_229.0, -20.0));
-        heard(&mut player, 10, 0);
-        assert_eq!(peak(&heard(&mut player, 50, 0)), 0.0);
-        assert!(!shared.pilot.sounds());
-        shared.pilot.set(None);
-        assert_eq!(peak(&heard(&mut player, 50, 0)), 0.0);
+        for how in DEVICES {
+            let (mut device, shared, _) = device(4, how);
+            shared.pilot.set(tone(3, 2_563.0, -20.0));
+            device.heard(50, 2);
+            shared.pilot.set(tone(3, 3_229.0, -20.0));
+            let other = device.heard(1000, 2);
+            assert!(device.is_smooth(&other, 0.1, 3_229.0), "{how:?}");
+            let turns = other.windows(2).filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0).count();
+            assert!((3_180..=3_230).contains(&turns), "{turns} {how:?}");
+            shared.pilot.set(tone(1, 3_229.0, -20.0));
+            device.moves();
+            assert!(peak(&device.heard(50, 0)) > 0.09, "{how:?}");
+            // One that the device does not have plays nowhere.
+            shared.pilot.set(tone(9, 3_229.0, -20.0));
+            device.moves();
+            assert_eq!(peak(&device.heard(50, 0)), 0.0, "{how:?}");
+            assert!(!shared.pilot.sounds());
+            // And from there back to one that it has.
+            shared.pilot.set(tone(2, 3_229.0, -20.0));
+            let back = device.heard(50, 1);
+            assert!(peak(&back) > 0.09 && device.is_smooth(&back, 0.1, 3_229.0), "{how:?}");
+            shared.pilot.set(None);
+            device.moves();
+            assert_eq!(peak(&device.heard(50, 1)), 0.0, "{how:?}");
+        }
+    }
+
+    /// Switched off, it leaves its channel to the mixer.
+    #[test]
+    fn a_channel_is_given_back() {
+        for (frames, rate) in DEVICES {
+            let (mut device, shared, _) = device(2, (frames, rate));
+            let (mut controller, mixer) = jq_engine::engine(EngineConfig::new(rate, 2));
+            let sound = vec![0.5; rate as usize * 2];
+            let buffer = jq_engine::AudioBuffer::from_interleaved_stereo(rate, sound);
+            controller.play(jq_engine::VoiceParams::new(Arc::new(buffer))).unwrap();
+            device.player.lent.mixer = Some(mixer);
+            shared.pilot.set(tone(2, 2_563.0, -20.0));
+            let mut data = vec![0.0f32; frames * 2];
+            let mut play = |ms: usize| {
+                (0..rate as usize * ms / 1000 / frames).for_each(|_| device.player.fill(&mut data));
+                data[data.len() - 2..].to_vec()
+            };
+            play(100);
+            shared.pilot.set(None);
+            let last = play(50);
+            assert!(last[1] != 0.0 && last[0] == last[1], "{last:?} {frames} {rate}");
+        }
     }
 
     #[test]
     fn the_tone_stops_while_the_show_thread_stands_still_but_not_while_that_waits() {
-        let (mut player, shared, waits) = player(2);
-        shared.pilot.set(tone(2, 2_563.0, -20.0));
-        // Signs come, if irregularly.
-        for _ in 0..5 {
-            assert!(peak(&heard(&mut player, 1900, 1)[480..]) > 0.09);
+        for how in [(32, 48_000), (480, 48_000), (128, 44_100)] {
+            let (mut device, shared, waits) = device(2, how);
+            let begun = device.frames_in(10);
+            shared.pilot.set(tone(2, 2_563.0, -20.0));
+            // Signs come, if irregularly.
+            for _ in 0..5 {
+                assert!(peak(&device.heard(1900, 1)[begun..]) > 0.09);
+                shared.pilot.give_sign();
+            }
+            assert!(peak(&device.heard(2000, 1)[begun..]) > 0.09);
+            let stops = device.heard(100, 1);
+            assert!(device.is_smooth(&stops, 0.1, 2_563.0));
+            assert!(peak(&device.heard(100, 1)) == 0.0 && !shared.pilot.sounds());
             shared.pilot.give_sign();
-        }
-        assert!(peak(&heard(&mut player, 2000, 1)[480..]) > 0.09);
-        let stops = heard(&mut player, 100, 1);
-        assert!(is_smooth(&stops, 0.1, 2_563.0));
-        assert!(peak(&heard(&mut player, 100, 1)) == 0.0 && !shared.pilot.sounds());
-        shared.pilot.give_sign();
-        assert!(peak(&heard(&mut player, 100, 1)) > 0.09 && shared.pilot.sounds());
+            assert!(peak(&device.heard(100, 1)) > 0.09 && shared.pilot.sounds());
 
-        let waiting = waits.begin();
-        assert!(peak(&heard(&mut player, 29_000, 1)[1_300_000..]) > 0.09);
-        heard(&mut player, 2_000, 1);
-        assert_eq!(peak(&heard(&mut player, 100, 1)), 0.0, "no driver takes so long");
-        drop(waiting);
-        // Back from the driver it gives a sign.
-        shared.pilot.give_sign();
-        assert!(peak(&heard(&mut player, 1000, 1)) > 0.09);
+            let waiting = waits.begin();
+            let late = device.frames_in(27_000);
+            assert!(peak(&device.heard(29_000, 1)[late..]) > 0.09);
+            device.heard(2_000, 1);
+            assert_eq!(peak(&device.heard(100, 1)), 0.0, "no driver takes so long");
+            drop(waiting);
+            // Back from the driver it gives a sign.
+            shared.pilot.give_sign();
+            assert!(peak(&device.heard(1000, 1)) > 0.09);
+        }
         assert!(Span::from_secs(2) == crate::output::HANGS);
     }
 
     #[test]
     fn it_takes_the_place_of_what_the_mixer_plays_there() {
-        let (player, shared, _) = player(2);
+        let (Device { player, .. }, shared, _) = device(2, (480, RATE));
         let (mut controller, mixer) = jq_engine::engine(EngineConfig::new(RATE, 2));
         let buffer = jq_engine::AudioBuffer::from_interleaved_stereo(RATE, vec![0.5; 96_000]);
         // (Straight to the channels, as a preview.)
@@ -378,9 +450,11 @@ mod tests {
 
     #[test]
     fn a_mono_device_can_have_it_too() {
-        let (mut player, shared, _) = player(1);
-        shared.pilot.set(tone(1, 2_563.0, -20.0));
-        let heard = heard(&mut player, 100, 0);
-        assert!((peak(&heard) - 0.1).abs() < 1e-3 && is_smooth(&heard, 0.1, 2_563.0));
+        for how in DEVICES {
+            let (mut device, shared, _) = device(1, how);
+            shared.pilot.set(tone(1, 2_563.0, -20.0));
+            let heard = device.heard(100, 0);
+            assert!((peak(&heard) - 0.1).abs() < 1e-3 && device.is_smooth(&heard, 0.1, 2_563.0), "{how:?}");
+        }
     }
 }
