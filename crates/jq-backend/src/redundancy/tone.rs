@@ -57,11 +57,12 @@ impl Tones {
     }
 }
 
-/// The frequencies of the other computer's tone and of the own one, for one with this role.
-fn tones_of(role: RedundancyRole) -> (f64, f64) {
-    match role {
-        RedundancyRole::Backup => (PRIMARY_TONE, BACKUP_TONE),
-        RedundancyRole::Primary | RedundancyRole::Standalone => (BACKUP_TONE, PRIMARY_TONE),
+/// The frequencies of the other computer's tone and of the own one, for one with this role; `swapped`: the two have changed
+/// places ([`RedundancyState::tones_swapped`]).
+pub fn tones_of(role: RedundancyRole, swapped: bool) -> (f64, f64) {
+    match (role == RedundancyRole::Backup) != swapped {
+        true => (PRIMARY_TONE, BACKUP_TONE),
+        false => (BACKUP_TONE, PRIMARY_TONE),
     }
 }
 
@@ -97,7 +98,7 @@ impl Redundancy {
         self.tones.sends = sends;
         let mut goes_out = false;
         if let Some(session) = session {
-            let (other, own) = tones_of(self.settings.role);
+            let (other, own) = tones_of(self.settings.role, self.file.known.tones_swapped);
             let level = (sends == Some(Sends::On)).then_some(self.settings.tone.level_db);
             let channel = self.settings.tone.channel.filter(|_| self.has_tones());
             session.play_tone(channel.map(|channel| ToneOut {
@@ -225,7 +226,8 @@ mod tests {
 
     #[test]
     fn the_two_never_have_the_same_tone_and_a_level_does_not_flicker() {
-        let (primary, backup) = (tones_of(RedundancyRole::Primary), tones_of(RedundancyRole::Backup));
+        let [primary, backup] =
+            [RedundancyRole::Primary, RedundancyRole::Backup].map(|role| tones_of(role, false));
         assert_eq!(primary, (backup.1, backup.0));
         assert_ne!(primary.0, primary.1);
         let mut tones = Tones::default();

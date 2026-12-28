@@ -372,6 +372,8 @@ pub struct RedundancyState {
     pub tone: Tone,
     /// Both tones in detail; `None`: they are off.
     pub pilot: Option<Pilot>,
+    /// The two have changed places and each has kept its tone ([`super::tones_of`]).
+    pub tones_swapped: bool,
     /// Of this computer's last takeover, as long as it leads by it.
     pub taken: Option<Taken>,
     /// On the backup, while it follows.

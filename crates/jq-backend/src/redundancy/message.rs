@@ -64,6 +64,8 @@ pub struct Standing {
     pub port: u16,
     /// Its user has already chosen the other's show, whatever versions there are.
     pub yields: bool,
+    /// Its [`super::known::Known::tones_swapped`].
+    pub tones_swapped: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

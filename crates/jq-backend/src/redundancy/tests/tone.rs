@@ -192,6 +192,18 @@ fn one_press_on_take_over_switches_the_sound_as_well() {
         (primary.state().role, backup.state().role),
         (RedundancyRole::Backup, RedundancyRole::Primary)
     );
+    // Each has the tone it had, or a changeover unit would have to be set anew.
+    for (cable, tone) in [(&wired.there, jq_audio::PRIMARY_TONE), (&wired.back, jq_audio::BACKUP_TONE)] {
+        let frequency = cable.frequency();
+        assert!((frequency - tone).abs() < 60.0, "{frequency} Hz in place of {tone}");
+    }
+    // The user says anew which is which.
+    let settings = RedundancySettings { role: RedundancyRole::Standalone, ..backup.settings().redundancy };
+    backup.call(Call::Set(settings)).unwrap();
+    backup.become_role(RedundancyRole::Primary);
+    for computer in [primary, backup] {
+        computer.until_state("its own tone", |state| !state.tones_swapped);
+    }
     wired.end();
 }
 
@@ -334,6 +346,13 @@ fn the_tone_stops_while_the_show_thread_hangs() {
 }
 
 impl Cable {
+    /// Of what is on it, by the zero crossings.
+    fn frequency(&self) -> f64 {
+        let samples: Vec<f32> = self.samples.lock().unwrap().iter().copied().collect();
+        let crossings = samples.windows(2).filter(|two| two[0] < 0.0 && two[1] >= 0.0).count();
+        crossings as f64 * RATE as f64 / samples.len() as f64
+    }
+
     /// Whether anything but silence is put in from now on. (The feeding end takes it all the same.)
     fn listen_for_tone(&self) -> Arc<AtomicBool> {
         let (sounded, cable) = (Arc::new(AtomicBool::new(false)), self.clone());

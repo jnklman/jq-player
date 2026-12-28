@@ -534,10 +534,7 @@ fn found_list(found: &[Found], cx: &mut Context<SettingsDialog>) -> AnyElement {
 
 /// The frequency of this computer's own tone, which a changeover unit may have to be set to.
 fn own_tone(state: &RedundancyState) -> String {
-    let frequency = match state.role {
-        RedundancyRole::Backup => jq_audio::BACKUP_TONE,
-        RedundancyRole::Primary | RedundancyRole::Standalone => jq_audio::PRIMARY_TONE,
-    };
+    let (_, frequency) = jq_backend::redundancy::tones_of(state.role, state.tones_swapped);
     format!("{frequency:.0} Hz")
 }
 

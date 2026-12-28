@@ -62,6 +62,7 @@ pub use state::{
     Together, Trouble, Unsent, VersionInfo,
 };
 use tone::Tones;
+pub use tone::tones_of;
 use versions::{Relation, Version, changes_since, relation};
 
 /// The settings that both have, in the folder of a copy.
@@ -565,6 +566,7 @@ impl Redundancy {
             term: self.course.term,
             port: self.settings.port,
             yields: self.yields,
+            tones_swapped: self.file.known.tones_swapped,
         }));
     }
 
@@ -719,6 +721,13 @@ impl Redundancy {
     fn met(&mut self, theirs: Standing, stage: &mut Stage<'_>, now: Instant) -> bool {
         let Some(peer) = &self.peer else { return false };
         let quiet = is_quiet(stage.session.as_ref());
+        let known = &mut self.file.known;
+        let is_its_backup =
+            (self.settings.role, theirs.role) == (RedundancyRole::Backup, RedundancyRole::Primary);
+        if is_its_backup && known.tones_swapped != theirs.tones_swapped {
+            known.tones_swapped = theirs.tones_swapped;
+            self.file.save();
+        }
         let step = self.course.met(&theirs, &peer.hello.run, quiet, now);
         self.theirs = Some(theirs);
         self.note_terms();
@@ -1036,7 +1045,7 @@ impl Redundancy {
             return;
         }
         self.send(Message::Swapped);
-        self.settings.role = RedundancyRole::Primary;
+        self.change_place(RedundancyRole::Primary);
         self.course.role = RedundancyRole::Primary;
         self.taken = None;
         self.store_settings();
@@ -1065,16 +1074,25 @@ impl Redundancy {
         }
         self.file.save();
         if std::mem::take(&mut self.reaches_back) {
-            self.settings.role = RedundancyRole::Backup;
+            self.change_place(RedundancyRole::Backup);
             self.course.role = RedundancyRole::Backup;
             self.store_settings();
         }
     }
 
+    /// Takes the other role, as the other computer does, and keeps its tone.
+    fn change_place(&mut self, role: RedundancyRole) {
+        if self.settings.role != role {
+            self.file.known.tones_swapped ^= true;
+            self.file.save();
+        }
+        self.settings.role = role;
+    }
+
     /// It is: this one is its backup.
     fn join(&mut self, stage: &mut Stage<'_>) {
         let (Some(peer), Some(theirs)) = (self.peer.clone(), self.theirs.clone()) else { return };
-        self.settings.role = RedundancyRole::Backup;
+        self.change_place(RedundancyRole::Backup);
         self.settings.address = Some(peer.address);
         self.settings.address_port = theirs.port;
         self.course = Course::new(RedundancyRole::Backup, self.course.term, self.course.seen_term);
@@ -1203,6 +1221,9 @@ impl Redundancy {
         let role = self.settings.role;
         if role != before.role {
             self.course = Course::new(role, self.course.term, self.course.seen_term);
+            // (The user has said anew which is which.)
+            self.file.known.tones_swapped = false;
+            self.file.save();
             (self.shared, self.their_settings) = (None, None);
             (self.last_go, self.last_command, self.taken, self.step) = (None, None, None, None);
             self.send(Message::Leaves);
@@ -1400,6 +1421,7 @@ impl Redundancy {
             trouble,
             tone: self.tone(session),
             pilot: self.pilot(session),
+            tones_swapped: self.file.known.tones_swapped,
             taken: self.taken,
             together: self.together(),
             limits: self.limits(session),

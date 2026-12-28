@@ -188,6 +188,8 @@ time through its own audio device. If the primary fails, the backup plays on wit
 - **Setting up** (Settings › Redundancy): one computer is given the role Primary and shows a pairing code, the other the role
   Backup; it searches for the primary or gets its address, and the code. Then it asks whether the show's media files are
   on it already, in which folder, and copies what is missing. Output and input routing are set on each computer.
+- **Network:** wired, best one of its own. Let port 47650 in through the firewall of both computers, as they may change places: TCP
+  for the connection, UDP for the search (which only finds computers in the same subnet). Set another port on both if it is taken.
 - A **bar** over the whole window says on both how it stands: on the primary whether the backup is ready, on the
   backup what it lacks and how far the two are apart, with "Take over".
 - **Taking over** is one click, a key or MIDI control of your choice, or `/takeOver` by OSC. When the primary fails or
@@ -196,11 +198,14 @@ time through its own audio device. If the primary fails, the backup plays on wit
   over again.
 - **MIDI and OSC** are sent by the computer that is in control. Messages the other one may not have sent before it failed are
   listed after the takeover, to be sent or dismissed.
+- **Controls** go to both: send OSC to both computers, give each its MIDI input, and let tablets in on both. The one that is not
+  in control ignores them all but a takeover; a tablet connected to it shows the show, and operates it after a takeover.
 - **Pilot tone:** each computer can send a tone (2563 Hz the primary, 3229 Hz the backup) on a channel of its output that is
   used for nothing else, and listen for the other one's on an input. So it is noticed that no sound comes out although the
-  program runs, and an audio changeover unit can switch by it.
-- What brings the sound of the two together (a changeover unit, or two inputs of the desk) is up to you. Both need the
-  same version of the program.
+  program runs, and an audio changeover unit can switch by it: set the unit to these frequencies and to the
+  level set here. A computer keeps its frequency when the two change places after a takeover.
+- What brings the sound of the two together (a changeover unit, or two inputs of the desk) is up to you. Only one of them may be
+  heard at a time: they are up to some milliseconds apart. Both need the same version of the program.
 
 ### Command line
 

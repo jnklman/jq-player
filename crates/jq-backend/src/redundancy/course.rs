@@ -134,6 +134,7 @@ mod tests {
             term: course.term,
             port: 1,
             yields: false,
+            tones_swapped: false,
         }
     }
 

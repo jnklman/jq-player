@@ -45,6 +45,9 @@ pub struct Known {
     /// This computer has become the primary for the one it took over from, which has not been its backup yet and may not even
     /// know.
     pub unsure: bool,
+    /// The two have changed places since the user gave them their roles, and each has kept its pilot tone: what listens to
+    /// them, a changeover unit, still has the same computers on the same inputs. The same on both, the primary's counting.
+    pub tones_swapped: bool,
     /// The number of this computer's last takeover: the one with the higher leads.
     pub term: u64,
     /// The highest number heard of.
