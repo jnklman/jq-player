@@ -84,9 +84,14 @@ enum Offered {
 }
 
 impl Follower {
-    /// This computer's show was chosen in place of the backup's newer one.
-    pub fn chosen() -> Self {
-        Self { chosen: true, ..Self::default() }
+    /// The backup is offered another show, or this one anew. What it lacks still counts: it tells that only if it changes.
+    pub fn anew(before: Option<&mut Self>) -> Self {
+        Self { lacks: before.and_then(|before| before.lacks.take()), ..Self::default() }
+    }
+
+    /// The same, as this computer's show was chosen in place of the backup's newer one.
+    pub fn chosen(before: Option<&mut Self>) -> Self {
+        Self { chosen: true, ..Self::anew(before) }
     }
 
     /// Whether the backup has the show as it is at `mark`.
@@ -154,7 +159,7 @@ impl Redundancy {
             if let Some(follower) = &mut self.follower
                 && follower.offered != Some(Offered::NoShow)
             {
-                *follower = Follower { offered: Some(Offered::NoShow), ..Follower::default() };
+                *follower = Follower { offered: Some(Offered::NoShow), ..Follower::anew(Some(follower)) };
                 self.newer = None;
                 self.send(Message::Offer(Offer::NoShow));
             }
@@ -181,7 +186,7 @@ impl Redundancy {
         let at = mark(session);
         if session.is_undecided() {
             if follower.offered != Some(Offered::Undecided) {
-                *follower = Follower { offered: Some(Offered::Undecided), ..Follower::default() };
+                *follower = Follower { offered: Some(Offered::Undecided), ..Follower::anew(Some(follower)) };
                 self.send(Message::Offer(Offer::Undecided));
             }
             return;
@@ -198,7 +203,7 @@ impl Redundancy {
                 offered: Some(Offered::Show(at.serial)),
                 given: Some(packed),
                 settings: Some(settings.clone()),
-                ..Follower::default()
+                ..Follower::anew(Some(follower))
             };
             self.newer = None;
             session.runner.set_telling(None);

@@ -796,7 +796,7 @@ impl Redundancy {
         self.waiting = false;
         match step {
             Step::Lead => {
-                self.follower = Some(Follower::default());
+                self.follower = Some(Follower::anew(self.follower.as_mut()));
                 self.newer = None;
             }
             Step::Follow => return self.follow(stage),
@@ -1056,7 +1056,7 @@ impl Redundancy {
             session.take_version(show, stage.notices);
             self.tracked = Some(Tracked::received(mark(session), sent));
         }
-        self.follower = Some(Follower::default());
+        self.follower = Some(Follower::anew(self.follower.as_mut()));
         true
     }
 
@@ -1284,7 +1284,7 @@ impl Redundancy {
             }
             Call::Answer(Answer::Mine) => {
                 if self.newer.take().is_some() {
-                    self.follower = Some(Follower::chosen());
+                    self.follower = Some(Follower::chosen(self.follower.as_mut()));
                 }
             }
             Call::Answer(Answer::Theirs) => {

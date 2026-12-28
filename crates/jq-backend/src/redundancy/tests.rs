@@ -606,9 +606,15 @@ fn a_restarted_primary_waits_for_what_runs() {
     primary.until_phase(Phase::Leading);
     backup.until_state("asks", |state| state.question == Some(Question::PrimaryRestarted));
     backup.until_runs(cues[0], true);
+    let plays_on = |state: &RedundancyState| {
+        let lacks = state.peer.as_ref().and_then(|peer| peer.lacks.as_ref());
+        lacks.is_some_and(|lacks| lacks.contains(&NotReady::PlaysOn))
+    };
+    primary.until_state("knows it", plays_on);
     let file = folder.join("Hamlet/Hamlet.jqshow");
     primary.backend.ask_blocking(|reply| Request::Open(file, reply), PATIENCE).unwrap();
     std::thread::sleep(Duration::from_millis(200));
+    assert!(plays_on(&primary.state()), "it is not told again");
     backup.until_runs(cues[0], true);
     assert_eq!(backup.state().phase, Phase::OnItsOwn);
     backup.call(Call::Answer(Answer::Follow)).unwrap();
