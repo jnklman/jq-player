@@ -1209,7 +1209,9 @@ impl Redundancy {
             self.take_able(None);
             self.forget_watching();
             self.tones = Tones::at_once();
-            (self.yields, self.unsaved_there, self.heard, self.search) = (false, false, None, None);
+            (self.yields, self.unsaved_there, self.heard) = (false, false, None);
+            // (Which a backup may be made with, while the page still searches.)
+            self.search = self.search.take().filter(|_| role == RedundancyRole::Backup);
             self.unsent.clear();
             self.show_unsent();
             if let Some(session) = stage.session.as_mut() {

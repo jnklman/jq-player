@@ -1145,7 +1145,9 @@ impl Store {
         }
         if let Some((state, at)) = inbox.state {
             let (before, page) = (self.state.playhead, self.state.page);
-            self.state = RunState::new(state, at);
+            let state = RunState::new(state, at);
+            self.notices.settle(&self.state.redundancy, &state.redundancy);
+            self.state = state;
             self.settle_control(cx);
             if self.state.page != page {
                 self.page_opened(self.state.page);

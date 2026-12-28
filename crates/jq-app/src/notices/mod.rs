@@ -12,6 +12,7 @@ mod text;
 
 use std::time::{Duration, Instant};
 
+use jq_backend::redundancy::{LinkState, Phase, RedundancyState};
 use jq_core::Notice;
 use jq_core::error::Error;
 
@@ -259,6 +260,21 @@ impl Shelf {
     pub fn dismiss(&mut self, id: u64) {
         self.shown.retain(|notice| notice.id != id);
     }
+
+    /// Takes away what stays until dismissed but is not so any more: that the other computer has taken over, and that it
+    /// cannot connect. (Only as that ends: a notice may be here before the state it belongs to.)
+    pub fn settle(&mut self, before: &RedundancyState, now: &RedundancyState) {
+        let stood_down = |state: &RedundancyState| state.phase == Phase::StoodDown;
+        let listens =
+            |state: &RedundancyState| matches!(state.link, LinkState::Listening | LinkState::Connected);
+        let joined = stood_down(before) && !stood_down(now);
+        let reachable = !listens(before) && listens(now);
+        self.shown.retain(|shown| match &shown.message {
+            Message::Notice(Notice::StoodDown { .. }) => !joined,
+            Message::Notice(Notice::RedundancyListenFailed { .. }) => !reachable,
+            _ => true,
+        });
+    }
 }
 
 #[cfg(test)]
@@ -294,6 +310,29 @@ mod tests {
         assert_eq!(shelf.shown().len(), 5);
         assert!(shelf.shown()[0].text().contains("2.wav"));
         assert!(shelf.shown()[4].text().contains("6.wav"));
+    }
+
+    #[test]
+    fn what_is_over_between_the_two_computers_goes() {
+        let of = |phase, link| RedundancyState { phase, link, ..RedundancyState::default() };
+        let leads = of(Phase::Leading, LinkState::Connected);
+        let stood_down = of(Phase::StoodDown, LinkState::Connected);
+        let mut shelf = Shelf::default();
+        shelf.notify(Notice::StoodDown { name: "FOH-2".into() });
+        // The state from before it, and its own.
+        shelf.settle(&leads, &leads);
+        shelf.settle(&leads, &stood_down);
+        assert_eq!(shelf.shown().len(), 1);
+        shelf.settle(&stood_down, &of(Phase::Preparing, LinkState::Connecting));
+        assert!(shelf.shown().is_empty());
+
+        let error = jq_i18n::Detail::Text("in use".into());
+        let deaf = of(Phase::Leading, LinkState::NotListening(error.clone()));
+        shelf.notify(Notice::RedundancyListenFailed { port: 47_650, error });
+        shelf.settle(&deaf, &deaf);
+        assert_eq!(shelf.shown().len(), 1);
+        shelf.settle(&deaf, &of(Phase::Leading, LinkState::Listening));
+        assert!(shelf.shown().is_empty());
     }
 
     #[test]
