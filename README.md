@@ -193,8 +193,10 @@ time through its own audio device. If the primary fails, the backup plays on wit
 - A **bar** over the whole window says on both how it stands: on the primary whether the backup is ready, on the
   backup what it lacks and how far the two are apart, with "Take over".
 - **Taking over** is one click, a key or MIDI control of your choice, or `/takeOver` by OSC. When the primary fails or
-  cannot be reached, the backup does nothing by itself, asks, or takes over by itself, as set. Without a connection
-  it cannot see whether the primary still plays. The primary's controls are locked from then on until it joins as backup or takes
+  cannot be reached, the backup does nothing by itself, asks, or takes over by itself, as set. Automatically it takes over only
+  if the primary reports a failure (it hangs, or its audio output is gone or stands still), or if connection and pilot tone
+  are both gone. A lost connection alone does not tell whether the primary still plays, so then it asks (while the pilot
+  tone is still heard it only says so). The primary's controls are locked from the takeover on until it joins as backup or takes
   over again.
 - **MIDI and OSC** are sent by the computer that is in control. Messages the other one may not have sent before it failed are
   listed after the takeover, to be sent or dismissed.
