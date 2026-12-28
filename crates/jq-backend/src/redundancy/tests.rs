@@ -897,3 +897,59 @@ fn a_backup_that_joins_after_the_last_cue_stands_there_too() {
     again.writer.flush_all();
     pair.end();
 }
+
+#[test]
+fn a_new_name_goes_over_the_link_there_is() {
+    let (pair, cues) = pair("rename");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    primary.act(Action::Go);
+    backup.until_runs(cues[0], true);
+    let named = |of: &Computer, name: &str| of.state().peer.as_ref().is_some_and(|peer| peer.name == name);
+    for (renamed, other) in [(primary, backup), (backup, primary)] {
+        renamed.call(Call::Rename(Some("  FOH-9\n".into()))).unwrap();
+        let start = Instant::now();
+        while !named(other, "FOH-9") {
+            assert!(start.elapsed() < PATIENCE);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        for _ in 0..200 {
+            assert_eq!(
+                (&primary.state().link, backup.state().phase),
+                (&LinkState::Connected, Phase::Following)
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(renamed.state().name, "FOH-9");
+    }
+    // Also for the connections to come.
+    pair.lan.network.cut();
+    pair.lan.network.rejoin();
+    backup.until_phase(Phase::Following);
+    assert!(named(primary, "FOH-9") && named(backup, "FOH-9"));
+    pair.end();
+}
+
+/// They wait for each other for ever, which is said; who leads stays with the user.
+#[test]
+fn two_primaries_are_told_from_a_backup_that_is_off() {
+    let (pair, _) = pair("twins");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    let machine =
+        known::KnownFile::read(backup.dir.join("redundancy.json"), backup.writer.clone()).known.machine;
+    let answers = |machine: &str| Found {
+        address: std::net::Ipv4Addr::LOCALHOST,
+        port: 1,
+        machine: machine.into(),
+        name: "FOH-2".into(),
+        version: String::new(),
+    };
+    primary.pretend(|pretended| pretended.found = vec![answers("another"), answers(&machine)]);
+    backup.become_role(RedundancyRole::Primary);
+    primary.until_state("told", |state| state.also_primary.as_deref() == Some("FOH-2"));
+    assert_eq!((primary.state().phase, backup.state().phase), (Phase::Leading, Phase::Leading));
+    assert_eq!(backup.state().also_primary, None, "it has not been answered");
+    backup.become_role(RedundancyRole::Backup);
+    backup.until_phase(Phase::Following);
+    primary.until_state("no more", |state| state.also_primary.is_none());
+    pair.end();
+}

@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 pub use clock::{ClockEstimate, Stamp};
 pub use discovery::{Found, Search};
 pub use error::{FileError, Lost, PairingError, Refusal};
+pub use handshake::tidy_name;
 pub use key::Key;
 pub use link::{Link, Opener, Tcp};
 

@@ -47,6 +47,7 @@ fn every_kind_has_words_in_both_languages() {
             NotReady::MediaCopying { files: 3, bytes: 5_000_000 },
             NotReady::MediaFailed(3),
             NotReady::NotLoaded,
+            NotReady::NextMissing,
             NotReady::NoAudio,
         ];
         lacks.into_iter().map(not_ready).collect()

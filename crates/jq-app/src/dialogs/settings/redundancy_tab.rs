@@ -5,7 +5,8 @@
 //! ([`Call::Set`]): the two computers are apart from the show. Pairing, removing the other computer, searching for primaries
 //! and this computer's name act at once.
 //!
-//! Applying another role while something runs or the other computer is connected asks first ([`asks_first`]).
+//! Applying another role while something runs or the other computer is connected asks first, and so does another port or
+//! address while it is connected ([`asks_first`]).
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -165,28 +166,42 @@ pub fn leave(this: &SettingsDialog, cx: &App) {
     }
 }
 
-/// Whether the connection is set up as the draft has it: only then can the two be paired.
-fn is_applied(this: &SettingsDialog, state: &RedundancyState) -> bool {
-    let link = |of: &RedundancySettings| match of.role {
+/// What the connection is made by: with anything else here it is another one.
+fn connection(of: &RedundancySettings) -> (RedundancyRole, Option<&str>, u16) {
+    match of.role {
         RedundancyRole::Standalone => (of.role, None, 0),
         RedundancyRole::Primary => (of.role, None, of.port),
-        RedundancyRole::Backup => (of.role, of.address.clone(), of.address_port),
-    };
-    let draft = &this.draft.redundancy;
-    link(draft) == link(&state.settings) && (draft.role != RedundancyRole::Backup || draft.address.is_some())
+        RedundancyRole::Backup => (of.role, of.address.as_deref(), of.address_port),
+    }
 }
 
-/// What the draft would cut off if it were applied now, for the question before that.
-pub fn asks_first(draft: &RedundancySettings, store: &Store) -> Option<String> {
+/// Whether the connection is set up as the draft has it: only then can the two be paired.
+fn is_applied(this: &SettingsDialog, state: &RedundancyState) -> bool {
+    let draft = &this.draft.redundancy;
+    connection(draft) == connection(&state.settings)
+        && (draft.role != RedundancyRole::Backup || draft.address.is_some())
+}
+
+/// What the draft would cut off if it were applied now: the question before that, its text and the answer that does it.
+pub fn asks_first(draft: &RedundancySettings, store: &Store) -> Option<(String, String, String)> {
     let state = &store.state.redundancy;
+    let is_connected = state.role != RedundancyRole::Standalone && state.link == LinkState::Connected;
     if draft.role == state.settings.role {
-        return None;
-    }
-    if state.role != RedundancyRole::Standalone && state.link == LinkState::Connected {
-        return Some(t!("redundancy.tab.role_connected", name = other(state)));
+        let cuts = is_connected && connection(draft) != connection(&state.settings);
+        return cuts.then(|| {
+            let text_ = t!("redundancy.tab.link_connected", name = other(state));
+            (t!("redundancy.tab.change_link"), text_, t!("redundancy.tab.change_link_now"))
+        });
     }
     let running = store.state.active.len();
-    (running > 0).then(|| t!("redundancy.tab.role_running", count = running))
+    let text_ = if is_connected {
+        t!("redundancy.tab.role_connected", name = other(state))
+    } else if running > 0 {
+        t!("redundancy.tab.role_running", count = running)
+    } else {
+        return None;
+    };
+    Some((t!("redundancy.tab.change_role"), text_, t!("redundancy.tab.change_role_now")))
 }
 
 /// Keeps the settings of the two computers as they are now where the draft has not changed them, whoever else has.

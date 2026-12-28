@@ -618,8 +618,8 @@ impl Redundancy {
         }
         let missing = session.missing_files();
         let there =
-            |stored: &&&String| self.media.theirs(&id).is_none_or(|theirs| !theirs.lacking.contains(stored));
-        let missing = missing.iter().filter(there).count();
+            |stored: &&String| self.media.theirs(&id).is_none_or(|theirs| !theirs.lacking.contains(stored));
+        let missing = missing.iter().filter(|stored| there(stored)).count();
         if missing > 0 {
             lacks.push(NotReady::MediaMissing(missing));
         }
@@ -639,7 +639,16 @@ impl Redundancy {
             lacks.push(NotReady::MediaUnread);
         }
         if self.media.loading.is_some_and(|since| since.elapsed() >= LOADING) {
-            lacks.push(NotReady::NotLoaded);
+            let missing = session.missing_files();
+            let next = session.runner.playhead_cue().and_then(|cue| session.show().cue(cue));
+            let mut files = next.into_iter().flat_map(jq_show::Cue::media_files);
+            let mut lacking = files.by_ref().filter(|stored| missing.contains(stored)).peekable();
+            // (What is missing only here is said above.)
+            if lacking.peek().is_none() {
+                lacks.push(NotReady::NotLoaded);
+            } else if lacking.any(|stored| !there(&stored)) {
+                lacks.push(NotReady::NextMissing);
+            }
         }
     }
 

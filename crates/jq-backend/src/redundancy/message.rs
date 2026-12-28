@@ -46,6 +46,8 @@ pub enum Message {
     Media(Box<Media>),
     /// These came otherwise than listed.
     LookAgain(Vec<String>),
+    /// The other one is called so from now on.
+    Renamed(String),
     /// The one that was taken over from asks to be the backup from now on.
     Join,
     /// Granted: the other one listens as the primary.

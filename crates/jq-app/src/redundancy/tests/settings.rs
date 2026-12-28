@@ -76,6 +76,29 @@ fn another_role_asks_while_something_depends_on_it(cx: &mut TestAppContext) {
     }
 }
 
+/// Another port or address cuts the other computer off as another role does.
+#[gpui_kit::test]
+fn another_connection_asks_while_there_is_one(cx: &mut TestAppContext) {
+    for is_connected in [true, false] {
+        let mut app = cx.new_app();
+        let mut state = primary();
+        if !is_connected {
+            state.link = LinkState::Listening;
+        }
+        let window = open(Some(show()), state, false, &mut app);
+        testing::type_into_field(window.handle, &t!("midi_tab.port"), "47651", &mut app);
+        window.click("dialog-apply", &mut app);
+        window.settle(&mut app);
+        assert_eq!(window.found("question", &mut app), is_connected);
+        if is_connected {
+            assert_eq!(window.calls(&app), []);
+            window.click(("answer", 1usize), &mut app);
+        }
+        let calls = window.calls(&app);
+        assert_eq!(set(&calls).port, 47_651);
+    }
+}
+
 #[gpui_kit::test]
 fn the_takeover_mode_needs_no_question(cx: &mut TestAppContext) {
     let view = show();

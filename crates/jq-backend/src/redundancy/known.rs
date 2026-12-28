@@ -51,6 +51,8 @@ pub struct Known {
     pub key: Option<Key>,
     /// The name of the one it is paired with.
     pub peer: Option<String>,
+    /// Its id.
+    pub peer_machine: Option<String>,
     /// What that has room for.
     pub other_able: Option<Able>,
     /// This computer has become the primary for the one it took over from, which has not been its backup yet and may not even

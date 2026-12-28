@@ -94,6 +94,8 @@ pub enum NotReady {
     MediaFailed(usize),
     /// The cue that the next GO starts is still being loaded.
     NotLoaded,
+    /// It cannot be: a file of it is missing on the primary as well.
+    NextMissing,
     /// It has no audio output.
     NoAudio,
 }
@@ -402,6 +404,8 @@ pub struct RedundancyState {
     /// The code to be typed on the backup.
     pub pairing_code: Option<String>,
     pub pairing_error: Option<PairingError>,
+    /// On the primary: the other computer, by this name, is one as well, so the two never meet.
+    pub also_primary: Option<String>,
     /// The computers that answer while they are searched for.
     pub found: Vec<Found>,
 }

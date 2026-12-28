@@ -123,7 +123,8 @@ fn tidy(mut hello: Hello) -> Hello {
     hello
 }
 
-pub(crate) fn tidy_name(name: &str) -> String {
+/// What is shown of a name that a peer gives.
+pub fn tidy_name(name: &str) -> String {
     name.chars().filter(|letter| !letter.is_control()).take(MAX_NAME).collect()
 }
 

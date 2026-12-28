@@ -255,24 +255,21 @@ impl SettingsDialog {
     }
 
     /// Sends the settings; the dialog stays open, and what the backend runs then is the new baseline (and draft), so
-    /// nothing counts as changed. Refused: the refusal shows as a notice, the draft stays. Asks before another role is
-    /// taken while that would be noticed.
+    /// nothing counts as changed. Refused: the refusal shows as a notice, the draft stays. Asks before the two
+    /// computers are parted.
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_state(cx).can_apply() {
             return;
         }
         let cut_off = redundancy_tab::asks_first(&self.draft.redundancy, self.store.read(cx));
-        let Some((host, text_)) = self.host.upgrade().zip(cut_off) else {
+        let Some((host, (title, text_, change))) = self.host.upgrade().zip(cut_off) else {
             self.send(cx);
             return;
         };
         let ask = question::Ask {
-            title: t!("redundancy.tab.change_role"),
+            title,
             text: text_,
-            answers: vec![
-                question::Answer::focused(t!("common.cancel")),
-                question::Answer::danger(t!("redundancy.tab.change_role_now")),
-            ],
+            answers: vec![question::Answer::focused(t!("common.cancel")), question::Answer::danger(change)],
             escape: Some(0),
         };
         let this = cx.entity().downgrade();

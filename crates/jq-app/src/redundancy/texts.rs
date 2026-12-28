@@ -69,6 +69,7 @@ pub fn not_ready(lack: NotReady) -> String {
         }
         NotReady::MediaFailed(count) => t!("redundancy.lacks.failed", count = count),
         NotReady::NotLoaded => t!("redundancy.lacks.loading"),
+        NotReady::NextMissing => t!("redundancy.lacks.next_missing"),
         NotReady::NoAudio => t!("redundancy.lacks.audio"),
     }
 }
@@ -122,8 +123,17 @@ pub fn pairing_error_text(error: &PairingError) -> String {
     }
 }
 
+/// The two never meet as both are the primary.
+fn twin_text(state: &RedundancyState) -> Option<Said> {
+    let name = state.also_primary.as_ref()?;
+    Some((Tone::Warning, t!("redundancy.link.also_primary", name = name)))
+}
+
 /// How the connection stands.
 pub fn link_text(state: &RedundancyState) -> Said {
+    if let Some(twin) = twin_text(state) {
+        return twin;
+    }
     match &state.link {
         LinkState::Off => (Tone::Plain, t!("redundancy.link.off")),
         LinkState::Listening => (Tone::Plain, t!("redundancy.link.listening")),
@@ -400,6 +410,7 @@ pub fn backup_text(state: &RedundancyState, peer: &PeerState) -> Vec<Said> {
     if state.link != LinkState::Connected {
         let (tone, text) = match &state.link {
             LinkState::NotListening(_) | LinkState::Refused(_) => link_text(state),
+            _ if state.also_primary.is_some() => link_text(state),
             _ => (Tone::Warning, t!("redundancy.bar.not_connected", name = name)),
         };
         return vec![(tone, text)];

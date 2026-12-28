@@ -317,7 +317,14 @@ fn files_from_anywhere_go_nowhere_else_on_the_backup() {
     primary.backend.ask_blocking(|reply| Request::Open(path, reply), PATIENCE).unwrap();
     backup.until("the show", |told| told.view.as_ref().is_some_and(|view| view.show.cues.len() == 4));
     let folder = backup.copy_all();
-    // The one that the primary lacks as well is no reason not to be ready.
+    // The one that the primary lacks as well is no reason not to be ready, unless it is next.
+    backup.until_ready();
+    let cues: Vec<CueId> = primary.cues().iter().map(|cue| cue.id).collect();
+    primary.act(Action::SetPlayhead(cues[3]));
+    backup.until_state("the next is missing", |state| {
+        state.lacks == [NotReady::NextMissing, NotReady::NoAudio]
+    });
+    primary.act(Action::SetPlayhead(cues[0]));
     backup.until_ready();
     let came = files(&folder);
     assert_eq!(came.len(), 3, "{:?}", came.keys());

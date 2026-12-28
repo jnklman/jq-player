@@ -126,6 +126,8 @@ pub struct Pretended {
     pub compared: Vec<(Instant, jq_core::Compared)>,
     /// What this computer has room for, in place of what was measured.
     pub able: Option<super::limits::Able>,
+    /// Who answers a search on the network.
+    pub found: Vec<super::Found>,
     /// Those of the show thread, to have it wait.
     pub waits: Option<Waits>,
 }

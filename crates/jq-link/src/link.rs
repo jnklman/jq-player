@@ -122,6 +122,11 @@ impl<M, B> Link<M, B> {
         self.shared.lock().hello.term = term;
     }
 
+    /// The same with the name.
+    pub fn set_name(&self, name: String) {
+        self.shared.lock().hello.name = name;
+    }
+
     /// Who is connected.
     pub fn peer(&self) -> Option<Peer> {
         self.shared.lock().connection.as_ref().map(|connection| connection.peer.clone())

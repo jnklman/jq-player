@@ -51,7 +51,9 @@ fn the_primary_says_how_the_backup_is(cx: &mut TestAppContext) {
 
     let mut state = primary();
     state.link = LinkState::Lost(Lost::Silent);
-    assert_eq!(said(&bar(Some(show()), state, cx).unwrap()), ["FOH-2 not connected"]);
+    assert_eq!(said(&bar(Some(show()), state.clone(), cx).unwrap()), ["FOH-2 not connected"]);
+    state.also_primary = Some("FOH-2".into());
+    assert_eq!(said(&bar(Some(show()), state, cx).unwrap()), ["FOH-2 is also set as Primary"]);
     let mut state = primary();
     (state.paired, state.peer, state.link) = (false, None, LinkState::Listening);
     assert_eq!(said(&bar(Some(show()), state, cx).unwrap()), ["No backup paired"]);

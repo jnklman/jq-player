@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use jq_core::error::{AppError, Error};
 use jq_core::{HeldMessage, Notice, PeakCache, RedundancyRole, RedundancySettings, SharedSettings};
 use jq_i18n::Detail;
-use jq_link::{Config, Event, Hello, Link, Opener, Peer, Search};
+use jq_link::{Config, Event, Hello, Link, Opener, Peer, Search, tidy_name};
 pub use jq_link::{Found, Lost, PairingError, Refusal, Tcp};
 use jq_show::{CueId, MediaPlace, SHOW_FILE_EXTENSION, Show, ShowFile, files, paths};
 
@@ -26,6 +26,7 @@ use crate::session::Session;
 use crate::session::redundancy::{copy_folder, copy_path};
 use crate::writer::{self, Writer};
 
+mod addresses;
 mod alarm;
 mod course;
 pub(crate) mod gate;
@@ -44,6 +45,7 @@ pub(crate) mod tests;
 mod tone;
 mod versions;
 
+use addresses::Addresses;
 pub use alarm::{Failure, Sound, Tone};
 use course::{Course, Step};
 use known::KnownFile;
@@ -80,11 +82,13 @@ const TURN: Duration = Duration::from_secs(2);
 const GOODBYE: Duration = Duration::from_millis(500);
 /// How often the state is looked at while nothing happens.
 const LOOK: Duration = Duration::from_millis(100);
-/// How often numbers that move all the time are looked at: the latency, this computer's addresses.
+/// How often a number that moves all the time is looked at: the latency.
 const SLOW_LOOK: Duration = Duration::from_secs(2);
 
 /// After so long without a beat of the other computer it may not have sent what it should have.
 const UNHEARD: Duration = Duration::from_millis(3 * jq_link::BEAT_EVERY.as_millis() as u64);
+/// After so long without its backup a primary looks whether that is a primary as well.
+const ALONE: Duration = Duration::from_secs(4);
 /// How long a primary that stood still waits to hear whether it still leads, before it does anything.
 const CATCH_UP: Duration = Duration::from_millis(500);
 
@@ -233,7 +237,11 @@ pub(crate) struct Redundancy {
     pairing_code: Option<String>,
     pairing_error: Option<PairingError>,
     search: Option<Search>,
-    addresses: Vec<String>,
+    /// As the primary.
+    addresses: Option<Addresses>,
+    /// Since when the primary waits for its backup, and what it looks for it with.
+    alone: Option<Instant>,
+    twins: Option<Search>,
     latency_ms: Option<u32>,
     slow_look: Option<Instant>,
 
@@ -312,7 +320,9 @@ impl Redundancy {
             pairing_code: None,
             pairing_error: None,
             search: None,
-            addresses: Vec::new(),
+            addresses: None,
+            alone: None,
+            twins: None,
             latency_ms: None,
             slow_look: None,
             started: false,
@@ -409,6 +419,7 @@ impl Redundancy {
         self.catch_up(stage);
         self.take_turns(stage.notices, now);
         self.versions.try_again(&self.writer, now);
+        self.look_around(now);
         self.look_at_output(stage.session.as_ref(), now);
         self.look_after_tone(stage.session.as_mut(), now);
         self.watch(stage, now);
@@ -621,8 +632,10 @@ impl Redundancy {
                 let changed = self.let_go(stage);
                 self.disconnected();
                 (self.link_state, self.watching.lost) = (LinkState::Connected, None);
-                if self.file.known.peer.as_ref() != Some(&peer.hello.name) {
-                    self.file.known.peer = Some(peer.hello.name.clone());
+                let known = &mut self.file.known;
+                let who = (Some(peer.hello.name.clone()), Some(peer.hello.machine.clone()));
+                if (&known.peer, &known.peer_machine) != (&who.0, &who.1) {
+                    (known.peer, known.peer_machine) = who;
                     self.file.save();
                 }
                 self.peer = Some(peer);
@@ -652,6 +665,7 @@ impl Redundancy {
             Event::Unreachable(why) => self.link_state = LinkState::Unreachable(why),
             Event::Paired { key, peer } => {
                 (self.file.known.key, self.file.known.peer) = (Some(key), Some(peer.hello.name));
+                self.file.known.peer_machine = Some(peer.hello.machine);
                 // (It may be another one.)
                 self.file.known.other_able = None;
                 self.file.save();
@@ -682,6 +696,15 @@ impl Redundancy {
             }
             Message::Leaves => {
                 self.take_able(None);
+                return false;
+            }
+            Message::Renamed(name) => {
+                let name = tidy_name(&name);
+                if let Some(peer) = &mut self.peer {
+                    peer.hello.name.clone_from(&name);
+                }
+                self.file.known.peer = Some(name);
+                self.file.save();
                 return false;
             }
             _ => {}
@@ -1113,6 +1136,41 @@ impl Redundancy {
         }
     }
 
+    /// As the primary: follows its own addresses, and looks for the backup once that has not come for a while.
+    fn look_around(&mut self, now: Instant) {
+        if self.settings.role != RedundancyRole::Primary {
+            (self.addresses, self.alone, self.twins) = (None, None, None);
+            return;
+        }
+        self.addresses.get_or_insert_with(Addresses::follow);
+        let known = &self.file.known;
+        let waits = self.course.phase == Phase::Leading
+            && self.link_state != LinkState::Connected
+            && !known.unsure
+            && known.key.is_some();
+        if !waits {
+            (self.alone, self.twins) = (None, None);
+        } else if now.saturating_duration_since(*self.alone.get_or_insert(now)) >= ALONE
+            && self.twins.is_none()
+            && !cfg!(test)
+        {
+            self.twins = Search::start(self.settings.port).ok();
+        }
+    }
+
+    /// The other computer, if it waits for a backup as well: only a primary answers a search.
+    fn twin(&self) -> Option<String> {
+        let machine = self.file.known.peer_machine.as_ref()?;
+        #[cfg(not(test))]
+        let found = self.twins.as_ref()?.found();
+        #[cfg(test)]
+        let found = self
+            .alone
+            .filter(|since| since.elapsed() >= ALONE)
+            .map(|_| self.services.pretence.lock().unwrap().found.clone())?;
+        found.into_iter().find(|found| found.machine == *machine).map(|found| found.name)
+    }
+
     /// The two have met, so each has its place: if this one had to reach the other, that is the primary still.
     fn settle_role(&mut self) {
         if !std::mem::take(&mut self.file.known.unsure) {
@@ -1182,7 +1240,12 @@ impl Redundancy {
                 self.file.known.name =
                     name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
                 self.file.save();
-                self.open_link(stage.notices);
+                // (Over the link there is: it is not cut for a name.)
+                let name = self.file.name();
+                if let Some(link) = &self.link {
+                    link.set_name(name.clone());
+                }
+                self.send(Message::Renamed(name));
             }
             Call::ShowCode(show) => {
                 let primary = self.settings.role == RedundancyRole::Primary;
@@ -1202,7 +1265,7 @@ impl Redundancy {
             Call::Unpair => {
                 self.send(Message::Leaves);
                 let known = &mut self.file.known;
-                (known.key, known.peer, known.other_able) = (None, None, None);
+                (known.key, known.peer, known.peer_machine, known.other_able) = (None, None, None, None);
                 (known.unsure, known.tones_swapped, self.reaches_back) = (false, false, false);
                 self.file.save();
                 self.open_link(stage.notices);
@@ -1430,9 +1493,6 @@ impl Redundancy {
             self.latency_ms = clock.map(|clock| (clock.rtt.as_secs_f64() * 500.0).round() as u32);
             // (Soon after connecting there is none yet.)
             self.slow_look = (self.peer.is_none() || clock.is_some()).then_some(now);
-            if self.settings.role == RedundancyRole::Primary {
-                self.addresses = own_addresses();
-            }
         }
         if self.link.as_ref().is_some_and(|link| !link.is_pairing()) {
             self.pairing_code = None;
@@ -1479,10 +1539,11 @@ impl Redundancy {
             unsaved_there: self.unsaved_there,
             term: self.course.seen_term,
             refused: self.refused,
-            addresses: self.addresses.clone(),
+            addresses: self.addresses.as_ref().map(Addresses::now).unwrap_or_default(),
             port: self.settings.port,
             pairing_code: self.pairing_code.clone(),
             pairing_error: self.pairing_error.clone(),
+            also_primary: self.twin(),
             found: self.search.as_ref().map(Search::found).unwrap_or_default(),
         };
         if *self.state != state {
@@ -1519,15 +1580,4 @@ fn waker(requests: &Sender<Request>, woken: &Arc<AtomicBool>) -> impl Fn() + Sen
             let _ = requests.send(Request::LinkNews);
         }
     }
-}
-
-/// The IPv4 addresses at which this computer is found.
-fn own_addresses() -> Vec<String> {
-    let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
-    let reachable = interfaces
-        .iter()
-        .filter(|i| i.ip().is_ipv4() && !i.is_loopback() && !i.is_link_local() && i.is_oper_up());
-    let mut addresses: Vec<String> = reachable.map(|interface| interface.ip().to_string()).collect();
-    addresses.dedup();
-    addresses
 }
