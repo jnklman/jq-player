@@ -52,6 +52,7 @@ mod state;
 mod stretchers;
 mod taps;
 mod targets;
+mod undo;
 mod ways;
 
 pub use action::{Action, Control, EffectTo, press_of};
@@ -76,6 +77,7 @@ pub use state::{
 pub use taps::EffectTap;
 use taps::Taps;
 use targets::JUMP_CROSSFADE;
+use undo::{Oops, Undo};
 use ways::{AllWays, Noted};
 
 /// Longest time a show value is taken as (about 115 days): anything longer
@@ -212,6 +214,8 @@ pub struct Runner {
     panic_until: Option<Instant>,
     /// The last GO on the list and the cue it started, which [`Action::Oops`] takes back.
     last_list_go: Option<(u64, CueId)>,
+    /// What that GO changed.
+    undo: Undo,
     /// The GO an oops fades out, and when that fade ends.
     oops_until: Option<(u64, Instant)>,
     /// The cues the last oops faded out (with what is inside them): a GO that comes to one of them while it still
@@ -332,6 +336,7 @@ impl Runner {
             go_rejected: 0,
             panic_until: None,
             last_list_go: None,
+            undo: Undo::default(),
             oops_until: None,
             oops_faded: Vec::new(),
             releases: HashSet::new(),
@@ -576,7 +581,7 @@ impl Runner {
 
     /// Hands what outlives the audio device to `next`, a runner on the
     /// reopened output for the same show: the stopwatch times (a countdown
-    /// keeps running), the GO count of Repeat, the GO lockout and the last
+    /// keeps running), the GO count of Repeat, what an oops takes back of the last GO, the GO lockout and the last
     /// panic, the orders drawn for shuffled playlists to come and the files
     /// being imported. Only while idle: running cues are not handed over, but for those that fade a bus.
     /// The busses `next` has set up itself, from the show and the settings; if it is the same show they get their live
@@ -616,6 +621,12 @@ impl Runner {
                     next.fading.push(f);
                 }
             }
+        }
+        if next.show.id == self.show.id {
+            // Its voices are gone, but what it did to busses and stopwatches can still be taken back.
+            next.last_list_go = self.last_list_go;
+            next.undo = std::mem::take(&mut self.undo);
+            next.undo.call_off();
         }
         next.last_go_id = next.last_go_id.max(self.last_go_id);
         next.roots = std::mem::take(&mut self.roots);
@@ -733,15 +744,20 @@ impl Runner {
             Action::StopAll => self.stop_all(),
             Action::FadeAll => self.fade_all(self.settings.fade_all, now),
             Action::Panic => self.panic(self.panic_fade(now), now),
-            Action::Oops => {
-                if let Some((go, cue)) = self.last_list_go {
-                    self.take_back(go, cue, self.oops_fade(go, now), now);
+            Action::Oops => match self.oops(now) {
+                Some(Oops::TakesBack(go, cue)) => self.take_back(go, cue, self.oops_fade(go, now), now),
+                Some(Oops::TooLate(cue)) => {
+                    if let Some(cue) = self.show.cue(cue) {
+                        self.notices.push(Notice::TooLateToTakeBack { cue: CueName::of(cue) });
+                    }
                 }
-            }
+                None => {}
+            },
             Action::ResetShow => {
                 self.stop_all();
                 (self.panic_until, self.last_list_go, self.oops_until) = (None, None, None);
                 self.oops_faded.clear();
+                self.undo = Undo::default();
                 self.stopwatches.clear();
                 self.faders.reset(None);
                 self.busses_wait = Some(now + RESET_WAIT);
@@ -993,8 +1009,8 @@ impl Runner {
     }
 
     /// [`Action::Oops`]: what the last GO on the list started and still runs or waits to start fades out over the
-    /// panic time (stops at once with none, or on a second oops while that fade runs); the playhead goes back to the
-    /// GO's cue, if it is still in the list. `fade`: see [`Runner::oops_fade`].
+    /// panic time (stops at once with none, or on a second oops while that fade runs), and what it changed goes back in
+    /// the same time (see [`undo`]); the playhead goes back to the GO's cue, if it is still in the list. `fade`: see [`Runner::oops_fade`].
     fn take_back(&mut self, go: u64, cue: CueId, fade: Option<f64>, now: Instant) {
         let mut ids: Vec<CueId> = Vec::new();
         let mut add = |id: CueId| {
@@ -1036,8 +1052,13 @@ impl Runner {
                 self.fade_tails(|a| a.go == go, |_| secs(fade), curve, now);
             }
         }
+        let taken_back = self.undo.go == go;
+        self.undo_changes(go, fade, now);
         if let Some(i) = self.show.index_of(cue) {
             self.set_playhead(i);
+            if taken_back && self.playhead_cue() == Some(cue) {
+                self.repeat_done = self.undo.repeat_done;
+            }
         }
     }
 
@@ -1529,6 +1550,9 @@ impl Runner {
     /// Clears pending pre-waits and follows (STOP/FADE ALL). Busses stay where the cues that fade them have
     /// brought them.
     fn cancel_all(&mut self) {
+        if self.forward.is_none() {
+            self.undo.call_off();
+        }
         self.loaded = None;
         self.held_effects = None;
         self.pending_moves.clear();

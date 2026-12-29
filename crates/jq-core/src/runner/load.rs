@@ -393,6 +393,7 @@ impl Runner {
         self.mirror.note_load(true);
         self.mirror.note_begun(&begun);
         let watches = self.watches_of(&fired);
+        let before = start.then(|| self.moment());
         if start {
             // What the cues on the way did to those that ran already, done now.
             self.replay_on_live(&fired, go, now);
@@ -409,6 +410,9 @@ impl Runner {
                 self.stopwatch(&watch, action, at);
             }
             self.last_list_go = Some((go, id));
+            if let Some(before) = before {
+                self.note_undo(go, before);
+            }
         } else {
             self.loaded = Some((go, id));
             self.held_effects = Some(HeldEffects { go, secs: secs_ago, since: now, watches, busses });

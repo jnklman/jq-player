@@ -562,6 +562,11 @@ impl Mixer {
                     v.exit_loop(exit, all, stop);
                 }
             }
+            Command::HoldLoops { id, from } => {
+                if let Some(v) = self.voice(id) {
+                    v.hold_loops(from);
+                }
+            }
             Command::Pause { id, frames } => {
                 if let Some(v) = self.voice(id) {
                     v.pause(frames);

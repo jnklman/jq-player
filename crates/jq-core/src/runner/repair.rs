@@ -7,8 +7,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jq_engine::{AudioBuffer, Curve, EffectId, Held, LoopExit, PARAM_SMOOTHING, db_to_gain, sane_rate};
-use jq_show::{CueId, CueKind, RATE_MAX, RATE_MIN, SILENCE_DB, Shuffle, TRANSPOSE_MAX, Vamp};
+use jq_engine::{
+    AudioBuffer, Curve, EffectId, Held, LoopExit, PARAM_SMOOTHING, VoiceId, db_to_gain, sane_rate,
+};
+use jq_show::{Cue, CueId, CueKind, RATE_MAX, RATE_MIN, SILENCE_DB, Shuffle, SoundCue, TRANSPOSE_MAX, Vamp};
 
 use super::active::{
     Active, BusMove, Carry, ChainMove, ChainOf, FadeLeft, Fading, GroupFollow, Item, Kept, Move, Next,
@@ -210,13 +212,13 @@ impl Numbers {
 }
 
 /// What a voice is started with.
-struct Ready {
-    path: PathBuf,
+pub(super) struct Ready {
+    pub(super) path: PathBuf,
     file: Option<Arc<AudioBuffer>>,
 }
 
 /// Whether a voice can be started.
-enum Can {
+pub(super) enum Can {
     Start(Ready),
     /// Its file is being read.
     Wait,
@@ -1332,20 +1334,12 @@ impl Runner {
     }
 
     /// Whether this voice can be started here, and with which file.
-    fn can_start(&self, told: &ToldVoice) -> Can {
+    pub(super) fn can_start(&self, told: &ToldVoice) -> Can {
         let Some(cue) = self.show.cue(told.name.0) else { return Can::Never };
-        let file = match &cue.kind {
-            CueKind::Live(_) if told.name.1.is_none() => {
-                return Can::Start(Ready { path: PathBuf::new(), file: None });
-            }
-            CueKind::Sound(sound) if told.name.1.is_none() => &sound.file,
-            CueKind::Playlist(list) if told.name.1.is_some() => {
-                let item = told.item.filter(|item| !item.removed).and_then(|item| list.items.get(item.file));
-                let Some(item) = item else { return Can::Never };
-                &item.file
-            }
-            _ => return Can::Never,
-        };
+        if matches!(cue.kind, CueKind::Live(_)) && told.name.1.is_none() {
+            return Can::Start(Ready { path: PathBuf::new(), file: None });
+        }
+        let Some(file) = file_there(cue, told) else { return Can::Never };
         if self.active.len() + self.tails.len() >= self.engine.config().max_voices {
             return Can::Never;
         }
@@ -1404,26 +1398,12 @@ impl Runner {
             Can::Never => return false,
         };
         let Some(cue) = self.show.cue(told.name.0).cloned() else { return false };
-        let rate = self.engine.config().sample_rate;
-        let a_second = f64::from(rate);
-        let stands = told.paused;
-        let gone = if stands { Duration::ZERO } else { age };
-        let mut sound = match &cue.kind {
-            CueKind::Sound(sound) => Some((sound.clone(), None)),
-            CueKind::Playlist(list) => told
-                .item
-                .and_then(|item| Some((item_sound(list, item.file)?, Some((item.file, list.items.len()))))),
-            _ => None,
-        };
-        // As it was when it started there.
-        if let (Some((sound, _)), Some(range)) = (&mut sound, &told.range) {
-            (sound.start, sound.end, sound.fade_out) = (range.start, Some(range.end), range.fade_out);
-            (sound.loop_mode, sound.loop_gap) = (range.repeat, range.gap);
-            sound.vamps = range.vamps.iter().map(|&(start, end)| Vamp { start, end }).collect();
-        }
+        let sound = Self::sound_there(&cue, told);
         // Where it is to start has to be read, or it would come later still.
         if let (Some((sound, _)), Some(file)) = (&sound, &ready.file) {
+            let gone = if told.paused { Duration::ZERO } else { age };
             let buffer = parts::cue_buffer(sound, file.clone());
+            let a_second = f64::from(self.engine.config().sample_rate);
             let frame = frames_of(told.at.secs, a_second) + self.engine.frames(gone) as usize;
             let known = self.repairs.awaited.iter().find(|awaited| awaited.voice == told.name);
             let waits = known.is_none_or(|awaited| now.saturating_duration_since(awaited.since) < READ_WAIT);
@@ -1437,11 +1417,65 @@ impl Runner {
             let a = self.active.remove(old);
             self.send(|e| e.stop(a.voice));
         }
+        self.start_ready(told, &cue, sound, ready, age, now, numbers)
+    }
+
+    /// Starts a voice that ended here (`told`: as it was then) in the same place, without waiting: a file that is no longer
+    /// in memory is read on the spot, as with a GO. Gives the new voice.
+    pub(super) fn resume_voice(&mut self, told: &ToldVoice, now: Instant) -> Option<VoiceId> {
+        let cue = self.show.cue(told.name.0).cloned()?;
+        if matches!(self.can_start(told), Can::Wait) {
+            let path = self.media.resolve(file_there(&cue, told)?);
+            if self.importing.contains(&path) || self.cache.get_now(&path).is_err() {
+                return None;
+            }
+        }
+        let Can::Start(ready) = self.can_start(told) else { return None };
+        let numbers = Numbers { known: RefCell::default(), last: RefCell::new(self.last_effect_move) };
+        let sound = Self::sound_there(&cue, told);
+        let started = self.start_ready(told, &cue, sound, ready, Duration::ZERO, now, &numbers);
+        self.last_effect_move = self.last_effect_move.max(*numbers.last.borrow());
+        self.active.last().filter(|_| started).map(|a| a.voice)
+    }
+
+    /// What a voice of `cue` plays there, as it was when it started; of a playlist with the item and how many there are.
+    fn sound_there(cue: &Cue, told: &ToldVoice) -> Option<SoundThere> {
+        let mut sound = match &cue.kind {
+            CueKind::Sound(sound) => Some((sound.clone(), None)),
+            CueKind::Playlist(list) => told
+                .item
+                .and_then(|item| Some((item_sound(list, item.file)?, Some((item.file, list.items.len()))))),
+            _ => None,
+        };
+        // As it was when it started there.
+        if let (Some((sound, _)), Some(range)) = (&mut sound, &told.range) {
+            (sound.start, sound.end, sound.fade_out) = (range.start, Some(range.end), range.fade_out);
+            (sound.loop_mode, sound.loop_gap) = (range.repeat, range.gap);
+            sound.vamps = range.vamps.iter().map(|&(start, end)| Vamp { start, end }).collect();
+        }
+        sound
+    }
+
+    /// [`Runner::start_there`], with its file at hand.
+    #[allow(clippy::too_many_arguments)]
+    fn start_ready(
+        &mut self,
+        told: &ToldVoice,
+        cue: &Cue,
+        sound: Option<SoundThere>,
+        ready: Ready,
+        age: Duration,
+        now: Instant,
+        numbers: &Numbers,
+    ) -> bool {
+        let rate = self.engine.config().sample_rate;
+        let stands = told.paused;
+        let gone = if stands { Duration::ZERO } else { age };
         // On an engine of its own first, as in a fast-forward, where it is put where it has to be.
         let lead = told.next.near_end.map(|(_, lead)| secs(lead).as_secs_f64());
         self.forward = Some(Box::new(VirtualEngine::new(rate, now)));
         let before = self.active.len();
-        let (id, name, kept) = (cue.id, CueName::of(&cue), Kept::default());
+        let (id, name, kept) = (cue.id, CueName::of(cue), Kept::default());
         let started = match (&cue.kind, &sound) {
             (CueKind::Live(live), _) => {
                 let mut live = live.clone();
@@ -1560,6 +1594,21 @@ impl Runner {
             sends: sends.collect(),
             paused: told.paused,
         }
+    }
+}
+
+/// What a voice plays, and of a playlist the item (its index) and how many there are.
+type SoundThere = (SoundCue, Option<(usize, usize)>);
+
+/// The file (as in the show) that a voice of `cue` plays there.
+pub(super) fn file_there<'a>(cue: &'a Cue, told: &ToldVoice) -> Option<&'a str> {
+    match &cue.kind {
+        CueKind::Sound(sound) if told.name.1.is_none() => Some(&sound.file),
+        CueKind::Playlist(list) if told.name.1.is_some() => {
+            let item = told.item.filter(|item| !item.removed)?;
+            list.items.get(item.file).map(|item| item.file.as_str())
+        }
+        _ => None,
     }
 }
 

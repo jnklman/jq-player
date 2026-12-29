@@ -21,6 +21,7 @@ mod load;
 mod long_run;
 mod loops;
 mod mirror;
+mod oops;
 mod others;
 mod playlist;
 mod preview;

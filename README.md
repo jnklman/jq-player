@@ -12,7 +12,12 @@ in English and German.
   immediately and never waits for the UI; a GO lockout drops a second GO that comes too soon.
   Past the last cue GO does nothing, or resets the show if set so (Settings › Flow).
 - **Panic (Esc):** fades everything out, a second Esc stops at once.
-- **Take back GO (oops)** fades out what the last GO started and puts the playhead back on its cue. **Discard
+- **Take back GO (oops)** fades out what the last GO started, takes back what it did to other cues and busses, and puts
+  the playhead back on its cue. Levels, pans, rates, sends and effects fade back to where they were, a fade-out goes up
+  again, a loop that was to be left holds again while playback is still in it, and jumps, pauses and stopwatches are
+  undone. A cue that was stopped or has faded out plays on where it stopped, with the level, loops and all else it had
+  then. A second oops during the fade does it at once. If nothing can be taken back any more (the cue has ended by itself,
+  OSC or MIDI was sent), the playhead stays and a notice says so. **Discard
   changes** in the app menu stops everything, goes back to the first cue and undoes the unsaved changes; "Reset" on
   a key, MIDI, OSC or a button leaves the show's changes alone.
 - **Edit and show mode:** show mode locks editing and can itself be locked in the show.
@@ -354,7 +359,7 @@ cues.
   |---|---|
   | `/go`, `/stop` (also `/hardStop`), `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle` (also `/togglePause`) | Global transport |
   | `/fade/{s}`, `/cue/{no}/fade/{s}` | FADE ALL, or fade out one cue, over that many seconds |
-  | `/oops` | Take back the last GO: fade out what it started, playhead back to its cue (again: stop at once) |
+  | `/oops` | Take back the last GO: fade out what it started, fade back what it changed, playhead back to its cue (again: at once) |
   | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset, busses back to their saved levels and effects and not muted; `edits` also undoes the changes since the show was last saved (one undo step) |
   | `/takeOver` | On the backup of two computers with the same show: take over from the primary |
   | `/go/{no}`, `/cue/{no}/go` (or `/go` with `{no}` as a string) | Playhead to the cue, then GO |

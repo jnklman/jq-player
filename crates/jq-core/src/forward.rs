@@ -65,6 +65,7 @@ pub(crate) trait Voices {
     fn stop_all(&mut self) -> Result<(), EngineError>;
     fn fade_all(&mut self, d: Duration, curve: Curve) -> Result<(), EngineError>;
     fn exit_loop(&mut self, id: VoiceId, exit: LoopExit, all: bool, stop: bool) -> Result<(), EngineError>;
+    fn hold_loops(&mut self, id: VoiceId, from: usize) -> Result<(), EngineError>;
     fn pause(&mut self, id: VoiceId) -> Result<(), EngineError>;
     fn resume(&mut self, id: VoiceId) -> Result<(), EngineError>;
     fn seek(&mut self, id: VoiceId, frame: usize, crossfade_frames: u32) -> Result<(), EngineError>;
@@ -140,6 +141,9 @@ impl Voices for Controller {
     }
     fn exit_loop(&mut self, id: VoiceId, exit: LoopExit, all: bool, stop: bool) -> Result<(), EngineError> {
         Controller::exit_loop(self, id, exit, all, stop)
+    }
+    fn hold_loops(&mut self, id: VoiceId, from: usize) -> Result<(), EngineError> {
+        Controller::hold_loops(self, id, from)
     }
     fn pause(&mut self, id: VoiceId) -> Result<(), EngineError> {
         Controller::pause(self, id)
@@ -446,6 +450,14 @@ impl Voices for VirtualEngine {
         if let Some(v) = self.voice(id) {
             let (loops, marks) = (v.params.loops.clone(), v.params.marks.clone());
             v.head.exit_loop(&loops, &marks, exit, all, stop);
+            v.settle();
+        }
+        self.collect();
+        Ok(())
+    }
+    fn hold_loops(&mut self, id: VoiceId, from: usize) -> Result<(), EngineError> {
+        if let Some(v) = self.voice(id) {
+            v.head.loops.hold_again(from);
             v.settle();
         }
         self.collect();

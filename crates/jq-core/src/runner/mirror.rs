@@ -8,6 +8,7 @@ use jq_show::{CueId, ExitLoop, LoopLevel, StopwatchAction};
 
 use super::action::{Action, Control, EffectTo};
 use super::active::{Active, TimerKind};
+use super::undo::Oops;
 use super::{Runner, frames_of};
 use crate::mirror::{
     Call, Choice, Did, GoWay, LateExit, Left, Missed, Place, Playhead, Skipped, Started, Told, VoiceName,
@@ -212,7 +213,7 @@ impl Runner {
             Action::FadeAll => Some(Did::Control(Control::FadeAll { time: self.settings.fade_all })),
             Action::Panic => Some(Did::Panic { secs: self.panic_fade(now) }),
             Action::Oops => {
-                let (go, cue) = self.last_list_go?;
+                let Oops::TakesBack(go, cue) = self.oops(now)? else { return None };
                 Some(Did::Oops { go, cue, secs: self.oops_fade(go, now) })
             }
             Action::FadeBoard => self.fading(self.fading_board()),

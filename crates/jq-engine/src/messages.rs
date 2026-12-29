@@ -65,6 +65,11 @@ pub(crate) enum Command {
         /// End the voice at the exit instead of playing on.
         stop: bool,
     },
+    HoldLoops {
+        id: VoiceId,
+        /// Index of the first loop that is to hold.
+        from: usize,
+    },
     Pause {
         id: VoiceId,
         frames: u32,

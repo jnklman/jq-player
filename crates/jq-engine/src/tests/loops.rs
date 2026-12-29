@@ -34,6 +34,44 @@ fn vamp_exit_immediate_jumps_to_loop_end() {
 }
 
 #[test]
+fn an_exit_taken_back_lets_the_loop_go_on_while_playback_is_in_it() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(ramp_buffer(10));
+    p.loops = [vamp(2, 5), vamp(6, 8)].into();
+    p.marks = [4].into();
+    let id = ctl.play(p).unwrap();
+    assert_eq!(played_frames(&mut mix, 4), [0, 1, 2, 3]);
+    for exit in [LoopExit::AtLoopEnd, LoopExit::AtNextMark { crossfade_frames: 0 }] {
+        ctl.exit_loop(id, exit, true, true).unwrap();
+        ctl.hold_loops(id, 0).unwrap();
+        assert_eq!(played_frames(&mut mix, 6), [4, 2, 3, 4, 2, 3]);
+    }
+    // Only one that is still to be left: the first stays released, the second holds.
+    ctl.exit_loop(id, LoopExit::AtLoopEnd, true, false).unwrap();
+    ctl.hold_loops(id, 1).unwrap();
+    assert_eq!(played_frames(&mut mix, 7), [4, 5, 6, 7, 6, 7, 6]);
+    // Too late for the first, and nothing happens where nothing was released.
+    ctl.hold_loops(id, 0).unwrap();
+    assert_eq!(played_frames(&mut mix, 3), [7, 6, 7]);
+    ctl.exit_loop(id, LoopExit::AtLoopEnd, false, false).unwrap();
+    assert_eq!(played_frames(&mut mix, 3), [8, 9, 0]);
+}
+
+#[test]
+fn a_counted_loop_left_early_holds_for_the_passes_it_had_left() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(ramp_buffer(6));
+    p.loops = [LoopRegion { start: 1, end: 3, repeats: Some(2), delay: 0 }].into();
+    let id = ctl.play(p).unwrap();
+    assert_eq!(played_frames(&mut mix, 2), [0, 1]);
+    ctl.exit_loop(id, LoopExit::AtLoopEnd, false, false).unwrap();
+    ctl.hold_loops(id, 0).unwrap();
+    assert_eq!(played_frames(&mut mix, 5), [2, 1, 2, 1, 2]);
+    ctl.hold_loops(id, 0).unwrap();
+    assert_eq!(played_frames(&mut mix, 4), [3, 4, 5, 0]);
+}
+
+#[test]
 fn loop_crossfade_keeps_level_constant() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(constant_buffer(100, 0.5));

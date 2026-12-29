@@ -1994,6 +1994,7 @@ notice.ignores.fade_to_level = “Fade to level”
 notice.ignores.fade_by_step = “Change level by a step”
 notice.ignores.reset = Reset
 notice.already_fading = Cue {cue} is already fading out
+notice.too_late_to_take_back = Too late to take back the GO on cue {cue}
 notice.underrun = {file}: {ms} ms of silence, the file did not come from the disk fast enough
 notice.too_many_stretchers = Cue {cue}: too many cues with their own pitch at once – plays without pitch correction
 notice.too_many_reverbs = Cue {cue}: too many cues with a reverb at once for this computer – plays without its reverb

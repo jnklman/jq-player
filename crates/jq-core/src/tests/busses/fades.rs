@@ -13,7 +13,7 @@ fn fades(number: &str, bus: &str, action: VolumeAction, db: f64, secs: f64) -> C
     cue
 }
 
-fn fade_cue(number: &str, bus: &str, db: f64, secs: f64) -> Cue {
+pub(super) fn fade_cue(number: &str, bus: &str, db: f64, secs: f64) -> Cue {
     fades(number, bus, VolumeAction::FadeTo, db, secs)
 }
 
@@ -193,7 +193,7 @@ fn a_paused_cue_lets_the_bus_stand() {
 /// Stopped in whatever way, the bus stays where it stands, held or moving, and what follows does not come.
 #[test]
 fn a_stopped_cue_leaves_the_bus_where_it_is() {
-    let stops: [fn(CueId) -> Action; 3] = [Action::StopCue, Action::FadeCue, |_| Action::Oops];
+    let stops: [fn(CueId) -> Action; 2] = [Action::StopCue, Action::FadeCue];
     for (i, stop) in stops.into_iter().enumerate() {
         for first_paused in [false, true] {
             let next = with_follow(silent("2", "foyer", 1.0), FollowWhen::End);

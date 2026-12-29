@@ -280,6 +280,9 @@ impl Voices for Noted<'_> {
     fn exit_loop(&mut self, id: VoiceId, exit: LoopExit, all: bool, stop: bool) -> Result<(), EngineError> {
         self.engine.exit_loop(id, exit, all, stop)
     }
+    fn hold_loops(&mut self, id: VoiceId, from: usize) -> Result<(), EngineError> {
+        self.engine.hold_loops(id, from)
+    }
     fn pause(&mut self, id: VoiceId) -> Result<(), EngineError> {
         self.note(id, AT_ONCE, |ways, _| ways.paused = true);
         self.engine.pause(id)

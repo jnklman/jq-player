@@ -1992,6 +1992,7 @@ notice.ignores.fade_to_level = „Fade auf Pegel“
 notice.ignores.fade_by_step = „Pegel um einen Schritt ändern“
 notice.ignores.reset = Zurücksetzen
 notice.already_fading = Cue {cue} fadet bereits aus
+notice.too_late_to_take_back = Das GO von Cue {cue} lässt sich nicht mehr zurücknehmen
 notice.underrun = {file}: {ms} ms Stille, die Datei kam nicht schnell genug von der Platte
 notice.too_many_stretchers = Cue {cue}: zu viele Cues mit eigener Tonhöhe gleichzeitig – spielt ohne Tonhöhenkorrektur
 notice.too_many_reverbs = Cue {cue}: zu viele Cues mit Reverb gleichzeitig für diesen Computer – spielt ohne Reverb

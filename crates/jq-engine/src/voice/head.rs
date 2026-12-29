@@ -216,6 +216,15 @@ impl Head {
         }
     }
 
+    /// See [`LoopState::hold_again`]. Not once the fade at the end is heard: the level would jump.
+    pub(super) fn hold_loops(&mut self, from: usize) {
+        let fades =
+            self.last_pass == Some(true) && self.edges.in_end_fade(self.pos as f64, self.loops.end as f64);
+        if !fades && self.outro.is_none() {
+            self.loops.hold_again(from);
+        }
+    }
+
     /// Jumps to the end `to` of the loop it is in, which is released.
     fn leave_by_jump(&mut self, loops: &[LoopRegion], to: usize, crossfade: u32) {
         self.jump_near(to, crossfade, self.loops.current + 1 < loops.len());

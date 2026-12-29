@@ -999,6 +999,14 @@ impl Voice {
         self.restart_switch();
     }
 
+    /// Takes exits back: the loops from index `from` on hold again, as far as they were not left yet.
+    pub(crate) fn hold_loops(&mut self, from: usize) {
+        if !self.source_ended {
+            self.feed.head.hold_loops(from);
+            self.restart_switch();
+        }
+    }
+
     /// Moves playback to `to` (rehearsal jumps, position cues). Loops
     /// before it count as passed; with `rearm`, those from it on hold again
     /// even if released before. The fade-in and end fade are heard as they

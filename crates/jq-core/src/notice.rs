@@ -75,6 +75,10 @@ pub enum Notice {
     AlreadyFading {
         cue: CueName,
     },
+    /// An oops came too late: what the last GO, on this cue, did has ended or was sent, so nothing was taken back.
+    TooLateToTakeBack {
+        cue: CueName,
+    },
     /// `ms` of silence in `file` (a file name): the disk was too slow.
     Underrun {
         file: String,

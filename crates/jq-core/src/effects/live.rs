@@ -619,6 +619,55 @@ impl LiveEffects {
         !moved.is_empty()
     }
 
+    /// The effects over the chain `saved` that are not the same in `other`, here or there.
+    pub(crate) fn unlike(&self, other: &Self, saved: &[Effect]) -> Vec<EffectId> {
+        let (mine, theirs) = (self.over(saved), other.over(saved));
+        let mut unlike: Vec<EffectId> =
+            mine.iter().filter(|effect| !theirs.contains(effect)).map(|effect| effect.id).collect();
+        for effect in theirs.iter().filter(|effect| !mine.contains(effect)) {
+            if !unlike.contains(&effect.id) {
+                unlike.push(effect.id);
+            }
+        }
+        unlike
+    }
+
+    /// Moves the effects `touched` back to what they were in `was`: one that has been added since goes, one that has gone
+    /// since comes back. Gives those there is no room for.
+    pub(crate) fn return_to(
+        &mut self,
+        was: &Self,
+        touched: &[EffectId],
+        saved: &[Effect],
+        fade: Fade,
+        now: Instant,
+    ) -> Vec<EffectRef> {
+        self.settle(now);
+        // (What was edited since is as saved.)
+        let mut was = was.clone();
+        was.keep_unedited(saved);
+        let mut refused = Vec::new();
+        for added in was.added.iter().filter(|added| touched.contains(&added.effect.id)) {
+            if self.find(saved, added.name).is_some() {
+                continue;
+            }
+            if saved.len() + self.added.len() >= MAX_EFFECTS {
+                refused.push(added.name);
+            } else {
+                self.added.push(Added { leaving: None, ..added.clone() });
+            }
+        }
+        let before = was.base(saved);
+        for effect in self.base(saved).iter().filter(|effect| touched.contains(&effect.id)) {
+            match before.iter().find(|own| own.id == effect.id) {
+                Some(own) => self.go(effect, &was.applied(own), true, fade, now),
+                // (It keeps its settings while it goes.)
+                None => self.go(effect, effect, false, fade, now),
+            }
+        }
+        refused
+    }
+
     /// Lets go of these values, so that the saved ones are heard again.
     fn drop_where(&mut self, which: impl Fn(&LiveValue) -> bool) {
         let gone = self.values.iter().filter(|value| which(value)).map(|value| (value.effect, value.part));

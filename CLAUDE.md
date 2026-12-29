@@ -424,6 +424,15 @@
   kind of source goes into `capture_of`. The output is opened with `asio_inputs` if `needs_asio_inputs` says so; needed only
   later, it is opened again once: outside show mode after 2 s in which nothing played, in show mode when settings are applied.
 
+- **Oops** (`crates/jq-core/src/runner/undo.rs`): what a GO on the list did is found by comparing all that a cue can change
+  (`Moment`) before and after whatever it or its chain does (`Runner::start_chain`), so no kind of cue has code of its own
+  there. Something new that a cue can change goes into `Moment`, `note_undo`, `is_undoable` and what takes it back; what
+  cannot be taken back (sent) says so by `done_for_good`. A voice the GO has ended is kept as it was then (`Gone`: a
+  `ToldVoice`, as in a `Snapshot`; of a fade-out noted when that is over) with its file loaded until the next GO, and
+  started again there by `resume_voice` of `repair.rs`; it takes the place of a later run of its cue, as none runs twice. If nothing is left to take back, the oops does
+  nothing but tell (`Notice::TooLateToTakeBack`). STOP ALL, FADE ALL and a panic call off what an oops would bring back.
+  `Undo` is in no `Snapshot`. Tests: `tests/oops.rs`, `tests/busses/oops.rs`.
+
 - **Fade curves** (`FadeCurve`, `crates/jq-show/src/curve.rs`): a domain (fader, dB, amplitude), a shape (a made one or
   points with handles) and optionally the library's curve it was taken from (`CurveRef`, only to name it and to offer an
   update; playing uses the values). `FadeShape::at` is the one definition of a shape, which the engine's tables

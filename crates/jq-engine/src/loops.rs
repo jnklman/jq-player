@@ -148,6 +148,21 @@ impl LoopState {
         }
     }
 
+    /// Takes back what [`LoopState::exit_loop`] released: the loops from index `from` on hold again, but for those
+    /// playback has left by now, and a counted one that is on its last pass by itself.
+    pub fn hold_again(&mut self, from: usize) {
+        let from = from.max(self.current + usize::from(self.loops_left == Some(0)));
+        if self.released <= from {
+            return;
+        }
+        self.released = from;
+        self.exit_released = self.exit_released.min(from);
+        if from <= self.current {
+            self.jump_at = None;
+        }
+        self.stop_on_exit &= self.exit_released > self.current;
+    }
+
     /// Playback moved to `to`. Loops before it count as passed; with `rearm`, those
     /// from it on hold again even if released before. A jump within the
     /// counted loop it is in keeps the pass (as on any earlier pass), so a

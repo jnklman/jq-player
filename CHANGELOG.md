@@ -255,6 +255,14 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- "Take back GO (oops)" takes back what every kind of cue has done, not only what it started. Levels, pans, rates, sends,
+  effects and busses fade back to where they were, and are there at once with a second oops; a fade-out goes up again; a
+  loop that was to be left holds again while playback is still in it; jumps, pauses and stopwatches are undone. A cue that
+  was stopped or has faded out plays on where it stopped, with the level, loops and all else it had then, and one that was
+  started again goes on where it was before. Before, a faded value stayed where it was, and a stop could not be taken back.
+- An oops that comes too late, as the cue has ended by itself or has only sent OSC or MIDI, leaves the playhead where it is
+  and says so.
+- On a cue that repeats, an oops takes back the last GO on it, such as a pause, not the one that started it.
 - Starting a show at a time at which a cue is just fading out: if the cue keeps its pitch at another rate, it is heard to
   the end of its fade. Before, it was missing.
 - An audio driver that hangs while the output is opened no longer holds the program up for good: after 10 seconds it goes

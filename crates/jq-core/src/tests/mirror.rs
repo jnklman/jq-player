@@ -1168,3 +1168,37 @@ fn all_that_is_told_survives_the_way() {
         assert_eq!(rmp_serde::from_slice::<Told>(&packed).unwrap(), told);
     }
 }
+
+/// What an oops takes back of each kind is taken back on both.
+#[test]
+fn an_oops_comes_to_the_same_for_every_kind_of_cue() {
+    let one = vamped("1", "len9000.wav", &[(0.5, 1.5)], &[]);
+    let on = || Targets::Cues(vec![one.id]);
+    let mut level = fade("2", on(), VolumeAction::FadeTo, Some(0.5));
+    let CueKind::Volume(volume) = &mut level.kind else { panic!() };
+    volume.volume_db = Some(-20.0);
+    let kinds = [
+        level,
+        fade("2", on(), VolumeAction::FadeOut, Some(2.0)),
+        fade("2", on(), VolumeAction::FadeOut, Some(0.1)),
+        pan_cue("2", on(), -1.0, 0.5),
+        rate_cue("2", on(), Some(150.0), None, 0.2),
+        pause_cue("2", on(), PauseAction::Pause),
+        position_cue("2", one.id, PositionTo::Absolute { secs: 5.0 }),
+        exit_loop("2", one.id, ExitMode::LoopEnd),
+        stop_cue("2", on()),
+    ];
+    for kind in kinds {
+        let what = kind.kind.type_name();
+        let mut pair = Pair::new(vec![one.clone(), kind, sound("3", "len9000.wav")]);
+        pair.act(Action::Go);
+        pair.agree_after(800);
+        pair.act(Action::Go);
+        pair.agree_after(300);
+        pair.act(Action::Oops);
+        pair.agree_after(1500);
+        assert_eq!(pair.beside.playhead().as_deref(), Some("2"), "{what}");
+        assert_eq!(pair.beside.active(), ["1"], "{what}");
+        pair.agree_after(2000);
+    }
+}

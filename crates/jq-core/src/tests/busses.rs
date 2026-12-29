@@ -14,6 +14,7 @@ mod effects;
 mod fades;
 mod live;
 mod loads;
+mod oops;
 mod sends;
 mod side_chains;
 

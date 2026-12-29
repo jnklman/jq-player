@@ -248,7 +248,7 @@ impl Runner {
             || self.group_follows.iter().any(|follow| follow.go == go)
     }
 
-    fn told_voice(&self, a: &Active, now: Instant) -> ToldVoice {
+    pub(super) fn told_voice(&self, a: &Active, now: Instant) -> ToldVoice {
         let rate = self.engine.config().sample_rate;
         let known = self.ways.of(a.voice).cloned();
         let mut ways = known.unwrap_or_else(|| {

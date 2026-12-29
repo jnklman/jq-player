@@ -29,6 +29,7 @@ impl Runner {
     /// What the voice `self.active[i]` plays is over, and with it its cue or item: what waits for that starts. With
     /// `rings` the tail of its effects goes on.
     pub(super) fn end_source(&mut self, i: usize, rings: bool, now: Instant) {
+        self.note_faded_out(i, now);
         let mut a = self.active.remove(i);
         let ended = a.end(now);
         if rings {

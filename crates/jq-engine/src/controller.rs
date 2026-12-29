@@ -545,6 +545,12 @@ impl Controller {
         self.send(Command::ExitLoop { id, exit, all, stop })
     }
 
+    /// Takes exits ([`Controller::exit_loop`]) back: the voice's loops from index `from` on hold again. One that it has
+    /// left by now stays left, as does the last one once the fade at the voice's end is heard.
+    pub fn hold_loops(&mut self, id: VoiceId, from: usize) -> Result<(), EngineError> {
+        self.send(Command::HoldLoops { id, from })
+    }
+
     /// Blends a voice out over [`PAUSE_FADE`] and holds it there; a stop,
     /// fade or change to a paused voice takes effect at once.
     pub fn pause(&mut self, id: VoiceId) -> Result<(), EngineError> {

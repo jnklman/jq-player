@@ -394,7 +394,7 @@ impl Runner {
 
     /// The hit cues that run or have something still to come, so that a stop
     /// ends something.
-    fn still_going(&self, hit: &Hit) -> Vec<CueId> {
+    pub(super) fn still_going(&self, hit: &Hit) -> Vec<CueId> {
         if let Hit::Cues { ids, .. } = hit {
             let waits = |id: CueId| self.timers.iter().any(|t| t.cue == id || t.owner == id);
             let goes = |id: CueId| self.is_running(id) || waits(id) || self.repairs.awaits(id);

@@ -141,6 +141,10 @@ impl Runner {
         }
         wanted.extend(self.started_elsewhere(&mut cues));
         wanted.extend(self.repairs.awaited().map(|awaited| (awaited.path.clone(), awaited.frame)));
+        for (path, cue, index, frame) in self.files_to_resume() {
+            let places = self.cue_places(cue, index, &path, frame);
+            wanted.extend(places.into_iter().map(|place| (path.clone(), place)));
+        }
         let rate = self.engine.config().sample_rate as f64;
         // Where position cues to come move running cues: a far jump in a
         // streamed file lands on a loaded chunk. Only fixed targets (a time,

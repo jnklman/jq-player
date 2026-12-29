@@ -208,23 +208,35 @@ impl Runner {
         let (id, passes, restarts) = (cue.id, cue.repeat, cue.second_trigger == SecondTrigger::Restart);
         // A GO that plays a load on is the GO an oops takes back.
         let load = self.loaded.filter(|&(go, cue)| cue == id && !self.go_plays(go));
+        let repeat_done = self.repeat_done;
         if passes != Repeat::Off {
             // Only a GO that starts the cue anew is a pass; on the running
             // cue the others (fade, stop, pause, ignore) are its second
             // trigger, and the playhead stays. A cue fading out to a stop
             // starts anew.
             let resumes = told.is_none_or(|way| way == GoWay::Resumed);
+            let before = self.moment();
             if resumes && self.resume_paused(id, now, told.is_some()) {
                 self.note_go(GoWay::Resumed);
-                if load.is_some() && self.loaded.is_none() {
-                    self.last_list_go = load;
-                }
+                let go = match load.filter(|_| self.loaded.is_none()) {
+                    Some((go, _)) => go,
+                    None => self.new_go(id, false),
+                };
+                self.last_list_go = Some((go, id));
+                self.note_undo(go, before);
+                self.keep_repeat(go, repeat_done);
                 return;
             }
             let second = || !restarts && self.is_running_tree(id) && !self.is_fading_out(id);
             if told.map_or_else(second, |way| way == GoWay::Second) {
                 self.note_go(GoWay::Second);
-                self.second_trigger(id, now, 0);
+                let go = self.new_go(id, false);
+                self.last_list_go = Some((go, id));
+                self.start_chain(now, go, |r| {
+                    r.second_trigger(id, now, go);
+                    None
+                });
+                self.keep_repeat(go, repeat_done);
                 return;
             }
             self.repeat_done += 1;
@@ -235,6 +247,7 @@ impl Runner {
                 let go = self.new_go(id, false);
                 self.last_list_go = Some((go, id));
                 self.trigger(id, now, true, go);
+                self.keep_repeat(go, repeat_done);
                 self.arm();
                 return;
             }
@@ -243,8 +256,19 @@ impl Runner {
         let go = self.new_go(id, false);
         self.last_list_go = Some((go, id));
         self.go_on(i, now, go, true);
-        if load.is_some() && self.loaded.is_none() {
-            self.last_list_go = load;
+        self.keep_repeat(go, repeat_done);
+        if let Some((load, _)) = load.filter(|_| self.loaded.is_none()) {
+            self.last_list_go = Some((load, id));
+            if self.undo.go == go {
+                self.undo.go = load;
+            }
+        }
+    }
+
+    /// An oops of the GO `go` brings the count of passes back to what it was before it.
+    fn keep_repeat(&mut self, go: u64, repeat_done: u32) {
+        if let Some(undo) = self.undo_of(go) {
+            undo.repeat_done = repeat_done;
         }
     }
 
@@ -296,12 +320,16 @@ impl Runner {
         go: u64,
         first: impl FnOnce(&mut Self) -> Option<CueId>,
     ) {
+        let before = (self.firing == 0 && self.undo_of(go).is_some()).then(|| self.moment());
         self.firing += 1;
         let mut next = first(self);
         while let Some(id) = next {
             next = self.start_one(id, now, false, go, None);
         }
         self.firing -= 1;
+        if let Some(before) = before {
+            self.note_undo(go, before);
+        }
         if self.firing == 0 {
             for id in std::mem::take(&mut self.maybe_unheard) {
                 self.tell_unheard(id);
@@ -527,6 +555,11 @@ impl Runner {
                 ended = true;
             }
             CueKind::StartStop(_) | CueKind::Pause(_) | CueKind::Position(_) => {
+                if let CueKind::StartStop(c) = &cue.kind
+                    && !self.still_going(&self.hit(id, &c.targets)).is_empty()
+                {
+                    self.done_for_good(go);
+                }
                 self.act_on_running(&cue, now, go, Duration::ZERO);
                 ended = true;
             }
@@ -570,17 +603,20 @@ impl Runner {
             CueKind::Osc(_) | CueKind::Midi(_) if self.forward.is_some() => ended = true,
             CueKind::Osc(_) | CueKind::Midi(_) if self.messages.are_held() => {
                 self.hold_message(&cue, now);
+                self.done_for_good(go);
                 ended = true;
             }
             CueKind::Osc(o) => {
-                if let Err(e) = self.send_osc(o) {
-                    self.cue_failed(&cue, e);
+                match self.send_osc(o) {
+                    Ok(()) => self.done_for_good(go),
+                    Err(e) => self.cue_failed(&cue, e),
                 }
                 ended = true;
             }
             CueKind::Midi(m) => {
-                if let Err(e) = self.send_midi(&CueName::of(&cue), m) {
-                    self.cue_failed(&cue, e);
+                match self.send_midi(&CueName::of(&cue), m) {
+                    Ok(()) => self.done_for_good(go),
+                    Err(e) => self.cue_failed(&cue, e),
                 }
                 ended = true;
             }

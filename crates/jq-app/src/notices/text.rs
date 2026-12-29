@@ -27,6 +27,7 @@ pub fn notice_text(notice: &Notice) -> String {
     use Notice as N;
     match notice {
         N::AlreadyFading { cue } => t!("notice.already_fading", cue = cue_name(cue)),
+        N::TooLateToTakeBack { cue } => t!("notice.too_late_to_take_back", cue = cue_name(cue)),
         N::Underrun { file, ms } => t!("notice.underrun", file = file, ms = ms),
         N::TooManyStretchers { cue } => t!("notice.too_many_stretchers", cue = cue_name(cue)),
         N::TooManyReverbs { cue } => t!("notice.too_many_reverbs", cue = cue_name(cue)),
