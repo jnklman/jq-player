@@ -4,7 +4,8 @@
 //! headings, each tab with its hits while searching, a red dot for a problem and a blue one for changes; right: the
 //! open tab, or while searching every tab with hits, showing only what was found. The footer counts the changes.
 //!
-//! Without a show only the tab about the two computers is there, which has nothing to do with one.
+//! Without a show the tabs are there that set nothing of one ([`SettingsTab::needs_show`]), without the state of what only
+//! a show opens (audio, MIDI, OSC).
 //!
 //! The tabs: audio device, flow, operation, media files (`tabs.rs`), inputs (`inputs/`), routing (`routing.rs`, its
 //! matrix `matrix.rs`), keys (`keys_tab.rs`), MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries
@@ -37,7 +38,7 @@ use jq_backend::backend::Request;
 use jq_backend::redundancy::Call;
 use jq_core::{InputPatches, LocalSettings, OutputMatrix};
 
-use self::rules::{changed_fields, tab_problems, with_edits};
+use self::rules::{changed_fields, tab_problems, take_changes, with_edits};
 pub use self::search::SettingsTab;
 use self::search::{GROUPS, Panel, Search};
 use self::tabs::Fields;
@@ -57,9 +58,9 @@ const WIDTH: Pixels = px(960.0);
 /// The dialog's height, at most the window less 32 px.
 const HEIGHT: Pixels = px(704.0);
 
-/// The settings as they are, those about the two computers also without a show.
+/// The settings as they are, also without a show.
 fn settings_now(store: &Store) -> LocalSettings {
-    let settings = store.show.as_ref().map(|show| show.view.settings.clone()).unwrap_or_default();
+    let settings = store.settings_view().settings.clone();
     LocalSettings { redundancy: store.state.redundancy.settings.clone(), ..settings }
 }
 
@@ -77,6 +78,8 @@ pub struct SettingsDialog {
     /// What was last applied (the baseline of "changed").
     initial: LocalSettings,
     draft: LocalSettings,
+    /// The draft is one without a show ([`SettingsDialog::take_show`]).
+    bare: bool,
     setup: AudioSetup,
     tab: SettingsTab,
     search: Entity<InputState>,
@@ -116,6 +119,7 @@ impl SettingsDialog {
         let search = cx.new(|cx| InputState::new(window, cx));
         let mut subscriptions = vec![
             cx.observe_in(&store, window, |this, _, window, cx| {
+                this.take_show(window, cx);
                 inputs::follow_show(this, window, cx);
                 redundancy_tab::follow(this, cx);
                 cx.notify();
@@ -150,8 +154,10 @@ impl SettingsDialog {
             }),
         ];
         let fields = Fields::new(&mut subscriptions, window, cx);
+        let bare = store.read(cx).show.is_none();
         let mut dialog = Self {
             store,
+            bare,
             host,
             draft: initial.clone(),
             initial,
@@ -235,14 +241,18 @@ impl SettingsDialog {
     }
 
     fn draft_state(&self, cx: &App) -> Draft {
-        let show = self.store.read(cx).show.as_ref();
-        let valid = show.is_none_or(|show| self.setup.channels_valid(&self.draft, &show.view));
+        let valid = self.setup.channels_valid(&self.draft, self.store.read(cx).settings_view());
         Draft { dirty: !self.changes().is_empty(), valid, locked: false, saving: self.saving, stays: true }
+    }
+
+    /// Whether `tab` is there: one that sets something of the show only with one.
+    fn has_tab(&self, tab: SettingsTab, cx: &App) -> bool {
+        !tab.needs_show() || self.store.read(cx).show.is_some()
     }
 
     /// Opens `tab` and ends the search; it starts at its top.
     pub(super) fn open_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
-        if self.store.read(cx).show.is_none() && tab != SettingsTab::Redundancy {
+        if !self.has_tab(tab, cx) {
             return;
         }
         if !self.query(cx).is_empty() {
@@ -293,7 +303,7 @@ impl SettingsDialog {
 
     fn send(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        // What is about the two computers goes by itself, the rest if it differs and there is a show.
+        // What is about the two computers goes by itself, the rest if it differs.
         let redundancy = (self.draft.redundancy != self.initial.redundancy).then(|| {
             let call = Call::Set(self.draft.redundancy.clone());
             store.request(|reply| Request::Redundancy(call, reply), cx)
@@ -302,10 +312,10 @@ impl SettingsDialog {
             .map(|call| store.request(|reply| Request::Redundancy(call, reply), cx));
         let others =
             changed_fields(&self.draft, &self.initial).iter().any(|(tab, _)| *tab != SettingsTab::Redundancy);
-        let current = store.show.as_ref().map(|show| show.view.settings.clone());
-        let settings = current.filter(|_| others).map(|current| {
-            let settings = with_edits(&current, &self.draft);
-            store.request(|reply| Request::SetSettings(Box::new(settings), reply), cx)
+        let bare = store.show.is_none();
+        let settings = others.then(|| {
+            let settings = with_edits(&store.settings_view().settings, &self.draft);
+            store.request(|reply| store.settings_request(settings, reply), cx)
         });
         let sent = self.draft.clone();
         self.saving = true;
@@ -347,6 +357,13 @@ impl SettingsDialog {
                 }
             };
             store.update(cx, |store, cx| match answer {
+                // Without a show no view comes to wait for: what was sent is what holds.
+                Some(Ok(_)) if bare => {
+                    let _ = this.update(cx, |this, cx| {
+                        let applied = this.bare.then(|| (sent.clone(), &sent));
+                        this.settle(applied, set.then_some(&sent), cx);
+                    });
+                }
                 Some(Ok(revision)) => store.when_shown(revision, settle(sent, true), cx),
                 Some(Err(e)) => {
                     store.fail(e, cx);
@@ -382,6 +399,20 @@ impl SettingsDialog {
         cx.notify();
     }
 
+    /// A show was opened while the settings were open without one, as the other computer may do at any time: goes on with
+    /// its settings, and with what was changed here.
+    fn take_show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.bare || self.store.read(cx).show.is_none() {
+            return;
+        }
+        let edited = std::mem::take(&mut self.draft);
+        let before = std::mem::take(&mut self.initial);
+        self.draft.redundancy.clone_from(&edited.redundancy);
+        self.initial.redundancy.clone_from(&before.redundancy);
+        self.start_anew(window, cx);
+        take_changes(&mut self.draft, &edited, &before);
+    }
+
     /// Another show was opened, or the show closed, while the tab about the two computers is open, which often comes from
     /// what is set there: goes on with the settings as they are now, and what was changed on that tab. `false`: the draft
     /// belongs to the show before, and the dialog has to go.
@@ -389,6 +420,13 @@ impl SettingsDialog {
         if self.tab != SettingsTab::Redundancy {
             return false;
         }
+        self.start_anew(window, cx);
+        true
+    }
+
+    /// Takes the settings as they are now for baseline and draft, but for what is about the two computers.
+    fn start_anew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bare = self.store.read(cx).show.is_none();
         let redundancy = std::mem::take(&mut self.draft.redundancy);
         let before = std::mem::take(&mut self.initial.redundancy);
         self.initial = settings_now(self.store.read(cx));
@@ -400,7 +438,6 @@ impl SettingsDialog {
         inputs::follow_show(self, window, cx);
         self.load_devices(cx);
         cx.notify();
-        true
     }
 
     /// The search's clear button: no query, the focus in the field.
@@ -483,18 +520,14 @@ impl SettingsDialog {
             });
         let changed = self.changes();
         let store = self.store.read(cx);
-        let mut problems = store
-            .show
-            .as_ref()
-            .map(|show| {
-                tab_problems(&show.view, &self.draft, &self.setup, &store.remote, &store.state.inputs)
-            })
-            .unwrap_or_default();
+        let view = store.settings_view();
+        let mut problems = tab_problems(view, &self.draft, &self.setup, &store.remote, &store.state.inputs);
         if redundancy_tab::has_problem(&store.state.redundancy) {
             problems.push(SettingsTab::Redundancy);
         }
         let keyboard = crate::widgets::keyboard_input(cx);
-        let total = SettingsTab::all().count();
+        let there: Vec<SettingsTab> = SettingsTab::all().filter(|tab| self.has_tab(*tab, cx)).collect();
+        let total = there.len();
         let mut items: Vec<gpui_kit::AnyElement> = Vec::new();
         let mut position = 0;
         for (index, (heading, tabs)) in GROUPS.into_iter().enumerate() {
@@ -510,7 +543,7 @@ impl SettingsDialog {
                     .child(crate::i18n::translate(heading, &[]).to_uppercase())
                     .into_any_element(),
             );
-            for tab in tabs.iter().copied() {
+            for tab in tabs.iter().copied().filter(|tab| there.contains(tab)) {
                 position += 1;
                 let hits = search
                     .active()
@@ -540,8 +573,8 @@ impl SettingsDialog {
                     return;
                 }
                 let next = match e.keystroke.key.as_str() {
-                    "down" => tab.step(1),
-                    "up" => tab.step(-1),
+                    "down" => tab.step(1, &there),
+                    "up" => tab.step(-1, &there),
                     "home" => SettingsTab::Device,
                     "end" => SettingsTab::Media,
                     _ => return,
@@ -690,16 +723,16 @@ impl DialogView for SettingsDialog {
 
 impl Render for SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // (Without a show the dialog may have been opened for the two computers alone; else it is on its way out.)
-        let alone = self.store.read(cx).show.is_none();
-        if alone && self.tab != SettingsTab::Redundancy {
+        // (The show was closed at a tab of it: the dialog is on its way out.)
+        if !self.has_tab(self.tab, cx) {
             return div().into_any_element();
         }
-        let query = if alone { String::new() } else { self.query(cx) };
+        let query = self.query(cx);
         let search = Search::new(&query);
         let mut shown = Vec::new();
         let mut hits = Vec::new();
-        for tab in SettingsTab::all().filter(|tab| !alone || *tab == SettingsTab::Redundancy) {
+        let there: Vec<SettingsTab> = SettingsTab::all().filter(|tab| self.has_tab(*tab, cx)).collect();
+        for tab in there {
             let mut panel = Panel::new(tab, tab == self.tab, &search);
             self.panel(&mut panel, window, cx);
             hits.push((tab, panel.hits()));
@@ -746,7 +779,7 @@ impl Render for SettingsDialog {
             .children(self.bar.scrollbar(&self.scroll, std::time::Instant::now()))
             .hover_bar(|this: &mut Self| &mut this.bar, cx);
         show_placeholder(&self.search, t!("common.search"), window, cx);
-        let nav = (!alone).then(|| self.nav(&hits, &search, cx));
+        let nav = self.nav(&hits, &search, cx);
         let draft = self.draft_state(cx);
         let changes: usize = self.changes().iter().map(|(_, count)| count).sum();
         let status = div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).map(|this| {
@@ -769,7 +802,7 @@ impl Render for SettingsDialog {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(closing_header(t!("header.settings"), &self.close, cx))
-            .child(div().flex().flex_1().min_h_0().children(nav).child(content))
+            .child(div().flex().flex_1().min_h_0().child(nav).child(content))
             .child(edit_footer_status(
                 draft,
                 t!("common.apply"),

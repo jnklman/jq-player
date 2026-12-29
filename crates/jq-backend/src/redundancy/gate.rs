@@ -143,6 +143,7 @@ pub(crate) fn admit(request: Request, redundancy: &mut Redundancy, stage: &mut S
         | Request::MidiLearn(None, _)
         | Request::SetAudioDir(..)
         | Request::SetMediaDir(..)
+        | Request::SetGeneralSettings(..)
         | Request::SetLayout(..)
         | Request::HearMatrix(_)
         | Request::HearPreviewLevel(_)

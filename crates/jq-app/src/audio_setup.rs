@@ -218,6 +218,14 @@ impl AudioSetup {
         if same { view.audio_frames } else { None }
     }
 
+    /// `frames` with their latency, which is known only while a device is open.
+    fn samples(frames: u32, view: &View) -> String {
+        if view.audio.sample_rate == 0 {
+            return t!("device.samples", frames = frames);
+        }
+        t!("device.frames", frames = frames, latency = Self::latency(frames, view))
+    }
+
     /// Milliseconds `frames` last at the open device's rate, e.g. "5,3 ms".
     pub fn latency(frames: u32, view: &View) -> String {
         let rate = f64::from(view.audio.sample_rate.max(1));
@@ -262,10 +270,11 @@ impl AudioSetup {
             None => t!("device.default"),
         };
         let mut choices = vec![Choice::new(String::new(), default)];
-        choices.extend(self.buffer_sizes(draft).into_iter().map(|size| {
-            let label = t!("device.frames", frames = size, latency = Self::latency(size, view));
-            Choice::new(size.to_string(), label)
-        }));
+        choices.extend(
+            self.buffer_sizes(draft)
+                .into_iter()
+                .map(|size| Choice::new(size.to_string(), Self::samples(size, view))),
+        );
         let frames = draft.buffer_frames.map(|frames| frames.to_string());
         let label = t!("device.unsupported", frames = draft.buffer_frames.unwrap_or(0));
         with_missing(choices, frames.as_ref(), label)

@@ -482,17 +482,18 @@ fn device_tab(
     cx: &mut Context<SettingsDialog>,
 ) {
     // What of the view the tab reads (the whole view, with every cue, is not copied).
-    let Some(view) = this.store.read(cx).show.as_ref().map(|show| View {
-        settings: show.view.settings.clone(),
-        audio: show.view.audio.clone(),
-        audio_frames: show.view.audio_frames,
-        audio_error: show.view.audio_error.clone(),
+    let store = this.store.read(cx);
+    let is_open = store.show.is_some();
+    let of = store.settings_view();
+    let view = View {
+        settings: of.settings.clone(),
+        audio: of.audio.clone(),
+        audio_frames: of.audio_frames,
+        audio_error: of.audio_error.clone(),
         ..View::default()
-    }) else {
-        return;
     };
     panel.description(t!("device.description"));
-    panel.status(|| match &view.audio_error {
+    let status = || match &view.audio_error {
         Some(error) => status_bar(
             Status::Error,
             div()
@@ -531,7 +532,11 @@ fn device_tab(
                     .children(requested),
             )
         }
-    });
+    };
+    // (Only a show opens the device.)
+    if is_open {
+        panel.status(status);
+    }
     let draft = this.draft.clone();
     panel.group(None);
 
@@ -598,12 +603,9 @@ fn device_tab(
                 .selected_device(&draft)
                 .and_then(|device| device.default_config.as_ref())
                 .map(default_config)
-                .unwrap_or_else(|| t!("device.currently", count = view.audio.channels));
-            let max = this
-                .setup
-                .main_max(&draft, &view)
-                .map(|max| format!(" · {}", t!("device.up_to", count = max)));
-            hint(format!("{known}{}", max.unwrap_or_default()))
+                .or_else(|| is_open.then(|| t!("device.currently", count = view.audio.channels)));
+            let max = this.setup.main_max(&draft, &view).map(|max| t!("device.up_to", count = max));
+            hint(known.into_iter().chain(max).collect::<Vec<_>>().join(" · "))
         };
         div()
             .flex()

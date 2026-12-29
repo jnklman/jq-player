@@ -891,3 +891,73 @@ fn a_found_primary_shows_in_the_focused_field(cx: &mut TestAppContext) {
         })
         .unwrap();
 }
+
+/// Without a show all tabs are there but those that set something of one, and what is changed is sent. A show that opens
+/// meanwhile brings its own settings, over which what was changed stays.
+#[gpui_kit::test]
+fn without_a_show_the_settings_of_the_computer_are_set(cx: &mut TestAppContext) {
+    let (store, rx) = crate::testing::store_with(
+        None,
+        |store| store.with_settings(LocalSettings { fade_all: 2.0, ..LocalSettings::default() }),
+        cx,
+    );
+    let of = store.clone();
+    let window =
+        cx.add_window(|window, cx| SettingsDialog::new(of, WeakEntity::new_invalid(), None, window, cx));
+    for tab in SettingsTab::all() {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let id = format!("settings-tab-{}", tab.key());
+            assert_eq!(found(window, &id), !tab.needs_show(), "{tab:?}");
+            if !tab.needs_show() {
+                window.click(gpui_kit::ElementId::Name(id.into()), cx);
+                window.render_frame(cx);
+                assert!(found(window, &format!("settings-panel-{}", tab.key())), "{tab:?}");
+            }
+        })
+        .unwrap();
+    }
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.open_tab(SettingsTab::Routing, window, cx);
+            assert_eq!(dialog.tab, SettingsTab::Media, "not there");
+            assert_eq!(dialog.draft.fade_all, 2.0);
+            dialog.draft.fade_all = 7.5;
+            cx.notify();
+        })
+        .unwrap();
+    crate::testing::click(window, "dialog-apply", cx);
+    let request = rx.try_iter().find_map(|request| match request {
+        Request::SetGeneralSettings(settings, reply) => Some((settings.fade_all, reply)),
+        _ => None,
+    });
+    let (fade_all, reply) = request.expect("sent");
+    assert_eq!(fade_all, 7.5);
+    reply.send(Ok(3)).unwrap();
+    cx.run_until_parked();
+    window
+        .update(cx, |dialog, _, cx| {
+            assert!(!dialog.saving && dialog.changes().is_empty());
+            dialog.draft.end_warning = 3.0;
+            cx.notify();
+        })
+        .unwrap();
+
+    let mut view = View::default();
+    view.settings.osc_hosts.insert("desk".into(), "10.0.0.5:8000".into());
+    view.settings.fade_all = 9.0;
+    store.update(cx, |store, cx| {
+        store.set_show(Some(ShowModel::new(view)), cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    window
+        .update(cx, |dialog, _, _| {
+            assert_eq!((dialog.draft.fade_all, dialog.draft.end_warning), (9.0, 3.0));
+            assert_eq!(dialog.draft.osc_hosts.len(), 1);
+            assert_eq!(dialog.changes(), [(SettingsTab::Show, 1)]);
+        })
+        .unwrap();
+    crate::testing::click(window, "dialog-apply", cx);
+    assert!(rx.try_iter().any(|request| matches!(request, Request::SetSettings(..))));
+}

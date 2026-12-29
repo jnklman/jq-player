@@ -15,7 +15,7 @@ use jq_backend::writer::Writer;
 use jq_core::error::Error;
 use jq_core::keys::ControlAction;
 use jq_core::osc::cue_numbered;
-use jq_core::{Action, NewShowOptions, Notice, SelectionMode};
+use jq_core::{Action, LocalSettings, NewShowOptions, Notice, SelectionMode};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,7 @@ use crate::dialogs::flag_note::Noting;
 use crate::dialogs::question::Ask;
 use crate::dialogs::save_chain::SavingChain;
 use crate::layout::{self, Layout, Mode, Placement};
-use crate::model::{ListRow, RunState, ShowModel};
+use crate::model::{ListRow, RunState, ShowModel, View};
 use crate::notices::Shelf;
 use crate::panels::PanelId;
 use crate::panels::commands::Entry;
@@ -47,6 +47,9 @@ type AfterEdit = Box<dyn FnOnce(&mut Store, &mut Context<Store>)>;
 pub struct Store {
     backend: Backend,
     pub show: Option<ShowModel>,
+    /// What stands for the show's view in the settings while no show is open: this computer's settings, and nothing of a
+    /// show ([`Store::settings_view`]).
+    bare: Box<View>,
     pub state: RunState,
     /// The current mode's layout: the stored one, changed here first and then stored ([`Store::change_layout`],
     /// [`Store::change_layout_later`]).
@@ -183,6 +186,16 @@ impl ClickKey {
 
 impl EventEmitter<StoreEvent> for Store {}
 
+/// A view of `settings` and nothing of a show, as in a session without one.
+fn bare_view(settings: LocalSettings) -> View {
+    View {
+        settings,
+        fixed_keys: jq_core::keys::fixed_keys(),
+        default_keys: jq_core::keys::default_keys(),
+        ..View::default()
+    }
+}
+
 impl Store {
     /// Whether a show is open and can be edited (in edit mode).
     pub fn editing(&self) -> bool {
@@ -211,6 +224,7 @@ impl Store {
         Self {
             backend,
             show,
+            bare: Box::new(bare_view(LocalSettings::default())),
             state: RunState::default(),
             layout,
             layout_seen,
@@ -244,6 +258,26 @@ impl Store {
             saving_chain: None,
             commands: Vec::new(),
             focus_commands: false,
+        }
+    }
+
+    /// With the settings that hold while no show is open.
+    pub fn with_settings(mut self, settings: LocalSettings) -> Self {
+        *self.bare = bare_view(settings);
+        self
+    }
+
+    /// The view with the settings: the show's, or without one a view of nothing else.
+    pub fn settings_view(&self) -> &View {
+        self.show.as_ref().map_or(&self.bare, |show| &show.view)
+    }
+
+    /// The request that sets `settings`, with a show open or without one.
+    pub fn settings_request(&self, settings: LocalSettings, reply: Reply) -> Request {
+        if self.show.is_some() {
+            Request::SetSettings(Box::new(settings), reply)
+        } else {
+            Request::SetGeneralSettings(Box::new(settings), reply)
         }
     }
 
@@ -1140,7 +1174,10 @@ impl Store {
 
     pub fn receive(&mut self, inbox: Inbox, cx: &mut Context<Self>) {
         let following = selection_follows(self.selection_mode());
-        if let Some(show) = inbox.show {
+        if let Some(mut show) = inbox.show {
+            if let Some(settings) = show.settings.take() {
+                *self.bare = bare_view(*settings);
+            }
             self.set_show(ShowModel::of(show), cx);
         }
         if let Some((state, at)) = inbox.state {

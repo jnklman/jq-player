@@ -699,6 +699,48 @@ impl LocalSettings {
         file.write(path)
     }
 
+    /// Saves what belongs to no show, while none is open: the shows' entries and what the program sets by itself stay as
+    /// the file has them.
+    pub fn save_general(&self, path: &Path) -> Result<(), String> {
+        let mut file = match SettingsFile::read(path) {
+            Ok(file) => file.unwrap_or_default(),
+            Err(_) => {
+                jq_show::files::keep_backup(path);
+                SettingsFile::default()
+            }
+        };
+        let mut general = self.clone();
+        general.keep_own(&file.general);
+        file.general = general;
+        file.write(path)
+    }
+
+    /// Takes from `current` what the program sets by itself and nobody in the settings.
+    pub fn keep_own(&mut self, current: &Self) {
+        self.layout.clone_from(&current.layout);
+        // Set by the backend on opening a show.
+        self.last_show.clone_from(&current.last_show);
+        self.device_names.clone_from(&current.device_names);
+        self.input_names.clone_from(&current.input_names);
+        // Set as shows are created.
+        self.new_show.clone_from(&current.new_show);
+        self.save_as = current.save_as;
+        self.redundancy.clone_from(&current.redundancy);
+    }
+
+    /// These general settings with what `current` has for its show, and its mode.
+    pub fn for_show_of(self, current: &Self) -> Self {
+        Self {
+            show_mode: current.show_mode,
+            output_routing: current.output_routing.clone(),
+            output_levels: current.output_levels.clone(),
+            input_routing: current.input_routing.clone(),
+            input_names: current.input_names.clone(),
+            osc_hosts: current.osc_hosts.clone(),
+            ..self
+        }
+    }
+
     /// The general settings, without any show's matrix, inputs and OSC addresses;
     /// a missing file gives the defaults.
     pub fn load_general(path: &Path) -> Result<Self, String> {

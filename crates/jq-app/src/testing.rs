@@ -64,7 +64,7 @@ pub fn edits(sent: &Receiver<Request>) -> Vec<EditOp> {
 pub fn settings(sent: &Receiver<Request>) -> Vec<LocalSettings> {
     sent.try_iter()
         .filter_map(|request| match request {
-            Request::SetSettings(settings, _) => Some(*settings),
+            Request::SetSettings(settings, _) | Request::SetGeneralSettings(settings, _) => Some(*settings),
             _ => None,
         })
         .collect()

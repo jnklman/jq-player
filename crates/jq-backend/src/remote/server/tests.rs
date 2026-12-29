@@ -47,7 +47,8 @@ fn limited(limits: Limits) -> Fixture {
                         path: "/secret/show.jqshow".into(),
                         ..ShowView::default()
                     };
-                    let _ = reply.send(Ok(ShowEvent { revision: 1, view: Some(Box::new(view)) }));
+                    let _ =
+                        reply.send(Ok(ShowEvent { revision: 1, view: Some(Box::new(view)), settings: None }));
                 }
                 Request::Action(action) => {
                     let _ = seen.send(action);

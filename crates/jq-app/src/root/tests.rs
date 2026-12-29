@@ -86,6 +86,27 @@ fn without_a_show_the_start_screen_is_shown(cx: &mut TestAppContext) {
     assert!(requests(&rx).is_empty());
 }
 
+/// The start screen's gear opens the settings, its link those of redundancy.
+#[gpui_kit::test]
+fn the_start_screen_leads_to_the_settings(cx: &mut TestAppContext) {
+    for (id, panel) in
+        [("welcome-settings", "settings-panel-device"), ("welcome-redundancy", "settings-panel-redundancy")]
+    {
+        let (window, _store, _rx) = open_empty(cx, None);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(panel).is_some(), "{id}");
+        })
+        .unwrap();
+    }
+}
+
 /// The last show offered at start is asked about once; "Not now" leaves the start screen as it is. Esc does not
 /// answer it: without a show there is no setting that lets Esc close dialogs.
 #[gpui_kit::test]

@@ -1,7 +1,7 @@
 //! The start screen while no show is open: the app's name and icon, "Open show …" in GO's look, "Create new
-//! show …" (its dialog asks for the rest), the shows opened last and the link to About. A strip at the top is the title
-//! bar with the window's buttons. On start it asks once whether to open the last show, if the start offers it
-//! (`startup::plan`: the settings ask, the last start crashed with it, or it could not be opened).
+//! show …" (its dialog asks for the rest), the shows opened last and the links to redundancy and About. A strip at the top
+//! is the title bar with the settings and the window's buttons. On start it asks once whether to open the last show, if the
+//! start offers it (`startup::plan`: the settings ask, the last start crashed with it, or it could not be opened).
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
@@ -18,13 +18,14 @@ use crate::dialogs::settings::SettingsTab;
 use crate::header::drag::{Moving, title_bar};
 use crate::header::window_controls::window_controls;
 use crate::i18n::t;
+use crate::panels::cues::entries::ctrl;
 use crate::redundancy::RedundancyStatus;
 use crate::shows;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    Look, Tip, TipExt, baseline, button, ghost, ledge_button, link, native_scrollbar, primary, scroll_scope,
-    smooth_wheel, tracked,
+    Look, Side, Tip, TipExt, baseline, button, ghost, ledge_button, link, native_scrollbar, pill_button,
+    primary, scroll_scope, smooth_wheel, tracked,
 };
 
 /// The panel's width.
@@ -317,7 +318,14 @@ impl Render for Welcome {
             .child(create)
             .children(self.recent(can_open, cx))
             .child(about);
-        // The title bar along the top, empty but for the state of the two computers and the window's buttons.
+        // As in the header of a show.
+        let settings = pill_button("welcome-settings", Icon::GearSix)
+            .accessibility_label(t!("header.settings"))
+            .with_tip(Tip::new(t!("header.settings")).keys(ctrl(",")).side(Side::Bottom))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.store.update(cx, |store, cx| store.open_dialog(DialogKind::Settings(None), cx))
+            }));
+        // The title bar along the top, empty but for the state of the two computers, the settings and the window's buttons.
         let controls = window_controls(&self.store, window.is_maximized(), window, cx);
         let strip = title_bar(div().id("welcome-title"), &self.moving)
             .absolute()
@@ -332,6 +340,7 @@ impl Render for Welcome {
             .when(RedundancyStatus::shown(self.store.read(cx)), |this| {
                 this.child(div().flex().min_w_0().occlude().child(self.redundancy.clone()))
             })
+            .child(div().flex().flex_none().ml(space(3.5)).occlude().child(settings))
             .child(controls);
         // The panel in the window's middle.
         div()

@@ -89,9 +89,13 @@ impl SettingsTab {
         }
     }
 
-    /// The tab `step` places after (or before) this one, round (the arrow keys).
-    pub fn step(self, step: isize) -> SettingsTab {
-        let order: Vec<_> = Self::all().collect();
+    /// Whether it sets something of the open show: its busses' or inputs' ways through this computer.
+    pub fn needs_show(self) -> bool {
+        matches!(self, Self::Routing | Self::Inputs)
+    }
+
+    /// The tab `step` places after (or before) this one in `order`, round (the arrow keys).
+    pub fn step(self, step: isize, order: &[SettingsTab]) -> SettingsTab {
         let at = order.iter().position(|tab| *tab == self).unwrap_or(0) as isize;
         order[(at + step).rem_euclid(order.len() as isize) as usize]
     }
@@ -587,9 +591,10 @@ mod tests {
     #[test]
     fn the_arrows_go_round_all_tabs() {
         assert_eq!(SettingsTab::all().count(), 12);
-        assert_eq!(SettingsTab::Device.step(-1), SettingsTab::Media);
-        assert_eq!(SettingsTab::Inputs.step(1), SettingsTab::Show);
-        assert_eq!(SettingsTab::Media.step(1), SettingsTab::Device);
+        let all: Vec<_> = SettingsTab::all().collect();
+        assert_eq!(SettingsTab::Device.step(-1, &all), SettingsTab::Media);
+        assert_eq!(SettingsTab::Inputs.step(1, &all), SettingsTab::Show);
+        assert_eq!(SettingsTab::Media.step(1, &all), SettingsTab::Device);
     }
 
     #[test]

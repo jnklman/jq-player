@@ -249,19 +249,13 @@ pub fn midi_tab(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
-    let Some((midi, applied)) = this
-        .store
-        .read(cx)
-        .show
-        .as_ref()
-        .map(|show| (show.view.midi.clone(), show.view.settings.midi_in.clone()))
-    else {
-        return;
-    };
+    let store = this.store.read(cx);
+    let (is_open, view) = (store.show.is_some(), store.settings_view());
+    let (midi, applied) = (view.midi.clone(), view.settings.midi_in.clone());
     let draft = this.draft.clone();
 
     panel.note(|| tab_link("settings-midi-keys", t!("midi_tab.bindings_before"), SettingsTab::Keys, cx));
-    panel.status(|| {
+    let status = || {
         let status = if midi.error.is_some() || midi.out_error.is_some() {
             Status::Error
         } else if midi.port.is_some() || midi.out.is_some() {
@@ -289,7 +283,11 @@ pub fn midi_tab(
                 .child("·")
                 .child(div().max_w_full().min_w_0().child(output)),
         )
-    });
+    };
+    // (Only a show opens the ports.)
+    if is_open {
+        panel.status(status);
+    }
 
     panel.group(Some(t!("midi_tab.input")));
     panel.row(t!("midi_tab.port"), t!("midi_tab.input_keywords"), || {
@@ -303,7 +301,8 @@ pub fn midi_tab(
             |this, port, _| this.draft.midi_in = Some(port).filter(|port| !port.is_empty()),
             cx,
         );
-        let note = (draft.midi_in != applied).then(|| hint(t!("midi_tab.opens_on_apply")).into_any_element());
+        let note = (is_open && draft.midi_in != applied)
+            .then(|| hint(t!("midi_tab.opens_on_apply")).into_any_element());
         with_hints(select, note)
     });
     panel.row(t!("midi_tab.msc_id"), "MIDI Show Control".into(), || {
@@ -338,14 +337,12 @@ pub fn osc_tab(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
-    let Some((osc, devices)) =
-        this.store.read(cx).show.as_ref().map(|show| (show.view.osc.clone(), show.view.show.devices.clone()))
-    else {
-        return;
-    };
+    let store = this.store.read(cx);
+    let (is_open, view) = (store.show.is_some(), store.settings_view());
+    let (osc, devices) = (view.osc.clone(), view.show.devices.clone());
     let draft = this.draft.clone();
 
-    panel.status(|| {
+    let status = || {
         if let Some((port, error)) = osc.packets.error.as_ref().or(osc.text.error.as_ref()) {
             let error = t!("notice.osc_listen_failed", port = port, error = detail_text(error));
             return status_bar(Status::Error, failed(t!("osc_tab.error_retry", error = error)));
@@ -358,7 +355,10 @@ pub fn osc_tab(
             (None, Some(port)) => status_bar(Status::Running, t!("osc_tab.listening_text", port = port)),
             (None, None) => status_bar(Status::Off, t!("osc_tab.not_listening")),
         }
-    });
+    };
+    if is_open {
+        panel.status(status);
+    }
 
     panel.group(Some(t!("osc_tab.receive")));
     panel.row(t!("midi_tab.port"), t!("osc_tab.port_keywords"), || {

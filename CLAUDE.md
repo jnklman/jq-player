@@ -99,6 +99,11 @@
   users notice). What cannot be read costs only itself in the settings and never stops the program (`SettingsFile` in
   `crates/jq-core/src/settings.rs`); a file that cannot be read at all is copied to `.bak` before it is written over.
 
+- **Settings without a show**: the show thread keeps the general settings then (`general_settings` in `backend.rs`) and sends them
+  in `ShowEvent::settings`; they are set by `Request::SetGeneralSettings`, never `SetSettings`, which would take a show's own
+  (matrix, inputs, OSC hosts) along. The settings dialog reads `Store::settings_view`, which is there with and without a show; a
+  tab that sets something of the show is named in `SettingsTab::needs_show`.
+
 - **Changelog:** `CHANGELOG.md` (English only, shown on GitHub, not in the app). Every change users
   notice gets a line under `## Unreleased` (`### Added`/`### Changed`/`### Removed`/`### Fixed`) in the
   same commit, written for users, not about the code. The Release workflow refuses an empty "Unreleased"

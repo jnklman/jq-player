@@ -79,6 +79,13 @@ pub fn with_edits(current: &LocalSettings, draft: &LocalSettings) -> LocalSettin
     next
 }
 
+/// Takes the fields that differ between `edited` and `before` from `edited` into `draft`.
+pub fn take_changes(draft: &mut LocalSettings, edited: &LocalSettings, before: &LocalSettings) {
+    for field in SettingsTab::all().flat_map(tab_fields).filter(|field| (field.differs)(edited, before)) {
+        (field.take)(draft, edited);
+    }
+}
+
 /// How many fields of `draft` differ from `initial`, by tab (tabs without changes left out).
 pub fn changed_fields(draft: &LocalSettings, initial: &LocalSettings) -> Vec<(SettingsTab, usize)> {
     SettingsTab::all()

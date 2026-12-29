@@ -209,7 +209,7 @@ fn take_common_fields(view: &mut Value) {
 
 #[test]
 fn a_device_gets_these_fields_of_the_show_and_no_others() {
-    let event = backend::ShowEvent { revision: 7, view: Some(Box::new(full_view())) };
+    let event = backend::ShowEvent { revision: 7, view: Some(Box::new(full_view())), settings: None };
     let mut sent = serde_json::to_value(ShowEvent::of(&event, true)).unwrap();
     take_common_fields(&mut sent);
     check_fields(
@@ -343,7 +343,7 @@ fn a_device_gets_these_fields_of_the_state_and_no_others() {
 fn nothing_a_device_gets_says_where_the_show_is_or_what_is_connected() {
     let view = full_view();
     let state = serde_json::to_string(&State::of(&full_state(&view.show), &view.show)).unwrap();
-    let event = backend::ShowEvent { revision: 7, view: Some(Box::new(view)) };
+    let event = backend::ShowEvent { revision: 7, view: Some(Box::new(view)), settings: None };
     let show = serde_json::to_string(&ShowEvent::of(&event, true)).unwrap();
     for sent in [show, state] {
         assert!(!sent.contains(SECRET), "{sent}");
@@ -389,7 +389,7 @@ fn a_cue_with_parts_is_as_long_as_they_are() {
 
 #[test]
 fn without_a_show_the_view_is_null() {
-    let event = backend::ShowEvent { revision: 8, view: None };
+    let event = backend::ShowEvent { revision: 8, view: None, settings: None };
     assert_eq!(serde_json::to_string(&ShowEvent::of(&event, true)).unwrap(), r#"{"revision":8,"view":null}"#);
 }
 
@@ -402,7 +402,7 @@ fn the_cues_of_buttons_come_by_page_without_their_triggers() {
     let mut page = jq_show::BoardPage::new("Stings".into());
     page.buttons.push(jq_show::BoardButton::own(jq_show::Cell::new(0, 0), cue));
     view.show.soundboard = vec![jq_show::BoardPage::new("Empty".into()), page];
-    let event = backend::ShowEvent { revision: 7, view: Some(Box::new(view)) };
+    let event = backend::ShowEvent { revision: 7, view: Some(Box::new(view)), settings: None };
     let sent = serde_json::to_value(ShowEvent::of(&event, true)).unwrap();
     let board = &sent["view"]["show"]["board"];
     assert_eq!((board.as_array().unwrap().len(), &board[0]["name"]), (1, &json!("Stings")));
@@ -433,7 +433,7 @@ fn with_buttons() -> backend::ShowEvent {
         })),
     ];
     view.show.soundboard = vec![page];
-    backend::ShowEvent { revision: 7, view: Some(Box::new(view)) }
+    backend::ShowEvent { revision: 7, view: Some(Box::new(view)), settings: None }
 }
 
 #[test]

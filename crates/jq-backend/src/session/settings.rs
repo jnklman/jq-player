@@ -25,16 +25,8 @@ impl Session {
         mut settings: LocalSettings,
         notices: &mut Vec<Notice>,
     ) -> Result<(), Error> {
-        settings.layout = self.settings.layout.clone();
+        settings.keep_own(&self.settings);
         settings.check(self.editor.show())?;
-        // Set by the backend on opening a show.
-        settings.last_show = self.settings.last_show.clone();
-        settings.device_names = self.settings.device_names.clone();
-        settings.input_names = self.settings.input_names.clone();
-        // Set as shows are created.
-        settings.new_show = self.settings.new_show.clone();
-        settings.save_as = self.settings.save_as;
-        settings.redundancy = self.settings.redundancy.clone();
         if !settings.show_mode && self.editor.show().show_mode_locked {
             return Err(AppError::SettingsShowModeLocked.into());
         }

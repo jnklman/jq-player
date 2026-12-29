@@ -70,6 +70,8 @@ const INTERNAL_ERROR_INTERVAL: Duration = Duration::from_secs(5);
 const REPLACE_WAIT: Duration = Duration::from_secs(5);
 /// Longest wait of [`Request::CloseCheck`] for a save; the program waits for its answer only 2 s.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
+/// Longest wait for the settings file to be written before it is read again, once a show was closed.
+const GENERAL_FLUSH: Duration = Duration::from_secs(1);
 /// Machine settings, in the app's config folder.
 const SETTINGS_FILE: &str = "settings.json";
 
@@ -131,6 +133,9 @@ struct Out<S> {
     sent_state: RefCell<Option<RuntimeState>>,
     /// How this computer and a second one stand, as of the last tick.
     redundancy: RefCell<Arc<RedundancyState>>,
+    /// The settings while no show is open; `None` with one, which has them, and until they are asked for after it
+    /// ([`general_settings`]).
+    general: RefCell<Option<LocalSettings>>,
 }
 
 /// Where a request's answer goes: for one that changes the show the revision of the view that shows the change
@@ -217,6 +222,9 @@ pub enum Request {
     StartupSurvived,
     MidiLearn(Option<LearnTarget>, Reply),
     SetSettings(Box<LocalSettings>, Reply),
+    /// The settings that belong to no show, as [`ShowEvent::settings`] gave them, changed while none was open. If one is
+    /// by now, it gets them, and keeps what is its own.
+    SetGeneralSettings(Box<LocalSettings>, Reply),
     SetAudioDir(Option<PathBuf>, Reply),
     SetMediaDir(PathBuf, Reply),
     SetLayout(Option<serde_json::Value>, Reply),
@@ -293,6 +301,9 @@ pub struct ShowEvent {
     pub revision: u64,
     /// `None` while no show is open.
     pub view: Option<Box<ShowView>>,
+    /// While no show is open: this computer's settings, without what belongs to a show. (What is about a second computer
+    /// is in the state.)
+    pub settings: Option<Box<LocalSettings>>,
 }
 
 /// `writes`: the notices of the [`Writer`] (failed background writes);
@@ -311,7 +322,13 @@ pub fn spawn(
         .spawn(move || {
             let remote = remote(Backend::new(midi_tx.clone()));
             run(
-                Out { sink, services, sent_state: RefCell::default(), redundancy: RefCell::default() },
+                Out {
+                    sink,
+                    services,
+                    sent_state: RefCell::default(),
+                    redundancy: RefCell::default(),
+                    general: RefCell::default(),
+                },
                 rx,
                 midi_tx,
                 writes,
@@ -347,6 +364,7 @@ fn run<S: EventSink>(
         out.services.recent.clone(),
         midi_tx.clone(),
     );
+    out.general.replace(Some(general));
     redundancy.follow_this_thread();
     let mut last_state = Instant::now();
     // A tick looked at the show but its state was not due yet. The next
@@ -426,6 +444,8 @@ fn run<S: EventSink>(
         let ticked = catch_unwind(AssertUnwindSafe(|| {
             if let Some(s) = session.as_ref() {
                 remote.apply(&s.settings().remote, &mut notices);
+            } else if let Some(general) = out.general.borrow().as_ref() {
+                remote.apply(&general.remote, &mut notices);
             }
             let mut host = ShowHost { out: &out, midi_tx: &midi_tx };
             view_changed |=
@@ -574,6 +594,12 @@ fn handle<S: EventSink>(
     redundancy: &mut Redundancy,
     notices: &mut Vec<Notice>,
 ) {
+    let request = match (request, session.as_ref()) {
+        (Request::SetGeneralSettings(settings, reply), Some(session)) => {
+            Request::SetSettings(Box::new(settings.for_show_of(session.settings())), reply)
+        }
+        (request, _) => request,
+    };
     let mut host = ShowHost { out, midi_tx };
     let mut stage = Stage { session, host: &mut host, notices };
     let Some(request) = gate::admit(request, redundancy, &mut stage) else { return };
@@ -627,7 +653,7 @@ fn handle<S: EventSink>(
                 out.sent_state.replace(Some(state));
             }
             // Numbered like the last `show` event: a window takes whichever of the two is newer.
-            let _ = reply.send(Ok(show_event(revision(), session)));
+            let _ = reply.send(Ok(show_event(out, revision(), session)));
         }
         Request::Action(action) => {
             if let Some(s) = session.as_mut() {
@@ -778,21 +804,20 @@ fn handle<S: EventSink>(
             let _ = reply.send(session.as_ref().ok_or_else(no_show).and_then(Session::used_media));
         }
         Request::SetSettings(settings, reply) => {
-            // Before the settings are applied: what the backend still words itself (native dialogs, titles of new
-            // cues) is in the new language.
-            let before = language::current();
-            let after = language::apply(&settings.language);
-            let changed = before.setting != after.setting || before.resolved != after.resolved;
-            let applied =
-                session.as_mut().ok_or_else(no_show).and_then(|s| s.set_settings(*settings, notices));
-            let result = applied.map(|()| publish(out, session));
-            if result.is_err() {
-                // Not applied: the old language stays.
-                language::apply(&before.setting);
-            } else if changed {
-                out.services.hub.language(&after);
-                out.sink.language(&after);
-            }
+            let language = settings.language.clone();
+            let result = in_language(out, &language, || {
+                session.as_mut().ok_or_else(no_show).and_then(|s| s.set_settings(*settings, notices))?;
+                Ok(publish(out, session))
+            });
+            let _ = reply.send(result);
+        }
+        // (No show is open: see above.)
+        Request::SetGeneralSettings(settings, reply) => {
+            let language = settings.language.clone();
+            let result = in_language(out, &language, || {
+                set_general_settings(out, *settings)?;
+                Ok(publish(out, session))
+            });
             let _ = reply.send(result);
         }
         Request::SetAudioDir(dir, reply) => {
@@ -863,6 +888,50 @@ fn handle<S: EventSink>(
         // (Done by the gate.)
         Request::Redundancy(..) | Request::LinkNews | Request::FinishLink(_) => {}
     }
+}
+
+/// Has `apply` set settings with this language. It is the program's before they are applied: what the backend still words
+/// itself (native dialogs, titles of new cues) is in it then. Refused, the old one stays.
+fn in_language<S: EventSink>(
+    out: &Out<S>,
+    language: &str,
+    apply: impl FnOnce() -> Result<u64, Error>,
+) -> Result<u64, Error> {
+    let before = language::current();
+    let after = language::apply(language);
+    let result = apply();
+    if result.is_err() {
+        language::apply(&before.setting);
+    } else if before.setting != after.setting || before.resolved != after.resolved {
+        out.services.hub.language(&after);
+        out.sink.language(&after);
+    }
+    result
+}
+
+/// This computer's settings while no show is open. After one they are read once from the settings file, where the show
+/// has left them.
+fn general_settings<S>(out: &Out<S>) -> LocalSettings {
+    let mut general = out.general.borrow_mut();
+    let read = || {
+        let _waiting = jq_audio::this_thread_waits();
+        // (What was still queued then is written soon; it was the show's last change.)
+        out.services.writer.flush(GENERAL_FLUSH);
+        LocalSettings::load_general(&out.services.settings_file).unwrap_or_default()
+    };
+    general.get_or_insert_with(read).clone()
+}
+
+/// Checks and keeps settings changed while no show is open; the next one opens with them.
+fn set_general_settings<S>(out: &Out<S>, mut settings: LocalSettings) -> Result<(), Error> {
+    settings.keep_own(&general_settings(out));
+    settings.check(&jq_show::Show::default())?;
+    let (path, saved) = (out.services.settings_file.clone(), settings.clone());
+    out.services.writer.submit(Some(Key::new(path.clone(), "general settings")), move || {
+        saved.save_general(&path).map_err(|e| Notice::SettingsNotSaved { error: e.into() })
+    });
+    out.general.replace(Some(settings));
+    Ok(())
 }
 
 /// What is said to a request that needs a show while none is open.
@@ -938,6 +1007,7 @@ fn open<S: EventSink>(
     notices: &mut Vec<Notice>,
 ) -> Session {
     let _waiting = jq_audio::this_thread_waits();
+    out.general.replace(None);
     let services = &out.services;
     Session::open(
         file,
@@ -1006,9 +1076,12 @@ fn revision() -> u64 {
     REVISION.load(Ordering::Relaxed)
 }
 
-/// The session's view, numbered `revision`.
-fn show_event(revision: u64, session: &Option<Session>) -> ShowEvent {
-    ShowEvent { revision, view: session.as_ref().map(|s| Box::new(s.view())) }
+/// The session's view, or without one the settings, numbered `revision`.
+fn show_event<S>(out: &Out<S>, revision: u64, session: &Option<Session>) -> ShowEvent {
+    match session {
+        Some(s) => ShowEvent { revision, view: Some(Box::new(s.view())), settings: None },
+        None => ShowEvent { revision, view: None, settings: Some(Box::new(general_settings(out))) },
+    }
 }
 
 /// Sends the current show view as event and returns its revision, the reply
@@ -1033,7 +1106,7 @@ fn publish_to<S: EventSink>(out: &Out<S>, session: &Option<Session>, devices: bo
         }
     }
     let next = revision() + 1;
-    let event = show_event(next, session);
+    let event = show_event(out, next, session);
     REVISION.store(next, Ordering::Relaxed);
     if devices {
         out.services.hub.show(&event);
@@ -1264,6 +1337,60 @@ mod tests {
         let writer = writer.clone();
         drop(running);
         writer.flush_all();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Without a show the settings are set all the same, and the next show opens with them. Set in the moment one opens,
+    /// they leave alone what is the show's.
+    #[test]
+    fn settings_are_set_without_a_show() {
+        let dir = tempdir("general-settings");
+        let running = running(&dir);
+        let without = || {
+            let event = running.backend.ask_blocking(Request::View, PATIENCE).unwrap();
+            assert!(event.view.is_none());
+            *event.settings.unwrap()
+        };
+        let set = |settings: LocalSettings| {
+            running
+                .backend
+                .ask_blocking(|reply| Request::SetGeneralSettings(Box::new(settings), reply), PATIENCE)
+        };
+        let view = || running.shows.try_iter().last().unwrap().view.unwrap();
+
+        set(LocalSettings { fade_all: 2.0, osc_listen: Some(53000), ..without() }).unwrap();
+        assert_eq!(running.shows.try_iter().last().unwrap().settings.unwrap().fade_all, 2.0);
+        assert!(set(LocalSettings { fade_all: -1.0, ..without() }).is_err());
+        assert_eq!(without().fade_all, 2.0, "nothing of what was refused");
+        // What the program sets by itself is not set with them.
+        set(LocalSettings { osc_listen: None, last_show: Some("/elsewhere".into()), ..without() }).unwrap();
+        assert_eq!(without().last_show, None);
+
+        running.with_waits(0);
+        running.create("Two").recv_timeout(PATIENCE).unwrap().unwrap();
+        let mut settings = view().settings;
+        assert_eq!((settings.fade_all, settings.osc_listen), (2.0, None));
+        settings.osc_hosts.insert("desk".into(), "10.0.0.5:8000".into());
+        settings.fade_all = 4.0;
+        let request = |reply| Request::SetSettings(Box::new(settings), reply);
+        running.backend.ask_blocking(request, PATIENCE).unwrap();
+        // By now there is a show.
+        set(LocalSettings { end_warning: 7.0, fade_all: 4.0, ..LocalSettings::default() }).unwrap();
+        let settings = view().settings;
+        assert_eq!((settings.end_warning, settings.osc_hosts.len()), (7.0, 1));
+
+        // Closed again: as the show has left them, without what is its own.
+        running.backend.ask_blocking(Request::CloseShow, PATIENCE).unwrap();
+        let settings = without();
+        assert_eq!((settings.fade_all, settings.end_warning), (4.0, 7.0));
+        assert!(settings.osc_hosts.is_empty() && settings.new_show.dir.is_some());
+        set(LocalSettings { fade_all: 3.0, ..settings }).unwrap();
+        running.writer.flush_all();
+        let path = dir.join("settings.json");
+        let general = LocalSettings::load_general(&path).unwrap();
+        assert_eq!(general.fade_all, 3.0);
+        assert!(std::fs::read_to_string(path).unwrap().contains("10.0.0.5:8000"), "the show keeps its own");
+        drop(running);
         let _ = std::fs::remove_dir_all(dir);
     }
 

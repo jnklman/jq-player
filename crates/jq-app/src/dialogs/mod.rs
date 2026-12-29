@@ -193,7 +193,7 @@ pub fn ask_recovery(store: &Entity<Store>, host: &Entity<DialogHost>, window: &m
 }
 
 /// Opens the dialog `kind` on `host`, unless it is open already or (but About, a new show, a library to
-/// install and what is about the two computers) no show is.
+/// install, the settings, an own library and what is about the two computers) no show is.
 pub fn open(
     kind: DialogKind,
     store: &Entity<Store>,
@@ -206,7 +206,8 @@ pub fn open(
         DialogKind::About
             | DialogKind::NewShow
             | DialogKind::LibraryImport
-            | DialogKind::Settings(Some(SettingsTab::Redundancy))
+            | DialogKind::LibraryEditor(_)
+            | DialogKind::Settings(_)
             | DialogKind::Redundancy(_)
     );
     if !without_show && store.read(cx).show.is_none() {

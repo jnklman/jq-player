@@ -64,16 +64,17 @@ impl Root {
         // On start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
         let _ = backend.send(Request::View(reply));
-        let show = match view.recv() {
-            Ok(Ok(event)) => ShowModel::of(event),
-            _ => None,
+        let (settings, show) = match view.recv() {
+            Ok(Ok(mut event)) => (event.settings.take(), ShowModel::of(event)),
+            _ => (None, None),
         };
         let store = cx.new(|_| {
             let mut store = Store::new(backend, show)
                 .with_registry(registry)
                 .with_writer(writer)
                 .with_libraries(libraries)
-                .with_recent(recent);
+                .with_recent(recent)
+                .with_settings(settings.map(|settings| *settings).unwrap_or_default());
             store.startup_offer = offer;
             store.library_import = library;
             store.new_show = new_show;

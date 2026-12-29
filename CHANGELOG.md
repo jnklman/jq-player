@@ -14,6 +14,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- The start screen has the settings (gear at the top right, or Ctrl+,), so a computer, such as a backup, can be set up without
+  opening a show. Only output and input routing need one.
 - Redundancy: two computers run the same show over the network, a primary and a backup that has the show with its edits
   and media files and plays along (Settings › Redundancy). When the primary fails, the backup plays on, and "Take over", a key,
   MIDI control or `/takeOver` by OSC puts it in control. A primary that is still there becomes the backup by itself and

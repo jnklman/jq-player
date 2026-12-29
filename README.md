@@ -185,14 +185,16 @@ Two computers with jQ Player run the same show, a **primary** and a **backup**, 
 operated on the primary; the backup has its show, edits included, and its media files, and plays the same at the same
 time through its own audio device. If the primary fails, the backup plays on without a gap and is operated from then on.
 
-- **Setting up** (Settings › Redundancy): one computer is given the role Primary and shows a pairing code, the other the role
-  Backup; it searches for the primary or gets its address, and the code. Then it asks whether the show's media files are
-  on it already, in which folder, and copies what is missing. Output and input routing are set on each computer.
+- **Setting up** (Settings › Redundancy, also from the start screen without a show): switch it on on both computers. One is
+  given the role Primary and shows a pairing code, the other the role Backup; it searches for the primary or gets its
+  address, and the code. Then it asks whether the show's media files are on it already, in which folder, and copies what is
+  missing. Output and input routing are set on each computer.
 - **Network:** wired, best one of its own. Let port 47650 in through the firewall of both computers, as they may change places: TCP
   for the connection, UDP for the search (which only finds computers in the same subnet). Set another port on both if it is taken.
-- A **bar** over the whole window says on both how it stands: on the primary whether the backup is ready, on the
-  backup what it lacks and how far the two are apart, with "Take over".
-- **Taking over** is one click, a key or MIDI control of your choice, or `/takeOver` by OSC. When the primary fails or
+- An **indicator** left of the audio device, also on the start screen, says on both how it stands. A click on it shows more:
+  on the primary whether the backup is ready, on the backup what it lacks and how far the two are apart, questions that
+  wait, and "Take over".
+- **Taking over** is done there, with a key or MIDI control of your choice, or with `/takeOver` by OSC. When the primary fails or
   cannot be reached, the backup does nothing by itself, asks, or takes over by itself, as set. Automatically it takes over only
   if the primary reports a failure (it hangs, or its audio output is gone or stands still), or if connection and pilot tone
   are both gone. A lost connection alone does not tell whether the primary still plays, so then it asks (while the pilot
@@ -202,7 +204,7 @@ time through its own audio device. If the primary fails, the backup plays on wit
   where the show is by then, and changes the roles back. If the show was edited there in a way the other one never got, that
   one asks which version counts.
 - **MIDI and OSC** are sent by the computer that is in control. Messages the other one may not have sent before it failed are
-  listed after the takeover, to be sent or dismissed.
+  listed under the indicator after the takeover, to be sent or dismissed.
 - **Controls** go to both: send OSC to both computers, give each its MIDI input, and let tablets in on both. The one that is not
   in control ignores them all but a takeover; a tablet connected to it shows the show, and operates it after a takeover.
 - **Pilot tone:** the computer in control can send a tone (2563 Hz) on a channel of its output that is used for nothing else,

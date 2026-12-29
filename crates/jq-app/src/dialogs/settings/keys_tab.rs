@@ -218,8 +218,7 @@ impl SettingsDialog {
 
     /// Gives `action` its default keys again.
     fn reset_keys(&mut self, action: ControlAction, cx: &mut Context<Self>) {
-        let defaults =
-            self.store.read(cx).show.as_ref().map(|show| show.view.default_keys.clone()).unwrap_or_default();
+        let defaults = self.store.read(cx).settings_view().default_keys.clone();
         let (keys, displaced) = reset_keys(&self.draft.keys, &defaults, action);
         self.draft.keys = keys;
         self.fields.keys.notes.insert(action, Note { fixed: None, displaced });
@@ -228,9 +227,7 @@ impl SettingsDialog {
 
     /// Every action's default keys ("Keys to default").
     fn reset_all_keys(&mut self, cx: &mut Context<Self>) {
-        if let Some(defaults) = self.store.read(cx).show.as_ref().map(|show| show.view.default_keys.clone()) {
-            self.draft.keys = defaults;
-        }
+        self.draft.keys.clone_from(&self.store.read(cx).settings_view().default_keys);
         self.fields.keys.notes.clear();
         cx.notify();
     }
@@ -238,11 +235,9 @@ impl SettingsDialog {
     /// Removes the learned MIDI control of `action`: saved at once, as the backend has the settings.
     fn unbind(&mut self, action: ControlAction, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        let Some(mut settings) = store.show.as_ref().map(|show| show.view.settings.clone()) else {
-            return;
-        };
+        let mut settings = store.settings_view().settings.clone();
         settings.midi.retain(|binding| binding.action != action);
-        store.send(|reply| Request::SetSettings(Box::new(settings), reply), cx);
+        store.send(|reply| store.settings_request(settings, reply), cx);
     }
 
     /// Starts or ends learning a MIDI control for `action`. A MIDI input chosen in the draft but not applied yet is
@@ -333,12 +328,10 @@ pub fn keys_tab(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
-    let Some((applied, defaults, fixed, learning)) = this.store.read(cx).show.as_ref().map(|show| {
-        let view = &show.view;
-        (view.settings.clone(), view.default_keys.clone(), view.fixed_keys.clone(), view.midi.learning)
-    }) else {
-        return;
-    };
+    let store = this.store.read(cx);
+    let (is_open, view) = (store.show.is_some(), store.settings_view());
+    let (applied, defaults) = (view.settings.clone(), view.default_keys.clone());
+    let (fixed, learning) = (view.fixed_keys.clone(), view.midi.learning);
     let draft = this.draft.clone();
     let filter = this.fields.keys.filter;
     let filter = if panel.searching() { Filter::All } else { filter };
@@ -481,7 +474,13 @@ pub fn keys_tab(
                     keys,
                     midi: if action.keys_only() { None } else { Some(midi) },
                     learning: learning == Some(LearnTarget::Action { action }),
-                    can_learn: draft.midi_in.is_some(),
+                    cannot_learn: if !is_open {
+                        Some(t!("shortcuts.learn_needs_show"))
+                    } else if draft.midi_in.is_none() {
+                        Some(t!("shortcuts.learn_tip"))
+                    } else {
+                        None
+                    },
                     changed: keys_changed(&draft.keys, &defaults, action),
                     message,
                 };
@@ -560,7 +559,8 @@ struct Row {
     /// The learned control: `None` for an action that takes no MIDI, `Some(None)` for none learned yet.
     midi: Option<Option<jq_show::MidiTrigger>>,
     learning: bool,
-    can_learn: bool,
+    /// Why no control can be learned now.
+    cannot_learn: Option<String>,
     /// The keys differ from the defaults.
     changed: bool,
     /// A note on the last key change, `true` where it was refused.
@@ -643,11 +643,10 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
         Some(None) => {
             let learn = primary(id("learn"))
                 .small(t!("trigger.learn"))
-                .disabled(!row.can_learn)
+                .disabled(row.cannot_learn.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| this.learn(action, true, cx)));
             let wrap = div().id(id("learn-wrap")).flex().child(learn);
-            let wrap = if row.can_learn { wrap } else { wrap.with_tip(Tip::new(t!("shortcuts.learn_tip"))) };
-            cell.child(wrap)
+            cell.child(wrap.when_some(row.cannot_learn, |wrap, why| wrap.with_tip(Tip::new(why))))
         }
     }
     .into_any_element();
