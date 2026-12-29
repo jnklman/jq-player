@@ -203,6 +203,7 @@ time through its own audio device. If the primary fails, the backup plays on wit
   its controls locked, and follows whatever is done and edited on the other one. "Take over" there goes on from
   where the show is by then, and changes the roles back. If the show was edited there in a way the other one never got, that
   one asks which version counts.
+- **Disconnecting:** switch redundancy off in the settings, or close the show on the backup. The two stay paired.
 - **MIDI and OSC** are sent by the computer that is in control. Messages the other one may not have sent before it failed are
   listed under the indicator after the takeover, to be sent or dismissed.
 - **Controls** go to both: send OSC to both computers, give each its MIDI input, and let tablets in on both. The one that is not

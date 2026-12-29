@@ -423,7 +423,6 @@ fn the_backup_does_nothing_by_itself() {
     backup.act(Action::StopPreview);
     assert_eq!(backup.edit(EditOp::Delete { ids: cues.clone() }), Err(is_backup()));
     let ask = |make: fn(Reply) -> Request| backup.backend.ask_blocking(make, PATIENCE);
-    assert_eq!(ask(Request::CloseShow), Err(is_backup()));
     assert_eq!(ask(Request::Save), Err(is_backup()));
     assert_eq!(ask(|reply| Request::SetShowMode(false, reply)), Err(is_backup()));
     let go = |by: &Computer| {
@@ -448,6 +447,30 @@ fn the_backup_does_nothing_by_itself() {
     assert!(go(primary).is_err_and(|e| e == AppError::IsBackup.into()));
     assert!(go(backup).unwrap().is_ok());
     backup.until_runs(cues[0], true);
+    pair.end();
+}
+
+/// Closing the show on the backup parts the two; the primary goes on, and the pairing holds.
+#[test]
+fn closing_the_show_on_the_backup_disconnects_it() {
+    let (pair, cues) = pair("close-backup");
+    let (primary, backup) = (&pair.primary, &pair.backup);
+    primary.act(Action::Go);
+    backup.until_runs(cues[0], true);
+    backup.backend.ask_blocking(Request::CloseShow, PATIENCE).unwrap();
+    backup.until("closed", |told| told.view.is_none());
+    backup.until_state("alone", |state| {
+        state.role == RedundancyRole::Standalone && state.link == LinkState::Off && state.paired
+    });
+    primary.until_state("without a backup", |state| state.link != LinkState::Connected);
+    assert_eq!(primary.state().phase, Phase::Leading);
+    primary.until_runs(cues[0], true);
+    backup.writer.flush_all();
+    let settings = LocalSettings::load_general(&backup.dir.join("settings.json")).unwrap();
+    assert_eq!((settings.redundancy.role, settings.last_show), (RedundancyRole::Standalone, None));
+
+    backup.become_role(RedundancyRole::Backup);
+    pair.follows(&cues);
     pair.end();
 }
 

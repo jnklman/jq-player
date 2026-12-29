@@ -495,7 +495,7 @@
   `versions.rs`; both know neither link nor show. A show goes over only packed by a thread of its own (`packer.rs`) and in one
   queue with the commands (`lead.rs`), as a GO after an edit needs the edit; never serialize or hash one on the show thread.
   A computer that does not lead does nothing by itself: each `Request` is decided in `gate.rs`, without a catch-all, so a
-  new one has to be sorted in there. The backup's show is a copy in the program's own folder (`Session::is_copy`,
+  new one has to be sorted in there. Closing the show there turns redundancy off (`leave_with_show`). The backup's show is a copy in the program's own folder (`Session::is_copy`,
   `ShowFile::media_at` says where its media files are), which is no show of this computer: not in the recent ones, not opened at the
   next start. If this computer has a file of the show itself (`KnownShow::original`), it goes on in that one as soon as it leads
   (`Session::go_on_as_own`), unsaved. What both share of the settings is `SharedSettings`; it lies over the backup's own and is never written to its

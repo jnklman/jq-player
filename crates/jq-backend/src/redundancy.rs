@@ -1294,6 +1294,18 @@ impl Redundancy {
         Ok(())
     }
 
+    /// On a computer that does not lead: its show is closed, so it stands alone from now on; it stays paired. A copy is
+    /// closed here, before it could go on as this computer's own show; one of its own is left to the caller.
+    pub fn leave_with_show(&mut self, stage: &mut Stage<'_>) -> Result<(), Error> {
+        if stage.session.as_ref().is_some_and(Session::is_copy) {
+            stage.host.close(stage.session, stage.notices);
+        }
+        self.file.known.last = None;
+        self.file.save();
+        self.touched = true;
+        self.set(RedundancySettings { role: RedundancyRole::Standalone, ..self.settings.clone() }, stage)
+    }
+
     fn set(&mut self, mut settings: RedundancySettings, stage: &mut Stage<'_>) -> Result<(), Error> {
         if settings.port == 0 || settings.address_port == 0 {
             return Err(AppError::RedundancyPort.into());

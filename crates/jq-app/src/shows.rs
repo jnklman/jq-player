@@ -50,6 +50,8 @@ pub type Proceed = Rc<dyn Fn(bool, &mut App) -> Task<Result<(), Error>>>;
 pub struct Leaving {
     pub kind: LeaveKind,
     pub check: CloseCheck,
+    /// This computer is a backup, which closing disconnects.
+    pub parts: bool,
     pub proceed: Proceed,
 }
 
@@ -184,9 +186,10 @@ fn set_opening(store: &Entity<Store>, opening: bool, cx: &mut App) {
 /// something; a refusal is an error notice.
 async fn replace_show(store: Entity<Store>, kind: LeaveKind, load: Load, cx: &mut AsyncApp) {
     let check = cx.update(|cx| close_check(&store, cx)).await;
-    if let Some(check) = check.filter(asks) {
+    let parts = kind == LeaveKind::Close && store.read_with(cx, |store, _| !store.operated());
+    if let Some(check) = check.filter(|check| parts || asks(check)) {
         let proceed = switch_proceed(store.clone(), load);
-        store.update(cx, |store, cx| store.leave(Leaving { kind, check, proceed }, cx));
+        store.update(cx, |store, cx| store.leave(Leaving { kind, check, parts, proceed }, cx));
         return;
     }
     if let Err(e) = cx.update(|cx| load(cx)).await {
@@ -342,7 +345,9 @@ pub fn quit(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     cx.spawn(async move |cx| match check.await.filter(asks) {
         Some(check) => {
             let proceed = quit_proceed(store.clone());
-            store.update(cx, |store, cx| store.leave(Leaving { kind: LeaveKind::Quit, check, proceed }, cx));
+            store.update(cx, |store, cx| {
+                store.leave(Leaving { kind: LeaveKind::Quit, check, parts: false, proceed }, cx)
+            });
         }
         None => exit(&store, cx).await,
     })

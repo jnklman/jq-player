@@ -268,3 +268,18 @@ fn a_takeover_ends_the_question(cx: &mut TestAppContext) {
     window.open_popover(cx);
     assert!(window.found("unsent-send-all", cx));
 }
+
+/// "Close show" works on a backup as well, and says what it does to the two.
+#[gpui_kit::test]
+fn closing_the_show_on_a_backup_asks(cx: &mut TestAppContext) {
+    let view = show();
+    let state = following(&view);
+    let window = Window::new(Some(view), state, false, cx);
+    window.press("ctrl-w", cx);
+    window.settle(cx);
+    assert!(window.found("leave", cx));
+    assert!(!window.sent(cx).closed, "asked first");
+    window.click(("leave-choice", 0usize), cx);
+    window.settle(cx);
+    assert!(window.sent(cx).closed);
+}

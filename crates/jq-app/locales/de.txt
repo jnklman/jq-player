@@ -61,6 +61,7 @@ leave.keep_waiting = Weiter warten
 leave.quit_now = Jetzt beenden
 leave.dirty = Die Show hat ungespeicherte Änderungen.
 leave.other_lacks_changes = Der Primary hat die letzten Änderungen nicht.
+leave.redundancy_off = Die Redundanz wird ausgeschaltet.
 
 # Unsaved changes in a dialog
 overwrite.title = Geänderte Datei überschreiben?
@@ -3424,6 +3425,10 @@ redundancy.tab.no_input = Keiner
 redundancy.tab.no_output = Bus „{name}“ hier nicht geroutet
 redundancy.tab.change_role = Rolle ändern?
 redundancy.tab.change_role_now = Rolle ändern
+redundancy.tab.disconnect = Verbindung trennen?
+redundancy.tab.disconnect_now = Trennen
+redundancy.tab.turn_off = Redundanz ausschalten?
+redundancy.tab.turn_off_now = Ausschalten
 redundancy.tab.change_link = Verbindung ändern?
 redundancy.tab.change_link_now = Verbindung ändern
 redundancy.tab.link_connected = {name} wird getrennt.

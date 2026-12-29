@@ -61,6 +61,7 @@ leave.keep_waiting = Keep waiting
 leave.quit_now = Quit now
 leave.dirty = The show has unsaved changes.
 leave.other_lacks_changes = The primary does not have the latest changes.
+leave.redundancy_off = Redundancy will be turned off.
 
 # Unsaved changes in a dialog
 overwrite.title = Save over a changed file?
@@ -3426,6 +3427,10 @@ redundancy.tab.no_input = None
 redundancy.tab.no_output = Bus “{name}” not routed here
 redundancy.tab.change_role = Change the role?
 redundancy.tab.change_role_now = Change role
+redundancy.tab.disconnect = Disconnect?
+redundancy.tab.disconnect_now = Disconnect
+redundancy.tab.turn_off = Turn off redundancy?
+redundancy.tab.turn_off_now = Turn off
 redundancy.tab.change_link = Change the connection?
 redundancy.tab.change_link_now = Change connection
 redundancy.tab.link_connected = {name} will be disconnected.

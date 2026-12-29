@@ -218,6 +218,15 @@ pub fn asks_first(draft: &RedundancySettings, store: &Store) -> Option<(String, 
         });
     }
     let running = store.state.active.len();
+    let (title, change) = match draft.role {
+        RedundancyRole::Standalone if is_connected => {
+            (t!("redundancy.tab.disconnect"), t!("redundancy.tab.disconnect_now"))
+        }
+        RedundancyRole::Standalone => (t!("redundancy.tab.turn_off"), t!("redundancy.tab.turn_off_now")),
+        RedundancyRole::Primary | RedundancyRole::Backup => {
+            (t!("redundancy.tab.change_role"), t!("redundancy.tab.change_role_now"))
+        }
+    };
     let text_ = if is_connected {
         t!("redundancy.tab.role_connected", name = other(state))
     } else if running > 0 {
@@ -225,7 +234,7 @@ pub fn asks_first(draft: &RedundancySettings, store: &Store) -> Option<(String, 
     } else {
         return None;
     };
-    Some((t!("redundancy.tab.change_role"), text_, t!("redundancy.tab.change_role_now")))
+    Some((title, text_, change))
 }
 
 /// Keeps the settings of the two computers as they are now where the draft has not changed them, whoever else has.

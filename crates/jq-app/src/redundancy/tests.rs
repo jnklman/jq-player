@@ -12,7 +12,7 @@ use std::time::Instant;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{ElementId, Entity, TestAppContext, WindowHandle};
-use jq_backend::backend::{Request, RuntimeState};
+use jq_backend::backend::{CloseCheck, Request, RuntimeState};
 use jq_backend::redundancy::{Call, RedundancyState};
 
 use super::fixtures::{model, put};
@@ -33,7 +33,8 @@ fn taken(requests: Receiver<Request>) -> Arc<Mutex<Sent>> {
                 Request::Redundancy(call, _) => own.lock().unwrap().calls.push(call),
                 Request::Action(action) => own.lock().unwrap().actions.push(action),
                 // (Asked by `Window::sent`, to know that all before it has been taken.)
-                Request::CloseCheck(reply) => drop(reply.send(None)),
+                Request::CloseCheck(reply) => drop(reply.send(Some(CALM))),
+                Request::CloseShow(_) => own.lock().unwrap().closed = true,
                 _ => {}
             }
         }
@@ -52,7 +53,19 @@ struct Window {
 struct Sent {
     calls: Vec<Call>,
     actions: Vec<jq_core::Action>,
+    /// The show was to be closed.
+    closed: bool,
 }
+
+/// Closing would interrupt nothing.
+const CALM: CloseCheck = CloseCheck {
+    show_mode: false,
+    show_mode_locked: false,
+    dirty: false,
+    running: 0,
+    imports: 0,
+    other_lacks_changes: false,
+};
 
 impl Window {
     /// The main window on `view` with the storm running if `runs`, or without a show.

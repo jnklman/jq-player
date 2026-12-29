@@ -1169,7 +1169,7 @@ fn the_taskbar_button_blinks_while_the_operator_is_needed(cx: &mut TestAppContex
         other_lacks_changes: false,
     };
     let proceed: shows::Proceed = std::rc::Rc::new(|_, _| gpui_kit::Task::ready(Ok(())));
-    let leaving = shows::Leaving { kind: shows::LeaveKind::Quit, check, proceed };
+    let leaving = shows::Leaving { kind: shows::LeaveKind::Quit, check, parts: false, proceed };
     store.update(cx, |store, cx| store.leave(leaving, cx));
     assert_eq!(blinks(cx), Steadily);
     warn(cx, true);

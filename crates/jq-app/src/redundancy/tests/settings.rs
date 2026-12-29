@@ -137,6 +137,28 @@ fn another_role_asks_while_something_depends_on_it(cx: &mut TestAppContext) {
     }
 }
 
+/// Turning redundancy off is no change of roles: the question says what it does.
+#[gpui_kit::test]
+fn turning_it_off_asks_whether_to_disconnect(cx: &mut TestAppContext) {
+    let cases = [
+        (LinkState::Connected, t!("redundancy.tab.disconnect_now")),
+        (LinkState::Listening, t!("redundancy.tab.turn_off_now")),
+    ];
+    for (link, answer) in cases {
+        let mut app = cx.new_app();
+        let state = RedundancyState { link, ..primary() };
+        let window = open(Some(show()), state, true, &mut app);
+        window.click("redundancy-enabled-row", &mut app);
+        window.settle(&mut app);
+        window.click("dialog-apply", &mut app);
+        window.settle(&mut app);
+        assert_eq!(window.calls(&app), []);
+        choose(&window, &answer, &mut app);
+        let calls = window.calls(&app);
+        assert_eq!(set(&calls).role, RedundancyRole::Standalone);
+    }
+}
+
 /// Another port or address cuts the other computer off as another role does.
 #[gpui_kit::test]
 fn another_connection_asks_while_there_is_one(cx: &mut TestAppContext) {

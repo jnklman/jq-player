@@ -23,7 +23,7 @@ different in the app, not how the code changed). The Release workflow turns
   connection and pilot tone are both gone; if only the connection is lost, it asks. An indicator beside the audio device says on both how
   they stand; its popover has "Take over" and the settings. MIDI and OSC messages that may not have been sent before a takeover are listed to be sent or dismissed. A pilot
   tone on a channel of its own shows the backup that sound really comes out of the primary and can switch an audio changeover
-  unit. The web remote shows on which of the two computers it is.
+  unit. The web remote shows on which of the two computers it is. Closing the show on the backup disconnects the two.
 - Saving a show asks first if its file was changed by another program or computer since it was opened or last saved, as
   can happen in a synchronised folder, and offers to save a copy beside it. Before, those changes were written over
   without a word.

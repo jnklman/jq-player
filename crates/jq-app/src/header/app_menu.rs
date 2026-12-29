@@ -27,7 +27,8 @@ pub struct AppMenuState {
     pub saving_as: bool,
     /// Show mode: no "save as".
     pub show_mode: bool,
-    /// Another computer is in control: the show stays open, and nothing of it is reset.
+    /// Another computer is in control: no other show is opened, and nothing of it is reset. It can be closed, which
+    /// disconnects the two.
     pub guided: bool,
     /// The show is another computer's, which saves it.
     pub saved_there: bool,
@@ -151,7 +152,7 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
                 MenuItem::new(t!("appmenu.close_show"))
                     .icon(Icon::X)
                     .keys(format!("{ctrl} + W"))
-                    .disabled(!now.may_change_show())
+                    .disabled(!has_show || now.opening)
                     .on_click(move |window, cx| shows::close_show(&close_store, window, cx)),
             )
             .separator()

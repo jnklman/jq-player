@@ -32,9 +32,16 @@ pub(crate) fn admit(request: Request, redundancy: &mut Redundancy, stage: &mut S
     // A show of this computer's own may still be saved.
     let is_copy = stage.session.as_ref().is_some_and(Session::is_copy);
     match request {
+        // The show thread closes what is still open then.
+        Request::CloseShow(reply) => match redundancy.leave_with_show(stage) {
+            Ok(()) => Some(Request::CloseShow(reply)),
+            Err(e) => {
+                let _ = reply.send(Err(e));
+                None
+            }
+        },
         Request::Open(_, reply)
         | Request::New { reply, .. }
-        | Request::CloseShow(reply)
         | Request::SetShowMode(_, reply)
         | Request::Rename(_, reply)
         | Request::MidiLearn(Some(_), reply) => refuse(&reply, redundancy),

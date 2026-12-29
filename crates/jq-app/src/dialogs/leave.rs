@@ -1,8 +1,8 @@
 //! The question before the show is closed or replaced: what leaving would interrupt (show mode, running cues, files
-//! being copied in, unsaved changes), and Cancel, focused so Enter never leaves by accident; with unsaved changes "…
-//! without saving" and "Save and …", else "Quit", "Switch" or "Close". An alert dialog: no ×, the overlay does not
-//! close it, Esc cancels where the settings let Esc close dialogs. While it leaves, its buttons rest; a failure
-//! (saving, say) is an error notice and keeps the show open.
+//! being copied in, unsaved changes, on a backup the end of the redundancy), and Cancel, focused so Enter never leaves
+//! by accident; with unsaved changes "… without saving" and "Save and …", else "Quit", "Switch" or "Close". An alert
+//! dialog: no ×, the overlay does not close it, Esc cancels where the settings let Esc close dialogs. While it leaves,
+//! its buttons rest; a failure (saving, say) is an error notice and keeps the show open.
 
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::*;
@@ -24,6 +24,8 @@ pub struct LeaveDialog {
     store: Entity<Store>,
     kind: LeaveKind,
     check: CloseCheck,
+    /// See [`Leaving::parts`].
+    parts: bool,
     proceed: Proceed,
     /// Leaving is under way.
     busy: bool,
@@ -55,8 +57,8 @@ pub fn reasons(check: &CloseCheck) -> Vec<String> {
 
 impl LeaveDialog {
     pub fn new(store: Entity<Store>, leaving: Leaving, cx: &mut Context<Self>) -> Self {
-        let Leaving { kind, check, proceed } = leaving;
-        Self { store, kind, check, proceed, busy: false, cancel: cx.focus_handle() }
+        let Leaving { kind, check, parts, proceed } = leaving;
+        Self { store, kind, check, parts, proceed, busy: false, cancel: cx.focus_handle() }
     }
 
     fn quitting(&self) -> bool {
@@ -158,6 +160,7 @@ impl Render for LeaveDialog {
             let button = if main { primary(id).disabled(!enabled) } else { destructive(id, enabled) };
             button.labelled(label).on_click(cx.listener(move |this, _, _, cx| this.leave(save, cx)))
         });
+        let parts = self.parts.then(|| t!("leave.redundancy_off"));
         // The reasons, one per line, 13 px in `fg_2`.
         let reasons = div()
             .flex()
@@ -166,7 +169,7 @@ impl Render for LeaveDialog {
             .p(space(4.0))
             .text(text::arbitrary(13.0))
             .text_color(rgb(color::FG_2))
-            .children(reasons(&self.check).into_iter().map(|reason| div().child(reason)));
+            .children(reasons(&self.check).into_iter().chain(parts).map(|reason| div().child(reason)));
         dialog_box("leave", width, window)
             .child(dialog_header(self.title()))
             .child(reasons)
