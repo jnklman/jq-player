@@ -7,12 +7,13 @@
 //!
 //! What is pressed on a computer that is not in control is refused by the backend, and the indicator's text lights up.
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    ScrollHandle, SharedString, Subscription, TestSupportExt, Window, div, px, rgb,
+    ScrollHandle, StyledText, Subscription, TestSupportExt, Window, div, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::redundancy::{Call, Hears, LinkState, NotReady, Phase, RedundancyState};
@@ -23,12 +24,13 @@ use super::texts::{self, Said, Tone, other};
 use super::unsent::UnsentList;
 use crate::dialogs::DialogKind;
 use crate::dialogs::settings::SettingsTab;
+use crate::format::joined;
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Button, PopoverExt, Side, Status, Tip, TipExt, button, by_key, filled, ghost, pill, scrolling_panel,
-    status_line,
+    Button, PopoverExt, Side, Tip, TipExt, button, by_key, filled, ghost, hint, outline, pill,
+    scrolling_panel,
 };
 
 /// How long the indicator lights up when something was refused.
@@ -47,7 +49,12 @@ pub enum Look {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overview {
     pub look: Look,
+    /// What the indicator says.
     pub headline: String,
+    /// The role and name of this computer, "Primary · FOH-1".
+    pub computer: String,
+    /// The other computer and how it is reached, while the two are connected.
+    pub connection: Option<String>,
     pub said: Vec<Said>,
     pub take_over: Option<TakeOver>,
     /// A question that waits and has no dialog open.
@@ -78,6 +85,8 @@ impl Overview {
         let overview = Self {
             look: Look::Quiet,
             headline: String::new(),
+            computer: joined([texts::role_name(state.role), state.name.clone()]),
+            connection: texts::connection_text(state),
             said: Vec::new(),
             take_over: None,
             question: waiting(store),
@@ -152,7 +161,8 @@ impl Overview {
             Phase::OnItsOwn => t!("redundancy.status.on_its_own"),
             _ => t!("redundancy.role.backup"),
         };
-        if state.phase == Phase::OnItsOwn {
+        // (It may be back, started anew, while this one plays on.)
+        if state.phase == Phase::OnItsOwn && (state.trouble.is_some() || state.link != LinkState::Connected) {
             said.push(warning(match state.trouble {
                 Some(trouble) => {
                     t!("redundancy.status.lost_since", name = name, time = texts::clock(trouble.since))
@@ -212,7 +222,10 @@ impl Overview {
 }
 
 fn stood_down(state: &RedundancyState, name: &str) -> Vec<Said> {
-    let mut said = vec![(Tone::Plain, t!("redundancy.status.controls_locked"))];
+    let mut said = vec![
+        warning(t!("redundancy.status.stood_down", name = name)),
+        (Tone::Plain, t!("redundancy.status.controls_locked")),
+    ];
     if state.link != LinkState::Connected {
         said.push(warning(t!("redundancy.status.not_connected", name = name)));
     }
@@ -297,7 +310,7 @@ impl Render for RedundancyStatus {
     }
 }
 
-/// The popover: what is said of the two computers, the question that waits, the messages that may not have been sent,
+/// The popover, laid out as the audio device's: this computer's role and name, the other one, what is said of the two computers, the question that waits, the messages that may not have been sent,
 /// the settings and "Take over".
 pub struct RedundancyMenu {
     store: Entity<Store>,
@@ -331,35 +344,34 @@ impl RedundancyMenu {
     fn take_over(&self, which: TakeOver, cx: &mut Context<Self>) -> Button {
         let button = match which {
             TakeOver::First => filled("take-over", color::VAMP, color::BACKUP_FG),
-            TakeOver::Second => {
-                pill("take-over", color::FG).rounded(radius::LG).font_weight(FontWeight::SEMIBOLD)
-            }
+            TakeOver::Second => outline("take-over", true),
         };
-        let label = t!("redundancy.take_over");
-        button
-            .tab_stop(false)
-            .flex_none()
-            .min_h(space(9.0))
-            .px(space(4.0))
-            .text(text::SM)
-            .accessibility_label(label.clone())
-            .child(label)
-            .on_click(cx.listener(|this, click, _, cx| {
+        button.small(t!("redundancy.take_over")).flex_none().tab_stop(false).on_click(cx.listener(
+            |this, click, _, cx| {
                 if !by_key(click) {
                     let call = Call::TakeOver { by_control: false };
                     this.store.read(cx).send(|reply| Request::Redundancy(call, reply), cx);
                     cx.emit(DismissEvent);
                 }
-            }))
+            },
+        ))
     }
 }
 
-fn status_of(tone: Tone) -> Status {
-    match tone {
-        Tone::Good => Status::Running,
-        Tone::Plain => Status::Off,
-        Tone::Warning => Status::Warning,
+/// All that is said in one line, and where the warnings are in it (in bytes).
+pub(super) fn in_one_line(said: &[Said]) -> (String, Vec<Range<usize>>) {
+    let line = joined(said.iter().map(|(_, text)| text.clone()));
+    let mut warnings = Vec::new();
+    let mut from = 0;
+    for (tone, text) in said {
+        // (Each is in there, in this order.)
+        let start = line[from..].find(text.as_str()).map_or(from, |at| from + at);
+        from = start + text.len();
+        if *tone == Tone::Warning {
+            warnings.push(start..from);
+        }
     }
+    (line, warnings)
 }
 
 impl Render for RedundancyMenu {
@@ -370,45 +382,34 @@ impl Render for RedundancyMenu {
                 .w(space(96.0))
                 .test_support();
         };
-        let headline_colour = match overview.look {
-            Look::Quiet => color::FG,
-            Look::Backup => color::VAMP_SOFT,
-            Look::Alarm => color::STOP_SOFT,
-        };
-        let told = SharedString::from(crate::format::joined(
-            [overview.headline.clone()].into_iter().chain(overview.said.iter().map(|(_, said)| said.clone())),
-        ));
-        let lines =
-            overview.said.iter().enumerate().map(|(at, (tone, said))| {
-                status_line(("redundancy-said", at), status_of(*tone), said.clone())
-            });
+        let (said, warnings) = in_one_line(&overview.said);
+        let told = joined(
+            [overview.computer.clone()].into_iter().chain(overview.connection.clone()).chain([said.clone()]),
+        );
+        // As the audio device's popover begins: the title, what it is, the details.
         let state = div()
             .id("redundancy-state")
             .role(gpui_kit::Role::Status)
             .aria_label(told)
             .flex()
             .flex_col()
-            .gap(space(1.5))
-            .child(
+            .gap(space(1.0))
+            .child(div().font_weight(FontWeight::MEDIUM).child(title.clone()))
+            .child(div().text(text::XS).text_color(rgb(color::FG_2)).child(overview.computer.clone()))
+            .children(overview.connection.clone().map(hint))
+            .children((!said.is_empty()).then(|| {
+                let warnings = warnings.into_iter().map(|range| (range, rgb(color::FADE_SOFT).into()));
                 div()
-                    .id("redundancy-headline")
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(headline_colour))
-                    .child(overview.headline.clone())
-                    .test_support(),
-            )
-            .children(lines)
+                    .text(text::XS)
+                    .text_color(rgb(color::FG_2))
+                    .child(StyledText::new(said).with_highlights(warnings))
+            }))
             .test_support();
         let question = overview.question.map(|matter| {
             pill("redundancy-question", color::FADE_SOFT)
-                .rounded(radius::LG)
+                .small(matter.short())
                 .tab_stop(false)
                 .self_start()
-                .min_h(space(8.0))
-                .px(space(3.0))
-                .text(text::SM)
-                .accessibility_label(matter.short())
-                .child(matter.short())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.emit(DismissEvent);
                     this.store.update(cx, |store, cx| super::matter::open(store, matter, cx));
@@ -424,14 +425,8 @@ impl Render for RedundancyMenu {
             }),
         );
         let take_over = overview.take_over.map(|which| self.take_over(which, cx));
-        let footer = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(space(2.0))
-            .child(settings)
-            .children(take_over);
+        let footer =
+            div().flex().items_center().justify_between().gap(space(2.0)).child(settings).children(take_over);
         let content = [Some(state.into_any_element())]
             .into_iter()
             .chain([question.map(IntoElement::into_any_element), unsent.map(IntoElement::into_any_element)])

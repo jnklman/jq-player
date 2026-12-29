@@ -192,7 +192,7 @@ time through its own audio device. If the primary fails, the backup plays on wit
 - **Network:** wired, best one of its own. Let port 47650 in through the firewall of both computers, as they may change places: TCP
   for the connection, UDP for the search (which only finds computers in the same subnet). Set another port on both if it is taken.
 - An **indicator** left of the audio device, also on the start screen, says on both how it stands. A click on it shows more:
-  on the primary whether the backup is ready, on the backup what it lacks and how far the two are apart, questions that
+  the connection with its latency, on the primary whether the backup is ready, on the backup what it lacks and how far the two are apart, questions that
   wait, and "Take over".
 - **Taking over** is done there, with a key or MIDI control of your choice, or with `/takeOver` by OSC. When the primary fails or
   cannot be reached, the backup does nothing by itself, asks, or takes over by itself, as set. Automatically it takes over only

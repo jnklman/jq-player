@@ -75,7 +75,7 @@ impl Matter {
         self == Self::Trouble || !covers && !store.asking.put_off.contains(&self)
     }
 
-    /// What the button in the redundancy popover says that leads to it.
+    /// What it is called: by its dialog, and by the button in the redundancy popover that leads there.
     pub fn short(self) -> String {
         match self {
             Self::Trouble => t!("redundancy.matter.trouble"),
@@ -97,9 +97,13 @@ pub struct Asking {
     put_off: Vec<Matter>,
 }
 
-/// What waits to be decided while the dialog is not open.
+/// What waits to be decided while the dialog is not open, for the popover's button. Not [`Matter::Trouble`]: its dialog
+/// always comes up by itself, and the popover has "Take over" anyway.
 pub fn waiting(store: &Store) -> Option<Matter> {
-    Matter::all(store).into_iter().next().filter(|_| store.asking.now.is_none())
+    Matter::all(store)
+        .into_iter()
+        .find(|matter| *matter != Matter::Trouble)
+        .filter(|_| store.asking.now.is_none())
 }
 
 /// Opens the dialog for `matter`, in the main window.

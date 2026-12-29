@@ -1,11 +1,11 @@
 use jq_backend::redundancy::{
-    Hears, Limit, Limits, LinkState, Listens, Lost, NotReady, Phase, Pilot, Question, Sends, Silence, Taken,
-    TakenBy,
+    Failure, Hears, Limit, Limits, LinkState, Listens, Lost, NotReady, Phase, Pilot, Question, Sends,
+    Silence, Taken, TakenBy, Trouble,
 };
 use jq_core::{Action, RedundancyRole};
 
 use super::super::fixtures::*;
-use super::super::status::{Look, Overview, TakeOver};
+use super::super::status::{Look, Overview, TakeOver, in_one_line};
 use super::super::texts::clock;
 use super::*;
 
@@ -32,6 +32,8 @@ fn one_computer_alone_has_no_indicator(cx: &mut TestAppContext) {
 fn the_primary_says_how_the_backup_is(cx: &mut TestAppContext) {
     let quiet = bar(Some(show()), primary(), cx).unwrap();
     assert_eq!((quiet.look, quiet.headline.as_str()), (Look::Quiet, "Primary"));
+    assert_eq!(quiet.computer, "Primary · FOH-1");
+    assert_eq!(quiet.connection.as_deref(), Some("FOH-2 · 192.168.10.3 · Latency < 1 ms"));
     assert_eq!(said(&quiet), ["Backup FOH-2 ready"]);
     assert_eq!(quiet.take_over, None);
 
@@ -77,8 +79,23 @@ fn the_backup_says_whether_it_is_ready(cx: &mut TestAppContext) {
     state.unsent = unsent(&view);
     let alone = bar(Some(view), state, cx).unwrap();
     assert_eq!(alone.headline, "Backup · on its own");
+    assert_eq!(alone.connection, None);
     assert_eq!(said(&alone), ["FOH-1 not connected", "2 messages possibly not sent", "Last GO: 14"]);
     assert_eq!(alone.unsent, 0, "nothing can be sent before it leads");
+
+    // The primary is back, started anew, and this one plays on.
+    let view = show();
+    let mut state = following(&view);
+    (state.phase, state.lacks) = (Phase::OnItsOwn, vec![NotReady::PlaysOn]);
+    let back = bar(Some(view), state, cx).unwrap();
+    assert_eq!(said(&back), ["Cues from before the restart still running", "Last GO: 14"]);
+
+    // Whether to take over is asked by its dialog; here "Take over" alone is enough.
+    let view = show();
+    let mut state = following(&view);
+    state.trouble = Some(Trouble { failure: Failure::Hangs, since: evening(), asks: true });
+    let asked = bar(Some(view), state, cx).unwrap();
+    assert_eq!((asked.question, asked.take_over), (None, Some(TakeOver::First)));
 
     let mut state = of_role(RedundancyRole::Backup, Phase::Preparing);
     state.lacks = vec![NotReady::NoShow];
@@ -100,6 +117,10 @@ fn after_a_takeover_each_says_who_leads(cx: &mut TestAppContext) {
 
     let locked = bar(Some(show()), stood_down(), cx).unwrap();
     assert_eq!((locked.look, locked.headline.as_str()), (Look::Alarm, "FOH-2 has taken over"));
+    let (line, warnings) = in_one_line(&locked.said);
+    assert_eq!(line, "FOH-2 has taken over · Controls locked, MIDI and OSC held");
+    let warnings: Vec<_> = warnings.into_iter().map(|range| &line[range]).collect();
+    assert_eq!(warnings, ["FOH-2 has taken over"]);
     assert_eq!(locked.take_over, Some(TakeOver::Second));
 
     // The two have changed places.

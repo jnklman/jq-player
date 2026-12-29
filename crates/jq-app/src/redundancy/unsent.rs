@@ -56,7 +56,7 @@ impl UnsentList {
             .flex_1()
             .flex_col()
             .min_w_0()
-            .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
+            .child(div().truncate().text(text::XS).font_weight(FontWeight::MEDIUM).child(name))
             .child(div().truncate().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(message))
             .children(
                 problem.map(|problem| div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(problem)),
@@ -87,12 +87,20 @@ impl Render for UnsentList {
             .child(
                 div()
                     .flex_1()
+                    .text(text::XS)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(color::FADE_SOFT))
                     .child(title.clone()),
             )
-            .child(Self::calling(dismiss_all, Call::DismissUnsent(None), cx))
-            .child(Self::calling(send_all, Call::SendUnsent(None), cx).disabled(!sendable));
+            // Together in one row, under the title where that leaves no room.
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(space(2.0))
+                    .child(Self::calling(dismiss_all, Call::DismissUnsent(None), cx))
+                    .child(Self::calling(send_all, Call::SendUnsent(None), cx).disabled(!sendable)),
+            );
         let rows = unsent.iter().map(|unsent| Self::row(unsent, cx).into_any_element()).collect::<Vec<_>>();
         div()
             .id("unsent")

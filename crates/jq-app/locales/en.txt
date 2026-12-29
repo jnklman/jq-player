@@ -3342,6 +3342,7 @@ redundancy.status.lost_since = {name} not connected since {time}
 redundancy.status.ready = Ready
 redundancy.status.cues_missing = Not playing here: {cues}
 redundancy.status.apart = {ms} ms apart
+redundancy.status.latency = Latency {time}
 redundancy.status.last_go = Last GO: {cue}
 redundancy.status.unsaved_there = Unsaved changes on {name}
 redundancy.status.backup_ready = Backup {name} ready

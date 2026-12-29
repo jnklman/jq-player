@@ -154,6 +154,13 @@ pub fn link_text(state: &RedundancyState) -> Said {
     }
 }
 
+/// The other computer, its address and the latency, "FOH-2 · 192.168.10.3 · Latency < 1 ms", while the two are connected.
+pub fn connection_text(state: &RedundancyState) -> Option<String> {
+    let peer = state.peer.as_ref().filter(|_| state.link == LinkState::Connected)?;
+    let latency = peer.latency_ms.map(|ms| t!("redundancy.status.latency", time = latency_text(ms)));
+    Some(joined([peer.name.clone()].into_iter().chain(peer.address.clone()).chain(latency)))
+}
+
 fn latency_text(ms: u32) -> String {
     if ms == 0 { "< 1 ms".to_owned() } else { format!("{ms} ms") }
 }

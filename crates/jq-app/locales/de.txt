@@ -3340,6 +3340,7 @@ redundancy.status.lost_since = {name} seit {time} nicht verbunden
 redundancy.status.ready = Bereit
 redundancy.status.cues_missing = Läuft hier nicht: {cues}
 redundancy.status.apart = {ms} ms Versatz
+redundancy.status.latency = Latenz {time}
 redundancy.status.last_go = Letztes GO: {cue}
 redundancy.status.unsaved_there = Ungespeicherte Änderungen auf {name}
 redundancy.status.backup_ready = Backup {name} bereit
