@@ -342,11 +342,24 @@ pub(super) fn draft_switch(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
+    draft_switch_with(id, checked, false, label, write, window, cx)
+}
+
+/// A [`draft_switch`] that may be `disabled`.
+pub(super) fn draft_switch_with(
+    id: &'static str,
+    checked: bool,
+    disabled: bool,
+    label: String,
+    write: impl Fn(&mut LocalSettings, bool) + 'static,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
     let this = cx.weak_entity();
     let toggle = switch_field(
         id,
         checked,
-        false,
+        disabled,
         label,
         move |checked, _, cx| {
             let _ = this.update(cx, |this, cx| {
@@ -367,7 +380,18 @@ pub(super) fn short_field(
     min: u32,
     max: Option<u32>,
 ) -> gpui_kit::Div {
-    let field = text_input(input, false).aria_label(SharedString::from(label));
+    short_field_with(input, false, label, min, max)
+}
+
+/// A [`short_field`] that may be `disabled`.
+pub(super) fn short_field_with(
+    input: &Entity<InputState>,
+    disabled: bool,
+    label: String,
+    min: u32,
+    max: Option<u32>,
+) -> gpui_kit::Div {
+    let field = text_input(input, disabled).aria_label(SharedString::from(label));
     div().w(space(24.0)).child(stepping(input, min, max, field))
 }
 

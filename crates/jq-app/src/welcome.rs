@@ -18,6 +18,7 @@ use crate::dialogs::settings::SettingsTab;
 use crate::header::drag::{Moving, title_bar};
 use crate::header::window_controls::window_controls;
 use crate::i18n::t;
+use crate::redundancy::RedundancyStatus;
 use crate::shows;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
@@ -34,6 +35,8 @@ const RECENT_SHOWN: usize = 4;
 
 pub struct Welcome {
     store: Entity<Store>,
+    /// The state of the two computers, beside the window's buttons: a backup often waits here for the primary's show.
+    redundancy: Entity<RedundancyStatus>,
     /// The strip at the top moves the window.
     moving: Moving,
     /// Where the list of the shows opened last scrolls.
@@ -56,8 +59,13 @@ impl Welcome {
             this.offer_last(window, cx);
             cx.notify();
         });
-        let mut this =
-            Self { store, moving: Moving::default(), recent: ScrollHandle::new(), _observe: observe };
+        let mut this = Self {
+            redundancy: cx.new(|cx| RedundancyStatus::new(store.clone(), cx)),
+            store,
+            moving: Moving::default(),
+            recent: ScrollHandle::new(),
+            _observe: observe,
+        };
         this.offer_last(window, cx);
         this
     }
@@ -309,7 +317,7 @@ impl Render for Welcome {
             .child(create)
             .children(self.recent(can_open, cx))
             .child(about);
-        // The title bar along the top, empty but for the window's buttons.
+        // The title bar along the top, empty but for the state of the two computers and the window's buttons.
         let controls = window_controls(&self.store, window.is_maximized(), window, cx);
         let strip = title_bar(div().id("welcome-title"), &self.moving)
             .absolute()
@@ -319,7 +327,11 @@ impl Render for Welcome {
             .flex()
             .px(space(5.0))
             .py(space(3.0))
+            .items_center()
             .child(div().flex_1().min_w_0().self_stretch())
+            .when(RedundancyStatus::shown(self.store.read(cx)), |this| {
+                this.child(div().flex().min_w_0().occlude().child(self.redundancy.clone()))
+            })
             .child(controls);
         // The panel in the window's middle.
         div()

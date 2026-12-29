@@ -218,16 +218,26 @@ impl SettingsDialog {
         self.search.read(cx).value().to_string()
     }
 
+    /// How many fields differ from what was applied, by tab (tabs without changes left out); this computer's name among them.
+    fn changes(&self) -> Vec<(SettingsTab, usize)> {
+        let mut changes = changed_fields(&self.draft, &self.initial);
+        if self.fields.redundancy.typed_name.is_some() {
+            match changes.iter_mut().find(|(tab, _)| *tab == SettingsTab::Redundancy) {
+                Some((_, count)) => *count += 1,
+                None => {
+                    changes.push((SettingsTab::Redundancy, 1));
+                    let order = |tab: &SettingsTab| SettingsTab::all().position(|other| other == *tab);
+                    changes.sort_by_key(|(tab, _)| order(tab));
+                }
+            }
+        }
+        changes
+    }
+
     fn draft_state(&self, cx: &App) -> Draft {
         let show = self.store.read(cx).show.as_ref();
         let valid = show.is_none_or(|show| self.setup.channels_valid(&self.draft, &show.view));
-        Draft {
-            dirty: !changed_fields(&self.draft, &self.initial).is_empty(),
-            valid,
-            locked: false,
-            saving: self.saving,
-            stays: true,
-        }
+        Draft { dirty: !self.changes().is_empty(), valid, locked: false, saving: self.saving, stays: true }
     }
 
     /// Opens `tab` and ends the search; it starts at its top.
@@ -288,6 +298,8 @@ impl SettingsDialog {
             let call = Call::Set(self.draft.redundancy.clone());
             store.request(|reply| Request::Redundancy(call, reply), cx)
         });
+        let renamed = redundancy_tab::renamed(self)
+            .map(|call| store.request(|reply| Request::Redundancy(call, reply), cx));
         let others =
             changed_fields(&self.draft, &self.initial).iter().any(|(tab, _)| *tab != SettingsTab::Redundancy);
         let current = store.show.as_ref().map(|show| show.view.settings.clone());
@@ -304,6 +316,15 @@ impl SettingsDialog {
                 Some(answer) => answer.await.and_then(Result::err),
                 None => None,
             };
+            if let Some(answer) = renamed {
+                if let Some(e) = answer.await.and_then(Result::err) {
+                    store.update(cx, |store, cx| store.fail(e, cx));
+                }
+                let _ = this.update(cx, |this, cx| {
+                    this.fields.redundancy.typed_name = None;
+                    cx.notify();
+                });
+            }
             let set = refused.is_none();
             if let Some(e) = refused {
                 store.update(cx, |store, cx| store.fail(e, cx));
@@ -460,7 +481,7 @@ impl SettingsDialog {
                     div().absolute().top_0().bottom_0().right(space(3.5)).flex().items_center().child(clear),
                 )
             });
-        let changed = changed_fields(&self.draft, &self.initial);
+        let changed = self.changes();
         let store = self.store.read(cx);
         let mut problems = store
             .show
@@ -727,7 +748,7 @@ impl Render for SettingsDialog {
         show_placeholder(&self.search, t!("common.search"), window, cx);
         let nav = (!alone).then(|| self.nav(&hits, &search, cx));
         let draft = self.draft_state(cx);
-        let changes: usize = changed_fields(&self.draft, &self.initial).iter().map(|(_, count)| count).sum();
+        let changes: usize = self.changes().iter().map(|(_, count)| count).sum();
         let status = div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).map(|this| {
             if changes > 0 {
                 this.flex()

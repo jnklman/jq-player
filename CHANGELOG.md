@@ -15,11 +15,11 @@ different in the app, not how the code changed). The Release workflow turns
 ### Added
 
 - Redundancy: two computers run the same show over the network, a primary and a backup that has the show with its edits
-  and media files and plays along (Settings › Redundancy). When the primary fails, the backup plays on, and one click, key,
+  and media files and plays along (Settings › Redundancy). When the primary fails, the backup plays on, and "Take over", a key,
   MIDI control or `/takeOver` by OSC puts it in control. A primary that is still there becomes the backup by itself and
   follows, so that it can take over again where the show is by then. The backup can also do so by itself, if the primary reports a failure or
-  connection and pilot tone are both gone; if only the connection is lost, it asks. A bar over the window says on both how
-  they stand. MIDI and OSC messages that may not have been sent before a takeover are listed to be sent or dismissed. A pilot
+  connection and pilot tone are both gone; if only the connection is lost, it asks. An indicator beside the audio device says on both how
+  they stand; its popover has "Take over" and the settings. MIDI and OSC messages that may not have been sent before a takeover are listed to be sent or dismissed. A pilot
   tone on a channel of its own shows the backup that sound really comes out of the primary and can switch an audio changeover
   unit. The web remote shows on which of the two computers it is.
 - Saving a show asks first if its file was changed by another program or computer since it was opened or last saved, as

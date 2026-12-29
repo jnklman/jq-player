@@ -1,5 +1,5 @@
-//! What is said of the two computers with the same show: every kind the backend tells of, worded for the bar, the
-//! dialogs and the settings.
+//! What is said of the two computers with the same show: every kind the backend tells of, worded for the indicator,
+//! the dialogs and the settings.
 
 use std::time::SystemTime;
 
@@ -27,12 +27,12 @@ pub enum Tone {
 
 pub type Said = (Tone, String);
 
-/// The other computer by its name, else by what it is.
+/// The other computer by its name, else by its role.
 pub fn other(state: &RedundancyState) -> String {
     match (&state.peer, state.role) {
         (Some(peer), _) => peer.name.clone(),
-        (None, RedundancyRole::Backup) => t!("redundancy.the_primary"),
-        (None, RedundancyRole::Primary | RedundancyRole::Standalone) => t!("redundancy.the_backup"),
+        (None, RedundancyRole::Backup) => role_name(RedundancyRole::Primary),
+        (None, RedundancyRole::Primary | RedundancyRole::Standalone) => role_name(RedundancyRole::Backup),
     }
 }
 
@@ -337,7 +337,7 @@ pub fn crossed_text(crossed: &Crossed) -> String {
     }
 }
 
-/// What is wrong with the pilot tone, for the bar.
+/// What is wrong with the pilot tone, for the indicator.
 pub fn tone_warnings(pilot: &Pilot, name: &str) -> Vec<String> {
     let sends = match pilot.sends {
         Sends::Off(silence) if is_wrong(silence) => {
@@ -407,16 +407,16 @@ pub fn backup_text(state: &RedundancyState, peer: &PeerState) -> Vec<Said> {
         let (tone, text) = match &state.link {
             LinkState::NotListening(_) | LinkState::Refused(_) => link_text(state),
             _ if state.also_primary.is_some() => link_text(state),
-            _ => (Tone::Warning, t!("redundancy.bar.not_connected", name = name)),
+            _ => (Tone::Warning, t!("redundancy.status.not_connected", name = name)),
         };
         return vec![(tone, text)];
     }
     match peer.lacks.as_deref() {
         None => vec![(Tone::Plain, t!("redundancy.link.connected", name = name))],
-        Some([]) => vec![(Tone::Good, t!("redundancy.bar.backup_ready", name = name))],
+        Some([]) => vec![(Tone::Good, t!("redundancy.status.backup_ready", name = name))],
         Some(lacks) => {
             let lacks = lacks_in_short(lacks).join(", ");
-            vec![(Tone::Warning, t!("redundancy.bar.backup_lacks", name = name, lacks = lacks))]
+            vec![(Tone::Warning, t!("redundancy.status.backup_lacks", name = name, lacks = lacks))]
         }
     }
 }

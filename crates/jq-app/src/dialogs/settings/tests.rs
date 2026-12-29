@@ -850,3 +850,44 @@ fn the_clear_button_empties_the_search(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+/// A primary chosen from the search shows in the address field at once, though the field has the focus.
+#[gpui_kit::test]
+fn a_found_primary_shows_in_the_focused_field(cx: &mut TestAppContext) {
+    use jq_backend::redundancy::Found;
+    use jq_core::RedundancyRole;
+    let (store, _sent) = crate::testing::store_of(View::default(), cx);
+    store.update(cx, |store, _| {
+        let mut state = (*store.state.redundancy).clone();
+        (state.role, state.settings.role) = (RedundancyRole::Backup, RedundancyRole::Backup);
+        store.state.redundancy = std::sync::Arc::new(state);
+    });
+    let tab = Some(SettingsTab::Redundancy);
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), tab, window, cx)
+    });
+    crate::testing::type_into_field(window, &t!("redundancy.tab.primary_address"), "10.0", cx);
+    crate::testing::click(window, "redundancy-search", cx);
+    let found = Found {
+        machine: "m".into(),
+        name: "FOH-1".into(),
+        address: "192.168.10.2".parse().unwrap(),
+        port: 50_000,
+        version: env!("CARGO_PKG_VERSION").into(),
+    };
+    store.update(cx, |store, cx| {
+        let mut state = (*store.state.redundancy).clone();
+        state.found = vec![found];
+        store.state.redundancy = std::sync::Arc::new(state);
+        cx.notify();
+    });
+    crate::testing::click(window, ("redundancy-found", 0usize), cx);
+    window
+        .update(cx, |dialog, window, cx| {
+            let field = &dialog.fields.redundancy.address;
+            assert!(field.focus_handle(cx).is_focused(window), "the field kept the focus");
+            assert_eq!(field.read(cx).value().as_ref(), "192.168.10.2");
+            assert_eq!(dialog.draft.redundancy.address.as_deref(), Some("192.168.10.2"));
+        })
+        .unwrap();
+}

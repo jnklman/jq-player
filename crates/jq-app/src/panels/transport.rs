@@ -368,7 +368,7 @@ impl Render for Transport {
         let resumes = state.resumes();
         let hints = Hints::of(keys, fade_all, resumes, self.rejected);
         let has_next = matches!(next, Next::Cue(_));
-        // Of a computer that is not in control they look disabled, but a press is still sent: refused, it shows at the bar.
+        // Of a computer that is not in control they look disabled, but a press is still sent: refused, it lights up the redundancy indicator.
         let operated = store.operated();
         let look = move |look: Look| if operated { look } else { look.disabled() };
         let next_box = self.next_box(&next, window);

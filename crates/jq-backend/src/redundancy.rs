@@ -1516,7 +1516,11 @@ impl Redundancy {
             pairing_code: self.pairing_code.clone(),
             pairing_error: self.pairing_error.clone(),
             also_primary: self.twin(),
-            found: self.search.as_ref().map(Search::found).unwrap_or_default(),
+            found: self
+                .search
+                .as_ref()
+                .map(|search| others(search.found(), &self.file.known.machine))
+                .unwrap_or_default(),
         };
         if *self.state != state {
             self.state = Arc::new(state);
@@ -1552,4 +1556,9 @@ fn waker(requests: &Sender<Request>, woken: &Arc<AtomicBool>) -> impl Fn() + Sen
             let _ = requests.send(Request::LinkNews);
         }
     }
+}
+
+/// What a search found but this computer itself, which answers it while it is still the primary.
+fn others(found: Vec<Found>, machine: &str) -> Vec<Found> {
+    found.into_iter().filter(|found| found.machine != machine).collect()
 }

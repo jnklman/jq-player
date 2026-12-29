@@ -10,7 +10,7 @@ use crate::footer::Footer;
 use crate::header::Header;
 use crate::keys::Key;
 use crate::model::ShowModel;
-use crate::redundancy::{self, RedundancyBar};
+use crate::redundancy;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, font, text};
 use crate::welcome::Welcome;
@@ -27,7 +27,6 @@ pub struct Root {
     base: WindowBase,
     header: Entity<Header>,
     /// Which part this computer has beside another one, whatever else is shown.
-    redundancy: Entity<RedundancyBar>,
     workspace: Entity<Workspace>,
     /// Shown in place of header, panels and footer while no show is open.
     welcome: Entity<Welcome>,
@@ -168,7 +167,6 @@ impl Root {
         panel_windows::sync(&store, window.display(cx).map(|display| display.id()), cx);
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
-            redundancy: cx.new(|cx| RedundancyBar::new(store.clone(), base.dialogs.clone(), true, cx)),
             workspace: cx.new(|cx| Workspace::new(store.clone(), window, cx)),
             welcome: cx.new(|cx| Welcome::new(store.clone(), window, cx)),
             footer: cx.new(|cx| Footer::new(store.clone(), cx)),
@@ -266,12 +264,11 @@ impl Render for Root {
             .map(|this| {
                 if self.store.read(cx).show.is_some() {
                     this.child(self.header.clone())
-                        .child(self.redundancy.clone())
                         .child(self.workspace.clone())
                         .child(self.footer.clone())
                         .child(Workspace::overlay(&self.workspace, window, cx))
                 } else {
-                    this.child(self.welcome.clone()).child(self.redundancy.clone())
+                    this.child(self.welcome.clone())
                 }
             })
             .children(layers)

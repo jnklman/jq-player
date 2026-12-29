@@ -1,8 +1,8 @@
-//! The main window on a computer beside another one: what the bar and the dialogs say, and what their buttons send.
+//! The main window on a computer beside another one: what the indicator, its popover and the dialogs say, and what their buttons send.
 
-mod bar;
 mod dialogs;
 mod settings;
+mod status;
 mod words;
 
 use std::sync::mpsc::Receiver;
@@ -137,5 +137,12 @@ impl Window {
 
     fn calls(&self, cx: &TestAppContext) -> Vec<Call> {
         self.sent(cx).calls
+    }
+
+    /// Opens the popover of the indicator.
+    fn open_popover(&self, cx: &mut TestAppContext) {
+        self.click("redundancy", cx);
+        self.settle(cx);
+        assert!(self.found("redundancy-panel", cx), "the popover is open");
     }
 }

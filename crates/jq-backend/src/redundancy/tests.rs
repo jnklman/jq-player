@@ -1059,3 +1059,17 @@ fn a_port_that_is_taken_is_no_matter_once_it_is_not_wanted() {
     second.writer.flush_all();
     pair.end();
 }
+
+/// A computer still applied as the primary answers its own search: it is not offered to itself.
+#[test]
+fn a_search_does_not_find_this_computer() {
+    let found = |machine: &str| Found {
+        address: std::net::Ipv4Addr::LOCALHOST,
+        port: 47_650,
+        machine: machine.into(),
+        name: machine.into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+    };
+    let machines = super::others(vec![found("own"), found("other")], "own");
+    assert_eq!(machines.iter().map(|found| found.machine.as_str()).collect::<Vec<_>>(), ["other"]);
+}

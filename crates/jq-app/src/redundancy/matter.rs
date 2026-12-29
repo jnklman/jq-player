@@ -6,7 +6,7 @@
 //! click. Keys do in it what they do elsewhere.
 //!
 //! On a computer that is in control of the show no question comes up in show mode or while something runs, as a dialog
-//! covers the controls; the bar then has a button for it ([`waiting`]). So it has for a question that was put off. One the
+//! covers the controls; the redundancy popover then has a button for it ([`waiting`]). So it has for a question that was put off. One the
 //! operator has opened by that button stays, whatever runs.
 
 use std::time::{Duration, Instant};
@@ -75,7 +75,7 @@ impl Matter {
         self == Self::Trouble || !covers && !store.asking.put_off.contains(&self)
     }
 
-    /// What the button in the bar says that leads to it.
+    /// What the button in the redundancy popover says that leads to it.
     pub fn short(self) -> String {
         match self {
             Self::Trouble => t!("redundancy.matter.trouble"),

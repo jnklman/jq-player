@@ -180,7 +180,7 @@ fn limits_say_whose_they_are() {
     };
     let text = |reverbs, short| limits_text(&limits(reverbs), "FOH-2", short);
     assert_eq!(text((Some(9), Some(6)), false), ["Reverbs limited to 6 by FOH-2 (9 here)"]);
-    assert_eq!(text((Some(9), Some(6)), true), ["Limits reverbs to 6 (9 here)"]);
+    assert_eq!(text((Some(9), Some(6)), true), ["Reverbs limited to 6 (9 here)"]);
     assert_eq!(text((Some(6), Some(9)), false), ["Reverbs limited to 6 (9 on FOH-2)"]);
     assert_eq!(text((Some(6), Some(9)), true), [""; 0]);
     assert_eq!(text((None, None), false), [""; 0]);

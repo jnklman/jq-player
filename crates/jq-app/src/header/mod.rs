@@ -1,9 +1,9 @@
 //! The header, which doubles as the title bar (the window has no system one). Row 1: the app menu, the show's name (its
 //! menu), undo/redo, save with the unsaved mark; the clock in the middle; the window's buttons. The row is the window's
-//! title bar ([`drag`]), the window buttons being the caption's buttons. Row 2: Edit/Show (or the lock), the
-//! stopwatches, the audio device, keep awake, the layout menu and settings. The app menu, the show menu (a popover),
-//! the audio menu (a popover), the layout menu and the stopwatches' popovers are modules of their own; the settings
-//! button opens the settings dialog.
+//! title bar ([`drag`]), the window buttons being the caption's buttons, keep awake left of them. Row 2: Edit/Show (or
+//! the lock), the stopwatches, the state of the two computers (`redundancy::RedundancyStatus`, with a second one), the
+//! audio device, the layout menu and settings. The app menu, the show menu (a popover), the audio menu (a popover), the
+//! layout menu and the stopwatches' popovers are modules of their own; the settings button opens the settings dialog.
 
 mod app_menu;
 mod audio;
@@ -30,6 +30,7 @@ use crate::i18n::t;
 use crate::layout::Mode;
 use crate::model::{KeepAlive, RunState, ShowModel};
 use crate::panels::cues::entries::ctrl;
+use crate::redundancy::RedundancyStatus;
 use crate::stopwatches::watches;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
@@ -54,6 +55,7 @@ const SAVING_FOR: Duration = Duration::from_secs(1);
 
 pub struct Header {
     store: Entity<Store>,
+    redundancy: Entity<RedundancyStatus>,
     /// Row 1 moves the window.
     moving: Moving,
     /// The last save that worked, for "Saved".
@@ -116,7 +118,8 @@ impl Header {
                 }
             }
         });
-        Self { store, moving: Moving::default(), saved: None, saving: None, _ticker: ticker }
+        let redundancy = cx.new(|cx| RedundancyStatus::new(store.clone(), cx));
+        Self { store, redundancy, moving: Moving::default(), saved: None, saving: None, _ticker: ticker }
     }
 
     fn just_saved(&self) -> bool {
@@ -166,8 +169,14 @@ impl Header {
         self.store.read(cx).send(|reply| Request::Edit(Box::new(op), reply), cx);
     }
 
-    /// Row 1: menus, history and save; the clock in the middle; the window's buttons.
-    fn title_row(&self, show: Option<&ShowModel>, window_controls: Div, cx: &Context<Self>) -> Stateful<Div> {
+    /// Row 1: menus, history and save; the clock in the middle; keep awake and the window's buttons.
+    fn title_row(
+        &self,
+        show: Option<&ShowModel>,
+        keep_awake: AnyElement,
+        window_controls: Div,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let controls = show.map(|show| Controls::of(show, self.just_saved(), self.just_saving()));
         let view = show.map(|show| &show.view);
         let ctrl = t!("key.ctrl");
@@ -264,7 +273,16 @@ impl Header {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(clock),
             )
-            .child(div().flex().flex_1().min_w_0().items_center().justify_end().child(window_controls))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_end()
+                    .child(div().flex().flex_none().occlude().child(keep_awake))
+                    .child(window_controls),
+            )
     }
 
     /// The web remote's devices, shown while one is connected or asks to join (`text::XS`, on `hover` while hovered),
@@ -303,7 +321,13 @@ impl Header {
     }
 
     /// Row 2: the tools, at least 50 px high, wrapping.
-    fn tool_row(&self, show: Option<&ShowModel>, state: &RunState, parts: Parts, cx: &Context<Self>) -> Div {
+    fn tool_row(
+        &self,
+        show: Option<&ShowModel>,
+        state: &RunState,
+        mode: Option<AnyElement>,
+        cx: &Context<Self>,
+    ) -> Div {
         let row = div().flex().flex_wrap().items_center().gap(space(4.0)).min_h(px(50.0)).px(space(5.0));
         let row = row.pt(space(1.5)).pb(space(2.5));
         let Some(show) = show else {
@@ -327,7 +351,7 @@ impl Header {
                     .test_support(),
             )
         } else {
-            row.children(parts.mode)
+            row.children(mode)
         };
         let row = row.children(
             watches(view, state)
@@ -336,14 +360,6 @@ impl Header {
                 .map(|(i, watch)| watch_button(i, watch, &self.store)),
         );
         let row = row.children(self.remote_badge(cx));
-        let keep_alive = &view.keep_alive;
-        let (keep_label, keep_tip) = match keep_alive {
-            KeepAlive::Failed(error) => {
-                (t!("header.keep_awake_failed"), t!("header.keep_awake_error", error = error))
-            }
-            _ => (t!("header.keep_awake"), t!("header.keep_awake_tip")),
-        };
-        let enable = *keep_alive == KeepAlive::Off;
         row.child(div().flex_1()).child(
             div()
                 .flex()
@@ -352,6 +368,9 @@ impl Header {
                 .gap(space(3.5))
                 .text(text::XS)
                 .text_color(rgb(color::MUTED_FOREGROUND))
+                .when(RedundancyStatus::shown(self.store.read(cx)), |this| {
+                    this.child(self.redundancy.clone())
+                })
                 .child({
                     let store = self.store.clone();
                     audio_status(AudioStatus::of(view)).popover(Anchor::TopRight, move |window, cx| {
@@ -359,31 +378,6 @@ impl Header {
                         cx.new(|cx| AudioMenu::new(store, window, cx))
                     })
                 })
-                .child(
-                    // A pill bordered in `input` on `secondary`.
-                    div()
-                        .id("keep-awake")
-                        .flex()
-                        .flex_none()
-                        .min_h(space(7.0))
-                        .items_center()
-                        .gap(space(2.0))
-                        .pl(space(1.5))
-                        .pr(space(2.5))
-                        .rounded(radius::FULL)
-                        .border_1()
-                        .border_color(rgb(color::INPUT))
-                        .bg(rgb(color::SECONDARY))
-                        .text_color(rgb(color::FG))
-                        .cursor_pointer()
-                        .with_tip(Tip::new(keep_tip).side(Side::Bottom))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.store.read(cx).send(|reply| Request::SetKeepAwake(enable, reply), cx);
-                        }))
-                        .child(parts.switch)
-                        .child(keep_label)
-                        .test_support(),
-                )
                 .child(layout_menu(self.store.clone()))
                 .child(
                     pill_button("settings", Icon::GearSix)
@@ -425,6 +419,45 @@ fn show_menu(name: String, store: Entity<Store>) -> impl IntoElement {
         })
 }
 
+impl Header {
+    /// Keep awake: a pill bordered in `input` on `secondary`, with the switch; the tip says what it does or why it failed.
+    fn keep_awake(&self, show: Option<&ShowModel>, switch: AnyElement, cx: &Context<Self>) -> AnyElement {
+        let Some(show) = show else { return div().into_any_element() };
+        let keep_alive = &show.view.keep_alive;
+        let (keep_label, keep_tip) = match keep_alive {
+            KeepAlive::Failed(error) => {
+                (t!("header.keep_awake_failed"), t!("header.keep_awake_error", error = error))
+            }
+            _ => (t!("header.keep_awake"), t!("header.keep_awake_tip")),
+        };
+        let enable = *keep_alive == KeepAlive::Off;
+        div()
+            .id("keep-awake")
+            .flex()
+            .flex_none()
+            .min_h(space(7.0))
+            .items_center()
+            .gap(space(2.0))
+            .pl(space(1.5))
+            .pr(space(2.5))
+            .rounded(radius::FULL)
+            .border_1()
+            .border_color(rgb(color::INPUT))
+            .bg(rgb(color::SECONDARY))
+            .text(text::XS)
+            .text_color(rgb(color::FG))
+            .cursor_pointer()
+            .with_tip(Tip::new(keep_tip).side(Side::Bottom))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.store.read(cx).send(|reply| Request::SetKeepAwake(enable, reply), cx);
+            }))
+            .child(switch)
+            .child(keep_label)
+            .test_support()
+            .into_any_element()
+    }
+}
+
 /// Switches to `mode`.
 fn set_mode(store: &Entity<Store>, mode: Mode, window: &mut Window, cx: &mut App) {
     // What a field holds goes first: in show mode the backend would refuse it.
@@ -445,7 +478,7 @@ pub fn toggle_mode(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     set_mode(store, mode, window, cx);
 }
 
-/// The parts of row 2 that keep state between frames (their transitions), built before the store is read.
+/// The parts of the header that keep state between frames (their transitions), built before the store is read.
 struct Parts {
     mode: Option<AnyElement>,
     switch: AnyElement,
@@ -506,8 +539,9 @@ impl Render for Header {
         let store = self.store.clone();
         let store = store.read(cx);
         let show = store.show.as_ref();
-        let title = self.title_row(show, controls, cx);
-        let tools = self.tool_row(show, &store.state, parts, cx);
+        let keep_awake = self.keep_awake(show, parts.switch, cx);
+        let title = self.title_row(show, keep_awake, controls, cx);
+        let tools = self.tool_row(show, &store.state, parts.mode, cx);
         div()
             .id("header")
             .flex()

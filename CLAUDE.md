@@ -165,7 +165,8 @@
   the rest by style overrides); where its look or behaviour can't be matched, take gpui-base's unstyled primitive
   (`gpui_kit::base`: role, focus, keyboard) and draw it ourselves. Build one from scratch only where neither works,
   and say why in its doc comment. Shared widgets live in `src/widgets/`, so later regions reuse them. Every
-  control has an accessible name (`accessibility_label`; a tooltip is not one). The skill `.claude/skills/gpui-kit`
+  control has an accessible name (`accessibility_label`; a tooltip is not one). A field's placeholder says what it
+  means empty ("Off", "Default", what it searches), never an example value to be mistaken for one set. The skill `.claude/skills/gpui-kit`
   has the details.
 
 - **Soundboard** (`Show::soundboard`, `crates/jq-show/src/board.rs`): pages of buttons, each with a cue of its own, a
@@ -531,16 +532,16 @@
   silences it on purpose is a `Silence`. Only the computer in control sends one, only the backup
   listens; how the backup does the primary knows from the network alone. In tests `sinks::plug_in` makes an output whose callback plays into the test, and
   `FakeInputs::feed` is what comes in.
-  In the program it is `crates/jq-app/src/redundancy/`: the bar (`bar.rs`, `Bar::of` is what it says and offers), the questions
-  (`matter.rs`), the unsent messages (`unsent.rs`) and all words for the typed kinds (`texts.rs`, matches without a catch-all). The bar
-  is in every window that can be operated, and dialogs leave its strip free (`DialogHost::spare`), so "Take over" is always one
-  click; no key presses it. A question is a `Matter`, the most urgent first, one at a time; it comes and goes with the backend's state,
+  In the program it is `crates/jq-app/src/redundancy/`: the indicator in the header, left of the audio device, and on the start
+  screen, with its popover (`status.rs`, `Overview::of` is what it says and offers; "Take over", the question that waits, the unsent
+  messages and the settings are in the popover), the questions (`matter.rs`), the unsent messages (`unsent.rs`) and all words for
+  the typed kinds (`texts.rs`, matches without a catch-all). Panel windows show none. No key presses "Take over". A question is a `Matter`, the most urgent first, one at a time; it comes and goes with the backend's state,
   takes no click for the first `GUARD` and no key of the show, and on a computer in control it never comes up by itself in show mode or
-  while something runs (the bar has a button then). `Store::operated` says whether this computer is in control: without it the show is
+  while something runs (the popover has a button then). `Store::operated` says whether this computer is in control: without it the show is
   in show mode (`ShowModel::guided`), so all that is edited is locked by `Store::locked`; a new live control asks `operated` itself.
-  GO, the ALL buttons and the soundboard only look disabled: the press is sent and refused, which lights up the bar. The settings
-  (`dialogs/settings/redundancy_tab.rs`) are part of the dialog's draft but go by `Call::Set`; pairing, search and the computer's name
-  act at once. The states for tests are in `redundancy/fixtures.rs`.
+  GO, the ALL buttons and the soundboard only look disabled: the press is sent and refused, which lights up the indicator. The settings
+  (`dialogs/settings/redundancy_tab.rs`) are part of the dialog's draft but go by `Call::Set`, and the computer's name by `Call::Rename`, both on
+  "Apply"; pairing and search act at once. The states for tests are in `redundancy/fixtures.rs`.
 
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`). What the program has sent itself is not

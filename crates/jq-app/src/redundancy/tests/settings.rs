@@ -1,5 +1,6 @@
 //! Settings › Redundancy: what acts at once, what is applied, and what asks first.
 
+use gpui_kit::Role;
 use gpui_kit::test::TestQueryExt;
 use jq_backend::redundancy::{Found, LinkState, PairingError};
 use jq_core::{PilotTone, RedundancyRole, RedundancySettings, TakeoverMode};
@@ -38,20 +39,75 @@ fn choose(window: &Window, name: &str, cx: &mut TestAppContext) {
     window.settle(cx);
 }
 
+/// The field or button named `name`.
+fn named(
+    window: &Window,
+    name: &str,
+    cx: &mut TestAppContext,
+) -> gpui_kit::base::test_support::ElementSnapshot {
+    cx.update_window(window.handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // Not the row, which has the setting's name as well.
+        let named = window.find_all_by_label(name);
+        named
+            .into_iter()
+            .find(|element| element.role() != Some(Role::Group))
+            .unwrap_or_else(|| panic!("no {name}"))
+    })
+    .unwrap()
+}
+
 fn set(calls: &[Call]) -> &RedundancySettings {
     let [Call::Set(settings)] = calls else { panic!("{calls:?}") };
     settings
 }
 
-/// A role is chosen in the draft: nothing happens before "Apply", which works without a show too.
+/// Redundancy is turned on and a role chosen in the draft: nothing happens before "Apply", which works without a
+/// show too.
 #[gpui_kit::test]
 fn a_role_is_applied_with_the_dialog(cx: &mut TestAppContext) {
     let window = open(None, alone(), false, cx);
-    choose(&window, "Primary", cx);
+    window.click("redundancy-enabled-row", cx);
+    window.settle(cx);
+    choose(&window, "Backup", cx);
     assert_eq!(window.calls(cx), []);
     window.click("dialog-apply", cx);
     let calls = window.calls(cx);
-    assert_eq!(set(&calls).role, RedundancyRole::Primary);
+    assert_eq!(set(&calls).role, RedundancyRole::Backup);
+}
+
+/// While redundancy is off the rest is there, disabled, with the role it had last, which turning it on takes again.
+#[gpui_kit::test]
+fn the_settings_stay_in_view_while_redundancy_is_off(cx: &mut TestAppContext) {
+    let window = open(None, alone(), false, cx);
+    assert_eq!(named(&window, "Backup", cx).disabled(), Some(true));
+    assert_eq!(named(&window, &t!("midi_tab.port"), cx).disabled(), Some(true));
+    window.click("redundancy-enabled-row", cx);
+    window.settle(cx);
+    choose(&window, "Backup", cx);
+    window.click("redundancy-enabled-row", cx);
+    window.settle(cx);
+    assert_eq!(named(&window, &t!("redundancy.tab.primary_address"), cx).disabled(), Some(true));
+    window.click("redundancy-search", cx);
+    assert_eq!(window.calls(cx), [], "no search while off");
+    window.click("redundancy-enabled-row", cx);
+    window.settle(cx);
+    window.click("dialog-apply", cx);
+    let calls = window.calls(cx);
+    assert_eq!(set(&calls).role, RedundancyRole::Backup, "the role chosen last");
+}
+
+/// This computer's name is applied with the dialog, as the rest is.
+#[gpui_kit::test]
+fn the_name_is_applied_with_the_dialog(cx: &mut TestAppContext) {
+    let window = open(Some(show()), primary(), false, cx);
+    crate::testing::type_into_field(window.handle, &t!("redundancy.tab.name"), " Stage left ", cx);
+    window.press("enter", cx);
+    window.settle(cx);
+    assert_eq!(window.calls(cx), [], "not before Apply");
+    window.click("dialog-apply", cx);
+    window.settle(cx);
+    assert_eq!(window.calls(cx), [Call::Rename(Some("Stage left".into()))]);
 }
 
 /// While cues run or the other computer is connected another role asks first, and Cancel has the focus.
@@ -59,7 +115,12 @@ fn a_role_is_applied_with_the_dialog(cx: &mut TestAppContext) {
 fn another_role_asks_while_something_depends_on_it(cx: &mut TestAppContext) {
     for (state, runs) in [(alone(), true), (primary(), false)] {
         let mut app = cx.new_app();
+        let is_off = state.role == RedundancyRole::Standalone;
         let window = open(Some(show()), state, runs, &mut app);
+        if is_off {
+            window.click("redundancy-enabled-row", &mut app);
+            window.settle(&mut app);
+        }
         choose(&window, "Backup", &mut app);
         window.click("dialog-apply", &mut app);
         window.settle(&mut app);
@@ -131,6 +192,8 @@ fn the_backup_finds_the_primary_and_pairs(cx: &mut TestAppContext) {
     (state.paired, state.peer, state.link) = (false, None, LinkState::Off);
     state.settings.address = None;
     let window = open(None, state, false, cx);
+    let address = t!("redundancy.tab.primary_address");
+    assert_eq!(named(&window, &address, cx).placeholder().unwrap_or_default(), "", "no address made up");
     window.click("redundancy-search", cx);
     assert_eq!(window.calls(cx), [Call::Search(true)]);
     let found = Found {

@@ -50,9 +50,8 @@ fn a_lost_primary_is_asked_about(cx: &mut TestAppContext) {
     assert!(window.found(DIALOG, cx));
     window.click("matter-wait", cx);
     window.click("matter-take-over", cx);
-    window.click("take-over", cx);
     let take = Call::TakeOver { by_control: false };
-    assert_eq!(window.calls(cx), [Call::KeepWaiting, take.clone(), take], "the bar's is in reach, too");
+    assert_eq!(window.calls(cx), [Call::KeepWaiting, take]);
 }
 
 #[gpui_kit::test]
@@ -149,12 +148,13 @@ fn a_restarted_primary_leaves_three_ways(cx: &mut TestAppContext) {
     assert_eq!(window.calls(cx), [], "waiting is what happens anyway");
     assert!(!window.found(DIALOG, cx));
     assert_eq!(waits(&window, cx), Some(Matter::Restarted));
+    window.open_popover(cx);
     window.click("redundancy-question", cx);
     window.settle(cx);
     assert!(window.found(DIALOG, cx));
 }
 
-/// Where the show is run no question covers the controls: the bar has a button for it.
+/// Where the show is run no question covers the controls: the popover has a button for it.
 #[gpui_kit::test]
 fn a_computer_in_control_is_only_asked_when_nothing_runs(cx: &mut TestAppContext) {
     let mut state = primary();
@@ -162,6 +162,7 @@ fn a_computer_in_control_is_only_asked_when_nothing_runs(cx: &mut TestAppContext
     let window = Window::new(Some(show()), state.clone(), false, cx);
     assert!(!window.found(DIALOG, cx), "in show mode");
     assert_eq!(waits(&window, cx), Some(Matter::Version));
+    window.open_popover(cx);
     window.click("redundancy-question", cx);
     window.settle(cx);
     assert!(window.found(DIALOG, cx), "asked for");
@@ -185,6 +186,7 @@ fn a_question_that_was_opened_stays_while_cues_run(cx: &mut TestAppContext) {
         state.question = versions();
         let window = Window::new(Some(view), state, true, cx);
         assert!(!window.found(DIALOG, cx));
+        window.open_popover(cx);
         window.click("redundancy-question", cx);
         window.settle(cx);
         window.changed(|state| state.refused += 1, cx);
@@ -223,6 +225,7 @@ fn the_folder_is_asked_for_and_can_be_put_off(cx: &mut TestAppContext) {
     // The same question, further compared, does not come up again.
     window.changed(|state| state.refused += 1, cx);
     assert!(!window.found(DIALOG, cx));
+    window.open_popover(cx);
     window.click("redundancy-question", cx);
     window.settle(cx);
     assert!(window.found(DIALOG, cx));
@@ -247,24 +250,6 @@ fn a_folder_without_room_cannot_be_used(cx: &mut TestAppContext) {
     assert_eq!(window.calls(cx), [Call::TryFolder(PathBuf::from("/media/shows/winters-tale"))]);
 }
 
-/// The bar stays in reach: no dialog lies over it, whatever is open.
-#[gpui_kit::test]
-fn dialogs_leave_the_bar_free(cx: &mut TestAppContext) {
-    let view = show();
-    let state = on_its_own(&view);
-    let window = Window::new(Some(view), state, true, cx);
-    for (width, height) in [(1280.0, 800.0), (640.0, 520.0), (480.0, 420.0)] {
-        let size = gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height));
-        cx.simulate_window_resize(window.handle.into(), size);
-        window.settle(cx);
-        cx.update_window(window.handle.into(), |_, window, _| {
-            let (bar, dialog) = (window.find("redundancy-bar").bounds(), window.find(DIALOG).bounds());
-            assert!(!bar.intersects(&dialog), "{width}: {bar:?} {dialog:?}");
-        })
-        .unwrap();
-    }
-}
-
 /// A backup that has taken over is asked nothing while it runs the show.
 #[gpui_kit::test]
 fn a_takeover_ends_the_question(cx: &mut TestAppContext) {
@@ -280,5 +265,6 @@ fn a_takeover_ends_the_question(cx: &mut TestAppContext) {
         cx,
     );
     assert!(!window.found(DIALOG, cx));
-    assert!(window.found("redundancy-unsent", cx) && !window.found("unsent-send-all", cx));
+    window.open_popover(cx);
+    assert!(window.found("unsent-send-all", cx));
 }

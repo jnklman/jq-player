@@ -1,9 +1,11 @@
 //! The redundancy tab: what this computer is beside another one with the same show, how the two are connected, when the
 //! backup takes over, the pilot tones, and whether all is as it should be. The one tab that is there without a show too.
+//! Its status says how the two stand; a switch turns redundancy on, and while it is off the rest stays in view, disabled,
+//! with the role it would have.
 //!
 //! What is set is part of the draft and applied with the dialog, but not among the other settings
-//! ([`Call::Set`]): the two computers are apart from the show. Pairing, removing the other computer, searching for primaries
-//! and this computer's name act at once.
+//! ([`Call::Set`], and [`Call::Rename`] for this computer's name, which the dialog keeps apart: [`renamed`]): the two
+//! computers are apart from the show. Pairing, removing the other computer and searching for primaries act at once.
 //!
 //! Applying another role while something runs or the other computer is connected asks first, and so does another port or
 //! address while it is connected ([`asks_first`]).
@@ -12,14 +14,15 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription, Window, div, rgb};
 use jq_backend::backend::Request;
-use jq_backend::redundancy::{Call, Found, LinkState, RedundancyState, Sends};
+use jq_backend::redundancy::{Call, Found, LinkState, NotReady, RedundancyState, Sends};
 use jq_core::{LocalSettings, PilotTone, RedundancyRole, RedundancySettings, TakeoverMode, ToneInput};
 
 use super::SettingsDialog;
 use super::inputs::{InputLists, asio_output, channel_choices, usable};
 use super::search::{Badge, Panel};
 use super::tabs::{
-    SELECT_WIDTH, draft_select, draft_switch, live_input, short_field, show_live, status_bar, with_hints,
+    SELECT_WIDTH, draft_select, draft_switch_with, live_input, short_field_with, show_live, status_bar,
+    with_hints,
 };
 use crate::audio_setup::{bus_channels, known_name, positive_or_none};
 use crate::format::{db, device_name};
@@ -29,8 +32,8 @@ use crate::redundancy::texts::{self, Said, Tone, other};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, space, text};
 use crate::widgets::{
-    Choice, NumberSpec, SliderField, SliderSpec, Status, Toggle, destructive, hint, outline, primary, select,
-    show_placeholder, status_line, text_input, toggle_group, with_missing,
+    Choice, NumberSpec, SliderField, SliderSpec, Status, Toggle, ToggleLook, destructive, hint, outline,
+    primary, select, status_line, text_input, toggle_group_with, with_missing,
 };
 
 /// Channels offered of an output that does not tell how many it has.
@@ -42,12 +45,16 @@ pub struct RedundancyFields {
     pub(super) address: Entity<InputState>,
     address_port: Entity<InputState>,
     name: Entity<InputState>,
+    /// The name typed, where it is not the one the computer has: applied with the rest.
+    pub(super) typed_name: Option<String>,
     pub(super) code: Entity<InputState>,
     level: Entity<SliderField>,
     /// The audio host to choose the tone's input from while none is set; `None`: the default one.
     host: Option<String>,
     /// Primaries are being looked for.
     searching: bool,
+    /// The role shown while redundancy is off, and taken when it is turned on: the one it had last.
+    role: RedundancyRole,
 }
 
 /// `state` as a port typed; an entry that is none keeps the one before.
@@ -88,11 +95,11 @@ impl RedundancyFields {
         }));
         let name = cx.new(|cx| InputState::new(window, cx));
         subscriptions.push(cx.subscribe(&name, |this, name, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+            if matches!(event, InputEvent::Change) {
                 let typed = name.read(cx).value().trim().to_owned();
-                if typed != this.store.read(cx).state.redundancy.name {
-                    call(this, Call::Rename(Some(typed).filter(|typed| !typed.is_empty())), cx);
-                }
+                let differs = typed != this.store.read(cx).state.redundancy.name;
+                this.fields.redundancy.typed_name = differs.then_some(typed);
+                cx.notify();
             }
         }));
         let code = cx.new(|cx| InputState::new(window, cx));
@@ -102,7 +109,18 @@ impl RedundancyFields {
             _ => {}
         }));
         let level = level_slider(window, cx);
-        Self { port, address, address_port, name, code, level, host: None, searching: false }
+        Self {
+            port,
+            address,
+            address_port,
+            name,
+            typed_name: None,
+            code,
+            level,
+            host: None,
+            searching: false,
+            role: RedundancyRole::Primary,
+        }
     }
 
     /// The audio host whose inputs are offered for the other computer's tone.
@@ -152,6 +170,12 @@ fn search(this: &mut SettingsDialog, on: bool, cx: &mut Context<SettingsDialog>)
     this.fields.redundancy.searching = on;
     call(this, Call::Search(on), cx);
     cx.notify();
+}
+
+/// The name to apply, if one was typed: `None` in it is the computer's own name.
+pub fn renamed(this: &SettingsDialog) -> Option<Call> {
+    let typed = this.fields.redundancy.typed_name.clone()?;
+    Some(Call::Rename(Some(typed).filter(|typed| !typed.is_empty())))
 }
 
 /// Ends what is only there while the tab is looked at: the search, and the code.
@@ -221,8 +245,115 @@ pub fn follow(this: &mut SettingsDialog, cx: &App) {
 /// Looks for the audio inputs once one is to be chosen.
 pub(super) fn wanted_host(this: &SettingsDialog) -> Option<Option<&str>> {
     let settings = &this.draft.redundancy;
-    let shown = settings.role != RedundancyRole::Standalone && settings.tone.on;
-    shown.then(|| this.fields.redundancy.host(&settings.tone))
+    settings.tone.on.then(|| this.fields.redundancy.host(&settings.tone))
+}
+
+pub fn redundancy_tab(
+    this: &mut SettingsDialog,
+    panel: &mut Panel,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) {
+    let state = this.store.read(cx).state.redundancy.clone();
+    let draft = this.draft.redundancy.clone();
+    let off = draft.role == RedundancyRole::Standalone;
+    if !off {
+        this.fields.redundancy.role = draft.role;
+    }
+    let role = this.fields.redundancy.role;
+    panel.status(|| status(this, &state, cx));
+    panel.group(None);
+    panel.row(t!("redundancy.tab.enabled"), t!("redundancy.tab.role_keywords"), || {
+        let label = t!("redundancy.tab.enable");
+        let write = move |draft: &mut LocalSettings, on| {
+            draft.redundancy.role = if on { role } else { RedundancyRole::Standalone };
+        };
+        draft_switch_with("redundancy-enabled", !off, false, label, write, window, cx)
+    });
+    panel.row(t!("redundancy.tab.role"), t!("redundancy.tab.role_keywords"), || {
+        let weak = cx.weak_entity();
+        let roles = [RedundancyRole::Primary, RedundancyRole::Backup];
+        let items = roles.map(|role| Toggle { value: role, label: texts::role_name(role).into() }).into();
+        let set = move |role, _: &mut Window, cx: &mut App| {
+            let _ = weak.update(cx, |this, cx| {
+                this.draft.redundancy.role = role;
+                cx.notify();
+            });
+        };
+        let look = ToggleLook { disabled: off, ..ToggleLook::default() };
+        let toggle = toggle_group_with("redundancy-role", items, Some(role), look, set, window, cx)
+            .aria_label(SharedString::from(t!("redundancy.tab.role")));
+        div().flex().child(toggle).into_any_element()
+    });
+    panel.row(t!("redundancy.tab.name"), String::new(), || {
+        let input = this.fields.redundancy.name.clone();
+        if this.fields.redundancy.typed_name.is_none() {
+            show_live(&input, state.name.clone(), window, cx);
+        }
+        let label = SharedString::from(t!("redundancy.tab.name"));
+        div().w_full().max_w(space(60.0)).child(text_input(&input, off).aria_label(label)).into_any_element()
+    });
+    panel.group(Some(t!("redundancy.tab.connection")));
+    match role {
+        RedundancyRole::Backup => backup_rows(this, panel, &state, off, window, cx),
+        RedundancyRole::Primary | RedundancyRole::Standalone => {
+            primary_rows(this, panel, &state, off, window, cx);
+        }
+    }
+    tone_rows(this, panel, &state, off, window, cx);
+}
+
+/// The status above the tab: off, or the connection and what else is to be known of the two.
+fn status(this: &SettingsDialog, state: &RedundancyState, cx: &App) -> AnyElement {
+    if state.role == RedundancyRole::Standalone {
+        return status_bar(Status::Off, t!("redundancy.tab.off"));
+    }
+    let (tone, link) = texts::link_text(state);
+    let connected = state.link == LinkState::Connected;
+    let is_backup = state.role == RedundancyRole::Backup;
+    // What the link says already, and the rows under it, is not said again.
+    let said_elsewhere =
+        |lack: &NotReady| matches!(lack, NotReady::NoAddress | NotReady::NotPaired | NotReady::NotConnected);
+    let mut said: Vec<Said> = match (is_backup, &state.peer) {
+        (true, _) if state.phase.leads() => vec![(Tone::Good, t!("redundancy.status.in_control"))],
+        (true, _) if state.lacks.iter().all(said_elsewhere) => {
+            connected.then(|| (Tone::Good, t!("redundancy.status.ready"))).into_iter().collect()
+        }
+        (true, _) => {
+            let lacks = state.lacks.iter().filter(|lack| !said_elsewhere(lack));
+            lacks.map(|lack| (Tone::Warning, texts::not_ready(*lack))).collect()
+        }
+        (false, Some(peer)) if connected => texts::backup_text(state, peer),
+        (false, _) => Vec::new(),
+    };
+    // The primary's "Connected to …" is the link's own line.
+    said.retain(|(_, text_)| *text_ != link);
+    let show = this.store.read(cx).show.as_ref().filter(|_| is_backup);
+    let unheard =
+        show.map(|show| unheard(&this.draft, &show.view, this.setup.main_limit(&this.draft, &show.view)));
+    let line = |bus: String| (Tone::Warning, t!("redundancy.tab.no_output", name = bus));
+    said.extend(unheard.into_iter().flatten().map(line));
+    let limits = state.limits.as_ref().map(|limits| texts::limits_text(limits, &other(state), false));
+    said.extend(limits.into_iter().flatten().map(|limit| (Tone::Plain, limit)));
+    let worst = said.iter().map(|(tone, _)| *tone).fold(tone, |worst, tone| match (worst, tone) {
+        (Tone::Warning, _) | (_, Tone::Warning) => Tone::Warning,
+        (Tone::Good, _) | (_, Tone::Good) => Tone::Good,
+        _ => Tone::Plain,
+    });
+    // A good word joins the link's line; the rest stand under it, warnings in their colour.
+    let (good, rest): (Vec<Said>, Vec<Said>) = said.into_iter().partition(|(tone, _)| *tone == Tone::Good);
+    let first = std::iter::once(link).chain(good.into_iter().map(|(_, text_)| text_)).collect::<Vec<_>>();
+    let line = |(at, (tone, text_)): (usize, Said)| {
+        let colour = if tone == Tone::Warning { color::FADE_SOFT } else { color::FG_2 };
+        div().id(("redundancy-status", at)).text_color(rgb(colour)).child(text_)
+    };
+    let content = div()
+        .flex()
+        .flex_col()
+        .gap(space(1.0))
+        .child(div().child(first.join(" · ")))
+        .children(rest.into_iter().enumerate().map(line));
+    status_bar(status_of(worst), content)
 }
 
 /// The busses that are not heard on this computer: without a channel that the output has.
@@ -252,66 +383,6 @@ fn lines(id: &'static str, said: impl IntoIterator<Item = Said>) -> AnyElement {
         .into_any_element()
 }
 
-pub fn redundancy_tab(
-    this: &mut SettingsDialog,
-    panel: &mut Panel,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) {
-    let state = this.store.read(cx).state.redundancy.clone();
-    let draft = this.draft.redundancy.clone();
-    if state.role != RedundancyRole::Standalone {
-        panel.status(|| {
-            let (tone, text_) = texts::link_text(&state);
-            status_bar(status_of(tone), text_)
-        });
-    }
-    panel.group(None);
-    panel.row(t!("redundancy.tab.role"), t!("redundancy.tab.role_keywords"), || {
-        let weak = cx.weak_entity();
-        let roles = [RedundancyRole::Standalone, RedundancyRole::Primary, RedundancyRole::Backup];
-        let items = roles.map(|role| Toggle { value: role, label: texts::role_name(role).into() }).into();
-        let set = move |role, _: &mut Window, cx: &mut App| {
-            let _ = weak.update(cx, |this, cx| {
-                this.draft.redundancy.role = role;
-                cx.notify();
-            });
-        };
-        let toggle = toggle_group("redundancy-role", items, draft.role, set, window, cx)
-            .aria_label(SharedString::from(t!("redundancy.tab.role")));
-        with_hints(
-            div().flex().child(toggle).into_any_element(),
-            [hint(match draft.role {
-                RedundancyRole::Standalone => t!("redundancy.tab.standalone_hint"),
-                RedundancyRole::Primary => t!("redundancy.tab.primary_hint"),
-                RedundancyRole::Backup => t!("redundancy.tab.backup_hint"),
-            })
-            .into_any_element()],
-        )
-    });
-    if draft.role == RedundancyRole::Standalone {
-        return;
-    }
-    panel.row_with(t!("redundancy.tab.name"), String::new(), Some(Badge::Now), || {
-        let input = this.fields.redundancy.name.clone();
-        show_live(&input, state.name.clone(), window, cx);
-        let label = SharedString::from(t!("redundancy.tab.name"));
-        div()
-            .w_full()
-            .max_w(space(60.0))
-            .child(text_input(&input, false).aria_label(label))
-            .into_any_element()
-    });
-    panel.group(Some(t!("redundancy.tab.connection")));
-    match draft.role {
-        RedundancyRole::Standalone => {}
-        RedundancyRole::Primary => primary_rows(this, panel, &state, window, cx),
-        RedundancyRole::Backup => backup_rows(this, panel, &state, window, cx),
-    }
-    tone_rows(this, panel, &state, window, cx);
-    checks(this, panel, &state, cx);
-}
-
 fn mono(text_: impl Into<SharedString>) -> gpui_kit::Div {
     div().font_family(font::MONO).text_color(rgb(color::FG)).child(text_.into())
 }
@@ -321,10 +392,11 @@ fn primary_rows(
     this: &mut SettingsDialog,
     panel: &mut Panel,
     state: &RedundancyState,
+    off: bool,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
-    let applied = is_applied(this, state);
+    let applied = is_applied(this, state) && !off;
     if applied && !state.addresses.is_empty() {
         panel.row(t!("redundancy.tab.address"), t!("redundancy.tab.address_keywords"), || {
             div()
@@ -341,10 +413,10 @@ fn primary_rows(
         let port = this.draft.redundancy.port;
         let input = &this.fields.redundancy.port;
         show_live(input, port.to_string(), window, cx);
-        short_field(input, t!("midi_tab.port"), 1, Some(65535)).into_any_element()
+        short_field_with(input, off, t!("midi_tab.port"), 1, Some(65535)).into_any_element()
     });
     if state.paired {
-        paired_row(panel, state, cx);
+        paired_row(panel, state, RedundancyRole::Primary, off, cx);
         return;
     }
     panel.row_with(t!("redundancy.tab.code"), t!("redundancy.tab.code_keywords"), Some(Badge::Now), || {
@@ -356,12 +428,15 @@ fn primary_rows(
             .on_click(cx.listener(move |this, _, _, cx| call(this, Call::ShowCode(!is_shown), cx)));
         let code = shown.map(|code| mono(code).text(text::XL).font_weight(FontWeight::SEMIBOLD));
         let line = div().flex().flex_wrap().items_center().gap(space(4.0)).children(code).child(button);
-        with_hints(line.into_any_element(), pairing_note(state, applied))
+        with_hints(line.into_any_element(), pairing_note(state, applied, off))
     });
 }
 
-/// Why pairing failed, or cannot begin.
-fn pairing_note(state: &RedundancyState, applied: bool) -> Option<AnyElement> {
+/// Why pairing failed, or cannot begin (nothing while redundancy is off).
+fn pairing_note(state: &RedundancyState, applied: bool, off: bool) -> Option<AnyElement> {
+    if off {
+        return None;
+    }
     if !applied {
         return Some(hint(t!("redundancy.tab.apply_first")).into_any_element());
     }
@@ -370,8 +445,14 @@ fn pairing_note(state: &RedundancyState, applied: bool) -> Option<AnyElement> {
 }
 
 /// The other computer, once the two are paired.
-fn paired_row(panel: &mut Panel, state: &RedundancyState, cx: &mut Context<SettingsDialog>) {
-    let label = match state.role {
+fn paired_row(
+    panel: &mut Panel,
+    state: &RedundancyState,
+    role: RedundancyRole,
+    off: bool,
+    cx: &mut Context<SettingsDialog>,
+) {
+    let label = match role {
         RedundancyRole::Backup => t!("redundancy.role.primary"),
         RedundancyRole::Primary | RedundancyRole::Standalone => t!("redundancy.role.backup"),
     };
@@ -379,7 +460,7 @@ fn paired_row(panel: &mut Panel, state: &RedundancyState, cx: &mut Context<Setti
         let peer = state.peer.as_ref();
         let name = div().text(text::arbitrary(13.0)).font_weight(FontWeight::MEDIUM).child(other(state));
         let address = peer.and_then(|peer| peer.address.clone()).map(hint);
-        let remove = destructive("redundancy-unpair", true)
+        let remove = destructive("redundancy-unpair", !off)
             .small(t!("remote_tab.remove"))
             .on_click(cx.listener(|this, _, window, cx| ask_unpair(this, window, cx)));
         div()
@@ -419,22 +500,22 @@ fn backup_rows(
     this: &mut SettingsDialog,
     panel: &mut Panel,
     state: &RedundancyState,
+    off: bool,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
-    let applied = is_applied(this, state);
+    let applied = is_applied(this, state) && !off;
     let draft = this.draft.redundancy.clone();
     panel.row(t!("redundancy.tab.primary_address"), t!("redundancy.tab.address_keywords"), || {
         let fields = &this.fields.redundancy;
         show_live(&fields.address, draft.address.clone().unwrap_or_default(), window, cx);
-        show_placeholder(&fields.address, "192.168.10.2", window, cx);
         show_live(&fields.address_port, draft.address_port.to_string(), window, cx);
         let label = SharedString::from(t!("redundancy.tab.primary_address"));
-        let address = div().w(space(44.0)).child(text_input(&fields.address, false).aria_label(label));
-        let port = short_field(&fields.address_port, t!("midi_tab.port"), 1, Some(65535));
+        let address = div().w(space(44.0)).child(text_input(&fields.address, off).aria_label(label));
+        let port = short_field_with(&fields.address_port, off, t!("midi_tab.port"), 1, Some(65535));
         let searching = fields.searching;
         let label = if searching { t!("redundancy.tab.stop_search") } else { t!("redundancy.tab.search") };
-        let button = outline("redundancy-search", true)
+        let button = outline("redundancy-search", !off)
             .labelled(label)
             .on_click(cx.listener(move |this, _, _, cx| search(this, !searching, cx)));
         let line = div()
@@ -446,11 +527,11 @@ fn backup_rows(
             .child(hint(t!("midi_tab.port")))
             .child(port)
             .child(button);
-        let found = searching.then(|| found_list(&state.found, cx));
+        let found = (searching && !off).then(|| found_list(&state.found, cx));
         with_hints(line.into_any_element(), found)
     });
     if state.paired {
-        paired_row(panel, state, cx);
+        paired_row(panel, state, RedundancyRole::Backup, off, cx);
     } else {
         panel.row_with(
             t!("redundancy.tab.code"),
@@ -470,7 +551,7 @@ fn backup_rows(
                     .gap(space(2.0))
                     .child(div().w(space(36.0)).child(text_input(&input, !applied).aria_label(label)))
                     .child(button);
-                with_hints(line.into_any_element(), pairing_note(state, applied))
+                with_hints(line.into_any_element(), pairing_note(state, applied, off))
             },
         );
     }
@@ -497,14 +578,11 @@ fn backup_rows(
                 cx.notify();
             });
         };
-        let toggle = toggle_group("redundancy-takeover", items, draft.takeover, set, window, cx)
-            .aria_label(SharedString::from(t!("redundancy.tab.on_failure")));
-        let note = match draft.takeover {
-            TakeoverMode::Manual => t!("redundancy.tab.manual_hint"),
-            TakeoverMode::Ask => t!("redundancy.tab.ask_hint"),
-            TakeoverMode::Automatic => t!("redundancy.tab.automatic_hint"),
-        };
-        with_hints(div().flex().child(toggle).into_any_element(), [hint(note).into_any_element()])
+        let look = ToggleLook { disabled: off, ..ToggleLook::default() };
+        let toggle =
+            toggle_group_with("redundancy-takeover", items, Some(draft.takeover), look, set, window, cx)
+                .aria_label(SharedString::from(t!("redundancy.tab.on_failure")));
+        div().flex().child(toggle).into_any_element()
     });
 }
 
@@ -519,9 +597,15 @@ fn found_list(found: &[Found], cx: &mut Context<SettingsDialog>) -> AnyElement {
         let choose = outline(("redundancy-found", at), true)
             .small(t!("redundancy.tab.choose"))
             .accessibility_label(format!("{} {address}", found.name))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 let settings = &mut this.draft.redundancy;
                 (settings.address, settings.address_port) = (Some(chosen.clone()), port);
+                // Shown at once, though a field has the focus, which keeps what is typed in it otherwise.
+                let fields = &this.fields.redundancy;
+                let shown = [(&fields.address, chosen.clone()), (&fields.address_port, port.to_string())];
+                for (input, text_) in shown {
+                    input.update(cx, |input, cx| input.set_value(text_, window, cx));
+                }
                 search(this, false, cx);
             }));
         // Only of one that does not fit is the version of interest.
@@ -552,6 +636,7 @@ fn tone_rows(
     this: &mut SettingsDialog,
     panel: &mut Panel,
     state: &RedundancyState,
+    off: bool,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
@@ -561,7 +646,8 @@ fn tone_rows(
     panel.group(Some(t!("redundancy.tab.tone")));
     panel.row(t!("redundancy.tab.tone"), keywords(), || {
         let label = t!("redundancy.tab.tone_on");
-        draft_switch("redundancy-tone", tone.on, label, |draft, on| draft.redundancy.tone.on = on, window, cx)
+        let write = |draft: &mut LocalSettings, on| draft.redundancy.tone.on = on;
+        draft_switch_with("redundancy-tone", tone.on, off, label, write, window, cx)
     });
     if !tone.on {
         return;
@@ -588,7 +674,7 @@ fn tone_rows(
             "redundancy-output",
             choices,
             &tone.channel,
-            false,
+            off,
             name,
             |this, channel, _| this.draft.redundancy.tone.channel = channel,
             cx,
@@ -617,7 +703,7 @@ fn tone_rows(
         let slider = this.fields.redundancy.level.clone();
         slider.update(cx, |slider, cx| {
             slider.set_name(t!("redundancy.tab.level"), cx);
-            slider.show(tone.level_db, tone.level_db, tone.channel.is_none(), window, cx);
+            slider.show(tone.level_db, tone.level_db, off || tone.channel.is_none(), window, cx);
         });
         let shown = mono(format!("{}FS", db(Some(tone.level_db)))).flex_none().text(text::XS);
         div()
@@ -629,7 +715,7 @@ fn tone_rows(
             .into_any_element()
     });
     panel.row(t!("redundancy.tab.input"), keywords(), || {
-        let input = tone_input(this, &tone, cx);
+        let input = tone_input(this, &tone, off, cx);
         let name = other(state);
         let listens = pilot.and_then(|pilot| pilot.listens.as_ref()).filter(|_| tone.input.is_some());
         let said = listens.map(|listens| {
@@ -645,7 +731,12 @@ fn tone_rows(
 }
 
 /// The selects of the input the other computer's tone comes in on: host where there are several, device, channel.
-fn tone_input(this: &SettingsDialog, tone: &PilotTone, cx: &mut Context<SettingsDialog>) -> AnyElement {
+fn tone_input(
+    this: &SettingsDialog,
+    tone: &PilotTone,
+    off: bool,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
     let lists: &InputLists = this.fields.inputs.lists();
     let set = tone.input.as_ref();
     let host = this.fields.redundancy.host(tone);
@@ -678,7 +769,7 @@ fn tone_input(this: &SettingsDialog, tone: &PilotTone, cx: &mut Context<Settings
         "redundancy-input",
         devices,
         &device,
-        loading,
+        off || loading,
         t!("redundancy.tab.input"),
         move |device: Option<String>, _, cx| {
             let host = host_name.clone();
@@ -695,7 +786,7 @@ fn tone_input(this: &SettingsDialog, tone: &PilotTone, cx: &mut Context<Settings
         let hosts = with_missing(hosts, Some(&host), t!("device.not_available", name = host));
         let weak = cx.weak_entity();
         let name = t!("device.host");
-        let select = select("redundancy-host", hosts, &host, loading, name, move |host, _, cx| {
+        let select = select("redundancy-host", hosts, &host, off || loading, name, move |host, _, cx| {
             let _ = weak.update(cx, |this, cx| {
                 this.fields.redundancy.host = Some(host);
                 this.draft.redundancy.tone.input = None;
@@ -709,7 +800,7 @@ fn tone_input(this: &SettingsDialog, tone: &PilotTone, cx: &mut Context<Settings
         let weak = cx.weak_entity();
         let name = t!("redundancy.tab.input_channel");
         let select =
-            select("redundancy-channel", choices, &input.channel, false, name, move |channel, _, cx| {
+            select("redundancy-channel", choices, &input.channel, off, name, move |channel, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if let Some(input) = &mut this.draft.redundancy.tone.input {
                         input.channel = channel;
@@ -727,48 +818,6 @@ fn tone_input(this: &SettingsDialog, tone: &PilotTone, cx: &mut Context<Settings
         .child(div().flex_1().min_w(space(48.0)).child(source))
         .children(channel)
         .into_any_element()
-}
-
-/// Whether the backup is ready or what it lacks, and what sounds otherwise there or here.
-fn checks(this: &SettingsDialog, panel: &mut Panel, state: &RedundancyState, cx: &App) {
-    if !state.paired || state.role != this.draft.redundancy.role {
-        return;
-    }
-    panel.group(Some(t!("redundancy.tab.checks")));
-    let is_backup = state.role == RedundancyRole::Backup;
-    let name = other(state);
-    panel.row(t!("redundancy.role.backup"), t!("redundancy.tab.checks_keywords"), || {
-        let said = match (is_backup, &state.peer) {
-            (true, _) if state.phase.leads() => vec![(Tone::Good, t!("redundancy.bar.in_control"))],
-            (true, _) if state.lacks.is_empty() => vec![(Tone::Good, t!("redundancy.bar.ready"))],
-            (true, _) => {
-                let lacks = state.lacks.iter();
-                lacks.map(|lack| (Tone::Warning, texts::not_ready(*lack))).collect()
-            }
-            (false, Some(peer)) => texts::backup_text(state, peer),
-            (false, None) => Vec::new(),
-        };
-        lines("redundancy-lacks", said)
-    });
-    let unheard = this
-        .store
-        .read(cx)
-        .show
-        .as_ref()
-        .filter(|_| is_backup)
-        .map(|show| unheard(&this.draft, &show.view, this.setup.main_limit(&this.draft, &show.view)));
-    if let Some(busses) = unheard.filter(|busses| !busses.is_empty()) {
-        panel.row(t!("busses.title"), t!("redundancy.tab.checks_keywords"), || {
-            let line = |bus: String| (Tone::Warning, t!("redundancy.tab.no_output", name = bus));
-            lines("redundancy-busses", busses.into_iter().map(line))
-        });
-    }
-    let limits = state.limits.as_ref().map(|limits| texts::limits_text(limits, &name, false));
-    if let Some(limits) = limits.filter(|limits| !limits.is_empty()) {
-        panel.row(t!("redundancy.tab.limits"), t!("redundancy.tab.checks_keywords"), || {
-            lines("redundancy-limits", limits.into_iter().map(|limit| (Tone::Plain, limit)))
-        });
-    }
 }
 
 /// Whether the tab has a problem to show in the tab list.

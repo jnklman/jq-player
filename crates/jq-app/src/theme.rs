@@ -49,9 +49,7 @@ pub mod color {
     pub const ROW_NEXT: u32 = 0x1b2838;
     pub const ROW_RUNNING: u32 = 0x161d1a;
     pub const ROW_VAMP: u32 = 0x1a1726;
-    /// The bar of a backup, on `ROW_VAMP`: its edge, and its fill while it lights up. `BACKUP_FG` is the text on `VAMP`.
-    pub const BACKUP_LINE: u32 = 0x3b3260;
-    pub const BACKUP_LIT: u32 = 0x57469a;
+    /// The text on `VAMP` (the backup's "Take over").
     pub const BACKUP_FG: u32 = 0x120a2b;
     pub const ROW_PAUSED: u32 = 0x13202a;
 

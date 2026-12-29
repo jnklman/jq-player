@@ -1,12 +1,10 @@
-//! The messages of MIDI and OSC cues that the other computer may not have sent before this one took over: a list that unfolds
-//! below the bar by a button in it and pushes the panels down, so that it covers no controls. Each is sent or dismissed by
-//! hand, or all at once. As in the bar, no key presses anything in it.
+//! The messages of MIDI and OSC cues that the other computer may not have sent before this one took over, in the
+//! redundancy popover. Each is sent or dismissed by hand, or all at once. No key presses anything in it.
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    ClickEvent, Context, Entity, FontWeight, Render, Role, ScrollHandle, Subscription, TestSupportExt,
-    Window, div, px, rgb,
+    ClickEvent, Context, Entity, FontWeight, Render, Role, Subscription, TestSupportExt, Window, div, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::redundancy::{Call, Unsent};
@@ -18,24 +16,17 @@ use crate::errors::detail_text;
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{Button, by_key, ghost, native_scrollbar, outline, scroll_scope, smooth_wheel};
-
-/// The height of one message, in px, and of the most that are shown at once; more of them scroll.
-const ROW: f32 = 28.0;
-const MOST: f32 = 152.0;
-/// What bar, transport and the like need of the window's height, in px: in a low one there is a single message at a time.
-const OTHERS: f32 = 560.0;
+use crate::widgets::{Button, by_key, ghost, outline};
 
 pub struct UnsentList {
     store: Entity<Store>,
-    scroll: ScrollHandle,
     _observe: Subscription,
 }
 
 impl UnsentList {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let observe = cx.observe(&store, |_, _, cx| cx.notify());
-        Self { store, scroll: ScrollHandle::new(), _observe: observe }
+        Self { store, _observe: observe }
     }
 
     /// `button` makes `call`. Not twice on a double click: the next message has moved up by then.
@@ -60,16 +51,13 @@ impl UnsentList {
             format!("{}: {name}", t!("redundancy.unsent.dismiss")),
         );
         let message = format!("{} · {}", clock(unsent.at), message_text(&unsent.message));
-        // Side by side where there is room for both.
         let said = div()
             .flex()
             .flex_1()
-            .flex_wrap()
-            .items_center()
-            .gap_x(space(3.0))
+            .flex_col()
             .min_w_0()
-            .child(div().max_w_full().truncate().font_weight(FontWeight::MEDIUM).child(name))
-            .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(message))
+            .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
+            .child(div().truncate().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(message))
             .children(
                 problem.map(|problem| div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(problem)),
             );
@@ -85,59 +73,39 @@ impl UnsentList {
 }
 
 impl Render for UnsentList {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let unsent = self.store.read(cx).state.redundancy.unsent.clone();
         let sendable = unsent.iter().any(|unsent| unsent.problem.is_none());
-        let title = t!("redundancy.unsent.title");
+        let title = t!("redundancy.unsent.count", count = unsent.len());
         let dismiss_all = outline("unsent-dismiss-all", true).small(t!("redundancy.unsent.dismiss_all"));
         let send_all = outline("unsent-send-all", true).small(t!("redundancy.unsent.send_all"));
         let heading = div()
             .flex()
-            .flex_none()
             .flex_wrap()
             .items_center()
-            .justify_end()
             .gap(space(2.0))
-            .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(color::FADE_SOFT))
+                    .child(title.clone()),
+            )
             .child(Self::calling(dismiss_all, Call::DismissUnsent(None), cx))
             .child(Self::calling(send_all, Call::SendUnsent(None), cx).disabled(!sendable));
         let rows = unsent.iter().map(|unsent| Self::row(unsent, cx).into_any_element()).collect::<Vec<_>>();
-        let height = (window.viewport_size().height - px(OTHERS)).clamp(px(ROW), px(MOST));
-        let list = div()
-            .id("unsent-scroll")
-            .flex()
-            .flex_col()
-            .gap(space(1.5))
-            // (Room for the scrollbar.)
-            .pr(space(3.0))
-            .max_h(height)
-            .overflow_y_scroll()
-            .restrict_scroll_to_axis()
-            .track_scroll(&self.scroll)
-            .children(rows);
         div()
             .id("unsent")
             .role(Role::Region)
             .aria_label(title)
             .flex()
-            .flex_none()
             .flex_col()
-            .w_full()
             .gap(space(2.0))
-            .px(space(5.0))
-            .py(space(2.5))
-            .text(text::SM)
-            .bg(rgb(color::PANEL))
-            .border_b_1()
+            .pt(space(3.0))
+            .border_t_1()
             .border_color(rgb(color::LINE))
             .child(heading)
-            .child(
-                div()
-                    .relative()
-                    .child(smooth_wheel("unsent-wheel", &self.scroll))
-                    .child(scroll_scope(&self.scroll, list))
-                    .children(native_scrollbar(&self.scroll)),
-            )
+            .children(rows)
             .test_support()
     }
 }

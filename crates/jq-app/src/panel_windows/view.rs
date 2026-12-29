@@ -25,7 +25,6 @@ use crate::dialogs::{self, Take};
 use crate::header::window_controls::{Close, WindowButton, controls};
 use crate::layout::Placement;
 use crate::panels::{self, PanelId, frame};
-use crate::redundancy::RedundancyBar;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, font, text};
 use crate::widgets::{commit_typing, eased};
@@ -60,7 +59,6 @@ pub struct PanelWindow {
     base: WindowBase,
     panel: AnyView,
     /// Which part this computer has beside another one; never faded with an overlay.
-    redundancy: Entity<RedundancyBar>,
     /// The window menu is open.
     menu_open: Rc<Cell<bool>>,
     /// The window's title as last set.
@@ -84,7 +82,6 @@ impl PanelWindow {
     pub fn new(store: Entity<Store>, id: PanelId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let base = WindowBase::new(&store, false, window, cx);
         let panel = panels::view(id, &store, window, cx);
-        let redundancy = cx.new(|cx| RedundancyBar::new(store.clone(), base.dialogs.clone(), false, cx));
         let menu_open = Rc::new(Cell::new(false));
         let window_id = window.window_handle().window_id();
         let chrome: frame::Chrome = {
@@ -122,16 +119,7 @@ impl PanelWindow {
             cx.observe_window_bounds(window, |this, window, cx| this.moved(window, cx)),
             cx.on_release(move |_, cx| frame::set_chrome(window_id, None, cx)),
         ];
-        Self {
-            store,
-            id,
-            base,
-            panel,
-            redundancy,
-            menu_open,
-            title: title(id),
-            _subscriptions: subscriptions,
-        }
+        Self { store, id, base, panel, menu_open, title: title(id), _subscriptions: subscriptions }
     }
 
     /// The operator moved or resized the window: kept in the layout (a maximized window keeps its place before).
@@ -187,7 +175,6 @@ impl Render for PanelWindow {
             .capture_key_down(cx.listener(Self::on_key))
             .capture_key_up(cx.listener(|this, e, _, cx| this.base.on_key_up(&this.store, e, cx)))
             .when(overlay, |this| this.p(EDGE * 2.0))
-            .child(self.redundancy.clone())
             .child(
                 div()
                     .flex()

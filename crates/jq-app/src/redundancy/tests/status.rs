@@ -4,27 +4,27 @@ use jq_backend::redundancy::{
 };
 use jq_core::{Action, RedundancyRole};
 
-use super::super::bar::{Bar, Look, TakeOver};
 use super::super::fixtures::*;
+use super::super::status::{Look, Overview, TakeOver};
 use super::super::texts::clock;
 use super::*;
 
-fn bar(view: Option<View>, state: RedundancyState, cx: &mut TestAppContext) -> Option<Bar> {
+fn bar(view: Option<View>, state: RedundancyState, cx: &mut TestAppContext) -> Option<Overview> {
     let guided = !state.phase.leads();
     let with = |mut store: Store| {
         put(&mut store, state, true);
         store
     };
     let (store, _sent) = testing::store_with(view.map(|view| model(view, guided)), with, cx);
-    store.read_with(cx, |store, _| Bar::of(store))
+    store.read_with(cx, |store, _| Overview::of(store))
 }
 
-fn said(bar: &Bar) -> Vec<&str> {
+fn said(bar: &Overview) -> Vec<&str> {
     bar.said.iter().map(|(_, text)| text.as_str()).collect()
 }
 
 #[gpui_kit::test]
-fn one_computer_alone_has_no_bar(cx: &mut TestAppContext) {
+fn one_computer_alone_has_no_indicator(cx: &mut TestAppContext) {
     assert_eq!(bar(Some(show()), of_role(RedundancyRole::Standalone, Phase::Alone), cx), None);
 }
 
@@ -41,20 +41,20 @@ fn the_primary_says_how_the_backup_is(cx: &mut TestAppContext) {
     let (own, other) = (Some(9), Some(6));
     state.limits = Some(Limits {
         reverbs: Limit { own, other },
-        // More room there than here is nothing for the bar.
+        // More room there than here is nothing to say.
         stretchers: Limit { own: Some(20), other: Some(24) },
     });
     let copies = bar(Some(show()), state, cx).unwrap();
     let [lacks, limit] = &said(&copies)[..] else { panic!("{copies:?}") };
     assert!(lacks.starts_with("Backup FOH-2 not ready: ") && lacks.contains("9 files"), "{lacks}");
     assert!(!lacks.contains("missing"), "said once: {lacks}");
-    assert_eq!(*limit, "Limits reverbs to 6 (9 here)");
+    assert_eq!(*limit, "Reverbs limited to 6 (9 here)");
 
     let mut state = primary();
     state.link = LinkState::Lost(Lost::Silent);
     assert_eq!(said(&bar(Some(show()), state.clone(), cx).unwrap()), ["FOH-2 not connected"]);
     state.also_primary = Some("FOH-2".into());
-    assert_eq!(said(&bar(Some(show()), state, cx).unwrap()), ["FOH-2 is also set as Primary"]);
+    assert_eq!(said(&bar(Some(show()), state, cx).unwrap()), ["FOH-2 is also set to Primary"]);
     let mut state = primary();
     (state.paired, state.peer, state.link) = (false, None, LinkState::Listening);
     assert_eq!(said(&bar(Some(show()), state, cx).unwrap()), ["No backup paired"]);
@@ -66,8 +66,8 @@ fn the_backup_says_whether_it_is_ready(cx: &mut TestAppContext) {
     let mut state = following(&view);
     state.unsaved_there = true;
     let follows = bar(Some(view), state, cx).unwrap();
-    assert_eq!((follows.look, follows.headline.as_str()), (Look::Backup, "Backup, following FOH-1"));
-    assert_eq!(said(&follows), ["Ready", "6 ms apart", "Last GO 14", "Changes not saved on FOH-1"]);
+    assert_eq!((follows.look, follows.headline.as_str()), (Look::Backup, "Backup · following FOH-1"));
+    assert_eq!(said(&follows), ["Ready", "6 ms apart", "Last GO: 14", "Unsaved changes on FOH-1"]);
     assert_eq!(follows.take_over, Some(TakeOver::First));
 
     let view = show();
@@ -76,8 +76,8 @@ fn the_backup_says_whether_it_is_ready(cx: &mut TestAppContext) {
     state.lacks = vec![NotReady::NotConnected];
     state.unsent = unsent(&view);
     let alone = bar(Some(view), state, cx).unwrap();
-    assert_eq!(alone.headline, "Backup, on its own");
-    assert_eq!(said(&alone), ["FOH-1 not connected", "2 messages not sent", "Last GO 14"]);
+    assert_eq!(alone.headline, "Backup · on its own");
+    assert_eq!(said(&alone), ["FOH-1 not connected", "2 messages possibly not sent", "Last GO: 14"]);
     assert_eq!(alone.unsent, 0, "nothing can be sent before it leads");
 
     let mut state = of_role(RedundancyRole::Backup, Phase::Preparing);
@@ -94,7 +94,8 @@ fn after_a_takeover_each_says_who_leads(cx: &mut TestAppContext) {
     state.taken = Some(Taken { by: TakenBy::User, at: evening() });
     state.unsent = unsent(&view);
     let leads = bar(Some(view), state, cx).unwrap();
-    assert_eq!(leads.headline, format!("Backup, in control since {}", clock(evening())));
+    assert_eq!(leads.headline, "Backup · in control");
+    assert!(said(&leads).contains(&format!("Took over at {}", clock(evening())).as_str()));
     assert_eq!((leads.look, leads.take_over, leads.unsent), (Look::Backup, None, 2));
 
     let locked = bar(Some(show()), stood_down(), cx).unwrap();
@@ -124,17 +125,45 @@ fn only_what_is_wrong_with_the_pilot_tone_is_said(cx: &mut TestAppContext) {
     assert_eq!(with(Sends::On, Hears::Gone, cx), 1);
 }
 
+/// The colour of the dot: what is wrong first, then what this computer is.
+#[gpui_kit::test]
+fn the_dot_says_what_matters_most(cx: &mut TestAppContext) {
+    let view = show();
+    assert_eq!(bar(Some(view.clone()), primary(), cx).unwrap().dot(), crate::theme::color::GO);
+    assert_eq!(bar(Some(view.clone()), following(&view), cx).unwrap().dot(), crate::theme::color::VAMP);
+    let mut state = following(&view);
+    state.lacks = vec![NotReady::NoAudio];
+    assert_eq!(bar(Some(view.clone()), state, cx).unwrap().dot(), crate::theme::color::FADE);
+    assert_eq!(bar(Some(view), stood_down(), cx).unwrap().dot(), crate::theme::color::STOP_SOFT);
+}
+
 #[gpui_kit::test]
 fn the_buttons_send_what_they_say(cx: &mut TestAppContext) {
     let view = show();
     let state = following(&view);
     let window = Window::new(Some(view), state, true, cx);
-    window.click("take-over", cx);
-    assert_eq!(window.calls(cx), [Call::TakeOver { by_control: false }], "one click");
-
-    let window = Window::new(Some(show()), stood_down(), true, cx);
+    assert!(!window.found("take-over", cx), "in the popover");
+    window.open_popover(cx);
     window.click("take-over", cx);
     assert_eq!(window.calls(cx), [Call::TakeOver { by_control: false }]);
+    window.settle(cx);
+    assert!(!window.found("redundancy-panel", cx), "it closes");
+
+    let window = Window::new(Some(show()), stood_down(), true, cx);
+    window.open_popover(cx);
+    window.click("take-over", cx);
+    assert_eq!(window.calls(cx), [Call::TakeOver { by_control: false }]);
+}
+
+/// The popover offers the settings, at the tab of the two computers.
+#[gpui_kit::test]
+fn the_popover_leads_to_the_settings(cx: &mut TestAppContext) {
+    let window = Window::new(Some(show()), primary(), false, cx);
+    window.open_popover(cx);
+    window.click("redundancy-settings", cx);
+    window.settle(cx);
+    assert!(!window.found("redundancy-panel", cx));
+    assert!(window.found("settings-panel-redundancy", cx), "the settings are open at the tab");
 }
 
 /// Space and Enter are GO even when the button was just clicked; the keys of the show go to the backend, which refuses them.
@@ -143,27 +172,32 @@ fn no_go_key_takes_over(cx: &mut TestAppContext) {
     let view = show();
     let state = following(&view);
     let window = Window::new(Some(view), state, true, cx);
+    window.open_popover(cx);
     window.click("take-over", cx);
+    window.settle(cx);
     window.sent(cx);
+    window.open_popover(cx);
     window.press("space", cx);
     window.press("enter", cx);
     let sent = window.sent(cx);
     assert_eq!(sent.calls, []);
     assert!(sent.actions.contains(&Action::Go), "{sent:?}");
     // Tab does not lead there either.
-    for _ in 0..60 {
+    for _ in 0..20 {
         window.press("tab", cx);
         let focused = cx
-            .update_window(window.handle.into(), |_, window, _| window.find("take-over").focused())
+            .update_window(window.handle.into(), |_, window, _| {
+                window.try_find("take-over").and_then(|button| button.focused())
+            })
             .unwrap();
         assert_ne!(focused, Some(true));
     }
-    window.sent(cx);
+    assert_eq!(window.sent(cx).calls, []);
 }
 
-/// The bar lights up when something was refused, and only then.
+/// The indicator lights up when something was refused, and only then.
 #[gpui_kit::test]
-fn a_refused_press_lights_the_bar_up(cx: &mut TestAppContext) {
+fn a_refused_press_lights_the_indicator_up(cx: &mut TestAppContext) {
     let view = show();
     let state = following(&view);
     let (store, _sent) = testing::store_with(
@@ -174,9 +208,8 @@ fn a_refused_press_lights_the_bar_up(cx: &mut TestAppContext) {
         },
         cx,
     );
-    let dialogs = cx.new(|_| crate::widgets::DialogHost::default());
-    let bar = cx.new(|cx| crate::redundancy::RedundancyBar::new(store.clone(), dialogs, true, cx));
-    let lit = |cx: &mut TestAppContext| bar.update(cx, |bar, cx| bar.is_lit(cx));
+    let status = cx.new(|cx| crate::redundancy::RedundancyStatus::new(store.clone(), cx));
+    let lit = |cx: &mut TestAppContext| status.update(cx, |status, cx| status.is_lit(cx));
     let refused = |count, cx: &mut TestAppContext| {
         store.update(cx, |store, cx| {
             let mut state = (*store.state.redundancy).clone();
@@ -194,36 +227,54 @@ fn a_refused_press_lights_the_bar_up(cx: &mut TestAppContext) {
     assert!(!lit(cx));
 }
 
-/// The buttons that come and go in the primary's bar move nothing below it.
+/// The indicator sits left of the audio device, and what comes and goes in it does not move the panels.
 #[gpui_kit::test]
-fn the_quiet_bar_keeps_its_height(cx: &mut TestAppContext) {
+fn the_header_keeps_its_height(cx: &mut TestAppContext) {
     let view = show();
     let messages = unsent(&view);
     let window = Window::new(Some(view), primary(), true, cx);
-    let height = |cx: &mut TestAppContext| {
-        cx.update_window(window.handle.into(), |_, window, _| {
-            window.find("redundancy-bar").bounds().size.height
-        })
-        .unwrap()
+    let bounds = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(window.handle.into(), |_, window, _| window.find(id).bounds()).unwrap()
     };
-    let before = height(cx);
+    let (indicator, audio) = (bounds("redundancy", cx), bounds("audio", cx));
+    assert!(indicator.right() <= audio.left() && indicator.top() < audio.bottom(), "{indicator:?} {audio:?}");
+    let before = bounds("header", cx).size.height;
     window.changed(|state| state.question = Some(Question::PrimaryRestarted), cx);
-    assert!(window.found("redundancy-question", cx));
-    assert_eq!(height(cx), before);
     window.changed(|state| state.unsent = messages, cx);
-    assert!(window.found("redundancy-unsent", cx));
-    assert_eq!(height(cx), before);
+    assert_eq!(bounds("header", cx).size.height, before);
 }
 
-/// In a narrow window everything stays inside, and the button keeps its size.
+/// Keep awake is in the title row now, left of the window's buttons.
+#[gpui_kit::test]
+fn keep_awake_is_beside_the_window_buttons(cx: &mut TestAppContext) {
+    let window = Window::new(Some(show()), primary(), false, cx);
+    cx.update_window(window.handle.into(), |_, window, _| {
+        let (keep, close, audio) = (
+            window.find("keep-awake").bounds(),
+            window.find("window-Close").bounds(),
+            window.find("audio").bounds(),
+        );
+        assert!(keep.bottom() <= audio.top() && keep.right() <= close.left(), "{keep:?} {close:?} {audio:?}");
+    })
+    .unwrap();
+}
+
+/// In a narrow window the indicator stays inside, and so does the popover with its button.
 fn has_room(state: RedundancyState, cx: &mut TestAppContext) {
     let window = Window::new(Some(show()), state, true, cx);
-    cx.simulate_window_resize(window.handle.into(), gpui_kit::size(gpui_kit::px(480.0), gpui_kit::px(400.0)));
+    let size = gpui_kit::size(gpui_kit::px(480.0), gpui_kit::px(400.0));
+    cx.simulate_window_resize(window.handle.into(), size);
     window.settle(cx);
+    window.open_popover(cx);
     cx.update_window(window.handle.into(), |_, window, _| {
-        let (bar, button) = (window.find("redundancy-bar").bounds(), window.find("take-over").bounds());
-        assert!(bar.contains(&button.origin) && bar.contains(&button.bottom_right()), "{bar:?} {button:?}");
-        assert!(button.size.height >= gpui_kit::px(44.0), "{button:?}");
+        let inside = gpui_kit::Bounds::new(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(0.0)), size);
+        for id in ["redundancy", "take-over"] {
+            let bounds = window.find(id).bounds();
+            assert!(
+                inside.contains(&bounds.origin) && inside.contains(&bounds.bottom_right()),
+                "{id}: {bounds:?}"
+            );
+        }
     })
     .unwrap();
 }
@@ -238,25 +289,15 @@ fn a_narrow_window_has_room_for_the_way_back(cx: &mut TestAppContext) {
     has_room(stood_down(), cx);
 }
 
-/// The messages that may not have been sent, only once this computer leads.
+/// The messages that may not have been sent, in the popover, only once this computer leads.
 #[gpui_kit::test]
 fn unsent_messages_are_sent_or_dismissed_by_hand(cx: &mut TestAppContext) {
     let view = show();
     let mut state = of_role(RedundancyRole::Backup, Phase::Leading);
     state.unsent = unsent(&view);
     let window = Window::new(Some(view), state, true, cx);
-    let top_of = |id: &'static str, cx: &mut TestAppContext| {
-        cx.update_window(window.handle.into(), |_, window, _| window.find(id).bounds().top()).unwrap()
-    };
-    let go = top_of("go", cx);
-    window.click("redundancy-unsent", cx);
-    window.settle(cx);
-    let (list, below) = cx
-        .update_window(window.handle.into(), |_, window, _| {
-            (window.find("unsent").bounds(), window.find("go").bounds())
-        })
-        .unwrap();
-    assert!(below.top() > go && below.top() >= list.bottom(), "it covers nothing: {list:?} {below:?}");
+    assert!(!window.found("unsent", cx));
+    window.open_popover(cx);
     assert_eq!(window.calls(cx), [], "nothing by itself");
     window.click(("unsent-send", 2usize), cx);
     window.click(("unsent-dismiss", 1usize), cx);
@@ -272,17 +313,13 @@ fn unsent_messages_are_sent_or_dismissed_by_hand(cx: &mut TestAppContext) {
             Call::DismissUnsent(None)
         ]
     );
-    window.click("redundancy-unsent", cx);
-    window.settle(cx);
-    assert!(!window.found("unsent-send-all", cx) && top_of("go", cx) == go, "folded");
-    window.click("redundancy-unsent", cx);
     window.changed(|state| state.unsent = Arc::default(), cx);
-    assert!(!window.found("unsent-send-all", cx) && !window.found("redundancy-unsent", cx));
+    assert!(!window.found("unsent", cx));
 }
 
-/// Many of them in a small window: they scroll, and the transport stays in it.
+/// Many of them in a small window: the popover scrolls and stays in the window.
 #[gpui_kit::test]
-fn a_long_list_of_unsent_messages_leaves_the_transport_room(cx: &mut TestAppContext) {
+fn a_long_list_of_unsent_messages_stays_in_the_window(cx: &mut TestAppContext) {
     let view = show();
     let mut state = of_role(RedundancyRole::Backup, Phase::Leading);
     let two = unsent(&view);
@@ -291,23 +328,32 @@ fn a_long_list_of_unsent_messages_leaves_the_transport_room(cx: &mut TestAppCont
     let window = Window::new(Some(view), state, true, cx);
     cx.simulate_window_resize(window.handle.into(), gpui_kit::size(gpui_kit::px(960.0), gpui_kit::px(600.0)));
     window.settle(cx);
-    window.click("redundancy-unsent", cx);
-    window.settle(cx);
+    window.open_popover(cx);
     cx.update_window(window.handle.into(), |_, window, _| {
-        let (list, stop) = (window.find("unsent").bounds(), window.find("stop-all").bounds());
-        assert!(stop.top() >= list.bottom() && stop.bottom() <= gpui_kit::px(600.0), "{list:?} {stop:?}");
+        let panel = window.find("redundancy-panel").bounds();
+        assert!(panel.bottom() <= gpui_kit::px(600.0), "{panel:?}");
     })
     .unwrap();
 }
 
-/// GO goes to the backend all the same, which refuses it: so the bar can say who is in control.
+/// Without a show the indicator is on the start screen, beside the window's buttons.
+#[gpui_kit::test]
+fn the_start_screen_shows_the_indicator(cx: &mut TestAppContext) {
+    let window = Window::new(None, of_role(RedundancyRole::Backup, Phase::Preparing), false, cx);
+    assert!(window.found("redundancy", cx));
+    window.open_popover(cx);
+    assert!(!window.found("take-over", cx), "nothing to take over with");
+    let window = Window::new(None, of_role(RedundancyRole::Standalone, Phase::Alone), false, cx);
+    assert!(!window.found("redundancy", cx));
+}
+
+/// GO goes to the backend all the same, which refuses it: so the indicator can say who is in control.
 #[gpui_kit::test]
 fn a_go_on_a_locked_computer_is_not_swallowed(cx: &mut TestAppContext) {
     let window = Window::new(Some(show()), stood_down(), true, cx);
     window.click("go", cx);
     assert_eq!(window.sent(cx).actions, [Action::Go]);
 }
-
 /// Running cues are shown, but not stopped here; no show is opened or made either.
 #[gpui_kit::test]
 fn the_controls_of_a_locked_computer_are_disabled(cx: &mut TestAppContext) {
@@ -339,4 +385,17 @@ fn a_computer_not_in_control_shows_the_show_and_edits_nothing(cx: &mut TestAppCo
     assert_eq!(modes(cx), (true, true, false), "it leads: the mode it is in");
     window.changed(|state| state.phase = Phase::StoodDown, cx);
     assert_eq!(modes(cx), (false, false, true));
+}
+
+/// Drawn as the audio device's status, with the connection's state in its tooltip.
+#[gpui_kit::test]
+fn the_indicator_has_a_tooltip(cx: &mut TestAppContext) {
+    let window = Window::new(Some(show()), primary(), false, cx);
+    assert!(!window.found("tip", cx));
+    cx.update_window(window.handle.into(), |_, window, cx| window.hover("redundancy", cx)).unwrap();
+    for _ in 0..4 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(250));
+        cx.run_until_parked();
+    }
+    assert!(window.found("tip", cx), "the tooltip is open");
 }
