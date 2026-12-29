@@ -1,6 +1,6 @@
-# Patterns (gpui-kit 1.1.0, gpui 0.3.0)
+# Patterns (gpui-kit 1.2.0, gpui 0.3.0)
 
-Snippets use the names as they exist in 0.13.0 (jq-app's code using them builds with 1.1.0); ones marked *(unverified)* were not compiled.
+Snippets use the names as they exist in 0.13.0 (jq-app's code using them builds with 1.2.0); ones marked *(unverified)* were not compiled.
 
 ## App setup
 

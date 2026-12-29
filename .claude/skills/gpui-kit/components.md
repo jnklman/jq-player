@@ -1,7 +1,7 @@
-# Components and primitives (gpui-kit 1.1.0)
+# Components and primitives (gpui-kit 1.2.0)
 
 Paths: `gpui_kit::component::<module>::<Type>` (styled) and `gpui_kit::base::<Type>` (unstyled). Builder method lists
-are the public ones in the 1.0.0 source (1.1 breaks none of them); grep the file before relying on a signature.
+are the public ones in the 1.0.0 source (1.1 and 1.2 break none of them); grep the file before relying on a signature.
 
 ## Styled components that map onto the web UI's shadcn ones
 
@@ -55,7 +55,7 @@ region uses a component that reads them: `primary_hover/_active`, all `button_*`
 Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, `font_size` (16 px; also the rem size),
 `mono_font_size` (13), `radius`, `radius_lg`, `shadow`, `focus_ring`, `scrollbar_mode`, `motion` (`MotionTokens`).
 
-## Known gaps found in this project (0.13.0; tooltips, toggle groups, `Button`'s pressed style, dialogs and the locales re-checked for 1.1.0)
+## Known gaps found in this project (0.13.0; dialogs and `Button`'s pressed style re-checked for 1.1.0, tooltips, toggle groups and the locales for 1.2.0)
 
 - Managed tooltips are `pub(crate)` → `widgets::tooltip` (bits-ui timing: 500 ms delay, 300 ms skip-delay, fade in with
   8 px slide only after a delayed open, fade out where it was). The Base `TooltipOverlay` cannot express "close now
@@ -72,8 +72,8 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
   `focus_outline_bordered` in `widgets/controls.rs` (an absolute child sits inside the border, so the ring reaches past
   it) while `focus_visible(focus, window, cx)`: focused and `keyboard_input` (set by a key press, kept through pointer
   moves, cleared by a press, as `:focus-visible`). Box shadows can't draw it (they fill under a transparent control).
-- `base::ToggleGroup` has no roving focus (arrows) and no accessible name setter; `widgets::toggle_group` moves the
-  focus with Left/Right itself and makes only the chosen item a Tab stop, as bits-ui does.
+- `base::ToggleGroup` has no accessible name setter. Since 1.2 it is one Tab stop and moves the focus with the arrows, Home
+  and End itself; `widgets::toggle_group` lets only the chosen item be that stop (`tab_stop`), as bits-ui does.
 - gpui-component's built-in strings have no German (`locales/ui.yml`: en, zh-*, it, ja, ko, pt-BR, ru, es, fr, da, ar, uk): pass texts explicitly
   (`ok_text`, `placeholder`, ...) from `t!`.
 - `Button` (styled) sets its own `active` style (colours only) and replaces any the caller gives; since 1.0

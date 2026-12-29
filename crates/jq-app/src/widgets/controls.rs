@@ -17,9 +17,8 @@ use gpui_kit::base::{
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Corners, Div, Edges, ElementId, FocusHandle, FontWeight,
-    KeyDownEvent, Keystroke, MouseButton, Pixels, Rgba, SharedString, Stateful, Window, canvas, div, px, rgb,
-    transparent_black,
+    AnyElement, App, Bounds, ClickEvent, Corners, Div, Edges, ElementId, FocusHandle, FontWeight, Keystroke,
+    MouseButton, Pixels, Rgba, SharedString, Stateful, Window, canvas, div, px, rgb, transparent_black,
 };
 
 use super::{Button, Colors, Layered, icon, layered, reveal_focus};
@@ -629,9 +628,10 @@ struct GroupState {
 /// (200 ms, [`EASE_OUT`]); not on the first frame.
 ///
 /// gpui-base's `ToggleGroup` and `Toggle` give it roles, the pressed state and the keyboard: the chosen item is the
-/// group's Tab stop, the left and right arrows move the focus between the items (round), Enter chooses the focused one;
-/// Space is GO (`keys`). A click does not take the focus. Not gpui-component's `ToggleGroup`: it has no sliding
-/// highlight to put beneath its items, hovering an item fills it, and choosing the chosen item again unchecks it.
+/// group's Tab stop, the left and right arrows move the focus between the items (round), Home and End to the first and
+/// last, Enter chooses the focused one; Space is GO (`keys`). A click does not take the focus. Not gpui-component's
+/// `ToggleGroup`: it has no sliding highlight to put beneath its items, hovering an item fills it, and choosing the
+/// chosen item again unchecks it.
 pub fn toggle_group<T: Copy + PartialEq + 'static>(
     id: impl Into<SharedString>,
     items: Vec<Toggle<T>>,
@@ -712,25 +712,6 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
         .top_0()
         .left_0()
         .size_full()
-    };
-    // The arrows move the focus round the items.
-    let roving = {
-        let focus = focus.clone();
-        move |e: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            let step = match e.keystroke.key.as_str() {
-                "right" => 1,
-                "left" => count - 1,
-                _ => return,
-            };
-            if e.keystroke.modifiers.modified() {
-                return;
-            }
-            if let Some(at) = focus.iter().position(|focus| focus.is_focused(window)) {
-                window.focus(&focus[(at + step) % count], cx);
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-        }
     };
     let toggles = items.into_iter().enumerate().map(|(i, item)| {
         let on = Some(i) == picked;
@@ -841,7 +822,6 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
             .rounded(radius::LG)
             .border_1()
             .border_color(rgb(color::INPUT))
-            .on_key_down(roving)
             .child(measure_frame)
             .when_some(slide, |this, bounds| {
                 let corner = f32::from(inner);
@@ -947,6 +927,35 @@ mod tests {
         assert!(!window.update(cx, |group, _, _| group.value).unwrap());
         assert!(!hovered(cx, 1), "the item chosen before is not under the pointer");
         assert!(!hovered(cx, 0));
+    }
+
+    /// Tab reaches the chosen item only; the arrows move the focus round the items without choosing, Home and End to
+    /// the first and last, and Enter chooses.
+    #[gpui_kit::test]
+    fn the_arrows_move_the_focus_between_the_items(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| Group { value: true, disabled: false });
+        let press = |key: &str, cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.press(key, cx);
+                window.render_frame(cx);
+                [0usize, 1].map(|i| window.within("group").find(("toggle", i)).focused() == Some(true))
+            })
+            .unwrap()
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.focus_next(cx);
+        })
+        .unwrap();
+        assert_eq!(press("right", cx), [true, false], "from the chosen item round to the first");
+        assert_eq!(press("right", cx), [false, true], "one item on, not two");
+        assert_eq!(press("left", cx), [true, false]);
+        assert_eq!(press("end", cx), [false, true]);
+        assert_eq!(press("home", cx), [true, false]);
+        assert!(window.update(cx, |group, _, _| group.value).unwrap(), "nothing chosen yet");
+        press("enter", cx);
+        assert!(!window.update(cx, |group, _, _| group.value).unwrap());
     }
 
     /// The highlight slides only after a change, from the old item towards the new one; not on the first frame.

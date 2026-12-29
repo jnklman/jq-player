@@ -22,7 +22,7 @@ portable = []
 
 [dependencies]
 # Pins a matching set of published GPUI crates and brings gpui-component.
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 jq-audio = { path = "../jq-audio" }
 jq-backend = { path = "../jq-backend" }
 jq-core = { path = "../jq-core" }
@@ -80,7 +80,7 @@ windows-sys = { version = "0.101", features = [
 
 [dev-dependencies]
 jq-testdir = { path = "../jq-testdir" }
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }
 # Signs the updater's test files with a key of their own.
 minisign = "0.11"
 
