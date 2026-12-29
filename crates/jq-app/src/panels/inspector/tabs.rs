@@ -307,6 +307,7 @@ pub fn tab_bar(
         .collect();
     let tabs: Vec<TabDef> = tabs.to_vec();
     Tabs::new("inspector-tabs")
+        .key_context(crate::widgets::ROW)
         .aria_label(t!("inspector.tabs_label"))
         .on_key_down(move |e: &KeyDownEvent, window, cx| {
             if e.keystroke.modifiers.modified() {

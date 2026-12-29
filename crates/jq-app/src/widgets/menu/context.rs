@@ -154,6 +154,20 @@ fn open_context(
         .detach();
 }
 
+/// Gives the focus back to the open menu of `state` once the press that opened it is over: what lies around the area
+/// (the window itself) takes the focus on that press after the menu has, which then heard no key, and Esc was a panic.
+/// It goes back there when the menu closes, as if the press had moved it before the menu opened.
+fn keep_focus(state: &Entity<ContextState>, window: &mut Window, cx: &mut App) {
+    let Some(menu) = state.read(cx).menu.as_ref().map(|(menu, _)| menu.focus_handle(cx)) else {
+        return;
+    };
+    let focused = window.focused(cx);
+    if focused.as_ref() != Some(&menu) {
+        state.update(cx, |state, _| state.restore = focused);
+        menu.focus(window, cx);
+    }
+}
+
 /// Closes the open context menu of `state`: it is drawn on its way out until it is gone.
 fn leave(state: &mut ContextState, cx: &mut Context<ContextState>) {
     let Some((menu, at)) = state.menu.take() else {
@@ -262,8 +276,11 @@ impl RenderOnce for ContextMenu {
                 }
             })
         } else {
+            let state = state.clone();
             base.on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, window, cx| {
-                opener(e.position, window, cx)
+                opener(e.position, window, cx);
+                let state = state.clone();
+                window.defer(cx, move |window, cx| keep_focus(&state, window, cx));
             })
         };
         base.children(menu).children(leaving).test_support()

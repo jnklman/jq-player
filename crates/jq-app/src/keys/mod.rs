@@ -14,7 +14,8 @@
 //! Who keeps a key: a text field in edit mode keeps everything but Esc, Ctrl+F and the keys of the window itself (the
 //! mode, full screen, the settings), if those type nothing; in show mode GO and panic win even over a text
 //! field, which keeps its other keys (the one that finds a cue and a flag's note also those that type something).
-//! Buttons, switches and toggles keep nothing, except a control of a dialog reached with Tab: in edit mode it keeps its
+//! Faders, sliders, toggle groups and tabs reached with Tab keep the keys that move them or the focus in them (arrows, Home,
+//! End, …). Buttons and switches keep nothing, except a control of a dialog reached with Tab: in edit mode it keeps its
 //! keys (Space clicks it), but not Esc. Behind an open dialog the cue list keeps still: its keys (arrows, Home, End,
 //! Delete), the clipboard, undo and redo and "Go to" are left alone; GO, panic and the other transport keys still act.
 //!

@@ -34,7 +34,7 @@ use crate::fader::{FADER_STEP_DB, db_to_fader, fader_to_db, round_fader_db};
 use crate::format::number;
 use crate::theme::{DISABLED, StyleExt, color, radius};
 
-/// The key context of a fader that has the focus.
+/// The key context of a fader or slider that has the focus: the window leaves it the keys of [`fader_keeps`].
 pub const FADER: &str = "BusFader";
 
 /// The cap's height and width.
@@ -47,7 +47,7 @@ const MARKS: [f64; 9] = [0.0, -10.0, 10.0, -20.0, -40.0, -5.0, 5.0, -30.0, -60.0
 /// The height of a number of the scale.
 const MARK: f32 = 12.0;
 
-/// Whether a fader takes `key`, pressed without a modifier.
+/// Whether a fader or slider takes `key`, pressed without a modifier.
 pub fn fader_keeps(key: &str) -> bool {
     matches!(key, "up" | "down" | "left" | "right" | "pageup" | "pagedown" | "home" | "end")
 }

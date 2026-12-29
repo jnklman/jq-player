@@ -185,14 +185,15 @@ impl WindowBase {
         let crosspoints = within(crate::dialogs::settings::matrix::CONTEXT)
             && !(modifiers.control || modifiers.platform || modifiers.alt)
             && keeps_key(&e.keystroke.key, show.mode() == crate::layout::Mode::Edit);
-        // A fader reached with Tab the keys that move it, but for one that is set to GO or panic (a presenter's
-        // remote sends Page Down).
-        let fader = within(widgets::FADER)
+        // A fader, slider or row of choices (toggle group, tabs) reached with Tab the keys that move it or in it, but for
+        // one that is set to GO or panic (a presenter's remote sends Page Down).
+        let key = e.keystroke.key.as_str();
+        let moves = ((within(widgets::FADER) && widgets::fader_keeps(key))
+            || (within(widgets::ROW) && widgets::row_keeps(key)))
             && !self.pointer.get()
             && !modifiers.modified()
-            && widgets::fader_keeps(&e.keystroke.key)
             && !plays(&settings.keys, &Press::of(&e.keystroke));
-        let focused = if points || crosspoints || fader || (divider && !self.pointer.get()) {
+        let focused = if points || crosspoints || moves || (divider && !self.pointer.get()) {
             Focused::TextField
         } else {
             Focused::of(window, tabbed)

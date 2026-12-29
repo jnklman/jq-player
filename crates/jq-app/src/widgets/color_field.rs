@@ -383,6 +383,7 @@ impl ColorField {
         );
         div()
             .id("color-area")
+            .key_context(super::FADER)
             .role(Role::Slider)
             .aria_label(t!("field.color_area"))
             .aria_value(value)
@@ -471,7 +472,7 @@ impl ColorField {
                     linear_color_stop(stop(at + 1), 1.0),
                 ))
         });
-        Slider::new(&self.hue)
+        let slider = Slider::new(&self.hue)
             .track_focus(&self.hue_focus)
             .accessibility_label(t!("field.hue"))
             .disabled(disabled)
@@ -520,7 +521,8 @@ impl ColorField {
                     ),
             )
             // The handle lies on the rainbow.
-            .when(disabled, |this| this.child(scrim(Corners::all(radius::FULL), Edges::default())))
+            .when(disabled, |this| this.child(scrim(Corners::all(radius::FULL), Edges::default())));
+        div().key_context(super::FADER).child(slider)
     }
 }
 

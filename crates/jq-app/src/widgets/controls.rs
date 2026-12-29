@@ -603,6 +603,15 @@ fn label(small: bool) -> Div {
     if small { div().text(text::XS) } else { div().text_size(px(13.0)).line_height(px(13.0 * 20.0 / 14.0)) }
 }
 
+/// The key context of a row of choices (a toggle group, tabs) in which one has the focus: the window leaves it the keys of
+/// [`row_keeps`].
+pub const ROW: &str = "ChoiceRow";
+
+/// Whether a row of choices takes `key`, pressed without a modifier.
+pub fn row_keeps(key: &str) -> bool {
+    matches!(key, "left" | "right" | "home" | "end")
+}
+
 /// An item of a [`toggle_group`].
 pub struct Toggle<T> {
     pub value: T,
@@ -822,6 +831,7 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
             .rounded(radius::LG)
             .border_1()
             .border_color(rgb(color::INPUT))
+            .key_context(ROW)
             .child(measure_frame)
             .when_some(slide, |this, bounds| {
                 let corner = f32::from(inner);

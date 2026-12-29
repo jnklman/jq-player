@@ -260,6 +260,107 @@ fn tab_to(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<Elemen
     .unwrap();
 }
 
+/// Puts two sound cues into the show and selects the first.
+fn select_cue(cx: &mut TestAppContext, store: &Entity<Store>) {
+    use jq_show::{Cue, CueKind, SoundCue};
+    store.update(cx, |store, cx| {
+        let mut view = store.show.as_ref().unwrap().view.clone();
+        view.show.cues = [(); 2].map(|()| Cue::new(CueKind::Sound(SoundCue::placeholder()))).into();
+        let id = view.show.cues[0].id;
+        store.show = Some(crate::model::ShowModel::new(view));
+        store.select(Some(id), cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// The inspector's tabs and sliders reached with Tab keep the arrows, Home and End, which else move the selection and
+/// open and close groups; after a click they are the list's again.
+#[gpui_kit::test]
+fn tabs_and_sliders_of_the_inspector_have_their_keys_after_tab(cx: &mut TestAppContext) {
+    let (window, store, rx) = open(cx);
+    select_cue(cx, &store);
+    cx.simulate_window_resize(window, gpui_kit::size(px(1600.0), px(1000.0)));
+    let first = store.read_with(cx, |store, _| store.target_cue());
+    // How many requests a press sent. They go (with their reply channels) before the tasks that wait for the replies run.
+    let press = |cx: &mut TestAppContext, key: &str| {
+        cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+        let sent = rx.try_iter().count();
+        cx.run_until_parked();
+        sent
+    };
+    let selected = |cx: &mut TestAppContext, tab: &'static str| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(tab).selected()
+        })
+        .unwrap()
+    };
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for _ in 0..80 {
+            if window.find("inspector-tab-main").focused() == Some(true) {
+                return;
+            }
+            window.press("tab", cx);
+        }
+        panic!("Tab never reached the tabs");
+    })
+    .unwrap();
+    press(cx, "right");
+    assert_eq!(selected(cx, "inspector-tab-sound"), Some(true));
+    cx.update_window(window, |_, window, cx| {
+        for _ in 0..80 {
+            if window.context_stack().iter().any(|context| context.contains(crate::widgets::FADER)) {
+                return;
+            }
+            window.press("tab", cx);
+        }
+        panic!("Tab never reached a slider");
+    })
+    .unwrap();
+    assert!(press(cx, "down") > 0, "the slider moved");
+    assert_eq!(store.read_with(cx, |store, _| store.target_cue()), first, "not the selection");
+    cx.update_window(window, |_, window, cx| window.click("header", cx)).unwrap();
+    press(cx, "down");
+    assert_ne!(store.read_with(cx, |store, _| store.target_cue()), first, "the list's again");
+}
+
+/// The menu of a right click has the keys, whatever around it takes the focus on the press: with "close first" Esc
+/// closes it instead of panicking, and after it the keys are the window's again.
+#[gpui_kit::test]
+fn esc_closes_the_menu_of_a_right_click(cx: &mut TestAppContext) {
+    let (window, store, rx) = open(cx);
+    set_escape(cx, &store, EscapeMode::CloseFirst);
+    select_cue(cx, &store);
+    cx.simulate_window_resize(window, gpui_kit::size(px(1600.0), px(1000.0)));
+    let in_menu = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.context_stack().iter().any(|context| context.contains("PopupMenu"))
+        })
+        .unwrap()
+    };
+    // A second click moves it.
+    for _ in 0..2 {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click("cue-rows", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(in_menu(cx), "the menu has the focus");
+    }
+    rx.try_iter().for_each(drop);
+    cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+    cx.run_until_parked();
+    assert!(!in_menu(cx), "closed");
+    assert!(requests(&rx).is_empty(), "no panic");
+    cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+    assert_eq!(requests(&rx), [format!("{:?}", Action::Panic)]);
+    cx.run_until_parked();
+}
+
 fn requests(rx: &Receiver<Request>) -> Vec<String> {
     rx.try_iter()
         .map(|request| match request {
@@ -495,7 +596,7 @@ fn go_survives_the_focused_element(cx: &mut TestAppContext) {
 /// The mode toggle and the keep-awake switch are Tab stops; Enter works them, Space stays GO.
 #[gpui_kit::test]
 fn toggles_and_switches_take_enter_but_not_space(cx: &mut TestAppContext) {
-    let (window, _store, rx) = open(cx);
+    let (window, store, rx) = open(cx);
     tab_to(cx, window, "keep-awake-switch");
     cx.update_window(window, |_, window, cx| {
         assert_eq!(window.find("keep-awake-switch").checked(), Some(false));
@@ -505,8 +606,21 @@ fn toggles_and_switches_take_enter_but_not_space(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(requests(&rx), [format!("{:?}", Action::Go), "SetKeepAwake".to_owned()]);
     cx.run_until_parked();
+    // With a cue selected, for which Left and Right are keys of the list.
+    select_cue(cx, &store);
+    rx.try_iter().for_each(drop);
     // In edit mode the chosen item, Edit, is the group's Tab stop; the arrow moves on to Show.
-    tab_to(cx, window, ("toggle", 0usize));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for _ in 0..20 {
+            if window.within("mode").find(("toggle", 0usize)).focused() == Some(true) {
+                return;
+            }
+            window.press("tab", cx);
+        }
+        panic!("Tab never reached the mode");
+    })
+    .unwrap();
     cx.update_window(window, |_, window, cx| {
         window.press("right", cx);
         assert_eq!(window.within("mode").find(("toggle", 1usize)).focused(), Some(true));

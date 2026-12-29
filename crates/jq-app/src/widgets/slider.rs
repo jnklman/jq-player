@@ -413,6 +413,7 @@ impl SliderField {
             .when(disabled, |this| this.child(scrim(Corners::default(), Edges::default())));
         div()
             .id("slider")
+            .key_context(super::FADER)
             .flex()
             .flex_1()
             .min_w_0()

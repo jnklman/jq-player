@@ -139,6 +139,7 @@ impl Soundboard {
             })
             .collect();
         let bar = Tabs::new("board-tabs")
+            .key_context(crate::widgets::ROW)
             .aria_label(t!("board.pages"))
             .flex()
             .min_w_0()

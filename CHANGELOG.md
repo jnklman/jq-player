@@ -255,6 +255,10 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- On Linux, a menu opened by a right click has the keyboard: the arrows move in it, and Esc closes it if set so, where it
+  was a panic with the menu left open.
+- Toggle groups, tabs and sliders outside dialogs, as in the inspector, take the arrows, Home and End once Tab has reached
+  them. Before, these keys still moved the selection in the cue list or opened and closed groups.
 - "Take back GO (oops)" takes back what every kind of cue has done, not only what it started. Levels, pans, rates, sends,
   effects and busses fade back to where they were, and are there at once with a second oops; a fade-out goes up again; a
   loop that was to be left holds again while playback is still in it; jumps, pauses and stopwatches are undone. A cue that
