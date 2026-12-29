@@ -563,8 +563,15 @@ fn a_stopped_cue_does_not_come_back_twice_or_as_another() {
 fn a_stopped_cue_comes_back_without_reading_its_file_again() {
     let one = sound("1", "len8000.wav");
     let cues = vec![one.clone(), stop_cue("2", on(&one)), long("3"), long("4")];
-    let mut rig = after(cues, 500);
+    let mut rig = rig_of(cues);
+    // A GO while the loader thread is still at the file would read it on the spot as well.
+    rig.wait_armed(one.id);
+    go_on(&mut rig, "1");
+    rig.run(500);
+    go_on(&mut rig, "2");
     rig.run(1000);
+    // Whatever is no longer needed is let go of after an edit.
+    edit_sound(&mut rig, "4", |sound| sound.file = "len9000.wav".into());
     oops(&mut rig, "2");
     rig.run(50);
     assert_eq!((rig.active(), loaded(&rig, "len8000.wav")), (vec!["1".to_owned()], 1));
