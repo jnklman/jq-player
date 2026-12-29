@@ -188,6 +188,7 @@ pub(super) fn pair(seed: u64, dice: &mut Dice, way: Way, effects: bool) -> Pair 
         show.busses.push(Bus::new("aux", "aux"));
     }
     let mut pair = Pair::with(show, way);
+    pair.loads_at_once = true;
     [&mut pair.lead, &mut pair.beside].into_iter().for_each(know_all_lengths);
     // Of the first alone: the other is told what came of a GO.
     let go_resets_at_end = seed / 16 % 2 == 1;

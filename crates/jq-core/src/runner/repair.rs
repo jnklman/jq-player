@@ -361,6 +361,20 @@ impl Runner {
         self.active.iter().find(|a| a.cue == cue).map(|a| a.voice)
     }
 
+    /// Waits (in real time) until the loader thread has read all files asked for, and takes them.
+    #[cfg(test)]
+    pub(crate) fn finish_loading(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while self.cache.is_loading() {
+            assert!(Instant::now() < deadline, "a file asked for is never read");
+            if self.cache.poll() {
+                self.arm();
+            } else {
+                std::thread::sleep(Duration::from_micros(50));
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn awaits_files(&self) -> bool {
         !self.repairs.awaited.is_empty()

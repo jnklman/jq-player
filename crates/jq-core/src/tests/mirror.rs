@@ -96,6 +96,9 @@ struct Pair {
     reports: Option<u64>,
     /// What came of it.
     compared: Vec<Compared>,
+    /// No time passes while a file is read. The loader threads know nothing of the simulated time: on a busy machine
+    /// seconds of it could go by meanwhile, in which a voice that waits for its file is missing.
+    loads_at_once: bool,
     /// How much faster the sound card of the other one runs, and the part of a frame that is due.
     ppm: f64,
     due: f64,
@@ -185,6 +188,7 @@ impl Pair {
             deaf: false,
             reports: None,
             compared: Vec::new(),
+            loads_at_once: false,
             ppm: 0.0,
             due: 0.0,
         };
@@ -277,6 +281,10 @@ impl Pair {
 
     fn run(&mut self, ms: u64) {
         for _ in 0..ms / 10 {
+            if self.loads_at_once {
+                self.lead.runner.finish_loading();
+                self.beside.runner.finish_loading();
+            }
             self.lead.run(10);
             self.send();
             if self.reports.is_some_and(|every| self.lead.ms.is_multiple_of(every)) {
