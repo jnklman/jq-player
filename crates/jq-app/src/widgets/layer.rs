@@ -104,6 +104,13 @@ pub(super) fn ring(frame: impl IntoElement, corners: Corners<Pixels>) -> Ring {
     Ring { frame: frame.into_any_element(), corners }
 }
 
+/// The ring over `bounds`. Its corners are made to fit, as a quad painted directly is not clamped as a box's style is:
+/// with those of a round button (`radius::FULL`) nothing of it would be drawn.
+fn ring_quad(bounds: Bounds<Pixels>, corners: Corners<Pixels>) -> PaintQuad {
+    let corners = corners.clamp_radii_for_quad_size(bounds.size);
+    quad(bounds, corners, transparent_black(), px(2.0), rgb(color::RING), BorderStyle::Solid)
+}
+
 /// The element of [`ring`].
 pub(super) struct Ring {
     frame: AnyElement,
@@ -155,11 +162,27 @@ impl Element for Ring {
         cx: &mut App,
     ) {
         self.frame.paint(window, cx);
-        let ring =
-            quad(bounds, self.corners, transparent_black(), px(2.0), rgb(color::RING), BorderStyle::Solid);
+        let ring = ring_quad(bounds, self.corners);
         match cx.default_global::<PendingRings>().0.last_mut() {
             Some(pending) => pending.push((ring, window.content_mask())),
             None => window.paint_layer(|window| window.paint_quad(ring)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{point, size};
+
+    use super::*;
+    use crate::theme::radius;
+
+    /// The ring of a round button is a circle, one with smaller corners keeps them.
+    #[test]
+    fn the_corners_of_a_ring_fit_it() {
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(34.0), px(34.0)));
+        let corners = |radius| ring_quad(bounds, Corners::all(radius)).corner_radii;
+        assert_eq!(corners(radius::FULL + px(3.0)), Corners::all(px(17.0)));
+        assert_eq!(corners(px(9.0)), Corners::all(px(9.0)));
     }
 }
