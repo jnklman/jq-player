@@ -30,12 +30,13 @@ use crate::widgets::scroll_scope;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Axis, BoxShadow, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription, TestSupportExt, WeakEntity,
-    Window, div, point, px, rgb,
+    App, AsyncApp, Axis, BoxShadow, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription, TestSupportExt,
+    WeakEntity, Window, div, point, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::redundancy::Call;
+use jq_core::error::{AppError, Error};
 use jq_core::{InputPatches, LocalSettings, OutputMatrix};
 
 use self::rules::{changed_fields, tab_problems, take_changes, with_edits};
@@ -57,6 +58,32 @@ use crate::widgets::{
 const WIDTH: Pixels = px(960.0);
 /// The dialog's height, at most the window less 32 px.
 const HEIGHT: Pixels = px(704.0);
+
+/// The settings `sent` were refused, as cues run and the audio device has to be opened again: asks whether to stop them,
+/// and if so sends the settings again. `None`: not to be stopped, so nothing is set.
+async fn ask_to_stop(
+    store: &Entity<Store>,
+    sent: &LocalSettings,
+    cx: &mut AsyncApp,
+) -> Option<Result<u64, Error>> {
+    let question = question::Ask {
+        title: t!("settings.stop_title"),
+        text: t!("settings.stop_text"),
+        answers: vec![
+            question::Answer::focused(t!("common.cancel")),
+            question::Answer::danger(t!("settings.stop_and_apply")),
+        ],
+        escape: Some(0),
+    };
+    if store.update(cx, |store, cx| store.ask(question, cx)).await != Some(1) {
+        return None;
+    }
+    let answer = store.update(cx, |store, cx| {
+        let settings = with_edits(&store.settings_view().settings, sent);
+        store.request(|reply| Request::StopAndSetSettings(Box::new(settings), reply), cx)
+    });
+    answer.await
+}
 
 /// The settings as they are, also without a show.
 fn settings_now(store: &Store) -> LocalSettings {
@@ -276,7 +303,7 @@ impl SettingsDialog {
 
     /// Sends the settings; the dialog stays open, and what the backend runs then is the new baseline (and draft), so
     /// nothing counts as changed. Refused: the refusal shows as a notice, the draft stays. Asks before the two
-    /// computers are parted.
+    /// computers are parted, and before cues are stopped to open the audio device again ([`ask_to_stop`]).
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_state(cx).can_apply() {
             return;
@@ -340,7 +367,14 @@ impl SettingsDialog {
                 store.update(cx, |store, cx| store.fail(e, cx));
             }
             let answer = match settings {
-                Some(answer) => answer.await,
+                Some(answer) => match answer.await {
+                    Some(Err(Error::App(AppError::AudioDeviceBusy)))
+                        if store.read_with(cx, |store, _| store.operated()) =>
+                    {
+                        ask_to_stop(&store, &sent, cx).await
+                    }
+                    answer => answer,
+                },
                 None => {
                     let _ = this.update(cx, |this, cx| this.settle(None, set.then_some(&sent), cx));
                     return;

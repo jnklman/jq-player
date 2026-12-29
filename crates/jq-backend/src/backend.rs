@@ -221,7 +221,11 @@ pub enum Request {
     /// the app.
     StartupSurvived,
     MidiLearn(Option<LearnTarget>, Reply),
+    /// Refused with [`AppError::AudioDeviceBusy`], and nothing is set, if the
+    /// audio device has to be opened again for it while cues run.
     SetSettings(Box<LocalSettings>, Reply),
+    /// The same, but stops all cues first where that would be refused.
+    StopAndSetSettings(Box<LocalSettings>, Reply),
     /// The settings that belong to no show, as [`ShowEvent::settings`] gave them, changed while none was open. If one is
     /// by now, it gets them, and keeps what is its own.
     SetGeneralSettings(Box<LocalSettings>, Reply),
@@ -529,6 +533,7 @@ fn from_operator(request: &Request) -> bool {
             | Request::OscOnSelected(..)
             | Request::Command(..)
             | Request::SetShowMode(..)
+            | Request::StopAndSetSettings(..)
             | Request::Redundancy(..)
     )
 }
@@ -804,12 +809,10 @@ fn handle<S: EventSink>(
             let _ = reply.send(session.as_ref().ok_or_else(no_show).and_then(Session::used_media));
         }
         Request::SetSettings(settings, reply) => {
-            let language = settings.language.clone();
-            let result = in_language(out, &language, || {
-                session.as_mut().ok_or_else(no_show).and_then(|s| s.set_settings(*settings, notices))?;
-                Ok(publish(out, session))
-            });
-            let _ = reply.send(result);
+            set_settings(out, session, *settings, false, &reply, notices);
+        }
+        Request::StopAndSetSettings(settings, reply) => {
+            set_settings(out, session, *settings, true, &reply, notices);
         }
         // (No show is open: see above.)
         Request::SetGeneralSettings(settings, reply) => {
@@ -920,6 +923,23 @@ fn general_settings<S>(out: &Out<S>) -> LocalSettings {
         LocalSettings::load_general(&out.services.settings_file).unwrap_or_default()
     };
     general.get_or_insert_with(read).clone()
+}
+
+/// Sets the settings of the open show; `stops`: also if cues have to be stopped for it.
+fn set_settings<S: EventSink>(
+    out: &Out<S>,
+    session: &mut Option<Session>,
+    settings: LocalSettings,
+    stops: bool,
+    reply: &Reply,
+    notices: &mut Vec<Notice>,
+) {
+    let language = settings.language.clone();
+    let result = in_language(out, &language, || {
+        session.as_mut().ok_or_else(no_show).and_then(|s| s.apply_settings(settings, stops, notices))?;
+        Ok(publish(out, session))
+    });
+    let _ = reply.send(result);
 }
 
 /// Checks and keeps settings changed while no show is open; the next one opens with them.

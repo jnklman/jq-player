@@ -1207,6 +1207,9 @@ trigger.keep_loaded_hint = Hat Vorrang, wenn der Arbeitsspeicher zum Vorladen (E
 
 # Settings dialog frame
 settings.midi_failed = MIDI-Eingang lässt sich nicht öffnen
+settings.stop_title = Alle Cues stoppen?
+settings.stop_text = Für diese Einstellungen muss das Audiogerät neu geöffnet werden. Das geht nicht, solange Cues laufen.
+settings.stop_and_apply = Cues stoppen und übernehmen
 settings.channels_invalid = Kanäle passen nicht zum Gerät
 settings.changes.one = Änderung
 settings.changes.other = Änderungen

@@ -22,6 +22,9 @@ const PREVIEW_VOICES: usize = 2;
 /// How long nothing has played before the output is opened again for an ASIO driver's inputs.
 const ASIO_QUIET: Duration = Duration::from_secs(2);
 
+/// How long the output has at most to fade out what is stopped before it is closed.
+const HEARD_OUT: Duration = Duration::from_millis(200);
+
 /// How the main output does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputNow {
@@ -186,6 +189,20 @@ impl Session {
             self.settings.device_names = names;
             self.save_settings();
         }
+    }
+
+    /// Stops all cues and waits until their short fades have left the device, which would click if it were closed before.
+    /// The show thread waits for the driver right after this anyway. As one step, so that nothing starts in between.
+    pub(super) fn stop_and_hear_out(&mut self) {
+        let start = Instant::now();
+        self.act(jq_core::Action::StopAll, start);
+        while !self.runner.is_idle() && start.elapsed() < HEARD_OUT {
+            std::thread::sleep(Duration::from_millis(2));
+            self.runner.tick(Instant::now());
+        }
+        // What is mixed is still on its way.
+        let left = HEARD_OUT.saturating_sub(start.elapsed());
+        std::thread::sleep(self.output.latency().unwrap_or_default().min(left));
     }
 
     /// Opens the output from the current settings and starts a new runner

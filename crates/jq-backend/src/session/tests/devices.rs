@@ -117,3 +117,63 @@ fn a_reopened_runner_keeps_the_stopwatches() {
     let w = &new.state(later).stopwatches[0];
     assert_eq!((w.running, w.elapsed, w.remaining), (true, 90, Some(510)));
 }
+
+/// A changed device is refused while a cue runs and changes nothing; told to stop the cues it is opened, and what
+/// played has faded out on the old one.
+#[test]
+fn cues_are_stopped_for_another_device_if_told_to() {
+    let dir = tempdir("stop-for-device");
+    let (writer, _notices) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hears = heard.clone();
+    sinks::plug_in("@stop-before", 2, move |samples, _| {
+        hears.lock().unwrap().extend(samples.iter().step_by(2).copied());
+    });
+    sinks::plug_in("@stop-after", 2, |_, _| {});
+    let on = |device: &str, session: &Session| LocalSettings {
+        device: Some(device.into()),
+        ..session.settings.clone()
+    };
+    session.set_settings(on("@stop-before", &session), &mut Vec::new()).unwrap();
+
+    // A constant level, so that a cut would be a step.
+    let frames = 48_000 * 20;
+    let mut wav = crate::remote::render::wav_header(frames).to_vec();
+    (0..frames * 2).for_each(|_| wav.extend_from_slice(&16_000i16.to_le_bytes()));
+    std::fs::write(dir.join("level.wav"), wav).unwrap();
+    let cue = Cue::new(CueKind::Sound(SoundCue::new(dir.join("level.wav").to_string_lossy())));
+    let id = cue.id;
+    let show = Show { cues: vec![cue], ..session.editor.show().clone() };
+    session.runner.set_show(show);
+    session.runner.handle(jq_core::Action::GoCue(id), Instant::now());
+    let loud = |heard: &[f32]| heard.last().is_some_and(|sample| *sample > 0.3);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !loud(&heard.lock().unwrap()) {
+        assert!(Instant::now() < deadline, "nothing is heard: {:?}", session.runner.take_notices());
+        session.runner.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    let busy = Err(AppError::AudioDeviceBusy.into());
+    assert_eq!(session.set_settings(on("@stop-after", &session), &mut Vec::new()), busy);
+    assert_eq!(session.settings.device.as_deref(), Some("@stop-before"));
+    // What needs no other device, or is refused for something else, stops nothing.
+    let other = LocalSettings { fade_all: 7.0, ..session.settings.clone() };
+    session.apply_settings(other, true, &mut Vec::new()).unwrap();
+    let wrong = LocalSettings { fade_all: -1.0, ..on("@stop-after", &session) };
+    assert!(session.apply_settings(wrong, true, &mut Vec::new()).is_err());
+    assert!(!session.runner.is_idle(), "plays on");
+
+    session.apply_settings(on("@stop-after", &session), true, &mut Vec::new()).unwrap();
+    assert_eq!(session.settings.device.as_deref(), Some("@stop-after"));
+    assert!(session.runner.is_idle() && session.audio_error.is_none());
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.last(), Some(&0.0), "faded out before the device was closed");
+    let step = heard.windows(2).map(|pair| pair[0] - pair[1]).fold(0.0, f32::max);
+    assert!(step < 0.05, "cut off: {step}");
+    drop(heard);
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}

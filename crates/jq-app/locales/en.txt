@@ -1209,6 +1209,9 @@ trigger.keep_loaded_hint = Comes first when the memory (RAM) for preloading (set
 
 # Settings dialog frame
 settings.midi_failed = The MIDI input cannot be opened
+settings.stop_title = Stop all cues?
+settings.stop_text = The audio device has to be opened again for these settings, which is not possible while cues are running.
+settings.stop_and_apply = Stop cues and apply
 settings.channels_invalid = The channels do not fit the device
 settings.changes.one = change
 settings.changes.other = changes

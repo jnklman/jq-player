@@ -961,3 +961,48 @@ fn without_a_show_the_settings_of_the_computer_are_set(cx: &mut TestAppContext) 
     crate::testing::click(window, "dialog-apply", cx);
     assert!(rx.try_iter().any(|request| matches!(request, Request::SetSettings(..))));
 }
+
+/// Refused because cues run, the program asks whether to stop them: "Cancel" sends nothing more and keeps the draft, the
+/// other answer sends the settings again, to be set with a stop.
+#[gpui_kit::test]
+fn asks_to_stop_cues_for_another_device(cx: &mut TestAppContext) {
+    use crate::store::Asked;
+
+    let (window, rx) = dialog(cx, None);
+    // A show thread whose cues run (every request needs its answer, or the test would wait for it).
+    let (tells, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for request in rx {
+            let (stops, settings, reply) = match request {
+                Request::SetSettings(settings, reply) => (false, settings, reply),
+                Request::StopAndSetSettings(settings, reply) => (true, settings, reply),
+                _ => continue,
+            };
+            let _ = tells.send((stops, settings.buffer_frames));
+            let _ = reply.send(if stops { Ok(1) } else { Err(AppError::AudioDeviceBusy.into()) });
+        }
+    });
+    let store = window.update(cx, |dialog, _, _| dialog.store.clone()).unwrap();
+    window
+        .update(cx, |dialog, _, cx| {
+            dialog.draft.buffer_frames = Some(256);
+            cx.notify();
+        })
+        .unwrap();
+    for stops in [false, true] {
+        crate::testing::click(window, "dialog-apply", cx);
+        cx.run_until_parked();
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), [(false, Some(256))]);
+        let asked = store.update(cx, |store, _| std::mem::take(&mut store.asked));
+        let [Asked::Question(ask, answer)] = &asked[..] else { panic!("asked once") };
+        assert!(ask.answers[0].focus && ask.escape == Some(0), "Enter and Esc stop nothing");
+        answer.try_send(usize::from(stops)).unwrap();
+        cx.run_until_parked();
+        let again: Vec<_> = told.try_iter().collect();
+        assert_eq!(again, if stops { vec![(true, Some(256))] } else { Vec::new() });
+        // (Set, the dialog waits for the show as it is then.)
+        let (saving, buffer_frames) =
+            window.update(cx, |dialog, _, _| (dialog.saving, dialog.draft.buffer_frames)).unwrap();
+        assert_eq!((saving, buffer_frames), (stops, Some(256)));
+    }
+}

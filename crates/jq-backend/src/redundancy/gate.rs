@@ -44,6 +44,7 @@ pub(crate) fn admit(request: Request, redundancy: &mut Redundancy, stage: &mut S
         | Request::New { reply, .. }
         | Request::SetShowMode(_, reply)
         | Request::Rename(_, reply)
+        | Request::StopAndSetSettings(_, reply)
         | Request::MidiLearn(Some(_), reply) => refuse(&reply, redundancy),
         Request::Save(reply) | Request::SaveOver(reply) | Request::SaveCopy(_, reply) if is_copy => {
             refuse(&reply, redundancy)

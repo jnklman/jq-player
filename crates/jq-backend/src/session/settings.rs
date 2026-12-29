@@ -20,9 +20,16 @@ impl Session {
     /// again, which is refused while cues run; a failed or lost one is tried
     /// again only while none run (see `audio_reopen`). The layout is left
     /// as it is: only `set_layout` changes it.
-    pub fn set_settings(
+    pub fn set_settings(&mut self, settings: LocalSettings, notices: &mut Vec<Notice>) -> Result<(), Error> {
+        self.apply_settings(settings, false, notices)
+    }
+
+    /// [`Self::set_settings`]; with `stops` all cues are stopped where it would be refused because they run, once
+    /// nothing else speaks against the settings.
+    pub fn apply_settings(
         &mut self,
         mut settings: LocalSettings,
+        stops: bool,
         notices: &mut Vec<Notice>,
     ) -> Result<(), Error> {
         settings.keep_own(&self.settings);
@@ -32,14 +39,20 @@ impl Session {
         }
         self.check_channels(&settings)?;
         let show_mode_changed = settings.show_mode != self.settings.show_mode;
+        let audio_changed =
+            settings.audio_differs(&self.settings) || self.output.needs_channels(settings.needed_channels());
+        let stops = stops && audio_changed && !self.runner.is_idle();
         let reopen = audio_reopen(
-            settings.audio_differs(&self.settings) || self.output.needs_channels(settings.needed_channels()),
+            audio_changed,
             self.audio_error.is_some()
                 || self.output.lost().is_some()
                 || self.output.needs_channels(settings.wanted_channels())
                 || (!self.asio_inputs && self.needs_asio_inputs(&settings)),
-            self.runner.is_idle(),
+            stops || self.runner.is_idle(),
         )?;
+        if stops {
+            self.stop_and_hear_out();
+        }
         if settings.media_watch != self.settings.media_watch {
             self.watcher.set_mode(settings.media_watch);
         }

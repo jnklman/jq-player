@@ -151,6 +151,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- Applying another audio device in the settings while cues are running offers to stop them, instead of only refusing.
 - The lists of audio devices in the audio menu and the settings, and that of programs in Settings › Input routing, follow
   by themselves what is plugged in and what plays, with WASAPI on Windows and PipeWire on Linux. The buttons that search
   again stay, for the other audio systems and as a backup.
