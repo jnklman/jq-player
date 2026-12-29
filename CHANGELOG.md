@@ -153,6 +153,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- The preview's channels are chosen from a list of the device's pairs (1/2, 2/3, 3/4, …) in Settings › Output routing,
+  instead of typing the first channel.
 - Applying another audio device in the settings while cues are running offers to stop them, instead of only refusing.
 - The lists of audio devices in the audio menu and the settings, and that of programs in Settings › Input routing, follow
   by themselves what is plugged in and what plays, with WASAPI on Windows and PipeWire on Linux. The buttons that search

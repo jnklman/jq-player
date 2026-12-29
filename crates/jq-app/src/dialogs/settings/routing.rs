@@ -1,11 +1,10 @@
 //! The routing tab: on which channels of the audio device the show's busses play, as a matrix (`matrix.rs`) with the
-//! channels' faders under it (`outputs.rs`), and where the preview does and how loud. The preview's pair is given by its
-//! first channel, typed into the draft as it is typed; one the device lacks is named in red. The matrix with its
+//! channels' faders under it (`outputs.rs`), and where the preview does and how loud. The preview's pair is any
+//! two neighbouring channels of its device; one the device lacks stays chosen, named in red. The matrix with its
 //! faders and the preview's level are heard as the draft has them ([`SettingsDialog::hear`]).
 
-use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, rgb};
+use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div};
 use jq_show::SILENCE_DB;
 
 use super::SettingsDialog;
@@ -13,19 +12,21 @@ use super::crosspoints::Columns;
 use super::matrix::{MatrixFields, matrix, missing_text};
 use super::outputs::{LIMITS, OutputFaders};
 use super::search::Panel;
-use super::tabs::{SELECT_WIDTH, draft_select, list_group, live_input, short_field, show_live, with_hints};
-use crate::audio_setup::{AudioSetup, PreviewMode, positive_or_none, preview_overlaps};
+use super::tabs::{SELECT_WIDTH, draft_select, list_group, with_hints};
+use crate::audio_setup::{AudioSetup, PreviewMode, fits, preview_overlaps};
 use crate::dialogs::DialogKind;
 use crate::errors::detail_text;
 use crate::fader::round_fader_db;
 use crate::format::db;
 use crate::i18n::t;
-use crate::theme::{StyleExt, color, space, text};
+use crate::theme::space;
 use crate::widgets::{Choice, NumberSpec, SliderField, warning, with_missing};
 
-/// The routing tab's fields: the preview's first channel and level, what the matrix keeps, the faders under it.
+/// As many channels are offered for the preview where it is not known how many its device has.
+const UNKNOWN_CHANNELS: u16 = 32;
+
+/// The routing tab's fields: the preview's level, what the matrix keeps, the faders under it.
 pub struct RoutingFields {
-    pub(super) preview: Entity<InputState>,
     pub(super) preview_level: Entity<SliderField>,
     pub(super) matrix: MatrixFields,
     pub(super) outputs: Entity<OutputFaders>,
@@ -37,22 +38,10 @@ impl RoutingFields {
         window: &mut Window,
         cx: &mut Context<SettingsDialog>,
     ) -> Self {
-        // An emptied field waits for the next digit instead of writing 1 back.
-        let preview = live_input(
-            |draft, typed| {
-                if let Some(first) = positive_or_none(typed) {
-                    draft.preview_channel = Some(usize::from(first));
-                }
-            },
-            |draft| draft.preview_channel.unwrap_or(1).to_string(),
-            subscriptions,
-            window,
-            cx,
-        );
         let preview_level = preview_level(window, cx);
         let dialog = cx.weak_entity();
         let outputs = cx.new(|cx| OutputFaders::new(dialog, window, cx));
-        Self { preview, preview_level, matrix: MatrixFields::new(subscriptions, window, cx), outputs }
+        Self { preview_level, matrix: MatrixFields::new(subscriptions, window, cx), outputs }
     }
 }
 
@@ -85,33 +74,25 @@ fn preview_level(window: &mut Window, cx: &mut Context<SettingsDialog>) -> Entit
     })
 }
 
-/// The field of the preview's first channel and the pair it makes beside it (`text::XS`, muted, or red where the device
-/// lacks a channel of it), wrapping.
-fn preview_pair(
-    input: &Entity<InputState>,
-    first: usize,
-    limit: Option<u16>,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) -> AnyElement {
-    show_live(input, first.to_string(), window, cx);
-    let pair = [first, first.saturating_add(1)];
-    let missing: Vec<usize> =
-        pair.into_iter().filter(|channel| limit.is_some_and(|limit| *channel > usize::from(limit))).collect();
-    let (note, colour) = if missing.is_empty() {
-        (t!("routing.pair", first = pair[0], second = pair[1]), color::MUTED_FOREGROUND)
+/// The pairs of neighbouring channels to choose from for the preview, by their first channel, of a device with `limit`;
+/// the one chosen stays, marked if the device lacks a channel of it.
+fn pair_choices(first: usize, limit: Option<u16>) -> Vec<Choice<usize>> {
+    let label = |first: usize| t!("routing.pair", first = first, second = first.saturating_add(1));
+    let last = usize::from(limit.unwrap_or(UNKNOWN_CHANNELS));
+    let choices = (1..last).map(|first| Choice::new(first, label(first))).collect();
+    let own = if fits(first, limit) {
+        label(first)
     } else {
-        (missing_text(&missing, limit), color::STOP_SOFT)
+        format!("{} ({})", label(first), t!("routing.is_missing"))
     };
-    let most = limit.map(|limit| u32::from(limit).saturating_sub(1));
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(space(2.5))
-        .child(short_field(input, t!("routing.preview_first_channel"), 1, most))
-        .child(div().text(text::XS).text_color(rgb(colour)).child(note))
-        .into_any_element()
+    with_missing(choices, Some(&first), own)
+}
+
+/// Which channels of the preview's pair the device lacks.
+fn missing_note(first: usize, limit: Option<u16>) -> Option<AnyElement> {
+    let lacks = |channel: &usize| limit.is_some_and(|limit| *channel > usize::from(limit));
+    let missing: Vec<usize> = [first, first.saturating_add(1)].into_iter().filter(lacks).collect();
+    (!missing.is_empty()).then(|| warning(missing_text(&missing, limit)).into_any_element())
 }
 
 pub fn routing_tab(
@@ -187,11 +168,19 @@ pub fn routing_tab(
         });
     }
     if mode != PreviewMode::Off {
-        panel.row(t!("routing.first_channel"), t!("routing.preview_keywords"), || {
-            let input = this.fields.routing.preview.clone();
+        panel.row(t!("routing.preview_channels_row"), t!("routing.preview_keywords"), || {
             let first = draft.preview_channel.unwrap_or(1);
-            let pair = preview_pair(&input, first, preview_limit, window, cx);
-            with_hints(pair, overlaps.then(|| warning(t!("routing.overlap")).into_any_element()))
+            let pair = draft_select(
+                "settings-preview-channels",
+                pair_choices(first, preview_limit),
+                &first,
+                false,
+                t!("routing.preview_channels"),
+                |this, first, _| this.draft.preview_channel = Some(first),
+                cx,
+            );
+            let overlap = overlaps.then(|| warning(t!("routing.overlap")).into_any_element());
+            with_hints(pair, missing_note(first, preview_limit).into_iter().chain(overlap))
         });
         panel.row(t!("routing.preview_level_row"), t!("routing.preview_level_keywords"), || {
             let (slider, level) = (this.fields.routing.preview_level.clone(), draft.preview_level_db);
@@ -201,5 +190,25 @@ pub fn routing_tab(
             });
             div().w_full().max_w(space(SELECT_WIDTH)).child(slider).into_any_element()
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_preview_is_offered_every_pair_of_neighbours() {
+        let firsts = |first, limit| -> Vec<usize> {
+            pair_choices(first, limit).iter().map(|choice| choice.value).collect()
+        };
+        assert_eq!(firsts(1, Some(4)), [1, 2, 3]);
+        assert_eq!(firsts(3, Some(2)), [1, 3], "one the device lacks stays");
+        assert_eq!(firsts(1, None).len(), 31);
+        assert_eq!(firsts(40, None).last(), Some(&40));
+        let marked = |first, limit| {
+            pair_choices(first, limit).last().unwrap().label.contains(&t!("routing.is_missing"))
+        };
+        assert!(marked(4, Some(4)) && !marked(3, Some(4)) && !marked(40, None));
     }
 }

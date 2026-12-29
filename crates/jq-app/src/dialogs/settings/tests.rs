@@ -151,13 +151,13 @@ fn type_into(
     cx.update_window(window.into(), |_, window, cx| window.input(typed, cx)).unwrap();
 }
 
-/// The preview's pair is written as typed; an emptied field writes nothing. The preview's device and channel rows show
-/// with the mode that has them.
+/// The preview's pair is chosen from those of neighbouring channels. The preview's device and channel rows show with the
+/// mode that has them.
 #[gpui_kit::test]
 fn routes_the_preview(cx: &mut TestAppContext) {
     let (window, _rx) = dialog_with(cx, SettingsTab::Routing);
     let device_row = format!("setting-{}", t!("midi_fields.device"));
-    let channel_row = format!("setting-{}", t!("routing.first_channel"));
+    let channel_row = format!("setting-{}", t!("routing.preview_channels_row"));
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(!found(window, &channel_row), "no preview");
@@ -175,16 +175,31 @@ fn routes_the_preview(cx: &mut TestAppContext) {
         assert!(found(window, &channel_row) && !found(window, &device_row));
     })
     .unwrap();
-    type_into(window, cx, |dialog| dialog.fields.routing.preview.clone(), "7");
+    // Below the matrix.
     window
-        .update(cx, |dialog, window, cx| {
-            assert_eq!(dialog.draft.preview_channel, Some(7));
-            dialog.fields.routing.preview.update(cx, |input, cx| input.set_value("", window, cx));
+        .update(cx, |dialog, _, cx| {
+            dialog.scroll.set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-10_000.0)));
+            cx.notify();
         })
         .unwrap();
-    window
-        .update(cx, |dialog, _, _| assert_eq!(dialog.draft.preview_channel, Some(7), "kept while empty"))
-        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        window.click("settings-preview-channels", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let second = ("menu-item", 1usize);
+        let label = t!("routing.pair", first = 2, second = 3);
+        assert_eq!(window.find(second).label(), Some(label.as_str()));
+        window.click(second, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.preview_channel, Some(2))).unwrap();
 }
 
 /// The preview's level is heard as its slider moves, its bottom as silence, but only "Apply" sets it: a dialog that goes
