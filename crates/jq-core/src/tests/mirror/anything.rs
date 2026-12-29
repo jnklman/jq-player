@@ -189,6 +189,10 @@ pub(super) fn pair(seed: u64, dice: &mut Dice, way: Way, effects: bool) -> Pair 
     }
     let mut pair = Pair::with(show, way);
     [&mut pair.lead, &mut pair.beside].into_iter().for_each(know_all_lengths);
+    // Of the first alone: the other is told what came of a GO.
+    let go_resets_at_end = seed / 16 % 2 == 1;
+    let settings = LocalSettings { go_resets_at_end, ..pair.lead.runner.settings().clone() };
+    pair.lead.runner.set_settings(settings);
     // (The seeds say as well how long the way takes, by fours.)
     pair.ppm = [0.0, 100.0, -500.0, 1000.0][(seed / 4 % 4) as usize];
     pair

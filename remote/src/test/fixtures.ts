@@ -108,6 +108,7 @@ export function settings(extra: Partial<LocalSettings> = {}): LocalSettings {
     jump_forward: 5,
     jump_end: 10,
     end_warning: 10,
+    go_resets_at_end: false,
     escape: 'stop_all',
     keys: [{ chord: chord('Space', { label: ' ' }), action: 'go' }],
     ...extra,

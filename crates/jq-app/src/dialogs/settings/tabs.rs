@@ -753,6 +753,19 @@ fn show_tab(
     panel.group(Some(t!("show_tab.protection")));
     seconds(panel, 2, t!("show_tab.lockout_keywords"), None, None);
     seconds(panel, 3, t!("show_tab.warning_keywords"), None, Some(t!("show_tab.warning_hint")));
+    let resets = this.draft.go_resets_at_end;
+    panel.group(Some(t!("show_tab.end")));
+    panel.row(t!("show_tab.go_at_end"), t!("show_tab.go_at_end_keywords"), || {
+        let toggle = draft_switch(
+            "settings-go-resets",
+            resets,
+            t!("show_tab.go_resets"),
+            |draft, on| draft.go_resets_at_end = on,
+            window,
+            cx,
+        );
+        with_hints(toggle, [hint(t!("show_tab.go_resets_hint")).into_any_element()])
+    });
 }
 
 /// How the program starts, reacts to the mouse and Esc and warns about a lost focus.

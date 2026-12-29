@@ -741,6 +741,7 @@ transport.next_cue = Nächster Cue
 transport.loading_tip = Wird noch geladen; GO geht trotzdem
 transport.loading = lädt …
 transport.end_of_list = Ende der Cueliste
+transport.end_resets = GO setzt die Show zurück
 transport.no_cues = Keine Cues
 active.count_active = {count} aktiv
 active.count_gaps = {count} in der Lücke
@@ -1427,6 +1428,11 @@ show_tab.lockout_keywords = doppelt Lockout GO
 show_tab.warning_time = Warnzeit vor Ende
 show_tab.warning_keywords = Restzeit Warnfarbe Laufbalken Ende
 show_tab.warning_hint = Färbt Laufbalken und Restzeit.
+show_tab.end = Ende der Cueliste
+show_tab.go_at_end = GO am Ende
+show_tab.go_at_end_keywords = Ende letzter Cue zurücksetzen Reset Anfang
+show_tab.go_resets = Show zurücksetzen
+show_tab.go_resets_hint = Stoppt alles; Playhead, Stoppuhren und Busse gehen auf ihren Anfang zurück.
 
 # Settings: shortcuts
 shortcuts.fixed_tip = Fest vergeben, wirkt immer

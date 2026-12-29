@@ -196,6 +196,9 @@ impl Runner {
         let whole = |id: CueId| self.with_descendants(id);
         let same = |tells: bool| tells.then_some(Did::Act(action));
         match action {
+            Action::Go if self.go_resets() => {
+                (!self.is_go_too_soon(now)).then_some(Did::Act(Action::ResetShow))
+            }
             Action::Go => self.playhead_cue().map(|cue| Did::Go { cue }),
             // (The playhead passes a scene marker.)
             Action::GoCue(id) => {

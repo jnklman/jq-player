@@ -10,6 +10,7 @@ in English and German.
 
 - **GO, STOP ALL, FADE ALL, PAUSE ALL** from the transport bar, keyboard, MIDI or OSC. GO reacts
   immediately and never waits for the UI; a GO lockout drops a second GO that comes too soon.
+  Past the last cue GO does nothing, or resets the show if set so (Settings › Flow).
 - **Panic (Esc):** fades everything out, a second Esc stops at once.
 - **Take back GO (oops)** fades out what the last GO started and puts the playhead back on its cue. **Discard
   changes** in the app menu stops everything, goes back to the first cue and undoes the unsaved changes; "Reset" on

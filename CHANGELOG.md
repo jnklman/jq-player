@@ -14,6 +14,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- A GO with the playhead past the last cue can reset the show: everything stops, the playhead goes to the first cue, and
+  stopwatches and busses go back to their start (Settings › Flow, off by default).
 - The start screen has the settings (gear at the top right, or Ctrl+,), so a computer, such as a backup, can be set up without
   opening a show. Only output and input routing need one.
 - Redundancy: two computers run the same show over the network, a primary and a backup that has the show with its edits

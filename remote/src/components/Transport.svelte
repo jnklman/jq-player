@@ -21,6 +21,8 @@
   let { compact = false }: { compact?: boolean } = $props();
 
   const next = $derived(cueById(ui.runtime?.playhead));
+  /** Past the last cue, where a GO resets the show. */
+  const resets = $derived(!next && cues().length > 0 && !!ui.view?.settings.go_resets_at_end);
   const armed = $derived(ui.runtime?.playhead_armed ?? true);
   const fadeAll = $derived(ui.view?.settings.fade_all ?? 5);
   const resumes = $derived(pauseResumes());
@@ -96,7 +98,7 @@
     <Button
       variant="go"
       class={['h-12 min-w-0 touch-none gap-2 px-2 text-xl font-bold', rejected && 'ring-4 ring-stop-soft']}
-      disabled={!next || !canControl()}
+      disabled={!(next || resets) || !canControl()}
       {...onPress(() => api.action({ action: 'go' }))}
     >
       GO{#if next?.number}<span class="truncate font-mono text-sm font-medium">{next.number}</span>{/if}
@@ -143,7 +145,7 @@
             'col-span-3 touch-none text-[34px] tracking-[2px] @[40rem]:col-span-1 @[60rem]:min-w-50',
             rejected && 'ring-4 ring-stop-soft',
           ]}
-          disabled={!next || !canControl()}
+          disabled={!(next || resets) || !canControl()}
           {...onPress(() => api.action({ action: 'go' }))}
         >
           GO{#if goHint}<span class={sub}>{goHint}</span>{/if}
@@ -184,6 +186,9 @@
                   </span>
                 {/snippet}
               </Tooltip>
+            {:else if resets}
+              <span class="shrink-0 font-mono text-[28px] font-semibold text-primary">{t('cuelist.end')}</span>
+              <span class="min-w-0 truncate text-2xl font-semibold">{t('transport.end_resets')}</span>
             {:else}
               <span class="truncate text-2xl font-semibold text-muted-foreground">
                 {cues().length ? t('transport.end_of_list') : t('transport.no_cues')}

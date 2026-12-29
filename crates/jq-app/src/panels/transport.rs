@@ -73,7 +73,10 @@ impl Shape {
 pub enum Next {
     Cue(NextCue),
     /// The playhead is past the last cue.
-    EndOfList,
+    EndOfList {
+        /// A GO resets the show there (`go_resets_at_end`).
+        resets: bool,
+    },
     NoCues,
 }
 
@@ -114,7 +117,7 @@ impl Next {
                 })
             }
             None if show.view.show.cues.is_empty() => Next::NoCues,
-            None => Next::EndOfList,
+            None => Next::EndOfList { resets: show.view.settings.go_resets_at_end },
         }
     }
 
@@ -271,40 +274,23 @@ impl Transport {
                             .test_support(),
                     );
                 }
-                // The number and the title share their baseline.
-                let (number_line, title_line) = (space(9.0), text::XL2.line);
-                let number_base = baseline(window, &cue.number, fonts::MONO, px(28.0), number_line);
-                let title_base = baseline(window, &cue.title, fonts::SANS, text::XL2.size, title_line);
-                let shift = number_base - title_base;
-                let title = label("next-title", cue.title.clone())
-                    .min_w_0()
-                    .mt(shift.max(px(0.0)))
-                    .text_size(text::XL2.size)
-                    .line_height(title_line)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(div().truncate().child(cue.title.clone()));
-                middle = middle
-                    .child(
-                        label("next-number", cue.number.clone())
-                            .flex_none()
-                            .mt((-shift).max(px(0.0)))
-                            .mono()
-                            .text_size(px(28.0))
-                            .line_height(number_line)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(color::PRIMARY))
-                            .child(cue.number.clone())
-                            .test_support(),
-                    )
-                    .child(
-                        if cue.tip.is_empty() { title } else { title.with_tip(Tip::new(cue.tip.clone())) }
-                            .test_support(),
-                    );
+                let (number, title) = number_and_title(&cue.number, &cue.title, window);
+                middle = middle.child(number.test_support()).child(
+                    if cue.tip.is_empty() { title } else { title.with_tip(Tip::new(cue.tip.clone())) }
+                        .test_support(),
+                );
                 script_ref = cue.script_ref.clone();
             }
-            Next::EndOfList | Next::NoCues => {
-                let text =
-                    if *next == Next::NoCues { t!("transport.no_cues") } else { t!("transport.end_of_list") };
+            Next::EndOfList { resets: true } => {
+                let (end, resets) = number_and_title(&t!("cuelist.end"), &t!("transport.end_resets"), window);
+                middle = middle.child(end.test_support()).child(resets.test_support());
+            }
+            empty @ (Next::EndOfList { resets: false } | Next::NoCues) => {
+                let text = if *empty == Next::NoCues {
+                    t!("transport.no_cues")
+                } else {
+                    t!("transport.end_of_list")
+                };
                 middle = middle.child(
                     label("next-empty", text.clone())
                         .min_w_0()
@@ -344,6 +330,31 @@ impl Transport {
     }
 }
 
+/// The next cue's number and title, or what stands in their place, on one baseline.
+fn number_and_title(number: &str, title: &str, window: &Window) -> (Stateful<Div>, Stateful<Div>) {
+    let (number_line, title_line) = (space(9.0), text::XL2.line);
+    let number_base = baseline(window, number, fonts::MONO, px(28.0), number_line);
+    let title_base = baseline(window, title, fonts::SANS, text::XL2.size, title_line);
+    let shift = number_base - title_base;
+    let number = label("next-number", number.to_owned())
+        .flex_none()
+        .mt((-shift).max(px(0.0)))
+        .mono()
+        .text_size(px(28.0))
+        .line_height(number_line)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(color::PRIMARY))
+        .child(number.to_owned());
+    let title = label("next-title", title.to_owned())
+        .min_w_0()
+        .mt(shift.max(px(0.0)))
+        .text_size(text::XL2.size)
+        .line_height(title_line)
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().truncate().child(title.to_owned()));
+    (number, title)
+}
+
 /// A box with a text, which it gives accessibility clients (GPUI's plain text is not in their tree).
 fn label(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
     let text: SharedString = text.into();
@@ -367,7 +378,7 @@ impl Render for Transport {
             .map_or((&[][..], 5.0), |show| (&show.view.settings.keys[..], show.view.settings.fade_all));
         let resumes = state.resumes();
         let hints = Hints::of(keys, fade_all, resumes, self.rejected);
-        let has_next = matches!(next, Next::Cue(_));
+        let can_go = matches!(next, Next::Cue(_) | Next::EndOfList { resets: true });
         // Of a computer that is not in control they look disabled, but a press is still sent: refused, it lights up the redundancy indicator.
         let operated = store.operated();
         let look = move |look: Look| if operated { look } else { look.disabled() };
@@ -379,8 +390,8 @@ impl Render for Transport {
             let store = self.store.clone();
             move |cx: &mut App| store.read(cx).act(action)
         };
-        let go = transport_button("go", look(Look::GO), go_name, has_next, self.rejected, window, cx);
-        let go = acts_on_press(go, has_next, pressed(Action::Go))
+        let go = transport_button("go", look(Look::GO), go_name, can_go, self.rejected, window, cx);
+        let go = acts_on_press(go, can_go, pressed(Action::Go))
             .when(!operated, |this| this.cursor_not_allowed())
             .on_click(cx.listener(|this, e, _, cx| {
                 if by_key(e) {
@@ -560,7 +571,7 @@ mod tests {
         assert_eq!(next.title, t!("group.untitled"));
         assert_eq!(next.tip, "");
         assert_eq!(next.controls, None);
-        assert_eq!(Next::of(Some(&show), None), Next::EndOfList);
+        assert_eq!(Next::of(Some(&show), None), Next::EndOfList { resets: false });
         assert_eq!(Next::of(Some(&super::tests::show(Vec::new())), None), Next::NoCues);
         assert_eq!(Next::of(None, None), Next::NoCues);
     }
@@ -623,6 +634,22 @@ mod tests {
             assert_ne!(window.find("go").disabled(), Some(true));
             assert_eq!(window.find("next-number").value(), Some("1"));
             assert_eq!(window.find("next-title").value(), Some("One"));
+            window.click("go", cx);
+        })
+        .unwrap();
+        assert_eq!(actions(&rx), [Action::Go]);
+    }
+
+    /// Past the last cue GO is there if it resets the show, and the box says so.
+    #[gpui_kit::test]
+    fn go_resets_past_the_last_cue_if_set(cx: &mut TestAppContext) {
+        let mut model = show(vec![cue("1", "One")]);
+        model.view.settings.go_resets_at_end = true;
+        let (window, _store, rx) = transport(cx, model);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("next-number").value(), Some(t!("cuelist.end").as_str()));
+            assert_eq!(window.find("next-title").value(), Some(t!("transport.end_resets").as_str()));
             window.click("go", cx);
         })
         .unwrap();

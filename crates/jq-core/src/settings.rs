@@ -264,6 +264,8 @@ pub struct LocalSettings {
     /// Shortest time between two GOs, seconds; a GO sooner after the last
     /// one is dropped. 0 = off.
     pub go_lockout: f64,
+    /// A GO with the playhead past the last cue resets the show ([`crate::Action::ResetShow`]); off = it does nothing.
+    pub go_resets_at_end: bool,
     /// Whether the last show is opened when the app starts.
     pub open_last: OpenLast,
     /// The show opened last; set by the backend, not by `set_settings`.
@@ -528,6 +530,7 @@ impl Default for LocalSettings {
             panic_fade: 1.0,
             panic_curve: FadeCurve::DECIBEL,
             go_lockout: 0.3,
+            go_resets_at_end: false,
             open_last: OpenLast::Off,
             last_show: None,
             preview_device: None,

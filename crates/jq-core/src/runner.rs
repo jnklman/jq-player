@@ -723,6 +723,12 @@ impl Runner {
         }
         self.flush_busses();
         match action {
+            Action::Go if self.go_resets() => {
+                if !self.go_locked_out(now) {
+                    self.act(Action::ResetShow, now);
+                    self.last_go = Some(now);
+                }
+            }
             Action::Go => self.go(now),
             Action::StopAll => self.stop_all(),
             Action::FadeAll => self.fade_all(self.settings.fade_all, now),

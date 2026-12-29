@@ -46,7 +46,15 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
             fields![output_routing, output_levels, preview_device, preview_channel, preview_level_db]
         }
         SettingsTab::Show => {
-            fields![fade_all, fade_all_curve, panic_fade, panic_curve, go_lockout, end_warning]
+            fields![
+                fade_all,
+                fade_all_curve,
+                panic_fade,
+                panic_curve,
+                go_lockout,
+                end_warning,
+                go_resets_at_end
+            ]
         }
         SettingsTab::Keys => {
             fields![keys, jump_back, jump_forward, jump_end, volume_step_db, pan_step, rate_step]

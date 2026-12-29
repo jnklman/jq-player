@@ -473,6 +473,8 @@ export interface LocalSettings {
   jump_end: number;
   /** Seconds before its end from which a running cue shows the warning colour (≥ 0; 0 = never). */
   end_warning: number;
+  /** A GO with the playhead past the last cue resets the show; otherwise it does nothing. */
+  go_resets_at_end: boolean;
   /** What Esc does while a dialog, menu or list is open. */
   escape: EscapeMode;
   /** The host's shortcuts for the actions the page carries out (`REMOTE_ACTIONS` in `src/keys.ts`). Esc is always

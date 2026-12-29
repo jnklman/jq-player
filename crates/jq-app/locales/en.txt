@@ -741,6 +741,7 @@ transport.next_cue = Next cue
 transport.loading_tip = Still loading; GO works anyway
 transport.loading = loading …
 transport.end_of_list = End of the cue list
+transport.end_resets = GO resets the show
 transport.no_cues = No cues
 active.count_active = {count} active
 active.count_gaps = {count} in the gap
@@ -1429,6 +1430,11 @@ show_tab.lockout_keywords = double lockout GO doppelt
 show_tab.warning_time = Warning time before end
 show_tab.warning_keywords = remaining time warning colour progress bar end Restzeit Warnfarbe Laufbalken
 show_tab.warning_hint = Colours progress bars and remaining time.
+show_tab.end = End of the cue list
+show_tab.go_at_end = GO at the end
+show_tab.go_at_end_keywords = end last cue reset start over Ende letzter Cue zurücksetzen
+show_tab.go_resets = Reset the show
+show_tab.go_resets_hint = Stops everything; playhead, stopwatches and busses go back to their start.
 
 # Settings: shortcuts
 shortcuts.fixed_tip = Reserved, always works

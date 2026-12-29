@@ -339,6 +339,68 @@ fn go_lockout_drops_a_second_go_too_soon() {
 }
 
 #[test]
+fn go_past_the_last_cue_resets_the_show_if_set() {
+    for resets in [false, true] {
+        let mut rig = Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav")]);
+        let settings =
+            LocalSettings { go_lockout: 0.3, go_resets_at_end: resets, ..rig.runner.settings().clone() };
+        rig.runner.set_settings(settings);
+        rig.act(Action::Go);
+        rig.run(400);
+        rig.act(Action::Go);
+        let bus = Control::BusLevel { bus: "main".into(), db: -20.0, fade: 0.0, relative: false };
+        rig.runner.control(bus, rig.now());
+        rig.run(100);
+        rig.act(Action::Go);
+        rig.run(20);
+        assert_eq!((rig.active().len(), rig.playhead()), (2, None), "too soon after the last cue's");
+        rig.run(300);
+        rig.act(Action::Go);
+        rig.run(200);
+        let level = rig.runner.state(rig.now()).busses[0].level_db;
+        if !resets {
+            assert_eq!((rig.active().len(), rig.playhead(), level), (2, None, -20.0));
+            continue;
+        }
+        assert!(rig.active().is_empty());
+        assert_eq!((rig.playhead().as_deref(), level), (Some("1"), 0.0));
+        rig.act(Action::Go);
+        rig.run(20);
+        assert!(rig.active().is_empty(), "the lockout counts from the reset");
+        rig.run(200);
+        rig.act(Action::Go);
+        rig.run(20);
+        assert_eq!(rig.active(), ["1"]);
+    }
+}
+
+#[test]
+fn only_a_go_at_the_end_of_a_list_with_cues_resets_the_show() {
+    let settings = LocalSettings { go_lockout: 0.0, go_resets_at_end: true, ..LocalSettings::default() };
+    let mut scene = sound("S", "len5000.wav");
+    scene.kind = CueKind::Scene(Default::default());
+    let id = scene.id;
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav"), scene]);
+    rig.runner.set_settings(settings.clone());
+    rig.act(Action::Go);
+    rig.act(Action::GoCue(id));
+    rig.run(20);
+    assert_eq!(
+        (rig.active(), rig.playhead()),
+        (vec!["1".to_owned()], None),
+        "a GO on a cue is none at the end"
+    );
+
+    let mut rig = Rig::new(Vec::new());
+    rig.runner.set_settings(settings);
+    let bus = Control::BusLevel { bus: "main".into(), db: -20.0, fade: 0.0, relative: false };
+    rig.runner.control(bus, rig.now());
+    rig.act(Action::Go);
+    rig.run(200);
+    assert_eq!(rig.runner.state(rig.now()).busses[0].level_db, -20.0, "a show without a list");
+}
+
+#[test]
 fn go_lockout_leaves_hotkeys_alone() {
     let first = sound("1", "len5000.wav");
     let second = sound("2", "len5000.wav");

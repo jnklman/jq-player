@@ -217,7 +217,7 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         "revision
         view.name
         view.settings.fade_all view.settings.jump_back view.settings.jump_forward view.settings.jump_end
-        view.settings.end_warning view.settings.escape
+        view.settings.end_warning view.settings.go_resets_at_end view.settings.escape
         view.settings.keys[].action view.settings.keys[].chord.code view.settings.keys[].chord.label
         view.settings.keys[].chord.ctrl view.settings.keys[].chord.shift view.settings.keys[].chord.alt
         view.cue_info.*.file_duration view.cue_info.*.duration view.cue_info.*.missing view.cue_info.*.probing

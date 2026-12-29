@@ -168,10 +168,20 @@ impl Runner {
         self.trigger(e.next, now, false, e.go);
     }
 
+    /// Whether a GO now would come too soon after the last one.
+    pub(super) fn is_go_too_soon(&self, now: Instant) -> bool {
+        let lockout = secs(self.settings.go_lockout);
+        self.last_go.is_some_and(|last| now.saturating_duration_since(last) < lockout)
+    }
+
+    /// Whether a GO at the playhead resets the show: it is past the last cue, and the settings say so.
+    pub(super) fn go_resets(&self) -> bool {
+        self.settings.go_resets_at_end && self.playhead.is_none() && !self.show.cues.is_empty()
+    }
+
     /// A GO now would come too soon after the last one: counts it as refused.
     pub(super) fn go_locked_out(&mut self, now: Instant) -> bool {
-        let lockout = secs(self.settings.go_lockout);
-        let locked = self.last_go.is_some_and(|last| now.saturating_duration_since(last) < lockout);
+        let locked = self.is_go_too_soon(now);
         if locked {
             self.go_rejected = self.go_rejected.wrapping_add(1);
         }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { keyboard } from '../lib/keys.svelte';
 import { backend } from '../test/backend';
-import { active, control, runtime, sound, view } from '../test/fixtures';
+import { active, control, runtime, settings, sound, view } from '../test/fixtures';
 import { renderUi } from '../test/render';
 import { asControl, loadShow, settle } from '../test/store';
 import Transport from './Transport.svelte';
@@ -57,6 +57,16 @@ describe('Transport', () => {
     } finally {
       keyboard.present = true;
     }
+  });
+
+  it('has a GO past the end of the list where it resets the show', async () => {
+    await loadShow(view([sound('a')], { settings: settings({ go_resets_at_end: true }) }), runtime());
+    asControl();
+    const { user } = await renderUi(Transport);
+    expect(screen.getByText('End')).toBeInTheDocument();
+    expect(screen.getByText('GO resets the show')).toBeInTheDocument();
+    await user.click(go());
+    expect(backend.actions).toEqual([{ action: 'go' }]);
   });
 
   it('has no GO past the end of the list or without cues', async () => {

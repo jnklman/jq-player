@@ -786,6 +786,25 @@ fn the_page_is_the_same() {
     assert_eq!(pair.beside.runner.page(), Some(pages[0]));
 }
 
+/// The other one's own setting is not asked, and a GO that is refused is not told.
+#[test]
+fn a_go_that_resets_the_show_resets_the_other_too() {
+    let mut pair = Pair::new(vec![sound("1", "len9000.wav")]);
+    let settings =
+        LocalSettings { go_lockout: 0.3, go_resets_at_end: true, ..pair.lead.runner.settings().clone() };
+    pair.lead.runner.set_settings(settings);
+    pair.act(Action::Go);
+    let told = pair.told.len();
+    pair.act(Action::Go);
+    assert_eq!(pair.told.len(), told, "locked out");
+    pair.run(400);
+    pair.act(Action::Go);
+    assert_eq!(*pair.told_last(), Did::Act(Action::ResetShow));
+    pair.agree_after(200);
+    assert!(pair.beside.active().is_empty());
+    assert_eq!(pair.beside.playhead().as_deref(), Some("1"));
+}
+
 #[test]
 fn loads_and_starts_at_a_time_come_to_the_same() {
     let cues = || {

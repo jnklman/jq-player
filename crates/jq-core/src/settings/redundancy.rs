@@ -155,6 +155,7 @@ pub struct SharedSettings {
     panic_fade: f64,
     panic_curve: FadeCurve,
     go_lockout: f64,
+    go_resets_at_end: bool,
     escape: EscapeMode,
     jump_back: f64,
     jump_forward: f64,
@@ -180,6 +181,7 @@ impl SharedSettings {
             panic_fade: settings.panic_fade,
             panic_curve: settings.panic_curve.clone(),
             go_lockout: settings.go_lockout,
+            go_resets_at_end: settings.go_resets_at_end,
             escape: settings.escape,
             jump_back: settings.jump_back,
             jump_forward: settings.jump_forward,
@@ -207,6 +209,7 @@ impl SharedSettings {
             panic_fade: shared.panic_fade,
             panic_curve: shared.panic_curve,
             go_lockout: shared.go_lockout,
+            go_resets_at_end: shared.go_resets_at_end,
             escape: shared.escape,
             jump_back: shared.jump_back,
             jump_forward: shared.jump_forward,
@@ -237,6 +240,7 @@ mod tests {
         let theirs = LocalSettings {
             fade_all: 8.0,
             go_lockout: 1.5,
+            go_resets_at_end: true,
             keys: Vec::new(),
             osc_listen: Some(53_000),
             osc_hosts: BTreeMap::from([("desk".to_owned(), "10.0.0.2:9000".to_owned())]),
@@ -248,6 +252,7 @@ mod tests {
         let mut both = own.clone();
         SharedSettings::of(&theirs).lay_over(&mut both);
         assert_eq!((both.fade_all, both.go_lockout, both.osc_listen), (8.0, 1.5, Some(53_000)));
+        assert!(both.go_resets_at_end);
         assert_eq!((both.device.as_deref(), both.language.as_str()), (Some("mine"), "auto"));
         assert!(both.keys.is_empty() && both.osc_hosts.len() == 1);
         assert_eq!(SharedSettings::of(&both), SharedSettings::of(&theirs));

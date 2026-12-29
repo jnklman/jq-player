@@ -122,6 +122,7 @@ struct Settings<'a> {
     jump_forward: f64,
     jump_end: f64,
     end_warning: f64,
+    go_resets_at_end: bool,
     escape: EscapeMode,
     /// Those of [`REMOTE_ACTIONS`], the only ones the page carries out.
     keys: Vec<&'a KeyBinding>,
@@ -365,6 +366,7 @@ impl<'a> Settings<'a> {
             jump_forward: settings.jump_forward,
             jump_end: settings.jump_end,
             end_warning: settings.end_warning,
+            go_resets_at_end: settings.go_resets_at_end,
             escape: settings.escape,
             keys: settings.keys.iter().filter(|key| REMOTE_ACTIONS.contains(&key.action)).collect(),
         }
