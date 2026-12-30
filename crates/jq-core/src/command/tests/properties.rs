@@ -543,7 +543,7 @@ fn properties_that_do_not_fit_are_refused() {
     assert_eq!(wrong("cue sound remove marks 5"), Problem::NotAmong { field: Field::Marks });
     assert_eq!(wrong("cue sound set bus 'bar'"), Problem::NoBus { name: "bar".into() });
     assert_eq!(wrong("cue osc set device 'bar'"), Problem::NoDevice { name: "bar".into() });
-    assert_eq!(wrong("cue b set volume 1"), Problem::OnBoard, "not those of the soundboard");
+    assert_eq!(wrong("cue b set volume 1"), Problem::OwnCue, "not that of a button");
 }
 
 /// Several properties in one line: from left to right, each cue what it has, and nothing if one of them is wrong.

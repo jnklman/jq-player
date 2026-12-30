@@ -330,8 +330,9 @@ pub(super) fn trigger(slot: &mut Option<MidiTrigger>, to: Option<&Given>) -> Opt
     Some(Given::Text(format!("{word} {} {number}", u16::from(channel) + 1)))
 }
 
-/// What a control cue acts on. `on_board`: the cue is a soundboard button's own, where none comes before it.
-fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Option<Given> {
+/// What a control cue acts on. `alone`: the cue is a soundboard button's or a trigger's own, where none comes before
+/// it.
+fn target(cue: &mut Cue, alone: bool, show: &Show, to: Option<&Given>) -> Option<Given> {
     let itself = cue.id;
     if let CueKind::GoTo(go) = &mut cue.kind {
         match to {
@@ -372,7 +373,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
         Some(_) => return None,
     };
     if let Some(new) = new {
-        if !cue.kind.target_modes(on_board).contains(&TargetMode::of(&new)) {
+        if !cue.kind.target_modes(alone).contains(&TargetMode::of(&new)) {
             return None;
         }
         cue.kind.set_targets(new);
@@ -691,11 +692,11 @@ pub(super) fn access(
     }
     let id = cue.id;
     let listed = show.index_of(id).is_some();
-    let root = listed || show.is_root(id);
-    let on_board = root && !listed;
-    // A button starts no next cue.
+    let root = listed || show.takes_keys(id);
+    // Of a button or a trigger, which start no next cue.
+    let alone = !listed && show.is_root(id);
     let has = match field {
-        F::Follow => !on_board,
+        F::Follow => !alone,
         F::Repeat => listed,
         F::Hotkey | F::Midi => root,
         F::ReleaseTrigger => root && cue.is_sounding(),
@@ -789,7 +790,7 @@ pub(super) fn access(
         | F::OthersHysteresis
         | F::OthersLowCut => others(cue, field, show, to),
         F::IgnoreOthers => choice(&mut cue.ignore_others, ON_OFF, to),
-        F::Targets => target(cue, on_board, show, to),
+        F::Targets => target(cue, alone, show, to),
         F::Exit => choice(&mut exit_of(cue)?.mode, EXITS, to),
         F::ExitLevel => choice(&mut exit_of(cue)?.level, LEVELS, to),
         F::ExitStop => choice(&mut exit_of(cue)?.stop, ON_OFF, to),

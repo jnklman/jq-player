@@ -179,7 +179,7 @@ pub enum Problem {
     /// The playhead is on no cue.
     NoPlayhead,
     NoneRuns,
-    /// The cue is in a group or on the soundboard, where it cannot be started by itself.
+    /// The cue is in a group, where it cannot be started by itself.
     NotListed {
         name: String,
     },
@@ -288,8 +288,8 @@ pub enum Problem {
     },
     /// Cues cannot go next to one that moves with them.
     MoveItself,
-    /// A soundboard button's own cue: commands are only for the cue list.
-    OnBoard,
+    /// The own cue of a soundboard button or a trigger: commands are only for the cue list.
+    OwnCue,
     NothingToUndo,
     NothingToRedo,
     /// An OSC message that does nothing.
@@ -360,7 +360,7 @@ pub struct Spot {
 }
 
 impl Spot {
-    /// After `beside` or before it; `None` for a cue on the soundboard.
+    /// After `beside` or before it; `None` for the own cue of a button or a trigger.
     fn new(beside: CueId, after: bool, show: &Show) -> Option<Self> {
         show.index_of(show.root_of(beside))?;
         let at = show.siblings(beside)?.iter().position(|cue| cue.id == beside)?;
@@ -911,7 +911,7 @@ fn edit(act: Act, typed: &Typed, cues: &[CueId], scene: &Scene) -> Result<Edit, 
         let cues = pick.cues(scene, false)?;
         Ok(if *after { cues.last() } else { cues.first() }.map(|cue| (*cue, *after)))
     };
-    let spot = |cue: CueId, after: bool| Spot::new(cue, after, show).ok_or(Problem::OnBoard);
+    let spot = |cue: CueId, after: bool| Spot::new(cue, after, show).ok_or(Problem::OwnCue);
     let place = || beside()?.map(|(cue, after)| spot(cue, after)).transpose();
     Ok(match act {
         Act::Delete => Edit::Delete,

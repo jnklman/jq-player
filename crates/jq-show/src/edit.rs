@@ -335,8 +335,8 @@ impl Editor {
     /// Moves cues of the main list or of groups (also a soundboard button's
     /// own group and the groups inside it) as a block into the main list
     /// (`group` `None`) or the group `group`, at `to` among the cues that stay
-    /// there; cues of other lists leave theirs. A button's own cue stays its
-    /// button's, and what is in a trigger's own group in that. They keep their
+    /// there; cues of other lists leave theirs. The own cue of a button or a
+    /// trigger stays there, and what is in a trigger's own group in that. They keep their
     /// order in the show; a cue inside a group that moves goes with its group.
     /// Scene markers go into no group, a group not into itself, and groups
     /// nest at most [`MAX_GROUP_DEPTH`](crate::MAX_GROUP_DEPTH) deep. Returns
@@ -456,7 +456,7 @@ impl Editor {
         if ids.is_empty() {
             return Err(ShowError::NothingSelected);
         }
-        // The list of the first cue: the main list or a group's (not a button's own cue, which is in none).
+        // The list of the first cue: the main list or a group's (not a button's or a trigger's own cue, which is in none).
         let (parent, _) = self.show.place_of(ids[0]).ok_or(ShowError::GroupMainOnly)?;
         let (list, prefix) = self.show.numbered_list(parent).ok_or(ShowError::GroupMainOnly)?;
         if ids.iter().any(|id| !list.iter().any(|c| c.id == *id)) {

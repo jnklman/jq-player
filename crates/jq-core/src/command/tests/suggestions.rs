@@ -1,5 +1,7 @@
 //! What is suggested while a line is typed, and the help.
 
+use jq_show::{CueStart, Mark};
+
 use super::*;
 
 #[test]
@@ -146,6 +148,31 @@ fn the_present_value_is_known() {
     {
         assert_eq!(present(line), None, "{line}");
     }
+}
+
+/// The own cues of triggers are neither suggested nor meant, and have none of the settings only a cue of the list has.
+#[test]
+fn own_cues_of_triggers_are_not_for_commands() {
+    let mut show = show();
+    let bell = Cue { title: "Rain bell".into(), ..Cue::new(CueKind::Sound(SoundCue::new("bell.wav"))) };
+    let own = bell.id;
+    let mut music = SoundCue::new("music.wav");
+    music.marks = vec![Mark::trigger(1.0, Some(CueStart::Own(Box::new(bell))))];
+    show.cues.push(Cue { number: "11".into(), title: "Music".into(), ..Cue::new(CueKind::Sound(music)) });
+    assert_eq!(editing().next(&show, "cue rain"), ["1", "10"]);
+    assert_eq!(editing().next(&show, "cue bell"), [""; 0]);
+    let set = |scene: &Scene| match parse("selected set volume 1").expect("a line") {
+        Ok(command) => command.check(&Scene { selected: &[own], ..*scene }),
+        Err((problem, _)) => Err(problem),
+    };
+    assert_eq!(editing().with(&show, set), Err(Problem::OwnCue));
+
+    let bell = show.cue(own).unwrap();
+    for field in [Field::Follow, Field::Repeat, Field::Hotkey, Field::Midi] {
+        assert_eq!(setting::now(field, bell, &show), None, "{field:?}");
+        assert!(setting::now(field, &show.cues[4], &show).is_some(), "{field:?}");
+    }
+    assert!(setting::now(Field::Volume, bell, &show).is_some());
 }
 
 #[test]

@@ -185,10 +185,11 @@ fn target_group(
     let first_bus = busses.first().map(|bus| bus.value.clone());
     let previous = previous_of(show, cue).map(picker_name);
     let candidates: Vec<Cue> = candidates(show, cue, kind).into_iter().cloned().collect();
-    let on_button = show.view.show.board_cues().any(|own| own.id == cue.id);
+    // The own cue of a soundboard button or a trigger has none before it.
+    let alone = show.position(cue.id).is_none() && show.view.show.is_root(cue.id);
     let modes = cue
         .kind
-        .target_modes(on_button)
+        .target_modes(alone)
         .into_iter()
         .map(|mode| Choice::new(mode, target_mode_label(mode)))
         .collect();

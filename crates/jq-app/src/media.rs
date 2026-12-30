@@ -8,11 +8,11 @@ use gpui_kit::{App, AsyncApp, Entity, Task, Window};
 use jq_backend::backend::Request;
 use jq_backend::clean_media::{Cleaned, Unused, clean_media, unused_media};
 use jq_backend::session::{Import, OnClash, check_import};
-use jq_core::AUDIO_EXTENSIONS;
 use jq_core::error::AppError;
+use jq_core::{AUDIO_EXTENSIONS, CueName};
 use jq_show::{Cue, CueId, CueKind};
 
-use crate::cue::cue_label;
+use crate::cue::{cue_label, cue_name};
 use crate::dialogs::clash::{Choices, Clash};
 use crate::dialogs::question::{Answer, Ask};
 use crate::errors::detail_text;
@@ -44,7 +44,8 @@ pub fn missing_files(show: &ShowModel) -> Vec<MissingFile> {
         };
         let uses = &mut files[at].uses;
         if !uses.iter().any(|(id, _)| *id == cue.id) {
-            uses.push((cue.id, cue_label(cue)));
+            let name = CueName::of(&show.view.show, cue);
+            uses.push((cue.id, if name.trigger_of.is_some() { cue_name(&name) } else { cue_label(cue) }));
         }
     };
     for cue in show.all_cues() {

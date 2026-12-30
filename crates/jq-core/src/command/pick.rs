@@ -94,15 +94,15 @@ impl Pick {
     }
 }
 
-/// The cues `who` means now, none if there are none. Those of soundboard buttons are left alone: commands are only for
-/// the cue list.
+/// The cues `who` means now, none if there are none. The own ones of soundboard buttons and triggers are left alone:
+/// commands are only for the cue list.
 pub(super) fn meant(who: &Who, scene: &Scene, listed: bool) -> Vec<CueId> {
     let mut cues = everywhere(who, scene, listed);
     cues.retain(|cue| scene.show.is_in_list(*cue) && (!listed || scene.show.index_of(*cue).is_some()));
     cues
 }
 
-/// The same, with those of soundboard buttons.
+/// The same, with those of soundboard buttons and triggers.
 fn everywhere(who: &Who, scene: &Scene, listed: bool) -> Vec<CueId> {
     match who {
         Who::Selected => scene.selected.to_vec(),
@@ -122,7 +122,7 @@ fn named(who: &Who, scene: &Scene, listed: bool) -> Result<Vec<CueId>, Problem> 
         return Err(Problem::NotListed { name: who.name() });
     }
     if *who != Who::Running && !everywhere(who, scene, false).is_empty() {
-        return Err(Problem::OnBoard);
+        return Err(Problem::OwnCue);
     }
     Err(match who {
         Who::Selected => Problem::NoneSelected,

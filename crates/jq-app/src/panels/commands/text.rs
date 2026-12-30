@@ -948,7 +948,7 @@ pub fn failure_text(failure: &Failure, show: &ShowModel) -> String {
         Problem::NoneLeft => t!("command.none_left"),
         Problem::NumberTaken { number } => t!("command.number_taken", number = number),
         Problem::MoveItself => t!("command.move_itself"),
-        Problem::OnBoard => t!("command.on_board"),
+        Problem::OwnCue => t!("command.own_cue"),
         Problem::NothingToUndo => t!("command.nothing_to_undo"),
         Problem::NothingToRedo => t!("command.nothing_to_redo"),
         Problem::Osc { address } => t!("command.osc_nothing", address = address),

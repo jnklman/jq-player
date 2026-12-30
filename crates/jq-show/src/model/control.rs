@@ -216,9 +216,9 @@ impl CueKind {
     /// The ways a control cue can pick its targets: a start cue only the previous cue with sound or chosen cues, which
     /// it can start; every other one also all running cues or those of a bus. Only a fade to a level or by a step also
     /// moves the fader of a bus, and only an effect cue changes its effects.
-    /// `on_button`: it stands on a button of the soundboard, where no cue comes before it; only one that has that
-    /// target all the same (linked with a cue of the list) still shows it.
-    pub fn target_modes(&self, on_button: bool) -> Vec<TargetMode> {
+    /// `alone`: it stands on a button of the soundboard or is a trigger's own, where no cue comes before it; only one
+    /// that has that target all the same (linked with a cue of the list) still shows it.
+    pub fn target_modes(&self, alone: bool) -> Vec<TargetMode> {
         let mut modes = vec![TargetMode::Previous, TargetMode::Cues];
         if !self.starts() {
             modes.extend([TargetMode::All, TargetMode::Bus]);
@@ -229,7 +229,7 @@ impl CueKind {
         if matches!(self, Self::Effect(_)) {
             modes.push(TargetMode::BusEffects);
         }
-        if on_button && !matches!(self.targets(), Some(Targets::Previous(_))) {
+        if alone && !matches!(self.targets(), Some(Targets::Previous(_))) {
             modes.retain(|mode| *mode != TargetMode::Previous);
         }
         modes

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use jq_show::{Bus, Cue, CueId, CueKind, Effect, EffectKind, EffectRef, GroupCue, Show};
+use jq_show::{Bus, Cue, CueId, CueKind, Effect, EffectKind, EffectRef, GroupCue, Show, with_inner};
 
 use super::grammar::{FORMS, Form, Part, SYNTAX, TOPICS, squash};
 use super::parse::{Want, is_osc, several, tokens, walk};
@@ -481,12 +481,9 @@ impl Completion {
     /// The cues by number and title: one typed in full, then those beginning with it, then the titles that have it;
     /// among equals the running ones first, then those from the playhead on.
     fn cues(&mut self, one: bool, listed: bool, begun: &Begun, scene: &Scene) {
-        let mut all: Vec<&Cue> = if listed { scene.show.cues.iter().collect() } else { scene.show.all() };
-        if !listed {
-            // The buttons' own come last.
-            let on_board: usize = scene.show.board_cues().map(|cue| 1 + cue.descendants().len()).sum();
-            all.truncate(all.len().saturating_sub(on_board));
-        }
+        // (Not those of buttons and triggers: commands are only for the cue list.)
+        let listed_cues = &scene.show.cues;
+        let all: Vec<&Cue> = if listed { listed_cues.iter().collect() } else { with_inner(listed_cues) };
         let at_playhead =
             scene.playhead.and_then(|id| all.iter().position(|cue| cue.id == id)).unwrap_or_default();
         let typed = &begun.text;

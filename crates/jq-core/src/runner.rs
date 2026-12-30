@@ -714,8 +714,8 @@ impl Runner {
         self.playhead.map(|i| self.show.cues[i].id)
     }
 
-    /// The cues in no group (the list's, then the soundboard's own) that run, are paused or wait to start, themselves
-    /// or something inside them.
+    /// The cues in no group (the list's, then the own ones of soundboard and triggers) that run, are paused or wait to
+    /// start, themselves or something inside them.
     pub fn running_roots(&self) -> Vec<CueId> {
         let runs = |cue: &&Cue| self.is_running(cue.id) || (cue.is_group() && self.is_running_tree(cue.id));
         self.show.roots().filter(runs).map(|cue| cue.id).collect()
