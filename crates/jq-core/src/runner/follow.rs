@@ -10,7 +10,7 @@ use jq_show::CueId;
 
 use super::active::Active;
 use super::drift::{Drift, FAR, GLIDE, MOST, PULL};
-use super::repair::{LATE, TimerName, timer_names};
+use super::repair::{LATE, TimerName, same_timers, timer_names};
 use super::{Runner, secs};
 use crate::mirror::{Offset, Snapshot, ToldKind, VoiceName};
 
@@ -196,10 +196,12 @@ impl Runner {
         let since = self.following.kept.replace(time).map_or(0.0, |kept| (time - kept).clamp(0.0, 1.0));
         let before = std::mem::take(&mut self.following.far);
         let mut closer = Closer { since, before, far: Vec::new() };
-        let (names, there) = (timer_names(&mine.timers), timer_names(&theirs.timers));
-        for ((timer, own), name) in self.timers.iter_mut().zip(&mine.timers).zip(&names) {
-            let told = there.iter().position(|of| of == name).map(|i| &theirs.timers[i]);
-            let Some(told) = told.filter(|told| told.go == own.go && told.paused == own.paused) else {
+        let names = timer_names(&mine.timers);
+        let there = same_timers(&mine.timers, &theirs.timers, age);
+        for (((timer, own), name), told) in self.timers.iter_mut().zip(&mine.timers).zip(&names).zip(there) {
+            let Some(told) =
+                told.map(|i| &theirs.timers[i]).filter(|told| told.go == own.go && told.paused == own.paused)
+            else {
                 continue;
             };
             let same = matches!((&own.kind, &told.kind), (ToldKind::Item { .. }, ToldKind::Item { .. }))

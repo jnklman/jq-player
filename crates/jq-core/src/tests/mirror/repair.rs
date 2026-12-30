@@ -63,6 +63,15 @@ impl Pair {
         self.beside.runner.unlike(&snapshot, now - at, now)
     }
 
+    /// From now on the other hears again what is done, and takes what was told before as done, though it is as it is.
+    pub(super) fn join_quietly(&mut self) {
+        self.send();
+        self.on_way.clear();
+        self.deaf = false;
+        let done = self.told.last().map_or(0, |told| told.number);
+        self.beside.runner.pass_over_told(done);
+    }
+
     /// Both are the same, to the ear as well.
     #[track_caller]
     pub(super) fn is_same(&mut self) {
@@ -1129,7 +1138,7 @@ fn broken_commands_do_no_harm() {
 }
 
 /// `did` as the next command.
-fn told_next(rig: &Rig, did: Did) -> Told {
+pub(super) fn told_next(rig: &Rig, did: Did) -> Told {
     let number = rig.runner.told_number() + 1;
     Told { number, at: Duration::ZERO, did, go: None, choices: Vec::new(), playhead: None }
 }

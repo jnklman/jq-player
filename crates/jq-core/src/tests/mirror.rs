@@ -10,6 +10,7 @@ mod anything;
 mod cost;
 mod drift;
 mod messages;
+mod rare;
 mod repair;
 mod stretchers;
 
@@ -72,6 +73,9 @@ impl Before {
             || told.is_some_and(|told| told.did == Did::Jump) && self.passes != passes(rig)
             // It may end before the pause gets to it.
             || told.is_some_and(pauses) && self.ends
+            // A jump just then: where it is over already, what follows has begun, while the other still plays what the
+            // jump leaves of it (a stretched one for 0.2 s) and goes on after that.
+            || told.is_some_and(|told| told.did == Did::Jump) && self.ends
     }
 }
 
@@ -1124,7 +1128,7 @@ fn all_that_is_told_survives_the_way() {
         Control::BusReset { bus: None },
     ];
     let did = [
-        Did::Go { cue },
+        Did::Go { cue, repeat_done: 2 },
         Did::Load { cue, secs: 1.0 / 3.0, start: true },
         Did::Unload,
         Did::Panic { secs: None },

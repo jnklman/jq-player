@@ -127,6 +127,23 @@ impl Runner {
         }
     }
 
+    /// The file the order of playlist `id` has for the step that plays, if that is what plays.
+    pub(super) fn file_playing_in_order(&self, id: CueId) -> Option<usize> {
+        let playing = self.active.iter().find(|a| a.cue == id && !a.stopping)?;
+        let item = playing.item.filter(|item| !item.removed)?;
+        step_file(self.orders.get(&id), item.step, item.count).filter(|file| *file == item.file)
+    }
+
+    /// The order of playlist `id` came once its item had begun, by another one: what plays gives way to what that step is
+    /// by now, from its start.
+    pub(super) fn play_as_ordered(&mut self, id: CueId, now: Instant) {
+        let Some(i) = self.active.iter().position(|a| a.cue == id && !a.stopping) else { return };
+        let Some(item) = self.active[i].item else { return };
+        let a = self.active.remove(i);
+        self.send(|e| e.stop(a.voice));
+        self.next_items_from(id, item.step, a.carry(now), a.go, a.paused_at.map(|_| now), now);
+    }
+
     /// Goes on with a playlist's items from step `from` on, as
     /// [`Runner::start_items_from`]; if none can start, the playlist is over
     /// (a broken cue must not break the chain).

@@ -56,6 +56,8 @@ const MANY: usize = 5;
 /// The same thing is set right so often within [`FUTILE`] at most.
 const TRIES: usize = 3;
 const FUTILE: Duration = Duration::from_secs(20);
+/// Once it is as it should be so long after that, setting it right has helped, and does not count any more.
+const HELPED: Duration = Duration::from_secs(2);
 /// Longest a voice waits for a streamed file to be read where it starts.
 const READ_WAIT: Duration = Duration::from_secs(1);
 /// So long after it was asked for, a file is not waited for any more, unless another report has its voice.
@@ -257,6 +259,37 @@ pub(super) fn timer_names(timers: &[ToldTimer]) -> Vec<TimerName> {
     names
 }
 
+/// Which of `theirs` each of `mine` is, `theirs` being told `age` ago. Of several with the same name but for the last part, as
+/// cues that start one another in a circle have, it is the nearest in time of the same GO: which comes first changes each
+/// time one has come round. `None`: none, or it has just come round on one of the two.
+pub(super) fn same_timers(mine: &[ToldTimer], theirs: &[ToldTimer], age: Duration) -> Vec<Option<usize>> {
+    let what = |timers| timer_names(timers).into_iter().map(|(cue, owner, kind, _)| (cue, owner, kind));
+    let (names, there): (Vec<_>, Vec<_>) = (what(mine).collect(), what(theirs).collect());
+    let mut same = vec![None; mine.len()];
+    let mut near = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let of_name = || there.iter().enumerate().filter(|(_, of)| *of == name).map(|(told, _)| told);
+        if names.iter().filter(|of| *of == name).count() == 1 && of_name().count() <= 1 {
+            same[i] = of_name().next();
+            continue;
+        }
+        near.extend(of_name().filter_map(|told| {
+            let (own, timer) = (&mine[i], &theirs[told]);
+            let apart = (own.left - aged(timer.left, timer.paused, age)).abs();
+            let fits = (own.go, own.paused) == (timer.go, timer.paused) && apart <= LATE;
+            fits.then_some((apart, i, told))
+        }));
+    }
+    near.sort_by(|one, other| one.0.total_cmp(&other.0));
+    let mut taken = vec![false; theirs.len()];
+    for (_, i, told) in near {
+        if same[i].is_none() && !taken[told] {
+            (same[i], taken[told]) = (Some(told), true);
+        }
+    }
+    same
+}
+
 /// Both `None`, or both something that `near` takes as the same.
 fn alike<T>(one: Option<T>, other: Option<T>, near: impl Fn(T, T) -> bool) -> bool {
     match (one, other) {
@@ -273,6 +306,27 @@ fn lag(mine: &Snapshot, theirs: &Snapshot) -> f64 {
 
 fn close(one: f64, other: f64) -> bool {
     (one - other).abs() <= 0.02
+}
+
+/// Both are there for the same, and what a step of a playlist takes along is alike.
+fn same_kind(own: &ToldKind, there: &ToldKind, age: Duration) -> bool {
+    let (ToldKind::Item { carry: own, .. }, ToldKind::Item { carry, .. }) = (own, there) else {
+        return own == there;
+    };
+    let sends = |carry: &crate::mirror::ToldCarry| {
+        let mut busses: Vec<_> = carry.sends.iter().map(|(bus, _)| bus.clone()).collect();
+        busses.sort();
+        busses
+    };
+    let rate = |one: f64, other: f64| (one - other).abs() <= 0.2;
+    alike(own.level, carry.level, same_level)
+        && alike(own.pan, carry.pan, close)
+        && alike(own.pan_by, carry.pan_by, close)
+        && alike(own.speed.0, carry.speed.0, rate)
+        && alike(own.speed.1, carry.speed.1, close)
+        && alike(own.rate_by, carry.rate_by, rate)
+        && sends(own) == sends(carry)
+        && own.effects.is_like(&carry.effects, age, LATE)
 }
 
 fn aged(left: f64, stands: bool, age: Duration) -> f64 {
@@ -311,7 +365,11 @@ impl Runner {
         self.repairs.take_report(theirs, now.checked_sub(age).unwrap_or(now));
         // What does not become the same whatever is done is left as it is, rather than begun anew for ever.
         let done = &mut self.repairs.done;
-        done.retain(|(_, at)| now.saturating_duration_since(*at) < FUTILE);
+        done.retain(|(before, at)| {
+            let since = now.saturating_duration_since(*at);
+            let differs = |(differs, _): &(Differs, Instant)| before.is_same_matter(differs);
+            since < HELPED || (since < FUTILE && due.iter().chain(&rest).any(differs))
+        });
         let (futile, due): (Vec<_>, Vec<_>) = due.into_iter().partition(|(differs, _)| {
             done.iter().filter(|(before, _)| before.is_same_matter(differs)).count() >= TRIES
         });
@@ -370,6 +428,24 @@ impl Runner {
         let mut found = self.differences(&mine, &theirs, age);
         self.lacking(&theirs, &mut found);
         found.iter().map(|differs| format!("{differs:?}")).collect()
+    }
+
+    /// All that was told up to `number` counts as done.
+    #[cfg(test)]
+    pub(crate) fn pass_over_told(&mut self, number: u64) {
+        self.mirror.number = number;
+    }
+
+    /// No cue moves anything any more, though all goes on the way it was going; no move of effects keeps its number.
+    #[cfg(test)]
+    pub(crate) fn forget_fades(&mut self) {
+        self.fading.clear();
+        let now = self.now;
+        for a in &mut self.active {
+            let told = a.live_effects.told(now);
+            let own = |id| if id == 0 { 0 } else { id + 1000 };
+            a.live_effects.become_told(&a.chain, &told, own, (now, Duration::ZERO), false);
+        }
     }
 
     #[cfg(test)]
@@ -762,6 +838,8 @@ impl Runner {
         if elsewhere {
             return found.push(Differs::Elsewhere(name));
         }
+        // (On a paused voice everything on its way stands.)
+        let age = if there.paused { Duration::ZERO } else { age };
         let mut moved = Vec::new();
         let level = |one: f64, other: f64| same_level(one.max(SILENCE_DB), other.max(SILENCE_DB));
         let state = |voice: &ToldVoice| (voice.stopping, voice.ends, voice.excluded);
@@ -823,40 +901,41 @@ impl Runner {
 
     fn timers_differ(&self, mine: &Snapshot, theirs: &Snapshot, age: Duration, found: &mut Vec<Differs>) {
         let (names, there) = (timer_names(&mine.timers), timer_names(&theirs.timers));
-        for (name, timer) in there.iter().zip(&theirs.timers) {
+        let same = same_timers(&mine.timers, &theirs.timers, age);
+        let left = |timer: &ToldTimer| aged(timer.left, timer.paused, age);
+        let alike = |own: &ToldTimer, timer: &ToldTimer| {
+            (own.go, own.paused) == (timer.go, timer.paused)
+                && (own.left - left(timer)).abs() <= LATE
+                && same_kind(&own.kind, &timer.kind, age)
+        };
+        // Those that come round again and again are due on one of the two while they have just begun anew on the other.
+        let mut own: Vec<usize> = (0..names.len()).filter(|i| same[*i].is_none()).collect();
+        let mut turns = |name: &TimerName, timer: &ToldTimer| {
+            let turned = own.iter().position(|i| {
+                let (of, own) = (&names[*i], &mine.timers[*i]);
+                (of.0, of.1, of.2) == (name.0, name.1, name.2)
+                    && (own.go, own.paused) == (timer.go, timer.paused)
+                    && (left(timer) <= LATE || own.left <= LATE)
+            });
+            turned.map(|i| own.remove(i)).is_some()
+        };
+        // (All of a name are set right at once.)
+        let mut differs = |name: &TimerName| {
+            let differs = Differs::Timer((name.0, name.1, name.2, 0));
+            if !found.contains(&differs) {
+                found.push(differs);
+            }
+        };
+        for (told, (name, timer)) in there.iter().zip(&theirs.timers).enumerate() {
             if self.show.cue(timer.cue).is_none() {
                 continue;
             }
-            let own = names.iter().position(|own| own == name).map(|i| &mine.timers[i]);
-            let same = own.is_some_and(|own| {
-                let left = aged(timer.left, timer.paused, age);
-                (own.go, own.paused) == (timer.go, timer.paused)
-                    && (own.left - left).abs() <= LATE
-                    && match (&own.kind, &timer.kind) {
-                        (ToldKind::Item { carry: own, .. }, ToldKind::Item { carry, .. }) => {
-                            let sends = |carry: &crate::mirror::ToldCarry| {
-                                let mut busses: Vec<_> =
-                                    carry.sends.iter().map(|(bus, _)| bus.clone()).collect();
-                                busses.sort();
-                                busses
-                            };
-                            alike(own.level, carry.level, same_level)
-                                && alike(own.pan, carry.pan, close)
-                                && alike(own.pan_by, carry.pan_by, close)
-                                && alike(own.speed.0, carry.speed.0, |one, other| (one - other).abs() <= 0.2)
-                                && alike(own.speed.1, carry.speed.1, close)
-                                && alike(own.rate_by, carry.rate_by, |one, other| (one - other).abs() <= 0.2)
-                                && sends(own) == sends(carry)
-                                && own.effects.is_like(&carry.effects, age, LATE)
-                        }
-                        (own, there) => own == there,
-                    }
-            });
-            if !same {
-                found.push(Differs::Timer(*name));
+            let is = same.iter().position(|of| *of == Some(told)).map(|i| &mine.timers[i]);
+            if !is.map_or_else(|| turns(name, timer), |own| alike(own, timer)) {
+                differs(name);
             }
         }
-        found.extend(names.iter().filter(|name| !there.contains(name)).map(|name| Differs::Timer(*name)));
+        own.into_iter().for_each(|i| differs(&names[i]));
     }
 
     fn fades_differ(&self, mine: &Snapshot, theirs: &Snapshot, age: Duration, found: &mut Vec<Differs>) {
@@ -874,12 +953,15 @@ impl Runner {
             let left = (secs(fade.duration).saturating_sub(secs(fade.elapsed))).as_secs_f64();
             aged(left, fade.paused, age)
         };
+        // As good as over on one may be over on the other, also if it was paused just then and stays like that: brought
+        // here, it would have nothing left to move.
+        let ends = |fade: &ToldFade, age: Duration| !fade.loaded && left(fade, age) <= LATE;
         for fade in &theirs.fades {
             if self.show.cue(fade.cue).is_none() {
                 continue;
             }
             let own = mine.fades.iter().find(|own| own.cue == fade.cue);
-            let same = own.is_some_and(|own| {
+            let same = own.map_or(ends(fade, age), |own| {
                 (own.go, own.paused, own.loaded) == (fade.go, fade.paused, fade.loaded)
                     && (left(own, Duration::ZERO) - left(fade, age)).abs() <= LATE
                     && (fade.loaded || moves(own) == moves(fade))
@@ -889,7 +971,8 @@ impl Runner {
             }
         }
         let gone = |own: &&ToldFade| !theirs.fades.iter().any(|fade| fade.cue == own.cue);
-        found.extend(mine.fades.iter().filter(gone).map(|own| Differs::Fade(own.cue)));
+        let extra = mine.fades.iter().filter(gone).filter(|own| !ends(own, Duration::ZERO));
+        found.extend(extra.map(|own| Differs::Fade(own.cue)));
         for group in &theirs.groups {
             let same = mine.groups.iter().any(|own| {
                 (own.group, own.next, own.wait, own.go) == (group.group, group.next, group.wait, group.go)
@@ -995,17 +1078,7 @@ impl Runner {
                 (None, Repaired::Bus, true)
             }
             Differs::BusEffects(id) => {
-                let told = theirs.busses.iter().find(|bus| bus.bus == *id);
-                if let (Some(told), Some(bus)) = (told, self.show.bus(id)) {
-                    let live = self.faders.effects_mut(id);
-                    live.become_told(
-                        &bus.effects,
-                        &told.effects,
-                        |there| numbers.of(there),
-                        (now, age),
-                        false,
-                    );
-                }
+                self.take_effects(&ToldChain::Bus(id.clone()), theirs, age, now, numbers);
                 (None, Repaired::Effects, true)
             }
             Differs::Duck(cue) => {
@@ -1052,17 +1125,7 @@ impl Runner {
                 (Some(name.0), Repaired::Sends, true)
             }
             Differs::Effects(name) => {
-                if let (Some(told), Some(i)) = (voice(name), self.voice_there(*name)) {
-                    let a = &mut self.active[i];
-                    a.live_effects.become_told(
-                        &a.chain,
-                        &told.effects,
-                        |there| numbers.of(there),
-                        (now, age),
-                        false,
-                    );
-                    a.dry = dry_there(&a.live_effects, told);
-                }
+                self.take_effects(&ToldChain::Voice(*name), theirs, age, now, numbers);
                 (Some(name.0), Repaired::Effects, true)
             }
             Differs::Next(name) => {
@@ -1072,7 +1135,7 @@ impl Runner {
                 (Some(name.0), Repaired::Next, true)
             }
             Differs::Timer(name) => {
-                self.set_timer(*name, theirs, age, now, numbers);
+                self.set_timers(*name, theirs, age, now, numbers);
                 (Some(name.0), Repaired::Next, true)
             }
             Differs::Fade(cue) => {
@@ -1080,6 +1143,12 @@ impl Runner {
                 if let Some(fade) = theirs.fades.iter().find(|fade| fade.cue == *cue) {
                     let fading = self.fading_there(fade, age, now, numbers);
                     self.fading.push(fading);
+                    if !fade.loaded {
+                        // The effects may be where they have to be, but no longer moved by it: it would be over at once.
+                        fade.chains
+                            .iter()
+                            .for_each(|(of, _)| self.take_effects(of, theirs, age, now, numbers));
+                    }
                 }
                 (Some(*cue), Repaired::Fade, true)
             }
@@ -1112,6 +1181,34 @@ impl Runner {
                     self.turn_page(page, now);
                 }
                 (None, Repaired::Page, true)
+            }
+        }
+    }
+
+    /// The effects of a chain become what they are there.
+    fn take_effects(
+        &mut self,
+        of: &ToldChain,
+        theirs: &Snapshot,
+        age: Duration,
+        now: Instant,
+        numbers: &Numbers,
+    ) {
+        let number = |there| numbers.of(there);
+        match of {
+            ToldChain::Voice(name) => {
+                if let (Some(told), Some(i)) = (theirs.voice(*name), self.voice_there(*name)) {
+                    let a = &mut self.active[i];
+                    a.live_effects.become_told(&a.chain, &told.effects, number, (now, age), told.paused);
+                    a.dry = dry_there(&a.live_effects, told);
+                }
+            }
+            ToldChain::Bus(id) => {
+                let told = theirs.busses.iter().find(|bus| bus.bus == *id);
+                if let (Some(told), Some(bus)) = (told, self.show.bus(id)) {
+                    let live = self.faders.effects_mut(id);
+                    live.become_told(&bus.effects, &told.effects, number, (now, age), false);
+                }
             }
         }
     }
@@ -1273,20 +1370,26 @@ impl Runner {
         }
     }
 
-    fn set_timer(
+    /// All timers of this name, whichever of several: one for the other they could take each other's place.
+    fn set_timers(
         &mut self,
-        name: TimerName,
+        (cue, owner, kind, _): TimerName,
         theirs: &Snapshot,
         age: Duration,
         now: Instant,
         numbers: &Numbers,
     ) {
-        let own: Vec<ToldTimer> = self.snapshot(now).timers;
-        if let Some(i) = timer_names(&own).iter().position(|own| *own == name) {
-            self.timers.remove(i);
+        let is = |name: &TimerName| (name.0, name.1, name.2) == (cue, owner, kind);
+        let mut own = timer_names(&self.snapshot(now).timers).into_iter();
+        self.timers.retain(|_| !own.next().is_some_and(|name| is(&name)));
+        for (name, told) in timer_names(&theirs.timers).iter().zip(&theirs.timers) {
+            if is(name) {
+                self.set_timer(told, age, now, numbers);
+            }
         }
-        let Some(i) = timer_names(&theirs.timers).iter().position(|own| *own == name) else { return };
-        let told = &theirs.timers[i];
+    }
+
+    fn set_timer(&mut self, told: &ToldTimer, age: Duration, now: Instant, numbers: &Numbers) {
         let left = secs(told.left).saturating_sub(if told.paused { Duration::ZERO } else { age });
         let kind = match &told.kind {
             ToldKind::Follow => TimerKind::Follow,

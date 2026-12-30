@@ -266,6 +266,15 @@ fn differs(seed: u64, turn: usize, pair: &mut Pair) -> String {
     )
 }
 
+fn way(seed: u64) -> Way {
+    match seed % 4 {
+        0 => Way::Constant(0),
+        1 => Way::Constant(30),
+        2 => Way::Bursts,
+        _ => Way::Jitter(fastrand::Rng::with_seed(seed)),
+    }
+}
+
 /// Plays the shows of `seeds`, over all kinds of ways, some at once.
 fn play(seeds: std::ops::Range<u64>, turns: usize, effects: bool, clocks: bool) {
     let count = seeds.end - seeds.start;
@@ -277,13 +286,7 @@ fn play(seeds: std::ops::Range<u64>, turns: usize, effects: bool, clocks: bool) 
             if seed >= seeds.end {
                 return (unexplained, wrong);
             }
-            let way = match seed % 4 {
-                0 => Way::Constant(0),
-                1 => Way::Constant(30),
-                2 => Way::Bursts,
-                _ => Way::Jitter(fastrand::Rng::with_seed(seed)),
-            };
-            match course(seed, turns, way, (effects, clocks)) {
+            match course(seed, turns, way(seed), (effects, clocks)) {
                 Ok(Course::Alike) => {}
                 Ok(Course::Unexplained) => unexplained.push(seed),
                 Err(why) => wrong.push(why),
@@ -338,4 +341,18 @@ fn whatever_is_done_to_effects_for_long_comes_to_the_same_beside() {
 fn whatever_is_done_for_long_comes_to_the_same_by_another_clock() {
     play(1000..5000, 60, false, true);
     play(1000..2000, 60, true, true);
+}
+
+/// Single shows a longer test has found, in each of the ways they are played: `SEEDS=1953,1890 cargo test -p jq-core replay --
+/// --ignored --nocapture`.
+#[test]
+#[ignore = "for the seeds in the environment"]
+fn replay() {
+    let seeds = std::env::var("SEEDS").unwrap_or_default();
+    for seed in seeds.split(',').filter_map(|seed| seed.trim().parse().ok()) {
+        for (effects, clocks) in [(false, false), (true, false), (false, true), (true, true)] {
+            let went = course(seed, 60, way(seed), (effects, clocks));
+            println!("{seed}, effects {effects}, another clock {clocks}: {went:?}");
+        }
+    }
 }

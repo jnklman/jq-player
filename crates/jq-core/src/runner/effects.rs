@@ -325,8 +325,10 @@ impl Runner {
             if part == Part::On && to > 0.5 {
                 a.dry.retain(|id| *id != effects::id_of(own.id));
             }
-            let duration = if a.paused_at.is_some() { Duration::ZERO } else { duration };
-            a.live_effects.start(&own, part, to, by_hand(duration), now);
+            // (The engine does it at once on a paused voice, where anything on its way would stand.)
+            let fade = by_hand(duration);
+            let fade = if a.paused_at.is_some() { Fade { time: Duration::ZERO, ..fade } } else { fade };
+            a.live_effects.start(&own, part, to, fade, now);
         }
         self.sync_effects();
     }

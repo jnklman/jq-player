@@ -51,7 +51,7 @@ impl Told {
     /// The cue of a GO on the list.
     pub fn go_cue(&self) -> Option<CueId> {
         match self.did {
-            Did::Go { cue } => Some(cue),
+            Did::Go { cue, .. } => Some(cue),
             _ => None,
         }
     }
@@ -60,6 +60,7 @@ impl Told {
     /// (Times and values are brought into their range where they are used.)
     pub(crate) fn is_sane(&self) -> bool {
         let count = |count: u64| count <= MOST;
+        let passes = |done: u32| done <= 1 << 30;
         let step = |step: usize| step < MOST_STEPS;
         let voice = |name: &VoiceName| name.1.is_none_or(step);
         let of_did = match &self.did {
@@ -67,6 +68,7 @@ impl Told {
                 count(*start) && [*files_in_list, *from, files.len()].into_iter().all(step)
             }
             Did::Begun(begun) => begun.iter().all(|(_, start)| count(*start)),
+            Did::Go { repeat_done, .. } => passes(*repeat_done),
             Did::Oops { go, .. } => count(*go),
             Did::Load { secs, .. } => secs.is_finite(),
             _ => true,
@@ -85,7 +87,7 @@ impl Told {
             _ => true,
         });
         let of_playhead = self.playhead.is_none_or(|playhead| {
-            playhead.repeat_done <= 1 << 30 && playhead.go.is_none_or(|(go, _)| count(go))
+            passes(playhead.repeat_done) && playhead.go.is_none_or(|(go, _)| count(go))
         });
         count(self.number) && self.go.is_none_or(count) && of_did && of_choices && of_playhead
     }
@@ -95,7 +97,7 @@ impl Told {
         use Commanded as Is;
         let one = |cues: &[CueId]| cues.first().copied().filter(|_| cues.len() == 1);
         Some(match &self.did {
-            Did::Go { cue } => Is::Go(*cue),
+            Did::Go { cue, .. } => Is::Go(*cue),
             Did::Load { cue, start, .. } => {
                 if *start {
                     Is::Start(*cue)
@@ -177,6 +179,8 @@ pub(crate) enum Did {
     /// A GO on this cue of the list.
     Go {
         cue: CueId,
+        /// The passes of it before (a GO straight on a cue counts them anew), for an oops to go back to.
+        repeat_done: u32,
     },
     /// One that means the same on both.
     Act(Action),

@@ -154,10 +154,10 @@ impl Runner {
         moved: bool,
     ) -> Option<Did> {
         match did {
-            Did::Go { cue } => {
+            Did::Go { cue, repeat_done } => {
                 let went = choices.iter().any(|choice| matches!(choice, Choice::Went(_)));
                 // (Refused; or on a disarmed cue, which only takes the playhead.)
-                if went { Some(Did::Go { cue }) } else { moved.then_some(Did::Playhead) }
+                if went { Some(Did::Go { cue, repeat_done }) } else { moved.then_some(Did::Playhead) }
             }
             Did::Playhead => moved.then_some(did),
             Did::Load { .. } => match loaded? {
@@ -200,13 +200,15 @@ impl Runner {
             Action::Go if self.go_resets() => {
                 (!self.is_go_too_soon(now)).then_some(Did::Act(Action::ResetShow))
             }
-            Action::Go => self.playhead_cue().map(|cue| Did::Go { cue }),
+            Action::Go => self.playhead_cue().map(|cue| Did::Go { cue, repeat_done: self.repeat_done }),
             // (The playhead passes a scene marker.)
             Action::GoCue(id) => {
                 let index = self.show.index_of(id)?;
                 let passes_on = !self.show.cues[index].disarmed;
                 let index = if passes_on { self.show.playable_from(index) } else { Some(index) };
-                index.map_or(Some(Did::Playhead), |index| Some(Did::Go { cue: self.show.cues[index].id }))
+                index.map_or(Some(Did::Playhead), |index| {
+                    Some(Did::Go { cue: self.show.cues[index].id, repeat_done: 0 })
+                })
             }
             // Always, also with nothing running: it is then where nothing should run either.
             Action::StopAll | Action::ResetShow => same(true),
@@ -425,10 +427,10 @@ impl Runner {
             r.show.cue(*cue).is_some() || r.active.iter().chain(&r.tails).any(|a| a.cue == *cue)
         };
         match did {
-            Did::Go { cue } => {
+            Did::Go { cue, repeat_done } => {
                 self.flush_busses();
                 let Some(index) = self.show.index_of(*cue) else { return self.mirror.miss(Missed::Gone) };
-                self.playhead = Some(index);
+                (self.playhead, self.repeat_done) = (Some(index), *repeat_done);
                 self.take_go(index, now);
             }
             Did::Act(action) => {
@@ -530,11 +532,15 @@ impl Runner {
                 let begun = self.mirror.begun.get(cue).copied().unwrap_or_default();
                 if *start == begun {
                     // It plays already, by an order of its own if this one comes late.
+                    let before = self.file_playing_in_order(*cue);
                     if let Some(running) = self.orders.get_mut(cue) {
                         if !running.is_like(&order()) {
                             *running = order();
                         }
                         running.take(*from, files);
+                        if before.is_some() && self.file_playing_in_order(*cue) != before {
+                            self.play_as_ordered(*cue, now);
+                        }
                         self.arm();
                     }
                 } else if (begun + 1..=begun + STARTS_AHEAD).contains(start) && self.show.cue(*cue).is_some()

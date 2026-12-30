@@ -519,7 +519,9 @@
   notes the answer as a `Choice` and takes the told one while obeying. Follows, waits and all else cues do by themselves are not
   told, except for shuffled orders (`Did::Drawn`), as both do them alike. `handle` and `control` are for commands from outside;
   inside the runner call `act` and `apply`. `tests/mirror/anything.rs` does anything in any order to a pair: what is new for the
-  operator to do belongs in its `act` (run the ignored long one after larger changes). It is sent as MessagePack with names,
+  operator to do belongs in its `act` (run the ignored long one after larger changes). A show it finds is played again by
+  `SEEDS=1953 cargo test -p jq-core replay -- --ignored --nocapture`; what was wrong gets a small test in
+  `tests/mirror/rare.rs`. It is sent as MessagePack with names,
   never JSON, as levels can be −∞. `hold_messages` has MIDI and OSC cues take their course without sending.
   Where the two come apart all the same, a `Snapshot` of all that runs (`mirror/snapshot.rs`, made by `Runner::snapshot`) brings the
   second back (`runner/repair.rs`): `take_over_state` at once, `compare` only what two reports in a row find different. It
