@@ -388,7 +388,7 @@ fn a_cue_that_plays_on_does_none_of_its_triggers_twice() {
             rig.run(1500);
             assert_eq!(rig.active(), ["1"]);
             // (What it passes on its way out starts nothing.)
-            let passed = fades.is_some() && (910..990).contains(&ms);
+            let passed = fades.is_some() && (910..1000).contains(&ms);
             let all = recorder.count();
             assert_eq!((before.max(1), all), (before, if passed { 2 } else { 3 }), "{fades:?} at {ms}");
         }

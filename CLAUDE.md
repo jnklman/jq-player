@@ -464,9 +464,12 @@
 
 - **Triggers in the runner** (`crates/jq-core/src/runner/triggers.rs`): `Runner::trigger_ahead` starts what a trigger links to, by the
   GO of the cue it belongs to, as a direct start (a second trigger counts). Where a trigger is and on which passes it counts is what the
-  voice was started with (`Active::triggers`), what it starts is asked when it is told. `Runner::begin` is the moment, set only
-  during that call: sounds get it as `begin_at`, whatever else a cue does waits for it as a `Fire` timer (`waits_for_begin`), a second trigger or
-  resume as `TimerKind::Trigger`; a new kind of cue has to be sorted in there. A voice that waits (`Active::waits`, `begins`) has no
+  voice was started with (`Active::triggers`), what it starts is asked when it is told. Only what sounds is started ahead,
+  and only where nothing that comes before it could act on it or change whether it starts (`starts_ahead`); all else is a
+  `TimerKind::Trigger` at the moment itself, held and called off with the music, and those of one moment are all done, in their order.
+  `Runner::begin` is the moment, set only while something is started ahead: sounds get it as `begin_at`, a cue beside them that does
+  something else waits for it as a `Fire` timer (`waits_for_begin`), what starts with that one (`followed`) does not wait for the timer;
+  a new kind of cue has to be sorted in there. A voice that waits (`Active::waits`, `begins`) has no
   `started` yet. What is restarted is only stopped when its next run begins (`stop_for_next`). Circles without time between them end by the
   start depth (`Active::depth`), and the files of what is linked are armed with the cue (`standby.rs`, `add_triggered`). On its way to
   a stop a cue starts nothing. `Active::triggers_told` is the cursor as last told; `None`, as after a jump: by the place. A

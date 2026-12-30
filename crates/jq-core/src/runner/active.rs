@@ -490,12 +490,12 @@ pub(super) struct OnExit {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum TimerKind {
     /// Pre-wait elapsed: fire the cue (`direct`: see [`super::Runner::trigger`];
-    /// `from`: see [`super::Runner::trigger_from`]).
-    Fire { direct: bool, from: Option<StartFrom> },
+    /// `from`: see [`super::Runner::trigger_from`]; `followed`: the cue that starts with it is there already, waiting for
+    /// its frame).
+    Fire { direct: bool, from: Option<StartFrom>, followed: bool },
     /// The owner reached its follow point: trigger the cue.
     Follow,
-    /// Playback of the owner comes to a trigger of the cue, of which something runs already (what it starts from the top
-    /// it starts ahead, see [`super::triggers`]).
+    /// Playback of the owner comes to a trigger of the cue, which is not started ahead (see [`super::triggers`]).
     Trigger,
     /// The gap after a playlist item is over: start step `step` (see
     /// [`Item::step`]).

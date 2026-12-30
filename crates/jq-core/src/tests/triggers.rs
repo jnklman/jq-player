@@ -371,6 +371,162 @@ fn a_circle_without_time_is_broken_off() {
     assert_eq!(rig.runner.take_notices(), []);
 }
 
+/// A stop, a pause or a fade that comes first leaves alone what comes after it at the same moment, as without triggers:
+/// in one group, or by two triggers at one place.
+#[test]
+fn what_acts_on_all_comes_before_what_starts_after_it() {
+    let all = || Targets::All(AllKeyword::All);
+    let first = [
+        stop_cue("2", all()),
+        pause_cue("2", all(), PauseAction::Pause),
+        fade("2", all(), VolumeAction::FadeOut, Some(0.05)),
+    ];
+    for first in first {
+        for grouped in [false, true] {
+            let (hit, sent) = (right("3", "len500.wav"), midi("4"));
+            let mut cues = vec![first.clone(), hit, sent];
+            let marks = if grouped {
+                cues = vec![group_of("5", GroupMode::All, cues)];
+                vec![starts(0.4, &cues[0])]
+            } else {
+                cues.iter().map(|cue| starts(0.4, cue)).collect()
+            };
+            cues.insert(0, left("1", "len1000.wav", marks));
+            let mut rig = armed(cues);
+            let recorder = devices::MidiRecorder::default();
+            rig.runner.set_midi_out(Some(Box::new(recorder.clone())));
+            rig.act(Action::Go);
+            rig.run(390);
+            assert_eq!((rig.active(), recorder.count()), (vec!["1".to_owned()], 0));
+            rig.run(110);
+            let hit = active_state(&rig, "3").unwrap();
+            assert!(!hit.paused && hit.fading_out.is_none() && hit.level_db > -0.1, "{first:?} {grouped}");
+            assert!((hit.elapsed - 0.1).abs() < 0.021, "{first:?} {grouped}: {}", hit.elapsed);
+            assert_eq!(recorder.count(), 1, "{first:?} {grouped}");
+        }
+    }
+    // Also where the first ends the music, as played, so in a load, and at the music's very start.
+    for (at, load) in [(0.4, false), (0.4, true), (0.0, false), (0.0, true)] {
+        let mut music = left("1", "len1000.wav", vec![]);
+        let stop = stop_cue("2", Targets::Cues(vec![music.id]));
+        let (hit, sent) = (right("3", "len500.wav"), midi("4"));
+        if let CueKind::Sound(sound) = &mut music.kind {
+            sound.marks = [&stop, &hit, &sent].map(|cue| starts(at, cue)).to_vec();
+        }
+        let mut rig = armed(vec![music, stop, hit, sent]);
+        know_lengths(&mut rig, &["len1000.wav", "len500.wav"]);
+        let recorder = devices::MidiRecorder::default();
+        rig.runner.set_midi_out(Some(Box::new(recorder.clone())));
+        let first = cue_id(&rig, "1");
+        if load {
+            rig.ms = 450;
+            rig.act(Action::StartAt(first, 450));
+        } else {
+            rig.act(Action::Go);
+            rig.run(450);
+        }
+        assert_eq!(
+            (rig.active(), recorder.count()),
+            (vec!["3".to_owned()], usize::from(!load)),
+            "{at} {load}"
+        );
+    }
+}
+
+/// What sends or acts on something else does not delay a sound that starts with it: neither beside it in a group nor as
+/// the next of its chain.
+#[test]
+fn a_sound_after_a_cue_without_sound_begins_on_the_frame_as_well() {
+    let old = sound("4", "len70.wav");
+    let stop = || with_follow(stop_cue("5", Targets::Cues(vec![old.id])), FollowWhen::Start);
+    let sent = || with_follow(midi("6"), FollowWhen::Start);
+    for mode in [GroupMode::All, GroupMode::Sequence] {
+        let all = group_of("2", mode, vec![stop(), sent(), right("3", "len50.wav")]);
+        let mut rig = armed(vec![left("1", "len1000.wav", vec![starts(0.345, &all)]), all, old.clone()]);
+        let recorder = devices::MidiRecorder::default();
+        rig.runner.set_midi_out(Some(Box::new(recorder.clone())));
+        rig.act(Action::Go);
+        assert_eq!(begins(&mut rig, 340, 10), [0; 0]);
+        assert_eq!(recorder.count(), 0);
+        assert_eq!(begins(&mut rig, 260, 10), [5]);
+        assert_eq!((recorder.count(), rig.runner.take_notices()), (1, vec![]));
+    }
+}
+
+/// A music that starts itself again at a trigger does so on the frame, and what else is started there or just before
+/// comes all the same.
+#[test]
+fn a_cue_that_starts_itself_again_starts_the_others_too() {
+    for others in [vec![], vec![0.38], vec![0.4], vec![0.4, 0.4]] {
+        for first in [false, true] {
+            let mut music = with_second(right("1", "len1000.wav"), SecondTrigger::Restart);
+            let sent = midi("2");
+            let again = starts(0.4, &music);
+            if let CueKind::Sound(sound) = &mut music.kind {
+                sound.marks = others.iter().map(|at| starts(*at, &sent)).collect();
+                sound.marks.insert(if first { 0 } else { others.len() }, again);
+            }
+            let mut rig = armed(vec![music, sent]);
+            let recorder = devices::MidiRecorder::default();
+            rig.runner.set_midi_out(Some(Box::new(recorder.clone())));
+            rig.act(Action::Go);
+            rig.run(1300);
+            assert_eq!((rig.active(), recorder.count()), (vec!["1".to_owned()], 3 * others.len()));
+            let into = elapsed(&rig, "1");
+            let late = if others.is_empty() { 0.011 } else { 0.07 };
+            assert!((into - 0.1).abs() < late, "{others:?} {first}: {into}");
+        }
+    }
+}
+
+/// Whether a cue still runs counts at the moment of the trigger, not when the engine tells of it.
+#[test]
+fn a_cue_over_just_before_the_trigger_is_started_again() {
+    for last in [80, 90, 95, 99] {
+        let hit = right("3", &format!("len{last}.wav"));
+        let first = with_follow(wait("2", 0.0), FollowWhen::Start);
+        let marks = vec![starts(0.3, &first), starts(0.4, &first)];
+        let mut rig = armed(vec![left("1", "len1000.wav", marks), first, hit]);
+        rig.act(Action::Go);
+        rig.run(430);
+        assert_eq!(rig.active(), ["1", "3"], "{last}");
+        assert!(elapsed(&rig, "3") < 0.031);
+        assert_eq!(rig.runner.take_notices(), []);
+    }
+}
+
+/// Stopped, the music starts nothing more, also what it has told of already; paused, it does so once it goes on.
+#[test]
+fn nothing_is_started_after_a_stop() {
+    for stop in [Action::StopAll, Action::FadeAll, Action::PauseAll] {
+        for ms in 380..=400 {
+            let sent = midi("2");
+            let mut rig = armed(vec![left("1", "len1000.wav", vec![starts(0.4, &sent)]), sent]);
+            let recorder = devices::MidiRecorder::default();
+            rig.runner.set_midi_out(Some(Box::new(recorder.clone())));
+            rig.act(Action::Go);
+            for _ in 0..ms - 5 {
+                rig.mixer.process(&mut [0.0; 2]);
+                rig.ms += 1;
+                let now = rig.now();
+                rig.runner.tick(now);
+            }
+            // What the engine tells of just now is read only after that.
+            rig.mixer.process(&mut [0.0; 10]);
+            rig.ms += 5;
+            rig.act(stop);
+            let before = recorder.count();
+            rig.run(100);
+            assert_eq!(recorder.count(), before, "{stop:?} at {ms}");
+            if stop == Action::PauseAll {
+                rig.act(Action::ResumeAll);
+                rig.run(200);
+                assert_eq!(recorder.count(), 1, "at {ms}");
+            }
+        }
+    }
+}
+
 /// Two triggers at one place that jump there would come again and again, more of them each time.
 #[test]
 fn a_load_of_triggers_that_jump_to_themselves_is_refused() {

@@ -428,8 +428,9 @@ impl Runner {
         // (The nesting is of one call only.)
         let Timer { at: _, cue, kind, owner, go, paused, depth: _ } = timer;
         let kind = match kind {
-            TimerKind::Fire { direct, from } => ToldKind::Fire {
+            TimerKind::Fire { direct, from, followed } => ToldKind::Fire {
                 direct: *direct,
+                followed: *followed,
                 from: from.map(|StartFrom { secs, fade, fade_in }| (secs, fade, fade_in)),
             },
             TimerKind::Follow => ToldKind::Follow,

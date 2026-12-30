@@ -3,7 +3,7 @@
 //! modules below; here are its own state, what each action does, the tick that carries everything on, and changes
 //! to the show and settings.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1399,18 +1399,24 @@ impl Runner {
 
         // The earliest first: after a stall several are due.
         let mut caught_up = 0;
-        while let Some((i, _)) = (self.timers.iter().enumerate())
-            .filter(|(_, t)| t.paused.is_none() && t.at <= now)
-            .min_by_key(|(_, t)| t.at)
-        {
-            let t = self.timers.remove(i);
+        // Triggers that come at the same moment are all due by then, whatever the first does to what waits.
+        let mut at_once = VecDeque::new();
+        while let Some(t) = at_once.pop_front().or_else(|| self.next_timer(now)) {
+            if t.kind == TimerKind::Trigger && at_once.is_empty() {
+                let same = |other: &mut Timer| {
+                    other.kind == TimerKind::Trigger && other.at == t.at && other.paused.is_none()
+                };
+                at_once.extend(self.timers.extract_if(.., same));
+            }
             self.end_fadings_by(t.at);
             let at = if caught_up < CATCH_UP_TIMERS { caught_up_to(t.at, now) } else { now };
             caught_up += 1;
             let outer = std::mem::replace(&mut self.goto_depth, t.depth);
             match t.kind {
-                TimerKind::Fire { direct, from } => {
-                    self.start_chain(at, t.go, |r| r.fire(t.cue, at, t.go, direct, from));
+                TimerKind::Fire { direct, from, followed } => {
+                    self.start_chain(at, t.go, |r| {
+                        r.fire(t.cue, at, t.go, direct, from).filter(|_| !followed)
+                    });
                 }
                 TimerKind::Follow => self.trigger(t.cue, at, false, t.go),
                 TimerKind::Trigger => self.trigger(t.cue, at, true, t.go),
@@ -1474,6 +1480,14 @@ impl Runner {
             }
             self.tend_following(now);
         }
+    }
+
+    /// Takes the timer that is due first by `now`.
+    fn next_timer(&mut self, now: Instant) -> Option<Timer> {
+        let due =
+            self.timers.iter().enumerate().filter(|(_, timer)| timer.paused.is_none() && timer.at <= now);
+        let (i, _) = due.min_by_key(|(_, timer)| timer.at)?;
+        Some(self.timers.remove(i))
     }
 
     /// Volume, wait and other cues with a duration that is over by `at` no longer run: what follows them then may start

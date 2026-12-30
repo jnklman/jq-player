@@ -1291,8 +1291,9 @@ impl Runner {
         let kind = match &told.kind {
             ToldKind::Follow => TimerKind::Follow,
             ToldKind::Trigger => TimerKind::Trigger,
-            ToldKind::Fire { direct, from } => TimerKind::Fire {
+            ToldKind::Fire { direct, from, followed } => TimerKind::Fire {
                 direct: *direct,
+                followed: *followed,
                 from: from.map(|(secs, fade, fade_in)| StartFrom { secs, fade, fade_in }),
             },
             ToldKind::Item { step, carry } => {

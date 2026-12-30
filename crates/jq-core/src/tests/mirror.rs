@@ -122,7 +122,7 @@ fn view(rig: &Rig) -> View {
     // Paused in a move, the two stay as far apart as they were: at another level, maybe in the next pass.
     for (what, values) in all.iter_mut().filter(|(_, values)| values.len() == 5) {
         values[1] = 0.0;
-        if what.contains(" true ") {
+        if what.contains(cue_storm::PAUSED) {
             values[2] = 0.0;
         }
     }

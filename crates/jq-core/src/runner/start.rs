@@ -423,9 +423,11 @@ impl Runner {
             return self.pass_disarmed(id, now, go);
         }
         if cue.pre_wait > 0.0 || self.waits_for_begin(cue) {
-            let kind = TimerKind::Fire { direct, from };
+            // What starts together with a cue that only waits for its moment waits for that as well.
+            let next = self.follow_of(cue).filter(|(_, at)| cue.pre_wait <= 0.0 && *at == FollowWhen::Start);
+            let kind = TimerKind::Fire { direct, from, followed: next.is_some() };
             self.add_timer(now, Timer::new(now + secs(cue.pre_wait), id, kind, id, go));
-            None
+            next.map(|(next, _)| next)
         } else {
             self.fire(id, now, go, direct, from)
         }

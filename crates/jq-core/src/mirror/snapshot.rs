@@ -482,6 +482,8 @@ pub(crate) enum ToldKind {
         direct: bool,
         /// See `StartFrom`.
         from: Option<(f64, StartFade, Option<f64>)>,
+        /// What starts with it is there already.
+        followed: bool,
     },
     Follow,
     Trigger,

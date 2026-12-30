@@ -1,21 +1,22 @@
 //! Triggers: marks of a sound cue that start a cue of the list when playback comes to them.
 //!
 //! The engine tells of each some time before it is heard ([`jq_engine::Event::TriggerAhead`]), with the frame of its
-//! output. What sounds is started then and waits for that frame by itself; everything else is held by a timer until it is
-//! due. What a trigger starts is asked only now, so that an edit of it counts at once, while where it is, and on which
-//! passes it counts, is what the voice was started with.
+//! output. What sounds is started then and waits for that frame by itself (see [`Runner::starts_ahead`]); everything else
+//! is held by a timer until it is due. What a trigger starts is asked only now, so that an edit of it counts at once,
+//! while where it is, and on which passes it counts, is what the voice was started with.
 
 use std::time::{Duration, Instant};
 
 use jq_engine::{Trigger, TriggerCursor, VoiceId};
 use jq_show::{
-    Cue, CueId, CueKind, Mark, MarkFunction, MarkTrigger, Passes, Repeat, SecondTrigger, SoundCue,
-    StartStopAction, TriggerId,
+    Cue, CueId, CueKind, FollowWhen, GroupMode, Mark, MarkFunction, MarkTrigger, Passes, Repeat,
+    SecondTrigger, SoundCue, StartStopAction, TriggerId,
 };
 use serde::{Deserialize, Serialize};
 
 use super::active::{Timer, TimerKind, find_voice};
 use super::start::GOTO_DEPTH;
+use super::targets::Hit;
 use super::{CATCH_UP, Runner, caught_up_to, frames_of};
 use crate::notice::{CueName, Notice};
 
@@ -87,8 +88,9 @@ impl Runner {
             return;
         }
         a.triggers_told = Some(told);
-        let Some(trigger) = a.triggers.get(index).map(|trigger| trigger.id) else { return };
-        let (cue, go) = (a.cue, a.go);
+        let Some(&VoiceTrigger { id: trigger, at: place, .. }) = a.triggers.get(index) else { return };
+        let alone = a.triggers.iter().filter(|other| other.at == place).count() == 1;
+        let (cue, go, paused_at) = (a.cue, a.go, a.paused_at);
         // Cues that start each other in a circle without time between them would go on forever.
         let at_once = at.at.saturating_duration_since(a.begins) < CATCH_UP;
         let depth = if at_once { a.depth + 1 } else { 0 };
@@ -100,16 +102,22 @@ impl Runner {
             return;
         }
         let begin = Begin { at: caught_up_to(at.at, now), ..at };
-        if begin.at > now && self.goes_on_by(starts) {
-            let timer = Timer { depth, ..Timer::new(begin.at, starts, TimerKind::Trigger, cue, go) };
-            self.timers.push(timer);
-            return;
+        // Told before the engine heard of a pause: it comes once the music goes on.
+        let stands = paused_at.map(|paused| begin.at.saturating_duration_since(paused));
+        let ahead = begin.at > now && stands.is_none();
+        // (Started again itself, the music is not there any more for the others at the same place.)
+        let ahead = ahead && (alone || !self.with_descendants(starts).contains(&cue));
+        if ahead && !self.goes_on_by(starts) && self.starts_ahead(starts, begin.at) {
+            let outer = std::mem::replace(&mut self.goto_depth, depth);
+            self.begin = Some(begin);
+            self.trigger(starts, begin.at, true, go);
+            self.begin = None;
+            self.goto_depth = outer;
+        } else {
+            // (Of several at one place each still comes if the one before ends the music.)
+            let timer = Timer::new(begin.at, starts, TimerKind::Trigger, cue, go);
+            self.timers.push(Timer { depth, paused: stands, ..timer });
         }
-        let outer = std::mem::replace(&mut self.goto_depth, depth);
-        self.begin = self.forward.is_none().then_some(begin);
-        self.trigger(starts, begin.at, true, go);
-        self.begin = None;
-        self.goto_depth = outer;
     }
 
     /// The cue that trigger `id` of `cue` starts now.
@@ -129,6 +137,70 @@ impl Runner {
         let restarts = self.show.cue(id).is_some_and(|cue| cue.second_trigger == SecondTrigger::Restart);
         let resumes = || self.is_paused(Some(&ids)) && !self.is_playing(Some(&ids));
         self.is_running_tree(id) && !self.is_fading_out(id) && (!restarts || resumes())
+    }
+
+    /// Whether a trigger that is due at `at` starts `id` as soon as it is told of. It does so for the sounds, which wait
+    /// for their frame by themselves, and not where something that comes before them acts on them: they would be there
+    /// already when that does it (a stop and the next sound, in one group or by two triggers at one place). Nor does it
+    /// where a trigger of the same cue is still to come before, as a cue started again forgets what it was to start.
+    fn starts_ahead(&self, id: CueId, at: Instant) -> bool {
+        let mut starts = Vec::new();
+        self.note_at_once(id, &mut starts);
+        let mut before = Vec::new();
+        for timer in self.timers.iter().filter(|timer| timer.at <= at && timer.paused.is_none()) {
+            if timer.kind == TimerKind::Trigger && starts.contains(&timer.owner) {
+                return false;
+            }
+            self.note_at_once(timer.cue, &mut before);
+        }
+        let sounds = |id: &CueId| {
+            self.show.cue(*id).is_some_and(|cue| cue.is_sounding() && !cue.disarmed && cue.pre_wait <= 0.0)
+        };
+        // (What still runs of the others may be over by then.)
+        starts.iter().any(sounds)
+            && !starts.iter().skip(1).any(|id| self.is_running_tree(*id))
+            && !before.iter().any(|id| self.acts_on_any(*id, &starts))
+            && !starts.iter().enumerate().any(|(i, id)| self.acts_on_any(*id, &starts[i + 1..]))
+    }
+
+    /// Adds the cue `id` and all that a start of it starts at the same moment, in that order.
+    fn note_at_once(&self, id: CueId, all: &mut Vec<CueId>) {
+        let Some(cue) = self.show.cue(id).filter(|_| !all.contains(&id)) else { return };
+        all.push(id);
+        if cue.pre_wait > 0.0 {
+            return;
+        }
+        match &cue.kind {
+            CueKind::Group(group) => {
+                let count = if group.mode == GroupMode::All { group.cues.len() } else { 1 };
+                group.cues.iter().take(count).for_each(|cue| self.note_at_once(cue.id, all));
+            }
+            CueKind::StartStop(control) if control.action == StartStopAction::Start => {
+                for target in self.show.chosen_targets(id, &control.targets) {
+                    self.note_at_once(target, all);
+                }
+            }
+            CueKind::GoTo(goto) if goto.start => {
+                if let Some(target) = goto.target {
+                    self.note_at_once(target, all);
+                }
+            }
+            _ => {}
+        }
+        if let Some((next, FollowWhen::Start)) = self.follow_of(cue) {
+            self.note_at_once(next, all);
+        }
+    }
+
+    /// Whether the cue `id` does something to one of the cues `others` if they run.
+    fn acts_on_any(&self, id: CueId, others: &[CueId]) -> bool {
+        let Some(kind) = self.show.cue(id).map(|cue| &cue.kind) else { return false };
+        let starts = matches!(kind, CueKind::StartStop(control) if control.action == StartStopAction::Start);
+        let Some(targets) = kind.targets().filter(|_| !starts && !others.is_empty()) else { return false };
+        match self.hit(id, targets) {
+            Hit::Cues { ids, .. } => ids.iter().any(|id| others.contains(id)),
+            _ => true,
+        }
     }
 
     /// Whether what `cue` does has to wait for the moment a trigger starts it at: everything but sounds, which wait by

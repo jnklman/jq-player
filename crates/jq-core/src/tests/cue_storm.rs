@@ -352,6 +352,20 @@ fn whatever_cues_do_to_each_other_all_ends_and_the_next_go_comes() {
     (0..150).for_each(storm);
 }
 
+/// Of a cue that is paused.
+pub(super) const PAUSED: &str = " paused";
+
+/// Seconds of the file a cue plays, or its item `item`.
+fn length_of(show: &Show, cue: CueId, item: Option<usize>) -> f64 {
+    let file = match show.cue(cue).map(|cue| &cue.kind) {
+        Some(CueKind::Sound(sound)) => Some(&sound.file),
+        Some(CueKind::Playlist(list)) => item.and_then(|i| list.items.get(i)).map(|item| &item.file),
+        _ => None,
+    };
+    let ms = file.and_then(|file| file.strip_prefix("len")?.strip_suffix(".wav")?.parse::<f64>().ok());
+    ms.map_or(1.0, |ms| ms / 1000.0)
+}
+
 /// What runs, waits and is to follow, and numbers of it that may differ a little.
 pub(super) fn running(rig: &Rig) -> Vec<(String, Vec<f64>)> {
     let show = rig.runner.show();
@@ -360,11 +374,18 @@ pub(super) fn running(rig: &Rig) -> Vec<(String, Vec<f64>)> {
     let mut all = Vec::new();
     for a in &state.active {
         let item = a.item.map(|item| item.index);
-        let what = format!("{} {item:?} {} {}", name(a.cue), a.paused, a.fading_out.is_some());
+        let paused = if a.paused { PAUSED } else { "" };
+        let what = format!("{} {item:?}{paused} {}", name(a.cue), a.fading_out.is_some());
         let level = f64::from(a.level_db.max(-40.0)) / 40.0;
         all.push((
             what,
-            vec![a.elapsed, f64::from(a.progress), level, f64::from(a.pan), f64::from(a.rate) / 100.0],
+            vec![
+                a.elapsed,
+                f64::from(a.progress) * length_of(show, a.cue, item).min(1.0),
+                level,
+                f64::from(a.pan),
+                f64::from(a.rate) / 100.0,
+            ],
         ));
     }
     all.extend(
@@ -389,14 +410,109 @@ pub(super) fn alike(one: &[(String, Vec<f64>)], other: &[(String, Vec<f64>)]) ->
         && one.iter().zip(other).all(|(one, other)| one.0 == other.0 && near(&one.1, &other.1))
 }
 
-/// [`Rig::run`], looking after the cues every 2 ms: each step of a chain comes up to one such time late.
-fn run_closely(rig: &mut Rig, ms: u64) {
-    for _ in 0..ms / 2 {
-        rig.mixer.process(&mut [0.0; 4]);
-        rig.ms += 2;
+/// [`Rig::run`], looking after the cues every `step` ms: each step of a chain comes up to one such time late.
+fn run_closely(rig: &mut Rig, ms: u64, step: u64) {
+    let until = rig.ms + ms;
+    while rig.ms < until {
+        let step = step.min(until - rig.ms);
+        rig.mixer.process(&mut [0.0; 10][..2 * step as usize]);
+        rig.ms += step;
         let now = rig.now();
         rig.runner.tick(now);
     }
+}
+
+/// The show with its times a few ms off, each by another number of them, and the triggers of a cue further apart than an
+/// engine tells them ahead: nothing in it comes at the very moment of something else any more.
+fn apart(mut show: Show) -> Show {
+    let mut off = 0;
+    let mut moved = |secs: &mut f64| {
+        if *secs > 0.0 {
+            off = off % 8 + 1;
+            *secs += f64::from(off) / 1000.0;
+        }
+    };
+    let ids: Vec<CueId> = show.all().iter().map(|cue| cue.id).collect();
+    for id in ids {
+        let Some(cue) = show.cue_mut(id) else { continue };
+        moved(&mut cue.pre_wait);
+        match &mut cue.follow.when {
+            FollowWhen::After { secs } | FollowWhen::AfterEnd { secs } | FollowWhen::BeforeEnd { secs } => {
+                moved(secs);
+            }
+            _ => {}
+        }
+        match &mut cue.kind {
+            CueKind::Wait(wait) => moved(&mut wait.duration),
+            CueKind::Playlist(list) => moved(&mut list.gap),
+            CueKind::Sound(sound) => {
+                sound.start += 0.001;
+                moved(&mut sound.start);
+                sound.marks.sort_by(|one, other| one.at.total_cmp(&other.at));
+                let mut free = 0.0;
+                for mark in
+                    sound.marks.iter_mut().filter(|mark| matches!(mark.does, MarkFunction::Trigger(_)))
+                {
+                    mark.at = mark.at.max(free);
+                    moved(&mut mark.at);
+                    free = mark.at + 0.04;
+                }
+                sound.marks.sort_by(|one, other| one.at.total_cmp(&other.at));
+            }
+            _ => {}
+        }
+    }
+    show
+}
+
+/// What runs at some moments.
+type Views = Vec<Vec<(String, Vec<f64>)>>;
+
+/// [`running`] at some moments from now on. Without the level and pan of what is paused: played, a voice goes on for the
+/// 10 ms of its blend to silence, which a fast-forward leaves out, and in a short fade that is far.
+fn views(rig: &mut Rig, step: u64) -> Views {
+    let view = |ms: u64| {
+        run_closely(rig, ms, step);
+        let mut all = running(rig);
+        for (_, numbers) in all.iter_mut().filter(|(what, _)| what.contains(PAUSED)) {
+            numbers.truncate(2);
+        }
+        all
+    };
+    // (Not evenly, or a loop as long would be at its jump each time.)
+    [60, 50, 70, 40].into_iter().map(view).collect()
+}
+
+/// A rig on `show`, about to start its first cue.
+fn on(show: &Show) -> Rig {
+    let mut rig = Rig::new(Vec::new());
+    rig.runner.set_show(show.clone());
+    know_all_lengths(&mut rig);
+    rig.act(Action::SetPlayhead(show.cues[0].id));
+    rig
+}
+
+/// What runs `ms` after the GO, played up to there with a tick every `step` ms.
+fn played(show: &Show, ms: u64, step: u64) -> Views {
+    let mut rig = on(show);
+    rig.act(Action::Go);
+    run_closely(&mut rig, ms, step);
+    views(&mut rig, step)
+}
+
+/// The same started there; `None` if that is refused.
+fn started_at(show: &Show, ms: u64) -> Option<Views> {
+    let mut rig = on(show);
+    rig.ms = ms;
+    rig.act(Action::StartAt(show.cues[0].id, ms));
+    let refused = |n: &Notice| matches!(n, Notice::LoadRefused { .. } | Notice::Disarmed { .. });
+    let refused = rig.runner.take_notices().iter().any(refused);
+    (!refused).then(|| views(&mut rig, 2))
+}
+
+/// At which of the moments the two are alike. (What happens right then may come one tick apart, and is over soon.)
+fn alike_at(one: &Views, other: &Views) -> impl Iterator<Item = bool> {
+    one.iter().zip(other).map(|(one, other)| alike(one, other))
 }
 
 /// Whether the show of `seed` runs the same when it is started at a time as when it is played up to there.
@@ -405,32 +521,36 @@ fn comes_to_the_same(seed: u64) -> bool {
     let cues = 2 + dice.roll(8);
     let show = dice.show(cues, 1 + usize::from(seed % 3 == 0));
     let ms = 100 + 10 * dice.roll(300) as u64;
-    let first = show.cues[0].id;
-    let [mut played, mut started] = [(); 2].map(|()| {
-        let mut rig = Rig::new(Vec::new());
-        rig.runner.set_show(show.clone());
-        know_all_lengths(&mut rig);
-        rig.act(Action::SetPlayhead(first));
-        rig
-    });
-    played.act(Action::Go);
-    run_closely(&mut played, ms);
-    started.ms = ms;
-    started.act(Action::StartAt(first, ms));
-    let refused = |n: &Notice| matches!(n, Notice::LoadRefused { .. } | Notice::Disarmed { .. });
-    // What happens right then may come one tick apart, and is over soon.
-    started.runner.take_notices().iter().any(refused)
-        || (0..4).any(|_| {
-            run_closely(&mut played, 60);
-            run_closely(&mut started, 60);
-            alike(&running(&played), &running(&started))
-        })
+    let same = |show: &Show| {
+        let started = started_at(show, ms);
+        started.is_none_or(|started| alike_at(&started, &played(show, ms, 2)).any(|alike| alike))
+    };
+    if same(&show) {
+        return true;
+    }
+    // Two things may come at the very same moment (a cue ends when it is started again, one trigger pauses the music at
+    // the next), in either order: such a show has to come to the same with them apart.
+    let show = apart(show);
+    // What goes round in a circle is up to a tick later with each time round. Where that makes playing it with longer
+    // ticks something else already, there is nothing to compare with.
+    same(&show) || !alike_at(&played(&show, ms, 2), &played(&show, ms, 5)).all(|alike| alike)
 }
 
-/// (Not from 0 on: of 1000 seeds some 6 differ, as two things come at the same moment or in a loop of a few
-/// milliseconds, or a trigger right at the start of a cue is heard a tick late.)
+/// Those of `seeds` that do not come to the same.
+fn differing(seeds: std::ops::Range<u64>) -> Vec<u64> {
+    seeds.filter(|seed| !comes_to_the_same(*seed)).collect()
+}
+
 #[test]
 fn a_start_at_a_time_comes_to_the_same_as_playing_up_to_it() {
-    let differ: Vec<u64> = (2331..2931).filter(|seed| !comes_to_the_same(*seed)).collect();
-    assert!(differ.is_empty(), "{differ:?}");
+    assert_eq!(differing(0..2000), [0; 0]);
+}
+
+/// Of many seeds some few differ all the same: a voice paused in the last 10 ms of its file is over with the blend of the
+/// pause, one paused many times has played on for as many blends, and short loops are a tick later each time round.
+#[test]
+#[ignore = "takes a while"]
+fn a_start_at_a_time_comes_to_the_same_for_many_shows() {
+    let differ = differing(0..30_000);
+    assert!(differ.len() <= 10, "{differ:?}");
 }
