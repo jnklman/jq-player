@@ -405,11 +405,12 @@ fn length_of(show: &Show, cue: CueId, item: Option<usize>) -> f64 {
 
 /// What runs, waits and is to follow, and numbers of it that may differ a little.
 pub(super) fn running(rig: &Rig) -> Vec<(String, Vec<f64>)> {
-    running_at(rig, &|_, progress| progress)
+    running_at(rig, &|_, progress, _| progress)
 }
 
-/// [`running`] with `place` for how far each is, given whether it is paused and its progress.
-fn running_at(rig: &Rig, place: &dyn Fn(bool, f64) -> f64) -> Vec<(String, Vec<f64>)> {
+/// [`running`] with `place` for how far each is, given whether it is paused, its progress and the seconds of its
+/// file.
+fn running_at(rig: &Rig, place: &dyn Fn(bool, f64, f64) -> f64) -> Vec<(String, Vec<f64>)> {
     let show = rig.runner.show();
     let of = |cue: &Cue| if cue.number.is_empty() { cue.title.clone() } else { cue.number.clone() };
     let name = |id: CueId| show.cue(id).map_or_else(|| "gone".to_owned(), of);
@@ -420,11 +421,12 @@ fn running_at(rig: &Rig, place: &dyn Fn(bool, f64) -> f64) -> Vec<(String, Vec<f
         let paused = if a.paused { PAUSED } else { "" };
         let what = format!("{} {item:?}{paused} {}", name(a.cue), a.fading_out.is_some());
         let level = f64::from(a.level_db.max(-40.0)) / 40.0;
+        let length = length_of(show, a.cue, item);
         all.push((
             what,
             vec![
                 a.elapsed,
-                place(a.paused, f64::from(a.progress)) * length_of(show, a.cue, item).min(1.0),
+                place(a.paused, f64::from(a.progress), length) * length.min(1.0),
                 level,
                 f64::from(a.pan),
                 f64::from(a.rate) / 100.0,
@@ -512,13 +514,16 @@ fn apart(mut show: Show) -> Show {
 type Views = Vec<Vec<(String, Vec<f64>)>>;
 
 /// [`running`] at some moments from now on. Without the level and pan of what is paused: played, a voice goes on for the
-/// 10 ms of its blend to silence, which a fast-forward leaves out: in a short fade that is far, and paused at the end of a
-/// pass it is at the begin of the next, so of its place only the way to the nearer end counts.
+/// 10 ms of its blend to silence, which a fast-forward leaves out: in a short fade that is far, and paused right at the end
+/// of a pass it is at the begin of the next, so there its place is the way to that end.
 fn views(rig: &mut Rig, step: u64) -> Views {
     let view = |ms: u64| {
         run_closely(rig, ms, step);
-        let nearer = |paused, progress: f64| if paused { progress.min(1.0 - progress) } else { progress };
-        let mut all = running_at(rig, &nearer);
+        let place = |paused, progress: f64, length: f64| {
+            let left = 1.0 - progress;
+            if paused && left * length <= 0.015 { left } else { progress }
+        };
+        let mut all = running_at(rig, &place);
         for (_, numbers) in all.iter_mut().filter(|(what, _)| what.contains(PAUSED)) {
             numbers.truncate(2);
         }
