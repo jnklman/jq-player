@@ -84,7 +84,7 @@ pub fn trigger_tab(
     // Hotkeys, MIDI triggers and release apply to cues in no group only.
     let top_level = single
         .as_ref()
-        .is_some_and(|cue| store.read(cx).show.as_ref().is_some_and(|show| show.is_root(cue.id)));
+        .is_some_and(|cue| store.read(cx).show.as_ref().is_some_and(|show| show.takes_keys(cue.id)));
     let plays = edit.cues().iter().all(plays_media);
     let mut groups = Vec::new();
     if let Some(cue) = single.as_ref().filter(|_| top_level) {

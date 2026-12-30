@@ -423,31 +423,30 @@ pub fn relink(show: &mut Show, media_dir: &Path, search_dir: &Path) -> (Vec<Reli
         .collect();
 
     let (mut relinked, mut outside) = (Vec::new(), Vec::new());
-    let mut fix = |cue: &mut Cue| {
-        let id = cue.id;
-        for file in cue.media_files_mut() {
-            if !missing.iter().any(|(c, stored)| *c == id && stored == file) {
-                continue;
-            }
-            let name = file_name(file).to_lowercase();
-            let Some(found) = by_name.get(&name) else { continue };
-            match relativize(media_dir, found) {
-                Some(rel) => {
-                    relinked.push((id, std::mem::replace(file, rel.clone()), rel));
+    show.change_roots(|root| {
+        each(root, &mut |cue| {
+            let id = cue.id;
+            for file in cue.media_files_mut() {
+                if !missing.iter().any(|(c, stored)| *c == id && stored == file) {
+                    continue;
                 }
-                None => outside.push((id, file.clone(), found.clone())),
+                let name = file_name(file).to_lowercase();
+                let Some(found) = by_name.get(&name) else { continue };
+                match relativize(media_dir, found) {
+                    Some(rel) => {
+                        relinked.push((id, std::mem::replace(file, rel.clone()), rel));
+                    }
+                    None => outside.push((id, file.clone(), found.clone())),
+                }
             }
-        }
-    };
-    fn each<'a>(cues: impl IntoIterator<Item = &'a mut Cue>, fix: &mut impl FnMut(&mut Cue)) {
-        for c in cues {
-            match &mut c.kind {
-                CueKind::Group(g) => each(&mut g.cues, fix),
-                _ => fix(c),
-            }
+        });
+    });
+    fn each(cue: &mut Cue, fix: &mut impl FnMut(&mut Cue)) {
+        match &mut cue.kind {
+            CueKind::Group(group) => group.cues.iter_mut().for_each(|cue| each(cue, fix)),
+            _ => fix(cue),
         }
     }
-    each(show.roots_mut(), &mut fix);
     (relinked, outside)
 }
 

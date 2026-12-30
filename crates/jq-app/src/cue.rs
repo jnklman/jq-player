@@ -20,9 +20,12 @@ pub fn cue_label(cue: &Cue) -> String {
     quoted(&cue.title)
 }
 
-/// How a cue is named: "12 „Title“", the number alone, or the title in quotes.
+/// How a cue is named: "12 „Title“", the number alone, or the title in quotes; that of a trigger with the cue that has it.
 pub fn cue_name(cue: &CueName) -> String {
-    let CueName { number, title } = cue;
+    let CueName { number, title, trigger_of } = cue;
+    if let Some(of) = trigger_of {
+        return t!("notice.cue_of_trigger", title = quoted(title), cue = cue_name(of));
+    }
     if !number.is_empty() && !title.is_empty() {
         return t!("notice.cue_both", number = number, title = title);
     }
@@ -33,7 +36,7 @@ pub fn cue_name(cue: &CueName) -> String {
 }
 
 /// A title in quotes, or that there is none.
-fn quoted(title: &str) -> String {
+pub fn quoted(title: &str) -> String {
     let title = if title.is_empty() { t!("cue.untitled") } else { title.to_owned() };
     t!("cue.quoted", title = title)
 }
@@ -365,9 +368,14 @@ mod tests {
 
     #[test]
     fn cues_are_named_like_notices() {
-        let both = CueName { number: "3".into(), title: "Rain".into() };
+        let both = CueName { number: "3".into(), title: "Rain".into(), trigger_of: None };
         assert!(cue_name(&both).contains("Rain") && cue_name(&both).contains('3'));
-        assert_eq!(cue_name(&CueName { number: "3".into(), title: String::new() }), "3");
+        assert_eq!(cue_name(&CueName { number: "3".into(), title: String::new(), trigger_of: None }), "3");
         assert!(cue_name(&CueName::default()).contains(&t!("cue.untitled")));
+        // The own cue of a trigger has no number; the cue with the trigger says which it is.
+        let of_trigger =
+            CueName { title: "Thunder".into(), trigger_of: Some(Box::new(both)), ..CueName::default() };
+        let named = cue_name(&of_trigger);
+        assert!(["Thunder", "3", "Rain"].iter().all(|part| named.contains(part)), "{named}");
     }
 }

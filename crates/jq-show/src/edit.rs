@@ -1,6 +1,8 @@
 //! Editing operations on the cue list with undo/redo. Shows are small, so
 //! every edit snapshots the whole show.
 
+use std::collections::HashSet;
+
 use jq_i18n::t;
 
 use crate::board::ButtonContent;
@@ -101,8 +103,10 @@ impl Editor {
     }
 
     /// Applies an arbitrary change as one undo step. Linked cues follow
-    /// the one that changed ([`Show::sync_links`]), and control cues keep to
-    /// the targets they can have (no fader of a bus where none can be moved).
+    /// the one that changed ([`Show::sync_links`]), the own cues of triggers keep to what they can be
+    /// ([`Cue::settle_own_cues`]) and control cues to the targets they can have (no fader of a bus where none can be
+    /// moved), and no cue has the id of another. What refers to an own cue that went with its trigger does so no longer, as
+    /// when it is deleted.
     pub fn change<R>(&mut self, f: impl FnOnce(&mut Show) -> R) -> R {
         self.undo.push(self.show.clone());
         if self.undo.len() > UNDO_LIMIT {
@@ -111,8 +115,16 @@ impl Editor {
         self.redo.clear();
         self.revision += 1;
         let result = f(&mut self.show);
-        self.show.sync_links(self.undo.last());
+        let before = self.undo.last();
+        self.show.settle_own_cues();
+        self.show.separate_ids(before);
+        self.show.sync_links(before);
         self.show.settle_targets();
+        let own = before.map(Show::own_ids).unwrap_or_default();
+        let gone: HashSet<CueId> = own.into_iter().filter(|id| self.show.cue(*id).is_none()).collect();
+        if !gone.is_empty() {
+            self.show.change_roots(|cue| forget(cue, &gone));
+        }
         result
     }
 
@@ -168,10 +180,13 @@ impl Editor {
     /// nothing unless all of them exist. Each still goes to a bus, and to none
     /// twice ([`Cue::mend_busses`]), has effects as they can be ([`Cue::mend_effects`]) and
     /// triggers that can be told apart ([`Cue::mend_marks`]).
-    pub fn update_all(&mut self, cues: Vec<Cue>) -> bool {
+    pub fn update_all(&mut self, mut cues: Vec<Cue>) -> bool {
         if cues.iter().any(|c| self.show.cue(c.id).is_none()) {
             return false;
         }
+        // An own cue of a trigger after the cue that has it, which brings it as it was.
+        let own = self.show.own_ids();
+        cues.sort_by_key(|cue| own.contains(&cue.id));
         self.change(|s| {
             for mut cue in cues {
                 if let Some(c) = s.cue_mut(cue.id) {
@@ -200,6 +215,10 @@ impl Editor {
         }
         if cues.iter().any(|c| !c.can_link()) {
             return Err(ShowError::LinkNotGroups);
+        }
+        let own = show.own_ids();
+        if cues.iter().any(|c| own.contains(&c.id)) {
+            return Err(ShowError::OwnCueStays);
         }
         if cues.iter().any(|c| c.kind.type_name() != template.kind.type_name()) {
             return Err(ShowError::LinkSameType);
@@ -238,43 +257,40 @@ impl Editor {
     /// Deletes cues (also inside groups, with what they contain); control
     /// cues and the loop exits cues wait for to follow lose references to them. A
     /// go-to cue, a button and a trigger that start the cue keep their target, which then
-    /// counts as missing; the button a deleted cue belongs to goes with it.
+    /// counts as missing; the button a deleted cue belongs to goes with it. A trigger whose own cue is deleted stays and
+    /// starts nothing; the own cues of a deleted cue go with it.
     pub fn delete(&mut self, ids: &[CueId]) {
-        let mut gone: Vec<CueId> = ids.to_vec();
-        gone.extend(ids.iter().filter_map(|id| self.show.cue(*id)).flat_map(Cue::descendants));
-        fn clean<'a>(cues: impl IntoIterator<Item = &'a mut Cue>, gone: &[CueId]) {
-            for c in cues {
-                if let FollowWhen::LoopExit { of } = &mut c.follow.when
-                    && of.is_some_and(|id| gone.contains(&id))
-                {
-                    *of = None;
-                }
-                if let Some(Targets::Cues(t)) = c.kind.targets_mut() {
-                    t.retain(|id| !gone.contains(id));
-                }
-                if let CueKind::Group(g) = &mut c.kind {
-                    g.cues.retain(|c| !gone.contains(&c.id));
-                    clean(&mut g.cues, gone);
-                }
-            }
-        }
+        let gone = ids.iter().filter_map(|id| self.show.cue(*id)).flat_map(Cue::with_own).map(|cue| cue.id);
+        let gone: HashSet<CueId> = ids.iter().copied().chain(gone).collect();
         self.change(|s| {
             s.cues.retain(|c| !gone.contains(&c.id));
             for page in &mut s.soundboard {
                 page.buttons.retain(|button| button.own_cue().is_none_or(|cue| !gone.contains(&cue.id)));
             }
-            clean(s.roots_mut(), &gone);
+            s.change_roots(|cue| {
+                cue.change_triggers(&mut |trigger| {
+                    if trigger.own_cue().is_some_and(|cue| gone.contains(&cue.id)) {
+                        trigger.starts = None;
+                    }
+                });
+                cue.visit_mut(&mut |cue| {
+                    if let CueKind::Group(group) = &mut cue.kind {
+                        group.cues.retain(|cue| !gone.contains(&cue.id));
+                    }
+                });
+                forget(cue, &gone);
+            });
         });
     }
 
-    /// Duplicates a cue right after itself (also inside a group), with new
+    /// Duplicates a cue right after itself (also inside a group; `None` for one that is in no list), with new
     /// ids and no hotkey or MIDI trigger (they would start them along with
     /// the original). A `linked` copy is an instance of the original (not for
     /// groups). A group's cues are numbered after the copy (see
     /// [`number_inside`]).
     pub fn duplicate(&mut self, id: CueId, linked: bool) -> Option<CueId> {
-        let list = self.show.siblings(id)?;
-        let index = list.iter().position(|c| c.id == id)?;
+        let (group, index) = self.show.place_of(id)?;
+        let list = self.show.list_of(group)?;
         let prefix = self.show.parent(id).map(Cue::number_prefix).unwrap_or_default();
         let taken = self.show.all().into_iter().map(|c| c.number.as_str()).collect();
         let mut copy = list[index].copy();
@@ -301,7 +317,7 @@ impl Editor {
     /// that aren't siblings of the first one are left where they are.
     pub fn move_to(&mut self, ids: &[CueId], to: usize) -> bool {
         let Some(&first) = ids.first() else { return false };
-        if self.show.siblings(first).is_none() {
+        if self.show.place_of(first).is_none() {
             return false;
         }
         self.change(|s| {
@@ -320,7 +336,7 @@ impl Editor {
     /// own group and the groups inside it) as a block into the main list
     /// (`group` `None`) or the group `group`, at `to` among the cues that stay
     /// there; cues of other lists leave theirs. A button's own cue stays its
-    /// button's. They keep their
+    /// button's, and what is in a trigger's own group in that. They keep their
     /// order in the show; a cue inside a group that moves goes with its group.
     /// Scene markers go into no group, a group not into itself, and groups
     /// nest at most [`MAX_GROUP_DEPTH`](crate::MAX_GROUP_DEPTH) deep. Returns
@@ -335,9 +351,9 @@ impl Editor {
                 }
             }
         }
-        /// The lists cues move between: the main list and the lists of the buttons' own groups.
+        /// The lists cues move between: the main list and the lists of the own groups of buttons and triggers.
         fn lists(show: &Show) -> impl Iterator<Item = &[Cue]> {
-            let own = show.board_cues().filter_map(|c| match &c.kind {
+            let own = show.board_cues().chain(show.own_cues()).filter_map(|c| match &c.kind {
                 CueKind::Group(g) => Some(g.cues.as_slice()),
                 _ => None,
             });
@@ -349,6 +365,12 @@ impl Editor {
         }
         if moving.is_empty() {
             return Ok(false);
+        }
+        // Nothing goes into or out of a trigger's own group.
+        let own_group = |id: CueId| self.show.own_place(id).map(|place| place.trigger.id);
+        let to_own = group.and_then(own_group);
+        if moving.iter().any(|cue| own_group(cue.id) != to_own) {
+            return Err(ShowError::OwnCueStays);
         }
         if let Some(group) = group {
             let inside_moving = moving.iter().any(|cue| cue.holds(group));
@@ -377,13 +399,12 @@ impl Editor {
         self.change(|s| {
             let mut taken = Vec::new();
             take(&mut s.cues, &moving, &mut taken);
-            // The buttons' own cues, after the main list's.
-            let main = s.cues.len();
-            for own in s.roots_mut().skip(main) {
-                if let CueKind::Group(g) = &mut own.kind {
+            // (Those of the main list have nothing any more that is to go.)
+            s.change_roots(|root| {
+                if let CueKind::Group(g) = &mut root.kind {
                     take(&mut g.cues, &moving, &mut taken);
                 }
-            }
+            });
             // In the show's order, whichever list each came from.
             taken.sort_by_key(|c| moving.iter().position(|id| *id == c.id));
             if let Some(list) = s.list_of_mut(group) {
@@ -493,10 +514,8 @@ impl Editor {
             let CueKind::Group(g) = &mut group.kind else { return };
             g.cues = cues;
             list.insert(at, group);
-            for c in s.roots_mut() {
-                aim_go_to(c, first, id);
-                aim_triggers(c, first, id);
-            }
+            s.change_roots(|c| aim_go_to(c, first, id));
+            s.hosts_mut().for_each(|c| aim_triggers(c, first, id));
             aim_buttons(s, first, id);
             for (cue, target) in previous {
                 if s.previous_control_target_before(cue) != Some(target)
@@ -532,6 +551,22 @@ impl Editor {
     }
 }
 
+/// Has the control cues in `cue` (itself or inside), and the loop exits cues there wait for to follow, refer to none of
+/// the cues `gone` any more.
+fn forget(cue: &mut Cue, gone: &HashSet<CueId>) {
+    if let FollowWhen::LoopExit { of } = &mut cue.follow.when
+        && of.is_some_and(|id| gone.contains(&id))
+    {
+        *of = None;
+    }
+    if let Some(Targets::Cues(targets)) = cue.kind.targets_mut() {
+        targets.retain(|id| !gone.contains(id));
+    }
+    if let CueKind::Group(group) = &mut cue.kind {
+        group.cues.iter_mut().for_each(|cue| forget(cue, gone));
+    }
+}
+
 /// Points the go-to cues in `cue` (itself or inside) that go to `from` at `to`.
 fn aim_go_to(cue: &mut Cue, from: Option<CueId>, to: CueId) {
     match &mut cue.kind {
@@ -541,7 +576,8 @@ fn aim_go_to(cue: &mut Cue, from: Option<CueId>, to: CueId) {
     }
 }
 
-/// Points the triggers in `cue` (itself or inside) that start `from` at `to`; those of `to` and inside it stay.
+/// Points the triggers in `cue` (itself or inside, and of own cues) that start `from` at `to`; those of `to` and inside
+/// it stay.
 fn aim_triggers(cue: &mut Cue, from: Option<CueId>, to: CueId) {
     if cue.id == to {
         return;
@@ -631,38 +667,31 @@ fn ungroup(show: &mut Show, id: CueId) -> Vec<CueId> {
     let freed: Vec<CueId> = cues.iter().map(|c| c.id).collect();
     list.splice(at..at, cues);
 
-    fn retarget<'a>(
-        cues: impl IntoIterator<Item = &'a mut Cue>,
-        group: CueId,
-        freed: &[CueId],
-        previous: &[CueId],
-    ) {
-        for c in cues {
-            if previous.contains(&c.id)
-                && let Some(t) = c.kind.targets_mut()
-            {
-                *t = Targets::Cues(freed.to_vec());
+    fn retarget(c: &mut Cue, group: CueId, freed: &[CueId], previous: &[CueId]) {
+        if previous.contains(&c.id)
+            && let Some(t) = c.kind.targets_mut()
+        {
+            *t = Targets::Cues(freed.to_vec());
+        }
+        if let Some(Targets::Cues(t)) = c.kind.targets_mut()
+            && let Some(i) = t.iter().position(|t| *t == group)
+        {
+            t.splice(i..=i, freed.iter().copied());
+            let mut seen = std::collections::HashSet::new();
+            t.retain(|id| seen.insert(*id));
+        }
+        match &mut c.kind {
+            CueKind::GoTo(goto) if goto.target == Some(group) => {
+                goto.target = freed.first().copied().or(goto.target);
             }
-            if let Some(Targets::Cues(t)) = c.kind.targets_mut()
-                && let Some(i) = t.iter().position(|t| *t == group)
-            {
-                t.splice(i..=i, freed.iter().copied());
-                let mut seen = std::collections::HashSet::new();
-                t.retain(|id| seen.insert(*id));
-            }
-            match &mut c.kind {
-                CueKind::GoTo(goto) if goto.target == Some(group) => {
-                    goto.target = freed.first().copied().or(goto.target);
-                }
-                CueKind::Group(g) => retarget(&mut g.cues, group, freed, previous),
-                _ => {}
-            }
+            CueKind::Group(g) => g.cues.iter_mut().for_each(|c| retarget(c, group, freed, previous)),
+            _ => {}
         }
     }
-    retarget(show.roots_mut(), id, &freed, &previous);
+    show.change_roots(|cue| retarget(cue, id, &freed, &previous));
     if let Some(first) = freed.first() {
         aim_buttons(show, Some(id), *first);
-        show.roots_mut().for_each(|cue| aim_triggers(cue, Some(id), *first));
+        show.hosts_mut().for_each(|cue| aim_triggers(cue, Some(id), *first));
     }
     freed
 }

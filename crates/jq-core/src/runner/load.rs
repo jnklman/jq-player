@@ -270,7 +270,7 @@ impl Runner {
             self.notices.push(Notice::CueGone);
             return false;
         };
-        let name = CueName::of(cue);
+        let name = CueName::of(&self.show, cue);
         let refuse = |r: &mut Self, why| {
             r.notices.push(Notice::LoadRefused { cue: name.clone(), why });
             false
@@ -399,7 +399,7 @@ impl Runner {
             }
         } else if let Some(cue) = clashing.find(|cue| self.is_running_tree(*cue)) {
             (self.mirror.begun, self.mirror.orders) = (begun, orders);
-            if let Some(cue) = self.show.cue(cue).map(CueName::of) {
+            if let Some(cue) = self.show.cue(cue).map(|cue| CueName::of(&self.show, cue)) {
                 self.notices.push(Notice::LoadRefused { cue, why: LoadRefusal::Running });
             }
             return false;
@@ -470,7 +470,11 @@ impl Runner {
                         let of = played.active.iter().find(|a| a.voice == id);
                         if let Some((a, cue)) = of.and_then(|a| Some((a, self.show.cue(a.cue)?))) {
                             let item = a.item.map(|item| item.file + 1);
-                            self.notices.push(Notice::CueFailed { cue: CueName::of(cue), item, error });
+                            self.notices.push(Notice::CueFailed {
+                                cue: CueName::of(&self.show, cue),
+                                item,
+                                error,
+                            });
                         }
                         continue;
                     }

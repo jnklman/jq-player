@@ -93,6 +93,16 @@ describe('RunningRow', () => {
   });
 });
 
+describe('the own cue of a trigger', () => {
+  it('shows whose trigger it is instead of a number and is named by its title', async () => {
+    const music = sound('Rain', { number: '12' });
+    await loadShow(view([music], { show: { triggered: [{ of: music.id, cue: sound('Thunder') }] } }), runtime());
+    await renderUi(RunningRow, { running: active('Thunder') });
+    expect(screen.getByRole('img', { name: 'Trigger of 12' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Stop .*Thunder/ })).toBeInTheDocument();
+  });
+});
+
 describe('a soundboard sound', () => {
   it('shows the soundboard icon with its page instead of a number and is named by its title', async () => {
     await loadShow(view([], { show: { board: [{ name: 'Stings', cues: [sound('Thunder')] }] } }), runtime());

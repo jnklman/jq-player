@@ -25,7 +25,10 @@ fn marks_of(cue: &Cue) -> &[Mark] {
 }
 
 fn links(cue: &Cue) -> Vec<Option<CueId>> {
-    let of = |trigger: &MarkTrigger| trigger.starts.as_ref().map(|CueStart::Link(id)| *id);
+    let of = |trigger: &MarkTrigger| match trigger.starts {
+        Some(CueStart::Link(id)) => Some(id),
+        _ => None,
+    };
     cue.triggers().map(|(_, trigger)| of(trigger)).collect()
 }
 
@@ -259,8 +262,8 @@ fn only_cues_of_the_list_are_started() {
     let page = crate::BoardPage { buttons: vec![button], ..crate::BoardPage::new("One".into()) };
     let scene_id = scene.id;
     let show = Show { cues: vec![scene], soundboard: vec![page], ..Show::default() };
-    let started = |cue| show.started_by(link(1.0, cue).as_trigger().unwrap());
-    assert!(show.cue(own).is_some() && started(own).is_none() && started(scene_id).is_none());
+    let starts = |cue| show.started_by(link(1.0, cue).as_trigger().unwrap()).is_some();
+    assert!(show.cue(own).is_some() && !starts(own) && !starts(scene_id));
 }
 
 #[test]

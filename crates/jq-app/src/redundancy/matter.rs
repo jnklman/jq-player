@@ -236,8 +236,12 @@ impl MatterDialog {
                 t!("redundancy.last_received", what = what, time = texts::clock(last.at)),
             ));
         }
-        let playing = store.state.active.iter().filter_map(|active| show?.cue(active.cue));
-        let playing = named(playing.map(|cue| crate::cue::cue_name(&jq_core::CueName::of(cue))).collect());
+        let playing = store.state.active.iter().filter_map(|active| {
+            let show = show?;
+            let cue = show.cue(active.cue)?;
+            Some(crate::cue::cue_name(&jq_core::CueName::of(&show.view.show, cue)))
+        });
+        let playing = named(playing.collect());
         lines.push((
             Tone::Plain,
             match playing {

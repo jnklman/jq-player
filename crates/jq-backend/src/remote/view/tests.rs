@@ -226,7 +226,7 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.devices[].id view.show.devices[].name
         view.show.stopwatches[].id view.show.stopwatches[].name view.show.stopwatches[].countdown
         view.show.level_limits.max_db view.show.level_limits.min_db
-        view.show.board
+        view.show.board view.show.triggered
         view.show.cues[sound].type view.show.cues[sound].placeholder view.show.cues[sound].start
         view.show.cues[sound].end view.show.cues[sound].loop view.show.cues[sound].vamps[].start
         view.show.cues[sound].vamps[].end view.show.cues[sound].fade_in view.show.cues[sound].fade_out
@@ -408,6 +408,31 @@ fn the_cues_of_buttons_come_by_page_without_their_triggers() {
     assert_eq!((board.as_array().unwrap().len(), &board[0]["name"]), (1, &json!("Stings")));
     assert_eq!(board[0]["cues"][0]["title"], "Back");
     assert!(!board.to_string().contains("secret"), "{board}");
+}
+
+/// The own cues of triggers, with the cue that has them and no more than of any other.
+#[test]
+fn the_own_cues_of_triggers_are_known_by_whose_they_are() {
+    let mut view = full_view();
+    let mut own = jq_show::Cue::new(CueKind::Sound(jq_show::SoundCue::new("secret.wav")));
+    own.title = "Thunder".into();
+    let start = jq_show::CueStart::Own(Box::new(own.clone()));
+    let marks = vec![jq_show::Mark::trigger(2.0, Some(start))];
+    let rain = CueKind::Sound(jq_show::SoundCue { marks, ..jq_show::SoundCue::placeholder() });
+    view.show.cues = vec![jq_show::Cue::new(rain)];
+    let of = view.show.cues[0].id;
+    let event = backend::ShowEvent { revision: 7, view: Some(Box::new(view)), settings: None };
+    let sent = serde_json::to_value(ShowEvent::of(&event, false)).unwrap();
+    let show = &sent["view"]["show"];
+    let triggered = show["triggered"].as_array().unwrap();
+    assert_eq!(triggered.len(), 1);
+    assert_eq!(triggered[0]["of"], json!(of));
+    assert_eq!(
+        (&triggered[0]["cue"]["id"], &triggered[0]["cue"]["title"]),
+        (&json!(own.id), &json!("Thunder"))
+    );
+    assert!(!show["cues"].to_string().contains("Thunder"), "the triggers of a cue stay here");
+    assert!(!sent.to_string().contains("secret"), "{sent}");
 }
 
 /// Page "Stings" with a button of each kind, all their fields filled in.

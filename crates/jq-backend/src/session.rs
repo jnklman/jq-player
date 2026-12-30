@@ -238,7 +238,7 @@ impl Session {
         limits_in_range(&mut file.show, notices);
         for id in file.show.sync_links(None) {
             if let Some(cue) = file.show.cue(id) {
-                notices.push(Notice::LinkSynced { cue: CueName::of(cue) });
+                notices.push(Notice::LinkSynced { cue: CueName::of(&file.show, cue) });
             }
         }
         let tone = settings.tone_source();

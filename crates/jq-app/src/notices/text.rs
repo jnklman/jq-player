@@ -283,7 +283,7 @@ mod tests {
     use crate::i18n::translate_in;
 
     fn cue() -> CueName {
-        CueName { number: "12".into(), title: "Rain".into() }
+        CueName { number: "12".into(), title: "Rain".into(), trigger_of: None }
     }
 
     #[test]

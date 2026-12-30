@@ -119,46 +119,40 @@ impl CueKind {
 }
 
 impl Cue {
-    /// Repairs the sends that a file edited by hand can have, of a group's cues too: none at all, which is as if they
+    /// Repairs the sends that a file edited by hand can have, of a group's cues and own ones too: none at all, which is as if they
     /// were missing, or several for one bus, of which the first counts. A volume cue may fade none.
     pub fn mend_busses(&mut self) {
-        if let Some(sends) = self.kind.busses_mut() {
-            mend(sends);
-        }
-        match &mut self.kind {
-            CueKind::Volume(volume) => one_for_each_bus(&mut volume.sends),
-            CueKind::Group(group) => group.cues.iter_mut().for_each(Cue::mend_busses),
-            _ => {}
-        }
+        self.visit_mut(&mut |cue| {
+            if let Some(sends) = cue.kind.busses_mut() {
+                mend(sends);
+            }
+            if let CueKind::Volume(volume) = &mut cue.kind {
+                one_for_each_bus(&mut volume.sends);
+            }
+        });
     }
 
     /// Brings sends out of [`BusSend::RANGE`] into it, and those a volume cue fades into
     /// [`crate::VolumeCue::send_range`], those that differ from `before` (the cue as it was; `None` = all). The same
     /// number as a step and as a level differs.
     pub(crate) fn cap_changed_sends(&mut self, before: Option<&Cue>) {
-        let old = before.map(|before| crate::model::with_inner([before])).unwrap_or_default();
-        self.cap_sends(&old);
+        let old = before.map(Cue::with_own).unwrap_or_default();
+        self.visit_mut(&mut |cue| cue.cap_own_sends(&old));
     }
 
-    fn cap_sends(&mut self, old: &[&Cue]) {
+    fn cap_own_sends(&mut self, old: &[&Cue]) {
         let before = old.iter().find(|cue| cue.id == self.id).map(|cue| &cue.kind);
         if let Some(sends) = self.kind.busses_mut() {
             cap(sends, before.and_then(CueKind::busses), BusSend::RANGE);
         }
-        match &mut self.kind {
-            CueKind::Volume(volume) => {
-                let is_step = volume.action == VolumeAction::FadeBy;
-                let before = match before {
-                    Some(kind @ CueKind::Volume(before)) if kind.is_step() == is_step => {
-                        Some(&before.sends[..])
-                    }
-                    _ => None,
-                };
-                let range = volume.send_range();
-                cap(&mut volume.sends, before, range);
-            }
-            CueKind::Group(group) => group.cues.iter_mut().for_each(|cue| cue.cap_sends(old)),
-            _ => {}
+        if let CueKind::Volume(volume) = &mut self.kind {
+            let is_step = volume.action == VolumeAction::FadeBy;
+            let before = match before {
+                Some(kind @ CueKind::Volume(before)) if kind.is_step() == is_step => Some(&before.sends[..]),
+                _ => None,
+            };
+            let range = volume.send_range();
+            cap(&mut volume.sends, before, range);
         }
     }
 }
@@ -174,7 +168,7 @@ impl LevelLimits {
 impl Show {
     /// [`Cue::mend_busses`] of every cue.
     pub(crate) fn mend_busses(&mut self) {
-        self.roots_mut().for_each(Cue::mend_busses);
+        self.change_roots(Cue::mend_busses);
     }
 
     /// The bus with this id.

@@ -14,10 +14,13 @@
 //! that knows where each new pass came from says so, a whole new list is
 //! matched to the old one through the file.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    CueId, CueKind, Mark, PositionTo, Show, SoundCue, Targets, Vamp, omit_in_file, omit_one, sort_marks,
+    CueId, CueKind, Mark, MarkTrigger, PositionTo, Show, SoundCue, Targets, Vamp, omit_in_file, omit_one,
+    sort_marks,
 };
 
 /// The shortest fade at a join (the loop crossfade's length): a fade of 0
@@ -746,17 +749,32 @@ impl Remap {
 
 impl SoundCue {
     /// Moves marks, vamps, start and end with their material: marks are
-    /// copied with it (a trigger's copy with an id of its own; those that do
-    /// the same at the same place become one), vamps not; a vamp goes where all its material plays
+    /// copied with it (a trigger's copy with an id of its own and its own cue as
+    /// a new one; those that do the same at the same place become one), vamps not; a vamp goes where all its material plays
     /// together (the original, else the first copy), or else keeps what
     /// stays together of its material from its start.
     fn carry(&mut self, remap: &Remap) {
         let mut moved: Vec<Mark> = Vec::new();
+        // What is copied together: the first copies, the second ones and so on.
+        let mut copied: Vec<(Vec<Mark>, HashMap<CueId, CueId>)> = Vec::new();
         for mark in &self.marks {
-            let places = remap.copies(mark.at).into_iter().enumerate();
-            moved.extend(
-                places.map(|(i, at)| if i == 0 { Mark { at, ..mark.clone() } } else { mark.copy_to(at) }),
-            );
+            for (i, at) in remap.copies(mark.at).into_iter().enumerate() {
+                if i == 0 {
+                    moved.push(Mark { at, ..mark.clone() });
+                    continue;
+                }
+                if copied.len() < i {
+                    copied.resize_with(i, Default::default);
+                }
+                let (marks, ids) = &mut copied[i - 1];
+                marks.push(mark.copy_to(at, ids));
+            }
+        }
+        let none = HashMap::new();
+        for (mut marks, ids) in copied {
+            let own = marks.iter_mut().filter_map(Mark::as_trigger_mut).filter_map(MarkTrigger::own_cue_mut);
+            own.for_each(|cue| cue.remap_references(&ids, &none, &none));
+            moved.append(&mut marks);
         }
         sort_marks(&mut moved);
         self.marks.clear();

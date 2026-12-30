@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use jq_core::error::{AppError, Error};
 use jq_core::{Notice, SaveAsOptions};
-use jq_show::{Cue, CueKind, MediaPlace, Show, ShowFile, paths};
+use jq_show::{Cue, MediaPlace, Show, ShowFile, paths};
 
 use super::Session;
 use super::checks::*;
@@ -308,7 +308,7 @@ impl Session {
         let (id, media_root) = (uuid::Uuid::new_v4(), prepared.media_root.clone());
         let mut show = Show { id, name, media_root, ..self.editor.show().clone() };
         let place = self.file.media_place();
-        show.roots_mut().for_each(|cue| bring_inside(cue, &place));
+        show.change_roots(|cue| bring_inside(cue, &place));
         let file = ShowFile::new(path, show);
         self.write_show(file, false, reply, Some((prepared, options)));
     }
@@ -366,7 +366,7 @@ impl Session {
             s.id = id;
             s.name = show_name.clone();
             s.media_root = media_root.clone();
-            s.roots_mut().for_each(|cue| bring_inside(cue, &place));
+            s.change_roots(|cue| bring_inside(cue, &place));
         });
         self.save_settings();
         self.editor.mark_saved(self.file.show.clone());
@@ -383,18 +383,18 @@ impl Session {
     }
 }
 
-/// Has the sound and playlist cues in `cue` find the files that `place` keeps apart by where they are in the media folder.
+/// Has the sound and playlist cues in `cue`, also own ones of triggers, find the files that `place` keeps apart by where they are in the media folder.
 pub(super) fn bring_inside(cue: &mut Cue, place: &MediaPlace) {
     if place.outside.is_none() {
         return;
     }
-    if let CueKind::Group(group) = &mut cue.kind {
-        group.cues.iter_mut().for_each(|child| bring_inside(child, place));
-        return;
-    }
-    for file in cue.media_files_mut() {
-        if let Some(inside) = place.inside(file) {
-            *file = inside;
+    cue.visit_mut(&mut |cue| {
+        // (A group's files are those of the cues in it.)
+        let files = if cue.is_group() { Vec::new() } else { cue.media_files_mut() };
+        for file in files {
+            if let Some(inside) = place.inside(file) {
+                *file = inside;
+            }
         }
-    }
+    });
 }

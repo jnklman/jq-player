@@ -1,23 +1,32 @@
 <script lang="ts">
   import SquaresFour from '~icons/ph/squares-four-bold';
+  import Waveform from '~icons/ph/waveform-bold';
   import { Tooltip } from '$lib/components/ui/tooltip';
 
   import type { CueId } from '../../lib/api';
   import { t } from '../../lib/i18n/index.svelte';
-  import { boardPageOf, cueById } from '../../lib/store.svelte';
+  import { boardPageOf, cueById, cueLabel, triggerOf } from '../../lib/store.svelte';
 
-  // The cue's number; a soundboard button's own cue has none and shows where it belongs instead.
+  // The cue's number; the own cue of a soundboard button or a trigger has none and shows where it belongs instead.
   let { cue, class: tone = 'text-primary' }: { cue: CueId; class?: string } = $props();
 
   const page = $derived(boardPageOf(cue));
+  const trigger = $derived(triggerOf(cue));
+  const place = $derived.by(() => {
+    if (trigger) return t('triggers.of', { cue: cueLabel(trigger) });
+    return page === undefined ? undefined : t('board.page_of', { page });
+  });
 </script>
 
-{#if page !== undefined}
-  {const label = $derived(t('board.page_of', { page }))}
-  <Tooltip tip={label}>
+{#if place !== undefined}
+  <Tooltip tip={place}>
     {#snippet child({ props })}
-      <span {...props} role="img" aria-label={label} class="flex shrink-0 text-muted-foreground">
-        <SquaresFour class="size-4" />
+      <span {...props} role="img" aria-label={place} class="flex shrink-0 text-muted-foreground">
+        {#if trigger}
+          <Waveform class="size-4" />
+        {:else}
+          <SquaresFour class="size-4" />
+        {/if}
       </span>
     {/snippet}
   </Tooltip>

@@ -421,7 +421,7 @@ impl Session {
                 if self.settings.show_mode {
                     return Err(AppError::ShowModeLocked.into());
                 }
-                if !self.editor.show().is_root(cue) {
+                if !self.editor.show().takes_keys(cue) {
                     return Err(AppError::MidiMainOnly.into());
                 }
             }

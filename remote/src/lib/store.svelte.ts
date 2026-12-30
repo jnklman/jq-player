@@ -210,7 +210,13 @@ const index = $derived.by(() => {
     walk(page.cues);
     return all.slice(before).map((cue) => [cue.id, page.name] as const);
   });
-  return { all, byId: new Map(all.map((cue) => [cue.id, cue])), pages: new Map(pages) };
+  const triggers = (ui.view?.show.triggered ?? []).flatMap(({ of, cue }) => {
+    const before = all.length;
+    walk([cue]);
+    return all.slice(before).map((own) => [own.id, of] as const);
+  });
+  const byId = new Map(all.map((cue) => [cue.id, cue]));
+  return { all, byId, pages: new Map(pages), triggers: new Map(triggers) };
 });
 
 /** Every cue, groups' cues included. */
@@ -226,6 +232,11 @@ export function cueById(id: CueId | null | undefined): Cue | undefined {
 /** The soundboard page with the button whose own cue this is (or is in); undefined for a cue of the list. */
 export function boardPageOf(id: CueId): string | undefined {
   return index.pages.get(id);
+}
+
+/** The cue whose trigger has this one of its own (or in its group); undefined for any other. */
+export function triggerOf(id: CueId): Cue | undefined {
+  return cueById(index.triggers.get(id));
 }
 
 /** How texts name the cue, as the program does (`cue_label` in jq-app): its number, without one its title in quotes. */

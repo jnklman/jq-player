@@ -4,9 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::model::{
-    AllKeyword, Chord, Cue, CueId, CueKind, MidiTrigger, Show, Targets, new_id, omit_in_file,
-};
+use crate::model::{Chord, Cue, CueId, MidiTrigger, Show, new_id, omit_in_file};
 
 new_id! {
     /// Identity of a [`BoardPage`].
@@ -190,15 +188,7 @@ impl ButtonAction {
 impl BoardButton {
     /// A button with a cue of its own. The cue loses what only the cue list has: numbers, passes and the next cue.
     pub fn own(cell: Cell, mut cue: Cue) -> Self {
-        fn unnumbered(cue: &mut Cue) {
-            cue.number.clear();
-            if let CueKind::Group(group) = &mut cue.kind {
-                group.cues.iter_mut().for_each(unnumbered);
-            }
-        }
-        unnumbered(&mut cue);
-        cue.repeat = Default::default();
-        cue.follow = Default::default();
+        cue.leave_list();
         Self { id: ButtonId::new(), cell, content: ButtonContent::Cue(Box::new(cue)) }
     }
 
@@ -225,7 +215,7 @@ impl BoardButton {
         }
     }
 
-    fn own_cue_mut(&mut self) -> Option<&mut Cue> {
+    pub(crate) fn own_cue_mut(&mut self) -> Option<&mut Cue> {
         match &mut self.content {
             ButtonContent::Cue(cue) => Some(cue),
             ButtonContent::Link(_) | ButtonContent::Action(_) => None,
@@ -401,21 +391,6 @@ impl Show {
         })
     }
 
-    /// The cues that stand by themselves, in no group: the main list's, then the buttons' own.
-    pub fn roots(&self) -> impl Iterator<Item = &Cue> {
-        self.cues.iter().chain(self.board_cues())
-    }
-
-    pub fn roots_mut(&mut self) -> impl Iterator<Item = &mut Cue> {
-        let buttons = self.soundboard.iter_mut().flat_map(|page| &mut page.buttons);
-        self.cues.iter_mut().chain(buttons.filter_map(BoardButton::own_cue_mut))
-    }
-
-    /// Cues outside groups can have a hotkey and MIDI trigger.
-    pub fn is_root(&self, id: CueId) -> bool {
-        self.roots().any(|cue| cue.id == id)
-    }
-
     /// All that is started by a hotkey or MIDI control of its own, in the order of the list and the pages.
     pub fn triggers(&self) -> impl Iterator<Item = Trigger<'_>> {
         let cues = self.cues.iter().map(|cue| Trigger {
@@ -459,16 +434,16 @@ impl Show {
     }
 
     /// Gives control cues targets they can have: no fader of a bus where none can be moved
-    /// ([`Cue::settle_bus_faders`]), and on buttons no previous cue ([`without_previous`]); those in a button's group
+    /// ([`Cue::settle_bus_faders`]), and on buttons no previous cue ([`Cue::without_previous`]); those in a button's group
     /// can have an entry before them. A linked one on a button keeps what it shares: the cues linked with it would
     /// take the change.
     pub(crate) fn settle_targets(&mut self) {
-        self.roots_mut().for_each(Cue::settle_bus_faders);
+        self.change_roots(Cue::settle_bus_faders);
         let buttons = self.soundboard.iter_mut().flat_map(|page| &mut page.buttons);
         buttons
             .filter_map(BoardButton::own_cue_mut)
             .filter(|cue| cue.link.is_none())
-            .for_each(without_previous);
+            .for_each(Cue::without_previous);
     }
 
     /// Repairs what a show file edited by hand can have: pages or buttons with the same id, a grid too large or too
@@ -509,21 +484,13 @@ impl Show {
     }
 }
 
-/// The targets of a control cue on a button, which has no entry before it: what would act on that one acts on
-/// everything that runs, and a start cue, which cannot start that, has its cues yet to be chosen.
-fn without_previous(cue: &mut Cue) {
-    let starts = cue.kind.starts();
-    if let Some(targets @ Targets::Previous(_)) = cue.kind.targets_mut() {
-        *targets = if starts { Targets::Cues(Vec::new()) } else { Targets::All(AllKeyword::All) };
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::edit::Editor;
     use crate::model::{
-        ControlKind, GoToCue, GroupCue, PreviousKeyword, ResetCue, SoundCue, StartStopAction,
+        AllKeyword, ControlKind, CueKind, GoToCue, GroupCue, PreviousKeyword, ResetCue, SoundCue,
+        StartStopAction, Targets,
     };
 
     fn sound(file: &str) -> Cue {
@@ -619,7 +586,7 @@ mod tests {
         page.buttons[2].cell = Cell::new(99, 0);
         let twin = page.clone();
         show.soundboard.push(twin);
-        show.separate_ids();
+        show.separate_ids(None);
         show.mend_board();
         for page in &show.soundboard {
             assert_eq!((page.columns, page.rows), (12, 10));

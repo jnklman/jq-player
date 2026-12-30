@@ -180,6 +180,30 @@ mod tests {
         }
     }
 
+    /// The own cue of a trigger has no number; the icon in its place says whose trigger it is.
+    #[gpui_kit::test]
+    fn the_own_cue_of_a_trigger_says_whose_it_is(cx: &mut TestAppContext) {
+        let mut model = show(&["12"]);
+        let own =
+            Cue { title: "Thunder".into(), ..Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 })) };
+        let id = own.id;
+        let start = jq_show::CueStart::Own(Box::new(own));
+        let marks = vec![jq_show::Mark::trigger(2.0, Some(start))];
+        model.view.show.cues[0].kind =
+            CueKind::Sound(jq_show::SoundCue { marks, ..jq_show::SoundCue::placeholder() });
+        let (window, store, _rx) = panel(cx, model);
+        store.update(cx, |store, cx| {
+            store.state.active = vec![Active { cue: id, ..Active::default() }];
+            cx.notify();
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let sign = window.within(row("running", id)).find("from-trigger").label().map(str::to_owned);
+            assert_eq!(sign, Some(t!("triggers.of", cue = "12")));
+        })
+        .unwrap();
+    }
+
     /// What rings on can be faded, paused and stopped by itself; while its cue runs again, or is about to, those buttons
     /// would be for both, so only the cue has them.
     #[gpui_kit::test]

@@ -275,7 +275,8 @@ impl Cue {
         self.remap_references(&map, &map, &map);
     }
 
-    /// [`Cue::renew_ids`] but for the references, which are to be changed by `map` (old to new) once all are known.
+    /// [`Cue::renew_ids`] but for the references, which are to be changed by `map` (old to new) once all are known. The
+    /// own cues of triggers get new ones as well.
     pub(crate) fn assign_new_ids(&mut self, map: &mut HashMap<CueId, CueId>) {
         let new = CueId::new();
         map.insert(self.id, new);
@@ -283,6 +284,9 @@ impl Cue {
         self.link = None;
         if let CueKind::Group(g) = &mut self.kind {
             g.cues.iter_mut().for_each(|k| k.assign_new_ids(map));
+        }
+        if let CueKind::Sound(_) = &self.kind {
+            self.own_cues_mut().into_iter().for_each(|cue| cue.assign_new_ids(map));
         }
     }
 
@@ -295,6 +299,7 @@ impl Cue {
             c.id = old.id;
             c.number.clone_from(&old.number);
             c.link = old.link;
+            // (Those of a trigger's own cue are kept by `keep_triggers`.)
             if let (CueKind::Group(g), CueKind::Group(of)) = (&mut c.kind, &old.kind) {
                 g.cues.iter_mut().zip(&of.cues).for_each(|(c, old)| take(c, old, map));
             }
@@ -304,7 +309,7 @@ impl Cue {
         self.remap_references(&map, &map, &map);
     }
 
-    /// References of this cue and everything inside it to the ids in `map`
+    /// References of this cue, everything inside it and the own cues of its triggers to the ids in `map`
     /// point at the ids they map to; go-to cues at those in `go_to`, triggers at those in `started`.
     pub(crate) fn remap_references(
         &mut self,
@@ -322,8 +327,10 @@ impl Cue {
             CueKind::GoTo(g) => g.target = g.target.map(|t| *go_to.get(&t).unwrap_or(&t)),
             CueKind::Sound(sound) => {
                 for trigger in sound.marks.iter_mut().filter_map(Mark::as_trigger_mut) {
-                    if let Some(CueStart::Link(id)) = &mut trigger.starts {
-                        *id = *started.get(id).unwrap_or(id);
+                    match &mut trigger.starts {
+                        Some(CueStart::Link(id)) => *id = *started.get(id).unwrap_or(id),
+                        Some(CueStart::Own(cue)) => cue.remap_references(map, go_to, started),
+                        None => {}
                     }
                 }
             }
@@ -441,7 +448,7 @@ impl Cue {
     /// Takes the part of `from` that linked cues share. Number, title,
     /// script reference, notes, color, flag, being disarmed, hotkey, MIDI trigger, follow, repeat,
     /// second trigger (with its release), being kept loaded, the effect on others and ignoring theirs belong to
-    /// the instance (its place in the list); the rest is shared.
+    /// the instance (its place in the list); the rest is shared, the own cues of triggers but for their ids.
     pub fn copy_shared(&mut self, from: &Cue) {
         // Spelled out so a new field has to be sorted in here.
         let Cue {
@@ -469,12 +476,25 @@ impl Cue {
         } = from;
         self.pre_wait = *pre_wait;
         self.preset.clone_from(preset);
-        self.kind.clone_from(kind);
+        if self.own_cues().is_empty() && from.own_cues().is_empty() {
+            self.kind.clone_from(kind);
+        } else {
+            let old = std::mem::replace(&mut self.kind, kind.clone());
+            self.keep_own_ids(&old, from.id);
+        }
     }
 
-    /// True if `other` has the same shared part.
+    /// True if it has the shared part of `other`, so [`Cue::copy_shared`] would change nothing.
     pub(crate) fn shares_with(&self, other: &Cue) -> bool {
-        self.pre_wait == other.pre_wait && self.preset == other.preset && self.kind == other.kind
+        if self.pre_wait != other.pre_wait || self.preset != other.preset {
+            return false;
+        }
+        if self.own_cues().is_empty() || other.own_cues().is_empty() {
+            return self.kind == other.kind;
+        }
+        let mut shared = self.clone();
+        shared.copy_shared(other);
+        shared.kind == self.kind
     }
 
     pub fn new(kind: CueKind) -> Self {

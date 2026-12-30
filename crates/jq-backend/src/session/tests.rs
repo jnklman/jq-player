@@ -44,6 +44,7 @@ mod devices;
 mod edit;
 mod follow;
 mod media;
+mod own;
 mod presets;
 mod problems;
 mod redundancy;
@@ -163,5 +164,5 @@ fn add_wait(session: &mut Session) -> CueId {
 
 /// How problems name a cue with a number and no title.
 fn number(number: &str) -> CueName {
-    CueName { number: number.into(), title: String::new() }
+    CueName { number: number.into(), title: String::new(), trigger_of: None }
 }

@@ -202,7 +202,7 @@ impl Session {
             .any(|stored| media.elsewhere(stored).is_some())
         {
             self.clipboard.iter_mut().for_each(|cue| bring_inside(cue, &media));
-            self.editor.amend(|show| show.roots_mut().for_each(|cue| bring_inside(cue, &media)));
+            self.editor.amend(|show| show.change_roots(|cue| bring_inside(cue, &media)));
             // (What is in memory stays there: the files are the same.)
             self.runner.set_show(self.editor.show().clone());
         }

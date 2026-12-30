@@ -1013,7 +1013,9 @@ fn a_placeholder_plays_nothing_and_keeps_the_chain() {
     let notices = rig.runner.take_notices();
     assert_eq!(
         notices,
-        [Notice::Placeholder { cue: CueName { number: "1".into(), title: "Gewitter".into() } }]
+        [Notice::Placeholder {
+            cue: CueName { number: "1".into(), title: "Gewitter".into(), trigger_of: None }
+        }]
     );
     assert!(rig.loader.loads.lock().unwrap().iter().all(|p| p.ends_with("len500.wav")), "loads no file");
 }

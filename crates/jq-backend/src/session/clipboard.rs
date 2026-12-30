@@ -32,8 +32,16 @@ impl Session {
             return done;
         }
         let Some(id) = after else { return self.paste_at(None, None, linked) };
-        let (group, at) = self.editor.show().place_of(id).ok_or(ShowError::CueNotFound)?;
+        let (group, at) = self.listed_place(id)?;
         self.paste_at(group, Some(at + 1), linked)
+    }
+
+    /// The group (`None`: the main list) the cue is in and where. The own cue of a trigger is in no list.
+    fn listed_place(&self, id: CueId) -> Result<(Option<CueId>, usize), ShowError> {
+        let show = self.editor.show();
+        let error =
+            if show.own_place(id).is_some() { ShowError::OwnCueStays } else { ShowError::CueNotFound };
+        show.place_of(id).ok_or(error)
     }
 
     /// Deletes `ids` and pastes at the place of the first of them, one undo
@@ -51,7 +59,7 @@ impl Session {
             .find(|c| ids.contains(&c.id))
             .ok_or_else(|| Error::from(ShowError::CueNotFound))?
             .id;
-        let place = show.place_of(first);
+        let place = self.listed_place(first);
         let removed = self.copies(ids)?;
         if let Some(done) = self.replace_on_board(first, ids) {
             done?;
@@ -60,7 +68,7 @@ impl Session {
             }
             return Ok(());
         }
-        let (group, index) = place.ok_or(ShowError::CueNotFound)?;
+        let (group, index) = place?;
         self.editor.delete(ids);
         if let Err(e) = self.paste_at(group, Some(index), false) {
             self.editor.revert();
@@ -109,7 +117,7 @@ impl Session {
             linking.extend(cue.link.map(|link| (original.id, link)));
             if cue.link.is_some() {
                 // An instance shares its settings with the original, the targets among them.
-                cue.kind.clone_from(&original.kind);
+                cue.copy_shared(original);
             }
             if group.is_some() || taken.contains(cue.number.as_str()) {
                 cue.number.clear();

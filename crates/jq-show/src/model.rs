@@ -17,6 +17,7 @@ mod list;
 mod mark;
 mod message;
 mod others;
+mod own;
 mod sound;
 mod written;
 
@@ -40,6 +41,7 @@ pub use message::{
     DeviceTemplateRef, MidiCue, MidiMessage, MscCommand, NetDevice, OscArg, OscCue, OscMessage,
 };
 pub use others::{DuckKey, Exclusive, OthersAction, OthersEffect, OthersScope};
+pub use own::OwnPlace;
 pub use sound::{
     ItemOverrides, PAN_RANGE, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Shuffle,
     SoundCue, Speed, TRANSPOSE_MAX, Vamp, round_ms,

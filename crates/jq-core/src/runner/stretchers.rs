@@ -48,7 +48,7 @@ impl Runner {
 
     pub(super) fn tell_unstretched(&mut self, cue: CueId) {
         if let Some(cue) = self.show.cue(cue) {
-            self.notices.push(Notice::TooManyStretchers { cue: CueName::of(cue) });
+            self.notices.push(Notice::TooManyStretchers { cue: CueName::of(&self.show, cue) });
         }
     }
 }

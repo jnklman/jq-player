@@ -738,9 +738,7 @@ impl Session {
                 let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(()) };
                 let auto = self.editor.show().normalize_on_import;
                 self.editor.change(|show| {
-                    for cue in show.roots_mut() {
-                        replace_media_path(cue, &old_path, &stored, auto);
-                    }
+                    show.change_roots(|cue| replace_media_path(cue, &old_path, &stored, auto));
                 });
                 self.normalize_when_measured(ids);
             }
@@ -842,6 +840,9 @@ impl Session {
             }
             EditOp::Duplicate { id, linked } => match self.duplicate_button(id, linked) {
                 Some(done) => done?,
+                None if self.editor.show().own_cues().iter().any(|own| own.id == id) => {
+                    return Err(ShowError::OwnCueStays.into());
+                }
                 None => {
                     self.editor.duplicate(id, linked);
                 }
@@ -912,6 +913,11 @@ impl Session {
             check_go_to(show, cue)?;
             check_triggers(show, &self.settings, cue)?;
             cue.others.as_ref().map(check_others).transpose()?;
+            for own in cue.own_cues() {
+                check_go_to(show, own)?;
+                check_second_trigger(own)?;
+                own.others.as_ref().map(check_others).transpose()?;
+            }
             cue.cap_changed_levels(show.cue(cue.id), show.level_limits);
         }
         if !self.editor.update_all(cues) {

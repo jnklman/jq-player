@@ -317,7 +317,7 @@ impl Runner {
 
     fn tell_dry_preview(&mut self, id: CueId, input: &str) {
         if let (Some(why), Some(cue)) = (self.why_dry(input), self.show.cue(id)) {
-            let (cue, input) = (CueName::of(cue), self.show.input_name(input).to_owned());
+            let (cue, input) = (CueName::of(&self.show, cue), self.show.input_name(input).to_owned());
             self.notices.push(Notice::LiveSilent { cue, others: 0, input, why });
         }
     }

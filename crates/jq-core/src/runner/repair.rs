@@ -643,7 +643,7 @@ impl Runner {
                     continue;
                 }
                 if let Some(cue) = self.show.cue(name.0) {
-                    self.notices.push(Notice::NotTakenOver { cue: CueName::of(cue) });
+                    self.notices.push(Notice::NotTakenOver { cue: CueName::of(&self.show, cue) });
                 }
             }
             self.repairs.awaited.retain(|awaited| awaited.voice != name);
@@ -1750,7 +1750,7 @@ impl Runner {
         let lead = told.next.near_end.map(|(_, lead)| secs(lead).as_secs_f64());
         self.forward = Some(Box::new(VirtualEngine::new(rate, now)));
         let before = self.active.len();
-        let (id, name, kept) = (cue.id, CueName::of(cue), Kept::default());
+        let (id, name, kept) = (cue.id, CueName::of(&self.show, cue), Kept::default());
         let started = match (&cue.kind, &sound) {
             (CueKind::Live(live), _) => {
                 let mut live = live.clone();

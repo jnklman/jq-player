@@ -163,7 +163,7 @@ impl Session {
         let show = self.editor.show();
         for id in playing {
             if let Some(cue) = show.cue(id) {
-                notices.push(Notice::ChangedWhilePlaying { cue: CueName::of(cue) });
+                notices.push(Notice::ChangedWhilePlaying { cue: CueName::of(show, cue) });
             }
         }
         // (Those of a copy come and go with the other computer's.)
@@ -379,11 +379,12 @@ impl Session {
     /// Reports the timing issues of sound cues and playlist items whose
     /// file passes `files`.
     fn timing_notices(&self, files: impl Fn(&String) -> bool, notices: &mut Vec<Notice>) {
-        for cue in self.editor.show().all() {
+        let show = self.editor.show();
+        for cue in show.all() {
             match &cue.kind {
                 CueKind::Sound(s) if files(&s.file) => {
                     for issue in self.timing(s) {
-                        notices.push(Notice::Timing { cue: CueName::of(cue), item: None, issue });
+                        notices.push(Notice::Timing { cue: CueName::of(show, cue), item: None, issue });
                     }
                 }
                 CueKind::Playlist(p) => {
@@ -392,7 +393,11 @@ impl Session {
                             continue;
                         }
                         for issue in self.timing(&item) {
-                            notices.push(Notice::Timing { cue: CueName::of(cue), item: Some(i + 1), issue });
+                            notices.push(Notice::Timing {
+                                cue: CueName::of(show, cue),
+                                item: Some(i + 1),
+                                issue,
+                            });
                         }
                     }
                 }
@@ -504,10 +509,11 @@ impl Session {
     }
 }
 
-/// The stored paths the cues of `shows` and `clipboard` use, each once and
+/// The stored paths the cues of `shows` and `clipboard` with the own cues of their triggers use, each once and
 /// sorted (the undo history holds many copies of the same show).
 pub(super) fn media_in<'a>(shows: impl Iterator<Item = &'a Show>, clipboard: &'a [Cue]) -> Vec<String> {
-    let cues = shows.flat_map(Show::roots).chain(clipboard);
+    let copied = clipboard.iter().flat_map(|cue| std::iter::once(cue).chain(cue.own_cues()));
+    let cues = shows.flat_map(Show::roots).chain(copied);
     let files: std::collections::BTreeSet<&String> = cues.flat_map(Cue::media_files).collect();
     files.into_iter().cloned().collect()
 }

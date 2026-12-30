@@ -348,13 +348,12 @@ impl CueKind {
 }
 
 impl Cue {
-    /// Forgets which presets its effects, and those of a group's cues, are from.
+    /// Forgets which presets its effects, and those of a group's cues and own ones, are from.
     pub fn detach_chains(&mut self) {
-        if let Some(chain) = self.kind.own_chain_mut() {
-            chain.presets.clear();
-        }
-        if let CueKind::Group(group) = &mut self.kind {
-            group.cues.iter_mut().for_each(Cue::detach_chains);
-        }
+        self.visit_mut(&mut |cue| {
+            if let Some(chain) = cue.kind.own_chain_mut() {
+                chain.presets.clear();
+            }
+        });
     }
 }

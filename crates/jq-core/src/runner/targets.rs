@@ -490,13 +490,13 @@ impl Runner {
             if told.map_or(!runs, |told| told == Started::Anew) {
                 // Like one that starts it by hand: nothing of it, nor of its chain.
                 if let Some(cue) = self.show.cue(target).filter(|cue| cue.disarmed) {
-                    self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });
+                    self.notices.push(Notice::Disarmed { cue: CueName::of(&self.show, cue) });
                     continue;
                 }
                 // A start cue starting itself (or one that starts it) would never end.
                 if self.goto_depth >= GOTO_DEPTH {
                     self.endless = Some((go, now));
-                    self.notices.push(Notice::StartLoop { cue: CueName::of(cue) });
+                    self.notices.push(Notice::StartLoop { cue: CueName::of(&self.show, cue) });
                     return;
                 }
                 self.goto_depth += 1;
@@ -511,7 +511,7 @@ impl Runner {
                 self.pause(Some(&ids), false, now);
             } else if let Some(cue) = self.show.cue(target) {
                 self.mirror.note(|| Choice::Started(target, Started::Refused));
-                self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
+                self.notices.push(Notice::AlreadyRunning { cue: CueName::of(&self.show, cue) });
             }
         }
     }
@@ -684,7 +684,7 @@ impl Runner {
         }
         for id in fading {
             if let Some(cue) = self.show.cue(id) {
-                self.notices.push(Notice::FadingNoEffect { cue: CueName::of(cue), ignores });
+                self.notices.push(Notice::FadingNoEffect { cue: CueName::of(&self.show, cue), ignores });
             }
         }
     }
@@ -864,7 +864,7 @@ impl Runner {
         }
         for cue in missing {
             if let Some(c) = self.show.cue(cue) {
-                self.notices.push(Notice::MarkMissing { cue: CueName::of(c) });
+                self.notices.push(Notice::MarkMissing { cue: CueName::of(&self.show, c) });
             }
         }
         self.seek_voices(&seeks, now, crossfade);
@@ -1041,7 +1041,7 @@ impl Runner {
             && !ended
             && let Some(cue) = self.show.cue(id)
         {
-            self.notices.push(Notice::AlreadyFading { cue: CueName::of(cue) });
+            self.notices.push(Notice::AlreadyFading { cue: CueName::of(&self.show, cue) });
         }
         self.end_group_chains(&stopped, None);
         let c = self.curve(&self.settings.fade_all_curve);

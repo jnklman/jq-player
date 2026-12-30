@@ -351,7 +351,7 @@ fn group_of(number: &str, mode: GroupMode, cues: Vec<Cue>) -> Cue {
 
 /// How notices name a cue with a number and no title.
 fn number(number: &str) -> CueName {
-    CueName { number: number.into(), title: String::new() }
+    CueName { number: number.into(), title: String::new(), trigger_of: None }
 }
 
 fn not_armed_warnings(rig: &mut Rig) -> Vec<Notice> {

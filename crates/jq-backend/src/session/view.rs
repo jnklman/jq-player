@@ -13,7 +13,7 @@ use jq_i18n::Detail;
 use jq_show::paths::MediaIssue;
 use jq_show::{
     Chord, Cue, CueId, CueKind, MediaPlace, Outside, PresetRef, Repeat, Show, SoundCue, TimingIssue,
-    check_values,
+    check_values, with_inner,
 };
 
 use super::Session;
@@ -293,7 +293,34 @@ impl Session {
             }
         }
         problems.extend(more.into_iter().map(Problem::Cue));
+        problems.extend(self.own_cue_problems(cue));
         problems
+    }
+
+    /// What is wrong with the own cues of the triggers of `cue`, which are shown nowhere else.
+    fn own_cue_problems(&self, cue: &Cue) -> Vec<Problem> {
+        let mut found = Vec::new();
+        for (time, own) in cue.triggers().filter_map(|(time, trigger)| Some((time, trigger.own_cue()?))) {
+            for cue in with_inner([own]) {
+                let Some(info) = self.cue_info(cue) else { continue };
+                // (A group is missing what the cues in it are.)
+                let missing = (info.missing && !cue.is_group()).then_some(CueProblem::FileMissing);
+                let target = matches!(cue.kind, CueKind::GoTo(_)) && info.target_missing;
+                let more = missing.into_iter().chain(target.then_some(CueProblem::TargetDeleted));
+                let timing = info.timing.into_iter().chain(info.item_timing.into_iter().flatten());
+                let all = info
+                    .problems
+                    .into_iter()
+                    .chain(more.map(Problem::Cue))
+                    .chain(timing.map(Problem::Timing));
+                found.extend(all.map(|problem| Problem::OwnCue {
+                    time,
+                    title: cue.title.clone(),
+                    problem: Box::new(problem),
+                }));
+            }
+        }
+        found
     }
 
     fn media_info(&self, cue: &Cue) -> Option<CueInfo> {

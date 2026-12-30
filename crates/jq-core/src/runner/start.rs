@@ -72,7 +72,7 @@ impl Runner {
             return self.maybe_unheard.push(id);
         }
         let channels = self.engine.config().channels;
-        let Some(cue) = self.show.cue(id).map(CueName::of) else { return };
+        let Some(cue) = self.show.cue(id).map(|cue| CueName::of(&self.show, cue)) else { return };
         let Some(a) = self.active.iter().rev().find(|a| a.cue == id) else { return };
         let fading = a.send_ways.iter().filter(|way| a.send_left(way.slot, self.now) > PARAM_SMOOTHING);
         let sends = fading.fold(a.sends, |sends, way| sends.with(way.slot, 1.0));
@@ -405,7 +405,7 @@ impl Runner {
             }
             self.mirror.note(|| Choice::Started(id, Started::Refused));
             let cue = self.show.cue(id)?;
-            self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
+            self.notices.push(Notice::AlreadyRunning { cue: CueName::of(&self.show, cue) });
             // Like a broken cue, a blocked one must not break the chain; at
             // later points the running instance carries it on.
             return match self.follow_of(cue) {
@@ -417,7 +417,7 @@ impl Runner {
         self.repairs.forget(|cue, _| cue == id);
         if cue.disarmed {
             if direct {
-                self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });
+                self.notices.push(Notice::Disarmed { cue: CueName::of(&self.show, cue) });
                 return None;
             }
             return self.pass_disarmed(id, now, go);
@@ -522,12 +522,12 @@ impl Runner {
                 }
             }
             CueKind::Sound(s) if s.is_placeholder() => {
-                self.notices.push(Notice::Placeholder { cue: CueName::of(&cue) });
+                self.notices.push(Notice::Placeholder { cue: CueName::of(&self.show, &cue) });
                 // Like a broken cue: the chain goes on.
                 ended = true;
             }
             CueKind::Sound(s) => {
-                let (name, speed) = (CueName::of(&cue), SpeedSet::default());
+                let (name, speed) = (CueName::of(&self.show, &cue), SpeedSet::default());
                 let started =
                     self.start_sound(id, s, &name, None, speed, &Kept::default(), go, lead, from, None);
                 ended = !self.voice_started(&cue, started.map(|()| true), end_next, near_end);
@@ -570,9 +570,11 @@ impl Runner {
             CueKind::Stopwatch(_) if self.forward.is_some() => ended = true,
             CueKind::Stopwatch(w) => {
                 match &w.stopwatch {
-                    None => self.notices.push(Notice::NoStopwatchChosen { cue: CueName::of(&cue) }),
+                    None => {
+                        self.notices.push(Notice::NoStopwatchChosen { cue: CueName::of(&self.show, &cue) })
+                    }
                     Some(watch) if self.show.stopwatch(watch).is_none() => {
-                        self.notices.push(Notice::StopwatchMissing { cue: CueName::of(&cue) });
+                        self.notices.push(Notice::StopwatchMissing { cue: CueName::of(&self.show, &cue) });
                     }
                     Some(watch) => self.stopwatch(&watch.clone(), w.action, now),
                 }
@@ -617,7 +619,7 @@ impl Runner {
                 ended = true;
             }
             CueKind::Midi(m) => {
-                match self.send_midi(&CueName::of(&cue), m) {
+                match self.send_midi(&CueName::of(&self.show, &cue), m) {
                     Ok(()) => self.done_for_good(go),
                     Err(e) => self.cue_failed(&cue, e),
                 }
@@ -672,7 +674,7 @@ impl Runner {
     }
 
     fn cue_failed(&mut self, cue: &Cue, error: Detail) {
-        self.notices.push(Notice::CueFailed { cue: CueName::of(cue), item: None, error });
+        self.notices.push(Notice::CueFailed { cue: CueName::of(&self.show, cue), item: None, error });
     }
 
     /// What control cue `cue` does to the cues that run: fades, pan, rate, effects and reset, stop, pause and jump
@@ -822,14 +824,17 @@ impl Runner {
     /// chain that led here).
     fn go_to(&mut self, cue: &Cue, g: &GoToCue, now: Instant, go: u64, direct: bool) {
         let Some(target) = g.target else {
-            self.notices.push(Notice::NoTarget { cue: CueName::of(cue) });
+            self.notices.push(Notice::NoTarget { cue: CueName::of(&self.show, cue) });
             return;
         };
         let Some(index) = self.show.index_of(target) else {
             // Only top-level cues can be jumped to; a cue inside a group is not.
             self.notices.push(match self.show.cue(target) {
-                Some(inner) => Notice::TargetInGroup { cue: CueName::of(cue), target: CueName::of(inner) },
-                None => Notice::TargetMissing { cue: CueName::of(cue) },
+                Some(inner) => Notice::TargetInGroup {
+                    cue: CueName::of(&self.show, cue),
+                    target: CueName::of(&self.show, inner),
+                },
+                None => Notice::TargetMissing { cue: CueName::of(&self.show, cue) },
             });
             return;
         };
@@ -842,7 +847,7 @@ impl Runner {
         }
         if self.goto_depth >= GOTO_DEPTH {
             self.endless = Some((go, now));
-            self.notices.push(Notice::GotoLoop { cue: CueName::of(cue) });
+            self.notices.push(Notice::GotoLoop { cue: CueName::of(&self.show, cue) });
             return;
         }
         self.goto_depth += 1;

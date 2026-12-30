@@ -91,13 +91,13 @@ impl LiveCue {
 }
 
 impl Cue {
-    /// Does `change` to it if it is a live cue, and to the live cues inside it.
+    /// Does `change` to it if it is a live cue, and to the live cues inside it and among the own cues of triggers.
     pub fn change_live(&mut self, change: &mut impl FnMut(&mut LiveCue)) {
-        match &mut self.kind {
-            CueKind::Live(live) => change(live),
-            CueKind::Group(group) => group.cues.iter_mut().for_each(|cue| cue.change_live(change)),
-            _ => {}
-        }
+        self.visit_mut(&mut |cue| {
+            if let CueKind::Live(live) = &mut cue.kind {
+                change(live);
+            }
+        });
     }
 }
 
@@ -125,8 +125,8 @@ impl Show {
         ids.take(MAX_INPUTS).collect()
     }
 
-    /// The ids of the [playable inputs](Show::playable_inputs) a cue of the show uses, whether in the list, in a group
-    /// or on the soundboard.
+    /// The ids of the [playable inputs](Show::playable_inputs) a cue of the show uses, whether in the list, in a group,
+    /// on the soundboard or started by a trigger.
     pub fn used_inputs(&self) -> Vec<&str> {
         let used: HashSet<&str> = self
             .all()

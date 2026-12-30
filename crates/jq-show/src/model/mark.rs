@@ -1,6 +1,6 @@
 //! The markers of a sound cue: places to jump to, and triggers, which start a cue when playback passes them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,10 @@ pub struct MarkTrigger {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CueStart {
+    /// A cue of the trigger's own, which is in no list and has nothing that only makes sense there
+    /// ([`Cue::settle_own_cues`]). Its own triggers can only start cues of the list.
+    #[serde(rename = "cue")]
+    Own(Box<Cue>),
     /// One of the list. It stays here when that one is deleted, and counts as missing.
     Link(CueId),
 }
@@ -204,23 +208,47 @@ impl Mark {
         }
     }
 
-    /// The same at `at`, a trigger as one of its own.
-    pub(crate) fn copy_to(&self, at: f64) -> Self {
+    /// The same at `at`, a trigger as one of its own, with a copy of its own cue. `map` gets the ids of that, old to new.
+    pub(crate) fn copy_to(&self, at: f64, map: &mut HashMap<CueId, CueId>) -> Self {
         let mut copy = Self { at, ..self.clone() };
         if let Some(trigger) = copy.as_trigger_mut() {
             trigger.id = TriggerId::new();
+            if let Some(cue) = trigger.own_cue_mut() {
+                cue.assign_new_ids(map);
+            }
         }
         copy
     }
 
-    /// Whether it does the same as `other`, whatever the ids of triggers.
+    /// Whether it does the same as `other`, whatever the ids of triggers and of their own cues.
     pub(crate) fn does_same(&self, other: &Self) -> bool {
         match (&self.does, &other.does) {
             (MarkFunction::Jump, MarkFunction::Jump) => true,
             (MarkFunction::Trigger(one), MarkFunction::Trigger(other)) => {
-                (&one.starts, &one.passes) == (&other.starts, &other.passes)
+                let starts_same = match (&one.starts, &other.starts) {
+                    (Some(CueStart::Own(one)), Some(CueStart::Own(other))) => one.is_like(other),
+                    (one, other) => one == other,
+                };
+                starts_same && one.passes == other.passes
             }
             _ => false,
+        }
+    }
+}
+
+impl MarkTrigger {
+    /// The cue it has of its own.
+    pub fn own_cue(&self) -> Option<&Cue> {
+        match &self.starts {
+            Some(CueStart::Own(cue)) => Some(cue),
+            Some(CueStart::Link(_)) | None => None,
+        }
+    }
+
+    pub fn own_cue_mut(&mut self) -> Option<&mut Cue> {
+        match &mut self.starts {
+            Some(CueStart::Own(cue)) => Some(cue),
+            Some(CueStart::Link(_)) | None => None,
         }
     }
 }
@@ -251,16 +279,19 @@ pub fn with_jump_marks(marks: &[Mark], times: impl IntoIterator<Item = f64>) -> 
     next
 }
 
-/// Gives the triggers of `new`, which take the place of the marks `old`, the ids of their counterparts there, and those
-/// that start nothing what the counterparts start. The counterpart is the one with the same id, or else the next
-/// without one.
-pub fn keep_triggers(new: &mut [Mark], old: &[Mark]) {
+/// Gives the triggers of `new`, which take the place of the marks `old`, the ids of their counterparts there, also those
+/// of their own cues, and those that start nothing what the counterparts start. The counterpart is the one with the same
+/// id, or else the next without one. Returns the ids of own cues that were changed, for what else refers to them.
+pub fn keep_triggers(new: &mut [Mark], old: &[Mark]) -> HashMap<CueId, CueId> {
     let mut left: Vec<&MarkTrigger> = old.iter().filter_map(Mark::as_trigger).collect();
     let mut unknown = Vec::new();
-    let keep = |trigger: &mut MarkTrigger, own: &MarkTrigger| {
+    let mut ids = HashMap::new();
+    let mut keep = |trigger: &mut MarkTrigger, own: &MarkTrigger| {
         trigger.id = own.id;
         if trigger.starts.is_none() {
             trigger.starts.clone_from(&own.starts);
+        } else if let (Some(cue), Some(own)) = (trigger.own_cue_mut(), own.own_cue()) {
+            cue.take_ids(own, &mut ids);
         }
     };
     for trigger in new.iter_mut().filter_map(Mark::as_trigger_mut) {
@@ -270,6 +301,10 @@ pub fn keep_triggers(new: &mut [Mark], old: &[Mark]) {
         }
     }
     unknown.into_iter().zip(left).for_each(|(trigger, own)| keep(trigger, own));
+    let none = HashMap::new();
+    let own = new.iter_mut().filter_map(Mark::as_trigger_mut).filter_map(MarkTrigger::own_cue_mut);
+    own.for_each(|cue| cue.remap_references(&ids, &none, &none));
+    ids
 }
 
 impl SoundCue {
@@ -296,16 +331,16 @@ impl Cue {
         sound.into_iter().flat_map(SoundCue::triggers)
     }
 
-    /// Does `change` to its triggers, and to those of the cues inside it.
+    /// Does `change` to its triggers, and to those of the cues inside it and of its triggers' own cues.
     pub fn change_triggers(&mut self, change: &mut impl FnMut(&mut MarkTrigger)) {
-        match &mut self.kind {
-            CueKind::Sound(sound) => sound.marks.iter_mut().filter_map(Mark::as_trigger_mut).for_each(change),
-            CueKind::Group(group) => group.cues.iter_mut().for_each(|cue| cue.change_triggers(change)),
-            _ => {}
-        }
+        self.visit_mut(&mut |cue| {
+            if let CueKind::Sound(sound) = &mut cue.kind {
+                sound.marks.iter_mut().filter_map(Mark::as_trigger_mut).for_each(&mut *change);
+            }
+        });
     }
 
-    /// Lets its triggers, and those of the cues inside it, start none of the list's cues.
+    /// Lets its triggers, and those of the cues inside it and of its triggers' own cues, start none of the list's cues.
     pub fn forget_links(&mut self) {
         self.change_triggers(&mut |trigger| {
             if let Some(CueStart::Link(_)) = trigger.starts {
@@ -316,25 +351,23 @@ impl Cue {
 
     /// Gives a trigger with the id of an earlier one of the same cue (copied by hand in the show file) one of its own.
     pub fn mend_marks(&mut self) {
-        match &mut self.kind {
-            CueKind::Sound(sound) => {
-                let mut seen = HashSet::new();
-                for trigger in sound.marks.iter_mut().filter_map(Mark::as_trigger_mut) {
-                    if !seen.insert(trigger.id) {
-                        trigger.id = TriggerId::new();
-                    }
+        self.visit_mut(&mut |cue| {
+            let CueKind::Sound(sound) = &mut cue.kind else { return };
+            let mut seen = HashSet::new();
+            for trigger in sound.marks.iter_mut().filter_map(Mark::as_trigger_mut) {
+                if !seen.insert(trigger.id) {
+                    trigger.id = TriggerId::new();
                 }
             }
-            CueKind::Group(group) => group.cues.iter_mut().for_each(Cue::mend_marks),
-            _ => {}
-        }
+        });
     }
 }
 
 impl Show {
-    /// The cue a trigger starts; `None` if none is chosen or it is not in the list (any more).
-    pub fn started_by(&self, trigger: &MarkTrigger) -> Option<&Cue> {
+    /// The cue a trigger starts; `None` if none is chosen or a linked one is not in the list (any more).
+    pub fn started_by<'a>(&'a self, trigger: &'a MarkTrigger) -> Option<&'a Cue> {
         match trigger.starts.as_ref()? {
+            CueStart::Own(cue) => Some(cue),
             CueStart::Link(id) => self.cue(*id).filter(|cue| !cue.is_scene() && self.is_in_list(cue.id)),
         }
     }
@@ -347,22 +380,25 @@ impl Show {
 
     /// Whether `triggers`, as triggers of cue `id`, lead back to it (see [`Show::triggers_itself`]). They need not be in the
     /// show, as those of a draft.
-    pub fn lead_back<'a>(&self, id: CueId, triggers: impl Iterator<Item = &'a MarkTrigger>) -> bool {
-        let started = |trigger: &MarkTrigger| self.started_by(trigger).map(|cue| cue.id);
-        let mut next: Vec<CueId> = triggers.filter_map(started).collect();
+    pub fn lead_back<'a>(&'a self, id: CueId, triggers: impl Iterator<Item = &'a MarkTrigger>) -> bool {
+        let mut next: Vec<&Cue> = triggers.filter_map(|trigger| self.started_by(trigger)).collect();
         let mut seen = HashSet::new();
-        while let Some(at) = next.pop() {
-            let Some(cue) = self.cue(at).filter(|_| seen.insert(at)) else { continue };
+        while let Some(cue) = next.pop() {
+            if !seen.insert(cue.id) {
+                continue;
+            }
             if cue.holds(id) {
                 return true;
             }
-            next.extend(cue.triggers().filter_map(|(_, trigger)| started(trigger)));
+            next.extend(cue.triggers().filter_map(|(_, trigger)| self.started_by(trigger)));
             match &cue.kind {
-                CueKind::Group(group) => next.extend(group.cues.iter().map(|cue| cue.id)),
+                CueKind::Group(group) => next.extend(&group.cues),
                 kind if kind.starts() => {
-                    next.extend(
-                        kind.targets().into_iter().flat_map(|targets| self.chosen_targets(at, targets)),
-                    );
+                    let chosen = kind
+                        .targets()
+                        .map(|targets| self.chosen_targets(cue.id, targets))
+                        .unwrap_or_default();
+                    next.extend(chosen.into_iter().filter_map(|id| self.cue(id)));
                 }
                 _ => {}
             }

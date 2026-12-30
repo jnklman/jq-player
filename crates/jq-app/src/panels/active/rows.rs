@@ -9,12 +9,12 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, Pixels, Role, SharedString,
     Stateful, TestSupportExt, Window, div, px, relative, rgb,
 };
-use jq_core::Action;
+use jq_core::{Action, CueName};
 use jq_show::{Cue, CueId, CueKind};
 
 use crate::assets::Icon;
 use crate::control::pan_label;
-use crate::cue::{cue_label, loop_label, pass_label, rate_label, transpose_label, vamp_spans};
+use crate::cue::{cue_label, cue_name, loop_label, pass_label, rate_label, transpose_label, vamp_spans};
 use crate::format;
 use crate::i18n::t;
 use crate::model::{Active, FadeOut, Following, Gap, RunState, ShowModel, Tail, Waiting};
@@ -217,24 +217,28 @@ impl Rows<'_> {
         self.cue(id).map_or_else(Default::default, |cue| (cue_label(cue), cue.title.clone()))
     }
 
-    /// The cue's number, monospaced and semibold; of a cue of the soundboard, which has none, the soundboard's icon
-    /// with the page in its tooltip.
+    /// The cue's number, monospaced and semibold; of a cue of the soundboard or of a trigger, which has none, an icon
+    /// with where it belongs in its tooltip.
     fn number_cell(&self, id: CueId, tint: u32) -> AnyElement {
-        let page = self.show.and_then(|show| {
+        let place = self.show.and_then(|show| {
+            if let Some(place) = show.view.show.own_place(id) {
+                let of = cue_name(&CueName::of(&show.view.show, place.of));
+                return Some(("from-trigger", Icon::Waveform, t!("triggers.of", cue = of)));
+            }
             let on = show.board_page(id)?;
             let at = show.pages().iter().position(|page| page.id == on.id)?;
-            Some(t!("board.page_of", page = page_name(on, at)))
+            Some(("from-board", Icon::SquaresFour, t!("board.page_of", page = page_name(on, at))))
         });
-        match page {
-            Some(page) => div()
-                .id("from-board")
+        match place {
+            Some((name, sign, place)) => div()
+                .id(name)
                 .role(Role::Image)
-                .aria_label(page.clone())
+                .aria_label(place.clone())
                 .flex()
                 .flex_none()
                 .text_color(rgb(tint))
-                .child(icon(Icon::SquaresFour, px(16.0)))
-                .with_tip(Tip::new(page))
+                .child(icon(sign, px(16.0)))
+                .with_tip(Tip::new(place))
                 .test_support()
                 .into_any_element(),
             None => div()

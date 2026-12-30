@@ -676,14 +676,14 @@ fn cues_with_the_same_id_are_told_apart() {
     let mut show =
         Show { cues: vec![first.clone(), single.clone(), first.clone(), single], ..Show::default() };
     let untouched = show.cues[..2].to_vec();
-    show.separate_ids();
+    show.separate_ids(None);
     assert_eq!(show.cues[..2], untouched);
     let ids: HashSet<CueId> = show.all().iter().map(|c| c.id).collect();
     assert_eq!(ids.len(), 8);
     let CueKind::Group(copy) = &show.cues[2].kind else { panic!() };
     assert_eq!(copy.cues[1].kind.targets(), Some(&Targets::Cues(vec![copy.cues[0].id])), "its own sound");
     let separate = show.clone();
-    show.separate_ids();
+    show.separate_ids(None);
     assert_eq!(show, separate, "nothing left to do");
 }
 

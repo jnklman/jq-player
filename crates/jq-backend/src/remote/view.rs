@@ -50,6 +50,7 @@ struct Show<'a> {
     stopwatches: &'a [Stopwatch],
     cues: Vec<Cue<'a>>,
     board: Vec<BoardPage<'a>>,
+    triggered: Vec<Triggered<'a>>,
     /// Only for a device that operates, and only where there is a button.
     #[serde(skip_serializing_if = "Option::is_none")]
     soundboard: Option<Soundboard<'a>>,
@@ -66,6 +67,13 @@ struct Bus<'a> {
 struct BoardPage<'a> {
     name: &'a str,
     cues: Vec<Cue<'a>>,
+}
+
+/// A cue that a trigger of the cue `of` has of its own, shown while it runs.
+#[derive(Serialize)]
+struct Triggered<'a> {
+    of: CueId,
+    cue: Cue<'a>,
 }
 
 /// The soundboard to operate.
@@ -325,6 +333,11 @@ impl<'a> Show<'a> {
                     cues: page.buttons.iter().filter_map(|button| button.own_cue()).map(Cue::of).collect(),
                 })
                 .filter(|page| !page.cues.is_empty())
+                .collect(),
+            triggered: show
+                .own_cues()
+                .into_iter()
+                .filter_map(|cue| Some(Triggered { of: show.own_place(cue.id)?.of.id, cue: Cue::of(cue) }))
                 .collect(),
             soundboard: (operates && show.buttons().next().is_some()).then(|| Soundboard::of(show)),
         }

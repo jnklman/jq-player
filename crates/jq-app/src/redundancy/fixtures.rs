@@ -101,7 +101,7 @@ pub fn unsent(view: &View) -> Arc<Vec<Unsent>> {
     let of = |id: u64, cue: &Cue| Unsent {
         id,
         cue: cue.id,
-        name: CueName::of(cue),
+        name: CueName::of(&view.show, cue),
         message: match &cue.kind {
             CueKind::Osc(osc) => OutgoingMessage::Osc(osc.clone()),
             CueKind::Midi(midi) => OutgoingMessage::Midi(midi.clone()),

@@ -8,7 +8,7 @@ use jq_core::{CueName, InputProblem, LocalSettings, midi};
 use jq_i18n::Detail;
 use jq_show::{
     Chord, Cue, CueId, CueKind, FollowWhen, PositionTo, Repeat, SecondTrigger, Show, SoundCue,
-    StartStopAction, Targets, ValueIssue,
+    StartStopAction, Targets, TimingIssue, ValueIssue,
 };
 
 /// A further problem of a cue (the UI words it): values only a hand-edited
@@ -18,6 +18,15 @@ use jq_show::{
 pub enum Problem {
     Value(ValueIssue),
     Cue(CueProblem),
+    /// A position or fade time that does not fit the file; told by itself only of an own cue of a trigger, else among
+    /// `CueInfo::timing`.
+    Timing(TimingIssue),
+    /// What is wrong with the own cue of the trigger at `time`, or with one in its group: `title` is that one's.
+    OwnCue {
+        time: f64,
+        title: String,
+        problem: Box<Problem>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +114,8 @@ pub enum CueProblem {
     },
     /// Its triggers start cues that start it again.
     TriggerCircle,
+    /// The file of an own cue of a trigger is not in the media folder (of others: `CueInfo::missing`).
+    FileMissing,
     /// The file (of playlist `item`, from 1) is no audio the program reads.
     FileUnreadable {
         item: Option<usize>,
@@ -182,7 +193,7 @@ pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
     if matches!(cue.kind, CueKind::Rate(_) | CueKind::ExitLoop(_)) {
         let targets = chosen_targets(show, cue).into_iter().filter_map(|t| show.cue(t));
         let live = targets.filter(|t| matches!(t.kind, CueKind::Live(_)));
-        problems.extend(live.map(|t| CueProblem::TargetLive { cue: CueName::of(t) }));
+        problems.extend(live.map(|t| CueProblem::TargetLive { cue: CueName::of(show, t) }));
     }
     if starts_itself(show, cue) {
         problems.push(CueProblem::StartsItself);
@@ -231,7 +242,7 @@ pub(super) fn start_from_problems(
     let targets = chosen_targets(show, cue);
     let mut problems = Vec::new();
     for target in targets.iter().filter_map(|t| show.cue(*t)) {
-        let name = CueName::of(target);
+        let name = CueName::of(show, target);
         if let CueKind::Live(live) = &target.kind {
             if let Some(end) = live.length().filter(|end| from >= *end) {
                 problems.push(CueProblem::StartFromAfterEnd { time: from, cue: name, end });
@@ -269,7 +280,7 @@ pub(super) fn position_problems(
     }
     let mut problems = Vec::new();
     for target in targets {
-        let name = CueName::of(target);
+        let name = CueName::of(show, target);
         match (&target.kind, p.to) {
             (CueKind::Playlist(_), PositionTo::Relative { .. }) => {}
             (CueKind::Live(_), _) => problems.push(CueProblem::TargetLive { cue: name }),
@@ -321,7 +332,7 @@ pub(super) fn trigger_problems(show: &Show, settings: &LocalSettings, cue: &Cue)
     if cue.hotkey.is_none() && cue.midi_trigger.is_none() {
         return problems;
     }
-    let main = show.is_root(cue.id);
+    let main = show.takes_keys(cue.id);
     if let Some(key) = &cue.hotkey {
         if key.code.trim().is_empty() {
             problems.push(CueProblem::HotkeyNoKey);

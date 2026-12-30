@@ -48,12 +48,12 @@ pub fn flow_tab(
     );
     let mut groups = vec![FieldGroup::new(t!("type.start")).row(pre_wait)];
 
-    // Nothing follows on the soundboard: a button's own cue starts and ends by itself.
-    let buttons = edit.single().is_some_and(|cue| {
+    // Nothing follows the own cue of a soundboard button or a trigger: it starts and ends by itself.
+    let alone = edit.single().is_some_and(|cue| {
         let show = store.read(cx).show.as_ref();
-        show.is_some_and(|show| show.position(cue.id).is_none() && show.is_root(cue.id))
+        show.is_some_and(|show| show.position(cue.id).is_none() && show.view.show.is_root(cue.id))
     });
-    if buttons {
+    if alone {
         return groups;
     }
     let (exits, top_level) = match store.read(cx).show.as_ref() {

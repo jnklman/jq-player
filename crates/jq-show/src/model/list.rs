@@ -1,4 +1,4 @@
-//! Finding cues and going through the list: the main list, what groups hold, the soundboard's own cues, scenes and links.
+//! Finding cues and going through the list: the main list, what groups hold, the own cues of soundboard and triggers, scenes and links.
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,33 +31,58 @@ pub fn all_armed<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> Option<bool> {
 
 impl Show {
     /// Gives a cue whose id an earlier one has (copied by hand in the show
-    /// file) and everything inside it new ids: looked up by its id, only the
-    /// first would ever be found. References from elsewhere mean the first.
-    pub(crate) fn separate_ids(&mut self) {
-        fn walk<'a>(cues: impl IntoIterator<Item = &'a mut Cue>, seen: &mut HashSet<CueId>) {
-            for c in cues {
-                if seen.contains(&c.id) {
-                    c.renew_ids();
-                }
-                seen.insert(c.id);
-                if let CueKind::Group(g) = &mut c.kind {
-                    walk(&mut g.cues, seen);
+    /// file, or with a trigger by an edit) and everything inside it new ids: looked up by its id, only the
+    /// first would ever be found. References from elsewhere mean the first. Of the own cues of triggers it is the one
+    /// that belonged to the same cue in `before` that keeps its id.
+    pub(crate) fn separate_ids(&mut self, before: Option<&Show>) {
+        fn walk(c: &mut Cue, seen: &mut HashSet<CueId>) {
+            if seen.contains(&c.id) {
+                c.renew_ids();
+            }
+            seen.insert(c.id);
+            if let CueKind::Group(g) = &mut c.kind {
+                g.cues.iter_mut().for_each(|cue| walk(cue, seen));
+            }
+        }
+        let mut seen = HashSet::new();
+        let all = self.all();
+        if all.iter().all(|cue| seen.insert(cue.id)) {
+            return;
+        }
+        seen.clear();
+        self.hosts_mut().for_each(|cue| walk(cue, &mut seen));
+        let owners = |show: &Show| -> HashMap<CueId, CueId> {
+            let hosts = with_inner(show.cues.iter().chain(show.board_cues()));
+            let own = hosts.into_iter().flat_map(|of| of.triggers().map(|(_, trigger)| (of.id, trigger)));
+            own.filter_map(|(of, trigger)| Some((of, trigger.own_cue()?)))
+                .flat_map(|(of, cue)| with_inner([cue]).into_iter().map(move |cue| (cue.id, of)))
+                .collect()
+        };
+        let was_of = before.map(owners).unwrap_or_default();
+        for keeps in [true, false] {
+            for (of, cue) in self.hosts_mut().flat_map(Cue::owned_mut) {
+                if (was_of.get(&cue.id) == Some(&of)) == keeps {
+                    walk(cue, &mut seen);
                 }
             }
         }
-        walk(self.roots_mut(), &mut HashSet::new());
     }
 
-    /// The cue with `id`, also inside groups and on the soundboard.
+    /// The cue with `id`, also inside groups, on the soundboard and among the own cues of triggers.
     pub fn cue(&self, id: CueId) -> Option<&Cue> {
         find(self.roots(), id)
     }
 
     pub fn cue_mut(&mut self, id: CueId) -> Option<&mut Cue> {
-        find_mut(self.roots_mut(), id)
+        // (Looked for first, as what was borrowed for looking cannot be let go again.)
+        if find(self.cues.iter().chain(self.board_cues()), id).is_some() {
+            return find_mut(self.hosts_mut(), id);
+        }
+        find_mut(self.own_cues_mut(), id)
     }
 
-    /// Every cue, the soundboard's (after the list's) and groups' cues included (each group before its cues).
+    /// Every cue, the soundboard's (after the list's), the own cues of triggers (at the end) and groups' cues included (each
+    /// group before its cues).
     pub fn all(&self) -> Vec<&Cue> {
         with_inner(self.roots())
     }
@@ -73,15 +98,15 @@ impl Show {
         self.cues.iter().position(|c| c.id == id)
     }
 
-    /// Whether cue `id` is in the main list or in a group of it, not a button's own.
+    /// Whether cue `id` is in the main list or in a group of it, not a button's or a trigger's own.
     pub fn is_in_list(&self, id: CueId) -> bool {
         siblings(&self.cues, id).is_some()
     }
 
-    /// The list holding cue `id`: the show's or a group's; a button's own cue is alone.
+    /// The list holding cue `id`: the show's or a group's; the own cue of a button or a trigger is alone.
     pub fn siblings(&self, id: CueId) -> Option<&[Cue]> {
         siblings(&self.cues, id)
-            .or_else(|| self.board_cues().find_map(|cue| siblings(std::slice::from_ref(cue), id)))
+            .or_else(|| self.roots().find_map(|cue| siblings(std::slice::from_ref(cue), id)))
     }
 
     /// The cues of the list `group` holds (`None`: the main list); none if it is no group (any more).
@@ -118,22 +143,18 @@ impl Show {
         self.devices.iter().find(|device| device.id == id)
     }
 
-    /// The group holding cue `id` (`None`: the main list) and where in it the cue is; none for a button's own cue.
+    /// The group holding cue `id` (`None`: the main list) and where in it the cue is; none for the own cue of a button or
+    /// a trigger.
     pub fn place_of(&self, id: CueId) -> Option<(Option<CueId>, usize)> {
         let group = self.parent(id).map(|group| group.id);
         let at = self.list_of(group)?.iter().position(|cue| cue.id == id)?;
         Some((group, at))
     }
 
-    /// The list holding cue `id`, to be changed; none for a button's own cue.
+    /// The list holding cue `id`, to be changed; none for the own cue of a button or a trigger.
     pub(crate) fn siblings_mut(&mut self, id: CueId) -> Option<&mut Vec<Cue>> {
-        if self.cues.iter().any(|c| c.id == id) {
-            return Some(&mut self.cues);
-        }
-        self.roots_mut().find_map(|c| match &mut c.kind {
-            CueKind::Group(g) => siblings_mut(&mut g.cues, id),
-            _ => None,
-        })
+        let (group, _) = self.place_of(id)?;
+        self.list_of_mut(group)
     }
 
     /// The cue that `follow` starts after `id`: its next sibling, past
@@ -176,7 +197,8 @@ impl Show {
         }
     }
 
-    /// The groups holding cue `id`, the outermost first: none in the main list or as a button's own cue.
+    /// The groups holding cue `id`, the outermost first: none in the main list or as the own cue of a button
+    /// or a trigger.
     pub fn groups_around(&self, id: CueId) -> Vec<CueId> {
         let mut around: Vec<CueId> = std::iter::successors(self.parent(id), |group| self.parent(group.id))
             .map(|group| group.id)
@@ -188,7 +210,7 @@ impl Show {
     /// Whether the cues `ids` can be put into a group of their own where they are: all of one list, the main list or a
     /// group's, without a scene marker and without groups nesting deeper than [`MAX_GROUP_DEPTH`] then.
     pub fn can_group(&self, ids: &[CueId]) -> bool {
-        // Not a button's own cue, which is in no list.
+        // Not the own cue of a button or a trigger, which is in no list.
         let place = ids.first().and_then(|&first| self.place_of(first));
         let Some((group, list)) = place.and_then(|(group, _)| Some((group, self.list_of(group)?))) else {
             return false;
@@ -239,8 +261,9 @@ impl Show {
         self.all().into_iter().filter(|c| c.link == Some(link) && c.id != id).map(|c| c.id).collect()
     }
 
-    /// Copies the shared part of cue `id` to every cue linked with it.
+    /// Copies the shared part of cue `id` to every cue linked with it; an own cue of a trigger is shared with its trigger.
     pub fn spread_link(&mut self, id: CueId) {
+        let id = self.own_place(id).map_or(id, |place| place.of.id);
         let Some(source) = self.cue(id).cloned() else { return };
         for other in self.linked(id) {
             if let Some(c) = self.cue_mut(other) {
@@ -253,7 +276,8 @@ impl Show {
     /// loading, `None`). Per link the source is the first cue, in list
     /// order, whose shared part changed since `before`, else the first one
     /// that existed before, else the first one; the others take its shared
-    /// part. Groups, cues of another type than the source and links left
+    /// part, by way of the first cue: what own cues of triggers refer to in an instance is not the same for each
+    /// ([`Cue::copy_shared`]), and is what it is as seen from there. Groups, cues of another type than the source and links left
     /// with a single cue lose the link. Returns the cues that were changed.
     pub fn sync_links(&mut self, before: Option<&Show>) -> Vec<CueId> {
         let all = self.all();
@@ -286,11 +310,16 @@ impl Show {
                 }
                 None => Vec::new(),
             };
+            let first = same_type.first().zip(source).map(|(first, source)| {
+                let mut first = (*first).clone();
+                first.copy_shared(source);
+                first
+            });
             for c in &members {
                 if same_type.len() < 2 || !same_type.iter().any(|k| k.id == c.id) {
                     plan.push((c.id, None));
-                } else if let Some(s) = source.filter(|s| !s.shares_with(c)) {
-                    plan.push((c.id, Some(s.clone())));
+                } else if let Some(first) = first.as_ref().filter(|first| !c.shares_with(first)) {
+                    plan.push((c.id, Some(first.clone())));
                 }
             }
         }
@@ -376,18 +405,4 @@ fn siblings(cues: &[Cue], id: CueId) -> Option<&[Cue]> {
         CueKind::Group(g) => siblings(&g.cues, id),
         _ => None,
     })
-}
-
-fn siblings_mut(cues: &mut Vec<Cue>, id: CueId) -> Option<&mut Vec<Cue>> {
-    if cues.iter().any(|c| c.id == id) {
-        return Some(cues);
-    }
-    for c in cues.iter_mut() {
-        if let CueKind::Group(g) = &mut c.kind
-            && let Some(found) = siblings_mut(&mut g.cues, id)
-        {
-            return Some(found);
-        }
-    }
-    None
 }

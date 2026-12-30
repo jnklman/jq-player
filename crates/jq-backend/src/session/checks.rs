@@ -115,7 +115,7 @@ pub(super) fn check_busses(show: &Show, busses: &[Bus]) -> Result<(), Error> {
         let sends = sends.iter().map(|send| send.bus.as_str());
         if let Some(id) = sends.chain(target).find(|id| !ids.contains(id)) {
             let bus = show.bus_name(id).to_owned();
-            return Err(AppError::BusInUse { bus, cue: CueName::of(cue) }.into());
+            return Err(AppError::BusInUse { bus, cue: CueName::of(show, cue) }.into());
         }
     }
     Ok(())
@@ -136,7 +136,9 @@ pub(super) fn check_inputs(show: &Show, inputs: &[Input]) -> Result<(), Error> {
             && !ids.contains(live.input.as_str())
             && let Some(input) = show.input(&live.input)
         {
-            return Err(AppError::InputInUse { input: input.name.clone(), cue: CueName::of(cue) }.into());
+            return Err(
+                AppError::InputInUse { input: input.name.clone(), cue: CueName::of(show, cue) }.into()
+            );
         }
     }
     Ok(())
@@ -201,13 +203,11 @@ pub(super) fn check_used(
     }
 }
 
-/// Refuses a hotkey or MIDI trigger on a cue inside a group or on what the
+/// Refuses a hotkey or MIDI trigger on a cue inside a group or of a trigger, or on what the
 /// app or a global shortcut uses; an empty hotkey becomes none.
 pub(super) fn check_triggers(show: &Show, settings: &LocalSettings, cue: &mut Cue) -> Result<(), Error> {
-    if cue.second_trigger == SecondTrigger::NextItem && !matches!(cue.kind, CueKind::Playlist(_)) {
-        return Err(AppError::NextItemPlaylistOnly.into());
-    }
-    let root = show.is_root(cue.id);
+    check_second_trigger(cue)?;
+    let root = show.takes_keys(cue.id);
     if cue.hotkey.as_ref().is_some_and(|k| !k.code.trim().is_empty()) && !root {
         return Err(AppError::HotkeyMainOnly.into());
     }
@@ -215,6 +215,14 @@ pub(super) fn check_triggers(show: &Show, settings: &LocalSettings, cue: &mut Cu
         return Err(AppError::MidiMainOnly.into());
     }
     board::check_trigger(settings, &mut cue.hotkey, cue.midi_trigger)
+}
+
+/// Only a playlist goes to its next item.
+pub(super) fn check_second_trigger(cue: &Cue) -> Result<(), Error> {
+    if cue.second_trigger == SecondTrigger::NextItem && !matches!(cue.kind, CueKind::Playlist(_)) {
+        return Err(AppError::NextItemPlaylistOnly.into());
+    }
+    Ok(())
 }
 
 /// A scene marker stays in the main list and has nothing that plays: what

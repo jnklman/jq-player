@@ -377,6 +377,8 @@ export interface Show {
   cues: Cue[];
   /** The soundboard's pages with the cues their buttons have of their own, in no order; pages without any are left out. */
   board: BoardPage[];
+  /** The cues that triggers on the waveforms of others (`of`) have of their own. */
+  triggered: { of: CueId; cue: Cue }[];
   /** The soundboard's buttons: only for a device that operates, and only if there is one. */
   soundboard?: Soundboard;
 }

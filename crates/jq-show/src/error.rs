@@ -16,6 +16,9 @@ pub enum ShowError {
     /// The cues to group are not of one list (the main list or a group's).
     GroupMainOnly,
     GroupNotScenes,
+    /// A trigger's own cue, or one in it, stays there and is no instance of another, nor does anything come in from
+    /// elsewhere.
+    OwnCueStays,
     /// Groups would nest deeper than [`crate::MAX_GROUP_DEPTH`].
     GroupNotNested,
     /// Reading or writing `path` failed with the system's `error`.

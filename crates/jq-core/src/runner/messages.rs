@@ -85,7 +85,7 @@ impl Runner {
         if self.messages.list.len() >= MOST_HELD {
             self.messages.list.pop_front();
         }
-        let (cue, name) = (cue.id, CueName::of(cue));
+        let (cue, name) = (cue.id, CueName::of(&self.show, cue));
         self.messages.list.push_back(HeldMessage { cue, name, message, at: now, problem });
     }
 

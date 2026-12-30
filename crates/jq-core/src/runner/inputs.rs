@@ -75,7 +75,7 @@ impl Runner {
         let input = live.input.clone();
         let problem = self.why_dry(&input);
         let name = self.show.input_name(&input).to_owned();
-        let cue = CueName::of(cue);
+        let cue = CueName::of(&self.show, cue);
         self.inputs.started(&input, problem.clone(), self.now);
         let Some(why) = problem else { return };
         let told = self.notices.iter_mut().find_map(|notice| match notice {

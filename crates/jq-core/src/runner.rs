@@ -757,7 +757,7 @@ impl Runner {
                 Some(Oops::TakesBack(go, cue)) => self.take_back(go, cue, self.oops_fade(go, now), now),
                 Some(Oops::TooLate(cue)) => {
                     if let Some(cue) = self.show.cue(cue) {
-                        self.notices.push(Notice::TooLateToTakeBack { cue: CueName::of(cue) });
+                        self.notices.push(Notice::TooLateToTakeBack { cue: CueName::of(&self.show, cue) });
                     }
                 }
                 None => {}
@@ -805,7 +805,8 @@ impl Runner {
                     if self.show.cues[i].disarmed {
                         // A GO on this cue, not on the one the playhead passes on to.
                         self.set_playhead(i);
-                        self.notices.push(Notice::Disarmed { cue: CueName::of(&self.show.cues[i]) });
+                        self.notices
+                            .push(Notice::Disarmed { cue: CueName::of(&self.show, &self.show.cues[i]) });
                     } else {
                         self.move_playhead(i);
                         self.go(now);

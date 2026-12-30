@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use jq_i18n::Detail;
-use jq_show::{Cue, EffectRef, TimingIssue};
+use jq_show::{Cue, EffectRef, Show, TimingIssue};
 use serde::Serialize;
 
 use crate::error::Error;
@@ -16,11 +16,21 @@ use crate::inputs::InputProblem;
 pub struct CueName {
     pub number: String,
     pub title: String,
+    /// The cue with the trigger that has this one of its own, or in its group.
+    pub trigger_of: Option<Box<CueName>>,
 }
 
 impl CueName {
-    pub fn of(cue: &Cue) -> Self {
-        Self { number: cue.number.clone(), title: cue.title.clone() }
+    /// The name of `cue`, which is one of `show`.
+    pub fn of(show: &Show, cue: &Cue) -> Self {
+        // (An own cue has no number: no search for the many that have one.)
+        let place = if cue.number.is_empty() { show.own_place(cue.id) } else { None };
+        let trigger_of = place.map(|place| Box::new(Self::plain(place.of)));
+        Self { trigger_of, ..Self::plain(cue) }
+    }
+
+    fn plain(cue: &Cue) -> Self {
+        Self { number: cue.number.clone(), title: cue.title.clone(), trigger_of: None }
     }
 }
 

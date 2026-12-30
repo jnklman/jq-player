@@ -96,7 +96,7 @@ impl Runner {
         let depth = if at_once { a.depth + 1 } else { 0 };
         let Some(starts) = self.started_by(cue, trigger) else { return };
         if depth >= GOTO_DEPTH {
-            if let Some(cue) = self.show.cue(cue).map(CueName::of) {
+            if let Some(cue) = self.show.cue(cue).map(|cue| CueName::of(&self.show, cue)) {
                 self.notices.push(Notice::StartLoop { cue });
             }
             return;

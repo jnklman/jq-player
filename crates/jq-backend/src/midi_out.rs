@@ -167,7 +167,7 @@ mod tests {
     type Log = Arc<Mutex<Vec<u8>>>;
 
     fn cue(number: &str) -> CueName {
-        CueName { number: number.into(), title: String::new() }
+        CueName { number: number.into(), title: String::new(), trigger_of: None }
     }
 
     impl<F: FnMut(&[u8]) -> Result<(), Detail>> SendMessage for F {

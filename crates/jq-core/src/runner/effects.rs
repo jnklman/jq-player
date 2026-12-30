@@ -275,7 +275,7 @@ impl Runner {
         }
         for (id, effects) in refused {
             if let Some(cue) = self.show.cue(id) {
-                self.notices.push(Notice::EffectsNotAdded { cue: CueName::of(cue), effects });
+                self.notices.push(Notice::EffectsNotAdded { cue: CueName::of(&self.show, cue), effects });
             }
         }
         self.sync_effects();
@@ -537,7 +537,7 @@ impl Runner {
         if voices.any(|a| a.voice == voice && !a.dry.is_empty())
             && let Some(cue) = self.show.cue(id)
         {
-            self.notices.push(Notice::TooManyReverbs { cue: CueName::of(cue) });
+            self.notices.push(Notice::TooManyReverbs { cue: CueName::of(&self.show, cue) });
         }
     }
 

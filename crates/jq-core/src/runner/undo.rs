@@ -970,7 +970,8 @@ impl Runner {
             // Tried anew if there was no room for them.
             a.dry.retain(|dry| !touched.iter().any(|id| effects::id_of(*id) == *dry));
             if let Some(cue) = self.show.cue(was.cue).filter(|_| !refused.is_empty()) {
-                self.notices.push(Notice::EffectsNotAdded { cue: CueName::of(cue), effects: refused });
+                self.notices
+                    .push(Notice::EffectsNotAdded { cue: CueName::of(&self.show, cue), effects: refused });
             }
         }
     }

@@ -1068,24 +1068,24 @@ impl CueKind {
 }
 
 impl Cue {
-    /// Brings its effects, those of a group's cues and the state of an effect cue into what can be set
+    /// Brings its effects, those of a group's cues and own ones and the state of an effect cue into what can be set
     /// ([`Chain::mend`]).
     pub fn mend_effects(&mut self) {
-        if let Some(chain) = self.kind.effects_mut() {
-            chain.mend();
-        }
-        match &mut self.kind {
-            CueKind::Effect(cue) => cue.mend(),
-            CueKind::Group(group) => group.cues.iter_mut().for_each(Cue::mend_effects),
-            _ => {}
-        }
+        self.visit_mut(&mut |cue| {
+            if let Some(chain) = cue.kind.effects_mut() {
+                chain.mend();
+            }
+            if let CueKind::Effect(cue) = &mut cue.kind {
+                cue.mend();
+            }
+        });
     }
 }
 
 impl Show {
     /// [`Cue::mend_effects`] of every cue, and the effects of the busses.
     pub(crate) fn mend_effects(&mut self) {
-        self.roots_mut().for_each(Cue::mend_effects);
+        self.change_roots(Cue::mend_effects);
         self.busses.iter_mut().for_each(|bus| bus.effects.mend());
     }
 }

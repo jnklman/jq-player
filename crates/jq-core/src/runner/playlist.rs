@@ -207,7 +207,7 @@ impl Runner {
             let follow = self.follow_of(&cue).filter(|_| last);
             let near_end = near_end(follow);
             let lead = near_end.map(|(_, lead)| lead);
-            let (name, kept) = (CueName::of(&cue), &carry.kept);
+            let (name, kept) = (CueName::of(&self.show, &cue), &carry.kept);
             match self.start_sound(id, &item, &name, carry.level, speed, kept, go, lead, None, paused) {
                 Ok(()) => {
                     if let Some(a) = self.active.last_mut() {
@@ -222,7 +222,7 @@ impl Runner {
                     return true;
                 }
                 Err(e) => self.notices.push(Notice::CueFailed {
-                    cue: CueName::of(&cue),
+                    cue: CueName::of(&self.show, &cue),
                     item: Some(file + 1),
                     error: e,
                 }),

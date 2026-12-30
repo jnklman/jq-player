@@ -213,6 +213,7 @@ fn show_error_text(error: &ShowError) -> String {
         S::LinkNotGroups => t!("error.link_not_groups"),
         S::LinkSameType => t!("error.link_same_type"),
         S::NothingSelected => t!("error.nothing_selected"),
+        S::OwnCueStays => t!("error.own_cue_stays"),
         S::GroupMainOnly => t!("error.group_main_only"),
         S::GroupNotScenes => t!("error.group_not_scenes"),
         S::GroupNotNested => t!("error.group_not_nested"),
@@ -456,7 +457,7 @@ mod tests {
             error(AppError::HotkeyGlobal { key: key(), action: ControlAction::Go }),
             "F5 is assigned globally to “GO”"
         );
-        let cue = CueName { number: "1".into(), title: "Rain".into() };
+        let cue = CueName { number: "1".into(), title: "Rain".into(), trigger_of: None };
         assert_eq!(
             error(AppError::BusInUse { bus: "Monitor".into(), cue }),
             "Bus “Monitor” is still used by cue 1 “Rain”"

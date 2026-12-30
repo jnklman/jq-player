@@ -343,7 +343,7 @@ impl InspectorBody {
         let top_level = self
             .edit
             .single()
-            .is_some_and(|cue| self.store.read(cx).show.as_ref().is_some_and(|show| show.is_root(cue.id)));
+            .is_some_and(|cue| self.store.read(cx).show.as_ref().is_some_and(|show| show.takes_keys(cue.id)));
         inspector_tabs(self.edit.cues(), top_level)
     }
 

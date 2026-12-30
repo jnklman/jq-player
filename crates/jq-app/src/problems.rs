@@ -4,7 +4,7 @@ use jq_backend::session::{CueProblem, Problem};
 use jq_core::InputProblem;
 use jq_show::{TimeField, TimingIssue, ValueIssue};
 
-use crate::cue::cue_name;
+use crate::cue::{cue_name, quoted};
 use crate::errors::detail_text;
 use crate::format::{position, secs};
 use crate::i18n::t;
@@ -59,6 +59,11 @@ pub fn problem_text(problem: &Problem) -> String {
     match problem {
         Problem::Value(issue) => value_issue_text(issue),
         Problem::Cue(problem) => cue_problem_text(problem),
+        Problem::Timing(issue) => timing_text(issue),
+        Problem::OwnCue { time, title, problem } => {
+            let (time, cue) = (position(*time), quoted(title));
+            t!("problem.own_cue", time = time, cue = cue, problem = problem_text(problem))
+        }
     }
 }
 
@@ -154,6 +159,7 @@ fn cue_problem_text(problem: &CueProblem) -> String {
         P::TriggerEmpty { time } => t!("problem.trigger_empty", time = position(*time)),
         P::TriggerDeleted { time } => t!("problem.trigger_deleted", time = position(*time)),
         P::TriggerCircle => t!("problem.trigger_circle"),
+        P::FileMissing => t!("inspector.notice.missing"),
         P::FileUnreadable { item, reason } => match item {
             None => t!("problem.file_unreadable", reason = detail_text(reason)),
             Some(item) => t!("problem.item_unreadable", item = item, reason = detail_text(reason)),
@@ -202,6 +208,13 @@ mod tests {
         assert!(deleted.contains(&position(83.4)), "{deleted}");
         let never = timing_text(&TimingIssue::TriggerPassNever { at: 83.4, pass: 5, passes: 4 });
         assert!(never.contains(&position(83.4)) && never.contains('5') && never.contains('4'), "{never}");
+        let of_own =
+            |problem| Problem::OwnCue { time: 83.4, title: "Rain".into(), problem: Box::new(problem) };
+        let own = problem_text(&of_own(Problem::Cue(CueProblem::FileMissing)));
+        assert!(own.contains(&position(83.4)) && own.contains("Rain"), "{own}");
+        assert!(own.contains(&t!("inspector.notice.missing")), "{own}");
+        let late = problem_text(&of_own(Problem::Timing(TimingIssue::StartPastEnd)));
+        assert!(late.contains(&t!("timing.start_past_end")), "{late}");
         // Counted from 1 in the text.
         assert!(timing_text(&TimingIssue::VampOverlap { index: 0, other: 1 }).contains('2'));
         assert!(timing_text(&TimingIssue::PartPastFile { index: 2 }).contains('3'));

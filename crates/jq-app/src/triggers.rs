@@ -105,7 +105,10 @@ pub fn problems(
 
 /// The cue of the list a trigger starts.
 pub fn linked(trigger: &MarkTrigger) -> Option<CueId> {
-    trigger.starts.as_ref().map(|CueStart::Link(cue)| *cue)
+    match trigger.starts {
+        Some(CueStart::Link(cue)) => Some(cue),
+        Some(CueStart::Own(_)) | None => None,
+    }
 }
 
 /// Changes trigger `id` among `marks`; one that is gone is left.

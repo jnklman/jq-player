@@ -149,7 +149,7 @@ pub fn show_menu(menu: Menu, store: &Entity<Store>, pointed: Option<CueId>, cx: 
         menu = menu.label(t!("status.cues", count = selected.len()));
     }
     if let Some(cue) = cue {
-        menu = menu.label(cue_name(&CueName::of(cue)));
+        menu = menu.label(cue_name(&CueName::of(&show.view.show, cue)));
         if matches!(cue.kind, CueKind::Sound(_)) {
             menu = menu.item(waveform(t!("cuemenu.show_waveform"), store, cue.id, cx));
         }

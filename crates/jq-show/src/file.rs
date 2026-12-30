@@ -471,11 +471,12 @@ fn parse_show(path: &Path, text: &str) -> Result<(Show, Option<u32>), ShowFileEr
         serde_json::from_str(without_mark(text)).map_err(parse)?
     };
     show.version = VERSION;
-    show.separate_ids();
+    show.settle_own_cues();
+    show.separate_ids(None);
     show.mend_board();
     show.mend_busses();
     show.mend_effects();
-    show.roots_mut().for_each(crate::Cue::mend_marks);
+    show.change_roots(crate::Cue::mend_marks);
     show.settle_targets();
     Ok((show, converted))
 }
@@ -748,12 +749,16 @@ mod tests {
         show.busses.push(Bus::new("foyer", "Foyer"));
         let mut trigger = Mark::trigger(14.0, Some(CueStart::Link(show.cues[0].id)));
         trigger.as_trigger_mut().unwrap().passes = Passes::only([2, 5]);
+        let own = Mark::trigger(
+            15.0,
+            Some(CueStart::Own(Box::new(Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))))),
+        );
         show.cues.push(Cue::new(CueKind::Sound(SoundCue {
             busses: vec![BusSend::new("foyer"), BusSend { bus: "main".into(), level_db: -6.0 }],
             loop_mode: Repeat::Times(3),
             loop_gap: -0.75,
             vamps: vec![Vamp { start: 12.0, end: 24.5 }],
-            marks: vec![Mark::jump(12.0), trigger, Mark::jump(18.25)],
+            marks: vec![Mark::jump(12.0), trigger, own, Mark::jump(18.25)],
             normalize_db: Some(-4.5),
             parts: vec![
                 Part::file(0.0, 16.0),
@@ -1486,7 +1491,7 @@ show: busses cues devices exclusive format id inputs level_limits loudness_targe
 sound: busses effect_presets effects end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
-starts: link
+starts: cue link
 stopwatch: action stopwatch
 stopwatches: countdown id name
 targets: bus bus_effects bus_fader

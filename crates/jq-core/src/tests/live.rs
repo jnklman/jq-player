@@ -509,7 +509,7 @@ fn a_start_cue_starts_it_as_if_it_had_run_for_a_while() {
 }
 
 fn dry(cue: &str, others: usize, input: &str, why: InputProblem) -> Notice {
-    let cue = CueName { number: cue.into(), title: String::new() };
+    let cue = CueName { number: cue.into(), title: String::new(), trigger_of: None };
     Notice::LiveSilent { cue, others, input: input.into(), why }
 }
 

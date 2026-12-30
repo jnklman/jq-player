@@ -71,9 +71,10 @@ impl ShowModel {
         }
     }
 
-    /// Whether the cue is in no group: in the main list, or a soundboard button's own.
-    pub fn is_root(&self, id: CueId) -> bool {
-        self.position(id).is_some() || self.view.show.is_root(id)
+    /// Whether the cue is in no group and no trigger's, so that it can have a hotkey: in the main list, or a soundboard
+    /// button's own.
+    pub fn takes_keys(&self, id: CueId) -> bool {
+        self.position(id).is_some() || self.view.show.takes_keys(id)
     }
 
     /// The main list with each group's cues after the group, depth first: the order of the list's selection.

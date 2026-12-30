@@ -173,7 +173,8 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
                 CueProblem::TriggerEmpty { .. }
                 | CueProblem::TriggerDeleted { .. }
                 | CueProblem::TriggerCircle,
-            ) => at(problem_text(problem), InspectorTab::Main, "triggers"),
+            )
+            | Problem::OwnCue { .. } => at(problem_text(problem), InspectorTab::Main, "triggers"),
             _ => Notice { text: problem_text(problem), tab: None, field: None },
         })
         .collect();

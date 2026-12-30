@@ -92,7 +92,7 @@ fn on_start(
         store.read(cx).show.as_ref().map_or((Exclusive::default(), true, false), |show| {
             let all = |is: fn(&ShowModel, CueId) -> bool| edit.cues().iter().all(|cue| is(show, cue.id));
             let top_level = all(|show, id| show.position(id).is_some());
-            (show.view.show.exclusive.clone(), top_level, !top_level && all(ShowModel::is_root))
+            (show.view.show.exclusive.clone(), top_level, !top_level && all(ShowModel::takes_keys))
         });
     let show_label = if buttons {
         t!("others_group.show_default_board")

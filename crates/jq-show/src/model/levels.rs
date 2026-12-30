@@ -6,13 +6,14 @@ use serde::{Deserialize, Serialize};
 
 use super::control::VolumeAction;
 use super::cue::{Cue, CueKind};
+use super::mark::{Mark, MarkTrigger};
 use super::{CueId, Show};
 
 /// Volume that is silence whatever the limits (the bottom of a fader).
 pub const SILENCE_DB: f64 = -120.0;
 
 impl Cue {
-    /// The volumes this cue and a group's cues set, by cue: a sound's,
+    /// The volumes this cue, a group's cues and the own cues of triggers set, by cue: a sound's,
     /// live cue's or playlist's volume, a fade's target (without one it fades to silence).
     pub fn levels(&self) -> Vec<(CueId, f64)> {
         let mut cue = self.clone();
@@ -23,7 +24,11 @@ impl Cue {
     fn levels_mut(&mut self) -> Vec<(CueId, LevelOf, &mut f64)> {
         let id = self.id;
         match &mut self.kind {
-            CueKind::Sound(s) => vec![(id, LevelOf::Cue, &mut s.volume_db)],
+            CueKind::Sound(s) => {
+                let triggers = s.marks.iter_mut().filter_map(Mark::as_trigger_mut);
+                let own = triggers.filter_map(MarkTrigger::own_cue_mut).flat_map(Cue::levels_mut);
+                std::iter::once((id, LevelOf::Cue, &mut s.volume_db)).chain(own).collect()
+            }
             CueKind::Live(l) => vec![(id, LevelOf::Cue, &mut l.volume_db)],
             CueKind::Playlist(p) => vec![(id, LevelOf::Cue, &mut p.volume_db)],
             // A step is no level, and one the cue does not fade to sets nothing.
@@ -102,7 +107,7 @@ impl Show {
     /// silences stays so when it goes down again later.
     pub fn clamp_levels(&mut self, old: LevelLimits, new: LevelLimits) -> LevelChanges {
         let mut changes = LevelChanges::default();
-        for (id, of, db) in self.roots_mut().flat_map(Cue::levels_mut) {
+        for (id, of, db) in self.hosts_mut().flat_map(Cue::levels_mut) {
             match clamp_level(db, of.limits(old), of.limits(new)) {
                 Some(Clamped::Capped) if of == LevelOf::Bus => changes.capped_bus_fades.push(id),
                 Some(Clamped::Capped) => changes.capped.push(id),
