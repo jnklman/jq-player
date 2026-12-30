@@ -434,9 +434,11 @@ fn a_cue_stopped_and_started_in_one_chain_plays_from_its_start() {
     let music = sound("A", "len9000.wav");
     let id = music.id;
     let hit = || Targets::Cues(vec![id]);
+    let all = Targets::All(AllKeyword::All);
     let start = control("3", CueKind::StartStop(StartStopCue::new(hit(), StartStopAction::Start)));
-    for last in [start, go_to("3", Some(id), true)] {
-        let stop = with_follow(stop_cue("2", hit()), FollowWhen::Start);
+    let to = go_to("3", Some(id), true);
+    for (stopped, last) in [(hit(), start.clone()), (hit(), to.clone()), (all.clone(), start), (all, to)] {
+        let stop = with_follow(stop_cue("2", stopped), FollowWhen::Start);
         let mut rig = Rig::new(vec![music.clone(), stop, last]);
         rig.act(Action::Go);
         rig.run(1000);
@@ -445,5 +447,30 @@ fn a_cue_stopped_and_started_in_one_chain_plays_from_its_start() {
         assert_eq!(rig.active(), ["A"]);
         let position = active_state(&rig, "A").unwrap().elapsed;
         assert!((position - 0.5).abs() < 0.05, "{position}");
+    }
+}
+
+/// The fade is over when its cue is, though the engine may tell of that a little later.
+#[test]
+fn a_cue_faded_out_starts_again_right_after_the_fade() {
+    for ms in 0..20 {
+        let music = sound("A", "len9000.wav");
+        let id = music.id;
+        let out = fade("2", Targets::Cues(vec![id]), VolumeAction::FadeOut, Some(0.4));
+        let last = control(
+            "3",
+            CueKind::StartStop(StartStopCue::new(Targets::Cues(vec![id]), StartStopAction::Start)),
+        );
+        let mut rig = Rig::new(vec![music, with_follow(out, FollowWhen::End), last]);
+        rig.act(Action::Go);
+        rig.run(1000);
+        rig.act(Action::Go);
+        // (The callbacks come that much later.)
+        rig.ms += ms;
+        rig.run(900);
+        let refused = |notice: &Notice| matches!(notice, Notice::AlreadyRunning { .. });
+        assert!(!rig.runner.take_notices().iter().any(refused), "{ms}");
+        let position = active_state(&rig, "A").unwrap().elapsed;
+        assert!((position - 0.5).abs() < 0.05, "{ms}: {position}");
     }
 }

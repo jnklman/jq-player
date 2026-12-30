@@ -1522,10 +1522,14 @@ impl Runner {
     }
 
     /// Everything of the cue (a group: of its cues) was told to end at once and is only heard for the short blend of
-    /// that.
+    /// that, or its fade to a stop is over by now, which the engine has not told yet.
     fn is_just_stopped(&self, id: CueId) -> bool {
         let ids = self.with_descendants(id);
-        self.is_fading_out(id) && self.active.iter().all(|a| !ids.contains(&a.cue) || a.is_cut_off())
+        let now = self.forward.as_deref().map_or(self.now, VirtualEngine::now);
+        let over = |a: &Active| {
+            a.is_cut_off() || !a.continues && a.fade_left.is_some_and(|left| left.at(now).is_zero())
+        };
+        self.is_fading_out(id) && self.active.iter().all(|a| !ids.contains(&a.cue) || over(a))
     }
 
     /// Of the cues `ids` only voices are left, all of them on their way to a
@@ -1569,7 +1573,9 @@ impl Runner {
     /// Ends everything at once, with what it would still start.
     fn stop_all(&mut self) {
         self.cancel_all();
-        self.tails.iter_mut().for_each(Active::cut_off);
+        // Told to end from now on: a trigger one of them comes to in the short blend of that starts nothing, and a cue may
+        // start one of them again at once.
+        self.active.iter_mut().chain(&mut self.tails).for_each(Active::cut_off);
         self.send(|e| e.stop_all());
         self.end_ducks_of(|_| true);
     }

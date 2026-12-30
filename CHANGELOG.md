@@ -255,6 +255,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- A cue that a "Stop all" cue has just stopped, or a volume cue has just faded out, can be started again right after
+  that. Before, it could count as still running, so nothing was started.
 - A cue loaded or started at a time within its fade-in shows the level it has there while it is paused, not its full level.
 - On Linux, a menu opened by a right click has the keyboard: the arrows move in it, and Esc closes it if set so, where it
   was a panic with the menu left open.
