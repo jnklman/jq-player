@@ -9,7 +9,7 @@
 //!
 //! Edits stay in the dialog's draft until "Done" applies them as one undo step (`EditOp::UpdateCue`); meanwhile undo and redo
 //! step through the draft ([`DraftHistory`]) and Space works the player instead of GO (where GO does not win:
-//! `crate::keys`). I, O and M set the start, the end and a mark where it plays or the cursor is; S splits the part there,
+//! `crate::keys`). I, O, M and T set the start, the end, a mark to jump to and a trigger where it plays or the cursor is; S splits the part there,
 //! V makes a vamp of the selected section or part, Delete removes what is selected, Ctrl+D and Alt+Left/Right copy and
 //! move the selected part. Before "Done" notes say which position cues now land elsewhere in the cue and which fades
 //! shifted by hand lie inside a vamp. A cue deleted meanwhile closes it; closing it stops the cue's preview. In show mode
@@ -19,6 +19,7 @@
 //! item's own. The dialog closes when another item comes to its place.
 
 mod cue;
+mod marks;
 mod selection;
 mod transport;
 
@@ -43,6 +44,7 @@ use crate::i18n::t;
 use crate::keys::PlayerKey;
 use crate::store::Store;
 use crate::theme::{color, radius, space};
+use crate::triggers::TriggerLooks;
 use crate::waveform::parts::{self as part_edit, bounds, part_at};
 use crate::waveform::peaks::{Peaks, audible_range};
 use crate::waveform::selection::Selection;
@@ -397,8 +399,23 @@ impl WaveformDialog {
         if self.locked(cx) || i >= self.draft.marks.len() {
             return;
         }
+        self.replace_mark(i, Mark { at: round_ms(at), ..self.draft.marks[i].clone() }, cx);
+    }
+
+    /// Makes mark `i` a trigger that starts nothing yet, or a place to jump to, which drops what it was as a trigger; it
+    /// stays selected.
+    fn set_mark_trigger(&mut self, i: usize, trigger: bool, cx: &mut Context<Self>) {
+        let Some(mark) = self.draft.marks.get(i).filter(|_| !self.locked(cx)) else { return };
+        if mark.is_jump() == trigger {
+            let mark = if trigger { Mark::trigger(mark.at, None) } else { Mark::jump(mark.at) };
+            self.replace_mark(i, mark, cx);
+        }
+    }
+
+    /// Puts `mark` in the place of mark `i`, in order, and selects it.
+    fn replace_mark(&mut self, i: usize, mark: Mark, cx: &mut Context<Self>) {
         let mut next = self.draft.clone();
-        let mark = Mark { at: round_ms(at), ..next.marks.remove(i) };
+        next.marks.remove(i);
         if mark.is_jump() {
             next.add_mark(mark.at);
         } else {
@@ -410,7 +427,24 @@ impl WaveformDialog {
         self.select(Selection::Mark(place), cx);
     }
 
-    /// Sets a mark where it plays or the cursor is.
+    /// Sets a trigger where it plays or the cursor is and selects it, for its cue to be chosen; one there that starts
+    /// nothing yet is taken in place of another.
+    fn trigger_here(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.here(cx).filter(|_| self.item.is_none() && !self.locked(cx)) else { return };
+        let at = round_ms(at);
+        let empty =
+            |mark: &Mark| mark.at == at && mark.as_trigger().is_some_and(|trigger| trigger.starts.is_none());
+        let mut next = self.draft.clone();
+        if !next.marks.iter().any(empty) {
+            next.marks.push(Mark::trigger(at, None));
+            sort_marks(&mut next.marks);
+        }
+        let place = next.marks.iter().position(empty);
+        self.commit(next, cx);
+        self.select(place.map_or(Selection::Cursor, Selection::Mark), cx);
+    }
+
+    /// Sets a mark to jump to where it plays or the cursor is.
     fn mark_here(&mut self, cx: &mut Context<Self>) {
         if let Some(at) = self.here(cx).filter(|_| self.item.is_none()) {
             self.change(|times| times.add_mark(at), cx);
@@ -1039,6 +1073,7 @@ impl DialogView for WaveformDialog {
                 }
             }
             PlayerKey::Mark => self.mark_here(cx),
+            PlayerKey::Trigger => self.trigger_here(cx),
             PlayerKey::Start => self.put_here(Handle::Start, cx),
             PlayerKey::End => self.put_here(Handle::End, cx),
             PlayerKey::Split => self.split_here(cx),
@@ -1081,6 +1116,7 @@ impl Render for WaveformDialog {
             times: self.draft.clone(),
             locked,
             marks: self.item.is_none(),
+            triggers: TriggerLooks::of(&show.view.show, &self.draft.marks),
             audible: self.preview_set(cx),
             previewing: self.preview(cx).is_some(),
             playhead: self.preview(cx).filter(|preview| preview.playing).map(|preview| preview.position),

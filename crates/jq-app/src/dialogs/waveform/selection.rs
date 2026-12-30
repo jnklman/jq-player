@@ -16,24 +16,26 @@ use crate::theme::{color, space};
 use crate::waveform::parts::{self as part_edit, bounds, sound_of};
 use crate::waveform::selection::Selection;
 use crate::waveform::{Edge, Handle, Times};
-use crate::widgets::{NumberField, NumberSpec, Tip, TipExt, hint, outline};
+use crate::widgets::{NumberField, NumberSpec, Tip, TipExt, hint, outline, warning};
 
 /// Widths of the fields (px), for all of a part to fit in a row: a time, one in the file, one with a "Here" button, a small number, a fade's milliseconds.
-const TIME: f32 = 112.0;
+pub(super) const TIME: f32 = 112.0;
 const FILE_TIME: f32 = 116.0;
 const TIME_HERE: f32 = 176.0;
 const SMALL: f32 = 80.0;
 const FADE: f32 = 136.0;
 
 /// What a card shows of the thing selected.
-struct Panel {
-    title: String,
-    note: String,
-    colour: Hsla,
-    fields: Vec<Div>,
+pub(super) struct Panel {
+    pub(super) title: String,
+    pub(super) note: String,
+    pub(super) colour: Hsla,
+    pub(super) fields: Vec<Div>,
     /// The line about it.
-    text: String,
-    actions: Vec<Stateful<Div>>,
+    pub(super) text: String,
+    /// What is wrong with it.
+    pub(super) problems: Vec<String>,
+    pub(super) actions: Vec<Stateful<Div>>,
 }
 
 impl WaveformDialog {
@@ -59,6 +61,7 @@ impl WaveformDialog {
             colour: rgb(color::LINE_STRONG).into(),
             fields: Vec::new(),
             text: if self.item.is_none() { t!("wave.nothing_hint") } else { t!("wave.nothing_hint_item") },
+            problems: Vec::new(),
             actions: Vec::new(),
         });
         let line = div()
@@ -67,12 +70,24 @@ impl WaveformDialog {
             .aria_value(SharedString::from(panel.text.clone()))
             .child(hint(panel.text))
             .test_support();
+        let problems = (!panel.problems.is_empty()).then(|| {
+            div()
+                .id("wf-selection-problems")
+                .role(gpui_kit::Role::Status)
+                .aria_value(SharedString::from(panel.problems.join(" ")))
+                .flex()
+                .flex_col()
+                .gap(space(1.0))
+                .children(panel.problems.into_iter().map(warning))
+                .test_support()
+        });
         let row = || div().flex().flex_wrap().items_end();
         card("wf-selection", panel.title, panel.note, panel.colour, Some(panel.colour))
             .when(!panel.fields.is_empty(), |this| {
                 this.child(row().gap_x(space(2.0)).gap_y(space(2.0)).children(panel.fields))
             })
             .child(line)
+            .children(problems)
             .child(row().mt_auto().gap(space(1.5)).children(panel.actions))
     }
 
@@ -134,6 +149,16 @@ impl WaveformDialog {
                 Self::mark_here,
                 cx,
             ));
+            actions.push(self.action(
+                "wf-trigger-here",
+                Look::Plain,
+                Some(Icon::Plus),
+                t!("wave.trigger"),
+                Tip::new(t!("wave.trigger_tip")).keys(PlayerKey::Trigger.name()),
+                on,
+                Self::trigger_here,
+                cx,
+            ));
         }
         actions.push(self.action(
             "wf-split",
@@ -151,6 +176,7 @@ impl WaveformDialog {
             colour: rgb(color::FG).into(),
             fields: Vec::new(),
             text: t!("wave.cursor_text"),
+            problems: Vec::new(),
             actions,
         })
     }
@@ -275,6 +301,7 @@ impl WaveformDialog {
                 column(t!("wave.length_s"), TIME, length_field),
             ],
             text: t!("wave.section_text"),
+            problems: Vec::new(),
             actions: vamp.into_iter().chain(rest).collect(),
         }
     }
@@ -378,6 +405,7 @@ impl WaveformDialog {
                 column(t!("wave.length_s"), TIME, length),
             ],
             text: t!("sound_main.vamp_hint"),
+            problems: Vec::new(),
             actions,
         })
     }
@@ -409,70 +437,6 @@ impl WaveformDialog {
                     cx,
                 )),
         )
-    }
-
-    fn mark_panel(
-        &self,
-        times: &Times,
-        i: usize,
-        locked: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Panel> {
-        let mark = times.marks.get(i)?.at;
-        let number = times.jumps().take_while(|(at, _)| *at < i).count() + 1;
-        let duration = self.timeline.read(cx).duration(cx);
-        let time = self.seconds(
-            "wf-mark",
-            t!("wave.time_s"),
-            String::new(),
-            Some(mark),
-            (duration > 0.0).then_some(duration),
-            locked,
-            move |this, v, cx| {
-                if let Some(v) = v {
-                    this.set_mark(i, v, cx);
-                }
-            },
-            window,
-            cx,
-        );
-        let actions = vec![
-            self.action(
-                "wf-mark-split",
-                Look::Plain,
-                Some(Icon::Scissors),
-                t!("wave.split_here"),
-                Tip::new(t!("wave.split_at_mark_tip")),
-                !locked && self.file_secs(cx) > 0.0,
-                |this, cx| {
-                    if let Selection::Mark(i) = this.selection(cx)
-                        && let Some(at) = this.draft.marks.get(i).map(|mark| mark.at)
-                    {
-                        this.split(at, cx);
-                    }
-                },
-                cx,
-            ),
-            self.action(
-                "wf-mark-remove",
-                Look::Danger,
-                Some(Icon::Trash),
-                t!("wave.remove_mark"),
-                Tip::new(t!("wave.remove_mark")).keys(PlayerKey::Remove.name()),
-                !locked,
-                Self::remove_selected,
-                cx,
-            ),
-        ];
-        Some(Panel {
-            title: t!("wave.mark", number = number),
-            note: String::new(),
-            colour: rgb(color::PRIMARY).into(),
-            fields: vec![column(t!("wave.time_s"), TIME, time)],
-            text: t!("wave.mark_text"),
-            actions,
-        })
     }
 
     /// A stretch of the source file, to go in as a part.
@@ -526,6 +490,7 @@ impl WaveformDialog {
                 column(t!("wave.part_to_s"), FADE, to_field),
             ],
             text,
+            problems: Vec::new(),
             actions: vec![self.action(
                 "wf-insert",
                 Look::Plain,
@@ -570,6 +535,7 @@ impl WaveformDialog {
             colour: part_edit::colour(&item, 0, file),
             fields,
             text,
+            problems: Vec::new(),
             actions: self.part_actions(item, part, count, !locked && file > 0.0, cx),
         })
     }

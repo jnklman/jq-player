@@ -14,6 +14,10 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- Trigger markers: a sound cue starts other cues of the list at exact places in its music. In the waveform dialog T sets one at
+  the cursor or the playback position, and the switch "Jump / Trigger" makes one of a mark. Choose the cue it starts and, in
+  a loop or vamp, on which passes: every one, or a list such as 2, 5 or 8-10. The waveform shows each in the colour of its
+  cue, and the inspector lists them. "Take back GO (oops)" takes back what they have started as well.
 - A GO with the playhead past the last cue can reset the show: everything stops, the playhead goes to the first cue, and
   stopwatches and busses go back to their start (Settings › Flow, off by default).
 - The start screen has the settings (gear at the top right, or Ctrl+,), so a computer, such as a backup, can be set up without

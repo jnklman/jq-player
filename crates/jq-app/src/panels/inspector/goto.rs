@@ -5,16 +5,10 @@ use gpui_kit::{App, SharedString, Window};
 use jq_show::{Cue, CueId, CueKind, GoToCue};
 
 use super::rows::{FieldGroup, FieldRow, Rows, toggle_row};
-use crate::cue::picker_name;
+use crate::cue_picker::cue_choices;
 use crate::i18n::t;
 use crate::model::ShowModel;
 use crate::widgets::{Choice, Toggle, hint, select, warning};
-
-/// The cues of the main list that are `wanted`, as a picker's choices.
-pub fn cue_choices(show: &ShowModel, wanted: impl Fn(&Cue) -> bool) -> Vec<Choice<CueId>> {
-    let cues = show.cues().iter().filter(|cue| wanted(cue));
-    cues.map(|cue| Choice::new(cue.id, picker_name(cue))).collect()
-}
 
 /// The choices of a go-to cue's target: none, every top-level cue but the go-to itself (a group as a
 /// whole), and a target that is no longer valid under what became of it (inside a group, or gone).

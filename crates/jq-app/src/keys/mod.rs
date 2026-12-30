@@ -173,8 +173,10 @@ pub enum PlayerKey {
     Start,
     /// O: the end to there.
     End,
-    /// M: a mark there.
+    /// M: a mark to jump to there.
     Mark,
+    /// T: a trigger there.
+    Trigger,
     /// S: splits the part there.
     Split,
     /// V: a vamp over the selected section or part.
@@ -197,6 +199,7 @@ impl PlayerKey {
             ("i", false, false) => Some(Self::Start),
             ("o", false, false) => Some(Self::End),
             ("m", false, false) => Some(Self::Mark),
+            ("t", false, false) => Some(Self::Trigger),
             ("s", false, false) => Some(Self::Split),
             ("v", false, false) => Some(Self::Vamp),
             ("delete", false, false) => Some(Self::Remove),
@@ -223,6 +226,7 @@ impl PlayerKey {
             Self::Start => "I".into(),
             Self::End => "O".into(),
             Self::Mark => "M".into(),
+            Self::Trigger => "T".into(),
             Self::Split => "S".into(),
             Self::Vamp => "V".into(),
             Self::Remove => t!("key.delete"),

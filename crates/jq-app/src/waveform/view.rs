@@ -22,7 +22,7 @@ use gpui_kit::{
 
 use super::parts::{self as part_edit, passes, sound_of};
 use super::peaks::{Load, OVERVIEW_BUCKETS, Peaks, Tiles};
-use super::timeline::{cue_columns, paint_diamond, paint_fade};
+use super::timeline::{cue_columns, paint_diamond, paint_fade, paint_triangle};
 use super::{
     Handle, Stretch, Times, computing, drag_handle, fade_segments, grip, level_of, outside, settle_times,
     toggle_mark, unreadable,
@@ -31,6 +31,7 @@ use crate::assets::Icon;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::theme::{alpha, color, radius, space};
+use crate::triggers::TriggerLooks;
 use crate::widgets::{Tip, TipExt, outline};
 
 /// What the waveform calls with the new positions (start, end, vamps, marks; the fades as they were).
@@ -46,6 +47,8 @@ pub struct Shown {
     pub file: String,
     pub version: u32,
     pub times: Times,
+    /// How the triggers among the marks look.
+    pub triggers: TriggerLooks,
     pub locked: bool,
     /// The show's minimum level, where fades in dB start.
     pub floor_db: f64,
@@ -262,9 +265,10 @@ impl Render for Waveform {
         // Outside start–end is dimmed.
         let before = full_height().left_0().w(at(times.start)).bg(outside());
         let after = full_height().left(at(end)).right_0().bg(outside());
-        let marks = times
-            .jumps()
-            .map(|(_, mark)| full_height().left(at(mark)).w(px(1.0)).bg(alpha(color::PRIMARY, 0.8)));
+        let marks = times.marks.iter().map(|mark| {
+            let colour = mark.as_trigger().map_or(color::PRIMARY, |own| shown.triggers.get(own).colour);
+            full_height().left(at(mark.at)).w(px(1.0)).bg(alpha(colour, 0.8))
+        });
         let playing = position.map(|secs| full_height().left(at(secs)).w(space(0.5)).bg(rgb(color::GO)));
 
         let handles = (!shown.locked).then(|| {
@@ -312,6 +316,39 @@ impl Render for Waveform {
                         .child(
                             canvas(|_, _, _| {}, |bounds, _, window, _| paint_diamond(bounds, 8.0, window))
                                 .size_full(),
+                        )
+                        .into_any_element(),
+                );
+            }
+            // From their time on, beside a mark to jump to at the same one.
+            for (i, mark) in times.marks.iter().enumerate() {
+                let Some(trigger) = mark.as_trigger() else { continue };
+                let look = shown.triggers.get(trigger);
+                let (id, name) =
+                    (ElementId::NamedInteger("wave-trigger".into(), i as u64), look.name(mark.at));
+                list.push(
+                    handle(id, mark.at, Handle::Mark(i), name.clone(), name)
+                        .top_auto()
+                        .h(space(3.0))
+                        .ml(px(-1.0))
+                        .child(
+                            div()
+                                .size_full()
+                                // A double-click would set a mark to jump to beside it.
+                                .on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, _, cx| {
+                                    if e.click_count > 1 {
+                                        cx.stop_propagation();
+                                    }
+                                })
+                                .child(
+                                    canvas(
+                                        |_, _, _| {},
+                                        move |bounds, _, window, _| {
+                                            paint_triangle(bounds, 1.0, 10.0, look.colour, window)
+                                        },
+                                    )
+                                    .size_full(),
+                                ),
                         )
                         .into_any_element(),
                 );

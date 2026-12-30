@@ -397,3 +397,73 @@ fn a_removed_vamp_or_mark_stays_removed(cx: &mut TestAppContext) {
     let CueKind::Sound(sound) = &sent.last().expect("an update").kind else { panic!("a sound cue") };
     assert_eq!(sound.marks, Mark::jumps([3.0, 5.0]));
 }
+
+/// The triggers of one cue: "+ Trigger" sets one, its cue is picked, its time and passes are typed, and it is removed; each
+/// is one edit, and the marks to jump to stay. Several cues show none, and in show mode nothing can be changed.
+#[gpui_kit::test]
+fn triggers_are_edited_in_the_inspector(cx: &mut TestAppContext) {
+    let kind = |marks: Vec<Mark>| serde_json::json!({ "type": "sound", "file": "rain.wav", "loop": "forever", "marks": marks });
+    let music = cue_of("1", kind(vec![Mark::jump(2.0), Mark::trigger(4.0, None)]));
+    let (id, lights) = (music.id, wait("2"));
+    let target = lights.id;
+    let rig = rig(vec![music, lights], &[], cx);
+    let store = rig.store.clone();
+    cx.simulate_window_resize(rig.window.into(), size(px(900.0), px(1600.0)));
+    in_window(&rig, cx, |window, _| assert!(window.try_find("trigger-add").is_none(), "several cues"));
+    select(&store, &[id], cx);
+    // The one update sent, as the show has it from then on.
+    let edited = |rig: &Rig, cx: &mut TestAppContext| -> Vec<Mark> {
+        let sent = rig.sent(cx);
+        let [Sent::Edit(op)] = sent.as_slice() else { panic!("one edit, not {}", sent.len()) };
+        let EditOp::UpdateCue { cue } = &**op else { panic!("an update") };
+        let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+        sound.marks.clone()
+    };
+    in_window(&rig, cx, |window, cx| {
+        window.render_frame(cx);
+        window.click("trigger-add", cx);
+    });
+    let marks = edited(&rig, cx);
+    assert_eq!(marks.iter().map(|mark| mark.at).collect::<Vec<_>>(), [2.0, 4.0, 5.0]);
+    assert!(marks[2].as_trigger().is_some());
+
+    in_window(&rig, cx, |window, cx| window.click(("trigger-starts", 0usize), cx));
+    in_window(&rig, cx, |window, cx| window.click(("menu-item", 0usize), cx));
+    let marks = edited(&rig, cx);
+    assert_eq!(crate::triggers::linked(marks[1].as_trigger().unwrap()), Some(target));
+
+    let mut typed = |name: String, text: &str| {
+        crate::testing::type_into_field(rig.window, &name, text, cx);
+        in_window(&rig, cx, |window, cx| window.press("enter", cx));
+        frame(rig.window, cx);
+        cx.run_until_parked();
+        edited(&rig, cx)
+    };
+    let marks = typed(t!("triggers.time", number = 1), "9");
+    assert_eq!(marks.iter().map(|mark| mark.at).collect::<Vec<_>>(), [2.0, 5.0, 9.0]);
+    let passes = |mark: &Mark| mark.as_trigger().unwrap().passes.to_string();
+    let marks = typed(t!("triggers.passes"), "3,1");
+    assert_eq!([passes(&marks[1]), passes(&marks[2])], ["1, 3", ""]);
+
+    in_window(&rig, cx, |window, cx| window.click(("trigger-remove", 0usize), cx));
+    let marks = edited(&rig, cx);
+    assert_eq!(marks.iter().map(Mark::is_jump).collect::<Vec<_>>(), [true, false]);
+    assert_eq!(marks[1].at, 9.0);
+
+    store.update(cx, |store, cx| {
+        if let Some(show) = store.show.as_mut() {
+            show.view.settings.show_mode = true;
+        }
+        cx.notify();
+    });
+    in_window(&rig, cx, |window, cx| {
+        window.render_frame(cx);
+        for id in [
+            ElementId::from("trigger-add"),
+            ("trigger-starts", 0usize).into(),
+            ("trigger-remove", 0usize).into(),
+        ] {
+            assert_eq!(window.find(id).disabled(), Some(true));
+        }
+    });
+}

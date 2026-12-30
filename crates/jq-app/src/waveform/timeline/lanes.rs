@@ -10,7 +10,7 @@ use jq_show::parts::{Join, Span};
 use jq_show::{Pass, SoundCue};
 
 use super::drag::Press;
-use super::paint::{LevelLine, paint_diamond, paint_diamond_in};
+use super::paint::{LevelLine, TRIANGLE, paint_diamond, paint_diamond_in, paint_triangle};
 use super::{
     BLOCK, BLOCK_TOP, FILE_LANE, GUTTER, LANE, MARKS, SectionAction, Shown, Timeline, TimelineEvent,
 };
@@ -18,6 +18,7 @@ use crate::assets::Icon;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::theme::{alpha, color, font, radius, space};
+use crate::triggers::TriggerLooks;
 use crate::waveform::parts::{self as part_edit, bounds, db_share, fade_window, levels};
 use crate::waveform::selection::Selection;
 use crate::waveform::{Edge, Handle, Times, grip};
@@ -42,6 +43,13 @@ const FADE_EDGE: f32 = 12.0;
 const FADE_EDGE_HEIGHT: f32 = 18.0;
 const FADE_EDGE_IN: f32 = 4.0;
 const LINE_GRIP: f32 = 12.0;
+/// Height of a trigger's triangle, where it stands in its box (px), and the width of the box without a label.
+const TRIGGER: f32 = 14.0;
+const TRIGGER_IN: f32 = 2.0;
+const TRIGGER_BOX: f32 = TRIGGER_IN + TRIGGER * TRIANGLE + 2.0;
+/// The least room for the label of a trigger, and what is kept free after it (px).
+const TRIGGER_LABEL: f32 = 28.0;
+const TRIGGER_GAP: f32 = 6.0;
 /// The room the label of the cue's bar takes.
 const CUE_LABEL: f32 = 84.0;
 
@@ -427,7 +435,91 @@ impl Timeline {
         list
     }
 
-    /// The lane of the marks: a diamond each, filled while selected; pressed twice it goes on to the lane, which
+    /// The triggers in the lane of the marks: a triangle each that starts at its time, so that a jump mark there can
+    /// still be pressed beside it, filled while selected, and what it starts, as far as there is room up to the next
+    /// mark. Those at the same time stand side by side.
+    pub(super) fn triggers_in_lane(
+        &self,
+        lanes: &Lanes,
+        looks: &TriggerLooks,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
+        let lane = self.wave_top() + self.wave_height() + LANE;
+        let marks = &lanes.times.marks;
+        let mut list = Vec::new();
+        for (i, mark) in marks.iter().enumerate() {
+            let Some(trigger) = mark.as_trigger() else { continue };
+            let (at, look) = (mark.at, looks.get(trigger));
+            let id = ElementId::NamedInteger("timeline-trigger".into(), i as u64);
+            let on = self.selection == Selection::Mark(i);
+            let there = |other: &&jq_show::Mark| other.at == at && !other.is_jump();
+            let before = marks[..i].iter().filter(there).count();
+            let last = marks[i + 1..].iter().find(there).is_none();
+            let left = lanes.x(at) - TRIGGER_IN + before as f32 * TRIGGER_BOX;
+            // (Not in order while one is dragged.)
+            let next = marks
+                .iter()
+                .filter(|other| other.at > at)
+                .map(|other| lanes.x(other.at) - if other.is_jump() { 12.0 } else { TRIGGER_IN })
+                .fold(lanes.content as f32 - lanes.left as f32, f32::min);
+            let room = next - left - TRIGGER_BOX - TRIGGER_GAP;
+            let colour = look.colour;
+            let label = look.cue.clone().filter(|_| last && room >= TRIGGER_LABEL).map(|cue| {
+                div()
+                    .max_w(px(room))
+                    .pl(px(3.0))
+                    .truncate()
+                    .text_size(px(12.0))
+                    .line_height(px(24.0))
+                    .text_color(rgb(if on { color::FG } else { color::FG_2 }))
+                    .child(cue)
+            });
+            let element = div()
+                .id(id.clone())
+                .absolute()
+                .top(px(lane + 2.0))
+                .left(px(left))
+                .h(px(24.0))
+                .flex()
+                .map(|this| {
+                    if lanes.locked {
+                        this.cursor_pointer()
+                    } else {
+                        this.cursor(CursorStyle::ResizeLeftRight).touch_drag()
+                    }
+                })
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            paint_triangle(bounds, TRIGGER_IN, TRIGGER, colour, window);
+                            if !on {
+                                paint_triangle(bounds, TRIGGER_IN + 2.0, 7.0, color::CANVAS, window);
+                            }
+                        },
+                    )
+                    .flex_none()
+                    .w(px(TRIGGER_BOX))
+                    .h_full(),
+                )
+                .children(label);
+            let press = move |this: &mut Self, e: &MouseDownEvent, cx: &mut Context<Self>| {
+                this.grab(Handle::Mark(i), cx);
+                this.keep_grip(at, e.position.x, cx);
+            };
+            let name = look.name(at);
+            list.push(
+                self.pressable(element, &id, name.clone(), Selection::Mark(i), false, press, window, cx)
+                    .with_tip(Tip::new(name))
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
+        list
+    }
+
+    /// The marks to jump to in the lane of the marks: a diamond each, filled while selected; pressed twice it goes on to the lane, which
     /// removes the mark.
     pub(super) fn marks_lane(
         &self,

@@ -21,6 +21,7 @@ use crate::i18n::t;
 use crate::model::CueInfo;
 use crate::problems::{problem_text, timing_text};
 use crate::theme::{StyleExt, color, radius, space, text};
+use crate::triggers::is_trigger_issue;
 
 /// A tab of the inspector.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -168,6 +169,11 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
             | Problem::Cue(CueProblem::Input { .. }) => {
                 at(problem_text(problem), InspectorTab::Main, "input")
             }
+            Problem::Cue(
+                CueProblem::TriggerEmpty { .. }
+                | CueProblem::TriggerDeleted { .. }
+                | CueProblem::TriggerCircle,
+            ) => at(problem_text(problem), InspectorTab::Main, "triggers"),
             _ => Notice { text: problem_text(problem), tab: None, field: None },
         })
         .collect();
@@ -179,7 +185,8 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
         notices.push(at(t!("inspector.notice.case_mismatch", name = name), InspectorTab::Main, file));
     }
     for issue in &info.timing {
-        notices.push(at(timing_text(issue), InspectorTab::Main, "range"));
+        let field = if is_trigger_issue(issue) { "triggers" } else { "range" };
+        notices.push(at(timing_text(issue), InspectorTab::Main, field));
     }
     if info.normalize_stale {
         notices.push(at(t!("inspector.notice.normalize_stale"), InspectorTab::Sound, "normalize"));

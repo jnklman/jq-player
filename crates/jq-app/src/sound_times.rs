@@ -1,4 +1,4 @@
-//! Where the inspector's "+ Mark" and "+ Vamp" put a new mark or vamp of a sound cue: after the last one, but never
+//! Where the inspector's "+ Mark", "+ Trigger" and "+ Vamp" put a new mark, trigger or vamp of a sound cue: after the last one, but never
 //! past the end it plays to (`end`: the cue's end, else the file's length; `None` while unknown).
 
 use jq_show::Vamp;
@@ -8,6 +8,11 @@ pub fn next_mark_at(marks: &[f64], start: f64, end: Option<f64>) -> Option<f64> 
     let after = marks.last().copied().unwrap_or(start);
     let at = end.map_or(after + 1.0, |end| (after + 1.0).min(end));
     (at > after).then_some(at)
+}
+
+/// Where the next trigger goes, as [`next_mark_at`], but before the end, where it would not be passed.
+pub fn next_trigger_at(triggers: &[f64], start: f64, end: Option<f64>) -> Option<f64> {
+    next_mark_at(triggers, start, end).filter(|at| end.is_none_or(|end| *at < end))
 }
 
 /// A 4 s vamp after the last one (or at the start), cut at `end`; `None` when there is no room left.

@@ -342,18 +342,21 @@ impl Show {
     /// Whether the triggers of cue `id` lead back to it: they start it, or a cue that does so in turn by its own
     /// triggers, as a start cue or as a group with such a cue in it.
     pub fn triggers_itself(&self, id: CueId) -> bool {
-        let started = |cue: &Cue| -> Vec<CueId> {
-            cue.triggers().filter_map(|(_, trigger)| self.started_by(trigger)).map(|cue| cue.id).collect()
-        };
-        let Some(cue) = self.cue(id) else { return false };
-        let mut next = started(cue);
+        self.cue(id).is_some_and(|cue| self.lead_back(id, cue.triggers().map(|(_, trigger)| trigger)))
+    }
+
+    /// Whether `triggers`, as triggers of cue `id`, lead back to it (see [`Show::triggers_itself`]). They need not be in the
+    /// show, as those of a draft.
+    pub fn lead_back<'a>(&self, id: CueId, triggers: impl Iterator<Item = &'a MarkTrigger>) -> bool {
+        let started = |trigger: &MarkTrigger| self.started_by(trigger).map(|cue| cue.id);
+        let mut next: Vec<CueId> = triggers.filter_map(started).collect();
         let mut seen = HashSet::new();
         while let Some(at) = next.pop() {
             let Some(cue) = self.cue(at).filter(|_| seen.insert(at)) else { continue };
             if cue.holds(id) {
                 return true;
             }
-            next.extend(started(cue));
+            next.extend(cue.triggers().filter_map(|(_, trigger)| started(trigger)));
             match &cue.kind {
                 CueKind::Group(group) => next.extend(group.cues.iter().map(|cue| cue.id)),
                 kind if kind.starts() => {

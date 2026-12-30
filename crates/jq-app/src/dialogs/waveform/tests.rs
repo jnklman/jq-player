@@ -15,6 +15,8 @@ use crate::model::{CueInfo, View};
 use crate::waveform::Stretch;
 use crate::waveform::peaks::Load;
 
+mod triggers;
+
 /// The dialog on a sound cue of 40 s with an end fade, its peaks read.
 fn dialog(
     cx: &mut TestAppContext,
@@ -965,6 +967,7 @@ fn an_items_parts_are_arranged_and_written_to_it(cx: &mut TestAppContext) {
     })
     .unwrap();
     press(window, PlayerKey::Mark, cx);
+    press(window, PlayerKey::Trigger, cx);
     assert!(draft(window, cx).marks.is_empty(), "no marks");
     let title = window.read_with(cx, |dialog, cx| dialog.label(cx)).unwrap();
     assert!(title.ends_with(&t!("overrides.item", number = 2, file = "rain.wav")), "{title}");

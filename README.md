@@ -12,7 +12,7 @@ in English and German.
   immediately and never waits for the UI; a GO lockout drops a second GO that comes too soon.
   Past the last cue GO does nothing, or resets the show if set so (Settings › Flow).
 - **Panic (Esc):** fades everything out, a second Esc stops at once.
-- **Take back GO (oops)** fades out what the last GO started, takes back what it did to other cues and busses, and puts
+- **Take back GO (oops)** fades out what the last GO started, also by trigger markers, takes back what it did to other cues and busses, and puts
   the playhead back on its cue. Levels, pans, rates, sends and effects fade back to where they were, a fade-out goes up
   again, a loop that was to be left holds again while playback is still in it, and jumps, pauses and stopwatches are
   undone. A cue that was stopped or has faded out plays on where it stopped, with the level, loops and all else it had
@@ -24,6 +24,8 @@ in English and German.
 - **Playhead** with a next-cue display; selection and playhead separate or coupled.
 - **Flow:** pre-wait and a follow cue that starts the next cue at a chosen point (with the start,
   a time after the start, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
+- **Trigger markers** on the waveform of a sound cue start other cues of the list at exact places in the music, in a loop or
+  vamp on every pass or only on those you list (`2, 5, 8-10`).
 - **Load at a time:** load or start a cue as if its GO had been some time ago, with its fades, loops and follow
   cues where they would be.
 - **Soundboard:** pages of buttons that start sounds at once, beside the cue list, with hotkeys
@@ -86,11 +88,11 @@ in English and German.
 - **Inspector** for one or several cues (common properties are edited together).
 - **Linked cues** share their settings (e.g. the same jingle in several places).
 - **Waveform** in the inspector and a large waveform editor with its own undo: drag start, end,
-  fades, vamps and marks, select a section to make it a vamp or a part, trim to where the sound starts or ends,
+  fades, vamps, marks and triggers, select a section to make it a vamp or a part, trim to where the sound starts or ends,
   audition on the preview output (also just a section, a part or around a vamp's loop point).
 - **Parts** of a sound cue or playlist item, arranged in the waveform editor without touching the file: split, remove,
   duplicate, reorder, repeat and trim them, put silence between them, give each its own level and a crossfade or level
-  fade whose ends can be dragged and which can be shifted around the join, and play a join to check it. Start, end, marks and vamps move with their
+  fade whose ends can be dragged and which can be shifted around the join, and play a join to check it. Start, end, marks, triggers and vamps move with their
   material. A playlist item opens its waveform from its row in the inspector.
 - Audio files dragged from the file manager onto the cue list become sound cues.
 
@@ -119,7 +121,7 @@ in English and German.
 
 | Type | Function |
 |---|---|
-| **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with a curve each, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
+| **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with a curve each, loop (with a pause or overlap between passes), vamps, marks and triggers, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file, like a sound cue. |
 | **Live** | An input of the show, such as a microphone, a line input or another program, until it is stopped or for a set time: level, pan, sends, fades with a curve each and ducking as for a sound. Pausing mutes it. It has no file, so no position, rate or loops. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
@@ -448,8 +450,8 @@ Ctrl+D duplicate (Ctrl+Shift+D linked) · D arm/disarm · Ctrl+M flag (twice: wi
 Ctrl+, settings · Ctrl+I inspector, Ctrl+L running cues, Ctrl+B soundboard on/off ·
 Ctrl+Shift+V paste linked · Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O/W as usual. Everything except the fixed keys can be
 changed in the settings. In the waveform dialog I and O set the start and the end to the position, M sets
-a mark; in edit mode S splits the part at the position, V makes a vamp of the selected section or part, Del removes
-what is selected (section, part, vamp or mark), Ctrl+D duplicates the selected part and Alt+←/→ move it.
+a mark and T a trigger; in edit mode S splits the part at the position, V makes a vamp of the selected section or part, Del removes
+what is selected (section, part, vamp, mark or trigger), Ctrl+D duplicates the selected part and Alt+←/→ move it.
 
 ## Code structure
 

@@ -246,9 +246,26 @@ pub fn paint_fade(curve: &[Point<Pixels>], top: Pixels, window: &mut Window) {
     }
 }
 
+/// Width of a trigger's triangle, as a share of its height.
+pub const TRIANGLE: f32 = 0.87;
+
 /// A mark's handle: a square `side` px wide in `primary`, turned 45°, in the middle of its box.
 pub fn paint_diamond(bounds: Bounds<Pixels>, side: f32, window: &mut Window) {
     paint_diamond_in(bounds, side, color::PRIMARY, window);
+}
+
+/// A trigger's handle: a triangle pointing right, `side` px high, in `colour`, whose left side stands `left` px into its box
+/// and in the middle of its height.
+pub fn paint_triangle(bounds: Bounds<Pixels>, left: f32, side: f32, colour: u32, window: &mut Window) {
+    let (left, middle) = (bounds.origin.x + px(left), bounds.center().y);
+    let mut path = PathBuilder::fill();
+    path.move_to(point(left, middle - px(side / 2.0)));
+    path.line_to(point(left + px(side * TRIANGLE), middle));
+    path.line_to(point(left, middle + px(side / 2.0)));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, rgb(colour));
+    }
 }
 
 /// [`paint_diamond`] in `colour`.

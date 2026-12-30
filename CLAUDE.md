@@ -445,7 +445,9 @@
   unique in its cue only: copies of a cue and linked cues share it, a copy that parts make within the cue gets its own. A link
   is kept when its cue is deleted (`Show::started_by` is then none); presets of libraries have none (`Cue::forget_links`,
   `keep_triggers`). In which loop a place lies and how many passes that has is `SoundCue::repeat_at` alone; where it is `Off`,
-  the passes of a trigger do not count.
+  the passes of a trigger do not count. In the program, how a trigger looks, what is wrong with it (also in a draft,
+  `Show::lead_back`) and changes to one by its id are `crates/jq-app/src/triggers.rs`, for the waveform dialog and the
+  inspector alike; whatever picks a cue to start uses `start_select` (`cue_picker.rs`).
 
 - **Triggers in the engine** (`crates/jq-engine/src/voice/triggers.rs`): `VoiceParams::triggers` are places told ahead by
   `Event::TriggerAhead`, two callbacks and `TRIGGER_LEAD` before they are heard, with the exact frame of the output (`at`, counted

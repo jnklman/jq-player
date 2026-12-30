@@ -31,6 +31,7 @@ fn the_fade_of_the_other_cues_ends_at_its_longest(cx: &mut TestAppContext) {
     let id = cue.id;
     let (window, store, rx) = harness(vec![cue], |_| {}, cx);
     select(&store, &[id], cx);
+    cx.simulate_window_resize(window.into(), size(px(900.0), px(1600.0)));
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         window.within(row(t!("type.fade"))).click("number-field", cx);

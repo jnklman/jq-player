@@ -7,22 +7,24 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, SharedString, TestSupportExt, Window, div, rgb};
-use jq_show::{Cue, CueKind, SoundCue, Vamp, round_ms};
+use jq_show::{Cue, CueId, CueKind, CueStart, Mark, SoundCue, TriggerId, Vamp, round_ms, sort_marks};
 
 use super::edit::{CueEdit, Shared, patch};
 use super::fades::fade_rows;
 use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, count_row, number_control, number_row, text_field};
 use crate::assets::Icon;
 use crate::commands::replace_sound_file;
+use crate::cue_picker::start_select;
 use crate::dialogs::DialogKind;
 use crate::format::time;
 use crate::i18n::t;
 use crate::model::CueInfo;
 use crate::options::{CountKind, loop_kind, loop_options};
 use crate::problems::timing_text;
-use crate::sound_times::{next_mark_at, next_vamp, with_vamp_edge};
+use crate::sound_times::{next_mark_at, next_trigger_at, next_vamp, with_vamp_edge};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, space, text};
+use crate::triggers::{self, TriggerLooks};
 use crate::waveform::Times;
 use crate::waveform::view::{OnChange, OnExpand, Shown, Waveform};
 use crate::widgets::{Tip, TipExt, commit_typing, ghost, hint, mark_list, outline, warning};
@@ -169,6 +171,7 @@ fn waveform(
         file: show.view.media_file(&sound.file),
         version: info.file_version,
         times: Times::of(sound),
+        triggers: TriggerLooks::of(&show.view.show, &sound.marks),
         locked: rows.locked,
         floor_db: show.view.show.level_limits.min_db,
         progress: store.state.active(cue.id).map(|active| active.progress.into()),
@@ -238,7 +241,11 @@ fn range_group(
         .child(number_control(rows, start_row, start, write_start, window, cx))
         .child(hint(t!("sound_main.to")))
         .child(number_control(rows, end_row, end, write_end, window, cx));
-    let warnings = info.map(|info| info.timing.iter().map(timing_text).map(warning).collect::<Vec<_>>());
+    let warnings = info.map(|info| {
+        // Those of the triggers are beside them.
+        let timing = info.timing.iter().filter(|issue| !triggers::is_trigger_issue(issue));
+        timing.map(timing_text).map(warning).collect::<Vec<_>>()
+    });
     let range = FieldRow::new(t!("sound_main.range"))
         .field("range")
         .child(fields)
@@ -306,6 +313,7 @@ fn loop_group(
     group
         .row(vamp_rows(sound, play_end, rows, window, cx))
         .row(mark_row(edit, sound, play_end, rows, store, window, cx))
+        .rows(edit.single().map(|cue| trigger_row(cue.id, sound, info, play_end, rows, store, window, cx)))
 }
 
 /// The vamps, each its start and end and a remove button, then "+ Vamp" and the hint.
@@ -398,6 +406,12 @@ fn vamp_rows(
         .child(hint(t!("sound_main.vamp_hint")))
 }
 
+/// Where the preview of cue `id` plays. Previewing never touches the show, so it works in show mode too.
+fn preview_at(id: CueId, store: &Entity<Store>, cx: &App) -> Option<f64> {
+    let preview = store.read(cx).state.preview.as_ref();
+    preview.filter(|preview| preview.cue == id && preview.playing).map(|preview| round_ms(preview.position))
+}
+
 /// The marks: "+ Mark" puts one where the preview plays, else 1 s after the last one.
 fn mark_row(
     edit: &CueEdit,
@@ -408,15 +422,11 @@ fn mark_row(
     window: &mut Window,
     cx: &mut App,
 ) -> FieldRow {
-    // Previewing never touches the show, so it works in show mode too.
-    let id = edit.single().map(|cue| cue.id);
-    let preview =
-        store.read(cx).state.preview.clone().filter(|preview| Some(preview.cue) == id && preview.playing);
     let marks = sound.jump_marks();
-    let next = match preview {
-        Some(preview) => Some(round_ms(preview.position)),
-        None => next_mark_at(&marks, sound.start, play_end),
-    };
+    let next = edit
+        .single()
+        .and_then(|cue| preview_at(cue.id, store, cx))
+        .or_else(|| next_mark_at(&marks, sound.start, play_end));
     let setter = rows.setter.clone();
     let list = mark_list(
         "sound",
@@ -431,4 +441,122 @@ fn mark_row(
         cx,
     );
     FieldRow::new(t!("sound_main.marks")).child(list).child(hint(t!("sound_main.marks_hint")))
+}
+
+/// A change of trigger `id` of the edited cue.
+fn trigger_patch(id: TriggerId, change: impl Fn(&mut jq_show::MarkTrigger) + 'static) -> super::edit::Patch {
+    sound_patch(move |sound| triggers::change(&mut sound.marks, id, &change))
+}
+
+/// The triggers of cue `id`, each its time and, in a loop or vamp, its passes, the cue it starts under them, and a remove
+/// button; then "+ Trigger", which puts one where the preview plays, else 1 s after the last one.
+#[allow(clippy::too_many_arguments)]
+fn trigger_row(
+    id: CueId,
+    sound: &SoundCue,
+    info: Option<&CueInfo>,
+    play_end: Option<f64>,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldRow {
+    let file = info.and_then(|info| info.file_duration);
+    let marks: Vec<&Mark> = sound.marks.iter().filter(|mark| !mark.is_jump()).collect();
+    let lines: Vec<_> = marks
+        .iter()
+        .enumerate()
+        .map(|(i, mark)| trigger_line(id, sound, mark, i, file, rows, store, window, cx))
+        .collect();
+    let times: Vec<f64> = marks.iter().map(|mark| mark.at).collect();
+    let next = preview_at(id, store, cx).or_else(|| next_trigger_at(&times, sound.start, play_end));
+    let setter = rows.setter.clone();
+    let add = outline("trigger-add", !rows.locked && next.is_some())
+        .labelled(t!("triggers.add"))
+        .on_click(move |_, window, cx| {
+            let Some(at) = next else { return };
+            commit_typing(window, cx);
+            // Made once: the change may be done to the draft and to the cue again.
+            let mark = Mark::trigger(at, None);
+            let add = sound_patch(move |sound| {
+                sound.marks.push(mark.clone());
+                sort_marks(&mut sound.marks);
+            });
+            setter.set(add, false, cx);
+        })
+        .with_tip(Tip::new(t!("triggers.next_tip")));
+    FieldRow::new(t!("triggers.title"))
+        .field("triggers")
+        .children(lines)
+        .child(div().flex().child(add))
+        .child(hint(t!("triggers.hint")))
+}
+
+/// Trigger `number` (from 0) of cue `id`.
+#[allow(clippy::too_many_arguments)]
+fn trigger_line(
+    id: CueId,
+    sound: &SoundCue,
+    mark: &Mark,
+    number: usize,
+    file: Option<f64>,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::Div {
+    let line = div().flex().flex_col().gap(space(1.0));
+    let Some(trigger) = mark.as_trigger() else { return line };
+    let (own, number) = (trigger.id, number + 1);
+    let time = NumberRow {
+        unit: Some("s".into()),
+        step: 0.01,
+        min: Some(0.0),
+        width: space(24.0),
+        ..NumberRow::new(format!("trigger-{}", own.0), t!("triggers.time", number = number))
+    };
+    let write = move |cue: &mut Cue, secs: Option<f64>| {
+        if let (Some(sound), Some(secs)) = (sound_mut(cue), secs) {
+            triggers::put_at(&mut sound.marks, own, secs);
+        }
+    };
+    let time = number_control(rows, time, Shared::Same(Some(round_ms(mark.at))), write, window, cx);
+    // Without passes the gap stays, so that the crosses are below each other.
+    let passes = div().flex_1().min_w_0().children(triggers::has_passes(sound, mark.at, file).then(|| {
+        let setter = rows.setter.clone();
+        let set = move |passes: jq_show::Passes, cx: &mut App| {
+            setter.set(trigger_patch(own, move |trigger| trigger.passes = passes.clone()), false, cx)
+        };
+        triggers::passes_field(trigger, rows.locked, set, window, cx)
+    }));
+    let setter = rows.setter.clone();
+    let remove = ghost(ElementId::NamedInteger("trigger-remove".into(), number as u64 - 1), !rows.locked)
+        .with_icon(Icon::X, 19.2, t!("triggers.remove", number = number))
+        .on_click(move |_, window, cx| {
+            commit_typing(window, cx);
+            setter.set(sound_patch(move |sound| triggers::remove(&mut sound.marks, own)), false, cx)
+        });
+    let (starts, problems) = match store.read(cx).show.as_ref() {
+        Some(show) => {
+            let setter = rows.setter.clone();
+            let starts = start_select(
+                ElementId::NamedInteger("trigger-starts".into(), number as u64 - 1),
+                show,
+                triggers::linked(trigger),
+                |cue| cue.id == id,
+                rows.locked,
+                t!("triggers.starts", number = number),
+                move |next: CueId, _, cx| {
+                    let change =
+                        trigger_patch(own, move |trigger| trigger.starts = Some(CueStart::Link(next)));
+                    setter.set(change, false, cx)
+                },
+            );
+            (Some(starts), triggers::problems(&show.view.show, id, sound, file, mark))
+        }
+        None => (None, Vec::new()),
+    };
+    line.child(div().flex().items_center().gap(space(1.5)).child(time).child(passes).child(remove))
+        .children(starts)
+        .children(problems.into_iter().map(warning))
 }

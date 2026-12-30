@@ -61,6 +61,7 @@ fn shown(locked: bool) -> Shown {
         },
         locked,
         marks: true,
+        triggers: TriggerLooks::default(),
         audible: true,
         previewing: false,
         playhead: None,
@@ -451,6 +452,45 @@ fn a_double_click_sets_a_mark_and_selects_it(cx: &mut gpui_kit::TestAppContext) 
             assert_eq!(timeline.shown.as_ref().unwrap().times.marks, Mark::jumps([80.0]));
             assert_eq!(timeline.selection(), Selection::Cursor);
         });
+    })
+    .unwrap();
+}
+
+/// A trigger is dragged past a mark and stays selected; a double-click on it sets no mark. The label of what it starts is
+/// left out where there is no room.
+#[gpui_kit::test]
+fn a_trigger_is_dragged_in_the_lane_of_the_marks(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+    let (window, timeline) = with_parts(cx, &[]);
+    let cue = jq_show::Cue::new(jq_show::CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));
+    let trigger = Mark::trigger(25.0, Some(jq_show::CueStart::Link(cue.id)));
+    let show = jq_show::Show { cues: vec![cue], ..jq_show::Show::default() };
+    cx.update_window(window.into(), |_, window, cx| {
+        timeline.update(cx, |timeline, cx| {
+            let shown = timeline.shown.as_mut().unwrap();
+            shown.times.marks = vec![trigger.clone(), Mark::jump(50.0)];
+            shown.triggers = TriggerLooks::of(&show, &shown.times.marks);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let id = ("timeline-trigger", 0usize);
+        let name = format!(
+            "{} · {}",
+            t!("wave.trigger_at", time = crate::format::position(25.0)),
+            t!("cue.quoted", title = t!("cue.untitled"))
+        );
+        assert_eq!(window.find(id).label(), Some(name.as_str()));
+        window.double_click(id, cx);
+        window.render_frame(cx);
+        assert_eq!(timeline.read(cx).shown.as_ref().unwrap().times.marks.len(), 2);
+        assert_eq!(timeline.read(cx).selection(), Selection::Mark(0));
+        let from = window.find(id).bounds().center();
+        window.drag(from, point(from.x + px(200.0), from.y), cx);
+        window.render_frame(cx);
+        let timeline = timeline.read(cx);
+        let marks = &timeline.shown.as_ref().unwrap().times.marks;
+        assert!((marks[1].at - 75.0).abs() < 0.3 && !marks[1].is_jump(), "{marks:?}");
+        assert_eq!(timeline.selection(), Selection::Mark(1));
     })
     .unwrap();
 }

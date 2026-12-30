@@ -347,7 +347,7 @@ fn keys_behind_a_dialog() {
     assert_eq!(take("escape", Mode::Edit, Focused::Tabbed), Some(Key::Act(Action::Panic)));
 }
 
-/// The waveform dialog: I, O and M set its times while editing; Space plays (not from a field, nor from a control
+/// The waveform dialog: I, O, M and T set its times while editing; Space plays (not from a field, nor from a control
 /// reached with Tab while editing; GO wins in show mode), Ctrl+Z/Y step through its draft.
 #[test]
 fn the_waveform_dialog_takes_space_and_undo() {
@@ -363,6 +363,9 @@ fn the_waveform_dialog_takes_space_and_undo() {
     assert_eq!(take("i", Mode::Edit, Focused::Control), Some(Key::Player(PlayerKey::Start)));
     assert_eq!(take("shift-o", Mode::Edit, Focused::Control), Some(Key::Player(PlayerKey::End)));
     assert_eq!(take("m", Mode::Edit, Focused::Control), Some(Key::Player(PlayerKey::Mark)));
+    assert_eq!(take("t", Mode::Edit, Focused::Control), Some(Key::Player(PlayerKey::Trigger)));
+    assert_eq!(take("t", Mode::Edit, Focused::TextField), None);
+    assert_eq!(take("t", Mode::Show, Focused::Control), None);
     assert_eq!(take("m", Mode::Edit, Focused::TextField), None);
     assert_eq!(take("m", Mode::Show, Focused::Control), None, "nothing to set in show mode");
     assert_eq!(take("space", Mode::Edit, Focused::Tabbed), None);

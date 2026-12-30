@@ -18,7 +18,6 @@ use jq_show::{
     PageId,
 };
 
-use super::goto::cue_choices;
 use super::header::color_swatch;
 use super::rows::{FieldGroup, FieldRow, Rows, Setter, groups, number_field};
 use super::trigger_tab::{Keys, keys_row, learning, midi_learn, shared_with};
@@ -26,6 +25,7 @@ use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Add, Place};
 use crate::cue::{type_color, type_title};
+use crate::cue_picker::{cue_choices, start_select};
 use crate::i18n::t;
 use crate::input::{parse_time, time_text};
 use crate::model::ShowModel;
@@ -318,36 +318,32 @@ impl BoardBody {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<FieldGroup> {
-        let (cue, choices, shared) = {
+        let set = write.clone();
+        let (exists, target, shared) = {
             let store = self.store.read(cx);
             let Some(show) = store.show.as_ref() else {
                 return Vec::new();
             };
-            let cue = show.cue(own.cue).cloned();
-            let mut choices = cue_choices(show, |cue| !cue.is_scene());
-            if cue.is_none() {
-                choices.insert(0, Choice::new(own.cue, t!("board.cue_deleted")));
-            }
+            let target = start_select(
+                "board-link-cue",
+                show,
+                Some(own.cue),
+                |_| false,
+                self.locked,
+                t!("board.starts"),
+                move |next: CueId, _, cx| set(link(move |link| link.cue = next), cx),
+            );
             let shared = shared_with(store, own.hotkey.as_ref(), None, |other| other.button == Some(id));
-            (cue, choices, shared)
+            (show.cue(own.cue).is_some(), target, shared)
         };
-        let set = write.clone();
-        let target = select(
-            "board-link-cue",
-            choices,
-            &own.cue,
-            self.locked,
-            t!("board.starts"),
-            move |next: CueId, _, cx| set(link(move |link| link.cue = next), cx),
-        );
         let store = self.store.clone();
         let listed = own.cue;
-        let show_in_list = outline("board-show-in-list", cue.is_some())
+        let show_in_list = outline("board-show-in-list", exists)
             .small(t!("board.show_in_list"))
             .on_click(move |_, _, cx| store.update(cx, |store, cx| store.show_cue(listed, cx)));
         let starts = FieldRow::new(t!("board.starts"))
             .child(target)
-            .children(cue.is_none().then(|| warning(t!("board.cue_deleted_hint"))))
+            .children((!exists).then(|| warning(t!("board.cue_deleted_hint"))))
             .child(div().flex().child(show_in_list));
         let keys = self.keys(
             LearnTarget::Button { button: id },

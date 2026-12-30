@@ -17,6 +17,7 @@ mod bridge;
 mod commands;
 mod control;
 mod cue;
+mod cue_picker;
 mod curve;
 mod dialogs;
 mod draft_history;
@@ -63,6 +64,7 @@ mod store;
 #[cfg(test)]
 mod testing;
 mod theme;
+mod triggers;
 mod update;
 mod waveform;
 mod welcome;

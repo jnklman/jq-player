@@ -46,6 +46,7 @@ use super::selection::Selection;
 use super::{Stretch, Times, computing, fade_segments, outside, ruler_label, ruler_ticks, unreadable};
 use crate::i18n::t;
 use crate::theme::{alpha, color, font, radius, space};
+use crate::triggers::TriggerLooks;
 use crate::widgets::{Glider, focus_visible};
 
 mod drag;
@@ -59,7 +60,7 @@ use paint::{
     Ribbon, columns, file_columns, file_ranges, first_column, paint_columns, paint_fades, paint_lines,
     paint_ribbons,
 };
-pub use paint::{paint_diamond, paint_fade};
+pub use paint::{paint_diamond, paint_fade, paint_triangle};
 
 /// Height of the time ruler above the waveform.
 const RULER: f32 = 24.0;
@@ -119,6 +120,8 @@ pub struct Shown {
     pub locked: bool,
     /// It can have vamps and marks (a sound cue, not a playlist item): a double-click sets or removes a mark.
     pub marks: bool,
+    /// How the triggers among the marks look.
+    pub triggers: TriggerLooks,
     /// The preview output is set, so it can be heard; and its preview runs.
     pub audible: bool,
     pub previewing: bool,
@@ -769,9 +772,10 @@ impl Render for Timeline {
         let after = over_wave().left(at(end)).right_0().bg(outside());
         let edges = [(times.start, color::GO), (end, color::STOP_SOFT)]
             .map(|(secs, colour)| line(secs, wave_top, wave_bottom, 2.0, rgb(colour).into()));
-        let marks = times
-            .jumps()
-            .map(|(_, mark)| line(mark, wave_top, wave_bottom + LANE + 6.0, 1.0, alpha(color::PRIMARY, 0.6)));
+        let marks = times.marks.iter().map(|mark| {
+            let colour = mark.as_trigger().map_or(color::PRIMARY, |own| shown.triggers.get(own).colour);
+            line(mark.at, wave_top, wave_bottom + LANE + 6.0, 1.0, alpha(colour, 0.6))
+        });
         let bottom = wave_bottom + self.lanes_below();
         let cursor = self.cursor.map(|secs| line(secs, ruler_top, bottom, 1.0, rgb(color::FG).into()));
         let playhead = shown.playhead.map(|secs| line(secs, ruler_top, bottom, 2.0, rgb(color::GO).into()));
@@ -787,6 +791,7 @@ impl Render for Timeline {
         if shown.marks {
             blocks.extend(self.vamps_lane(&lanes, window, cx));
             blocks.extend(self.marks_lane(&lanes, window, cx));
+            blocks.extend(self.triggers_in_lane(&lanes, &shown.triggers, window, cx));
         }
         let section = self.section(&lanes, &shown, cx);
 
