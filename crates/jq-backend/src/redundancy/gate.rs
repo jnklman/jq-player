@@ -166,6 +166,8 @@ pub(crate) fn admit(request: Request, redundancy: &mut Redundancy, stage: &mut S
         | Request::Redundancy(..)
         | Request::LinkNews
         | Request::FinishLink(_) => Some(request),
+        #[cfg(test)]
+        Request::End => Some(request),
     }
 }
 

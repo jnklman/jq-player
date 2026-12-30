@@ -262,6 +262,10 @@ pub enum Request {
     LinkNews,
     /// Before the program ends: answered once the second computer knows of it, or cannot be told.
     FinishLink(Reply<()>),
+    /// Ends the show thread with all it owns. It has a way into its own queue and never ends by itself: the program needs
+    /// it as long as it runs, but of the tests each would leave one behind, with its file watcher and D-Bus connections.
+    #[cfg(test)]
+    End,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -425,6 +429,10 @@ fn run<S: EventSink>(
                 displays.watch(of.clone());
                 watched = of;
                 continue;
+            }
+            #[cfg(test)]
+            if matches!(r, Request::End) {
+                return;
             }
             // Those that may have to wait keep their order.
             let behind = may_wait(&r) && !waiting.is_empty();
@@ -890,6 +898,9 @@ fn handle<S: EventSink>(
         Request::WatchEffects(_) => {}
         // (Done by the gate.)
         Request::Redundancy(..) | Request::LinkNews | Request::FinishLink(_) => {}
+        // (Taken before, in `run`.)
+        #[cfg(test)]
+        Request::End => {}
     }
 }
 
@@ -1230,6 +1241,12 @@ mod tests {
             }
             let view = self.shows.try_iter().last().unwrap().view.unwrap();
             view.show.cues.iter().map(|cue| cue.id).collect()
+        }
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.backend.send(Request::End);
         }
     }
 

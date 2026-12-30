@@ -105,6 +105,13 @@ struct Computer {
     inputs: FakeInputs,
 }
 
+impl Drop for Computer {
+    /// Not waited for: a test may have it hang.
+    fn drop(&mut self) {
+        let _ = self.backend.send(Request::End);
+    }
+}
+
 fn start(lan: &Lan, host: &str, dir: &Path) -> Computer {
     std::fs::create_dir_all(dir).unwrap();
     let settings_file = dir.join("settings.json");
@@ -288,7 +295,7 @@ impl Computer {
     fn crash(self) -> PathBuf {
         self.machine.crash();
         self.writer.flush_all();
-        self.dir
+        self.dir.clone()
     }
 }
 
