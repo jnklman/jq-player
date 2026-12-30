@@ -130,14 +130,22 @@ impl Dice {
         }
     }
 
-    /// Other triggers for a sound cue, that start any of `cues`.
-    fn set_triggers(&mut self, cue: &mut Cue, cues: &[CueId]) {
+    /// Other triggers for a sound cue, that start any of `cues` or have a copy of one of their own.
+    fn set_triggers(&mut self, cue: &mut Cue, cues: &[Cue]) {
         let CueKind::Sound(sound) = &mut cue.kind else { return };
         let trigger = |dice: &mut Self| {
             let at = dice.secs(1.2);
-            triggers::starts_on(at, dice.pick(cues), Passes::Every)
+            let started = &cues[dice.roll(cues.len())];
+            if dice.roll(3) == 0 {
+                let mut own = started.copy();
+                // (Its number goes.)
+                own.visit_mut(&mut |cue| cue.title.clone_from(&cue.number));
+                return triggers::own::has(at, own);
+            }
+            triggers::starts(at, started)
         };
         sound.marks = (0..self.roll(4)).map(|_| trigger(self)).collect();
+        cue.settle_own_cues();
     }
 
     fn targets(&mut self, cues: &[CueId]) -> Targets {
@@ -212,7 +220,7 @@ pub(super) fn show(dice: &mut Dice) -> Show {
         let cue = follow(dice, control(&i.to_string(), kind));
         cues.insert(dice.roll(cues.len() + 1), cue);
     }
-    let listed: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+    let listed = cues.clone();
     for cue in &mut cues {
         if dice.roll(3) == 0 {
             dice.set_triggers(cue, &listed);
@@ -361,7 +369,7 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
         }
         45..47 => {
             let mut edited = show.cue(cue).unwrap().clone();
-            dice.set_triggers(&mut edited, &cues);
+            dice.set_triggers(&mut edited, &show.cues);
             rig.runner.live_edit(edited);
         }
         44 => {
@@ -526,17 +534,22 @@ fn play(seed: u64, rounds: usize) -> f64 {
 fn course(seed: u64, wet: bool) -> Vec<Vec<(String, Option<usize>)>> {
     let mut dice = Dice::new(seed);
     let mut show = show(&mut dice);
-    show.cues.retain(|cue| !matches!(cue.kind, CueKind::Effect(_)));
+    let is_effect = |cue: &Cue| matches!(cue.kind, CueKind::Effect(_));
+    show.cues.retain(|cue| !is_effect(cue));
+    for cue in &mut show.cues {
+        cue.change_triggers(&mut |trigger| {
+            if trigger.own_cue().is_some_and(is_effect) {
+                trigger.starts = None;
+            }
+        });
+    }
     if !wet {
-        fn dry(cue: &mut Cue) {
+        let mut dry = |cue: &mut Cue| {
             if let Some(effects) = cue.kind.effects_mut() {
                 effects.clear();
             }
-            if let CueKind::Group(group) = &mut cue.kind {
-                group.cues.iter_mut().for_each(dry);
-            }
-        }
-        show.cues.iter_mut().for_each(dry);
+        };
+        show.cues.iter_mut().for_each(|cue| cue.visit_mut(&mut dry));
         show.busses.iter_mut().for_each(|bus| bus.effects.clear());
     }
     let cues: Vec<CueId> = show.cues.iter().map(|cue| cue.id).collect();
@@ -559,7 +572,10 @@ fn course(seed: u64, wet: bool) -> Vec<Vec<(String, Option<usize>)>> {
             let state = rig.runner.state(rig.now());
             let running = state.active.iter().map(|cue| (cue.cue, cue.item.map(|item| item.index)));
             let waiting = state.waiting.iter().map(|cue| (cue.cue, None));
-            let number = |cue| rig.runner.show().cue(cue).unwrap().number.clone();
+            let number = |cue| {
+                let cue = rig.runner.show().cue(cue).unwrap();
+                format!("{}{}", cue.number, cue.title)
+            };
             let named = running.chain(waiting).map(|(cue, item)| (number(cue), item));
             // (Of those that begin in the same callback, which comes first is up to the order of the engine's events.)
             let mut named: Vec<_> = named.collect();

@@ -17,18 +17,10 @@ enum Course {
     Unexplained,
 }
 
-fn all_mut(cues: &mut [Cue], change: &mut impl FnMut(&mut Cue)) {
-    for cue in cues {
-        change(cue);
-        if let CueKind::Group(group) = &mut cue.kind {
-            all_mut(&mut group.cues, change);
-        }
-    }
-}
-
 /// More that depends on what has been before: orders drawn, repeats, holding, stopwatches, pages, relative levels.
 fn enriched(mut show: Show, dice: &mut Dice) -> Show {
-    all_mut(&mut show.cues, &mut |cue| {
+    let ids: Vec<CueId> = show.cues.iter().map(|cue| cue.id).collect();
+    let mut enrich = |cue: &mut Cue| {
         if let CueKind::Playlist(list) = &mut cue.kind {
             list.shuffle = dice.pick(&[Shuffle::Off, Shuffle::PerStart, Shuffle::PerPass]);
         }
@@ -36,7 +28,9 @@ fn enriched(mut show: Show, dice: &mut Dice) -> Show {
             cue.repeat = dice.pick(&[Repeat::Times(2), Repeat::Times(3), Repeat::Forever]);
         }
         cue.release_trigger = dice.one_in(6);
-    });
+    };
+    show.cues.iter_mut().for_each(|cue| cue.visit_mut(&mut enrich));
+    show.cues.iter_mut().for_each(Cue::settle_own_cues);
     let watch = |id: &str| Stopwatch { id: id.into(), name: id.into(), countdown: None };
     show.stopwatches = vec![watch("a"), watch("b")];
     let act = StopwatchCue { stopwatch: Some("a".into()), action: StopwatchAction::Start };
@@ -48,6 +42,12 @@ fn enriched(mut show: Show, dice: &mut Dice) -> Show {
             let mut cue = sound(&format!("B{page}.{i}"), &format!("len{}.wav", 200 + 100 * i));
             cue.second_trigger = dice.pick(&[SecondTrigger::Stop, SecondTrigger::Restart]);
             cue.release_trigger = dice.one_in(3);
+            if let CueKind::Sound(sound) = &mut cue.kind
+                && dice.one_in(3)
+            {
+                sound.marks = vec![dice.trigger(&ids)];
+            }
+            cue.settle_own_cues();
             made.buttons.push(BoardButton::own(cell, cue));
         }
         show.soundboard.push(made);

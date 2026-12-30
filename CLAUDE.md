@@ -176,7 +176,7 @@
 
 - **Soundboard** (`Show::soundboard`, `crates/jq-show/src/board.rs`): pages of buttons, each with a cue of its own, a
   link to a cue of the list or an action (`BoardAction`; such a button has no `cue_id`). `show.cues`, `index_of` and `ShowModel::position` are the main list only; what concerns
-  every cue in no group (triggers, media, checks) goes over `Show::roots()`/`is_root`. Own cues have no number, so name
+  every cue in no group (media, checks) goes over `Show::roots()`/`is_root`, which also has the own cues of triggers. Own cues have no number, so name
   a cue with `cue_label`. Edits are `EditOp::Board` (an add command goes into a cell inside `BoardOp::Fill`); the open
   page is the program's, not the show's. List and soundboard are never both selected (`Store::pick`): each has a toolbar and commands of its own over
   one clipboard, and only the keys go by which of them is selected (`commands::copy` and so on). In jq-app, `board.rs` has the selection and commands, `panels/board/` the panel
@@ -440,7 +440,7 @@
   opens the editor); a new fade with a curve uses it. Libraries hold curves beside presets (`Library.curves`).
 
 - **Marks** (`Mark`, `crates/jq-show/src/model/mark.rs`): a list with two functions, places to jump to (a plain number in the
-  file) and triggers, which start a cue of the list (`CueStart`). Whatever means a place to jump to, or a mark's number, asks
+  file) and triggers, which start a cue of the list or one of their own (`CueStart`). Whatever means a place to jump to, or a mark's number, asks
   `SoundCue::jump_marks` and writes `set_jump_marks`, never `marks`; snapping and splitting go by both. A `TriggerId` is
   unique in its cue only: copies of a cue and linked cues share it, a copy that parts make within the cue gets its own. A link
   is kept when its cue is deleted (`Show::started_by` is then none); presets of libraries have none (`Cue::forget_links`,
@@ -448,6 +448,18 @@
   the passes of a trigger do not count. In the program, how a trigger looks, what is wrong with it (also in a draft,
   `Show::lead_back`) and changes to one by its id are `crates/jq-app/src/triggers.rs`, for the waveform dialog and the
   inspector alike; whatever picks a cue to start uses `start_select` (`cue_picker.rs`).
+- **Own cues of triggers** (`CueStart::Own`, `crates/jq-show/src/model/own.rs`, shared with the soundboard's buttons): of any type,
+  in no list, without number, follow, repeat, keys or link; the triggers in them only link to cues of the list.
+  `Cue::settle_own_cues` sees to that wherever cues come in (file, every edit, presets). They are cues beside the
+  one with the trigger: `Show::roots`, `all` and lookups by id have them, but what a cue has inside it (`with_inner`,
+  `descendants`, stops, ducks) does not. Whatever puts a whole cue right or in order goes over `Cue::visit_mut` or `with_own`, whatever changes
+  all of a show's over `Show::change_roots` (they lie in others, so there is no list of `&mut`), and keys ask
+  `Show::takes_keys`, not `is_root`. No two cues of a show have one id: copies get new ones, linked cues share the
+  trigger but keep their own ids in it (`Cue::copy_shared`, by `TriggerId`; what refers there to the cue or its own cues
+  is about this instance's), and `Editor::change` gives new ones where an id comes twice (`separate_ids`); a random test holds that for all
+  edits. An own cue is edited by its id, deleted (its trigger then starts nothing) and copied anywhere, but
+  never leaves its trigger, nor do cues its group (`ShowError::OwnCueStays`). It is named by `CueName::of(show, cue)` with the cue
+  whose trigger it is, and its problems are told at that one as well (`Problem::OwnCue`), as it is shown nowhere else.
 
 - **Triggers in the engine** (`crates/jq-engine/src/voice/triggers.rs`): `VoiceParams::triggers` are places told ahead by
   `Event::TriggerAhead`, two callbacks and `TRIGGER_LEAD` before they are heard, with the exact frame of the output (`at`, counted
@@ -464,7 +476,7 @@
   reckon its drift from them. A stop or a fade to one ends it unheard, a seek moves where it begins, a pause
   does not put the frame off, and moves of its values begin with it. A stretcher slowed to half or less is random by itself: compare bits only above that.
 
-- **Triggers in the runner** (`crates/jq-core/src/runner/triggers.rs`): `Runner::trigger_ahead` starts what a trigger links to, by the
+- **Triggers in the runner** (`crates/jq-core/src/runner/triggers.rs`): `Runner::trigger_ahead` starts what a trigger links to or has of its own (`started_by`), by the
   GO of the cue it belongs to, as a direct start (a second trigger counts). Where a trigger is and on which passes it counts is what the
   voice was started with (`Active::triggers`), what it starts is asked when it is told. Only what sounds is started ahead,
   and only where nothing that comes before it could act on it or change whether it starts (`starts_ahead`); all else is a
@@ -473,7 +485,7 @@
   something else waits for it as a `Fire` timer (`waits_for_begin`), what starts with that one (`followed`) does not wait for the timer;
   a new kind of cue has to be sorted in there. A voice that waits (`Active::waits`, `begins`) has no
   `started` yet. What is restarted is only stopped when its next run begins (`stop_for_next`). Circles without time between them end by the
-  start depth (`Active::depth`), and the files of what is linked are armed with the cue (`standby.rs`, `add_triggered`). On its way to
+  start depth (`Active::depth`), and the files of what they start are armed with the cue (`standby.rs`, `add_triggered`). On its way to
   a stop a cue starts nothing. `Active::triggers_told` is the cursor as last told; `None`, as after a jump: by the place. A
   fast-forward tells triggers with the engine's own `Trigger` and `TriggerCursor` when it is there, not ahead, and hands the cursor over: a random
   test in `forward.rs` holds the two against each other. Both computers of a pair fire by themselves, nothing is told; a voice started
