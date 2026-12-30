@@ -263,9 +263,8 @@ impl Render for Waveform {
         let before = full_height().left_0().w(at(times.start)).bg(outside());
         let after = full_height().left(at(end)).right_0().bg(outside());
         let marks = times
-            .marks
-            .iter()
-            .map(|&mark| full_height().left(at(mark)).w(px(1.0)).bg(alpha(color::PRIMARY, 0.8)));
+            .jumps()
+            .map(|(_, mark)| full_height().left(at(mark)).w(px(1.0)).bg(alpha(color::PRIMARY, 0.8)));
         let playing = position.map(|secs| full_height().left(at(secs)).w(space(0.5)).bg(rgb(color::GO)));
 
         let handles = (!shown.locked).then(|| {
@@ -303,11 +302,11 @@ impl Render for Waveform {
                     handle(id("end"), vamp.end, Handle::VampEnd(i), end.clone(), end).into_any_element(),
                 );
             }
-            for (i, &mark) in times.marks.iter().enumerate() {
+            for (number, (i, mark)) in times.jumps().enumerate() {
                 let id = ElementId::NamedInteger("wave-mark".into(), i as u64);
                 let tip = t!("wave.mark_at", time = fmt_position(mark));
                 list.push(
-                    handle(id, mark, Handle::Mark(i), tip, t!("wave.mark", number = i + 1))
+                    handle(id, mark, Handle::Mark(i), tip, t!("wave.mark", number = number + 1))
                         .top_auto()
                         .h(space(3.0))
                         .child(

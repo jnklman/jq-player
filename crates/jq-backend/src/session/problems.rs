@@ -95,6 +95,16 @@ pub enum CueProblem {
         action: ControlAction,
     },
     ReleaseIgnored,
+    /// The trigger at `time` starts nothing yet.
+    TriggerEmpty {
+        time: f64,
+    },
+    /// The cue the trigger at `time` starts was deleted or is not in the list.
+    TriggerDeleted {
+        time: f64,
+    },
+    /// Its triggers start cues that start it again.
+    TriggerCircle,
     /// The file (of playlist `item`, from 1) is no audio the program reads.
     FileUnreadable {
         item: Option<usize>,
@@ -274,14 +284,31 @@ pub(super) fn position_problems(
             (
                 CueKind::Sound(s),
                 PositionTo::Mark { .. } | PositionTo::NextMark | PositionTo::PreviousMark,
-            ) if s.marks.is_empty() => {
+            ) if s.jump_marks().is_empty() => {
                 problems.push(CueProblem::NoMarks { cue: name });
             }
-            (CueKind::Sound(s), PositionTo::Mark { index }) if index == 0 || index > s.marks.len() => {
-                problems.push(CueProblem::MarkMissing { index, cue: name, count: s.marks.len() });
+            (CueKind::Sound(s), PositionTo::Mark { index }) if index == 0 || index > s.jump_marks().len() => {
+                problems.push(CueProblem::MarkMissing { index, cue: name, count: s.jump_marks().len() });
             }
             _ => {}
         }
+    }
+    problems
+}
+
+/// Triggers on the waveform that start nothing, and those that lead back to the cue.
+pub(super) fn mark_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
+    let mut problems: Vec<CueProblem> = cue
+        .triggers()
+        .filter(|(_, trigger)| show.started_by(trigger).is_none())
+        .map(|(time, trigger)| match trigger.starts {
+            None => CueProblem::TriggerEmpty { time },
+            Some(_) => CueProblem::TriggerDeleted { time },
+        })
+        .collect();
+    // (Asked for every cue of the view: no list walk for the many without one.)
+    if cue.triggers().next().is_some() && show.triggers_itself(cue.id) {
+        problems.push(CueProblem::TriggerCircle);
     }
     problems
 }

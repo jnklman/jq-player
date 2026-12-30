@@ -33,7 +33,7 @@ use jq_backend::session::EditOp;
 use jq_core::Action;
 use jq_show::parts::moved_position_cues;
 use jq_show::paths::file_name;
-use jq_show::{Cue, CueId, CueKind, Material, Remap, SoundCue, Vamp, round_ms};
+use jq_show::{Cue, CueId, CueKind, Mark, Material, Remap, SoundCue, Vamp, round_ms, sort_marks};
 
 use super::edit::{Draft, edit_footer_status, leave, send_edit};
 use crate::assets::Icon;
@@ -51,7 +51,7 @@ use crate::waveform::{Edge, Handle, Times, drag_handle, trim_times};
 use crate::widgets::{
     DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, closer, commit_typing,
     destructive, dialog_body_filled, dialog_header_with, field, filled, ghost, hint, icon, outline, step_run,
-    tall_dialog_box, with_mark,
+    tall_dialog_box,
 };
 
 /// "Last 5 s" plays from this many seconds before the end.
@@ -398,9 +398,14 @@ impl WaveformDialog {
             return;
         }
         let mut next = self.draft.clone();
-        next.marks.remove(i);
-        next.marks = with_mark(&next.marks, round_ms(at));
-        let place = next.marks.iter().position(|mark| *mark == round_ms(at)).unwrap_or(i);
+        let mark = Mark { at: round_ms(at), ..next.marks.remove(i) };
+        if mark.is_jump() {
+            next.add_mark(mark.at);
+        } else {
+            next.marks.push(mark.clone());
+            sort_marks(&mut next.marks);
+        }
+        let place = next.marks.iter().position(|other| *other == mark).unwrap_or(i);
         self.commit(next, cx);
         self.select(Selection::Mark(place), cx);
     }
@@ -408,7 +413,7 @@ impl WaveformDialog {
     /// Sets a mark where it plays or the cursor is.
     fn mark_here(&mut self, cx: &mut Context<Self>) {
         if let Some(at) = self.here(cx).filter(|_| self.item.is_none()) {
-            self.change(|times| times.marks = with_mark(&times.marks, at), cx);
+            self.change(|times| times.add_mark(at), cx);
         }
     }
 
@@ -558,7 +563,7 @@ impl WaveformDialog {
         let mut notes = Vec::new();
         // Position cues move a playlist within whichever item plays.
         let sound = self.item.is_none();
-        if sound && file > 0.0 && (before.parts != after.parts || before.marks != after.marks) {
+        if sound && file > 0.0 && (before.parts != after.parts || before.jump_marks() != after.jump_marks()) {
             // Where the material went, matched through the file.
             let remap = before.clone().set_parts(after.parts.clone(), file);
             let remap = if before.parts == after.parts { Remap::identity() } else { remap };

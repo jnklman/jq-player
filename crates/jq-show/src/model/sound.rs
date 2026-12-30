@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 use super::follow::Repeat;
+use super::mark::Mark;
 use super::written::{default_true, is_true, is_zero, omit_default_sends, omit_in_file};
 use crate::bus::{BusSend, default_sends};
 use crate::curve::FadeCurves;
@@ -47,10 +48,9 @@ pub struct SoundCue {
     /// Regions repeated until an exit-loop cue releases them, in cue time, in order.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub vamps: Vec<Vamp>,
-    /// Points in cue time (seconds) where an exit "at next mark" may leave
-    /// a vamp, e.g. bar starts.
+    /// Places to jump to and to leave a vamp at ([`SoundCue::jump_marks`]), e.g. bar starts, and triggers, in cue time.
     #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub marks: Vec<f64>,
+    pub marks: Vec<Mark>,
     /// The parts of the file the cue plays, in order;
     /// none: the whole file. See [`crate::parts`].
     #[serde(default, skip_serializing_if = "omit_in_file")]
@@ -131,14 +131,6 @@ pub struct Vamp {
 /// Seconds rounded to whole milliseconds, as times in a file are kept.
 pub fn round_ms(secs: f64) -> f64 {
     (secs * 1000.0).round() / 1000.0
-}
-
-/// Marks as a sound cue keeps them: sorted, each time (to the millisecond) once.
-pub fn tidy_marks(marks: impl IntoIterator<Item = f64>) -> Vec<f64> {
-    let mut marks: Vec<f64> = marks.into_iter().map(round_ms).collect();
-    marks.sort_by(f64::total_cmp);
-    marks.dedup();
-    marks
 }
 
 /// A pan, from left to right.

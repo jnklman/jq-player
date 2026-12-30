@@ -964,19 +964,23 @@ fn of_sound(
             let ranges: Vec<_> = sound.vamps.iter().map(|vamp| (vamp.start, vamp.end)).collect();
             Some(if ranges.is_empty() { Given::Word("none") } else { Given::Ranges(ranges) })
         }
+        // (Those to jump to; triggers are no matter of the command line.)
         Field::Marks => {
+            let mut marks = sound.jump_marks();
             match to {
                 None => {}
-                Some(Given::Word("none")) => sound.marks.clear(),
-                Some(Given::Times(to)) => sound.marks = tidy_marks(to.iter().copied()),
+                Some(Given::Word("none")) => marks.clear(),
+                Some(Given::Times(to)) => marks = tidy_marks(to.iter().copied()),
                 Some(Given::Among { add, those }) => {
                     let Given::Times(those) = &**those else { return None };
-                    among(&mut sound.marks, those, *add, |one, other| same_time(*one, *other))?;
-                    sound.marks = tidy_marks(std::mem::take(&mut sound.marks));
+                    among(&mut marks, those, *add, |one, other| same_time(*one, *other))?;
+                    marks = tidy_marks(marks);
                 }
                 Some(_) => return None,
             }
-            let marks = sound.marks.clone();
+            if to.is_some() {
+                sound.set_jump_marks(marks.iter().copied());
+            }
             Some(if marks.is_empty() { Given::Word("none") } else { Given::Times(marks) })
         }
         Field::Parts => parts(sound, file_secs(), to),

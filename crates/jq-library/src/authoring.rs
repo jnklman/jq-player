@@ -103,7 +103,8 @@ pub fn copy_library(library: &Library, name: Text) -> Library {
 }
 
 /// Takes the fields that belong to a cue's place in a show out of its JSON;
-/// a preset has none, nor the input a live cue plays and the bus a side-chain goes by, which are the show's,
+/// a preset has none, nor the input a live cue plays, the bus a side-chain goes by and the cue a trigger starts, which
+/// are the show's,
 /// nor ids of effects, which each cue made from it has of its own, but where an effect cue leaves some alone by them.
 /// A group's cues keep their ids, which references inside
 /// the preset use.
@@ -115,6 +116,13 @@ fn strip_place(fields: &mut Map<String, Value>) {
     }
     if fields.get("type").and_then(Value::as_str) == Some("live") {
         fields.remove("input");
+    }
+    if let Some(Value::Array(marks)) = fields.get_mut("marks") {
+        for trigger in marks.iter_mut().filter_map(|mark| mark.get_mut("trigger")?.as_object_mut()) {
+            if trigger.get("starts").is_some_and(|starts| starts.get("link").is_some()) {
+                trigger.remove("starts");
+            }
+        }
     }
     if !fields.contains_key("left_alone")
         && let Some(Value::Array(effects)) = fields.get_mut("effects")

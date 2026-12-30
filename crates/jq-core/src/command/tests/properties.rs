@@ -410,7 +410,7 @@ fn parts_are_typed_as_ranges_and_silences() {
     let s = sound(&show);
     assert_eq!(s, editor);
     assert_eq!(
-        (s.start, s.end, s.marks.clone()),
+        (s.start, s.end, s.jump_marks()),
         (0.0, None, vec![1.0, 17.0]),
         "taken in, as by the first cut"
     );
@@ -419,7 +419,7 @@ fn parts_are_typed_as_ranges_and_silences() {
     editor.set_part_times(0, 1, FILE_SECS);
     done(&mut show, "cue sound set parts 24 thru 40 + 0 thru 16").unwrap();
     assert_eq!(sound(&show), editor);
-    assert_eq!(sound(&show).marks, [1.0]);
+    assert_eq!(sound(&show).jump_marks(), [1.0]);
     // Without parts: the file from where the cue began to where it ended.
     done(&mut show, "cue sound set parts 24 thru 40 + 50 thru 60 and start-point 2 and end-point 20")
         .unwrap();
@@ -427,7 +427,7 @@ fn parts_are_typed_as_ranges_and_silences() {
     done(&mut show, "cue sound set parts none").unwrap();
     let s = sound(&show);
     assert!(s.parts.is_empty());
-    assert_eq!((s.start, s.end, s.marks.clone()), (26.0, Some(54.0), vec![25.0]));
+    assert_eq!((s.start, s.end, s.jump_marks()), (26.0, Some(54.0), vec![25.0]));
     assert_eq!((s.vamps[0].start, s.vamps[0].end), (30.0, 34.0));
 
     // What can't be.
@@ -628,4 +628,31 @@ fn items_of_a_playlist_are_edited() {
     assert_eq!(edit("cue list insert item after item 2"), Err(Problem::NoItem { item: 2, count: 1 }));
     assert_eq!(edit("cue list item 1 move after item 1"), Err(Problem::MoveItself));
     assert_eq!(edit("cue list + sound item 1 delete"), Err(Problem::OneCue { count: 2 }));
+}
+
+/// `marks` are those to jump to: triggers are neither read nor changed by them.
+#[test]
+fn marks_leave_triggers_alone() {
+    use jq_show::{CueStart, Mark};
+    let mut show = all_types();
+    let triggers = [Mark::trigger(3.0, None), Mark::trigger(9.0, Some(CueStart::Link(CueId::new())))];
+    let found = show.cues.iter_mut().find_map(|cue| match &mut cue.kind {
+        CueKind::Sound(sound) => Some((cue.id, sound)),
+        _ => None,
+    });
+    let (id, sound) = found.unwrap();
+    sound.marks = triggers.to_vec();
+    let line = |show: &mut Show, line: &str| {
+        done(show, &format!("cue sound {line}")).unwrap();
+        let Some(CueKind::Sound(sound)) = show.cue(id).map(|cue| &cue.kind) else { panic!("a sound cue") };
+        let left: Vec<Mark> = sound.marks.iter().filter(|mark| !mark.is_jump()).cloned().collect();
+        assert_eq!(left, triggers, "{line}");
+        sound.jump_marks()
+    };
+    assert_eq!(line(&mut show, "set marks 12 + 3"), [3.0, 12.0]);
+    assert_eq!(line(&mut show, "add marks 9"), [3.0, 9.0, 12.0]);
+    assert_eq!(line(&mut show, "remove marks 3 + 9"), [12.0]);
+    assert!(line(&mut show, "set marks none").is_empty());
+    // One of a trigger is none.
+    assert!(done(&mut show, "cue sound remove marks 3").is_err());
 }

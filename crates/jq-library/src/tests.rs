@@ -350,6 +350,45 @@ fn the_input_of_a_live_cue_is_not_the_presets() {
     }
 }
 
+/// What the triggers of a sound cue start is the show's, as an input is: a preset has none of it, and an update keeps it.
+#[test]
+fn a_trigger_of_a_preset_starts_none_of_the_lists_cues() {
+    use jq_show::{CueStart, Mark, Passes, SoundCue};
+    let started = CueStart::Link(jq_show::CueId::new());
+    let mut trigger = Mark::trigger(2.0, Some(started.clone()));
+    trigger.as_trigger_mut().unwrap().passes = Passes::only([2]);
+    let marks = vec![Mark::jump(1.0), trigger];
+    let own = Cue::new(CueKind::Sound(SoundCue { marks: marks.clone(), ..SoundCue::placeholder() }));
+    let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());
+    let draft = PresetDraft {
+        replace: None,
+        category: None,
+        new_category: None,
+        title: Text(BTreeMap::from([("en".into(), "Song".into())])),
+        description: Text::default(),
+        keywords: BTreeMap::new(),
+        params: Vec::new(),
+    };
+    let saved = add_preset_from_cue(&mut lib, &own, &[], draft, "en").unwrap();
+    let preset = lib.preset(&saved.preset).unwrap();
+    assert!(!preset.cue.to_string().contains("link"), "{}", preset.cue);
+    // Nor one written into the library by hand.
+    let mut by_hand = preset.clone();
+    by_hand.cue["marks"] = serde_json::to_value(&marks).unwrap();
+    for preset in [preset, &by_hand] {
+        let made = instantiate(&lib, preset, &params(&[]), "en").unwrap();
+        let found: Vec<_> =
+            made.triggers().map(|(at, own)| (at, own.starts.clone(), own.passes.clone())).collect();
+        assert_eq!(found, [(2.0, None, Passes::only([2]))]);
+        let titles = titles(preset, &params(&[]));
+        let mut cue = Cue { title: made.title.clone(), ..own.clone() };
+        assert_eq!(diff(&cue, &made, &titles), Vec::<String>::new());
+        cue.change_triggers(&mut |trigger| trigger.passes = Passes::Every);
+        assert_eq!(diff(&cue, &made, &titles), ["marks"]);
+        assert_eq!(apply(&cue, &made, None).unwrap().kind, own.kind);
+    }
+}
+
 #[test]
 fn a_preset_brings_the_key_of_its_duck() {
     let duck = json!({ "effect": "duck", "key": { "threshold_db": -25.0 } });

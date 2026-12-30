@@ -314,12 +314,12 @@ fn a_shorter_file_cuts_the_passes() {
 #[test]
 fn the_first_cut_takes_start_to_end() {
     let mut s = SoundCue { start: 10.0, end: Some(30.0), ..SoundCue::new("a.wav") };
-    s.marks = vec![5.0, 10.0, 20.0, 30.0, 40.0];
+    s.marks = Mark::jumps([5.0, 10.0, 20.0, 30.0, 40.0]);
     s.vamps = vec![Vamp { start: 12.0, end: 16.0 }, Vamp { start: 35.0, end: 38.0 }];
     let remap = s.first_cut(FILE);
     assert_eq!(s.parts, [Part::file(10.0, 30.0)]);
     assert_eq!((s.start, s.end), (0.0, None));
-    assert_times(&s.marks, &[0.0, 10.0, 20.0]);
+    assert_times(&s.jump_marks(), &[0.0, 10.0, 20.0]);
     assert_eq!(s.vamps, [Vamp { start: 2.0, end: 6.0 }]);
     assert_eq!((remap.place(15.0), remap.place(5.0)), (Some(5.0), None));
     // Again: nothing.
@@ -335,7 +335,7 @@ fn the_first_cut_takes_start_to_end() {
 #[test]
 fn a_split_changes_nothing_heard() {
     let mut s = SoundCue::new("a.wav");
-    s.marks = vec![3.0, 60.0];
+    s.marks = Mark::jumps([3.0, 60.0]);
     s.vamps = vec![Vamp { start: 2.0, end: 70.0 }];
     let before = (
         heard(&{
@@ -375,7 +375,7 @@ fn a_split_keeps_the_fade_with_the_first_part_and_the_level_with_both() {
 #[test]
 fn a_split_inside_a_repeat_keeps_the_passes_around_it() {
     let mut s = cue(vec![Part::file(10.0, 14.0).times(4).fade(Some(1.0), None)]);
-    s.marks = vec![1.0, 5.0, 9.0, 13.0];
+    s.marks = Mark::jumps([1.0, 5.0, 9.0, 13.0]);
     let before = heard(&s);
     s.split_part_at(9.5, FILE);
     assert_eq!(
@@ -388,7 +388,7 @@ fn a_split_inside_a_repeat_keeps_the_passes_around_it() {
         ]
     );
     assert_eq!(heard(&s), before);
-    assert_times(&s.marks, &[1.0, 5.0, 9.0, 13.0]);
+    assert_times(&s.jump_marks(), &[1.0, 5.0, 9.0, 13.0]);
     // At a join of two passes: the passes separate.
     let mut s = cue(vec![Part::file(10.0, 14.0).times(3)]);
     s.split_part_at(4.0, FILE);
@@ -402,10 +402,10 @@ fn a_split_inside_a_repeat_keeps_the_passes_around_it() {
 #[test]
 fn splits_at_all_marks() {
     let mut s = SoundCue { end: Some(40.0), ..SoundCue::new("a.wav") };
-    s.marks = vec![10.0, 25.0, 50.0];
+    s.marks = Mark::jumps([10.0, 25.0, 50.0]);
     s.split_at_marks(FILE);
     assert_eq!(s.parts, [Part::file(0.0, 10.0), Part::file(10.0, 25.0), Part::file(25.0, 40.0)]);
-    assert_times(&s.marks, &[10.0, 25.0]);
+    assert_times(&s.jump_marks(), &[10.0, 25.0]);
 }
 
 /// Parts of 10 s each: 0–10, 20–30, 40–50.
@@ -416,12 +416,12 @@ fn three() -> SoundCue {
 #[test]
 fn removing_closes_up_and_takes_marks_along() {
     let mut s = three();
-    s.marks = vec![5.0, 12.0, 25.0];
+    s.marks = Mark::jumps([5.0, 12.0, 25.0]);
     s.vamps =
         vec![Vamp { start: 2.0, end: 4.0 }, Vamp { start: 12.0, end: 14.0 }, Vamp { start: 21.0, end: 24.0 }];
     let remap = s.remove_part(1, FILE);
     assert_eq!(s.parts, [Part::file(0.0, 10.0), Part::file(40.0, 50.0)]);
-    assert_times(&s.marks, &[5.0, 15.0]);
+    assert_times(&s.jump_marks(), &[5.0, 15.0]);
     assert_eq!(s.vamps, [Vamp { start: 2.0, end: 4.0 }, Vamp { start: 11.0, end: 14.0 }]);
     assert_eq!((remap.place(15.0), remap.place(25.0)), (None, Some(15.0)));
     assert_eq!(s.remove_part(7, FILE), Remap::identity());
@@ -464,11 +464,11 @@ fn start_and_end_move_with_their_material() {
 fn silence_keeps_the_timing() {
     let mut s = three();
     s.parts[1] = s.parts[1].times(2).fade(Some(0.5), None);
-    s.marks = vec![5.0, 25.0, 35.0];
+    s.marks = Mark::jumps([5.0, 25.0, 35.0]);
     s.vamps = vec![Vamp { start: 20.0, end: 30.0 }];
     s.silence_part(1, FILE);
     assert_eq!(s.parts[1], Part::silence(20.0).fade(Some(0.5), None));
-    assert_times(&s.marks, &[5.0, 35.0]);
+    assert_times(&s.jump_marks(), &[5.0, 35.0]);
     assert!(s.vamps.is_empty(), "its vamp went with its material");
     assert!(close(s.cue_length(FILE), 40.0));
 }
@@ -476,27 +476,27 @@ fn silence_keeps_the_timing() {
 #[test]
 fn moving_a_part_takes_its_marks_and_vamps() {
     let mut s = three();
-    s.marks = vec![5.0, 25.0];
+    s.marks = Mark::jumps([5.0, 25.0]);
     s.vamps = vec![Vamp { start: 20.0, end: 30.0 }];
     let remap = s.move_part(2, 0, FILE);
     assert_eq!(s.parts, [Part::file(40.0, 50.0), Part::file(0.0, 10.0), Part::file(20.0, 30.0)]);
-    assert_times(&s.marks, &[5.0, 15.0]);
+    assert_times(&s.jump_marks(), &[5.0, 15.0]);
     assert_eq!(s.vamps, [Vamp { start: 0.0, end: 10.0 }]);
     assert_eq!((remap.place(25.0), remap.place(5.0)), (Some(5.0), Some(15.0)));
     s.move_part(0, 2, FILE);
     assert_eq!(s.parts, [Part::file(0.0, 10.0), Part::file(20.0, 30.0), Part::file(40.0, 50.0)]);
-    assert_times(&s.marks, &[5.0, 25.0]);
+    assert_times(&s.jump_marks(), &[5.0, 25.0]);
     assert_eq!(s.vamps, [Vamp { start: 20.0, end: 30.0 }]);
 }
 
 #[test]
 fn a_copy_brings_its_marks_but_no_vamp() {
     let mut s = three();
-    s.marks = vec![12.0, 25.0];
+    s.marks = Mark::jumps([12.0, 25.0]);
     s.vamps = vec![Vamp { start: 10.0, end: 20.0 }];
     let remap = s.duplicate_part(1, FILE);
     assert_eq!(s.parts[1], s.parts[2]);
-    assert_times(&s.marks, &[12.0, 22.0, 35.0]);
+    assert_times(&s.jump_marks(), &[12.0, 22.0, 35.0]);
     assert_eq!(s.vamps, [Vamp { start: 10.0, end: 20.0 }]);
     assert_eq!(remap.place(12.0), Some(12.0));
     assert_times(&remap.copies(12.0), &[12.0, 22.0]);
@@ -505,15 +505,15 @@ fn a_copy_brings_its_marks_but_no_vamp() {
 #[test]
 fn more_passes_bring_marks_fewer_take_them() {
     let mut s = three();
-    s.marks = vec![12.0, 25.0];
+    s.marks = Mark::jumps([12.0, 25.0]);
     s.vamps = vec![Vamp { start: 10.0, end: 20.0 }];
     s.set_part_times(1, 3, FILE);
     assert_eq!(s.parts[1], Part::file(20.0, 30.0).times(3));
-    assert_times(&s.marks, &[12.0, 22.0, 32.0, 45.0]);
+    assert_times(&s.jump_marks(), &[12.0, 22.0, 32.0, 45.0]);
     assert_eq!(s.vamps, [Vamp { start: 10.0, end: 20.0 }]);
     s.vamps.push(Vamp { start: 21.0, end: 29.0 });
     s.set_part_times(1, 1, FILE);
-    assert_times(&s.marks, &[12.0, 25.0]);
+    assert_times(&s.jump_marks(), &[12.0, 25.0]);
     assert_eq!(s.vamps, [Vamp { start: 10.0, end: 20.0 }]);
     assert_eq!(s.set_part_times(1, 0, FILE), Remap::identity(), "at least once");
 }
@@ -521,19 +521,19 @@ fn more_passes_bring_marks_fewer_take_them() {
 #[test]
 fn trimming_an_edge_moves_what_follows() {
     let mut s = three();
-    s.marks = vec![11.0, 12.0, 17.0, 19.0, 25.0];
+    s.marks = Mark::jumps([11.0, 12.0, 17.0, 19.0, 25.0]);
     s.trim_part(1, 22.0, 28.0, FILE);
     assert_eq!(s.parts[1], Part::file(22.0, 28.0));
-    assert_times(&s.marks, &[10.0, 15.0, 21.0]);
+    assert_times(&s.jump_marks(), &[10.0, 15.0, 21.0]);
     // Longer again: the marks stay with their material (those cut off are gone).
     s.trim_part(1, 20.0, 30.0, FILE);
-    assert_times(&s.marks, &[12.0, 17.0, 25.0]);
+    assert_times(&s.jump_marks(), &[12.0, 17.0, 25.0]);
     // A silence gets its length.
     let mut s = cue(vec![Part::silence(2.0), Part::file(0.0, 4.0)]);
-    s.marks = vec![3.0];
+    s.marks = Mark::jumps([3.0]);
     s.trim_part(0, 0.0, 3.0, FILE);
     assert_eq!(s.parts[0], Part::silence(3.0));
-    assert_times(&s.marks, &[4.0]);
+    assert_times(&s.jump_marks(), &[4.0]);
     assert_eq!(s.trim_part(0, 3.0, 1.0, FILE), Remap::identity());
 }
 
@@ -555,7 +555,7 @@ fn level_and_fade_are_kept_in_range() {
 #[test]
 fn inserting_a_range_of_the_file() {
     let mut s = three();
-    s.marks = vec![5.0, 15.0];
+    s.marks = Mark::jumps([5.0, 15.0]);
     s.vamps = vec![Vamp { start: 12.0, end: 20.0 }];
     s.insert_part(15.0, 60.0, 62.0, FILE);
     assert_eq!(
@@ -568,7 +568,7 @@ fn inserting_a_range_of_the_file() {
             Part::file(40.0, 50.0),
         ]
     );
-    assert_times(&s.marks, &[5.0, 17.0]);
+    assert_times(&s.jump_marks(), &[5.0, 17.0]);
     assert_eq!(s.vamps, [Vamp { start: 12.0, end: 15.0 }], "cut by the new material, it keeps its start");
     // At a join and at the end.
     s.insert_part(10.0, 0.0, 1.0, FILE);
@@ -588,10 +588,10 @@ fn inserting_a_range_of_the_file() {
 #[test]
 fn a_split_without_parts_counts_from_before_the_first_cut() {
     let mut s = SoundCue { start: 5.0, end: Some(25.0), ..SoundCue::new("a.wav") };
-    s.marks = vec![10.0];
+    s.marks = Mark::jumps([10.0]);
     let remap = s.split_part_at(15.0, FILE);
     assert_eq!(s.parts, [Part::file(5.0, 15.0), Part::file(15.0, 25.0)]);
-    assert_eq!((s.start, s.end, s.marks.clone()), (0.0, None, vec![5.0]));
+    assert_eq!((s.start, s.end, s.jump_marks()), (0.0, None, vec![5.0]));
     assert_eq!(remap.place(15.0), Some(10.0));
     // With parts: in cue time.
     s.split_part_at(2.0, FILE);
@@ -614,12 +614,12 @@ fn remaps_compose() {
 #[test]
 fn set_parts_on_a_cue_without_takes_start_and_end_in() {
     let mut s = SoundCue { start: 10.0, end: Some(30.0), ..SoundCue::new("a.wav") };
-    s.marks = vec![5.0, 12.0, 40.0, 65.0];
+    s.marks = Mark::jumps([5.0, 12.0, 40.0, 65.0]);
     s.vamps = vec![Vamp { start: 13.0, end: 15.0 }, Vamp { start: 80.0, end: 82.0 }];
     let remap =
         s.set_parts(vec![Part::file(10.0, 20.0).times(2), Part::silence(2.0), Part::file(60.0, 70.0)], FILE);
     assert_eq!((s.start, s.end), (0.0, None), "the parts play in full");
-    assert_times(&s.marks, &[2.0, 12.0, 27.0]);
+    assert_times(&s.jump_marks(), &[2.0, 12.0, 27.0]);
     assert_eq!(s.vamps, [Vamp { start: 3.0, end: 5.0 }], "only at its first place");
     assert_eq!(remap.place(12.0), Some(2.0));
     assert_times(&remap.copies(12.0), &[2.0, 12.0]);
@@ -636,7 +636,7 @@ fn set_parts_on_a_cue_without_takes_start_and_end_in() {
 #[test]
 fn set_parts_moves_positions_as_the_editor_does() {
     let mut edited = three();
-    edited.marks = vec![5.0, 25.0];
+    edited.marks = Mark::jumps([5.0, 25.0]);
     edited.vamps = vec![Vamp { start: 20.0, end: 30.0 }];
     (edited.start, edited.end) = (2.0, Some(28.0));
     let mut set = edited.clone();
@@ -645,7 +645,7 @@ fn set_parts_moves_positions_as_the_editor_does() {
     set.set_parts(vec![Part::file(40.0, 50.0), Part::file(0.0, 10.0)], FILE);
     assert_eq!(set, edited);
     assert_eq!((set.start, set.end), (12.0, Some(8.0)));
-    assert_times(&set.marks, &[5.0, 15.0]);
+    assert_times(&set.jump_marks(), &[5.0, 15.0]);
     assert_eq!(set.vamps, [Vamp { start: 0.0, end: 10.0 }]);
     // Material that went: where what is left begins and ends.
     let mut s = three();
@@ -662,14 +662,14 @@ fn set_parts_moves_positions_as_the_editor_does() {
 #[test]
 fn set_parts_takes_marks_to_every_place_of_their_material() {
     let mut s = cue(vec![Part::file(10.0, 20.0), Part::file(40.0, 50.0)]);
-    s.marks = vec![5.0, 15.0];
+    s.marks = Mark::jumps([5.0, 15.0]);
     s.set_parts(vec![Part::file(10.0, 20.0).times(2), Part::file(15.0, 50.0)], FILE);
-    assert_times(&s.marks, &[5.0, 15.0, 20.0, 50.0]);
+    assert_times(&s.jump_marks(), &[5.0, 15.0, 20.0, 50.0]);
     // A repeat played once: its passes' marks all come to the one.
     let mut s = cue(vec![Part::file(10.0, 20.0).times(2)]);
-    s.marks = vec![3.0, 17.0];
+    s.marks = Mark::jumps([3.0, 17.0]);
     let remap = s.set_parts(vec![Part::file(10.0, 20.0)], FILE);
-    assert_times(&s.marks, &[3.0, 7.0]);
+    assert_times(&s.jump_marks(), &[3.0, 7.0]);
     assert_eq!((remap.place(3.0), remap.place(13.0)), (Some(3.0), Some(3.0)));
 }
 
@@ -698,12 +698,12 @@ fn set_parts_puts_a_vamp_where_it_plays_whole() {
 fn set_parts_none_plays_the_file_from_where_the_cue_began() {
     let mut s = cue(vec![Part::file(10.0, 20.0), Part::file(40.0, 50.0)]);
     (s.start, s.end) = (2.0, Some(15.0));
-    s.marks = vec![5.0, 12.0];
+    s.marks = Mark::jumps([5.0, 12.0]);
     s.vamps = vec![Vamp { start: 11.0, end: 13.0 }];
     let remap = s.set_parts(Vec::new(), FILE);
     assert!(s.parts.is_empty());
     assert_eq!((s.start, s.end), (12.0, Some(45.0)));
-    assert_times(&s.marks, &[15.0, 42.0]);
+    assert_times(&s.jump_marks(), &[15.0, 42.0]);
     assert_eq!(s.vamps, [Vamp { start: 41.0, end: 43.0 }]);
     assert_eq!(remap.place(12.0), Some(42.0));
     // One part: the cue plays as before.
@@ -728,23 +728,23 @@ fn what_an_edit_knows_comes_before_the_file() {
     // Two copies of a stretch, a vamp in the first: moving that one takes the vamp along…
     let mut moved = cue(vec![Part::file(20.0, 30.0), Part::file(20.0, 30.0), Part::file(40.0, 50.0)]);
     moved.vamps = vec![Vamp { start: 2.0, end: 4.0 }];
-    moved.marks = vec![5.0];
+    moved.marks = Mark::jumps([5.0]);
     let mut set = moved.clone();
     moved.move_part(0, 1, FILE);
     assert_eq!(moved.vamps, [Vamp { start: 12.0, end: 14.0 }]);
-    assert_times(&moved.marks, &[15.0]);
+    assert_times(&moved.jump_marks(), &[15.0]);
     // …while the same parts set as a list keep it at the first place of its material.
     set.set_parts(moved.parts.clone(), FILE);
     assert_eq!(set.parts, moved.parts);
     assert_eq!(set.vamps, [Vamp { start: 2.0, end: 4.0 }]);
-    assert_times(&set.marks, &[5.0, 15.0]);
+    assert_times(&set.jump_marks(), &[5.0, 15.0]);
 }
 
 #[test]
 fn position_cues_into_a_cue_and_those_that_moved() {
     let mut show = Show::default();
     let mut sound = three();
-    sound.marks = vec![5.0, 25.0];
+    sound.marks = Mark::jumps([5.0, 25.0]);
     let target = Cue::new(CueKind::Sound(sound.clone()));
     let id = target.id;
     let to = |to: PositionTo, targets: Targets| {

@@ -770,9 +770,8 @@ impl Render for Timeline {
         let edges = [(times.start, color::GO), (end, color::STOP_SOFT)]
             .map(|(secs, colour)| line(secs, wave_top, wave_bottom, 2.0, rgb(colour).into()));
         let marks = times
-            .marks
-            .iter()
-            .map(|&mark| line(mark, wave_top, wave_bottom + LANE + 6.0, 1.0, alpha(color::PRIMARY, 0.6)));
+            .jumps()
+            .map(|(_, mark)| line(mark, wave_top, wave_bottom + LANE + 6.0, 1.0, alpha(color::PRIMARY, 0.6)));
         let bottom = wave_bottom + self.lanes_below();
         let cursor = self.cursor.map(|secs| line(secs, ruler_top, bottom, 1.0, rgb(color::FG).into()));
         let playhead = shown.playhead.map(|secs| line(secs, ruler_top, bottom, 2.0, rgb(color::GO).into()));

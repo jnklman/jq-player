@@ -419,7 +419,8 @@ impl WaveformDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Panel> {
-        let mark = *times.marks.get(i)?;
+        let mark = times.marks.get(i)?.at;
+        let number = times.jumps().take_while(|(at, _)| *at < i).count() + 1;
         let duration = self.timeline.read(cx).duration(cx);
         let time = self.seconds(
             "wf-mark",
@@ -446,7 +447,7 @@ impl WaveformDialog {
                 !locked && self.file_secs(cx) > 0.0,
                 |this, cx| {
                     if let Selection::Mark(i) = this.selection(cx)
-                        && let Some(&at) = this.draft.marks.get(i)
+                        && let Some(at) = this.draft.marks.get(i).map(|mark| mark.at)
                     {
                         this.split(at, cx);
                     }
@@ -465,7 +466,7 @@ impl WaveformDialog {
             ),
         ];
         Some(Panel {
-            title: t!("wave.mark", number = i + 1),
+            title: t!("wave.mark", number = number),
             note: String::new(),
             colour: rgb(color::PRIMARY).into(),
             fields: vec![column(t!("wave.time_s"), TIME, time)],

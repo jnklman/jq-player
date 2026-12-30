@@ -362,7 +362,7 @@ fn the_keys_set_times_at_the_cursor(cx: &mut TestAppContext) {
         }
         assert!((times.start - 10.0).abs() < 0.1, "{times:?}");
         assert!(times.end.is_some_and(|end| (end - 20.0).abs() < 0.1), "{times:?}");
-        assert_eq!(times.marks, [times.end.unwrap()]);
+        assert_eq!(times.marks, Mark::jumps([times.end.unwrap()]));
     }
 }
 
@@ -1229,19 +1229,19 @@ fn a_mark_is_moved_split_at_and_removed(cx: &mut TestAppContext) {
     let (window, _rx, _) = dialog(cx, false);
     window
         .update(cx, |dialog, _, cx| {
-            dialog.draft.marks = vec![5.0, 10.0];
+            dialog.draft.marks = Mark::jumps([5.0, 10.0]);
             cx.notify();
         })
         .unwrap();
     select(window, Selection::Mark(0), cx);
     type_in(window, &t!("wave.time_s"), "20", cx);
-    assert_eq!(draft(window, cx).marks, [10.0, 20.0]);
+    assert_eq!(draft(window, cx).marks, Mark::jumps([10.0, 20.0]));
     assert_eq!(selection(window, cx), Selection::Mark(1));
     click(window, "wf-mark-split-button", cx);
     assert_eq!(parts(window, cx), [(0.0, 20.0), (20.0, 40.0)]);
     select(window, Selection::Mark(1), cx);
     press(window, PlayerKey::Remove, cx);
-    assert_eq!(draft(window, cx).marks, [10.0]);
+    assert_eq!(draft(window, cx).marks, Mark::jumps([10.0]));
     assert_eq!(selection(window, cx), Selection::Cursor);
 }
 
@@ -1293,4 +1293,35 @@ fn the_keys_change_nothing_during_a_drag(cx: &mut TestAppContext) {
     assert!(draft(window, cx).end.is_some_and(|end| end < 40.0), "what was dragged is in the draft");
     press(window, PlayerKey::Split, cx);
     assert_eq!(parts(window, cx).len(), 2);
+}
+
+/// The draft keeps the triggers of the cue through all that is done to its marks and parts, and "Done" sends them.
+#[gpui_kit::test]
+fn triggers_stay_in_the_draft(cx: &mut TestAppContext) {
+    let trigger = serde_json::json!({ "at": 5.0, "trigger": {
+        "id": "6c1e5c8e-0000-4000-8000-000000000001",
+        "starts": { "link": "6c1e5c8e-0000-4000-8000-000000000002" },
+        "passes": [2],
+    } });
+    let kind = serde_json::json!({ "type": "sound", "file": "rain.wav", "marks": [2.0, trigger, 8.0] });
+    let (window, rx, _) = dialog_of(cx, false, kind);
+    let trigger: Mark = serde_json::from_value(trigger).unwrap();
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.timeline.update(cx, |timeline, cx| timeline.set_cursor(Some(5.0), cx));
+            dialog.player(PlayerKey::Mark, window, cx);
+        })
+        .unwrap();
+    let marks = |cx: &mut TestAppContext| draft(window, cx).marks;
+    assert_eq!(marks(cx).iter().filter(|mark| mark.at == 5.0).count(), 2, "one at the same time");
+    assert!(marks(cx).contains(&trigger));
+    window.update(cx, |dialog, _, cx| dialog.set_mark(3, 9.0, cx)).unwrap();
+    assert_eq!(marks(cx).iter().filter(|mark| mark.is_jump()).count(), 3);
+    window.update(cx, |dialog, _, cx| dialog.split_at_marks(cx)).unwrap();
+    assert!(marks(cx).contains(&trigger));
+    assert_eq!(parts(window, cx).len(), 4, "at the trigger as well");
+    rx.try_iter().for_each(drop);
+    window.update(cx, |dialog, window, cx| dialog.apply(window, cx)).unwrap();
+    let CueKind::Sound(sent) = &updates(&rx)[0].kind else { panic!("a sound cue") };
+    assert!(sent.marks.contains(&trigger));
 }

@@ -412,18 +412,21 @@ fn mark_row(
     let id = edit.single().map(|cue| cue.id);
     let preview =
         store.read(cx).state.preview.clone().filter(|preview| Some(preview.cue) == id && preview.playing);
+    let marks = sound.jump_marks();
     let next = match preview {
         Some(preview) => Some(round_ms(preview.position)),
-        None => next_mark_at(&sound.marks, sound.start, play_end),
+        None => next_mark_at(&marks, sound.start, play_end),
     };
     let setter = rows.setter.clone();
     let list = mark_list(
         "sound",
-        &sound.marks,
+        &marks,
         next,
         Tip::new(t!("sound_main.next_mark_tip")),
         rows.locked,
-        move |marks, _, cx| setter.set(sound_patch(move |sound| sound.marks = marks.clone()), false, cx),
+        move |marks, _, cx| {
+            setter.set(sound_patch(move |sound| sound.set_jump_marks(marks.iter().copied())), false, cx)
+        },
         window,
         cx,
     );

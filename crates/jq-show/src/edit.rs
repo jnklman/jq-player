@@ -6,7 +6,8 @@ use jq_i18n::t;
 use crate::board::ButtonContent;
 use crate::error::ShowError;
 use crate::model::{
-    Cue, CueId, CueKind, Follow, FollowWhen, GroupCue, GroupMode, LinkId, SecondTrigger, Show, Targets,
+    Cue, CueId, CueKind, CueStart, Follow, FollowWhen, GroupCue, GroupMode, LinkId, SecondTrigger, Show,
+    Targets,
 };
 use crate::number::{new_numbers, number_inside};
 
@@ -165,7 +166,8 @@ impl Editor {
 
     /// Replaces several cues (each wherever it is) as one undo step; changes
     /// nothing unless all of them exist. Each still goes to a bus, and to none
-    /// twice ([`Cue::mend_busses`]), and has effects as they can be ([`Cue::mend_effects`]).
+    /// twice ([`Cue::mend_busses`]), has effects as they can be ([`Cue::mend_effects`]) and
+    /// triggers that can be told apart ([`Cue::mend_marks`]).
     pub fn update_all(&mut self, cues: Vec<Cue>) -> bool {
         if cues.iter().any(|c| self.show.cue(c.id).is_none()) {
             return false;
@@ -176,6 +178,7 @@ impl Editor {
                     cue.link = c.link;
                     cue.mend_busses();
                     cue.mend_effects();
+                    cue.mend_marks();
                     *c = cue;
                 }
             }
@@ -234,7 +237,7 @@ impl Editor {
 
     /// Deletes cues (also inside groups, with what they contain); control
     /// cues and the loop exits cues wait for to follow lose references to them. A
-    /// go-to cue and a button that starts the cue keep their target, which then
+    /// go-to cue, a button and a trigger that start the cue keep their target, which then
     /// counts as missing; the button a deleted cue belongs to goes with it.
     pub fn delete(&mut self, ids: &[CueId]) {
         let mut gone: Vec<CueId> = ids.to_vec();
@@ -397,7 +400,7 @@ impl Editor {
     /// pre-waits stay exact while they don't decrease), its hotkey, MIDI
     /// trigger, passes and second trigger to the first one (main list only). Control cues
     /// aiming at the group (also as the entry before them) aim at its cues, a
-    /// go-to cue at the first. Ids that aren't groups are left alone. Returns
+    /// go-to cue and a trigger at the first. Ids that aren't groups are left alone. Returns
     /// the cues that came out, in list order.
     pub fn ungroup(&mut self, ids: &[CueId]) -> Vec<CueId> {
         let groups: Vec<CueId> = ids
@@ -425,7 +428,8 @@ impl Editor {
     /// release; only "next item" stays with its playlist. Control cues acting on the entry
     /// before them that would now hit another one keep their target by name; a
     /// go-to cue to the first cue goes to the group (one to another of the
-    /// cues loses its target, which must be in the main list). The group gets
+    /// cues loses its target, which must be in the main list), and a trigger
+    /// outside the group that starts the first cue starts the group. The group gets
     /// a number if any of the cues has one, a free one before the first.
     pub fn group(&mut self, ids: &[CueId]) -> Result<CueId, ShowError> {
         if ids.is_empty() {
@@ -491,6 +495,7 @@ impl Editor {
             list.insert(at, group);
             for c in s.roots_mut() {
                 aim_go_to(c, first, id);
+                aim_triggers(c, first, id);
             }
             aim_buttons(s, first, id);
             for (cue, target) in previous {
@@ -534,6 +539,24 @@ fn aim_go_to(cue: &mut Cue, from: Option<CueId>, to: CueId) {
         CueKind::Group(g) => g.cues.iter_mut().for_each(|c| aim_go_to(c, from, to)),
         _ => {}
     }
+}
+
+/// Points the triggers in `cue` (itself or inside) that start `from` at `to`; those of `to` and inside it stay.
+fn aim_triggers(cue: &mut Cue, from: Option<CueId>, to: CueId) {
+    if cue.id == to {
+        return;
+    }
+    if let CueKind::Group(group) = &mut cue.kind {
+        group.cues.iter_mut().for_each(|cue| aim_triggers(cue, from, to));
+        return;
+    }
+    cue.change_triggers(&mut |trigger| {
+        if let Some(CueStart::Link(started)) = &mut trigger.starts
+            && Some(*started) == from
+        {
+            *started = to;
+        }
+    });
 }
 
 /// Points the buttons that start or load cue `from` at `to`.
@@ -639,6 +662,7 @@ fn ungroup(show: &mut Show, id: CueId) -> Vec<CueId> {
     retarget(show.roots_mut(), id, &freed, &previous);
     if let Some(first) = freed.first() {
         aim_buttons(show, Some(id), *first);
+        show.roots_mut().for_each(|cue| aim_triggers(cue, Some(id), *first));
     }
     freed
 }

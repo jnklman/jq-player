@@ -11,7 +11,7 @@ pub mod template;
 
 use std::collections::{BTreeMap, HashSet};
 
-use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets, with_inner};
+use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets, keep_triggers, with_inner};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -397,7 +397,7 @@ fn values(preset: &Preset, params: &BTreeMap<String, ParamValue>, lang: &str) ->
 /// A new cue from `preset` with `params` (missing ones at their defaults),
 /// its title in `lang`. An OSC cue's `device` is still the library's device
 /// template id; the caller maps it to one of the show's devices. A live cue has
-/// no input: which one it plays is the show's.
+/// no input: which one it plays is the show's, as are the cues of the list its triggers start.
 pub fn instantiate(
     lib: &Library,
     preset: &Preset,
@@ -438,6 +438,8 @@ fn make(
     cue.detach_chains();
     cue.mend_effects();
     cue.change_live(&mut |live| live.input.clear());
+    cue.mend_marks();
+    cue.forget_links();
     cue.renew_ids();
     cue.preset =
         Some(PresetRef { library: lib.id, preset: preset.id.clone(), revision: preset.revision, params });
@@ -614,7 +616,8 @@ fn one_curve(fields: &mut Map<String, Value>) {
 }
 
 /// `made` with the ids, numbers and links of `cue` and of the cues in it, the
-/// inputs its live cues play and what [`jq_show::Chain::keep_ids`] keeps of the effects.
+/// inputs its live cues play, what its triggers start ([`keep_triggers`]) and what
+/// [`jq_show::Chain::keep_ids`] keeps of the effects.
 fn in_place_of(made: &Cue, cue: &Cue) -> Cue {
     fn keep_own(made: &mut CueKind, own: &CueKind) {
         if let (Some(made), Some(own)) = (made.effects_mut(), own.effects()) {
@@ -622,6 +625,7 @@ fn in_place_of(made: &Cue, cue: &Cue) -> Cue {
         }
         match (made, own) {
             (CueKind::Effect(made), CueKind::Effect(own)) => made.keep_ids(&own.chain),
+            (CueKind::Sound(made), CueKind::Sound(own)) => keep_triggers(&mut made.marks, &own.marks),
             (CueKind::Live(made), CueKind::Live(own)) => made.input.clone_from(&own.input),
             (CueKind::Group(made), CueKind::Group(own)) => {
                 let cues = made.cues.iter_mut().zip(&own.cues);

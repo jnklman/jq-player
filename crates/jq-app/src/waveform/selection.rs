@@ -80,14 +80,14 @@ impl Selection {
 
 #[cfg(test)]
 mod tests {
-    use jq_show::{Part, SoundCue, Vamp};
+    use jq_show::{Mark, Part, SoundCue, Vamp};
 
     use super::*;
 
     fn times() -> Times {
         let mut times = Times::of(&SoundCue::placeholder());
         times.vamps = vec![Vamp { start: 2.0, end: 4.0 }, Vamp { start: 6.0, end: 8.0 }];
-        times.marks = vec![1.0, 5.0];
+        times.marks = Mark::jumps([1.0, 5.0]);
         times
     }
 

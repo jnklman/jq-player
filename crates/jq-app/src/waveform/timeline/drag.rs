@@ -149,7 +149,7 @@ impl Timeline {
         let at = self.time_at(x, cx);
         times.marks = toggle_mark(&times.marks, at, 8.0 / pps);
         // A new one is selected, one taken away leaves the cursor there.
-        let new = times.marks.iter().position(|&mark| mark == at);
+        let new = times.marks.iter().position(|mark| mark.is_jump() && mark.at == at);
         self.put(&times, cx);
         self.selection = new.map_or(Selection::Cursor, Selection::Mark);
         cx.emit(TimelineEvent::Commit(Box::new(times)));
@@ -515,7 +515,7 @@ impl Timeline {
                     Handle::VampStart(i) | Handle::VampEnd(i) => times.vamps.get(i).copied(),
                     _ => None,
                 };
-                let mark = if let Handle::Mark(i) = handle { times.marks.get(i).copied() } else { None };
+                let mark = if let Handle::Mark(i) = handle { times.marks.get(i).cloned() } else { None };
                 settle_times(&mut times, self.duration(cx), 0.0005);
                 // A click on a handle moves nothing: no commit, no undo step.
                 if self.shown.as_ref().is_some_and(|shown| shown.times != times) {

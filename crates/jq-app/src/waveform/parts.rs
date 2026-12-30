@@ -307,7 +307,7 @@ pub fn section_targets(times: &Times, length: f64, file_secs: f64) -> Vec<f64> {
     let vamps = times.vamps.iter().flat_map(|vamp| [vamp.start, vamp.end]);
     [0.0, length, times.start, times.end.unwrap_or(length)]
         .into_iter()
-        .chain(times.marks.iter().copied())
+        .chain(times.marks.iter().map(|mark| mark.at))
         .chain(joins)
         .chain(vamps)
         .collect()
@@ -325,7 +325,7 @@ pub fn snap_targets(times: &Times, part: usize, file_secs: f64) -> Vec<f64> {
         .filter(|(i, _)| *i != part)
         .filter_map(|(_, part)| part.range(file_secs))
         .flat_map(|(from, to)| [from, to]);
-    let marks = times.marks.iter().filter_map(|&mark| sound.file_time(mark, file_secs));
+    let marks = times.marks.iter().filter_map(|mark| sound.file_time(mark.at, file_secs));
     edges.chain(marks).collect()
 }
 
@@ -437,7 +437,7 @@ impl Times {
 
 #[cfg(test)]
 mod tests {
-    use jq_show::Vamp;
+    use jq_show::{Mark, Vamp};
 
     use super::*;
 
@@ -475,7 +475,7 @@ mod tests {
     #[test]
     fn an_edge_snaps_and_stays_in_the_file() {
         let mut t = times(vec![Part::file(0.0, 8.0), Part::file(24.0, 32.0)]);
-        t.marks = vec![4.0];
+        t.marks = Mark::jumps([4.0]);
         let targets = snap_targets(&t, 1, FILE);
         assert_eq!(targets, [0.0, 8.0, 4.0]);
         let part = t.parts[1];
@@ -497,11 +497,11 @@ mod tests {
     #[test]
     fn edits_carry_the_positions_along() {
         let mut t = times(vec![Part::file(0.0, 8.0), Part::file(24.0, 32.0)]);
-        t.marks = vec![10.0];
+        t.marks = Mark::jumps([10.0]);
         t.vamps = vec![Vamp { start: 9.0, end: 10.0 }];
         let (moved, _) = edit(&t, |sound| sound.move_part(1, 0, FILE));
         assert_eq!(moved.parts, [Part::file(24.0, 32.0), Part::file(0.0, 8.0)]);
-        assert_eq!(moved.marks, [2.0]);
+        assert_eq!(moved.marks, Mark::jumps([2.0]));
         assert_eq!(moved.vamps, [Vamp { start: 1.0, end: 2.0 }]);
     }
 
@@ -528,11 +528,11 @@ mod tests {
     fn a_section_becomes_a_part_of_its_own() {
         let mut t = times(Vec::new());
         (t.start, t.end) = (5.0, Some(35.0));
-        t.marks = vec![12.0];
+        t.marks = Mark::jumps([12.0]);
         let (next, remap, parts) = own_part(&t, 10.0, 20.0, FILE);
         assert_eq!(next.parts, [Part::file(5.0, 10.0), Part::file(10.0, 20.0), Part::file(20.0, 35.0)]);
         assert_eq!(parts, 1..2);
-        assert_eq!((next.marks[0], remap.place(12.0)), (7.0, Some(7.0)));
+        assert_eq!((next.marks[0].at, remap.place(12.0)), (7.0, Some(7.0)));
         // Reaching past start and end: to there.
         let (next, _, parts) = own_part(&t, 0.0, 20.0, FILE);
         assert_eq!((next.parts.len(), parts), (2, 0..1));
@@ -550,16 +550,16 @@ mod tests {
     #[test]
     fn a_section_is_removed_or_silenced() {
         let mut t = times(vec![Part::file(0.0, 10.0), Part::file(20.0, 30.0)]);
-        t.marks = vec![2.0, 9.0, 18.0];
+        t.marks = Mark::jumps([2.0, 9.0, 18.0]);
         let (next, remap) = without(&t, 5.0, 15.0, FILE);
         assert_eq!(next.parts, [Part::file(0.0, 5.0), Part::file(25.0, 30.0)]);
-        assert_eq!(next.marks, [2.0, 8.0]);
+        assert_eq!(next.marks, Mark::jumps([2.0, 8.0]));
         assert_eq!(remap.place(18.0), Some(8.0));
         let (all, _) = without(&t, 0.0, 20.0, FILE);
         assert_eq!(all, t, "something has to be left");
         let (next, _, at) = silenced(&t, 5.0, 15.0, FILE);
         assert_eq!(next.parts, [Part::file(0.0, 5.0), Part::silence(10.0), Part::file(25.0, 30.0)]);
-        assert_eq!((at, next.marks), (1, vec![2.0, 18.0]), "the timing stays");
+        assert_eq!((at, next.marks), (1, Mark::jumps([2.0, 18.0])), "the timing stays");
         let whole = times(Vec::new());
         assert_eq!(without(&whole, 0.0, 10.0, FILE).0.parts, [Part::file(10.0, 40.0)]);
     }
@@ -568,7 +568,7 @@ mod tests {
     fn a_section_snaps_to_what_is_on_the_time_line() {
         let mut t = times(vec![Part::file(0.0, 10.0), Part::file(20.0, 30.0)]);
         t.start = 1.0;
-        t.marks = vec![4.0];
+        t.marks = Mark::jumps([4.0]);
         t.vamps = vec![Vamp { start: 12.0, end: 14.0 }];
         let targets = section_targets(&t, 20.0, FILE);
         for (near, at) in [(0.9, 1.0), (4.1, 4.0), (9.95, 10.0), (12.1, 12.0), (13.9, 14.0), (19.9, 20.0)] {

@@ -310,8 +310,11 @@ fn a_live_cue_tells_its_length_and_what_is_wrong_with_its_input() {
 
 #[test]
 fn position_jumps_that_cannot_be_made_are_problems() {
-    let mut sound =
-        Cue::new(CueKind::Sound(SoundCue { marks: vec![4.0, 8.0], start: 1.0, ..SoundCue::new("a.wav") }));
+    let mut sound = Cue::new(CueKind::Sound(SoundCue {
+        marks: Mark::jumps([4.0, 8.0]),
+        start: 1.0,
+        ..SoundCue::new("a.wav")
+    }));
     sound.number = "1".into();
     let mut bare = Cue::new(CueKind::Sound(SoundCue::new("b.wav")));
     bare.number = "2".into();
@@ -377,4 +380,23 @@ fn previous_targets_are_found_as_playback_finds_them() {
     let wait = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
     let show = Show { cues: vec![wait, fade.clone()], ..Show::default() };
     assert_eq!(target_problems(&show, &fade), [CueProblem::NoPrevious]);
+}
+
+#[test]
+fn triggers_that_start_nothing_or_lead_back_are_reported() {
+    use jq_show::CueStart;
+    let link = |at, cue| Mark::trigger(at, Some(CueStart::Link(cue)));
+    let sound = |marks| Cue::new(CueKind::Sound(SoundCue { marks, ..SoundCue::new("a.wav") }));
+    let started = sound(Vec::new());
+    let mut music = sound(vec![Mark::jump(0.5), Mark::trigger(1.0, None), link(2.0, started.id)]);
+    let mut show = Show { cues: vec![started.clone()], ..Show::default() };
+    assert_eq!(mark_problems(&show, &music), [CueProblem::TriggerEmpty { time: 1.0 }]);
+    music = Cue { kind: sound(vec![link(2.0, started.id), link(3.0, CueId::new())]).kind, ..music };
+    assert_eq!(mark_problems(&show, &music), [CueProblem::TriggerDeleted { time: 3.0 }]);
+    // The one started starts it in turn.
+    show.cues[0].kind = sound(vec![link(1.0, music.id)]).kind;
+    show.cues.push(music.clone());
+    let both = [CueProblem::TriggerDeleted { time: 3.0 }, CueProblem::TriggerCircle];
+    assert_eq!(mark_problems(&show, &music), both);
+    assert_eq!(mark_problems(&show, &show.cues[0]), [CueProblem::TriggerCircle]);
 }

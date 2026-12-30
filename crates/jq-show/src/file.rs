@@ -475,6 +475,7 @@ fn parse_show(path: &Path, text: &str) -> Result<(Show, Option<u32>), ShowFileEr
     show.mend_board();
     show.mend_busses();
     show.mend_effects();
+    show.roots_mut().for_each(crate::Cue::mend_marks);
     show.settle_targets();
     Ok((show, converted))
 }
@@ -745,12 +746,14 @@ mod tests {
         })));
         show.busses[0].level_db = -3.0;
         show.busses.push(Bus::new("foyer", "Foyer"));
+        let mut trigger = Mark::trigger(14.0, Some(CueStart::Link(show.cues[0].id)));
+        trigger.as_trigger_mut().unwrap().passes = Passes::only([2, 5]);
         show.cues.push(Cue::new(CueKind::Sound(SoundCue {
             busses: vec![BusSend::new("foyer"), BusSend { bus: "main".into(), level_db: -6.0 }],
             loop_mode: Repeat::Times(3),
             loop_gap: -0.75,
             vamps: vec![Vamp { start: 12.0, end: 24.5 }],
-            marks: vec![12.0, 18.25],
+            marks: vec![Mark::jump(12.0), trigger, Mark::jump(18.25)],
             normalize_db: Some(-4.5),
             parts: vec![
                 Part::file(0.0, 16.0),
@@ -1078,7 +1081,8 @@ mod tests {
     fn numbers_come_back_as_they_were_written() {
         // Steps on the selected cues and dragged marks are not rounded.
         for number in [0.9855635238598527, 3.6361274984012364, -11.999668728239387, 1219.5269682021199] {
-            let sound = SoundCue { marks: vec![number], volume_db: number, ..SoundCue::new("a.wav") };
+            let sound =
+                SoundCue { marks: vec![Mark::jump(number)], volume_db: number, ..SoundCue::new("a.wav") };
             let show = Show { cues: vec![Cue::new(CueKind::Sound(sound))], ..Show::default() };
             assert_eq!(serde_json::from_slice::<Show>(&show_file_json(&show)).unwrap(), show);
         }
@@ -1460,6 +1464,7 @@ level_limits: max_db min_db
 link: color cue hotkey label midi_trigger
 live: busses duration effect_presets effects end_fade fade_in fade_in_curve fade_out fade_out_curve input pan volume_db
 load_at: cue secs start
+marks: at trigger
 messages: address args channel command cue device kind list program
 midi: messages
 midi_trigger: channel kind program
@@ -1481,10 +1486,12 @@ show: busses cues devices exclusive format id inputs level_limits loudness_targe
 sound: busses effect_presets effects end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
+starts: link
 stopwatch: action stopwatch
 stopwatches: countdown id name
 targets: bus bus_effects bus_fader
 to: index kind secs
+trigger: id passes starts
 vamps: end start
 volume: action curve duration keep_level sends targets volume_db
 wait: duration

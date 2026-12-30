@@ -11,6 +11,7 @@ use super::control::{
     VolumeAction, VolumeCue, default_crossfade_ms,
 };
 use super::follow::{Follow, FollowKind, FollowWhen, Repeat};
+use super::mark::{CueStart, Mark};
 use super::message::{MidiCue, OscCue};
 use super::others::OthersEffect;
 use super::sound::{PlaylistCue, SoundCue, default_rate};
@@ -228,11 +229,12 @@ impl Cue {
     }
 
     /// [`Cue::copy`] of several cues at once: what one of them refers to among the others is, in its copy, their copy;
-    /// other references stay. `listed`: the copies go into the main list. Only its cues can be gone to, so elsewhere a
-    /// go-to cue keeps leading to the original.
+    /// other references stay. `listed`: the copies go into the main list. Only its cues can be gone to and started by
+    /// triggers, so elsewhere a go-to cue and a trigger keep leading to the original.
     pub fn copies<'a>(cues: impl IntoIterator<Item = &'a Cue>, listed: bool) -> Vec<Self> {
         let mut all = HashMap::new();
         let mut go_to = HashMap::new();
+        let none = HashMap::new();
         let copies: Vec<(Self, HashMap<CueId, CueId>)> = cues
             .into_iter()
             .map(|cue| {
@@ -253,7 +255,7 @@ impl Cue {
                 // Of a cue that was copied both with its group and by itself: the one in the same group.
                 let mut map = all.clone();
                 map.extend(own);
-                copy.remap_references(&map, &go_to);
+                copy.remap_references(&map, &go_to, if listed { &map } else { &none });
                 copy
             })
             .collect()
@@ -270,7 +272,7 @@ impl Cue {
     pub fn renew_ids(&mut self) {
         let mut map = HashMap::new();
         self.assign_new_ids(&mut map);
-        self.remap_references(&map, &map);
+        self.remap_references(&map, &map, &map);
     }
 
     /// [`Cue::renew_ids`] but for the references, which are to be changed by `map` (old to new) once all are known.
@@ -299,12 +301,17 @@ impl Cue {
         }
         let mut map = HashMap::new();
         take(self, old, &mut map);
-        self.remap_references(&map, &map);
+        self.remap_references(&map, &map, &map);
     }
 
     /// References of this cue and everything inside it to the ids in `map`
-    /// point at the ids they map to; go-to cues at those in `go_to`.
-    pub(crate) fn remap_references(&mut self, map: &HashMap<CueId, CueId>, go_to: &HashMap<CueId, CueId>) {
+    /// point at the ids they map to; go-to cues at those in `go_to`, triggers at those in `started`.
+    pub(crate) fn remap_references(
+        &mut self,
+        map: &HashMap<CueId, CueId>,
+        go_to: &HashMap<CueId, CueId>,
+        started: &HashMap<CueId, CueId>,
+    ) {
         if let FollowWhen::LoopExit { of: Some(of) } = &mut self.follow.when {
             *of = *map.get(of).unwrap_or(of);
         }
@@ -313,7 +320,14 @@ impl Cue {
         }
         match &mut self.kind {
             CueKind::GoTo(g) => g.target = g.target.map(|t| *go_to.get(&t).unwrap_or(&t)),
-            CueKind::Group(g) => g.cues.iter_mut().for_each(|c| c.remap_references(map, go_to)),
+            CueKind::Sound(sound) => {
+                for trigger in sound.marks.iter_mut().filter_map(Mark::as_trigger_mut) {
+                    if let Some(CueStart::Link(id)) = &mut trigger.starts {
+                        *id = *started.get(id).unwrap_or(id);
+                    }
+                }
+            }
+            CueKind::Group(g) => g.cues.iter_mut().for_each(|c| c.remap_references(map, go_to, started)),
             _ => {}
         }
     }

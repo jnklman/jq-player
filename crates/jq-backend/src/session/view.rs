@@ -276,6 +276,7 @@ impl Session {
         let duration = |file: &String| self.media.get(file).and_then(|m| m.duration);
         more.extend(start_from_problems(show, cue, duration));
         more.extend(position_problems(show, cue, duration));
+        more.extend(mark_problems(show, cue));
         if let CueKind::Live(live) = &cue.kind
             && let Some(why) = self.runner.input_problem(&live.input)
             // (Those are among the values.)

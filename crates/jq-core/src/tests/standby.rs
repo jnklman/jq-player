@@ -264,7 +264,7 @@ fn streamed_cue_waits_for_its_start_instead_of_playing_silence() {
 fn position_cues_to_come_keep_their_fixed_targets_loaded() {
     let mut cue = sound("1", "stream.wav");
     if let CueKind::Sound(s) = &mut cue.kind {
-        s.marks = vec![70.0, 120.0];
+        s.marks = Mark::jumps([70.0, 120.0]);
     }
     let id = cue.id;
     let mut rig = Rig::new(vec![

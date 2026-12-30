@@ -16,7 +16,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{CueId, CueKind, PositionTo, Show, SoundCue, Targets, Vamp, omit_in_file, omit_one};
+use crate::model::{
+    CueId, CueKind, Mark, PositionTo, Show, SoundCue, Targets, Vamp, omit_in_file, omit_one, sort_marks,
+};
 
 /// The shortest fade at a join (the loop crossfade's length): a fade of 0
 /// still takes this long, so a join never clicks.
@@ -744,14 +746,26 @@ impl Remap {
 
 impl SoundCue {
     /// Moves marks, vamps, start and end with their material: marks are
-    /// copied with it, vamps not; a vamp goes where all its material plays
+    /// copied with it (a trigger's copy with an id of its own; those that do
+    /// the same at the same place become one), vamps not; a vamp goes where all its material plays
     /// together (the original, else the first copy), or else keeps what
     /// stays together of its material from its start.
     fn carry(&mut self, remap: &Remap) {
-        let mut marks: Vec<f64> = self.marks.iter().flat_map(|&mark| remap.copies(mark)).collect();
-        marks.sort_by(f64::total_cmp);
-        marks.dedup_by(|a, b| (*a - *b).abs() < EPS);
-        self.marks = marks;
+        let mut moved: Vec<Mark> = Vec::new();
+        for mark in &self.marks {
+            let places = remap.copies(mark.at).into_iter().enumerate();
+            moved.extend(
+                places.map(|(i, at)| if i == 0 { Mark { at, ..mark.clone() } } else { mark.copy_to(at) }),
+            );
+        }
+        sort_marks(&mut moved);
+        self.marks.clear();
+        for mark in moved {
+            let beside = self.marks.iter().rev().take_while(|other| (mark.at - other.at).abs() < EPS);
+            if !beside.into_iter().any(|other| other.does_same(&mark)) {
+                self.marks.push(mark);
+            }
+        }
         self.vamps = self.vamps.iter().filter_map(|&v| remap.vamp(v)).collect();
         if self.start != 0.0 {
             self.start = remap.start(self.start).unwrap_or(0.0);
@@ -893,11 +907,11 @@ impl SoundCue {
         first.then(self.rebuild(file_secs, old, new))
     }
 
-    /// Splits the parts at every mark (see [`SoundCue::split_part_at`]).
+    /// Splits the parts at every mark, triggers too (see [`SoundCue::split_part_at`]).
     pub fn split_at_marks(&mut self, file_secs: f64) -> Remap {
         let mut remap = self.first_cut(file_secs);
-        for mark in self.marks.clone() {
-            remap = remap.then(self.split_part_at(mark, file_secs));
+        for at in self.marks.iter().map(|mark| mark.at).collect::<Vec<f64>>() {
+            remap = remap.then(self.split_part_at(at, file_secs));
         }
         remap
     }
@@ -1124,7 +1138,8 @@ pub fn moved_position_cues(
             match position.to {
                 PositionTo::Absolute { secs } => !same(remap.place(secs), Some(secs)),
                 PositionTo::Mark { index } => {
-                    let mark = |s: &SoundCue| index.checked_sub(1).and_then(|i| s.marks.get(i).copied());
+                    let mark =
+                        |s: &SoundCue| index.checked_sub(1).and_then(|i| s.jump_marks().get(i).copied());
                     !same(mark(before).and_then(|m| remap.place(m)), mark(after))
                 }
                 _ => false,

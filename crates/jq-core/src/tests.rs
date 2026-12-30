@@ -236,7 +236,7 @@ fn vamped(number: &str, file: &str, vamps: &[(f64, f64)], marks: &[f64]) -> Cue 
     let mut c = sound(number, file);
     if let CueKind::Sound(s) = &mut c.kind {
         s.vamps = vamps.iter().map(|&(start, end)| Vamp { start, end }).collect();
-        s.marks = marks.to_vec();
+        s.marks = Mark::jumps(marks.iter().copied());
     }
     c
 }

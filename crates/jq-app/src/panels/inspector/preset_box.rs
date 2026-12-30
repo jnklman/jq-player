@@ -327,7 +327,7 @@ mod tests {
             CueKind::Sound(SoundCue {
                 end: Some(1.0),
                 normalize_db: Some(1.0),
-                marks: vec![1.0],
+                marks: Mark::jumps([1.0]),
                 vamps: vec![Vamp { start: 1.0, end: 2.0 }],
                 parts: vec![Part::file(0.0, 1.0)],
                 ..SoundCue::new("a.wav")

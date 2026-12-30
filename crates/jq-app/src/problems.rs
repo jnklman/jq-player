@@ -6,7 +6,7 @@ use jq_show::{TimeField, TimingIssue, ValueIssue};
 
 use crate::cue::cue_name;
 use crate::errors::detail_text;
-use crate::format::secs;
+use crate::format::{position, secs};
 use crate::i18n::t;
 use crate::keys::{action_name, key_text};
 
@@ -25,6 +25,10 @@ pub fn timing_text(issue: &TimingIssue) -> String {
         TimingIssue::VampCut { index } => t!("timing.vamp_cut", number = number(index)),
         TimingIssue::MarkOutside { index } => t!("timing.mark_outside", number = number(index)),
         TimingIssue::MarkDuplicate { index } => t!("timing.mark_duplicate", number = number(index)),
+        TimingIssue::TriggerOutside { at } => t!("timing.trigger_outside", time = position(*at)),
+        TimingIssue::TriggerPassNever { at, pass, passes } => {
+            t!("timing.trigger_pass_never", time = position(*at), pass = pass, count = passes)
+        }
         TimingIssue::FadeInTooLong => t!("timing.fade_in_too_long"),
         TimingIssue::EndFadeTooLong => t!("timing.end_fade_too_long"),
         TimingIssue::LoopOverlapCut => t!("timing.loop_overlap_cut"),
@@ -147,6 +151,9 @@ fn cue_problem_text(problem: &CueProblem) -> String {
         P::MidiOutsideMain => t!("problem.midi_outside_main"),
         P::MidiTakenGlobally { action } => t!("problem.midi_taken_globally", action = action_name(*action)),
         P::ReleaseIgnored => t!("problem.release_ignored"),
+        P::TriggerEmpty { time } => t!("problem.trigger_empty", time = position(*time)),
+        P::TriggerDeleted { time } => t!("problem.trigger_deleted", time = position(*time)),
+        P::TriggerCircle => t!("problem.trigger_circle"),
         P::FileUnreadable { item, reason } => match item {
             None => t!("problem.file_unreadable", reason = detail_text(reason)),
             Some(item) => t!("problem.item_unreadable", item = item, reason = detail_text(reason)),
@@ -191,6 +198,10 @@ mod tests {
         assert_eq!([key(""), key("b7")], [t!("value.side_chain_none"), t!("value.side_chain_unknown")]);
         let full = problem_text(&Problem::Value(ValueIssue::NoRoomForEffects { max: 8 }));
         assert!(full.contains('8'), "{full}");
+        let deleted = problem_text(&Problem::Cue(CueProblem::TriggerDeleted { time: 83.4 }));
+        assert!(deleted.contains(&position(83.4)), "{deleted}");
+        let never = timing_text(&TimingIssue::TriggerPassNever { at: 83.4, pass: 5, passes: 4 });
+        assert!(never.contains(&position(83.4)) && never.contains('5') && never.contains('4'), "{never}");
         // Counted from 1 in the text.
         assert!(timing_text(&TimingIssue::VampOverlap { index: 0, other: 1 }).contains('2'));
         assert!(timing_text(&TimingIssue::PartPastFile { index: 2 }).contains('3'));

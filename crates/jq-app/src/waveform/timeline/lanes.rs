@@ -437,7 +437,7 @@ impl Timeline {
     ) -> Vec<gpui_kit::AnyElement> {
         let lane = self.wave_top() + self.wave_height() + LANE;
         let mut list = Vec::new();
-        for (i, &mark) in lanes.times.marks.iter().enumerate() {
+        for (number, (i, mark)) in lanes.times.jumps().enumerate() {
             let id = ElementId::NamedInteger("timeline-mark".into(), i as u64);
             let on = self.selection == Selection::Mark(i);
             let element = div()
@@ -469,7 +469,7 @@ impl Timeline {
                 this.grab(Handle::Mark(i), cx);
                 this.keep_grip(mark, e.position.x, cx);
             };
-            let name = t!("wave.mark", number = i + 1);
+            let name = t!("wave.mark", number = number + 1);
             list.push(
                 self.pressable(element, &id, name, Selection::Mark(i), true, press, window, cx)
                     .with_tip(Tip::new(t!("wave.mark_at", time = fmt_position(mark))))

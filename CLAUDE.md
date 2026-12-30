@@ -439,6 +439,14 @@
   (`jq_engine::Curve`) and the UI are made from. The UI edits every curve with `crates/jq-app/src/curve/` (`curve_button`
   opens the editor); a new fade with a curve uses it. Libraries hold curves beside presets (`Library.curves`).
 
+- **Marks** (`Mark`, `crates/jq-show/src/model/mark.rs`): a list with two functions, places to jump to (a plain number in the
+  file) and triggers, which start a cue of the list (`CueStart`). Whatever means a place to jump to, or a mark's number, asks
+  `SoundCue::jump_marks` and writes `set_jump_marks`, never `marks`; snapping and splitting go by both. A `TriggerId` is
+  unique in its cue only: copies of a cue and linked cues share it, a copy that parts make within the cue gets its own. A link
+  is kept when its cue is deleted (`Show::started_by` is then none); presets of libraries have none (`Cue::forget_links`,
+  `keep_triggers`). In which loop a place lies and how many passes that has is `SoundCue::repeat_at` alone; where it is `Off`,
+  the passes of a trigger do not count.
+
 - **Live cues** (`LiveCue`, `Show::inputs`: `crates/jq-show/src/input.rs`; the engine's part: `crates/jq-engine/src/input.rs`):
   a cue plays an input of the show, whose device or program (`InputSource`) and gain are per computer and show
   (`LocalSettings.input_routing`), never in the show file. It plays as a sound cue without a file (`inputs::as_sound`), so a new

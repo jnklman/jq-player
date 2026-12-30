@@ -8,6 +8,8 @@ use super::drag::Press;
 use super::lanes::Lanes;
 use super::paint::{columns, first_column};
 use super::*;
+use jq_show::Mark;
+
 use crate::waveform::parts::{self as part_edit, passes};
 use crate::waveform::peaks::{Load, Peaks, Tiles};
 use crate::waveform::selection::Selection;
@@ -390,7 +392,7 @@ fn a_drag_across_the_waveform_selects_a_section(cx: &mut gpui_kit::TestAppContex
     cx.update_window(window.into(), |_, window, cx| {
         timeline.update(cx, |timeline, cx| {
             // 4 px a second.
-            timeline.shown.as_mut().unwrap().times.marks = vec![20.0];
+            timeline.shown.as_mut().unwrap().times.marks = Mark::jumps([20.0]);
             press_wave(timeline, 200.0, 1, cx);
             timeline.release(window, cx);
             assert_eq!((timeline.cursor(), timeline.selection()), (Some(50.0), Selection::Cursor));
@@ -441,12 +443,12 @@ fn a_double_click_sets_a_mark_and_selects_it(cx: &mut gpui_kit::TestAppContext) 
     let (window, timeline) = with_parts(cx, &[]);
     cx.update_window(window.into(), |_, _, cx| {
         timeline.update(cx, |timeline, cx| {
-            timeline.shown.as_mut().unwrap().times.marks = vec![80.0];
+            timeline.shown.as_mut().unwrap().times.marks = Mark::jumps([80.0]);
             press_wave(timeline, 200.0, 2, cx);
-            assert_eq!(timeline.shown.as_ref().unwrap().times.marks, [50.0, 80.0]);
+            assert_eq!(timeline.shown.as_ref().unwrap().times.marks, Mark::jumps([50.0, 80.0]));
             assert_eq!(timeline.selection(), Selection::Mark(0));
             press_wave(timeline, 201.0, 2, cx);
-            assert_eq!(timeline.shown.as_ref().unwrap().times.marks, [80.0]);
+            assert_eq!(timeline.shown.as_ref().unwrap().times.marks, Mark::jumps([80.0]));
             assert_eq!(timeline.selection(), Selection::Cursor);
         });
     })
@@ -462,7 +464,7 @@ fn a_dragged_vamp_stays_selected(cx: &mut gpui_kit::TestAppContext) {
             let vamp = |start: f64, end: f64| jq_show::Vamp { start, end };
             let times = &mut timeline.shown.as_mut().unwrap().times;
             times.vamps = vec![vamp(20.0, 30.0), vamp(40.0, 50.0)];
-            times.marks = vec![10.0];
+            times.marks = Mark::jumps([10.0]);
             timeline.grab(Handle::VampStart(1), cx);
             assert_eq!(timeline.selection(), Selection::Vamp(1));
             let e = MouseMoveEvent {

@@ -14,6 +14,7 @@ mod cue;
 mod follow;
 mod levels;
 mod list;
+mod mark;
 mod message;
 mod others;
 mod sound;
@@ -31,13 +32,17 @@ pub use cue::{
 pub use follow::{Follow, FollowKind, FollowWhen, Repeat};
 pub use levels::{LevelChanges, LevelLimits, SILENCE_DB};
 pub use list::{all_armed, scene_start, with_inner};
+pub use mark::{
+    CueStart, Mark, MarkFunction, MarkTrigger, Passes, TriggerId, jump_marks, keep_triggers, sort_marks,
+    tidy_marks, with_jump_marks,
+};
 pub use message::{
     DeviceTemplateRef, MidiCue, MidiMessage, MscCommand, NetDevice, OscArg, OscCue, OscMessage,
 };
 pub use others::{DuckKey, Exclusive, OthersAction, OthersEffect, OthersScope};
 pub use sound::{
     ItemOverrides, PAN_RANGE, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Shuffle,
-    SoundCue, Speed, TRANSPOSE_MAX, Vamp, round_ms, tidy_marks,
+    SoundCue, Speed, TRANSPOSE_MAX, Vamp, round_ms,
 };
 use written::{
     default_busses, default_loudness_target, default_media_root, omit_default_busses,

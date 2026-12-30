@@ -9,7 +9,7 @@ use gpui_kit::{App, AppContext, ElementId, Focusable, TestAppContext, WindowHand
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 use jq_core::error::{AppError, Error};
-use jq_show::{Bus, Cue, CueId, CueKind, GroupCue, Show, WaitCue};
+use jq_show::{Bus, Cue, CueId, CueKind, GroupCue, Mark, Show, WaitCue};
 
 use crate::i18n::t;
 

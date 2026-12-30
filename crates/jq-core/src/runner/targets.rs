@@ -1061,7 +1061,7 @@ pub(super) fn position_target(show: &Show, a: &Active, to: PositionTo, rate: f64
     let frames = |secs: f64| frames_of(secs, rate);
     let marks: Vec<usize> = match show.cue(a.cue).map(|c| &c.kind) {
         Some(CueKind::Sound(s)) if a.item.is_none() => {
-            let mut marks: Vec<usize> = s.marks.iter().map(|&m| frames(m)).collect();
+            let mut marks: Vec<usize> = s.jump_marks().into_iter().map(frames).collect();
             marks.sort_unstable();
             marks
         }

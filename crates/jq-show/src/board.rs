@@ -322,7 +322,7 @@ impl BoardPage {
         page.buttons
             .iter_mut()
             .filter_map(BoardButton::own_cue_mut)
-            .for_each(|cue| cue.remap_references(&map, &map));
+            .for_each(|cue| cue.remap_references(&map, &map, &map));
         page
     }
 }

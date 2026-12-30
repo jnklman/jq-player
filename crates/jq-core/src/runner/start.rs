@@ -991,7 +991,7 @@ impl Runner {
         let loops = loop_regions(s, start, end, frames);
         let open_loops = loops.iter().filter(|l| l.repeats.is_none()).count();
         let kept_loops = loops.clone();
-        let mut marks: Vec<usize> = s.marks.iter().map(|&m| frames(m)).collect();
+        let mut marks: Vec<usize> = s.jump_marks().into_iter().map(frames).collect();
         marks.sort_unstable();
         // Vamps before it count as passed. A start behind the file's end stays
         // there, which the engine refuses.

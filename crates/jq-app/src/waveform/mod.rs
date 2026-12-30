@@ -14,13 +14,16 @@ use gpui_kit::{
     App, CursorStyle, Div, ElementId, Hsla, MouseButton, MouseDownEvent, Role, SharedString, TestSupportExt,
     black, div, rgb,
 };
-use jq_show::{FadeCurve, FadeCurves, Part, PlaylistCue, SoundCue, Vamp, round_ms};
+use jq_show::{
+    FadeCurve, FadeCurves, Mark, Part, PlaylistCue, SoundCue, Vamp, jump_marks, round_ms, sort_marks,
+    with_jump_marks,
+};
 
 use crate::curve::gain_at;
 use crate::errors::detail_text;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{Tip, TipExt};
+use crate::widgets::{Tip, TipExt, with_mark};
 
 /// Over a waveform outside start–end, which is not heard.
 fn outside() -> Hsla {
@@ -61,7 +64,7 @@ pub struct Times {
     pub start: f64,
     pub end: Option<f64>,
     pub vamps: Vec<Vamp>,
-    pub marks: Vec<f64>,
+    pub marks: Vec<Mark>,
     pub fade_in: f64,
     pub fade_out: f64,
     pub end_fade: bool,
@@ -117,6 +120,16 @@ impl Times {
         self.end.unwrap_or(length).min(length)
     }
 
+    /// Adds a mark to jump to at `at`.
+    pub fn add_mark(&mut self, at: f64) {
+        self.marks = with_jump_marks(&self.marks, with_mark(&jump_marks(&self.marks), at));
+    }
+
+    /// The marks to jump to: where each is among all marks, and its time. Their order gives them their numbers.
+    pub fn jumps(&self) -> impl Iterator<Item = (usize, f64)> {
+        self.marks.iter().enumerate().filter(|(_, mark)| mark.is_jump()).map(|(i, mark)| (i, mark.at))
+    }
+
     /// Start, end, vamps and marks are the same.
     pub fn same_positions(&self, other: &Self) -> bool {
         self.start == other.start
@@ -158,7 +171,7 @@ pub fn drag_handle(times: &mut Times, handle: Handle, pos: f64, duration: f64) {
         }
         Handle::Mark(i) => {
             if let Some(mark) = times.marks.get_mut(i) {
-                *mark = pos;
+                mark.at = pos;
             }
         }
     }
@@ -174,7 +187,7 @@ pub fn handle_time(times: &Times, handle: Handle, duration: f64) -> f64 {
         Handle::FadeOut => last - times.fade_out,
         Handle::VampStart(i) => times.vamps.get(i).map_or(0.0, |vamp| vamp.start),
         Handle::VampEnd(i) => times.vamps.get(i).map_or(0.0, |vamp| vamp.end),
-        Handle::Mark(i) => times.marks.get(i).copied().unwrap_or(0.0),
+        Handle::Mark(i) => times.marks.get(i).map_or(0.0, |mark| mark.at),
     }
 }
 
@@ -185,16 +198,17 @@ pub fn settle_times(times: &mut Times, duration: f64, tolerance: f64) {
         times.end = None;
     }
     times.vamps.sort_by(|left, right| left.start.total_cmp(&right.start));
-    times.marks.sort_by(f64::total_cmp);
+    sort_marks(&mut times.marks);
 }
 
-/// Adds a mark at `pos`, or removes the one within `near` seconds of it; sorted.
-pub fn toggle_mark(marks: &[f64], pos: f64, near: f64) -> Vec<f64> {
-    let mut next: Vec<f64> = match marks.iter().position(|mark| (mark - pos).abs() <= near) {
-        Some(hit) => marks.iter().enumerate().filter(|(i, _)| *i != hit).map(|(_, &mark)| mark).collect(),
-        None => marks.iter().copied().chain([pos]).collect(),
-    };
-    next.sort_by(f64::total_cmp);
+/// Adds a mark to jump to at `pos`, or removes the one within `near` seconds of it; sorted. Triggers stay.
+pub fn toggle_mark(marks: &[Mark], pos: f64, near: f64) -> Vec<Mark> {
+    let mut next = marks.to_vec();
+    match marks.iter().position(|mark| mark.is_jump() && (mark.at - pos).abs() <= near) {
+        Some(hit) => _ = next.remove(hit),
+        None => next.push(Mark::jump(pos)),
+    }
+    sort_marks(&mut next);
     next
 }
 
@@ -385,7 +399,7 @@ mod tests {
             start: 1.0,
             end: Some(9.0),
             vamps: vec![Vamp { start: 2.0, end: 3.0 }],
-            marks: vec![4.0, 5.0],
+            marks: Mark::jumps([4.0, 5.0]),
             fade_in: 0.0,
             fade_out: 2.0,
             end_fade: false,
@@ -426,7 +440,7 @@ mod tests {
         drag_handle(&mut t, Handle::VampEnd(0), 0.0, 10.0);
         assert!((t.vamps[0].end - 3.0).abs() < 1e-9);
         drag_handle(&mut t, Handle::Mark(1), 0.5, 10.0);
-        assert_eq!(t.marks, vec![4.0, 0.5]);
+        assert_eq!(t.marks, Mark::jumps([4.0, 0.5]));
         // An index that is gone is left alone.
         drag_handle(&mut t, Handle::Mark(7), 0.5, 10.0);
         // Nor before the file where the other edge is closer to its start than the shortest length.
@@ -456,20 +470,27 @@ mod tests {
     fn settling_sorts_and_reaches_the_end() {
         let mut t = times();
         t.end = Some(9.997);
-        t.marks = vec![5.0, 2.0];
+        t.marks = Mark::jumps([5.0, 2.0]);
         t.vamps = vec![Vamp { start: 6.0, end: 7.0 }, Vamp { start: 2.0, end: 3.0 }];
         settle_times(&mut t, 10.01, 0.005);
         assert_eq!(t.end, Some(9.997));
         settle_times(&mut t, 9.999, 0.005);
         assert_eq!(t.end, None);
-        assert_eq!(t.marks, vec![2.0, 5.0]);
+        assert_eq!(t.marks, Mark::jumps([2.0, 5.0]));
         assert_eq!(t.vamps[0].start, 2.0);
     }
 
     #[test]
     fn a_double_click_adds_or_removes_a_mark() {
-        assert_eq!(toggle_mark(&[1.0, 3.0], 2.0, 0.1), vec![1.0, 2.0, 3.0]);
-        assert_eq!(toggle_mark(&[1.0, 3.0], 3.05, 0.1), vec![1.0]);
+        let mut marks = Mark::jumps([1.0, 3.0]);
+        assert_eq!(toggle_mark(&marks, 2.0, 0.1), Mark::jumps([1.0, 2.0, 3.0]));
+        assert_eq!(toggle_mark(&marks, 3.05, 0.1), Mark::jumps([1.0]));
+        // A trigger there stays, and is no mark to remove.
+        let trigger = Mark::trigger(2.0, None);
+        marks.insert(1, trigger.clone());
+        let both = toggle_mark(&marks, 2.0, 0.1);
+        assert_eq!((both.len(), both.contains(&trigger)), (4, true));
+        assert_eq!(toggle_mark(&both, 2.0, 0.1), marks);
     }
 
     #[test]

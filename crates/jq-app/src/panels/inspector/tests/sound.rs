@@ -46,7 +46,7 @@ fn a_sound_cue_shows_its_file_range_vamps_and_marks(cx: &mut TestAppContext) {
     let sent = updated(&rx);
     let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
     let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
-    assert_eq!(sound.marks, [2.0, 3.0]);
+    assert_eq!(sound.marks, Mark::jumps([2.0, 3.0]));
 }
 
 /// The waveform under the file: its handles once the peaks are read; dragging the end sends one update, a
@@ -104,7 +104,7 @@ fn the_waveform_drags_the_end_and_sets_marks(cx: &mut TestAppContext) {
     let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
     let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
     assert!(sound.end.is_some_and(|end| (end - 10.0).abs() < 0.2), "{:?}", sound.end);
-    assert_eq!(sound.marks, [2.0]);
+    assert_eq!(sound.marks, Mark::jumps([2.0]));
     cx.update_window(window.into(), |_, window, cx| {
         // In the middle: 20 s.
         window.double_click("waveform", cx);
@@ -114,7 +114,7 @@ fn the_waveform_drags_the_end_and_sets_marks(cx: &mut TestAppContext) {
     let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
     let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
     assert_eq!(sound.marks.len(), 2, "{:?}", sound.marks);
-    assert!((sound.marks[1] - 20.0).abs() < 0.2, "{:?}", sound.marks);
+    assert!((sound.marks[1].at - 20.0).abs() < 0.2, "{:?}", sound.marks);
     // Show mode: the waveform shows, without handles or the hint.
     store.update(cx, |store, cx| {
         if let Some(show) = store.show.as_mut() {
@@ -395,5 +395,5 @@ fn a_removed_vamp_or_mark_stays_removed(cx: &mut TestAppContext) {
     blur(window, cx);
     let sent = updated(&rx);
     let CueKind::Sound(sound) = &sent.last().expect("an update").kind else { panic!("a sound cue") };
-    assert_eq!(sound.marks, [3.0, 5.0]);
+    assert_eq!(sound.marks, Mark::jumps([3.0, 5.0]));
 }

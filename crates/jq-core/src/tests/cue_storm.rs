@@ -67,7 +67,7 @@ impl Dice {
                 sound.loop_mode = self.pick(&[Repeat::Times(3), Repeat::Forever]);
             }
             if self.one_in(5) {
-                (sound.vamps, sound.marks) = (vec![Vamp { start: 0.1, end: 0.3 }], vec![0.2, 0.35]);
+                (sound.vamps, sound.marks) = (vec![Vamp { start: 0.1, end: 0.3 }], Mark::jumps([0.2, 0.35]));
             }
             if self.one_in(4) {
                 sound.busses = vec![BusSend { bus: "aux".into(), level_db: 0.0 }];
