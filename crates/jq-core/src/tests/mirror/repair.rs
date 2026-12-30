@@ -922,6 +922,36 @@ fn triggers_go_on_from_where_they_were_told() {
     }
 }
 
+/// The second goes on with the own cues of triggers, whenever it joins, and does by itself what comes after.
+#[test]
+fn own_cues_of_triggers_go_on_whenever_joined() {
+    for joins in (0..=800).step_by(80) {
+        let group = group_of("3", GroupMode::All, vec![sound("4", "len600.wav")]);
+        let mut music = sound("1", "len2000.wav");
+        let out = fade("5", Targets::Cues(vec![music.id]), VolumeAction::FadeOut, Some(0.4));
+        if let CueKind::Sound(s) = &mut music.kind {
+            s.marks = vec![
+                triggers::own::has(0.2, sound("2", "len900.wav")),
+                triggers::own::has(0.5, group),
+                triggers::own::has(0.7, out),
+            ];
+        }
+        let mut pair = Pair::new(vec![sound("0", "len20000.wav"), music]);
+        pair.loads_at_once = true;
+        pair.act(Action::Go);
+        pair.run(200);
+        pair.deaf = true;
+        pair.act(Action::Go);
+        pair.run(joins);
+        pair.join_after(0);
+        for _ in 0..12 {
+            pair.run(50);
+            pair.settle();
+            pair.is_same();
+        }
+    }
+}
+
 /// Brought back to where the first is, a voice does not start again what it had come to already.
 #[test]
 fn a_voice_that_was_ahead_does_no_trigger_again() {

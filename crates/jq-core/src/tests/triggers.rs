@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(super) mod own;
+
 /// The music is heard on the left, what it starts on the right.
 fn left(number: &str, file: &str, marks: Vec<Mark>) -> Cue {
     with_sound(sound(number, file), |s| {
