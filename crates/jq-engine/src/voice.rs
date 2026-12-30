@@ -12,7 +12,7 @@ use crate::fx::{Chain, EffectChange, EffectId, EffectPart, KeyAt, Tap};
 use crate::messages::Event;
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
-use crate::resample::{Band, HALF_MAX, Resampler};
+use crate::resample::{Band, HALF_MAX, Resampler, Spot};
 
 mod head;
 mod params;
@@ -78,11 +78,11 @@ impl Feed {
         }
         for _ in 0..self.resampler.wanted() {
             if self.head.prepare(loops) {
-                let pos = self.head.pos;
+                let spot = self.head.spot();
                 let frame = self.head.read(buffer);
-                self.resampler.push(frame, pos);
+                self.resampler.push(frame, spot);
             } else {
-                self.resampler.push_end(self.head.pos);
+                self.resampler.push_end(self.head.spot());
             }
         }
         (!self.resampler.drained()).then(|| self.resampler.next_in(table, rate, band))
@@ -90,7 +90,25 @@ impl Feed {
 
     /// File position of what this feed delivers next.
     fn position(&self) -> usize {
-        if self.resampled { self.resampler.position(self.head.pos) } else { self.head.pos }
+        self.spot().map_or(self.head.pos, |spot| spot.pos)
+    }
+
+    /// The loop that is in, and the pass through it. (Around a jump back the head is on the next one already.)
+    fn loop_pass(&self, loops: &[LoopRegion]) -> Option<LoopPass> {
+        match self.spot() {
+            Some(spot) => self.head.pass_at(loops, spot),
+            None => self.head.loop_pass(loops),
+        }
+    }
+
+    /// In the silence between two passes: file frames left of it there.
+    fn loop_gap(&self) -> Option<usize> {
+        self.spot().map_or(self.head.gap, |spot| (spot.gap > 0).then_some(spot.gap as usize))
+    }
+
+    /// The place of what the resampler delivers next, which the head has passed; `None` where that is the head's own.
+    fn spot(&self) -> Option<Spot> {
+        self.resampler.spot().filter(|_| self.resampled)
     }
 
     /// File frames this feed still delivers; `None` while a loop that still
@@ -703,12 +721,12 @@ impl Voice {
     /// The loop playback is inside and the pass through it, also on the
     /// last pass (released or out of repeats); `None` between loops.
     pub(crate) fn loop_pass(&self) -> Option<LoopPass> {
-        self.heard_now().map_or_else(|| self.feed.head.loop_pass(&self.loops), |h| h.pass)
+        self.heard_now().map_or_else(|| self.feed.loop_pass(&self.loops), |h| h.pass)
     }
 
     /// In the silence between two passes: file frames until the next starts.
     pub(crate) fn loop_gap(&self) -> Option<usize> {
-        self.heard_now().map_or(self.feed.head.gap, |h| h.gap)
+        self.heard_now().map_or_else(|| self.feed.loop_gap(), |h| h.gap)
     }
 
     /// True while playback is inside a loop that will still jump back.
@@ -1200,8 +1218,8 @@ impl Voice {
         let band = Band::of(base);
         let from = Heard {
             pos: feed.position(),
-            pass: feed.head.loop_pass(&self.loops),
-            gap: feed.head.gap,
+            pass: feed.loop_pass(&self.loops),
+            gap: feed.loop_gap(),
             section: feed.head.section(),
         };
         let (behind, step) = if feed.resampled { (feed.resampler.behind(), base) } else { (0.0, 1.0) };
@@ -1654,9 +1672,9 @@ impl Voice {
     /// The next frame straight from the head, which the resampler gets as well, for a later switch.
     #[inline]
     fn read_direct(&mut self) -> (f32, f32) {
-        let pos = self.feed.head.pos;
+        let spot = self.feed.head.spot();
         let frame = self.feed.head.read(&self.buffer);
-        self.feed.resampler.push(frame, pos);
+        self.feed.resampler.push(frame, spot);
         frame
     }
 

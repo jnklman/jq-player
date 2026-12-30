@@ -9,6 +9,7 @@ use crate::buffer::AudioBuffer;
 use crate::edges::Edges;
 use crate::loops::LoopState;
 use crate::pool::Heard;
+use crate::resample::Spot;
 
 /// The fades at the edges as they count: how far the fade-in is ahead of the file, and the end fade from where to where.
 #[derive(Clone, Copy, Debug)]
@@ -222,6 +223,19 @@ impl Head {
 
     pub(super) fn loop_pass(&self, loops: &[LoopRegion]) -> Option<LoopPass> {
         self.loops.loop_pass(loops, self.pos as f64)
+    }
+
+    /// Where it reads next, for what delivers the frame later than it is read. Call after [`Head::prepare`].
+    #[inline]
+    pub(super) fn spot(&self) -> Spot {
+        let gap = self.gap.map_or(0, |gap| u32::try_from(gap).unwrap_or(u32::MAX));
+        Spot { pos: self.pos, current: self.loops.current as u32, pass: self.loops.pass, gap }
+    }
+
+    /// The loop and pass the head was in at `spot`.
+    pub(super) fn pass_at(&self, loops: &[LoopRegion], spot: Spot) -> Option<LoopPass> {
+        let there = LoopState { current: spot.current as usize, pass: spot.pass, ..self.loops };
+        there.loop_pass(loops, spot.pos as f64)
     }
 
     pub(super) fn is_looping(&self, loops: &[LoopRegion]) -> bool {

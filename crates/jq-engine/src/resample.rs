@@ -92,12 +92,23 @@ impl Band {
     }
 }
 
+/// Where in the file and its loops the head was at a frame it delivered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Spot {
+    pub(crate) pos: usize,
+    /// The loop it was in or came to, and the pass through it.
+    pub(crate) current: u32,
+    pub(crate) pass: u32,
+    /// File frames left of the silence between two passes, from this one on; 0 outside of it.
+    pub(crate) gap: u32,
+}
+
 /// Frames around the read position, the fractional phase between the
-/// frame at `center` and the next, and the file position of each frame.
+/// frame at `center` and the next, and the place of each frame.
 #[derive(Clone, Copy)]
 pub(crate) struct Resampler {
     frames: [(f32, f32); RING],
-    positions: [usize; RING],
+    spots: [Spot; RING],
     /// Frames pushed so far (the next one goes to `pushed % RING`).
     pushed: usize,
     /// Index (in pushed frames) of the frame the output stands at.
@@ -112,7 +123,7 @@ impl Resampler {
     pub(crate) fn new() -> Self {
         Self {
             frames: [(0.0, 0.0); RING],
-            positions: [0; RING],
+            spots: [Spot::default(); RING],
             pushed: 0,
             center: 0,
             phase: 0.0,
@@ -123,19 +134,19 @@ impl Resampler {
     /// Adds the next frame the head delivered (direct playback keeps this
     /// up to date, so a later switch has the frames before the position).
     #[inline]
-    pub(crate) fn push(&mut self, frame: (f32, f32), position: usize) {
+    pub(crate) fn push(&mut self, frame: (f32, f32), spot: Spot) {
         let i = self.pushed % RING;
         self.frames[i] = frame;
-        self.positions[i] = position;
+        self.spots[i] = spot;
         self.pushed += 1;
     }
 
     /// The head has nothing more: what follows is silence.
-    pub(crate) fn push_end(&mut self, position: usize) {
+    pub(crate) fn push_end(&mut self, spot: Spot) {
         if self.ended_at.is_none() {
             self.ended_at = Some(self.pushed);
         }
-        self.push((0.0, 0.0), position);
+        self.push((0.0, 0.0), spot);
     }
 
     /// Starts interpolating at the frame after the last one pushed (where
@@ -191,10 +202,10 @@ impl Resampler {
         self.engage();
     }
 
-    /// File position the output stands at; `next` (the head's position)
-    /// while the frame there is not pushed yet (right after engaging).
-    pub(crate) fn position(&self, next: usize) -> usize {
-        if self.center < self.pushed { self.positions[self.center % RING] } else { next }
+    /// The place the output stands at, which the head has passed already;
+    /// `None` while the frame there is not pushed yet (right after engaging).
+    pub(crate) fn spot(&self) -> Option<Spot> {
+        (self.center < self.pushed).then(|| self.spots[self.center % RING])
     }
 
     /// [`Resampler::wanted`] for [`Resampler::next_in`] alone, which looks ahead no further than `band` needs.

@@ -189,6 +189,44 @@ fn loops_exits_and_the_end_come_at_their_places() {
     }
 }
 
+/// The head is ahead of what is heard where it is read faster or slower. A report is of one place all the same, also around
+/// a loop's jump back and in the silence between its passes.
+#[test]
+fn pass_and_silence_are_told_of_the_frame_that_is_heard() {
+    let (start, length) = (500, 200);
+    for gap in [0, 90] {
+        let round = length + gap;
+        for (rate, share) in [(1.0, 0.0015), (1.0, -0.0015), (1.25, 0.0)] {
+            let config = EngineConfig { report_rate_hz: 4000, ..EngineConfig::new(HZ, 2) };
+            let (mut ctl, mut mix) = engine(config);
+            let mut p = VoiceParams::new(noise(2000));
+            p.loops = [delayed(start, start + length, None, gap as i64)].into();
+            (p.rate, p.pitch) = (rate, rate);
+            let id = ctl.play(p).unwrap();
+            ctl.set_correction(id, share, Duration::ZERO).unwrap();
+            let (mut reports, mut silent) = (0, 0);
+            for _ in 0..4000 {
+                left(&mut mix, 7);
+                for event in ctl.poll_events() {
+                    let Event::Position { at, frame, pass: Some(pass), gap: rest, .. } = event else {
+                        continue;
+                    };
+                    let done =
+                        (pass.pass as usize - 1) * round + frame - start + rest.map_or(0, |rest| gap - rest);
+                    let wanted = at as f64 * f64::from(rate) * (1.0 + f64::from(share)) - start as f64;
+                    assert!(
+                        (done as f64 - wanted).abs() < 3.0,
+                        "{rate} {share}: {done}, not {wanted}: {event:?}"
+                    );
+                    reports += 1;
+                    silent += usize::from(rest.is_some());
+                }
+            }
+            assert!(reports > 1000 && (silent > 100) == (gap > 0), "{reports} {silent}");
+        }
+    }
+}
+
 /// While nothing is heard it holds at once.
 #[test]
 fn a_voice_that_stands_takes_a_correction_at_once() {

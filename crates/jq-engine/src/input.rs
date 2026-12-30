@@ -27,7 +27,7 @@ use crate::bus::{BLOCK_FRAMES, Frame};
 use crate::memory::{queue, room_for};
 use crate::meter::StereoPeak;
 use crate::ramp::{Curve, Ramp};
-use crate::resample::{Band, Resampler};
+use crate::resample::{Band, Resampler, Spot};
 use crate::voice::{sane_gain, sane_sample};
 use crate::{bits, frames_of};
 
@@ -489,7 +489,7 @@ impl Slot {
             for _ in 0..self.resampler.wanted_by(&self.band) {
                 // (There is always one: see `begin`.)
                 let frame = self.source.as_mut().and_then(|s| s.frames.pop().ok()).unwrap_or_default();
-                self.resampler.push((sane_sample(frame[0]), sane_sample(frame[1])), 0);
+                self.resampler.push((sane_sample(frame[0]), sane_sample(frame[1])), Spot::default());
             }
             if self.clock.follow == Follow::Homing && self.resampler.snap(HOMING) {
                 self.clock.settle();
