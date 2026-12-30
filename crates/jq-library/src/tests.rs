@@ -389,6 +389,138 @@ fn a_trigger_of_a_preset_starts_none_of_the_lists_cues() {
     }
 }
 
+/// The own cues of triggers are part of a preset, with what they do to the cue and to each other. Each cue made has them
+/// with ids of its own, which an update keeps.
+#[test]
+fn a_preset_brings_the_own_cues_of_its_triggers() {
+    use jq_show::{CueStart, GroupCue, Mark, SoundCue};
+    let inner = Cue::new(CueKind::Sound(SoundCue {
+        marks: vec![Mark::trigger(1.0, Some(CueStart::Link(CueId::new())))],
+        ..SoundCue::placeholder()
+    }));
+    let inner_id = inner.id;
+    let group = Cue::new(CueKind::Group(GroupCue { cues: vec![inner], ..GroupCue::default() }));
+    let mut own = Cue::new(CueKind::Sound(SoundCue::placeholder()));
+    let fade = json!({ "type": "volume", "targets": [own.id, inner_id], "action": "fade_out" });
+    let fade = Cue::new(serde_json::from_value(fade).unwrap());
+    let CueKind::Sound(sound) = &mut own.kind else { unreachable!() };
+    sound.marks = [(1.0, group), (2.0, fade)]
+        .map(|(at, cue)| Mark::trigger(at, Some(CueStart::Own(Box::new(cue)))))
+        .into();
+    let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());
+    let draft = PresetDraft {
+        replace: None,
+        category: None,
+        new_category: None,
+        title: Text(BTreeMap::from([("en".into(), "Song".into())])),
+        description: Text::default(),
+        keywords: BTreeMap::new(),
+        params: Vec::new(),
+    };
+    let saved = add_preset_from_cue(&mut lib, &own, &[], draft, "en").unwrap();
+    let preset = lib.preset(&saved.preset).unwrap();
+    assert!(!preset.cue.to_string().contains("link"), "{}", preset.cue);
+
+    let ids = |cue: &Cue| -> Vec<CueId> { cue.with_own().into_iter().map(|cue| cue.id).collect() };
+    let targets = |cue: &Cue| match &cue.own_cues()[1].kind {
+        CueKind::Volume(volume) => volume.targets.clone(),
+        other => panic!("{other:?}"),
+    };
+    let made = [(); 2].map(|()| instantiate(&lib, preset, &params(&[]), "en").unwrap());
+    let all: HashSet<CueId> = [&own, &made[0], &made[1]].into_iter().flat_map(ids).collect();
+    assert_eq!(all.len(), 3 * 4, "each has ids of its own");
+    for cue in &made {
+        let own = cue.own_cues();
+        let CueKind::Group(group) = &own[0].kind else { panic!("{own:?}") };
+        let inner = &group.cues[0];
+        assert!(inner.triggers().all(|(_, trigger)| trigger.starts.is_none()));
+        assert_eq!(targets(cue), Targets::Cues(vec![cue.id, inner.id]));
+    }
+
+    let [first, second] = made;
+    let titles = titles(preset, &params(&[]));
+    assert_eq!(diff(&first, &second, &titles), Vec::<String>::new());
+    let mut changed = first.clone();
+    changed.change_triggers(&mut |trigger| {
+        if let Some(own) = trigger.own_cue_mut() {
+            own.title = "Mine".into();
+        }
+    });
+    assert_eq!(diff(&changed, &second, &titles), ["marks"]);
+    let updated = apply(&changed, &second, None).unwrap();
+    assert_eq!(ids(&updated), ids(&first));
+    assert_eq!(targets(&updated), targets(&first));
+    assert_eq!(updated.kind, first.kind);
+}
+
+/// The devices own cues of triggers send to and the inputs they play are seen to as those of any other cue.
+#[test]
+fn own_cues_of_a_preset_reach_the_shows_devices_and_inputs() {
+    let send = json!({ "at": 1.0, "trigger": { "starts": { "cue": { "id": CueId::new(), "type": "osc", "device": "desk", "messages": [] } } } });
+    let mic = json!({ "at": 2.0, "trigger": { "starts": { "cue": { "id": CueId::new(), "type": "live", "input": "mic" } } } });
+    let mut cue: Cue = serde_json::from_value(json!({
+        "id": CueId::new(), "type": "sound", "file": "", "marks": [
+            send, mic,
+        ],
+    }))
+    .unwrap();
+    assert_eq!(device_templates(&cue), ["desk"]);
+    let devices = [jq_show::NetDevice {
+        id: "desk".into(),
+        name: "Lights".into(),
+        host: "10.0.0.2".into(),
+        port: 8000,
+        template: None,
+    }];
+    let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());
+    let draft = PresetDraft {
+        replace: None,
+        category: None,
+        new_category: None,
+        title: Text(BTreeMap::from([("en".into(), "Song".into())])),
+        description: Text::default(),
+        keywords: BTreeMap::new(),
+        params: Vec::new(),
+    };
+    let saved = add_preset_from_cue(&mut lib, &cue, &devices, draft, "en").unwrap();
+    let made = instantiate(&lib, lib.preset(&saved.preset).unwrap(), &params(&[]), "en").unwrap();
+    assert_eq!(device_templates(&made), [lib.devices[0].id.clone()]);
+    let input = |cue: &Cue| match &cue.own_cues()[1].kind {
+        CueKind::Live(live) => live.input.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(input(&made), "", "which one is the show's");
+    cue.title.clone_from(&made.title);
+    assert_eq!(input(&apply(&cue, &made, None).unwrap()), "mic", "an update keeps it");
+    map_devices(&mut cue, &|device| Some(format!("{device}-2")));
+    assert_eq!(device_templates(&cue), ["desk-2"]);
+}
+
+/// What a preset cannot have (media files, keys, cues of the show) it cannot have in an own cue of a trigger either.
+#[test]
+fn own_cues_of_a_preset_are_checked_like_any() {
+    let made = |own: Value| {
+        let marks = json!([{ "at": 1.0, "trigger": { "starts": { "cue": own } } }]);
+        let preset = json!({
+            "id": "p", "revision": 1, "title": { "en": "P" }, "cue": { "type": "sound", "marks": marks },
+        });
+        parse_json(library(json!([preset])))
+    };
+    for good in
+        [json!({ "type": "sound" }), json!({ "type": "volume", "targets": "all", "action": "fade_out" })]
+    {
+        made(good).unwrap();
+    }
+    for bad in [
+        json!({ "type": "sound", "file": "a.wav" }),
+        json!({ "type": "sound", "hotkey": "F5" }),
+        json!({ "type": "volume", "targets": [CueId::new()], "action": "fade_out" }),
+        json!({ "type": "group", "cues": [{ "type": "sound", "file": "a.wav" }] }),
+    ] {
+        assert!(made(bad.clone()).is_err(), "{bad}");
+    }
+}
+
 #[test]
 fn a_preset_brings_the_key_of_its_duck() {
     let duck = json!({ "effect": "duck", "key": { "threshold_db": -25.0 } });

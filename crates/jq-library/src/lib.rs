@@ -9,9 +9,9 @@ mod authoring;
 mod format;
 pub mod template;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use jq_show::{Cue, CueId, CueKind, FollowWhen, ParamValue, PresetRef, Targets, keep_triggers, with_inner};
+use jq_show::{Cue, CueId, CueKind, FollowWhen, Mark, ParamValue, PresetRef, Targets, keep_triggers};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -397,7 +397,7 @@ fn values(preset: &Preset, params: &BTreeMap<String, ParamValue>, lang: &str) ->
 /// A new cue from `preset` with `params` (missing ones at their defaults),
 /// its title in `lang`. An OSC cue's `device` is still the library's device
 /// template id; the caller maps it to one of the show's devices. A live cue has
-/// no input: which one it plays is the show's, as are the cues of the list its triggers start.
+/// no input: which one it plays is the show's, as are the cues of the list its triggers start. Their own cues come along.
 pub fn instantiate(
     lib: &Library,
     preset: &Preset,
@@ -422,8 +422,12 @@ fn make(
     let Value::Object(map) = &mut json else {
         return Err(cue_problem(CueProblem::Invalid { error: "not an object".into() }));
     };
-    for key in ["id", "number", "link", "preset"] {
+    for key in ["number", "link", "preset"] {
         map.remove(key);
+    }
+    // (Only for what refers to the cue: it gets another below.)
+    if map.get("id").is_some_and(|id| serde_json::from_value::<CueId>(id.clone()).is_err()) {
+        map.remove("id");
     }
     if map.get("title").and_then(Value::as_str).is_none_or(str::is_empty) {
         let title = template::fill_title(preset.title.get(lang), &values).map_err(template_error)?;
@@ -432,8 +436,10 @@ fn make(
     add_ids(map);
     let mut cue: Cue = serde_json::from_value(json)
         .map_err(|e| cue_problem(CueProblem::Invalid { error: e.to_string() }))?;
-    let own: HashSet<CueId> = with_inner([&cue]).into_iter().map(|cue| cue.id).collect();
-    check_cue(lib, &cue, &own).map_err(cue_problem)?;
+    let all = cue.with_own();
+    let own: HashSet<CueId> = all.iter().map(|cue| cue.id).collect();
+    all.into_iter().try_for_each(|cue| check_cue(lib, cue, &own)).map_err(cue_problem)?;
+    cue.settle_own_cues();
     cue.mend_busses();
     cue.detach_chains();
     cue.mend_effects();
@@ -446,7 +452,13 @@ fn make(
     Ok(cue)
 }
 
-/// Gives a cue and the cues of a group in it ids where they have none.
+/// The own cues of the triggers of a cue, in its JSON.
+fn own_cues(cue: &mut Map<String, Value>) -> impl Iterator<Item = &mut Map<String, Value>> {
+    let marks = cue.get_mut("marks").and_then(Value::as_array_mut).into_iter().flatten();
+    marks.filter_map(|mark| mark.get_mut("trigger")?.get_mut("starts")?.get_mut("cue")?.as_object_mut())
+}
+
+/// Gives a cue, the cues of a group in it and the own cues of its triggers ids where they have none.
 fn add_ids(map: &mut Map<String, Value>) {
     if !map.contains_key("id") {
         map.insert("id".into(), serde_json::to_value(CueId::new()).expect("id serializes"));
@@ -458,8 +470,10 @@ fn add_ids(map: &mut Map<String, Value>) {
             }
         }
     }
+    own_cues(map).for_each(add_ids);
 }
 
+/// Whether a preset can have `cue`, one of those in it (`own`).
 fn check_cue(lib: &Library, cue: &Cue, own: &HashSet<CueId>) -> Result<(), CueProblem> {
     if cue.hotkey.is_some() || cue.midi_trigger.is_some() {
         return Err(CueProblem::Trigger);
@@ -488,22 +502,14 @@ fn check_cue(lib: &Library, cue: &Cue, own: &HashSet<CueId>) -> Result<(), CuePr
             }
             _ => Ok(()),
         },
-        CueKind::Group(group) => group.cues.iter().try_for_each(|inner| check_cue(lib, inner, own)),
         _ => Ok(()),
     }
 }
 
-/// The library device template ids `cue` (and a group's cues) send to.
+/// The library device template ids `cue` (and a group's cues and own ones) send to.
 pub fn device_templates(cue: &Cue) -> Vec<String> {
-    let mut found = Vec::new();
-    fn walk(cue: &Cue, found: &mut Vec<String>) {
-        match &cue.kind {
-            CueKind::Osc(osc) => found.extend(osc.device.clone()),
-            CueKind::Group(group) => group.cues.iter().for_each(|inner| walk(inner, found)),
-            _ => {}
-        }
-    }
-    walk(cue, &mut found);
+    let device = |cue: &Cue| if let CueKind::Osc(osc) = &cue.kind { osc.device.clone() } else { None };
+    let mut found: Vec<String> = cue.with_own().into_iter().filter_map(device).collect();
     found.sort();
     found.dedup();
     found
@@ -511,15 +517,13 @@ pub fn device_templates(cue: &Cue) -> Vec<String> {
 
 /// Replaces the device of each OSC cue in `cue` by `map(device)`.
 pub fn map_devices(cue: &mut Cue, map: &impl Fn(&str) -> Option<String>) {
-    match &mut cue.kind {
-        CueKind::Osc(osc) => {
-            if let Some(device) = &osc.device {
-                osc.device = map(device);
-            }
+    cue.visit_mut(&mut |cue| {
+        if let CueKind::Osc(osc) = &mut cue.kind
+            && let Some(device) = &osc.device
+        {
+            osc.device = map(device);
         }
-        CueKind::Group(group) => group.cues.iter_mut().for_each(|inner| map_devices(inner, map)),
-        _ => {}
-    }
+    });
 }
 
 /// Fields that belong to a cue's place in the show, not to its preset.
@@ -576,14 +580,16 @@ pub fn titles(preset: &Preset, params: &BTreeMap<String, ParamValue>) -> Vec<Str
 /// The fields of `cue` that differ from `made` (the cue its preset makes
 /// now). The title counts as the preset's in any of its languages.
 pub fn diff(cue: &Cue, made: &Cue, titles: &[String]) -> Vec<String> {
-    // Neither are the place of a group's cues in the show, nor their ids, the
+    // Neither are the place of a group's cues and of own ones in the show, nor their ids, the
     // preset's.
     fn strip_inner(fields: &mut Map<String, Value>) {
-        let Some(Value::Array(cues)) = fields.get_mut("cues") else { return };
-        for inner in cues.iter_mut().filter_map(Value::as_object_mut) {
+        fn strip(inner: &mut Map<String, Value>) {
             INSTANCE_FIELDS.iter().for_each(|key| drop(inner.remove(*key)));
             strip_inner(inner);
         }
+        own_cues(fields).for_each(strip);
+        let Some(Value::Array(cues)) = fields.get_mut("cues") else { return };
+        cues.iter_mut().filter_map(Value::as_object_mut).for_each(strip);
     }
     let (mut own, mut preset) = (fields(cue), fields(&in_place_of(made, cue)));
     strip_inner(&mut own);
@@ -619,24 +625,36 @@ fn one_curve(fields: &mut Map<String, Value>) {
 /// inputs its live cues play, what its triggers start ([`keep_triggers`]) and what
 /// [`jq_show::Chain::keep_ids`] keeps of the effects.
 fn in_place_of(made: &Cue, cue: &Cue) -> Cue {
-    fn keep_own(made: &mut CueKind, own: &CueKind) {
+    fn keep_own(made: &mut CueKind, own: &CueKind, ids: &mut HashMap<CueId, CueId>) {
         if let (Some(made), Some(own)) = (made.effects_mut(), own.effects()) {
             made.keep_ids(own);
         }
         match (made, own) {
             (CueKind::Effect(made), CueKind::Effect(own)) => made.keep_ids(&own.chain),
-            (CueKind::Sound(made), CueKind::Sound(own)) => drop(keep_triggers(&mut made.marks, &own.marks)),
+            (CueKind::Sound(made), CueKind::Sound(own)) => {
+                ids.extend(keep_triggers(&mut made.marks, &own.marks));
+                for trigger in made.marks.iter_mut().filter_map(Mark::as_trigger_mut) {
+                    let before = own.triggers().find(|(_, own)| own.id == trigger.id);
+                    if let Some(own) = before.and_then(|(_, own)| own.own_cue())
+                        && let Some(made) = trigger.own_cue_mut()
+                    {
+                        keep_own(&mut made.kind, &own.kind, ids);
+                    }
+                }
+            }
             (CueKind::Live(made), CueKind::Live(own)) => made.input.clone_from(&own.input),
             (CueKind::Group(made), CueKind::Group(own)) => {
                 let cues = made.cues.iter_mut().zip(&own.cues);
-                cues.for_each(|(made, own)| keep_own(&mut made.kind, &own.kind));
+                cues.for_each(|(made, own)| keep_own(&mut made.kind, &own.kind, ids));
             }
             _ => {}
         }
     }
     let mut made = made.clone();
     made.take_place_of(cue);
-    keep_own(&mut made.kind, &cue.kind);
+    let mut ids = HashMap::new();
+    keep_own(&mut made.kind, &cue.kind, &mut ids);
+    made.follow_ids(&ids);
     made
 }
 

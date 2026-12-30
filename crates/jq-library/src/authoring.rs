@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     Category, ChainPreset, CueProblem, CurvePreset, DeviceTemplate, FORMAT, INSTANCE_FIELDS, Library,
-    LibraryError, Param, Preset, Text, VERSION, format::stored,
+    LibraryError, Param, Preset, Text, VERSION, format::stored, own_cues,
 };
 
 /// What the operator chose when saving a cue as a preset.
@@ -106,7 +106,7 @@ pub fn copy_library(library: &Library, name: Text) -> Library {
 /// a preset has none, nor the input a live cue plays, the bus a side-chain goes by and the cue a trigger starts, which
 /// are the show's,
 /// nor ids of effects, which each cue made from it has of its own, but where an effect cue leaves some alone by them.
-/// A group's cues keep their ids, which references inside
+/// A group's cues and the own cues of triggers keep their ids, which references inside
 /// the preset use.
 fn strip_place(fields: &mut Map<String, Value>) {
     for key in INSTANCE_FIELDS {
@@ -124,6 +124,7 @@ fn strip_place(fields: &mut Map<String, Value>) {
             }
         }
     }
+    own_cues(fields).for_each(strip_place);
     if !fields.contains_key("left_alone")
         && let Some(Value::Array(effects)) = fields.get_mut("effects")
     {
@@ -171,43 +172,50 @@ pub fn add_preset_from_cue(
     }
     if let Value::Object(map) = &mut template {
         strip_place(map);
+        // (An own cue may act on the cue it belongs to.)
+        if cue.own_cues().is_empty() {
+            map.remove("id");
+        }
         // The preset's own title makes the cue's.
-        map.remove("id");
         map.remove("title");
     }
     let mut new_devices = Vec::new();
     let mut mapped = BTreeMap::new();
-    map_devices(&mut template, &mut |device| {
-        let shown = devices.iter().find(|candidate| candidate.id == device)?;
-        if let Some(reference) = &shown.template
-            && reference.library == changed.id
-            && changed.device(&reference.device).is_some()
-        {
-            mapped.insert(device.to_string(), reference.device.clone());
-            return Some(reference.device.clone());
-        }
-        if let Some(added) = new_devices.iter().find(|(from, _): &&(String, DeviceTemplate)| *from == device)
-        {
-            return Some(added.1.id.clone());
-        }
-        // The same name and port as a template the library has: that one.
-        if let Some(same) = changed.devices.iter().find(|template| {
-            template.port == shown.port && template.name.variants().any(|name| name == shown.name)
-        }) {
-            mapped.insert(device.to_string(), same.id.clone());
-            return Some(same.id.clone());
-        }
-        let taken: Vec<&str> = changed
-            .devices
-            .iter()
-            .chain(new_devices.iter().map(|(_, template)| template))
-            .map(|template| template.id.as_str())
-            .collect();
-        let id = unique_id(&slug(&shown.name, "device"), &taken);
-        let name = Text(BTreeMap::from([(lang.to_string(), shown.name.clone())]));
-        new_devices.push((device.to_string(), DeviceTemplate { id: id.clone(), name, port: shown.port }));
-        mapped.insert(device.to_string(), id.clone());
-        Some(id)
+    let fields = template.as_object_mut().into_iter();
+    fields.for_each(|fields| {
+        map_devices(fields, &mut |device| {
+            let shown = devices.iter().find(|candidate| candidate.id == device)?;
+            if let Some(reference) = &shown.template
+                && reference.library == changed.id
+                && changed.device(&reference.device).is_some()
+            {
+                mapped.insert(device.to_string(), reference.device.clone());
+                return Some(reference.device.clone());
+            }
+            if let Some(added) =
+                new_devices.iter().find(|(from, _): &&(String, DeviceTemplate)| *from == device)
+            {
+                return Some(added.1.id.clone());
+            }
+            // The same name and port as a template the library has: that one.
+            if let Some(same) = changed.devices.iter().find(|template| {
+                template.port == shown.port && template.name.variants().any(|name| name == shown.name)
+            }) {
+                mapped.insert(device.to_string(), same.id.clone());
+                return Some(same.id.clone());
+            }
+            let taken: Vec<&str> = changed
+                .devices
+                .iter()
+                .chain(new_devices.iter().map(|(_, template)| template))
+                .map(|template| template.id.as_str())
+                .collect();
+            let id = unique_id(&slug(&shown.name, "device"), &taken);
+            let name = Text(BTreeMap::from([(lang.to_string(), shown.name.clone())]));
+            new_devices.push((device.to_string(), DeviceTemplate { id: id.clone(), name, port: shown.port }));
+            mapped.insert(device.to_string(), id.clone());
+            Some(id)
+        })
     });
     changed.devices.extend(new_devices.into_iter().map(|(_, template)| template));
     let category = match draft.new_category {
@@ -380,17 +388,17 @@ fn put_placeholder(template: &mut Value, id: &str, target: &ParamTarget) -> Resu
 }
 
 /// Replaces the device of each OSC cue in a cue's JSON (a group's cues
-/// too) by `map(device)`; `None` leaves the device unset.
-fn map_devices(cue: &mut Value, map: &mut impl FnMut(&str) -> Option<String>) {
-    let Value::Object(fields) = cue else { return };
+/// and own ones too) by `map(device)`; `None` leaves the device unset.
+fn map_devices(fields: &mut Map<String, Value>, map: &mut dyn FnMut(&str) -> Option<String>) {
     if fields.get("type").and_then(Value::as_str) == Some("osc")
         && let Some(device) = fields.get("device").and_then(Value::as_str).map(str::to_string)
     {
         fields.insert("device".into(), map(&device).map_or(Value::Null, Value::String));
     }
     if let Some(Value::Array(cues)) = fields.get_mut("cues") {
-        cues.iter_mut().for_each(|inner| map_devices(inner, map));
+        cues.iter_mut().filter_map(Value::as_object_mut).for_each(|inner| map_devices(inner, map));
     }
+    own_cues(fields).for_each(|own| map_devices(own, map));
 }
 
 /// Lower-case letters and digits of `text` joined by "-"; `fallback` if
