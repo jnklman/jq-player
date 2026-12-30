@@ -420,6 +420,7 @@ pub(crate) enum ToldKind {
         from: Option<(f64, StartFade, Option<f64>)>,
     },
     Follow,
+    Trigger,
     Item {
         step: usize,
         carry: Box<ToldCarry>,

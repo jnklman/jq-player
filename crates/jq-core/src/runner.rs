@@ -52,6 +52,7 @@ mod state;
 mod stretchers;
 mod taps;
 mod targets;
+mod triggers;
 mod undo;
 mod ways;
 
@@ -77,6 +78,7 @@ pub use state::{
 pub use taps::EffectTap;
 use taps::Taps;
 use targets::JUMP_CROSSFADE;
+use triggers::Begin;
 use undo::{Oops, Undo};
 use ways::{AllWays, Noted};
 
@@ -247,6 +249,10 @@ pub struct Runner {
     roots: Vec<(u64, CueId, bool)>,
     /// Go-to and start cues starting their targets in the current call.
     goto_depth: u32,
+    /// What a trigger is starting in the current call begins then.
+    begin: Option<Begin>,
+    /// Voices to stop at that time, as another one of their cue begins (see [`Runner::stop_for_next`]).
+    late_stops: Vec<(Instant, VoiceId)>,
     /// The GO last broken off as an endless loop, and when: it starts nothing
     /// more by go-to and start cues in that call. Start cues with several
     /// targets would else try every way through the loop.
@@ -351,6 +357,8 @@ impl Runner {
             repeat_done: 0,
             roots: Vec::new(),
             goto_depth: 0,
+            begin: None,
+            late_stops: Vec::new(),
             endless: None,
             firing: 0,
             stopwatches: HashMap::new(),
@@ -1179,7 +1187,7 @@ impl Runner {
         self.active.retain(|a| !ids.contains(&a.cue));
         self.stop_tails(|a| ids.contains(&a.cue));
         for v in voices {
-            self.send(|e| e.stop(v));
+            self.stop_for_next(v);
         }
         self.end_ducks_of(|duck| ids.contains(&duck.by));
     }
@@ -1188,7 +1196,7 @@ impl Runner {
     pub fn tick(&mut self, now: Instant) {
         // Left over if a call panicked halfway (the show thread goes on):
         // nothing would be armed any more.
-        (self.firing, self.goto_depth) = (0, 0);
+        (self.firing, self.goto_depth, self.begin) = (0, 0, None);
         self.maybe_unheard.clear();
         if self.forward.is_none() {
             self.now = now;
@@ -1232,7 +1240,9 @@ impl Runner {
                         // began. Started from a position, the part before it
                         // counts as played, as after a jump (see `seek_voices`),
                         // so the time left and the follows are right.
-                        let at = a.paused_at.unwrap_or(now);
+                        let begun = if a.waits && !a.loading { caught_up_to(a.begins, now) } else { now };
+                        let at = a.paused_at.unwrap_or(begun);
+                        a.waits = false;
                         let played = a.frame.saturating_sub(a.start_frame) as f64
                             / rate
                             / (a.rate_now as f64).max(0.01);
@@ -1240,7 +1250,7 @@ impl Runner {
                     }
                     self.preview_event(&Event::Started(v), now);
                 }
-                Event::Position { id, at, frame, gain, looping, pass, gap, pan, rate, pitch, .. } => {
+                Event::Position { id, at, frame, gain, looping, pass, gap, pan, rate, pitch, triggers } => {
                     let at = match self.forward {
                         Some(_) => now,
                         None => self.clock.told(at, self.engine.config().sample_rate, now),
@@ -1249,6 +1259,7 @@ impl Runner {
                         (a.frame, a.gain, a.looping, a.pass, a.gap, a.pan_now) =
                             (frame, gain, looping, pass, gap, pan);
                         (a.rate_now, a.pitch_now, a.frame_at) = (rate, pitch, Some(at));
+                        a.triggers_told = triggers;
                     }
                     self.preview_event(&event, now);
                 }
@@ -1280,7 +1291,16 @@ impl Runner {
                 Event::InputLive { slot, live } => self.inputs.delivers(InputEngine::Main, slot, live),
                 // (What it gives back is freed here.)
                 Event::InputClosed { slot, .. } => self.inputs.closed(InputEngine::Main, slot),
-                Event::TriggerAhead { .. } => {}
+                Event::TriggerAhead { id, index, pass: _, at: frame, given_out, told } => {
+                    let at = match self.forward {
+                        Some(_) => now,
+                        None => {
+                            let then = self.clock.told(given_out, self.engine.config().sample_rate, now);
+                            self.instant_of(frame, given_out, then)
+                        }
+                    };
+                    self.trigger_ahead(id, index, told, Begin { frame, at }, now);
+                }
                 Event::NoStretcher(v) => {
                     let of = self.active.iter_mut().find(|a| a.voice == v);
                     let of = of.map(|a| {
@@ -1363,6 +1383,7 @@ impl Runner {
             // aside in one.
             self.tend_busses();
             self.tend_inputs();
+            self.send_late_stops(now);
             if self.effects_behind || self.effects_settle() {
                 self.sync_effects();
             }
@@ -1388,6 +1409,7 @@ impl Runner {
                     self.start_chain(at, t.go, |r| r.fire(t.cue, at, t.go, direct, from));
                 }
                 TimerKind::Follow => self.trigger(t.cue, at, false, t.go),
+                TimerKind::Trigger => self.trigger(t.cue, at, true, t.go),
                 TimerKind::Item { step, carry } => {
                     self.next_items_from(t.cue, step, carry, t.go, None, at);
                 }
@@ -1471,7 +1493,7 @@ impl Runner {
     fn is_running(&self, id: CueId) -> bool {
         self.active.iter().any(|a| a.cue == id)
             || self.fading.iter().any(|f| f.cue == id)
-            || self.timers.iter().any(|t| t.cue == id && t.kind != TimerKind::Follow)
+            || self.timers.iter().any(|t| t.cue == id && t.runs())
     }
 
     /// Running itself or (a group) anything inside it, or waiting to follow.
@@ -1484,7 +1506,7 @@ impl Runner {
     fn is_running_inside(&self, id: CueId) -> bool {
         let inside = self.show.cue(id).map(Cue::descendants).unwrap_or_default();
         inside.iter().any(|d| self.is_running(*d) || self.repairs.awaits(*d))
-            || self.timers.iter().any(|t| inside.contains(&t.cue))
+            || self.timers.iter().any(|t| inside.contains(&t.cue) && t.kind != TimerKind::Trigger)
     }
 
     /// Everything of the cue (a group: of its cues) is fading out to a stop
@@ -1510,7 +1532,7 @@ impl Runner {
             // A playlist item fading out for the next one is no end.
             && voices.all(|a| a.stopping && !a.continues)
             && !self.fading.iter().any(|f| ids.contains(&f.cue))
-            && !self.timers.iter().any(|t| ids.contains(&t.cue) && t.kind != TimerKind::Follow)
+            && !self.timers.iter().any(|t| ids.contains(&t.cue) && t.runs())
     }
 
     /// The cue and everything inside it (a group's cues).

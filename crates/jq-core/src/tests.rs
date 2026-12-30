@@ -29,6 +29,7 @@ mod standby;
 mod stopping;
 mod taps;
 mod transport;
+mod triggers;
 
 const RATE: u32 = 1000;
 

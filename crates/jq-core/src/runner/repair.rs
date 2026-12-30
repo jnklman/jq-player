@@ -95,8 +95,16 @@ impl Differs {
     }
 }
 
-/// The cue it starts, whose it is, the step of a playlist (or whether it is a follow), and which of several such.
-pub(super) type TimerName = (CueId, CueId, Result<usize, bool>, usize);
+/// What a timer is there for, if it starts no step of a playlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Due {
+    Fire,
+    Follow,
+    Trigger,
+}
+
+/// The cue it starts, whose it is, the step of a playlist (or what else it is for), and which of several such.
+pub(super) type TimerName = (CueId, CueId, Result<usize, Due>, usize);
 
 /// What a runner keeps for coming to what another one is.
 #[derive(Default)]
@@ -231,8 +239,9 @@ pub(super) fn timer_names(timers: &[ToldTimer]) -> Vec<TimerName> {
     for timer in timers {
         let kind = match timer.kind {
             ToldKind::Item { step, .. } => Ok(step),
-            ToldKind::Follow => Err(true),
-            ToldKind::Fire { .. } => Err(false),
+            ToldKind::Follow => Err(Due::Follow),
+            ToldKind::Trigger => Err(Due::Trigger),
+            ToldKind::Fire { .. } => Err(Due::Fire),
         };
         let same = names.iter().filter(|name| (name.0, name.1, name.2) == (timer.cue, timer.owner, kind));
         let count = same.count();
@@ -1274,6 +1283,7 @@ impl Runner {
         let left = secs(told.left).saturating_sub(if told.paused { Duration::ZERO } else { age });
         let kind = match &told.kind {
             ToldKind::Follow => TimerKind::Follow,
+            ToldKind::Trigger => TimerKind::Trigger,
             ToldKind::Fire { direct, from } => TimerKind::Fire {
                 direct: *direct,
                 from: from.map(|(secs, fade, fade_in)| StartFrom { secs, fade, fade_in }),

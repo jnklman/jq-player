@@ -275,6 +275,12 @@ impl Runner {
             exits,
             cut_short,
             started,
+            begins: _,
+            waits: _,
+            // Only what is started at once by its triggers goes by it.
+            depth: _,
+            triggers: _,
+            triggers_told: _,
             // It counts as not started until then.
             loading: _,
             frame: _,
@@ -424,6 +430,7 @@ impl Runner {
                 from: from.map(|StartFrom { secs, fade, fade_in }| (secs, fade, fade_in)),
             },
             TimerKind::Follow => ToldKind::Follow,
+            TimerKind::Trigger => ToldKind::Trigger,
             TimerKind::Item { step, carry } => {
                 let Carry { level, pan, pan_by, speed, rate_by, kept: Kept { sends, effects } } = carry;
                 ToldKind::Item {

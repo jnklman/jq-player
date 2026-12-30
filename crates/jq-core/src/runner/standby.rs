@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use jq_engine::AudioBuffer;
-use jq_show::{CueId, CueKind, FollowWhen, PositionTo, Show, SoundCue, StartStopAction};
+use jq_show::{Cue, CueId, CueKind, FollowWhen, PositionTo, Show, SoundCue, StartStopAction};
 
 use super::active::{GroupFollow, TimerKind, item_file};
 use super::start::effective_at;
@@ -124,7 +124,9 @@ impl Runner {
         for t in &self.timers {
             match t.kind {
                 TimerKind::Item { step, .. } => wanted.extend(items_from(t.cue, step)),
-                TimerKind::Fire { .. } | TimerKind::Follow => cues.extend(ahead(show, Some(t.cue), false)),
+                TimerKind::Fire { .. } | TimerKind::Follow | TimerKind::Trigger => {
+                    cues.extend(ahead(show, Some(t.cue), false))
+                }
             }
         }
         for a in &self.active {
@@ -135,11 +137,16 @@ impl Runner {
             if let Some(item) = a.item {
                 wanted.extend(items_from(a.cue, item.step + 1));
             }
+            if !a.stopping {
+                cues.extend(triggered(show, a.cue));
+            }
         }
         for &GroupFollow { next, .. } in &self.group_follows {
             cues.extend(ahead(show, Some(next.cue), false));
         }
+        add_triggered(show, &mut cues);
         wanted.extend(self.started_elsewhere(&mut cues));
+        add_triggered(show, &mut cues);
         wanted.extend(self.repairs.awaited().map(|awaited| (awaited.path.clone(), awaited.frame)));
         for (path, cue, index, frame) in self.files_to_resume() {
             let places = self.cue_places(cue, index, &path, frame);
@@ -266,6 +273,7 @@ impl Runner {
                 {
                     started.extend(ahead(show, Some(target), false));
                 }
+                add_triggered(show, &mut started);
                 started
             })
             .filter(|id| seen.insert(*id))
@@ -345,6 +353,23 @@ impl Runner {
 /// A file with the places it is read at, as one entry per place.
 fn each_place(file: Option<(PathBuf, Vec<usize>)>) -> impl Iterator<Item = (PathBuf, usize)> {
     file.into_iter().flat_map(|(path, places)| places.into_iter().map(move |place| (path.clone(), place)))
+}
+
+/// What the triggers of `cue` start, with what comes with that.
+fn triggered(show: &Show, cue: CueId) -> Vec<CueId> {
+    let triggers = show.cue(cue).into_iter().flat_map(Cue::triggers).map(|(_, trigger)| trigger);
+    let starts = triggers.filter_map(|trigger| show.started_by(trigger)).filter(|cue| !cue.disarmed);
+    starts.flat_map(|cue| ahead(show, Some(cue.id), false)).collect()
+}
+
+/// Adds to `cues` what is started by their triggers, and by the triggers of that in turn.
+fn add_triggered(show: &Show, cues: &mut Vec<CueId>) {
+    let mut seen: HashSet<CueId> = cues.iter().copied().collect();
+    let mut looked_at = 0;
+    while let Some(&cue) = cues.get(looked_at) {
+        cues.extend(triggered(show, cue).into_iter().filter(|cue| seen.insert(*cue)));
+        looked_at += 1;
+    }
 }
 
 /// Like [`AudioBuffer::is_ready_at`], but a frame past the end (nothing to

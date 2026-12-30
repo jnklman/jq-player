@@ -3,13 +3,15 @@
 use std::time::{Duration, Instant};
 
 use jq_engine::{
-    AudioBuffer, EffectId, EffectParams, Held, LoopPass, LoopRegion, Sends, VoiceId, db_to_gain,
+    AudioBuffer, EffectId, EffectParams, Held, LoopPass, LoopRegion, Sends, TriggerCursor, VoiceId,
+    db_to_gain,
 };
 use jq_show::{BusSend, CueId, CueKind, Effect, FollowWhen, Repeat, SILENCE_DB, Show, Speed};
 
 use super::playlist::item_offset_pan;
 use super::start::StartFrom;
 use super::state::ItemState;
+use super::triggers::VoiceTrigger;
 use super::{MAX_SECS, secs};
 use crate::busses::LiveSend;
 use crate::ducks::Ducked;
@@ -143,6 +145,14 @@ pub(super) struct Active {
     /// pass it is on, which is now its last.
     pub(super) cut_short: bool,
     pub(super) started: Option<Instant>,
+    /// When it was started, or begins if it `waits` for that (what a trigger starts, see [`super::triggers`]).
+    pub(super) begins: Instant,
+    pub(super) waits: bool,
+    /// See [`super::Runner::goto_depth`]: as it was started.
+    pub(super) depth: u32,
+    /// What it starts on its way, and how far the engine has told of that; `None`: by where it is.
+    pub(super) triggers: Vec<VoiceTrigger>,
+    pub(super) triggers_told: Option<TriggerCursor>,
     /// The file's part at the start is still being read (see
     /// [`jq_engine::VoiceParams::wait_frames`]); cleared once it plays.
     pub(super) loading: bool,
@@ -484,6 +494,9 @@ pub(super) enum TimerKind {
     Fire { direct: bool, from: Option<StartFrom> },
     /// The owner reached its follow point: trigger the cue.
     Follow,
+    /// Playback of the owner comes to a trigger of the cue, of which something runs already (what it starts from the top
+    /// it starts ahead, see [`super::triggers`]).
+    Trigger,
     /// The gap after a playlist item is over: start step `step` (see
     /// [`Item::step`]).
     Item { step: usize, carry: Carry },
@@ -573,6 +586,11 @@ pub(super) struct Timer {
 impl Timer {
     pub(super) fn new(at: Instant, cue: CueId, kind: TimerKind, owner: CueId, go: u64) -> Self {
         Self { at, cue, kind, owner, go, paused: None, depth: 0 }
+    }
+
+    /// Its cue counts as running meanwhile.
+    pub(super) fn runs(&self) -> bool {
+        matches!(self.kind, TimerKind::Fire { .. } | TimerKind::Item { .. })
     }
 
     /// Seconds until it is due.

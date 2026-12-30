@@ -1421,14 +1421,14 @@ impl Voice {
 
     /// Tells the triggers heard soon. Not while it stands, where those of the pause's blend wait for the resume, nor once
     /// it goes to a stop, where they are passed over.
-    pub(crate) fn tell_triggers(&mut self, events: &mut Producer<Event>) {
+    pub(crate) fn tell_triggers(&mut self, given_out: u64, events: &mut Producer<Event>) {
         let waits = self.paused || self.waiting || self.starting();
         let ends = self.stopping || self.stop_after_ramp;
         let Some(track) = &mut self.triggers else { return };
         if ends {
             track.pass_over(self.clock);
         } else if !waits {
-            track.tell(self.id, events);
+            track.tell(self.id, given_out, events);
         }
     }
 

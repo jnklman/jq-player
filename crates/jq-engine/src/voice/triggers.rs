@@ -284,6 +284,7 @@ impl Track {
         if let Some((after, _)) = &mut self.moved {
             *after = keep.min(*after);
         }
+        self.arrive();
     }
 
     /// Forgets what the head, which has read `reads` frames, has not come to.
@@ -331,16 +332,18 @@ impl Track {
         self.due.first().is_some_and(|noted| noted.at < clock)
     }
 
-    /// Tells what is heard soon, as far as `events` has room.
-    pub(super) fn tell(&mut self, id: VoiceId, events: &mut Producer<Event>) {
+    /// Tells what is heard soon, as far as `events` has room; the engine has given out `given_out` frames by now.
+    pub(super) fn tell(&mut self, id: VoiceId, given_out: u64, events: &mut Producer<Event>) {
         let (origin, until) = (self.origin, self.until);
-        self.take(PER_CALLBACK, |noted| {
+        self.take(PER_CALLBACK, |noted, told| {
             let at = origin + noted.at;
             let event = Event::TriggerAhead {
                 id,
                 index: noted.index,
                 pass: noted.pass,
                 at: u64::try_from(at).unwrap_or(0),
+                given_out,
+                told,
             };
             at < until && events.push(event).is_ok()
         });
@@ -348,22 +351,27 @@ impl Track {
 
     /// What is heard before the voice's frame `clock` counts as told.
     pub(super) fn pass_over(&mut self, clock: i64) {
-        self.take(NOTED, |noted| noted.at < clock);
+        self.take(NOTED, |noted, _| noted.at < clock);
     }
 
-    /// Takes away the first of what is noted, at most `most`, as long as `told` says that they are.
-    fn take(&mut self, most: usize, mut told: impl FnMut(&Noted) -> bool) {
+    /// Takes away the first of what is noted, at most `most`, as long as `told` says that they are, given where that
+    /// brings the telling to.
+    fn take(&mut self, most: usize, mut told: impl FnMut(&Noted, TriggerCursor) -> bool) {
         let mut taken = 0;
         while taken < most
             && let Some(noted) = self.due.get(taken)
-            && told(noted)
         {
-            taken += 1;
-            self.told.pass(noted.place, noted.index + 1);
-            if let Some((after, _)) = &mut self.moved {
-                *after = after.saturating_sub(1);
+            let mut cursor = self.told;
+            cursor.pass(noted.place, noted.index + 1);
+            let mut moved = self.moved.map(|(after, to)| (after.saturating_sub(1), to));
+            if let Some((_, to)) = moved.take_if(|(after, _)| *after == 0) {
+                cursor = to;
             }
-            self.arrive();
+            if !told(noted, cursor) {
+                break;
+            }
+            (self.told, self.moved) = (cursor, moved);
+            taken += 1;
         }
         self.due.drain(..taken);
     }

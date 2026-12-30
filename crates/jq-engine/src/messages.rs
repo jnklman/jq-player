@@ -426,6 +426,10 @@ pub enum Event {
         /// at or past it. May have gone by. Within a frame or two through a stretcher, and only if the rate is not changed
         /// meanwhile. [`VoiceParams::begin_at`] takes it.
         at: u64,
+        /// Frames the engine had given out when this was told, as in [`Event::Position`].
+        given_out: u64,
+        /// How far the voice has told its triggers with this one.
+        told: TriggerCursor,
     },
     /// The voice left a loop released by [`crate::Controller::exit_loop`]; `last`:
     /// no other released loop is still ahead.

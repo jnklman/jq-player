@@ -599,6 +599,36 @@ fn another_voice_goes_on_where_one_has_got_to() {
     }
 }
 
+/// What is told says itself how far that is, and when: the same as the next report does.
+#[test]
+fn each_is_told_with_where_the_telling_has_got_to() {
+    let mut p = ramp(900, &[100, 105, 150, 190, 200, 210, 260]);
+    p.loops = [delayed(100, 200, Some(3), -40)].into();
+    let (mut ctl, mut mix) = reporting();
+    let id = ctl.play(p).unwrap();
+    let mut count = 0;
+    for callback in 0..90 {
+        if callback == 40 {
+            ctl.seek(id, 95, 20).unwrap();
+        }
+        left(&mut mix, 10);
+        let mut last = None;
+        for event in ctl.poll_events() {
+            match event {
+                Event::TriggerAhead { given_out, told, .. } => {
+                    last = Some((given_out, Some(told)));
+                    count += 1;
+                }
+                Event::Position { at, triggers, .. } => {
+                    assert!(last.is_none_or(|last| last == (at, triggers)), "{last:?}, not {triggers:?}");
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(count > 15, "{count}");
+}
+
 #[test]
 fn a_nonsense_cursor_does_no_harm() {
     let mut dice = Dice(5);

@@ -22,6 +22,7 @@ use super::active::{
 };
 use super::standby::ready_at;
 use super::state::{cue_busses, gap_busses};
+use super::triggers::{engine_triggers, triggers_of};
 use super::ways::{FadeIn, Ways};
 use super::{ROOTS_KEPT, Runner, curve_from, frames_of, normalize_of, secs};
 use crate::busses::LiveSend;
@@ -421,7 +422,7 @@ impl Runner {
             }
             return self.pass_disarmed(id, now, go);
         }
-        if cue.pre_wait > 0.0 {
+        if cue.pre_wait > 0.0 || self.waits_for_begin(cue) {
             let kind = TimerKind::Fire { direct, from };
             self.add_timer(now, Timer::new(now + secs(cue.pre_wait), id, kind, id, go));
             None
@@ -1002,6 +1003,11 @@ impl Runner {
         p.end = Some(end);
         p.loops = loops.into();
         p.marks = marks.into();
+        let triggers = triggers_of(s, p.buffer.frames() as f64 / rate);
+        p.triggers = engine_triggers(&triggers, rate);
+        let begin = self.begin.filter(|_| paused.is_none());
+        p.begin_at = begin.map(|begin| begin.frame);
+        let begins = begin.map_or(self.clock(), |begin| begin.at);
         let normalize_db = normalize_of(s);
         let base_db = self.level_db(s.volume_db, normalize_db);
         p.gain = db_to_gain(volume.map_or(base_db, |v| self.level_db(v, normalize_db)) as f32);
@@ -1063,8 +1069,15 @@ impl Runner {
                 virtual_engine.play(p, path)
             }
             None => {
-                let mut ways =
-                    Ways::new(VoiceId(0), p.gain, p.pan, (p.rate, p.pitch), sends, p.paused, self.now);
+                let mut ways = Ways::new(
+                    VoiceId(0),
+                    p.gain,
+                    p.pan,
+                    (p.rate, p.pitch),
+                    sends,
+                    p.paused,
+                    begins.max(self.now),
+                );
                 ways.fade_in = FadeIn { frames: p.fade_in_frames, at: p.fade_in_at };
                 let voice = self.engine.play(p).map_err(|e| e.detail())?;
                 self.ways.begin(ways.of_voice(voice));
@@ -1088,6 +1101,11 @@ impl Runner {
             exits: passed,
             cut_short: false,
             started,
+            begins,
+            waits: begin.is_some(),
+            depth: self.goto_depth,
+            triggers,
+            triggers_told: None,
             loading,
             frame: play_from,
             gain: 0.0,

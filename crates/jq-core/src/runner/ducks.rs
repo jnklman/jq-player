@@ -221,5 +221,7 @@ fn still_ducks(
         || fading.iter().any(|f| tree.contains(&f.cue))
         || follows.iter().any(|f| f.group == by)
         // (A follow timer that starts it again is none of this run.)
-        || timers.iter().any(|t| tree.contains(&t.cue) && (t.cue != by || t.kind != TimerKind::Follow))
+        || timers.iter().any(|t| {
+            tree.contains(&t.cue) && (t.runs() || t.cue != by && t.kind == TimerKind::Follow)
+        })
 }

@@ -264,7 +264,7 @@ impl Mixer {
             *s = if s.is_nan() { 0.0 } else { s.clamp(-1.0, 1.0) };
         }
 
-        self.tell_of_voices();
+        self.tell_of_voices(self.clock + frames as u64);
         self.tell_of_ends();
         self.hand_back();
         self.since_report += frames;
@@ -282,8 +282,8 @@ impl Mixer {
         self.events.slots().saturating_sub(self.reserve)
     }
 
-    /// What happened to the voices in this callback.
-    fn tell_of_voices(&mut self) {
+    /// What happened to the voices in this callback, with which `given_out` frames are given out.
+    fn tell_of_voices(&mut self, given_out: u64) {
         for v in &mut self.voices {
             if v.take_no_stretcher() {
                 let _ = self.events.push(Event::NoStretcher(v.id));
@@ -291,7 +291,7 @@ impl Mixer {
             if v.take_started() {
                 let _ = self.events.push(Event::Started(v.id));
             }
-            v.tell_triggers(&mut self.events);
+            v.tell_triggers(given_out, &mut self.events);
             let (exits, last) = v.take_loop_exits();
             for i in 0..exits {
                 let _ = self.events.push(Event::LoopExited { id: v.id, last: last && i + 1 == exits });

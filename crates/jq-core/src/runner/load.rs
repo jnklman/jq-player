@@ -375,7 +375,7 @@ impl Runner {
         // A cue runs at most once at a time: what the time leaves running must not run already.
         let mut clashing = (played.active.iter().map(|a| a.cue))
             .chain(played.fading.iter().map(|f| f.cue))
-            .chain(played.timers.iter().filter(|t| t.kind != TimerKind::Follow).map(|t| t.cue))
+            .chain(played.timers.iter().filter(|t| t.runs()).map(|t| t.cue))
             .chain(played.group_follows.iter().map(|f| f.group));
         if self.mirror.obeys() {
             for cue in clashing.collect::<Vec<_>>() {
