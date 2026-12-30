@@ -483,11 +483,13 @@ impl Voices for VirtualEngine {
         Ok(())
     }
     fn seek(&mut self, id: VoiceId, frame: usize, _: u32) -> Result<(), EngineError> {
+        self.leave_out_triggers(id);
         self.with(id, |v, _| v.seek(frame, false), 0);
         self.collect();
         Ok(())
     }
     fn seek_rearming(&mut self, id: VoiceId, frame: usize, _: u32) -> Result<(), EngineError> {
+        self.leave_out_triggers(id);
         self.with(id, |v, _| v.seek(frame, true), 0);
         self.collect();
         Ok(())
@@ -501,6 +503,12 @@ impl VirtualEngine {
             self.events.append(&mut v.events);
         }
         self.voices.retain(|v| !v.finished);
+    }
+
+    /// The voice jumps on before it plays from where it jumped to just now: the triggers there are not heard, and told
+    /// again at each of several jumps at once they would become more and more.
+    fn leave_out_triggers(&mut self, jumps: VoiceId) {
+        self.events.retain(|event| !matches!(event, Event::TriggerAhead { id, .. } if *id == jumps));
     }
 }
 

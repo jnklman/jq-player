@@ -371,6 +371,24 @@ fn a_circle_without_time_is_broken_off() {
     assert_eq!(rig.runner.take_notices(), []);
 }
 
+/// Two triggers at one place that jump there would come again and again, more of them each time.
+#[test]
+fn a_load_of_triggers_that_jump_to_themselves_is_refused() {
+    let mut music = left("1", "len1000.wav", vec![]);
+    let targets = Targets::Cues(vec![music.id]);
+    let to = PositionTo::Absolute { secs: 0.2 };
+    let again = control("2", CueKind::Position(PositionCue { targets, to, crossfade_ms: 5.0 }));
+    if let CueKind::Sound(sound) = &mut music.kind {
+        sound.marks = vec![starts(0.2, &again), starts(0.2, &again)];
+    }
+    let mut rig = armed(vec![music, again]);
+    know_lengths(&mut rig, &["len1000.wav"]);
+    let first = cue_id(&rig, "1");
+    rig.act(Action::LoadAt(first, 500));
+    let told = rig.runner.take_notices();
+    assert!(matches!(told[..], [Notice::LoadRefused { .. }]), "{told:?}");
+}
+
 /// A cue that sends a MIDI message.
 pub(super) fn midi(number: &str) -> Cue {
     control(number, CueKind::Midi(MidiCue { messages: vec![MidiMessage::NoteOff { channel: 0, note: 1 }] }))
