@@ -768,6 +768,53 @@ fn jumps_around_a_gap_near_the_end_do_not_click() {
     assert!(largest_step(&out[100..]) < 0.01, "{}", largest_step(&out[100..]));
 }
 
+/// Left in its gap while the crossfade of a seek still sounds, a loop goes on from the pass end that fades there at the
+/// level it is heard at beside that crossfade.
+#[test]
+fn a_loop_left_in_its_gap_within_a_crossfade_does_not_click() {
+    let play = |buffer, waits: usize| {
+        let (mut ctl, mut mix) = setup(2);
+        let mut p = VoiceParams::new(buffer);
+        p.loops = [delayed(0, 100, None, 60)].into();
+        p.loop_crossfade_frames = 20;
+        let id = ctl.play(p).unwrap();
+        let mut out = left(&mut mix, 50);
+        // Ten frames later the gap begins.
+        ctl.seek(id, 90, 40).unwrap();
+        out.extend(left(&mut mix, 10 + waits));
+        ctl.exit_loop(id, LoopExit::AtLoopEnd, false, false).unwrap();
+        out.extend(left(&mut mix, 60));
+        out
+    };
+    for waits in 1..=19 {
+        let out = play(constant_buffer(300, 0.5), waits);
+        assert!(largest_step(&out) < 0.03, "after {waits}: {out:?}");
+        // On from where the pass's end was, without a frame left out or repeated.
+        let out = play(ramp_buffer(300), waits);
+        assert!(close(out[109 + waits], (149 + waits) as f32 / 1000.0), "after {waits}: {out:?}");
+    }
+}
+
+/// Out of a gap to right before the loop's end, so that the next gap begins while the pass end before it still fades.
+#[test]
+fn a_seek_from_a_gap_to_right_before_the_next_cuts_nothing_off() {
+    for to in 90..=99 {
+        let (mut ctl, mut mix) = setup(2);
+        let mut p = VoiceParams::new(constant_buffer(300, 0.5));
+        p.loops = [delayed(0, 100, None, 60)].into();
+        p.loop_crossfade_frames = 20;
+        let id = ctl.play(p).unwrap();
+        let mut out = left(&mut mix, 103);
+        // (Several times, so that several fade at once.)
+        for _ in 0..3 {
+            ctl.seek_rearming(id, to, 40).unwrap();
+            out.extend(left(&mut mix, 102 - to));
+        }
+        out.extend(left(&mut mix, 60));
+        assert!(largest_step(&out) < 0.04, "to {to}: {out:?}");
+    }
+}
+
 /// What a jump crossfades from goes on fading when another one, of a loop or by hand, comes before that is done.
 #[test]
 fn a_jump_within_the_crossfade_of_another_does_not_cut_it_off() {

@@ -146,12 +146,15 @@ fn meddle(dice: &mut Dice, ctl: &mut Controller, id: VoiceId, stretched: bool, s
     .unwrap();
 }
 
+/// A voice in its place, what it plays and the frame it is to begin on.
+type Placed = (VoiceId, Arc<AudioBuffer>, Option<u64>);
+
 fn storm(seed: u32, stretched: bool, steady: bool) {
     // (Apart, so that what is done stays the same whatever is added to it.)
     let (mut dice, mut own) = (Dice(seed * 7919), Dice(seed * 15_485));
     let config = EngineConfig { stretchers: 3, max_voices: VOICES, ..EngineConfig::new(HZ, VOICES * 2) };
     let (mut ctl, mut mix) = engine(config);
-    let mut places: [Option<(VoiceId, Arc<AudioBuffer>, u64)>; VOICES] = std::array::from_fn(|_| None);
+    let mut places: [Option<Placed>; VOICES] = std::array::from_fn(|_| None);
     let mut last = [[0.0_f32; 2]; VOICES];
     let (mut started, mut told) = (0, 0);
     let mut clock = 0;
@@ -165,13 +168,13 @@ fn storm(seed: u32, stretched: bool, steady: bool) {
                 p.triggers = triggers(&mut own, p.buffer.frames());
 
                 let buffer = p.buffer.clone();
-                let begins = p.begin_at.unwrap_or(0);
+                let begins = p.begin_at;
                 *taken = Some((ctl.play(p).unwrap(), buffer, begins));
                 started += 1;
             }
-            // (Moved to another place before it begins, it begins there at once, as if started there.)
+            // (Moved to another place before its first frame is heard, it begins there at once, as if started there.)
             if let Some((id, _, begins)) = taken
-                && (!steady || *begins <= clock)
+                && (!steady || begins.is_none_or(|begins| begins < clock))
                 && dice.roll(4) == 0
             {
                 meddle(&mut dice, &mut ctl, *id, stretched, steady);
@@ -295,14 +298,14 @@ fn whatever_is_done_to_stretched_voices_they_all_end() {
 
 /// Long, for changes to how voices jump, end and blend: whatever clicks in it gets a test of its own.
 #[test]
-#[ignore = "takes half a minute"]
+#[ignore = "takes a minute"]
 fn whatever_is_done_to_voices_for_long_never_clicks() {
     let seeds = std::sync::atomic::AtomicU32::new(25);
     std::thread::scope(|scope| {
         for _ in 0..8 {
             scope.spawn(|| {
                 while let seed = seeds.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                    && seed <= 2000
+                    && seed <= 4000
                 {
                     storm(seed, false, true);
                 }
