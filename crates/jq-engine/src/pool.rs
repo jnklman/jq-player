@@ -38,6 +38,8 @@ pub(crate) struct StretchUnit {
     pub(crate) history: Vec<f32>,
     /// Fraction of an input frame carried to the next block.
     pub(crate) carry: f64,
+    /// Frames the head has read for it since the switch, where the resampler does not count them.
+    pub(crate) fed: usize,
     /// Loop exits of the feed, waiting until they are heard (oldest first;
     /// the capacity is never exceeded).
     pub(crate) pending: Vec<Pending>,
@@ -69,6 +71,7 @@ impl StretchUnit {
             used: BLOCK,
             history: filled(0.0, history * CHANNELS),
             carry: 0.0,
+            fed: 0,
             pending: room_for(PENDING),
             queued: 0,
             trail: vec![(i64::MAX, Heard { pos: 0, pass: None, gap: None, section: (0, 0) }); TRAIL],
@@ -77,8 +80,9 @@ impl StretchUnit {
         }
     }
 
-    /// Forgets the queued exits and the heard positions (a new switch).
+    /// Forgets the queued exits, the heard positions and what was fed (a new switch).
     pub(crate) fn clear(&mut self, exits: u64) {
+        self.fed = 0;
         self.pending.clear();
         self.queued = exits;
         self.noted = 0;

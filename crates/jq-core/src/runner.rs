@@ -1240,7 +1240,7 @@ impl Runner {
                     }
                     self.preview_event(&Event::Started(v), now);
                 }
-                Event::Position { id, at, frame, gain, looping, pass, gap, pan, rate, pitch } => {
+                Event::Position { id, at, frame, gain, looping, pass, gap, pan, rate, pitch, .. } => {
                     let at = match self.forward {
                         Some(_) => now,
                         None => self.clock.told(at, self.engine.config().sample_rate, now),
@@ -1280,6 +1280,7 @@ impl Runner {
                 Event::InputLive { slot, live } => self.inputs.delivers(InputEngine::Main, slot, live),
                 // (What it gives back is freed here.)
                 Event::InputClosed { slot, .. } => self.inputs.closed(InputEngine::Main, slot),
+                Event::TriggerAhead { .. } => {}
                 Event::NoStretcher(v) => {
                     let of = self.active.iter_mut().find(|a| a.voice == v);
                     let of = of.map(|a| {

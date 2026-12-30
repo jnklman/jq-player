@@ -20,7 +20,7 @@ use crate::messages::{Command, Event, Held};
 use crate::mixer::EngineConfig;
 use crate::ramp::{Curve, Ramp};
 use crate::stream::StreamData;
-use crate::voice::{LoopExit, LoopRegion, VoiceId, VoiceParams, plain_curve};
+use crate::voice::{LoopExit, LoopRegion, Track, VoiceId, VoiceParams, plain_curve};
 
 /// Voice ids are unique across all engines (main and preview), so voices of
 /// two engines on one streamed buffer never take each other's position slot.
@@ -192,6 +192,7 @@ impl Controller {
         // (Taken out, so that nothing is left in them to free on the audio thread.)
         let effects = distinct(&std::mem::take(&mut params.effects));
         let chain = self.chain_of(&effects);
+        let triggers = Track::new(std::mem::take(&mut params.triggers), params.triggers_from);
         let id = VoiceId(NEXT_VOICE.fetch_add(1, Ordering::Relaxed));
         let stream = params.buffer.stream().cloned();
         let slot = stream.as_ref().and_then(|s| s.claim_slot(id.0));
@@ -211,7 +212,7 @@ impl Controller {
             stream.set_pins(slot, pins);
             stream.report_position(slot, params.start);
         }
-        if let Err(e) = self.send(Command::Play { id, params, slot, chain }) {
+        if let Err(e) = self.send(Command::Play { id, params, slot, chain, triggers }) {
             if let Some(stream) = stream {
                 stream.release_slot(id.0);
             }
@@ -847,7 +848,7 @@ impl Controller {
         if p.loops.windows(2).any(|w| w[0].end > w[1].start) {
             return Err(EngineError::InvalidRegion(RegionProblem::LoopsUnordered));
         }
-        if !p.marks.is_sorted() {
+        if !p.marks.is_sorted() || !p.triggers.is_sorted_by_key(|trigger| trigger.at) {
             return Err(EngineError::InvalidRegion(RegionProblem::MarksUnsorted));
         }
         Ok(())

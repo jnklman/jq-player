@@ -447,6 +447,21 @@
   `keep_triggers`). In which loop a place lies and how many passes that has is `SoundCue::repeat_at` alone; where it is `Off`,
   the passes of a trigger do not count.
 
+- **Triggers in the engine** (`crates/jq-engine/src/voice/triggers.rs`): `VoiceParams::triggers` are places told ahead by
+  `Event::TriggerAhead`, two callbacks and `TRIGGER_LEAD` before they are heard, with the exact frame of the output (`at`, counted
+  as `Event::Position::at`), which `VoiceParams::begin_at` of another voice takes to begin on that very frame. The render path knows
+  nothing of it: once per callback a copy of the read head goes ahead with the head's own `prepare` (`Head::leap`), so
+  whatever makes the head jump belongs there, and what the head has not read by the next callback is worked out anew. It has to look at least as far
+  as the head reads in one callback (`Voice::note_triggers`): something new that reads further ahead has to be counted in there and in
+  `Voice::reads`. Told is told, also if the voice then stops or jumps. Nothing is told twice: a `TriggerCursor` (loop, pass, next
+  trigger) only goes on, also over `shift` and corrections, until a real seek or loops that hold again. It comes with each `Position`
+  as `triggers`, moved on by each `TriggerAhead` after it, and as `VoiceParams::triggers_from` has another voice go on from there. Paused, a voice
+  tells nothing until the resume; on its way to a stop (also a held fade to one) it passes them over; with more than 8 due the rest
+  comes in the next callback, before its `Finished`. The triggers are freed on the control thread like the effects. A voice that waits for its
+  `begin_at` has not started (`Event::Started` comes when it does) but already sends `Position`s, which stand still: nothing may
+  reckon its drift from them. A stop or a fade to one ends it unheard, a seek moves where it begins, a pause
+  does not put the frame off, and moves of its values begin with it. A stretcher slowed to half or less is random by itself: compare bits only above that.
+
 - **Live cues** (`LiveCue`, `Show::inputs`: `crates/jq-show/src/input.rs`; the engine's part: `crates/jq-engine/src/input.rs`):
   a cue plays an input of the show, whose device or program (`InputSource`) and gain are per computer and show
   (`LocalSettings.input_routing`), never in the show file. It plays as a sound cue without a file (`inputs::as_sound`), so a new

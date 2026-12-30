@@ -314,11 +314,11 @@ impl Ducks {
         }
     }
 
-    /// Lets these slots hear what a voice played in this block, from its first frame on.
-    pub(crate) fn feed(&mut self, feeds: u64, links: &[Link]) {
+    /// Lets these slots hear what a voice played in this block, from frame `from` on.
+    pub(crate) fn feed(&mut self, feeds: u64, from: usize, links: &[Link]) {
         for slot in bits(feeds & self.used) {
             let Some(s) = self.slots.get_mut(slot).filter(|s| !s.letting_go) else { continue };
-            for (sum, link) in s.key.iter_mut().zip(links) {
+            for (sum, link) in s.key.iter_mut().skip(from).zip(links) {
                 sum[0] += sane_sample(link.key[0]);
                 sum[1] += sane_sample(link.key[1]);
             }

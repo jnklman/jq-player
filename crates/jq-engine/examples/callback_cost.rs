@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use jq_engine::{
     AudioBuffer, Band, BandShape, Controller, Curve, DetectorSettings, DuckSettings, EffectId, EffectKind,
     EffectParams, EffectSettings, EffectTarget, EngineConfig, FULL_BIT_DEPTH, FULL_SAMPLE_RATE, GateMode,
-    Key, MAX_DUCKS, Matrix, Mixer, Sends, StereoChoices, StereoSource, VoiceId, VoiceOut, VoiceParams,
-    engine, reverb_cost,
+    Key, LoopRegion, MAX_DUCKS, Matrix, Mixer, Sends, StereoChoices, StereoSource, Trigger, VoiceId,
+    VoiceOut, VoiceParams, engine, reverb_cost,
 };
 
 const VOICES: usize = 64;
@@ -337,6 +337,29 @@ fn main() {
         desk.run(CALLBACKS)
     };
     show("... without effects, each ducking by its level", slot, &passes(ducking));
+
+    // Short loops with a trigger every 10 ms, and nothing else to do.
+    let triggered = |every: Option<usize>| {
+        let mut desk = Desk::new(rate, frames, &[], 0);
+        desk.controller.stop_all().unwrap();
+        desk.run(100);
+        let samples = (0..rate as usize * 2).map(|i| (i as f32 * 0.031).sin() * 0.3).collect();
+        let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(rate, samples));
+        for i in 0..VOICES {
+            let mut p = VoiceParams::new(buffer.clone());
+            p.out = VoiceOut::Busses(Sends::to(i % BUSSES, 0.1));
+            p.loops = [LoopRegion { start: 0, end: rate as usize / 2, repeats: None, delay: 0 }].into();
+            p.triggers = every.map_or(Vec::new(), |every| {
+                (0..rate as usize / 2).step_by(every).map(Trigger::new).collect()
+            });
+            desk.controller.play(p).unwrap();
+        }
+        desk.run(100);
+        desk.run(CALLBACKS)
+    };
+    show("... without effects, in loops", slot, &passes(|| triggered(None)));
+    let every = rate as usize / 100;
+    show("... without effects, a trigger every 10 ms", slot, &passes(|| triggered(Some(every))));
 
     // As the second of two computers has them that play the same.
     let corrected = |over: bool| {

@@ -1,6 +1,8 @@
 //! Where a voice reads in its buffer ([`Head`]): its position, the loops around it, jumps with their crossfades, gaps and the
 //! short fades at the edges.
 
+use std::ops::Range;
+
 use super::params::{LoopExit, LoopPass, LoopRegion, VoiceParams};
 use crate::arrange::READY_AHEAD;
 use crate::buffer::AudioBuffer;
@@ -73,6 +75,25 @@ impl Layer {
     fn done(&self) -> bool {
         self.full == 0 && self.remaining == 0
     }
+
+    /// As after so many [`Layer::step`]s.
+    fn skip(&mut self, frames: usize) {
+        let fading = frames - frames.min(self.full);
+        self.full -= frames - fading;
+        self.remaining = self.remaining.saturating_sub(u32::try_from(fading).unwrap_or(u32::MAX));
+        self.pos += frames;
+    }
+}
+
+/// A way that a head runs on without a jump ([`Head::leap`]).
+pub(super) struct Leap {
+    pub(super) frames: usize,
+    /// The loop it is in or comes to and the pass through it.
+    pub(super) place: (usize, u32),
+    /// What it plays; `None` in the silence between two passes.
+    pub(super) head: Option<Range<usize>>,
+    /// What it plays of the pass before, under the current one.
+    pub(super) under: Option<Range<usize>>,
 }
 
 /// The read head: walks through the file in file time, sample-exactly
@@ -546,6 +567,48 @@ impl Head {
         }
         self.update_edges(loops);
         self.gap.is_some() || self.pos < self.loops.end
+    }
+
+    /// The loop it is in or comes to and the pass through it (1 behind the last loop).
+    pub(super) fn place(&self, loops: &[LoopRegion]) -> (usize, u32) {
+        (self.loops.current, if self.loops.current < loops.len() { self.loops.pass } else { 1 })
+    }
+
+    /// Goes ahead at once, at most `most` frames, to where it would jump next, without reading (for a copy that is only
+    /// to find out where the head will be: its fades are not kept up). `None` once nothing follows but the blend at the
+    /// end, or where the voice stops.
+    pub(super) fn leap(&mut self, loops: &[LoopRegion], most: usize) -> Option<Leap> {
+        if !self.prepare(loops) || self.outro.is_some() || self.loops.stop_request {
+            return None;
+        }
+        let run = match self.gap {
+            Some(left) => left,
+            None => {
+                let around = self.loops.current_loop(loops);
+                let next_pass = around
+                    .filter(|_| self.loops.holds())
+                    .map(|l| l.end - l.overlap(self.crossfade).min(l.end - l.start));
+                let mark = self.loops.jump_at.map(|(mark, _)| mark);
+                let ends = [around.map(|l| l.end), next_pass, mark, Some(self.loops.end)];
+                ends.into_iter().flatten().filter(|end| *end > self.pos).min()? - self.pos
+            }
+        };
+        let frames = run.min(most);
+        let leap = Leap {
+            frames,
+            place: self.place(loops),
+            head: self.gap.is_none().then(|| self.pos..self.pos + frames),
+            under: self.layer.filter(|l| l.full > 0).map(|l| l.pos..l.pos + l.full.min(frames)),
+        };
+        match &mut self.gap {
+            Some(left) => *left -= frames,
+            None => self.pos += frames,
+        }
+        if let Some(layer) = &mut self.layer {
+            layer.skip(frames);
+        }
+        self.layer = self.layer.filter(|layer| !layer.done());
+        Some(leap)
     }
 
     /// The frame at the position (silent in a gap, blended with the tails of

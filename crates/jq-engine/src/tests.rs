@@ -7,6 +7,7 @@ use crate::*;
 
 mod arrangements;
 mod basics;
+mod begin_at;
 mod busses;
 mod ducks;
 mod effect_clicks;
@@ -29,6 +30,7 @@ mod rate;
 mod side_chain;
 mod streaming;
 mod taps;
+mod triggers;
 mod voice_storm;
 
 const RATE: u32 = 1000;

@@ -7,6 +7,8 @@
 //! the device's channels; a voice can also go straight to the device. Duck
 //! slots listen to some voices and lower others while those sound; input
 //! slots bring in live signals, which a voice can play in place of a buffer. Voices
+//! can be started at an exact frame of the output and tell ahead when places in
+//! their buffer come to be heard (triggers), which costs the sound nothing. They
 //! and busses can have effects, whose tail outlasts what is played. The
 //! [`Controller`] talks to the [`Mixer`] in the audio callback only through
 //! lock-free queues.
@@ -46,14 +48,14 @@ pub use fx::{
 pub use input::{INPUT_BLEND, InputReader, InputSettings, InputWriter, MAX_INPUTS, input_queue};
 pub use loops::LoopState;
 pub use messages::{Event, Held};
-pub use mixer::{END_BLEND, EngineConfig, Mixer, SWITCH_FADE, engine};
+pub use mixer::{END_BLEND, EngineConfig, Mixer, SWITCH_FADE, TRIGGER_LEAD, engine};
 pub use pool::reverb_cost;
 pub use ramp::{
     Curve, Domain, Ramp, RampParts, Shape, TAPER, Table, db_to_gain, fader_db, fader_position, gain_to_db,
 };
 pub use voice::{
-    LoopExit, LoopPass, LoopRegion, MAX_CORRECTION, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan,
-    sane_rate,
+    LoopExit, LoopPass, LoopRegion, MAX_CORRECTION, Trigger, TriggerCursor, Triggers, VoiceId, VoiceParams,
+    plain_curve, sane_gain, sane_pan, sane_rate,
 };
 
 /// `d` in frames at `sample_rate`, to the nearest.

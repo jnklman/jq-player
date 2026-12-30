@@ -152,6 +152,16 @@ impl Resampler {
         (self.center + HALF_MAX + 1).saturating_sub(self.pushed)
     }
 
+    /// Frames pushed so far.
+    pub(crate) fn pushed(&self) -> usize {
+        self.pushed
+    }
+
+    /// How far the output is behind the frame pushed next.
+    pub(crate) fn behind(&self) -> f64 {
+        self.pushed as f64 - self.center as f64 - self.phase
+    }
+
     /// Frames pushed that the output has not reached yet (without the silence
     /// after the end).
     pub(crate) fn ahead(&self) -> usize {

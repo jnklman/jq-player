@@ -3,23 +3,28 @@
 use std::sync::Arc;
 
 use jq_stretch::CHANNELS;
+use rtrb::Producer;
 
 use crate::buffer::AudioBuffer;
 use crate::bus::{Frame, SendRamps, Sends, VoiceOut};
 use crate::duck::{DuckLinks, Ducks, Link};
 use crate::fx::{Chain, EffectChange, EffectId, EffectPart, KeyAt, Tap};
+use crate::messages::Event;
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
-use crate::resample::{Band, Resampler};
+use crate::resample::{Band, HALF_MAX, Resampler};
 
 mod head;
 mod params;
+mod triggers;
 
 use head::Head;
 pub use params::{
     LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
 };
 pub(crate) use params::{MAX_GAIN, MAX_RATE, sane_sample};
+pub(crate) use triggers::{PER_CALLBACK as TRIGGERS_PER_CALLBACK, Track};
+pub use triggers::{Trigger, TriggerCursor, Triggers};
 
 /// A voice's duck from its own and that of the slots it obeys (at most 1): the stronger of the two. One of its own that
 /// raises it is no duck to choose from: it is lowered from there.
@@ -35,6 +40,9 @@ pub(crate) struct Context<'a> {
     pub(crate) table: &'a [f32],
     /// Pre-roll a voice may compute per output frame of a callback.
     pub(crate) prime_ratio: u32,
+    /// The callback's first frame, of all the engine has given out, and up to which one triggers are told in it.
+    pub(crate) now: u64,
+    pub(crate) triggers_until: u64,
     /// What its effects can hear of the busses in this block.
     pub(crate) keys: KeyAt<'a>,
 }
@@ -141,6 +149,48 @@ struct SpeedMove {
     curve: Curve,
 }
 
+/// Goes along with the rate and its moves from now on, to tell when a place in the file is come to.
+struct Pace {
+    rate: Ramp,
+    /// The rate's move stands still.
+    held: bool,
+    correction: Ramp,
+    /// File and output frames gone.
+    place: f64,
+    frames: i64,
+}
+
+impl Pace {
+    fn speed(&self) -> f64 {
+        self.rate.value() as f64 * (1.0 + self.correction.value() as f64)
+    }
+
+    /// Output frames until the first one at or past the place `file` frames ahead; to be asked in order.
+    fn until(&mut self, file: f64) -> i64 {
+        // (Rounding must not make it a frame more.)
+        let file = file - 1e-6;
+        while file > self.place {
+            let speed = self.speed();
+            if (self.held || self.rate.is_done()) && self.correction.is_done() {
+                return self.frames + ((file - self.place) / speed).ceil() as i64;
+            }
+            self.place += speed;
+            self.frames += 1;
+            if !self.held {
+                self.rate.tick();
+            }
+            self.correction.tick();
+        }
+        self.frames
+    }
+}
+
+/// What the control thread has made of a voice's params, where it is freed as well.
+pub(crate) struct Made {
+    pub(crate) chain: Option<Box<Chain>>,
+    pub(crate) triggers: Option<Box<Track>>,
+}
+
 /// How far the source of a voice with effects may be read in a block, before its level is worked out.
 #[derive(Clone, Copy)]
 struct Reading {
@@ -158,6 +208,10 @@ pub(crate) struct Voice {
     // Travel back with the buffer, so nothing is freed in the audio thread.
     pub(crate) loops: Arc<[LoopRegion]>,
     pub(crate) marks: Arc<[usize]>,
+    /// Its triggers, if it has any.
+    pub(crate) triggers: Option<Box<Track>>,
+    /// Frames until it begins ([`VoiceParams::begin_at`]), from the callback's first one on; 0 once it has.
+    begins_in: u64,
     /// The input slot it plays instead of a file.
     pub(crate) live: Option<usize>,
     /// The stretcher lent from the pool; goes back when the voice ends.
@@ -259,6 +313,8 @@ pub(crate) struct Voice {
     wait_frames: usize,
     /// [`crate::Event::Started`] is sent.
     started_sent: bool,
+    /// See [`VoiceParams::begin_at`].
+    begin_at: u64,
 }
 
 /// Exits of the stretched feed waiting to be heard: when, how many in all
@@ -279,7 +335,7 @@ impl Voice {
         id: VoiceId,
         p: VoiceParams,
         slot: Option<usize>,
-        chain: Option<Box<Chain>>,
+        made: Made,
         stop_frames: u32,
         switch_frames: u32,
         pool: &mut Vec<StretchUnit>,
@@ -287,11 +343,19 @@ impl Voice {
         let end = p.end_frame();
         let gain = Ramp::constant(sane_gain(p.gain));
         let (rate, pitch) = (sane_rate(p.rate), sane_rate(p.pitch));
+        let head = Head::new(&p);
+        let Made { chain, mut triggers } = made;
+        if let Some(track) = &mut triggers {
+            track.begin(&head, &p.loops, p.start);
+        }
         let mut voice = Self {
             id,
             slot,
+            triggers,
+            // (Its first callback says how many.)
+            begins_in: p.begin_at.unwrap_or(0),
             stretch: None,
-            feed: Feed { head: Head::new(&p), resampler: Resampler::new(), resampled: false },
+            feed: Feed { head, resampler: Resampler::new(), resampled: false },
             path: Path::Direct,
             switch: None,
             rate: Ramp::constant(rate),
@@ -347,6 +411,7 @@ impl Voice {
             wait_left: p.wait_frames,
             wait_frames: p.wait_frames,
             started_sent: false,
+            begin_at: p.begin_at.unwrap_or(0),
             live: p.buffer.live_slot(),
             buffer: p.buffer,
             loops: p.loops,
@@ -454,6 +519,9 @@ impl Voice {
             && self.feed.head.step_back(heard)
             && let Some(unit) = self.stretch.take()
         {
+            if let Some(track) = &mut self.triggers {
+                track.drop_unheard(self.clock);
+            }
             self.feed.resampler.restart();
             self.begin_switch(unit, true, true);
         }
@@ -523,11 +591,27 @@ impl Voice {
         self.switch.as_ref().is_some_and(|s| s.from_silence)
     }
 
-    /// True once when playback starts (after waiting for a stream's first
+    /// It has not come to the frame it begins at.
+    fn is_early(&self) -> bool {
+        self.begins_in > 0
+    }
+
+    /// Frames of the next `frames`, within a callback in which it begins, that lie before that.
+    pub(crate) fn take_early(&mut self, frames: usize) -> usize {
+        if !self.playing || self.begins_in == 0 {
+            return 0;
+        }
+        let early = usize::try_from(self.begins_in).unwrap_or(usize::MAX).min(frames);
+        self.begins_in -= early as u64;
+        early
+    }
+
+    /// True once when playback starts (after waiting for its frame, a stream's first
     /// chunk and the stretcher's pre-roll), or when the voice ends without
     /// ever playing.
     pub(crate) fn take_started(&mut self) -> bool {
-        let due = !self.started_sent && ((!self.waiting && !self.starting()) || self.finished);
+        let ready = !self.waiting && !self.starting() && !self.is_early();
+        let due = !self.started_sent && (ready || self.finished);
         self.started_sent |= due;
         due
     }
@@ -609,7 +693,9 @@ impl Voice {
             return false;
         }
         if !self.paused {
-            self.wait_left = self.wait_left.saturating_sub(frames);
+            // (Not before it is to begin.)
+            let early = usize::try_from(self.begins_in).unwrap_or(usize::MAX);
+            self.wait_left = self.wait_left.saturating_sub(frames.saturating_sub(early));
         }
         true
     }
@@ -882,7 +968,7 @@ impl Voice {
             return;
         }
         self.paused = true;
-        self.hold.start(0.0, frames, Curve::LINEAR);
+        self.hold.start(0.0, if self.is_early() { 0 } else { frames }, Curve::LINEAR);
     }
 
     /// Plays on where the pause stopped, blending in from the current pause
@@ -897,14 +983,14 @@ impl Voice {
             chain.begin(frames);
         }
         (self.paused, self.outdated) = (false, false);
-        self.hold.start(1.0, frames, Curve::LINEAR);
+        self.hold.start(1.0, if self.is_early() { 0 } else { frames }, Curve::LINEAR);
     }
 
     /// Ends the voice after a short blend (`stop_frames`), so a hard stop
     /// does not click; a paused voice is silent already and ends at once
     /// (during the pause blend, the stop blend takes it down from where it is).
     pub(crate) fn stop(&mut self) {
-        if self.silent() || self.stop_frames == 0 || self.starting() {
+        if self.silent() || self.stop_frames == 0 || self.starting() || self.is_early() {
             self.finished = true;
             self.stopping = true;
         } else if !self.stopping {
@@ -940,7 +1026,8 @@ impl Voice {
     /// after a stop. Checked once per block.
     pub(crate) fn take_near_end(&mut self) -> bool {
         let Some(lead) = self.notify_before_end else { return false };
-        if self.near_end_sent || self.stopping || self.stop_after_ramp || self.paused || self.starting() {
+        let unheard = self.starting() || self.is_early();
+        if self.near_end_sent || self.stopping || self.stop_after_ramp || self.paused || unheard {
             return false;
         }
         let due = self.finished || self.source_ended || self.remaining().is_some_and(|left| left <= lead);
@@ -1002,7 +1089,12 @@ impl Voice {
     /// Takes exits back: the loops from index `from` on hold again, as far as they were not left yet.
     pub(crate) fn hold_loops(&mut self, from: usize) {
         if !self.source_ended {
+            let reads = self.reads();
             self.feed.head.hold_loops(from);
+            if let Some(track) = &mut self.triggers {
+                track.recall(reads);
+                track.hold(&self.feed.head, &self.loops);
+            }
             self.restart_switch();
         }
     }
@@ -1017,16 +1109,24 @@ impl Voice {
         }
         let to = to.min(self.feed.head.loops.end);
         // A paused voice, or one not heard yet, has nothing to crossfade from.
-        let unheard = self.waiting || self.starting();
+        let unheard = self.waiting || self.starting() || self.is_early();
         let crossfade = if unheard { 0 } else { self.now_if_paused(crossfade) };
-        self.feed.head.seek(&self.loops, to, crossfade, rearm, &self.buffer, self.wait_frames);
-        if crossfade == 0 {
-            self.blended = 1.0;
-        }
         // Nothing is heard: what was computed ahead from the old position
         // (the lookahead, the stretcher's content) is dropped, so the voice
         // stands at `to` now and plays on from there.
-        let silent = self.silent();
+        let silent = self.silent() || self.is_early();
+        let reads = self.reads();
+        self.feed.head.seek(&self.loops, to, crossfade, rearm, &self.buffer, self.wait_frames);
+        if let Some(track) = &mut self.triggers {
+            track.recall(reads);
+            if silent {
+                track.drop_unheard(self.clock);
+            }
+            track.seek(&self.feed.head, &self.loops, to);
+        }
+        if crossfade == 0 {
+            self.blended = 1.0;
+        }
         if silent {
             self.feed.resampler.restart();
             // The old place does not ring into the new one.
@@ -1104,6 +1204,11 @@ impl Voice {
             gap: feed.head.gap,
             section: feed.head.section(),
         };
+        let (behind, step) = if feed.resampled { (feed.resampler.behind(), base) } else { (0.0, 1.0) };
+        let first = (feed.resampler.pushed() + unit.fed) as f64 - behind;
+        if !feed.resampled {
+            unit.fed += take;
+        }
         let mut ended = None;
         for i in 0..take {
             let (l, r) = match feed.pull(&self.buffer, &self.loops, table, base, &band) {
@@ -1122,6 +1227,9 @@ impl Voice {
         unit.used = 0;
         let heard_at = origin + produced + unit.latency(stretch_rate) as i64;
         unit.note(heard_at, from);
+        if let Some(track) = &mut self.triggers {
+            track.fed(first, step, take, heard_at, BLOCK);
+        }
         let mut overflow = None;
         if feed.head.loops.exit_total > unit.queued || feed.head.loops.stop_request {
             overflow = unit.queue(Pending {
@@ -1212,6 +1320,12 @@ impl Voice {
     /// pre-rolling do not depend on the blocks it is rendered in.
     pub(crate) fn begin(&mut self, frames: usize, ctx: &Context) {
         (self.playing, self.played) = (false, 0);
+        self.begins_in = self.begin_at.saturating_sub(ctx.now);
+        if let Some(track) = self.triggers.as_mut().filter(|_| !self.finished) {
+            // (A frame that never comes must not overflow.)
+            let begins = i64::try_from(ctx.now.saturating_add(self.begins_in)).unwrap_or(i64::MAX);
+            track.origin = begins.min(i64::MAX / 4) - self.clock;
+        }
         let (end_blend, rate) = (self.end_blend, self.rate.value().max(self.rate.target()));
         for feed in [Some(&mut self.feed), self.switch.as_mut().map(|sw| &mut sw.feed)].into_iter().flatten()
         {
@@ -1231,6 +1345,7 @@ impl Voice {
             return;
         }
         self.take_over_speed();
+        self.note_triggers(frames, ctx);
         if self.starting() {
             if self.ends_unheard() {
                 self.finished = true;
@@ -1241,7 +1356,91 @@ impl Voice {
                 return;
             }
         }
+        if self.is_early() {
+            if self.ends_unheard() {
+                self.finished = true;
+                return;
+            }
+            if self.begins_in >= frames as u64 {
+                // (A seek may have moved where.)
+                self.report_position();
+                return;
+            }
+        }
         self.playing = true;
+    }
+
+    /// Frames its head has read so far, or more: of two places the later one has the higher count.
+    fn reads(&self) -> usize {
+        // (A switch reads ahead on its own until it is done.)
+        let stretched =
+            self.stretch.as_ref().filter(|_| self.path == Path::Stretched && self.switch.is_none());
+        self.feed.resampler.pushed() + stretched.map_or(0, |unit| unit.fed)
+    }
+
+    /// Notes the triggers it comes to, at least as far as its head reads in this callback of `frames` and as they are to
+    /// be told by now.
+    fn note_triggers(&mut self, frames: usize, ctx: &Context) {
+        let reads = self.reads();
+        let Some(track) = self.triggers.as_mut().filter(|_| !self.finished) else { return };
+        track.until = ctx.triggers_until as i64;
+        let unit = self.stretch.as_ref();
+        let base = self.base_rate;
+        let latency = |speed: f64| unit.map_or(0, |unit| unit.latency(speed / base));
+        let mut pace = Pace {
+            rate: self.rate,
+            held: self.speed_held,
+            correction: self.correction,
+            place: 0.0,
+            frames: 0,
+        };
+        let fastest = self.pending.map_or(0.0, |m| m.rate).max(self.rate.value()).max(self.rate.target());
+        let fastest = f64::from(fastest * (1.0 + MAX_CORRECTION));
+        // A switch ends with the head ahead by the stretcher's latency.
+        let read_ahead = if self.switch.is_some() { latency(pace.speed()) } else { 0 };
+        let read = ((frames + 2 * BLOCK + read_ahead) as f64 * fastest) as usize + 2 * HALF_MAX + 2;
+        let told = ctx.triggers_until.saturating_sub(ctx.now + self.begins_in) as f64 * fastest;
+        let most = read.max(told as usize + 1);
+        // What the resampler has of the file, and the stretcher of its next block, comes before what the head reads next.
+        let behind = if self.feed.resampled { self.feed.resampler.behind() } else { 0.0 };
+        let stretched = unit.filter(|_| self.path == Path::Stretched && self.switch.is_none());
+        let clock = self.clock;
+        let next_block = self.origin + self.produced;
+        let again = (clock, stretched.is_none());
+        track.look_ahead(self.feed.head, &self.loops, reads, most, again, |ahead| {
+            let ahead = behind + ahead as f64;
+            match stretched {
+                None => clock + pace.until(ahead),
+                Some(unit) => {
+                    let read = pace.until(ahead - unit.carry * base);
+                    next_block + read + latency(pace.speed()) as i64
+                }
+            }
+        });
+    }
+
+    /// Tells the triggers heard soon. Not while it stands, where those of the pause's blend wait for the resume, nor once
+    /// it goes to a stop, where they are passed over.
+    pub(crate) fn tell_triggers(&mut self, events: &mut Producer<Event>) {
+        let waits = self.paused || self.waiting || self.starting();
+        let ends = self.stopping || self.stop_after_ramp;
+        let Some(track) = &mut self.triggers else { return };
+        if ends {
+            track.pass_over(self.clock);
+        } else if !waits {
+            track.tell(self.id, events);
+        }
+    }
+
+    /// Whether it came to its end with triggers still to be told, more than a callback tells.
+    pub(crate) fn owes_triggers(&self) -> bool {
+        let ends = self.stopping || self.stop_after_ramp;
+        !ends && self.triggers.as_ref().is_some_and(|track| track.owes(self.clock))
+    }
+
+    /// How far it has told its triggers.
+    pub(crate) fn triggers_told(&self) -> Option<TriggerCursor> {
+        self.triggers.as_ref().map(|track| track.told)
     }
 
     /// Renders the next block into `out`, the voice's level at each frame (see [`Voice::mix`]) into `levels`. Gives

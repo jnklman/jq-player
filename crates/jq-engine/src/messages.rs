@@ -8,7 +8,7 @@ use crate::duck::DuckSettings;
 use crate::fx::{Chain, ClosedTap, EffectChange, EffectId, EffectPart, EffectTarget, Effects, Tap};
 use crate::input::InputReader;
 use crate::ramp::{Curve, Ramp};
-use crate::voice::{LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams};
+use crate::voice::{LoopExit, LoopPass, LoopRegion, Track, TriggerCursor, Triggers, VoiceId, VoiceParams};
 
 /// Control thread → audio thread.
 // Boxing what a voice starts with, or its sends, would free memory on the audio
@@ -23,6 +23,8 @@ pub(crate) enum Command {
         slot: Option<usize>,
         /// Made of the effects in `params`, which are taken out of there.
         chain: Option<Box<Chain>>,
+        /// The same of its triggers.
+        triggers: Option<Box<Track>>,
     },
     /// Changes over to another chain, which takes over the effects both have.
     /// The one before comes back in [`Event::EffectsReplaced`].
@@ -257,7 +259,7 @@ pub enum Event {
     /// never had effects sends none, nor does one that is stopped or faded out
     /// before its end.
     SourceEnded(VoiceId),
-    /// The voice is gone. The buffer (and loops, marks, effects) travel back so
+    /// The voice is gone. The buffer (and loops, marks, effects, triggers) travel back so
     /// they are freed outside the audio thread.
     Finished {
         id: VoiceId,
@@ -265,6 +267,7 @@ pub enum Event {
         loops: Arc<[LoopRegion]>,
         marks: Arc<[usize]>,
         effects: Option<Effects>,
+        triggers: Option<Triggers>,
     },
     /// The voice limit was reached, with no tail whose place it could take; the
     /// voice never played.
@@ -274,6 +277,7 @@ pub enum Event {
         loops: Arc<[LoopRegion]>,
         marks: Arc<[usize]>,
         effects: Option<Effects>,
+        triggers: Option<Triggers>,
     },
     /// Effects no longer in use after [`crate::Controller::set_effects`], on
     /// their way to be freed.
@@ -306,6 +310,8 @@ pub enum Event {
         /// Rate and pitch as they are now (1 = original).
         rate: f32,
         pitch: f32,
+        /// How far a voice with triggers has told them by then (the [`Event::TriggerAhead`]s before this one).
+        triggers: Option<TriggerCursor>,
     },
     /// A move was ended where it was ([`crate::Controller::freeze`]), with the
     /// voice's values from then on: the fade envelope (without trim and
@@ -405,6 +411,22 @@ pub enum Event {
     /// The voice is within [`VoiceParams::notify_before_end`] of its end
     /// (sent once, before `Finished` of a voice that ends by itself).
     NearEnd(VoiceId),
+    /// Playback comes to one of [`VoiceParams::triggers`]. Told once each time it does, two callbacks and
+    /// [`crate::TRIGGER_LEAD`] or more before it is heard (much more never), or at once where that is too late: right after
+    /// a start, a jump or a pause, or with more than 8 of a voice in a callback, of which the others follow in the next.
+    /// It counts as passed then, also if the voice stops or jumps before it is there. Not told is what a seek leaves out
+    /// or what a voice on its way to a stop plays; a paused one tells nothing until it plays on.
+    TriggerAhead {
+        id: VoiceId,
+        /// In [`VoiceParams::triggers`].
+        index: usize,
+        /// The pass through the loop it lies in, from 1; 1 in no loop.
+        pass: u32,
+        /// The frame of the engine's output, counted as in [`Event::Position`], at which its place is heard: the first one
+        /// at or past it. May have gone by. Within a frame or two through a stretcher, and only if the rate is not changed
+        /// meanwhile. [`VoiceParams::begin_at`] takes it.
+        at: u64,
+    },
     /// The voice left a loop released by [`crate::Controller::exit_loop`]; `last`:
     /// no other released loop is still ahead.
     LoopExited {

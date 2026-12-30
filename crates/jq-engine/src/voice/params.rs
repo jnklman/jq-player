@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use super::triggers::{Trigger, TriggerCursor};
 use crate::buffer::AudioBuffer;
 use crate::bus::VoiceOut;
 use crate::fx::EffectParams;
@@ -130,6 +131,18 @@ pub struct VoiceParams {
     /// Sorted frames where [`LoopExit::AtNextMark`] may leave a loop (e.g.
     /// bar starts).
     pub marks: Arc<[usize]>,
+    /// Sorted places, each of which is told shortly before it is heard ([`crate::Event::TriggerAhead`]), apart from the
+    /// marks and heard nowhere. Those before `start` are not.
+    pub triggers: Vec<Trigger>,
+    /// The voice goes on where another one has got to with the same triggers: what that has told is not told again. `None`
+    /// = from `start` on.
+    pub triggers_from: Option<TriggerCursor>,
+    /// It stays silent until this frame of the engine's output (as [`crate::Event::Position`] counts them) and begins
+    /// exactly there; `None`, or a frame that has gone by, is at once. What waits for data or the stretcher does so
+    /// meanwhile, and only begins later if that takes longer. Until then a stop, or a fade to one, ends it unheard, a seek
+    /// moves the place it begins at, and moves of its values begin with it, as in a voice that waits for its data. A pause
+    /// does not put the frame off: resumed in time it still begins there at full level, resumed later at once.
+    pub begin_at: Option<u64>,
     /// Linear gain (the envelope's level; the fades below come on top).
     pub gain: f32,
     /// The live level correction it starts with (linear), moved by
@@ -213,6 +226,9 @@ impl VoiceParams {
             end: None,
             loops: Arc::from([]),
             marks: Arc::from([]),
+            triggers: Vec::new(),
+            triggers_from: None,
+            begin_at: None,
             gain: 1.0,
             trim: 1.0,
             duck: 1.0,
@@ -245,6 +261,7 @@ impl VoiceParams {
     pub(crate) fn plain_if_live(mut self) -> Self {
         if self.buffer.live_slot().is_some() {
             (self.loops, self.marks) = (Arc::from([]), Arc::from([]));
+            self.triggers = Vec::new();
             (self.rate, self.pitch, self.wait_frames) = (1.0, 1.0, 0);
         }
         self

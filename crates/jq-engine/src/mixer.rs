@@ -17,7 +17,7 @@ use crate::meter::ChannelPeak;
 use crate::pool::StretchUnit;
 use crate::resample::kernel_table;
 use crate::stream::NO_POSITION;
-use crate::voice::{Context, Out, Voice, VoiceId};
+use crate::voice::{Context, Made, Out, TRIGGERS_PER_CALLBACK, Triggers, Voice, VoiceId};
 
 /// Blend of a hard stop (stop, STOP ALL, a fade of 0 s), against clicks.
 const STOP_FADE: Duration = Duration::from_millis(10);
@@ -29,6 +29,10 @@ pub const END_BLEND: Duration = Duration::from_millis(10);
 
 /// Blend from direct (or varispeed) playback over to the stretcher.
 pub const SWITCH_FADE: Duration = Duration::from_millis(20);
+
+/// How long before a trigger is heard it is told, beside two callbacks ([`Event::TriggerAhead`]): time to start a voice for
+/// it, whatever the length of the callbacks.
+pub const TRIGGER_LEAD: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Copy, Debug)]
 pub struct EngineConfig {
@@ -88,10 +92,10 @@ impl EngineConfig {
 pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
     let commands = 1024.max(config.max_voices * 4);
     let (cmd_tx, cmd_rx) = queue(commands);
-    // Beside the mixer's `reserve` (6 per voice and 16) it has room for many
+    // Beside the mixer's `reserve` (14 per voice and 16) it has room for many
     // reports of all voices and busses: with 64 of each 29, a second's worth.
     // So many of each channel beside them. (With every input in use as well 23.)
-    let (evt_tx, evt_rx) = queue(commands * 4 + config.max_voices * 2 + config.channels * 29);
+    let (evt_tx, evt_rx) = queue(commands * 4 + config.max_voices * 10 + config.channels * 29);
     // One matrix is on its way at a time, so the one before always has room.
     let (old_tx, old_rx) = queue(1);
     let report_every = (config.sample_rate / config.report_rate_hz.max(1)).max(1) as usize;
@@ -105,9 +109,9 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         events: evt_tx,
         // Every voice can start, finish, reach its end mark and the end of what
         // it plays and leave a loop in one callback, a tail end in whose place
-        // it came, and a few more be rejected; reports (positions, peaks,
-        // frozen values) never take that room.
-        reserve: config.max_voices * 6 + 16,
+        // it came, and a few more be rejected, and it can tell of some triggers;
+        // reports (positions, peaks, frozen values) never take that room.
+        reserve: config.max_voices * (6 + TRIGGERS_PER_CALLBACK) + 16,
         channels: config.channels,
         channel_peaks: filled(ChannelPeak::default(), config.channels).into(),
         report_every,
@@ -115,6 +119,7 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         clock: 0,
         stop_frames: frames_of(STOP_FADE, config.sample_rate),
         switch_frames: frames_of(SWITCH_FADE, config.sample_rate),
+        trigger_lead: frames_of(TRIGGER_LEAD, config.sample_rate),
         pool: (0..config.stretchers).map(|_| StretchUnit::new(config.sample_rate)).collect(),
         table: kernel_table(),
         prime_ratio: config.prime_ratio.max(1),
@@ -140,7 +145,7 @@ pub struct Mixer {
     commands: Consumer<Command>,
     events: Producer<Event>,
     /// Event slots kept free for `Started`, `Finished`, `Rejected`, `NearEnd`,
-    /// `SourceEnded`, `LoopExited`, `EffectsReplaced` and `TapClosed`: reports are only sent beyond them.
+    /// `SourceEnded`, `LoopExited`, `EffectsReplaced`, `TapClosed` and `TriggerAhead`: reports are only sent beyond them.
     reserve: usize,
     channels: usize,
     /// By channel of the device.
@@ -153,6 +158,8 @@ pub struct Mixer {
     stop_frames: u32,
     /// [`SWITCH_FADE`] in frames.
     switch_frames: u32,
+    /// [`TRIGGER_LEAD`] in frames.
+    trigger_lead: u32,
     /// Stretchers not lent to a voice; never grows past its capacity.
     pool: Vec<StretchUnit>,
     /// Kernel of the varispeed interpolation.
@@ -193,9 +200,15 @@ impl Mixer {
         let of_voices = self.voices.iter().filter_map(|v| v.chain.as_ref());
         self.keys.listen_to(of_voices.fold(self.busses.keys(), |keys, chain| keys | chain.keys()));
 
-        let ctx = Context { table: &self.table, prime_ratio: self.prime_ratio, keys: KeyAt::NONE };
         let channels = self.channels.max(1);
         let frames = out.len() / channels;
+        let ctx = Context {
+            table: &self.table,
+            prime_ratio: self.prime_ratio,
+            now: self.clock,
+            triggers_until: self.clock + 2 * frames as u64 + u64::from(self.trigger_lead),
+            keys: KeyAt::NONE,
+        };
         for v in &mut self.voices {
             v.begin(frames, &ctx);
         }
@@ -207,22 +220,30 @@ impl Mixer {
             self.ducks.begin_block(length);
             let ctx = Context { keys: self.keys.now(), ..ctx };
             for v in &mut self.voices {
+                // Where in the block it begins, and what is left from there on.
+                let from = v.take_early(length);
+                if from == length {
+                    continue;
+                }
                 let links = &mut self.links[..length];
                 let linked = v.links.begin_block();
                 if linked {
                     self.ducks.read(v.links.obeys(), links);
                 }
-                let input = v.live.and_then(|slot| self.inputs.block(slot));
-                let (frames, levels) = (&mut self.frames[..length], &mut self.levels[..length]);
+                let input =
+                    v.live.and_then(|slot| self.inputs.block(slot)).and_then(|input| input.get(from..));
+                let (frames, levels) = (&mut self.frames[from..length], &mut self.levels[from..length]);
+                let links = &mut links[from..];
+                let ctx = Context { keys: ctx.keys.from(from), ..ctx };
                 let played = v.render(frames, levels, links, input, &ctx);
                 if linked {
-                    self.ducks.feed(v.links.feeds(), &links[..played]);
+                    self.ducks.feed(v.links.feeds(), from, &links[..played]);
                 }
-                let (frames, levels) = (&mut self.frames[..played], &self.levels[..played]);
+                let (frames, levels) = (&mut frames[..played], &levels[..played]);
                 match &mut v.out {
-                    Out::Busses(sends) => sends.add(&mut self.busses.strips, frames, levels),
+                    Out::Busses(sends) => sends.add(&mut self.busses.strips, from, frames, levels),
                     Out::Direct(channel) => {
-                        for (out, frame) in block.chunks_exact_mut(channels).zip(frames) {
+                        for (out, frame) in block.chunks_exact_mut(channels).skip(from).zip(frames) {
                             if let Some([l, r]) = out.get_mut(*channel..*channel + 2) {
                                 *l += frame[0];
                                 *r += frame[1];
@@ -270,6 +291,7 @@ impl Mixer {
             if v.take_started() {
                 let _ = self.events.push(Event::Started(v.id));
             }
+            v.tell_triggers(&mut self.events);
             let (exits, last) = v.take_loop_exits();
             for i in 0..exits {
                 let _ = self.events.push(Event::LoopExited { id: v.id, last: last && i + 1 == exits });
@@ -305,9 +327,10 @@ impl Mixer {
             // With the event queue full (a control thread that has not polled
             // for very long), a finished voice waits silently for the next
             // callback, so its buffer is never freed here and its stream
-            // slot comes back.
+            // slot comes back. So does one with triggers still to be told.
             let voice = &self.voices[i];
-            if voice.is_finished() && !voice.owes_source_end() && self.events.slots() > 0 {
+            let told = !voice.owes_source_end() && !voice.owes_triggers();
+            if voice.is_finished() && told && self.events.slots() > 0 {
                 let mut v = self.voices.swap_remove(i);
                 if let Some(unit) = v.stretch.take() {
                     self.pool.push(unit);
@@ -321,6 +344,7 @@ impl Mixer {
                     loops: v.loops,
                     marks: v.marks,
                     effects: v.chain.map(Effects),
+                    triggers: v.triggers.map(Triggers),
                 });
             }
         }
@@ -386,6 +410,7 @@ impl Mixer {
                 pan: v.pan(),
                 rate: v.speed().0,
                 pitch: v.speed().1,
+                triggers: v.triggers_told(),
             });
         }
         let room = self.room();
@@ -472,7 +497,7 @@ impl Mixer {
 
     fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::Play { id, mut params, slot, chain } => {
+            Command::Play { id, mut params, slot, chain, triggers } => {
                 if !self.has_place() {
                     let _ = self.events.push(Event::Rejected {
                         id,
@@ -480,6 +505,7 @@ impl Mixer {
                         loops: params.loops,
                         marks: params.marks,
                         effects: chain.map(Effects),
+                        triggers: triggers.map(Triggers),
                     });
                 } else {
                     if self.is_full()
@@ -493,7 +519,7 @@ impl Mixer {
                         id,
                         params,
                         slot,
-                        chain,
+                        Made { chain, triggers },
                         self.stop_frames,
                         self.switch_frames,
                         &mut self.pool,

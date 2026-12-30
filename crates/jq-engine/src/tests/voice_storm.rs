@@ -70,6 +70,18 @@ fn loops(dice: &mut Dice, end: usize, frames: usize, least: usize) -> Vec<LoopRe
         .collect()
 }
 
+/// Anywhere, some only on a few passes.
+fn triggers(dice: &mut Dice, frames: usize) -> Vec<Trigger> {
+    let mut all: Vec<Trigger> = (0..dice.roll(12))
+        .map(|_| {
+            let passes = (dice.roll(3) == 0).then(|| (1..5).filter(|_| dice.roll(2) == 0).collect());
+            Trigger { at: dice.roll(frames as u32 + 1) as usize, passes }
+        })
+        .collect();
+    all.sort_by_key(|trigger| trigger.at);
+    all
+}
+
 fn voice(dice: &mut Dice, stretched: bool, least: usize) -> VoiceParams {
     let mut p = VoiceParams::new(buffer(dice, least));
     let frames = p.buffer.frames();
@@ -135,24 +147,31 @@ fn meddle(dice: &mut Dice, ctl: &mut Controller, id: VoiceId, stretched: bool, s
 }
 
 fn storm(seed: u32, stretched: bool, steady: bool) {
-    let mut dice = Dice(seed * 7919);
+    // (Apart, so that what is done stays the same whatever is added to it.)
+    let (mut dice, mut own) = (Dice(seed * 7919), Dice(seed * 15_485));
     let config = EngineConfig { stretchers: 3, max_voices: VOICES, ..EngineConfig::new(HZ, VOICES * 2) };
     let (mut ctl, mut mix) = engine(config);
-    let mut places: [Option<(VoiceId, Arc<AudioBuffer>)>; VOICES] = std::array::from_fn(|_| None);
+    let mut places: [Option<(VoiceId, Arc<AudioBuffer>, u64)>; VOICES] = std::array::from_fn(|_| None);
     let mut last = [[0.0_f32; 2]; VOICES];
-    let mut started = 0;
+    let (mut started, mut told) = (0, 0);
+    let mut clock = 0;
     for step in 0..400 {
         let over = step > 300;
         for (place, taken) in places.iter_mut().enumerate() {
             if taken.is_none() && !over && dice.roll(4) == 0 {
                 let mut p = voice(&mut dice, stretched, if steady { LONG } else { 0 });
                 p.out = VoiceOut::Direct(place * 2);
+                p.begin_at = (own.roll(3) == 0).then(|| clock + u64::from(own.roll(3000)));
+                p.triggers = triggers(&mut own, p.buffer.frames());
 
                 let buffer = p.buffer.clone();
-                *taken = Some((ctl.play(p).unwrap(), buffer));
+                let begins = p.begin_at.unwrap_or(0);
+                *taken = Some((ctl.play(p).unwrap(), buffer, begins));
                 started += 1;
             }
-            if let Some((id, _)) = taken
+            // (Moved to another place before it begins, it begins there at once, as if started there.)
+            if let Some((id, _, begins)) = taken
+                && (!steady || *begins <= clock)
                 && dice.roll(4) == 0
             {
                 meddle(&mut dice, &mut ctl, *id, stretched, steady);
@@ -176,10 +195,17 @@ fn storm(seed: u32, stretched: bool, steady: bool) {
                 *last = now;
             }
         }
+        let until = clock + 2 * length as u64 + 480;
+        clock += length as u64;
         for event in ctl.poll_events() {
+            if let Event::TriggerAhead { id, at, .. } = event {
+                let known = places.iter().flatten().any(|(of, ..)| *of == id);
+                assert!(known && at < until, "storm {seed}, step {step}: {at}, not before {until}");
+                told += 1;
+            }
             let (Event::Finished { id, .. } | Event::Rejected { id, .. }) = &event else { continue };
-            let place = places.iter_mut().find(|place| place.as_ref().is_some_and(|(of, _)| of == id));
-            let (_, buffer) = place.and_then(Option::take).expect("each voice ends once");
+            let place = places.iter_mut().find(|place| place.as_ref().is_some_and(|(of, ..)| of == id));
+            let (_, buffer, _) = place.and_then(Option::take).expect("each voice ends once");
             drop(event);
             assert_eq!(Arc::strong_count(&buffer), 1, "the buffer is back");
             if let Some(stream) = buffer.stream() {
@@ -188,9 +214,68 @@ fn storm(seed: u32, stretched: bool, steady: bool) {
         }
     }
     assert!(
-        started > VOICES && places.iter().all(Option::is_none) && mix.active_voices() == 0,
+        started > VOICES && told > 0 && places.iter().all(Option::is_none) && mix.active_voices() == 0,
         "storm {seed}"
     );
+}
+
+/// What is heard while anything is done to voices, with their triggers or without.
+fn with_triggers(seed: u32, triggered: bool) -> (Vec<f32>, usize) {
+    let mut dice = Dice(seed * 7919);
+    let config = EngineConfig { max_voices: VOICES, ..EngineConfig::new(HZ, VOICES * 2) };
+    let (mut ctl, mut mix) = engine(config);
+    let voices: Vec<VoiceId> = (0..VOICES)
+        .map(|place| {
+            let mut p = voice(&mut dice, false, 0);
+            p.out = VoiceOut::Direct(place * 2);
+            p.begin_at = Some(u64::from(dice.roll(3000)));
+            let triggers = triggers(&mut dice, p.buffer.frames());
+            p.triggers = if triggered { triggers } else { Vec::new() };
+            ctl.play(p).unwrap()
+        })
+        .collect();
+    let (mut heard, mut told) = (Vec::new(), 0);
+    for _ in 0..150 {
+        for id in &voices {
+            if dice.roll(8) == 0 {
+                meddle(&mut dice, &mut ctl, *id, false, false);
+            }
+        }
+        let length = [1, 64, 255, 256, 480, 1024][dice.roll(6) as usize];
+        let mut out = vec![0.0; length * VOICES * 2];
+        mix.process(&mut out);
+        heard.extend(out);
+        told += ctl.poll_events().filter(|e| matches!(e, Event::TriggerAhead { .. })).count();
+    }
+    (heard, told)
+}
+
+#[test]
+fn triggers_change_nothing_that_is_heard() {
+    let same = |with: &[f32], without: &[f32]| {
+        with.len() == without.len() && with.iter().zip(without).all(|(a, b)| a.to_bits() == b.to_bits())
+    };
+    let mut all = 0;
+    for seed in 1..30 {
+        let ((with, told), (without, none)) = (with_triggers(seed, true), with_triggers(seed, false));
+        assert_eq!(none, 0);
+        all += told;
+        assert!(same(&with, &without), "storm {seed}");
+    }
+    assert!(all > 300, "{all}");
+    // (Slowed down to half, a stretcher does something else each time by itself.)
+    for (rate, pitch) in [(0.8, 1.0), (1.25, 1.0), (1.0, 1.1)] {
+        let play = |triggers: Vec<Trigger>| {
+            let (mut ctl, mut mix) = setup_hz(1);
+            let mut p = VoiceParams::new(sine_buffer(300.0, 1.0));
+            p.loops = [LoopRegion { repeats: Some(2), ..vamp(10_000, 20_000) }].into();
+            (p.rate, p.pitch, p.triggers) = (rate, pitch, triggers);
+            ctl.play(p).unwrap();
+            render_until_finished(&mut ctl, &mut mix, 200_000).0
+        };
+        let at = (0..48_000).step_by(3000).map(Trigger::new).collect();
+        assert!(same(&play(at), &play(Vec::new())), "{rate} {pitch}");
+    }
 }
 
 #[test]

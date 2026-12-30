@@ -193,12 +193,12 @@ impl SendRamps {
         self.slots = self.slots & !(1 << slot) | u64::from(used) << slot;
     }
 
-    /// Adds the voice's `frames` to its busses and steps the sends ahead by as many. `levels` is the voice's level at
+    /// Adds the voice's `frames` to its busses, from frame `from` of the block on, and steps the sends ahead by as many. `levels` is the voice's level at
     /// each frame, which with the send may not exceed the maximum.
     ///
     /// Bad samples (NaN, infinite, far above any real level) are made harmless first, so that a bus only ever holds
     /// real numbers: one bad file silences neither the other voices of its bus nor, later, an effect with a memory.
-    pub(crate) fn add(&mut self, strips: &mut [Strip], frames: &mut [Frame], levels: &[f32]) {
+    pub(crate) fn add(&mut self, strips: &mut [Strip], from: usize, frames: &mut [Frame], levels: &[f32]) {
         if frames.is_empty() {
             return;
         }
@@ -208,7 +208,8 @@ impl SendRamps {
         let loudest = levels.iter().copied().fold(0.0, f32::max);
         for slot in bits(self.slots) {
             let Some(strip) = strips.get_mut(slot) else { continue };
-            let bus = strip.open().iter_mut().zip(frames.iter());
+            let Some(bus) = strip.open().get_mut(from..) else { continue };
+            let bus = bus.iter_mut().zip(frames.iter());
             let send = self.sends[slot];
             let (still, gain) = (send.is_still(), send.gain.value());
             if still && self.max.is_done() && loudest * gain <= self.max.value() {

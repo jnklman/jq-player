@@ -693,6 +693,7 @@ impl VirtualVoice {
             loops: self.params.loops.clone(),
             marks: self.params.marks.clone(),
             effects: None,
+            triggers: None,
         });
     }
 
@@ -928,6 +929,7 @@ impl VirtualVoice {
             pan: self.pan.value(),
             rate: self.rate.value(),
             pitch: self.pitch.value(),
+            triggers: None,
         }
     }
 
