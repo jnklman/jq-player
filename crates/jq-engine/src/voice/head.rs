@@ -143,7 +143,7 @@ impl Head {
     pub(super) fn new(p: &VoiceParams) -> Self {
         let loops = LoopState::new(p);
         let silent = loops.starts_in_gap(p);
-        Self {
+        let mut head = Self {
             pos: silent.unwrap_or(p.start),
             loops,
             crossfade: p.loop_crossfade_frames,
@@ -161,7 +161,11 @@ impl Head {
             last_pass: None,
             end_from: p.end_fade_from,
             edge: 1.0,
-        }
+        };
+        // Told as it is there also before anything is read, as of a voice that is started paused.
+        head.update_edges(&p.loops);
+        head.edge = head.level_at(head.pos, head.fades());
+        head
     }
 
     /// Notes which fades count where the head is now. A loop released

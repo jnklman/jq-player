@@ -37,6 +37,21 @@ fn a_voice_started_paused_is_silent_from_its_first_frame_until_resumed() {
     assert!(close(resumed[14], 0.034), "{resumed:?}");
 }
 
+/// Though nothing of it is read yet.
+#[test]
+fn a_voice_started_paused_in_its_fade_in_tells_the_level_there() {
+    let (mut ctl, mut mix) = engine(EngineConfig { report_rate_hz: 100, ..EngineConfig::new(RATE, 2) });
+    let mut p = VoiceParams::new(ramp_buffer(1000));
+    (p.start, p.paused, p.fade_in_frames) = (25, true, 100);
+    ctl.play(p).unwrap();
+    left(&mut mix, 30);
+    let told = ctl.poll_events().find_map(|event| match event {
+        Event::Position { frame, gain, .. } => Some((frame, gain)),
+        _ => None,
+    });
+    assert!(matches!(told, Some((25, gain)) if close(gain, 0.25)), "{told:?}");
+}
+
 #[test]
 fn a_voice_started_paused_stops_at_once() {
     let (mut ctl, mut mix) = setup(2);
