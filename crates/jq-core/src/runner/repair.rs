@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -102,6 +103,23 @@ impl Differs {
             _ => self == other,
         }
     }
+
+    /// The playlist whose item or gap between two items it is about.
+    fn list(&self) -> Option<CueId> {
+        match self {
+            Self::Extra((cue, Some(_))) | Self::Missing((cue, Some(_))) | Self::Timer((cue, _, Ok(_), _)) => {
+                Some(*cue)
+            }
+            _ => None,
+        }
+    }
+
+    /// Setting right the one was a try to set right the other.
+    fn is_same_try(&self, other: &Self) -> bool {
+        let gaps = |one: &Self, other: &Self| matches!((one, other), (Self::Timer(_), Self::Timer(_)));
+        self.is_same_matter(other)
+            || (gaps(self, other) && self.list().is_some() && self.list() == other.list())
+    }
 }
 
 /// What a timer is there for, if it starts no step of a playlist.
@@ -122,6 +140,8 @@ pub(super) struct Repairs {
     report: Option<(Snapshot, Instant)>,
     /// What was different then and has been since, and when it was found.
     suspects: Vec<(Differs, Instant)>,
+    /// Playlists that play on one of the two only or are at quite another step, since when.
+    far_lists: Vec<(CueId, Instant)>,
     /// Voices whose files are still being read.
     awaited: Vec<Awaited>,
     /// What was set right lately, and when.
@@ -228,6 +248,19 @@ impl Numbers {
     }
 }
 
+/// By how much voices whose triggers start cues are not where they are there, by their GOs: only those that are soon to be
+/// shifted ([`Runner::follow`]). What they have started is as late as they are, and has to stay so until then. Moved by
+/// itself, a fade that comes round with a loop would be over before the next trigger here though not there, and the two
+/// would start it in different passes from then on.
+pub(super) struct Late(Vec<(u64, f64)>);
+
+impl Late {
+    /// Seconds what belongs to the GO `go` may be off by on top of [`LATE`].
+    pub(super) fn of(&self, go: u64) -> f64 {
+        self.0.iter().filter(|(of, _)| *of == go).map(|(_, secs)| *secs).fold(0.0, f64::max)
+    }
+}
+
 /// What a voice is started with.
 pub(super) struct Ready {
     pub(super) path: PathBuf,
@@ -259,10 +292,43 @@ pub(super) fn timer_names(timers: &[ToldTimer]) -> Vec<TimerName> {
     names
 }
 
+/// The playlists that play on one of the two only, or are more than a step apart: by less they are as well while one of the
+/// two is a little later.
+fn far_lists(mine: &Snapshot, theirs: &Snapshot) -> Vec<CueId> {
+    // Two for each step: the gap before an item, and the item.
+    let places = |of: &Snapshot| {
+        let mut places: HashMap<CueId, usize> = HashMap::new();
+        let items = of
+            .voices
+            .iter()
+            .filter_map(|voice| Some((voice.name.0, voice.name.1?.saturating_mul(2).saturating_add(1))));
+        let gaps = of.timers.iter().filter_map(|timer| match timer.kind {
+            ToldKind::Item { step, .. } => Some((timer.cue, step.saturating_mul(2))),
+            _ => None,
+        });
+        for (cue, place) in items.chain(gaps) {
+            let latest = places.entry(cue).or_default();
+            *latest = place.max(*latest);
+        }
+        places
+    };
+    let (mine, theirs) = (places(mine), places(theirs));
+    let near = |cue: &CueId| matches!((mine.get(cue), theirs.get(cue)), (Some(own), Some(there)) if own.abs_diff(*there) <= 2);
+    let mut far: Vec<CueId> = mine.keys().chain(theirs.keys()).filter(|cue| !near(cue)).copied().collect();
+    far.sort_unstable();
+    far.dedup();
+    far
+}
+
 /// Which of `theirs` each of `mine` is, `theirs` being told `age` ago. Of several with the same name but for the last part, as
 /// cues that start one another in a circle have, it is the nearest in time of the same GO: which comes first changes each
 /// time one has come round. `None`: none, or it has just come round on one of the two.
-pub(super) fn same_timers(mine: &[ToldTimer], theirs: &[ToldTimer], age: Duration) -> Vec<Option<usize>> {
+pub(super) fn same_timers(
+    mine: &[ToldTimer],
+    theirs: &[ToldTimer],
+    age: Duration,
+    late: &Late,
+) -> Vec<Option<usize>> {
     let what = |timers| timer_names(timers).into_iter().map(|(cue, owner, kind, _)| (cue, owner, kind));
     let (names, there): (Vec<_>, Vec<_>) = (what(mine).collect(), what(theirs).collect());
     let mut same = vec![None; mine.len()];
@@ -276,7 +342,7 @@ pub(super) fn same_timers(mine: &[ToldTimer], theirs: &[ToldTimer], age: Duratio
         near.extend(of_name().filter_map(|told| {
             let (own, timer) = (&mine[i], &theirs[told]);
             let apart = (own.left - aged(timer.left, timer.paused, age)).abs();
-            let fits = (own.go, own.paused) == (timer.go, timer.paused) && apart <= LATE;
+            let fits = (own.go, own.paused) == (timer.go, timer.paused) && apart <= LATE + late.of(own.go);
             fits.then_some((apart, i, told))
         }));
     }
@@ -345,6 +411,7 @@ impl Runner {
         if theirs.number != self.mirror.number {
             self.repairs.report = None;
             self.repairs.suspects.clear();
+            self.repairs.far_lists.clear();
             self.still_follows(now);
             return Compared::default();
         }
@@ -355,8 +422,18 @@ impl Runner {
         self.agree_quietly(&theirs, age, now);
         self.keep_time(&theirs, &mine, age, now);
         let known = std::mem::take(&mut self.repairs.suspects);
+        let before = std::mem::take(&mut self.repairs.far_lists);
+        let far = far_lists(&mine, &theirs).into_iter().map(|cue| {
+            let since = before.iter().find(|(list, _)| *list == cue).map_or(now, |(_, since)| *since);
+            (cue, since)
+        });
+        self.repairs.far_lists = far.collect();
+        // (Of short items and gaps each report finds others that differ.)
+        let lists = &self.repairs.far_lists;
         let since = |differs: &Differs| {
-            known.iter().find(|(is, _)| is.is_same_matter(differs)).map_or(now, |(_, since)| *since)
+            let same = known.iter().find(|(is, _)| is.is_same_matter(differs)).map(|(_, since)| *since);
+            let list = lists.iter().find(|(list, _)| differs.list() == Some(*list)).map(|(_, since)| *since);
+            same.into_iter().chain(list).min().unwrap_or(now)
         };
         let suspects: Vec<(Differs, Instant)> =
             found.into_iter().map(|differs| (differs.clone(), since(&differs))).collect();
@@ -367,11 +444,11 @@ impl Runner {
         let done = &mut self.repairs.done;
         done.retain(|(before, at)| {
             let since = now.saturating_duration_since(*at);
-            let differs = |(differs, _): &(Differs, Instant)| before.is_same_matter(differs);
+            let differs = |(differs, _): &(Differs, Instant)| before.is_same_try(differs);
             since < HELPED || (since < FUTILE && due.iter().chain(&rest).any(differs))
         });
         let (futile, due): (Vec<_>, Vec<_>) = due.into_iter().partition(|(differs, _)| {
-            done.iter().filter(|(before, _)| before.is_same_matter(differs)).count() >= TRIES
+            done.iter().filter(|(before, _)| before.is_same_try(differs)).count() >= TRIES
         });
         done.extend(due.iter().map(|(differs, _)| (differs.clone(), now)));
         let rest: Vec<_> = rest.into_iter().chain(futile).collect();
@@ -398,6 +475,7 @@ impl Runner {
         self.mirror.number = theirs.number;
         self.mirror.late_exits.clear();
         self.repairs.suspects.clear();
+        self.repairs.far_lists.clear();
         // The orders of starts to come go by the numbers of the starts.
         self.mirror.begun = theirs.begun.iter().copied().collect();
         self.mirror.orders.clear();
@@ -527,6 +605,7 @@ impl Runner {
     /// as its file is read still is.
     pub(super) fn follow_no_longer(&mut self) {
         (self.repairs.suspects, self.repairs.done) = (Vec::new(), Vec::new());
+        self.repairs.far_lists.clear();
         self.repairs.alone = true;
         // (One that plays already, if elsewhere, plays on.)
         let mut awaited = std::mem::take(&mut self.repairs.awaited);
@@ -714,6 +793,15 @@ impl Runner {
         self.both(mine, theirs).filter_map(of).collect()
     }
 
+    pub(super) fn late(&self, mine: &Snapshot, theirs: &Snapshot, age: Duration) -> Late {
+        let of = |offset: Offset| {
+            let a = &self.active[self.voice_there((offset.cue, offset.step))?];
+            let off = offset.secs.abs();
+            (!a.triggers.is_empty() && (super::drift::FAR..=FAR).contains(&off)).then_some((a.go, off))
+        };
+        Late(self.offsets(mine, theirs, age).into_iter().filter_map(of).collect())
+    }
+
     /// All that is not as it was there `age` ago and as it has gone on since.
     fn differences(&self, mine: &Snapshot, theirs: &Snapshot, age: Duration) -> Vec<Differs> {
         let mut found = Vec::new();
@@ -786,8 +874,9 @@ impl Runner {
         for (a, own, there) in self.both(mine, theirs) {
             self.voice_differs(a, own, there, (age, lag(mine, theirs)), &mut found);
         }
-        self.timers_differ(mine, theirs, age, &mut found);
-        self.fades_differ(mine, theirs, age, &mut found);
+        let late = self.late(mine, theirs, age);
+        self.timers_differ(mine, theirs, (age, &late), &mut found);
+        self.fades_differ(mine, theirs, (age, &late), &mut found);
         for id in self.show.stopwatches.iter().map(|watch| &watch.id) {
             let of = |told: &Snapshot| {
                 let of = told.watches.iter().find(|(watch, ..)| watch == id);
@@ -899,13 +988,19 @@ impl Runner {
         }
     }
 
-    fn timers_differ(&self, mine: &Snapshot, theirs: &Snapshot, age: Duration, found: &mut Vec<Differs>) {
+    fn timers_differ(
+        &self,
+        mine: &Snapshot,
+        theirs: &Snapshot,
+        (age, late): (Duration, &Late),
+        found: &mut Vec<Differs>,
+    ) {
         let (names, there) = (timer_names(&mine.timers), timer_names(&theirs.timers));
-        let same = same_timers(&mine.timers, &theirs.timers, age);
+        let same = same_timers(&mine.timers, &theirs.timers, age, late);
         let left = |timer: &ToldTimer| aged(timer.left, timer.paused, age);
         let alike = |own: &ToldTimer, timer: &ToldTimer| {
             (own.go, own.paused) == (timer.go, timer.paused)
-                && (own.left - left(timer)).abs() <= LATE
+                && (own.left - left(timer)).abs() <= LATE + late.of(own.go)
                 && same_kind(&own.kind, &timer.kind, age)
         };
         // Those that come round again and again are due on one of the two while they have just begun anew on the other.
@@ -915,7 +1010,7 @@ impl Runner {
                 let (of, own) = (&names[*i], &mine.timers[*i]);
                 (of.0, of.1, of.2) == (name.0, name.1, name.2)
                     && (own.go, own.paused) == (timer.go, timer.paused)
-                    && (left(timer) <= LATE || own.left <= LATE)
+                    && left(timer).min(own.left) <= LATE + late.of(own.go)
             });
             turned.map(|i| own.remove(i)).is_some()
         };
@@ -938,7 +1033,13 @@ impl Runner {
         own.into_iter().for_each(|i| differs(&names[i]));
     }
 
-    fn fades_differ(&self, mine: &Snapshot, theirs: &Snapshot, age: Duration, found: &mut Vec<Differs>) {
+    fn fades_differ(
+        &self,
+        mine: &Snapshot,
+        theirs: &Snapshot,
+        (age, late): (Duration, &Late),
+        found: &mut Vec<Differs>,
+    ) {
         let moves = |fade: &ToldFade| {
             let mut moves: Vec<String> = (fade.moves.iter())
                 .filter(|m| !m.over)
@@ -955,7 +1056,8 @@ impl Runner {
         };
         // As good as over on one may be over on the other, also if it was paused just then and stays like that: brought
         // here, it would have nothing left to move.
-        let ends = |fade: &ToldFade, age: Duration| !fade.loaded && left(fade, age) <= LATE;
+        let ends =
+            |fade: &ToldFade, age: Duration| !fade.loaded && left(fade, age) <= LATE + late.of(fade.go);
         for fade in &theirs.fades {
             if self.show.cue(fade.cue).is_none() {
                 continue;
@@ -963,7 +1065,7 @@ impl Runner {
             let own = mine.fades.iter().find(|own| own.cue == fade.cue);
             let same = own.map_or(ends(fade, age), |own| {
                 (own.go, own.paused, own.loaded) == (fade.go, fade.paused, fade.loaded)
-                    && (left(own, Duration::ZERO) - left(fade, age)).abs() <= LATE
+                    && (left(own, Duration::ZERO) - left(fade, age)).abs() <= LATE + late.of(own.go)
                     && (fade.loaded || moves(own) == moves(fade))
             });
             if !same {
@@ -1001,9 +1103,20 @@ impl Runner {
         let mut known = Vec::new();
         for fade in &theirs.fades {
             let own = self.fading.iter().find(|own| (own.cue, own.go) == (fade.cue, fade.go));
-            if let (Some((_, there)), Some(here)) =
-                (fade.chains.first(), own.and_then(|own| own.chains.first()))
-            {
+            let Some(own) = own.map(|own| &own.chains) else { continue };
+            let is = |here: &ChainMove, there: &ToldChain| match (&here.of, there) {
+                (ChainOf::Voice(voice), ToldChain::Voice(name)) => {
+                    self.voice_there(*name).is_some_and(|i| self.active[i].voice == *voice)
+                }
+                (ChainOf::Bus(bus), ToldChain::Bus(of)) => bus == of,
+                _ => false,
+            };
+            // (A load moves what ran already by a number of its own.)
+            for (of, there) in &fade.chains {
+                known.extend(own.iter().find(|here| is(here, of)).map(|here| (*there, here.id)));
+            }
+            // What it moves is not here yet, or no longer.
+            if let (Some((_, there)), Some(here)) = (fade.chains.first(), own.first()) {
                 known.push((*there, here.id));
             }
         }
@@ -1135,6 +1248,10 @@ impl Runner {
                 (Some(name.0), Repaired::Next, true)
             }
             Differs::Timer(name) => {
+                if name.2.is_ok() {
+                    // (Dropped while nothing of it played.)
+                    self.take_order(name.0, theirs);
+                }
                 self.set_timers(*name, theirs, age, now, numbers);
                 (Some(name.0), Repaired::Next, true)
             }

@@ -36,6 +36,16 @@ pub(super) struct Fading {
 }
 
 impl Fading {
+    /// It and `other`, another part of what the same cue does, as one that runs until both are over.
+    pub(super) fn with(mut self, other: Self, now: Instant) -> Self {
+        let elapsed = |f: &Self| f.paused_at.unwrap_or(now).saturating_duration_since(f.started);
+        let left = other.duration.saturating_sub(elapsed(&other));
+        self.duration = self.duration.max(elapsed(&self) + left);
+        self.moves.extend(other.moves);
+        self.chains.extend(other.chains);
+        self
+    }
+
     /// It still has something to move. A cue that waits has nothing, and runs its time. `voice` gives those that count.
     pub(super) fn goes_on<'a>(&self, faders: &Faders, voice: impl Fn(VoiceId) -> Option<&'a Active>) -> bool {
         let moves = |chain: &ChainMove| match &chain.of {

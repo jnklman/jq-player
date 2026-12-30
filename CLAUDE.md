@@ -530,7 +530,9 @@
   voice that is right already is not touched, and whatever is read is brought within the show's limits first (`Snapshot::sane`,
   `sane_…`). A `Told` with counts or places no runner could have told is not obeyed (`Told::is_sane`): a new number by which something is
   reckoned or kept has to be checked there. What still waits for its file when this computer takes over starts all the same
-  (`Repairs::awaited`), but for what the operator does meanwhile. Where the engine moves a voice's gain, pan, speed or sends, `runner/ways.rs` notes the way, as the engine does not
+  (`Repairs::awaited`), but for what the operator does meanwhile. Fades are
+  looked up by their cue, so one never has two (`Fading::with` joins them). What a voice's triggers have started is as late as the voice until that is shifted (`Late`): never bring it to its time by itself.
+  Where the engine moves a voice's gain, pan, speed or sends, `runner/ways.rs` notes the way, as the engine does not
   tell it: a new command that moves one has to go there as well. Places in files are told (`Offset`), and up to 0.15 s
   apart corrected by speed. Tested in `tests/mirror/repair.rs`.
   `runner/drift.rs` (pure logic) says how much faster or slower each voice is read, at most `MAX_CORRECTION`, and learns from all of them how the

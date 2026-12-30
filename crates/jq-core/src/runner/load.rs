@@ -120,7 +120,17 @@ impl Aside {
     fn join(self, r: &mut Runner) {
         r.active.extend(self.active);
         r.timers.extend(self.timers);
-        r.fading.extend(self.fading);
+        for f in self.fading {
+            // What the same cue does to those that ran already (see `Runner::replay_on_live`): it runs only once.
+            let is_it = |own: &Fading| {
+                (own.cue, own.go, own.paused_at.is_some()) == (f.cue, f.go, f.paused_at.is_some())
+            };
+            let same = r.fading.iter().position(is_it).map(|i| r.fading.remove(i));
+            r.fading.push(match same {
+                Some(own) => f.with(own, r.now),
+                None => f,
+            });
+        }
         r.group_follows.extend(self.group_follows);
         r.orders.extend(self.orders);
         r.playhead = self.playhead;

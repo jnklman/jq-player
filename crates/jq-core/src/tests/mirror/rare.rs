@@ -232,3 +232,112 @@ fn a_fade_of_effects_that_is_brought_back_stays() {
     pair.agree_after(2000);
     assert_eq!((fades(&pair.lead), fades(&pair.beside)), (0, 0));
 }
+
+/// A start at a time of an effect cue that moves what ran already and what the start brings: its fade was there twice, of
+/// which only one was told, and what the other moved came to a standstill.
+#[test]
+fn an_effect_cue_a_start_at_a_time_goes_through_fades_only_once() {
+    let (bed, second) = (delayed("1"), with_follow(delayed("2"), FollowWhen::After { secs: 0.1 }));
+    let state = vec![Effect::new(EffectKind::Delay(Delay { wet: 0.2, ..Delay::default() }))].into();
+    let targets = Targets::Cues([bed.id, second.id].into());
+    let effect = EffectCue { chain: state, duration: 3.0, ..EffectCue::new(targets) };
+    let mut pair = Pair::new(vec![bed, second, control("3", CueKind::Effect(effect))]);
+    pair.reports = Some(250);
+    for rig in [&mut pair.lead, &mut pair.beside] {
+        know_lengths(rig, &["len9000.wav"]);
+    }
+    let fades = |rig: &Rig| rig.runner.state(rig.now()).fading.len();
+    pair.act(Action::Go);
+    pair.run(300);
+    pair.act(Action::StartAt(pair.id("2"), 600));
+    pair.run(200);
+    assert_eq!((fades(&pair.lead), fades(&pair.beside)), (1, 1));
+    pair.beside.runner.forget_fades();
+    pair.run(900);
+    assert_eq!((fades(&pair.lead), fades(&pair.beside)), (1, 1));
+    assert_eq!(pair.repaired(), [Repaired::Fade]);
+    assert!(pair.unlike().is_empty(), "{:?}", pair.unlike());
+    pair.agree_after(2500);
+    assert_eq!((fades(&pair.lead), fades(&pair.beside)), (0, 0));
+    for number in ["1", "2"] {
+        assert_eq!((wet(&pair.lead, number), wet(&pair.beside, number)), (0.2, 0.2), "{number}");
+    }
+}
+
+/// What is left of the group fades out by a cue of its own, after which it is to go on: a fade by hand changes nothing one
+/// hears, but calls that off.
+#[test]
+fn a_second_fade_of_the_last_cue_of_a_group_ends_its_course_on_both() {
+    for press in [Action::FadeCue as fn(CueId) -> Action, Action::StopCue] {
+        let inside = with_follow(sound("1.1", "len9000.wav"), FollowWhen::After { secs: 0.1 });
+        let out = fade("1.2", Targets::Cues([inside.id].into()), VolumeAction::FadeOut, Some(0.8));
+        let cues = vec![inside, out];
+        let group = with_follow(group_of("1", GroupMode::Sequence, cues), FollowWhen::End);
+        let mut pair = Pair::new(vec![group, sound("2", "len9000.wav")]);
+        pair.act(Action::Go);
+        pair.run(400);
+        assert!(active_state(&pair.lead, "1.1").is_some());
+        pair.act(press(pair.id("1.1")));
+        pair.agree_after(1500);
+        assert_eq!((pair.lead.active(), pair.beside.active()), (Vec::new(), Vec::new()));
+    }
+}
+
+/// Short items with short gaps, started again much later on the other: one report finds an item that is missing, the next a
+/// gap, each time of another step. Neither was there for two in a row, so it stayed steps behind.
+#[test]
+fn a_playlist_of_short_items_and_gaps_is_brought_back() {
+    let list = with_cue(playlist("1", &["len60.wav"; 6], 0.04, true), |cue| {
+        let CueKind::Playlist(list) = &mut cue.kind else { unreachable!() };
+        list.shuffle = Shuffle::PerPass;
+    });
+    let mut pair = Pair::new(vec![list]);
+    (pair.reports, pair.loads_at_once) = (Some(250), true);
+    pair.run(20);
+    pair.act(Action::Go);
+    pair.run(1000);
+    pair.beside.act(Action::StopAll);
+    pair.run(110);
+    pair.beside.act(Action::StartCue(pair.id("1")));
+    pair.run(4000);
+    let item =
+        |rig: &Rig| active_state(rig, "1").and_then(|state| state.item).map(|item| (item.index, item.file));
+    let mut same = 0;
+    for _ in 0..200 {
+        pair.run(10);
+        same += u32::from(item(&pair.lead).is_some() && item(&pair.lead) == item(&pair.beside));
+    }
+    // (It is 30 ms later, and between the items there is nothing.)
+    assert!(same > 40, "{same} of 200");
+}
+
+/// After a jump the voice beside is late by the way of the command and by what is read ahead, until it is shifted. A fade
+/// its triggers start, longer than a pass of the loop, was meanwhile brought to where it is there: over before the next
+/// trigger, it was started in the other passes from then on.
+#[test]
+fn what_a_late_voice_has_started_stays_as_late_until_it_is_shifted() {
+    let bed = sound("1", "len90000.wav");
+    let mut moves = with_second(
+        fade("3", Targets::Cues([bed.id].into()), VolumeAction::FadeTo, Some(0.31)),
+        SecondTrigger::Ignore,
+    );
+    // (To where it is already, so only when it runs is to be told apart.)
+    if let CueKind::Volume(volume) = &mut moves.kind {
+        volume.volume_db = Some(0.0);
+    }
+    let looped = with_cue(vamped("2", "len9000.wav", &[(2.0, 2.23)], &[]), |cue| {
+        let CueKind::Sound(sound) = &mut cue.kind else { unreachable!() };
+        sound.marks = vec![triggers::starts(2.1, &moves)];
+    });
+    let show = Show { cues: vec![bed, looped, moves], ..Show::default() };
+    let mut pair = Pair::with(show, Way::Constant(50));
+    (pair.reports, pair.ppm) = (Some(250), 1000.0);
+    pair.act(Action::Go);
+    pair.run(20_000);
+    pair.act(Action::Go);
+    pair.run(1000);
+    let cue = pair.id("2");
+    pair.control(Control::Position { cue, to: PositionTo::Absolute { secs: 2.0 } });
+    pair.run(6000);
+    assert!(!pair.repaired().contains(&Repaired::Fade), "{:?}", pair.repaired());
+}

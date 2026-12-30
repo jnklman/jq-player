@@ -364,6 +364,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Start cues whose targets lead back to them in more than one way without taking any time no longer freeze the program.
 - Loading or starting a cue at a time counts right behind a cue that is shorter than the time before its end at which
   the next one starts: that one starts with it, as after a GO. Before, it started at its end.
+- A fade, pan, rate or effect cue passed while starting at a time is listed once among the running cues, not twice, if it
+  moves both a cue that ran already and one that the start brings.
 - Loading or starting a cue at a time goes on right behind a group that is empty or whose cues take no time. Before,
   what follows such a group began only at the time loaded, or at the next event before that.
 - Starting a cue at a time says so if its file can no longer be read. Before, nothing played and nothing was said.

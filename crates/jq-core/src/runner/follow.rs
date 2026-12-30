@@ -196,14 +196,20 @@ impl Runner {
         let since = self.following.kept.replace(time).map_or(0.0, |kept| (time - kept).clamp(0.0, 1.0));
         let before = std::mem::take(&mut self.following.far);
         let mut closer = Closer { since, before, far: Vec::new() };
+        // (What a voice has started that is still to be shifted is as late as that.)
+        let late = self.late(mine, theirs, age);
+        let waits = |go: u64| late.of(go) > 0.0;
         let names = timer_names(&mine.timers);
-        let there = same_timers(&mine.timers, &theirs.timers, age);
+        let there = same_timers(&mine.timers, &theirs.timers, age, &late);
         for (((timer, own), name), told) in self.timers.iter_mut().zip(&mine.timers).zip(&names).zip(there) {
             let Some(told) =
                 told.map(|i| &theirs.timers[i]).filter(|told| told.go == own.go && told.paused == own.paused)
             else {
                 continue;
             };
+            if waits(own.go) {
+                continue;
+            }
             let same = matches!((&own.kind, &told.kind), (ToldKind::Item { .. }, ToldKind::Item { .. }))
                 || own.kind == told.kind;
             // (What is left there becomes less.)
@@ -215,7 +221,8 @@ impl Runner {
                 }
             }
         }
-        for fading in self.fading.iter_mut().filter(|fading| fading.paused_at.is_none()) {
+        let fades = self.fading.iter_mut().filter(|fading| fading.paused_at.is_none() && !waits(fading.go));
+        for fading in fades {
             let of = |told: &Snapshot| told.fades.iter().find(|fade| fade.cue == fading.cue).cloned();
             if let (Some(own), Some(there)) = (of(mine), of(theirs))
                 && (own.go, there.paused, own.loaded, there.loaded) == (there.go, false, false, false)

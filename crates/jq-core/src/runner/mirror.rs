@@ -4,7 +4,7 @@ use std::collections::hash_map::Entry;
 use std::time::{Duration, Instant};
 
 use jq_engine::VoiceId;
-use jq_show::{CueId, ExitLoop, LoopLevel, StopwatchAction};
+use jq_show::{Cue, CueId, ExitLoop, LoopLevel, StopwatchAction};
 
 use super::action::{Action, Control, EffectTo};
 use super::active::{Active, TimerKind};
@@ -250,7 +250,7 @@ impl Runner {
             Action::ResumeAll => self.pausing(None, false),
             Action::TogglePauseAll => self.pausing(None, self.toggle_pauses(None)),
             Action::ReleaseCue(id) => {
-                let acts = |cue: &jq_show::Cue| cue.second_trigger != jq_show::SecondTrigger::Ignore;
+                let acts = |cue: &Cue| cue.second_trigger != jq_show::SecondTrigger::Ignore;
                 let runs = self.releases.contains(&id) && self.is_running_tree(id);
                 same(runs && self.show.cue(id).is_some_and(acts))
             }
@@ -356,7 +356,9 @@ impl Runner {
         cues.retain(|cue| {
             let ids = self.with_descendants(*cue);
             let sounds = |a: &Active| ids.contains(&a.cue) && !a.is_cut_off();
-            self.active.iter().chain(&self.tails).any(sounds) || self.is_pending(&ids)
+            self.active.iter().chain(&self.tails).any(sounds)
+                || self.is_pending(&ids)
+                || self.ends_a_group(&ids)
         });
         (!cues.is_empty()).then_some(Did::Stop { cues })
     }
@@ -366,9 +368,23 @@ impl Runner {
         cues.retain(|cue| {
             let ids = self.with_descendants(*cue);
             let sounds = |a: &Active| ids.contains(&a.cue) && (!a.stopping || a.continues);
-            self.active.iter().chain(&self.tails).any(sounds) || self.is_pending(&ids)
+            self.active.iter().chain(&self.tails).any(sounds)
+                || self.is_pending(&ids)
+                || self.ends_a_group(&ids)
         });
         (!cues.is_empty()).then_some(Did::Fade { cues, secs: self.settings.fade_all })
+    }
+
+    /// The cues `ids` are on their way out, but a group around them is still to go on to its next cue: a stop of what is
+    /// left of it calls that off (see [`Runner::end_group_chains`]).
+    fn ends_a_group(&self, ids: &[CueId]) -> bool {
+        let follows = self.timers.iter().filter(|t| t.kind == TimerKind::Follow).map(|t| t.owner);
+        let mut going = self.group_follows.iter().map(|f| f.group).chain(follows);
+        self.active.iter().any(|a| ids.contains(&a.cue))
+            && going.any(|group| {
+                let inside = self.show.cue(group).map(Cue::descendants).unwrap_or_default();
+                ids.iter().any(|id| inside.contains(id))
+            })
     }
 
     /// Something of the cues `ids` waits, is to follow or moves something.
