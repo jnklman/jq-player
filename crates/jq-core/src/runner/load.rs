@@ -86,6 +86,7 @@ impl Aside {
     /// All its times later by `by` (see [`RepeatSkip`]).
     fn shift(&mut self, by: Duration) {
         for a in &mut self.active {
+            a.begins += by;
             for at in [&mut a.started, &mut a.frame_at, &mut a.paused_at] {
                 *at = at.map(|at| at + by);
             }
@@ -567,6 +568,7 @@ impl Runner {
             at_mark: matches!(h.exits.first(), Some(LoopExit::AtNextMark { .. })),
             stop: h.stop_on_exit,
         };
+        a.triggers_told = p.triggers_from;
         // Resumed from a pause it comes in without a click.
         p.paused |= how.blend;
         let voice = self.engine.play(p)?;

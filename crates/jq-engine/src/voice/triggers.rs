@@ -11,6 +11,7 @@ use rtrb::Producer;
 
 use super::head::{Head, Leap};
 use super::params::{LoopRegion, VoiceId};
+use crate::loops::LoopState;
 use crate::memory::room_for;
 use crate::messages::Event;
 
@@ -35,6 +36,19 @@ impl Trigger {
     pub fn new(at: usize) -> Self {
         Self { at, passes: None }
     }
+
+    /// Index of the first of `triggers` from frame `at` on.
+    pub fn first_from(triggers: &[Self], at: usize) -> usize {
+        triggers.partition_point(|trigger| trigger.at < at)
+    }
+
+    /// The pass as which it is told when playback comes to it at `place`, if it counts there.
+    pub fn counts_at(&self, (part, pass): Place, loops: &[LoopRegion]) -> Option<u32> {
+        if !loops.get(part).is_some_and(|l| (l.start..l.end).contains(&self.at)) {
+            return Some(1);
+        }
+        self.passes.as_ref().is_none_or(|passes| passes.binary_search(&pass).is_ok()).then_some(pass)
+    }
 }
 
 /// How far a voice has got with telling its triggers ([`Event::Position`]), for another one to go on from there
@@ -56,11 +70,41 @@ pub struct TriggerCursor {
 const ALL: usize = usize::MAX;
 
 impl TriggerCursor {
-    fn new((part, pass): Place, next: usize) -> Self {
+    /// At `place`, with trigger `next` still to come.
+    pub fn new((part, pass): Place, next: usize) -> Self {
         Self { part, pass, next, before: ALL }
     }
 
-    fn place(&self) -> Place {
+    /// For a voice that starts at `place`, where trigger `first` is the first from its start on: what is behind that, or
+    /// was told already as `given` says, is done.
+    pub fn starting(given: Option<Self>, place: Place, first: usize) -> Self {
+        let Some(given) = given else { return Self::new(place, first) };
+        match given.place().cmp(&place) {
+            Ordering::Less => Self::new(place, first),
+            Ordering::Equal => Self { next: given.next.max(first), ..given },
+            Ordering::Greater if given.is_before(place) => Self { before: given.before.max(first), ..given },
+            Ordering::Greater => given,
+        }
+    }
+
+    /// Loops hold again, as `state` says: what comes after the first that does is still to come, also if it was told.
+    /// `first_from` gives the first trigger from a frame on.
+    pub fn hold(&mut self, state: &LoopState, loops: &[LoopRegion], first_from: impl Fn(usize) -> usize) {
+        let part = state.released.max(state.current);
+        let Some(l) = loops.get(part).filter(|_| self.part > part) else { return };
+        let pass = if part == state.current { state.pass } else { 1 };
+        *self = Self::new((part, pass), first_from(l.end));
+    }
+
+    /// Where a pass begins, however far in it playback is.
+    pub fn start_of((part, pass): Place, loops: &[LoopRegion]) -> usize {
+        match loops.get(part) {
+            Some(l) if pass > 1 => l.start,
+            _ => part.checked_sub(1).and_then(|i| loops.get(i)).map_or(0, |l| l.end),
+        }
+    }
+
+    pub fn place(&self) -> Place {
         (self.part, self.pass)
     }
 
@@ -70,7 +114,7 @@ impl TriggerCursor {
     }
 
     /// The first trigger still to come at `place`: none if that is over.
-    fn next_at(&self, place: Place) -> usize {
+    pub fn next_at(&self, place: Place) -> usize {
         if place == self.place() {
             self.next
         } else if self.is_before(place) {
@@ -81,7 +125,7 @@ impl TriggerCursor {
     }
 
     /// Goes on to `place` if that comes later, where `first` is the first trigger.
-    fn enter(&mut self, place: Place, first: usize) {
+    pub fn enter(&mut self, place: Place, first: usize) {
         if place > self.place() {
             let before = if Self::new(place, 0).is_before(self.place()) { self.next } else { ALL };
             *self = Self { before, ..Self::new(place, first) };
@@ -89,7 +133,7 @@ impl TriggerCursor {
     }
 
     /// All before `next` at `place` is done.
-    fn pass(&mut self, place: Place, next: usize) {
+    pub fn pass(&mut self, place: Place, next: usize) {
         self.enter(place, next);
         if place == self.place() {
             self.next = self.next.max(next);
@@ -147,22 +191,13 @@ impl Track {
 
     /// Index of the first trigger from frame `at` on.
     fn first_from(&self, at: usize) -> usize {
-        self.list.partition_point(|trigger| trigger.at < at)
+        Trigger::first_from(&self.list, at)
     }
 
     /// The voice starts with `head` at frame `start`; what is behind that, or was told already, is done.
     pub(super) fn begin(&mut self, head: &Head, loops: &[LoopRegion], start: usize) {
         let first = self.first_from(start);
-        let place = head.place(loops);
-        let given = self.told;
-        self.told = match given.place().cmp(&place) {
-            Ordering::Less => TriggerCursor::new(place, first),
-            Ordering::Equal => TriggerCursor { next: given.next.max(first), ..given },
-            Ordering::Greater if given.is_before(place) => {
-                TriggerCursor { before: given.before.max(first), ..given }
-            }
-            Ordering::Greater => given,
-        };
+        self.told = TriggerCursor::starting(Some(self.told), head.place(loops), first);
         self.noted = self.told;
     }
 
@@ -225,12 +260,7 @@ impl Track {
     ) -> bool {
         let (part, pass) = leap.place;
         if leap.head.is_some() {
-            // Where this pass began, however far in it is.
-            let start = match loops.get(part) {
-                Some(l) if pass > 1 => l.start,
-                _ => part.checked_sub(1).and_then(|i| loops.get(i)).map_or(0, |l| l.end),
-            };
-            self.noted.enter(leap.place, self.first_from(start));
+            self.noted.enter(leap.place, self.first_from(TriggerCursor::start_of(leap.place, loops)));
         }
         // The pass that ends, then the one that plays: of two at once in this order.
         let mut runs = [(&leap.under, (part, pass.saturating_sub(1))), (&leap.head, leap.place)].map(
@@ -254,7 +284,7 @@ impl Track {
             };
             let (left, _, place) = &mut runs[run.0];
             let (index, place, ahead) = (left.start, *place, gone + run.1);
-            if let Some(pass) = self.counts(index, place, loops) {
+            if let Some(pass) = self.list.get(index).and_then(|trigger| trigger.counts_at(place, loops)) {
                 if self.due.len() >= self.due.capacity().min(NOTED) {
                     return false;
                 }
@@ -264,15 +294,6 @@ impl Track {
             left.start += 1;
             self.noted.pass(place, index + 1);
         }
-    }
-
-    /// The pass as which a trigger is told at `place`, if it counts there.
-    fn counts(&self, index: usize, (part, pass): Place, loops: &[LoopRegion]) -> Option<u32> {
-        let trigger = self.list.get(index)?;
-        if !loops.get(part).is_some_and(|l| (l.start..l.end).contains(&trigger.at)) {
-            return Some(1);
-        }
-        trigger.passes.as_ref().is_none_or(|passes| passes.binary_search(&pass).is_ok()).then_some(pass)
     }
 
     /// Forgets what is noted from the `keep`th on, to be noted anew.
@@ -315,16 +336,10 @@ impl Track {
 
     /// Loops hold again: what comes after the first that does is still to come, also if it was told.
     pub(super) fn hold(&mut self, head: &Head, loops: &[LoopRegion]) {
-        let state = &head.loops;
-        let part = state.released.max(state.current);
-        let Some(l) = loops.get(part) else { return };
-        let pass = if part == state.current { state.pass } else { 1 };
-        let end = TriggerCursor::new((part, pass), self.first_from(l.end));
-        for cursor in [&mut self.noted, &mut self.told] {
-            if cursor.part > part {
-                *cursor = end;
-            }
-        }
+        let list = &self.list;
+        let first_from = |at| Trigger::first_from(list, at);
+        self.noted.hold(&head.loops, loops, first_from);
+        self.told.hold(&head.loops, loops, first_from);
     }
 
     /// Whether something heard before the voice's frame `clock` is still to be told.

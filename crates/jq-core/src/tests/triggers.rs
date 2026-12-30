@@ -370,3 +370,45 @@ fn a_circle_without_time_is_broken_off() {
     assert!(!rig.runner.is_idle());
     assert_eq!(rig.runner.take_notices(), []);
 }
+
+/// A cue that sends a MIDI message.
+fn midi(number: &str) -> Cue {
+    control(number, CueKind::Midi(MidiCue { messages: vec![MidiMessage::NoteOff { channel: 0, note: 1 }] }))
+}
+
+/// Loaded at a time, what triggers have started by then is where it would be, nothing is sent, and only what comes later
+/// is started once it plays.
+#[test]
+fn a_load_at_a_time_starts_what_was_passed_and_goes_on_with_the_rest() {
+    for start in [false, true] {
+        for ms in [450, 390, 400, 410] {
+            let (early, late, sent) = (right("2", "len600.wav"), right("3", "len300.wav"), midi("4"));
+            let marks = vec![starts(0.2, &early), starts(0.3, &sent), starts(0.4, &late), starts(0.8, &sent)];
+            let mut rig = armed(vec![left("1", "len1000.wav", marks), early, late, sent]);
+            know_lengths(&mut rig, &["len1000.wav", "len600.wav", "len300.wav"]);
+            let recorder = devices::MidiRecorder::default();
+            rig.runner.set_midi_out(Some(Box::new(recorder.clone())));
+            let first = cue_id(&rig, "1");
+            rig.act(if start { Action::StartAt(first, ms) } else { Action::LoadAt(first, ms) });
+            if !start {
+                let gone = if ms < 400 { vec!["1", "2"] } else { vec!["1", "2", "3"] };
+                assert_eq!(sorted(rig.active()), gone, "loaded at {ms}");
+                rig.run(100);
+                assert_eq!(paused(&rig), vec![true; gone.len()]);
+                rig.act(Action::Go);
+            }
+            // At 700 the last one is over.
+            assert_eq!(rig.runner.state(rig.now()).tails.len(), 0);
+            rig.run(720 - ms / 10 * 10 - 100);
+            assert_eq!(sorted(rig.active()), ["1", "2", "3"], "at {ms}");
+            assert!((elapsed(&rig, "3") - 0.22).abs() < 0.03, "at {ms}: {}", elapsed(&rig, "3"));
+            rig.run(150);
+            assert_eq!((sorted(rig.active()), recorder.count()), (vec!["1".to_owned(), "2".into()], 0));
+            rig.run(100);
+            assert_eq!((rig.active(), recorder.count()), (vec!["1".to_owned()], 1), "at {ms}");
+            rig.run(200);
+            assert!(rig.runner.is_idle());
+            assert_eq!(rig.runner.take_notices(), []);
+        }
+    }
+}

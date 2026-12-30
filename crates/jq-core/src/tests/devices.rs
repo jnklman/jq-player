@@ -64,6 +64,12 @@ fn broken_osc_cue_reports_and_keeps_the_chain() {
 #[derive(Clone, Default)]
 pub(super) struct MidiRecorder(Arc<Mutex<Vec<Vec<u8>>>>);
 
+impl MidiRecorder {
+    pub(super) fn count(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+}
+
 impl midi::MidiSink for MidiRecorder {
     fn send(&mut self, _: &CueName, messages: Vec<Vec<u8>>) -> Result<(), jq_i18n::Detail> {
         self.0.lock().unwrap().extend(messages);
