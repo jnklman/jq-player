@@ -292,3 +292,21 @@ fn whatever_is_done_to_stretched_voices_they_all_end() {
         storm(seed, true, false);
     }
 }
+
+/// Long, for changes to how voices jump, end and blend: whatever clicks in it gets a test of its own.
+#[test]
+#[ignore = "takes half a minute"]
+fn whatever_is_done_to_voices_for_long_never_clicks() {
+    let seeds = std::sync::atomic::AtomicU32::new(25);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                while let seed = seeds.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    && seed <= 2000
+                {
+                    storm(seed, false, true);
+                }
+            });
+        }
+    });
+}

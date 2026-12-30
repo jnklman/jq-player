@@ -116,7 +116,7 @@ impl Feed {
     /// those frames count too, also across a jump back.
     fn left(&self, loops: &[LoopRegion]) -> Option<usize> {
         let ahead = if self.resampled { self.resampler.ahead() } else { 0 };
-        (!self.head.loops.loop_ahead(loops)).then(|| ahead + self.head.left())
+        (!self.head.loops.loop_ahead(loops)).then(|| ahead + self.head.left(loops))
     }
 }
 
@@ -1696,7 +1696,7 @@ impl Voice {
                 break;
             }
             let head = &self.feed.head;
-            let left = (!head.loops.loop_ahead(&self.loops)).then(|| head.left());
+            let left = (!head.loops.loop_ahead(&self.loops)).then(|| head.left(&self.loops));
             let blend = self.end_blend(left);
             let (l, r) = self.read_direct();
             self.take_frame::<CHAINED>(l * blend, r * blend, (frame, level, link));
@@ -1724,7 +1724,7 @@ impl Voice {
                 break;
             }
             let head = &mut self.feed.head;
-            let left = head.left();
+            let left = head.left(&self.loops);
             let edge = head.pass();
             let edge = edge * self.end_blend(Some(left));
             let [l, r] = input.and_then(|input| input.get(played)).copied().unwrap_or_default();

@@ -18,11 +18,40 @@ struct Fades {
     end: Option<(f64, f64)>,
 }
 
+/// The way on past the end of a loop that holds, for what fades out so near it that the file has not enough left: back to
+/// its start, or into its gap, as it would have been heard without the jump it fades out for.
+#[derive(Clone, Copy, Debug)]
+struct Onward {
+    /// The loop's; without a start its gap follows.
+    start: Option<usize>,
+    end: usize,
+    /// Frames the file has past the loop's end for the fade there, at most as many as that takes.
+    blend: usize,
+}
+
+impl Onward {
+    /// The frame at `at`, which counts on past the loop's end.
+    fn frame(&self, buffer: &AudioBuffer, at: usize) -> (f32, f32) {
+        let frame = |at: usize| if at < buffer.frames() { buffer.frame(at) } else { (0.0, 0.0) };
+        let Some(past) = at.checked_sub(self.end) else { return frame(at) };
+        let next = self.start.map(|start| start + past % (self.end - start).max(1));
+        let (l, r) = next.map_or((0.0, 0.0), frame);
+        if past >= self.blend {
+            return (l, r);
+        }
+        let (from_l, from_r) = frame(at);
+        let w = (self.blend - past) as f32 / self.blend as f32;
+        (l * (1.0 - w) + from_l * w, r * (1.0 - w) + from_r * w)
+    }
+}
+
 /// Secondary read head that keeps playing the material after a jump point
 /// while it fades out, so jumps crossfade instead of clicking.
 #[derive(Clone, Copy, Debug)]
 struct Tail {
+    /// With a way `onward` counted on past the loop's end.
     pos: usize,
+    onward: Option<Onward>,
     /// As they counted before the jump.
     fades: Fades,
     /// How far it had come in itself ([`Head::rise`]).
@@ -32,6 +61,16 @@ struct Tail {
 }
 
 impl Tail {
+    /// Its frame. Where the file is over and nothing goes on, the last one is held: from there it fades without a step.
+    #[inline]
+    fn frame(&self, buffer: &AudioBuffer) -> (f32, f32) {
+        match (self.onward, buffer.frames().checked_sub(1)) {
+            (Some(onward), _) => onward.frame(buffer, self.pos),
+            (None, Some(last)) => buffer.frame(self.pos.min(last)),
+            (None, None) => (0.0, 0.0),
+        }
+    }
+
     /// How much of it is heard.
     #[inline]
     fn weight(&self) -> f32 {
@@ -126,6 +165,9 @@ pub(super) struct Head {
     end_blend: usize,
     /// It jumped to the end, or into the blend there: it plays on where it was for so many more frames, for that blend.
     outro: Option<usize>,
+    /// How that goes on where too little is left for it, and the frames it is past the end of the loop, where `pos` stays.
+    onward: Option<Onward>,
+    past: usize,
     /// Jumps made so far, of any kind.
     jumps: u32,
     edges: Edges,
@@ -156,6 +198,8 @@ impl Head {
             gap: silent.map(|_| p.gap),
             end_blend: 0,
             outro: None,
+            onward: None,
+            past: 0,
             jumps: 0,
             edges: Edges::new(p),
             ahead: p.fade_in_ahead,
@@ -215,10 +259,19 @@ impl Head {
         self.end_blend = (f64::from(frames) * f64::from(rate)).ceil() as usize;
     }
 
-    /// File frames up to where playback ends (without loops).
+    /// File frames up to where playback ends (without loops, so from a gap as if that were left now).
     #[inline]
-    pub(super) fn left(&self) -> usize {
-        self.outro.unwrap_or(self.loops.end.saturating_sub(self.pos))
+    pub(super) fn left(&self, loops: &[LoopRegion]) -> usize {
+        self.outro.unwrap_or_else(|| {
+            let from = self.gap.and_then(|_| self.fading_end(loops)).map_or(self.pos, |layer| layer.pos);
+            self.loops.end.saturating_sub(from)
+        })
+    }
+
+    /// The end of a pass that fades into the gap, if playback can go on from there: not past the start of the next loop.
+    fn fading_end(&self, loops: &[LoopRegion]) -> Option<Layer> {
+        let next_start = loops.get(self.loops.current + 1).map_or(usize::MAX, |next| next.start);
+        self.layer.filter(|layer| layer.full == 0 && layer.pos <= next_start)
     }
 
     pub(super) fn loop_pass(&self, loops: &[LoopRegion]) -> Option<LoopPass> {
@@ -250,8 +303,18 @@ impl Head {
         all: bool,
         stop: bool,
     ) {
+        let onward = self.way_on(loops);
         if let Some((to, crossfade)) = self.loops.exit_loop(loops, marks, exit, all, stop, self.pos as f64) {
-            self.leave_by_jump(loops, to, crossfade);
+            self.leave_by_jump(loops, to, crossfade, onward);
+        } else if onward.is_some()
+            && self.outro.is_none()
+            && !self.loops.loop_ahead(loops)
+            && self.left(loops) < self.end_blend
+        {
+            // Too near the end for the blend there: that goes past it.
+            self.loops.jump_at = None;
+            (self.outro, self.onward) = (Some(self.end_blend), onward);
+            self.loops.leave_loop(loops);
         }
     }
 
@@ -264,9 +327,21 @@ impl Head {
         }
     }
 
+    /// How what is heard goes on past the end of the loop it is in, if that holds. To be asked before the loops are told
+    /// of a jump.
+    fn way_on(&self, loops: &[LoopRegion]) -> Option<Onward> {
+        if self.outro.is_some() {
+            return self.onward;
+        }
+        let l = self.loops.current_loop(loops).filter(|l| (l.start..=l.end).contains(&self.pos))?;
+        let blend = self.file_end.saturating_sub(l.end).min(self.crossfade as usize);
+        let start = (l.gap() == 0).then_some(l.start);
+        (self.loops.holds() && self.gap.is_none()).then_some(Onward { start, end: l.end, blend })
+    }
+
     /// Jumps to the end `to` of the loop it is in, which is released.
-    fn leave_by_jump(&mut self, loops: &[LoopRegion], to: usize, crossfade: u32) {
-        self.jump_near(to, crossfade, self.loops.current + 1 < loops.len());
+    fn leave_by_jump(&mut self, loops: &[LoopRegion], to: usize, crossfade: u32, onward: Option<Onward>) {
+        self.jump_near(to, crossfade, self.loops.current + 1 < loops.len(), onward);
         if self.outro.is_some() {
             self.loops.leave_loop(loops);
         }
@@ -283,8 +358,9 @@ impl Head {
         buffer: &AudioBuffer,
         wait: usize,
     ) {
+        let onward = self.way_on(loops);
         self.loops.seek(loops, to, rearm);
-        self.jump_near(to, crossfade, self.loops.loop_ahead(loops));
+        self.jump_near(to, crossfade, self.loops.loop_ahead(loops), onward);
         if self.held == 0
             && !self.is_loaded(buffer)
             && self.outro.is_none()
@@ -344,7 +420,14 @@ impl Head {
         }
         if crossfade > 0 {
             let (pos, fades) = (self.pos, self.fades());
-            self.add_tail(Tail { pos, fades, level: 1.0, remaining: crossfade, total: crossfade });
+            self.add_tail(Tail {
+                pos,
+                onward: None,
+                fades,
+                level: 1.0,
+                remaining: crossfade,
+                total: crossfade,
+            });
         }
         self.jumps = self.jumps.wrapping_add(1);
         self.pos = to;
@@ -384,22 +467,30 @@ impl Head {
 
     /// Jumps to `to`, or to the end where nothing but the blend there follows (and no `loop_ahead`): that is no more to
     /// crossfade to than the end itself.
-    fn jump_near(&mut self, to: usize, crossfade: u32, loop_ahead: bool) {
+    fn jump_near(&mut self, to: usize, crossfade: u32, loop_ahead: bool, onward: Option<Onward>) {
         let near = crossfade > 0 && !loop_ahead && to + self.end_blend > self.loops.end;
-        self.jump(if near { self.loops.end } else { to }, crossfade);
+        self.jump(if near { self.loops.end } else { to }, crossfade, onward);
     }
 
-    fn jump(&mut self, to: usize, crossfade: u32) {
+    /// Jumps to `to`. What fades out goes `onward` if the file ends before that is done.
+    fn jump(&mut self, to: usize, crossfade: u32, onward: Option<Onward>) {
         self.jumps = self.jumps.wrapping_add(1);
-        // What still sounds in a gap is the pass that fades out there.
+        // What still sounds in a gap is the pass that fades out there, and what jumps before it left.
         let left = match self.gap {
-            Some(_) => self.layer.map_or(0, |layer| layer.remaining as usize),
-            None => self.left(),
+            Some(_) => {
+                let tails = self.tails.iter().flatten().map(|tail| tail.remaining);
+                tails.chain(self.layer.map(|layer| layer.remaining)).max().unwrap_or(0) as usize
+            }
+            None => self.outro.unwrap_or(self.loops.end.saturating_sub(self.pos)),
         };
-        self.outro = None;
-        if crossfade > 0 && self.end_blend > 0 && left > 0 && to >= self.loops.end {
+        let past = std::mem::take(&mut self.past);
+        (self.outro, self.onward) = (None, None);
+        if crossfade > 0 && self.end_blend > 0 && (left > 0 || onward.is_some()) && to >= self.loops.end {
             // Nothing follows that it could crossfade to.
-            self.outro = Some(self.end_blend.min(left));
+            if past > 0 || left < self.end_blend {
+                (self.onward, self.past) = (onward, past);
+            }
+            self.outro = Some(if self.onward.is_some() { self.end_blend } else { self.end_blend.min(left) });
             self.gap = self.gap.map(|_| left);
             return;
         }
@@ -423,15 +514,12 @@ impl Head {
             // Silent until now: nothing to crossfade from, the head fades in.
             self.rise = (crossfade > 0).then_some((0, crossfade));
         } else {
-            // Only as long as there is something to fade out. (With nothing at all only the fades' level blends.)
-            let crossfade = match self.file_end.saturating_sub(self.pos) {
-                0 => crossfade,
-                there => u32::try_from(there).map_or(crossfade, |there| crossfade.min(there)),
-            };
-            let (pos, fades) = (self.pos, self.fades());
+            let there = u32::try_from(self.file_end.saturating_sub(self.pos)).unwrap_or(u32::MAX);
+            let onward = onward.filter(|_| past > 0 || there < crossfade);
+            let (pos, fades) = (self.pos + past, self.fades());
             if crossfade > 0 {
                 let level = self.risen();
-                self.add_tail(Tail { pos, fades, level, remaining: crossfade, total: crossfade });
+                self.add_tail(Tail { pos, onward, fades, level, remaining: crossfade, total: crossfade });
             } else {
                 self.tails = [None; TAILS];
             }
@@ -502,17 +590,16 @@ impl Head {
     /// its level), or else from the end, fading in.
     fn leave_gap(&mut self, loops: &[LoopRegion]) {
         if self.pos >= self.loops.end {
-            return self.jump(self.loops.end, self.crossfade);
+            return self.jump(self.loops.end, self.crossfade, None);
         }
         self.gap = None;
-        let next_start = loops.get(self.loops.current + 1).map_or(usize::MAX, |n| n.start);
-        match self.layer {
-            Some(layer) if layer.full == 0 && layer.pos <= next_start => {
+        match self.fading_end(loops) {
+            Some(layer) => {
                 self.layer = None;
                 self.pos = layer.pos;
                 self.rise = (layer.remaining < layer.total).then_some((layer.remaining, layer.total));
             }
-            _ => self.rise = (self.crossfade > 0).then_some((0, self.crossfade)),
+            None => self.rise = (self.crossfade > 0).then_some((0, self.crossfade)),
         }
     }
 
@@ -524,12 +611,13 @@ impl Head {
         {
             self.loops.jump_at = None;
             if let Some(l) = self.loops.current_loop(loops) {
-                self.leave_by_jump(loops, l.end, crossfade);
+                self.leave_by_jump(loops, l.end, crossfade, None);
             }
         }
         if self.outro.is_some() {
             // (The fades count as they did.)
-            return self.left() > 0 && (self.gap.is_some() || self.pos < self.loops.end);
+            let goes_on = self.gap.is_some() || self.onward.is_some() || self.pos < self.loops.end;
+            return self.outro != Some(0) && goes_on;
         }
         // A negative delay: the next pass starts before this one ends, and
         // this one plays on under it.
@@ -579,7 +667,14 @@ impl Head {
                     Some(_) => {}
                 }
             } else {
-                self.jump(l.start, self.crossfade);
+                // Only as long as there is something to fade out. With nothing at all the pass before goes on as the new
+                // one does, so that a loop of the whole file has no dip and only the fades' level blends.
+                let (crossfade, onward) = match u32::try_from(self.file_end.saturating_sub(self.pos)) {
+                    Ok(0) => (self.crossfade, self.way_on(loops)),
+                    Ok(there) => (self.crossfade.min(there), None),
+                    Err(_) => (self.crossfade, None),
+                };
+                self.jump(l.start, crossfade, onward);
                 self.loops.count_pass();
             }
         }
@@ -645,7 +740,11 @@ impl Head {
     /// The frame at the position and the level the fades give it, then one ahead.
     #[inline]
     fn read_head(&mut self, buffer: &AudioBuffer) -> ((f32, f32), f32) {
-        let sample = if self.held > 0 { (0.0, 0.0) } else { buffer.frame(self.pos) };
+        let sample = match self.onward {
+            _ if self.held > 0 => (0.0, 0.0),
+            Some(onward) => onward.frame(buffer, self.pos + self.past),
+            None => buffer.frame(self.pos),
+        };
         if !self.edges.is_none() {
             self.edge = self.level_at(self.pos, self.fades());
         }
@@ -660,7 +759,11 @@ impl Head {
         if self.held > 0 {
             // What plays on must still have room for its crossfade.
             let end = self.loops.end.min(frames);
-            let room = self.tails.iter().flatten().all(|tail| tail.pos + (tail.remaining as usize) < end);
+            let room = self
+                .tails
+                .iter()
+                .flatten()
+                .all(|tail| tail.onward.is_some() || tail.pos + (tail.remaining as usize) < end);
             self.held = if room { self.held - 1 } else { 0 };
         }
         let (head, mut level) = match self.gap.as_mut() {
@@ -683,8 +786,7 @@ impl Head {
         if self.tails[0].is_some() {
             // Each crossfades with what is heard of the jumps after it.
             for tail in self.tails.iter().rev().flatten() {
-                // Where the file is over, its sound simply goes on with that of the head: a loop of all of it has no dip.
-                let (tl, tr) = if tail.pos < frames { buffer.frame(tail.pos) } else { head };
+                let (tl, tr) = tail.frame(buffer);
                 let level = tail.level * if faded { self.level_at(tail.pos, tail.fades) } else { 1.0 };
                 let w = tail.weight();
                 l = l * (1.0 - w) + tl * level * w;
@@ -705,7 +807,11 @@ impl Head {
 
     #[inline]
     fn step(&mut self) {
-        self.pos += 1;
+        if self.onward.is_some_and(|onward| self.pos >= onward.end) {
+            self.past += 1;
+        } else {
+            self.pos += 1;
+        }
         if let Some(left) = &mut self.outro {
             *left = left.saturating_sub(1);
         }

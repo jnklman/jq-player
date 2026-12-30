@@ -683,6 +683,91 @@ fn a_loop_left_within_the_blend_at_the_end_blends_out_from_there() {
     assert!(largest_step(&out) < 0.06, "{out:?}");
 }
 
+/// Right before the end there is hardly a frame left to blend with: what is heard goes on with the loop's next pass, or
+/// what follows it, for as long as the blend takes.
+#[test]
+fn whatever_is_done_right_before_the_end_blends_in_full() {
+    let exit = |exit| move |ctl: &mut Controller, id| ctl.exit_loop(id, exit, false, false).unwrap();
+    let seek = |to| move |ctl: &mut Controller, id| ctl.seek(id, to, 20).unwrap();
+    type Act = Box<dyn Fn(&mut Controller, VoiceId)>;
+    let acts: [(&str, Act, bool); 5] = [
+        ("exit", Box::new(exit(LoopExit::Immediate { crossfade_frames: 20 })), true),
+        ("exit at the end", Box::new(exit(LoopExit::AtLoopEnd)), true),
+        ("exit at a mark", Box::new(exit(LoopExit::AtNextMark { crossfade_frames: 20 })), true),
+        ("seek to the end", Box::new(seek(100)), true),
+        ("seek back", Box::new(seek(30)), false),
+    ];
+    // The file ends with the loop, soon after it, or long after it; the mark is the third frame before the end.
+    for (kind, act, ends) in &acts {
+        let cases = [(100, 0), (104, 0), (200, 0), (200, 30)];
+        for (frames, delay, played) in
+            cases.into_iter().flat_map(|(frames, delay)| (94..=99).map(move |played| (frames, delay, played)))
+        {
+            let mut p = VoiceParams::new(constant_buffer(frames, 0.5));
+            p.end = Some(100);
+            p.loops = [delayed(10, 100, None, delay)].into();
+            p.marks = [97].into();
+            (p.loop_crossfade_frames, p.end_blend_frames) = (10, 20);
+            let (mut ctl, mut mix) = setup(2);
+            let id = ctl.play(p).unwrap();
+            let mut out = left(&mut mix, played);
+            act(&mut ctl, id);
+            out.extend(left(&mut mix, 30));
+            let what = format!("{kind}, {frames} frames, after {played}: {:?}", &out[90..]);
+            // (Into a gap the pass fades out by itself as well.)
+            let step = if delay == 0 { 0.051 } else { 0.076 };
+            assert!(largest_step(&out) < step, "{what}");
+            assert_eq!(notifications(&mut ctl).contains('F'), *ends, "{what}");
+        }
+    }
+}
+
+/// To the frame: what fades out is what the loop would have played.
+#[test]
+fn a_seek_right_before_the_end_of_a_loop_fades_out_its_next_pass() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(ramp_buffer(100));
+    p.loops = [vamp(20, 100)].into();
+    let id = ctl.play(p).unwrap();
+    left(&mut mix, 98);
+    ctl.seek(id, 50, 10).unwrap();
+    let out = left(&mut mix, 12);
+    let before = [98, 99, 20, 21, 22, 23, 24, 25, 26, 27, 0, 0];
+    for (i, sample) in out.iter().enumerate() {
+        let w = 1.0 - i.min(10) as f32 / 10.0;
+        let wanted = (before[i] as f32 * w + (50 + i) as f32 * (1.0 - w)) / 1000.0;
+        assert!(close(*sample, wanted), "{i}: {sample}, not {wanted}");
+    }
+}
+
+/// In the gap after a loop: a seek there from the last frames of the file, and an exit near the voice's end.
+#[test]
+fn jumps_around_a_gap_near_the_end_do_not_click() {
+    // The last frames of the file, then back to right before the gap, while that jump still fades.
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(200, 0.5));
+    p.loops = [delayed(0, 100, None, 60)].into();
+    (p.loop_crossfade_frames, p.start) = (20, 150);
+    let id = ctl.play(p).unwrap();
+    let mut out = left(&mut mix, 45);
+    ctl.seek_rearming(id, 95, 40).unwrap();
+    out.extend(left(&mut mix, 60));
+    assert!(largest_step(&out) < 0.04, "{out:?}");
+
+    // Left in the gap at another rate, where the pass's end has faded for a while: the blend at the end begins there.
+    let (mut ctl, mut mix) = setup_hz(0);
+    let hz = |frames: usize| Arc::new(AudioBuffer::from_interleaved_stereo(HZ, vec![0.5; frames * 2]));
+    let mut p = VoiceParams::new(hz(6000));
+    p.loops = [delayed(0, 5608, None, 700)].into();
+    (p.start, p.rate, p.pitch) = (5000, 0.93, 0.93);
+    (p.loop_crossfade_frames, p.end_blend_frames) = (240, 480);
+    let id = ctl.play(p).unwrap();
+    let mut out = left(&mut mix, 760);
+    ctl.exit_loop(id, LoopExit::Immediate { crossfade_frames: 2400 }, false, false).unwrap();
+    out.extend(left(&mut mix, 1000));
+    assert!(largest_step(&out[100..]) < 0.01, "{}", largest_step(&out[100..]));
+}
+
 /// What a jump crossfades from goes on fading when another one, of a loop or by hand, comes before that is done.
 #[test]
 fn a_jump_within_the_crossfade_of_another_does_not_cut_it_off() {

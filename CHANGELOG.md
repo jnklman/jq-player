@@ -259,6 +259,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Leaving a vamp or loop, or jumping, in its last moments before the end of the cue no longer clicks: the blend takes its
+  full time, with the start of the loop going on under it.
 - A cue that a "Stop all" cue has just stopped, or a volume cue has just faded out, can be started again right after
   that. Before, it could count as still running, so nothing was started.
 - A cue loaded or started at a time within its fade-in shows the level it has there while it is paused, not its full level.
