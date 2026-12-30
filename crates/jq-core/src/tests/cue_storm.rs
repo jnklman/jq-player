@@ -194,7 +194,7 @@ impl Dice {
     pub(super) fn edited(&mut self, mut show: Show) -> Show {
         let ids: Vec<CueId> = show.all().iter().map(|cue| cue.id).collect();
         let index = self.roll(show.cues.len());
-        match self.roll(6) {
+        match self.roll(7) {
             0 if show.cues.len() > 3 => drop(show.cues.remove(index)),
             1 if show.cues.len() > 3 => {
                 let cue = show.cues.remove(index);
@@ -216,6 +216,18 @@ impl Dice {
             4 => {
                 let to = self.roll(show.cues.len());
                 show.cues.swap(index, to);
+            }
+            // What the triggers of a cue start, where they are and how many.
+            5 => {
+                let sounds = show.cues.iter_mut().filter_map(|cue| match &mut cue.kind {
+                    CueKind::Sound(sound) => Some(sound),
+                    _ => None,
+                });
+                if let Some(sound) = sounds.max_by_key(|_| self.roll(100)) {
+                    sound.marks.retain(Mark::is_jump);
+                    let triggers = (0..self.roll(4)).map(|_| self.trigger(&ids)).collect::<Vec<_>>();
+                    sound.marks.extend(triggers);
+                }
             }
             _ => show.cues.insert(index, self.cue("n", CueId::new(), &ids, 2)),
         }

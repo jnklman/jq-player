@@ -372,7 +372,7 @@ fn a_circle_without_time_is_broken_off() {
 }
 
 /// A cue that sends a MIDI message.
-fn midi(number: &str) -> Cue {
+pub(super) fn midi(number: &str) -> Cue {
     control(number, CueKind::Midi(MidiCue { messages: vec![MidiMessage::NoteOff { channel: 0, note: 1 }] }))
 }
 

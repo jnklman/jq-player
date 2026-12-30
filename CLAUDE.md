@@ -462,6 +462,19 @@
   reckon its drift from them. A stop or a fade to one ends it unheard, a seek moves where it begins, a pause
   does not put the frame off, and moves of its values begin with it. A stretcher slowed to half or less is random by itself: compare bits only above that.
 
+- **Triggers in the runner** (`crates/jq-core/src/runner/triggers.rs`): `Runner::trigger_ahead` starts what a trigger links to, by the
+  GO of the cue it belongs to, as a direct start (a second trigger counts). Where a trigger is and on which passes it counts is what the
+  voice was started with (`Active::triggers`), what it starts is asked when it is told. `Runner::begin` is the moment, set only
+  during that call: sounds get it as `begin_at`, whatever else a cue does waits for it as a `Fire` timer (`waits_for_begin`), a second trigger or
+  resume as `TimerKind::Trigger`; a new kind of cue has to be sorted in there. A voice that waits (`Active::waits`, `begins`) has no
+  `started` yet. What is restarted is only stopped when its next run begins (`stop_for_next`). Circles without time between them end by the
+  start depth (`Active::depth`), and the files of what is linked are armed with the cue (`standby.rs`, `add_triggered`). On its way to
+  a stop a cue starts nothing. `Active::triggers_told` is the cursor as last told; `None`, as after a jump: by the place. A
+  fast-forward tells triggers with the engine's own `Trigger` and `TriggerCursor` when it is there, not ahead, and hands the cursor over: a random
+  test in `forward.rs` holds the two against each other. Both computers of a pair fire by themselves, nothing is told; a voice started
+  anew by a repair or an oops goes on with the triggers and the cursor of the one whose place it takes (`ToldTriggers`), so none is done
+  twice, also if it was a little ahead itself (`told_further`).
+
 - **Live cues** (`LiveCue`, `Show::inputs`: `crates/jq-show/src/input.rs`; the engine's part: `crates/jq-engine/src/input.rs`):
   a cue plays an input of the show, whose device or program (`InputSource`) and gain are per computer and show
   (`LocalSettings.input_routing`), never in the show file. It plays as a sound cue without a file (`inputs::as_sound`), so a new

@@ -130,6 +130,16 @@ impl Dice {
         }
     }
 
+    /// Other triggers for a sound cue, that start any of `cues`.
+    fn set_triggers(&mut self, cue: &mut Cue, cues: &[CueId]) {
+        let CueKind::Sound(sound) = &mut cue.kind else { return };
+        let trigger = |dice: &mut Self| {
+            let at = dice.secs(1.2);
+            triggers::starts_on(at, dice.pick(cues), Passes::Every)
+        };
+        sound.marks = (0..self.roll(4)).map(|_| trigger(self)).collect();
+    }
+
     fn targets(&mut self, cues: &[CueId]) -> Targets {
         match self.roll(4) {
             0 => Targets::All(AllKeyword::All),
@@ -202,6 +212,12 @@ pub(super) fn show(dice: &mut Dice) -> Show {
         let cue = follow(dice, control(&i.to_string(), kind));
         cues.insert(dice.roll(cues.len() + 1), cue);
     }
+    let listed: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+    for cue in &mut cues {
+        if dice.roll(3) == 0 {
+            dice.set_triggers(cue, &listed);
+        }
+    }
     let mut show = Show { cues, ..Show::default() };
     show.busses = BUSSES.map(|id| Bus { effects: dice.chain().into(), ..Bus::new(id, id) }).to_vec();
     show
@@ -246,7 +262,7 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
     let effect = EffectRef::first(dice.pick(&EffectType::ALL));
     let now = rig.now();
     let mut control = |control| rig.runner.control(control, now);
-    match dice.roll(48) {
+    match dice.roll(50) {
         0 => rig.act(Action::StopAll),
         1 => rig.act(Action::Panic),
         2 => rig.act(Action::FadeAll),
@@ -341,6 +357,11 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
                 _ => effect.chain = dice.changed(&effect.chain).into(),
             }
             dice.leave_alone(effect);
+            rig.runner.live_edit(edited);
+        }
+        45..47 => {
+            let mut edited = show.cue(cue).unwrap().clone();
+            dice.set_triggers(&mut edited, &cues);
             rig.runner.live_edit(edited);
         }
         44 => {

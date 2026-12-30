@@ -345,6 +345,56 @@ fn a_start_is_taken_back() {
     assert_eq!(rig.active(), [""; 0]);
 }
 
+/// What its triggers have started goes with the GO of the music.
+#[test]
+fn what_triggers_have_started_goes_with_their_cue() {
+    let hit = long("2");
+    let music = with_sound(long("1"), |sound| sound.marks = vec![triggers::starts(0.3, &hit)]);
+    // Also before it is heard.
+    for ms in [290, 500] {
+        let mut rig = rig_of(vec![music.clone(), hit.clone()]);
+        rig.wait_armed(hit.id);
+        rig.act(Action::Go);
+        rig.run(ms);
+        assert_eq!(rig.active(), ["1", "2"]);
+        oops(&mut rig, "1");
+        rig.run(300);
+        assert_eq!(rig.active(), [""; 0]);
+    }
+}
+
+/// Stopped at any moment around a trigger and brought back, a cue does each of them once.
+#[test]
+fn a_cue_that_plays_on_does_none_of_its_triggers_twice() {
+    for fades in [None, Some(0.1)] {
+        for ms in (850..=1050).step_by(10) {
+            let sent = triggers::midi("2");
+            let marks = [0.5, 1.0, 1.5].map(|at| triggers::starts(at, &sent)).to_vec();
+            let music = with_sound(long("1"), |sound| sound.marks = marks);
+            let stop = match fades {
+                None => stop_cue("3", on(&music)),
+                fades => fade("3", on(&music), VolumeAction::FadeOut, fades),
+            };
+            let mut rig = rig_of(vec![music, sent, stop]);
+            let recorder = devices::MidiRecorder::default();
+            rig.runner.set_midi_out(Some(Box::new(recorder.clone())));
+            go_on(&mut rig, "1");
+            rig.run(ms);
+            go_on(&mut rig, "3");
+            rig.run(500);
+            assert_eq!(rig.active(), [""; 0]);
+            let before = recorder.count();
+            oops(&mut rig, "3");
+            rig.run(1500);
+            assert_eq!(rig.active(), ["1"]);
+            // (What it passes on its way out starts nothing.)
+            let passed = fades.is_some() && (910..990).contains(&ms);
+            let all = recorder.count();
+            assert_eq!((before.max(1), all), (before, if passed { 2 } else { 3 }), "{fades:?} at {ms}");
+        }
+    }
+}
+
 /// Tells by its sample where in each second of the file it is.
 fn place(rig: &mut Rig) -> f64 {
     f64::from(frame(rig)[0]) * 2.0

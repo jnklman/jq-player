@@ -931,6 +931,8 @@ impl Runner {
             // left (the engine keeps its pass).
             a.cut_short &= !back;
             (a.frame, a.frame_at) = (target, Some(now));
+            // What lies from there on comes (again).
+            a.triggers_told = None;
             sends.push((a.voice, target, back));
         }
         self.mirror.note(|| Choice::Jump(places));

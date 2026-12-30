@@ -2,6 +2,7 @@
 //! where the two have come apart ([`Runner::compare`]). A voice that is missing starts in the middle, and whatever is as
 //! it should be is left alone. Nothing here starts what follows a cue, or sends a message.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,7 +11,9 @@ use std::time::{Duration, Instant};
 use jq_engine::{
     AudioBuffer, Curve, EffectId, Held, LoopExit, PARAM_SMOOTHING, VoiceId, db_to_gain, sane_rate,
 };
-use jq_show::{Cue, CueId, CueKind, RATE_MAX, RATE_MIN, SILENCE_DB, Shuffle, SoundCue, TRANSPOSE_MAX, Vamp};
+use jq_show::{
+    Cue, CueId, CueKind, Mark, RATE_MAX, RATE_MIN, SILENCE_DB, Shuffle, SoundCue, TRANSPOSE_MAX, Vamp,
+};
 
 use super::active::{
     Active, BusMove, Carry, ChainMove, ChainOf, FadeLeft, Fading, GroupFollow, Item, Kept, Move, Next,
@@ -22,6 +25,7 @@ use super::playlist::item_sound;
 use super::snapshot::Again;
 use super::standby::ready_at;
 use super::start::{LOOP_CROSSFADE, StartFrom};
+use super::triggers::{Begin, VoiceTrigger};
 use super::{Runner, Watch, frames_of, secs};
 use crate::busses::{LiveSend, send_gain};
 use crate::ducks::{Reach, Way as DuckWay};
@@ -29,8 +33,9 @@ use crate::effects::{self, live::LiveEffects};
 use crate::faders;
 use crate::forward::{MovedSend, Placed, VirtualEngine};
 use crate::mirror::{
-    Call, Choice, Compared, Offset, Repair, Repaired, Snapshot, ToldBus, ToldChain, ToldFade, ToldKind,
-    ToldOrder, ToldRamp, ToldRange, ToldTimer, ToldVoice, ToldWay, VoiceName, same_gain, same_level,
+    Call, Choice, Compared, Offset, Repair, Repaired, Snapshot, ToldBus, ToldChain, ToldCursor, ToldFade,
+    ToldKind, ToldOrder, ToldRamp, ToldRange, ToldTimer, ToldVoice, ToldWay, VoiceName, same_gain,
+    same_level,
 };
 use crate::notice::{CueName, Notice};
 use crate::order::Order;
@@ -42,6 +47,8 @@ pub(super) const LATE: f64 = 0.1;
 pub(super) const FAR: f64 = 0.15;
 /// The same of a paused one, which is not heard.
 const FAR_PAUSED: f64 = 0.05;
+/// One that is so far ahead (seconds) got there by itself, not by a jump: what its triggers have started counts.
+const A_LITTLE: f64 = 0.5;
 /// A difference counts once two reports have it, this long after each other at least.
 const LASTS: Duration = Duration::from_millis(200);
 /// From so many on that count, all of them are set right at once.
@@ -1437,11 +1444,26 @@ impl Runner {
             }
         }
         self.repairs.awaited.retain(|awaited| awaited.voice != told.name);
+        let mut told = Cow::Borrowed(told);
         if let Some(old) = old {
+            if let Some(cursor) = self.told_further(old, &told, age, now) {
+                told.to_mut().triggers.cursor = Some(cursor);
+            }
             let a = self.active.remove(old);
             self.send(|e| e.stop(a.voice));
         }
-        self.start_ready(told, &cue, sound, ready, age, now, numbers)
+        self.start_ready(&told, &cue, sound, ready, age, now, numbers)
+    }
+
+    /// How far `self.active[old]` has told its triggers, if it is only a little ahead of where it is there: what those have
+    /// started here is not to start again.
+    fn told_further(&self, old: usize, told: &ToldVoice, age: Duration, now: Instant) -> Option<ToldCursor> {
+        let a = &self.active[old];
+        let own = self.told_voice(a, now);
+        let (cursor, there) = (own.triggers.cursor?, told.triggers.cursor?);
+        let ahead = self.apart(a, &own, told, age, 0.0)?;
+        let same = (a.go, &own.triggers.list) == (told.go, &told.triggers.list) && own.exits == told.exits;
+        (same && cursor > there && (0.0..=A_LITTLE).contains(&ahead)).then_some(cursor)
     }
 
     /// Starts a voice that ended here (`told`: as it was then) in the same place, without waiting: a file that is no longer
@@ -1476,6 +1498,8 @@ impl Runner {
             (sound.start, sound.end, sound.fade_out) = (range.start, Some(range.end), range.fade_out);
             (sound.loop_mode, sound.loop_gap) = (range.repeat, range.gap);
             sound.vamps = range.vamps.iter().map(|&(start, end)| Vamp { start, end }).collect();
+            sound.marks.retain(Mark::is_jump);
+            sound.marks.extend(told.triggers.list.iter().map(VoiceTrigger::mark));
         }
         sound
     }
@@ -1494,7 +1518,13 @@ impl Runner {
     ) -> bool {
         let rate = self.engine.config().sample_rate;
         let stands = told.paused;
-        let gone = if stands { Duration::ZERO } else { age };
+        // What still waited for its moment there does so here, if the engine has told its frames already (else it begins at
+        // once).
+        let waited = secs(told.begins.unwrap_or(0.0));
+        let gone = if stands { Duration::ZERO } else { age.saturating_sub(waited) };
+        let begins = now + waited.saturating_sub(age);
+        let begin = (begins > now && !stands).then(|| self.clock.frame_at(begins, rate)).flatten();
+        let begin = begin.map(|frame| Begin { frame, at: begins });
         // On an engine of its own first, as in a fast-forward, where it is put where it has to be.
         let lead = told.next.near_end.map(|(_, lead)| secs(lead).as_secs_f64());
         self.forward = Some(Box::new(VirtualEngine::new(rate, now)));
@@ -1528,7 +1558,14 @@ impl Runner {
         let Some(handover) = virtual_engine.hand_over().into_iter().next() else { return false };
         a.live_effects.become_told(&a.chain, &told.effects, |there| numbers.of(there), (now, age), stands);
         let dry = dry_there(&a.live_effects, told);
-        let how = Placing { paused: false, reverbs: 0, stretched: 0, dry: Some(&dry), blend: true };
+        let how = Placing {
+            paused: false,
+            reverbs: 0,
+            stretched: 0,
+            dry: Some(&dry),
+            blend: begin.is_none(),
+            begin,
+        };
         if self.place(handover, ready.file, &mut a, how).is_err() {
             return false;
         }
@@ -1537,7 +1574,9 @@ impl Runner {
         (a.exits, a.cut_short) = (told.exits.min(a.loops.len()), told.cut_short);
         // (What has only just been started there is under way by now.)
         let elapsed = if told.paused { told.elapsed } else { told.elapsed.or(Some(0.0)) };
+        let elapsed = elapsed.filter(|_| begin.is_none());
         a.started = elapsed.map(|elapsed| now.checked_sub(secs(elapsed) + gone).unwrap_or(now));
+        (a.begins, a.waits) = (begins, begin.is_some());
         a.paused_at = told.paused.then_some(now);
         a.go = told.go;
         a.take_level(told, gone, now);
@@ -1617,6 +1656,7 @@ impl Runner {
             speed_held: told.rate.held,
             sends: sends.collect(),
             paused: told.paused,
+            triggers_from: told.triggers.cursor.map(|cursor| cursor.cursor()),
         }
     }
 }

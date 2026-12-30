@@ -686,6 +686,8 @@ impl Runner {
             let at_once = self.make_room(gone.cue);
             told.gain = ToldWay::resting(0.0);
             (told.stopping, told.ends, told.excluded) = (false, false, false);
+            // (It was about to begin.)
+            told.begins = None;
             let Some(voice) = self.resume_voice(&told, now) else { continue };
             match undo.voices.iter_mut().find(|was| was.voice == gone.voice) {
                 Some(was) => {
@@ -840,6 +842,7 @@ impl Runner {
             let Some(from) = self.loops_to_hold(a, exits, now) else { continue };
             if let Some(a) = self.active.iter_mut().find(|a| a.voice == was.voice) {
                 (a.exits, a.cut_short) = (from.min(a.exits), exits.1);
+                a.triggers_told = None;
             }
             self.ways.leave(was.voice, Leaving::default());
             self.send(|e| e.hold_loops(was.voice, from));

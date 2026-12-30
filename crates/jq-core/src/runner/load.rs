@@ -12,6 +12,7 @@ use jq_show::{CueId, CueKind, OthersAction, StartStopAction, StopwatchAction};
 use super::active::{Active, ChainOf, Fading, GroupFollow, Timer, TimerKind, Way};
 use super::standby::ready_at;
 use super::start::START_WAIT;
+use super::triggers::Begin;
 use super::ways::{Course, FadeIn, Leaving, Ways};
 use super::{Runner, frames_of, secs, time_of};
 use crate::ducks::Duck;
@@ -215,6 +216,8 @@ pub(super) struct Placing<'a> {
     pub(super) dry: Option<&'a [EffectId]>,
     /// It comes in with a short blend, as in the middle of something.
     pub(super) blend: bool,
+    /// It begins only then, as a trigger has started it.
+    pub(super) begin: Option<Begin>,
 }
 
 /// Files as a fast-forward needs them: their length only.
@@ -464,7 +467,7 @@ impl Runner {
                 },
             };
             let Some(a) = played.active.iter_mut().find(|a| a.voice == id) else { continue };
-            let how = Placing { paused: !start, reverbs, stretched, dry: None, blend: false };
+            let how = Placing { paused: !start, reverbs, stretched, dry: None, blend: false, begin: None };
             let Ok(voice) = self.place(h, file, a, how) else { continue };
             reverbs += effects::reverbs(&a.effects);
             stretched += usize::from(a.stretched);
@@ -522,6 +525,7 @@ impl Runner {
             p.buffer = parts::rearranged(&p.buffer, file);
         }
         p.paused |= how.paused;
+        p.begin_at = how.begin.map(|begin| begin.frame);
         p.wait_frames = self.engine.frames(START_WAIT) as usize;
         let loading = !ready_at(&p.buffer, p.start);
         let around = p.loops.iter().find(|region| p.gap > 0 && region.end > p.start);
@@ -541,8 +545,9 @@ impl Runner {
         };
         let effects = p.effects.clone();
         let sends = if let VoiceOut::Busses(sends) = &p.out { *sends } else { a.sends };
+        let begins = how.begin.map_or(self.now, |begin| begin.at);
         let (rate, pitch) = (h.speed.map(|(rate, ..)| rate), h.speed.map(|(_, pitch, ..)| pitch));
-        let mut ways = Ways::new(h.id, p.gain, p.pan, (p.rate, p.pitch), sends, paused, self.now);
+        let mut ways = Ways::new(h.id, p.gain, p.pan, (p.rate, p.pitch), sends, paused, begins);
         ways.gain = Course { ramp: h.envelope, held: h.envelope_held };
         ways.stop = h.stop;
         ways.fade_in = FadeIn { frames: p.fade_in_frames, at: p.fade_in_at };

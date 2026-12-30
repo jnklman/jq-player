@@ -43,6 +43,14 @@ impl EngineClock {
         if late < LATE { now.checked_sub(secs(late)).unwrap_or(now) } else { now }
     }
 
+    /// The frame the engine, which runs at `rate`, gives out at `then`; `None`: it has told nothing yet.
+    pub(super) fn frame_at(&self, then: Instant, rate: u32) -> Option<u64> {
+        let soonest = self.soonest?;
+        let begun = self.before.map_or(soonest, |before| soonest.min(before));
+        let passed = then.saturating_duration_since(self.origin?).as_secs_f64() - begun;
+        Some((passed * f64::from(rate)).round().max(0.0) as u64)
+    }
+
     pub(super) fn set_latency(&mut self, latency: Option<Duration>, now: Instant) {
         let told = latency.map(|latency| latency.as_secs_f64()).filter(|latency| *latency <= LONGEST);
         self.latency = told.map(|told| match self.latency {
@@ -75,6 +83,10 @@ mod tests {
             let read = t0 + secs(real + rng.f64() * 0.015);
             let at = clock.told(u64::from(callback) * 480, 48_000, read);
             let off = at.saturating_duration_since(t0).as_secs_f64() - real;
+            let frame = clock.frame_at(at, 48_000).unwrap();
+            if gap == 0.0 {
+                assert!(frame.abs_diff(u64::from(callback) * 480) <= 1, "{callback}: {frame}");
+            }
             // (After the gap it takes its time.)
             if callback > 100 && !(1000..1210).contains(&callback) {
                 worst = worst.max(off.abs());

@@ -16,9 +16,9 @@ use super::{Runner, Watch};
 use crate::effects::{self, live::ToldEffects};
 use crate::faders::LevelOver;
 use crate::mirror::{
-    Playhead, Snapshot, Spot, ToldBus, ToldCarry, ToldChain, ToldDuck, ToldExit, ToldFade, ToldGroup,
-    ToldItem, ToldKind, ToldLoad, ToldMove, ToldNext, ToldOrder, ToldRamp, ToldRange, ToldSend, ToldTimer,
-    ToldVoice, ToldWay, VoiceName,
+    Playhead, Snapshot, Spot, ToldBus, ToldCarry, ToldChain, ToldCursor, ToldDuck, ToldExit, ToldFade,
+    ToldGroup, ToldItem, ToldKind, ToldLoad, ToldMove, ToldNext, ToldOrder, ToldRamp, ToldRange, ToldSend,
+    ToldTimer, ToldTriggers, ToldVoice, ToldWay, VoiceName,
 };
 
 /// The loops of a voice, by which a place in it is reckoned on.
@@ -275,12 +275,12 @@ impl Runner {
             exits,
             cut_short,
             started,
-            begins: _,
-            waits: _,
+            begins,
+            waits,
             // Only what is started at once by its triggers goes by it.
             depth: _,
-            triggers: _,
-            triggers_told: _,
+            triggers,
+            triggers_told,
             // It counts as not started until then.
             loading: _,
             frame: _,
@@ -388,7 +388,10 @@ impl Runner {
             at_mark: ways.leaving.at_mark,
             stop_on_exit: ways.leaving.stop,
             elapsed: started.map(|started| until.saturating_duration_since(started).as_secs_f64()),
+            begins: (*waits && paused_at.is_none() && *begins > now)
+                .then(|| begins.saturating_duration_since(now).as_secs_f64()),
             paused: paused_at.is_some(),
+            triggers: ToldTriggers { list: triggers.clone(), cursor: triggers_told.map(ToldCursor::of) },
             level: *level,
             gain: ToldWay::of(ways.gain.ramp, ways.gain.held, trim, rate),
             stopping: *stopping,

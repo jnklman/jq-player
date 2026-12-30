@@ -8,7 +8,10 @@
 use std::time::{Duration, Instant};
 
 use jq_engine::{Trigger, TriggerCursor, VoiceId};
-use jq_show::{Cue, CueId, CueKind, Passes, Repeat, SecondTrigger, SoundCue, StartStopAction, TriggerId};
+use jq_show::{
+    Cue, CueId, CueKind, Mark, MarkFunction, MarkTrigger, Passes, Repeat, SecondTrigger, SoundCue,
+    StartStopAction, TriggerId,
+};
 use serde::{Deserialize, Serialize};
 
 use super::active::{Timer, TimerKind, find_voice};
@@ -24,6 +27,14 @@ pub(crate) struct VoiceTrigger {
     pub(crate) id: TriggerId,
     /// Every one where nothing repeats.
     pub(crate) passes: Passes,
+}
+
+impl VoiceTrigger {
+    /// It as a mark again, for a voice that is to be started with it; what it starts is asked by its id.
+    pub(super) fn mark(&self) -> Mark {
+        let trigger = MarkTrigger { id: self.id, starts: None, passes: self.passes.clone() };
+        Mark { at: self.at, does: MarkFunction::Trigger(trigger) }
+    }
 }
 
 /// The triggers of a voice, in the order of the engine's.
@@ -71,11 +82,11 @@ impl Runner {
         now: Instant,
     ) {
         let Some(a) = find_voice(&mut self.active, &mut self.tails, voice) else { return };
-        a.triggers_told = Some(told);
-        // On its way out to a stop it starts nothing.
+        // On its way out to a stop it starts nothing: what is told then does not count, should it play on.
         if a.stopping {
             return;
         }
+        a.triggers_told = Some(told);
         let Some(trigger) = a.triggers.get(index).map(|trigger| trigger.id) else { return };
         let (cue, go) = (a.cue, a.go);
         // Cues that start each other in a circle without time between them would go on forever.

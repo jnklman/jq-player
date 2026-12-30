@@ -24,9 +24,9 @@ mod snapshot;
 pub use snapshot::{Compared, Offset, Repair, Repaired, Snapshot};
 use snapshot::{MOST, MOST_STEPS};
 pub(crate) use snapshot::{
-    Spot, ToldBus, ToldCarry, ToldChain, ToldCurve, ToldDuck, ToldExit, ToldFade, ToldGroup, ToldItem,
-    ToldKind, ToldLoad, ToldMove, ToldNext, ToldOrder, ToldRamp, ToldRange, ToldSend, ToldTimer, ToldVoice,
-    ToldWay, same_gain, same_level,
+    Spot, ToldBus, ToldCarry, ToldChain, ToldCursor, ToldCurve, ToldDuck, ToldExit, ToldFade, ToldGroup,
+    ToldItem, ToldKind, ToldLoad, ToldMove, ToldNext, ToldOrder, ToldRamp, ToldRange, ToldSend, ToldTimer,
+    ToldTriggers, ToldVoice, ToldWay, same_gain, same_level,
 };
 
 /// One command, or a playing order, as it came out.

@@ -27,12 +27,16 @@ impl Pair {
 
     /// The other takes all over, 30 ms later, and hears of everything from then on.
     pub(super) fn join(&mut self) -> Compared {
+        self.join_after(30)
+    }
+
+    fn join_after(&mut self, ms: u64) -> Compared {
         self.send();
         self.on_way.clear();
         self.deaf = false;
         let at = self.lead.now();
         let snapshot = sent(&self.lead.runner.snapshot(at));
-        self.run(30);
+        self.run(ms);
         let now = self.beside.now();
         let on_way = std::mem::take(&mut self.on_way);
         let compared = self.beside.runner.take_over_state(&snapshot, now - at, now);
@@ -861,6 +865,76 @@ fn a_stop_just_before_the_end_ends_what_followed_there() {
     assert_eq!((pair.lead.active().len(), pair.beside.active().len()), (0, 1));
     pair.run(600);
     assert_eq!(pair.repaired(), [Repaired::Stopped]);
+    pair.is_same();
+}
+
+/// Joined at any moment around its triggers, the second goes on with what they started and with those to come: none is
+/// done twice or left out, also where it is told already but not heard yet.
+#[test]
+fn triggers_go_on_from_where_they_were_told() {
+    let moments = (460..=560).step_by(10).chain((860..=960).step_by(10));
+    for (joins, delay) in moments.flat_map(|joins| [(joins, 0), (joins, 10)]) {
+        let hit = with_second(sound("2", "len600.wav"), SecondTrigger::Restart);
+        let out = fade("3", Targets::Cues(vec![hit.id]), VolumeAction::FadeTo, Some(0.3));
+        let marks =
+            vec![triggers::starts(0.5, &hit), triggers::starts(0.7, &out), triggers::starts(0.9, &hit)];
+        let music = with_sound(sound("1", "len2000.wav"), |sound| sound.marks = marks);
+        let (hit, cues) = (hit.id, vec![sound("0", "len20000.wav"), music, hit, out]);
+        // (Something plays on both already, so the engine's clock is known.)
+        let mut pair = Pair::new(cues);
+        pair.loads_at_once = true;
+        pair.act(Action::Go);
+        pair.run(200);
+        pair.deaf = true;
+        pair.act(Action::Go);
+        pair.run(joins);
+        let mut voices = [Vec::from_iter(pair.lead.runner.voice_of(hit)), Vec::new()];
+        pair.join_after(delay);
+        for step in 0..95 {
+            for (voices, rig) in voices.iter_mut().zip([&pair.lead, &pair.beside]) {
+                let voice = rig.runner.voice_of(hit);
+                voices.extend(voice.filter(|voice| !voices.contains(voice)));
+            }
+            pair.run(10);
+            // What a trigger has started is as far from its music here as there (but for one too near to be told in time).
+            if step == 20 {
+                let (at, now) = (pair.lead.now(), pair.beside.now());
+                let snapshot = pair.lead.runner.snapshot(at);
+                let offsets = pair.beside.runner.offsets_to(&snapshot, now - at, now);
+                assert_eq!(offsets.len(), 3, "joined at {joins}");
+                let apart = (offsets[1].secs - offsets[2].secs).abs();
+                assert!(apart < 0.005, "joined at {joins}, {delay} later: {offsets:?}");
+            }
+        }
+        let wanted = if joins < 890 { 2 } else { 1 };
+        assert_eq!(voices.map(|voices| voices.len()), [wanted; 2], "joined at {joins}, {delay} later");
+        pair.settle();
+        pair.is_same();
+    }
+}
+
+/// Brought back to where the first is, a voice does not start again what it had come to already.
+#[test]
+fn a_voice_that_was_ahead_does_no_trigger_again() {
+    let hit = with_second(sound("2", "len900.wav"), SecondTrigger::Stop);
+    let music =
+        with_sound(sound("1", "len2500.wav"), |sound| sound.marks = vec![triggers::starts(0.9, &hit)]);
+    let one = music.id;
+    let mut pair = Pair::new(vec![music, hit]);
+    pair.loads_at_once = true;
+    pair.act(Action::Go);
+    pair.run(400);
+    let now = pair.beside.now();
+    pair.beside.runner.control(Control::Position { cue: one, to: PositionTo::Relative { secs: 0.2 } }, now);
+    pair.reports = Some(250);
+    let voice = pair.beside.runner.voice_of(one);
+    pair.run(400);
+    assert_eq!(pair.beside.active(), ["1", "2"]);
+    assert_ne!(pair.beside.runner.voice_of(one), voice, "put right");
+    // (Where it is told once more, it would stop what it has started.)
+    pair.run(150);
+    assert_eq!(pair.beside.active(), ["1", "2"]);
+    pair.run(500);
     pair.is_same();
 }
 

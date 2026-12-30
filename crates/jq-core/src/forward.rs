@@ -540,6 +540,8 @@ pub(crate) struct Placed {
     pub speed_held: bool,
     pub sends: Vec<MovedSend>,
     pub paused: bool,
+    /// How far it has told its triggers; `None`: up to where it is.
+    pub triggers_from: Option<TriggerCursor>,
 }
 
 /// A trigger still to be told: its index, the place it lies in, and where the head is when it is heard.
@@ -643,6 +645,7 @@ impl VirtualVoice {
         params.start = placed.start.min(params.end_frame().saturating_sub(1));
         (params.gap, params.pass, params.paused) = (placed.gap, placed.pass.max(1), placed.paused);
         (params.fade_in_frames, params.fade_in_at) = placed.fade_in;
+        params.triggers_from = placed.triggers_from;
         let current = params.loops.iter().position(|region| region.end > params.start);
         if let Some(i) = current.filter(|i| params.loops[*i].start <= params.start) {
             let mut regions = params.loops.to_vec();
@@ -1692,10 +1695,8 @@ mod tests {
     fn a_voice_put_somewhere_passes_its_triggers() {
         let mut p = params(1000);
         p.triggers = [100, 200, 300].map(Trigger::new).to_vec();
-        p.triggers_from = Some(TriggerCursor::new((0, 1), 1));
-        let (mut e, id) = engine_with(p.clone());
         let resting = Ramp::constant(1.0);
-        let placed = Placed {
+        let placed = |told: usize| Placed {
             start: 150,
             gap: 0,
             pass: 1,
@@ -1716,11 +1717,16 @@ mod tests {
             speed_held: false,
             sends: Vec::new(),
             paused: false,
+            triggers_from: Some(TriggerCursor::new((0, 1), told)),
         };
-        e.place(id, placed, 100);
-        assert!(!e.has_events());
-        let params = e.hand_over().remove(0).params;
-        assert_eq!((params.start, params.triggers_from.unwrap().next), (250, 2));
-        assert_eq!(told_by_the_engine(&params, &[], 500), [(2, 1, 50)]);
+        // The last one was told ahead there or not.
+        for (told, next, comes) in [(1, 2, vec![(2, 1, 50)]), (3, 3, vec![])] {
+            let (mut e, id) = engine_with(p.clone());
+            e.place(id, placed(told), 100);
+            assert!(!e.has_events());
+            let params = e.hand_over().remove(0).params;
+            assert_eq!((params.start, params.triggers_from.unwrap().next), (250, next));
+            assert_eq!(told_by_the_engine(&params, &[], 500), comes);
+        }
     }
 }

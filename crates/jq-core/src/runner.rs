@@ -79,6 +79,7 @@ pub use taps::EffectTap;
 use taps::Taps;
 use targets::JUMP_CROSSFADE;
 use triggers::Begin;
+pub(crate) use triggers::VoiceTrigger;
 use undo::{Oops, Undo};
 use ways::{AllWays, Noted};
 
@@ -1259,7 +1260,10 @@ impl Runner {
                         (a.frame, a.gain, a.looping, a.pass, a.gap, a.pan_now) =
                             (frame, gain, looping, pass, gap, pan);
                         (a.rate_now, a.pitch_now, a.frame_at) = (rate, pitch, Some(at));
-                        a.triggers_told = triggers;
+                        // (See `trigger_ahead`.)
+                        if !a.stopping {
+                            a.triggers_told = triggers;
+                        }
                     }
                     self.preview_event(&event, now);
                 }

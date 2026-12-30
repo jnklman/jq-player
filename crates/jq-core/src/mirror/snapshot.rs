@@ -4,13 +4,13 @@
 
 use std::time::Duration;
 
-use jq_engine::{Curve, Domain, Ramp, RampParts, Shape, db_to_gain, gain_to_db};
+use jq_engine::{Curve, Domain, Ramp, RampParts, Shape, TriggerCursor, db_to_gain, gain_to_db};
 use jq_show::{CueId, PageId, Repeat, SILENCE_DB, StartFade};
 use serde::{Deserialize, Serialize};
 
 use super::{Playhead, VoiceName};
 use crate::effects::live::ToldEffects;
-use crate::runner::secs;
+use crate::runner::{VoiceTrigger, secs};
 
 /// Counts above it (GOs, commands) are taken as nonsense.
 pub(super) const MOST: u64 = 1 << 53;
@@ -18,6 +18,8 @@ pub(super) const MOST: u64 = 1 << 53;
 pub(super) const MOST_STEPS: usize = 1_000_000;
 /// Entries of one kind at most.
 const MOST_ENTRIES: usize = 4096;
+/// Seconds that what a trigger has started may still have to wait for its moment: far more than it is told ahead.
+const LONGEST_WAIT: f64 = 5.0;
 /// Values a drawn curve is told by.
 const DRAWN: usize = 64;
 
@@ -97,6 +99,8 @@ impl Snapshot {
             voice.item = voice.item.filter(|item| item.count > 0);
             voice.sends.truncate(MOST_ENTRIES);
             voice.next.on_exit.truncate(MOST_ENTRIES);
+            voice.begins = voice.begins.filter(|begins| (0.0..=LONGEST_WAIT).contains(begins));
+            voice.triggers.make_sane();
         }
         self.voices.truncate(MOST_ENTRIES);
         self.timers.truncate(MOST_ENTRIES);
@@ -172,7 +176,12 @@ pub(crate) struct ToldVoice {
     pub stop_on_exit: bool,
     /// Seconds it counts as having run; `None`: it does not play yet.
     pub elapsed: Option<f64>,
+    /// Seconds until it begins, of what a trigger has started ahead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub begins: Option<f64>,
     pub paused: bool,
+    #[serde(default, skip_serializing_if = "ToldTriggers::is_empty")]
+    pub triggers: ToldTriggers,
     /// The cue volume that something set, and the way of its whole gain.
     pub level: Option<f64>,
     pub gain: ToldWay,
@@ -200,6 +209,61 @@ pub(crate) struct ToldVoice {
     pub next: ToldNext,
     /// Of a live cue: its input.
     pub input: Option<String>,
+}
+
+/// The triggers of a voice as it was started with them, and how far they are told: a voice that takes its place somewhere
+/// else goes on from there, so none is told twice.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ToldTriggers {
+    pub list: Vec<VoiceTrigger>,
+    /// `None`: up to where it is.
+    pub cursor: Option<ToldCursor>,
+}
+
+/// A [`TriggerCursor`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct ToldCursor {
+    part: u32,
+    pass: u32,
+    next: u32,
+    /// `None`: nothing is left of the pass before.
+    before: Option<u32>,
+}
+
+impl ToldTriggers {
+    fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    fn make_sane(&mut self) {
+        self.list.retain(|trigger| trigger.at.is_finite() && trigger.at >= 0.0);
+        self.list.truncate(MOST_ENTRIES);
+        self.list.sort_by(|left, right| left.at.total_cmp(&right.at));
+        if let Some(cursor) = &mut self.cursor {
+            cursor.pass = cursor.pass.clamp(1, 1 << 30);
+        }
+    }
+}
+
+impl ToldCursor {
+    pub fn of(cursor: TriggerCursor) -> Self {
+        let number = |index: usize| u32::try_from(index).ok();
+        let (part, next) = (number(cursor.part), number(cursor.next));
+        Self {
+            part: part.unwrap_or(u32::MAX),
+            pass: cursor.pass,
+            next: next.unwrap_or(u32::MAX),
+            before: number(cursor.before),
+        }
+    }
+
+    pub fn cursor(&self) -> TriggerCursor {
+        let mut cursor = TriggerCursor::new((self.part as usize, self.pass), self.next as usize);
+        if let Some(before) = self.before {
+            cursor.before = before as usize;
+        }
+        cursor
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
