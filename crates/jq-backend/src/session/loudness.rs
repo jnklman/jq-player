@@ -56,16 +56,16 @@ impl Session {
         }
     }
 
-    pub(super) fn file_loudness(&self, stored: &str) -> Option<FileLoudness> {
+    pub(super) fn file_loudness(&self, show: &Show, stored: &str) -> Option<FileLoudness> {
         let loudness = self.media.get(stored)?.loudness?;
-        let suggested_db = loudness.offset(self.editor.show().loudness_target, NORMALIZE_CEILING);
+        let suggested_db = loudness.offset(show.loudness_target, NORMALIZE_CEILING);
         Some(FileLoudness { lufs: loudness.lufs, peak_db: loudness.peak_db, suggested_db })
     }
 
     /// The stored offset of a sound cue (or playlist item) is off what its
     /// file needs now.
-    pub(super) fn normalize_stale(&self, s: &SoundCue) -> bool {
-        let suggested = self.file_loudness(&s.file).and_then(|l| l.suggested_db);
+    pub(super) fn normalize_stale(&self, show: &Show, s: &SoundCue) -> bool {
+        let suggested = self.file_loudness(show, &s.file).and_then(|l| l.suggested_db);
         matches!((s.normalize_db, suggested), (Some(stored), Some(now)) if (stored - now).abs() > STALE_OFFSET)
     }
 

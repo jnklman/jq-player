@@ -207,11 +207,11 @@ fn a_cue_with_parts_lasts_as_long_as_they_do() {
     }
     session.editor.change(|show| show.cues = vec![cue, jump.clone()]);
     session.media.insert("a.wav".into(), MediaFile { duration: Some(30.0), ..MediaFile::new(false) });
-    let info = |session: &Session| session.cue_info(session.editor.show().cue(id).unwrap()).unwrap();
+    let info = |session: &Session| session.cue_info(session.looked(), session.editor.show().cue(id).unwrap()).unwrap();
     let i = info(&session);
     assert_eq!((i.file_duration, i.cue_length, i.duration), (Some(30.0), Some(5.0), Some(5.0)));
     assert!(!i.level_capped);
-    let problems = session.problems(session.editor.show().cue(jump.id).unwrap());
+    let problems = session.problems(session.looked(), session.editor.show().cue(jump.id).unwrap());
     assert_eq!(
         problems,
         [Problem::Cue(CueProblem::PositionAfterEnd { time: 6.0, cue: number("1"), end: 5.0 })],
@@ -246,7 +246,7 @@ fn a_playlist_item_with_parts_lasts_as_long_as_they_do() {
     let file = |duration, version| MediaFile { duration: Some(duration), version, ..MediaFile::new(false) };
     session.media.insert("a.wav".into(), file(30.0, 3));
     session.media.insert("b.wav".into(), file(2.0, 1));
-    let info = |session: &Session| session.cue_info(session.editor.show().cue(id).unwrap()).unwrap();
+    let info = |session: &Session| session.cue_info(session.looked(), session.editor.show().cue(id).unwrap()).unwrap();
     let i = info(&session);
     assert_eq!(i.duration, Some(4.0 + 0.5 + 2.0), "5 s of parts from 1 s on, the gap, the second file");
     assert_eq!((i.item_durations, i.item_versions), (vec![Some(30.0), Some(2.0)], vec![3, 1]));
@@ -295,7 +295,7 @@ fn a_live_cue_tells_its_length_and_what_is_wrong_with_its_input() {
     let cue = LiveCue { duration: Some(10.0), volume_db: 40.0, ..LiveCue::new("mic") };
     session.editor.change(|show| show.cues = vec![live("1", cue)]);
     session.runner.set_show(session.editor.show().clone());
-    let info = |session: &Session| session.cue_info(&session.editor.show().cues[0]).unwrap();
+    let info = |session: &Session| session.cue_info(session.looked(), &session.editor.show().cues[0]).unwrap();
     let unknown = Problem::Value(ValueIssue::InputUnknown { input: "mic".into() });
     assert_eq!(info(&session).problems, [unknown], "said once");
     assert_eq!((info(&session).duration, info(&session).level_capped), (Some(10.0), true));

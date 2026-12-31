@@ -35,7 +35,7 @@ fn a_live_cue_of_a_preset_plays_an_input_of_the_show() {
     assert_eq!(input(&session, open), "", "which one is not known");
     for (id, own) in [(id, "mic"), (only, "mic"), (open, "")] {
         let reference = session.editor.show().cue(id).unwrap().preset.clone().unwrap();
-        let state = session.preset_state(session.editor.show().cue(id).unwrap(), &reference);
+        let state = session.preset_state(session.editor.show(), session.editor.show().cue(id).unwrap(), &reference);
         let PresetState::Linked { modified, .. } = state else { panic!("{state:?}") };
         assert!(modified.iter().all(|field| field == "title"), "{modified:?}");
         edit(&mut session, EditOp::ResetToPreset { ids: vec![id], fields: None }).unwrap();
@@ -74,7 +74,7 @@ fn osc_of(session: &Session, id: CueId) -> OscCue {
 }
 
 fn preset_state(session: &Session, id: CueId) -> PresetState {
-    session.cue_info(session.editor.show().cue(id).unwrap()).unwrap().preset.unwrap()
+    session.cue_info(session.looked(), session.editor.show().cue(id).unwrap()).unwrap().preset.unwrap()
 }
 
 #[test]

@@ -187,10 +187,28 @@ impl ShowView {
     }
 }
 
+/// The show a cue is looked at in: the open one, or that with the working copy in it ([`super::working`]).
+#[derive(Clone, Copy)]
+pub(super) struct Looked<'a> {
+    pub(super) show: &'a Show,
+    /// Its files that are not found.
+    pub(super) issues: &'a [MediaIssue],
+}
+
 impl Session {
     pub fn view(&self) -> ShowView {
-        let show = self.editor.show();
-        let cue_info = show.all().into_iter().filter_map(|c| Some((c.id, self.cue_info(c)?))).collect();
+        self.view_of(self.looked())
+    }
+
+    /// The open show, to be looked at.
+    pub(super) fn looked(&self) -> Looked<'_> {
+        Looked { show: self.editor.show(), issues: &self.issues }
+    }
+
+    /// [`Session::view`] with `of` as the show.
+    pub(super) fn view_of(&self, of: Looked<'_>) -> ShowView {
+        let show = of.show;
+        let cue_info = show.all().into_iter().filter_map(|c| Some((c.id, self.cue_info(of, c)?))).collect();
         ShowView {
             path: self.file.path.clone(),
             name: show.name.clone(),
@@ -232,22 +250,22 @@ impl Session {
         }
     }
 
-    pub(super) fn cue_info(&self, cue: &Cue) -> Option<CueInfo> {
-        let (target_missing, repeat_blocked) = (target_missing(self.editor.show(), cue), repeat_blocked(cue));
-        let mut info = self.media_info(cue);
-        let problems = self.problems(cue);
+    pub(super) fn cue_info(&self, of: Looked<'_>, cue: &Cue) -> Option<CueInfo> {
+        let (target_missing, repeat_blocked) = (target_missing(of.show, cue), repeat_blocked(cue));
+        let mut info = self.media_info(of, cue);
+        let problems = self.problems(of, cue);
         if target_missing || repeat_blocked || !problems.is_empty() {
             let info = info.get_or_insert_default();
             (info.target_missing, info.repeat_blocked, info.problems) =
                 (target_missing, repeat_blocked, problems);
         }
         if let Some(reference) = &cue.preset {
-            info.get_or_insert_default().preset = Some(self.preset_state(cue, reference));
+            info.get_or_insert_default().preset = Some(self.preset_state(of.show, cue, reference));
         }
         info
     }
 
-    pub(super) fn preset_state(&self, cue: &Cue, reference: &PresetRef) -> PresetState {
+    pub(super) fn preset_state(&self, show: &Show, cue: &Cue, reference: &PresetRef) -> PresetState {
         let Some(lib) = self.libraries.library(reference.library) else {
             return PresetState::Missing;
         };
@@ -255,7 +273,7 @@ impl Session {
             return PresetState::Missing;
         };
         let (library, title) = (lib.name.clone(), jq_library::title_text(preset, &reference.params));
-        match self.made_from(self.editor.show(), reference, None, false) {
+        match self.made_from(show, reference, None, false) {
             Ok((made, _)) => PresetState::Linked {
                 library,
                 title,
@@ -267,8 +285,8 @@ impl Session {
         }
     }
 
-    pub(super) fn problems(&self, cue: &Cue) -> Vec<Problem> {
-        let show = self.editor.show();
+    pub(super) fn problems(&self, of: Looked<'_>, cue: &Cue) -> Vec<Problem> {
+        let show = of.show;
         let mut problems: Vec<Problem> = check_values(cue, show).into_iter().map(Problem::Value).collect();
         let mut more = Vec::new();
         more.extend(trigger_problems(show, &self.settings, cue));
@@ -293,16 +311,16 @@ impl Session {
             }
         }
         problems.extend(more.into_iter().map(Problem::Cue));
-        problems.extend(self.own_cue_problems(cue));
+        problems.extend(self.own_cue_problems(of, cue));
         problems
     }
 
     /// What is wrong with the own cues of the triggers of `cue`, which are shown nowhere else.
-    fn own_cue_problems(&self, cue: &Cue) -> Vec<Problem> {
+    pub(super) fn own_cue_problems(&self, of: Looked<'_>, cue: &Cue) -> Vec<Problem> {
         let mut found = Vec::new();
         for (time, own) in cue.triggers().filter_map(|(time, trigger)| Some((time, trigger.own_cue()?))) {
             for cue in with_inner([own]) {
-                let Some(info) = self.cue_info(cue) else { continue };
+                let Some(info) = self.cue_info(of, cue) else { continue };
                 // (A group is missing what the cues in it are.)
                 let missing = (info.missing && !cue.is_group()).then_some(CueProblem::FileMissing);
                 let target = matches!(cue.kind, CueKind::GoTo(_)) && info.target_missing;
@@ -323,15 +341,15 @@ impl Session {
         found
     }
 
-    fn media_info(&self, cue: &Cue) -> Option<CueInfo> {
-        let issue = self.issues.iter().find(|i| match i {
+    fn media_info(&self, of: Looked<'_>, cue: &Cue) -> Option<CueInfo> {
+        let issue = of.issues.iter().find(|i| match i {
             MediaIssue::Missing { cue: id, .. } | MediaIssue::CaseMismatch { cue: id, .. } => *id == cue.id,
         });
         // A file being copied in is not missing, only not there yet.
         let importing = |f: &String| self.copies.iter().any(|c| &c.stored == f);
         let probing = |f: &String| self.media.get(f).is_some_and(|m| m.probing);
         let missing_in = |ids: &[CueId]| {
-            self.issues.iter().any(
+            of.issues.iter().any(
                 |i| matches!(i, MediaIssue::Missing { cue: id, stored } if ids.contains(id) && !importing(stored)),
             )
         };
@@ -345,7 +363,7 @@ impl Session {
             return Some(CueInfo { missing: missing_in(&cue.descendants()), ..CueInfo::default() });
         }
         if let CueKind::Playlist(p) = &cue.kind {
-            let limits = self.editor.show().level_limits;
+            let limits = of.show.level_limits;
             let items: Vec<SoundCue> = (0..p.items.len()).filter_map(|i| p.item(i)).collect();
             // All items, each from its start to its end (in its cue time) at
             // its rate, plus the gaps between them (real time); endless when
@@ -368,7 +386,7 @@ impl Session {
                 .iter()
                 .map(|SoundCue { file: f, .. }| {
                     !importing(f)
-                        && self.issues.iter().any(
+                        && of.issues.iter().any(
                             |i| matches!(i, MediaIssue::Missing { cue: id, stored } if *id == cue.id && stored == f),
                         )
                 })
@@ -388,14 +406,14 @@ impl Session {
                     limits.caps(item.volume_db, item.normalize_db.unwrap_or(0.0) + item.loudest_part_db())
                 }),
                 level_silenced: limits.silences(p.volume_db),
-                loudness: items.iter().map(|item| self.file_loudness(&item.file)).collect(),
+                loudness: items.iter().map(|item| self.file_loudness(of.show, &item.file)).collect(),
                 measuring: items.iter().any(|item| self.media.get(&item.file).is_some_and(|m| m.measuring)),
-                normalize_stale: items.iter().any(|item| self.normalize_stale(item)),
+                normalize_stale: items.iter().any(|item| self.normalize_stale(of.show, item)),
                 ..CueInfo::default()
             });
         }
         if let CueKind::Live(live) = &cue.kind {
-            let limits = self.editor.show().level_limits;
+            let limits = of.show.level_limits;
             return Some(CueInfo {
                 duration: live.length(),
                 level_capped: limits.caps(live.volume_db, 0.0),
@@ -434,15 +452,14 @@ impl Session {
             probing: probing(&s.file),
             importing: importing(&s.file),
             // Its loudest part plays that much above the cue's level.
-            level_capped: self
-                .editor
-                .show()
+            level_capped: of
+                .show
                 .level_limits
                 .caps(s.volume_db, s.normalize_db.unwrap_or(0.0) + s.loudest_part_db()),
-            level_silenced: self.editor.show().level_limits.silences(s.volume_db),
-            loudness: vec![self.file_loudness(&s.file)],
+            level_silenced: of.show.level_limits.silences(s.volume_db),
+            loudness: vec![self.file_loudness(of.show, &s.file)],
             measuring: file.is_some_and(|f| f.measuring),
-            normalize_stale: self.normalize_stale(s),
+            normalize_stale: self.normalize_stale(of.show, s),
             ..CueInfo::default()
         })
     }
