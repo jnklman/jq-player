@@ -210,6 +210,9 @@ pub enum Request {
     /// The files for [`Request::UpdateCue`] of this cue need not be copied any more: nothing is changed and none of them
     /// stays (no reply; the update is refused).
     StopUpdate(CueId),
+    /// The dialog with a draft of this cue has closed, whether or not the draft has come into the show. Until then the
+    /// clean-up of the media folder leaves the files of the own cues it was given ([`WorkingDone::Draft`]) alone (no reply).
+    DraftOver(CueId),
     /// They are all copied, or one could not be: wakes the show thread to go on with it.
     FilesBrought,
     SetKeepAwake(bool, Reply),
@@ -762,6 +765,11 @@ fn handle<S: EventSink>(
         Request::StopUpdate(id) => {
             if let Some(s) = session.as_mut() {
                 s.stop_bringing(id);
+            }
+        }
+        Request::DraftOver(id) => {
+            if let Some(s) = session.as_mut() {
+                s.draft_over(id);
             }
         }
         Request::FilesBrought => {

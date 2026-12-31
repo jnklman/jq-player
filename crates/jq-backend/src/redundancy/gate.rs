@@ -154,6 +154,7 @@ pub(crate) fn admit(request: Request, redundancy: &mut Redundancy, stage: &mut S
             WorkingRequest::Preview(_) | WorkingRequest::PreviewAt(..) | WorkingRequest::Cancel,
         )
         | Request::StopUpdate(_)
+        | Request::DraftOver(_)
         | Request::FilesBrought
         | Request::SetKeepAwake(..)
         | Request::Recover(..)

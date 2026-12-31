@@ -209,6 +209,9 @@ pub(crate) struct Session {
     working: Option<working::WorkingCopy>,
     /// The last one that is over, and why.
     working_end: Option<(WorkingId, WorkingEnd)>,
+    /// The files of the own cues that dialogs have taken into their drafts of these cues, until those are over
+    /// ([`crate::backend::Request::DraftOver`]): also of those that only an undo there brings back.
+    drafts: HashMap<CueId, HashSet<String>>,
     /// A cue that comes into the show once its files are copied.
     bringing: Option<bringing::Bringing>,
     /// A search for missing files under way, and whether to copy what is
@@ -345,6 +348,7 @@ impl Session {
             picks: None,
             working: None,
             working_end: None,
+            drafts: HashMap::new(),
             bringing: None,
             search: None,
             found: None,

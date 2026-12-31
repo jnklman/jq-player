@@ -361,7 +361,7 @@ impl Session {
     /// The media folder and the stored paths the show may still need: as
     /// edited and as saved (leaving without saving brings that back), in
     /// its undo and redo history (undo brings a deleted cue back), on the
-    /// clipboard, in the working copy and in an undecided recovery. Copies under way are hidden
+    /// clipboard, in the working copy, in a dialog's draft and in an undecided recovery. Copies under way are hidden
     /// files and their cues exist already. Refused in show mode.
     pub fn used_media(&self) -> Result<UsedMedia, Error> {
         if self.settings.show_mode {
@@ -375,7 +375,8 @@ impl Session {
         let place = self.file.media_place();
         // (The cue whose files are copied together only comes once the last is there.)
         let coming = self.bringing.iter().flat_map(Bringing::files).map(|copy| copy.stored.clone());
-        let files = media_in(shows, &self.cues_apart()).into_iter().chain(coming);
+        let drafted = self.drafts.values().flatten().cloned();
+        let files = media_in(shows, &self.cues_apart()).into_iter().chain(coming).chain(drafted);
         Ok(UsedMedia {
             files: files.map(|stored| place.inside(&stored).unwrap_or(stored)).collect(),
             media_dir: self.file.media_dir(),

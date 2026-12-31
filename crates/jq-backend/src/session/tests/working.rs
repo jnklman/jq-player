@@ -422,6 +422,25 @@ fn a_draft_keeps_what_its_cues_bring_along() {
     assert!(*desk.session.show() == before);
 }
 
+/// A file that only a draft uses, whose dialog has closed its working copy, is not found unused before the draft is over.
+#[test]
+fn the_clean_up_leaves_the_files_of_a_draft() {
+    let mut desk = desk("drafted");
+    let import = Import { copy_outside: true, on_clash: HashMap::new() };
+    let paths = vec![desk.session.file.media_dir().join("inside.wav")];
+    let before = desk.session.used_media().unwrap().files;
+    assert!(!before.contains(&"inside.wav".to_owned()));
+    let add = EditOp::AddSounds { paths, index: None, import, group: None };
+    let id = desk.make(true, add).unwrap().unwrap();
+    assert!(matches!(desk.session.finish_working(id), Ok(Finished::Draft(_))));
+    let id = desk.make(true, add_group()).unwrap().unwrap();
+    assert!(matches!(desk.session.finish_working(id), Ok(Finished::Draft(_))));
+    let used = |desk: &Desk| desk.session.used_media().unwrap().files;
+    assert!(used(&desk).contains(&"inside.wav".to_owned()), "an undo in the dialog brings it back");
+    desk.session.draft_over(desk.music);
+    assert_eq!(used(&desk), before);
+}
+
 /// What changes elsewhere is seen in it, and it is over with its cue or trigger.
 #[test]
 fn it_follows_the_show() {

@@ -553,7 +553,7 @@ impl Session {
             return Err(AppError::ShowModeLocked.into());
         }
         let copy = self.take_working(id)?;
-        let applying = copy.applying;
+        let (applying, host) = (copy.applying, copy.host);
         let finished = match (copy.draft.is_some(), copy.is_changed()) {
             (true, _) => {
                 let of = Looked { show: &copy.show, issues: &copy.issues };
@@ -574,11 +574,21 @@ impl Session {
         if applying {
             return Err(AppError::WorkingCopyBusy.into());
         }
+        if let Finished::Draft(draft) = &finished {
+            // Nothing else here knows of it from now on.
+            let files = draft.own.with_own().into_iter().flat_map(Cue::media_files).cloned();
+            self.drafts.entry(host).or_default().extend(files);
+        }
         if !matches!(finished, Finished::Write(..)) {
             self.close_working(id);
             self.refresh_media(false);
         }
         Ok(finished)
+    }
+
+    /// The dialog with the draft of the cue `host` has closed: what only that used is in use no more.
+    pub(crate) fn draft_over(&mut self, host: CueId) {
+        self.drafts.remove(&host);
     }
 
     /// Drops the copy `id` and all that came of it.

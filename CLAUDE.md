@@ -471,7 +471,8 @@
   trigger is gone; in show mode, or if this computer does not lead, it stays but is locked. `view_of(Looked)`, `cue_info`
   and `problems` look at either show. What a draft brings along is `Brought` (`session/bringing.rs`): files from outside the media folder
   play from where they are and are copied (`jobs::CopyAll`, all or none) when the cue comes into the show, by `Session::bring`, with its
-  devices and in one undo step; whatever ends that before leaves none of them. Tests: `session/tests/working.rs` does any edit in any order
+  devices and in one undo step; whatever ends that before leaves none of them. Until `Request::DraftOver` the clean-up of the
+  media folder leaves alone what a draft has got (`Session::drafts`). Tests: `session/tests/working.rs` does any edit in any order
   (a new one belongs in its `any_edit`; more with `WORKING_SEEDS=0..300`).
 
 - **Triggers in the engine** (`crates/jq-engine/src/voice/triggers.rs`): `VoiceParams::triggers` are places told ahead by
