@@ -43,7 +43,7 @@ in English and German.
 - **Configurable keys:** up to two keys and a MIDI command per action (transport, playhead,
   selected cues, jumps, level/pan/rate steps); keys also for panels and views.
 - **Running cues** panel with elapsed/remaining time, level, loops and fades; rehearsal jumps
-  back, forward and to just before the end.
+  back, forward and to just before the end, within the file.
 - **Command line** panel (Ctrl+K) that plays cues and edits the show by typing, with suggestions and a preview
   of what a command does (see [Command line](#command-line)).
 - **Stopwatches and countdowns** of the show in the header and in a panel of their own, controlled
@@ -129,7 +129,7 @@ in English and German.
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
 | **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. A volume cue can also fade how loud its targets go to single busses, with their own level or instead of it, or the fader of a bus: only as it plays now, what is saved stays. Paused, it holds the fade; stopped, it leaves things where they are. |
 | **Effects** | Fade the effects of running cues, or of a bus, to the state stored in the cue, which starts as a copy of its target's chain: only as they play now. Each effect is included or left alone, and one that a target lacks is blended in there. |
-| **Position** | Jump within running cues: to a time, by a time, or to a mark. |
+| **Position** | Jump within the file of running cues: to a time, by a time, or to a mark. Times are those of the file, whatever the rate; loops and triggers jumped over are left out. |
 | **Exit loop** | Release the vamp or loop of a running cue: at the loop end, the next mark or at once. A counted loop ("loop ×5") ends after the pass it is on. |
 | **GoTo** | Move the playhead to another cue, optionally starting it. |
 | **Wait** | A timed pause in a chain. |
@@ -253,7 +253,7 @@ cues.
 | `go`, `cue 12 go` | GO, or playhead to the cue, then GO |
 | `cue 1 start`, `stop`, `fade`, `pause`, `resume`, `toggle-pause`, `restart`, `exit-loop`, `preview` | Play or stop a cue |
 | `cue 1 fade over 3`, `cue 1 start at 1:30`, `cue 1 load at 1:30` | Over a time; from a time in the cue |
-| `cue 1 jump to 1:30`, `by -5`, `to mark 2`, `to mark next`, `to end`, `to next-item` | Jump within a cue |
+| `cue 1 jump to 1:30`, `by -5`, `to mark 2`, `to mark next`, `to end`, `to next-item` | Jump within the file (times are those of the file, not of playback), or to the next item of a playlist |
 | `cue 1 cancel fade`, `cancel follow` | Keep it playing; start nothing after it |
 | `cue 1 live volume -6 over 3`, `cue 1 reset over 3` | Change only how it plays now (`volume`, `pan`, `rate`, `transpose`); back to its own |
 | `stop-all`, `fade-all over 3`, `pause-all`, `resume-all`, `toggle-pause-all`, `panic`, `oops` | The whole show |
@@ -373,13 +373,13 @@ cues.
   | `/cue/{no}/playhead` | Put the playhead on the cue, for one inside a group on the group |
   | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop`, `togglePause` | Act on one cue, also inside a group; `pausetoggle` with several cues pauses them if any of them plays, otherwise resumes them all |
   | `/cue/{no}/nextitem` | Go on to the next item of a running playlist |
-  | `/cue/{no}/jumpend` | Jump to just before the end of a running cue, by the time set in the settings for the key that does the same (10 s at first) |
+  | `/cue/{no}/jumpend` | Jump within the file to just before the end of a running cue, by the time set in the settings for the key that does the same (10 s at first) |
   | `/cue/{no}/preview` | Preview a sound cue, or stop its preview |
   | `/preview/stop` | Stop the preview, whichever cue it plays |
   | `/cue/{no}/armed 1` or `0`, `/cue/{no}/armed/toggle` | Arm or disarm a cue, also inside a group (not in show mode, as it edits the show); `toggle` with several cues disarms them if all are armed, otherwise arms them all, as the D key does |
   | `/cue/{no}/flag 1` or `0`, `/cue/{no}/flag "note"`, `/cue/{no}/flag/toggle` (also `flagged`) | Flag a cue, also with a note, or take its flag away, also inside a group and in show mode; `1` keeps the note it has, `toggle` with several cues takes the flags away if all have one, otherwise flags them all |
   | `/cue/{no}/volume dB [s]`, `pan -1…1 [s]`, `rate percent [s]`, `transpose semitones [s]` (also `pitch`), `reset [s]` | Change a running cue, also inside a group; `-inf` as the volume is silence |
-  | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
+  | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within the file of a cue; seconds are those of the file, also in `position/+ step` |
   | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
   | `/cue/{no}/{effect} 1` or `0` `[s]`, `/cue/{no}/{effect}/toggle` | Switch an effect of a running cue on or off, only as it plays now, also blended over that many seconds; `{effect}` is `eq`, `delay`, `reverb`, `compressor`, `gate`, `limiter`, `lofi` or `stereo`, the second of its kind `reverb/2` (`/cue/7/reverb/2/toggle`). `toggle` with several cues switches them off if all are on, otherwise on |
   | `/cue/{no}/{effect}/{value} n [s]`, `/cue/{no}/{effect}/{value}/+ step [s]` | Change a value of an effect of a running cue: `dry`, `wet` of any but a limiter or Stereo; `time`, `feedback`, `high-cut` of a delay; `decay`, `size`, `pre-delay`, `damping`, `low-cut`, `high-cut` of a reverb; `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` and, for its side-chain only, `low-cut`, `high-cut` of a compressor; `threshold`, `range` (dB, −80 or the text `-inf`: silence), `attack`, `hold`, `release` and `low-cut`, `high-cut` as there of a gate; `ceiling`, `release` of a limiter; `drive`, `bit-depth` (bits), `sample-rate` (Hz), `noise`, `crackle` of a Lo-Fi; `width` of a Stereo; `band/{n}/freq`, `gain`, `q` of an equalizer (`/cue/7/eq/band/3/gain -6 2`). Dry, wet, feedback, size, damping, drive, noise, crackle and width are in percent, times in seconds |

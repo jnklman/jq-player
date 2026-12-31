@@ -632,6 +632,7 @@ pub fn keys() -> impl Iterator<Item = &'static str> {
         "before",
         "by",
         "to",
+        "jump.by",
         "jump.mark",
         "jump.next",
         "jump.previous",

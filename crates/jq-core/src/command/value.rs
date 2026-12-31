@@ -536,7 +536,7 @@ impl Reader<'_> {
 
     /// `to` a time or a mark, or `by` a time; `set`: for a position cue, which cannot go to all of them.
     pub fn jump(&mut self, set: bool) -> Read<Leap> {
-        if self.word("by", "by") {
+        if self.word("by", "jump.by") {
             return self.time(true, Expect::Time).map(Leap::By);
         }
         if !self.word("to", "to") {

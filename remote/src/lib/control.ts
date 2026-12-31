@@ -128,7 +128,7 @@ function positionInfo(to: PositionTo): string {
     case 'absolute':
       return t('position.info_absolute', { time: fmtTime(to.secs) });
     case 'relative':
-      return `${to.secs < 0 ? '−' : '+'}${fmtSecs(Math.abs(to.secs))}`;
+      return t('position.info_relative', { step: `${to.secs < 0 ? '−' : '+'}${fmtSecs(Math.abs(to.secs))}` });
     case 'mark':
       return t('position.info_mark', { index: to.index });
     case 'next_mark':

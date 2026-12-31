@@ -162,6 +162,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- Jumps forward, back and to before the end say everywhere that they move within the file, by its time and not by that of
+  playback: buttons, keys, position cues, command line and web remote. What they do is as before.
 - The preview's channels are chosen from a list of the device's pairs (1/2, 2/3, 3/4, …) in Settings › Output routing,
   instead of typing the first channel.
 - Applying another audio device in the settings while cues are running offers to stop them, instead of only refusing.

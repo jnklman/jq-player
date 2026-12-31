@@ -331,7 +331,8 @@ fn position_info(to: PositionTo) -> String {
     match to {
         PositionTo::Absolute { secs: at } => t!("position.info_absolute", time = time(Some(at))),
         PositionTo::Relative { secs: by } => {
-            format!("{}{}", if by < 0.0 { "\u{2212}" } else { "+" }, secs(by.abs()))
+            let step = format!("{}{}", if by < 0.0 { "\u{2212}" } else { "+" }, secs(by.abs()));
+            t!("position.info_relative", step = step)
         }
         PositionTo::Mark { index } => t!("position.info_mark", index = index),
         PositionTo::NextMark => t!("position.info_next_mark"),

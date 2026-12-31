@@ -79,8 +79,8 @@ describe('controlStatus', () => {
     const slower = { rate: -5, transpose: 1, relative: true };
     expect(status(control('x', 'rate', slower)).info).toBe('by −5 %, +1 st');
     expect(status(control('x', 'position')).info).toBe('to 0.0 s');
-    expect(status(control('x', 'position', { to: { kind: 'relative', secs: -5 } })).info).toBe('−5.0 s');
-    expect(status(control('x', 'position', { to: { kind: 'relative', secs: 5 } })).info).toBe('+5.0 s');
+    expect(status(control('x', 'position', { to: { kind: 'relative', secs: -5 } })).info).toBe('−5.0 s in the file');
+    expect(status(control('x', 'position', { to: { kind: 'relative', secs: 5 } })).info).toBe('+5.0 s in the file');
     expect(status(control('x', 'position', { to: { kind: 'mark', index: 2 } })).info).toBe('mark 2');
     expect(status(control('x', 'position', { to: { kind: 'next_mark' } })).info).toBe('next mark');
     expect(status(control('x', 'position', { to: { kind: 'previous_mark' } })).info).toBe('previous mark');
