@@ -181,6 +181,16 @@ pub enum AppError {
     /// A value of a [`jq_show::DuckKey`] outside its range.
     OthersKey,
     HotkeyMainOnly,
+    // The own cue of a trigger, edited in a dialog
+    /// Only that cue can be changed there.
+    OnlyOwnCue,
+    /// What was edited there is gone: its music cue or trigger was deleted, or another cue is edited.
+    WorkingCopyGone,
+    /// It is just being written into the show.
+    WorkingCopyBusy,
+    /// A trigger starts one cue, not several.
+    OneOwnCue,
+
     // The soundboard
     /// Scenes and waits do nothing on a button.
     NotOnBoard,

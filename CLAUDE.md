@@ -461,6 +461,19 @@
   never leaves its trigger, nor do cues its group (`ShowError::OwnCueStays`). It is named by `CueName::of(show, cue)` with the cue
   whose trigger it is, and its problems are told at that one as well (`Problem::OwnCue`), as it is shown nowhere else.
 
+- **Working copy** (`crates/jq-backend/src/session/working.rs`): the own cue of a trigger while its dialog is open, apart from the show
+  until "Done". Only versions of that one cue are kept (with the devices presets brought); each edit is the ordinary
+  `Session::apply` of an `EditOp`, run on an `Editor` of its own over the show with the copy in it (`WorkingCopy::compose`,
+  `Session::on_copy`), of which only what became of the cue is taken. So `apply` may only touch the editor and what `on_copy` swaps: whatever
+  an edit does beside that (runner, copies, files watched) belongs in `Session::edit` after it. A new `EditOp` is sorted into `check_op`: only what
+  edits the cue or what is in it. The runner, the backup and the remote devices get nothing of it, also no
+  `State`; the program gets `WorkingEvent`s (`EventSink::working`). It follows the show (`follow_show`) and is over if its cue or
+  trigger is gone; in show mode, or if this computer does not lead, it stays but is locked. `view_of(Looked)`, `cue_info`
+  and `problems` look at either show. What a draft brings along is `Brought` (`session/bringing.rs`): files from outside the media folder
+  play from where they are and are copied (`jobs::CopyAll`, all or none) when the cue comes into the show, by `Session::bring`, with its
+  devices and in one undo step; whatever ends that before leaves none of them. Tests: `session/tests/working.rs` does any edit in any order
+  (a new one belongs in its `any_edit`; more with `WORKING_SEEDS=0..300`).
+
 - **Triggers in the engine** (`crates/jq-engine/src/voice/triggers.rs`): `VoiceParams::triggers` are places told ahead by
   `Event::TriggerAhead`, two callbacks and `TRIGGER_LEAD` before they are heard, with the exact frame of the output (`at`, counted
   as `Event::Position::at`), which `VoiceParams::begin_at` of another voice takes to begin on that very frame. The render path knows

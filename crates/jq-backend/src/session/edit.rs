@@ -350,6 +350,27 @@ pub enum EditOp {
     Redo,
 }
 
+impl EditOp {
+    /// Whether it adds cues that can stand by themselves on a button of the soundboard. (A trigger may start a wait
+    /// cue as well.)
+    pub(super) fn makes_own_cue(&self) -> bool {
+        matches!(
+            self,
+            Self::AddSounds { .. }
+                | Self::AddControl { .. }
+                | Self::AddPreset { .. }
+                | Self::AddOsc { .. }
+                | Self::AddMidi { .. }
+                | Self::AddPlaylist { .. }
+                | Self::AddPlaceholder { .. }
+                | Self::AddLive { .. }
+                | Self::AddGoto { .. }
+                | Self::AddGroup { .. }
+                | Self::Paste { .. }
+        )
+    }
+}
+
 /// An edit made in a run: the run, what it changed and the editor's revision
 /// after it.
 #[derive(PartialEq)]
@@ -359,6 +380,23 @@ pub(super) struct LastRun {
     cues: Vec<CueId>,
     bus: Option<String>,
     pub(super) revision: u64,
+}
+
+impl LastRun {
+    /// `op` as part of run `run`; `revision` is that before it.
+    pub(super) fn of(run: u64, op: &EditOp, revision: u64) -> Self {
+        let cues = match op {
+            EditOp::UpdateCue { cue } => vec![cue.id],
+            EditOp::UpdateCues { cues } => cues.iter().map(|cue| cue.id).collect(),
+            EditOp::SetFlags { flags } => flags.iter().map(|(id, _)| *id).collect(),
+            _ => Vec::new(),
+        };
+        let bus = match op {
+            EditOp::SetBusLevel { bus, .. } | EditOp::SetBusEffects { bus, .. } => Some(bus.clone()),
+            _ => None,
+        };
+        Self { run, op: std::mem::discriminant(op), cues, bus, revision }
+    }
 }
 
 impl Session {
@@ -388,18 +426,8 @@ impl Session {
     /// [`Session::edit`] as part of run `run`: directly after another edit of
     /// the same thing in that run, both are one undo step.
     pub fn edit_in_run(&mut self, op: EditOp, run: u64, notices: &mut Vec<Notice>) -> Result<(), Error> {
-        let cues = match &op {
-            EditOp::UpdateCue { cue } => vec![cue.id],
-            EditOp::UpdateCues { cues } => cues.iter().map(|cue| cue.id).collect(),
-            EditOp::SetFlags { flags } => flags.iter().map(|(id, _)| *id).collect(),
-            _ => Vec::new(),
-        };
-        let bus = match &op {
-            EditOp::SetBusLevel { bus, .. } | EditOp::SetBusEffects { bus, .. } => Some(bus.clone()),
-            _ => None,
-        };
         let before = self.editor.revision();
-        let mut this = LastRun { run, op: std::mem::discriminant(&op), cues, bus, revision: before };
+        let mut this = LastRun::of(run, &op, before);
         let joins = self.last_run.as_ref() == Some(&this);
         self.edit(op, notices)?;
         this.revision = self.editor.revision();
@@ -440,9 +468,26 @@ impl Session {
             return Err(AppError::ShowModeLocked.into());
         }
         self.planned.clear();
+        if self.apply(op, notices)? {
+            // Files already measured (used by other cues too) at once.
+            self.run_auto_normalize();
+            // The runner learns about copies before it sees their cues.
+            self.start_copies();
+            self.show_changed();
+            self.enforce_show_mode_lock(notices);
+        }
+        Ok(())
+    }
+
+    /// What `op` does in the editor; whether the runner and the watched files have to be brought in line with the show
+    /// after it, which is up to the caller.
+    pub(super) fn apply(&mut self, op: EditOp, notices: &mut Vec<Notice>) -> Result<bool, Error> {
         match op {
             // What it wraps has shown the change already.
-            EditOp::Board(op @ BoardOp::Fill { .. }) => return self.edit_board(op, notices),
+            EditOp::Board(op @ BoardOp::Fill { .. }) => {
+                self.edit_board(op, notices)?;
+                return Ok(false);
+            }
             EditOp::Board(op) => self.edit_board(op, notices)?,
             EditOp::UpdateCue { cue } => self.update_cues(vec![*cue])?,
             EditOp::UpdateCues { cues } => self.update_cues(cues)?,
@@ -660,9 +705,12 @@ impl Session {
                 }
                 self.runner.follow_saved_level(&id);
                 // A fader being dragged: no file needs a look for it.
-                return Ok(());
+                return Ok(false);
             }
-            EditOp::SetBusEffects { bus, effects } => return self.set_bus_effects(&bus, effects),
+            EditOp::SetBusEffects { bus, effects } => {
+                self.set_bus_effects(&bus, effects)?;
+                return Ok(false);
+            }
             EditOp::SetBusEffectOff { bus: id, effect, off } => {
                 let bus = self.editor.show().bus(&id).ok_or(AppError::BusNotFound)?;
                 let mut effects = bus.effects.clone();
@@ -670,12 +718,12 @@ impl Session {
                 own.ok_or(AppError::EffectNotFound)?.off = off;
                 self.set_bus_effects(&id, effects)?;
                 self.runner.follow_saved_effect(&id, effect);
-                return Ok(());
+                return Ok(false);
             }
             EditOp::AddPlaylist { paths, index, import, group } => {
                 let files = self.store_all(&paths, &import, notices)?;
                 if files.is_empty() {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let mut cue = Cue::new(CueKind::Playlist(PlaylistCue::new(files)));
                 cue.title = t!("session.title.playlist");
@@ -687,7 +735,7 @@ impl Session {
                 self.editor.show().cue(id).ok_or_else(|| Error::from(ShowError::CueNotFound))?;
                 let files = self.store_all(&paths, &import, notices)?;
                 if files.is_empty() {
-                    return Ok(());
+                    return Ok(false);
                 }
                 self.editor.change(|s| {
                     if let Some(Cue { kind: CueKind::Playlist(p), .. }) = s.cue_mut(id) {
@@ -704,7 +752,7 @@ impl Session {
                 if item >= p.items.len() {
                     return Err(AppError::ItemNotFound.into());
                 }
-                let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(()) };
+                let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(false) };
                 let auto = self.editor.show().normalize_on_import;
                 self.editor.change(|s| {
                     if let Some(Cue { kind: CueKind::Playlist(p), .. }) = s.cue_mut(id) {
@@ -717,7 +765,7 @@ impl Session {
                 let Some(Cue { kind: CueKind::Sound(_), .. }) = self.editor.show().cue(id) else {
                     return Err(AppError::SoundNotFound.into());
                 };
-                let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(()) };
+                let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(false) };
                 let new_title = paths::title_of(&path);
                 let auto = self.editor.show().normalize_on_import;
                 self.editor.change(|s| {
@@ -735,7 +783,7 @@ impl Session {
                 if ids.is_empty() {
                     return Err(AppError::FileUnused.into());
                 }
-                let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(()) };
+                let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(false) };
                 let auto = self.editor.show().normalize_on_import;
                 self.editor.change(|show| {
                     show.change_roots(|cue| replace_media_path(cue, &old_path, &stored, auto));
@@ -851,15 +899,15 @@ impl Session {
             EditOp::UnlinkCues { ids } => self.editor.unlink(&ids),
             EditOp::Copy { ids } => {
                 self.copy(&ids)?;
-                return Ok(());
+                return Ok(false);
             }
             EditOp::Cut { ids } => {
                 self.copy(&ids)?;
                 self.editor.delete(&ids);
             }
-            EditOp::Paste { after, linked } => self.paste(after, linked)?,
-            EditOp::PasteReplace { ids, swap } => self.paste_replace(&ids, swap)?,
-            EditOp::PasteInto { group, index, linked } => self.paste_at(group, index, linked)?,
+            EditOp::Paste { after, linked } => self.paste(after, linked, notices)?,
+            EditOp::PasteReplace { ids, swap } => self.paste_replace(&ids, swap, notices)?,
+            EditOp::PasteInto { group, index, linked } => self.paste_at(group, index, linked, notices)?,
             EditOp::DuplicateInto { ids, group, index, linked } => {
                 let copies = self.copies(&ids)?;
                 self.insert_copies(copies, group, Some(index), linked)?;
@@ -870,7 +918,7 @@ impl Session {
                 }
                 let search = jobs::search(self.editor.show().clone(), self.file.media_dir(), dir);
                 self.search = Some((search, copy_outside));
-                return Ok(());
+                return Ok(false);
             }
             EditOp::Renumber => self.editor.renumber(),
             EditOp::Group { ids } => {
@@ -886,13 +934,7 @@ impl Session {
                 self.editor.redo();
             }
         }
-        // Files already measured (used by other cues too) at once.
-        self.run_auto_normalize();
-        // The runner learns about copies before it sees their cues.
-        self.start_copies();
-        self.show_changed();
-        self.enforce_show_mode_lock(notices);
-        Ok(())
+        Ok(true)
     }
 
     /// [`jq_show::Show::fill_effect_cue`] of a cue just added, as part of that step.
@@ -906,24 +948,27 @@ impl Session {
         }
     }
 
-    fn update_cues(&mut self, mut cues: Vec<Cue>) -> Result<(), Error> {
+    pub(super) fn update_cues(&mut self, mut cues: Vec<Cue>) -> Result<(), Error> {
+        self.check_cues(&mut cues)?;
+        self.editor.update_all(cues);
+        self.auto_normalize.extend(&self.unseen_offsets);
+        Ok(())
+    }
+
+    /// Whether the cues with the ids of `cues` can become these; what they cannot have is brought in line.
+    pub(super) fn check_cues(&self, cues: &mut [Cue]) -> Result<(), Error> {
         let show = self.editor.show();
-        for cue in &mut cues {
+        for cue in cues.iter_mut() {
             check_scene(show, cue)?;
             check_go_to(show, cue)?;
             check_triggers(show, &self.settings, cue)?;
             cue.others.as_ref().map(check_others).transpose()?;
-            for own in cue.own_cues() {
-                check_go_to(show, own)?;
-                check_second_trigger(own)?;
-                own.others.as_ref().map(check_others).transpose()?;
-            }
+            cue.own_cues().into_iter().try_for_each(|own| check_own_cue(show, own))?;
             cue.cap_changed_levels(show.cue(cue.id), show.level_limits);
         }
-        if !self.editor.update_all(cues) {
+        if cues.iter().any(|cue| show.cue(cue.id).is_none()) {
             return Err(ShowError::CueNotFound.into());
         }
-        self.auto_normalize.extend(&self.unseen_offsets);
         Ok(())
     }
 
@@ -1040,7 +1085,7 @@ fn preset_devices(show: &Show, lib: &jq_library::Library, cue: &mut Cue, add: bo
 }
 
 /// The notices for devices a preset's cues added to the show.
-fn devices_added(added: Vec<NetDevice>) -> impl Iterator<Item = Notice> {
+pub(super) fn devices_added(added: Vec<NetDevice>) -> impl Iterator<Item = Notice> {
     added.into_iter().map(|device| Notice::LibraryDeviceAdded { name: device.name, port: device.port })
 }
 

@@ -14,6 +14,7 @@ use jq_backend::language::{self, LanguageInfo};
 use jq_backend::library::{Libraries, LibrariesView};
 use jq_backend::recent::RecentShows;
 use jq_backend::remote::{self, Hub};
+use jq_backend::session::WorkingEvent;
 use jq_backend::startup;
 use jq_backend::writer::Writer;
 use jq_core::keys::ControlAction;
@@ -25,6 +26,8 @@ pub struct Inbox {
     pub show: Option<ShowEvent>,
     /// The newest state and when it came, which is when it was right.
     pub state: Option<(RuntimeState, Instant)>,
+    /// The newest of each working copy that is open or was closed, in their order.
+    pub working: Vec<WorkingEvent>,
     pub notices: Vec<Notice>,
     /// MIDI controls pressed for actions on the selected cue, in order.
     pub controls: Vec<ControlAction>,
@@ -135,6 +138,13 @@ struct Sink(Arc<Mailbox>);
 impl EventSink for Sink {
     fn show(&self, event: ShowEvent) {
         self.0.put(|inbox| inbox.show = Some(event));
+    }
+
+    fn working(&self, event: WorkingEvent) {
+        self.0.put(|inbox| match inbox.working.iter_mut().find(|known| known.id == event.id) {
+            Some(known) => *known = event,
+            None => inbox.working.push(event),
+        });
     }
 
     fn state(&self, state: &RuntimeState) {
@@ -343,6 +353,8 @@ fn mime_of(path: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use jq_backend::session::{WorkingEnd, WorkingId};
+
     use super::*;
 
     /// Meters the UI has not taken yet become one, the loudest; a signal's end is taken after its peak and wakes for
@@ -370,6 +382,21 @@ mod tests {
         assert!(meters_woken.try_recv().is_err());
         assert_eq!(sink.0.take_meters(), []);
         assert!(woken.try_recv().is_err(), "the store is not woken");
+    }
+
+    /// Of a working copy only the newest counts, but that one is over is told beside the next one.
+    #[test]
+    fn the_newest_of_each_working_copy_is_kept() {
+        let (mailbox, _woken) = Mailbox::new();
+        let sink = Sink(Arc::new(mailbox));
+        let event = |id, revision, end| WorkingEvent { id, revision, shown: Err(end) };
+        let ids = [WorkingId::unique(), WorkingId::unique()];
+        sink.working(event(ids[0], 1, WorkingEnd::CueGone));
+        sink.working(event(ids[0], 2, WorkingEnd::Closed));
+        sink.working(event(ids[1], 3, WorkingEnd::Closed));
+        let taken: Vec<_> = sink.0.take().working.iter().map(|event| (event.id, event.revision)).collect();
+        assert_eq!(taken, [(ids[0], 2), (ids[1], 3)]);
+        assert!(sink.0.take().working.is_empty());
     }
 
     /// Of a display only the newest counts, also if that is that nothing is heard any more.

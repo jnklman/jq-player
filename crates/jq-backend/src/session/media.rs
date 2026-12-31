@@ -1,4 +1,4 @@
-//! The files the show's cues play: which are missing, unreadable or changed, how long and how loud they are, which wait for
+//! The files the cues of the show and of the working copy play: which are missing, unreadable or changed, how long and how loud they are, which wait for
 //! a copy into the media folder, and the search for missing ones. The reading itself is done in the background.
 
 use std::collections::HashMap;
@@ -10,11 +10,12 @@ use jq_core::error::{AppError, Error};
 use jq_core::{CueName, Notice, Snapshot};
 use jq_i18n::Detail;
 use jq_media::loudness::Loudness;
-use jq_show::paths::{self, FileStamp, MediaIssue};
+use jq_show::paths::{FileStamp, MediaIssue};
 use jq_show::{Cue, CueId, CueKind, PlaylistItem, Show, SoundCue, TimingIssue, check_timing, with_inner};
 
 use super::Session;
 use super::import::{Import, OnClash};
+use super::working::WorkingCopy;
 use crate::media_lock::MediaLock;
 
 /// Shortest time between two views sent for loudness measured.
@@ -152,13 +153,14 @@ impl Session {
             }
         }
         self.states = states;
-        let issues = paths::media_issues(self.editor.show(), &self.states);
-        let before = std::mem::replace(&mut self.issues, issues);
+        let before = std::mem::take(&mut self.issues);
+        // (Those of the working copy are only shown there.)
+        let copy_changed = self.find_issues();
         self.media_news += u64::from(!changed.is_empty() || before != self.issues);
         let dir_changed = self.media_dir_exists != snapshot.dir_exists;
         self.media_dir_exists = snapshot.dir_exists;
         if changed.is_empty() {
-            return dir_changed || before != self.issues;
+            return dir_changed || copy_changed || before != self.issues;
         }
         let show = self.editor.show();
         for id in playing {
@@ -252,7 +254,7 @@ impl Session {
             let (pending, sent) = self.measured;
             if pending && sent.elapsed() >= MEASURED_INTERVAL {
                 self.measured = (false, Instant::now());
-                self.unseen_offsets.clear();
+                self.offsets_seen();
                 return true;
             }
             return false;
@@ -268,13 +270,20 @@ impl Session {
         if self.run_auto_normalize() {
             self.runner.set_show(self.editor.show().clone());
         }
+        self.normalize_working();
         if self.measured.1.elapsed() < MEASURED_INTERVAL {
             self.measured.0 = true;
             return false;
         }
         self.measured = (false, Instant::now());
-        self.unseen_offsets.clear();
+        self.offsets_seen();
         true
+    }
+
+    /// The view that shows the offsets set so far goes out.
+    fn offsets_seen(&mut self) {
+        self.unseen_offsets.clear();
+        self.working.iter_mut().for_each(|copy| copy.unseen_offsets.clear());
     }
 
     /// Takes the result of a search for missing files. Returns true if the
@@ -351,7 +360,7 @@ impl Session {
     /// The media folder and the stored paths the show may still need: as
     /// edited and as saved (leaving without saving brings that back), in
     /// its undo and redo history (undo brings a deleted cue back), on the
-    /// clipboard and in an undecided recovery. Copies under way are hidden
+    /// clipboard, in the working copy and in an undecided recovery. Copies under way are hidden
     /// files and their cues exist already. Refused in show mode.
     pub fn used_media(&self) -> Result<UsedMedia, Error> {
         if self.settings.show_mode {
@@ -363,12 +372,17 @@ impl Session {
             .chain(std::iter::once(&self.file.show))
             .chain(self.recovery.as_ref().map(|(s, _)| s));
         let place = self.file.media_place();
-        let files = media_in(shows, &self.clipboard).into_iter();
+        let files = media_in(shows, &self.cues_apart()).into_iter();
         Ok(UsedMedia {
             files: files.map(|stored| place.inside(&stored).unwrap_or(stored)).collect(),
             media_dir: self.file.media_dir(),
             show_file: self.file.path.clone(),
         })
+    }
+
+    /// Cues that are not in the show but may come into it: on the clipboard and in the working copy.
+    pub(super) fn cues_apart(&self) -> Vec<Cue> {
+        self.clipboard.iter().chain(self.working_cues()).cloned().collect()
     }
 
     /// A search for missing files is under way.
@@ -480,9 +494,12 @@ impl Session {
     /// [`Self::media_tick`].
     pub(super) fn refresh_media(&mut self, report: bool) {
         let media = self.file.media_place();
-        self.issues = paths::media_issues(self.editor.show(), &self.states);
+        self.follow_show();
+        self.find_issues();
         let (mut files, mut watched) = (Vec::new(), Vec::new());
-        for file in self.editor.show().roots().flat_map(Cue::media_files) {
+        let copy = self.working.as_ref().map(WorkingCopy::show);
+        let shows = std::iter::once(self.editor.show()).chain(copy);
+        for file in shows.flat_map(Show::roots).flat_map(Cue::media_files) {
             let path = media.resolve(file);
             match self.media.get_mut(file) {
                 None => {

@@ -8,6 +8,7 @@ use jq_show::{
     CueId, CueKind, MidiTrigger, PageId, SecondTrigger, Show,
 };
 
+use super::working::TriggerPlace;
 use super::{EditOp, Session};
 
 #[derive(Debug)]
@@ -78,6 +79,13 @@ pub enum BoardOp {
 
 /// Where new cues go instead of into the list.
 #[derive(Clone, Copy)]
+pub(super) enum NewPlace {
+    Board(Place),
+    /// One becomes the own cue of a trigger.
+    Trigger(TriggerPlace),
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Place {
     page: Option<PageId>,
     cell: Cell,
@@ -87,21 +95,7 @@ impl Session {
     pub(super) fn edit_board(&mut self, op: BoardOp, notices: &mut Vec<Notice>) -> Result<(), Error> {
         match op {
             BoardOp::Fill { page, cell, op } => {
-                let adds = matches!(
-                    *op,
-                    EditOp::AddSounds { .. }
-                        | EditOp::AddControl { .. }
-                        | EditOp::AddPreset { .. }
-                        | EditOp::AddOsc { .. }
-                        | EditOp::AddMidi { .. }
-                        | EditOp::AddPlaylist { .. }
-                        | EditOp::AddPlaceholder { .. }
-                        | EditOp::AddLive { .. }
-                        | EditOp::AddGoto { .. }
-                        | EditOp::AddGroup { .. }
-                        | EditOp::Paste { .. }
-                );
-                if !adds {
+                if !op.makes_own_cue() {
                     return Err(AppError::NotOnBoard.into());
                 }
                 self.on_board(Place { page, cell }, |session| session.edit(*op, notices))?;
@@ -221,9 +215,9 @@ impl Session {
         place: Place,
         edit: impl FnOnce(&mut Self) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.board_place = Some(place);
+        self.new_place = Some(NewPlace::Board(place));
         let done = edit(self);
-        self.board_place = None;
+        self.new_place = None;
         done
     }
 
@@ -247,16 +241,26 @@ impl Session {
     }
 
     /// Pastes after a button's own cue `id`, or in place of it once it was deleted from `place`.
-    pub(super) fn paste_on_board(&mut self, id: CueId, linked: bool) -> Option<Result<(), Error>> {
+    pub(super) fn paste_on_board(
+        &mut self,
+        id: CueId,
+        linked: bool,
+        notices: &mut Vec<Notice>,
+    ) -> Option<Result<(), Error>> {
         let place = self.place_of(id)?;
-        Some(self.on_board(place, |session| session.paste_at(None, None, linked)))
+        Some(self.on_board(place, |session| session.paste_at(None, None, linked, notices)))
     }
 
     /// Like [`Session::paste_replace`] where the first of `ids` is a button's own cue.
-    pub(super) fn replace_on_board(&mut self, first: CueId, ids: &[CueId]) -> Option<Result<(), Error>> {
+    pub(super) fn replace_on_board(
+        &mut self,
+        first: CueId,
+        ids: &[CueId],
+        notices: &mut Vec<Notice>,
+    ) -> Option<Result<(), Error>> {
         let place = self.place_of(first)?;
         self.editor.delete(ids);
-        let pasted = self.on_board(place, |session| session.paste_at(None, None, false));
+        let pasted = self.on_board(place, |session| session.paste_at(None, None, false, notices));
         match &pasted {
             Ok(()) => self.editor.join_last(),
             Err(_) => self.editor.revert(),

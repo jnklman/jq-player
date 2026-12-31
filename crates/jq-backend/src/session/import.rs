@@ -9,6 +9,7 @@ use jq_core::error::{AppError, Error};
 use jq_show::paths::{self, FileState, NameCheck, real_or_given, real_path};
 
 use super::Session;
+use super::bringing::{Bringing, Picked};
 
 /// How picked files are stored.
 #[derive(Debug, Default)]
@@ -111,7 +112,7 @@ impl Session {
                 self.lock_files([target], notices);
             }
         }
-        self.issues = paths::media_issues(self.editor.show(), &self.states);
+        self.find_issues();
         self.watcher.rescan();
         self.media_news += 1;
         self.runner.set_importing(self.importing_paths());
@@ -133,7 +134,12 @@ impl Session {
 
     /// Files being copied into the media folder, for the state event.
     pub fn imports(&self) -> Vec<ImportState> {
-        self.copies.iter().map(|c| ImportState { file: c.stored.clone(), progress: c.progress() }).collect()
+        let brought = self.bringing.iter().flat_map(Bringing::files);
+        self.copies
+            .iter()
+            .chain(brought)
+            .map(|c| ImportState { file: c.stored.clone(), progress: c.progress() })
+            .collect()
     }
 
     /// Turns a picked file into a stored path. A file outside the media
@@ -153,11 +159,40 @@ impl Session {
         }
         if !import.copy_outside {
             notices.push(Notice::OutsideShowFolder { path: path.display().to_string() });
-            let stored = canonical.to_string_lossy().replace('\\', "/");
-            self.is_picked(&stored);
+            let stored = stored_outside(&canonical);
+            match &mut self.picks {
+                Some(picks) => picks.add(Picked { stored: stored.clone(), copy: None }),
+                None => self.is_picked(&stored),
+            }
             return Ok(Some(stored));
         }
         let choice = import.on_clash.get(path).copied();
+        if choice == Some(OnClash::Skip) {
+            return Ok(None);
+        }
+        if let Some(picks) = &mut self.picks {
+            // Played from where it is until the show gets it.
+            let name =
+                canonical.file_name().and_then(|name| name.to_str()).ok_or(AppError::InvalidFileName)?;
+            if choice == Some(OnClash::UseExisting) && media.join(name).is_file() {
+                return Ok(Some(name.to_owned()));
+            }
+            let stored = stored_outside(&canonical);
+            picks.add(Picked { stored: stored.clone(), copy: Some(choice) });
+            return Ok(Some(stored));
+        }
+        self.copy_in(canonical, choice, notices).map(Some)
+    }
+
+    /// Gives the file `canonical`, which is outside the media folder, its name there and plans the copy (see
+    /// `start_copies`); `choice` is what is to be done if the name is taken.
+    pub(super) fn copy_in(
+        &mut self,
+        canonical: PathBuf,
+        choice: Option<OnClash>,
+        notices: &mut Vec<Notice>,
+    ) -> Result<String, Error> {
+        let media = self.file.media_dir();
         let name = canonical
             .file_name()
             .and_then(|n| n.to_str())
@@ -166,14 +201,12 @@ impl Session {
         // (Also in other capitals, which are the same file on Windows and macOS.)
         let taken = |n: &str| {
             let is = |stored: &str| stored.to_lowercase() == n.to_lowercase();
-            self.copies.iter().any(|c| is(&c.stored)) || self.planned.iter().any(|(_, _, s)| is(s))
+            self.copies.iter().any(|c| is(&c.stored))
+                || self.planned.iter().any(|(_, _, s)| is(s))
+                || self.bringing.iter().flat_map(Bringing::files).any(|copy| is(&copy.stored))
         };
-        match choice {
-            Some(OnClash::Skip) => return Ok(None),
-            Some(OnClash::UseExisting) if media.join(name).is_file() || taken(name) => {
-                return Ok(Some(name.to_owned()));
-            }
-            _ => {}
+        if choice == Some(OnClash::UseExisting) && (media.join(name).is_file() || taken(name)) {
+            return Ok(name.to_owned());
         }
         let stored = paths::free_name(&media, name, taken);
         // A rename the operator chose needs no warning.
@@ -181,7 +214,7 @@ impl Session {
             notices.push(Notice::NameTaken { name: name.to_string(), stored: stored.clone() });
         }
         self.planned.push((canonical, self.file.media_place().resolve(&stored), stored.clone()));
-        Ok(Some(stored))
+        Ok(stored)
     }
 
     /// `store_media` for every path, leaving out skipped ones.
@@ -197,6 +230,11 @@ impl Session {
         }
         Ok(files)
     }
+}
+
+/// How a file outside the media folder is stored.
+fn stored_outside(canonical: &Path) -> String {
+    canonical.to_string_lossy().replace('\\', "/")
 }
 
 /// The existing media folder `dir` as a show file in `show_dir` (a real path)

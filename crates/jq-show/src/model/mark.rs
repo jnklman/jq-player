@@ -331,6 +331,17 @@ impl Cue {
         sound.into_iter().flat_map(SoundCue::triggers)
     }
 
+    /// Its trigger `id`, with its time.
+    pub fn trigger(&self, id: TriggerId) -> Option<(f64, &MarkTrigger)> {
+        self.triggers().find(|(_, trigger)| trigger.id == id)
+    }
+
+    /// The same, to be changed.
+    pub fn trigger_mut(&mut self, id: TriggerId) -> Option<&mut MarkTrigger> {
+        let CueKind::Sound(sound) = &mut self.kind else { return None };
+        sound.marks.iter_mut().filter_map(Mark::as_trigger_mut).find(|trigger| trigger.id == id)
+    }
+
     /// Does `change` to its triggers, and to those of the cues inside it and of its triggers' own cues.
     pub fn change_triggers(&mut self, change: &mut impl FnMut(&mut MarkTrigger)) {
         self.visit_mut(&mut |cue| {

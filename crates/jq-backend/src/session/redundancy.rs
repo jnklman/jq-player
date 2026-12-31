@@ -13,6 +13,7 @@ use jq_core::{Compared, LocalSettings, Missed, Notice, RunnerSnapshot, SharedSet
 use jq_show::paths::MediaIssue;
 use jq_show::{Apart, CueId, MediaPlace, Outside, Show, ShowFile, is_inside};
 
+use super::bringing::Picks;
 use super::checks::{preview_channels, used_channels};
 use super::saving::bring_inside;
 use super::{Session, ToneIn};
@@ -102,8 +103,10 @@ impl Session {
 
     /// Some media files are still being looked at.
     pub fn is_reading_media(&self) -> bool {
-        let is_unseen = |file: &String| !self.states.contains_key(file);
-        self.media.values().any(|file| file.probing) || self.used_files().any(is_unseen)
+        let is_read = |file: &String| {
+            self.states.contains_key(file) && self.media.get(file).is_none_or(|media| !media.probing)
+        };
+        !self.used_files().all(is_read)
     }
 
     /// Whether the file at `path` can be replaced: nothing plays from it, and this program holds it no longer against
@@ -203,6 +206,7 @@ impl Session {
         {
             self.clipboard.iter_mut().for_each(|cue| bring_inside(cue, &media));
             self.editor.amend(|show| show.change_roots(|cue| bring_inside(cue, &media)));
+            self.bring_working_inside(&media);
             // (What is in memory stays there: the files are the same.)
             self.runner.set_show(self.editor.show().clone());
         }
@@ -226,6 +230,7 @@ impl Session {
         self.autosaved = self.editor.revision();
         self.last_run = None;
         self.clipboard.clear();
+        self.clipboard_files = Picks::default();
         self.auto_normalize.clear();
         (self.search, self.found) = (None, None);
         self.show_changed();

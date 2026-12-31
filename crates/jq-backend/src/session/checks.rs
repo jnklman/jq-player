@@ -217,6 +217,14 @@ pub(super) fn check_triggers(show: &Show, settings: &LocalSettings, cue: &mut Cu
     board::check_trigger(settings, &mut cue.hotkey, cue.midi_trigger)
 }
 
+/// The own cue of a trigger.
+pub(super) fn check_own_cue(show: &Show, own: &Cue) -> Result<(), Error> {
+    check_go_to(show, own)?;
+    check_second_trigger(own)?;
+    own.others.as_ref().map(check_others).transpose()?;
+    Ok(())
+}
+
 /// Only a playlist goes to its next item.
 pub(super) fn check_second_trigger(cue: &Cue) -> Result<(), Error> {
     if cue.second_trigger == SecondTrigger::NextItem && !matches!(cue.kind, CueKind::Playlist(_)) {

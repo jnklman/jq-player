@@ -52,6 +52,7 @@ mod saving;
 mod settings;
 pub(crate) mod sinks;
 mod storm;
+mod working;
 
 fn device(max_channels: Option<u16>) -> DeviceProbe {
     DeviceProbe { name: "AG08".into(), max_channels }

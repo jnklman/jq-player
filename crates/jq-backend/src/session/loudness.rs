@@ -129,26 +129,31 @@ pub(super) fn normalization(
 /// uses that file; with `only_new`, only where it has none yet. Linked
 /// cues follow.
 pub(super) fn set_offsets(show: &mut Show, changes: &[(CueId, String, f64)], only_new: bool) {
-    let wanted = |stored: Option<f64>| !only_new || stored.is_none();
     for (id, file, db) in changes {
-        let changed = match show.cue_mut(*id).map(|c| &mut c.kind) {
-            Some(CueKind::Sound(s)) if &s.file == file && wanted(s.normalize_db) => {
-                s.normalize_db = Some(*db);
-                true
-            }
-            Some(CueKind::Playlist(p)) => {
-                let mut changed = false;
-                for item in p.items.iter_mut().filter(|item| &item.file == file && wanted(item.normalize_db))
-                {
-                    item.normalize_db = Some(*db);
-                    changed = true;
-                }
-                changed
-            }
-            _ => false,
-        };
-        if changed {
+        if show.cue_mut(*id).is_some_and(|cue| set_cue_offset(cue, file, *db, only_new)) {
             show.spread_link(*id);
         }
+    }
+}
+
+/// [`set_offsets`] of one cue. Returns whether it changed.
+pub(super) fn set_cue_offset(cue: &mut Cue, file: &str, db: f64, only_new: bool) -> bool {
+    let wanted = |stored: Option<f64>| !only_new || stored.is_none();
+    match &mut cue.kind {
+        CueKind::Sound(sound) if sound.file == file && wanted(sound.normalize_db) => {
+            sound.normalize_db = Some(db);
+            true
+        }
+        CueKind::Playlist(playlist) => {
+            let mut changed = false;
+            for item in &mut playlist.items {
+                if item.file == file && wanted(item.normalize_db) {
+                    item.normalize_db = Some(db);
+                    changed = true;
+                }
+            }
+            changed
+        }
+        _ => false,
     }
 }

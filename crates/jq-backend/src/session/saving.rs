@@ -263,7 +263,18 @@ impl Session {
     /// Refused where renaming is.
     pub fn save_as_plan(&self) -> Result<(MediaPlace, Vec<String>), Error> {
         self.check_save_as()?;
-        Ok((self.file.media_place(), media_in(self.editor.history(), &self.clipboard)))
+        Ok((self.file.media_place(), self.media_to_keep()))
+    }
+
+    /// The stored paths of all files that the show may need elsewhere. Those picked for the working copy from outside the
+    /// media folder are none yet.
+    fn media_to_keep(&self) -> Vec<String> {
+        let mut files = media_in(self.editor.history(), &self.clipboard);
+        let picked = media_in(std::iter::empty(), &self.cues_apart()).into_iter();
+        files.extend(picked.filter(|file| jq_show::is_inside(file)));
+        files.sort();
+        files.dedup();
+        files
     }
 
     fn check_save_as(&self) -> Result<(), Error> {
@@ -279,7 +290,7 @@ impl Session {
         if !self.runner.is_idle() {
             return Err(cue.into());
         }
-        if !self.copies.is_empty() || self.search.is_some() {
+        if !self.copies.is_empty() || self.is_bringing() || self.search.is_some() {
             return Err(files.into());
         }
         if self.recovery.is_some() {
@@ -318,7 +329,7 @@ impl Session {
         self.check_save_as()?;
         if let Some(copied) = &prepared.copied {
             let copied: HashSet<&String> = copied.iter().collect();
-            if media_in(self.editor.history(), &self.clipboard).iter().any(|f| !copied.contains(f)) {
+            if self.media_to_keep().iter().any(|f| !copied.contains(f)) {
                 return Err(AppError::SaveAsChanged.into());
             }
         }
@@ -368,6 +379,7 @@ impl Session {
             s.media_root = media_root.clone();
             s.change_roots(|cue| bring_inside(cue, &place));
         });
+        self.bring_working_inside(&place);
         self.save_settings();
         self.editor.mark_saved(self.file.show.clone());
         // What was edited since gets an autosave next to the new file.

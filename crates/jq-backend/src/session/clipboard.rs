@@ -2,16 +2,25 @@
 
 use std::collections::HashSet;
 
+use jq_core::Notice;
 use jq_core::error::{AppError, Error};
 use jq_show::{Cue, CueId, Show, ShowError, new_numbers, number_inside, with_inner};
 
 use super::Session;
+use super::board::NewPlace;
 
 impl Session {
     /// Copies of the cues, in list order, replace the clipboard.
     pub(super) fn copy(&mut self, ids: &[CueId]) -> Result<(), Error> {
-        self.clipboard = self.copies(ids)?;
+        let copies = self.copies(ids)?;
+        self.fill_clipboard(copies);
         Ok(())
+    }
+
+    /// Puts `cues` on the clipboard, with how their files were picked if they are of the working copy.
+    fn fill_clipboard(&mut self, cues: Vec<Cue>) {
+        self.clipboard_files = self.picks.as_ref().map(|picks| picks.of(&cues)).unwrap_or_default();
+        self.clipboard = cues;
     }
 
     /// Copies of the cues, in list order, as the clipboard holds them.
@@ -24,16 +33,21 @@ impl Session {
         Ok(cues)
     }
 
-    pub(super) fn paste(&mut self, after: Option<CueId>, linked: bool) -> Result<(), Error> {
+    pub(super) fn paste(
+        &mut self,
+        after: Option<CueId>,
+        linked: bool,
+        notices: &mut Vec<Notice>,
+    ) -> Result<(), Error> {
         if self.clipboard.is_empty() {
             return Ok(());
         }
-        if let Some(done) = after.and_then(|id| self.paste_on_board(id, linked)) {
+        if let Some(done) = after.and_then(|id| self.paste_on_board(id, linked, notices)) {
             return done;
         }
-        let Some(id) = after else { return self.paste_at(None, None, linked) };
+        let Some(id) = after else { return self.paste_at(None, None, linked, notices) };
         let (group, at) = self.listed_place(id)?;
-        self.paste_at(group, Some(at + 1), linked)
+        self.paste_at(group, Some(at + 1), linked, notices)
     }
 
     /// The group (`None`: the main list) the cue is in and where. The own cue of a trigger is in no list.
@@ -46,7 +60,12 @@ impl Session {
 
     /// Deletes `ids` and pastes at the place of the first of them, one undo
     /// step; `swap` puts the deleted cues on the clipboard.
-    pub(super) fn paste_replace(&mut self, ids: &[CueId], swap: bool) -> Result<(), Error> {
+    pub(super) fn paste_replace(
+        &mut self,
+        ids: &[CueId],
+        swap: bool,
+        notices: &mut Vec<Notice>,
+    ) -> Result<(), Error> {
         if self.clipboard.is_empty() || ids.is_empty() {
             return Ok(());
         }
@@ -61,22 +80,22 @@ impl Session {
             .id;
         let place = self.listed_place(first);
         let removed = self.copies(ids)?;
-        if let Some(done) = self.replace_on_board(first, ids) {
+        if let Some(done) = self.replace_on_board(first, ids, notices) {
             done?;
             if swap {
-                self.clipboard = removed;
+                self.fill_clipboard(removed);
             }
             return Ok(());
         }
         let (group, index) = place?;
         self.editor.delete(ids);
-        if let Err(e) = self.paste_at(group, Some(index), false) {
+        if let Err(e) = self.paste_at(group, Some(index), false, notices) {
             self.editor.revert();
             return Err(e);
         }
         self.editor.join_last();
         if swap {
-            self.clipboard = removed;
+            self.fill_clipboard(removed);
         }
         Ok(())
     }
@@ -87,11 +106,14 @@ impl Session {
         group: Option<CueId>,
         index: Option<usize>,
         linked: bool,
+        notices: &mut Vec<Notice>,
     ) -> Result<(), Error> {
         if self.clipboard.is_empty() {
             return Ok(());
         }
-        self.insert_copies(self.clipboard.clone(), group, index, linked)
+        let mut cues = self.clipboard.clone();
+        self.take_picked(&mut cues, notices)?;
+        self.insert_copies(cues, group, index, linked)
     }
 
     /// [`Session::paste_at`] of copies of `originals`, which are cues as they are or were in the show. Copies refer to
@@ -111,7 +133,7 @@ impl Session {
             show.all().into_iter().map(|c| c.number.as_str()).collect();
         // Originals that get a link for their copies.
         let mut linking = Vec::new();
-        let mut new = Cue::copies(&originals, group.is_none() && self.board_place.is_none());
+        let mut new = Cue::copies(&originals, group.is_none() && self.new_place.is_none());
         for (cue, original) in new.iter_mut().zip(&originals) {
             cue.link = show.cue(original.id).filter(|_| linked).and_then(Cue::link_for_copy);
             linking.extend(cue.link.map(|link| (original.id, link)));
@@ -155,8 +177,10 @@ impl Session {
         mut new: Vec<Cue>,
         also: impl FnOnce(&mut Show),
     ) -> Result<(), Error> {
-        if let Some(place) = self.board_place.take() {
-            return self.place_on_board(place, new, also);
+        match self.new_place.take() {
+            Some(NewPlace::Board(place)) => return self.place_on_board(place, new, also),
+            Some(NewPlace::Trigger(place)) => return self.place_on_trigger(place, new, also),
+            None => {}
         }
         let show = self.editor.show();
         if group.is_some() && new.iter().any(Cue::is_scene) {

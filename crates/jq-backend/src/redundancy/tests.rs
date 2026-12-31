@@ -16,7 +16,7 @@ use crate::channel::Backend;
 use crate::language::LanguageInfo;
 use crate::recent::RecentShows;
 use crate::remote::{self, Hub, Registry, Remote};
-use crate::session::{EditOp, FakeInputs, ShowView};
+use crate::session::{EditOp, FakeInputs, ShowView, WorkingEvent};
 use crate::testing::tempdir;
 
 mod anything;
@@ -25,6 +25,7 @@ mod failures;
 mod joining;
 mod media;
 mod tone;
+mod working;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -85,6 +86,7 @@ impl EventSink for Sink {
     fn state(&self, state: &RuntimeState) {
         self.0.lock().unwrap().state = state.clone();
     }
+    fn working(&self, _: WorkingEvent) {}
     fn meters(&self, _: Vec<LevelMeter>) {}
     fn notice(&self, notice: Notice) {
         self.0.lock().unwrap().notices.push(notice);

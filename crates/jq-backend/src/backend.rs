@@ -2,7 +2,7 @@
 //! state to it through an [`EventSink`]. The UI never holds show state of its
 //! own; if it hangs, playback and fades go on.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -31,8 +31,11 @@ use crate::recent::RecentShows;
 use crate::redundancy::{self, Redundancy, RedundancyState, Stage, gate};
 use crate::remote::{Hub, Remote};
 use crate::save_as::Prepared;
+use crate::session::bringing::{Answer, Brings, Write};
+use crate::session::working::Finished;
 use crate::session::{
-    EditOp, ImportState, InputDevices, InputOpener, InputStates, LearnTarget, Session, ShowView, UsedMedia,
+    Brought, EditOp, ImportState, InputDevices, InputOpener, InputStates, LearnTarget, OpenWorking, Session,
+    ShowView, UsedMedia, WorkingDone, WorkingEnd, WorkingEvent, WorkingId, WorkingRequest,
 };
 use crate::writer::{Key, Writer};
 
@@ -81,6 +84,9 @@ const SETTINGS_FILE: &str = "settings.json";
 pub trait EventSink: Send + 'static {
     /// The show view with its revision.
     fn show(&self, event: ShowEvent);
+    /// The working copy ([`Request::OpenWorking`]) as it is now, with the show around it, or that it is over. An
+    /// implementation that passes on only the newest keeps one for each [`WorkingEvent::id`].
+    fn working(&self, event: WorkingEvent);
     /// The runtime state: playhead, running cues, imports.
     fn state(&self, state: &RuntimeState);
     /// The peaks of the busses, apart from the state: only of those with news, and no more often than the engine
@@ -136,6 +142,12 @@ struct Out<S> {
     /// The settings while no show is open; `None` with one, which has them, and until they are asked for after it
     /// ([`general_settings`]).
     general: RefCell<Option<LocalSettings>>,
+    /// The working copy the frontend has.
+    sent_working: Cell<Option<WorkingId>>,
+    /// The show around it has changed since it was sent.
+    working_due: Cell<bool>,
+    /// [`WorkingEvent::revision`] of the last one.
+    working_revision: Cell<u64>,
 }
 
 /// Where a request's answer goes: for one that changes the show the revision of the view that shows the change
@@ -186,6 +198,20 @@ pub enum Request {
     /// Plays the loop point of a vamp of a draft of the sound cue: the seconds given (cue time) before the vamp's end,
     /// the jump back and as long from its start (no reply; see [`jq_core::Runner::preview_vamp`]).
     PreviewVamp(CueId, Box<SoundCue>, Vamp, f64),
+    /// Opens the own cue of a trigger for editing apart from the show, or makes one ([`OpenWorking`]).
+    /// Answered with what is sent of it as well ([`EventSink::working`]); `None` if no cue was made. Without `make` also
+    /// in show mode, where it cannot be edited.
+    OpenWorking(Box<OpenWorking>, Reply<Option<WorkingEvent>>),
+    /// Something for the working copy with this id and nothing else.
+    Working(WorkingId, WorkingRequest),
+    /// Replaces a cue as [`EditOp::UpdateCue`] does, with what its draft brings along ([`Brought`]), as one undo step.
+    /// Answered once its files are copied into the media folder; if one cannot be, nothing is changed.
+    UpdateCue(Box<Cue>, Box<Brought>, Reply),
+    /// The files for [`Request::UpdateCue`] of this cue need not be copied any more: nothing is changed and none of them
+    /// stays (no reply; the update is refused).
+    StopUpdate(CueId),
+    /// They are all copied, or one could not be: wakes the show thread to go on with it.
+    FilesBrought,
     SetKeepAwake(bool, Reply),
     SetShowMode(bool, Reply),
     Rename(String, Reply),
@@ -336,6 +362,9 @@ pub fn spawn(
                     sent_state: RefCell::default(),
                     redundancy: RefCell::default(),
                     general: RefCell::default(),
+                    sent_working: Cell::default(),
+                    working_due: Cell::default(),
+                    working_revision: Cell::default(),
                 },
                 rx,
                 midi_tx,
@@ -445,6 +474,9 @@ fn run<S: EventSink>(
         if session.as_ref().is_some_and(Session::is_saving) {
             handle(&mut session, Request::SaveDone);
         }
+        if session.as_ref().is_some_and(Session::is_bringing) {
+            handle(&mut session, Request::FilesBrought);
+        }
         while let Some((r, _)) =
             waiting.pop_front_if(|(r, since)| !must_wait(session.as_ref(), r, now.duration_since(*since)))
         {
@@ -509,6 +541,11 @@ fn run<S: EventSink>(
             if view_changed {
                 publish(&out, &session);
             }
+            if out.working_due.get()
+                || session.as_ref().and_then(Session::working_id) != out.sent_working.get()
+            {
+                publish_working(&out, &mut session);
+            }
         }));
         failed |= ticked.is_err();
         notices.extend(writes.try_iter());
@@ -535,6 +572,8 @@ fn from_operator(request: &Request) -> bool {
             | Request::PreviewAt(..)
             | Request::PreviewDraft(..)
             | Request::PreviewVamp(..)
+            | Request::Working(..)
+            | Request::UpdateCue(..)
             | Request::Midi(_)
             | Request::Osc(..)
             | Request::OscFromSelf
@@ -638,7 +677,7 @@ fn handle<S: EventSink>(
             finish_saves(out, session, notices);
             // The UI asked before, as for another show (see [`replace`]).
             if let Some(mut closed) = session.take() {
-                end_meters(out, &mut closed);
+                end_show(out, &mut closed);
                 closed.discard_autosave(None);
                 closed.forget_path();
             }
@@ -710,6 +749,25 @@ fn handle<S: EventSink>(
             if let Some(s) = session.as_mut() {
                 s.runner.preview_vamp(cue, *draft, vamp, lead);
             }
+        }
+        Request::OpenWorking(open, reply) => {
+            let opened = session.as_mut().ok_or_else(no_show).and_then(|s| s.open_working(*open, notices));
+            let shown = opened.map(|opened| opened.and_then(|_| publish_working(out, session)));
+            let _ = reply.send(shown);
+        }
+        Request::Working(id, request) => working(out, session, id, request, notices),
+        Request::UpdateCue(cue, brought, reply) => {
+            bring(out, session, Write::Cue(cue), *brought, Answer::Show(reply), notices);
+        }
+        Request::StopUpdate(id) => {
+            if let Some(s) = session.as_mut() {
+                s.stop_bringing(id);
+            }
+        }
+        Request::FilesBrought => {
+            let refused = (!redundancy.phase().leads()).then(|| redundancy.refusal());
+            let brings = session.as_mut().and_then(|s| s.collect_brought(refused, notices));
+            finish_bringing(out, session, brings);
         }
         Request::SetKeepAwake(enabled, reply) => {
             answer(out, session, reply, |s| s.set_keep_awake(enabled, notices));
@@ -904,6 +962,88 @@ fn handle<S: EventSink>(
     }
 }
 
+/// Does what is asked of the working copy `id`.
+fn working<S: EventSink>(
+    out: &Out<S>,
+    session: &mut Option<Session>,
+    id: WorkingId,
+    request: WorkingRequest,
+    notices: &mut Vec<Notice>,
+) {
+    let mut edit = |session: &mut Option<Session>, op: EditOp, run, reply: Reply| {
+        let done = session.as_mut().ok_or_else(no_show).and_then(|s| s.edit_working(id, op, run, notices));
+        // (Also where it is over by now.)
+        let shown = publish_working(out, session);
+        let _ = reply.send(done.map(|()| shown.map_or(0, |event| event.revision)));
+    };
+    match request {
+        WorkingRequest::Edit(op, reply) => edit(session, *op, None, reply),
+        WorkingRequest::EditInRun(op, run, reply) => edit(session, *op, Some(run), reply),
+        WorkingRequest::LiveCue(cue) => {
+            if let Some(s) = session.as_mut() {
+                s.live_working(id, &cue);
+            }
+        }
+        WorkingRequest::Preview(cue) => {
+            if let Some(s) = session.as_mut() {
+                s.preview_working(id, cue, None);
+            }
+        }
+        WorkingRequest::PreviewAt(cue, at, until) => {
+            if let Some(s) = session.as_mut() {
+                s.preview_working(id, cue, Some((at, until)));
+            }
+        }
+        WorkingRequest::Done(reply) => {
+            let done = session.as_mut().ok_or_else(no_show).and_then(|s| s.finish_working(id));
+            let answer = match done {
+                Ok(Finished::Write(write, brought)) => {
+                    return bring(out, session, write, brought, Answer::Working(reply), notices);
+                }
+                Ok(Finished::Draft(draft)) => Ok(WorkingDone::Draft(draft)),
+                Ok(Finished::Unchanged) => Ok(WorkingDone::Written(revision())),
+                Err(e) => Err(e),
+            };
+            publish_working(out, session);
+            let _ = reply.send(answer);
+        }
+        WorkingRequest::Cancel => {
+            if let Some(s) = session.as_mut() {
+                s.cancel_working(id);
+            }
+            publish_working(out, session);
+        }
+    }
+}
+
+/// Puts a cue into the show with what it brings along ([`Session::bring`]).
+fn bring<S: EventSink>(
+    out: &Out<S>,
+    session: &mut Option<Session>,
+    write: Write,
+    brought: Brought,
+    answer: Answer,
+    notices: &mut Vec<Notice>,
+) {
+    let brings = match session.as_mut() {
+        Some(s) => s.bring(write, brought, answer, notices),
+        None => Some((answer, Err(no_show()))),
+    };
+    if brings.is_none() {
+        // Its files are being copied, which the working copy shows.
+        out.working_due.set(true);
+    }
+    finish_bringing(out, session, brings);
+}
+
+/// Shows what came of it and answers.
+fn finish_bringing<S: EventSink>(out: &Out<S>, session: &mut Option<Session>, brings: Brings) {
+    let Some((answer, done)) = brings else { return };
+    let done = done.map(|()| publish(out, session));
+    publish_working(out, session);
+    answer.send(done);
+}
+
 /// Has `apply` set settings with this language. It is the program's before they are applied: what the backend still words
 /// itself (native dialogs, titles of new cues) is in it then. Refused, the old one stays.
 fn in_language<S: EventSink>(
@@ -1023,7 +1163,7 @@ fn replace<S: EventSink>(
 ) {
     finish_saves(out, session, notices);
     if let Some(mut old) = session.take() {
-        end_meters(out, &mut old);
+        end_show(out, &mut old);
         old.discard_autosave(None);
     }
     let opened = session.insert(open(out, file, show_mode, midi_tx, notices));
@@ -1069,14 +1209,15 @@ impl<S: EventSink> redundancy::Host for ShowHost<'_, S> {
     fn close(&mut self, session: &mut Option<Session>, notices: &mut Vec<Notice>) {
         finish_saves(self.out, session, notices);
         if let Some(mut old) = session.take() {
-            end_meters(self.out, &mut old);
+            end_show(self.out, &mut old);
             old.keep_autosave();
         }
     }
 }
 
-/// No meter of a show that goes stays up.
-fn end_meters<S: EventSink>(out: &Out<S>, session: &mut Session) {
+/// No meter of a show that goes stays up, and whoever waits for a cue to come into it is told.
+fn end_show<S: EventSink>(out: &Out<S>, session: &mut Session) {
+    session.drop_bringing();
     let meters = session.runner.end_meters();
     if !meters.is_empty() {
         out.sink.meters(meters);
@@ -1143,7 +1284,28 @@ fn publish_to<S: EventSink>(out: &Out<S>, session: &Option<Session>, devices: bo
         out.services.hub.show(&event);
     }
     out.sink.show(event);
+    out.working_due.set(true);
     next
+}
+
+/// Sends the working copy as it is now, if there is one, and that the one before is over if there is another or none.
+/// Only to the program: the remote devices never see anything of it.
+fn publish_working<S: EventSink>(out: &Out<S>, session: &mut Option<Session>) -> Option<WorkingEvent> {
+    out.working_due.set(false);
+    let view = session.as_mut().and_then(Session::working_view);
+    let id = session.as_ref().and_then(Session::working_id);
+    let send = |id, shown| {
+        out.working_revision.update(|last| last + 1);
+        let event = WorkingEvent { id, revision: out.working_revision.get(), shown };
+        out.sink.working(event.clone());
+        event
+    };
+    if let Some(before) = out.sent_working.replace(id).filter(|before| Some(*before) != id) {
+        // (The show that knows of it is gone, or it was lost to a bug.)
+        let end = session.as_ref().and_then(|s| s.working_end(before)).unwrap_or(WorkingEnd::ShowGone);
+        send(before, Err(end));
+    }
+    Some(send(id?, Ok(Box::new(view?))))
 }
 
 /// The runtime state to the program and to the remote clients.
@@ -1161,11 +1323,13 @@ mod tests {
     use crate::testing::tempdir;
 
     mod storm;
+    mod working;
 
     /// Passes on what the show thread tells the program.
     struct TestSink {
         shows: Sender<ShowEvent>,
         states: Sender<RuntimeState>,
+        working: Sender<WorkingEvent>,
         meters: Sender<(Instant, Vec<LevelMeter>)>,
         /// Internal errors.
         failures: Arc<AtomicU64>,
@@ -1177,6 +1341,9 @@ mod tests {
         }
         fn state(&self, state: &RuntimeState) {
             let _ = self.states.send(state.clone());
+        }
+        fn working(&self, event: WorkingEvent) {
+            let _ = self.working.send(event);
         }
         fn meters(&self, meters: Vec<LevelMeter>) {
             let _ = self.meters.send((Instant::now(), meters));
@@ -1198,6 +1365,7 @@ mod tests {
         backend: Backend,
         shows: Receiver<ShowEvent>,
         states: Receiver<RuntimeState>,
+        working: Receiver<WorkingEvent>,
         meters: Receiver<(Instant, Vec<LevelMeter>)>,
         displays: Receiver<Vec<EffectDisplay>>,
         hub: Hub,
@@ -1268,9 +1436,15 @@ mod tests {
         let hub = services.hub.clone();
         let ((shows_tx, shows), (states_tx, states)) = (mpsc::channel(), mpsc::channel());
         let (meters_tx, meters) = mpsc::channel();
+        let (working_tx, working) = mpsc::channel();
         let failures = Arc::new(AtomicU64::new(0));
-        let sink =
-            TestSink { shows: shows_tx, states: states_tx, meters: meters_tx, failures: failures.clone() };
+        let sink = TestSink {
+            shows: shows_tx,
+            states: states_tx,
+            working: working_tx,
+            meters: meters_tx,
+            failures: failures.clone(),
+        };
         let previews = Arc::new(remote::Previews::new(dir.join("previews")));
         let tx = spawn(sink, services, writes, move |backend| {
             let assets = Arc::new(|_: &str| None);
@@ -1278,7 +1452,7 @@ mod tests {
             Remote::new(shared, Arc::new(|_| {}))
         });
         let (backend, dir) = (Backend::new(tx), dir.to_owned());
-        Running { backend, shows, states, meters, displays, hub, writer, recent, dir, failures }
+        Running { backend, shows, states, working, meters, displays, hub, writer, recent, dir, failures }
     }
 
     /// The playhead moved by the operator is in the next state at once, not at the next state interval, so a held

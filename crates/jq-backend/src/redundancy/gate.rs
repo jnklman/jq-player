@@ -9,7 +9,7 @@ use jq_core::{Action, SharedSettings};
 use super::{Call, Redundancy, Stage, TakenBy};
 use crate::backend::{Reply, Request};
 use crate::session::redundancy::Pressed;
-use crate::session::{EditOp, Session};
+use crate::session::{EditOp, Session, WorkingRequest};
 
 /// Handles a request that is about the two computers and stops one that this one may not do now; any other comes back.
 pub(crate) fn admit(request: Request, redundancy: &mut Redundancy, stage: &mut Stage<'_>) -> Option<Request> {
@@ -59,8 +59,14 @@ pub(crate) fn admit(request: Request, redundancy: &mut Redundancy, stage: &mut S
         // Where the files of a copy are is this computer's own business.
         Request::SetMediaDir(_, reply) if !is_copy => refuse(&reply, redundancy),
         Request::Edit(op, reply) if !matches!(*op, EditOp::Copy { .. }) => refuse(&reply, redundancy),
-        Request::EditInRun(_, _, reply) => refuse(&reply, redundancy),
-        Request::LiveCue(_) => None,
+        Request::EditInRun(_, _, reply) | Request::UpdateCue(_, _, reply) => refuse(&reply, redundancy),
+        // A working copy can be looked at, as the show can, and what was opened before is still there.
+        Request::OpenWorking(open, reply) if open.make.is_some() => refuse(&reply, redundancy),
+        Request::Working(_, WorkingRequest::Edit(_, reply) | WorkingRequest::EditInRun(_, _, reply)) => {
+            refuse(&reply, redundancy)
+        }
+        Request::Working(_, WorkingRequest::Done(reply)) => refuse(&reply, redundancy),
+        Request::LiveCue(_) | Request::Working(_, WorkingRequest::LiveCue(_)) => None,
         Request::Action(action) if !is_preview(&action) => {
             redundancy.refuse();
             None
@@ -142,6 +148,13 @@ pub(crate) fn admit(request: Request, redundancy: &mut Redundancy, stage: &mut S
         | Request::PreviewAt(..)
         | Request::PreviewDraft(..)
         | Request::PreviewVamp(..)
+        | Request::OpenWorking(..)
+        | Request::Working(
+            _,
+            WorkingRequest::Preview(_) | WorkingRequest::PreviewAt(..) | WorkingRequest::Cancel,
+        )
+        | Request::StopUpdate(_)
+        | Request::FilesBrought
         | Request::SetKeepAwake(..)
         | Request::Recover(..)
         | Request::DiscardAutosave(_)

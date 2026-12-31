@@ -28,6 +28,7 @@ use crate::midi_port::{MidiInput, PortNews};
 use crate::writer::Writer;
 
 mod board;
+pub(crate) mod bringing;
 mod checks;
 mod clipboard;
 mod commands;
@@ -44,8 +45,10 @@ pub(crate) mod redundancy;
 mod saving;
 mod settings;
 mod view;
+pub(crate) mod working;
 
 pub use board::BoardOp;
+pub use bringing::Brought;
 pub(crate) use checks::check_preset;
 use checks::limits_in_range;
 pub use control::LearnTarget;
@@ -66,6 +69,10 @@ pub use media::UsedMedia;
 pub use problems::{CueProblem, Problem};
 use saving::Saving;
 pub use view::{CueInfo, MidiView, OscPortView, OscView, PresetState, PreviewView, ShowView};
+pub use working::{
+    OpenWorking, WorkingDone, WorkingDraft, WorkingEnd, WorkingEvent, WorkingHost, WorkingId, WorkingRequest,
+    WorkingView,
+};
 
 #[cfg(test)]
 pub(crate) use inputs::tests::FakeInputs;
@@ -192,8 +199,18 @@ pub(crate) struct Session {
     /// Copies an edit plans (source, target, stored path); queued once the
     /// edit succeeds.
     planned: Vec<(PathBuf, PathBuf, String)>,
-    /// New cues go on the soundboard, not into the list (while [`BoardOp::Fill`] runs).
-    board_place: Option<board::Place>,
+    /// New cues go there, not into the list (while [`BoardOp::Fill`] runs, or a cue is made for a trigger).
+    new_place: Option<board::NewPlace>,
+    /// How the files on the clipboard were picked, if they were copied from the working copy.
+    clipboard_files: bringing::Picks,
+    /// Takes how files are picked while an edit of the working copy runs; `None`: they are the show's at once.
+    picks: Option<bringing::Picks>,
+    /// The own cue of a trigger that is edited apart from the show.
+    working: Option<working::WorkingCopy>,
+    /// The last one that is over, and why.
+    working_end: Option<(WorkingId, WorkingEnd)>,
+    /// A cue that comes into the show once its files are copied.
+    bringing: Option<bringing::Bringing>,
     /// A search for missing files under way, and whether to copy what is
     /// found outside the media folder.
     search: Option<(Receiver<Found>, bool)>,
@@ -323,7 +340,12 @@ impl Session {
             copier: Copier::new(),
             copies: Vec::new(),
             planned: Vec::new(),
-            board_place: None,
+            new_place: None,
+            clipboard_files: bringing::Picks::default(),
+            picks: None,
+            working: None,
+            working_end: None,
+            bringing: None,
             search: None,
             found: None,
             prewarmer: Prewarmer::new(peaks, PREWARM_QUIET),
@@ -411,7 +433,7 @@ impl Session {
             show_mode_locked: self.editor.show().show_mode_locked,
             dirty: self.editor.is_dirty(),
             running: state.active.len() + state.waiting.len() + state.gaps.len(),
-            imports: self.copies.len(),
+            imports: self.imports().len(),
             other_lacks_changes: false,
         }
     }

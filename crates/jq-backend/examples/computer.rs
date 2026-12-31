@@ -17,7 +17,7 @@ use jq_backend::library::Libraries;
 use jq_backend::recent::RecentShows;
 use jq_backend::redundancy::{self, Answer, Call};
 use jq_backend::remote::{self, Hub, Registry, Remote};
-use jq_backend::session::{BoardOp, EditOp, Import, ShowView, SystemInputs};
+use jq_backend::session::{BoardOp, EditOp, Import, ShowView, SystemInputs, WorkingEvent};
 use jq_backend::startup;
 use jq_backend::writer::Writer;
 use jq_core::keys::ControlAction;
@@ -66,6 +66,7 @@ impl EventSink for Sink {
         }
         (told.state, told.at) = (state.clone(), now());
     }
+    fn working(&self, _: WorkingEvent) {}
     fn meters(&self, _: Vec<LevelMeter>) {}
     fn notice(&self, notice: Notice) {
         self.0.lock().unwrap().log.push((now(), format!("notice {notice:?}")));

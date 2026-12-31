@@ -4,9 +4,9 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 
 use jq_i18n::Detail;
 use jq_show::Show;
@@ -152,6 +152,108 @@ impl Copier {
 impl Drop for Copier {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Files that are copied into the media folder together, on a thread of their own: all of them or none. Dropped before
+/// [`CopyAll::keep`], it takes back what it has copied.
+pub struct CopyAll {
+    /// In their order.
+    pub files: Vec<Copy>,
+    state: Arc<Mutex<Copying>>,
+}
+
+enum Copying {
+    UnderWay,
+    /// All are there, as they look like now, or why one is not.
+    Done(Result<Vec<(PathBuf, Option<FileStamp>)>, Detail>),
+    /// Nobody waits for them any more, or they are the show's.
+    Over,
+}
+
+impl CopyAll {
+    /// Copies `files` (source, target, stored path); `done` is called at the end, on that thread.
+    pub fn start(files: Vec<(PathBuf, PathBuf, String)>, done: impl FnOnce() + Send + 'static) -> Self {
+        let state = Arc::new(Mutex::new(Copying::UnderWay));
+        let mut copies = Vec::new();
+        let mut jobs = Vec::new();
+        for (from, target, stored) in files {
+            let total = std::fs::metadata(&from).map_or(0, |found| found.len());
+            let progress = Arc::new(AtomicU64::new(0));
+            jobs.push((from, target.clone(), progress.clone()));
+            copies.push(Copy { stored, target, done: progress, total });
+        }
+        let shared = state.clone();
+        let copy = move || {
+            let result = copy_all(jobs, &shared);
+            let mut state = lock(&shared);
+            if let Copying::Over = *state {
+                drop(state);
+                result.iter().for_each(|copied| take_back(copied));
+                return;
+            }
+            *state = Copying::Done(result);
+            drop(state);
+            done();
+        };
+        if let Err(e) = std::thread::Builder::new().name("jq-copy-all".into()).spawn(copy) {
+            *lock(&state) = Copying::Done(Err(e.to_string().into()));
+        }
+        Self { files: copies, state }
+    }
+
+    /// `None` while they are still being copied.
+    pub fn result(&self) -> Option<Result<(), Detail>> {
+        match &*lock(&self.state) {
+            Copying::Done(result) => Some(result.as_ref().map(|_| ()).map_err(Detail::clone)),
+            Copying::UnderWay | Copying::Over => None,
+        }
+    }
+
+    /// The files are the show's now.
+    pub fn keep(self) {
+        *lock(&self.state) = Copying::Over;
+    }
+}
+
+impl Drop for CopyAll {
+    fn drop(&mut self) {
+        if let Copying::Done(Ok(copied)) = std::mem::replace(&mut *lock(&self.state), Copying::Over) {
+            take_back(&copied);
+        }
+    }
+}
+
+/// (What is in there is right at any moment, also if a thread has panicked with it.)
+fn lock(state: &Mutex<Copying>) -> std::sync::MutexGuard<'_, Copying> {
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Copies one after the other. What was copied before one that fails is gone again.
+fn copy_all(
+    jobs: Vec<(PathBuf, PathBuf, Arc<AtomicU64>)>,
+    state: &Mutex<Copying>,
+) -> Result<Vec<(PathBuf, Option<FileStamp>)>, Detail> {
+    let mut copied = Vec::new();
+    for (from, to, progress) in jobs {
+        let result = paths::copy_file(&from, &to, |bytes| {
+            progress.store(bytes, Ordering::Relaxed);
+            !matches!(*lock(state), Copying::Over)
+        });
+        if let Err(e) = result {
+            take_back(&copied);
+            return Err(paths::file_detail(from.display(), e.detail()));
+        }
+        let stamp = paths::stamp(&to);
+        copied.push((to, stamp));
+    }
+    Ok(copied)
+}
+
+/// Removes copies again, but none that somebody has changed since.
+fn take_back(copied: &[(PathBuf, Option<FileStamp>)]) {
+    for (path, _) in copied.iter().filter(|(path, stamp)| stamp.is_some() && paths::stamp(path) == *stamp) {
+        let _ = std::fs::remove_file(path);
     }
 }
 

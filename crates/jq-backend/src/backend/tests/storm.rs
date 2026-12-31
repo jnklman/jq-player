@@ -4,9 +4,10 @@
 use std::collections::BTreeMap;
 
 use jq_core::{Control, SaveAsOptions};
-use jq_show::ControlKind;
+use jq_show::{ControlKind, CueKind, Mark};
 
 use super::*;
+use crate::session::WorkingHost;
 
 /// What a view says, to compare by.
 fn said(event: ShowEvent) -> String {
@@ -41,6 +42,9 @@ fn storm(seed: u64, steps: usize) {
     let mut answers: Vec<(String, Box<dyn FnOnce() -> bool>)> = Vec::new();
     let mut cues: Vec<CueId> = Vec::new();
     let (mut made, mut show) = (0, None);
+    // The working copy as it was shown last.
+    let mut copy: Option<WorkingEvent> = None;
+    let mut opened = Vec::new();
     let mut saving_as = Vec::new();
     running.create("Show0").recv_timeout(PATIENCE).unwrap().unwrap();
     for _ in 0..steps {
@@ -48,11 +52,12 @@ fn storm(seed: u64, steps: usize) {
             cues = event.view.iter().flat_map(|view| &view.show.cues).map(|cue| cue.id).collect();
             show = Some(event);
         }
+        copy = running.working.try_iter().last().or(copy);
         let cue = |dice: &mut fastrand::Rng| dice.choice(&cues).copied().unwrap_or_else(CueId::new);
         let (reply, answer) = mpsc::channel();
         let edit = |op: EditOp| Request::Edit(Box::new(op), reply.clone());
         let mut fire = false;
-        let request = match dice.usize(..34) {
+        let request = match dice.usize(..42) {
             0 if dice.usize(..3) == 0 => {
                 made += 1;
                 let options =
@@ -108,6 +113,60 @@ fn storm(seed: u64, steps: usize) {
                 fire = true;
                 Request::Control(Control::LoadAt { cue: Some(cue(&mut dice)), secs: 0.1 })
             }
+            // A trigger for one of the sounds, then the dialog for its cue.
+            29 | 30 => {
+                let shown = show.as_ref().and_then(|event| event.view.as_ref());
+                let id = cue(&mut dice);
+                let Some(mut cue) = shown.and_then(|view| view.show.cue(id)).cloned() else { continue };
+                let CueKind::Sound(sound) = &mut cue.kind else { continue };
+                sound.marks.push(Mark::trigger(0.01, None));
+                edit(EditOp::UpdateCue { cue: Box::new(cue) })
+            }
+            31 | 32 => {
+                let shown = show.iter().filter_map(|event| event.view.as_ref());
+                let mut triggers = shown
+                    .flat_map(|view| &view.show.cues)
+                    .flat_map(|cue| cue.triggers().map(move |(_, trigger)| (cue, trigger)));
+                let Some((host, trigger)) = triggers.next() else { continue };
+                let import = crate::session::Import { copy_outside: true, ..Default::default() };
+                let paths = vec![dice.choice(&sounds).unwrap().clone()];
+                let add = EditOp::AddSounds { paths, index: None, import, group: None };
+                let make = (trigger.own_cue().is_none() || dice.bool()).then(|| Box::new(add));
+                let host = match dice.bool() {
+                    true => WorkingHost::Draft(Box::new(host.clone())),
+                    false => WorkingHost::Show(host.id),
+                };
+                let open = OpenWorking { host, trigger: trigger.id, make, brought: Brought::default() };
+                let (reply, answer) = mpsc::channel();
+                backend.send(Request::OpenWorking(Box::new(open), reply)).unwrap();
+                opened.push(answer);
+                continue;
+            }
+            33..=36 => {
+                let Some(WorkingEvent { id, shown: Ok(view), .. }) = &copy else { continue };
+                let own = view.view.show.cue(view.own).unwrap().clone();
+                let title = Cue { title: format!("{}", dice.u8(..)), ..own };
+                Request::Working(
+                    *id,
+                    match dice.usize(..8) {
+                        0 => WorkingRequest::Cancel,
+                        1 | 2 => {
+                            let (reply, answer) = mpsc::channel();
+                            backend.send(Request::Working(*id, WorkingRequest::Done(reply))).unwrap();
+                            let answered = move || answer.recv_timeout(PATIENCE).is_ok();
+                            answers.push(("Done".into(), Box::new(answered)));
+                            continue;
+                        }
+                        3 => WorkingRequest::Preview(view.own),
+                        4 => WorkingRequest::Edit(Box::new(EditOp::Undo), reply.clone()),
+                        5 => WorkingRequest::LiveCue(Box::new(title)),
+                        _ => {
+                            let op = Box::new(EditOp::UpdateCue { cue: Box::new(title) });
+                            WorkingRequest::Edit(op, reply.clone())
+                        }
+                    },
+                )
+            }
             _ => {
                 fire = true;
                 let cue = cue(&mut dice);
@@ -128,6 +187,13 @@ fn storm(seed: u64, steps: usize) {
                 )
             }
         };
+        fire |= matches!(
+            request,
+            Request::Working(
+                _,
+                WorkingRequest::Cancel | WorkingRequest::Preview(_) | WorkingRequest::LiveCue(_)
+            )
+        );
         let name = match &request {
             Request::Edit(op, _) => format!("{op:?}"),
             _ => "another".into(),
@@ -143,6 +209,7 @@ fn storm(seed: u64, steps: usize) {
     for (name, answered) in answers {
         assert!(answered(), "seed {seed}: no answer to {name}");
     }
+    assert!(opened.iter().all(|answer| answer.recv_timeout(PATIENCE).is_ok()), "seed {seed}");
     saving_as.into_iter().for_each(|thread| thread.join().unwrap());
     // At rest what was told last is what is asked for now.
     backend.send(Request::Action(Action::StopAll)).unwrap();

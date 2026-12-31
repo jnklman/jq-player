@@ -317,26 +317,27 @@ impl Session {
 
     /// What is wrong with the own cues of the triggers of `cue`, which are shown nowhere else.
     pub(super) fn own_cue_problems(&self, of: Looked<'_>, cue: &Cue) -> Vec<Problem> {
+        let own = cue.triggers().filter_map(|(time, trigger)| Some((time, trigger.own_cue()?)));
+        own.flat_map(|(time, own)| self.own_problems(of, time, own)).collect()
+    }
+
+    /// Those of the cue `own` of the trigger at `time`.
+    pub(super) fn own_problems(&self, of: Looked<'_>, time: f64, own: &Cue) -> Vec<Problem> {
         let mut found = Vec::new();
-        for (time, own) in cue.triggers().filter_map(|(time, trigger)| Some((time, trigger.own_cue()?))) {
-            for cue in with_inner([own]) {
-                let Some(info) = self.cue_info(of, cue) else { continue };
-                // (A group is missing what the cues in it are.)
-                let missing = (info.missing && !cue.is_group()).then_some(CueProblem::FileMissing);
-                let target = matches!(cue.kind, CueKind::GoTo(_)) && info.target_missing;
-                let more = missing.into_iter().chain(target.then_some(CueProblem::TargetDeleted));
-                let timing = info.timing.into_iter().chain(info.item_timing.into_iter().flatten());
-                let all = info
-                    .problems
-                    .into_iter()
-                    .chain(more.map(Problem::Cue))
-                    .chain(timing.map(Problem::Timing));
-                found.extend(all.map(|problem| Problem::OwnCue {
-                    time,
-                    title: cue.title.clone(),
-                    problem: Box::new(problem),
-                }));
-            }
+        for cue in with_inner([own]) {
+            let Some(info) = self.cue_info(of, cue) else { continue };
+            // (A group is missing what the cues in it are.)
+            let missing = (info.missing && !cue.is_group()).then_some(CueProblem::FileMissing);
+            let target = matches!(cue.kind, CueKind::GoTo(_)) && info.target_missing;
+            let more = missing.into_iter().chain(target.then_some(CueProblem::TargetDeleted));
+            let timing = info.timing.into_iter().chain(info.item_timing.into_iter().flatten());
+            let all =
+                info.problems.into_iter().chain(more.map(Problem::Cue)).chain(timing.map(Problem::Timing));
+            found.extend(all.map(|problem| Problem::OwnCue {
+                time,
+                title: cue.title.clone(),
+                problem: Box::new(problem),
+            }));
         }
         found
     }
