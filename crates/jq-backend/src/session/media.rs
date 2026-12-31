@@ -14,6 +14,7 @@ use jq_show::paths::{FileStamp, MediaIssue};
 use jq_show::{Cue, CueId, CueKind, PlaylistItem, Show, SoundCue, TimingIssue, check_timing, with_inner};
 
 use super::Session;
+use super::bringing::Bringing;
 use super::import::{Import, OnClash};
 use super::working::WorkingCopy;
 use crate::media_lock::MediaLock;
@@ -372,7 +373,9 @@ impl Session {
             .chain(std::iter::once(&self.file.show))
             .chain(self.recovery.as_ref().map(|(s, _)| s));
         let place = self.file.media_place();
-        let files = media_in(shows, &self.cues_apart()).into_iter();
+        // (The cue whose files are copied together only comes once the last is there.)
+        let coming = self.bringing.iter().flat_map(Bringing::files).map(|copy| copy.stored.clone());
+        let files = media_in(shows, &self.cues_apart()).into_iter().chain(coming);
         Ok(UsedMedia {
             files: files.map(|stored| place.inside(&stored).unwrap_or(stored)).collect(),
             media_dir: self.file.media_dir(),

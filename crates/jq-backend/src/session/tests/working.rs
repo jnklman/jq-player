@@ -305,6 +305,8 @@ fn what_ends_the_editing_while_files_are_copied_leaves_none() {
         assert!(desk.session.bring(write, brought, Answer::Show(reply), &mut Vec::new()).is_none());
         assert!(desk.view().applying);
         assert_eq!(desk.session.close_check(Instant::now()).imports, 1);
+        let used = desk.session.used_media().unwrap().files;
+        assert!(used.contains(&"thunder.wav".to_owned()), "the clean-up leaves it");
         let busy = Err(AppError::WorkingCopyBusy.into());
         assert_eq!(desk.edit(id, EditOp::Undo), busy);
         assert_eq!(desk.session.finish_working(id).map(drop), busy);
