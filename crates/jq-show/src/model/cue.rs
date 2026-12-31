@@ -11,7 +11,7 @@ use super::control::{
     VolumeAction, VolumeCue, default_crossfade_ms,
 };
 use super::follow::{Follow, FollowKind, FollowWhen, Repeat};
-use super::mark::{CueStart, Mark};
+use super::mark::CueStart;
 use super::message::{MidiCue, OscCue};
 use super::others::OthersEffect;
 use super::sound::{PlaylistCue, SoundCue, default_rate};
@@ -285,7 +285,7 @@ impl Cue {
         if let CueKind::Group(g) = &mut self.kind {
             g.cues.iter_mut().for_each(|k| k.assign_new_ids(map));
         }
-        if let CueKind::Sound(_) = &self.kind {
+        if !self.is_group() {
             self.own_cues_mut().into_iter().for_each(|cue| cue.assign_new_ids(map));
         }
     }
@@ -325,8 +325,8 @@ impl Cue {
         }
         match &mut self.kind {
             CueKind::GoTo(g) => g.target = g.target.map(|t| *go_to.get(&t).unwrap_or(&t)),
-            CueKind::Sound(sound) => {
-                for trigger in sound.marks.iter_mut().filter_map(Mark::as_trigger_mut) {
+            CueKind::Sound(_) | CueKind::Playlist(_) => {
+                for trigger in self.kind.triggers_mut() {
                     match &mut trigger.starts {
                         Some(CueStart::Link(id)) => *id = *started.get(id).unwrap_or(id),
                         Some(CueStart::Own(cue)) => cue.remap_references(map, go_to, started),

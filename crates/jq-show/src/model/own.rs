@@ -1,5 +1,5 @@
 //! Cues that are in no list: what the cue of a soundboard button and that of a trigger have in common, and those the
-//! triggers of sound cues have of their own ([`CueStart::Own`]).
+//! triggers of sound cues and playlists have of their own ([`CueStart::Own`]).
 //!
 //! Such a cue is one of the show's as any other: it is found by its id, plays files, runs and is checked
 //! ([`Show::roots`]). What is done to a cue "with everything in it" means the cues of groups; the own cues of its
@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::control::{AllKeyword, Targets};
 use super::cue::{Cue, CueKind};
-use super::mark::{CueStart, Mark, MarkTrigger};
+use super::mark::{CueStart, MarkPlace, MarkTrigger};
 use super::{CueId, Show, with_inner};
 use crate::board::BoardButton;
 
@@ -18,8 +18,8 @@ use crate::board::BoardButton;
 pub struct OwnPlace<'a> {
     /// The cue with the trigger.
     pub of: &'a Cue,
-    /// Where in it the trigger is, in cue time.
-    pub at: f64,
+    /// Where in it the trigger is.
+    pub at: MarkPlace,
     pub trigger: &'a MarkTrigger,
 }
 
@@ -49,7 +49,13 @@ impl Cue {
     /// Makes the own cues of its triggers, also of those inside it, what they can be, however they came there: without
     /// what only the cue list has, keys, links with other cues and an entry before them. The triggers in them have
     /// no own cues, only links to the list's, and a scene marker is none at all; such a trigger has nothing to start then.
+    /// Items of a playlist keep only triggers of their marks.
     pub fn settle_own_cues(&mut self) {
+        self.visit_mut(&mut |cue| {
+            if let CueKind::Playlist(list) = &mut cue.kind {
+                list.items.iter_mut().for_each(|item| item.marks.retain(|mark| !mark.is_jump()));
+            }
+        });
         self.change_own_triggers(&mut |trigger| match &mut trigger.starts {
             Some(CueStart::Own(cue)) if cue.is_scene() => trigger.starts = None,
             Some(CueStart::Own(cue)) => cue.settle_as_own(),
@@ -71,9 +77,8 @@ impl Cue {
     /// Does `change` to its triggers and to those of the cues inside it, not to those of their own cues.
     fn change_own_triggers(&mut self, change: &mut impl FnMut(&mut MarkTrigger)) {
         match &mut self.kind {
-            CueKind::Sound(sound) => sound.marks.iter_mut().filter_map(Mark::as_trigger_mut).for_each(change),
             CueKind::Group(group) => group.cues.iter_mut().for_each(|cue| cue.change_own_triggers(change)),
-            _ => {}
+            kind => kind.triggers_mut().for_each(change),
         }
     }
 
@@ -96,12 +101,8 @@ impl Cue {
     pub(super) fn owned_mut(&mut self) -> Vec<(CueId, &mut Cue)> {
         let id = self.id;
         match &mut self.kind {
-            CueKind::Sound(sound) => {
-                let triggers = sound.marks.iter_mut().filter_map(Mark::as_trigger_mut);
-                triggers.filter_map(MarkTrigger::own_cue_mut).map(|cue| (id, cue)).collect()
-            }
             CueKind::Group(group) => group.cues.iter_mut().flat_map(Cue::owned_mut).collect(),
-            _ => Vec::new(),
+            kind => kind.triggers_mut().filter_map(MarkTrigger::own_cue_mut).map(|cue| (id, cue)).collect(),
         }
     }
 
@@ -109,12 +110,11 @@ impl Cue {
     pub fn visit_mut(&mut self, visit: &mut dyn FnMut(&mut Cue)) {
         visit(self);
         match &mut self.kind {
-            CueKind::Sound(sound) => {
-                let triggers = sound.marks.iter_mut().filter_map(Mark::as_trigger_mut);
-                triggers.filter_map(MarkTrigger::own_cue_mut).for_each(|cue| cue.visit_mut(visit));
-            }
             CueKind::Group(group) => group.cues.iter_mut().for_each(|cue| cue.visit_mut(visit)),
-            _ => {}
+            kind => {
+                let own = kind.triggers_mut().filter_map(MarkTrigger::own_cue_mut);
+                own.for_each(|cue| cue.visit_mut(visit));
+            }
         }
     }
 
@@ -171,14 +171,10 @@ impl Cue {
     /// place of `old`: counterparts are those of the same trigger. What refers in `from` to that cue or its own cues
     /// refers here to this one and its own.
     pub(super) fn keep_own_ids(&mut self, old: &CueKind, from: CueId) {
-        let CueKind::Sound(sound) = &mut self.kind else { return };
-        let before: Vec<&MarkTrigger> = match old {
-            CueKind::Sound(old) => old.marks.iter().filter_map(Mark::as_trigger).collect(),
-            _ => Vec::new(),
-        };
+        let before: Vec<&MarkTrigger> = old.triggers().map(|(_, trigger)| trigger).collect();
         let mut map = HashMap::from([(from, self.id)]);
         let mut own: Vec<&mut Cue> = Vec::new();
-        for trigger in sound.marks.iter_mut().filter_map(Mark::as_trigger_mut) {
+        for trigger in self.kind.triggers_mut() {
             let counterpart = before.iter().find(|old| old.id == trigger.id).and_then(|old| old.own_cue());
             let Some(cue) = trigger.own_cue_mut() else { continue };
             match counterpart {

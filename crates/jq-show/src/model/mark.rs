@@ -1,4 +1,5 @@
-//! The markers of a sound cue: places to jump to, and triggers, which start a cue when playback passes them.
+//! The markers of a sound cue: places to jump to, and triggers, which start a cue when playback passes them. The items of a
+//! playlist have triggers as well.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -7,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::cue::{Cue, CueKind};
+use super::follow::Repeat;
 use super::sound::{SoundCue, round_ms};
 use super::written::omit_in_file;
 use super::{CueId, Show, new_id};
@@ -68,7 +70,7 @@ pub struct MarkTrigger {
     /// `None`: nothing chosen yet.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub starts: Option<CueStart>,
-    /// Counts only where the cue repeats ([`SoundCue::repeat_at`]); elsewhere the trigger fires whenever it is passed.
+    /// Counts only where the cue repeats ([`CueKind::repeat_at`]); elsewhere the trigger fires whenever it is passed.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub passes: Passes,
 }
@@ -85,7 +87,7 @@ pub enum CueStart {
     Link(CueId),
 }
 
-/// The passes of a loop or vamp on which a trigger fires, counted from 1. In JSON a list, or null for every one.
+/// The passes of a loop, a vamp or a repeating playlist on which a trigger fires, counted from 1. In JSON a list, or null for every one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Option<Vec<u32>>", into = "Option<Vec<u32>>")]
 pub enum Passes {
@@ -307,6 +309,15 @@ pub fn keep_triggers(new: &mut [Mark], old: &[Mark]) -> HashMap<CueId, CueId> {
     ids
 }
 
+/// Where in a cue a mark is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarkPlace {
+    /// Of a playlist the item, by its index.
+    pub item: Option<usize>,
+    /// Seconds in cue time, of a playlist in that of the item.
+    pub at: f64,
+}
+
 impl SoundCue {
     /// The times of the marks to jump to ([`jump_marks`]).
     pub fn jump_marks(&self) -> Vec<f64> {
@@ -324,31 +335,61 @@ impl SoundCue {
     }
 }
 
-impl Cue {
-    /// The triggers of its own marks, with their times (not those of a group's cues).
-    pub fn triggers(&self) -> impl Iterator<Item = (f64, &MarkTrigger)> {
-        let sound = if let CueKind::Sound(sound) = &self.kind { Some(sound) } else { None };
-        sound.into_iter().flat_map(SoundCue::triggers)
+impl CueKind {
+    /// The marks of a sound cue, or those of each item of a playlist with its index.
+    fn marks(&self) -> impl Iterator<Item = (Option<usize>, &[Mark])> {
+        let sound = if let Self::Sound(sound) = self { Some(sound) } else { None };
+        let items = if let Self::Playlist(list) = self { list.items.as_slice() } else { &[] };
+        let items = items.iter().enumerate().map(|(i, item)| (Some(i), item.marks.as_slice()));
+        sound.into_iter().map(|sound| (None, sound.marks.as_slice())).chain(items)
     }
 
-    /// Its trigger `id`, with its time.
-    pub fn trigger(&self, id: TriggerId) -> Option<(f64, &MarkTrigger)> {
+    pub(super) fn triggers(&self) -> impl Iterator<Item = (MarkPlace, &MarkTrigger)> {
+        self.marks().flat_map(|(item, marks)| {
+            marks.iter().filter_map(move |mark| Some((MarkPlace { item, at: mark.at }, mark.as_trigger()?)))
+        })
+    }
+
+    pub(super) fn triggers_mut(&mut self) -> impl Iterator<Item = &mut MarkTrigger> {
+        let (sound, items) = match self {
+            Self::Sound(sound) => (Some(&mut sound.marks), None),
+            Self::Playlist(list) => (None, Some(&mut list.items)),
+            _ => (None, None),
+        };
+        let items = items.into_iter().flatten().map(|item| &mut item.marks);
+        sound.into_iter().chain(items).flatten().filter_map(Mark::as_trigger_mut)
+    }
+
+    /// How often the place of a trigger is passed by what repeats around it ([`SoundCue::repeat_at`]), and in a playlist
+    /// by the passes of that ([`PlaylistCue::repeats`](super::PlaylistCue::repeats)).
+    pub fn repeat_at(&self, place: MarkPlace, file_secs: f64) -> Repeat {
+        match self {
+            Self::Sound(sound) => sound.repeat_at(place.at, file_secs),
+            Self::Playlist(list) => list.repeats(),
+            _ => Repeat::Off,
+        }
+    }
+}
+
+impl Cue {
+    /// The triggers of its own marks or of its items', with their places (not those of a group's cues).
+    pub fn triggers(&self) -> impl Iterator<Item = (MarkPlace, &MarkTrigger)> {
+        self.kind.triggers()
+    }
+
+    /// Its trigger `id`, with its place.
+    pub fn trigger(&self, id: TriggerId) -> Option<(MarkPlace, &MarkTrigger)> {
         self.triggers().find(|(_, trigger)| trigger.id == id)
     }
 
     /// The same, to be changed.
     pub fn trigger_mut(&mut self, id: TriggerId) -> Option<&mut MarkTrigger> {
-        let CueKind::Sound(sound) = &mut self.kind else { return None };
-        sound.marks.iter_mut().filter_map(Mark::as_trigger_mut).find(|trigger| trigger.id == id)
+        self.kind.triggers_mut().find(|trigger| trigger.id == id)
     }
 
     /// Does `change` to its triggers, and to those of the cues inside it and of its triggers' own cues.
     pub fn change_triggers(&mut self, change: &mut impl FnMut(&mut MarkTrigger)) {
-        self.visit_mut(&mut |cue| {
-            if let CueKind::Sound(sound) = &mut cue.kind {
-                sound.marks.iter_mut().filter_map(Mark::as_trigger_mut).for_each(&mut *change);
-            }
-        });
+        self.visit_mut(&mut |cue| cue.kind.triggers_mut().for_each(&mut *change));
     }
 
     /// Lets its triggers, and those of the cues inside it and of its triggers' own cues, start none of the list's cues.
@@ -360,12 +401,12 @@ impl Cue {
         });
     }
 
-    /// Gives a trigger with the id of an earlier one of the same cue (copied by hand in the show file) one of its own.
+    /// Gives a trigger with the id of an earlier one of the same cue (copied by hand in the show file, or with an item of a
+    /// playlist) one of its own.
     pub fn mend_marks(&mut self) {
         self.visit_mut(&mut |cue| {
-            let CueKind::Sound(sound) = &mut cue.kind else { return };
             let mut seen = HashSet::new();
-            for trigger in sound.marks.iter_mut().filter_map(Mark::as_trigger_mut) {
+            for trigger in cue.kind.triggers_mut() {
                 if !seen.insert(trigger.id) {
                     trigger.id = TriggerId::new();
                 }

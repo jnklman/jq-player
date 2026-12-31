@@ -16,7 +16,7 @@
 //! shifted by hand lie inside a vamp. A cue deleted meanwhile closes it; closing it stops the cue's preview. In show mode
 //! nothing can be changed, but the cue can be played and what is in it selected.
 //!
-//! A playlist item has no vamps, marks, end fade or curve of its own, so it shows none; a fade changed here becomes the
+//! A playlist item has triggers, but no vamps, marks to jump to, end fade or curve of its own; a fade changed here becomes the
 //! item's own. The dialog closes when another item comes to its place.
 
 mod cue;
@@ -38,7 +38,7 @@ use jq_backend::session::{Brought, Problem};
 use jq_core::Action;
 use jq_show::parts::moved_position_cues;
 use jq_show::paths::file_name;
-use jq_show::{Cue, CueId, CueKind, Mark, Material, Remap, SoundCue, Vamp, round_ms, sort_marks};
+use jq_show::{Cue, CueId, CueKind, Mark, Material, Remap, Repeat, SoundCue, Vamp, round_ms, sort_marks};
 
 use super::edit::{Draft, edit_footer_status, leave, step_buttons};
 use crate::assets::Icon;
@@ -228,6 +228,15 @@ impl WaveformDialog {
     /// The place of the playlist item it shows; `None` for a sound cue.
     fn index(&self) -> Option<usize> {
         self.item.as_ref().map(|(index, _)| *index)
+    }
+
+    /// How often the playlist of the item it shows plays all of them; `None` for a sound cue.
+    fn item_repeats(&self, cx: &App) -> Option<Repeat> {
+        self.index()?;
+        match &self.store.read(cx).show.as_ref()?.cue(self.cue)?.kind {
+            CueKind::Playlist(playlist) => Some(playlist.repeats()),
+            _ => None,
+        }
     }
 
     /// What it shows as the show has it now: the sound cue, or the item as a sound cue.
@@ -450,7 +459,7 @@ impl WaveformDialog {
     /// Sets a trigger where it plays or the cursor is and selects it, for its cue to be chosen; one there that starts
     /// nothing yet is taken in place of another.
     fn trigger_here(&mut self, cx: &mut Context<Self>) {
-        let Some(at) = self.here(cx).filter(|_| self.item.is_none() && !self.locked(cx)) else { return };
+        let Some(at) = self.here(cx).filter(|_| !self.locked(cx)) else { return };
         let at = round_ms(at);
         let empty =
             |mark: &Mark| mark.at == at && mark.as_trigger().is_some_and(|trigger| trigger.starts.is_none());
@@ -1152,7 +1161,7 @@ impl Render for WaveformDialog {
             file_duration,
             times: self.draft.clone(),
             locked,
-            marks: self.item.is_none(),
+            jumps: self.item.is_none(),
             triggers: TriggerLooks::of(&show.view.show, &self.draft.marks),
             audible: self.preview_set(cx),
             previewing: self.preview(cx).is_some(),

@@ -1,4 +1,4 @@
-//! The own cue of a trigger, in a dialog with an inspector of its own: "Trigger at 1:23.4 · Thunder". It shows a working copy
+//! The own cue of a trigger, in a dialog with an inspector of its own: "Trigger at 1:23.4 · Thunder", of a playlist's with its item. It shows a working copy
 //! of the cue through a second store ([`Store::on_copy`]), so nothing of it is in the show, or in the draft of the dialog that
 //! has the trigger, before "Done". Undo and redo step through the edits of the copy; "Cancel" drops it, a new cue with it.
 //!
@@ -163,7 +163,11 @@ impl DialogView for OwnCueDialog {
             return SharedString::default();
         };
         let title = show.cue(copy.own).map(own_title).unwrap_or_default();
-        t!("own_cue.title", time = position(copy.at), title = title).into()
+        let time = position(copy.at.at);
+        match copy.at.item {
+            Some(item) => t!("own_cue.title_item", number = item + 1, time = time, title = title).into(),
+            None => t!("own_cue.title", time = time, title = title).into(),
+        }
     }
 
     fn initial_focus(&self, _: &App) -> FocusHandle {

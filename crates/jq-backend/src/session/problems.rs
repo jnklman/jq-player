@@ -7,7 +7,7 @@ use jq_core::keys::{self, ControlAction};
 use jq_core::{CueName, InputProblem, LocalSettings, midi};
 use jq_i18n::Detail;
 use jq_show::{
-    Chord, Cue, CueId, CueKind, FollowWhen, PositionTo, Repeat, SecondTrigger, Show, SoundCue,
+    Chord, Cue, CueId, CueKind, FollowWhen, MarkPlace, PositionTo, Repeat, SecondTrigger, Show, SoundCue,
     StartStopAction, Targets, TimingIssue, ValueIssue,
 };
 
@@ -21,9 +21,9 @@ pub enum Problem {
     /// A position or fade time that does not fit the file; told by itself only of an own cue of a trigger, else among
     /// `CueInfo::timing`.
     Timing(TimingIssue),
-    /// What is wrong with the own cue of the trigger at `time`, or with one in its group: `title` is that one's.
+    /// What is wrong with the own cue of the trigger at `place`, or with one in its group: `title` is that one's.
     OwnCue {
-        time: f64,
+        place: MarkPlace,
         title: String,
         problem: Box<Problem>,
     },
@@ -104,13 +104,13 @@ pub enum CueProblem {
         action: ControlAction,
     },
     ReleaseIgnored,
-    /// The trigger at `time` starts nothing yet.
+    /// The trigger at `place` starts nothing yet.
     TriggerEmpty {
-        time: f64,
+        place: MarkPlace,
     },
-    /// The cue the trigger at `time` starts was deleted or is not in the list.
+    /// The cue the trigger at `place` starts was deleted or is not in the list.
     TriggerDeleted {
-        time: f64,
+        place: MarkPlace,
     },
     /// Its triggers start cues that start it again.
     TriggerCircle,
@@ -312,9 +312,9 @@ pub(super) fn mark_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
     let mut problems: Vec<CueProblem> = cue
         .triggers()
         .filter(|(_, trigger)| show.started_by(trigger).is_none())
-        .map(|(time, trigger)| match trigger.starts {
-            None => CueProblem::TriggerEmpty { time },
-            Some(_) => CueProblem::TriggerDeleted { time },
+        .map(|(place, trigger)| match trigger.starts {
+            None => CueProblem::TriggerEmpty { place },
+            Some(_) => CueProblem::TriggerDeleted { place },
         })
         .collect();
     // (Asked for every cue of the view: no list walk for the many without one.)

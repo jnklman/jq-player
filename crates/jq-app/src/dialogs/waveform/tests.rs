@@ -923,13 +923,23 @@ fn position_cues_that_now_land_elsewhere_are_named(cx: &mut TestAppContext) {
 fn item_dialog(
     cx: &mut TestAppContext,
 ) -> (WindowHandle<WaveformDialog>, Receiver<Request>, CueId, Entity<Store>) {
+    item_dialog_with(cx, |_| {}, Vec::new())
+}
+
+/// [`item_dialog`] on the playlist after `change`, with `others` after it in the cue list.
+fn item_dialog_with(
+    cx: &mut TestAppContext,
+    change: impl FnOnce(&mut jq_show::PlaylistCue),
+    others: Vec<Cue>,
+) -> (WindowHandle<WaveformDialog>, Receiver<Request>, CueId, Entity<Store>) {
     let mut list = jq_show::PlaylistCue::new(vec!["intro.wav".into(), "rain.wav".into()]);
     list.fade_in = 1.0;
+    change(&mut list);
     let mut cue = Cue::new(CueKind::Playlist(list));
     cue.number = "4".into();
     let id = cue.id;
     let mut view = View { media_dir: "media".into(), ..View::default() };
-    view.show.cues = vec![cue];
+    view.show.cues = std::iter::once(cue).chain(others).collect();
     view.settings.preview_channel = Some(1);
     let info = CueInfo {
         item_durations: vec![Some(10.0), Some(40.0)],
@@ -956,7 +966,7 @@ fn item_dialog(
     (window, rx, id, store)
 }
 
-/// An item shows only what it has: no vamps, marks, end fade or curve; a double-click and M set no mark. Its parts
+/// An item shows only what it has: no vamps, marks to jump to, end fade or curve; a double-click and M set no mark. Its parts
 /// are split as a sound cue's, the preview plays the draft under the playlist, and "Done" writes the item: its
 /// parts, its start, and as its own the fade changed.
 #[gpui_kit::test]
@@ -979,7 +989,6 @@ fn an_items_parts_are_arranged_and_written_to_it(cx: &mut TestAppContext) {
     })
     .unwrap();
     press(window, PlayerKey::Mark, cx);
-    press(window, PlayerKey::Trigger, cx);
     assert!(draft(window, cx).marks.is_empty(), "no marks");
     let title = window.read_with(cx, |dialog, cx| dialog.label(cx)).unwrap();
     assert!(title.ends_with(&t!("overrides.item", number = 2, file = "rain.wav")), "{title}");

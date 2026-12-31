@@ -390,18 +390,27 @@ fn previous_targets_are_found_as_playback_finds_them() {
 #[test]
 fn triggers_that_start_nothing_or_lead_back_are_reported() {
     use jq_show::CueStart;
+    let at = |at| MarkPlace { item: None, at };
     let link = |at, cue| Mark::trigger(at, Some(CueStart::Link(cue)));
     let sound = |marks| Cue::new(CueKind::Sound(SoundCue { marks, ..SoundCue::new("a.wav") }));
     let started = sound(Vec::new());
     let mut music = sound(vec![Mark::jump(0.5), Mark::trigger(1.0, None), link(2.0, started.id)]);
     let mut show = Show { cues: vec![started.clone()], ..Show::default() };
-    assert_eq!(mark_problems(&show, &music), [CueProblem::TriggerEmpty { time: 1.0 }]);
+    assert_eq!(mark_problems(&show, &music), [CueProblem::TriggerEmpty { place: at(1.0) }]);
     music = Cue { kind: sound(vec![link(2.0, started.id), link(3.0, CueId::new())]).kind, ..music };
-    assert_eq!(mark_problems(&show, &music), [CueProblem::TriggerDeleted { time: 3.0 }]);
+    assert_eq!(mark_problems(&show, &music), [CueProblem::TriggerDeleted { place: at(3.0) }]);
     // The one started starts it in turn.
     show.cues[0].kind = sound(vec![link(1.0, music.id)]).kind;
     show.cues.push(music.clone());
-    let both = [CueProblem::TriggerDeleted { time: 3.0 }, CueProblem::TriggerCircle];
+    let both = [CueProblem::TriggerDeleted { place: at(3.0) }, CueProblem::TriggerCircle];
     assert_eq!(mark_problems(&show, &music), both);
     assert_eq!(mark_problems(&show, &show.cues[0]), [CueProblem::TriggerCircle]);
+
+    // Of a playlist with the item, a circle through any of them.
+    let mut list = PlaylistCue::new(vec!["a.wav".into(), "b.wav".into()]);
+    list.items[1].marks = vec![Mark::trigger(1.0, None), link(2.0, show.cues[0].id)];
+    let list = Cue { id: music.id, ..Cue::new(CueKind::Playlist(list)) };
+    show.cues[1] = list.clone();
+    let place = MarkPlace { item: Some(1), at: 1.0 };
+    assert_eq!(mark_problems(&show, &list), [CueProblem::TriggerEmpty { place }, CueProblem::TriggerCircle]);
 }

@@ -448,6 +448,11 @@
   the passes of a trigger do not count. In the program, how a trigger looks, what is wrong with it (also in a draft,
   `Show::lead_back`) and changes to one by its id are `crates/jq-app/src/triggers.rs`, for the waveform dialog and the
   inspector alike; whatever picks a cue to start uses `start_select` or, for a trigger, `trigger_select` (`cue_picker.rs`).
+  **Items of a playlist** (`PlaylistItem::marks`) have triggers only: `Cue::settle_own_cues` takes jump marks out of them, and
+  the timeline goes by `Shown::jumps`. Ids are unique in the whole playlist. Where a trigger is in a cue is a `MarkPlace` (item
+  and time): whatever goes over the triggers of a cue uses `Cue::triggers`/`trigger`, never the marks of a sound cue. Their
+  passes are those of the playlist (`PlaylistCue::repeats`); `item_on_pass` gives an item as a sound with the triggers due on that
+  one, which count no passes any more, so the engine, oops, snapshots and the fast-forward need nothing of their own for items.
 - **Own cues of triggers** (`CueStart::Own`, `crates/jq-show/src/model/own.rs`, shared with the soundboard's buttons): of any type,
   in no list, without number, follow, repeat, keys or link; the triggers in them only link to cues of the list.
   `Cue::settle_own_cues` sees to that wherever cues come in (file, every edit, presets). They are cues beside the
@@ -509,7 +514,8 @@
   a new kind of cue has to be sorted in there. A voice that waits (`Active::waits`, `begins`) has no
   `started` yet. What is restarted is only stopped when its next run begins (`stop_for_next`). Circles without time between them end by the
   start depth (`Active::depth`), and the files of what they start are armed with the cue (`standby.rs`, `add_triggered`). On its way to
-  a stop a cue starts nothing. `Active::triggers_told` is the cursor as last told; `None`, as after a jump: by the place. A
+  a stop a cue starts nothing. Of a playlist the cues of the current item and of the next one
+  are armed; one with triggers skips no passes in a fast-forward (`repeat_mark` in `load.rs`). `Active::triggers_told` is the cursor as last told; `None`, as after a jump: by the place. A
   fast-forward tells triggers with the engine's own `Trigger` and `TriggerCursor` when it is there, not ahead, and hands the cursor over: a random
   test in `forward.rs` holds the two against each other. Both computers of a pair fire by themselves, nothing is told; a voice started
   anew by a repair or an oops goes on with the triggers and the cursor of the one whose place it takes (`ToldTriggers`), so none is done

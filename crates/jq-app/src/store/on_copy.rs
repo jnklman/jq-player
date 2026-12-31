@@ -10,7 +10,7 @@ use jq_backend::session::{
 };
 use jq_core::Action;
 use jq_core::error::Error;
-use jq_show::CueId;
+use jq_show::{CueId, MarkPlace};
 
 use super::Store;
 use crate::dialogs::DialogKind;
@@ -23,7 +23,7 @@ pub struct OnCopy {
     /// The [`WorkingEvent::revision`] seen last.
     revision: u64,
     /// Where the trigger is, in cue time.
-    pub at: f64,
+    pub at: MarkPlace,
     /// The cue that is edited.
     pub own: CueId,
     /// Its files are being copied: nothing can be changed meanwhile.

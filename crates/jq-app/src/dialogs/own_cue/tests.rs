@@ -11,7 +11,9 @@ use jq_backend::session::{
 };
 use jq_core::Action;
 use jq_core::error::{AppError, Error};
-use jq_show::{Cue, CueId, CueKind, CueStart, GroupCue, Mark, MarkTrigger, Show, SoundCue, WaitCue};
+use jq_show::{
+    Cue, CueId, CueKind, CueStart, GroupCue, Mark, MarkPlace, MarkTrigger, Show, SoundCue, WaitCue,
+};
 
 use super::*;
 use crate::bridge::Inbox;
@@ -161,7 +163,7 @@ impl Rig {
             view: Box::new(view),
             host: self.music,
             trigger: self.trigger.id,
-            at: 5.0,
+            at: MarkPlace { item: None, at: 5.0 },
             own: copy.own.id,
             is_new: copy.dirty,
             applying,
@@ -253,7 +255,7 @@ impl Rig {
 
     fn problem(&self, title: &str) -> Problem {
         let problem = Box::new(Problem::Cue(jq_backend::session::CueProblem::FileMissing));
-        Problem::OwnCue { time: 5.0, title: title.into(), problem }
+        Problem::OwnCue { place: MarkPlace { item: None, at: 5.0 }, title: title.into(), problem }
     }
 
     /// Asks for a new wait cue for the trigger of the waveform's draft.
@@ -335,6 +337,13 @@ fn cancel_leaves_nothing_of_the_cue(cx: &mut TestAppContext) {
     assert!(matches!(open.make.as_deref(), Some(EditOp::AddWait { .. })));
     let label = rig.dialog(cx).read_with(cx, |dialog, cx| dialog.label(cx));
     assert_eq!(label.as_ref(), t!("own_cue.title", time = position(5.0), title = "Thunder"));
+    // Of a playlist's trigger with its item.
+    let mut event = rig.event(&copy, false, None);
+    event.shown.as_mut().unwrap().at = MarkPlace { item: Some(1), at: 5.0 };
+    rig.tell(event, cx);
+    let label = rig.dialog(cx).read_with(cx, |dialog, cx| dialog.label(cx));
+    let of_track = t!("own_cue.title_item", number = 2, time = position(5.0), title = "Thunder");
+    assert_eq!(label.as_ref(), of_track);
     let dialog = rig.dialog(cx);
     rig.window.update(cx, |_, window, cx| dialog.update(cx, |this, cx| this.cancel(window, cx))).unwrap();
     settle(cx);

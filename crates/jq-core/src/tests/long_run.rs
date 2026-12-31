@@ -130,9 +130,8 @@ impl Dice {
         }
     }
 
-    /// Other triggers for a sound cue, that start any of `cues` or have a copy of one of their own.
+    /// Other triggers for a sound cue or each item of a playlist, that start any of `cues` or have a copy of one of their own.
     fn set_triggers(&mut self, cue: &mut Cue, cues: &[Cue]) {
-        let CueKind::Sound(sound) = &mut cue.kind else { return };
         let trigger = |dice: &mut Self| {
             let at = dice.secs(1.2);
             let started = &cues[dice.roll(cues.len())];
@@ -144,7 +143,9 @@ impl Dice {
             }
             triggers::starts(at, started)
         };
-        sound.marks = (0..self.roll(4)).map(|_| trigger(self)).collect();
+        for marks in super::cue_storm::marks_of(cue) {
+            *marks = (0..self.roll(4)).map(|_| trigger(self)).collect();
+        }
         cue.settle_own_cues();
     }
 

@@ -9,7 +9,7 @@ use gpui_kit::{
 use jq_show::round_ms;
 
 use super::lanes::LINE_MARGIN;
-use super::{FILE_LANE, LANE, NOTCH, Timeline, TimelineEvent};
+use super::{FILE_LANE, NOTCH, Timeline, TimelineEvent};
 use crate::waveform::parts::{
     self as part_edit, FadeWindow, dragged_db, fade_window, move_slot, passes, section_targets,
     shifted_before, snap, snap_targets, trimmed,
@@ -120,7 +120,7 @@ impl Timeline {
         let y = f32::from(e.position.y - self.view.get().origin.y);
         let (wave_top, wave_bottom) = (self.wave_top(), self.wave_top() + self.wave_height());
         let in_wave = (wave_top..wave_bottom).contains(&y);
-        let in_marks = (wave_bottom + LANE..wave_bottom + self.lanes_below()).contains(&y);
+        let in_marks = (self.marks_top()..wave_bottom + self.lanes_below()).contains(&y);
         if y < self.ruler_top() {
             if y < FILE_LANE {
                 let at = self.file_time_at(e.position.x, cx);
@@ -141,7 +141,7 @@ impl Timeline {
     /// A mark under the pointer, or the one within 8 px of it removed.
     fn toggle_mark(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let pps = self.px_per_sec(cx);
-        let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked && shown.marks && pps > 0.0)
+        let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked && shown.jumps && pps > 0.0)
         else {
             return;
         };

@@ -445,7 +445,7 @@ impl Timeline {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui_kit::AnyElement> {
-        let lane = self.wave_top() + self.wave_height() + LANE;
+        let lane = self.marks_top();
         let marks = &lanes.times.marks;
         let mut list = Vec::new();
         for (i, mark) in marks.iter().enumerate() {
@@ -527,7 +527,7 @@ impl Timeline {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui_kit::AnyElement> {
-        let lane = self.wave_top() + self.wave_height() + LANE;
+        let lane = self.marks_top();
         let mut list = Vec::new();
         for (number, (i, mark)) in lanes.times.jumps().enumerate() {
             let id = ElementId::NamedInteger("timeline-mark".into(), i as u64);
@@ -629,7 +629,7 @@ impl Timeline {
         } else {
             (Icon::PlayFill, t!("wave.play_section"))
         };
-        let vamp = (shown.marks && !shown.locked).then(|| {
+        let vamp = (shown.jumps && !shown.locked).then(|| {
             button(
                 filled("section-vamp", color::VAMP, color::CANVAS),
                 Icon::Repeat,
@@ -637,7 +637,7 @@ impl Timeline {
                 SectionAction::Vamp,
             )
         });
-        let hear = shown.marks.then(|| {
+        let hear = shown.jumps.then(|| {
             button(
                 ghost_with("section-loop", shown.audible, color::FG),
                 Icon::SpeakerHighFill,
@@ -985,7 +985,8 @@ impl Timeline {
         };
         let muted = color::MUTED_FOREGROUND;
         let below = self.wave_top() + self.wave_height();
-        let has_marks = self.lanes_below() > 0.0;
+        let jumps = self.jumps();
+        let marks = if jumps { t!("sound_main.marks") } else { t!("triggers.title") };
         div()
             .relative()
             .flex_none()
@@ -999,7 +1000,7 @@ impl Timeline {
             .children(self.file_lane.then(|| name(0.0, FILE_LANE, t!("wave.lane_file"), muted)))
             .child(name(self.cue_top(), LANE, t!("wave.lane_cue"), color::FG))
             .children(self.has_parts().then(|| name(self.parts_top(), LANE, t!("wave.parts"), muted)))
-            .children(has_marks.then(|| name(below, LANE, t!("sound_main.vamps"), color::VAMP_SOFT)))
-            .children(has_marks.then(|| name(below + LANE, MARKS, t!("sound_main.marks"), muted)))
+            .children(jumps.then(|| name(below, LANE, t!("sound_main.vamps"), color::VAMP_SOFT)))
+            .child(name(self.marks_top(), MARKS, marks, muted))
     }
 }

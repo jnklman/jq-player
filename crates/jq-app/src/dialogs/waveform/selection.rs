@@ -149,17 +149,17 @@ impl WaveformDialog {
                 Self::mark_here,
                 cx,
             ));
-            actions.push(self.action(
-                "wf-trigger-here",
-                Look::Plain,
-                Some(Icon::Plus),
-                t!("wave.trigger"),
-                Tip::new(t!("wave.trigger_tip")).keys(PlayerKey::Trigger.name()),
-                on,
-                Self::trigger_here,
-                cx,
-            ));
         }
+        actions.push(self.action(
+            "wf-trigger-here",
+            Look::Plain,
+            Some(Icon::Plus),
+            t!("wave.trigger"),
+            Tip::new(t!("wave.trigger_tip")).keys(PlayerKey::Trigger.name()),
+            on,
+            Self::trigger_here,
+            cx,
+        ));
         actions.push(self.action(
             "wf-split",
             Look::Plain,

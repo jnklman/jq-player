@@ -12,8 +12,8 @@ use jq_core::{InputProblem, LocalSettings, keys};
 use jq_i18n::Detail;
 use jq_show::paths::MediaIssue;
 use jq_show::{
-    Chord, Cue, CueId, CueKind, MediaPlace, Outside, PresetRef, Repeat, Show, SoundCue, TimingIssue,
-    check_values, with_inner,
+    Chord, Cue, CueId, CueKind, MarkPlace, MediaPlace, Outside, PresetRef, Repeat, Show, SoundCue,
+    TimingIssue, check_values, with_inner,
 };
 
 use super::Session;
@@ -317,12 +317,12 @@ impl Session {
 
     /// What is wrong with the own cues of the triggers of `cue`, which are shown nowhere else.
     pub(super) fn own_cue_problems(&self, of: Looked<'_>, cue: &Cue) -> Vec<Problem> {
-        let own = cue.triggers().filter_map(|(time, trigger)| Some((time, trigger.own_cue()?)));
-        own.flat_map(|(time, own)| self.own_problems(of, time, own)).collect()
+        let own = cue.triggers().filter_map(|(place, trigger)| Some((place, trigger.own_cue()?)));
+        own.flat_map(|(place, own)| self.own_problems(of, place, own)).collect()
     }
 
-    /// Those of the cue `own` of the trigger at `time`.
-    pub(super) fn own_problems(&self, of: Looked<'_>, time: f64, own: &Cue) -> Vec<Problem> {
+    /// Those of the cue `own` of the trigger at `place`.
+    pub(super) fn own_problems(&self, of: Looked<'_>, place: MarkPlace, own: &Cue) -> Vec<Problem> {
         let mut found = Vec::new();
         for cue in with_inner([own]) {
             let Some(info) = self.cue_info(of, cue) else { continue };
@@ -334,7 +334,7 @@ impl Session {
             let all =
                 info.problems.into_iter().chain(more.map(Problem::Cue)).chain(timing.map(Problem::Timing));
             found.extend(all.map(|problem| Problem::OwnCue {
-                time,
+                place,
                 title: cue.title.clone(),
                 problem: Box::new(problem),
             }));

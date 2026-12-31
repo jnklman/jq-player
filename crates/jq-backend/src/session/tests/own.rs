@@ -124,7 +124,11 @@ fn the_files_of_own_cues_count_as_the_shows() {
     // Told where the music cue is shown, as its own cues are nowhere else.
     let view = session.view();
     assert!(view.cue_info[&own].missing && !view.cue_info[&id].missing);
-    let of_own = |problem| Problem::OwnCue { time: 1.0, title: "Thunder".into(), problem: Box::new(problem) };
+    let of_own = |problem| Problem::OwnCue {
+        place: MarkPlace { item: None, at: 1.0 },
+        title: "Thunder".into(),
+        problem: Box::new(problem),
+    };
     assert!(view.cue_info[&id].problems.contains(&of_own(Problem::Cue(CueProblem::FileMissing))));
 
     // Kept for a cue that was cut, too.
@@ -163,7 +167,7 @@ fn what_is_wrong_with_an_own_cue_is_told_at_its_trigger() {
     session.editor.change(|show| show.busses.push(Bus::new("foyer", "Foyer")));
     show_with(&mut session, vec![music]);
     let at = |time, title: &str, problem| Problem::OwnCue {
-        time,
+        place: MarkPlace { item: None, at: time },
         title: title.into(),
         problem: Box::new(Problem::Cue(problem)),
     };

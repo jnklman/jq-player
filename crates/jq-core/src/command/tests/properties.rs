@@ -458,22 +458,26 @@ fn parts_are_typed_as_ranges_and_silences() {
     assert_eq!(wrong("cue wait set parts none"), Problem::NoneHas { field: Field::Parts });
 }
 
-/// A playlist item's parts are typed as a sound cue's; its start and end move with their material.
+/// A playlist item's parts are typed as a sound cue's; its start, end and triggers move with their material.
 #[test]
 fn an_items_parts_are_typed_as_a_sound_cues() {
     use jq_show::Part;
 
     let mut show = all_types();
-    show.cues[2].kind = CueKind::Playlist(PlaylistCue::new(vec!["a".into(), "b".into()]));
+    let mut list = PlaylistCue::new(vec!["a".into(), "b".into()]);
+    list.items[1].marks = vec![jq_show::Mark::trigger(30.0, None)];
+    show.cues[2].kind = CueKind::Playlist(list);
     let items = |show: &Show| match &show.cues[2].kind {
         CueKind::Playlist(playlist) => playlist.items.clone(),
         _ => unreachable!(),
     };
+    let trigger = |show: &Show| items(show)[1].marks[0].at;
     done(&mut show, "cue list item 2 set start-point 26").unwrap();
     done(&mut show, "cue list item 2 set parts 24 thru 40 + 0 thru 16").unwrap();
     let two = &items(&show)[1];
     assert_eq!(two.parts, [Part::file(24.0, 40.0), Part::file(0.0, 16.0)]);
     assert_eq!(two.overrides.start, 0.0, "taken in, as by the first cut");
+    assert_eq!(trigger(&show), 6.0);
     assert!(items(&show)[0].parts.is_empty(), "the other item keeps the whole file");
     let now = Now { edit: true, ..Now::default() };
     let present = |show: &Show, line: &str| now.with(show, |scene| present(line, scene)).unwrap().now;
@@ -485,6 +489,7 @@ fn an_items_parts_are_typed_as_a_sound_cues() {
     assert!(two.parts.is_empty());
     // It began at 26 s of the file and ended at 16 s, before that: to the file's end.
     assert_eq!((two.overrides.start, two.overrides.end), (26.0, None), "where it began in the file");
+    assert_eq!(trigger(&show), 30.0);
     assert_eq!(present(&show, "cue list item 1 + 2 set parts"), Some(Given::Word("none")));
 }
 

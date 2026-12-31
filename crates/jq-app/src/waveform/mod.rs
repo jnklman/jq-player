@@ -100,8 +100,8 @@ impl Times {
     }
 
     /// Writes them into item `index` of `playlist`, as edited from `initial`: its parts, start and end; a fade
-    /// changed becomes the item's own, one left as it was stays the playlist's if it was. An item has no vamps, marks,
-    /// end fade or curves of its own: those are left out.
+    /// changed becomes the item's own, one left as it was stays the playlist's if it was. Its triggers go
+    /// along. An item has no vamps, marks to jump to, end fade or curves of its own: those are left out.
     pub fn apply_to_item(&self, initial: &Times, playlist: &mut PlaylistCue, index: usize) {
         let Some(mut sound) = playlist.item(index) else { return };
         self.apply_to(&mut sound);

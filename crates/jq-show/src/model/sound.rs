@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 use super::follow::Repeat;
-use super::mark::Mark;
+use super::mark::{Mark, MarkFunction};
 use super::written::{default_true, is_true, is_zero, omit_default_sends, omit_in_file};
 use crate::bus::{BusSend, default_sends};
 use crate::curve::FadeCurves;
@@ -245,13 +245,24 @@ pub struct PlaylistItem {
     /// make the item's own cue time, in which its start and end count.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
+    /// Its triggers, in the item's cue time, in order: no marks to jump to, as an item has no vamps
+    /// ([`Cue::settle_own_cues`](super::Cue::settle_own_cues)). Their passes are those of a repeating playlist
+    /// ([`PlaylistCue::repeats`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
     #[serde(flatten)]
     pub overrides: ItemOverrides,
 }
 
 impl PlaylistItem {
     pub fn new(file: impl Into<String>) -> Self {
-        Self { file: file.into(), normalize_db: None, parts: Vec::new(), overrides: ItemOverrides::default() }
+        Self {
+            file: file.into(),
+            normalize_db: None,
+            parts: Vec::new(),
+            marks: Vec::new(),
+            overrides: ItemOverrides::default(),
+        }
     }
 
     /// Whether it plays with any setting of its own; a gain or start of 0 is none.
@@ -329,7 +340,7 @@ impl PlaylistCue {
     }
 
     /// Item `index` as a sound cue with the playlist's settings and the
-    /// item's own (its parts too); the volume includes the item's gain.
+    /// item's own (its parts and triggers too); the volume includes the item's gain.
     pub fn item(&self, index: usize) -> Option<SoundCue> {
         let item = self.items.get(index)?;
         let o = &item.overrides;
@@ -345,17 +356,39 @@ impl PlaylistCue {
             start: o.start,
             end: o.end,
             parts: item.parts.clone(),
+            marks: item.marks.clone(),
             effects: self.effects.clone(),
             ..SoundCue::new(item.file.clone())
         })
     }
 
-    /// Takes the parts, start and end of item `index` from `sound`, the item as
+    /// How often its items come round, which is what the passes of their triggers count: `Off` if it does not repeat,
+    /// and then the passes do not count.
+    pub fn repeats(&self) -> Repeat {
+        if self.looping { Repeat::Forever } else { Repeat::Off }
+    }
+
+    /// [`PlaylistCue::item`] as it is on pass `pass` (from 1) through the playlist: only with the triggers that fire on it,
+    /// which do so whenever they are passed.
+    pub fn item_on_pass(&self, index: usize, pass: u32) -> Option<SoundCue> {
+        let mut item = self.item(index)?;
+        item.marks.retain_mut(|mark| match &mut mark.does {
+            MarkFunction::Trigger(trigger) => {
+                let passes = std::mem::take(&mut trigger.passes);
+                self.repeats() == Repeat::Off || passes.includes(pass)
+            }
+            MarkFunction::Jump => false,
+        });
+        Some(item)
+    }
+
+    /// Takes the parts, start, end and triggers of item `index` from `sound`, the item as
     /// [`PlaylistCue::item`] gives it after an edit of its parts (which moves
-    /// start and end along with their material). Nothing for an item not there.
+    /// the others along with their material). Nothing for an item not there.
     pub fn set_item_parts(&mut self, index: usize, sound: &SoundCue) {
         if let Some(item) = self.items.get_mut(index) {
             item.parts.clone_from(&sound.parts);
+            item.marks = sound.marks.iter().filter(|mark| !mark.is_jump()).cloned().collect();
             (item.overrides.start, item.overrides.end) = (sound.start, sound.end);
         }
     }

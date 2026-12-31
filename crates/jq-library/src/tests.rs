@@ -378,7 +378,7 @@ fn a_trigger_of_a_preset_starts_none_of_the_lists_cues() {
     for preset in [preset, &by_hand] {
         let made = instantiate(&lib, preset, &params(&[]), "en").unwrap();
         let found: Vec<_> =
-            made.triggers().map(|(at, own)| (at, own.starts.clone(), own.passes.clone())).collect();
+            made.triggers().map(|(place, own)| (place.at, own.starts.clone(), own.passes.clone())).collect();
         assert_eq!(found, [(2.0, None, Passes::only([2]))]);
         let titles = titles(preset, &params(&[]));
         let mut cue = Cue { title: made.title.clone(), ..own.clone() };

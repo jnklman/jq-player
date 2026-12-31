@@ -174,7 +174,11 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
                 | CueProblem::TriggerDeleted { .. }
                 | CueProblem::TriggerCircle,
             )
-            | Problem::OwnCue { .. } => at(problem_text(problem), InspectorTab::Main, "triggers"),
+            | Problem::OwnCue { .. } => {
+                // A playlist's are in the waveforms of its items.
+                let list = matches!(cue.kind, CueKind::Playlist(_));
+                at(problem_text(problem), InspectorTab::Main, if list { "files" } else { "triggers" })
+            }
             _ => Notice { text: problem_text(problem), tab: None, field: None },
         })
         .collect();
@@ -444,6 +448,11 @@ mod tests {
         assert!(notices[2].text.contains(&db(Some(6.0))));
         assert_eq!(problem_tabs(&notices), [Main, Sound, Flow]);
         assert!(notices_of(&sound(), None, 6.0).is_empty());
+        // Of a trigger: at the list of them, of a playlist's at its items.
+        let info = CueInfo { problems: vec![Problem::Cue(CueProblem::TriggerCircle)], ..CueInfo::default() };
+        let list = cue(CueKind::Playlist(jq_show::PlaylistCue::new(vec!["a.wav".into()])));
+        let field = |cue: &Cue| notices_of(cue, Some(&info), 6.0)[0].field;
+        assert_eq!([field(&sound()), field(&list)], [Some("triggers"), Some("files")]);
         // What is wrong with an input is mended at its row.
         let live = cue(CueKind::Live(jq_show::LiveCue::new("mic")));
         let input = Problem::Value(ValueIssue::InputUnknown { input: "mic".into() });

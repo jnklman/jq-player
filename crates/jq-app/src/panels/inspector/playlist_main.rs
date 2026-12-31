@@ -38,6 +38,14 @@ pub fn moved(items: &[PlaylistItem], at: usize, by: isize) -> Option<Vec<Playlis
     Some(items)
 }
 
+/// What was arranged in an item's waveform: how many parts of its file it plays and how many triggers it has.
+fn arranged(item: &PlaylistItem) -> Vec<String> {
+    let (parts, triggers) = (item.parts.len(), item.marks.len());
+    let parts = (parts > 0).then(|| t!("sound_tab.parts", count = parts));
+    let triggers = (triggers > 0).then(|| t!("playlist.item_triggers", count = triggers));
+    parts.into_iter().chain(triggers).collect()
+}
+
 /// The tab's groups; `info` is the one cue's (none for several).
 pub fn playlist_main(
     edit: &CueEdit,
@@ -111,8 +119,8 @@ pub fn playlist_main(
 }
 
 /// The items in playing order (or "random order"), with their count: per item its number (a warning while its file
-/// is missing), its file's name, its waveform (in the primary colour while it plays parts of its file; also in show
-/// mode, to listen), its own settings, replace, up, down and remove; then "+ Item".
+/// is missing), its file's name, its waveform (in the primary colour while it plays parts of its file or has triggers;
+/// also in show mode, to listen), its own settings, replace, up, down and remove; then "+ Item".
 fn items_group(
     id: jq_show::CueId,
     list: &PlaylistCue,
@@ -175,16 +183,12 @@ fn items_group(
                 );
             let waveform = {
                 let store = store.clone();
-                let tint = if item.parts.is_empty() { color::MUTED_FOREGROUND } else { color::PRIMARY };
-                let tip = match item.parts.len() {
-                    0 => t!("cuemenu.edit_waveform"),
-                    count => {
-                        format!("{} · {}", t!("sound_tab.parts", count = count), t!("cuemenu.edit_waveform"))
-                    }
-                };
+                let arranged = arranged(item);
+                let tint = if arranged.is_empty() { color::MUTED_FOREGROUND } else { color::PRIMARY };
+                let tip = arranged.into_iter().chain([t!("cuemenu.edit_waveform")]).collect::<Vec<_>>();
                 ghost_with(ElementId::NamedInteger("item-waveform".into(), i as u64), !missing, tint)
                     .with_icon(Icon::Waveform, 19.2, t!("playlist.item_waveform", number = number))
-                    .with_tip(Tip::new(tip))
+                    .with_tip(Tip::new(tip.join(" · ")))
                     .on_click(move |_, _, cx| {
                         store.update(cx, |store, cx| store.open_dialog(DialogKind::ItemWaveform(id, i), cx))
                     })
@@ -272,6 +276,19 @@ fn items_group(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_item_tells_what_was_arranged_in_it() {
+        let mut item = PlaylistItem::new("a.wav");
+        assert!(arranged(&item).is_empty());
+        item.marks = vec![jq_show::Mark::trigger(1.0, None), jq_show::Mark::trigger(2.0, None)];
+        assert_eq!(arranged(&item), [t!("playlist.item_triggers", count = 2)]);
+        item.parts = vec![jq_show::Part::file(0.0, 4.0)];
+        assert_eq!(
+            arranged(&item),
+            [t!("sound_tab.parts", count = 1), t!("playlist.item_triggers", count = 2)]
+        );
+    }
 
     #[test]
     fn items_move_within_the_list() {

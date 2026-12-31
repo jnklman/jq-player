@@ -14,8 +14,8 @@ use jq_core::Notice;
 use jq_core::error::{AppError, Error};
 use jq_show::paths::{self, MediaIssue};
 use jq_show::{
-    Cue, CueId, CueKind, CueStart, DeviceTemplateRef, Editor, NetDevice, SecondTrigger, Show, ShowError,
-    TriggerId,
+    Cue, CueId, CueKind, CueStart, DeviceTemplateRef, Editor, MarkPlace, NetDevice, SecondTrigger, Show,
+    ShowError, TriggerId,
 };
 
 use super::Session;
@@ -117,8 +117,8 @@ pub struct WorkingView {
     /// The cue with the trigger.
     pub host: CueId,
     pub trigger: TriggerId,
-    /// Where the trigger is, in cue time.
-    pub at: f64,
+    /// Where the trigger is.
+    pub at: MarkPlace,
     /// The cue that is edited.
     pub own: CueId,
     /// It was made for the trigger when this was opened.
@@ -558,7 +558,7 @@ impl Session {
             (true, _) => {
                 let of = Looked { show: &copy.show, issues: &copy.issues };
                 let at = copy.show.cue(copy.host).and_then(|host| host.trigger(copy.trigger));
-                let at = at.map_or(0.0, |(at, _)| at);
+                let at = at.map_or(MarkPlace { item: None, at: 0.0 }, |(at, _)| at);
                 let problems = self.own_problems(of, at, &copy.now.own);
                 let own = copy.now.own.clone();
                 Finished::Draft(Box::new(WorkingDraft { own, brought: copy.brought(), problems }))

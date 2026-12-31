@@ -98,22 +98,25 @@ impl Runner {
         // to load (missing, no audio), the next one after them: that is the
         // one that plays.
         let (cache, orders) = (&self.cache, &self.orders);
+        // Gives their files, and what the triggers of the last one start.
         let items_from = |id: CueId, from: usize| {
             let count = show.cue(id).map_or(0, |c| c.media_files().len());
-            let mut out = Vec::new();
+            let (mut out, mut starts) = (Vec::new(), Vec::new());
             for step in from..from + count {
-                let Some((path, places)) =
-                    step_file(orders.get(&id), step, count).and_then(|index| self.file_of(id, index))
+                let index = step_file(orders.get(&id), step, count);
+                let Some((index, (path, places))) =
+                    index.and_then(|index| Some((index, self.file_of(id, index)?)))
                 else {
                     break;
                 };
                 let failed = cache.error(&path).is_some();
                 out.extend(places.into_iter().map(|place| (path.clone(), place)));
                 if !failed {
+                    starts = triggered(show, id, Some(index));
                     break;
                 }
             }
-            out
+            (out, starts)
         };
         let mut wanted: Vec<(PathBuf, usize)> = Vec::new();
         // Cues whose (first) file is wanted: what the next GOs start.
@@ -123,7 +126,11 @@ impl Runner {
         // cues they continue to in turn; a pause frees nothing.
         for t in &self.timers {
             match t.kind {
-                TimerKind::Item { step, .. } => wanted.extend(items_from(t.cue, step)),
+                TimerKind::Item { step, .. } => {
+                    let (files, starts) = items_from(t.cue, step);
+                    wanted.extend(files);
+                    cues.extend(starts);
+                }
                 TimerKind::Fire { .. } | TimerKind::Follow | TimerKind::Trigger => {
                     cues.extend(ahead(show, Some(t.cue), false))
                 }
@@ -134,19 +141,24 @@ impl Runner {
             for next in waiting.chain(a.on_exit.iter().map(|e| e.next)) {
                 cues.extend(ahead(show, Some(next), false));
             }
-            if let Some(item) = a.item {
-                wanted.extend(items_from(a.cue, item.step + 1));
-            }
             if !a.stopping {
-                cues.extend(triggered(show, a.cue));
+                let item = a.item.filter(|item| !item.removed).map(|item| item.file);
+                if a.item.is_some() == item.is_some() {
+                    cues.extend(triggered(show, a.cue, item));
+                }
+            }
+            if let Some(item) = a.item {
+                let (files, starts) = items_from(a.cue, item.step + 1);
+                wanted.extend(files);
+                cues.extend(starts);
             }
         }
         for &GroupFollow { next, .. } in &self.group_follows {
             cues.extend(ahead(show, Some(next.cue), false));
         }
-        add_triggered(show, &mut cues);
+        self.add_triggered(&mut cues);
         wanted.extend(self.started_elsewhere(&mut cues));
-        add_triggered(show, &mut cues);
+        self.add_triggered(&mut cues);
         wanted.extend(self.repairs.awaited().map(|awaited| (awaited.path.clone(), awaited.frame)));
         for (path, cue, index, frame) in self.files_to_resume() {
             let places = self.cue_places(cue, index, &path, frame);
@@ -248,7 +260,7 @@ impl Runner {
     /// The cues that can be started at any time, whatever the playhead, each with what it starts in turn. The first are
     /// the last to go when memory is short: those marked to be kept loaded, the buttons of the soundboard's open page,
     /// what has a hotkey or MIDI trigger, the buttons played already (the latest first), all other buttons.
-    fn standing_by(&self) -> Vec<CueId> {
+    fn standing_by(&mut self) -> Vec<CueId> {
         let show = &self.show;
         let open = self.page();
         let buttons = |open_page: bool| {
@@ -258,26 +270,51 @@ impl Runner {
         let kept = show.all().into_iter().filter(|cue| cue.keep_loaded).map(|cue| cue.id);
         let triggered = show.triggers().filter_map(|trigger| trigger.cue()).map(|cue| cue.id);
         let played = self.played.iter().copied().filter(|id| show.cue(*id).is_some());
-        let mut seen = HashSet::new();
-        kept.chain(buttons(true))
-            .chain(triggered)
-            .chain(played)
-            .chain(buttons(false))
-            .flat_map(|id| {
-                let mut started = ahead(show, Some(id), false);
-                // Where a go-to cue only moves the playhead, the next GO starts.
-                if let Some(CueKind::GoTo(goto)) =
-                    show.cue(id).filter(|cue| !cue.disarmed).map(|cue| &cue.kind)
-                    && !goto.start
-                    && let Some(target) = goto.target.filter(|target| show.index_of(*target).is_some())
-                {
-                    started.extend(ahead(show, Some(target), false));
-                }
-                add_triggered(show, &mut started);
-                started
-            })
-            .filter(|id| seen.insert(*id))
-            .collect()
+        let direct: Vec<CueId> =
+            kept.chain(buttons(true)).chain(triggered).chain(played).chain(buttons(false)).collect();
+        let (mut all, mut seen) = (Vec::new(), HashSet::new());
+        for id in direct {
+            let show = &self.show;
+            let mut started = ahead(show, Some(id), false);
+            // Where a go-to cue only moves the playhead, the next GO starts.
+            if let Some(CueKind::GoTo(goto)) = show.cue(id).filter(|cue| !cue.disarmed).map(|cue| &cue.kind)
+                && !goto.start
+                && let Some(target) = goto.target.filter(|target| show.index_of(*target).is_some())
+            {
+                started.extend(ahead(show, Some(target), false));
+            }
+            self.add_triggered(&mut started);
+            all.extend(started.into_iter().filter(|id| seen.insert(*id)));
+        }
+        all
+    }
+
+    /// Adds to `cues`, which are to start, what is started by their triggers, and by the triggers of that in turn. Of a
+    /// playlist it is what the item starts that it begins with; the others' files come once it is their turn.
+    fn add_triggered(&mut self, cues: &mut Vec<CueId>) {
+        let mut seen: HashSet<CueId> = cues.iter().copied().collect();
+        let mut looked_at = 0;
+        while let Some(&cue) = cues.get(looked_at) {
+            // (Most cues have none, and no order is drawn for those here.)
+            if self.show.cue(cue).is_some_and(|cue| cue.triggers().next().is_some()) {
+                let item = self.first_item(cue);
+                cues.extend(triggered(&self.show, cue, item).into_iter().filter(|cue| seen.insert(*cue)));
+            }
+            looked_at += 1;
+        }
+    }
+
+    /// The item that playlist `id` begins with at its next start, whose order is drawn for that; `None` for other cues and
+    /// an empty list.
+    fn first_item(&mut self, id: CueId) -> Option<usize> {
+        let Some(CueKind::Playlist(p)) = self.show.cue(id).map(|c| &c.kind) else { return None };
+        if self.drawn.get(&id).is_none_or(|order| !order.fits(p)) {
+            match self.mirror.told_next(id, p).or_else(|| Order::draw(p, &mut self.rng)) {
+                Some(order) => drop(self.drawn.insert(id, order)),
+                None => drop(self.drawn.remove(&id)),
+            }
+        }
+        step_file(self.drawn.get(&id), 0, p.items.len())
     }
 
     /// Adds to `cues` what start cues among them start; returns the files started from a position of the start cue's
@@ -322,20 +359,8 @@ impl Runner {
         for &id in cues {
             match self.show.cue(id).map(|c| &c.kind) {
                 Some(CueKind::Group(_)) => {}
-                Some(CueKind::Playlist(p)) => {
-                    let order = match self.drawn.get(&id).filter(|order| order.fits(p)) {
-                        Some(order) => Some(order),
-                        None => {
-                            match self.mirror.told_next(id, p).or_else(|| Order::draw(p, &mut self.rng)) {
-                                Some(order) => Some(&*self.drawn.entry(id).insert_entry(order).into_mut()),
-                                None => {
-                                    self.drawn.remove(&id);
-                                    None
-                                }
-                            }
-                        }
-                    };
-                    let first = step_file(order, 0, p.items.len());
+                Some(CueKind::Playlist(_)) => {
+                    let first = self.first_item(id);
                     files.extend(each_place(first.and_then(|index| self.file_of(id, index))));
                 }
                 _ => files.extend(each_place(self.file_of(id, 0))),
@@ -355,21 +380,12 @@ fn each_place(file: Option<(PathBuf, Vec<usize>)>) -> impl Iterator<Item = (Path
     file.into_iter().flat_map(|(path, places)| places.into_iter().map(move |place| (path.clone(), place)))
 }
 
-/// What the triggers of `cue` start, with what comes with that.
-fn triggered(show: &Show, cue: CueId) -> Vec<CueId> {
-    let triggers = show.cue(cue).into_iter().flat_map(Cue::triggers).map(|(_, trigger)| trigger);
+/// What the triggers of `cue` start, of a playlist those of its item `item`, with what comes with that.
+fn triggered(show: &Show, cue: CueId, item: Option<usize>) -> Vec<CueId> {
+    let triggers = show.cue(cue).into_iter().flat_map(Cue::triggers);
+    let triggers = triggers.filter(|(place, _)| place.item == item).map(|(_, trigger)| trigger);
     let starts = triggers.filter_map(|trigger| show.started_by(trigger)).filter(|cue| !cue.disarmed);
     starts.flat_map(|cue| ahead(show, Some(cue.id), false)).collect()
-}
-
-/// Adds to `cues` what is started by their triggers, and by the triggers of that in turn.
-fn add_triggered(show: &Show, cues: &mut Vec<CueId>) {
-    let mut seen: HashSet<CueId> = cues.iter().copied().collect();
-    let mut looked_at = 0;
-    while let Some(&cue) = cues.get(looked_at) {
-        cues.extend(triggered(show, cue).into_iter().filter(|cue| seen.insert(*cue)));
-        looked_at += 1;
-    }
 }
 
 /// Like [`AudioBuffer::is_ready_at`], but a frame past the end (nothing to

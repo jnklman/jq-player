@@ -194,7 +194,7 @@ impl Runner {
         let tries = if p.looping { count } else { count.saturating_sub(from) };
         for step in from..from + tries {
             let Some(file) = step_file(self.orders.get(&id), step, count) else { break };
-            let Some(mut item) = item_sound(p, file) else { continue };
+            let Some(mut item) = item_sound(p, step, file) else { continue };
             let own_pan = item.pan;
             let pan_set = carry.pan.or(carry.pan_by.map(|by| (own_pan + by).clamp(-1.0, 1.0)));
             item.pan = pan_set.unwrap_or(own_pan);
@@ -240,11 +240,12 @@ fn items_of(show: &Show, id: CueId) -> Option<&[PlaylistItem]> {
     }
 }
 
-/// Item `file` of a playlist as a sound cue. Its gain plays like a normalization offset, below the playlist's volume: it
+/// Item `file` of a playlist as a sound cue, as it plays at step `step`: with the triggers of that pass. Its gain plays like a normalization offset, below the playlist's volume: it
 /// stays through fades and volume edits.
-pub(super) fn item_sound(p: &jq_show::PlaylistCue, file: usize) -> Option<jq_show::SoundCue> {
+pub(super) fn item_sound(p: &jq_show::PlaylistCue, step: usize, file: usize) -> Option<jq_show::SoundCue> {
     let (offset_db, pan) = item_offset_pan(p, file);
-    let mut item = p.item(file)?;
+    let pass = step / p.items.len().max(1) + 1;
+    let mut item = p.item_on_pass(file, u32::try_from(pass).unwrap_or(u32::MAX))?;
     (item.volume_db, item.normalize_db, item.pan) = (p.volume_db, Some(offset_db), pan);
     Some(item)
 }

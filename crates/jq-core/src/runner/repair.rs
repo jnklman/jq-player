@@ -1801,7 +1801,9 @@ impl Runner {
             CueKind::Sound(sound) => Some((sound.clone(), None)),
             CueKind::Playlist(list) => told
                 .item
-                .and_then(|item| Some((item_sound(list, item.file)?, Some((item.file, list.items.len()))))),
+                .zip(told.name.1)
+                .and_then(|(item, step)| Some((item_sound(list, step, item.file)?, item)))
+                .map(|(sound, item)| (sound, Some((item.file, list.items.len())))),
             _ => None,
         };
         // As it was when it started there.

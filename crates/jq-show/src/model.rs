@@ -34,8 +34,8 @@ pub use follow::{Follow, FollowKind, FollowWhen, Repeat};
 pub use levels::{LevelChanges, LevelLimits, SILENCE_DB};
 pub use list::{all_armed, scene_start, with_inner};
 pub use mark::{
-    CueStart, Mark, MarkFunction, MarkTrigger, Passes, TriggerId, jump_marks, keep_triggers, sort_marks,
-    tidy_marks, with_jump_marks,
+    CueStart, Mark, MarkFunction, MarkPlace, MarkTrigger, Passes, TriggerId, jump_marks, keep_triggers,
+    sort_marks, tidy_marks, with_jump_marks,
 };
 pub use message::{
     DeviceTemplateRef, MidiCue, MidiMessage, MscCommand, NetDevice, OscArg, OscCue, OscMessage,

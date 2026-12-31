@@ -24,8 +24,8 @@ in English and German.
 - **Playhead** with a next-cue display; selection and playhead separate or coupled.
 - **Flow:** pre-wait and a follow cue that starts the next cue at a chosen point (with the start,
   a time after the start, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
-- **Trigger markers** on the waveform of a sound cue start other cues at exact places in the music, in a loop or
-  vamp on every pass or only on those you list (`2, 5, 8-10`): cues of the list, or cues of any type of their own, edited in
+- **Trigger markers** on the waveform of a sound cue or a playlist item start other cues at exact places in the music, in a
+  loop, a vamp or a repeating playlist on every pass or only on those you list (`2, 5, 8-10`): cues of the list, or cues of any type of their own, edited in
   a dialog with the whole inspector.
 - **Load at a time:** load or start a cue as if its GO had been some time ago, with its fades, loops and follow
   cues where they would be.
@@ -123,7 +123,7 @@ in English and German.
 | Type | Function |
 |---|---|
 | **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with a curve each, loop (with a pause or overlap between passes), vamps, marks and triggers, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
-| **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file, like a sound cue. |
+| **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file and have triggers, like a sound cue. |
 | **Live** | An input of the show, such as a microphone, a line input or another program, until it is stopped or for a set time: level, pan, sends, fades with a curve each and ducking as for a sound. Pausing mutes it. It has no file, so no position, rate or loops. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |

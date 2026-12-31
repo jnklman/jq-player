@@ -1,12 +1,12 @@
-//! The triggers among a sound cue's marks: how they look on its waveforms, what they are called, what is wrong with one,
+//! The triggers among the marks of a sound cue or a playlist's item: how they look on its waveforms, what they are called, what is wrong with one,
 //! and changes to one of them by its id. The waveform dialog and the inspector show and edit them with this.
 
 use std::collections::HashMap;
 
 use gpui_kit::{App, Entity, SharedString, Window};
 use jq_show::{
-    CueId, CueStart, Mark, MarkTrigger, Passes, Repeat, Show, SoundCue, TimingIssue, TriggerId, check_timing,
-    color_value, round_ms, sort_marks,
+    CueId, CueStart, Mark, MarkPlace, MarkTrigger, Passes, Repeat, Show, SoundCue, TimingIssue, TriggerId,
+    check_timing, color_value, round_ms, sort_marks,
 };
 
 use jq_backend::session::{CueProblem, Problem};
@@ -82,11 +82,12 @@ pub fn is_trigger_issue(issue: &TimingIssue) -> bool {
     matches!(issue, TimingIssue::TriggerOutside { .. } | TimingIssue::TriggerPassNever { .. })
 }
 
-/// What is wrong with the trigger `mark` of cue `id`, played as `sound` (as it is edited, also not in the show yet). That
-/// it starts nothing yet is not told: its picker says so.
+/// What is wrong with the trigger `mark` of cue `id`, played as `sound` (as it is edited, also not in the show yet); of a
+/// playlist that is its item at place `item`. That it starts nothing yet is not told: its picker says so.
 pub fn problems(
     show: &Show,
     id: CueId,
+    item: Option<usize>,
     sound: &SoundCue,
     file_secs: Option<f64>,
     mark: &Mark,
@@ -94,7 +95,7 @@ pub fn problems(
     let Some(trigger) = mark.as_trigger() else { return Vec::new() };
     let mut found = Vec::new();
     if trigger.starts.is_some() && show.started_by(trigger).is_none() {
-        found.push(CueProblem::TriggerDeleted { time: mark.at });
+        found.push(CueProblem::TriggerDeleted { place: MarkPlace { item, at: mark.at } });
     }
     if show.lead_back(id, std::iter::once(trigger)) {
         found.push(CueProblem::TriggerCircle);
@@ -202,7 +203,7 @@ mod tests {
         let show = Show { cues: vec![music, target], ..Show::default() };
         let mut sound = SoundCue::new("a.wav");
         sound.loop_mode = Repeat::Times(4);
-        let told = |sound: &SoundCue, mark: &Mark| problems(&show, id, sound, Some(40.0), mark);
+        let told = |sound: &SoundCue, mark: &Mark| problems(&show, id, None, sound, Some(40.0), mark);
         let mut mark = Mark::trigger(5.0, start);
         assert!(told(&sound, &mark).is_empty());
         assert!(told(&sound, &Mark::trigger(5.0, None)).is_empty(), "the picker says it");
@@ -218,7 +219,7 @@ mod tests {
         let circle = Mark::trigger(5.0, Some(CueStart::Link(id)));
         assert_eq!(told(&sound, &circle), [problem_text(&Problem::Cue(CueProblem::TriggerCircle))]);
         let gone = Mark::trigger(5.0, Some(CueStart::Link(CueId::new())));
-        let deleted = CueProblem::TriggerDeleted { time: 5.0 };
+        let deleted = CueProblem::TriggerDeleted { place: MarkPlace { item: None, at: 5.0 } };
         assert_eq!(told(&sound, &gone), [problem_text(&Problem::Cue(deleted))]);
     }
 

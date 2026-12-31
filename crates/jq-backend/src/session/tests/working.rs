@@ -68,6 +68,11 @@ impl Drop for Desk {
 }
 
 fn desk(name: &str) -> Desk {
+    desk_on(name, false)
+}
+
+/// With `playlist`, "Rain" is one, with its triggers in two items.
+fn desk_on(name: &str, playlist: bool) -> Desk {
     let dir = tempdir(&format!("working-{name}"));
     // (No device has that name: what is previewed is not heard.)
     let settings = r#"{"device": "@silent", "preview_channel": 1}"#;
@@ -84,11 +89,16 @@ fn desk(name: &str) -> Desk {
     wav(&media.join("inside.wav"), 1000);
     let wait = Cue { title: "Pause".into(), ..Cue::new(CueKind::Wait(WaitCue { duration: 1.0 })) };
     let own = Some(CueStart::Own(Box::new(wait)));
-    let sound = SoundCue {
-        marks: vec![Mark::trigger(1.0, None), Mark::trigger(2.0, own)],
-        ..SoundCue::new("rain.wav")
+    let marks = vec![Mark::trigger(1.0, None), Mark::trigger(2.0, own)];
+    let kind = if playlist {
+        let files = ["rain.wav", "inside.wav"].map(String::from).to_vec();
+        let mut list = PlaylistCue { looping: true, ..PlaylistCue::new(files) };
+        list.items.iter_mut().zip(marks).for_each(|(item, mark)| item.marks = vec![mark]);
+        CueKind::Playlist(list)
+    } else {
+        CueKind::Sound(SoundCue { marks, ..SoundCue::new("rain.wav") })
     };
-    let mut rain = Cue { number: "12".into(), title: "Rain".into(), ..Cue::new(CueKind::Sound(sound)) };
+    let mut rain = Cue { number: "12".into(), title: "Rain".into(), ..Cue::new(kind) };
     rain.mend_marks();
     let ids: Vec<TriggerId> = rain.triggers().map(|(_, trigger)| trigger.id).collect();
     let other = Cue { number: "13".into(), ..Cue::new(CueKind::Wait(WaitCue { duration: 2.0 })) };
@@ -208,7 +218,7 @@ fn a_new_cue_comes_with_its_file_in_one_step_or_not_at_all() {
         assert_eq!((own.title.as_str(), own.second_trigger), ("thunder", SecondTrigger::Restart));
         assert_eq!(own.media_files(), [&desk.sounds[0].to_string_lossy().into_owned()]);
         let view = desk.view();
-        assert!(view.is_new && view.view.dirty && !view.view.can_undo && view.at == 1.0);
+        assert!(view.is_new && view.view.dirty && !view.view.can_undo && view.at.at == 1.0);
 
         // Its length is read as the show's are.
         let file = own.media_files()[0].clone();
@@ -232,6 +242,35 @@ fn a_new_cue_comes_with_its_file_in_one_step_or_not_at_all() {
         edit(&mut desk.session, EditOp::Undo).unwrap();
         assert!(*desk.session.show() == before.show && desk.session.editor.can_redo());
     }
+}
+
+/// The cue of a playlist's item says which item it is of, in the copy and in what is wrong with it.
+#[test]
+fn a_playlists_item_can_have_the_trigger() {
+    let mut desk = desk_on("playlist", true);
+    let id = desk.make(true, desk.add_sounds(&[0], None, None)).unwrap().unwrap();
+    assert_eq!(desk.view().at, MarkPlace { item: Some(0), at: 1.0 });
+    let Finished::Draft(draft) = desk.session.finish_working(id).unwrap() else { panic!("a draft") };
+    assert_eq!(draft.own.media_files().len(), 1);
+
+    let place = MarkPlace { item: Some(1), at: 2.0 };
+    let (music, full) = (desk.music, desk.full);
+    let id = desk.open(WorkingHost::Show(music), full, None, Brought::default()).unwrap().unwrap();
+    assert_eq!(desk.view().at, place);
+    let gone = CueKind::Sound(SoundCue::new("gone.wav"));
+    let cue = Cue { kind: gone, ..desk.own() };
+    desk.edit(id, EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
+    desk.done(id).unwrap();
+    let missing = |session: &Session| session.missing_files().contains(&"gone.wav".to_owned());
+    tick_until(&mut desk.session, &mut Vec::new(), missing);
+    let problem = Box::new(Problem::Cue(CueProblem::FileMissing));
+    let own = Problem::OwnCue { place, title: "Pause".into(), problem };
+    let empty = Problem::Cue(CueProblem::TriggerEmpty { place: MarkPlace { item: Some(0), at: 1.0 } });
+    assert_eq!(desk.session.view().cue_info[&music].problems, [empty, own]);
+    // The file goes with the show's, and the other items keep theirs.
+    assert!(desk.session.used_files().any(|file| file == "gone.wav"));
+    let CueKind::Playlist(list) = desk.cue().kind else { panic!("a playlist") };
+    assert_eq!(list.items.iter().map(|item| item.marks.len()).collect::<Vec<_>>(), [1, 1]);
 }
 
 #[test]
@@ -613,7 +652,7 @@ fn drafts_are_checked_and_normalized() {
     assert!(desk.session.missing_files().is_empty(), "none that the show lacks");
     let Ok(Finished::Draft(draft)) = desk.session.finish_working(id) else { panic!() };
     let missing = Problem::OwnCue {
-        time: 1.0,
+        place: MarkPlace { item: None, at: 1.0 },
         title: "thunder".into(),
         problem: Box::new(Problem::Cue(CueProblem::FileMissing)),
     };
@@ -732,7 +771,7 @@ fn any_edit(desk: &mut Desk, dice: &mut fastrand::Rng) -> EditOp {
 /// Returns how many edits were done and how many refused.
 fn storm(seed: u64) -> (usize, usize) {
     let mut dice = fastrand::Rng::with_seed(seed);
-    let mut desk = desk("storm");
+    let mut desk = desk_on("storm", seed % 2 == 1);
     if dice.bool() {
         edit(&mut desk.session, EditOp::SetNormalization { target: -20.0, on_import: true }).unwrap();
     }

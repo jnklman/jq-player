@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Entity, Window, div, px};
 use jq_backend::backend::Request;
 use jq_backend::session::{Brought, EditOp, OpenWorking, Problem, WorkingDraft, WorkingEvent, WorkingHost};
-use jq_show::{Cue, CueId, MarkTrigger, TriggerId};
+use jq_show::{Cue, CueId, MarkPlace, MarkTrigger, TriggerId};
 
 use crate::assets::Icon;
 use crate::commands::{self, Place};
@@ -203,7 +203,7 @@ pub fn buttons(
 pub fn problems(
     show: &ShowModel,
     host: CueId,
-    at: f64,
+    at: MarkPlace,
     trigger: &MarkTrigger,
     told: &[(Cue, Vec<Problem>)],
 ) -> Vec<String> {
@@ -219,7 +219,7 @@ pub fn problems(
         }
     };
     let of_own = |problem: &Problem| match problem {
-        Problem::OwnCue { time, title, problem } if said.is_some() || *time == at => {
+        Problem::OwnCue { place, title, problem } if said.is_some() || *place == at => {
             // One of a cue in its group is told with that.
             Some(if *title == own.title { problem_text(problem) } else { named(title, problem) })
         }
@@ -262,8 +262,9 @@ mod tests {
         let music =
             Cue::new(CueKind::Sound(SoundCue { marks: vec![mark.clone()], ..SoundCue::new("a.wav") }));
         let id = music.id;
+        let at = |at| MarkPlace { item: None, at };
         let problem = |title: &str, problem| Problem::OwnCue {
-            time: 5.0,
+            place: at(5.0),
             title: title.into(),
             problem: Box::new(Problem::Cue(problem)),
         };
@@ -273,13 +274,13 @@ mod tests {
         let show = ShowModel::new(view);
         let trigger = mark.as_trigger().unwrap();
         let missing = problem_text(&Problem::Cue(CueProblem::FileMissing));
-        assert_eq!(problems(&show, id, 5.0, trigger, &[]), std::slice::from_ref(&missing));
+        assert_eq!(problems(&show, id, at(5.0), trigger, &[]), std::slice::from_ref(&missing));
         // Another cue in its place, with one of a group's cues.
         let trigger =
             MarkTrigger { starts: Some(CueStart::Own(Box::new(edited.clone()))), ..trigger.clone() };
-        assert!(problems(&show, id, 5.0, &trigger, &[]).is_empty());
+        assert!(problems(&show, id, at(5.0), &trigger, &[]).is_empty());
         let told = [(edited, vec![problem("Drops", CueProblem::FileMissing)])];
-        let found = problems(&show, id, 7.0, &trigger, &told);
+        let found = problems(&show, id, at(7.0), &trigger, &told);
         assert!(
             matches!(&found[..], [text] if text.contains("Drops") && text.ends_with(&missing)),
             "{found:?}"

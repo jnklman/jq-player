@@ -60,7 +60,7 @@ fn shown(locked: bool) -> Shown {
             curves: jq_show::FadeCurves::both(jq_show::FadeCurve::LINEAR),
         },
         locked,
-        marks: true,
+        jumps: true,
         triggers: TriggerLooks::default(),
         audible: true,
         previewing: false,

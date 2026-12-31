@@ -12,6 +12,14 @@ use super::{CueId, Show};
 /// Volume that is silence whatever the limits (the bottom of a fader).
 pub const SILENCE_DB: f64 = -120.0;
 
+/// The levels of the own cues of the triggers among `marks`.
+fn own_levels<'a>(
+    marks: impl Iterator<Item = &'a mut Vec<Mark>>,
+) -> impl Iterator<Item = (CueId, LevelOf, &'a mut f64)> {
+    let triggers = marks.flatten().filter_map(Mark::as_trigger_mut);
+    triggers.filter_map(MarkTrigger::own_cue_mut).flat_map(Cue::levels_mut)
+}
+
 impl Cue {
     /// The volumes this cue, a group's cues and the own cues of triggers set, by cue: a sound's,
     /// live cue's or playlist's volume, a fade's target (without one it fades to silence).
@@ -25,12 +33,14 @@ impl Cue {
         let id = self.id;
         match &mut self.kind {
             CueKind::Sound(s) => {
-                let triggers = s.marks.iter_mut().filter_map(Mark::as_trigger_mut);
-                let own = triggers.filter_map(MarkTrigger::own_cue_mut).flat_map(Cue::levels_mut);
+                let own = own_levels(std::iter::once(&mut s.marks));
                 std::iter::once((id, LevelOf::Cue, &mut s.volume_db)).chain(own).collect()
             }
             CueKind::Live(l) => vec![(id, LevelOf::Cue, &mut l.volume_db)],
-            CueKind::Playlist(p) => vec![(id, LevelOf::Cue, &mut p.volume_db)],
+            CueKind::Playlist(p) => {
+                let own = own_levels(p.items.iter_mut().map(|item| &mut item.marks));
+                std::iter::once((id, LevelOf::Cue, &mut p.volume_db)).chain(own).collect()
+            }
             // A step is no level, and one the cue does not fade to sets nothing.
             CueKind::Volume(f)
                 if f.action == VolumeAction::FadeBy || !(f.fades_level() || f.fades_bus().is_some()) =>

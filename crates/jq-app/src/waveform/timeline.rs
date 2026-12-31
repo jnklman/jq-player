@@ -118,8 +118,9 @@ pub struct Shown {
     pub file_duration: Option<f64>,
     pub times: Times,
     pub locked: bool,
-    /// It can have vamps and marks (a sound cue, not a playlist item): a double-click sets or removes a mark.
-    pub marks: bool,
+    /// It can have vamps and marks to jump to (a sound cue, not a playlist item, whose marks are all triggers): a
+    /// double-click sets or removes one.
+    pub jumps: bool,
     /// How the triggers among the marks look.
     pub triggers: TriggerLooks,
     /// The preview output is set, so it can be heard; and its preview runs.
@@ -285,9 +286,19 @@ impl Timeline {
         self.parts_top() + if self.has_parts() { LANE } else { 0.0 }
     }
 
-    /// Height of the lanes of the vamps and marks, which a playlist item does not have, and of all below the waveform.
+    /// Whether it can have vamps and marks to jump to.
+    fn jumps(&self) -> bool {
+        self.shown.as_ref().is_some_and(|shown| shown.jumps)
+    }
+
+    /// Where the lane of the marks starts: under that of the vamps, which a playlist item does not have.
+    fn marks_top(&self) -> f32 {
+        self.wave_top() + self.wave_height() + if self.jumps() { LANE } else { 0.0 }
+    }
+
+    /// Height of the lanes of the vamps and marks, and of all below the waveform.
     fn lanes_below(&self) -> f32 {
-        if self.shown.as_ref().is_some_and(|shown| shown.marks) { LANE + MARKS } else { 0.0 }
+        if self.jumps() { LANE + MARKS } else { MARKS }
     }
 
     fn below_wave(&self) -> f32 {
@@ -772,14 +783,15 @@ impl Render for Timeline {
         let after = over_wave().left(at(end)).right_0().bg(outside());
         let edges = [(times.start, color::GO), (end, color::STOP_SOFT)]
             .map(|(secs, colour)| line(secs, wave_top, wave_bottom, 2.0, rgb(colour).into()));
+        let marks_top = self.marks_top();
         let marks = times.marks.iter().map(|mark| {
             let colour = mark.as_trigger().map_or(color::PRIMARY, |own| shown.triggers.get(own).colour);
-            line(mark.at, wave_top, wave_bottom + LANE + 6.0, 1.0, alpha(colour, 0.6))
+            line(mark.at, wave_top, marks_top + 6.0, 1.0, alpha(colour, 0.6))
         });
         let bottom = wave_bottom + self.lanes_below();
         let cursor = self.cursor.map(|secs| line(secs, ruler_top, bottom, 1.0, rgb(color::FG).into()));
         let playhead = shown.playhead.map(|secs| line(secs, ruler_top, bottom, 2.0, rgb(color::GO).into()));
-        let separators = [self.parts_top(), wave_top, wave_bottom, wave_bottom + LANE, bottom]
+        let separators = [self.parts_top(), wave_top, wave_bottom, marks_top, bottom]
             .map(|top| div().absolute().left_0().right_0().top(px(top)).h(px(1.0)).bg(rgb(color::ROW_LINE)));
 
         let file = self.file_lane.then(|| self.file_marks(&lanes, &sound, &shown));
@@ -788,11 +800,11 @@ impl Render for Timeline {
         if has_parts {
             blocks.extend(self.parts_lane(&lanes, window, cx));
         }
-        if shown.marks {
+        if shown.jumps {
             blocks.extend(self.vamps_lane(&lanes, window, cx));
             blocks.extend(self.marks_lane(&lanes, window, cx));
-            blocks.extend(self.triggers_in_lane(&lanes, &shown.triggers, window, cx));
         }
+        blocks.extend(self.triggers_in_lane(&lanes, &shown.triggers, window, cx));
         let section = self.section(&lanes, &shown, cx);
 
         let scrollbar = (self.scroll_range() > 0.0).then(|| {

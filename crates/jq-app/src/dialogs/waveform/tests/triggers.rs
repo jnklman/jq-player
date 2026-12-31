@@ -196,11 +196,55 @@ fn problems_are_told_of_the_draft(cx: &mut TestAppContext) {
     assert_eq!(give(lights, Passes::only([2, 5])), Some(timing_text(&never)));
     let circle = problem_text(&Problem::Cue(CueProblem::TriggerCircle));
     assert_eq!(give(id, Passes::Every), Some(circle));
-    let deleted = problem_text(&Problem::Cue(CueProblem::TriggerDeleted { time: 5.0 }));
+    let deleted = problem_text(&Problem::Cue(CueProblem::TriggerDeleted {
+        place: jq_show::MarkPlace { item: None, at: 5.0 },
+    }));
     assert_eq!(give(CueId::new(), Passes::Every), Some(deleted));
 }
 
-/// In show mode a trigger can be looked at but not changed; a playlist item has none.
+/// An item of a playlist has triggers, but no switch, as it has no marks to jump to. Their passes, those of the playlist,
+/// are there where that starts anew. "Done" writes them to the item.
+#[gpui_kit::test]
+fn an_item_has_triggers_only(cx: &mut TestAppContext) {
+    for looping in [false, true] {
+        let lights = Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));
+        let target = lights.id;
+        let (window, rx, ..) = item_dialog_with(cx, |list| list.looping = looping, vec![lights]);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        cursor_at(window, 10.0, cx);
+        crate::testing::draw(window, cx);
+        assert!(shows(window, "wf-trigger-here-button", cx) && !shows(window, "wf-mark-here-button", cx));
+        press(window, PlayerKey::Trigger, cx);
+        crate::testing::draw(window, cx);
+        assert!(shows(window, ("timeline-trigger", 0usize), cx));
+        assert!(!shows(window, "wf-mark-function", cx) && !shows(window, ("toggle", 1usize), cx));
+        click(window, "wf-trigger-starts", cx);
+        click(window, ("menu-item", 0usize), cx);
+        let name = t!("triggers.passes");
+        let passes = cx
+            .update_window(window.into(), |_, window, _| !window.find_all_by_label(&name).is_empty())
+            .unwrap();
+        assert_eq!(passes, looping);
+        if looping {
+            type_in(window, &name, "2, 7", cx);
+            cx.run_until_parked();
+        }
+        assert_eq!(problems(window, cx), None, "every pass comes some time");
+        type_in(window, &t!("wave.time_s"), "12", cx);
+        click(window, "dialog-apply", cx);
+        let updates = updates(&rx);
+        let [cue] = updates.as_slice() else { panic!("one update: {updates:?}") };
+        let CueKind::Playlist(list) = &cue.kind else { panic!("the playlist") };
+        assert!(list.items[0].marks.is_empty());
+        let [mark] = list.items[1].marks.as_slice() else { panic!("one trigger") };
+        let trigger = mark.as_trigger().unwrap();
+        assert_eq!((mark.at, crate::triggers::linked(trigger)), (12.0, Some(target)));
+        assert_eq!(trigger.passes, if looping { Passes::only([2, 7]) } else { Passes::Every });
+        assert!(!list.items[1].has_overrides(), "nothing else is its own");
+    }
+}
+
+/// In show mode a trigger can be looked at but not changed.
 #[gpui_kit::test]
 fn show_mode_leaves_the_triggers_alone(cx: &mut TestAppContext) {
     let trigger = serde_json::to_value(Mark::trigger(5.0, None)).unwrap();

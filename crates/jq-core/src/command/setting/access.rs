@@ -1125,11 +1125,17 @@ pub(super) fn of_item(
         Field::StartPoint => time(&mut own.start, zero_for_none(to)),
         Field::EndPoint => maybe_time(&mut own.end, to),
         Field::Parts => {
-            // As a sound cue's, which moves start and end along.
-            let mut sound =
-                SoundCue { parts: item.parts.clone(), start: own.start, end: own.end, ..SoundCue::new("") };
+            // As a sound cue's, which moves start, end and triggers along.
+            let mut sound = SoundCue {
+                parts: item.parts.clone(),
+                marks: item.marks.clone(),
+                start: own.start,
+                end: own.end,
+                ..SoundCue::new("")
+            };
             let given = parts(&mut sound, file_secs, to)?;
-            (item.parts, own.start, own.end) = (sound.parts, sound.start, sound.end);
+            (item.parts, item.marks) = (sound.parts, sound.marks);
+            (own.start, own.end) = (sound.start, sound.end);
             Some(given)
         }
         _ => None,

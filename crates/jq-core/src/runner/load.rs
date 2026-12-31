@@ -157,7 +157,8 @@ struct RepeatMark {
 /// nothing else running, the passes that fit before the time it runs to are left out, and what it leaves running is
 /// that much later (see [`Runner::load_at`]). A pass with nothing else running takes as long every time, in whatever
 /// order it plays; one shuffled anew for each pass plays the pass it was jumped at again where it lands (see
-/// [`crate::order::Order::jump`]).
+/// [`crate::order::Order::jump`]). Not one of a playlist whose items have triggers: what those start on the way is part of
+/// what the time leaves, and some start something only on a certain pass.
 #[derive(Default)]
 struct RepeatSkip {
     /// The last starts of the first item, newest last.
@@ -726,7 +727,8 @@ impl Runner {
             .filter(|a| a.item.is_some_and(|i| i.step > 0 && i.step % i.count.max(1) == 0))
             .max_by_key(|a| a.item.map(|i| i.step))?;
         let (cue, item) = (first.cue, first.item?);
-        let CueKind::Playlist(p) = &self.show.cue(cue)?.kind else { return None };
+        let list = self.show.cue(cue).filter(|list| list.triggers().next().is_none())?;
+        let CueKind::Playlist(p) = &list.kind else { return None };
         let only = self.active.iter().all(|a| a.cue == cue && a.paused_at.is_none())
             && self.timers.iter().all(|t| t.cue == cue && t.owner == cue && t.paused.is_none())
             && self.fading.is_empty()

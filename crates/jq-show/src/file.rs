@@ -800,6 +800,12 @@ mod tests {
                 Cue::new(CueKind::Sound(SoundCue::new("a.wav"))),
             ],
         })));
+        let own = Mark::trigger(
+            3.0,
+            Some(CueStart::Own(Box::new(Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))))),
+        );
+        let mut trigger = Mark::trigger(4.5, Some(CueStart::Link(show.cues[0].id)));
+        trigger.as_trigger_mut().unwrap().passes = Passes::only([2]);
         show.cues.push(Cue::new(CueKind::Playlist(PlaylistCue {
             busses: vec![BusSend::new("foyer")],
             gap: 2.0,
@@ -814,6 +820,7 @@ mod tests {
                         ..ItemOverrides::default()
                     },
                     parts: vec![Part::file(2.0, 30.0), Part::silence(0.5)],
+                    marks: vec![own, trigger],
                     ..PlaylistItem::new("einlass/b.mp3")
                 },
             ],
@@ -1463,7 +1470,7 @@ goto: start target
 group: cues mode
 hotkey: alt code ctrl label shift
 inputs: id name
-items: fade_in file gain_db normalize_db parts
+items: fade_in file gain_db marks normalize_db parts
 key: attack hold hysteresis_db low_cut release threshold_db
 level_limits: max_db min_db
 link: color cue hotkey label midi_trigger

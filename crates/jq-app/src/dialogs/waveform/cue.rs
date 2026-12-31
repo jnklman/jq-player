@@ -1,6 +1,6 @@
 //! The card of the cue as a whole, at the left under the waveform dialog's timeline whatever is selected: start and end
 //! (each with a button that trims it to where the sound begins or stops), the fades with their curves and the end fade, and
-//! what acts on all parts. A playlist item has only start, end and the fades, and no marks to split at.
+//! what acts on all parts. A playlist item has only start, end and the fades, and no splitting at its marks.
 
 use std::rc::Rc;
 

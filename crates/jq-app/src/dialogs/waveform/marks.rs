@@ -1,10 +1,10 @@
 //! The card of the selected mark: whether it is a place to jump to or a trigger, its time, and of a trigger what it
-//! starts, on which passes, and what is wrong with it.
+//! starts, on which passes, and what is wrong with it. An item of a playlist has triggers only.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Stateful, Window, div, px, rgb};
 use jq_backend::session::WorkingDraft;
-use jq_show::{CueId, CueStart, Mark, MarkTrigger, TriggerId};
+use jq_show::{CueId, CueStart, Mark, MarkPlace, MarkTrigger, Repeat, TriggerId};
 
 use super::selection::{Panel, TIME};
 use super::{Look, WaveformDialog, column};
@@ -49,7 +49,10 @@ impl WaveformDialog {
             window,
             cx,
         );
-        let fields = vec![self.function(i, mark, locked, window, cx), column(t!("wave.time_s"), TIME, time)];
+        // An item of a playlist has triggers only.
+        let function = self.item.is_none().then(|| self.function(i, mark, locked, window, cx));
+        let mut fields: Vec<Div> = function.into_iter().collect();
+        fields.push(column(t!("wave.time_s"), TIME, time));
         let Some(trigger) = mark.as_trigger() else {
             let number = times.jumps().take_while(|(at, _)| *at < i).count() + 1;
             return Some(Panel {
@@ -64,16 +67,21 @@ impl WaveformDialog {
         };
         let sound = self.sound_with(times, cx)?;
         let file = Some(self.file_secs(cx)).filter(|secs| *secs > 0.0);
-        let passes = triggers::has_passes(&sound, mark.at, file);
+        // Those of an item count with the passes of its playlist.
+        let of_item = self.item_repeats(cx).map(|repeats| repeats != Repeat::Off);
+        let passes = of_item.unwrap_or_else(|| triggers::has_passes(&sound, mark.at, file));
+        let place = MarkPlace { item: self.index(), at: mark.at };
         let (look, problems) = {
             let show = &self.store.read(cx).show.as_ref()?.view.show;
-            (TriggerLook::of(show, trigger), triggers::problems(show, self.cue, &sound, file, mark))
+            (
+                TriggerLook::of(show, trigger),
+                triggers::problems(show, self.cue, place.item, &sound, file, mark),
+            )
         };
         let mut problems = problems;
         if let Some(show) = self.store.read(cx).show.as_ref() {
-            problems.extend(own_cues::problems(show, self.cue, mark.at, trigger, &self.told));
+            problems.extend(own_cues::problems(show, self.cue, place, trigger, &self.told));
         }
-        let mut fields = fields;
         fields.extend(self.starts_field(trigger, locked, cx));
         if passes {
             fields.push(self.passes_field(trigger, locked, window, cx));
@@ -83,7 +91,11 @@ impl WaveformDialog {
             note: String::new(),
             colour: rgb(look.colour).into(),
             fields,
-            text: if passes { t!("wave.trigger_passes_text") } else { t!("wave.trigger_text") },
+            text: match of_item {
+                Some(true) => t!("wave.trigger_passes_item_text"),
+                None if passes => t!("wave.trigger_passes_text"),
+                _ => t!("wave.trigger_text"),
+            },
             problems,
             actions: self.mark_actions(t!("wave.remove_trigger"), locked, cx),
         })

@@ -2,7 +2,7 @@
 
 use jq_backend::session::{CueProblem, Problem};
 use jq_core::InputProblem;
-use jq_show::{TimeField, TimingIssue, ValueIssue};
+use jq_show::{MarkPlace, TimeField, TimingIssue, ValueIssue};
 
 use crate::cue::{cue_name, quoted};
 use crate::errors::detail_text;
@@ -60,10 +60,18 @@ pub fn problem_text(problem: &Problem) -> String {
         Problem::Value(issue) => value_issue_text(issue),
         Problem::Cue(problem) => cue_problem_text(problem),
         Problem::Timing(issue) => timing_text(issue),
-        Problem::OwnCue { time, title, problem } => {
-            let (time, cue) = (position(*time), quoted(title));
-            t!("problem.own_cue", time = time, cue = cue, problem = problem_text(problem))
+        Problem::OwnCue { place, title, problem } => {
+            let (time, cue) = (position(place.at), quoted(title));
+            of_item(place, t!("problem.own_cue", time = time, cue = cue, problem = problem_text(problem)))
         }
+    }
+}
+
+/// `text` about the mark at `place`, with the playlist's item it is in.
+fn of_item(place: &MarkPlace, text: String) -> String {
+    match place.item {
+        Some(item) => t!("value.item", number = item + 1, issue = text),
+        None => text,
     }
 }
 
@@ -156,8 +164,10 @@ fn cue_problem_text(problem: &CueProblem) -> String {
         P::MidiOutsideMain => t!("problem.midi_outside_main"),
         P::MidiTakenGlobally { action } => t!("problem.midi_taken_globally", action = action_name(*action)),
         P::ReleaseIgnored => t!("problem.release_ignored"),
-        P::TriggerEmpty { time } => t!("problem.trigger_empty", time = position(*time)),
-        P::TriggerDeleted { time } => t!("problem.trigger_deleted", time = position(*time)),
+        P::TriggerEmpty { place } => of_item(place, t!("problem.trigger_empty", time = position(place.at))),
+        P::TriggerDeleted { place } => {
+            of_item(place, t!("problem.trigger_deleted", time = position(place.at)))
+        }
         P::TriggerCircle => t!("problem.trigger_circle"),
         P::FileMissing => t!("inspector.notice.missing"),
         P::FileUnreadable { item, reason } => match item {
@@ -204,12 +214,15 @@ mod tests {
         assert_eq!([key(""), key("b7")], [t!("value.side_chain_none"), t!("value.side_chain_unknown")]);
         let full = problem_text(&Problem::Value(ValueIssue::NoRoomForEffects { max: 8 }));
         assert!(full.contains('8'), "{full}");
-        let deleted = problem_text(&Problem::Cue(CueProblem::TriggerDeleted { time: 83.4 }));
+        let place = MarkPlace { item: None, at: 83.4 };
+        let deleted = problem_text(&Problem::Cue(CueProblem::TriggerDeleted { place }));
         assert!(deleted.contains(&position(83.4)), "{deleted}");
+        let third = MarkPlace { item: Some(2), ..place };
+        let of_track = problem_text(&Problem::Cue(CueProblem::TriggerDeleted { place: third }));
+        assert_eq!(of_track, t!("value.item", number = 3, issue = deleted));
         let never = timing_text(&TimingIssue::TriggerPassNever { at: 83.4, pass: 5, passes: 4 });
         assert!(never.contains(&position(83.4)) && never.contains('5') && never.contains('4'), "{never}");
-        let of_own =
-            |problem| Problem::OwnCue { time: 83.4, title: "Rain".into(), problem: Box::new(problem) };
+        let of_own = |problem| Problem::OwnCue { place, title: "Rain".into(), problem: Box::new(problem) };
         let own = problem_text(&of_own(Problem::Cue(CueProblem::FileMissing)));
         assert!(own.contains(&position(83.4)) && own.contains("Rain"), "{own}");
         assert!(own.contains(&t!("inspector.notice.missing")), "{own}");

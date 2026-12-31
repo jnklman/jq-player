@@ -162,11 +162,11 @@ impl Dice {
             }
         };
         cue.id = id;
-        if let CueKind::Sound(sound) = &mut cue.kind
-            && self.one_in(3)
-        {
-            let triggers = (0..=self.roll(3)).map(|_| self.trigger(ids)).collect::<Vec<_>>();
-            sound.marks.extend(triggers);
+        if matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_)) && self.one_in(3) {
+            for marks in marks_of(&mut cue) {
+                let triggers = (0..=self.roll(3)).map(|_| self.trigger(ids)).collect::<Vec<_>>();
+                marks.extend(triggers);
+            }
         }
         if self.one_in(8) {
             cue.pre_wait = self.secs(0.4);
@@ -233,14 +233,11 @@ impl Dice {
             }
             // What the triggers of a cue start, where they are and how many.
             5 => {
-                let sounds = show.cues.iter_mut().filter_map(|cue| match &mut cue.kind {
-                    CueKind::Sound(sound) => Some(sound),
-                    _ => None,
-                });
-                if let Some(sound) = sounds.max_by_key(|_| self.roll(100)) {
-                    sound.marks.retain(Mark::is_jump);
+                let all = show.cues.iter_mut().flat_map(marks_of);
+                if let Some(marks) = all.max_by_key(|_| self.roll(100)) {
+                    marks.retain(Mark::is_jump);
                     let triggers = (0..self.roll(4)).map(|_| self.trigger(&ids)).collect::<Vec<_>>();
-                    sound.marks.extend(triggers);
+                    marks.extend(triggers);
                 }
             }
             // As an edit of a trigger's own cue.
@@ -256,6 +253,15 @@ impl Dice {
         }
         settle(&mut show);
         show
+    }
+}
+
+/// The marks of a sound cue, or of each item of a playlist.
+pub(super) fn marks_of(cue: &mut Cue) -> Vec<&mut Vec<Mark>> {
+    match &mut cue.kind {
+        CueKind::Sound(sound) => vec![&mut sound.marks],
+        CueKind::Playlist(list) => list.items.iter_mut().map(|item| &mut item.marks).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -493,18 +499,18 @@ fn apart(mut show: Show) -> Show {
             CueKind::Sound(sound) => {
                 sound.start += 0.001;
                 moved(&mut sound.start);
-                sound.marks.sort_by(|one, other| one.at.total_cmp(&other.at));
-                let mut free = 0.0;
-                for mark in
-                    sound.marks.iter_mut().filter(|mark| matches!(mark.does, MarkFunction::Trigger(_)))
-                {
-                    mark.at = mark.at.max(free);
-                    moved(&mut mark.at);
-                    free = mark.at + 0.04;
-                }
-                sound.marks.sort_by(|one, other| one.at.total_cmp(&other.at));
             }
             _ => {}
+        }
+        for marks in marks_of(cue) {
+            marks.sort_by(|one, other| one.at.total_cmp(&other.at));
+            let mut free = 0.0;
+            for mark in marks.iter_mut().filter(|mark| !mark.is_jump()) {
+                mark.at = mark.at.max(free);
+                moved(&mut mark.at);
+                free = mark.at + 0.04;
+            }
+            marks.sort_by(|one, other| one.at.total_cmp(&other.at));
         }
     }
     show

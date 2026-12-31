@@ -14,10 +14,11 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
-- Trigger markers: a sound cue starts other cues at exact places in its music. In the waveform dialog T sets one at
-  the cursor or the playback position, and the switch "Jump / Trigger" makes one of a mark. Choose the cue it starts and, in
-  a loop or vamp, on which passes: every one, or a list such as 2, 5 or 8-10. The waveform shows each in the colour of its
-  cue, and the inspector lists them. "Take back GO (oops)" takes back what they have started as well.
+- Trigger markers: a sound cue or an item of a playlist starts other cues at exact places in its music. In the waveform
+  dialog T sets one at the cursor or the playback position, and the switch "Jump / Trigger" makes one of a sound cue's mark.
+  Choose the cue it starts and, in a loop, vamp or repeating playlist, on which passes: every one, or a list such as 2, 5 or
+  8-10. The waveform shows each in the colour of its cue, and the inspector lists those of a sound cue. "Take back GO (oops)"
+  takes back what they have started as well.
 - A trigger starts a cue of the list or one of its own, which is in no list: "New cue" makes one of any type, also of files,
   library presets or the clipboard, and "Edit" opens it in a dialog with the whole inspector, preview and an undo of its own.
   Nothing of it is in the show, nor its files in the media folder, before "Done".

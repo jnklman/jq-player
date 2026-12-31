@@ -2,8 +2,8 @@ use serde_json::json;
 
 use super::*;
 use crate::model::{
-    Chord, ControlKind, Follow, FollowWhen, GoToCue, GroupCue, GroupMode, MidiTrigger, PreviousKeyword,
-    Repeat, SceneCue, SoundCue, TriggerId, show_file_json,
+    Chord, ControlKind, Follow, FollowWhen, GoToCue, GroupCue, GroupMode, Mark, MidiTrigger, Passes,
+    PlaylistCue, PlaylistItem, PreviousKeyword, Repeat, SceneCue, SoundCue, TriggerId, show_file_json,
 };
 use crate::{BoardPage, Cell, Editor, ShowError};
 
@@ -14,6 +14,24 @@ fn sound(file: &str) -> Cue {
 fn with_marks(cue: Cue, marks: Vec<Mark>) -> Cue {
     let CueKind::Sound(sound) = cue.kind else { panic!("a sound cue") };
     Cue { kind: CueKind::Sound(SoundCue { marks, ..sound }), ..cue }
+}
+
+/// A playlist with an item for each of these lists of marks.
+fn playlist(items: Vec<Vec<Mark>>) -> Cue {
+    let item = |marks| PlaylistItem { marks, ..PlaylistItem::new("track.wav") };
+    let items = items.into_iter().map(item).collect();
+    let list = PlaylistCue { items, looping: true, ..PlaylistCue::new(Vec::new()) };
+    Cue { title: "list".into(), ..Cue::new(CueKind::Playlist(list)) }
+}
+
+fn items_of(cue: &Cue) -> &[PlaylistItem] {
+    let CueKind::Playlist(list) = &cue.kind else { panic!("a playlist") };
+    &list.items
+}
+
+fn items_mut(cue: &mut Cue) -> &mut Vec<PlaylistItem> {
+    let CueKind::Playlist(list) = &mut cue.kind else { panic!("a playlist") };
+    &mut list.items
 }
 
 fn owns(at: f64, cue: Cue) -> Mark {
@@ -52,6 +70,16 @@ fn check(show: &Show) {
     let all = show.all();
     assert!(all.iter().all(|cue| ids.insert(cue.id)), "an id twice");
     assert_eq!(all.len(), show.roots().flat_map(|root| with_inner([root])).count());
+    for cue in all {
+        let mut triggers = HashSet::new();
+        assert!(
+            cue.triggers().all(|(_, trigger)| triggers.insert(trigger.id)),
+            "a trigger id twice in a cue"
+        );
+        if let CueKind::Playlist(list) = &cue.kind {
+            assert!(list.items.iter().flat_map(|item| &item.marks).all(|mark| !mark.is_jump()));
+        }
+    }
     for cue in show.own_cues() {
         assert!(!cue.is_scene() && cue.own_cues().is_empty());
         assert_eq!((cue.follow, cue.repeat), (Follow::default(), Repeat::Off));
@@ -123,7 +151,7 @@ fn own_cues_are_found_like_all_others() {
     assert_eq!(show.groups_around(inner.id), [own.id]);
     assert_eq!(show.place_of(inner.id), Some((Some(own.id), 0)));
     let place = show.own_place(inner.id).unwrap();
-    assert_eq!((place.of.id, place.at), (music.id, 4.0));
+    assert_eq!((place.of.id, place.at), (music.id, MarkPlace { item: None, at: 4.0 }));
     assert!(show.own_place(music.id).is_none());
     assert!(!music.holds(own.id) && music.descendants().is_empty(), "beside it, not in it");
 }
@@ -288,6 +316,83 @@ fn ids_taken_from_elsewhere_are_changed_where_they_came_to() {
     assert_eq!(e.show().cues[0].own_cues().len(), 3);
 }
 
+/// The triggers of a playlist's items, wherever these go.
+#[test]
+fn items_of_a_playlist_have_triggers_of_their_own() {
+    let (listed, own) = (sound("listed"), sound("own"));
+    let passes = |mut mark: Mark, passes: &[u32]| {
+        mark.as_trigger_mut().unwrap().passes = Passes::only(passes.iter().copied());
+        mark
+    };
+    let first = vec![Mark::jump(0.5), owns(1.0, own.clone()), passes(links(2.0, listed.id), &[2])];
+    let music = playlist(vec![first, vec![owns(3.0, fade(vec![own.id]))]]);
+    let id = music.id;
+    let mut e = Editor::new(show(vec![listed.clone(), sound("other")]));
+    e.insert(1, music);
+    check(e.show());
+    let list = |e: &Editor| e.show().cue(id).unwrap().clone();
+    assert_eq!(items_of(&list(&e))[0].marks.len(), 2, "nothing to jump to");
+    let place = e.show().own_place(own.id).unwrap();
+    assert_eq!((place.of.id, place.at), (id, MarkPlace { item: Some(0), at: 1.0 }));
+
+    // What fires on which pass: all of it if the playlist does not repeat.
+    let CueKind::Playlist(mut playing) = list(&e).kind else { panic!() };
+    let on = |list: &PlaylistCue, pass| -> Vec<(f64, bool)> {
+        let item = list.item_on_pass(0, pass).unwrap();
+        item.triggers().map(|(at, trigger)| (at, trigger.passes == Passes::Every)).collect()
+    };
+    assert_eq!((on(&playing, 1), on(&playing, 2)), (vec![(1.0, true)], vec![(1.0, true), (2.0, true)]));
+    assert_eq!(CueKind::Playlist(playing.clone()).repeat_at(place.at, 9.0), Repeat::Forever);
+    playing.looping = false;
+    assert_eq!(on(&playing, 1), [(1.0, true), (2.0, true)]);
+    assert_eq!(CueKind::Playlist(playing).repeat_at(place.at, 9.0), Repeat::Off);
+
+    // Turned round, the items take their triggers along.
+    let mut turned = list(&e);
+    let ids: Vec<TriggerId> = turned.triggers().map(|(_, trigger)| trigger.id).collect();
+    items_mut(&mut turned).reverse();
+    e.update(turned);
+    let after: Vec<TriggerId> = list(&e).triggers().map(|(_, trigger)| trigger.id).collect();
+    assert_eq!(after, [ids[2], ids[0], ids[1]]);
+    assert_eq!(e.show().own_place(own.id).unwrap().at.item, Some(1));
+
+    // An item twice in the list, and in another one: the copy gets its own.
+    let mut twice = list(&e);
+    let copied = items_of(&twice)[1].clone();
+    items_mut(&mut twice).push(copied.clone());
+    e.update(twice);
+    check(e.show());
+    assert_eq!(list(&e).triggers().map(|(_, own)| own.id).collect::<Vec<_>>()[..3], after);
+    assert_eq!(e.show().own_place(own.id).unwrap().at.item, Some(1), "the one there stays");
+    e.insert(0, playlist(vec![copied.marks]));
+    check(e.show());
+    assert_eq!(e.show().own_place(own.id).unwrap().of.id, id);
+
+    // Linked and copied playlists, and one gone.
+    for linked in [false, true] {
+        let copy = e.duplicate(id, linked).unwrap();
+        check(e.show());
+        assert!(own_ids(&list(&e)).iter().all(|id| !own_ids(e.show().cue(copy).unwrap()).contains(id)));
+        let mut fewer = list(&e);
+        items_mut(&mut fewer).remove(0);
+        e.update(fewer);
+        check(e.show());
+        assert_eq!(items_of(e.show().cue(copy).unwrap()).len(), if linked { 2 - 1 } else { 3 });
+    }
+    let mut limited = list(&e);
+    let loud = own_ids(&limited)[0];
+    limited.visit_mut(&mut |cue| {
+        if let CueKind::Sound(sound) = &mut cue.kind {
+            sound.volume_db = 60.0;
+        }
+    });
+    limited.cap_changed_levels(e.show().cue(id), e.show().level_limits);
+    assert!(limited.levels().iter().any(|(id, db)| *id == loud && *db < 60.0), "own cues keep to the limits");
+    e.delete(&[loud]);
+    check(e.show());
+    assert!(list(&e).triggers().any(|(_, trigger)| trigger.starts.is_none()));
+}
+
 /// Every edit in any order, on cues of all places.
 #[test]
 fn no_two_cues_ever_have_the_same_id() {
@@ -328,6 +433,7 @@ fn any_cue(dice: &mut fastrand::Rng, others: (CueId, CueId)) -> Cue {
         1 => fade(vec![others.0, others.1]),
         2 => Cue::new(CueKind::GoTo(GoToCue { target: Some(others.0), start: true })),
         3 => with_marks(sound("deep"), vec![owns(1.0, sound("deeper"))]),
+        4 => playlist(vec![vec![], vec![links(1.0, others.0), owns(2.0, sound("track's"))]]),
         _ => sound("some"),
     }
 }
@@ -335,38 +441,72 @@ fn any_cue(dice: &mut fastrand::Rng, others: (CueId, CueId)) -> Cue {
 fn edit(e: &mut Editor, dice: &mut fastrand::Rng, (one, two): (CueId, CueId), clipboard: &mut Vec<Cue>) {
     let show = e.show().clone();
     let music: Vec<&Cue> =
-        show.all().into_iter().filter(|cue| matches!(cue.kind, CueKind::Sound(_))).collect();
+        show.all().into_iter().filter(|cue| !cue.media_files().is_empty() && !cue.is_group()).collect();
     let music = if music.is_empty() { None } else { Some(music[dice.usize(..music.len())]) };
     let index = dice.usize(..=show.cues.len());
-    match dice.usize(..20) {
+    match dice.usize(..23) {
+        // The items of a playlist in another order, one twice, elsewhere or gone, and a sound made a playlist or back.
+        20..=22 => {
+            let Some(mut music) = music.cloned() else { return };
+            let other = show.all().into_iter().rfind(|cue| matches!(cue.kind, CueKind::Playlist(_)));
+            match &mut music.kind {
+                CueKind::Playlist(list) => match dice.usize(..5) {
+                    0 => list.items.reverse(),
+                    1 if list.items.len() > 1 => drop(list.items.pop()),
+                    2 => music.kind = CueKind::Sound(list.item(0).unwrap()),
+                    3 => list.items.extend(other.map(|other| items_of(other)[0].clone())),
+                    _ => list.items.push(list.items[0].clone()),
+                },
+                CueKind::Sound(sound) => music.kind = playlist(vec![sound.marks.clone(), vec![]]).kind,
+                _ => return,
+            }
+            e.update(music);
+        }
         0 => drop(e.insert(index, any_cue(dice, (one, two)))),
         // Another set of triggers, some with cues taken from elsewhere as they are.
         1..=5 => {
             let Some(music) = music else { return };
             let mut music = music.clone();
-            let CueKind::Sound(sound) = &mut music.kind else { return };
+            let marks = match &mut music.kind {
+                CueKind::Sound(sound) => &mut sound.marks,
+                CueKind::Playlist(list) => {
+                    let i = dice.usize(..list.items.len());
+                    &mut list.items[i].marks
+                }
+                _ => return,
+            };
             for _ in 0..=dice.usize(..3) {
                 let at = f64::from(dice.u32(..90)) / 10.0;
                 match dice.usize(..6) {
-                    0 => sound.marks.push(links(at, one)),
-                    1 => sound.marks.push(owns(at, show.cue(one).unwrap().clone())),
-                    2 if !sound.marks.is_empty() => {
-                        let i = dice.usize(..sound.marks.len());
-                        sound.marks[i] = Mark::jump(at);
+                    0 => marks.push(links(at, one)),
+                    1 => marks.push(owns(at, show.cue(one).unwrap().clone())),
+                    2 if !marks.is_empty() => {
+                        let i = dice.usize(..marks.len());
+                        marks[i] = Mark::jump(at);
                     }
-                    3 if !sound.marks.is_empty() => {
-                        drop(sound.marks.remove(dice.usize(..sound.marks.len())));
+                    3 if !marks.is_empty() => {
+                        drop(marks.remove(dice.usize(..marks.len())));
                     }
-                    _ => sound.marks.push(owns(at, any_cue(dice, (one, two)))),
+                    _ => marks.push(owns(at, any_cue(dice, (one, two)))),
                 }
             }
             e.update(music);
         }
         6 => {
             let Some(mut music) = music.cloned() else { return };
-            let CueKind::Sound(sound) = &mut music.kind else { return };
-            sound.split_part_at(f64::from(dice.u32(1..9)), 10.0);
-            sound.duplicate_part(dice.usize(..2), 10.0);
+            let mut split = |sound: &mut SoundCue| {
+                sound.split_part_at(f64::from(dice.u32(1..9)), 10.0);
+                sound.duplicate_part(dice.usize(..2), 10.0);
+            };
+            match &mut music.kind {
+                CueKind::Sound(sound) => split(sound),
+                CueKind::Playlist(list) => {
+                    let mut item = list.item(0).unwrap();
+                    split(&mut item);
+                    list.set_item_parts(0, &item);
+                }
+                _ => return,
+            }
             e.update(music);
         }
         7 => drop(e.duplicate(one, false)),

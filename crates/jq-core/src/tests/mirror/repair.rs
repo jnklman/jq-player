@@ -952,6 +952,39 @@ fn own_cues_of_triggers_go_on_whenever_joined() {
     }
 }
 
+/// Joined anywhere in a playlist that is shuffled anew for each pass, the second goes on with the triggers of the item that
+/// plays, and counts the passes as the first.
+#[test]
+fn triggers_of_items_go_on_whenever_joined() {
+    for joins in (0..=1500).step_by(70) {
+        let mut hits = Vec::new();
+        let mut list = playlist("1", &["len300.wav"; 3], 0.05, true);
+        let CueKind::Playlist(items) = &mut list.kind else { unreachable!() };
+        items.shuffle = Shuffle::PerPass;
+        for (i, item) in items.items.iter_mut().enumerate() {
+            let hit = with_second(sound(&format!("{}", 2 + i), "len400.wav"), SecondTrigger::Restart);
+            let on = Passes::only([1 + i as u32, 3]);
+            let wait = wait("w", 0.4);
+            item.marks = vec![triggers::starts_on(0.1, hit.id, on), triggers::own::has(0.2, wait)];
+            hits.push(hit);
+        }
+        let cues = [sound("0", "len20000.wav"), list].into_iter().chain(hits).collect();
+        let mut pair = Pair::new(cues);
+        pair.loads_at_once = true;
+        pair.act(Action::Go);
+        pair.run(200);
+        pair.deaf = true;
+        pair.act(Action::Go);
+        pair.run(joins);
+        pair.join_after(0);
+        for _ in 0..30 {
+            pair.run(70);
+            pair.settle();
+            pair.is_same();
+        }
+    }
+}
+
 /// Brought back to where the first is, a voice does not start again what it had come to already.
 #[test]
 fn a_voice_that_was_ahead_does_no_trigger_again() {

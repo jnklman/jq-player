@@ -1,4 +1,4 @@
-//! Triggers: marks of a sound cue that start a cue of the list when playback comes to them.
+//! Triggers: marks of a sound cue or of a playlist's item that start a cue when playback comes to them.
 //!
 //! The engine tells of each some time before it is heard ([`jq_engine::Event::TriggerAhead`]), with the frame of its
 //! output. What sounds is started then and waits for that frame by itself (see [`Runner::starts_ahead`]); everything else
@@ -38,7 +38,8 @@ impl VoiceTrigger {
     }
 }
 
-/// The triggers of a voice, in the order of the engine's.
+/// The triggers of a voice, in the order of the engine's. (An item of a playlist comes only with those of its pass:
+/// [`jq_show::PlaylistCue::item_on_pass`].)
 pub(super) fn triggers_of(sound: &SoundCue, file_secs: f64) -> Vec<VoiceTrigger> {
     let mut triggers: Vec<VoiceTrigger> = sound
         .triggers()

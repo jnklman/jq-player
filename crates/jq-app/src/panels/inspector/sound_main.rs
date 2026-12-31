@@ -553,7 +553,7 @@ fn trigger_line(
                     setter.set(change, false, cx)
                 },
             );
-            (Some(starts), triggers::problems(&show.view.show, id, sound, file, mark))
+            (Some(starts), triggers::problems(&show.view.show, id, None, sound, file, mark))
         }
         None => (None, Vec::new()),
     };
