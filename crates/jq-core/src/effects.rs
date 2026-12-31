@@ -5,7 +5,7 @@ use jq_engine::{
     Band, BandShape, DetectorSettings, EffectId, EffectKind as Played, EffectParams, EffectSettings,
     GateMode, Key, LONGEST_TAIL, StereoChoices,
 };
-use jq_show::{CueId, Effect, EffectKind, Show, StereoSource};
+use jq_show::{Cue, Effect, EffectKind, StereoSource};
 
 pub(crate) mod live;
 pub(crate) mod typed;
@@ -50,9 +50,9 @@ pub(crate) fn previewed(effects: &[Effect]) -> Vec<EffectParams> {
     params(effects, |_| None)
 }
 
-/// [`previewed`] of the chain the show gives cue `id`; `None` without the cue.
-pub(crate) fn preview_of(show: &Show, id: CueId) -> Option<Vec<EffectParams>> {
-    show.cue(id).map(|cue| cue.kind.effects().map_or_else(Vec::new, previewed))
+/// [`previewed`] of the chain `cue` goes through.
+pub(crate) fn preview_of(cue: &Cue) -> Vec<EffectParams> {
+    cue.kind.effects().map_or_else(Vec::new, previewed)
 }
 
 /// About how many seconds a chain rings on after a sound, until that is 60 dB quieter: at most [`LONGEST_TAIL`], where

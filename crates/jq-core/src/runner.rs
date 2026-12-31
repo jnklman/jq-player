@@ -863,14 +863,7 @@ impl Runner {
                 let go = self.new_go(id, true);
                 self.trigger(id, now, true, go);
             }
-            Action::Preview(id) => {
-                // A preview from a position switches to the cue's own.
-                let same = self.preview.as_ref().is_some_and(|p| p.cue == id && p.from.is_none());
-                self.stop_preview();
-                if !same {
-                    self.start_preview(id, None, None, None, None);
-                }
-            }
+            Action::Preview(id) => self.toggle_preview(id, None),
             Action::StopPreview => self.stop_preview(),
             // What follows it does not start any more: the operator broke off the chain.
             Action::StopCue(id) => self.stop_hit(&self.cue_hit(id), None),

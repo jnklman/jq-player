@@ -591,7 +591,7 @@ fn goal(effect: &Effect, live: &LiveEffects, to: EffectTo) -> Option<(Part, f64)
 /// The effects of cue `id` as they are heard: those of the draft that is previewed, or the show's.
 pub(super) fn effects_of<'a>(show: &'a Show, preview: Option<&'a Preview>, id: CueId) -> &'a [Effect] {
     match preview.filter(|p| p.cue == id).and_then(|p| p.draft.as_ref()) {
-        Some(draft) => &draft.effects,
+        Some(draft) => draft.cue.kind.effects().unwrap_or_default(),
         None => show.cue(id).and_then(|cue| cue.kind.effects()).unwrap_or_default(),
     }
 }

@@ -868,6 +868,25 @@ fn a_preview_device_takes_the_input_in_while_it_plays_it() {
     assert_eq!(rig.runner.input_routes().count(), 1);
 }
 
+/// One that is only edited, on an input nothing else plays; what is wrong with that is told with its title.
+#[test]
+fn a_live_cue_that_is_only_edited_is_previewed() {
+    let mut rig = Live::new(vec![live("1", "mic")]);
+    let mut settings = rig.runner.settings().clone();
+    settings.preview_channel = Some(3);
+    rig.runner.set_settings(settings);
+    let draft = |input| Cue { title: "Phone".into(), ..live_with("", input, |l| l.duration = Some(0.5)) };
+    rig.runner.preview_cue(draft("mic"));
+    heard(rig.run(100), 0.0, 0.5);
+    rig.run(500);
+    assert!(rig.runner.state(rig.now()).preview.is_none(), "over");
+    assert_eq!(rig.notices(), []);
+    rig.runner.preview_cue(draft("gone"));
+    let told = rig.notices();
+    let [Notice::LiveSilent { cue, .. }] = &told[..] else { panic!("{told:?}") };
+    assert_eq!(cue.title, "Phone");
+}
+
 /// A live cue that is over rings on without its input, which another cue may have.
 #[test]
 fn a_live_cue_rings_on_without_its_input() {

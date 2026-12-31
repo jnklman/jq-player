@@ -8,7 +8,7 @@ use jq_engine::{
     AudioBuffer, Controller, Curve, END_BLEND, EffectParams, EffectTarget, EngineError, Event, LoopRegion,
     VoiceId, VoiceOut, VoiceParams, db_to_gain,
 };
-use jq_show::{CueId, CueKind, LiveCue, SILENCE_DB, SoundCue, Vamp};
+use jq_show::{Cue, CueId, CueKind, LiveCue, SILENCE_DB, SoundCue, Vamp};
 use serde::Serialize;
 
 use super::standby::ready_at;
@@ -24,8 +24,8 @@ use crate::parts;
 
 pub(super) struct Preview {
     pub(super) cue: CueId,
-    /// Plays this version of the cue instead of the show's ([`Runner::preview_draft`]).
-    pub(super) draft: Option<Box<SoundCue>>,
+    /// Plays this version of the cue instead of the show's, which may not have it.
+    pub(super) draft: Option<Draft>,
     /// Empty for a live cue.
     pub(super) path: PathBuf,
     /// The input (its id) of a live cue.
@@ -55,6 +55,37 @@ pub(super) struct Preview {
     pub(super) effects: Vec<EffectParams>,
     /// What it plays is over: only the tail of its effects is heard.
     over: bool,
+}
+
+/// A cue as an editor has it.
+#[derive(Clone)]
+pub(super) struct Draft {
+    pub(super) cue: Box<Cue>,
+    /// It follows what is edited while it plays ([`Runner::edit_previewed`]), as the show's cues do. Without, only a sound
+    /// is given ([`Runner::preview_draft`]), and another version of it is another preview.
+    follows: bool,
+}
+
+impl Draft {
+    fn sound(id: CueId, sound: SoundCue) -> Self {
+        Self { cue: Box::new(Cue { id, ..Cue::new(CueKind::Sound(sound)) }), follows: false }
+    }
+
+    fn whole(cue: Cue) -> Self {
+        Self { cue: Box::new(cue), follows: true }
+    }
+
+    /// Whether both play the same.
+    fn is_like(&self, other: &Self) -> bool {
+        self.follows == other.follows && self.cue.id == other.cue.id && self.cue.kind == other.cue.kind
+    }
+}
+
+fn same_draft(one: Option<&Draft>, other: Option<&Draft>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => one.is_like(other),
+        (one, other) => one.is_none() && other.is_none(),
+    }
 }
 
 impl Preview {
@@ -132,21 +163,65 @@ impl Runner {
     /// place of the show's version of sound cue `id`; `at` and `until` count
     /// in the draft's cue time.
     pub fn preview_draft(&mut self, id: CueId, draft: SoundCue, at: f64, until: Option<f64>) {
-        self.preview_from(id, Some(Box::new(draft)), at, until);
+        self.preview_from(id, Some(Draft::sound(id, draft)), at, until);
     }
 
-    fn preview_from(&mut self, id: CueId, draft: Option<Box<SoundCue>>, at: f64, until: Option<f64>) {
+    /// Previews `cue`, a sound or live cue that need not be in the show, as [`crate::Action::Preview`] does one that is:
+    /// from its start, or stops it if it is previewed like that already.
+    pub fn preview_cue(&mut self, cue: Cue) {
+        self.toggle_preview(cue.id, Some(Draft::whole(cue)));
+    }
+
+    /// [`Runner::preview_at`] of a cue that need not be in the show.
+    pub fn preview_cue_at(&mut self, cue: Cue, at: f64, until: Option<f64>) {
+        self.preview_from(cue.id, Some(Draft::whole(cue)), at, until);
+    }
+
+    /// Lets a preview of a cue that was given whole ([`Runner::preview_cue`]) follow it as it is edited, as far as one of
+    /// the show's follows the show: its effects at once, all else when it starts again.
+    pub fn edit_previewed(&mut self, cue: &Cue) {
+        let plays = |p: &&mut Preview| p.cue == cue.id && p.draft.as_ref().is_some_and(|draft| draft.follows);
+        let Some(p) = self.preview.as_mut().filter(plays) else { return };
+        let is_live = |kind: &CueKind| matches!(kind, CueKind::Live(_));
+        if !cue.makes_sound() || is_live(&cue.kind) != p.input.is_some() {
+            return self.stop_preview();
+        }
+        p.draft = Some(Draft::whole(cue.clone()));
+        self.sync_effects();
+    }
+
+    /// Stops a preview of a cue that was given whole, whoever edits it having closed it.
+    pub fn stop_previewed_draft(&mut self) {
+        if self.preview.as_ref().is_some_and(|p| p.draft.as_ref().is_some_and(|draft| draft.follows)) {
+            self.stop_preview();
+        }
+    }
+
+    /// Previews cue `id` (or `draft` of it) from its start, or stops that.
+    pub(super) fn toggle_preview(&mut self, id: CueId, draft: Option<Draft>) {
+        // A preview from a position switches to the cue's own.
+        let same = self
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.cue == id && p.from.is_none() && p.draft.is_some() == draft.is_some());
+        self.stop_preview();
+        if !same {
+            self.start_preview(id, draft, None, None, None);
+        }
+    }
+
+    fn preview_from(&mut self, id: CueId, draft: Option<Draft>, at: f64, until: Option<f64>) {
         let frame = self.frame_at(at);
         let until = until.map(|secs| self.frame_at(secs));
         if let Some(p) = self.preview.as_ref().filter(|p| {
             p.cue == id
                 && p.from.is_some()
                 && p.until == until
-                && p.draft == draft
+                && same_draft(p.draft.as_ref(), draft.as_ref())
                 && p.loop_point.is_none()
                 && p.voice.is_some()
                 && !p.over
-        }) && let Some(sound) = self.previewed(p.cue, p.draft.as_deref())
+        }) && let Some(sound) = self.previewed(p.cue, p.draft.as_ref())
             // Its fade-in is the cue's from its start on: moved across that, it starts anew.
             && p.fades_in == (sound.fade_in > 0.0 && frame >= self.frame_at(sound.start))
             && let Some(buffer) = self.cache.buffer(&p.path)
@@ -179,14 +254,13 @@ impl Runner {
         let from = self.frame_at((vamp.end - lead).max(vamp.start));
         self.stop_preview();
         let point = LoopPoint { start, end, lead };
-        self.start_preview(id, Some(Box::new(draft)), Some(from), None, Some(point));
+        self.start_preview(id, Some(Draft::sound(id, draft)), Some(from), None, Some(point));
     }
 
     /// The sound cue a preview of cue `id` plays: `draft`, or the show's.
-    fn previewed<'a>(&'a self, id: CueId, draft: Option<&'a SoundCue>) -> Option<&'a SoundCue> {
-        match (draft, self.show.cue(id).map(|c| &c.kind)) {
-            (Some(draft), _) => Some(draft),
-            (None, Some(CueKind::Sound(s))) => Some(s),
+    fn previewed<'a>(&'a self, id: CueId, draft: Option<&'a Draft>) -> Option<&'a SoundCue> {
+        match draft.map_or_else(|| self.show.cue(id), |draft| Some(&draft.cue)).map(|cue| &cue.kind) {
+            Some(CueKind::Sound(s)) => Some(s),
             _ => None,
         }
     }
@@ -234,18 +308,17 @@ impl Runner {
     pub(super) fn start_preview(
         &mut self,
         id: CueId,
-        draft: Option<Box<SoundCue>>,
+        draft: Option<Draft>,
         from: Option<usize>,
         until: Option<usize>,
         loop_point: Option<LoopPoint>,
     ) {
-        if draft.is_none()
-            && let Some(CueKind::Live(live)) = self.show.cue(id).map(|cue| &cue.kind)
-        {
+        let cue = draft.as_ref().map_or_else(|| self.show.cue(id), |draft| Some(&draft.cue));
+        if let Some(CueKind::Live(live)) = cue.map(|cue| &cue.kind) {
             let live = live.clone();
-            return self.start_live_preview(id, &live);
+            return self.start_live_preview(id, &live, draft);
         }
-        let Some(s) = self.previewed(id, draft.as_deref()) else { return };
+        let Some(s) = self.previewed(id, draft.as_ref()) else { return };
         if s.is_placeholder() {
             self.notices.push(Notice::PreviewPlaceholder);
             return;
@@ -281,13 +354,13 @@ impl Runner {
 
     /// Plays a live cue on the preview output, from its start and with its fades, for as long as it lasts. With a
     /// preview engine of its own its input has to be connected there first and joins in then.
-    fn start_live_preview(&mut self, id: CueId, live: &LiveCue) {
+    fn start_live_preview(&mut self, id: CueId, live: &LiveCue, draft: Option<Draft>) {
         if !self.settings.preview_enabled() {
             self.notices.push(Notice::NoPreviewOutput);
             return;
         }
         let s = inputs::as_sound(live);
-        self.preview = Some(Preview { input: Some(live.input.clone()), ..Preview::of(id) });
+        self.preview = Some(Preview { draft, input: Some(live.input.clone()), ..Preview::of(id) });
         self.sync_inputs();
         let sound = self.preview_of(&s);
         let channel = self.settings.preview_first_channel();
@@ -316,7 +389,9 @@ impl Runner {
     }
 
     fn tell_dry_preview(&mut self, id: CueId, input: &str) {
-        if let (Some(why), Some(cue)) = (self.why_dry(input), self.show.cue(id)) {
+        let draft = self.preview.as_ref().and_then(|p| p.draft.as_ref());
+        let cue = draft.map_or_else(|| self.show.cue(id), |draft| Some(&draft.cue));
+        if let (Some(why), Some(cue)) = (self.why_dry(input), cue) {
             let (cue, input) = (CueName::of(&self.show, cue), self.show.input_name(input).to_owned());
             self.notices.push(Notice::LiveSilent { cue, others: 0, input, why });
         }
@@ -336,10 +411,8 @@ impl Runner {
         if !self.cache.buffer(&p.path).is_some_and(|b| p.places.iter().all(|&f| ready_at(b, f))) {
             return;
         }
-        let sound = match p.draft.as_deref() {
-            Some(draft) => self.sound_preview(draft),
-            None => self.preview_sound(p.cue),
-        };
+        let sound = self.previewed(p.cue, p.draft.as_ref()).ok_or(NoPreview::NotSound);
+        let sound = sound.and_then(|sound| self.sound_preview(sound));
         let (Ok(sound), Ok((file, _))) = (sound, self.cache.get_now(&p.path.clone())) else {
             self.preview = None;
             return;
@@ -388,12 +461,15 @@ impl Runner {
         }
     }
 
-    /// Lets a playing preview of the show's cue have the effects that has now. (One of a draft starts anew with it.)
+    /// Lets a playing preview have the effects its cue has now. (One of a draft that is only a sound starts anew with it.)
     pub(super) fn sync_preview_effects(&mut self) -> Result<(), EngineError> {
-        let Some(p) = self.preview.as_mut().filter(|p| p.draft.is_none()) else { return Ok(()) };
-        let (Some(voice), Some(wanted)) = (p.voice, effects::preview_of(&self.show, p.cue)) else {
-            return Ok(());
+        let Some(p) = self.preview.as_mut() else { return Ok(()) };
+        let wanted = match &p.draft {
+            Some(draft) if !draft.follows => return Ok(()),
+            Some(draft) => Some(effects::preview_of(&draft.cue)),
+            None => self.show.cue(p.cue).map(effects::preview_of),
         };
+        let (Some(voice), Some(wanted)) = (p.voice, wanted) else { return Ok(()) };
         if wanted != p.effects {
             let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
             engine.set_effects(EffectTarget::Voice(voice), &wanted)?;

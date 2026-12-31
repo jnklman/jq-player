@@ -366,3 +366,52 @@ fn a_draft_is_previewed_in_its_own_cue_time() {
     let sound = rig.runner.preview_sound(id).unwrap();
     assert!(sound.arranged.is_none(), "the show's cue is unchanged");
 }
+
+/// A cue that the show does not have, or has otherwise: it is previewed as it is given, and follows its edits.
+#[test]
+fn a_cue_that_is_only_edited_is_previewed_as_it_is_given() {
+    let mut rig = Rig::new(vec![sound("1", "len300.wav")]);
+    preview_on_main_pair(&mut rig);
+    let mut draft = sound("", "len2000.wav");
+    let id = draft.id;
+    rig.runner.preview_cue(draft.clone());
+    wait_preview_playing(&mut rig);
+    rig.run(500);
+    assert!((0.45..0.55).contains(&preview_position(&rig)));
+    assert!(rig.active().is_empty());
+
+    // Its effects at once; the preview is the same, so asked for again it stops.
+    let delay = jq_show::Delay { time: 0.1, feedback: 0.5, wet: 1.0, ..Default::default() };
+    let effect = jq_show::Effect::new(jq_show::EffectKind::Delay(delay));
+    *draft.kind.effects_mut().unwrap() = vec![effect].into();
+    draft.title = "Edited".into();
+    rig.runner.edit_previewed(&draft);
+    rig.run(100);
+    assert!((0.55..0.65).contains(&preview_position(&rig)), "goes on");
+    rig.run(1500);
+    assert!(rig.runner.state(rig.now()).preview.is_some(), "the echoes after its end");
+    rig.runner.preview_cue(draft.clone());
+    assert!(rig.runner.state(rig.now()).preview.is_none());
+
+    // From a place on, and moved there while it plays.
+    rig.runner.preview_cue_at(draft.clone(), 1.0, None);
+    wait_preview_playing(&mut rig);
+    rig.runner.preview_cue_at(draft.clone(), 0.2, None);
+    rig.run(50);
+    assert!((0.2..0.3).contains(&preview_position(&rig)));
+    // Edits of others do not concern it; it ends with its own editor.
+    rig.runner.edit_previewed(&sound("", "len300.wav"));
+    assert_eq!(rig.runner.state(rig.now()).preview.unwrap().cue, id);
+    rig.runner.stop_previewed_draft();
+    assert!(rig.runner.state(rig.now()).preview.is_none());
+
+    // Those of the show are not stopped with it, and no wait cue is heard.
+    let shown = rig.runner.show().cues[0].id;
+    rig.act(Action::Preview(shown));
+    rig.runner.stop_previewed_draft();
+    assert_eq!(rig.runner.state(rig.now()).preview.unwrap().cue, shown);
+    rig.runner.preview_cue(wait("", 1.0));
+    assert!(rig.runner.state(rig.now()).preview.is_none());
+    assert!(rig.runner.take_notices().is_empty());
+    assert!(rig.runner.show().cue(id).is_none());
+}
