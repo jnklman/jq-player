@@ -280,6 +280,11 @@ export function previousOf(id: CueId): Cue | undefined {
   return index < 1 ? undefined : siblings.slice(0, index).reverse().find(acceptsControlChanges);
 }
 
+/** The cue that a control cue acts on without naming it: the triggering one or the previous one. */
+export function impliedTarget(cue: Cue): Cue | undefined {
+  return 'targets' in cue && cue.targets === 'trigger' ? triggerOf(cue.id) : previousOf(cue.id);
+}
+
 /** True if the cue (or, for a group, anything in it) plays, fades or waits. A group runs as well while a chain in it
  * waits to go on. */
 export function isRunning(cue: Cue): boolean {

@@ -468,7 +468,9 @@
   trigger but keep their own ids in it (`Cue::copy_shared`, by `TriggerId`; what refers there to the cue or its own cues
   is about this instance's), and `Editor::change` gives new ones where an id comes twice (`separate_ids`); a random test holds that for all
   edits. An own cue is edited by its id, deleted (its trigger then starts nothing) and copied anywhere, but
-  never leaves its trigger, nor do cues its group (`ShowError::OwnCueStays`). It is named by `CueName::of(show, cue)` with the cue
+  never leaves its trigger, nor do cues its group (`ShowError::OwnCueStays`). Its target can be the "triggering cue"
+  (`Targets::Trigger`, also in its group), found by `chosen_targets` and never stored as an id; "previous", which it has none of,
+  becomes that, and outside of a trigger it becomes chosen cues, none yet. What an edit offers is `Show::target_modes`. It is named by `CueName::of(show, cue)` with the cue
   whose trigger it is, and its problems are told at that one as well (`Problem::OwnCue`), as it is shown nowhere else.
 
 - **Working copy** (`crates/jq-backend/src/session/working.rs`): the own cue of a trigger while its dialog is open, apart from the show

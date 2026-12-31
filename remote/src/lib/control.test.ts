@@ -47,6 +47,7 @@ describe('controlStatus', () => {
   it('names the targets', () => {
     expect(status(control('x', 'pause', { targets: 'all' })).text).toBe('→ all');
     expect(status(control('x', 'pause')).text).toBe('→ 1');
+    expect(status(control('x', 'pause', { targets: 'trigger' })).text).toBe('→ 1');
     expect(status(control('x', 'pause'), null)).toMatchObject({ text: 'no target', bad: true });
     expect(status(control('x', 'pause', { targets: { bus: 'monitor' } })).text).toBe('→ Monitor');
     expect(status(control('x', 'pause', { targets: { bus: 'gone' } })).text).toBe('→ gone');

@@ -21,7 +21,8 @@ different in the app, not how the code changed). The Release workflow turns
   takes back what they have started as well.
 - A trigger starts a cue of the list or one of its own, which is in no list: "New cue" makes one of any type, also of files,
   library presets or the clipboard, and "Edit" opens it in a dialog with the whole inspector, preview and an undo of its own.
-  Nothing of it is in the show, nor its files in the media folder, before "Done".
+  Nothing of it is in the show, nor its files in the media folder, before "Done". As a fade, effect, stop or other control
+  cue it can have the "triggering cue" as its target, also from within a group: the cue whose trigger starts it.
 - A GO with the playhead past the last cue can reset the show: everything stops, the playhead goes to the first cue, and
   stopwatches and busses go back to their start (Settings › Flow, off by default).
 - The start screen has the settings (gear at the top right, or Ctrl+,), so a computer, such as a backup, can be set up without

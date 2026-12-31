@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::control::{AllKeyword, Targets};
+use super::control::{AllKeyword, TargetMode, Targets, TriggerKeyword};
 use super::cue::{Cue, CueKind};
 use super::mark::{CueStart, MarkPlace, MarkTrigger};
 use super::{CueId, Show, with_inner};
@@ -46,10 +46,22 @@ impl Cue {
         }
     }
 
+    /// The targets of it and of the cues inside it, none of which a trigger has of its own: what would act on the cue with
+    /// the trigger has its cues yet to be chosen. The own cues of their triggers keep it.
+    fn without_trigger(&mut self) {
+        if let Some(targets @ Targets::Trigger(_)) = self.kind.targets_mut() {
+            *targets = Targets::Cues(Vec::new());
+        }
+        if let CueKind::Group(group) = &mut self.kind {
+            group.cues.iter_mut().for_each(Cue::without_trigger);
+        }
+    }
+
     /// Makes the own cues of its triggers, also of those inside it, what they can be, however they came there: without
-    /// what only the cue list has, keys, links with other cues and an entry before them. The triggers in them have
-    /// no own cues, only links to the list's, and a scene marker is none at all; such a trigger has nothing to start then.
-    /// Items of a playlist keep only triggers of their marks.
+    /// what only the cue list has, keys, links with other cues and an entry before them: what would act on that one acts
+    /// on the cue with the trigger (a start cue has its cues yet to be chosen). The triggers in them have no own cues,
+    /// only links to the list's, and a scene marker is none at all; such a trigger has nothing to start then. Items of a
+    /// playlist keep only triggers of their marks.
     pub fn settle_own_cues(&mut self) {
         self.visit_mut(&mut |cue| {
             if let CueKind::Playlist(list) = &mut cue.kind {
@@ -65,6 +77,11 @@ impl Cue {
 
     fn settle_as_own(&mut self) {
         self.leave_list();
+        if !self.kind.starts()
+            && let Some(targets @ Targets::Previous(_)) = self.kind.targets_mut()
+        {
+            *targets = Targets::Trigger(TriggerKeyword::Trigger);
+        }
         self.without_previous();
         self.change_own_triggers(&mut |trigger| {
             if trigger.own_cue().is_some() {
@@ -222,6 +239,18 @@ impl Show {
         })
     }
 
+    /// The ways the control cue `cue`, as edited, can pick its targets where the show has it
+    /// ([`CueKind::target_modes`]): one that a trigger has of its own, also in a group, can act on the cue with the
+    /// trigger as well.
+    pub fn target_modes(&self, cue: &Cue) -> Vec<TargetMode> {
+        let alone = !self.is_in_list(cue.id) && self.is_root(cue.id);
+        let mut modes = cue.kind.target_modes(alone);
+        if self.own_place(cue.id).is_some() {
+            modes.insert(0, TargetMode::Trigger);
+        }
+        modes
+    }
+
     /// The cues that stand by themselves, in no group: the main list's, then the buttons' own and those of triggers.
     pub fn roots(&self) -> impl Iterator<Item = &Cue> {
         self.hosts().chain(std::iter::once_with(|| self.own_cues()).flatten())
@@ -242,9 +271,12 @@ impl Show {
         self.hosts().any(|cue| cue.id == id)
     }
 
-    /// [`Cue::settle_own_cues`] of every cue.
+    /// [`Cue::settle_own_cues`] of every cue; one that no trigger has of its own names no cue with a trigger.
     pub(crate) fn settle_own_cues(&mut self) {
-        self.hosts_mut().for_each(Cue::settle_own_cues);
+        self.hosts_mut().for_each(|cue| {
+            cue.settle_own_cues();
+            cue.without_trigger();
+        });
     }
 
     /// Of the own cues of triggers and what is in them.

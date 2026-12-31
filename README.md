@@ -26,7 +26,7 @@ in English and German.
   a time after the start, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
 - **Trigger markers** on the waveform of a sound cue or a playlist item start other cues at exact places in the music, in a
   loop, a vamp or a repeating playlist on every pass or only on those you list (`2, 5, 8-10`): cues of the list, or cues of any type of their own, edited in
-  a dialog with the whole inspector.
+  a dialog with the whole inspector. Such a fade, effect or stop can act on the cue that triggers it.
 - **Load at a time:** load or start a cue as if its GO had been some time ago, with its fades, loops and follow
   cues where they would be.
 - **Soundboard:** pages of buttons that start sounds at once, beside the cue list, with hotkeys

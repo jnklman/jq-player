@@ -381,6 +381,8 @@ fn target(cue: &mut Cue, alone: bool, show: &Show, to: Option<&Given>) -> Option
     }
     Some(match cue.kind.targets()? {
         Targets::Previous(_) => Given::Word("previous"),
+        // (Only of own cues of triggers, which commands leave alone.)
+        Targets::Trigger(_) => Given::Word("trigger"),
         Targets::All(_) => Given::Word("all"),
         Targets::Cues(cues) if cues.is_empty() => Given::Word("none"),
         Targets::Cues(cues) => Given::Cues(cues.clone()),

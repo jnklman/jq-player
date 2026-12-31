@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::ops::Deref;
 
-use jq_show::{Cue, CueId, CueStart, MarkTrigger, Show};
+use jq_show::{Cue, CueId, CueStart, MarkTrigger, Show, Targets, with_inner};
 
 /// The show, whose cues are found by their id without going through all of them. With each start, all that may come is
 /// looked up several times over, which are thousands of own cues of triggers in a large show.
@@ -28,6 +28,16 @@ impl Shown {
     /// [`Show::cue`].
     pub(super) fn cue(&self, id: CueId) -> Option<&Cue> {
         self.show.hosts().nth(*self.hosts.get(&id)?)?.find(id)
+    }
+
+    /// [`Show::chosen_targets`].
+    pub(super) fn chosen_targets(&self, id: CueId, targets: &Targets) -> Vec<CueId> {
+        if !matches!(targets, Targets::Trigger(_)) {
+            return self.show.chosen_targets(id, targets);
+        }
+        let host = self.hosts.get(&id).and_then(|&at| self.show.hosts().nth(at));
+        let has = |of: &&Cue| of.triggers().any(|(_, own)| own.own_cue().is_some_and(|cue| cue.holds(id)));
+        host.and_then(|host| with_inner([host]).into_iter().find(has)).map(|of| of.id).into_iter().collect()
     }
 
     /// [`Show::started_by`].
@@ -99,6 +109,8 @@ mod tests {
         assert_eq!(all.len(), 11);
         for id in all {
             assert_eq!(shown.cue(id), Show::cue(&shown, id));
+            let of = Targets::Trigger(TriggerKeyword::Trigger);
+            assert_eq!(shown.chosen_targets(id, &of), Show::chosen_targets(&shown, id, &of));
         }
         for trigger in shown.all().into_iter().flat_map(Cue::triggers).map(|(_, trigger)| trigger) {
             assert_eq!(shown.started_by(trigger), Show::started_by(&shown, trigger));

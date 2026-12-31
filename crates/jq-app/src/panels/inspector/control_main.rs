@@ -21,7 +21,7 @@ use super::effect::effect_rows;
 use super::effect_state::with_state;
 use super::rows::{FieldGroup, FieldRow, Rows};
 use crate::assets::Icon;
-use crate::control::{previous_of, target_mode_label};
+use crate::control::{implied_target, target_mode_label};
 use crate::cue::{cue_name, picker_name};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
@@ -193,14 +193,13 @@ fn target_group(
     };
     let busses = bus_choices(&show.view.show);
     let first_bus = busses.first().map(|bus| bus.value.clone());
-    let previous = previous_of(show, cue).map(picker_name);
+    let implied = implied_target(show, cue).map(picker_name);
     let candidates: Vec<(Cue, String)> =
         candidates(show, cue, kind).into_iter().map(|cue| (cue.clone(), trigger_of(show, cue))).collect();
-    // The own cue of a soundboard button or a trigger has none before it.
-    let alone = show.position(cue.id).is_none() && show.view.show.is_root(cue.id);
-    let modes = cue
-        .kind
-        .target_modes(alone)
+    let modes = show
+        .view
+        .show
+        .target_modes(cue)
         .into_iter()
         .map(|mode| Choice::new(mode, target_mode_label(mode)))
         .collect();
@@ -217,11 +216,10 @@ fn target_group(
             given.setter.set(with_state(&own, change, &given, cx), false, cx)
         },
     );
-    let previous = matches!(targets, Targets::Previous(_)).then_some(previous).flatten();
     let acts_on = FieldRow::new(t!("control_main.acts_on"))
         .field("targets")
         .child(mode_select)
-        .children(previous.map(hint));
+        .children(implied.map(hint));
     let group = group.row(acts_on);
     match targets {
         Targets::Cues(chosen) => group.row(chosen_row(cue, &chosen, &candidates, rows, window, cx)),
@@ -252,7 +250,7 @@ fn target_group(
             );
             group.row(FieldRow::new(label).sub().child(bus_select))
         }
-        Targets::Previous(_) | Targets::All(_) => group,
+        Targets::Previous(_) | Targets::Trigger(_) | Targets::All(_) => group,
     }
 }
 

@@ -11,7 +11,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { boundKeys, keyboard } from '../lib/keys.svelte';
   import { onPress } from '../lib/pointers';
-  import { allCues, canControl, cueById, cues, globalKeys, pauseResumes, previousOf, ui } from '../lib/store.svelte';
+  import { allCues, canControl, cueById, cues, globalKeys, impliedTarget, pauseResumes, ui } from '../lib/store.svelte';
   import { tw } from '../lib/ui';
   import PanelFrame from './layout/PanelFrame.svelte';
 
@@ -60,7 +60,7 @@
   /** What the next cue acts on, if it is a control cue: "Fade → 3 Musik". */
   const controls = $derived.by(() => {
     if (!isControl(next) || !ui.view) return null;
-    const status = controlStatus(next, previousOf(next.id), allCues(), ui.view.show, false);
+    const status = controlStatus(next, impliedTarget(next), allCues(), ui.view.show, false);
     return { text: `${typeLabel(next)} ${status.text}`, color: typeColors[next.type] };
   });
 

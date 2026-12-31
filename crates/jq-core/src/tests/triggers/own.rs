@@ -197,3 +197,23 @@ fn a_load_at_a_time_reckons_with_it() {
         assert!((elapsed(&rig, "4") - 0.1).abs() < 0.03, "{}", elapsed(&rig, "4"));
     }
 }
+
+/// It can act on the cue that has it, from a group as well, and only on that one.
+#[test]
+fn it_acts_on_the_cue_with_its_trigger() {
+    let of = || Targets::Trigger(TriggerKeyword::Trigger);
+    let mut quieter = fade("2", of(), VolumeAction::FadeTo, Some(0.1));
+    if let CueKind::Volume(volume) = &mut quieter.kind {
+        volume.volume_db = Some(-20.0);
+    }
+    let music =
+        left("1", "len1000.wav", vec![has(0.3, quieter), has(0.6, all_of("3", vec![stop_cue("4", of())]))]);
+    let other = with_follow(sound("5", "len2500.wav"), FollowWhen::Start);
+    let mut rig = armed(vec![other, music]);
+    rig.act(Action::Go);
+    rig.run(500);
+    assert!((level_of(&rig, "1") + 20.0).abs() < 0.1, "{}", level_of(&rig, "1"));
+    assert!(level_of(&rig, "5").abs() < 0.1, "{}", level_of(&rig, "5"));
+    rig.run(200);
+    assert_eq!(rig.active(), ["5"]);
+}

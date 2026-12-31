@@ -47,6 +47,7 @@ pub fn control_label(kind: ControlKind) -> String {
 pub fn target_mode_label(mode: TargetMode) -> String {
     match mode {
         TargetMode::Previous => t!("target_mode.previous"),
+        TargetMode::Trigger => t!("target_mode.trigger"),
         TargetMode::Cues => t!("target_mode.cues"),
         TargetMode::All => t!("target_mode.all"),
         TargetMode::Bus => t!("target_mode.bus"),
@@ -122,10 +123,12 @@ pub fn position_of(kind: PositionKind, current: PositionTo) -> PositionTo {
     }
 }
 
-/// The nearest previous cue in the same list that control cues can act on, which a control cue targeting "previous"
-/// acts on.
-pub fn previous_of<'a>(show: &'a ShowModel, cue: &Cue) -> Option<&'a Cue> {
-    show.view.show.previous_control_target_before(cue.id).and_then(|id| show.cue(id))
+/// The one cue that a control cue acts on without naming it: the previous one or that with its trigger.
+pub fn implied_target<'a>(show: &'a ShowModel, cue: &Cue) -> Option<&'a Cue> {
+    let targets = cue.kind.targets()?;
+    let implied = matches!(targets, Targets::Previous(_) | Targets::Trigger(_));
+    let found = implied.then(|| show.view.show.chosen_targets(cue.id, targets))?;
+    found.first().and_then(|&id| show.cue(id))
 }
 
 /// What a control cue acts on (`controlStatus(…).text`): "→ 3 Musik", "→ 3, 5", "→ all", "→ Main" (the cues on that
@@ -223,7 +226,7 @@ pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Opti
         }
         _ => return None,
     };
-    let (text, bad) = targets_text(targets, previous_of(show, cue), show, &show.view.show);
+    let (text, bad) = targets_text(targets, implied_target(show, cue), show, &show.view.show);
     Some(ControlStatus { text, info, bad: bad || target_missing })
 }
 
@@ -284,8 +287,8 @@ pub struct Sounding {
 }
 
 /// The sound and playlist cues that the control cue `cue` can act on by its targets, as the show has them saved: the
-/// chosen ones with what is in groups, the previous one, those of a bus, or all; none for the fader or the effects of
-/// a bus.
+/// chosen ones with what is in groups, the previous one, the one with the trigger, those of a bus, or all; none for the
+/// fader or the effects of a bus.
 pub fn sounding_targets(show: &ShowModel, cue: &Cue) -> Vec<Sounding> {
     let model = &show.view.show;
     let Some(targets) = cue.kind.targets() else { return Vec::new() };
@@ -293,7 +296,7 @@ pub fn sounding_targets(show: &ShowModel, cue: &Cue) -> Vec<Sounding> {
         Targets::BusFader { .. } | Targets::BusEffects { .. } => return Vec::new(),
         Targets::All(_) => (model.all(), None),
         Targets::Bus { bus } => (model.all(), Some(bus)),
-        Targets::Previous(_) | Targets::Cues(_) => {
+        Targets::Previous(_) | Targets::Trigger(_) | Targets::Cues(_) => {
             let chosen = model.chosen_targets(cue.id, targets);
             (with_inner(chosen.into_iter().filter_map(|id| show.cue(id))), None)
         }
@@ -336,14 +339,14 @@ fn position_info(to: PositionTo) -> String {
     }
 }
 
-/// What a control cue acts on as a text, and whether it has no target.
-fn targets_text(targets: &Targets, previous: Option<&Cue>, model: &ShowModel, show: &Show) -> (String, bool) {
+/// What a control cue acts on as a text (`implied`: its [`implied_target`]), and whether it has no target.
+fn targets_text(targets: &Targets, implied: Option<&Cue>, model: &ShowModel, show: &Show) -> (String, bool) {
     let none = || (t!("status.no_target"), true);
     match targets {
         Targets::All(_) => (t!("target.all"), false),
-        Targets::Previous(_) => match previous {
-            Some(previous) => {
-                let name = if previous.number.is_empty() { &previous.title } else { &previous.number };
+        Targets::Previous(_) | Targets::Trigger(_) => match implied {
+            Some(cue) => {
+                let name = if cue.number.is_empty() { &cue.title } else { &cue.number };
                 (format!("→ {name}"), false)
             }
             None => none(),
@@ -438,6 +441,22 @@ mod tests {
         let status = control_status(&show, &cues[2], false).unwrap();
         assert!(status.info.unwrap().contains("dB") && !status.bad);
         assert!(control_status(&show, &cues[2], true).unwrap().bad, "its target is gone");
+    }
+
+    /// An own cue of a trigger names the cue that starts it, which is its implied target.
+    #[test]
+    fn the_triggering_cue_is_named() {
+        let own = fade(serde_json::json!("trigger"));
+        let start = jq_show::CueStart::Own(Box::new(own.clone()));
+        let mut music = sound("7", "Music");
+        if let CueKind::Sound(sound) = &mut music.kind {
+            sound.marks = vec![jq_show::Mark::trigger(1.0, Some(start))];
+        }
+        let show = model(vec![sound("1", "Rain"), music]);
+        assert_eq!(control_target(&show, &own).unwrap(), "→ 7");
+        assert_eq!(sounding_targets(&show, &own).len(), 1);
+        let listed = fade(serde_json::json!("trigger"));
+        assert!(control_status(&show, &listed, false).unwrap().bad, "nothing triggers it");
     }
 
     #[test]

@@ -50,6 +50,8 @@ fn fade(targets: Vec<CueId>) -> Cue {
     Cue::new(CueKind::control(ControlKind::Volume, Targets::Cues(targets)))
 }
 
+const TRIGGER: Targets = Targets::Trigger(TriggerKeyword::Trigger);
+
 fn show(cues: Vec<Cue>) -> Show {
     Show { cues, ..Show::default() }
 }
@@ -79,6 +81,9 @@ fn check(show: &Show) {
         if let CueKind::Playlist(list) = &cue.kind {
             assert!(list.items.iter().flat_map(|item| &item.marks).all(|mark| !mark.is_jump()));
         }
+    }
+    for cue in with_inner(show.hosts()) {
+        assert_ne!(cue.kind.targets(), Some(&TRIGGER), "nothing triggers it");
     }
     for cue in show.own_cues() {
         assert!(!cue.is_scene() && cue.own_cues().is_empty());
@@ -116,14 +121,14 @@ fn an_own_cue_is_in_the_file_and_keeps_only_what_it_can_have() {
     let music = &e.show().cues[1];
     let [(_, first), (_, scene), (_, third)] = music.triggers().collect::<Vec<_>>()[..] else { panic!() };
     assert_eq!(scene.starts, None);
-    assert_eq!(third.own_cue().unwrap().kind.targets(), Some(&Targets::All(AllKeyword::All)));
+    assert_eq!(third.own_cue().unwrap().kind.targets(), Some(&TRIGGER));
     let CueKind::Group(inside) = &first.own_cue().unwrap().kind else { panic!("the group") };
     let nested: Vec<_> = inside.cues[0].triggers().map(|(_, trigger)| trigger.starts.clone()).collect();
     assert_eq!(nested, [Some(CueStart::Link(e.show().cues[0].id)), None], "links only");
 
     let file: serde_json::Value = serde_json::from_slice(&show_file_json(e.show())).unwrap();
     let written = &file["cues"][1]["marks"][2]["trigger"]["starts"]["cue"];
-    assert_eq!((&written["type"], &written["targets"]), (&json!("pan"), &json!("all")));
+    assert_eq!((&written["type"], &written["targets"]), (&json!("pan"), &json!("trigger")));
     assert!(written.get("follow").is_none(), "defaults are left out as in every cue");
 }
 
@@ -566,4 +571,47 @@ fn preset_updates_keep_the_ids_of_own_cues() {
     let before: Vec<CueId> = old.iter().filter_map(|mark| Some(mark.as_trigger()?.own_cue()?.id)).collect();
     assert_eq!((own[0].id, own[1].id), (before[0], before[1]));
     assert_eq!(targets(own[1]), [first.id]);
+}
+
+/// Also in a group, it acts on the very cue whose trigger it is: a copy's on the copy, a linked cue's on that one.
+#[test]
+fn an_own_cue_can_act_on_the_cue_with_its_trigger() {
+    let acting = || Cue::new(CueKind::control(ControlKind::Effect, TRIGGER));
+    let (alone, inside) = (acting(), acting());
+    let ids = [alone.id, inside.id];
+    let music =
+        with_marks(sound("music"), vec![owns(1.0, alone), owns(2.0, group(vec![sound("hit"), inside]))]);
+    let list = playlist(vec![vec![], vec![owns(1.0, acting())]]);
+    let (id, in_list) = (music.id, list.own_cues()[0].id);
+    let mut e = Editor::new(show(vec![group(vec![music.clone()]), list.clone()]));
+    let acts_on = |show: &Show, cue: CueId| show.chosen_targets(cue, &TRIGGER);
+    assert_eq!(ids.map(|cue| acts_on(e.show(), cue)), [[id], [id]]);
+    assert_eq!(acts_on(e.show(), in_list), [list.id]);
+    assert_eq!(acts_on(e.show(), id), []);
+
+    let copy = music.copy();
+    e.insert(2, copy.clone());
+    check(e.show());
+    for own in with_inner(copy.own_cues()).into_iter().filter(|cue| cue.kind.targets().is_some()) {
+        assert_eq!(own.kind.targets(), Some(&TRIGGER));
+        assert_eq!(acts_on(e.show(), own.id), [copy.id]);
+    }
+
+    let modes = |cue: CueId| e.show().target_modes(e.show().cue(cue).unwrap());
+    assert_eq!(modes(ids[0])[..2], [TargetMode::Trigger, TargetMode::Cues], "none before it");
+    assert_eq!(modes(ids[1])[..2], [TargetMode::Trigger, TargetMode::Previous]);
+}
+
+/// A cue that no trigger has of its own has none to act on, in a group neither.
+#[test]
+fn outside_of_a_trigger_the_target_is_to_be_chosen() {
+    let acting = |kind| Cue::new(CueKind::control(kind, TRIGGER));
+    let listed = acting(ControlKind::Volume);
+    let id = listed.id;
+    let mut e = Editor::new(show(vec![sound("music")]));
+    e.insert(1, listed);
+    e.insert(2, group(vec![acting(ControlKind::Pan)]));
+    check(e.show());
+    assert_eq!(e.show().cue(id).unwrap().kind.targets(), Some(&Targets::Cues(vec![])));
+    assert!(!e.show().target_modes(e.show().cue(id).unwrap()).contains(&TargetMode::Trigger));
 }

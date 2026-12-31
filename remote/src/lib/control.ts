@@ -145,13 +145,13 @@ const exitKeys = {
 } as const satisfies Record<string, TextKey>;
 
 /**
- * "→ 3", "→ 3, 5", "→ all", "→ Main" (the cues on that bus), "→ fader: Main", "→ 2" (previous entry); `bad` without a
+ * "→ 3", "→ 3, 5", "→ all", "→ Main" (the cues on that bus), "→ fader: Main", "→ 2" (`implied`: the previous entry or the triggering cue); `bad` without a
  * target.
  */
-function targetsText(targets: Targets, previous: Cue | undefined, all: Cue[], show: Show) {
+function targetsText(targets: Targets, implied: Cue | undefined, all: Cue[], show: Show) {
   if (targets === 'all') return { text: t('target.all') };
-  if (targets === 'previous') {
-    return previous ? { text: `→ ${previous.number || previous.title}` } : noTarget();
+  if (targets === 'previous' || targets === 'trigger') {
+    return implied ? { text: `→ ${implied.number || implied.title}` } : noTarget();
   }
   if (!Array.isArray(targets)) {
     if ('bus_fader' in targets) return { text: t('target.bus_fader', { bus: busName(targets.bus_fader, show) }) };
@@ -221,10 +221,10 @@ function effectsInfo(cue: EffectFields): string {
   return `${count > 2 ? t('control.effects', { count }) : names.join(', ')}${within(cue.duration)}`;
 }
 
-/** What the cue list shows for a control cue that is not running. */
+/** What the cue list shows for a control cue that is not running; `implied` as `impliedTarget` finds it. */
 export function controlStatus(
   cue: AnyControl,
-  previous: Cue | undefined,
+  implied: Cue | undefined,
   all: Cue[],
   show: Show,
   targetMissing: boolean,
@@ -235,7 +235,7 @@ export function controlStatus(
     if (!cue.stopwatch) return { text: t('status.no_stopwatch'), bad: true };
     return watch ? { text: watch.name, info: action } : { text: t('status.stopwatch_missing'), bad: true };
   }
-  const target = targetsText(cue.targets, previous, all, show);
+  const target = targetsText(cue.targets, implied, all, show);
   const bad = ('bad' in target && target.bad) || targetMissing;
   const info = (() => {
     switch (cue.type) {

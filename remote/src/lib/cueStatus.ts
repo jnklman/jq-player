@@ -16,9 +16,9 @@ import {
   fadingFor,
   followFor,
   gapFor,
+  impliedTarget,
   importFor,
   isRunning,
-  previousOf,
   ui,
   waitingFor,
 } from './store.svelte';
@@ -213,7 +213,7 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
       };
     }
   }
-  if (isControl(cue)) return controlStatus(cue, previousOf(cue.id), allCues(), view.show, !!info?.target_missing);
+  if (isControl(cue)) return controlStatus(cue, impliedTarget(cue), allCues(), view.show, !!info?.target_missing);
   return { text: '' };
 }
 

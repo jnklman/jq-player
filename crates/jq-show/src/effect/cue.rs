@@ -128,7 +128,7 @@ impl CueKind {
 
 impl Show {
     /// The chains, as saved, that the targets of the control cue `cue` go through, also empty ones: of the chosen cues
-    /// with what is in groups, of the previous one, of all or those of a bus, or that of a bus itself.
+    /// with what is in groups, of the previous one, of the one with the trigger, of all or those of a bus, or that of a bus itself.
     pub fn target_chains(&self, cue: &Cue) -> Vec<&Chain> {
         self.owners_of_target_chains(cue).into_iter().map(|(_, chain)| chain).collect()
     }
@@ -144,7 +144,7 @@ impl Show {
             Targets::BusFader { .. } => return Vec::new(),
             Targets::All(_) => (self.all(), None),
             Targets::Bus { bus } => (self.all(), Some(bus)),
-            Targets::Previous(_) | Targets::Cues(_) => {
+            Targets::Previous(_) | Targets::Trigger(_) | Targets::Cues(_) => {
                 let chosen = self.chosen_targets(cue.id, targets);
                 (with_inner(chosen.into_iter().filter_map(|id| self.cue(id))), None)
             }

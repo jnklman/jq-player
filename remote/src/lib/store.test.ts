@@ -3,7 +3,7 @@ import { toStore } from 'svelte/store';
 import { describe, expect, it, vi } from 'vitest';
 
 import { backend } from '../test/backend';
-import { active, group, playlist, runtime, sound, view, wait } from '../test/fixtures';
+import { active, control, group, playlist, runtime, sound, view, wait } from '../test/fixtures';
 import { loadShow } from '../test/store';
 import { i18n } from './i18n/index.svelte';
 import {
@@ -15,6 +15,7 @@ import {
   dismiss,
   fadingFor,
   gapFor,
+  impliedTarget,
   importFor,
   initLanguage,
   isRunning,
@@ -101,6 +102,16 @@ describe('cue lookup', () => {
     expect(previousOf('g3')?.id).toBe('g2');
     expect(previousOf('g1')).toBeUndefined();
     expect(previousOf('a')).toBeUndefined();
+  });
+
+  it('finds the cue that a control cue does not name', async () => {
+    const music = sound('music');
+    const own = group('own', [control('inside', 'pause', { targets: 'trigger' })]);
+    const next = control('next', 'pause');
+    await loadShow(view([music, next], { show: { triggered: [{ of: 'music', cue: own }] } }));
+    expect(impliedTarget(cueById('inside')!)?.id).toBe('music');
+    expect(impliedTarget(next)?.id).toBe('music');
+    expect(impliedTarget(music)).toBeUndefined();
   });
 
   it('reads the runtime state per cue', async () => {

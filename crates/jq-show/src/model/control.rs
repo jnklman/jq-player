@@ -117,7 +117,7 @@ impl VolumeCue {
     }
 }
 
-/// What a control cue acts on: `"previous"`, `"all"`, `["<cue id>", …]`,
+/// What a control cue acts on: `"previous"`, `"trigger"`, `"all"`, `["<cue id>", …]`,
 /// `{"bus": "<bus id>"}`, `{"bus_fader": "<bus id>"}` or `{"bus_effects": "<bus id>"}`. A group as target
 /// means everything in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -126,6 +126,10 @@ pub enum Targets {
     /// The entry directly before the control cue in its list, so linked
     /// control cues each act on their own predecessor.
     Previous(PreviousKeyword),
+    /// The cue whose trigger started it, whichever that is: only for a cue that a trigger has of its own or that is in
+    /// such a group ([`Show::own_place`](super::Show::own_place)). So copies and presets of the cue with the trigger
+    /// each act on themselves.
+    Trigger(TriggerKeyword),
     All(AllKeyword),
     Cues(Vec<CueId>),
     /// Every cue that goes to this bus.
@@ -146,7 +150,7 @@ pub enum Targets {
 impl Targets {
     /// Whether a start cue can have them: it starts only cues that are named.
     pub fn can_start(&self) -> bool {
-        matches!(self, Self::Previous(_) | Self::Cues(_))
+        matches!(self, Self::Previous(_) | Self::Trigger(_) | Self::Cues(_))
     }
 
     /// Names what `mode` does of the bus where a bus itself (its fader or its effects) is named and a cue cannot change
@@ -163,7 +167,7 @@ impl Targets {
             Self::Bus { bus: id }
             | Self::BusFader { bus_fader: id }
             | Self::BusEffects { bus_effects: id } => Some(id),
-            Self::Previous(_) | Self::All(_) | Self::Cues(_) => None,
+            Self::Previous(_) | Self::Trigger(_) | Self::All(_) | Self::Cues(_) => None,
         }
     }
 }
@@ -172,6 +176,8 @@ impl Targets {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetMode {
     Previous,
+    /// The cue with the trigger.
+    Trigger,
     Cues,
     All,
     /// The cues that go to a bus.
@@ -186,6 +192,7 @@ impl TargetMode {
     pub fn of(targets: &Targets) -> Self {
         match targets {
             Targets::Previous(_) => Self::Previous,
+            Targets::Trigger(_) => Self::Trigger,
             Targets::All(_) => Self::All,
             Targets::Cues(_) => Self::Cues,
             Targets::Bus { .. } => Self::Bus,
@@ -198,6 +205,7 @@ impl TargetMode {
     fn targets(self, bus: String) -> Targets {
         match self {
             Self::Previous => Targets::Previous(PreviousKeyword::Previous),
+            Self::Trigger => Targets::Trigger(TriggerKeyword::Trigger),
             Self::All => Targets::All(AllKeyword::All),
             Self::Cues => Targets::Cues(Vec::new()),
             Self::Bus => Targets::Bus { bus },
@@ -216,6 +224,7 @@ impl CueKind {
     /// The ways a control cue can pick its targets: a start cue only the previous cue with sound or chosen cues, which
     /// it can start; every other one also all running cues or those of a bus. Only a fade to a level or by a step also
     /// moves the fader of a bus, and only an effect cue changes its effects.
+    /// Those of a trigger's own cues can have one more ([`Show::target_modes`](super::Show::target_modes)).
     /// `alone`: it stands on a button of the soundboard or is a trigger's own, where no cue comes before it; only one
     /// that has that target all the same (linked with a cue of the list) still shows it.
     pub fn target_modes(&self, alone: bool) -> Vec<TargetMode> {
@@ -243,8 +252,9 @@ impl CueKind {
         self.set_targets(mode.targets(bus));
     }
 
-    /// Gives a control cue `targets`, which are picked in one of its ways ([`Self::target_modes`]). One that fades a
-    /// bus from now on gets a time: a bus has none of its own that would stand in; and it has no sends to fade.
+    /// Gives a control cue `targets`, which are picked in one of its ways
+    /// ([`Show::target_modes`](super::Show::target_modes)). One that fades a bus from now on gets a time: a bus has none
+    /// of its own that would stand in; and it has no sends to fade.
     pub fn set_targets(&mut self, targets: Targets) {
         let faded = matches!(self.targets(), Some(Targets::BusFader { .. }));
         let Some(slot) = self.targets_mut() else { return };
@@ -270,6 +280,12 @@ pub enum PreviousKeyword {
 #[serde(rename_all = "snake_case")]
 pub enum AllKeyword {
     All,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerKeyword {
+    Trigger,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
