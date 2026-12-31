@@ -1106,8 +1106,10 @@ impl Runner {
                 continue;
             }
             let is = same.iter().position(|of| *of == Some(told)).map(|i| &mine.timers[i]);
-            let same = is.map_or_else(|| turns(name, timer), |own| alike(own, timer));
-            if !same && !over[told] {
+            // (One known to be over here says nothing of another that is left, or that would never last from one report
+            // to the next.)
+            let same = over[told] || is.map_or_else(|| turns(name, timer), |own| alike(own, timer));
+            if !same {
                 differs(name);
             }
         }

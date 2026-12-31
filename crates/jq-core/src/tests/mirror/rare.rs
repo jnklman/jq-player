@@ -1,7 +1,7 @@
 //! Rare moments in which the one beside came to something else for good, each found by the random shows of `anything.rs`.
 
 use super::*;
-use crate::mirror::Repaired;
+use crate::mirror::{Repaired, ToldTimer};
 
 /// The way of the effect `kind` of cue `number`: what its wet level is now.
 fn wet(rig: &Rig, number: &str) -> f64 {
@@ -462,6 +462,33 @@ fn a_wait_that_is_over_when_the_report_comes_is_not_set_again() {
         pair.run(3000);
         assert_eq!(waits(&pair), [4, 4], "from {ms}");
     }
+}
+
+/// Several circles of one GO, one of which is only on the one beside. Whenever another wait of the report was over here, the one
+/// too many was taken as that come round again, and so was forgotten from one report to the next.
+#[test]
+fn a_circle_too_many_ends_among_others_of_its_go() {
+    let first = with_cue(control("1", CueKind::Wait(WaitCue { duration: 0.0 })), |cue| {
+        cue.follow = Follow::new(FollowWhen::AfterEnd { secs: 0.7 });
+    });
+    let back = go_to("2", Some(first.id), true);
+    let (go, show) = (first.id, Show { cues: vec![first, back], ..Show::default() });
+    let mut pair = Pair::with(show, Way::Constant(30));
+    pair.act(Action::StartCue(go));
+    pair.run(100);
+    for (more, rig) in [(4, &mut pair.lead), (5, &mut pair.beside)] {
+        let now = rig.now();
+        let mut snapshot = rig.runner.snapshot(now);
+        let wait = snapshot.timers[0].clone();
+        snapshot.timers.extend((1..=more).map(|i| ToldTimer { left: 0.12 * f64::from(i), ..wait.clone() }));
+        rig.runner.take_over_state(&snapshot, Duration::ZERO, now);
+    }
+    let waits =
+        |pair: &Pair| [&pair.lead, &pair.beside].map(|rig| rig.runner.snapshot(rig.now()).timers.len());
+    assert_eq!(waits(&pair), [5, 6]);
+    pair.reports = Some(250);
+    pair.run(1000);
+    assert_eq!(waits(&pair), [5, 5]);
 }
 
 /// Vamps take the place of the loop, also if all of them lie before the start of the cue. Told without them, it went round and
