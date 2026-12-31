@@ -17,8 +17,8 @@ use jq_show::{
 
 use super::action::Action;
 use super::active::{
-    Active, Carry, ChainMove, Ended, Fading, GroupFollow, Kept, LiveVoice, Move, Next, OnExit, SpeedSet,
-    Timer, TimerKind, at_end, cancel_follow, near_end,
+    Active, Carry, ChainMove, Ended, Fading, GroupFollow, Kept, LiveVoice, Move, Next, OnExit, Seeks,
+    SpeedSet, Timer, TimerKind, at_end, cancel_follow, near_end,
 };
 use super::standby::ready_at;
 use super::state::{cue_busses, gap_busses};
@@ -1142,6 +1142,7 @@ impl Runner {
             pitch_now: pitch_factor as f32,
             speed_moved: false,
             frame_at: None,
+            seeks: Seeks::default(),
             stopping: false,
             fade_left: None,
             frozen: Vec::new(),

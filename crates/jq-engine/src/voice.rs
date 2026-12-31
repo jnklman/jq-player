@@ -93,6 +93,11 @@ impl Feed {
         self.spot().map_or(self.head.pos, |spot| spot.pos)
     }
 
+    /// Seeks made before what this feed delivers next.
+    fn seeks(&self) -> u32 {
+        self.spot().map_or(self.head.seeks, |spot| spot.seeks)
+    }
+
     /// The loop that is in, and the pass through it. (Around a jump back the head is on the next one already.)
     fn loop_pass(&self, loops: &[LoopRegion]) -> Option<LoopPass> {
         match self.spot() {
@@ -549,6 +554,11 @@ impl Voice {
     pub(crate) fn position(&self) -> usize {
         let Some(heard) = self.heard_now() else { return self.feed.position() };
         self.stretch.as_ref().map_or(heard.pos, |unit| unit.within(heard, self.clock))
+    }
+
+    /// How many seeks are heard: with a stretcher a new one only once what that holds is played.
+    pub(crate) fn seeks(&self) -> u32 {
+        self.heard_now().map_or_else(|| self.feed.seeks(), |heard| heard.seeks)
     }
 
     /// What the stretcher plays now, its feed being ahead of that; `None`
@@ -1221,6 +1231,7 @@ impl Voice {
             pass: feed.loop_pass(&self.loops),
             gap: feed.loop_gap(),
             section: feed.head.section(),
+            seeks: feed.seeks(),
         };
         let (behind, step) = if feed.resampled { (feed.resampler.behind(), base) } else { (0.0, 1.0) };
         let first = (feed.resampler.pushed() + unit.fed) as f64 - behind;

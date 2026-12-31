@@ -298,6 +298,9 @@ pub enum Event {
         /// Frames the engine had given out by then: `frame` comes with the next one.
         at: u64,
         frame: usize,
+        /// How many [`crate::Controller::seek`]s of the voice are behind `frame`. Fewer than were sent: it is still a place
+        /// from before the last one.
+        seeks: u32,
         gain: f32,
         looping: bool,
         /// The loop played through and the pass, inside one.

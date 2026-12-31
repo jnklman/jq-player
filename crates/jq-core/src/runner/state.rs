@@ -363,7 +363,7 @@ impl Runner {
 
     /// Seconds a voice has played (pauses left out).
     fn elapsed(&self, a: &Active, now: Instant) -> f64 {
-        let until = a.paused_at.unwrap_or(now);
+        let until = a.runs_until(now);
         a.started.map_or(0.0, |s| until.saturating_duration_since(s).as_secs_f64())
     }
 
@@ -377,6 +377,9 @@ impl Runner {
         let moves = a.started.is_some() && a.paused_at.is_none() && a.gap.is_none();
         let per_sec = if moves { rate * (a.rate_now as f64).max(0.01) } else { 0.0 };
         let reported = a.frame as f64 + carried_on(a.frame_at, now) * per_sec;
+        if a.seeks.since.is_some() {
+            return (a.frame as f64, 0.0);
+        }
         let straight = a.started.is_some() && a.loops.is_empty() && !a.speed_moved;
         let clock = a.start_frame as f64 + self.elapsed(a, now) * rate * (a.rate_now as f64).max(0.01);
         // Apart after a gap in the sound (a slow disk, a lost device).
@@ -625,7 +628,11 @@ impl Runner {
                 _ => rate,
             };
             let range = p.end_frame.saturating_sub(p.start_frame).max(1) as f64;
-            let per_sec = if p.started.is_some() { rate * (p.rate as f64).max(0.01) } else { 0.0 };
+            let per_sec = if p.started.is_some() && p.seeks.since.is_none() {
+                rate * (p.rate as f64).max(0.01)
+            } else {
+                0.0
+            };
             let frame =
                 (p.frame as f64 + carried_on(p.frame_at, now) * per_sec).min(p.end_frame.max(p.frame) as f64);
             PreviewState {

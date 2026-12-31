@@ -25,6 +25,8 @@ pub(crate) struct Heard {
     pub(crate) gap: Option<usize>,
     /// Between which jumps the head was (see `Head::section`).
     pub(crate) section: (u32, usize),
+    /// Seeks made by then.
+    pub(crate) seeks: u32,
 }
 
 pub(crate) struct StretchUnit {
@@ -74,7 +76,10 @@ impl StretchUnit {
             fed: 0,
             pending: room_for(PENDING),
             queued: 0,
-            trail: vec![(i64::MAX, Heard { pos: 0, pass: None, gap: None, section: (0, 0) }); TRAIL],
+            trail: vec![
+                (i64::MAX, Heard { pos: 0, pass: None, gap: None, section: (0, 0), seeks: 0 });
+                TRAIL
+            ],
             noted: 0,
             heard: None,
         }

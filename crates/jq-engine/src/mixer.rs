@@ -403,6 +403,7 @@ impl Mixer {
                 id: v.id,
                 at: self.clock,
                 frame: v.position(),
+                seeks: v.seeks(),
                 gain: v.gain(&self.ducks),
                 looping: v.is_looping(),
                 pass: v.loop_pass(),

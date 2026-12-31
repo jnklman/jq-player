@@ -1041,6 +1041,8 @@ impl VirtualVoice {
             // (Who asks knows when that is.)
             at: 0,
             frame: (h.pos.round().max(0.0) as usize).min(h.loops.end),
+            // (Its seeks are done at once, and nobody counts them.)
+            seeks: 0,
             gain: self.gain.value() * self.trim.value() * self.edge(),
             looping: h.loops.is_looping(loops, h.pos),
             pass: h.loops.loop_pass(loops, h.pos),

@@ -101,6 +101,8 @@ pub(crate) struct Spot {
     pub(crate) pass: u32,
     /// File frames left of the silence between two passes, from this one on; 0 outside of it.
     pub(crate) gap: u32,
+    /// Seeks made by then.
+    pub(crate) seeks: u32,
 }
 
 /// Frames around the read position, the fractional phase between the

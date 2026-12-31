@@ -219,6 +219,7 @@ pub(super) struct Active {
     pub(super) speed_moved: bool,
     /// When `frame` was right (see [`super::clock`]).
     pub(super) frame_at: Option<Instant>,
+    pub(super) seeks: Seeks,
     /// Fading out to a stop (fade out, FADE ALL, panic, exclusive): a reset
     /// leaves it alone, or it would undo the stop.
     pub(super) stopping: bool,
@@ -262,6 +263,47 @@ pub(super) struct Active {
     pub(super) stretched: bool,
     /// What it plays is over and only the tail of its effects is left: it is one of the [`super::Runner`]'s `tails`.
     pub(super) rings: bool,
+}
+
+/// The jumps of a voice. What was read before one is heard for a while longer (with a stretcher up to 0.2 s), and reports from
+/// before it may still come. Until it is heard, the voice stands at the place it jumps to.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Seeks {
+    sent: u32,
+    /// When the last one was sent, until it is heard.
+    pub(super) since: Option<Instant>,
+}
+
+/// A jump not heard by then got lost (a full queue): the reports count again.
+const SEEK_LOST: Duration = Duration::from_secs(1);
+
+impl Seeks {
+    pub(super) fn send(&mut self, at: Instant) {
+        (self.sent, self.since) = (self.sent.wrapping_add(1), Some(at));
+    }
+
+    /// Takes a report of `at` with `heard` seeks behind it; false if it is of a place from before the last one.
+    pub(super) fn arrive(&mut self, heard: u32, at: Instant) -> bool {
+        let waits = |since: Instant| heard != self.sent && at.saturating_duration_since(since) < SEEK_LOST;
+        if self.since.is_some_and(waits) {
+            return false;
+        }
+        *self = Self { sent: heard, since: None };
+        true
+    }
+}
+
+impl Active {
+    /// Until when its times have run by `now`: they stand while it is paused and until a jump is heard.
+    pub(super) fn runs_until(&self, now: Instant) -> Instant {
+        let until = self.paused_at.unwrap_or(now);
+        self.seeks.since.map_or(until, |since| since.min(until))
+    }
+
+    /// Its times leave out the `wait` for a jump to be heard.
+    pub(super) fn leave_out_wait(&mut self, wait: Duration) {
+        self.started = self.started.map(|started| started + wait);
+    }
 }
 
 /// What a voice leaves to be done once what it plays is over.

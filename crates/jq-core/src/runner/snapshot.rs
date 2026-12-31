@@ -288,6 +288,7 @@ impl Runner {
             gap: _,
             pass: _,
             frame_at: _,
+            seeks: _,
             // What the engine says of it.
             gain: _,
             looping: _,
@@ -364,7 +365,7 @@ impl Runner {
             let id = effects::named(&live_effects.base(&a.chain), *id)?;
             Some(live_effects.which(id))
         };
-        let until = paused_at.unwrap_or(now);
+        let until = a.runs_until(now);
         let range = a.plays_file().then(|| ToldRange {
             start: seconds(*start_frame),
             end: seconds(*end_frame),

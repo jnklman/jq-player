@@ -11,6 +11,7 @@ use jq_engine::{
 use jq_show::{Cue, CueId, CueKind, LiveCue, SILENCE_DB, SoundCue, Vamp};
 use serde::Serialize;
 
+use super::active::Seeks;
 use super::standby::ready_at;
 use super::start::LOOP_CROSSFADE;
 use super::state::{carried_on, reported_at};
@@ -49,6 +50,7 @@ pub(super) struct Preview {
     pub(super) frame: usize,
     /// When `frame` was right (see [`reported_at`]), and the rate then.
     pub(super) frame_at: Option<Instant>,
+    pub(super) seeks: Seeks,
     pub(super) rate: f32,
     pub(super) started: Option<Instant>,
     /// Its effects as the engine was told.
@@ -107,6 +109,7 @@ impl Preview {
             end_frame: 0,
             frame: 0,
             frame_at: None,
+            seeks: Seeks::default(),
             rate: 1.0,
             started: None,
             effects: Vec::new(),
@@ -229,7 +232,8 @@ impl Runner {
         {
             let voice = p.voice;
             if let Some(p) = self.preview.as_mut() {
-                (p.from, p.start_frame, p.frame) = (Some(frame), frame, frame);
+                (p.from, p.start_frame, p.frame, p.frame_at) = (Some(frame), frame, frame, None);
+                p.seeks.send(self.now);
             }
             let crossfade = self.engine.frames(JUMP_CROSSFADE);
             let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
@@ -496,7 +500,9 @@ impl Runner {
         match *event {
             Event::Started(id) if Some(id) == p.voice => p.started = Some(now),
             Event::SourceEnded(id) if Some(id) == p.voice => p.over = true,
-            Event::Position { id, frame, rate, .. } if Some(id) == p.voice => {
+            Event::Position { id, frame, seeks, rate, .. }
+                if Some(id) == p.voice && p.seeks.arrive(seeks, now) =>
+            {
                 let per_sec = sample_rate * (rate as f64).max(0.01);
                 let expected = p.frame as f64 + carried_on(p.frame_at, now) * per_sec;
                 let at = reported_at(Some(expected), frame, per_sec, now);

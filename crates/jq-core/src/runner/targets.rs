@@ -14,7 +14,7 @@ use super::active::{
 };
 use super::busses::{SendTold, send_step};
 use super::start::{GOTO_DEPTH, LOOP_CROSSFADE, StartFrom, level_gain};
-use super::state::{cue_busses, gap_busses};
+use super::state::{carried_on, cue_busses, gap_busses};
 use super::ways::Leaving;
 use super::{Runner, engine_shape, frames_of, secs};
 use crate::busses::{LiveSend, send_gain};
@@ -94,6 +94,9 @@ impl Runner {
                     a.paused_at = None;
                     if let Some(started) = a.started.as_mut() {
                         *started += now.saturating_duration_since(at);
+                    }
+                    if let Some(since) = a.seeks.since.as_mut() {
+                        *since += now.saturating_duration_since(at);
                     }
                 }
                 _ => continue,
@@ -898,16 +901,25 @@ impl Runner {
         for &(voice, to, told) in seeks {
             let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) else { continue };
             let target = to.min(a.end_frame);
+            let at = a.paused_at.unwrap_or(now);
+            // (One before it that is not heard yet never will be.)
+            let unheard = a.seeks.since.take();
+            if let Some(since) = unheard {
+                a.leave_out_wait(at.saturating_duration_since(since));
+            }
             // Elapsed time follows the jump (in real time at the cue's rate).
-            let delta = (target as f64 - a.frame as f64) / rate / (a.rate_now as f64).max(0.01);
+            // (From where it is by now, not at the last report.)
+            let runs = a.started.is_some() && a.paused_at.is_none() && a.gap.is_none();
+            let since_report = if runs { carried_on(a.frame_at, now) } else { 0.0 };
+            let delta =
+                (target as f64 - a.frame as f64) / rate / (a.rate_now as f64).max(0.01) - since_report;
             if let Some(started) = a.started {
                 a.started = Some(if delta >= 0.0 {
                     started.checked_sub(secs(delta)).unwrap_or(started)
                 } else {
-                    (started + secs(-delta)).min(a.paused_at.unwrap_or(now))
+                    (started + secs(-delta)).min(at)
                 });
             }
-            let at = a.paused_at.unwrap_or(now);
             if let Some(told) = told {
                 a.started = a.started.map(|started| at.checked_sub(secs(told.elapsed)).unwrap_or(started));
             }
@@ -925,13 +937,19 @@ impl Runner {
                 && (exits, a.cut_short && !back) == (a.exits, a.cut_short)
                 && a.pass.is_none()
             {
+                a.seeks.since = unheard.map(|_| at);
                 continue;
             }
             a.exits = exits;
             // A counted loop left early holds again for the passes it had
             // left (the engine keeps its pass).
             a.cut_short &= !back;
-            (a.frame, a.frame_at) = (target, Some(now));
+            if self.forward.is_some() {
+                (a.frame, a.frame_at) = (target, Some(now));
+            } else {
+                (a.frame, a.frame_at, a.gap) = (target, None, None);
+                a.seeks.send(at);
+            }
             // What lies from there on comes (again).
             a.triggers_told = None;
             sends.push((a.voice, target, back));

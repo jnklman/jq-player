@@ -1200,3 +1200,57 @@ fn what_is_gone_is_reported() {
     let notices = rig.runner.take_notices();
     assert_eq!(notices, [Notice::CueGone, Notice::CueGone, Notice::PageGone]);
 }
+
+/// With a stretcher the old place is heard for a while longer. The bar went to the new one, back, and there again.
+#[test]
+fn a_jump_moves_the_bar_once() {
+    for (rate, preserve_pitch) in [(100.0, false), (50.0, false), (50.0, true), (150.0, true)] {
+        let cue = with_speed(sound("1", "len9000.wav"), rate, preserve_pitch, 0.0);
+        let id = cue.id;
+        let mut rig = Rig::new(vec![cue]);
+        rig.wait_armed(id);
+        rig.act(Action::Go);
+        rig.run(1000);
+        let place = |rig: &Rig| f64::from(rig.runner.state(rig.now()).active[0].progress) * 9.0;
+        // The second one comes before the first is heard.
+        for (target, wait) in [(6.0, 50), (2.0, 600), (5.0, 600)] {
+            rig.runner
+                .control(Control::Position { cue: id, to: PositionTo::Absolute { secs: target } }, rig.now());
+            let mut last = place(&rig);
+            assert!((last - target).abs() < 0.001, "{rate} %: {last} at once");
+            for _ in 0..wait / 10 {
+                rig.run(10);
+                let at = place(&rig);
+                // (Clock and engine are up to a block of 10 ms apart here.)
+                assert!((-0.016..0.08).contains(&(at - last)), "{rate} %: from {last} to {at}");
+                last = at;
+            }
+        }
+        // The times go by what is heard.
+        let state = rig.runner.state(rig.now()).active[0].clone();
+        let left = (9.0 - rig.runner.snapshot(rig.now()).voices[0].at.secs) / (rate / 100.0);
+        assert!((state.remaining.unwrap() - left).abs() < 0.03, "{rate} %: {:?}, {left}", state.remaining);
+    }
+}
+
+/// Paused before the jump is heard, the bar stays at the new place, and goes on from there.
+#[test]
+fn a_pause_right_after_a_jump_keeps_the_bar_there() {
+    let cue = with_speed(sound("1", "len9000.wav"), 50.0, true, 0.0);
+    let id = cue.id;
+    let mut rig = Rig::new(vec![cue]);
+    rig.wait_armed(id);
+    rig.act(Action::Go);
+    rig.run(1000);
+    rig.runner.control(Control::Position { cue: id, to: PositionTo::Absolute { secs: 6.0 } }, rig.now());
+    rig.run(20);
+    rig.act(Action::PauseCue(id));
+    let place = |rig: &Rig| f64::from(rig.runner.state(rig.now()).active[0].progress) * 9.0;
+    for _ in 0..200 {
+        rig.run(10);
+        assert!((place(&rig) - 6.0).abs() < 0.01, "{}", place(&rig));
+    }
+    rig.act(Action::ResumeCue(id));
+    rig.run(1000);
+    assert!((6.3..6.55).contains(&place(&rig)), "{}", place(&rig));
+}

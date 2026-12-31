@@ -9,7 +9,7 @@ use jq_engine::{AudioBuffer, Curve, EffectId, EngineError, Held, LoopExit, Ramp,
 use jq_i18n::Detail;
 use jq_show::{CueId, CueKind, OthersAction, StartStopAction, StopwatchAction};
 
-use super::active::{Active, ChainOf, Fading, GroupFollow, Timer, TimerKind, Way};
+use super::active::{Active, ChainOf, Fading, GroupFollow, Seeks, Timer, TimerKind, Way};
 use super::standby::ready_at;
 use super::start::START_WAIT;
 use super::triggers::Begin;
@@ -88,7 +88,7 @@ impl Aside {
     fn shift(&mut self, by: Duration) {
         for a in &mut self.active {
             a.begins += by;
-            for at in [&mut a.started, &mut a.frame_at, &mut a.paused_at] {
+            for at in [&mut a.started, &mut a.frame_at, &mut a.seeks.since, &mut a.paused_at] {
                 *at = at.map(|at| at + by);
             }
             if let Some(left) = &mut a.fade_left {
@@ -625,6 +625,7 @@ impl Runner {
         let _ = self.engine.hold_pan(voice, h.pan_held);
         let _ = self.engine.hold_speed(voice, h.speed_held);
         (a.voice, a.frame, a.gap, a.loading, a.pass, a.frame_at) = (voice, frame, gap, loading, h.pass, None);
+        a.seeks = Seeks::default();
         (a.ducked, a.effects, a.dry) = (ducked, effects, dry);
         a.live_effects.anew(self.now);
         Ok(voice)

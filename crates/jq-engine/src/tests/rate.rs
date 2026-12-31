@@ -742,3 +742,34 @@ fn a_stretched_voice_tells_where_it_is_to_the_frame() {
         assert!((frame - expected).abs() <= 2.0, "at {at}: {frame} instead of {expected}");
     }
 }
+
+/// What the stretcher holds is heard first: until then the reports are of the old place, and say so.
+#[test]
+fn positions_tell_when_a_seek_is_heard() {
+    for (rate, pitch) in [(1.0, 1.0), (0.5, 0.5), (0.5, 1.0), (1.5, 1.0)] {
+        let (mut ctl, mut mix) = setup(2);
+        let mut p = VoiceParams::new(ramp_buffer(200_000));
+        (p.rate, p.pitch) = (rate, pitch);
+        let id = ctl.play(p).unwrap();
+        let mut out = vec![0.0; 480 * 2];
+        (0..60).for_each(|_| mix.process(&mut out));
+        ctl.poll_events().for_each(drop);
+        let mut heard = Vec::new();
+        for target in [150_000, 100_000] {
+            ctl.seek(id, target, 100).unwrap();
+            for _ in 0..60 {
+                mix.process(&mut out);
+                heard.extend(ctl.poll_events().filter_map(|e| match e {
+                    Event::Position { frame, seeks, .. } => Some((seeks, frame)),
+                    _ => None,
+                }));
+            }
+        }
+        for (seeks, frame) in &heard {
+            let from = [0, 150_000, 100_000][*seeks as usize];
+            assert!((from..from + 49_000).contains(frame), "rate {rate}: {frame} after {seeks} seeks");
+        }
+        assert!(heard.is_sorted_by_key(|(seeks, _)| *seeks));
+        assert_eq!(heard.last().map(|(seeks, _)| *seeks), Some(2), "rate {rate}");
+    }
+}

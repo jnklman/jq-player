@@ -96,6 +96,8 @@ const PAGE_SETTLES: Duration = Duration::from_millis(300);
 /// late: what follows counts from when it was due, so the delays of a long
 /// chain do not add up. After a longer stall it counts from now.
 const CATCH_UP: Duration = Duration::from_millis(100);
+/// A jump heard within this time has not kept the times of its voice waiting.
+const HEARD_AT_ONCE: Duration = Duration::from_millis(40);
 /// Timers of one tick counted from when they were due at most; after them
 /// from now, so a loop of tiny waits ends the tick.
 const CATCH_UP_TIMERS: usize = 64;
@@ -1252,15 +1254,41 @@ impl Runner {
                     }
                     self.preview_event(&Event::Started(v), now);
                 }
-                Event::Position { id, at, frame, gain, looping, pass, gap, pan, rate, pitch, triggers } => {
+                Event::Position {
+                    id,
+                    at,
+                    frame,
+                    seeks,
+                    gain,
+                    looping,
+                    pass,
+                    gap,
+                    pan,
+                    rate,
+                    pitch,
+                    triggers,
+                } => {
                     let at = match self.forward {
                         Some(_) => now,
                         None => self.clock.told(at, self.engine.config().sample_rate, now),
                     };
                     if let Some(a) = find_voice(&mut self.active, &mut self.tails, id) {
-                        (a.frame, a.gain, a.looping, a.pass, a.gap, a.pan_now) =
-                            (frame, gain, looping, pass, gap, pan);
-                        (a.rate_now, a.pitch_now, a.frame_at) = (rate, pitch, Some(at));
+                        let (jumped, heard_at) = (a.seeks.since, a.paused_at.unwrap_or(at));
+                        if a.seeks.arrive(seeks, heard_at) {
+                            if let Some(since) = jumped {
+                                let per_sec = f64::from(self.engine.config().sample_rate) * f64::from(rate);
+                                let played = frame.saturating_sub(a.frame) as f64 / per_sec.max(1.0);
+                                let wait =
+                                    heard_at.saturating_duration_since(since).saturating_sub(secs(played));
+                                // (A shorter one is that until the next callback.)
+                                if wait > HEARD_AT_ONCE {
+                                    a.leave_out_wait(wait);
+                                }
+                            }
+                            (a.frame, a.looping, a.pass, a.gap) = (frame, looping, pass, gap);
+                            a.frame_at = Some(at);
+                        }
+                        (a.gain, a.pan_now, a.rate_now, a.pitch_now) = (gain, pan, rate, pitch);
                         // (See `trigger_ahead`.)
                         if !a.stopping {
                             a.triggers_told = triggers;

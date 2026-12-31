@@ -415,3 +415,27 @@ fn a_cue_that_is_only_edited_is_previewed_as_it_is_given() {
     assert!(rig.runner.take_notices().is_empty());
     assert!(rig.runner.show().cue(id).is_none());
 }
+
+/// With a stretcher the old place is heard for a while longer; the position must not go back there.
+#[test]
+fn a_jump_moves_the_position_of_a_preview_once() {
+    let cue = with_speed(sound("1", "len9000.wav"), 50.0, true, 0.0);
+    let id = cue.id;
+    let mut rig = Rig::new(vec![cue]);
+    preview_on_main_pair(&mut rig);
+    rig.runner.preview_at(id, 1.0, None);
+    wait_preview_playing(&mut rig);
+    rig.run(500);
+    for target in [6.0, 3.0] {
+        rig.runner.preview_at(id, target, None);
+        let mut last = preview_position(&rig);
+        assert_eq!(last, target);
+        for _ in 0..60 {
+            rig.run(10);
+            let at = preview_position(&rig);
+            assert!((-0.002..0.05).contains(&(at - last)), "from {last} to {at}");
+            last = at;
+        }
+        assert!(last > target + 0.1, "it goes on: {last}");
+    }
+}

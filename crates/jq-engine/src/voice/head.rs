@@ -180,6 +180,8 @@ pub(super) struct Head {
     past: usize,
     /// Jumps made so far, of any kind.
     jumps: u32,
+    /// Those of them that were asked for by [`Head::seek`].
+    pub(super) seeks: u32,
     edges: Edges,
     /// How far the fade-in is ahead of the file by the loops played (see [`VoiceParams::fade_in_ahead`]).
     ahead: i64,
@@ -218,6 +220,7 @@ impl Head {
             onward: None,
             past: 0,
             jumps: 0,
+            seeks: 0,
             edges: Edges::new(p),
             ahead: p.fade_in_ahead,
             last_pass: None,
@@ -299,7 +302,13 @@ impl Head {
     #[inline]
     pub(super) fn spot(&self) -> Spot {
         let gap = self.gap.map_or(0, |gap| u32::try_from(gap).unwrap_or(u32::MAX));
-        Spot { pos: self.pos, current: self.loops.current as u32, pass: self.loops.pass, gap }
+        Spot {
+            pos: self.pos,
+            current: self.loops.current as u32,
+            pass: self.loops.pass,
+            gap,
+            seeks: self.seeks,
+        }
     }
 
     /// The loop and pass the head was in at `spot`.
@@ -375,6 +384,7 @@ impl Head {
         buffer: &AudioBuffer,
         wait: usize,
     ) {
+        self.seeks = self.seeks.wrapping_add(1);
         let onward = self.way_on(loops);
         self.loops.seek(loops, to, rearm);
         self.jump_near(to, crossfade, self.loops.loop_ahead(loops), onward);
