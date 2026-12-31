@@ -29,6 +29,13 @@ pub fn all_armed<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> Option<bool> {
     Some(cues.all(|cue| !cue.disarmed))
 }
 
+impl Cue {
+    /// The cue with `id` among it, the cues inside it and the own cues of their triggers.
+    pub fn find(&self, id: CueId) -> Option<&Cue> {
+        find([self], id).or_else(|| find_own([self], id))
+    }
+}
+
 impl Show {
     /// Gives a cue whose id an earlier one has (copied by hand in the show
     /// file, or with a trigger by an edit) and everything inside it new ids: looked up by its id, only the
@@ -70,7 +77,8 @@ impl Show {
 
     /// The cue with `id`, also inside groups, on the soundboard and among the own cues of triggers.
     pub fn cue(&self, id: CueId) -> Option<&Cue> {
-        find(self.roots(), id)
+        // (Without making a list of the own cues, as cues are looked up all the time.)
+        find(self.hosts(), id).or_else(|| find_own(self.hosts(), id))
     }
 
     pub fn cue_mut(&mut self, id: CueId) -> Option<&mut Cue> {
@@ -380,6 +388,14 @@ fn find<'a>(cues: impl IntoIterator<Item = &'a Cue>, id: CueId) -> Option<&'a Cu
         _ if c.id == id => Some(c),
         CueKind::Group(g) => find(&g.cues, id),
         _ => None,
+    })
+}
+
+/// Among the own cues of the triggers of `cues`.
+fn find_own<'a>(cues: impl IntoIterator<Item = &'a Cue>, id: CueId) -> Option<&'a Cue> {
+    cues.into_iter().find_map(|c| match &c.kind {
+        CueKind::Group(g) => find_own(&g.cues, id),
+        _ => c.triggers().find_map(|(_, trigger)| find(trigger.own_cue(), id)),
     })
 }
 

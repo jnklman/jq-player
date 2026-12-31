@@ -520,6 +520,8 @@
   test in `forward.rs` holds the two against each other. Both computers of a pair fire by themselves, nothing is told; a voice started
   anew by a repair or an oops goes on with the triggers and the cursor of the one whose place it takes (`ToldTriggers`), so none is done
   twice, also if it was a little ahead itself (`told_further`).
+  The runner finds cues by an index (`Shown`, `runner/shown.rs`), as each start looks up all that may come: hand on `&Shown`, not `&Show`, where
+  many are looked up.
 
 - **Live cues** (`LiveCue`, `Show::inputs`: `crates/jq-show/src/input.rs`; the engine's part: `crates/jq-engine/src/input.rs`):
   a cue plays an input of the show, whose device or program (`InputSource`) and gain are per computer and show

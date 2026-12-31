@@ -195,7 +195,7 @@ impl Cue {
 
 impl Show {
     /// The cues that can have triggers with own cues: those of the main list, then the buttons' own.
-    fn hosts(&self) -> impl Iterator<Item = &Cue> {
+    pub fn hosts(&self) -> impl Iterator<Item = &Cue> {
         self.cues.iter().chain(self.board_cues())
     }
 

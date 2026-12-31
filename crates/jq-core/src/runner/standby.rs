@@ -4,9 +4,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use jq_engine::AudioBuffer;
-use jq_show::{Cue, CueId, CueKind, FollowWhen, PositionTo, Show, SoundCue, StartStopAction};
+use jq_show::{Cue, CueId, CueKind, FollowWhen, PositionTo, SoundCue, StartStopAction};
 
 use super::active::{GroupFollow, TimerKind, item_file};
+use super::shown::Shown;
 use super::start::effective_at;
 use super::targets::position_target;
 use super::{Runner, frames_of};
@@ -381,7 +382,7 @@ fn each_place(file: Option<(PathBuf, Vec<usize>)>) -> impl Iterator<Item = (Path
 }
 
 /// What the triggers of `cue` start, of a playlist those of its item `item`, with what comes with that.
-fn triggered(show: &Show, cue: CueId, item: Option<usize>) -> Vec<CueId> {
+fn triggered(show: &Shown, cue: CueId, item: Option<usize>) -> Vec<CueId> {
     let triggers = show.cue(cue).into_iter().flat_map(Cue::triggers);
     let triggers = triggers.filter(|(place, _)| place.item == item).map(|(_, trigger)| trigger);
     let starts = triggers.filter_map(|trigger| show.started_by(trigger)).filter(|cue| !cue.disarmed);
@@ -400,7 +401,7 @@ pub(super) fn ready_at(buffer: &AudioBuffer, frame: usize) -> bool {
 /// With `list`, the walk goes the way the GOs do (on to the next top-level
 /// cue after a chain, to a go-to cue's target), else it ends with the
 /// chain. Cues seen already end it too (a go-to back to the top of a loop).
-fn ahead(show: &Show, id: Option<CueId>, list: bool) -> Vec<CueId> {
+fn ahead(show: &Shown, id: Option<CueId>, list: bool) -> Vec<CueId> {
     let (mut out, mut seen) = (Vec::new(), HashSet::new());
     let (mut steps, mut media) = (0, false);
     let mut next = id;

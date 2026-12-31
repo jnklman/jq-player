@@ -45,6 +45,7 @@ mod mirror;
 mod playlist;
 mod preview;
 mod repair;
+mod shown;
 mod snapshot;
 mod standby;
 mod start;
@@ -70,6 +71,7 @@ use playlist::item_offset_pan;
 use preview::Preview;
 pub use preview::{NoPreview, PreviewSound};
 use repair::Repairs;
+use shown::Shown;
 pub use state::{
     ActiveState, BusState, EffectState, EffectValueState, FadeOut, FadingState, FollowState, GapState,
     ItemState, LiveState, LoopGapState, PassState, PreviewState, RepeatState, State, StopwatchState,
@@ -144,7 +146,7 @@ pub(crate) fn curve_from(curve: &FadeCurve, min_db: f64) -> Curve {
 }
 
 pub struct Runner {
-    show: Show,
+    show: Shown,
     media: MediaPlace,
     settings: LocalSettings,
     engine: Controller,
@@ -302,7 +304,7 @@ impl Runner {
         let now = Instant::now();
         let mut runner = Self {
             playhead: show.playable_from(0),
-            show,
+            show: Shown::new(show),
             media: media.into(),
             settings,
             engine,
@@ -397,7 +399,7 @@ impl Runner {
         let going: Vec<CueId> = (self.group_follows.iter().map(|f| f.group))
             .filter(|group| self.is_running_inside(*group))
             .collect();
-        self.show = show;
+        self.show = Shown::new(show);
         // What waited to start a cue that is gone would only keep the show running.
         let there = &self.show;
         self.timers.retain(|timer| there.cue(timer.cue).is_some());
@@ -484,11 +486,15 @@ impl Runner {
     /// if there is no such cue.
     pub fn live_edit(&mut self, mut cue: Cue) -> bool {
         let ducked = self.ducking_cues();
-        let Some(c) = self.show.cue_mut(cue.id) else { return false };
-        cue.link = c.link;
         let id = cue.id;
-        *c = cue;
-        self.show.spread_link(id);
+        let Some(link) = self.show.cue(id).map(|c| c.link) else { return false };
+        cue.link = link;
+        self.show.change(|show| {
+            if let Some(c) = show.cue_mut(id) {
+                *c = cue;
+            }
+            show.spread_link(id);
+        });
         self.inputs.follow_show(&self.show);
         self.sync_inputs();
         self.apply_live_edits();
