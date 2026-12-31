@@ -176,7 +176,8 @@ impl Rig {
         heard
     }
 
-    /// Waits (in real time) until the background loader has armed the cue.
+    /// Waits (in real time) until the background loader has armed the cue. Simulated time passes meanwhile, the more the
+    /// busier the machine is: with something playing already, or two rigs, use [`Runner::finish_loading`] instead.
     fn wait_armed(&mut self, id: CueId) {
         let deadline = Instant::now() + Duration::from_secs(2);
         while !self.runner.is_armed(id) && Instant::now() < deadline {

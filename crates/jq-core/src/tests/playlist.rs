@@ -534,11 +534,9 @@ fn a_playlist_arms_the_item_after_a_missing_one() {
     let mut rig = Rig::new(vec![list]);
     rig.wait_armed(id);
     rig.act(Action::Go);
-    // Time for the background loader to fail on the missing file and load the next.
-    for _ in 0..50 {
-        std::thread::sleep(Duration::from_millis(2));
-        rig.run(10);
-    }
+    // The background loader fails on the missing file and loads the next.
+    rig.runner.finish_loading();
+    rig.run(500);
     rig.runner.take_notices();
     rig.run(600);
     assert_eq!(item(&rig), Some((2, 3)));

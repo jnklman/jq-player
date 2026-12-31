@@ -114,12 +114,7 @@ fn a_state_that_is_taken_on_sends_and_lists_nothing() {
     (beside.t0, beside.ms) = (lead.t0, lead.ms);
     let snapshot = lead.runner.snapshot(lead.now());
     beside.runner.take_over_state(&snapshot, Duration::ZERO, lead.now());
-    for _ in 0..200 {
-        if beside.active().is_empty() {
-            std::thread::sleep(Duration::from_millis(5));
-            beside.run(10);
-        }
-    }
+    beside.runner.finish_loading();
     beside.run(200);
     assert_eq!(beside.active(), ["3"]);
     assert_eq!(sent.load(Ordering::Relaxed), 0);

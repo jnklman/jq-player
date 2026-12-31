@@ -532,7 +532,8 @@ fn a_file_that_is_not_read_yet_starts_where_it_has_to_be_then() {
         sound.file = "hanging9000.wav".into();
     }
     [&mut pair.lead, &mut pair.beside].into_iter().for_each(|rig| rig.runner.set_show(show.clone()));
-    pair.lead.wait_armed(pair.id("1"));
+    pair.lead.runner.finish_loading();
+    assert!(pair.lead.runner.is_armed(pair.id("1")));
     pair.act(Action::Go);
     pair.run(100);
     let compared = pair.join();
@@ -555,7 +556,9 @@ fn a_streamed_file_starts_once_it_is_read_there() {
     let chunk = jq_engine::stream::CHUNK_FRAMES;
     let mut pair = Pair::deaf(vec![sound("1", "stream.wav")]);
     for rig in [&mut pair.lead, &mut pair.beside] {
-        rig.wait_armed(id_of(rig, "1"));
+        // (Not `wait_armed`, with which the clocks of the two would come apart.)
+        rig.runner.finish_loading();
+        assert!(rig.runner.is_armed(id_of(rig, "1")));
         let path = jq_show::paths::resolve(Path::new("media"), "stream.wav");
         rig.runner.set_file_lengths([(path, 2.0 * chunk as f64 / f64::from(RATE))].into());
     }
@@ -587,7 +590,8 @@ fn a_streamed_file_that_plays_elsewhere_is_moved_once_it_is_read_there() {
     let mut pair = Pair::new(vec![sound("1", "stream.wav")]);
     let id = pair.id("1");
     for rig in [&mut pair.lead, &mut pair.beside] {
-        rig.wait_armed(id);
+        rig.runner.finish_loading();
+        assert!(rig.runner.is_armed(id));
         let path = jq_show::paths::resolve(Path::new("media"), "stream.wav");
         rig.runner.set_file_lengths([(path, 2.0 * chunk as f64 / f64::from(RATE))].into());
     }

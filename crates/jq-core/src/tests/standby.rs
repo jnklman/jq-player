@@ -177,16 +177,11 @@ fn changed_file_is_read_again_and_running_cue_reported() {
     // The reload reads a stamp (`None`) other than the watcher's: the watcher
     // is asked to look again, and the file is not read over and over
     // meanwhile; the running cue goes on.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut suspects = Vec::new();
-    while suspects.is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-        rig.run(10);
-        suspects = rig.runner.take_suspect_files();
-    }
-    assert_eq!(suspects, std::slice::from_ref(&path));
-    std::thread::sleep(Duration::from_millis(20));
+    rig.run(10);
+    rig.runner.finish_loading();
+    assert_eq!(rig.runner.take_suspect_files(), std::slice::from_ref(&path));
     rig.run(50);
+    rig.runner.finish_loading();
     assert!(rig.runner.take_suspect_files().is_empty(), "asked once");
     assert!(!rig.runner.is_armed(second));
     assert_eq!(rig.active(), ["1"]);
@@ -208,7 +203,8 @@ fn a_whole_chain_of_follows_is_armed() {
     rig.wait_armed(rig.runner.show().cues[2].id);
     rig.act(Action::Go);
     // Past the playhead, the chain still loads what comes in turn.
-    rig.wait_armed(fourth);
+    rig.runner.finish_loading();
+    assert!(rig.runner.is_armed(fourth));
     rig.run(1000);
     assert_eq!(rig.active(), Vec::<String>::new());
     assert_eq!(not_armed_warnings(&mut rig), []);
@@ -394,7 +390,8 @@ fn the_cue_at_the_loop_exit_stays_armed_until_it_starts() {
     rig.act(Action::Go);
     rig.run(150);
     rig.act(Action::Go);
-    rig.wait_armed(id_of(&rig, "6"));
+    rig.runner.finish_loading();
+    assert!(rig.runner.is_armed(id_of(&rig, "6")));
     assert!(rig.runner.is_armed(next));
     assert_eq!(loaded(&rig, "len331.wav"), 1);
 }

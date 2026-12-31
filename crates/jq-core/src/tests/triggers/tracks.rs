@@ -77,6 +77,8 @@ fn what_an_item_starts_begins_on_its_frame() {
             tracks("1", vec![("len400.wav", first), ("len500.wav", vec![starts(0.27, &late)])], 0.1, false);
         let mut rig = armed(vec![list, hit, late]);
         rig.act(Action::Go);
+        // All that comes later has been asked for by now, and the clock here does not wait for the loader thread.
+        rig.runner.finish_loading();
         let [items, begun] = both_begin(&mut rig, 1300, length);
         assert_eq!(items.len(), 2, "callbacks of {length}");
         let wanted = [items[0] + 150, items[0] + 300, items[1] + 270];
@@ -218,8 +220,8 @@ fn only_what_the_item_and_the_next_one_start_is_loaded() {
     cues.extend(hits.clone());
     let mut rig = Rig::new(cues);
     let loaded = |rig: &mut Rig| {
-        std::thread::sleep(Duration::from_millis(30));
         rig.run(20);
+        rig.runner.finish_loading();
         hits.iter().map(|hit| rig.runner.is_armed(hit.id)).collect::<Vec<_>>()
     };
     rig.wait_armed(hits[0].id);

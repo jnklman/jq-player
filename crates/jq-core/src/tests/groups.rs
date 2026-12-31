@@ -112,7 +112,8 @@ fn cue_after_a_following_group_is_armed() {
     let (group, second) = (rig.runner.show().cues[0].id, rig.runner.show().cues[1].id);
     rig.wait_armed(group);
     rig.act(Action::Go);
-    rig.wait_armed(second);
+    rig.runner.finish_loading();
+    assert!(rig.runner.is_armed(second));
     rig.run(500);
     assert_eq!(rig.active(), ["2"]);
     assert_eq!(not_armed_warnings(&mut rig), []);
