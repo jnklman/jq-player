@@ -554,7 +554,9 @@
   `repair.rs`, or left out with a reason. A repair never goes through `fire` or `trigger` (nothing follows it, nothing is sent), a
   voice that is right already is not touched, and whatever is read is brought within the show's limits first (`Snapshot::sane`,
   `sane_…`). A `Told` with counts or places no runner could have told is not obeyed (`Told::is_sane`): a new number by which something is
-  reckoned or kept has to be checked there. What still waits for its file when this computer takes over starts all the same
+  reckoned or kept has to be checked there. A wait is moved only by `Timer::nudge`, so that `add_timer` still knows it,
+  and one that is over here (`Repairs::over`) is not set again from a report that still has it, nor is taken away what came of it.
+  What still waits for its file when this computer takes over starts all the same
   (`Repairs::awaited`), but for what the operator does meanwhile. Fades are
   looked up by their cue, so one never has two (`Fading::with` joins them). What a voice's triggers have started is as late as the voice until that is shifted (`Late`): never bring it to its time by itself.
   Where the engine moves a voice's gain, pan, speed or sends, `runner/ways.rs` notes the way, as the engine does not

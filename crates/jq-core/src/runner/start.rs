@@ -457,11 +457,13 @@ impl Runner {
     pub(super) fn add_timer(&mut self, now: Instant, mut t: Timer) {
         let same = |other: &Timer| {
             other.kind == TimerKind::Follow
-                && (other.cue, other.owner, other.go, other.at) == (t.cue, t.owner, t.go, t.at)
+                && (other.cue, other.owner, other.go) == (t.cue, t.owner, t.go)
+                && other.is_set_for(t.at)
         };
         if t.kind == TimerKind::Follow && self.timers.iter().any(same) {
             return;
         }
+        t.since = Some(now);
         if t.at <= now {
             t.depth = self.goto_depth;
         }

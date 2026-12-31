@@ -215,10 +215,7 @@ impl Runner {
             // (What is left there becomes less.)
             let left = -aged(-told.left, told.paused);
             if let Some(by) = same.then(|| closer.by(Timed::Timer(*name), own.left, left)).flatten() {
-                match &mut timer.paused {
-                    Some(stands) => *stands = secs(stands.as_secs_f64() + by),
-                    None => timer.at = moved(timer.at, by),
-                }
+                timer.nudge(by);
             }
         }
         let fades = self.fading.iter_mut().filter(|fading| fading.paused_at.is_none() && !waits(fading.go));

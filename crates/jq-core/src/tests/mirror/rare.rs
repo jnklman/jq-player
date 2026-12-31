@@ -341,3 +341,145 @@ fn what_a_late_voice_has_started_stays_as_late_until_it_is_shifted() {
     pair.run(6000);
     assert!(!pair.repaired().contains(&Repaired::Fade), "{:?}", pair.repaired());
 }
+
+/// A time-stretched cue is read well ahead of what is heard, so a jump to where it is takes it back by that. Left out here, as
+/// it was there already, it went on ahead by as much.
+#[test]
+fn a_stretched_cue_jumps_to_where_it_is_on_both() {
+    let show = Show { cues: vec![with_speed(sound("1", "len900.wav"), 50.0, true, 0.0)], ..Show::default() };
+    let mut pair = Pair::with(show, Way::Constant(0));
+    let cue = pair.id("1");
+    pair.act(Action::Go);
+    pair.run(360);
+    pair.control(Control::Position { cue, to: PositionTo::Absolute { secs: 0.18 } });
+    pair.run(400);
+    let (lead, beside) = (elapsed_in_file(&pair.lead), elapsed_in_file(&pair.beside));
+    assert!((lead - beside).abs() < 0.03, "{lead} {beside}");
+}
+
+/// Where in its file the only voice is.
+fn elapsed_in_file(rig: &Rig) -> f64 {
+    rig.runner.snapshot(rig.now()).voices[0].at.secs
+}
+
+/// Paused a little elsewhere, a voice is started anew where it has to be, but not one whose file an edit has taken from its
+/// cue. That was found again and again, with nothing to be done about it: it is shifted as soon as it goes on.
+#[test]
+fn a_paused_cue_without_its_file_is_brought_back_once_it_goes_on() {
+    let show = Show { cues: vec![sound("1", "len9000.wav")], ..Show::default() };
+    let mut pair = Pair::with(show.clone(), Way::Constant(100));
+    pair.reports = Some(250);
+    let (cue, voice) = (pair.id("1"), |pair: &Pair| pair.beside.runner.voice_of(pair.id("1")));
+    pair.act(Action::Go);
+    pair.run(200);
+    let mut edited = show;
+    edited.cues[0].kind = CueKind::Wait(WaitCue { duration: 0.0 });
+    pair.set_show(edited);
+    pair.run(110);
+    let started = voice(&pair);
+    // (The pause takes less long to get there than the GO did.)
+    pair.way = Way::Constant(30);
+    pair.act(Action::PauseCue(cue));
+    pair.run(1500);
+    let apart = |pair: &Pair| elapsed_in_file(&pair.lead) - elapsed_in_file(&pair.beside);
+    assert!((0.05..0.15).contains(&apart(&pair)), "{}", apart(&pair));
+    assert_eq!((pair.unlike(), pair.repaired()), (Vec::new(), Vec::new()));
+    pair.act(Action::ResumeCue(cue));
+    pair.run(3000);
+    assert!(apart(&pair).abs() < 0.04, "{}", apart(&pair));
+    assert_eq!(voice(&pair), started, "the same voice");
+}
+
+/// In a circle of cues without waits a playlist starts with each tick. One without files has no order to be drawn, but how often
+/// it had started was never the same on both.
+#[test]
+fn a_circle_through_an_empty_playlist_is_the_same_on_both() {
+    let empty = |cue: &mut Cue| {
+        let CueKind::Playlist(list) = &mut cue.kind else { unreachable!() };
+        list.shuffle = Shuffle::PerPass;
+    };
+    let list = with_cue(playlist("1", &[], 0.0, false), empty);
+    let list = with_follow(list, FollowWhen::AfterEnd { secs: 0.01 });
+    let back = go_to("2", Some(list.id), true);
+    let mut pair = Pair::with(Show { cues: vec![list, back], ..Show::default() }, Way::Bursts);
+    pair.reports = Some(250);
+    pair.act(Action::Go);
+    pair.run(100);
+    let mut unlike = repair::Unlike::default();
+    for _ in 0..200 {
+        pair.run(10);
+        assert!(!unlike.lasts(&mut pair, 250), "at {}", pair.lead.ms);
+    }
+    assert_eq!(pair.repaired(), []);
+}
+
+/// What follows a cue at a moment for which it is already set does so once. Brought a little closer to where it is on the
+/// first, it was not known again, and each time round there were more.
+#[test]
+fn a_circle_whose_waits_are_brought_closer_does_not_double() {
+    let group = with_follow(group_of("1", GroupMode::Sequence, Vec::new()), FollowWhen::End);
+    let back = with_follow(go_to("2", Some(group.id), true), FollowWhen::After { secs: 0.45 });
+    let last = control("3", CueKind::Wait(WaitCue { duration: 0.0 }));
+    let mut pair = Pair::with(Show { cues: vec![group, back, last], ..Show::default() }, Way::Constant(30));
+    (pair.reports, pair.ppm) = (Some(250), 1000.0);
+    pair.act(Action::Go);
+    let waits = |rig: &Rig| rig.runner.snapshot(rig.now()).timers.len();
+    for _ in 0..300 {
+        pair.run(10);
+        let (lead, beside) = (waits(&pair.lead), waits(&pair.beside));
+        assert!((1..=6).contains(&lead) && beside <= lead + 1, "at {}: {lead} {beside}", pair.lead.ms);
+    }
+    assert_eq!(pair.repaired(), []);
+}
+
+/// Three circles, one of which is at the end of the same wait with each report: that is over by the time the report is here.
+/// Taken as missing, it was set once more, and one circle more went round from then on.
+#[test]
+fn a_wait_that_is_over_when_the_report_comes_is_not_set_again() {
+    let first = with_cue(control("1", CueKind::Wait(WaitCue { duration: 0.0 })), |cue| {
+        cue.follow = Follow::new(FollowWhen::AfterEnd { secs: 0.69 });
+    });
+    let back = with_cue(go_to("2", Some(first.id), true), |cue| cue.pre_wait = 0.06);
+    let (go, show) = (first.id, Show { cues: vec![first, back], ..Show::default() });
+    let waits =
+        |pair: &Pair| [&pair.lead, &pair.beside].map(|rig| rig.runner.snapshot(rig.now()).timers.len());
+    for ms in (10..=250).step_by(10) {
+        let mut pair = Pair::with(show.clone(), Way::Constant(0));
+        pair.run(ms);
+        for _ in 0..3 {
+            pair.act(Action::StartCue(go));
+            pair.run(250);
+        }
+        // (Only the reports take their time, so the one beside is not behind.)
+        (pair.way, pair.reports) = (Way::Constant(30), Some(250));
+        pair.run(3000);
+        assert_eq!((waits(&pair), pair.repaired()), ([3, 3], Vec::new()), "from {ms}");
+        // One that is missing is still brought here, and none of the others twice.
+        pair.deaf = true;
+        pair.run(120);
+        pair.act(Action::StartCue(go));
+        pair.join_quietly();
+        pair.run(3000);
+        assert_eq!(waits(&pair), [4, 4], "from {ms}");
+    }
+}
+
+/// Vamps take the place of the loop, also if all of them lie before the start of the cue. Told without them, it went round and
+/// round on the one that joined.
+#[test]
+fn a_cue_that_reaches_none_of_its_vamps_ends_on_one_that_joins() {
+    let music = with_sound(sound("1", "len2500.wav"), |sound| {
+        (sound.start, sound.end) = (0.4, Some(1.5));
+        (sound.loop_mode, sound.vamps) = (Repeat::Forever, vec![Vamp { start: 0.1, end: 0.2 }]);
+    });
+    let mut pair = Pair::new(vec![music]);
+    (pair.deaf, pair.loads_at_once) = (true, true);
+    pair.act(Action::Go);
+    pair.run(300);
+    pair.join();
+    pair.reports = Some(250);
+    pair.run(400);
+    assert_eq!((pair.beside.active(), pair.unlike()), (vec!["1".to_owned()], Vec::new()));
+    pair.run(1000);
+    assert!(pair.lead.active().is_empty() && pair.beside.active().is_empty());
+}

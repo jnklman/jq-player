@@ -578,6 +578,10 @@ impl SpeedSet {
 #[derive(Clone, Debug)]
 pub(super) struct Timer {
     pub(super) at: Instant,
+    /// By how many nanoseconds that was put off ([`Timer::nudge`]).
+    pub(super) nudged: i64,
+    /// When it was set here; `None` for one told by another computer.
+    pub(super) since: Option<Instant>,
     pub(super) cue: CueId,
     pub(super) kind: TimerKind,
     /// The cue the timer belongs to (for a follow: the cue followed), which
@@ -595,7 +599,26 @@ pub(super) struct Timer {
 
 impl Timer {
     pub(super) fn new(at: Instant, cue: CueId, kind: TimerKind, owner: CueId, go: u64) -> Self {
-        Self { at, cue, kind, owner, go, paused: None, depth: 0 }
+        Self { at, nudged: 0, since: None, cue, kind, owner, go, paused: None, depth: 0 }
+    }
+
+    /// Puts it off by `by` seconds (below 0: brings it forward), as another computer has it a little later. It is still what
+    /// was set for the moment before ([`Timer::is_set_for`]).
+    pub(super) fn nudge(&mut self, by: f64) {
+        let by = (by * 1e9).round() as i64;
+        self.nudged += by;
+        match &mut self.paused {
+            Some(left) => {
+                let far = Duration::from_nanos(by.unsigned_abs());
+                *left = if by >= 0 { *left + far } else { left.saturating_sub(far) };
+            }
+            None => self.at = put_off(self.at, by),
+        }
+    }
+
+    /// It was set for just that moment.
+    pub(super) fn is_set_for(&self, at: Instant) -> bool {
+        put_off(at, self.nudged) == self.at
     }
 
     /// Its cue counts as running meanwhile.
@@ -607,6 +630,12 @@ impl Timer {
     pub(super) fn left(&self, now: Instant) -> f64 {
         self.paused.unwrap_or_else(|| self.at.saturating_duration_since(now)).as_secs_f64()
     }
+}
+
+/// `at`, by `by` nanoseconds later, or earlier.
+fn put_off(at: Instant, by: i64) -> Instant {
+    let far = Duration::from_nanos(by.unsigned_abs());
+    if by >= 0 { at + far } else { at.checked_sub(far).unwrap_or(at) }
 }
 
 /// The voice, whether what it plays goes on or only rings on.

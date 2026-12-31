@@ -917,8 +917,9 @@ impl Runner {
             places.push(Place { voice: a.name(), secs: target as f64 / rate, back, elapsed });
             let passed = a.loops.iter().filter(|l| l.repeats.is_none() && l.end <= target).count();
             let exits = if back { passed } else { a.exits.max(passed) };
-            // It may only just have begun, so that it is there: another jump would be heard.
-            let near = (target as f64 - a.frame as f64).abs() < THERE * rate;
+            // It may only just have begun, so that it is there: another jump would be heard. (A stretched one is read well
+            // ahead of what is heard: there it goes back by all of that, so it has to here.)
+            let near = (target as f64 - a.frame as f64).abs() < THERE * rate && !a.stretched;
             if told.is_some()
                 && near
                 && (exits, a.cut_short && !back) == (a.exits, a.cut_short)

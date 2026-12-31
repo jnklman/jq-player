@@ -63,6 +63,8 @@ const HELPED: Duration = Duration::from_secs(2);
 const READ_WAIT: Duration = Duration::from_secs(1);
 /// So long after it was asked for, a file is not waited for any more, unless another report has its voice.
 const GIVE_UP: Duration = Duration::from_secs(10);
+/// So long waits that are over are kept: longer than from one report to the next.
+const OVER: Duration = Duration::from_secs(1);
 /// What was told longer ago is taken as this old.
 const OLDEST: Duration = Duration::from_secs(10);
 
@@ -146,8 +148,20 @@ pub(super) struct Repairs {
     awaited: Vec<Awaited>,
     /// What was set right lately, and when.
     done: Vec<(Differs, Instant)>,
+    /// Waits that were over here lately: a report may still have them.
+    over: Vec<Over>,
     /// Nobody is followed any more: no other report comes, and what is done here counts.
     alone: bool,
+}
+
+/// A wait that is over.
+struct Over {
+    cue: CueId,
+    owner: CueId,
+    kind: Result<usize, Due>,
+    go: u64,
+    /// When it was due.
+    at: Instant,
 }
 
 pub(super) struct Awaited {
@@ -220,6 +234,58 @@ impl Repairs {
     fn take_report(&mut self, theirs: Snapshot, at: Instant) {
         self.awaited.iter_mut().for_each(|awaited| awaited.turned = None);
         (self.report, self.alone) = (Some((theirs, at)), false);
+    }
+
+    /// The wait `timer` is over, and what it was for begins. (Of use only while somebody is followed.)
+    pub(super) fn note_over(&mut self, timer: &Timer, now: Instant) {
+        self.over.retain(|over| now.saturating_duration_since(over.at) < OVER);
+        if self.report.is_some() {
+            let kind = match timer.kind {
+                TimerKind::Item { step, .. } => Ok(step),
+                TimerKind::Follow => Err(Due::Follow),
+                TimerKind::Trigger => Err(Due::Trigger),
+                TimerKind::Fire { .. } => Err(Due::Fire),
+            };
+            self.over.push(Over { cue: timer.cue, owner: timer.owner, kind, go: timer.go, at: timer.at });
+        }
+    }
+
+    /// When `timer`, told `age` ago, was over here, if it is already: this one was a little ahead, or it was due before the
+    /// report came.
+    fn over_at(
+        &self,
+        name: &TimerName,
+        timer: &ToldTimer,
+        (age, late): (Duration, &Late),
+        now: Instant,
+    ) -> Option<Instant> {
+        let left = timer.left - age.as_secs_f64();
+        let is = |over: &&Over| {
+            let gone = now.saturating_duration_since(over.at).as_secs_f64();
+            (over.cue, over.owner, over.kind, over.go) == (name.0, name.1, name.2, timer.go)
+                && (left + gone).abs() <= LATE + late.of(timer.go)
+        };
+        self.over.iter().filter(|_| !timer.paused).filter(is).map(|over| over.at).min()
+    }
+
+    /// Of each wait in the report whether it is over here already, and of each of `timers` whether it was only set after one of
+    /// the same GO was: the report cannot have it yet.
+    fn gone_on(
+        &self,
+        timers: &[Timer],
+        theirs: &[ToldTimer],
+        told: (Duration, &Late),
+        now: Instant,
+    ) -> (Vec<bool>, Vec<bool>) {
+        let names = timer_names(theirs);
+        let over: Vec<_> =
+            names.iter().zip(theirs).map(|(name, timer)| self.over_at(name, timer, told, now)).collect();
+        let after = |own: &Timer| {
+            let mut ended = theirs.iter().zip(&over).filter(|(timer, _)| timer.go == own.go);
+            ended.any(|(_, at)| at.zip(own.since).is_some_and(|(at, since)| since >= at))
+        };
+        let new = timers.iter().map(after).collect();
+        (over.iter().map(Option::is_some).collect(), new)
     }
 
     pub(super) fn awaited(&self) -> impl Iterator<Item = &Awaited> {
@@ -814,9 +880,10 @@ impl Runner {
             let of =
                 |told: &Snapshot| told.begun.iter().find(|(of, _)| *of == cue).map_or(0, |(_, begun)| *begun);
             let differs = Differs::Order(cue);
-            // (Only an order that is drawn goes by which start it is for.)
+            // (Only an order that is drawn goes by which start it is for, and one file or none has no order. A playlist without
+            // any starts over with each tick in a circle of cues without waits, where the two never count alike.)
             let kind = self.show.cue(cue).map(|cue| &cue.kind);
-            let drawn = matches!(kind, Some(CueKind::Playlist(list)) if list.shuffle != Shuffle::Off);
+            let drawn = matches!(kind, Some(CueKind::Playlist(list)) if list.shuffle != Shuffle::Off && list.items.len() > 1);
             if drawn && of(mine) != of(theirs) && !found.contains(&differs) {
                 found.push(differs);
             }
@@ -914,10 +981,14 @@ impl Runner {
         let name = own.name;
         let file = |voice: &ToldVoice| voice.item.filter(|item| !item.removed).map(|item| item.file);
         let plays = own.elapsed.is_some() && there.elapsed.is_some();
-        let far = if own.paused { FAR_PAUSED } else { FAR };
         let rate = f64::from(a.rate_now).max(0.01);
-        let in_place =
-            || self.apart(a, own, there, age, lag).is_some_and(|apart| (apart / rate).abs() <= far);
+        let in_place = || {
+            self.apart(a, own, there, age, lag).map(|apart| (apart / rate).abs()).is_some_and(|apart| {
+                // (What an edit has taken the file from cannot be started anew. It is only shifted, once it goes on.)
+                let stays = || matches!(self.can_start(there), Can::Never);
+                apart <= FAR && (!own.paused || apart <= FAR_PAUSED || stays())
+            })
+        };
         let elsewhere = own.paused != there.paused
             || (file(own) != file(there) && file(there).is_some())
             || (own.input != there.input && there.input.is_some())
@@ -997,6 +1068,7 @@ impl Runner {
     ) {
         let (names, there) = (timer_names(&mine.timers), timer_names(&theirs.timers));
         let same = same_timers(&mine.timers, &theirs.timers, age, late);
+        let (over, new) = self.repairs.gone_on(&self.timers, &theirs.timers, (age, late), self.now);
         let left = |timer: &ToldTimer| aged(timer.left, timer.paused, age);
         let alike = |own: &ToldTimer, timer: &ToldTimer| {
             (own.go, own.paused) == (timer.go, timer.paused)
@@ -1026,11 +1098,12 @@ impl Runner {
                 continue;
             }
             let is = same.iter().position(|of| *of == Some(told)).map(|i| &mine.timers[i]);
-            if !is.map_or_else(|| turns(name, timer), |own| alike(own, timer)) {
+            let same = is.map_or_else(|| turns(name, timer), |own| alike(own, timer));
+            if !same && !over[told] {
                 differs(name);
             }
         }
-        own.into_iter().for_each(|i| differs(&names[i]));
+        own.into_iter().filter(|i| !new[*i]).for_each(|i| differs(&names[i]));
     }
 
     fn fades_differ(
@@ -1497,10 +1570,17 @@ impl Runner {
         numbers: &Numbers,
     ) {
         let is = |name: &TimerName| (name.0, name.1, name.2) == (cue, owner, kind);
-        let mut own = timer_names(&self.snapshot(now).timers).into_iter();
-        self.timers.retain(|_| !own.next().is_some_and(|name| is(&name)));
-        for (name, told) in timer_names(&theirs.timers).iter().zip(&theirs.timers) {
-            if is(name) {
+        let mine = self.snapshot(now);
+        let late = self.late(&mine, theirs, age);
+        let same = same_timers(&mine.timers, &theirs.timers, age, &late);
+        let (over, new) = self.repairs.gone_on(&self.timers, &theirs.timers, (age, &late), now);
+        // (What has come of a wait that is over stays, and so does what is the same as one, as that comes round by itself.)
+        let names = timer_names(&mine.timers);
+        let stays = |i: usize| !is(&names[i]) || same[i].map_or(new[i], |told| over[told]);
+        let mut stay = (0..names.len()).map(stays);
+        self.timers.retain(|_| stay.next().unwrap_or(true));
+        for (i, (name, told)) in timer_names(&theirs.timers).iter().zip(&theirs.timers).enumerate() {
+            if is(name) && !over[i] {
                 self.set_timer(told, age, now, numbers);
             }
         }

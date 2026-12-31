@@ -1402,6 +1402,9 @@ impl Runner {
                 };
                 at_once.extend(self.timers.extract_if(.., same));
             }
+            if self.forward.is_none() {
+                self.repairs.note_over(&t, now);
+            }
             self.end_fadings_by(t.at);
             let at = if caught_up < CATCH_UP_TIMERS { caught_up_to(t.at, now) } else { now };
             caught_up += 1;

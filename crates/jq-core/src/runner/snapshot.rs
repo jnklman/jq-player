@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use jq_engine::{Held, LoopRegion, Ramp, db_to_gain};
+use jq_show::Repeat;
 
 use super::active::{
     Active, BusMove, Carry, ChainMove, ChainOf, Fading, GroupFollow, Item, Kept, LiveVoice, Move, Next,
@@ -365,7 +366,8 @@ impl Runner {
         let range = a.plays_file().then(|| ToldRange {
             start: seconds(*start_frame),
             end: seconds(*end_frame),
-            repeat: *loop_mode,
+            // (With vamps the range does not repeat, also if none of them is reached.)
+            repeat: if *vamps && loops.is_empty() { Repeat::Off } else { *loop_mode },
             gap: loops
                 .first()
                 .filter(|_| !*vamps)
@@ -425,8 +427,9 @@ impl Runner {
     }
 
     fn told_timer(&self, timer: &Timer, now: Instant) -> ToldTimer {
-        // (The nesting is of one call only.)
-        let Timer { at: _, cue, kind, owner, go, paused, depth: _ } = timer;
+        // (The nesting is of one call only, what it was put off by lies in what is left, and since when it is there each
+        // computer knows for itself.)
+        let Timer { at: _, nudged: _, since: _, cue, kind, owner, go, paused, depth: _ } = timer;
         let kind = match kind {
             TimerKind::Fire { direct, from, followed } => ToldKind::Fire {
                 direct: *direct,
