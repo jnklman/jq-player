@@ -483,3 +483,95 @@ fn a_cue_that_reaches_none_of_its_vamps_ends_on_one_that_joins() {
     pair.run(1000);
     assert!(pair.lead.active().is_empty() && pair.beside.active().is_empty());
 }
+
+/// The one beside heard of the end of a loop a pass too late, and an edit had taken the file from the cue meanwhile: with
+/// nothing to start it anew from, the voice stayed where it was. It jumps.
+#[test]
+fn a_cue_without_its_file_jumps_to_where_it_is() {
+    // (By the time it jumps, the first has come to neither of the triggers, or to the first one.)
+    for (by, trigger) in [(0.3, None), (-0.3, None), (0.3, Some(1.4)), (-0.3, Some(1.1))] {
+        let hit = with_second(sound("2", "len9000.wav"), SecondTrigger::Stop);
+        let music = with_sound(sound("1", "len9000.wav"), |sound| {
+            sound.marks = trigger.map(|at| triggers::starts(at, &hit)).into_iter().collect();
+        });
+        let show = Show { cues: vec![music, hit], ..Show::default() };
+        let mut pair = Pair::with(show.clone(), Way::Constant(30));
+        pair.loads_at_once = true;
+        let cue = pair.id("1");
+        pair.act(Action::Go);
+        pair.run(600);
+        let edited = with_sound(show.cues[0].clone(), |sound| sound.file = "len300.wav".into());
+        pair.set_show(Show { cues: vec![edited, show.cues[1].clone()], ..show });
+        pair.run(50);
+        let voice = pair.beside.runner.voice_of(cue);
+        let now = pair.beside.now();
+        pair.beside.runner.control(Control::Position { cue, to: PositionTo::Relative { secs: by } }, now);
+        pair.reports = Some(250);
+        let mut hits = false;
+        for _ in 0..130 {
+            pair.run(10);
+            // (Started twice, it would stop.)
+            let runs = pair.beside.active().contains(&"2".to_owned());
+            assert!(runs || !hits, "{by} at {}", pair.lead.ms);
+            hits = runs;
+        }
+        let apart = elapsed_in_file(&pair.lead) - elapsed_in_file(&pair.beside);
+        assert!(apart.abs() < 0.05, "{by} {trigger:?}: {apart}");
+        assert_eq!(pair.beside.runner.voice_of(cue), voice, "the same voice");
+        assert_eq!((pair.unlike(), hits), (Vec::new(), trigger.is_some()));
+    }
+}
+
+/// None of its files can be read, so a playlist in a circle without waits starts with each tick, as one without files does.
+#[test]
+fn a_circle_through_a_playlist_that_cannot_play_is_the_same_on_both() {
+    let list = with_cue(playlist("1", &["missing.wav"; 6], 0.0, false), |cue| {
+        let CueKind::Playlist(list) = &mut cue.kind else { unreachable!() };
+        list.shuffle = Shuffle::PerPass;
+        cue.second_trigger = SecondTrigger::Restart;
+        cue.follow = Follow::new(FollowWhen::Start);
+    });
+    let wait = control("2", CueKind::Wait(WaitCue { duration: 0.0 }));
+    let wait = with_follow(wait, FollowWhen::AfterEnd { secs: 0.01 });
+    let back = go_to("3", Some(list.id), true);
+    let mut pair = Pair::with(Show { cues: vec![list, wait, back], ..Show::default() }, Way::Bursts);
+    (pair.reports, pair.loads_at_once) = (Some(250), true);
+    pair.run(20);
+    pair.act(Action::Go);
+    pair.run(100);
+    let mut unlike = repair::Unlike::default();
+    for _ in 0..200 {
+        pair.run(10);
+        assert!(!unlike.lasts(&mut pair, 250), "at {}", pair.lead.ms);
+    }
+    assert_eq!(pair.repaired(), []);
+}
+
+/// A circle that pauses a cue and has it go on in turn, with each tick: the one beside does so as much later as commands take,
+/// so that it always seems to do the opposite. Nothing is repaired, and [`repair::Unlike`] knows better.
+#[test]
+fn a_circle_that_pauses_in_turn_is_the_same_on_both() {
+    let music = with_second(sound("m", "len9000.wav"), SecondTrigger::Pause);
+    // A short one that is sent back to its begin over and over, where it starts the music.
+    let first =
+        with_sound(sound("1", "len130.wav"), |sound| sound.marks = vec![triggers::starts(0.0, &music)]);
+    let to = PositionTo::Relative { secs: -0.06 };
+    let targets = Targets::Cues(vec![first.id]);
+    let again = control("2", CueKind::Position(PositionCue { targets, to, crossfade_ms: 5.0 }));
+    let mut first = first;
+    let CueKind::Sound(sound) = &mut first.kind else { unreachable!() };
+    sound.marks.push(triggers::starts(0.0, &again));
+    let (circle, cues) = (first.id, vec![first, again, music]);
+    let mut pair = Pair::with(Show { cues, ..Show::default() }, Way::Constant(30));
+    (pair.reports, pair.loads_at_once) = (Some(250), true);
+    pair.act(Action::StartCue(circle));
+    pair.run(200);
+    let (mut unlike, mut seems) = (repair::Unlike::default(), 0);
+    for _ in 0..200 {
+        pair.run(10);
+        seems += usize::from(!pair.unlike().is_empty());
+        assert!(!unlike.lasts(&mut pair, 250), "at {}", pair.lead.ms);
+    }
+    assert!(seems > 100, "{seems}");
+    assert_eq!(pair.repaired(), []);
+}

@@ -979,14 +979,31 @@ fn a_voice_that_was_ahead_does_no_trigger_again() {
 
 /// Since when each thing has been different.
 #[derive(Default)]
-pub(super) struct Unlike(std::collections::HashMap<String, u64>);
+pub(super) struct Unlike {
+    since: std::collections::HashMap<String, u64>,
+    /// What ran on the first, and when.
+    before: VecDeque<(Instant, crate::mirror::Snapshot)>,
+}
 
 impl Unlike {
     /// Something has been different for longer than `ms`.
     pub(super) fn lasts(&mut self, pair: &mut Pair, ms: u64) -> bool {
-        let (unlike, at) = (pair.unlike(), pair.lead.ms);
-        self.0.retain(|what, _| unlike.contains(what));
-        unlike.into_iter().any(|what| at - *self.0.entry(what).or_insert(at) > ms)
+        let (mut unlike, at) = (pair.unlike(), pair.lead.ms);
+        // A circle of cues without waits may pause and resume a cue in turn, with each tick. Commands take their way, so the
+        // other does just the same that much later, where the first does the opposite: that is no difference.
+        if let Way::Constant(way) = pair.way {
+            self.before.push_back((pair.lead.now(), sent(&pair.lead.runner.snapshot(pair.lead.now()))));
+            while self.before.len() > way as usize / 10 + 1 {
+                self.before.pop_front();
+            }
+            if let Some((then, snapshot)) = self.before.front().filter(|_| !unlike.is_empty()) {
+                let (now, late) = (pair.beside.now(), pair.lead.now() - *then);
+                let lately = pair.beside.runner.unlike(snapshot, now - *then, now);
+                unlike.retain(|what| late.as_millis() < u128::from(way) || lately.contains(what));
+            }
+        }
+        self.since.retain(|what, _| unlike.contains(what));
+        unlike.into_iter().any(|what| at - *self.since.entry(what).or_insert(at) > ms)
     }
 }
 

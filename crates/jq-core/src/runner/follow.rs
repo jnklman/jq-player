@@ -15,7 +15,7 @@ use super::{Runner, secs};
 use crate::mirror::{Offset, Snapshot, ToldKind, VoiceName};
 
 /// The crossfade of a shift.
-const SHIFT_CROSSFADE: Duration = Duration::from_millis(15);
+pub(super) const SHIFT_CROSSFADE: Duration = Duration::from_millis(15);
 /// What has to lie between a voice and the end of a loop or of the file for a shift: it is read ahead of what is heard, a
 /// stretched one by more.
 const ROOM: f64 = 0.05;

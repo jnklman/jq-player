@@ -21,6 +21,7 @@ use super::active::{
     OnExit, SpeedSet, Timer, TimerKind, Way,
 };
 use super::busses::SendTold;
+use super::follow::SHIFT_CROSSFADE;
 use super::load::Placing;
 use super::playlist::item_sound;
 use super::snapshot::Again;
@@ -34,8 +35,8 @@ use crate::effects::{self, live::LiveEffects};
 use crate::faders;
 use crate::forward::{MovedSend, Placed, VirtualEngine};
 use crate::mirror::{
-    Call, Choice, Compared, Offset, Repair, Repaired, Snapshot, ToldBus, ToldChain, ToldCursor, ToldFade,
-    ToldKind, ToldOrder, ToldRamp, ToldRange, ToldTimer, ToldVoice, ToldWay, VoiceName, same_gain,
+    Call, Choice, Compared, Offset, Place, Repair, Repaired, Snapshot, ToldBus, ToldChain, ToldCursor,
+    ToldFade, ToldKind, ToldOrder, ToldRamp, ToldRange, ToldTimer, ToldVoice, ToldWay, VoiceName, same_gain,
     same_level,
 };
 use crate::notice::{CueName, Notice};
@@ -868,6 +869,12 @@ impl Runner {
         Late(self.offsets(mine, theirs, age).into_iter().filter_map(of).collect())
     }
 
+    /// None of the files of cue `id` could be read here. (Each start has them tried again.)
+    fn is_unreadable(&self, id: CueId) -> bool {
+        let fails = |file: &String| self.cache.error(&self.media.resolve(file)).is_some();
+        self.show.cue(id).is_some_and(|cue| cue.media_files().into_iter().all(fails))
+    }
+
     /// All that is not as it was there `age` ago and as it has gone on since.
     fn differences(&self, mine: &Snapshot, theirs: &Snapshot, age: Duration) -> Vec<Differs> {
         let mut found = Vec::new();
@@ -881,10 +888,11 @@ impl Runner {
                 |told: &Snapshot| told.begun.iter().find(|(of, _)| *of == cue).map_or(0, |(_, begun)| *begun);
             let differs = Differs::Order(cue);
             // (Only an order that is drawn goes by which start it is for, and one file or none has no order. A playlist without
-            // any starts over with each tick in a circle of cues without waits, where the two never count alike.)
+            // any that can be read starts over with each tick in a circle of cues without waits, where the two never count
+            // alike. Once one can be, the next report finds it.)
             let kind = self.show.cue(cue).map(|cue| &cue.kind);
             let drawn = matches!(kind, Some(CueKind::Playlist(list)) if list.shuffle != Shuffle::Off && list.items.len() > 1);
-            if drawn && of(mine) != of(theirs) && !found.contains(&differs) {
+            if drawn && of(mine) != of(theirs) && !found.contains(&differs) && !self.is_unreadable(cue) {
                 found.push(differs);
             }
         }
@@ -1727,7 +1735,7 @@ impl Runner {
                 self.await_file(told, age, now);
                 return false;
             }
-            Can::Never => return false,
+            Can::Never => return old.is_some_and(|old| self.jump_there(old, told, age, now)),
         };
         let Some(cue) = self.show.cue(told.name.0).cloned() else { return false };
         let sound = Self::sound_there(&cue, told);
@@ -1803,6 +1811,35 @@ impl Runner {
             sound.marks.extend(told.triggers.list.iter().map(VoiceTrigger::mark));
         }
         sound
+    }
+
+    /// Has voice `i` jump to where it is there by now, as it cannot be started anew: an edit has taken the file from its cue
+    /// while that still plays. Only if the place is all that differs, and lies outside of loops, whose passes a jump does not
+    /// set, and if nothing lies on a way back that its triggers would start again.
+    fn jump_there(&mut self, i: usize, told: &ToldVoice, age: Duration, now: Instant) -> bool {
+        let a = &self.active[i];
+        let own = self.told_voice(a, now);
+        let gone = if told.paused { Duration::ZERO } else { age };
+        let again = a.again(told.at.pass, told.exits, told.cut_short);
+        let on = gone.as_secs_f64() * f64::from(told.rate.now(gone)).clamp(0.01, 100.0);
+        let to = self.rounds(a).on(told.at, on, again);
+        let item = |voice: &ToldVoice| voice.item.map(|item| item.file);
+        let same = a.plays_file()
+            && (own.go, own.paused, own.exits, own.cut_short)
+                == (told.go, told.paused, told.exits, told.cut_short)
+            && item(&own) == item(told)
+            && alike(own.range.as_ref(), told.range.as_ref(), ToldRange::is_like);
+        let starts_again = a.triggers.iter().any(|trigger| (to.secs..=own.at.secs).contains(&trigger.at));
+        let (true, None, None, false, Some(elapsed)) = (same, to.pass, to.gap, starts_again, told.elapsed)
+        else {
+            return false;
+        };
+        let elapsed = elapsed + gone.as_secs_f64();
+        let place = Place { voice: told.name, secs: to.secs, back: false, elapsed };
+        let (voice, frame) = (a.voice, self.frame_at(to.secs));
+        let crossfade = self.engine.frames(SHIFT_CROSSFADE);
+        self.seek_voices(&[(voice, frame, Some(place))], now, crossfade);
+        true
     }
 
     /// [`Runner::start_there`], with its file at hand.

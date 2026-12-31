@@ -557,6 +557,7 @@
   `sane_…`). A `Told` with counts or places no runner could have told is not obeyed (`Told::is_sane`): a new number by which something is
   reckoned or kept has to be checked there. A wait is moved only by `Timer::nudge`, so that `add_timer` still knows it,
   and one that is over here (`Repairs::over`) is not set again from a report that still has it, nor is taken away what came of it.
+  A voice whose file an edit has taken from its cue cannot be started anew: where only its place is wrong, it jumps (`jump_there`).
   What still waits for its file when this computer takes over starts all the same
   (`Repairs::awaited`), but for what the operator does meanwhile. Fades are
   looked up by their cue, so one never has two (`Fading::with` joins them). What a voice's triggers have started is as late as the voice until that is shifted (`Late`): never bring it to its time by itself.
