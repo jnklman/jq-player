@@ -2,12 +2,14 @@
 //! clicking and typing in a window. For the language see [`crate::i18n::testing`].
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    ElementId, Entity, Keystroke, Modifiers, Role, TestAppContext, VisualTestContext, WindowHandle,
+    App, ElementId, Entity, Global, Keystroke, Modifiers, Role, Task, TestAppContext, VisualTestContext,
+    WindowHandle,
 };
 use jq_backend::backend::Request;
 use jq_backend::channel::Backend;
@@ -48,6 +50,27 @@ pub fn store_with(
 /// The bundled libraries and a folder for the operator's own, which goes when the test ends.
 pub fn libraries() -> Arc<Libraries> {
     Arc::new(Libraries::load(Some(jq_testdir::folder("jq-app-test")), None, None))
+}
+
+/// Set where the test itself answers requests, after the program has begun to wait: all runs on its one thread, so a wait that
+/// blocks would never end. The program then looks for answers as the clock goes on. (Not where another thread answers, which
+/// the clock does not wait for.)
+pub struct AnswersLater;
+
+impl Global for AnswersLater {}
+
+/// The answer to a request as [`AnswersLater`] has it; `None` if none can come any more.
+pub fn answered<T: Send + 'static>(answer: Receiver<T>, cx: &App) -> Task<Option<T>> {
+    let clock = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        loop {
+            match answer.try_recv() {
+                Ok(answer) => return Some(answer),
+                Err(TryRecvError::Disconnected) => return None,
+                Err(TryRecvError::Empty) => clock.timer(Duration::from_millis(1)).await,
+            }
+        }
+    })
 }
 
 /// The edits sent since last asked (their replies dropped).

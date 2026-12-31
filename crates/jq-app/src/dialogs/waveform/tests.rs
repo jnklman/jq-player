@@ -17,6 +17,21 @@ use crate::waveform::peaks::Load;
 
 mod triggers;
 
+/// For the tests of the dialog over it.
+impl WaveformDialog {
+    pub(in crate::dialogs) fn select_mark(&self, i: usize, cx: &mut Context<Self>) {
+        self.select(Selection::Mark(i), cx);
+    }
+
+    pub(in crate::dialogs) fn marks(&self) -> &[Mark] {
+        &self.draft.marks
+    }
+
+    pub(in crate::dialogs) fn press_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(window, cx);
+    }
+}
+
 /// The dialog on a sound cue of 40 s with an end fade, its peaks read.
 fn dialog(
     cx: &mut TestAppContext,
@@ -173,10 +188,7 @@ fn press(window: WindowHandle<WaveformDialog>, key: PlayerKey, cx: &mut TestAppC
 fn updates(rx: &Receiver<Request>) -> Vec<Cue> {
     rx.try_iter()
         .filter_map(|request| match request {
-            Request::Edit(op, _) => match *op {
-                EditOp::UpdateCue { cue } => Some(*cue),
-                _ => None,
-            },
+            Request::UpdateCue(cue, ..) => Some(*cue),
             _ => None,
         })
         .collect()

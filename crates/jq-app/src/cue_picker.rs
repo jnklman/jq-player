@@ -1,11 +1,12 @@
 //! Choosing a cue of the list, for whatever starts one: a soundboard button, a trigger.
 
 use gpui_kit::{App, ElementId, SharedString, Window};
-use jq_show::{Cue, CueId};
+use jq_show::{Cue, CueId, MarkTrigger};
 
-use crate::cue::picker_name;
+use crate::cue::{own_title, picker_name};
 use crate::i18n::t;
 use crate::model::ShowModel;
+use crate::triggers;
 use crate::widgets::{Choice, MenuTrigger, select_or};
 
 /// The cues of the main list that are `wanted`, as a picker's choices.
@@ -39,9 +40,43 @@ pub fn start_select(
     select_or(id, choices, cue.as_ref(), t!("board.choose_cue").into(), disabled, name, on_change)
 }
 
+/// The choices for what `trigger` starts, a cue of its own first, and the chosen one.
+fn trigger_choices(
+    show: &ShowModel,
+    trigger: &MarkTrigger,
+    without: impl Fn(&Cue) -> bool,
+) -> (Vec<Choice<CueId>>, Option<CueId>) {
+    let linked = triggers::linked(trigger);
+    let mut choices = start_choices(show, linked, without);
+    let own = trigger.own_cue();
+    if let Some(own) = own {
+        choices.insert(0, Choice::new(own.id, t!("own_cue.choice", title = own_title(own))));
+    }
+    (choices, own.map(|own| own.id).or(linked))
+}
+
+/// A [`start_select`] for a trigger, which can have a cue of its own: another one chosen takes its place.
+pub fn trigger_select(
+    id: impl Into<ElementId>,
+    show: &ShowModel,
+    trigger: &MarkTrigger,
+    without: impl Fn(&Cue) -> bool,
+    disabled: bool,
+    name: impl Into<SharedString>,
+    on_change: impl Fn(CueId, &mut Window, &mut App) + 'static,
+) -> MenuTrigger {
+    let (choices, chosen) = trigger_choices(show, trigger, without);
+    let choose = move |cue: CueId, window: &mut Window, cx: &mut App| {
+        if Some(cue) != chosen {
+            on_change(cue, window, cx);
+        }
+    };
+    select_or(id, choices, chosen.as_ref(), t!("board.choose_cue").into(), disabled, name, choose)
+}
+
 #[cfg(test)]
 mod tests {
-    use jq_show::{CueKind, GroupCue, SceneCue, Show, WaitCue};
+    use jq_show::{CueKind, CueStart, GroupCue, SceneCue, Show, WaitCue};
 
     use super::*;
     use crate::model::View;
@@ -49,6 +84,22 @@ mod tests {
     fn wait(number: &str) -> Cue {
         let cue = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
         Cue { number: number.into(), title: "Rain".into(), ..cue }
+    }
+
+    #[test]
+    fn an_own_cue_is_chosen_before_those_of_the_list() {
+        let (listed, own) = (wait("1"), wait(""));
+        let show = Show { cues: vec![listed.clone()], ..Show::default() };
+        let show = ShowModel::new(View { show, ..View::default() });
+        let ids = |starts| {
+            let trigger = MarkTrigger { starts, ..MarkTrigger::default() };
+            let (choices, chosen) = trigger_choices(&show, &trigger, |_| false);
+            (choices.into_iter().map(|choice| choice.value).collect::<Vec<_>>(), chosen)
+        };
+        assert_eq!(ids(None), (vec![listed.id], None));
+        assert_eq!(ids(Some(CueStart::Link(listed.id))), (vec![listed.id], Some(listed.id)));
+        let id = own.id;
+        assert_eq!(ids(Some(CueStart::Own(Box::new(own)))), (vec![id, listed.id], Some(id)));
     }
 
     #[test]

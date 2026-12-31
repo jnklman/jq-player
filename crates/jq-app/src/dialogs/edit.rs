@@ -4,16 +4,25 @@
 //! dialog that stays open on applying (the settings) has nothing to apply until the next change, and its "Cancel" says
 //! "Close" while nothing is changed. What a field still holds is taken into the draft before either.
 
+use std::rc::Rc;
+
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, DismissEvent, Div, Entity, EventEmitter, WeakEntity, Window, div};
+use gpui_kit::{
+    AnyElement, App, Context, DismissEvent, Div, Entity, EventEmitter, SharedString, WeakEntity, Window, div,
+    px,
+};
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 
 use super::question::{Unsaved, ask_unsaved};
+use crate::assets::Icon;
 use crate::i18n::t;
 use crate::store::Store;
-use crate::widgets::{DialogHost, Tip, TipExt, commit_typing_in_place, dialog_footer, outline, primary};
+use crate::theme::{radius, space};
+use crate::widgets::{
+    DialogHost, Tip, TipExt, commit_typing_in_place, dialog_footer, ghost, icon, outline, primary,
+};
 
 /// The state of a dialog's draft.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,6 +164,37 @@ pub fn edit_footer_status<V: 'static>(
                 .on_click(cx.listener(move |this, _, window, cx| cancel(this, window, cx))),
         )
         .child(apply)
+}
+
+/// The buttons for undo and redo in a dialog's draft, for its footer; `works`: whether there is a step back and one
+/// forward. `run` is given `true` for redo.
+pub fn step_buttons(
+    id: &'static str,
+    works: (bool, bool),
+    run: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Div {
+    let run = Rc::new(run);
+    let step = |of: &str, glyph: Icon, label: String, keys: &str, enabled: bool, redo: bool| {
+        let run = run.clone();
+        div()
+            .id(SharedString::from(format!("{id}-{of}")))
+            .flex()
+            .with_tip(Tip::new(label.clone()).keys(format!("{}+{keys}", t!("key.ctrl"))))
+            .child(
+                ghost(SharedString::from(format!("{id}-{of}-button")), enabled)
+                    .size(space(8.0))
+                    .rounded(radius::MD)
+                    .accessibility_label(label)
+                    .on_click(move |_, window, cx| run(redo, window, cx))
+                    .child(div().flex().child(icon(glyph, px(17.0)))),
+            )
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(space(1.0))
+        .child(step("undo", Icon::ArrowUUpLeft, t!("header.undo"), "Z", works.0, false))
+        .child(step("redo", Icon::ArrowUUpRight, t!("header.redo"), "Y", works.1, true))
 }
 
 /// Closes the dialog, but with changes not applied (and not in show mode) asks first whether to keep editing, discard

@@ -94,7 +94,13 @@ fn on_start(
             let top_level = all(|show, id| show.position(id).is_some());
             (show.view.show.exclusive.clone(), top_level, !top_level && all(ShowModel::takes_keys))
         });
-    let show_label = if buttons {
+    let on_trigger = store.read(cx).show.as_ref().is_some_and(|show| {
+        let show = &show.view.show;
+        edit.cues().iter().all(|cue| show.is_root(cue.id) && show.own_place(cue.id).is_some())
+    });
+    let show_label = if on_trigger {
+        t!("others_group.show_default_trigger")
+    } else if buttons {
         t!("others_group.show_default_board")
     } else if top_level {
         let effect =

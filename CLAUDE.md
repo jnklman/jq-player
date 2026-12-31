@@ -447,7 +447,7 @@
   `keep_triggers`). In which loop a place lies and how many passes that has is `SoundCue::repeat_at` alone; where it is `Off`,
   the passes of a trigger do not count. In the program, how a trigger looks, what is wrong with it (also in a draft,
   `Show::lead_back`) and changes to one by its id are `crates/jq-app/src/triggers.rs`, for the waveform dialog and the
-  inspector alike; whatever picks a cue to start uses `start_select` (`cue_picker.rs`).
+  inspector alike; whatever picks a cue to start uses `start_select` or, for a trigger, `trigger_select` (`cue_picker.rs`).
 - **Own cues of triggers** (`CueStart::Own`, `crates/jq-show/src/model/own.rs`, shared with the soundboard's buttons): of any type,
   in no list, without number, follow, repeat, keys or link; the triggers in them only link to cues of the list.
   `Cue::settle_own_cues` sees to that wherever cues come in (file, every edit, presets). They are cues beside the
@@ -474,6 +474,15 @@
   devices and in one undo step; whatever ends that before leaves none of them. Until `Request::DraftOver` the clean-up of the
   media folder leaves alone what a draft has got (`Session::drafts`). Tests: `session/tests/working.rs` does any edit in any order
   (a new one belongs in its `any_edit`; more with `WORKING_SEEDS=0..300`).
+- **The dialog of an own cue** (jq-app's `dialogs/own_cue.rs`) is a pinned inspector on a second `Store` (`Store::on_copy`,
+  `store/on_copy.rs`), which shows the working copy as the main one shows the show. `OnCopy::addressed` marks what is about the
+  copy, all else goes where the main store sends it: a new `Request` that is about a cue has to be sorted in there. Notices are always the main
+  store's; a new `DialogKind` says in `is_of_the_show` whose dialog it is, and one about a cue is opened over it with the store on the copy.
+  So a dialog that may be open twice (waveform, group) is one per store. If the copy ends, all from that dialog upward closes
+  (`DialogHost::close_from`). Whatever shows a trigger offers its own cue by `own_cues.rs`: an `OwnPlace` says whose trigger it is and
+  where the cue goes with "Done" (into the show, or into a dialog's draft, as one step of its undo). A dialog with such a draft keeps the
+  last `Brought` beside it, applies with `Request::UpdateCue`, stays open and locked until that is answered (`StopUpdate` if cancelled meanwhile), and says
+  `DraftOver` when it goes. A test that answers requests itself sets `testing::AnswersLater`.
 
 - **Triggers in the engine** (`crates/jq-engine/src/voice/triggers.rs`): `VoiceParams::triggers` are places told ahead by
   `Event::TriggerAhead`, two callbacks and `TRIGGER_LEAD` before they are heard, with the exact frame of the output (`at`, counted

@@ -2,16 +2,18 @@
 //! starts, on which passes, and what is wrong with it.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Stateful, Window, div, px, rgb};
-use jq_show::{CueId, CueStart, Mark, MarkTrigger};
+use gpui_kit::{App, Context, Div, Stateful, Window, div, px, rgb};
+use jq_backend::session::WorkingDraft;
+use jq_show::{CueId, CueStart, Mark, MarkTrigger, TriggerId};
 
 use super::selection::{Panel, TIME};
 use super::{Look, WaveformDialog, column};
 use crate::assets::Icon;
-use crate::cue_picker::start_select;
+use crate::cue_picker::trigger_select;
 use crate::i18n::t;
 use crate::keys::PlayerKey;
-use crate::theme::color;
+use crate::own_cues::{self, OwnPlace};
+use crate::theme::{color, space};
 use crate::triggers::{self, TriggerLook};
 use crate::waveform::Times;
 use crate::waveform::selection::Selection;
@@ -67,6 +69,10 @@ impl WaveformDialog {
             let show = &self.store.read(cx).show.as_ref()?.view.show;
             (TriggerLook::of(show, trigger), triggers::problems(show, self.cue, &sound, file, mark))
         };
+        let mut problems = problems;
+        if let Some(show) = self.store.read(cx).show.as_ref() {
+            problems.extend(own_cues::problems(show, self.cue, mark.at, trigger, &self.told));
+        }
         let mut fields = fields;
         fields.extend(self.starts_field(trigger, locked, cx));
         if passes {
@@ -113,14 +119,14 @@ impl WaveformDialog {
         field(t!("wave.function"), div().my(px(-1.0)).child(switch)).flex_none()
     }
 
-    /// The cue a trigger starts, one of the list.
+    /// The cue a trigger starts, one of the list or its own, with the buttons for that.
     fn starts_field(&self, trigger: &MarkTrigger, locked: bool, cx: &mut Context<Self>) -> Option<Div> {
         let this = cx.entity().downgrade();
         let (id, own) = (trigger.id, self.cue);
-        let picker = start_select(
+        let picker = trigger_select(
             "wf-trigger-starts",
             self.store.read(cx).show.as_ref()?,
-            triggers::linked(trigger),
+            trigger,
             |cue| cue.id == own,
             locked,
             t!("board.starts"),
@@ -137,7 +143,46 @@ impl WaveformDialog {
                 });
             },
         );
-        Some(column(t!("board.starts"), STARTS, picker))
+        let buttons = own_cues::buttons(0, trigger, self.own_place(id, cx), false, locked, &self.store, cx);
+        let control = div()
+            .flex()
+            .gap(space(1.5))
+            .child(div().w(px(STARTS)).flex_none().child(picker))
+            .children(buttons);
+        Some(div().flex_none().child(field(t!("board.starts"), control)))
+    }
+
+    /// The place of trigger `id` in the draft, for its own cue.
+    pub(in crate::dialogs) fn own_place(&self, id: TriggerId, cx: &mut Context<Self>) -> OwnPlace {
+        let (from, to) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let given = self.drafted.clone();
+        let host = move |cx: &App| {
+            let this = from.upgrade()?;
+            let this = this.read(cx);
+            given.set(true);
+            Some((this.drafted_cue(cx)?, this.brought.clone()))
+        };
+        let taken = move |draft: WorkingDraft, cx: &mut App| {
+            let _ = to.update(cx, |this, cx| this.take_own(id, draft, cx));
+        };
+        OwnPlace::in_draft(id, host, taken)
+    }
+
+    /// Puts the own cue of trigger `id` into the draft, as one step.
+    fn take_own(&mut self, id: TriggerId, draft: WorkingDraft, cx: &mut Context<Self>) {
+        let WorkingDraft { own, brought, problems } = draft;
+        // Not undone with the cue: a redo needs it again, and what is not used is left out in the end.
+        self.brought = brought;
+        self.told.retain(|(cue, _)| *cue != own);
+        self.told.push((own.clone(), problems));
+        self.change(
+            |times| {
+                triggers::change(&mut times.marks, id, |trigger| {
+                    trigger.starts = Some(CueStart::Own(Box::new(own)));
+                })
+            },
+            cx,
+        );
     }
 
     fn passes_field(

@@ -13,6 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ElementId, Entity, MouseButton, ScrollHandle, SharedString, TestSupportExt, Window, div, px, rgb,
 };
+use jq_core::CueName;
 use jq_show::{ControlKind, Cue, CueId, CueKind, StopwatchAction, TargetMode, Targets};
 
 use super::edit::{CueEdit, patch};
@@ -21,7 +22,7 @@ use super::effect_state::with_state;
 use super::rows::{FieldGroup, FieldRow, Rows};
 use crate::assets::Icon;
 use crate::control::{previous_of, target_mode_label};
-use crate::cue::picker_name;
+use crate::cue::{cue_name, picker_name};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::model::ShowModel;
@@ -42,6 +43,15 @@ pub fn matches_filter(cue: &Cue, filter: &str) -> bool {
 /// The cues a control cue `cue` of `kind` can act on: every cue of the show but itself, by type.
 pub fn candidates<'a>(show: &'a ShowModel, cue: &Cue, kind: ControlKind) -> Vec<&'a Cue> {
     show.all_cues().into_iter().filter(|other| other.id != cue.id && kind.can_act_on(other)).collect()
+}
+
+/// Whose trigger has `cue` of its own, for a picker; empty for all others.
+fn trigger_of(show: &ShowModel, cue: &Cue) -> String {
+    // They have no number, and looking for the others would take a while.
+    let place = cue.number.is_empty().then(|| show.view.show.own_place(cue.id)).flatten();
+    place
+        .map(|place| t!("triggers.of", cue = cue_name(&CueName::of(&show.view.show, place.of))))
+        .unwrap_or_default()
 }
 
 /// `targets` with `id` added (`on`) or taken out.
@@ -184,7 +194,8 @@ fn target_group(
     let busses = bus_choices(&show.view.show);
     let first_bus = busses.first().map(|bus| bus.value.clone());
     let previous = previous_of(show, cue).map(picker_name);
-    let candidates: Vec<Cue> = candidates(show, cue, kind).into_iter().cloned().collect();
+    let candidates: Vec<(Cue, String)> =
+        candidates(show, cue, kind).into_iter().map(|cue| (cue.clone(), trigger_of(show, cue))).collect();
     // The own cue of a soundboard button or a trigger has none before it.
     let alone = show.position(cue.id).is_none() && show.view.show.is_root(cue.id);
     let modes = cue
@@ -249,7 +260,7 @@ fn target_group(
 fn chosen_row(
     cue: &Cue,
     chosen: &[CueId],
-    candidates: &[Cue],
+    candidates: &[(Cue, String)],
     rows: &Rows,
     window: &mut Window,
     cx: &mut App,
@@ -259,30 +270,31 @@ fn chosen_row(
     let scroll = window.use_keyed_state("target-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
     let bar = window.use_keyed_state("target-bar", cx, |_, _| HoverBar::default());
     let typed = filter.read(cx).value().to_string();
-    let shown: Vec<&Cue> = candidates.iter().filter(|other| matches_filter(other, &typed)).collect();
+    let shown: Vec<_> = candidates.iter().filter(|(other, _)| matches_filter(other, &typed)).collect();
     let items: Vec<_> = shown
         .iter()
         .enumerate()
-        .map(|(i, other)| {
+        .map(|(i, (other, of))| {
             let id = other.id;
             let on = chosen.contains(&id);
             let chosen = chosen.to_vec();
             let (own, given) = (cue.clone(), rows.clone());
-            let name = format!("{} {}", other.number, other.title).trim().to_owned();
+            let name = format!("{} {} {of}", other.number, other.title).trim().to_owned();
             // In `fg_2`: the number monospaced in `primary`, the title cut off.
             let content = div()
                 .flex()
                 .min_w_0()
                 .items_center()
                 .gap(space(2.0))
-                .child(
+                .children((!other.number.is_empty()).then(|| {
                     div()
                         .flex_none()
                         .font_family(font::MONO)
                         .text_color(rgb(color::PRIMARY))
-                        .child(other.number.clone()),
-                )
-                .child(div().min_w_0().truncate().child(other.title.clone()));
+                        .child(other.number.clone())
+                }))
+                .child(div().min_w_0().truncate().child(other.title.clone()))
+                .children((!of.is_empty()).then(|| hint(of.clone()).min_w_0().truncate()));
             checkbox_with(
                 ElementId::NamedInteger("target".into(), i as u64),
                 on,

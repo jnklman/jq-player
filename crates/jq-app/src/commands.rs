@@ -579,13 +579,15 @@ pub fn add_at(store: &mut Store, what: Add, place: Place, cx: &mut Context<Store
 }
 
 /// Where a new cue goes: at `index` (`None`: the end) of the main list, or of the group `group`; or onto the
-/// soundboard.
+/// soundboard, or into a trigger.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Place {
     pub index: Option<usize>,
     pub group: Option<CueId>,
     /// On buttons from this cell on, instead of into a list.
     pub board: Option<BoardCell>,
+    /// The own cue of the trigger in [`Store::making`], instead of into a list.
+    pub trigger: bool,
 }
 
 impl Place {
@@ -596,11 +598,16 @@ impl Place {
 
     /// At `index` of the group `group`.
     pub fn in_group(group: CueId, index: usize) -> Self {
-        Self { index: Some(index), group: Some(group), board: None }
+        Self { index: Some(index), group: Some(group), ..Self::default() }
     }
 
     pub fn on_board(cell: BoardCell) -> Self {
         Self { board: Some(cell), ..Self::default() }
+    }
+
+    /// The own cue of a trigger ([`crate::own_cues`]).
+    pub fn on_trigger() -> Self {
+        Self { trigger: true, ..Self::default() }
     }
 
     /// `op`, which adds cues to a list, so that they come to this place.
@@ -614,10 +621,10 @@ impl Place {
 
 /// Whether `what` can be added at `place`: scene markers go only into the main list (a group into a group as long as
 /// they nest no deeper than [`jq_show::MAX_GROUP_DEPTH`], which the show checks), and a button does not hold a scene
-/// marker or a wait, which do nothing on their own.
+/// marker or a wait, which do nothing on their own. A trigger starts all but a scene marker.
 pub fn can_add(what: Add, place: Place) -> bool {
     match what {
-        Add::Scene => place.group.is_none() && place.board.is_none(),
+        Add::Scene => place.group.is_none() && place.board.is_none() && !place.trigger,
         Add::Wait => place.board.is_none(),
         _ => true,
     }
@@ -737,6 +744,13 @@ pub fn add_preset(
     cx: &mut Context<Store>,
 ) {
     let Place { index, group, .. } = place;
+    if place.trigger {
+        let op = EditOp::AddPreset { library: key.library, preset: key.preset, params, index, group };
+        if let Some(making) = store.making.clone() {
+            crate::own_cues::open_after(&cx.entity(), making, Some(op), done, cx);
+        }
+        return;
+    }
     let new_cue = new_cue_at(store, place);
     let done = std::rc::Rc::new(std::cell::RefCell::new(Some(done)));
     let refused = done.clone();
@@ -853,15 +867,16 @@ pub enum Files {
 }
 
 /// Lets the operator pick audio files: the edit that adds cues of them at `place`, taken before the picker opens;
-/// `None` if cancelled.
-fn pick_files(
+/// `None` if cancelled. A trigger starts one sound.
+pub fn pick_files(
     store: &Entity<Store>,
     files: Files,
     place: Place,
     window: &Window,
     cx: &mut App,
 ) -> Task<Option<EditOp>> {
-    let picked = pick_audio(store, true, window, cx);
+    let several = !place.trigger || files == Files::Playlist;
+    let picked = pick_audio(store, several, window, cx);
     cx.spawn(async move |_| {
         let picked = picked.await?;
         Some(files_op(files, picked.paths, picked.import, place))

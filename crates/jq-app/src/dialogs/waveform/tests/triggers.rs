@@ -223,3 +223,26 @@ fn show_mode_leaves_the_triggers_alone(cx: &mut TestAppContext) {
     assert_eq!(draft(window, cx), before);
     assert!(updates(&rx).is_empty());
 }
+
+/// Another cue chosen takes the place of a trigger's own one, which undo brings back; choosing that itself changes nothing.
+#[gpui_kit::test]
+fn a_cue_of_the_list_takes_the_place_of_an_own_one(cx: &mut TestAppContext) {
+    let own = Cue { title: "Thunder".into(), ..Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 })) };
+    let mark = Mark::trigger(5.0, Some(CueStart::Own(Box::new(own.clone()))));
+    let (window, _rx, [_, lights, _]) = music(cx, false, serde_json::json!({ "marks": [mark] }));
+    let own_cue =
+        |cx: &mut TestAppContext| draft(window, cx).marks[0].as_trigger().unwrap().own_cue().cloned();
+    let can_undo =
+        |cx: &mut TestAppContext| window.read_with(cx, |dialog, _| dialog.history.can_undo()).unwrap();
+    select(window, Selection::Mark(0), cx);
+    let pick = |i: usize, cx: &mut TestAppContext| {
+        click(window, "wf-trigger-starts", cx);
+        click(window, ("menu-item", i), cx);
+    };
+    pick(0, cx);
+    assert!(own_cue(cx).as_ref() == Some(&own) && !can_undo(cx));
+    pick(1, cx);
+    assert_eq!(marks(window, cx), [(5.0, Some((Some(lights), String::new())))]);
+    undo(window, false, cx);
+    assert_eq!(own_cue(cx), Some(own));
+}

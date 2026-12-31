@@ -146,7 +146,7 @@ pub struct ListRow<'a> {
 }
 
 /// The runtime state as it last came ([`RuntimeState`]), with when it was right.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RunState {
     pub playhead: Option<CueId>,
     pub active: Vec<Active>,

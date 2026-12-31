@@ -24,8 +24,9 @@ in English and German.
 - **Playhead** with a next-cue display; selection and playhead separate or coupled.
 - **Flow:** pre-wait and a follow cue that starts the next cue at a chosen point (with the start,
   a time after the start, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
-- **Trigger markers** on the waveform of a sound cue start other cues of the list at exact places in the music, in a loop or
-  vamp on every pass or only on those you list (`2, 5, 8-10`).
+- **Trigger markers** on the waveform of a sound cue start other cues at exact places in the music, in a loop or
+  vamp on every pass or only on those you list (`2, 5, 8-10`): cues of the list, or cues of any type of their own, edited in
+  a dialog with the whole inspector.
 - **Load at a time:** load or start a cue as if its GO had been some time ago, with its fades, loops and follow
   cues where they would be.
 - **Soundboard:** pages of buttons that start sounds at once, beside the cue list, with hotkeys

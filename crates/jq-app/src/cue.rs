@@ -41,6 +41,11 @@ pub fn quoted(title: &str) -> String {
     t!("cue.quoted", title = title)
 }
 
+/// The title of a cue that is named by it alone.
+pub fn own_title(cue: &Cue) -> String {
+    if cue.title.is_empty() { t!("group.untitled") } else { cue.title.clone() }
+}
+
 /// A cue as pickers name it: "number · title", without a number only the title.
 pub fn picker_name(cue: &Cue) -> String {
     if cue.number.is_empty() { cue_label(cue) } else { format!("{} \u{b7} {}", cue.number, cue.title) }

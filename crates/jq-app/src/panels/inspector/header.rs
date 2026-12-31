@@ -10,6 +10,7 @@ use gpui_kit::{
     TestSupportExt, Window, canvas, div, point, px, rgb, transparent_black,
 };
 use jq_backend::session::EditOp;
+use jq_core::CueName;
 use jq_core::keys::ControlAction;
 use jq_show::{Cue, CueKind, all_armed};
 
@@ -18,8 +19,7 @@ use super::edit::patch;
 use crate::assets::Icon;
 use crate::commands;
 use crate::control::{CONTROL_KINDS, control_label};
-use crate::cue::cue_label;
-use crate::cue::{type_color, type_title};
+use crate::cue::{cue_label, cue_name, type_color, type_title};
 use crate::dialogs::flag_note::FLAG_NOTE;
 use crate::i18n::t;
 use crate::keys::shortcut;
@@ -105,7 +105,7 @@ impl InspectorBody {
         let this = cx.entity().downgrade();
         let flag = toggle(
             "cue-flag",
-            true,
+            !self.flag_locked(cx),
             if flagged { Icon::FlagFill } else { Icon::Flag },
             t!("cuemenu.flag"),
             if flagged { t!("cuemenu.unflag") } else { t!("header_cue.flag_tip") },
@@ -144,8 +144,14 @@ impl InspectorBody {
         marks
     }
 
+    /// Flags can be set in show mode, but not those of a working copy, which changes only while the show can be edited.
+    fn flag_locked(&self, cx: &App) -> bool {
+        self.edit.locked() && self.store.read(cx).copy().is_some()
+    }
+
     /// The note of the flag, while all the cues have one; like the flag itself it can be changed in show mode too.
-    fn flag_note(&self) -> Option<impl IntoElement + use<>> {
+    fn flag_note(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let locked = self.flag_locked(cx);
         self.edit.cues().iter().all(|cue| cue.flag.is_some()).then(|| {
             div()
                 .flex()
@@ -160,7 +166,7 @@ impl InspectorBody {
                 )
                 .child(
                     div().key_context(FLAG_NOTE).flex().flex_1().child(
-                        text_input(&self.flag, false)
+                        text_input(&self.flag, locked)
                             .aria_label(t!("header_cue.flag_note"))
                             .flex_1()
                             .py_0()
@@ -187,7 +193,12 @@ impl InspectorBody {
                     let at = show.pages().iter().position(|page| page.id == on.id)?;
                     Some(t!("board.page_of", page = page_name(on, at)))
                 });
-                let number = (!scene && page.is_none()).then(|| {
+                // Nor has the own cue of a trigger.
+                let trigger = self.store.read(cx).show.as_ref().and_then(|show| {
+                    let place = show.view.show.own_place(cue.id)?;
+                    Some(t!("triggers.of", cue = cue_name(&CueName::of(&show.view.show, place.of))))
+                });
+                let number = (!scene && page.is_none() && trigger.is_none()).then(|| {
                     text_input(&self.number, locked)
                         .aria_label(t!("header_cue.number"))
                         .w(space(16.0))
@@ -239,7 +250,7 @@ impl InspectorBody {
                         .child(div().flex().flex_none().children(marks)),
                 )
                 .child(line().child(kind).child(self.script_field()))
-                .children(self.flag_note())
+                .children(self.flag_note(cx))
                 .children(page.map(|page| {
                     div()
                         .id("board-page-of")
@@ -250,6 +261,14 @@ impl InspectorBody {
                         .text_color(rgb(color::MUTED_FOREGROUND))
                         .child(icon(Icon::SquaresFour, px(14.0)))
                         .child(page)
+                        .test_support()
+                }))
+                .children(trigger.map(|trigger| {
+                    div()
+                        .id("trigger-of")
+                        .text(text::XS)
+                        .text_color(rgb(color::MUTED_FOREGROUND))
+                        .child(trigger)
                         .test_support()
                 }))
                 .when(scene, |this| {
@@ -283,7 +302,7 @@ impl InspectorBody {
                         .child(div().flex().flex_none().children(marks)),
                 )
                 .child(line().children(badges).child(self.script_field()))
-                .children(self.flag_note())
+                .children(self.flag_note(cx))
             }
         };
         let below = match self.edit.single() {

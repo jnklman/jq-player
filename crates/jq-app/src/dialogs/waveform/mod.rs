@@ -7,7 +7,8 @@
 //! cue as a whole ([`cue`]) and at the right what is selected on the timeline with its times and what can be done with it
 //! ([`selection`]). A section dragged across the waveform becomes a vamp or a part, or is silenced or removed.
 //!
-//! Edits stay in the dialog's draft until "Done" applies them as one undo step (`EditOp::UpdateCue`); meanwhile undo and redo
+//! Edits stay in the dialog's draft until "Done" applies them as one undo step (`Request::UpdateCue`), with the own cues that
+//! triggers got ([`crate::own_cues`]): files of those are copied first, while all stays open and locked. Meanwhile undo and redo
 //! step through the draft ([`DraftHistory`]) and Space works the player instead of GO (where GO does not win:
 //! `crate::keys`). I, O, M and T set the start, the end, a mark to jump to and a trigger where it plays or the cursor is; S splits the part there,
 //! V makes a vamp of the selected section or part, Delete removes what is selected, Ctrl+D and Alt+Left/Right copy and
@@ -23,6 +24,9 @@ mod marks;
 mod selection;
 mod transport;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -30,13 +34,13 @@ use gpui_kit::{
     SharedString, Stateful, Subscription, TestSupportExt, WeakEntity, Window, div, px, rgb,
 };
 use jq_backend::backend::Request;
-use jq_backend::session::EditOp;
+use jq_backend::session::{Brought, Problem};
 use jq_core::Action;
 use jq_show::parts::moved_position_cues;
 use jq_show::paths::file_name;
 use jq_show::{Cue, CueId, CueKind, Mark, Material, Remap, SoundCue, Vamp, round_ms, sort_marks};
 
-use super::edit::{Draft, edit_footer_status, leave, send_edit};
+use super::edit::{Draft, edit_footer_status, leave, step_buttons};
 use crate::assets::Icon;
 use crate::cue::{cue_label, rate_label};
 use crate::draft_history::DraftHistory;
@@ -52,7 +56,7 @@ use crate::waveform::timeline::{SectionAction, Shown, Timeline, TimelineEvent};
 use crate::waveform::{Edge, Handle, Times, drag_handle, trim_times};
 use crate::widgets::{
     DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, closer, commit_typing,
-    destructive, dialog_body_filled, dialog_header_with, field, filled, ghost, hint, icon, outline, step_run,
+    destructive, dialog_body_filled, dialog_header_with, field, filled, hint, icon, outline, step_run,
     tall_dialog_box,
 };
 
@@ -71,7 +75,7 @@ const CARDS: f32 = 254.0;
 const CUE_CARD: f32 = 460.0;
 
 pub struct WaveformDialog {
-    store: Entity<Store>,
+    pub(super) store: Entity<Store>,
     host: WeakEntity<DialogHost>,
     cue: CueId,
     /// The playlist's item it shows, by its place, with its file when the dialog opened; `None` for a sound cue.
@@ -81,6 +85,12 @@ pub struct WaveformDialog {
     draft: Times,
     history: DraftHistory<Times>,
     timeline: Entity<Timeline>,
+    /// What the own cues in the draft bring into the show, as the last of them said.
+    brought: Brought,
+    /// Own cues that came into the draft, with what is wrong with them.
+    told: Vec<(Cue, Vec<Problem>)>,
+    /// The draft was given away for an own cue: the show thread keeps the files of that until it hears that the draft is over.
+    drafted: Rc<Cell<bool>>,
     saving: bool,
     trimming: bool,
     /// The dialog itself, which has the focus first.
@@ -180,6 +190,12 @@ impl WaveformDialog {
                 if store.state.preview.as_ref().is_some_and(|preview| preview.cue == this.cue) {
                     store.act(Action::StopPreview);
                 }
+                if this.saving {
+                    store.post(Request::StopUpdate(this.cue));
+                }
+                if this.drafted.get() {
+                    store.post(Request::DraftOver(this.cue));
+                }
             }),
         ];
         Self {
@@ -191,6 +207,9 @@ impl WaveformDialog {
             initial,
             history: DraftHistory::default(),
             timeline,
+            brought: Brought::default(),
+            told: Vec::new(),
+            drafted: Rc::default(),
             saving: false,
             trimming: false,
             focus: cx.focus_handle(),
@@ -201,8 +220,9 @@ impl WaveformDialog {
         }
     }
 
+    /// Nothing can be changed: in show mode, or while "Done" is on its way.
     fn locked(&self, cx: &App) -> bool {
-        self.store.read(cx).locked()
+        self.saving || self.store.read(cx).locked()
     }
 
     /// The place of the playlist item it shows; `None` for a sound cue.
@@ -216,7 +236,7 @@ impl WaveformDialog {
     }
 
     fn draft_state(&self, cx: &App) -> Draft {
-        let locked = self.locked(cx);
+        let locked = self.store.read(cx).locked();
         Draft {
             dirty: !locked && self.draft != self.initial,
             valid: true,
@@ -799,11 +819,29 @@ impl WaveformDialog {
         }
     }
 
+    /// "Cancel", also of a "Done" on its way: nothing gets into the show.
     fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.saving) {
+            self.store.read(cx).post(Request::StopUpdate(self.cue));
+        }
         cx.emit(DismissEvent);
     }
 
-    /// "Done": the draft onto the cue as it is now, as one undo step; nothing changed, it just closes.
+    /// The cue as it is now with the draft.
+    fn drafted_cue(&self, cx: &App) -> Option<Cue> {
+        let mut cue = self.store.read(cx).show.as_ref()?.cue(self.cue)?.clone();
+        match (&mut cue.kind, self.index()) {
+            (CueKind::Sound(sound), None) => self.draft.apply_to(sound),
+            (CueKind::Playlist(playlist), Some(index)) => {
+                self.draft.apply_to_item(&self.initial, playlist, index)
+            }
+            _ => return None,
+        }
+        Some(cue)
+    }
+
+    /// "Done": the draft onto the cue as it is now, as one undo step, once the files of own cues are there; nothing changed,
+    /// it just closes. Refused, it stays with everything in it.
     fn apply(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let draft = self.draft_state(cx);
         if !draft.can_apply() {
@@ -813,20 +851,28 @@ impl WaveformDialog {
             cx.emit(DismissEvent);
             return;
         }
-        let Some(mut cue) = self.store.read(cx).show.as_ref().and_then(|show| show.cue(self.cue)).cloned()
-        else {
-            return;
-        };
-        match (&mut cue.kind, self.index()) {
-            (CueKind::Sound(sound), None) => self.draft.apply_to(sound),
-            (CueKind::Playlist(playlist), Some(index)) => {
-                self.draft.apply_to_item(&self.initial, playlist, index)
-            }
-            _ => return,
-        }
+        let Some(cue) = self.drafted_cue(cx).map(Box::new) else { return };
         self.saving = true;
-        let op = EditOp::UpdateCue { cue: Box::new(cue) };
-        send_edit(&self.store, op, |this: &mut Self| this.saving = false, cx);
+        cx.notify();
+        let brought = Box::new(self.brought.clone());
+        let update = |reply| Request::UpdateCue(cue, brought, reply);
+        let answer = self.store.read(cx).request(update, cx);
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                // Cancelled meanwhile: the refusal is what was asked for.
+                if !std::mem::take(&mut this.saving) {
+                    return;
+                }
+                match answer {
+                    Some(Ok(_)) => cx.emit(DismissEvent),
+                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(e, cx)),
+                    None => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Puts `handle` where the cursor is (or the preview, while it plays), as dragging it there does; a fade-out put
@@ -924,25 +970,13 @@ impl WaveformDialog {
 
     /// The left of the footer: undo and redo in the draft, and what the pointer does on the waveform.
     fn footer_status(&self, locked: bool, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let step = |id: &'static str, glyph: Icon, label: String, keys: &str, enabled: bool, redo: bool| {
-            let this = cx.entity().downgrade();
-            div()
-                .id(id)
-                .flex()
-                .with_tip(Tip::new(label.clone()).keys(format!("{}+{keys}", t!("key.ctrl"))))
-                .child(
-                    ghost(SharedString::from(format!("{id}-button")), enabled && !locked)
-                        .size(space(8.0))
-                        .rounded(radius::MD)
-                        .accessibility_label(label)
-                        .on_click(move |_, window, cx| {
-                            commit_typing(window, cx);
-                            let _ = this.update(cx, |this, cx| this.undo(redo, window, cx));
-                        })
-                        .child(div().flex().child(icon(glyph, px(17.0)))),
-                )
+        let this = cx.entity().downgrade();
+        let step = move |redo, window: &mut Window, cx: &mut App| {
+            commit_typing(window, cx);
+            let _ = this.update(cx, |this, cx| this.undo(redo, window, cx));
         };
-        let (undo, redo) = (self.history.can_undo(), self.history.can_redo());
+        let works = (self.history.can_undo() && !locked, self.history.can_redo() && !locked);
+        let copying = self.saving.then(|| t!("own_cue.copying"));
         let marks = self.item.is_none() && !locked;
         let hints = [t!("wave.hint_click"), t!("wave.hint_drag")]
             .into_iter()
@@ -953,9 +987,8 @@ impl WaveformDialog {
             .flex()
             .items_center()
             .gap(space(1.0))
-            .child(step("wave-undo", Icon::ArrowUUpLeft, t!("header.undo"), "Z", undo, false))
-            .child(step("wave-redo", Icon::ArrowUUpRight, t!("header.redo"), "Y", redo, true))
-            .child(hint(hints).ml(space(2.0)))
+            .child(step_buttons("wave", works, step))
+            .child(hint(copying.unwrap_or(hints)).ml(space(2.0)))
             .into_any_element()
     }
 }
@@ -1020,7 +1053,8 @@ impl DialogView for WaveformDialog {
             let name = file_name(file);
             format!(" · {}", t!("overrides.item", number = index + 1, file = name))
         });
-        format!("{} · {title}{}", t!("wave.title", number = number), item.unwrap_or_default()).into()
+        format!("{} · {title}{}", t!("wave.title", number = number).trim_end(), item.unwrap_or_default())
+            .into()
     }
 
     fn initial_focus(&self, _: &App) -> FocusHandle {
@@ -1032,6 +1066,9 @@ impl DialogView for WaveformDialog {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return self.cancel(window, cx);
+        }
         leave(Self::draft_state, &self.host, Self::apply, window, cx);
     }
 
@@ -1089,7 +1126,7 @@ impl DialogView for WaveformDialog {
 impl Render for WaveformDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let draft = self.draft_state(cx);
-        let locked = draft.locked;
+        let locked = self.locked(cx);
         let store = self.store.read(cx);
         let Some((show, cue)) =
             store.show.as_ref().and_then(|show| show.cue(self.cue).map(|cue| (show, cue)))
@@ -1127,7 +1164,7 @@ impl Render for WaveformDialog {
         self.timeline.update(cx, |timeline, cx| timeline.show(shown, cx));
         let duration = self.timeline.read(cx).duration(cx);
 
-        let header_title = div().flex().items_baseline().child(title).when(locked, |this| {
+        let header_title = div().flex().items_baseline().child(title).when(draft.locked, |this| {
             this.child(
                 div()
                     .ml(space(2.0))
@@ -1138,7 +1175,7 @@ impl Render for WaveformDialog {
         });
         let rate_hint = (rate != 100.0)
             .then(|| hint(t!("wave.rate_hint", rate = rate_label(rate))).text_color(rgb(color::FADE)));
-        let warnings = if locked { Vec::new() } else { self.warnings(cx) };
+        let warnings = if draft.locked { Vec::new() } else { self.warnings(cx) };
         let warnings = (!warnings.is_empty()).then(|| {
             let all = warnings.join(" ");
             div()

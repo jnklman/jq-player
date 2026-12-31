@@ -11,7 +11,7 @@ use jq_show::{
 
 use jq_backend::session::{CueProblem, Problem};
 
-use crate::cue::{picker_name, type_color};
+use crate::cue::{own_title, picker_name, type_color};
 use crate::format::position;
 use crate::i18n::t;
 use crate::problems::{problem_text, timing_text};
@@ -42,7 +42,9 @@ impl TriggerLook {
             return Self { colour: color::STOP_SOFT, cue: Some(t!("board.cue_deleted").into()) };
         };
         let own = cue.color.as_deref().and_then(color_value);
-        Self { colour: own.unwrap_or_else(|| type_color(&cue.kind)), cue: Some(picker_name(cue).into()) }
+        // One of its own has no number, so its title stands alone.
+        let name = if trigger.own_cue().is_some() { own_title(cue) } else { picker_name(cue) };
+        Self { colour: own.unwrap_or_else(|| type_color(&cue.kind)), cue: Some(name.into()) }
     }
 
     /// What the trigger at `at` is called: with its time and what it starts.

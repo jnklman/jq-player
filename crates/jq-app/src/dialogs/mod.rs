@@ -15,6 +15,7 @@ pub mod library;
 pub mod load_at;
 pub mod named;
 pub mod new_show;
+pub mod own_cue;
 pub mod question;
 pub mod recovery;
 pub mod relink;
@@ -44,6 +45,7 @@ use library::import::LibraryImportDialog;
 use library::save_preset::SavePresetDialog;
 use load_at::LoadAtDialog;
 use new_show::{NewShowDialog, SaveAsDialog};
+use own_cue::OwnCueDialog;
 use question::Question;
 use recovery::RecoveryDialog;
 use relink::RelinkDialog;
@@ -79,6 +81,8 @@ pub enum DialogKind {
     Waveform(CueId),
     /// The waveform of a playlist's item (by its place), where it can show the item.
     ItemWaveform(CueId, usize),
+    /// The own cue of a trigger in [`Store::own_cue`], to edit, with a store of its own.
+    OwnCue,
     /// The library dialog, to add a cue at this place.
     Library(crate::commands::Place),
     /// The library file in [`Store::library_import`], to install; also without a show.
@@ -170,6 +174,7 @@ pub fn show_replaced(host: &Entity<DialogHost>, window: &mut Window, cx: &mut Ap
         host.close_all::<InputsDialog>(window, cx);
         host.close_all::<LibraryDialog>(window, cx);
         host.close_all::<LoadAtDialog>(window, cx);
+        host.close_all::<OwnCueDialog>(window, cx);
         host.close_all::<RelinkDialog>(window, cx);
         host.close_all::<SaveChainDialog>(window, cx);
         host.close_all::<SavePresetDialog>(window, cx);
@@ -251,11 +256,22 @@ pub fn open(
                 return;
             }
             // One group dialog: a group's "Edit group" inside it (a nested group) switches it.
-            if let Some(open) = host.read(cx).find::<GroupDialog>() {
+            let open = host.read(cx).all_of::<GroupDialog>();
+            if let Some(open) = open.into_iter().find(|open| open.read(cx).store == *store) {
                 open.update(cx, |dialog, cx| dialog.show_group(group, cx));
                 return;
             }
-            open_once(host, window, cx, |_, cx| GroupDialog::new(own, group, cx));
+            open_view(host, window, cx, |_, cx| GroupDialog::new(own, group, cx));
+        }
+        DialogKind::OwnCue => {
+            let Some(opened) = store.update(cx, |store, _| store.own_cue.take()) else {
+                return;
+            };
+            // There is one working copy at a time.
+            host.update(cx, |host, cx| host.close_all::<OwnCueDialog>(window, cx));
+            if let Some(view) = OwnCueDialog::open(store, opened, weak, window, cx) {
+                host.update(cx, |host, cx| host.open(view, window, cx));
+            }
         }
         DialogKind::Library(place) => {
             open_once(host, window, cx, |window, cx| LibraryDialog::new(own, place, window, cx));
@@ -301,16 +317,16 @@ pub fn open(
             open_once(host, window, cx, |window, cx| SaveChainDialog::new(own, chain, window, cx));
         }
         DialogKind::Waveform(cue) => {
-            if !waveform::can_open(store.read(cx), cue) {
+            if !waveform::can_open(store.read(cx), cue) || shows_waveform(store, host, cx) {
                 return;
             }
-            open_once(host, window, cx, |_, cx| WaveformDialog::new(own, weak, cue, None, cx));
+            open_view(host, window, cx, |_, cx| WaveformDialog::new(own, weak, cue, None, cx));
         }
         DialogKind::ItemWaveform(cue, item) => {
-            if !waveform::can_open_item(store.read(cx), cue, item) {
+            if !waveform::can_open_item(store.read(cx), cue, item) || shows_waveform(store, host, cx) {
                 return;
             }
-            open_once(host, window, cx, |_, cx| WaveformDialog::new(own, weak, cue, Some(item), cx));
+            open_view(host, window, cx, |_, cx| WaveformDialog::new(own, weak, cue, Some(item), cx));
         }
     }
 }
@@ -322,9 +338,23 @@ fn open_once<V: DialogView>(
     cx: &mut App,
     make: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) {
-    if host.read(cx).shows::<V>() {
-        return;
+    if !host.read(cx).shows::<V>() {
+        open_view(host, window, cx, make);
     }
+}
+
+/// Whether a waveform dialog of a cue of `store` is open: over it can be that of a trigger's own cue, whose store is another.
+fn shows_waveform(store: &Entity<Store>, host: &Entity<DialogHost>, cx: &App) -> bool {
+    host.read(cx).all_of::<WaveformDialog>().iter().any(|open| open.read(cx).store == *store)
+}
+
+/// Opens the dialog that `make` builds on `host`.
+fn open_view<V: DialogView>(
+    host: &Entity<DialogHost>,
+    window: &mut Window,
+    cx: &mut App,
+    make: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) {
     let view = cx.new(|cx| make(window, cx));
     host.update(cx, |host, cx| host.open(view, window, cx));
 }

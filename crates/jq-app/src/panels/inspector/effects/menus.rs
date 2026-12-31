@@ -130,11 +130,11 @@ impl ChainView {
                 let edited = view.edited.as_ref();
                 let one = edited.is_some_and(|edited| edited.chains.len() == 1) && !view.chain().is_empty();
                 let some = edited.is_some_and(|edited| edited.chains.iter().any(|chain| !chain.is_empty()));
-                let copied = view.store.read(cx).copied_effects.clone();
+                let copied = view.store.read(cx).copied_effects.borrow().clone();
                 let told = copied.as_ref().map(|chain| chain_text(chain)).unwrap_or_default();
                 let copy = entry(t!("effects.copy"), &this, |this, cx| {
                     let chain = this.edited.as_ref().and_then(|edited| edited.chains.first()).cloned();
-                    this.store.update(cx, |store, _| store.copied_effects = chain);
+                    this.store.read(cx).copied_effects.replace(chain);
                 });
                 let can_paste = copied.is_some() && !locked;
                 let paste = entry(t!("effects.paste"), &this, move |this, cx| {

@@ -339,6 +339,20 @@ impl DialogHost {
         }
     }
 
+    /// Closes the open dialog of `view` and all that lie over it, without asking them.
+    pub fn close_from(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<EntityId> =
+            self.open_dialogs().skip_while(|shown| shown.id != view).map(|shown| shown.id).collect();
+        for id in ids.into_iter().rev() {
+            self.close(id, window, cx);
+        }
+    }
+
+    /// The open dialogs of type `V`.
+    pub fn all_of<V: 'static>(&self) -> Vec<Entity<V>> {
+        self.open_dialogs().filter_map(|shown| shown.view.clone().downcast::<V>().ok()).collect()
+    }
+
     /// The open dialogs, the last one on top (not those closing).
     fn open_dialogs(&self) -> impl DoubleEndedIterator<Item = &Shown> {
         self.stack.iter().filter(|shown| shown.closing.is_none())

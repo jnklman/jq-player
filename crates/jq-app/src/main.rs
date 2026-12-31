@@ -43,6 +43,7 @@ mod no_focus;
 mod not_answering;
 mod notices;
 mod options;
+mod own_cues;
 mod panel_windows;
 mod panels;
 mod panes;

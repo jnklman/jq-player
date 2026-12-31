@@ -68,7 +68,7 @@ const INDENT: f32 = 16.0;
 const PADDING: f32 = 12.0;
 
 pub struct GroupDialog {
-    store: Entity<Store>,
+    pub(super) store: Entity<Store>,
     group: CueId,
     /// The groups inside it that show their cues.
     open: HashSet<CueId>,

@@ -216,7 +216,8 @@ impl Inspector {
     fn head_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.read(cx);
         let locked = store.locked();
-        let lock = locked.then(|| {
+        // (While its files are copied a working copy is only held back.)
+        let lock = (locked && !store.applying()).then(|| {
             div()
                 .id("inspector-locked")
                 .flex()

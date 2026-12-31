@@ -1,8 +1,10 @@
 //! The UI's copy of what the backend last sent, shared by all views: the open show and the runtime state, replaced
 //! by every event (the UI holds no show state of its own), and the layout of the current mode, read from the
 //! settings. Besides, the window's own view state that several regions share: the cue list's selection and which groups
-//! it shows open. Views
-//! observe it; requests go to the show thread through [`Store::act`], edits through [`Store::edit`].
+//! it shows open. Views observe it; a second store shows the working copy of a trigger's own cue ([`Store::on_copy`]).
+//! Requests go to the show thread through [`Store::act`], edits through [`Store::edit`].
+
+mod on_copy;
 
 use gpui_kit::{App, Context, Entity, EventEmitter, Task};
 use jq_backend::backend::{Reply, Request};
@@ -10,13 +12,15 @@ use jq_backend::channel::Backend;
 use jq_backend::library::{Libraries, LibrariesView};
 use jq_backend::recent::{RecentShow, RecentShows};
 use jq_backend::remote::{Registry, RemoteStatus};
-use jq_backend::session::EditOp;
+use jq_backend::session::{EditOp, WorkingEvent};
 use jq_backend::writer::Writer;
 use jq_core::error::Error;
 use jq_core::keys::ControlAction;
 use jq_core::osc::cue_numbered;
 use jq_core::{Action, LocalSettings, NewShowOptions, Notice, SelectionMode};
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use jq_show::CueId;
@@ -32,6 +36,7 @@ use crate::dialogs::save_chain::SavingChain;
 use crate::layout::{self, Layout, Mode, Placement};
 use crate::model::{ListRow, RunState, ShowModel, View};
 use crate::notices::Shelf;
+use crate::own_cues::{Opened, OwnPlace};
 use crate::panels::PanelId;
 use crate::panels::commands::Entry;
 use crate::redundancy::Asking;
@@ -78,8 +83,16 @@ pub struct Store {
     pub board: Option<Pick>,
     /// The bus in the inspector, by its id ([`Store::inspect_bus`]); never together with a selection of the soundboard.
     pub bus: Option<String>,
-    /// The chain of effects copied last, to paste on a cue or a bus.
-    pub copied_effects: Option<jq_show::Chain>,
+    /// The chain of effects copied last, to paste on a cue or a bus; one for all stores.
+    pub copied_effects: Rc<RefCell<Option<jq_show::Chain>>>,
+    /// The working copy this store is on ([`Store::on_copy`]).
+    copy: Option<on_copy::OnCopy>,
+    /// The newest of the working copy that no store on it has taken yet.
+    working: Option<WorkingEvent>,
+    /// The own cue of a trigger to edit, taken by its dialog ([`DialogKind::OwnCue`]).
+    pub own_cue: Option<Opened>,
+    /// The trigger the library dialog makes a cue for ([`crate::commands::Place::on_trigger`]).
+    pub making: Option<OwnPlace>,
     /// Waiting for the view of the revision a command answered with.
     after_edit: Vec<(u64, AfterEdit)>,
     /// Questions waiting for the main view to put them on screen.
@@ -238,7 +251,11 @@ impl Store {
             open_revision: 0,
             board: None,
             bus: None,
-            copied_effects: None,
+            copied_effects: Rc::default(),
+            copy: None,
+            working: None,
+            own_cue: None,
+            making: None,
             after_edit: Vec::new(),
             asked: Vec::new(),
             asking: Asking::default(),
@@ -677,6 +694,9 @@ impl Store {
 
     /// Shows a notice from the backend; a warning, and news that leads nowhere, goes away by itself.
     pub fn notify(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        if self.copy.is_some() {
+            return self.on_main(move |store, cx| store.notify(notice, cx), cx);
+        }
         let id = self.notices.notify(notice);
         self.expire(id, cx);
         cx.notify();
@@ -690,6 +710,9 @@ impl Store {
         args: Vec<(&'static str, String)>,
         cx: &mut Context<Self>,
     ) {
+        if self.copy.is_some() {
+            return self.on_main(move |store, cx| store.warn_with(key, args, cx), cx);
+        }
         let id = self.notices.warn_with(key, args);
         self.expire(id, cx);
         cx.notify();
@@ -698,6 +721,9 @@ impl Store {
     /// Shows an info notice of the UI's own that goes away by itself (a library installed): the text of `key` with
     /// `args`, worded when drawn.
     pub fn note(&mut self, key: &'static str, args: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
+        if self.copy.is_some() {
+            return self.on_main(move |store, cx| store.note(key, args, cx), cx);
+        }
         let id = self.notices.note(key, args);
         self.expire(id, cx);
         cx.notify();
@@ -711,6 +737,9 @@ impl Store {
         link: Option<(&'static str, crate::notices::Link)>,
         cx: &mut Context<Self>,
     ) {
+        if self.copy.is_some() {
+            return self.on_main(move |store, cx| store.inform(key, args, link, cx), cx);
+        }
         self.notices.inform(key, args, link);
         cx.notify();
     }
@@ -727,13 +756,20 @@ impl Store {
         args: Vec<(&'static str, String)>,
         cx: &mut Context<Self>,
     ) {
+        if self.copy.is_some() {
+            return self.on_main(move |store, cx| store.fail_with(key, args, cx), cx);
+        }
         self.notices.fail_with(key, args);
         cx.notify();
     }
 
     /// Shows the rejection of a command as an error notice.
     pub fn fail(&mut self, error: impl Into<Error>, cx: &mut Context<Self>) {
-        self.notices.fail(error.into());
+        let error: Error = error.into();
+        if self.copy.is_some() {
+            return self.on_main(move |store, cx| store.fail(error, cx), cx);
+        }
+        self.notices.fail(error);
         cx.notify();
     }
 
@@ -850,7 +886,7 @@ impl Store {
     pub fn set_show(&mut self, mut model: Option<ShowModel>, cx: &mut Context<Self>) {
         let following = selection_follows(self.selection_mode());
         if let Some(model) = &mut model {
-            model.guided = !self.operated();
+            model.guided = !self.operated() || self.applying();
         }
         let id = |show: &ShowModel| show.view.show.id;
         let replaced = self.show.is_some() && self.show.as_ref().map(id) != model.as_ref().map(id);
@@ -904,7 +940,7 @@ impl Store {
 
     /// This computer has come to be in control, or is no longer: with it the mode may be another one, with its layout.
     fn settle_control(&mut self, cx: &mut Context<Self>) {
-        let guided = !self.operated();
+        let guided = !self.operated() || self.applying();
         if self.show.as_ref().is_none_or(|show| show.guided == guided) {
             return;
         }
@@ -997,6 +1033,9 @@ impl Store {
 
     /// Opens a dialog.
     pub fn open_dialog(&mut self, kind: DialogKind, cx: &mut Context<Self>) {
+        if self.copy.is_some() && kind.is_of_the_show() {
+            return self.on_main(move |store, cx| store.open_dialog(kind, cx), cx);
+        }
         cx.emit(StoreEvent::OpenDialog(kind));
     }
 
@@ -1036,7 +1075,7 @@ impl Store {
 
     /// Fire and forget: the show thread never answers an action.
     pub fn act(&self, action: Action) {
-        let _ = self.backend.send(Request::Action(action));
+        self.give(Request::Action(action));
     }
 
     /// A control with values (a cue loaded at a time …), fire-and-forget as [`Self::act`].
@@ -1093,7 +1132,7 @@ impl Store {
 
     /// A request that has no answer (several actions at once), fire and forget.
     pub fn post(&self, request: Request) {
-        let _ = self.backend.send(request);
+        self.give(request);
     }
 
     /// Sends a request that answers (`make` puts the reply channel in); the answer is awaited off the UI thread, so
@@ -1105,8 +1144,12 @@ impl Store {
         cx: &App,
     ) -> Task<Option<Result<T, Error>>> {
         let (reply, answer) = std::sync::mpsc::channel();
-        if self.backend.send(make(reply)).is_err() {
+        if !self.give(make(reply)) {
             return Task::ready(None);
+        }
+        #[cfg(test)]
+        if cx.has_global::<crate::testing::AnswersLater>() {
+            return crate::testing::answered(answer, cx);
         }
         cx.background_executor().spawn(async move { answer.recv().ok() })
     }
@@ -1195,6 +1238,9 @@ impl Store {
             if playhead != before || !following {
                 self.follow_playhead();
             }
+        }
+        if let Some(event) = inbox.working.into_iter().max_by_key(|event| event.revision) {
+            self.working = Some(event);
         }
         if let Some(remote) = inbox.remote {
             self.remote = remote;

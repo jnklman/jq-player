@@ -467,3 +467,47 @@ fn triggers_are_edited_in_the_inspector(cx: &mut TestAppContext) {
         }
     });
 }
+
+/// The own cue of a trigger has no number, but says whose it is. Its trigger offers "Edit", in show mode too, and any
+/// trigger a new cue.
+#[gpui_kit::test]
+fn the_own_cue_of_a_trigger_is_told_as_such(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt;
+    use jq_show::CueStart;
+    let own = wait("");
+    let id = own.id;
+    let marks = vec![Mark::trigger(4.0, Some(CueStart::Own(Box::new(own)))), Mark::trigger(5.0, None)];
+    let music = cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "marks": marks }));
+    let target = music.id;
+    let rig = rig(vec![music], &[], cx);
+    select(&rig.store, &[target], cx);
+    cx.simulate_window_resize(rig.window.into(), size(px(900.0), px(1600.0)));
+    let buttons = |rig: &Rig, cx: &mut TestAppContext| {
+        in_window(rig, cx, |window, cx| {
+            window.render_frame(cx);
+            let disabled = |window: &mut Window, id: &'static str, number: usize| {
+                window.try_find((id, number)).map(|found| found.disabled() == Some(true))
+            };
+            [1, 2].map(|number| {
+                (disabled(window, "own-cue-new", number), disabled(window, "own-cue-edit", number))
+            })
+        })
+    };
+    assert_eq!(buttons(&rig, cx), [(Some(false), Some(false)), (Some(false), None)]);
+    rig.store.update(cx, |store, cx| {
+        if let Some(show) = store.show.as_mut() {
+            show.view.settings.show_mode = true;
+        }
+        cx.notify();
+    });
+    assert_eq!(buttons(&rig, cx), [(Some(true), Some(false)), (Some(true), None)]);
+
+    let store = rig.store.clone();
+    let window = cx.add_window(|window, cx| Inspector::pinned(store, id, window, cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("trigger-of").is_some());
+        assert!(window.find_all_by_label(&t!("header_cue.number")).is_empty());
+    })
+    .unwrap();
+}

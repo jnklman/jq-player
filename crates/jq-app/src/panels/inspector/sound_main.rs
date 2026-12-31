@@ -14,12 +14,13 @@ use super::fades::fade_rows;
 use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, count_row, number_control, number_row, text_field};
 use crate::assets::Icon;
 use crate::commands::replace_sound_file;
-use crate::cue_picker::start_select;
+use crate::cue_picker::trigger_select;
 use crate::dialogs::DialogKind;
 use crate::format::time;
 use crate::i18n::t;
 use crate::model::CueInfo;
 use crate::options::{CountKind, loop_kind, loop_options};
+use crate::own_cues::{self, OwnPlace};
 use crate::problems::timing_text;
 use crate::sound_times::{next_mark_at, next_trigger_at, next_vamp, with_vamp_edge};
 use crate::store::Store;
@@ -539,10 +540,10 @@ fn trigger_line(
     let (starts, problems) = match store.read(cx).show.as_ref() {
         Some(show) => {
             let setter = rows.setter.clone();
-            let starts = start_select(
+            let starts = trigger_select(
                 ElementId::NamedInteger("trigger-starts".into(), number as u64 - 1),
                 show,
-                triggers::linked(trigger),
+                trigger,
                 |cue| cue.id == id,
                 rows.locked,
                 t!("triggers.starts", number = number),
@@ -556,7 +557,11 @@ fn trigger_line(
         }
         None => (None, Vec::new()),
     };
+    let buttons =
+        own_cues::buttons(number, trigger, OwnPlace::in_show(id, own), true, rows.locked, store, cx);
+    let starts =
+        div().flex().gap(space(1.5)).child(div().flex_1().min_w_0().children(starts)).children(buttons);
     line.child(div().flex().items_center().gap(space(1.5)).child(time).child(passes).child(remove))
-        .children(starts)
+        .child(starts)
         .children(problems.into_iter().map(warning))
 }
