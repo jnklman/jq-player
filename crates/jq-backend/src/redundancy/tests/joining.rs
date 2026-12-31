@@ -1,11 +1,15 @@
 //! Joining and coming back while cues run, and that the two stay the same.
 
+use jq_core::ActiveState;
+
 use super::media::{wav, with_media};
 use super::*;
 use crate::redundancy::limits::Able;
 
 /// How many reports in a row have to find nothing.
 const ALIKE: usize = 4;
+/// So near to its beginning or its end (seconds) a cue may play on one of the two only.
+const TURNS: f64 = 0.2;
 
 /// A pair with these files (seconds of silence) in place on both.
 fn with_sounds(name: &str, seconds: &[f64]) -> (Pair, Vec<CueId>) {
@@ -40,7 +44,8 @@ impl Computer {
                 offset.paused || offset.secs.abs() < 0.06 || !cues.contains(&offset.cue)
             };
             let alike = |compared: &jq_core::Compared| {
-                compared.repairs.is_empty()
+                compared.judged
+                    && compared.repairs.is_empty()
                     && !compared.lacks.iter().any(|cue| cues.contains(cue))
                     && compared.offsets.iter().all(close)
             };
@@ -83,10 +88,19 @@ pub(super) fn same(leader: &Computer, backup: &Computer) {
     let show = |of: &Computer| of.told.lock().unwrap().view.as_ref().map(|view| view.show.clone());
     assert_eq!(show(leader), show(backup));
     let cues: Vec<CueId> = leader.cues().iter().map(|cue| cue.id).collect();
-    let known =
-        |of: &Computer| plays(of).into_iter().filter(|(cue, _)| cues.contains(cue)).collect::<Vec<_>>();
+    let known = |of: &Computer| {
+        let active = of.told.lock().unwrap().state.run.active.clone();
+        active.into_iter().filter(|active| cues.contains(&active.cue)).collect::<Vec<_>>()
+    };
     let (one, other) = (known(leader), known(backup));
-    assert_eq!(one.len(), other.len(), "{one:?} {other:?}");
+    // (Each tells it in its own time that a cue has begun or is over, also at the end of a fade.)
+    let turns = |active: &ActiveState| {
+        !active.paused && (active.elapsed < TURNS || active.remaining.is_some_and(|left| left < TURNS))
+    };
+    for (here, there) in [(&one, &other), (&other, &one)] {
+        let alone = here.iter().find(|is| !turns(is) && there.iter().all(|active| active.cue != is.cue));
+        assert!(alone.is_none(), "plays on one only: {alone:#?}\nof {one:#?}\n{other:#?}");
+    }
 }
 
 #[test]
