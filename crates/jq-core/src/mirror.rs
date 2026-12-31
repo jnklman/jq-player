@@ -17,7 +17,7 @@ use jq_engine::VoiceId;
 use jq_show::{CueId, EffectId, EffectRef, ExitLoop, PlaylistCue};
 use serde::{Deserialize, Serialize};
 
-use crate::order::Order;
+use crate::order::{Order, Renumbering};
 use crate::runner::{Action, Control};
 
 mod snapshot;
@@ -90,6 +90,45 @@ impl Told {
             passes(playhead.repeat_done) && playhead.go.is_none_or(|(go, _)| count(go))
         });
         count(self.number) && self.go.is_none_or(count) && of_did && of_choices && of_playhead
+    }
+
+    /// The list of playlist `cue` was edited before this was taken, so it is heard of only after that: the steps in it get
+    /// the numbers they have now.
+    pub(crate) fn renumber(&mut self, cue: CueId, steps: &Renumbering<'_>) {
+        let voice = |name: &mut VoiceName| {
+            if name.0 == cue {
+                name.1 = name.1.map(|step| steps.name(step));
+            }
+        };
+        for choice in &mut self.choices {
+            match choice {
+                Choice::Skipped(of, Skipped::Ends(step) | Skipped::Begins { step, .. }) if *of == cue => {
+                    *step = steps.name(*step);
+                }
+                Choice::Jump(places) => places.iter_mut().for_each(|place| voice(&mut place.voice)),
+                Choice::Left(left) => left.iter_mut().for_each(|left| voice(&mut left.voice)),
+                Choice::Value(of, _) => {
+                    if let Some(name) = of.voice_mut() {
+                        voice(name);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The same of what was drawn for the start number `playing` of the playlist, the one that plays.
+    pub(crate) fn redraw(&mut self, cue: CueId, playing: u64, steps: &Renumbering<'_>) {
+        let Did::Drawn { cue: of, start, count, from, files, .. } = &mut self.did else { return };
+        let before = steps.edit.count_before();
+        if let Some(order) = steps.now
+            && (*of, *start, *count) == (cue, playing, before)
+            && before > 0
+        {
+            let pass = *from / before;
+            *files = order.passes(pass, files.len().div_ceil(before));
+            (*count, *from) = (order.count(), pass * order.count());
+        }
     }
 
     /// What was done, for who wants to read it; `None` for what no operator has done.
@@ -345,16 +384,22 @@ impl ValueOf {
     /// The same, whatever item of a playlist it is of.
     fn of_cue(&self) -> Self {
         let mut of = self.clone();
-        match &mut of {
+        if let Some(voice) = of.voice_mut() {
+            voice.1 = None;
+        }
+        of
+    }
+
+    fn voice_mut(&mut self) -> Option<&mut VoiceName> {
+        match self {
             Self::Level(voice)
             | Self::Pan(voice)
             | Self::Rate(voice)
             | Self::Transpose(voice)
             | Self::Send(voice, _)
-            | Self::Effect(voice) => voice.1 = None,
-            Self::Bus(_) | Self::BusEffect(_) => {}
+            | Self::Effect(voice) => Some(voice),
+            Self::Bus(_) | Self::BusEffect(_) => None,
         }
-        of
     }
 }
 

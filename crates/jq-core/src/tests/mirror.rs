@@ -11,6 +11,7 @@ mod cost;
 mod drift;
 mod messages;
 mod rare;
+mod rearranged;
 mod repair;
 mod stretchers;
 

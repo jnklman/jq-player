@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use jq_engine::{Curve, Held, LoopRegion, PARAM_SMOOTHING, VoiceId};
-use jq_show::{CueId, CueKind, EffectId, RATE_MAX, RATE_MIN};
+use jq_show::{CueId, CueKind, EffectId, MediaPlace, PlaylistItem, RATE_MAX, RATE_MIN};
 
 use super::active::{
     Active, Carry, Fading, GroupFollow, Next, OnExit, SpeedSet, Timer, TimerKind, find_voice, own_pan,
@@ -34,7 +34,7 @@ use crate::effects;
 use crate::effects::live::{Fade, LiveEffects};
 use crate::mirror::{ToldVoice, ToldWay};
 use crate::notice::{CueName, Notice};
-use crate::order::Order;
+use crate::order::{ListEdit, Order, Renumbering};
 
 /// So near (seconds) to the end of a loop it is too late to hold it again; more for a voice with a stretcher, which
 /// reads ahead of what is heard.
@@ -305,6 +305,35 @@ impl Undo {
         self.orders.clear();
     }
 
+    /// The list of playlist `cue` was edited, its items now being `now`.
+    pub(super) fn renumber(&mut self, cue: CueId, edit: &ListEdit, now: &[PlaylistItem], media: &MediaPlace) {
+        let mut order = self.orders.iter_mut().find(|(of, _)| *of == cue).map(|(_, order)| order);
+        let was = order.as_deref().cloned();
+        if let Some(order) = &mut order {
+            order.follow(edit, usize::MAX);
+        }
+        let steps = Renumbering { edit, was: was.as_ref(), now: order.as_deref() };
+        for (timer, _) in self.timers.iter_mut().filter(|(timer, _)| timer.cue == cue) {
+            timer.renumber(&steps);
+        }
+        for gone in self.gone.iter_mut().filter(|gone| gone.cue == cue) {
+            if let Some(told) = &mut gone.told {
+                told.renumber(&steps, |file| {
+                    now.get(file).map(|item| media.resolve(&item.file)) == gone.path && gone.path.is_some()
+                });
+            }
+            if let Some(Some((step, _))) = &mut gone.over {
+                *step = steps.next(*step);
+            }
+        }
+    }
+
+    /// The playlists it would bring back.
+    pub(super) fn lists(&self) -> impl Iterator<Item = CueId> {
+        let timers = self.timers.iter().map(|(timer, _)| timer).filter(|timer| timer.is_of_item());
+        timers.map(|timer| timer.cue).chain(self.gone.iter().map(|gone| gone.cue))
+    }
+
     fn keep_order(&mut self, cue: CueId, order: &Order) {
         if !self.orders.iter().any(|(of, _)| *of == cue) {
             self.orders.push((cue, order.clone()));
@@ -407,7 +436,7 @@ impl Runner {
         let rate = f64::from(self.engine.config().sample_rate);
         let loops_on = a.again(told.at.pass, a.exits, a.cut_short) != Again::Times(0);
         let over = told.at.gap.is_none() && !loops_on && told.at.secs >= a.end_frame as f64 / rate - NEAR_END;
-        let next = a.item.filter(|_| a.continued).map(|item| (item.step + 1, a.carry(now)));
+        let next = a.item.filter(|_| a.continued).map(|item| (item.next(), a.carry(now)));
         told.next.near_end = comes.near_end;
         let gone = Gone {
             voice: a.voice,

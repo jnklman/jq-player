@@ -25,6 +25,7 @@ mod oops;
 mod others;
 mod playlist;
 mod preview;
+mod rearranged;
 mod standby;
 mod stopping;
 mod taps;

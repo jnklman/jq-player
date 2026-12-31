@@ -149,7 +149,7 @@ impl Runner {
                 }
             }
             if let Some(item) = a.item {
-                let (files, starts) = items_from(a.cue, item.step + 1);
+                let (files, starts) = items_from(a.cue, item.next());
                 wanted.extend(files);
                 cues.extend(starts);
             }

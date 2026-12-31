@@ -299,6 +299,8 @@ impl Runner {
             on_exit,
             live,
             item,
+            // Elsewhere it cannot be started anew, so nobody else needs to know what it was.
+            taken_out: _,
             continues,
             continued,
             level,

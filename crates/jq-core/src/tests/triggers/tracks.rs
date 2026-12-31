@@ -259,8 +259,8 @@ fn edits_of_the_list_count_while_it_plays() {
     };
     assert_eq!(after(&starts_other), ["4", "4"], "what it starts counts at once");
     assert_eq!(after(&|list| list.items[0].marks.truncate(1)), ["4"]);
-    // Turned round, the one that plays goes on with its own, and is at the second place then; taken out it starts nothing more.
-    assert_eq!(after(&|list| list.items.reverse()), ["3", "3"]);
+    // Turned round, the one that plays goes on with its own, and is the last one then; taken out it starts nothing more.
+    assert_eq!(after(&|list| list.items.reverse()), ["3"]);
     assert!(!after(&|list| drop(list.items.remove(0))).contains(&"3".to_owned()));
     assert_eq!(after(&|list| list.items[1].marks[0].at = 0.05), ["3", "4"], "the next one as it is then");
 }

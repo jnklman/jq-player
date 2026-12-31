@@ -6,7 +6,7 @@ use jq_engine::{
     AudioBuffer, EffectId, EffectParams, Held, LoopPass, LoopRegion, Sends, TriggerCursor, VoiceId,
     db_to_gain,
 };
-use jq_show::{BusSend, CueId, CueKind, Effect, FollowWhen, Repeat, SILENCE_DB, Show, Speed};
+use jq_show::{BusSend, CueId, CueKind, Effect, FollowWhen, PlaylistItem, Repeat, SILENCE_DB, Show, Speed};
 
 use super::playlist::item_offset_pan;
 use super::start::StartFrom;
@@ -185,6 +185,8 @@ pub(super) struct Active {
     pub(super) live: Option<LiveVoice>,
     /// Playlist item this voice plays.
     pub(super) item: Option<Item>,
+    /// That item as it was when it was taken out of the list: undone, it is there again.
+    pub(super) taken_out: Option<Box<PlaylistItem>>,
     /// Start the next playlist item when this one ends by itself.
     pub(super) continues: bool,
     /// It did until a stop or fade-out ended the playlist: kept after all
@@ -421,7 +423,7 @@ impl Active {
 
     /// What it plays is over: gives what is to be done then, which is left out of it.
     pub(super) fn end(&mut self, now: Instant) -> Ended {
-        let step = self.item.filter(|_| self.continues).map(|item| item.step + 1);
+        let step = self.item.filter(|_| self.continues).map(|item| item.next());
         let next = step.map(|step| (step, self.carry(now)));
         (self.continues, self.continued) = (false, false);
         Ended {
@@ -471,7 +473,8 @@ impl Active {
 /// A playlist item playing.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Item {
-    /// Counted from the playlist's start, through all its passes.
+    /// Counted from the playlist's start, through all its passes; of one that was taken out the step after it. An edit of
+    /// the list gives it another number ([`super::renumber`]).
     pub(super) step: usize,
     /// The file played (index into the list).
     pub(super) file: usize,
@@ -483,7 +486,14 @@ pub(super) struct Item {
 
 impl Item {
     pub(super) fn state(&self) -> ItemState {
-        ItemState { index: self.step % self.count.max(1), file: self.file, count: self.count }
+        // (One that was taken out counts as the one before it.)
+        let step = if self.removed { self.step.saturating_sub(1) } else { self.step };
+        ItemState { index: step % self.count.max(1), file: self.file, count: self.count }
+    }
+
+    /// The step after it.
+    pub(super) fn next(&self) -> usize {
+        if self.removed { self.step } else { self.step + 1 }
     }
 }
 

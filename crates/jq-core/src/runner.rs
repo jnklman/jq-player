@@ -44,6 +44,7 @@ mod messages;
 mod mirror;
 mod playlist;
 mod preview;
+mod renumber;
 mod repair;
 mod shown;
 mod snapshot;

@@ -758,15 +758,18 @@ impl Runner {
             Skipped::Ends(step) => (step, false),
             Skipped::Begins { step, paused } => (step, paused),
         };
-        let plays = |r: &Self, step: usize| r.active.iter().position(|a| a.name() == (id, Some(step)));
-        if plays(self, to).is_none() {
+        // (One that was taken out of the list is called by the step after it, which does not play yet.)
+        let ends = matches!(skipped, Skipped::Ends(_));
+        let plays =
+            |a: &Active| a.name() == (id, Some(to)) && (ends || a.item.is_some_and(|item| !item.removed));
+        if !self.active.iter().any(plays) {
             let waits = |t: &super::active::Timer| {
                 t.cue == id && matches!(t.kind, TimerKind::Item { step, .. } if step <= to)
             };
             let before = self
                 .active
                 .iter()
-                .position(|a| a.cue == id && a.continues && a.item.is_some_and(|item| item.step < to));
+                .position(|a| a.cue == id && a.continues && a.item.is_some_and(|item| item.next() <= to));
             let (carry, go) = if let Some(i) = self.timers.iter().position(waits) {
                 let timer = self.timers.remove(i);
                 let TimerKind::Item { carry, .. } = timer.kind else { return false };
@@ -781,7 +784,7 @@ impl Runner {
             };
             self.next_items_from(id, to, carry, go, paused.then_some(now), now);
         }
-        matches!(skipped, Skipped::Ends(_))
+        ends
     }
 
     /// Lets go of every cue that was started by a press and waits for its release, as if all were let go of now: each

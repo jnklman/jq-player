@@ -15,7 +15,7 @@ const DONE: f64 = NEAR + 0.03;
 
 impl Pair {
     /// One that hears nothing until it joins.
-    fn deaf(cues: Vec<Cue>) -> Self {
+    pub(super) fn deaf(cues: Vec<Cue>) -> Self {
         Self::deaf_with(Show { cues, ..Show::default() })
     }
 
@@ -92,7 +92,7 @@ impl Pair {
     }
 
     /// (Something may just have begun on one of them.)
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..10 {
             if !self.unlike().is_empty() || !self.is_alike() {
                 self.run(10);
@@ -102,7 +102,7 @@ impl Pair {
 
     /// Joins, is the same soon, and at every step for `ms` from then on but where something is just on its way.
     #[track_caller]
-    fn joins(&mut self, ms: u64) {
+    pub(super) fn joins(&mut self, ms: u64) {
         let compared = self.join();
         self.read();
         assert!(compared.lacks.is_empty(), "{compared:?}");
@@ -113,7 +113,7 @@ impl Pair {
     }
 
     #[track_caller]
-    fn goes_on(&mut self, ms: u64) {
+    pub(super) fn goes_on(&mut self, ms: u64) {
         let mut unlike = 0;
         for _ in 0..ms / 10 {
             self.run(10);

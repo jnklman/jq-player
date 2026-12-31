@@ -40,7 +40,7 @@ use crate::mirror::{
     same_level,
 };
 use crate::notice::{CueName, Notice};
-use crate::order::Order;
+use crate::order::{Order, Renumbering};
 use crate::parts;
 
 /// Times (of waits, fades, stopwatches) may be so many seconds apart: a command takes its time to get here.
@@ -287,6 +287,61 @@ impl Repairs {
         };
         let new = timers.iter().map(after).collect();
         (over.iter().map(Option::is_some).collect(), new)
+    }
+
+    /// The list of playlist `cue` was edited; `own`: how the steps are renumbered here, `playing`: the number of the start
+    /// that plays, `heard`: see [`Order::follow`].
+    pub(super) fn renumber(&mut self, cue: CueId, own: &Renumbering<'_>, playing: u64, heard: usize) {
+        for over in self.over.iter_mut().filter(|over| over.cue == cue) {
+            if let Ok(step) = &mut over.kind {
+                *step = own.next(*step);
+            }
+        }
+        let Some((report, _)) = &mut self.report else { return };
+        // A playlist that waits for its file has its order only in the report.
+        let told = report.orders.iter_mut().find(|order| (order.cue, order.start) == (cue, playing));
+        let orders = told.filter(|told| told.count == own.edit.count_before()).map(|told| {
+            let mut was = Order::told(told.count, told.per_pass);
+            was.take(told.from, &told.files);
+            let mut now = was.clone();
+            now.follow(own.edit, heard);
+            let first = told.from / told.count.max(1) * now.count();
+            (told.count, (told.from, told.files)) = (now.count(), now.known_from(first));
+            (was, now)
+        });
+        let steps = match &orders {
+            Some((was, now)) => Renumbering { edit: own.edit, was: Some(was), now: Some(now) },
+            None => *own,
+        };
+        let mut names = Vec::new();
+        for voice in report.voices.iter_mut().filter(|voice| voice.name.0 == cue) {
+            let before = voice.name;
+            voice.renumber(&steps, |_| false);
+            names.push((before, voice.name));
+        }
+        for timer in report.timers.iter_mut().filter(|timer| timer.cue == cue) {
+            if let ToldKind::Item { step, .. } = &mut timer.kind {
+                *step = steps.next(*step);
+            }
+        }
+        let moves = report.fades.iter_mut().flat_map(|fade| {
+            let chains = fade.chains.iter_mut().filter_map(|(chain, _)| match chain {
+                ToldChain::Voice(name) => Some(name),
+                ToldChain::Bus(_) => None,
+            });
+            fade.moves.iter_mut().map(|of| &mut of.voice).chain(chains)
+        });
+        for name in moves.chain(self.awaited.iter_mut().map(|awaited| &mut awaited.voice)) {
+            if let Some((_, now)) = names.iter().find(|(before, _)| before == name) {
+                *name = *now;
+            }
+        }
+    }
+
+    /// The playlists in the last report.
+    pub(super) fn lists(&self) -> impl Iterator<Item = CueId> {
+        let voices = self.report.iter().flat_map(|(report, _)| &report.voices);
+        voices.filter(|voice| voice.name.1.is_some()).map(|voice| voice.name.0)
     }
 
     pub(super) fn awaited(&self) -> impl Iterator<Item = &Awaited> {
@@ -836,7 +891,11 @@ impl Runner {
     ) -> impl Iterator<Item = (&'a Active, &'a ToldVoice, &'a ToldVoice)> {
         mine.voices.iter().filter_map(|voice| {
             let a = &self.active[self.voice_there(voice.name)?];
-            Some((a, voice, theirs.voice(voice.name)?))
+            let there = theirs.voice(voice.name)?;
+            // An item that was taken out is called by the step after it. While it still plays there and that step already
+            // plays here, they are two; it will be over there in a moment.
+            let removed = |voice: &ToldVoice| voice.item.is_some_and(|item| item.removed);
+            (removed(voice) || !removed(there)).then_some((a, voice, there))
         })
     }
 

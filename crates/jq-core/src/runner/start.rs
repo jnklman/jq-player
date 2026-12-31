@@ -1160,6 +1160,7 @@ impl Runner {
             dry,
             unstretched,
             stretched,
+            taken_out: None,
             rings: false,
         });
         if self.active.last().is_some_and(|a| a.live_effects.is_due()) {

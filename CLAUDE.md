@@ -453,6 +453,11 @@
   and time): whatever goes over the triggers of a cue uses `Cue::triggers`/`trigger`, never the marks of a sound cue. Their
   passes are those of the playlist (`PlaylistCue::repeats`); `item_on_pass` gives an item as a sound with the triggers due on that
   one, which count no passes any more, so the engine, oops, snapshots and the fast-forward need nothing of their own for items.
+- **Steps of a playlist** (`Item::step`): a playing item is known by a number counted through all passes, of which pass and place
+  are reckoned with the length of the list. So an edit of the list gives all steps new numbers (`Renumbering` in
+  `crates/jq-core/src/order.rs`, done by `runner/renumber.rs`), by nothing but the step and the two lists: both computers of a pair
+  do it alike, untold. Whatever new keeps a step beyond the moment has to be renumbered there, and what goes by "the next one" asks
+  `Item::next`, as an item that was taken out has the step after it.
 - **Own cues of triggers** (`CueStart::Own`, `crates/jq-show/src/model/own.rs`, shared with the soundboard's buttons): of any type,
   in no list, without number, follow, repeat, keys or link; the triggers in them only link to cues of the list.
   `Cue::settle_own_cues` sees to that wherever cues come in (file, every edit, presets). They are cues beside the

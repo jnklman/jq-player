@@ -373,6 +373,23 @@ fn meddle(rig: &mut Rig, dice: &mut Dice, shows: &mut Vec<Show>) {
             dice.set_triggers(&mut edited, &show.cues);
             rig.runner.live_edit(edited);
         }
+        47 => {
+            // The list of a playlist.
+            let mut edited = show.clone();
+            if let CueKind::Playlist(list) = &mut edited.cue_mut(cue).unwrap().kind {
+                let at = dice.roll(list.items.len() + 1);
+                match dice.roll(3) {
+                    0 if at < list.items.len() => drop(list.items.remove(at)),
+                    1 => list.items.reverse(),
+                    _ => {
+                        let item = PlaylistItem::new("len300.wav");
+                        list.items.insert(at, item);
+                    }
+                }
+                shows.push(show);
+                rig.runner.set_show(edited);
+            }
+        }
         44 => {
             // Somebody looks at what is heard.
             let state = rig.runner.state(now);

@@ -205,10 +205,23 @@ impl Dice {
     }
 
     /// `show` with one cue moved, taken out, added or made another.
+    /// Adds an item to a playlist, takes one out or moves one.
+    pub(super) fn rearrange(&mut self, items: &mut Vec<PlaylistItem>) {
+        let (from, to) = (self.roll(items.len().max(1)), self.roll(items.len().max(1)));
+        match self.roll(3) {
+            0 if !items.is_empty() => drop(items.remove(from)),
+            1 if !items.is_empty() => {
+                let item = items.remove(from);
+                items.insert(to, item);
+            }
+            _ => items.insert(to, PlaylistItem::new(self.file())),
+        }
+    }
+
     pub(super) fn edited(&mut self, mut show: Show) -> Show {
         let ids: Vec<CueId> = show.all().iter().map(|cue| cue.id).collect();
         let index = self.roll(show.cues.len());
-        match self.roll(7) {
+        match self.roll(8) {
             0 if show.cues.len() > 3 => drop(show.cues.remove(index)),
             1 if show.cues.len() > 3 => {
                 let cue = show.cues.remove(index);
@@ -238,6 +251,19 @@ impl Dice {
                     marks.retain(Mark::is_jump);
                     let triggers = (0..self.roll(4)).map(|_| self.trigger(&ids)).collect::<Vec<_>>();
                     marks.extend(triggers);
+                }
+            }
+            // The list of a playlist.
+            7 => {
+                let mut lists = Vec::new();
+                let mut find = |cue: &mut Cue| {
+                    lists.extend(matches!(cue.kind, CueKind::Playlist(_)).then_some(cue.id));
+                };
+                show.cues.iter_mut().for_each(|cue| cue.visit_mut(&mut find));
+                if !lists.is_empty() {
+                    let id = self.pick(&lists);
+                    let CueKind::Playlist(list) = &mut show.cue_mut(id).unwrap().kind else { unreachable!() };
+                    self.rearrange(&mut list.items);
                 }
             }
             // As an edit of a trigger's own cue.
