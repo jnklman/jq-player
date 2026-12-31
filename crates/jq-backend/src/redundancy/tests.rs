@@ -254,6 +254,12 @@ impl Computer {
         self.told.lock().unwrap().view.as_ref().unwrap().show.cues.clone()
     }
 
+    /// The cues the show thread has now. What it told last may be behind that for a moment: of one change it tells the state
+    /// first, then the show.
+    fn present_cues(&self) -> Vec<Cue> {
+        self.backend.ask_blocking(Request::View, PATIENCE).unwrap().view.unwrap().show.cues
+    }
+
     /// Adds a cue that runs for a minute.
     fn add_wait(&self) -> CueId {
         self.edit(EditOp::AddWait { index: None, group: None }).unwrap();

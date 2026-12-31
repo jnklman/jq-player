@@ -238,7 +238,7 @@ fn media_added_by_edits_come_without_asking_and_before_the_show() {
     assert_eq!(backup.cues().len(), 3, "its file is not there");
     primary.act(Action::StopAll);
     backup.until_runs(wait, false);
-    assert_eq!(backup.cues().len(), 4);
+    assert_eq!(backup.present_cues().len(), 4, "the show came after what was done with it");
     backup.until_ready();
     pair.end();
 }
