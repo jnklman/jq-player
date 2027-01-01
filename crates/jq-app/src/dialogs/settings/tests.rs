@@ -207,7 +207,8 @@ fn routes_the_preview(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_preview_level_is_tried_until_applied(cx: &mut TestAppContext) {
     let (window, rx) = dialog_with(cx, SettingsTab::Routing);
-    let row = format!("setting-{}", t!("routing.preview_level_row"));
+    // (The second row of that name: the timecode has a level as well.)
+    let row = format!("setting-{}-2", t!("routing.preview_level_row"));
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(!found(window, &row), "no preview");
@@ -737,7 +738,7 @@ fn a_time_switched_off_says_so(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn sets_and_tests_the_timecode(cx: &mut TestAppContext) {
     use jq_core::LtcOut;
-    let (window, rx) = dialog_with(cx, SettingsTab::Timecode);
+    let (window, rx) = dialog_with(cx, SettingsTab::Routing);
     let tests = |rx: &Receiver<Request>| -> Vec<Option<LtcOut>> {
         let tests = rx.try_iter().filter_map(|request| match request {
             Request::TestTimecode(out) => Some(out),
@@ -746,7 +747,11 @@ fn sets_and_tests_the_timecode(cx: &mut TestAppContext) {
         tests.collect()
     };
     let press = |cx: &mut TestAppContext| {
+        // Below the matrix.
+        let end = gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-10_000.0));
+        window.update(cx, |dialog, _, _| dialog.scroll.set_offset(end)).unwrap();
         cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
             window.render_frame(cx);
             window.click("timecode-test", cx);
         })
@@ -789,7 +794,7 @@ fn sets_and_tests_the_timecode(cx: &mut TestAppContext) {
     assert_eq!(press(cx), [Some(out(2))]);
     window
         .update(cx, |dialog, _, _| {
-            assert_eq!(dialog.changes(), [(SettingsTab::Timecode, 1)]);
+            assert_eq!(dialog.changes(), [(SettingsTab::Routing, 1)]);
         })
         .unwrap();
     window.update(cx, |_, window, _| window.remove_window()).unwrap();
@@ -999,7 +1004,7 @@ fn without_a_show_the_settings_of_the_computer_are_set(cx: &mut TestAppContext) 
     window
         .update(cx, |dialog, window, cx| {
             dialog.open_tab(SettingsTab::Routing, window, cx);
-            assert_eq!(dialog.tab, SettingsTab::Media, "not there");
+            assert_eq!(dialog.tab, SettingsTab::Redundancy, "not there");
             assert_eq!(dialog.draft.fade_all, 2.0);
             dialog.draft.fade_all = 7.5;
             cx.notify();

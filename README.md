@@ -173,7 +173,7 @@ in English and German.
   cues send it without a sound. There is one timecode at a time: that of the cue started last, and when it ends, that of
   the one before. The frame rate (23.976, 24, 24.975, 25, 29.97 and 30 fps, the last two also drop frame) is the show's, set
   in the show menu; LTC does not tell it, so set the receiver to the same one. The channel of the audio device, which then has nothing else on
-  it, and the level are set in Settings › Timecode and kept per computer and show; a test signal is there as well.
+  it, and the level are set in Settings › "Output routing" and kept per computer and show; a test signal is there as well.
 - A **preview output** on its own channels or device, past the busses, with a level of its own.
 - Normalisation to a target loudness (EBU R128, true peak) and per-show level limits; the files
   stay unchanged.

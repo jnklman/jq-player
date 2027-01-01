@@ -571,7 +571,7 @@
   but nothing that changes a sound reaches it (volume but for a fade-out, pan, effects, reset, ducks, exclusive cues), and
   such a target is `CueProblem::TargetTimecode`. Ask `Cue::has_voice` whether it runs as a voice, `is_sounding` whether it is heard.
   The test signal (`Runner::test_timecode`) is a voice without a cue; it ends as soon as a cue sends, with STOP ALL and with the settings dialog.
-  In the program the rate is an edit of the show, made in the show menu, the output a part of the settings' draft (`dialogs/settings/timecode_tab.rs`);
+  In the program the rate is an edit of the show, made in the show menu, the output a part of the settings' draft (Settings › Output routing, `dialogs/settings/timecode.rs`);
   names, the running address and the marks of a ruler are `src/timecode.rs`, the fields `panels/inspector/timecode.rs`.
   The web remote gets the cue type only, no running address. MTC is not there yet.
 

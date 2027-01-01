@@ -19,7 +19,7 @@ different in the app, not how the code changed). The Release workflow turns
   with the music or runs on. The cue started last sends; when it ends, the one before it goes on.
 - Timecode cues send timecode without a sound: from a start time or the time of day, for a set time or until they are
   stopped.
-- The show menu has the frame rate of timecode (23.976 to 30 fps, also drop frame), Settings › Timecode the channel of the
+- The show menu has the frame rate of timecode (23.976 to 30 fps, also drop frame), Settings › "Output routing" the channel of the
   audio device that LTC goes out on with its level, kept per computer and show, and a test signal. The header and the running cues show
   the timecode as it runs, and the ruler of the waveform dialog can show it in place of the cue's time. A cue tells if no
   output is set or if its timecode overlaps with that of another cue.
@@ -175,6 +175,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 - Jumps forward, back and to before the end say everywhere that they move within the file, by its time and not by that of
   playback: buttons, keys, position cues, command line and web remote. What they do is as before.
+- The tabs of the settings are sorted anew: cue libraries are under "Show", MIDI, OSC and the web remote under "External",
+  keys and redundancy under "System". "Media files" is now "Files & memory" and has the warning about disk underruns, which
+  was under "Audio device". The icons are all of the same weight.
 - The preview's channels are chosen from a list of the device's pairs (1/2, 2/3, 3/4, …) in Settings › Output routing,
   instead of typing the first channel.
 - Applying another audio device in the settings while cues are running offers to stop them, instead of only refusing.

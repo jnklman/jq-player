@@ -1,5 +1,5 @@
-//! The tabs of the settings dialog: the audio device, the flow, operation and media files here, inputs (`inputs/`),
-//! routing (`routing.rs`), timecode (`timecode_tab.rs`), MIDI and OSC (`ports.rs`); the fields they keep between frames, and the pieces they share.
+//! The tabs of the settings dialog: the audio device, the flow, operation, files and memory here, inputs (`inputs/`),
+//! routing (`routing.rs`, with timecode in `timecode.rs`), MIDI and OSC (`ports.rs`); the fields they keep between frames, and the pieces they share.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -20,7 +20,7 @@ use super::redundancy_tab::RedundancyFields;
 use super::remote_tab::RemoteFields;
 use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
-use super::timecode_tab::TimecodeFields;
+use super::timecode::TimecodeFields;
 use crate::audio_setup::{AudioSetup, ListsDevices, MIN_CHANNELS, channels_text, typed_channels};
 use crate::curve::button::{CurveHooks, CurveSpec, curve_button};
 use crate::curve::{Way, floor_of};
@@ -308,7 +308,6 @@ pub fn fill(
         SettingsTab::Media => media_tab(this, panel, window, cx),
         SettingsTab::Inputs => super::inputs::inputs_tab(this, panel, window, cx),
         SettingsTab::Routing => super::routing::routing_tab(this, panel, window, cx),
-        SettingsTab::Timecode => super::timecode_tab::timecode_tab(this, panel, window, cx),
         SettingsTab::Keys => super::keys_tab::keys_tab(this, panel, window, cx),
         SettingsTab::Redundancy => super::redundancy_tab::redundancy_tab(this, panel, window, cx),
         SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),
@@ -479,7 +478,7 @@ pub(super) fn status_bar(status: Status, content: impl IntoElement) -> AnyElemen
         .into_any_element()
 }
 
-/// Host, device, channel count and buffer size; disk underruns and the keep-alive signal.
+/// Host, device, channel count and buffer size; the keep-alive signal.
 fn device_tab(
     this: &mut SettingsDialog,
     panel: &mut Panel,
@@ -642,18 +641,6 @@ fn device_tab(
         with_hints(select, sets.then(|| hint(t!("device.jack_buffer")).into_any_element()))
     });
 
-    panel.row(t!("device.underruns"), t!("device.underruns_keywords"), || {
-        let toggle = draft_switch(
-            "settings-underruns",
-            draft.underrun_warning,
-            t!("device.underrun_warning"),
-            |draft, on| draft.underrun_warning = on,
-            window,
-            cx,
-        );
-        with_hints(toggle, [hint(t!("device.underruns_hint")).into_any_element()])
-    });
-
     panel.row(t!("device.keep_alive"), t!("device.keep_alive_keywords"), || {
         let toggle = draft_switch(
             "settings-keep-alive",
@@ -773,7 +760,7 @@ fn show_tab(
     });
 }
 
-/// How the program starts, reacts to the mouse and Esc and warns about a lost focus.
+/// Language, start and updates of the program, and how it reacts to the mouse, Esc and a lost focus.
 fn ui_tab(
     this: &mut SettingsDialog,
     panel: &mut Panel,
@@ -815,6 +802,18 @@ fn ui_tab(
             |this, open, _| this.draft.open_last = open,
             cx,
         )
+    });
+
+    panel.row(t!("ui_tab.updates"), t!("ui_tab.updates_keywords"), || {
+        let toggle = draft_switch(
+            "settings-check-updates",
+            draft.check_updates,
+            t!("ui_tab.check_updates"),
+            |draft, on| draft.check_updates = on,
+            window,
+            cx,
+        );
+        with_hints(toggle, [hint(t!("ui_tab.updates_hint")).into_any_element()])
     });
 
     let label = t!("ui_tab.wheel");
@@ -864,21 +863,10 @@ fn ui_tab(
             cx,
         )
     });
-
-    panel.row(t!("ui_tab.updates"), t!("ui_tab.updates_keywords"), || {
-        let toggle = draft_switch(
-            "settings-check-updates",
-            draft.check_updates,
-            t!("ui_tab.check_updates"),
-            |draft, on| draft.check_updates = on,
-            window,
-            cx,
-        );
-        with_hints(toggle, [hint(t!("ui_tab.updates_hint")).into_any_element()])
-    });
 }
 
-/// How the media files are watched for changes, and the waveform peak cache of this machine. The cache applies at
+/// How the media files are watched for changes, the memory for preloading, the warning about files loaded too late, and the
+/// waveform peak cache of this machine. The cache applies at
 /// once, not on "Apply": nothing of the draft is involved.
 fn media_tab(
     this: &mut SettingsDialog,
@@ -929,6 +917,18 @@ fn media_tab(
                 .into_any_element()
         });
         with_hints(control, [hint(t!("media_tab.preload_hint")).into_any_element()].into_iter().chain(needed))
+    });
+
+    panel.row(t!("media_tab.underruns"), t!("media_tab.underruns_keywords"), || {
+        let toggle = draft_switch(
+            "settings-underruns",
+            this.draft.underrun_warning,
+            t!("media_tab.underrun_warning"),
+            |draft, on| draft.underrun_warning = on,
+            window,
+            cx,
+        );
+        with_hints(toggle, [hint(t!("media_tab.underruns_hint")).into_any_element()])
     });
 
     panel.group(Some(t!("media_tab.waveforms")));

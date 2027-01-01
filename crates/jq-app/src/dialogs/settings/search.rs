@@ -21,30 +21,26 @@ pub enum SettingsTab {
     Device,
     Routing,
     Inputs,
-    Timecode,
     Show,
-    Keys,
-    Redundancy,
+    Library,
     Midi,
     Osc,
     Remote,
-    Library,
     Ui,
+    Keys,
     Media,
+    Redundancy,
 }
 
 /// The tabs in the dialog's order, under the key of their group's heading.
 pub const GROUPS: [(&str, &[SettingsTab]); 4] = [
+    ("settings.group.audio", &[SettingsTab::Device, SettingsTab::Routing, SettingsTab::Inputs]),
+    ("settings.group.show", &[SettingsTab::Show, SettingsTab::Library]),
+    ("settings.group.external", &[SettingsTab::Midi, SettingsTab::Osc, SettingsTab::Remote]),
     (
-        "settings.group.audio",
-        &[SettingsTab::Device, SettingsTab::Routing, SettingsTab::Inputs, SettingsTab::Timecode],
+        "settings.group.system",
+        &[SettingsTab::Ui, SettingsTab::Keys, SettingsTab::Media, SettingsTab::Redundancy],
     ),
-    ("settings.group.show", &[SettingsTab::Show, SettingsTab::Keys, SettingsTab::Redundancy]),
-    (
-        "settings.group.remote",
-        &[SettingsTab::Midi, SettingsTab::Osc, SettingsTab::Remote, SettingsTab::Library],
-    ),
-    ("settings.group.program", &[SettingsTab::Ui, SettingsTab::Media]),
 ];
 
 impl SettingsTab {
@@ -58,7 +54,6 @@ impl SettingsTab {
         match self {
             Self::Device => "device",
             Self::Inputs => "inputs",
-            Self::Timecode => "timecode",
             Self::Routing => "routing",
             Self::Show => "show",
             Self::Keys => "keys",
@@ -77,27 +72,27 @@ impl SettingsTab {
         crate::i18n::translate(&format!("settings.tab.{}", self.key()), &[])
     }
 
+    /// Its icon in the tab list, all of the regular weight.
     pub fn icon(self) -> Icon {
         match self {
             Self::Device => Icon::SpeakerHifi,
-            Self::Inputs => Icon::Microphone,
-            Self::Timecode => Icon::ClockRegular,
+            Self::Inputs => Icon::MicrophoneRegular,
             Self::Routing => Icon::ArrowsSplit,
             Self::Show => Icon::Play,
             Self::Keys => Icon::Keyboard,
-            Self::Redundancy => Icon::Swap,
+            Self::Redundancy => Icon::SwapRegular,
             Self::Midi => Icon::PianoKeys,
             Self::Osc => Icon::BroadcastRegular,
             Self::Remote => Icon::DeviceTablet,
             Self::Library => Icon::BooksRegular,
             Self::Ui => Icon::CursorClickRegular,
-            Self::Media => Icon::WaveformRegular,
+            Self::Media => Icon::HardDrives,
         }
     }
 
-    /// Whether it sets something of the open show: its busses', inputs' or timecode's ways through this computer.
+    /// Whether it sets something of the open show: the ways of its busses, inputs and timecode through this computer.
     pub fn needs_show(self) -> bool {
-        matches!(self, Self::Routing | Self::Inputs | Self::Timecode)
+        matches!(self, Self::Routing | Self::Inputs)
     }
 
     /// The tab `step` places after (or before) this one in `order`, round (the arrow keys).
@@ -596,12 +591,11 @@ mod tests {
 
     #[test]
     fn the_arrows_go_round_all_tabs() {
-        assert_eq!(SettingsTab::all().count(), 13);
+        assert_eq!(SettingsTab::all().count(), 12);
         let all: Vec<_> = SettingsTab::all().collect();
-        assert_eq!(SettingsTab::Device.step(-1, &all), SettingsTab::Media);
-        assert_eq!(SettingsTab::Inputs.step(1, &all), SettingsTab::Timecode);
-        assert_eq!(SettingsTab::Timecode.step(1, &all), SettingsTab::Show);
-        assert_eq!(SettingsTab::Media.step(1, &all), SettingsTab::Device);
+        assert_eq!(SettingsTab::Device.step(-1, &all), SettingsTab::Redundancy);
+        assert_eq!(SettingsTab::Inputs.step(1, &all), SettingsTab::Show);
+        assert_eq!(SettingsTab::Redundancy.step(1, &all), SettingsTab::Device);
     }
 
     #[test]

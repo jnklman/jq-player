@@ -7,8 +7,9 @@
 //! Without a show the tabs are there that set nothing of one ([`SettingsTab::needs_show`]), without the state of what only
 //! a show opens (audio, MIDI, OSC).
 //!
-//! The tabs: audio device, flow, operation, media files (`tabs.rs`), inputs (`inputs/`), routing (`routing.rs`, its
-//! matrix `matrix.rs`), timecode (`timecode_tab.rs`), keys (`keys_tab.rs`), MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries
+//! The tabs: audio device, flow, operation, files and memory (`tabs.rs`), inputs (`inputs/`), routing (`routing.rs`, its
+//! matrix `matrix.rs`, its timecode output `timecode.rs`), keys (`keys_tab.rs`), MIDI and OSC (`ports.rs`), web remote
+//! (`remote_tab.rs`), cue libraries
 //! (`library_tab.rs`), redundancy (`redundancy_tab.rs`).
 
 mod crosspoints;
@@ -25,7 +26,7 @@ mod routing;
 mod rules;
 mod search;
 mod tabs;
-mod timecode_tab;
+mod timecode;
 
 use crate::widgets::scroll_scope;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -98,7 +99,7 @@ struct Tried {
     matrix: Option<OutputMatrix>,
     preview_level: Option<f64>,
     inputs: Option<InputPatches>,
-    timecode: Option<timecode_tab::Test>,
+    timecode: Option<timecode::Test>,
 }
 
 pub struct SettingsDialog {
@@ -151,7 +152,7 @@ impl SettingsDialog {
                 this.take_show(window, cx);
                 inputs::follow_show(this, window, cx);
                 redundancy_tab::follow(this, cx);
-                timecode_tab::follow(this, cx);
+                timecode::follow(this, cx);
                 cx.notify();
             }),
             // Whatever changes the draft notifies.
@@ -251,7 +252,7 @@ impl SettingsDialog {
             self.tried.inputs.clone_from(&inputs);
             let _ = self.store.read(cx).backend().send(Request::HearInputs(inputs));
         }
-        timecode_tab::hear(self, cx);
+        timecode::hear(self, cx);
     }
 
     fn query(&self, cx: &App) -> String {
@@ -614,12 +615,13 @@ impl SettingsDialog {
                     return;
                 }
                 let next = match e.keystroke.key.as_str() {
-                    "down" => tab.step(1, &there),
-                    "up" => tab.step(-1, &there),
-                    "home" => SettingsTab::Device,
-                    "end" => SettingsTab::Media,
-                    _ => return,
+                    "down" => Some(tab.step(1, &there)),
+                    "up" => Some(tab.step(-1, &there)),
+                    "home" => there.first().copied(),
+                    "end" => there.last().copied(),
+                    _ => None,
                 };
+                let Some(next) = next else { return };
                 let _ = this.update(cx, |this, cx| this.open_tab(next, window, cx));
             })
             .flex()

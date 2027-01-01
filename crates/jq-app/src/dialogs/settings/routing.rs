@@ -1,5 +1,5 @@
 //! The routing tab: on which channels of the audio device the show's busses play, as a matrix (`matrix.rs`) with the
-//! channels' faders under it (`outputs.rs`), and where the preview does and how loud. The preview's pair is any
+//! channels' faders under it (`outputs.rs`), where the preview does and how loud, and where timecode goes out (`timecode.rs`). The preview's pair is any
 //! two neighbouring channels of its device; one the device lacks stays chosen, named in red. The matrix with its
 //! faders and the preview's level are heard as the draft has them ([`SettingsDialog::hear`]).
 
@@ -191,6 +191,8 @@ pub fn routing_tab(
             div().w_full().max_w(space(SELECT_WIDTH)).child(slider).into_any_element()
         });
     }
+
+    super::timecode::timecode_group(this, panel, window, cx);
 }
 
 #[cfg(test)]

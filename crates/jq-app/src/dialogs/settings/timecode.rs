@@ -1,5 +1,5 @@
-//! The timecode tab: where timecode goes out as LTC on this computer, part of the draft: the channel of the output and the
-//! level. "Test" sends some there as the draft has it, until it is pressed again, a cue sends its own or the dialog goes.
+//! The timecode group of the routing tab: where timecode goes out as LTC on this computer, part of the draft: the channel of
+//! the output and the level. "Test" sends some there as the draft has it, until it is pressed again, a cue sends its own or the dialog goes.
 //! The frame rate is the show's and set in the show menu; it is only named here, as the receiver needs it.
 
 use gpui_kit::prelude::*;
@@ -17,7 +17,7 @@ use crate::theme::space;
 use crate::timecode::rate_text;
 use crate::widgets::{SliderField, hint, outline, warning};
 
-/// What the tab keeps between frames.
+/// What the group keeps between frames.
 pub struct TimecodeFields {
     level: Entity<SliderField>,
 }
@@ -26,7 +26,7 @@ impl TimecodeFields {
     pub fn new(window: &mut Window, cx: &mut Context<SettingsDialog>) -> Self {
         let (range, default) = (LtcOut::LEVEL_RANGE, LtcOut::default().level_db);
         let write = |draft: &mut jq_core::LocalSettings, level| draft.ltc.level_db = level;
-        Self { level: level_slider(t!("redundancy.tab.level"), range, default, write, window, cx) }
+        Self { level: level_slider(t!("timecode.tab.level"), range, default, write, window, cx) }
     }
 }
 
@@ -96,7 +96,8 @@ fn crossed(this: &SettingsDialog, cx: &gpui_kit::App) -> Vec<String> {
     said
 }
 
-pub fn timecode_tab(
+/// Adds the group to the routing tab.
+pub fn timecode_group(
     this: &mut SettingsDialog,
     panel: &mut Panel,
     window: &mut Window,
@@ -114,7 +115,7 @@ pub fn timecode_tab(
     let out = this.draft.ltc;
     panel.row(t!("redundancy.tab.output"), keywords(), || {
         let choices = channel_choices(limit, out.channel);
-        let name = t!("redundancy.tab.output");
+        let name = t!("timecode.tab.output");
         let write = |this: &mut SettingsDialog, channel, _: &mut Context<SettingsDialog>| {
             this.draft.ltc.channel = channel;
         };
@@ -125,7 +126,7 @@ pub fn timecode_tab(
     });
     panel.row(t!("redundancy.tab.level"), keywords(), || {
         let slider = this.fields.timecode.level.clone();
-        level_line(&slider, t!("redundancy.tab.level"), out.level_db, out.channel.is_none(), window, cx)
+        level_line(&slider, t!("timecode.tab.level"), out.level_db, out.channel.is_none(), window, cx)
     });
     panel.row_with(t!("timecode.tab.test"), keywords(), Some(Badge::Now), || {
         test_row(this, operated, sends, limit, cx)

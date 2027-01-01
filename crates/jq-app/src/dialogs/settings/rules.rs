@@ -32,19 +32,12 @@ fn connection(settings: &LocalSettings) -> (u16, &Option<String>, u16) {
 /// The draft fields each tab edits (the peak cache applies at once and is not among them).
 fn tab_fields(tab: SettingsTab) -> &'static [Field] {
     match tab {
-        SettingsTab::Device => fields![
-            host,
-            device,
-            channels,
-            buffer_frames,
-            underrun_warning,
-            keep_alive_signal,
-            keep_alive_level_db
-        ],
+        SettingsTab::Device => {
+            fields![host, device, channels, buffer_frames, keep_alive_signal, keep_alive_level_db]
+        }
         SettingsTab::Inputs => fields![input_routing],
-        SettingsTab::Timecode => fields![ltc],
         SettingsTab::Routing => {
-            fields![output_routing, output_levels, preview_device, preview_channel, preview_level_db]
+            fields![output_routing, output_levels, preview_device, preview_channel, preview_level_db, ltc]
         }
         SettingsTab::Show => {
             fields![
@@ -75,7 +68,7 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
         // Applies at once, apart from the draft.
         SettingsTab::Library => fields![],
         SettingsTab::Ui => fields![language, open_last, wheel, escape, focus_warning, check_updates],
-        SettingsTab::Media => fields![media_watch, preload_memory_mb],
+        SettingsTab::Media => fields![media_watch, preload_memory_mb, underrun_warning],
     }
 }
 
@@ -122,19 +115,17 @@ pub fn tab_problems(
     if inputs.values().any(is_down) {
         problems.push(SettingsTab::Inputs);
     }
+    let timecode_lost = match draft.ltc.channel {
+        Some(channel) => setup.main_limit(draft, view).is_some_and(|limit| channel > usize::from(limit)),
+        None => view.show.sends_timecode(),
+    };
     if !setup.busses_fit(draft, view)
         || !setup.preview_fits(draft, view)
         || preview_overlaps(draft, view)
         || view.preview.error.is_some()
+        || timecode_lost
     {
         problems.push(SettingsTab::Routing);
-    }
-    let lost = match draft.ltc.channel {
-        Some(channel) => setup.main_limit(draft, view).is_some_and(|limit| channel > usize::from(limit)),
-        None => view.show.sends_timecode(),
-    };
-    if lost {
-        problems.push(SettingsTab::Timecode);
     }
     if view.midi.error.is_some() || view.midi.out_error.is_some() {
         problems.push(SettingsTab::Midi);
@@ -177,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn timecode_without_an_output_marks_its_tab() {
+    fn timecode_without_an_output_marks_the_routing() {
         let mut view = View::default();
         let mut draft = LocalSettings::default();
         let problems = |view: &View, draft: &LocalSettings| {
@@ -186,9 +177,9 @@ mod tests {
         assert!(problems(&view, &draft).is_empty(), "nothing sends any");
         let cue = jq_show::CueKind::Timecode(jq_show::TimecodeCue::default());
         view.show.cues.push(jq_show::Cue::new(cue));
-        assert_eq!(problems(&view, &draft), [SettingsTab::Timecode]);
+        assert_eq!(problems(&view, &draft), [SettingsTab::Routing]);
         draft.ltc.channel = Some(3);
-        assert!(!problems(&view, &draft).contains(&SettingsTab::Timecode), "how many there are is not known");
+        assert!(!problems(&view, &draft).contains(&SettingsTab::Routing), "how many there are is not known");
     }
 
     #[test]
