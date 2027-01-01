@@ -20,6 +20,7 @@ use super::{CueId, LinkId};
 use crate::curve::{FadeCurve, FadeShape};
 use crate::effect::EffectCue;
 use crate::input::LiveCue;
+use crate::timecode::TimecodeCue;
 
 /// A key with its modifiers, by its physical position: `code` is the
 /// browser's `KeyboardEvent.code` ("KeyB", "Digit1", "Numpad1", "F5"), so
@@ -340,13 +341,14 @@ impl Cue {
     }
 
     /// False if the cue may run until stopped: an endless loop or vamps, a
-    /// repeating playlist, a live cue without a duration, a group with such a
-    /// cue inside.
+    /// repeating playlist, a live or timecode cue without a duration, a group
+    /// with such a cue inside.
     pub fn ends_by_itself(&self) -> bool {
         match &self.kind {
             CueKind::Sound(s) => !s.loops_on(),
             CueKind::Playlist(p) => !p.looping,
             CueKind::Live(l) => l.length().is_some(),
+            CueKind::Timecode(t) => t.length().is_some(),
             CueKind::Group(g) => g.cues.iter().all(Cue::ends_by_itself),
             _ => true,
         }
@@ -391,6 +393,12 @@ impl Cue {
     /// Whether it sounds itself or holds cues that can: a sound, live, playlist or group cue.
     pub fn is_sounding(&self) -> bool {
         matches!(self.kind, CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) | CueKind::Group(_))
+    }
+
+    /// Whether the engine plays something for it while it runs: it [sounds](Self::is_sounding) or sends timecode. Such
+    /// a cue has a second trigger and begins on its exact frame.
+    pub fn has_voice(&self) -> bool {
+        self.is_sounding() || matches!(self.kind, CueKind::Timecode(_))
     }
 
     /// Whether starting it makes sound: it plays a file or an input, or one in it does.
@@ -555,6 +563,7 @@ pub enum SecondTrigger {
 pub enum CueKind {
     Sound(SoundCue),
     Live(LiveCue),
+    Timecode(TimecodeCue),
     Volume(VolumeCue),
     ExitLoop(ExitLoopCue),
     StartStop(StartStopCue),
@@ -580,6 +589,7 @@ impl CueKind {
         match self {
             CueKind::Sound(_) => "sound",
             CueKind::Live(_) => "live",
+            CueKind::Timecode(_) => "timecode",
             CueKind::Volume(_) => "volume",
             CueKind::ExitLoop(_) => "exit_loop",
             CueKind::StartStop(_) => "start_stop",
@@ -634,7 +644,10 @@ impl CueKind {
                 &[Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd]
             }
             CueKind::Playlist(_) => &[Start, After, AfterFadeIn, BeforeEnd, End, AfterEnd],
-            CueKind::Group(_) => &[Start, After, End, AfterEnd],
+            CueKind::Timecode(timecode) if timecode.length().is_some() => {
+                &[Start, After, BeforeEnd, End, AfterEnd]
+            }
+            CueKind::Group(_) | CueKind::Timecode(_) => &[Start, After, End, AfterEnd],
             CueKind::Wait(_)
             | CueKind::Volume(_)
             | CueKind::Pan(_)

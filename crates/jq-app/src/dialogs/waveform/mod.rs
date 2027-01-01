@@ -48,6 +48,7 @@ use crate::i18n::t;
 use crate::keys::PlayerKey;
 use crate::store::Store;
 use crate::theme::{color, radius, space};
+use crate::timecode::Scale;
 use crate::triggers::TriggerLooks;
 use crate::waveform::parts::{self as part_edit, bounds, part_at};
 use crate::waveform::peaks::{Peaks, audible_range};
@@ -1167,6 +1168,12 @@ impl Render for WaveformDialog {
             previewing: self.preview(cx).is_some(),
             playhead: self.preview(cx).filter(|preview| preview.playing).map(|preview| preview.position),
             floor_db: show.view.show.level_limits.min_db,
+            // (The tracks of a playlist send none.)
+            timecode: sound.timecode.filter(|_| self.item.is_none()).map(|timecode| Scale {
+                rate: show.view.show.timecode_rate,
+                start: timecode.start,
+                from: self.draft.start,
+            }),
         };
         let rate = sound.speed.rate;
         let title = self.label(cx);

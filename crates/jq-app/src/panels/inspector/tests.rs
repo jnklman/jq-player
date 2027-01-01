@@ -31,6 +31,7 @@ mod others;
 mod preset;
 mod sound;
 mod tabs;
+mod timecode;
 
 fn sound(number: &str, title: &str, bus: &str) -> Cue {
     let kind = serde_json::json!({ "file": "a.wav", "busses": [{ "bus": bus }] });
@@ -622,6 +623,11 @@ fn the_fields_follow_the_language(cx: &mut TestAppContext) {
         cue_of("5", serde_json::json!({ "type": "osc" })),
         cue_of("8", serde_json::json!({ "type": "live", "input": "mic", "duration": 5.0 })),
         cue_of("6", serde_json::json!({ "type": "midi" })),
+        cue_of("9", serde_json::json!({ "type": "timecode", "duration": 5.0 })),
+        cue_of(
+            "10",
+            serde_json::json!({ "type": "sound", "file": "a.wav", "loop": "forever", "timecode": {} }),
+        ),
     ];
     for kind in ["volume", "pan", "rate", "position", "reset", "start_stop"] {
         let mut control = serde_json::json!({ "type": kind, "targets": [first.id] });

@@ -21,6 +21,7 @@ pub enum SettingsTab {
     Device,
     Routing,
     Inputs,
+    Timecode,
     Show,
     Keys,
     Redundancy,
@@ -34,7 +35,10 @@ pub enum SettingsTab {
 
 /// The tabs in the dialog's order, under the key of their group's heading.
 pub const GROUPS: [(&str, &[SettingsTab]); 4] = [
-    ("settings.group.audio", &[SettingsTab::Device, SettingsTab::Routing, SettingsTab::Inputs]),
+    (
+        "settings.group.audio",
+        &[SettingsTab::Device, SettingsTab::Routing, SettingsTab::Inputs, SettingsTab::Timecode],
+    ),
     ("settings.group.show", &[SettingsTab::Show, SettingsTab::Keys, SettingsTab::Redundancy]),
     (
         "settings.group.remote",
@@ -54,6 +58,7 @@ impl SettingsTab {
         match self {
             Self::Device => "device",
             Self::Inputs => "inputs",
+            Self::Timecode => "timecode",
             Self::Routing => "routing",
             Self::Show => "show",
             Self::Keys => "keys",
@@ -76,6 +81,7 @@ impl SettingsTab {
         match self {
             Self::Device => Icon::SpeakerHifi,
             Self::Inputs => Icon::Microphone,
+            Self::Timecode => Icon::ClockRegular,
             Self::Routing => Icon::ArrowsSplit,
             Self::Show => Icon::Play,
             Self::Keys => Icon::Keyboard,
@@ -89,9 +95,9 @@ impl SettingsTab {
         }
     }
 
-    /// Whether it sets something of the open show: its busses' or inputs' ways through this computer.
+    /// Whether it sets something of the open show: its busses', inputs' or timecode's ways through this computer.
     pub fn needs_show(self) -> bool {
-        matches!(self, Self::Routing | Self::Inputs)
+        matches!(self, Self::Routing | Self::Inputs | Self::Timecode)
     }
 
     /// The tab `step` places after (or before) this one in `order`, round (the arrow keys).
@@ -590,10 +596,11 @@ mod tests {
 
     #[test]
     fn the_arrows_go_round_all_tabs() {
-        assert_eq!(SettingsTab::all().count(), 12);
+        assert_eq!(SettingsTab::all().count(), 13);
         let all: Vec<_> = SettingsTab::all().collect();
         assert_eq!(SettingsTab::Device.step(-1, &all), SettingsTab::Media);
-        assert_eq!(SettingsTab::Inputs.step(1, &all), SettingsTab::Show);
+        assert_eq!(SettingsTab::Inputs.step(1, &all), SettingsTab::Timecode);
+        assert_eq!(SettingsTab::Timecode.step(1, &all), SettingsTab::Show);
         assert_eq!(SettingsTab::Media.step(1, &all), SettingsTab::Device);
     }
 

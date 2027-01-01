@@ -339,6 +339,7 @@ pub enum NewCue {
     Midi,
     /// A live cue.
     Live,
+    Timecode,
     Placeholder,
     /// A sound cue for each file that is picked.
     Sounds,
@@ -638,11 +639,10 @@ impl Command {
             }
         }
         if form.of_files {
-            // Near its end one can jump in a live cue too that has an end.
+            // Near its end one can jump in a live or a timecode cue too that has an end.
             let to_end = typed.jump == Some(Leap::End);
-            let fits = |id: &CueId| {
-                show.cue(*id).is_some_and(|cue| plays_file(cue) || to_end && has_timed_live(cue))
-            };
+            let fits =
+                |id: &CueId| show.cue(*id).is_some_and(|cue| plays_file(cue) || to_end && has_timed(cue));
             (plan.cues, plan.unfit) = plan.cues.into_iter().partition(fits);
             if plan.cues.is_empty() {
                 return Err(Problem::NotTheirs);
@@ -692,11 +692,12 @@ fn plays_file(cue: &Cue) -> bool {
     }
 }
 
-/// Whether `cue` is a live cue with a duration, or has one in it.
-fn has_timed_live(cue: &Cue) -> bool {
+/// Whether `cue` is a live or a timecode cue with a duration, or has one in it.
+fn has_timed(cue: &Cue) -> bool {
     match &cue.kind {
         CueKind::Live(live) => live.length().is_some(),
-        CueKind::Group(group) => group.cues.iter().any(has_timed_live),
+        CueKind::Timecode(timecode) => timecode.length().is_some(),
+        CueKind::Group(group) => group.cues.iter().any(has_timed),
         _ => false,
     }
 }

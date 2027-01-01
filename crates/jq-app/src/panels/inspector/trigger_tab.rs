@@ -41,6 +41,19 @@ fn second_triggers() -> [SecondTrigger; 7] {
     ]
 }
 
+/// Whether the select offers `trigger` for `cues`: "Next item" exists for playlists only, a live or a timecode cue has
+/// no loop to exit, and timecode cannot be faded out.
+fn is_offered(trigger: &SecondTrigger, cues: &[Cue]) -> bool {
+    match trigger {
+        SecondTrigger::NextItem => cues.iter().all(|cue| matches!(cue.kind, CueKind::Playlist(_))),
+        SecondTrigger::ExitLoop { .. } => {
+            !cues.iter().all(|cue| matches!(cue.kind, CueKind::Live(_) | CueKind::Timecode(_)))
+        }
+        SecondTrigger::FadeOut => !cues.iter().any(|cue| matches!(cue.kind, CueKind::Timecode(_))),
+        _ => true,
+    }
+}
+
 /// The exit a newly chosen "Exit loop" starts with.
 fn default_exit() -> ExitLoop {
     ExitLoop { mode: ExitMode::LoopEnd, level: LoopLevel::Innermost, stop: false }
@@ -85,7 +98,7 @@ pub fn trigger_tab(
     let top_level = single
         .as_ref()
         .is_some_and(|cue| store.read(cx).show.as_ref().is_some_and(|show| show.takes_keys(cue.id)));
-    let plays = edit.cues().iter().all(plays_media);
+    let plays = edit.cues().iter().all(Cue::has_voice);
     let mut groups = Vec::new();
     if let Some(cue) = single.as_ref().filter(|_| top_level) {
         let shared = shared_with(store.read(cx), cue.hotkey.as_ref(), None, |other| {
@@ -127,6 +140,9 @@ pub fn trigger_tab(
     }
     if plays {
         groups.push(second_group(edit, rows, single.as_ref(), window, cx));
+    }
+    // A timecode cue has no file to keep.
+    if edit.cues().iter().all(plays_media) {
         let keep = switch_row(
             rows,
             "keep-loaded",
@@ -285,16 +301,9 @@ fn second_group(
     window: &mut Window,
     cx: &mut App,
 ) -> FieldGroup {
-    // "Next item" exists for playlists only, and a live cue has no loop to exit.
-    let playlists = edit.cues().iter().all(|cue| matches!(cue.kind, CueKind::Playlist(_)));
-    let live = edit.cues().iter().all(|cue| matches!(cue.kind, CueKind::Live(_)));
     let choices = second_triggers()
         .into_iter()
-        .filter(|trigger| match trigger {
-            SecondTrigger::NextItem => playlists,
-            SecondTrigger::ExitLoop { .. } => !live,
-            _ => true,
-        })
+        .filter(|trigger| is_offered(trigger, edit.cues()))
         .map(|trigger| {
             let label = second_trigger_label(&trigger);
             Choice::new(trigger, label)
@@ -347,6 +356,17 @@ mod tests {
         );
         assert_eq!(choice_of(&SecondTrigger::Pause), SecondTrigger::Pause);
         assert_eq!(second_triggers().len(), 7);
+    }
+
+    #[test]
+    fn timecode_has_nothing_to_fade_or_exit() {
+        let cue = Cue::new(CueKind::Timecode(jq_show::TimecodeCue::default()));
+        let offered: Vec<_> =
+            second_triggers().into_iter().filter(|it| is_offered(it, std::slice::from_ref(&cue))).collect();
+        assert_eq!(
+            offered,
+            [SecondTrigger::Ignore, SecondTrigger::Pause, SecondTrigger::Stop, SecondTrigger::Restart]
+        );
     }
 
     #[test]

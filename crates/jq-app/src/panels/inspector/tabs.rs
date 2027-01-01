@@ -56,7 +56,7 @@ pub struct TabDef {
     pub label: String,
 }
 
-/// Cues that sound: they have "Other cues on start" and a second trigger.
+/// Cues that sound: they have "Other cues on start".
 pub fn plays_media(cue: &Cue) -> bool {
     cue.is_sounding()
 }
@@ -78,6 +78,7 @@ fn multi_type(kind: &CueKind) -> bool {
             | CueKind::ExitLoop(_)
             | CueKind::Wait(_)
             | CueKind::Group(_)
+            | CueKind::Timecode(_)
     )
 }
 
@@ -87,6 +88,7 @@ fn type_main_label(cue: &Cue) -> Option<String> {
         CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) => t!("inspector.tab.playback"),
         CueKind::Group(_) => t!("inspector.tab.group"),
         CueKind::Wait(_) => t!("inspector.tab.wait"),
+        CueKind::Timecode(_) => t!("type.timecode"),
         CueKind::GoTo(_) => t!("inspector.tab.goto"),
         CueKind::Midi(_) | CueKind::Osc(_) => t!("inspector.tab.messages"),
         _ if cue.kind.control_kind().is_some() => t!("inspector.tab.action"),
@@ -126,8 +128,8 @@ pub fn inspector_tabs(cues: &[Cue], top_level: bool) -> Vec<TabDef> {
         tabs.push(tab(InspectorTab::Effects, t!("inspector.tab.effects")));
     }
     tabs.push(tab(InspectorTab::Flow, t!("inspector.tab.flow")));
-    // Hotkey and MIDI trigger: one top-level cue; the second trigger: cues with media.
-    if (cues.len() == 1 && top_level) || cues.iter().all(plays_media) {
+    // Hotkey and MIDI trigger: one top-level cue; the second trigger: cues that play for a while.
+    if (cues.len() == 1 && top_level) || cues.iter().all(Cue::has_voice) {
         tabs.push(tab(InspectorTab::Trigger, t!("inspector.tab.trigger")));
     }
     tabs.push(tab(InspectorTab::Notes, t!("inspector.tab.notes")));
@@ -168,6 +170,9 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
             Problem::Value(ValueIssue::InputUnknown { .. } | ValueIssue::InputBeyondLimit { .. })
             | Problem::Cue(CueProblem::Input { .. }) => {
                 at(problem_text(problem), InspectorTab::Main, "input")
+            }
+            Problem::Cue(CueProblem::TimecodeOutput { .. } | CueProblem::TimecodeOverlap { .. }) => {
+                at(problem_text(problem), InspectorTab::Main, "timecode")
             }
             Problem::Cue(
                 CueProblem::TriggerEmpty { .. }

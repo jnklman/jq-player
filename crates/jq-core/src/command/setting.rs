@@ -3,9 +3,9 @@
 
 use jq_show::{
     Bus, ChainRef, ControlKind, Cue, CueId, CurveRef, DuckKey, Effect, EffectRef, EffectType, ExitMode,
-    FadeCurve, FadeDomain, FadeShape, GroupMode, LoopLevel, Material, MscCommand, OthersAction, OthersEffect,
-    OthersScope, PauseAction, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, SecondTrigger, Show, Shuffle,
-    StartFade, StartStopAction, StopwatchAction, TRANSPOSE_MAX, VolumeAction,
+    FadeCurve, FadeDomain, FadeShape, GroupMode, LoopLevel, Material, MscCommand, OnPass, OthersAction,
+    OthersEffect, OthersScope, PauseAction, PlaylistCue, PlaylistItem, RATE_MAX, RATE_MIN, SecondTrigger,
+    Show, Shuffle, StartFade, StartStopAction, StopwatchAction, TRANSPOSE_MAX, VolumeAction,
 };
 
 use super::pick::Pick;
@@ -64,6 +64,10 @@ pub enum Field {
     Effects,
     /// What a live cue plays.
     Input,
+    /// The address a cue's timecode starts at; `none` for a sound cue that sends none.
+    Timecode,
+    /// What a sound cue's timecode does when a loop or a vamp begins again.
+    TimecodePass,
     /// Where its file begins to play, or (a start cue) its targets do.
     StartPoint,
     /// How a start cue's targets fade in where it starts them.
@@ -162,6 +166,8 @@ pub enum Kind {
     Parts,
     Targets,
     Jump,
+    /// An address, or that of the time of day.
+    Timecode,
     Follow,
     /// Can only be emptied.
     Nothing,
@@ -222,6 +228,8 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (first(EffectType::Lofi), "lofi", Kind::Switch),
         (first(EffectType::Stereo), "stereo", Kind::Switch),
         (F::Input, "input", Kind::Name),
+        (F::Timecode, "timecode", Kind::Timecode),
+        (F::TimecodePass, "timecode-pass", Kind::Words(&["jump-back", "run-on"])),
         (F::StartPoint, "start-point", Kind::Time),
         (F::StartFade, "start-fade", Kind::Words(&["here", "file"])),
         (F::StartFadeTime, "start-fade-time", Kind::Time),
@@ -343,6 +351,7 @@ impl Field {
                 | F::Marks
                 | F::Parts
                 | F::Input
+                | F::Timecode
                 | F::Effects
                 | F::Duration
                 | F::Targets
@@ -612,8 +621,11 @@ const SECOND: Words<SecondTrigger> = &[
     ("restart", SecondTrigger::Restart),
     ("next-item", SecondTrigger::NextItem),
 ];
+/// How the start of a timecode cue is typed that sends the local time.
+pub(super) const TIME_OF_DAY: &str = "time-of-day";
 const OTHERS: Words<OthersAction> =
     &[("none", OthersAction::None), ("fade", OthersAction::FadeOut), ("duck", OthersAction::Duck)];
+const ON_PASS: Words<OnPass> = &[("jump-back", OnPass::JumpBack), ("run-on", OnPass::RunOn)];
 const DUCK_MODES: Words<bool> = &[("static", false), ("level", true)];
 const SCOPES: Words<OthersScope> =
     &[("all", OthersScope::All), ("bus", OthersScope::Bus), ("board", OthersScope::Board)];

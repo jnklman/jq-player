@@ -11,6 +11,7 @@ use jq_show::{BusSend, CueId, CueKind, Effect, FollowWhen, PlaylistItem, Repeat,
 use super::playlist::item_offset_pan;
 use super::start::StartFrom;
 use super::state::ItemState;
+use super::timecode::Sender;
 use super::triggers::VoiceTrigger;
 use super::{MAX_SECS, secs};
 use crate::busses::LiveSend;
@@ -173,6 +174,8 @@ pub(super) struct Active {
     pub(super) pass: Option<LoopPass>,
     /// In the silence after a pass: file frames until the next one.
     pub(super) gap: Option<usize>,
+    /// How far the time that runs on through loops is ahead of `frame` (see [`jq_engine::VoiceParams::repeated`]).
+    pub(super) repeated: i64,
     /// The loops are the cue's vamps (else one loop over the range).
     pub(super) vamps: bool,
     /// Cue to fire when this one ends by itself.
@@ -183,6 +186,10 @@ pub(super) struct Active {
     pub(super) on_exit: Vec<OnExit>,
     /// What this voice plays, of a live cue.
     pub(super) live: Option<LiveVoice>,
+    /// It is the silence of a timecode cue.
+    pub(super) silent: bool,
+    /// The timecode it sends, or would if it were its turn.
+    pub(super) timecode: Option<Sender>,
     /// Playlist item this voice plays.
     pub(super) item: Option<Item>,
     /// That item as it was when it was taken out of the list: undone, it is there again.
@@ -394,14 +401,24 @@ impl Active {
         self.live.as_ref().filter(|live| !live.lost).map(|live| live.input.as_str())
     }
 
-    /// It has a rate, a position and loops to change: what comes in live has none.
+    /// It has a rate, a position and loops to change: what comes in live has none, nor has a timecode cue.
     pub(super) fn plays_file(&self) -> bool {
-        self.live.is_none()
+        self.live.is_none() && !self.silent
     }
 
-    /// It lasts until it is stopped: a live cue without a duration.
+    /// It can be heard, so its level, pan and effects can be changed: a timecode cue cannot.
+    pub(super) fn sounds(&self) -> bool {
+        !self.silent
+    }
+
+    /// It lasts until it is stopped: a live or timecode cue without a duration.
     pub(super) fn is_endless(&self) -> bool {
-        self.live.is_some() && self.end_frame >= AudioBuffer::ENDLESS
+        !self.plays_file() && self.end_frame >= AudioBuffer::ENDLESS
+    }
+
+    /// Where it is matters: not in a live input, which is always now, unless it has a duration.
+    pub(super) fn has_place(&self) -> bool {
+        self.silent || !self.is_endless()
     }
 
     pub(super) fn live_send(&self, bus: &str) -> Option<&LiveSend> {
@@ -482,6 +499,13 @@ impl Active {
     pub(super) fn keep(&mut self) {
         (self.stopping, self.fade_left, self.excluded) = (false, None, false);
         self.continues |= std::mem::take(&mut self.continued);
+    }
+
+    /// What `repeated` is after a jump to the frame `to`: a jump within a later pass takes the time along.
+    pub(super) fn repeated_at(&self, to: usize) -> i64 {
+        let region = self.pass.filter(|pass| pass.pass > 1).and_then(|pass| self.loops.get(pass.index));
+        let stays = region.is_some_and(|region| (region.start..region.end).contains(&to));
+        if stays { self.repeated } else { 0 }
     }
 
     /// No next item follows any more.

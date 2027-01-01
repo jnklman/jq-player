@@ -14,6 +14,7 @@ mod live;
 mod properties;
 mod storm;
 mod suggestions;
+mod timecode;
 
 /// Cue 1 "Rain" and 10 "Storm, rain" sound, 2 waits, 3 is a group with 3.1 in it.
 fn show() -> Show {
@@ -333,6 +334,7 @@ fn all_types() -> Show {
         ("midi", CueKind::Midi(jq_show::MidiCue::default())),
         ("goto", CueKind::GoTo(GoToCue::default())),
         ("live", CueKind::Live(jq_show::LiveCue::new("i1"))),
+        ("tc", CueKind::Timecode(jq_show::TimecodeCue::default())),
     ];
     show.cues =
         kinds.into_iter().map(|(number, kind)| Cue { number: number.into(), ..Cue::new(kind) }).collect();

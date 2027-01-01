@@ -1,11 +1,12 @@
 //! The machine's settings as the open show uses them: checked, applied and kept.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use jq_audio::AudioOutput;
 use jq_core::error::{AppError, Error};
 use jq_core::{
-    InputPatches, LocalSettings, NewShowOptions, Notice, OutputMatrix, SaveAsOptions, SelectionMode,
+    InputPatches, LocalSettings, LtcOut, NewShowOptions, Notice, OutputMatrix, SaveAsOptions, SelectionMode,
 };
 use jq_show::{LevelChanges, LevelLimits};
 
@@ -151,6 +152,11 @@ impl Session {
     pub fn hear_inputs(&mut self, inputs: Option<InputPatches>) {
         self.captures.tried.clone_from(&inputs);
         self.runner.hear_inputs(inputs);
+    }
+
+    /// See [`jq_core::Runner::test_timecode`]; the settings stay as they are.
+    pub fn test_timecode(&mut self, out: Option<LtcOut>, now: Instant) {
+        self.runner.test_timecode(out, now);
     }
 
     /// Stores the cue list's selection mode; like `set_audio_dir` it

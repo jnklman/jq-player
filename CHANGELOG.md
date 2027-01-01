@@ -14,6 +14,17 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- Timecode as LTC, for the lighting or video desk: a sound cue sends it from a start time of its own (01:00:00:00 if you
+  leave it), and it follows the cue's own time through pauses, jumps and other speeds. In a loop or vamp it jumps back
+  with the music or runs on. The cue started last sends; when it ends, the one before it goes on.
+- Timecode cues send timecode without a sound: from a start time or the time of day, for a set time or until they are
+  stopped.
+- The show menu has the frame rate of timecode (23.976 to 30 fps, also drop frame), Settings › Timecode the channel of the
+  audio device that LTC goes out on with its level, kept per computer and show, and a test signal. The header and the running cues show
+  the timecode as it runs, and the ruler of the waveform dialog can show it in place of the cue's time. A cue tells if no
+  output is set or if its timecode overlaps with that of another cue.
+- Commands for timecode: `insert timecode`, `cue 1 set timecode 02:00:00:00`, `set timecode none`,
+  `cue 7 set timecode time-of-day`, `set timecode-pass run-on`.
 - Trigger markers: a sound cue or an item of a playlist starts other cues at exact places in its music. In the waveform
   dialog T sets one at the cursor or the playback position, and the switch "Jump / Trigger" makes one of a sound cue's mark.
   Choose the cue it starts and, in a loop, vamp or repeating playlist, on which passes: every one, or a list such as 2, 5 or

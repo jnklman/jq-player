@@ -9,7 +9,8 @@
 //! slots bring in live signals, which a voice can play in place of a buffer. Voices
 //! can be started at an exact frame of the output and tell ahead when places in
 //! their buffer come to be heard (triggers), which costs the sound nothing. They
-//! and busses can have effects, whose tail outlasts what is played. The
+//! and busses can have effects, whose tail outlasts what is played. One of the voices that
+//! have timecode sends it, on a channel of the device apart from all this. The
 //! [`Controller`] talks to the [`Mixer`] in the audio callback only through
 //! lock-free queues.
 
@@ -31,6 +32,7 @@ mod pool;
 mod ramp;
 mod resample;
 pub mod stream;
+mod timecode;
 mod voice;
 
 pub use arrange::{Arrangement, Join, Piece, join};
@@ -53,6 +55,7 @@ pub use pool::reverb_cost;
 pub use ramp::{
     Curve, Domain, Ramp, RampParts, Shape, TAPER, Table, db_to_gain, fader_db, fader_position, gain_to_db,
 };
+pub use timecode::{Ltc, TimecodeFrom, VoiceTimecode};
 pub use voice::{
     LoopExit, LoopPass, LoopRegion, MAX_CORRECTION, Trigger, TriggerCursor, Triggers, VoiceId, VoiceParams,
     plain_curve, sane_gain, sane_pan, sane_rate,

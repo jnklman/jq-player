@@ -173,6 +173,8 @@ pub struct RunState {
     pub searching: bool,
     /// How much of the cues that can be started directly is in memory.
     pub preload: jq_core::PreloadState,
+    /// The timecode that goes out, of a cue or the test signal.
+    pub timecode: Option<jq_core::TimecodeState>,
     /// How the live inputs in use are doing, and those the settings try, by the input's id.
     pub inputs: Arc<InputStates>,
     /// The other computer with the same show, and which part this one has; also without a show.
@@ -227,6 +229,7 @@ impl RunState {
             active: run.active,
             fading: run.fading,
             tails: run.tails,
+            timecode: run.timecode,
             playhead_armed,
             waiting: run.waiting,
             gaps: run.gaps,

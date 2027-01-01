@@ -180,6 +180,31 @@ mod tests {
         }
     }
 
+    /// A cue that sends timecode shows its address. A timecode cue has no level, and nothing to jump to.
+    #[gpui_kit::test]
+    fn a_cue_shows_the_timecode_it_sends(cx: &mut TestAppContext) {
+        let mut model = show(&["1"]);
+        model.view.show.cues[0].kind = CueKind::Timecode(jq_show::TimecodeCue::default());
+        let id = model.cues()[0].id;
+        let (window, store, _rx) = panel(cx, model);
+        for (sends, tip) in [(true, t!("timecode.sends")), (false, t!("timecode.waits"))] {
+            let timecode = jq_core::TimecodeState { cue: Some(id), frame: 90_012.4, per_sec: 25.0, sends };
+            store.update(cx, |store, cx| {
+                let active = Active { cue: id, silent: true, timecode: Some(timecode), ..Active::default() };
+                store.state.active = vec![active];
+                cx.notify();
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let running = window.within(row("running", id));
+                assert!(running.try_find("timecode").is_some(), "{tip}");
+                assert!(running.try_find("stop").is_some() && running.try_find("remaining").is_some());
+                assert!(running.try_find("jump-back").is_none() && running.try_find("pan").is_none());
+            })
+            .unwrap();
+        }
+    }
+
     /// The own cue of a trigger has no number; the icon in its place says whose trigger it is.
     #[gpui_kit::test]
     fn the_own_cue_of_a_trigger_says_whose_it_is(cx: &mut TestAppContext) {

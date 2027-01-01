@@ -840,6 +840,10 @@ impl Runner {
 
     /// What nobody hears or sees goes by them without a word.
     fn agree_quietly(&mut self, theirs: &Snapshot, age: Duration, now: Instant) {
+        if let Some(time) = theirs.time_of_day {
+            self.follow_time_of_day(time + age.as_secs_f64(), now);
+        }
+        self.agree_timecode(&theirs.voices, age, now);
         let there = |cue: &CueId| self.show.cue(*cue).is_some();
         self.held = theirs.held.iter().copied().filter(there).collect();
         self.releases = theirs.releases.iter().copied().filter(there).collect();
@@ -883,6 +887,19 @@ impl Runner {
         Some(ahead - lag)
     }
 
+    /// Its timecode counts on through loops and is not where it is there, though the voice is in the same place.
+    fn runs_apart(&self, a: &Active, mine: &ToldVoice, theirs: &ToldVoice, age: Duration, lag: f64) -> bool {
+        let (Some(own), Some(there)) = (mine.runs, theirs.runs) else { return false };
+        if !a.counts_on() {
+            return false;
+        }
+        let Some(apart) = self.apart(a, mine, theirs, age, lag) else { return false };
+        let age = if theirs.paused { Duration::ZERO } else { age };
+        let on = age.as_secs_f64() * f64::from(theirs.rate.now(age)).clamp(0.01, 100.0);
+        let lag = if mine.paused { 0.0 } else { lag * f64::from(a.rate_now) };
+        (own - there - on - lag - apart).abs() > FAR
+    }
+
     /// The voices that run on both, each by its place in `self.active`.
     fn both<'a>(
         &'a self,
@@ -902,7 +919,7 @@ impl Runner {
     fn offsets(&self, mine: &Snapshot, theirs: &Snapshot, age: Duration) -> Vec<Offset> {
         let lag = lag(mine, theirs);
         let of = |(a, mine, theirs): (&Active, &ToldVoice, &ToldVoice)| {
-            let plays = mine.elapsed.is_some() && theirs.elapsed.is_some() && !a.is_endless();
+            let plays = mine.elapsed.is_some() && theirs.elapsed.is_some() && a.has_place();
             if !plays || mine.paused != theirs.paused || mine.next.continues != theirs.next.continues {
                 return None;
             }
@@ -1061,7 +1078,8 @@ impl Runner {
             || (own.input != there.input && there.input.is_some())
             || !alike(own.range.as_ref(), there.range.as_ref(), ToldRange::is_like)
             || (own.exits, own.cut_short) != (there.exits, there.cut_short)
-            || (plays && !a.is_endless() && !in_place());
+            || (plays && a.has_place() && !in_place())
+            || self.runs_apart(a, own, there, age, lag);
         if elsewhere {
             return found.push(Differs::Elsewhere(name));
         }
@@ -1737,7 +1755,7 @@ impl Runner {
     /// Whether this voice can be started here, and with which file.
     pub(super) fn can_start(&self, told: &ToldVoice) -> Can {
         let Some(cue) = self.show.cue(told.name.0) else { return Can::Never };
-        if matches!(cue.kind, CueKind::Live(_)) && told.name.1.is_none() {
+        if matches!(cue.kind, CueKind::Live(_) | CueKind::Timecode(_)) && told.name.1.is_none() {
             return Can::Start(Ready { path: PathBuf::new(), file: None });
         }
         let Some(file) = file_there(cue, told) else { return Can::Never };
@@ -1939,6 +1957,9 @@ impl Runner {
                 }
                 self.start_live(id, &live, told.go, lead, None).is_ok_and(|started| started)
             }
+            (CueKind::Timecode(timecode), _) => {
+                self.start_timecode(id, timecode, told.go, lead, None).is_ok_and(|started| started)
+            }
             (_, Some((sound, _))) => {
                 let speed = SpeedSet::default();
                 self.start_sound(id, sound, &name, None, speed, &kept, told.go, lead, None, None).is_ok()
@@ -1958,6 +1979,7 @@ impl Runner {
         virtual_engine.place(a.voice, placed, u64::from(self.engine.frames(gone)));
         let Some(handover) = virtual_engine.hand_over().into_iter().next() else { return false };
         a.live_effects.become_told(&a.chain, &told.effects, |there| numbers.of(there), (now, age), stands);
+        self.take_timecode(&mut a, told, age, now);
         let dry = dry_there(&a.live_effects, told);
         let how = Placing {
             paused: false,
@@ -2041,6 +2063,11 @@ impl Runner {
             gap,
             pass,
             repeats,
+            // (In a silence the engine counts from the end of the loop.)
+            repeated: told.runs.map_or(0, |runs| {
+                let from = region.filter(|_| gap > 0).map_or(start, |region| region.end);
+                (runs * a_second).round() as i64 - from as i64
+            }),
             exits,
             first,
             stop_on_exit: told.stop_on_exit,

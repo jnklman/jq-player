@@ -11,6 +11,7 @@ use crate::bus::{BusSend, default_sends};
 use crate::curve::FadeCurves;
 use crate::effect::Chain;
 use crate::parts::Part;
+use crate::timecode::SoundTimecode;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SoundCue {
@@ -73,6 +74,9 @@ pub struct SoundCue {
     /// What it goes through before its level, in this order; at most [`MAX_EFFECTS`](crate::MAX_EFFECTS).
     #[serde(flatten)]
     pub effects: Chain,
+    /// The timecode it sends; none: it sends none.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub timecode: Option<SoundTimecode>,
 }
 
 impl SoundCue {
@@ -117,6 +121,7 @@ impl SoundCue {
             curves: FadeCurves::default(),
             speed: Speed::default(),
             effects: Chain::default(),
+            timecode: None,
         }
     }
 }

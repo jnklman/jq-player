@@ -152,6 +152,10 @@ fn cue_problem_text(problem: &CueProblem) -> String {
             t!("problem.mark_missing", index = index, cue = cue_name(cue), count = count)
         }
         P::TargetLive { cue } => t!("problem.target_live", cue = cue_name(cue)),
+        P::TargetTimecode { cue } => t!("problem.target_timecode", cue = cue_name(cue)),
+        P::TimecodeOutput { channel: None } => t!("problem.timecode_output"),
+        P::TimecodeOutput { channel: Some(channel) } => t!("problem.timecode_channel", channel = channel),
+        P::TimecodeOverlap { cue } => t!("problem.timecode_overlap", cue = cue_name(cue)),
         P::Input { input, why } => {
             t!("problem.input", input = input, why = input_problem_text(why))
         }

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use jq_core::command::{self, Command, Done};
 use jq_core::keys::ControlAction;
 use jq_core::{
-    Action, InputPatches, LevelMeter, LocalSettings, MeterOf, NewShowOptions, Notice, OutputMatrix,
+    Action, InputPatches, LevelMeter, LocalSettings, LtcOut, MeterOf, NewShowOptions, Notice, OutputMatrix,
     PeakCache, SaveAsOptions, SelectionMode, Startup, State,
 };
 use jq_show::{Cue, CueId, LevelChanges, LevelLimits, MediaPlace, ShowFile, SoundCue, Vamp};
@@ -268,6 +268,9 @@ pub enum Request {
     /// Takes these inputs in instead of the settings', all of them and with their meters, without setting them; `None`:
     /// the settings' again.
     HearInputs(Option<InputPatches>),
+    /// Sends timecode from 01:00:00:00 on at this output to try it, until it is `None`, a cue sends some or all is stopped;
+    /// while one does, nothing happens. [`jq_core::State::timecode`] has it, as that of no cue.
+    TestTimecode(Option<LtcOut>),
     /// The input devices of an audio host (`None`: the system's default one), also without a show. Listed on a thread
     /// of its own, which may take seconds.
     ListInputs(Option<String>, Reply<InputDevices>),
@@ -929,6 +932,11 @@ fn handle<S: EventSink>(
         Request::HearInputs(inputs) => {
             if let Some(s) = session.as_mut() {
                 s.hear_inputs(inputs);
+            }
+        }
+        Request::TestTimecode(to) => {
+            if let Some(s) = session.as_mut() {
+                s.test_timecode(to, Instant::now());
             }
         }
         Request::ListInputs(host, reply) => {

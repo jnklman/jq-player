@@ -9,9 +9,9 @@ use jq_i18n::t;
 use jq_show::paths::{self, real_path};
 use jq_show::{
     Bus, Chain, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, EffectId, Exclusive, Follow, FollowWhen,
-    GoToCue, GroupCue, Input, LevelLimits, LiveCue, MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice,
-    Numbering, OscCue, OscMessage, ParamValue, PlaylistCue, PresetRef, PreviousKeyword, SceneCue, Show,
-    ShowError, SoundCue, Stopwatch, Targets, VolumeCue, WaitCue,
+    FrameRate, GoToCue, GroupCue, Input, LevelLimits, LiveCue, MAX_COUNTDOWN, MidiCue, MidiMessage,
+    NetDevice, Numbering, OscCue, OscMessage, ParamValue, PlaylistCue, PresetRef, PreviousKeyword, SceneCue,
+    Show, ShowError, SoundCue, Stopwatch, Targets, TimecodeCue, VolumeCue, WaitCue,
 };
 
 use super::Session;
@@ -197,6 +197,12 @@ pub enum EditOp {
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
+    /// Adds a timecode cue, which runs until it is stopped.
+    AddTimecode {
+        index: Option<usize>,
+        /// Into this group instead of the main list.
+        group: Option<CueId>,
+    },
     /// Adds a go-to cue without a target yet.
     AddGoto {
         index: Option<usize>,
@@ -224,6 +230,10 @@ pub enum EditOp {
     /// already given stay.
     SetNumbering {
         numbering: Numbering,
+    },
+    /// The frame rate of the show's timecode. Addresses it does not count stay as they are.
+    SetTimecodeRate {
+        rate: FrameRate,
     },
     /// Sets the normalization offsets of these cues (and a group's cues)
     /// from their files' measurements; files not measured yet are left out.
@@ -364,6 +374,7 @@ impl EditOp {
                 | Self::AddPlaylist { .. }
                 | Self::AddPlaceholder { .. }
                 | Self::AddLive { .. }
+                | Self::AddTimecode { .. }
                 | Self::AddGoto { .. }
                 | Self::AddGroup { .. }
                 | Self::Paste { .. }
@@ -817,6 +828,10 @@ impl Session {
                 let cue = titled(CueKind::Live(LiveCue::new(input)), t!("session.title.live"));
                 self.place(group, index, vec![cue])?;
             }
+            EditOp::AddTimecode { index, group } => {
+                let cue = titled(CueKind::Timecode(TimecodeCue::default()), t!("session.title.timecode"));
+                self.place(group, index, vec![cue])?;
+            }
             EditOp::AddGoto { index, group } => {
                 let cue = titled(CueKind::GoTo(GoToCue::default()), t!("session.title.goto"));
                 self.place(group, index, vec![cue])?;
@@ -826,6 +841,7 @@ impl Session {
                 self.editor.change(|s| s.exclusive = exclusive);
             }
             EditOp::SetNumbering { numbering } => self.editor.change(|s| s.numbering = numbering),
+            EditOp::SetTimecodeRate { rate } => self.editor.change(|s| s.timecode_rate = rate),
             EditOp::Normalize { ids } => {
                 let waiting = self.normalize(&ids, false);
                 if waiting > 0 {

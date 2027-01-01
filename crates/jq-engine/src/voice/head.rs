@@ -185,6 +185,9 @@ pub(super) struct Head {
     edges: Edges,
     /// How far the fade-in is ahead of the file by the loops played (see [`VoiceParams::fade_in_ahead`]).
     ahead: i64,
+    /// How far the time that runs on through loops is ahead of the place in the file (see [`VoiceParams::repeated`]), in
+    /// the silence between two passes without what of it is over.
+    repeated: i64,
     /// On the last pass (no loop that still repeats ahead), so the end fade
     /// counts; `None` until known after a start or seek.
     last_pass: Option<bool>,
@@ -200,10 +203,17 @@ fn level_of(edges: &Edges, at: usize, fades: Fades) -> f32 {
     edges.level(at as f64, fades.ahead as f64, fades.end)
 }
 
+/// What is over of the silence after a pass with `left` still to come.
+fn gap_over(l: &LoopRegion, left: usize) -> i64 {
+    l.gap().saturating_sub(left) as i64
+}
+
 impl Head {
     pub(super) fn new(p: &VoiceParams) -> Self {
         let loops = LoopState::new(p);
         let silent = loops.starts_in_gap(p);
+        // (Told with what is over of the silence it starts in.)
+        let over = silent.and_then(|_| loops.current_loop(&p.loops)).map_or(0, |l| gap_over(&l, p.gap));
         let mut head = Self {
             pos: silent.unwrap_or(p.start),
             loops,
@@ -223,6 +233,7 @@ impl Head {
             seeks: 0,
             edges: Edges::new(p),
             ahead: p.fade_in_ahead,
+            repeated: p.repeated - over,
             last_pass: None,
             end_from: p.end_fade_from,
             edge: 1.0,
@@ -300,7 +311,7 @@ impl Head {
 
     /// Where it reads next, for what delivers the frame later than it is read. Call after [`Head::prepare`].
     #[inline]
-    pub(super) fn spot(&self) -> Spot {
+    pub(super) fn spot(&self, loops: &[LoopRegion]) -> Spot {
         let gap = self.gap.map_or(0, |gap| u32::try_from(gap).unwrap_or(u32::MAX));
         Spot {
             pos: self.pos,
@@ -308,7 +319,15 @@ impl Head {
             pass: self.loops.pass,
             gap,
             seeks: self.seeks,
+            repeated: self.repeated(loops),
         }
+    }
+
+    /// How far the time that runs on through loops is ahead of the position, file frames.
+    #[inline]
+    pub(super) fn repeated(&self, loops: &[LoopRegion]) -> i64 {
+        let over = self.gap.and_then(|left| loops.get(self.loops.current).map(|l| gap_over(l, left)));
+        self.repeated + over.unwrap_or(0)
     }
 
     /// The loop and pass the head was in at `spot`.
@@ -367,7 +386,11 @@ impl Head {
 
     /// Jumps to the end `to` of the loop it is in, which is released.
     fn leave_by_jump(&mut self, loops: &[LoopRegion], to: usize, crossfade: u32, onward: Option<Onward>) {
+        let over = self.repeated(loops) - self.repeated;
         self.jump_near(to, crossfade, self.loops.current + 1 < loops.len(), onward);
+        if self.gap.is_none() {
+            self.repeated += over;
+        }
         if self.outro.is_some() {
             self.loops.leave_loop(loops);
         }
@@ -386,8 +409,11 @@ impl Head {
     ) {
         self.seeks = self.seeks.wrapping_add(1);
         let onward = self.way_on(loops);
+        let repeated = self.repeated;
         self.loops.seek(loops, to, rearm);
         self.jump_near(to, crossfade, self.loops.loop_ahead(loops), onward);
+        // (Within a later pass the time goes along.)
+        self.repeated = if self.loops.is_later_pass(loops, to as f64) { repeated } else { 0 };
         if self.held == 0
             && !self.is_loaded(buffer)
             && self.outro.is_none()
@@ -556,6 +582,7 @@ impl Head {
     /// Moves to `to`, where the fade-in goes on.
     fn go_to(&mut self, to: usize) {
         self.ahead += self.pos as i64 - to as i64;
+        self.repeated += self.pos as i64 - to as i64;
         self.pos = to;
     }
 
@@ -640,7 +667,9 @@ impl Head {
             self.set_layer(layer);
         }
         self.jumps = self.jumps.wrapping_add(1);
-        self.gap = None;
+        if self.gap.take().is_some() {
+            self.repeated += l.gap() as i64;
+        }
         self.rise = (self.crossfade > 0).then_some((0, self.crossfade));
         self.go_to(l.start);
         self.loops.count_pass();
@@ -655,6 +684,7 @@ impl Head {
         if self.pos >= self.loops.end {
             return self.jump(self.loops.end, self.crossfade, None);
         }
+        let (from, over) = (self.pos, self.repeated(loops) - self.repeated);
         self.gap = None;
         match self.fading_end(loops) {
             Some(layer) if layer.level < 1.0 || self.tails[0].is_some() => {
@@ -668,6 +698,7 @@ impl Head {
             }
             None => self.rise = (self.crossfade > 0).then_some((0, self.crossfade)),
         }
+        self.repeated += over + from as i64 - self.pos as i64;
     }
 
     /// Takes jumps at a mark and at a loop end; false once the end is reached.

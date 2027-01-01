@@ -8,7 +8,7 @@ use jq_core::{CueName, InputProblem, LocalSettings, midi};
 use jq_i18n::Detail;
 use jq_show::{
     Chord, Cue, CueId, CueKind, FollowWhen, MarkPlace, PositionTo, Repeat, SecondTrigger, Show, SoundCue,
-    StartStopAction, Targets, TimingIssue, ValueIssue,
+    StartStopAction, Targets, TimingIssue, ValueIssue, VolumeAction,
 };
 
 /// A further problem of a cue (the UI words it): values only a hand-edited
@@ -81,6 +81,18 @@ pub enum CueProblem {
     },
     /// A rate, position or exit loop cue acts on nothing of a live cue.
     TargetLive {
+        cue: CueName,
+    },
+    /// A cue that changes a sound acts on nothing of a timecode cue.
+    TargetTimecode {
+        cue: CueName,
+    },
+    /// Its timecode goes out nowhere on this computer: no output is set for it, or (`channel`) the device lacks that.
+    TimecodeOutput {
+        channel: Option<usize>,
+    },
+    /// Its timecode has addresses that another cue's has as well, so what follows cannot tell the two apart.
+    TimecodeOverlap {
         cue: CueName,
     },
     /// The input (its name) a live cue plays is not heard on this computer.
@@ -195,9 +207,64 @@ pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
         let live = targets.filter(|t| matches!(t.kind, CueKind::Live(_)));
         problems.extend(live.map(|t| CueProblem::TargetLive { cue: CueName::of(show, t) }));
     }
+    let of_sound = match &cue.kind {
+        CueKind::Volume(volume) => volume.action != VolumeAction::FadeOut,
+        kind => matches!(
+            kind,
+            CueKind::Pan(_)
+                | CueKind::Rate(_)
+                | CueKind::ExitLoop(_)
+                | CueKind::Position(_)
+                | CueKind::Effect(_)
+                | CueKind::Reset(_)
+        ),
+    };
+    if of_sound {
+        let targets = chosen_targets(show, cue).into_iter().filter_map(|t| show.cue(t));
+        let silent = targets.filter(|t| matches!(t.kind, CueKind::Timecode(_)));
+        problems.extend(silent.map(|t| CueProblem::TargetTimecode { cue: CueName::of(show, t) }));
+    }
     if starts_itself(show, cue) {
         problems.push(CueProblem::StartsItself);
     }
+    problems
+}
+
+/// What is wrong with the timecode a cue sends; the main device has `channels`.
+pub(super) fn timecode_problems(
+    show: &Show,
+    settings: &LocalSettings,
+    channels: usize,
+    cue: &Cue,
+    duration: impl Fn(&String) -> Option<f64>,
+) -> Vec<CueProblem> {
+    if !cue.sends_timecode() {
+        return Vec::new();
+    }
+    let mut problems = Vec::new();
+    match settings.ltc.channel {
+        Some(channel) if channel <= channels => {}
+        channel => problems.push(CueProblem::TimecodeOutput { channel }),
+    }
+    let span = |cue: &Cue| {
+        let file = match &cue.kind {
+            CueKind::Sound(sound) => duration(&sound.file),
+            _ => None,
+        };
+        cue.timecode_span(show.timecode_rate, file)
+    };
+    let Some(own) = span(cue) else { return problems };
+    // (Linked cues are meant to be the same.)
+    let others = show.all().into_iter().filter(|other| {
+        other.id != cue.id && other.sends_timecode() && (cue.link.is_none() || other.link != cue.link)
+    });
+    let overlaps = |other: &&Cue| span(other).is_some_and(|other| own.overlaps(other));
+    problems.extend(
+        others
+            .into_iter()
+            .find(overlaps)
+            .map(|cue| CueProblem::TimecodeOverlap { cue: CueName::of(show, cue) }),
+    );
     problems
 }
 
@@ -231,7 +298,7 @@ pub(super) fn sound_end(s: &SoundCue, duration: impl Fn(&String) -> Option<f64>)
 
 /// A start cue's "start from" that its targets cannot play from: past a
 /// sound cue's end (it ends at once), before its start (it plays from
-/// there), past the duration of a live cue, or a target that is neither (it starts from the top).
+/// there), past the duration of a live or timecode cue, or a target that is neither (it starts from the top).
 pub(super) fn start_from_problems(
     show: &Show,
     cue: &Cue,
@@ -243,8 +310,13 @@ pub(super) fn start_from_problems(
     let mut problems = Vec::new();
     for target in targets.iter().filter_map(|t| show.cue(*t)) {
         let name = CueName::of(show, target);
-        if let CueKind::Live(live) = &target.kind {
-            if let Some(end) = live.length().filter(|end| from >= *end) {
+        let length = match &target.kind {
+            CueKind::Live(live) => Some(live.length()),
+            CueKind::Timecode(timecode) => Some(timecode.length()),
+            _ => None,
+        };
+        if let Some(length) = length {
+            if let Some(end) = length.filter(|end| from >= *end) {
                 problems.push(CueProblem::StartFromAfterEnd { time: from, cue: name, end });
             }
             continue;

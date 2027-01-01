@@ -537,6 +537,7 @@ pub enum Add {
     Control(ControlKind),
     Placeholder,
     Live,
+    Timecode,
     Wait,
     Group,
     GoTo,
@@ -650,6 +651,7 @@ pub fn add_op(what: Add, place: Place, targets: Option<Vec<CueId>>) -> Option<Ed
         }
         Add::Placeholder => EditOp::AddPlaceholder { index, group },
         Add::Live => EditOp::AddLive { index, group },
+        Add::Timecode => EditOp::AddTimecode { index, group },
         Add::Wait => EditOp::AddWait { index, group },
         Add::Group => EditOp::AddGroup { index, group },
         Add::Scene => EditOp::AddScene { index },

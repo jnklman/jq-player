@@ -661,7 +661,7 @@ impl Session {
             return Err(AppError::SceneMainOnly.into());
         }
         // As on a button: each time the trigger is passed the cue is heard.
-        if cue.is_sounding() && cue.second_trigger == SecondTrigger::Ignore {
+        if cue.has_voice() && cue.second_trigger == SecondTrigger::Ignore {
             cue.second_trigger = SecondTrigger::Restart;
         }
         self.editor.change(|show| {
@@ -730,6 +730,7 @@ fn check_op(op: &EditOp, own: &Cue) -> Result<(), Error> {
         | EditOp::AddWait { group, .. }
         | EditOp::AddPlaceholder { group, .. }
         | EditOp::AddLive { group, .. }
+        | EditOp::AddTimecode { group, .. }
         | EditOp::AddGoto { group, .. }
         | EditOp::PasteInto { group, .. }
         | EditOp::AddGroup { group, .. } => into(group),
@@ -749,6 +750,7 @@ fn check_op(op: &EditOp, own: &Cue) -> Result<(), Error> {
         | EditOp::AddScene { .. }
         | EditOp::SetExclusive { .. }
         | EditOp::SetNumbering { .. }
+        | EditOp::SetTimecodeRate { .. }
         | EditOp::SetNormalization { .. }
         | EditOp::SetLevelLimits { .. }
         | EditOp::LockShowMode { .. }

@@ -265,6 +265,7 @@ impl Runner {
 
     /// Nobody is followed any more: what plays glides to its own speed.
     pub(super) fn let_voices_go(&mut self) {
+        self.own_time_of_day();
         for voice in self.following.drift.let_go() {
             self.tell_engine(|engine| engine.set_correction(voice, 0.0, LETS_GO));
         }

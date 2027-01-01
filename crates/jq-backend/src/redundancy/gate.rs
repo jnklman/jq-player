@@ -170,6 +170,7 @@ pub(crate) fn admit(request: Request, redundancy: &mut Redundancy, stage: &mut S
         | Request::HearMatrix(_)
         | Request::HearPreviewLevel(_)
         | Request::HearInputs(_)
+        | Request::TestTimecode(_)
         | Request::ListInputs(..)
         | Request::ListPrograms(_)
         | Request::WatchEffects(_)

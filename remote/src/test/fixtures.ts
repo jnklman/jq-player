@@ -14,6 +14,7 @@ import type {
   Show,
   ShowView,
   SoundCue,
+  TimecodeCue,
 } from '$lib/api';
 
 type Partial2<T> = { [K in keyof T]?: T[K] extends object ? Partial<T[K]> | T[K] : T[K] };
@@ -49,6 +50,10 @@ export function sound(id: CueId, extra: Partial<SoundCue> = {}): SoundCue {
 
 export function live(id: CueId, extra: Partial<LiveCue> = {}): LiveCue {
   return { ...base(id), type: 'live', duration: null, fade_in: 0, fade_out: 0, ...extra };
+}
+
+export function timecode(id: CueId, extra: Partial<TimecodeCue> = {}): TimecodeCue {
+  return { ...base(id), type: 'timecode', start: '01:00:00:00', duration: null, ...extra };
 }
 
 export function playlist(id: CueId, items: number, extra: Partial<PlaylistCue> = {}): PlaylistCue {

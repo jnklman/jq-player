@@ -462,10 +462,10 @@ impl Runner {
         let (mut reverbs, mut stretched) = (0, 0);
         for h in virtual_engine.hand_over() {
             let id = h.id;
-            // A live input is itself; there is no file.
-            let file = match h.params.buffer.live_slot() {
-                Some(_) => None,
-                None => match self.cache.get_now(&h.file) {
+            // A live input is itself, as is the silence of a timecode cue: there is no file.
+            let file = match h.file.as_os_str().is_empty() {
+                true => None,
+                false => match self.cache.get_now(&h.file) {
                     Ok((file, _)) => Some(file),
                     Err(error) => {
                         let of = played.active.iter().find(|a| a.voice == id);
@@ -545,7 +545,7 @@ impl Runner {
         let loading = !ready_at(&p.buffer, p.start);
         let around = p.loops.iter().find(|region| p.gap > 0 && region.end > p.start);
         let (frame, gap) = (around.map_or(p.start, |region| region.end), around.map(|_| p.gap));
-        let paused = p.paused;
+        let (paused, repeated) = (p.paused, p.repeated);
         p.effects = effects::params(&a.live_effects.over(&a.chain), |bus| self.slots.slot_of(bus));
         let ducked = self.ducks.wanted(a.cue, a.go, &a.busses, a.ducked);
         (p.duck, p.feeds, p.obeys) = (ducked.gain, ducked.feeds, ducked.obeys);
@@ -559,6 +559,9 @@ impl Runner {
             }
         };
         let effects = p.effects.clone();
+        if let Some(sender) = &mut a.timecode {
+            p.timecode = Some(self.first_timecode(sender, a.start_frame, self.now));
+        }
         let sends = if let VoiceOut::Busses(sends) = &p.out { *sends } else { a.sends };
         let begins = how.begin.map_or(self.now, |begin| begin.at);
         let (rate, pitch) = (h.speed.map(|(rate, ..)| rate), h.speed.map(|(_, pitch, ..)| pitch));
@@ -625,7 +628,7 @@ impl Runner {
         let _ = self.engine.hold_pan(voice, h.pan_held);
         let _ = self.engine.hold_speed(voice, h.speed_held);
         (a.voice, a.frame, a.gap, a.loading, a.pass, a.frame_at) = (voice, frame, gap, loading, h.pass, None);
-        a.seeks = Seeks::default();
+        (a.seeks, a.repeated) = (Seeks::default(), repeated);
         (a.ducked, a.effects, a.dry) = (ducked, effects, dry);
         a.live_effects.anew(self.now);
         Ok(voice)
@@ -679,6 +682,7 @@ impl Runner {
         }
         let Some(held) = self.held_effects.take() else { return };
         let late = now.saturating_duration_since(held.since);
+        self.load_sends(held.go);
         for (watch, action, at) in held.watches {
             self.stopwatch(&watch, action, at + late);
         }

@@ -512,6 +512,7 @@ mod tests {
     use crate::model::*;
     use crate::parts::Part;
     use crate::paths::tests::tempdir;
+    use crate::timecode::*;
 
     /// A new show `name` with a media folder of its own.
     fn create(dir: &Path, name: &str, create_folder: bool) -> Result<ShowFile, ShowFileError> {
@@ -765,6 +766,7 @@ mod tests {
                 Part::file(24.0, 32.0).times(2).gain(-8.0).fade(Some(1.5), Some(1.0)),
                 Part::silence(1.5).fade(Some(0.25), None),
             ],
+            timecode: Some(SoundTimecode { start: "10:00:00:12".parse().unwrap(), on_pass: OnPass::RunOn }),
             ..SoundCue::new("x.wav")
         })));
         show.inputs = vec![Input::new("mic", "Handheld"), Input::new("line", "Line")];
@@ -780,6 +782,11 @@ mod tests {
             curves: FadeCurves::both(FadeCurve::DECIBEL_S),
             ..LiveCue::new("line")
         })));
+        show.cues.push(Cue::new(CueKind::Timecode(TimecodeCue {
+            start: TimecodeStart::TimeOfDay,
+            duration: Some(90.0),
+        })));
+        show.timecode_rate = FrameRate::F29_97Drop;
         show.exclusive =
             Exclusive { on: true, fade: 2.5, scope: OthersScope::Bus, curve: Some(FadeCurve::DECIBEL) };
         show.show_mode_locked = true;
@@ -1494,14 +1501,15 @@ reset: duration targets
 scene: color disarmed flag follow hotkey id ignore_others keep_loaded midi_trigger notes number others pre_wait preset release_trigger repeat script_ref second_trigger title type
 second_trigger: action exit
 sends: bus level_db
-show: busses cues devices exclusive format id inputs level_limits loudness_target media_root name normalize_on_import numbering show_mode_locked soundboard stopwatches version
-sound: busses effect_presets effects end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
+show: busses cues devices exclusive format id inputs level_limits loudness_target media_root name normalize_on_import numbering show_mode_locked soundboard stopwatches timecode_rate version
+sound: busses effect_presets effects end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start timecode vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
 starts: cue link
 stopwatch: action stopwatch
 stopwatches: countdown id name
 targets: bus bus_effects bus_fader
+timecode: duration on_pass start
 to: index kind secs
 trigger: id passes starts
 vamps: end start

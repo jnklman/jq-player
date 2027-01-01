@@ -1,14 +1,14 @@
 //! How the values of properties are typed: each kind ([`Kind`]) one way everywhere.
 
 use jq_show::{
-    EffectRef, EffectType, FadeShape, ItemOverrides, MAX_BANDS, Material, SILENCE_DB, color_value,
+    Address, EffectRef, EffectType, FadeShape, ItemOverrides, MAX_BANDS, Material, SILENCE_DB, color_value,
 };
 
 use super::complete::quoted;
 use super::parse::{Read, Reader, Typed, Want};
 use super::setting::{
-    ChainPart, DOMAINS, Field, Given, Kind, Leap, READY, SHAPES, SendTo, Setting, Verb, both_ways,
-    midi_trigger,
+    ChainPart, DOMAINS, Field, Given, Kind, Leap, READY, SHAPES, SendTo, Setting, TIME_OF_DAY, Verb,
+    both_ways, midi_trigger,
 };
 use super::{Expect, MAX_SECS, Problem, switched};
 use crate::effects::typed::{EffectPart, number_in};
@@ -255,7 +255,7 @@ impl Reader<'_> {
         if empties && self.choice(field, "none") {
             return Ok(Given::Word("none"));
         }
-        // Of a live cue.
+        // Of a live or a timecode cue.
         if field == Field::Duration && self.choice(field, "forever") {
             return Ok(Given::Word("forever"));
         }
@@ -344,6 +344,18 @@ impl Reader<'_> {
             Kind::Parts => self.several(|reader| reader.one_part(field)).map(Given::Parts),
             Kind::Targets => self.targets(field),
             Kind::Jump => self.jump(true).map(Given::Jump),
+            Kind::Timecode => {
+                if self.choice(field, TIME_OF_DAY) {
+                    return Ok(Given::Word(TIME_OF_DAY));
+                }
+                match self.plain().and_then(|word| word.parse::<Address>().ok()) {
+                    Some(address) => {
+                        self.at += 1;
+                        Ok(text(address.to_string()))
+                    }
+                    None => self.fail(),
+                }
+            }
             Kind::Follow => self.follow(field),
             Kind::Nothing => self.fail(),
             Kind::Time => self.in_range(field, verb, |reader| reader.time(false, Expect::Value(field))),

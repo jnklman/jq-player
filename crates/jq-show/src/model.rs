@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::board::BoardPage;
 use crate::bus::Bus;
 use crate::input::Input;
+use crate::timecode::FrameRate;
 
 mod control;
 mod cue;
@@ -161,6 +162,9 @@ pub struct Show {
     /// measured.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub normalize_on_import: bool,
+    /// Of the timecode its cues send. The receiver has to be set to the same one.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub timecode_rate: FrameRate,
     /// Network targets of OSC cues; a machine can override the address in
     /// its settings.
     #[serde(default, skip_serializing_if = "omit_in_file")]
@@ -192,6 +196,7 @@ impl Default for Show {
             loudness_target: default_loudness_target(),
             numbering: Numbering::default(),
             normalize_on_import: false,
+            timecode_rate: FrameRate::default(),
             devices: Vec::new(),
             stopwatches: Vec::new(),
             cues: Vec::new(),
@@ -210,6 +215,7 @@ pub struct ShowPreset {
     pub level_limits: LevelLimits,
     pub loudness_target: f64,
     pub normalize_on_import: bool,
+    pub timecode_rate: FrameRate,
 }
 
 impl Default for ShowPreset {
@@ -230,6 +236,7 @@ impl ShowPreset {
             level_limits: show.level_limits,
             loudness_target: show.loudness_target,
             normalize_on_import: show.normalize_on_import,
+            timecode_rate: show.timecode_rate,
         }
     }
 
@@ -240,6 +247,7 @@ impl ShowPreset {
         show.level_limits = self.level_limits;
         show.loudness_target = self.loudness_target;
         show.normalize_on_import = self.normalize_on_import;
+        show.timecode_rate = self.timecode_rate;
     }
 }
 

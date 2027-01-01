@@ -1,5 +1,5 @@
 //! The tabs of the settings dialog: the audio device, the flow, operation and media files here, inputs (`inputs/`),
-//! routing (`routing.rs`), MIDI and OSC (`ports.rs`); the fields they keep between frames, and the pieces they share.
+//! routing (`routing.rs`), timecode (`timecode_tab.rs`), MIDI and OSC (`ports.rs`); the fields they keep between frames, and the pieces they share.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -20,6 +20,7 @@ use super::redundancy_tab::RedundancyFields;
 use super::remote_tab::RemoteFields;
 use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
+use super::timecode_tab::TimecodeFields;
 use crate::audio_setup::{AudioSetup, ListsDevices, MIN_CHANNELS, channels_text, typed_channels};
 use crate::curve::button::{CurveHooks, CurveSpec, curve_button};
 use crate::curve::{Way, floor_of};
@@ -116,6 +117,7 @@ pub struct Fields {
     pub(super) keys: KeysFields,
     pub(super) remote: RemoteFields,
     pub(super) redundancy: RedundancyFields,
+    pub(super) timecode: TimecodeFields,
     /// Where the libraries tab's "Add" rows were last drawn ([`super::library_tab::ListAnchor`]).
     pub(super) library_anchor: super::library_tab::ListAnchor,
     /// Of the fields made when first shown (one per device of the show).
@@ -231,6 +233,7 @@ impl Fields {
         let keys = KeysFields::new(subscriptions, window, cx);
         let remote = RemoteFields::new(subscriptions, window, cx);
         let redundancy = RedundancyFields::new(subscriptions, window, cx);
+        let timecode = TimecodeFields::new(window, cx);
         Self {
             seconds,
             channels,
@@ -244,6 +247,7 @@ impl Fields {
             keys,
             remote,
             redundancy,
+            timecode,
             library_anchor: Default::default(),
             subscriptions: Vec::new(),
         }
@@ -304,6 +308,7 @@ pub fn fill(
         SettingsTab::Media => media_tab(this, panel, window, cx),
         SettingsTab::Inputs => super::inputs::inputs_tab(this, panel, window, cx),
         SettingsTab::Routing => super::routing::routing_tab(this, panel, window, cx),
+        SettingsTab::Timecode => super::timecode_tab::timecode_tab(this, panel, window, cx),
         SettingsTab::Keys => super::keys_tab::keys_tab(this, panel, window, cx),
         SettingsTab::Redundancy => super::redundancy_tab::redundancy_tab(this, panel, window, cx),
         SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),

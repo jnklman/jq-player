@@ -18,7 +18,7 @@ use jq_backend::redundancy::{Call, Found, LinkState, NotReady, RedundancyState, 
 use jq_core::{LocalSettings, PilotTone, RedundancyRole, RedundancySettings, TakeoverMode, ToneInput};
 
 use super::SettingsDialog;
-use super::inputs::{InputLists, asio_output, channel_choices, usable};
+use super::inputs::{InputLists, asio_output, channel_choices as input_channels, usable};
 use super::search::{Badge, Panel};
 use super::tabs::{
     SELECT_WIDTH, draft_select, draft_switch_with, live_input, short_field_with, show_live, status_bar,
@@ -108,7 +108,9 @@ impl RedundancyFields {
             InputEvent::Change => cx.notify(),
             _ => {}
         }));
-        let level = level_slider(window, cx);
+        let (range, default) = (PilotTone::LEVEL_RANGE, PilotTone::default().level_db);
+        let write = |draft: &mut LocalSettings, level| draft.redundancy.tone.level_db = level;
+        let level = level_slider(t!("redundancy.tab.level"), range, default, write, window, cx);
         Self {
             port,
             address,
@@ -129,18 +131,26 @@ impl RedundancyFields {
     }
 }
 
-fn level_slider(window: &mut Window, cx: &mut Context<SettingsDialog>) -> Entity<SliderField> {
-    let (min, max) = PilotTone::LEVEL_RANGE.into_inner();
+/// A slider for the level (dBFS, in `range`) of a signal on a channel of its own, which `write` puts into the draft.
+pub(super) fn level_slider(
+    name: String,
+    range: std::ops::RangeInclusive<f64>,
+    default: f64,
+    write: fn(&mut LocalSettings, f64),
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> Entity<SliderField> {
+    let (min, max) = range.into_inner();
     let number = NumberSpec { min: Some(min), max: Some(max), step: 1.0, integer: false, optional: false };
     let slider = cx.new(|cx| {
-        let spec = SliderSpec { min, max, step: 1.0, reset: Some(PilotTone::default().level_db) };
-        SliderField::new(t!("redundancy.tab.level"), spec, number, window, cx)
+        let spec = SliderSpec { min, max, step: 1.0, reset: Some(default) };
+        SliderField::new(name, spec, number, window, cx)
     });
     let dialog = cx.weak_entity();
     slider.update(cx, |slider, cx| {
         let set = move |level: f64, cx: &mut App| {
             let _ = dialog.update(cx, |this, cx| {
-                this.draft.redundancy.tone.level_db = level.clamp(min, max);
+                write(&mut this.draft, level.clamp(min, max));
                 cx.notify();
             });
         };
@@ -152,6 +162,45 @@ fn level_slider(window: &mut Window, cx: &mut Context<SettingsDialog>) -> Entity
         slider.format(|level| format!("{}FS", db(Some(level))));
     });
     slider
+}
+
+/// The [`level_slider`] at `level`, which stands beside it.
+pub(super) fn level_line(
+    slider: &Entity<SliderField>,
+    name: String,
+    level: f64,
+    disabled: bool,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    slider.update(cx, |slider, cx| {
+        slider.set_name(name, cx);
+        slider.show(level, level, disabled, window, cx);
+    });
+    let shown = mono(format!("{}FS", db(Some(level)))).flex_none().text(text::XS);
+    div()
+        .flex()
+        .items_center()
+        .gap(space(3.0))
+        .child(div().w_full().max_w(space(SELECT_WIDTH)).child(slider.clone()))
+        .child(shown)
+        .into_any_element()
+}
+
+/// What can be chosen for a signal on a channel of its own: none, or one of the `limit` the output has (`None`: unknown);
+/// one it lacks (`current`) stays, marked.
+pub(super) fn channel_choices(limit: Option<usize>, current: Option<usize>) -> Vec<Choice<Option<usize>>> {
+    let label = |channel: usize| t!("routing.channel", channel = channel);
+    let mut choices = vec![Choice::new(None, t!("redundancy.tab.no_channel"))];
+    choices.extend((1..=limit.unwrap_or(UNKNOWN_CHANNELS)).map(|at| Choice::new(Some(at), label(at))));
+    let own = current.map(|channel| {
+        if limit.is_none_or(|limit| channel <= limit) {
+            label(channel)
+        } else {
+            format!("{} ({})", label(channel), t!("routing.is_missing"))
+        }
+    });
+    with_missing(choices, current.map(Some).as_ref(), own.unwrap_or_default())
 }
 
 fn call(this: &SettingsDialog, call: Call, cx: &mut Context<SettingsDialog>) {
@@ -666,18 +715,7 @@ fn tone_rows(
         show.and_then(|show| this.setup.main_limit(&this.draft, &show.view)).map(usize::from)
     };
     panel.row(t!("redundancy.tab.output"), keywords(), || {
-        let label = |channel: usize| t!("routing.channel", channel = channel);
-        let mut choices = vec![Choice::new(None, t!("redundancy.tab.no_channel"))];
-        choices.extend((1..=limit.unwrap_or(UNKNOWN_CHANNELS)).map(|at| Choice::new(Some(at), label(at))));
-        let own = tone.channel.map(|channel| {
-            if limit.is_none_or(|limit| channel <= limit) {
-                label(channel)
-            } else {
-                format!("{} ({})", label(channel), t!("routing.is_missing"))
-            }
-        });
-        let stored = tone.channel.map(Some);
-        let choices = with_missing(choices, stored.as_ref(), own.unwrap_or_default());
+        let choices = channel_choices(limit, tone.channel);
         let name = t!("redundancy.tab.output");
         let output = draft_select(
             "redundancy-output",
@@ -710,18 +748,8 @@ fn tone_rows(
     });
     panel.row(t!("redundancy.tab.level"), keywords(), || {
         let slider = this.fields.redundancy.level.clone();
-        slider.update(cx, |slider, cx| {
-            slider.set_name(t!("redundancy.tab.level"), cx);
-            slider.show(tone.level_db, tone.level_db, off || tone.channel.is_none(), window, cx);
-        });
-        let shown = mono(format!("{}FS", db(Some(tone.level_db)))).flex_none().text(text::XS);
-        div()
-            .flex()
-            .items_center()
-            .gap(space(3.0))
-            .child(div().w_full().max_w(space(SELECT_WIDTH)).child(slider))
-            .child(shown)
-            .into_any_element()
+        let disabled = off || tone.channel.is_none();
+        level_line(&slider, t!("redundancy.tab.level"), tone.level_db, disabled, window, cx)
     });
     panel.row(t!("redundancy.tab.input"), keywords(), || {
         let input = tone_input(this, &tone, off, cx);
@@ -805,7 +833,7 @@ fn tone_input(
         div().flex_none().w(space(32.0)).child(select)
     });
     let channel = set.map(|input| {
-        let choices = channel_choices(input.channel, count);
+        let choices = input_channels(input.channel, count);
         let weak = cx.weak_entity();
         let name = t!("redundancy.tab.input_channel");
         let select =

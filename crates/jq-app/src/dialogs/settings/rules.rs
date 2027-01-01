@@ -42,6 +42,7 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
             keep_alive_level_db
         ],
         SettingsTab::Inputs => fields![input_routing],
+        SettingsTab::Timecode => fields![ltc],
         SettingsTab::Routing => {
             fields![output_routing, output_levels, preview_device, preview_channel, preview_level_db]
         }
@@ -103,7 +104,7 @@ pub fn changed_fields(draft: &LocalSettings, initial: &LocalSettings) -> Vec<(Se
 }
 
 /// The tabs with a problem to show in the tab list: a device that failed, an input in use (`inputs`) that is not there or
-/// failed, channels that do not fit, a port that could not be opened, a web remote that does not listen although it
+/// failed, channels that do not fit, timecode without an output that is there, a port that could not be opened, a web remote that does not listen although it
 /// should.
 pub fn tab_problems(
     view: &View,
@@ -127,6 +128,13 @@ pub fn tab_problems(
         || view.preview.error.is_some()
     {
         problems.push(SettingsTab::Routing);
+    }
+    let lost = match draft.ltc.channel {
+        Some(channel) => setup.main_limit(draft, view).is_some_and(|limit| channel > usize::from(limit)),
+        None => view.show.sends_timecode(),
+    };
+    if lost {
+        problems.push(SettingsTab::Timecode);
     }
     if view.midi.error.is_some() || view.midi.out_error.is_some() {
         problems.push(SettingsTab::Midi);
@@ -166,6 +174,21 @@ mod tests {
         let sent = with_edits(&current, &draft);
         assert!(sent.keep_awake, "kept as the backend has it");
         assert_eq!((sent.fade_all, sent.language.as_str()), (9.0, "de"));
+    }
+
+    #[test]
+    fn timecode_without_an_output_marks_its_tab() {
+        let mut view = View::default();
+        let mut draft = LocalSettings::default();
+        let problems = |view: &View, draft: &LocalSettings| {
+            tab_problems(view, draft, &AudioSetup::default(), &RemoteStatus::default(), &InputStates::new())
+        };
+        assert!(problems(&view, &draft).is_empty(), "nothing sends any");
+        let cue = jq_show::CueKind::Timecode(jq_show::TimecodeCue::default());
+        view.show.cues.push(jq_show::Cue::new(cue));
+        assert_eq!(problems(&view, &draft), [SettingsTab::Timecode]);
+        draft.ltc.channel = Some(3);
+        assert!(!problems(&view, &draft).contains(&SettingsTab::Timecode), "how many there are is not known");
     }
 
     #[test]

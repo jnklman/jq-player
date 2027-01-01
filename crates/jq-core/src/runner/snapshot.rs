@@ -232,6 +232,7 @@ impl Runner {
             orders,
             begun: self.mirror.begun.iter().map(|(cue, begun)| (*cue, *begun)).collect(),
             held: self.held.clone(),
+            time_of_day: Some(self.time_of_day(now)),
             releases: self.releases.iter().copied().collect(),
             last_go: self.last_go_id,
             roots,
@@ -287,6 +288,7 @@ impl Runner {
             frame: _,
             gap: _,
             pass: _,
+            repeated: _,
             frame_at: _,
             seeks: _,
             // What the engine says of it.
@@ -299,6 +301,9 @@ impl Runner {
             near_end,
             on_exit,
             live,
+            // (As its cue says.)
+            silent: _,
+            timecode: _,
             item,
             // Elsewhere it cannot be started anew, so nobody else needs to know what it was.
             taken_out: _,
@@ -388,6 +393,7 @@ impl Runner {
             go: *go,
             item: item.map(|Item { step: _, file, count, removed }| ToldItem { file, count, removed }),
             at: spot,
+            runs: (!loops.is_empty()).then(|| self.run_secs(a, now)),
             exits: *exits,
             cut_short: *cut_short,
             at_mark: ways.leaving.at_mark,
@@ -425,6 +431,7 @@ impl Runner {
                 continued: *continued,
             },
             // (Whether there is a slot for it is up to each.)
+            timecode: self.told_timecode(a, now),
             input: live.as_ref().map(|LiveVoice { input, lost: _ }| input.clone()),
         }
     }

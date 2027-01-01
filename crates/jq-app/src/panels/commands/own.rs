@@ -62,6 +62,7 @@ pub fn run(ui: Ui, cues: &[CueId], store: &Entity<Store>, window: &mut Window, c
                 NewCue::Osc => Add::Osc,
                 NewCue::Midi => Add::Midi,
                 NewCue::Live => Add::Live,
+                NewCue::Timecode => Add::Timecode,
                 NewCue::Placeholder => Add::Placeholder,
             };
             store.update(cx, |store, cx| commands::add_at(store, add, place, cx));

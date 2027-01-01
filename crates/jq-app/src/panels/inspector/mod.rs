@@ -43,6 +43,7 @@ mod rows;
 mod sound_main;
 mod sound_tab;
 mod tabs;
+mod timecode;
 mod trigger_tab;
 
 use std::cell::Cell;

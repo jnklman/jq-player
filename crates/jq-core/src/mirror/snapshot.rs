@@ -20,6 +20,8 @@ pub(super) const MOST_STEPS: usize = 1_000_000;
 const MOST_ENTRIES: usize = 4096;
 /// Seconds that what a trigger has started may still have to wait for its moment: far more than it is told ahead.
 const LONGEST_WAIT: f64 = 5.0;
+/// Seconds that a voice has run through its loops, or frames of timecode: far more than years.
+const MOST_SECS: f64 = 1e11;
 /// Values a drawn curve is told by.
 const DRAWN: usize = 64;
 
@@ -52,6 +54,9 @@ pub struct Snapshot {
     pub(crate) panic: Option<f64>,
     pub(crate) oops: Option<(u64, f64)>,
     pub(crate) oops_faded: Vec<CueId>,
+    /// The local time there, in seconds since midnight, by which timecode cues go.
+    #[serde(default)]
+    pub(crate) time_of_day: Option<f64>,
 }
 
 impl Snapshot {
@@ -72,6 +77,7 @@ impl Snapshot {
         });
         self.begun.retain(|(_, begun)| go(begun));
         self.roots.retain(|(of, ..)| go(of));
+        self.time_of_day = self.time_of_day.filter(|time| (0.0..=86_400.0).contains(time));
         (self.last_go, self.number) = (self.last_go.min(MOST), self.number.min(MOST));
         self.load = self.load.filter(|load| go(&load.go));
         self.oops = self.oops.filter(|(of, _)| go(of));
@@ -95,6 +101,8 @@ impl Snapshot {
             voice.at.secs = number(voice.at.secs);
             voice.at.gap = voice.at.gap.map(number);
             voice.elapsed = voice.elapsed.map(number);
+            voice.runs = voice.runs.filter(|secs| secs.abs() <= MOST_SECS);
+            voice.timecode = voice.timecode.take().filter(ToldTimecode::is_sane);
             voice.at.pass = voice.at.pass.map(|(index, pass)| (index, pass.clamp(1, 1 << 30)));
             voice.item = voice.item.filter(|item| item.count > 0);
             voice.sends.truncate(MOST_ENTRIES);
@@ -168,6 +176,11 @@ pub(crate) struct ToldVoice {
     /// Nothing for a live cue.
     pub range: Option<ToldRange>,
     pub at: Spot,
+    /// Seconds of cue time it has played, counted on through loops; `None`: it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timecode: Option<ToldTimecode>,
     /// Loops it was told to leave so far, and whether a counted one was cut short.
     pub exits: usize,
     pub cut_short: bool,
@@ -209,6 +222,35 @@ pub(crate) struct ToldVoice {
     pub next: ToldNext,
     /// Of a live cue: its input.
     pub input: Option<String>,
+}
+
+/// The timecode a voice sends, beside what its cue says.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ToldTimecode {
+    /// Of those that run the one with the highest sends.
+    pub order: u64,
+    /// Of one that sends the time of day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ToldClock>,
+}
+
+/// The time of day that a voice sends.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ToldClock {
+    /// In seconds since midnight, as it would be by the clock.
+    pub time: f64,
+    /// The frame of timecode it has come to.
+    pub address: Option<f64>,
+}
+
+impl ToldTimecode {
+    fn is_sane(&self) -> bool {
+        let fits = |clock: ToldClock| {
+            (0.0..=86_400.0).contains(&clock.time)
+                && clock.address.is_none_or(|address| address.abs() <= MOST_SECS)
+        };
+        self.order <= MOST && self.clock.is_none_or(fits)
+    }
 }
 
 /// The triggers of a voice as it was started with them, and how far they are told: a voice that takes its place somewhere

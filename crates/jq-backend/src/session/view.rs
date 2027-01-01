@@ -295,6 +295,10 @@ impl Session {
         more.extend(start_from_problems(show, cue, duration));
         more.extend(position_problems(show, cue, duration));
         more.extend(mark_problems(show, cue));
+        let channels = self.output.info().channels as usize;
+        // (Without a device nobody knows what it would have.)
+        let channels = if self.audio_error.is_some() { usize::MAX } else { channels };
+        more.extend(timecode_problems(show, &self.settings, channels, cue, duration));
         if let CueKind::Live(live) = &cue.kind
             && let Some(why) = self.runner.input_problem(&live.input)
             // (Those are among the values.)
@@ -421,6 +425,9 @@ impl Session {
                 level_silenced: limits.silences(live.volume_db),
                 ..CueInfo::default()
             });
+        }
+        if let CueKind::Timecode(timecode) = &cue.kind {
+            return Some(CueInfo { duration: timecode.length(), ..CueInfo::default() });
         }
         let CueKind::Sound(s) = &cue.kind else { return None };
         let file = self.media.get(&s.file);

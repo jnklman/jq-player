@@ -512,6 +512,7 @@ pub(super) const TYPES: &[(&str, &str, NewCue)] = &[
     ("sound", "insert.sound", NewCue::Sounds),
     ("playlist", "insert.playlist", NewCue::Playlist),
     ("live", "insert.live", NewCue::Live),
+    ("timecode", "insert.timecode", NewCue::Timecode),
     ("group", "insert.group", NewCue::Group),
     ("wait", "insert.wait", NewCue::Wait),
     ("scene", "insert.scene", NewCue::Scene),

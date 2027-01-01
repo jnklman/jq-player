@@ -30,6 +30,7 @@ mod rate;
 mod side_chain;
 mod streaming;
 mod taps;
+mod timecode;
 mod triggers;
 mod voice_storm;
 

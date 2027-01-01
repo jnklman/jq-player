@@ -507,6 +507,7 @@ fn let_ring_out(rig: &mut Rig) {
 fn play(seed: u64, rounds: usize) -> f64 {
     let mut dice = Dice::new(seed);
     let show = show(&mut dice);
+    let show = if seed % 2 == 1 { timecode::sprinkled(show, seed) } else { show };
     let config = EngineConfig { reverb_cost: COST, max_voices: 24, ..EngineConfig::new(RATE, 2) };
     let mut rig = Rig::with(show, config);
     let mut shows = Vec::new();
@@ -514,6 +515,11 @@ fn play(seed: u64, rounds: usize) -> f64 {
         for _ in 0..40 {
             for _ in 0..1 + dice.roll(3) {
                 meddle(&mut rig, &mut dice, &mut shows);
+            }
+            if dice.roll(20) == 0 {
+                let out = LtcOut { channel: Some(1 + dice.roll(3)), ..LtcOut::default() };
+                let now = rig.now();
+                rig.runner.test_timecode((dice.roll(2) == 0).then_some(out), now);
             }
             shows.truncate(5);
             let ms = 10 * (1 + dice.roll(60) as u64);

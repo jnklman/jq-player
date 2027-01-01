@@ -530,6 +530,8 @@ pub(crate) struct Placed {
     /// Which pass of the loop there it is on, and how often it still goes back (`None`: until it is released).
     pub pass: u32,
     pub repeats: Option<u32>,
+    /// How far the time that runs on through loops is ahead (see [`VoiceParams::repeated`]).
+    pub repeated: i64,
     /// Loops it was told to leave, those passed among them: the first of the rest `first`.
     pub exits: usize,
     pub first: LoopExit,
@@ -654,6 +656,7 @@ impl VirtualVoice {
         (params.gap, params.pass, params.paused) = (placed.gap, placed.pass.max(1), placed.paused);
         (params.fade_in_frames, params.fade_in_at) = placed.fade_in;
         params.triggers_from = placed.triggers_from;
+        params.repeated = placed.repeated;
         let current = params.loops.iter().position(|region| region.end > params.start);
         if let Some(i) = current.filter(|i| params.loops[*i].start <= params.start) {
             let mut regions = params.loops.to_vec();
@@ -857,6 +860,7 @@ impl VirtualVoice {
         let into = to - passes * period;
         h.loops.pass = h.loops.pass.saturating_add(passes.min(f64::from(u32::MAX)) as u32);
         h.ahead += passes * (len - overlap);
+        h.repeated += passes * period;
         (h.pos, h.gap) = match into < len - overlap || gap == 0.0 {
             true => (l.start as f64 + into, None),
             false => (l.end as f64, Some(len + gap - into)),
@@ -1047,6 +1051,7 @@ impl VirtualVoice {
             looping: h.loops.is_looping(loops, h.pos),
             pass: h.loops.loop_pass(loops, h.pos),
             gap: h.gap.map(|left| left.max(0.0).round() as usize),
+            repeated: h.repeated(loops).round() as i64,
             pan: self.pan.value(),
             rate: self.rate.value(),
             pitch: self.pitch.value(),
@@ -1086,6 +1091,8 @@ impl VirtualVoice {
         }
         params.loops = regions.into();
         params.pass = h.loops.pass;
+        // (In a silence `start` is no place to count from.)
+        params.repeated = h.repeated(&loops).round() as i64;
         params.triggers_from = (!params.triggers.is_empty()).then_some(self.told);
         params.gain = self.gain.value();
         params.pan = self.pan.value();
@@ -1155,6 +1162,11 @@ pub(crate) struct Handover {
     pub pass: Option<jq_engine::LoopPass>,
 }
 
+/// What is over of the silence after a pass with `left` still to come.
+fn gap_over(l: &LoopRegion, left: f64) -> f64 {
+    l.gap() as f64 - left
+}
+
 /// The engine's read head ([`jq_engine`]'s `Head`), on a fractional position, without crossfades.
 #[derive(Clone, Copy, Debug)]
 struct Head {
@@ -1164,31 +1176,47 @@ struct Head {
     gap: Option<f64>,
     /// How far the fade-in is ahead of the file by the loops played (see [`VoiceParams::fade_in_ahead`]).
     ahead: f64,
+    /// How far the time that runs on through loops is ahead of it (see [`VoiceParams::repeated`]), without what is over of
+    /// the silence it is in.
+    repeated: f64,
 }
 
 impl Head {
     fn new(p: &VoiceParams) -> Self {
         let loops = LoopState::new(p);
         let silent = loops.starts_in_gap(p);
+        let gap = silent.map(|_| p.gap as f64);
+        let over = gap.and_then(|left| Some(gap_over(&loops.current_loop(&p.loops)?, left)));
         Self {
             pos: silent.unwrap_or(p.start) as f64,
             loops,
-            gap: silent.map(|_| p.gap as f64),
+            gap,
             ahead: p.fade_in_ahead as f64,
+            repeated: p.repeated as f64 - over.unwrap_or(0.0),
         }
     }
 
+    /// As the engine tells it: with what is over of the silence it is in.
+    fn repeated(&self, loops: &[LoopRegion]) -> f64 {
+        let over = self.gap.and_then(|left| Some(gap_over(&self.loops.current_loop(loops)?, left)));
+        self.repeated + over.unwrap_or(0.0)
+    }
+
     fn exit_loop(&mut self, loops: &[LoopRegion], marks: &[usize], exit: LoopExit, all: bool, stop: bool) {
+        let repeated = self.repeated(loops);
         if let Some((to, _)) = self.loops.exit_loop(loops, marks, exit, all, stop, self.pos) {
+            self.repeated = repeated;
             self.jump(to);
         }
     }
 
     fn seek(&mut self, loops: &[LoopRegion], to: usize, rearm: bool) {
+        let repeated = self.repeated;
         self.jump(to);
         self.loops.seek(loops, to, rearm);
+        self.repeated = repeated;
         if !self.loops.is_later_pass(loops, self.pos) {
-            self.ahead = 0.0;
+            (self.ahead, self.repeated) = (0.0, 0.0);
         }
     }
 
@@ -1200,6 +1228,7 @@ impl Head {
     /// Moves to `to`, where the fade-in goes on.
     fn go_to(&mut self, to: f64) {
         self.ahead += self.pos - to;
+        self.repeated += self.pos - to;
         self.pos = to;
     }
 
@@ -1244,8 +1273,9 @@ impl Head {
             && (self.pos >= l.end as f64 || self.gap.is_some())
         {
             if !self.loops.holds() {
-                if self.gap.take().is_some() {
+                if let Some(left) = self.gap.take() {
                     self.pos = l.end as f64;
+                    self.repeated += gap_over(&l, left);
                 }
                 self.loops.leave_loop(loops);
                 moved = true;
@@ -1258,6 +1288,7 @@ impl Head {
                     }
                     Some(gap) if gap <= 1e-9 => {
                         self.gap = None;
+                        self.repeated += l.gap() as f64;
                         self.go_to(l.start as f64);
                         self.pos -= gap;
                         self.loops.count_pass();
@@ -1605,6 +1636,60 @@ mod tests {
         told
     }
 
+    /// A voice with any loops and triggers, and what is done to it when, such that the engine and a fast-forward compare
+    /// frame by frame.
+    fn any_voice(rng: &mut fastrand::Rng) -> (VoiceParams, Vec<(u64, Step)>) {
+        let mut p = params(1000);
+        let mut at = 0;
+        let mut loops = Vec::new();
+        for _ in 0..rng.usize(0..3) {
+            // (All of it even and the steps at odd frames: what is due just there may come before or after.)
+            let start = at + rng.usize(0..75) * 2;
+            let end = start + rng.usize(30..125) * 2;
+            at = end;
+            let delay = *rng.choice(&[0, 0, 40, -30]).unwrap();
+            loops.push(LoopRegion { start, end, repeats: rng.bool().then(|| rng.u32(0..4)), delay });
+        }
+        p.loops = loops.clone().into();
+        // (Released in the blend into a silence, the engine goes on from there.)
+        let silences = loops.iter().any(|l| l.delay > 0);
+        p.loop_crossfade_frames = if silences || rng.bool() { 0 } else { 4 };
+        let mut places: Vec<usize> = (0..rng.usize(1..7)).map(|_| rng.usize(0..1000)).collect();
+        places.extend(loops.iter().flat_map(|l| [l.start, l.end]).filter(|_| rng.bool()));
+        places.sort_unstable();
+        let trigger = |at| Trigger {
+            at,
+            passes: rng.bool().then(|| (1..6).filter(|_| rng.bool()).collect::<Vec<u32>>().into()),
+        };
+        p.triggers = places.into_iter().map(trigger).collect();
+        // (Set down where passes overlap, the engine plays the pass to its end first, and a fast-forward does not.)
+        let crossfade = p.loop_crossfade_frames;
+        let anywhere = |rng: &mut fastrand::Rng, most| loop {
+            let at = rng.usize(0..most);
+            if !loops.iter().any(|l| (l.end - l.overlap(crossfade)..l.end).contains(&at)) {
+                return at;
+            }
+        };
+        p.start = if rng.bool() { 0 } else { anywhere(rng, 500) / 2 * 2 };
+        // (At another rate the engine reads some frames ahead, which are still heard after a jump: not both.)
+        let rates = rng.usize(0..4) == 0;
+        let mut steps: Vec<(u64, Step)> = Vec::new();
+        for _ in 0..rng.usize(0..3) {
+            let step = match rng.usize(0..3) {
+                _ if rates => Step::Rate(*rng.choice(&[1.0, 2.0]).unwrap()),
+                0 => Step::Seek(anywhere(rng, 900) | 1),
+                1 => Step::Exit(LoopExit::Immediate { crossfade_frames: 0 }),
+                _ => Step::Exit(LoopExit::AtLoopEnd),
+            };
+            steps.push((rng.u64(1..750) * 2 + 1, step));
+        }
+        steps.sort_by_key(|(at, _)| *at);
+        steps.dedup_by_key(|(at, _)| *at);
+        let left = steps.iter().position(|(_, step)| matches!(step, Step::Exit(LoopExit::Immediate { .. })));
+        steps.truncate(left.map_or(steps.len(), |left| left + 1));
+        (p, steps)
+    }
+
     /// A fast-forward tells the triggers a voice passes as the engine does, frame by frame, and the engine it is handed
     /// over to goes on with the next.
     #[test]
@@ -1612,55 +1697,8 @@ mod tests {
         let mut rng = fastrand::Rng::with_seed(7);
         let mut compared = 0;
         for round in 0..3000 {
-            let mut p = params(1000);
-            let mut at = 0;
-            let mut loops = Vec::new();
-            for _ in 0..rng.usize(0..3) {
-                // (All of it even and the steps at odd frames: what is due just there may come before or after.)
-                let start = at + rng.usize(0..75) * 2;
-                let end = start + rng.usize(30..125) * 2;
-                at = end;
-                let delay = *rng.choice(&[0, 0, 40, -30]).unwrap();
-                loops.push(LoopRegion { start, end, repeats: rng.bool().then(|| rng.u32(0..4)), delay });
-            }
-            p.loops = loops.clone().into();
-            // (Released in the blend into a silence, the engine goes on from there.)
-            let silences = loops.iter().any(|l| l.delay > 0);
-            p.loop_crossfade_frames = if silences || rng.bool() { 0 } else { 4 };
-            let mut places: Vec<usize> = (0..rng.usize(1..7)).map(|_| rng.usize(0..1000)).collect();
-            places.extend(loops.iter().flat_map(|l| [l.start, l.end]).filter(|_| rng.bool()));
-            places.sort_unstable();
-            let trigger = |at| Trigger {
-                at,
-                passes: rng.bool().then(|| (1..6).filter(|_| rng.bool()).collect::<Vec<u32>>().into()),
-            };
-            p.triggers = places.into_iter().map(trigger).collect();
-            // (Set down where passes overlap, the engine plays the pass to its end first, and a fast-forward does not.)
-            let crossfade = p.loop_crossfade_frames;
-            let anywhere = |rng: &mut fastrand::Rng, most| loop {
-                let at = rng.usize(0..most);
-                if !loops.iter().any(|l| (l.end - l.overlap(crossfade)..l.end).contains(&at)) {
-                    return at;
-                }
-            };
-            p.start = if rng.bool() { 0 } else { anywhere(&mut rng, 500) / 2 * 2 };
-            // (At another rate the engine reads some frames ahead, which are still heard after a jump: not both.)
-            let rates = rng.usize(0..4) == 0;
-            let mut steps: Vec<(u64, Step)> = Vec::new();
-            for _ in 0..rng.usize(0..3) {
-                let step = match rng.usize(0..3) {
-                    _ if rates => Step::Rate(*rng.choice(&[1.0, 2.0]).unwrap()),
-                    0 => Step::Seek(anywhere(&mut rng, 900) | 1),
-                    1 => Step::Exit(LoopExit::Immediate { crossfade_frames: 0 }),
-                    _ => Step::Exit(LoopExit::AtLoopEnd),
-                };
-                steps.push((rng.u64(1..750) * 2 + 1, step));
-            }
-            steps.sort_by_key(|(at, _)| *at);
-            steps.dedup_by_key(|(at, _)| *at);
-            let left =
-                steps.iter().position(|(_, step)| matches!(step, Step::Exit(LoopExit::Immediate { .. })));
-            steps.truncate(left.map_or(steps.len(), |left| left + 1));
+            let (p, steps) = any_voice(&mut rng);
+            let loops = p.loops.to_vec();
             let frames = 2000;
             let engine = told_by_the_engine(&p, &steps, frames);
             // What the engine told ahead of a step, which then changed it, does not compare.
@@ -1688,6 +1726,115 @@ mod tests {
         assert!(compared > 5000, "{compared}");
     }
 
+    /// Where a voice is at a frame: in the file, and by the time that runs on through its loops.
+    type There = (u64, i64, i64);
+
+    /// What the engine reports of the voice it is given at `from`, until `frames`.
+    fn places_by_the_engine(p: &VoiceParams, steps: &[(u64, Step)], from: u64, frames: u64) -> Vec<There> {
+        let config = jq_engine::EngineConfig { report_rate_hz: 50, ..jq_engine::EngineConfig::new(RATE, 2) };
+        let (mut engine, mut mixer) = jq_engine::engine(config);
+        let samples = vec![0.0; p.buffer.frames() * 2];
+        let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, samples));
+        let id = engine.play(VoiceParams { buffer, ..p.clone() }).unwrap();
+        let mut places = Vec::new();
+        let mut at = from;
+        while at < frames {
+            for (_, step) in steps.iter().filter(|(when, _)| *when == at) {
+                take(&mut engine, id, *step);
+            }
+            let next = steps.iter().map(|(when, _)| *when).filter(|when| *when > at).min();
+            let run = next.unwrap_or(frames).min(at + 10) - at;
+            mixer.process(&mut vec![0.0; run as usize * 2]);
+            at += run;
+            places.extend(engine.poll_events().filter_map(|event| match event {
+                Event::Position { at, frame, repeated, .. } => {
+                    Some((at + from, frame as i64, frame as i64 + repeated))
+                }
+                _ => None,
+            }));
+        }
+        places
+    }
+
+    /// Goes on to `until` with the `steps` before that; returns the rest of them.
+    fn walk<'s>(
+        e: &mut VirtualEngine,
+        id: VoiceId,
+        mut steps: &'s [(u64, Step)],
+        until: u64,
+    ) -> &'s [(u64, Step)] {
+        loop {
+            let step = steps.first().filter(|(at, _)| *at < until);
+            let to = step.map_or(until, |(at, _)| *at);
+            while e.clock() < to {
+                e.advance_until(to);
+                e.take_events();
+            }
+            let Some((_, step)) = step else { return steps };
+            take(e, id, *step);
+            steps = &steps[1..];
+        }
+    }
+
+    /// The time that runs on through loops, by which timecode goes that does, is the same in a fast-forward as in the engine,
+    /// which goes on with it where it is handed over.
+    #[test]
+    fn time_runs_on_through_loops_as_in_the_engine() {
+        const FRAMES: u64 = 2000;
+        let mut rng = fastrand::Rng::with_seed(11);
+        let (mut compared, mut ahead) = (0, 0);
+        for round in 0..1000 {
+            let (mut p, steps) = any_voice(&mut rng);
+            p.triggers = Default::default();
+            // (Just after a step the engine may still be on its way, as it is where passes meet.)
+            let near = |at: u64| steps.iter().any(|(step, _)| (*step..step + 40).contains(&at));
+            let overlaps = p.loops.iter().any(|l| l.overlap(p.loop_crossfade_frames) > 0);
+            let engine = places_by_the_engine(&p, &steps, 0, FRAMES);
+            let mut forward = VirtualEngine::new(RATE, Instant::now());
+            let id = forward.play(p.clone(), PathBuf::from("a.wav"));
+            let over = rng.u64(1..1500);
+            let whats = |at: u64| format!("{round} at {at}: {p:?}\n{steps:?}");
+            let mut next = &steps[..];
+            for &(at, file, runs) in &engine {
+                next = walk(&mut forward, id, next, at);
+                let event = forward.voices.first().map(VirtualVoice::position);
+                let Some(Event::Position { frame, repeated, .. }) = event else { break };
+                if near(at) {
+                    continue;
+                }
+                let (there, run) = (frame as i64, frame as i64 + repeated);
+                // (Where passes meet or one ends, the engine may be there a frame earlier.)
+                assert!((run - runs).abs() <= 3, "{run}, not {runs} ({there}, {file}), {}", whats(at));
+                compared += 1;
+                ahead += usize::from(run != there);
+            }
+            let mut forward = VirtualEngine::new(RATE, Instant::now());
+            let id = forward.play(p.clone(), PathBuf::from("a.wav"));
+            walk(&mut forward, id, &steps, over);
+            let Some(handed) = forward.hand_over().pop().filter(|_| !overlaps) else { continue };
+            let later = |(at, step): &(u64, Step)| *at >= over && !matches!(step, Step::Rate(_));
+            let moved = |(at, step): &(u64, Step)| later(&(*at, *step)) || *at == over;
+            if steps.iter().any(|step| moved(step) || matches!(step.1, Step::Rate(_))) {
+                continue;
+            }
+            let exits = handed.exits.iter().map(|exit| (over, Step::Exit(*exit)));
+            let rest = steps.iter().filter(|(at, _)| *at >= over).copied();
+            let steps: Vec<_> = exits.chain(rest).collect();
+            for (at, _, runs) in places_by_the_engine(&handed.params, &steps, over, FRAMES) {
+                let same = engine.iter().min_by_key(|(then, ..)| then.abs_diff(at));
+                let Some(&(then, _, was)) = same.filter(|(then, ..)| then.abs_diff(at) < 20) else {
+                    continue;
+                };
+                if near(at) || near(then) {
+                    continue;
+                }
+                let gone = at as i64 - then as i64;
+                assert!((runs - was - gone).abs() <= 3, "over at {over}: {runs}, not {was}, {}", whats(at));
+            }
+        }
+        assert!(compared > 15_000 && ahead > 3_000, "{compared}, {ahead}");
+    }
+
     /// Whole passes are only jumped over where no trigger is to come.
     #[test]
     fn a_long_time_in_a_vamp_tells_its_triggers() {
@@ -1711,6 +1858,7 @@ mod tests {
             gap: 0,
             pass: 1,
             repeats: None,
+            repeated: 0,
             exits: 0,
             first: LoopExit::AtLoopEnd,
             stop_on_exit: false,

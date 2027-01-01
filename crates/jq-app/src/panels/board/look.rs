@@ -12,7 +12,7 @@ use crate::format;
 use crate::i18n::t;
 use crate::keys::key_text;
 use crate::model::{Progress, RunState, ShowModel};
-use crate::panels::cues::status::{cue_status, cue_warnings, is_queued, is_running, running_live};
+use crate::panels::cues::status::{cue_status, cue_warnings, is_queued, is_running, running_endless};
 use crate::theme::{StyleExt, alpha, color, radius, text};
 use crate::widgets::{icon, parse_hex, progress_fill};
 
@@ -102,7 +102,7 @@ impl ButtonLook {
         let text = match active {
             // Without a signal that comes first: a button has room for one thing.
             Some(_) if status.dry => t!("status.no_signal"),
-            Some(active) => running_live(active).unwrap_or_else(|| {
+            Some(active) => running_endless(active).unwrap_or_else(|| {
                 format!("\u{2212}{}", format::running(active.elapsed, active.remaining).1)
             }),
             // Of these two, what became of the last press.

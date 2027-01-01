@@ -20,6 +20,7 @@ use crate::messages::{Command, Event, Held};
 use crate::mixer::EngineConfig;
 use crate::ramp::{Curve, Ramp};
 use crate::stream::StreamData;
+use crate::timecode::{Ltc, VoiceTimecode};
 use crate::voice::{LoopExit, LoopRegion, Track, VoiceId, VoiceParams, plain_curve};
 
 /// Voice ids are unique across all engines (main and preview), so voices of
@@ -656,6 +657,18 @@ impl Controller {
     pub fn set_input_gain(&mut self, slot: usize, gain: f32) -> Result<(), EngineError> {
         let frames = self.frames(PARAM_SMOOTHING);
         self.send(Command::SetInputGain { slot, gain, frames })
+    }
+
+    /// Changes the timecode a voice sends, or takes it away. It goes on where it is from the next block on; what is less
+    /// than half a frame off is evened out, anything else is a jump.
+    pub fn set_timecode(&mut self, id: VoiceId, timecode: Option<VoiceTimecode>) -> Result<(), EngineError> {
+        self.send(Command::SetTimecode { id, timecode })
+    }
+
+    /// Where the timecode of the voices goes out as LTC (`None`, as at first: nowhere). Nothing else is heard on that
+    /// channel, also while none is sent. One the device does not have is without effect.
+    pub fn set_ltc(&mut self, ltc: Option<Ltc>) -> Result<(), EngineError> {
+        self.send(Command::SetLtc(ltc))
     }
 
     /// Moves a voice's gains for the busses, smoothed over [`PARAM_SMOOTHING`]

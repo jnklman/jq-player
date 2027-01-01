@@ -24,8 +24,10 @@
   const cue = $derived(cueById(running.cue));
   const name = $derived(cue && cueLabel(cue));
   const warn = $derived(!!running.fading_out || nearEnd(running.remaining, ui.view?.settings.end_warning ?? 10));
+  // Nothing is heard of a timecode cue, so it has no level, nor anything to jump to.
+  const silent = $derived(cue?.type === 'timecode');
   // Until it is stopped, a live cue has no position to jump from, also while it fades out and has a time left.
-  const jumps = $derived(cue?.type !== 'live' || cue.duration !== null);
+  const jumps = $derived(!silent && (cue?.type !== 'live' || cue.duration !== null));
   const tinted = $derived(goesOn(cue, running));
   const times = $derived(fmtRunning(running.elapsed, running.remaining));
   // In the silence between two loop passes the bar fills with the silence instead of standing at the end.
@@ -123,17 +125,19 @@
       −{times[1]}
     </span>
   </div>
-  <div class="flex items-center gap-2.5">
-    <span class="w-13 shrink-0 text-[11px] text-muted-foreground">{fmtDb(running.level_db)}</span>
-    <span class="h-1 min-w-0 flex-1 overflow-hidden rounded-sm bg-line">
-      <span
-        class="block h-full w-full origin-left bg-go"
-        style:transform="scaleX({meterPercent(running.level_db, ui.view!.show.level_limits) / 100})"
-      ></span>
-    </span>
-    <PanMeter {pan} label={t('active.pan_label', { number: name ?? '' })} />
-    <span class="w-14 shrink-0 text-right text-[11px] text-muted-foreground">{panLabel(pan)}</span>
-  </div>
+  {#if !silent}
+    <div class="flex items-center gap-2.5">
+      <span class="w-13 shrink-0 text-[11px] text-muted-foreground">{fmtDb(running.level_db)}</span>
+      <span class="h-1 min-w-0 flex-1 overflow-hidden rounded-sm bg-line">
+        <span
+          class="block h-full w-full origin-left bg-go"
+          style:transform="scaleX({meterPercent(running.level_db, ui.view!.show.level_limits) / 100})"
+        ></span>
+      </span>
+      <PanMeter {pan} label={t('active.pan_label', { number: name ?? '' })} />
+      <span class="w-14 shrink-0 text-right text-[11px] text-muted-foreground">{panLabel(pan)}</span>
+    </div>
+  {/if}
   <div class="flex flex-wrap items-center gap-1.5">
     {#if jumps}
       <span class="flex" role="group" aria-label={t('active.jump_group')}>

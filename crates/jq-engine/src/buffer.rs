@@ -7,7 +7,7 @@ use crate::stream::StreamData;
 /// Stereo audio, interleaved L/R, at the engine's sample rate: fully
 /// decoded in RAM, streamed from disk in chunks (long files), or another
 /// buffer played as an [`Arrangement`] of its parts (whose frames are then
-/// cue frames). Or no audio of its own at all, but a live input.
+/// cue frames). Or no audio of its own at all, but a live input, or silence.
 ///
 /// Buffers are shared with the audio thread via `Arc` and never mutated
 /// after construction (a stream's chunks change, its identity does not).
@@ -25,6 +25,8 @@ enum Data {
         slot: usize,
         frames: usize,
     },
+    /// Nothing, for so many frames.
+    Silent(usize),
 }
 
 impl std::fmt::Debug for AudioBuffer {
@@ -34,6 +36,7 @@ impl std::fmt::Debug for AudioBuffer {
             Data::Stream(_) => "stream",
             Data::Arranged(_) => "arranged",
             Data::Live { .. } => "live",
+            Data::Silent(_) => "silent",
         };
         write!(f, "AudioBuffer({kind}, {} frames @ {} Hz)", self.frames(), self.sample_rate)
     }
@@ -42,7 +45,7 @@ impl std::fmt::Debug for AudioBuffer {
 impl AudioBuffer {
     pub const CHANNELS: usize = 2;
 
-    /// Frames of a live input without a duration: centuries. Few enough that a
+    /// Frames of a live input or a silence without a duration: centuries. Few enough that a
     /// position is still exact as a floating point number.
     pub const ENDLESS: usize = usize::MAX >> 12;
 
@@ -79,6 +82,12 @@ impl AudioBuffer {
         Self { sample_rate, data: Data::Live { slot, frames: frames.min(Self::ENDLESS) } }
     }
 
+    /// Silence of `frames` frames ([`AudioBuffer::ENDLESS`]: until it is stopped), for a voice that is there for its
+    /// time alone, as for the timecode it sends. It is played as a file is.
+    pub fn silent(sample_rate: u32, frames: usize) -> Self {
+        Self { sample_rate, data: Data::Silent(frames.min(Self::ENDLESS)) }
+    }
+
     /// The input slot this plays, if it is live.
     pub fn live_slot(&self) -> Option<usize> {
         match self.data {
@@ -90,12 +99,12 @@ impl AudioBuffer {
     /// The stream a reader fills: this buffer's own, or for an arrangement
     /// that of its source (a voice on it then holds a position slot there,
     /// reports cue frames and gives the slot the arrangement's route);
-    /// `None` in memory and live.
+    /// `None` in memory, live and silent.
     pub fn stream(&self) -> Option<&Arc<StreamData>> {
         match &self.data {
             Data::Stream(s) => Some(s),
             Data::Arranged(a) => a.source().stream(),
-            Data::Memory(_) | Data::Live { .. } => None,
+            Data::Memory(_) | Data::Live { .. } | Data::Silent(_) => None,
         }
     }
 
@@ -116,7 +125,7 @@ impl AudioBuffer {
             Data::Memory(s) => s.len() / Self::CHANNELS,
             Data::Stream(s) => s.frames(),
             Data::Arranged(a) => a.frames(),
-            Data::Live { frames, .. } => *frames,
+            Data::Live { frames, .. } | Data::Silent(frames) => *frames,
         }
     }
 
@@ -128,13 +137,13 @@ impl AudioBuffer {
     pub fn samples(&self) -> &[f32] {
         match &self.data {
             Data::Memory(s) => s,
-            Data::Stream(_) | Data::Arranged(_) | Data::Live { .. } => &[],
+            Data::Stream(_) | Data::Arranged(_) | Data::Live { .. } | Data::Silent(_) => &[],
         }
     }
 
     /// Returns the (left, right) pair of `frame`. Panics if out of range in
     /// memory; a streamed buffer gives silence where nothing is loaded, an
-    /// arranged one out of range, a live one always.
+    /// arranged one out of range, a live or silent one always.
     #[inline]
     pub fn frame(&self, frame: usize) -> (f32, f32) {
         match &self.data {
@@ -144,7 +153,7 @@ impl AudioBuffer {
             }
             Data::Stream(s) => s.frame(frame),
             Data::Arranged(a) => a.frame(frame),
-            Data::Live { .. } => (0.0, 0.0),
+            Data::Live { .. } | Data::Silent(_) => (0.0, 0.0),
         }
     }
 
@@ -156,14 +165,14 @@ impl AudioBuffer {
         match &self.data {
             Data::Stream(s) => s.report_position(slot, frame),
             Data::Arranged(a) => a.source().report_position(slot, frame),
-            Data::Memory(_) | Data::Live { .. } => {}
+            Data::Memory(_) | Data::Live { .. } | Data::Silent(_) => {}
         }
     }
 
     /// True if playback can start at `frame` without waiting for the disk.
     pub fn is_ready_at(&self, frame: usize) -> bool {
         match &self.data {
-            Data::Memory(_) | Data::Live { .. } => true,
+            Data::Memory(_) | Data::Live { .. } | Data::Silent(_) => true,
             Data::Stream(s) => s.is_ready_at(frame),
             Data::Arranged(a) => a.is_ready_at(frame),
         }

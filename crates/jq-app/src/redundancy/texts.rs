@@ -341,6 +341,7 @@ pub fn crossed_text(crossed: &Crossed) -> String {
     match crossed {
         Crossed::Bus(name) => t!("redundancy.crossed.bus", name = name),
         Crossed::Preview => t!("redundancy.crossed.preview"),
+        Crossed::Timecode => t!("redundancy.crossed.timecode"),
     }
 }
 

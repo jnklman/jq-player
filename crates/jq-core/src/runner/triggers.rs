@@ -155,7 +155,7 @@ impl Runner {
             self.note_at_once(timer.cue, &mut before);
         }
         let sounds = |id: &CueId| {
-            self.show.cue(*id).is_some_and(|cue| cue.is_sounding() && !cue.disarmed && cue.pre_wait <= 0.0)
+            self.show.cue(*id).is_some_and(|cue| cue.has_voice() && !cue.disarmed && cue.pre_wait <= 0.0)
         };
         // (What still runs of the others may be over by then.)
         starts.iter().any(sounds)
@@ -209,7 +209,11 @@ impl Runner {
     pub(super) fn waits_for_begin(&self, cue: &Cue) -> bool {
         self.begin.is_some_and(|begin| begin.at > self.now)
             && match &cue.kind {
-                CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) | CueKind::Group(_) => false,
+                CueKind::Sound(_)
+                | CueKind::Live(_)
+                | CueKind::Playlist(_)
+                | CueKind::Timecode(_)
+                | CueKind::Group(_) => false,
                 CueKind::StartStop(control) => control.action != StartStopAction::Start,
                 CueKind::GoTo(goto) => !goto.start,
                 _ => true,

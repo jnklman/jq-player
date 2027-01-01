@@ -294,11 +294,15 @@ pub struct TextField {
     /// The text last put into the input (a different one was typed and not yet committed).
     synced: String,
     on_change: Option<Rc<TextHandler>>,
+    tidy: Option<Rc<Tidy>>,
     _subscription: Subscription,
 }
 
 /// What a [`TextField`] calls with a changed text.
 type TextHandler = dyn Fn(String, &mut Window, &mut App);
+
+/// How a [`TextField`] writes what was typed; `None`: not at all.
+type Tidy = dyn Fn(&str) -> Option<String>;
 
 impl TextField {
     pub fn new(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -341,6 +345,7 @@ impl TextField {
             placeholder: SharedString::default(),
             synced: String::new(),
             on_change: None,
+            tidy: None,
             _subscription: subscription,
         }
     }
@@ -357,6 +362,12 @@ impl TextField {
     /// Calls `handler` with a changed text; replaces the handler set before. It runs inside this field's update.
     pub fn on_change(&mut self, handler: impl Fn(String, &mut Window, &mut App) + 'static) {
         self.on_change = Some(Rc::new(handler));
+    }
+
+    /// Has `tidy` say how an entry is written before it is sent; one it gives nothing for is not sent, and the text from
+    /// outside is put back.
+    pub fn tidy(&mut self, tidy: impl Fn(&str) -> Option<String> + 'static) {
+        self.tidy = Some(Rc::new(tidy));
     }
 
     /// The placeholder and whether the text is in the monospaced font.
@@ -415,7 +426,17 @@ impl TextField {
         if typed == self.synced {
             return;
         }
-        self.synced = typed.clone();
+        let tidied = self.tidy.as_ref().map(|tidy| tidy(&typed));
+        let sent = tidied.as_ref().is_none_or(Option::is_some);
+        let text_ = tidied.map_or_else(|| typed.clone(), |tidy| tidy.unwrap_or_else(|| self.value.clone()));
+        if text_ != typed {
+            self.input.update(cx, |input, cx| input.set_value(text_.clone(), window, cx));
+        }
+        self.synced = text_.clone();
+        if !sent {
+            return;
+        }
+        let typed = text_;
         if typed != self.value {
             self.value = typed.clone();
             if let Some(handler) = self.on_change.clone() {

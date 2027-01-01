@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use super::active::{Active, GroupFollow, Item, Timer, TimerKind};
 use super::start::LOOP_CROSSFADE;
+use super::timecode::TimecodeState;
 use super::{Runner, secs};
 use crate::effects::live::LiveEffects;
 use crate::order::step_file;
@@ -55,6 +56,8 @@ pub struct State {
     pub page: Option<PageId>,
     /// The show's busses, in its order. Their meters come apart from the state ([`Runner::take_meters`]).
     pub busses: Vec<BusState>,
+    /// The timecode that goes out ([`Runner::timecode`]).
+    pub timecode: Option<TimecodeState>,
 }
 
 /// What rings on of a cue whose sound is over: the tails of its effects, all of them together.
@@ -231,6 +234,10 @@ pub struct ActiveState {
     /// It is a live cue: its `elapsed` time is all it has of a position, and `remaining` and `progress` only count if
     /// it has a duration.
     pub live: Option<LiveState>,
+    /// It is a timecode cue, of which nothing is heard.
+    pub silent: bool,
+    /// The timecode it sends, or would if it were its turn.
+    pub timecode: Option<TimecodeState>,
     /// Those of its effects that are not as saved ([`EffectState::differs`]).
     pub effects: Vec<EffectState>,
 }
@@ -276,6 +283,8 @@ impl Default for ActiveState {
             loading: false,
             fading_out: None,
             live: None,
+            silent: false,
+            timecode: None,
             effects: Vec::new(),
         }
     }
@@ -497,7 +506,8 @@ impl Runner {
         let active = self
             .active
             .iter()
-            .map(|a| {
+            .enumerate()
+            .map(|(i, a)| {
                 let elapsed = self.elapsed(a, now);
                 let range = a.end_frame.saturating_sub(a.start_frame).max(1) as f64;
                 let (progress, per_sec) = if a.is_endless() {
@@ -563,6 +573,8 @@ impl Runner {
                         dry: live.lost
                             || self.inputs.heard_problem(&live.input, &self.settings.input_routing).is_some(),
                     }),
+                    silent: !a.sounds(),
+                    timecode: self.timecode_state(i, now),
                     effects: effect_states(&a.chain, Some(&a.live_effects), |id| a.lacks(id), now)
                         .filter(|effect| effect.differs)
                         .collect(),
@@ -662,6 +674,7 @@ impl Runner {
             following: self.following(now),
             page: self.page(),
             busses: self.bus_states(now),
+            timecode: self.timecode(now),
             stopwatches: self
                 .show
                 .stopwatches

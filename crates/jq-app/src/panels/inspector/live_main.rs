@@ -9,19 +9,14 @@ use jq_show::{Cue, CueKind, Input, LiveCue};
 
 use super::edit::{CueEdit, Patch, patch};
 use super::fades::fade_rows;
-use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, number_control, select_row};
+use super::rows::{FieldGroup, FieldRow, Rows, duration_control, select_row};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::live_inputs::{TAKES_OVER, direct_line, is_mono, patched_to, state_text};
 use crate::meters::MeterView;
 use crate::store::Store;
 use crate::theme::{space, text};
-use crate::widgets::{
-    Choice, Toggle, ToggleLook, hint, link, outline, status_line, toggle_group_with, warning, with_missing,
-};
-
-/// The seconds a cue is first given that is to end by itself.
-const DURATION: f64 = 30.0;
+use crate::widgets::{Choice, hint, link, outline, status_line, warning, with_missing};
 
 fn live(cue: &Cue) -> Option<&LiveCue> {
     match &cue.kind {
@@ -47,8 +42,20 @@ pub fn live_main(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<FieldGroup> {
+    let duration = duration_control(
+        edit,
+        rows,
+        "live-duration",
+        |cue| live(cue).and_then(|live| live.duration),
+        |cue| match &mut cue.kind {
+            CueKind::Live(live) => Some(&mut live.duration),
+            _ => None,
+        },
+        window,
+        cx,
+    );
     let times = FieldGroup::new(t!("live_main.duration_fades"))
-        .row(duration_row(edit, rows, window, cx))
+        .row(duration)
         .rows(fade_rows(edit, rows, None, window, cx));
     vec![input_group(edit, rows, store, window, cx), times]
 }
@@ -131,52 +138,4 @@ fn input_group(
     // In the middle of the label's line.
     let meter = div().flex().items_center().min_h(space(8.0)).child(meter);
     group.row(FieldRow::new(t!("live_main.signal")).child(meter))
-}
-
-/// How long the cues last: until they are stopped, or a number of seconds beside the choice.
-fn duration_row(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) -> FieldRow {
-    let label: SharedString = t!("field.duration").into();
-    let ends = edit.value(|cue| live(cue).is_some_and(|live| live.duration.is_some())).shown();
-    let items = vec![
-        Toggle { value: Some(false), label: t!("live_main.until_stopped").into() },
-        Toggle { value: Some(true), label: t!("live_main.fixed").into() },
-    ];
-    let setter = rows.setter.clone();
-    let choose = move |ends: Option<bool>, _: &mut Window, cx: &mut App| {
-        let Some(ends) = ends else { return };
-        // Each cue keeps the time it has.
-        let change = move |live: &mut LiveCue| {
-            live.duration = ends.then(|| live.duration.unwrap_or(DURATION));
-        };
-        setter.set(live_patch(change), false, cx);
-    };
-    let look = ToggleLook { small: true, disabled: rows.locked };
-    let toggles = toggle_group_with("live-duration", items, Some(ends), look, choose, window, cx)
-        .aria_label(label.clone());
-    let number = (ends == Some(true)).then(|| {
-        let secs = edit.value(|cue| live(cue).and_then(|live| live.duration));
-        let number = NumberRow {
-            unit: Some("s".into()),
-            step: 1.0,
-            min: Some(0.1),
-            ..NumberRow::new("live-duration", t!("live_main.duration_secs"))
-        };
-        let write = |cue: &mut Cue, secs: Option<f64>| {
-            if let (CueKind::Live(live), Some(secs)) = (&mut cue.kind, secs) {
-                live.duration = Some(secs);
-            }
-        };
-        number_control(rows, number, secs, write, window, cx)
-    });
-    // As tall as the number field even without it, so the row keeps its height when the field comes and goes.
-    FieldRow::new(label).child(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .min_h(space(8.0))
-            .gap(space(2.0))
-            .child(toggles)
-            .children(number),
-    )
 }

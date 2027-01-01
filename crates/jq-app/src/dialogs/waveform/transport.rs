@@ -1,5 +1,5 @@
 //! The top row of the waveform dialog: Play/Stop from the cursor, from the start, the last seconds; the clock; at the
-//! right the source file's lane and the zoom.
+//! right what the ruler shows (of a cue with timecode), the source file's lane and the zoom.
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
@@ -104,6 +104,22 @@ impl WaveformDialog {
             )
             .mr(space(2.0))
         };
+        let addresses = timeline.addresses().map(|on| {
+            let timeline = self.timeline.clone();
+            tipped(
+                "wave-timecode-tip",
+                Tip::new(t!("wave.timecode_tip")),
+                outline("wave-timecode", duration > 0.0)
+                    .labelled(t!("timecode.title"))
+                    .toggled(on)
+                    .when(on, |this| this.bg(rgb(color::SELECTED)).border_color(rgb(color::PRIMARY)))
+                    .on_click(Self::on_press(
+                        move |_, cx| timeline.update(cx, |timeline, cx| timeline.show_addresses(!on, cx)),
+                        cx,
+                    )),
+            )
+            .mr(space(1.0))
+        });
         let zoom_button = |id: &'static str, glyph: Icon, tip: Tip, label: String, enabled: bool| {
             let timeline = self.timeline.clone();
             tipped(
@@ -142,6 +158,7 @@ impl WaveformDialog {
                     .flex()
                     .items_center()
                     .gap(space(0.5))
+                    .children(addresses)
                     .child(toggle)
                     .child(zoom_button(
                         "wave-zoom-out",

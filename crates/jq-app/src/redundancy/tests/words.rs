@@ -136,7 +136,7 @@ fn every_kind_has_words_in_both_languages() {
     });
     let hears = [Hears::Nothing, Hears::Other, Hears::Gone, Hears::Stopped, Hears::Unsure];
     worded("the other tone", || hears.into_iter().map(|hears| hears_text(hears, "FOH-1").1).collect());
-    let crossed = [Crossed::Bus("Main".into()), Crossed::Preview];
+    let crossed = [Crossed::Bus("Main".into()), Crossed::Preview, Crossed::Timecode];
     worded("what is on the tone's channel", || crossed.iter().map(crossed_text).collect());
     let roles = [RedundancyRole::Standalone, RedundancyRole::Primary, RedundancyRole::Backup];
     worded("a role", || roles.into_iter().map(role_name).collect());

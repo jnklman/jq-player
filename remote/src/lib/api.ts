@@ -95,6 +95,15 @@ export interface LiveFields {
   fade_out: number;
 }
 
+/** Sends timecode and plays nothing. */
+export interface TimecodeFields {
+  type: 'timecode';
+  /** The address it begins with, "HH:MM:SS:FF"; null: it sends the time of day. */
+  start: string | null;
+  /** Seconds; null: until it is stopped. */
+  duration: number | null;
+}
+
 /** How fast and at what pitch a sound or playlist cue plays. Start, end, vamps and position cues stay in file time;
  * fades, "n s before the end" and remaining times are real time at the rate. */
 export interface SpeedFields {
@@ -342,6 +351,7 @@ export type StopwatchCue = CueBase & StopwatchFields;
 export type WaitCue = CueBase & WaitFields;
 export type OscCue = CueBase & OscFields;
 export type MidiCue = CueBase & MidiFields;
+export type TimecodeCue = CueBase & TimecodeFields;
 export type PlaylistCue = CueBase & PlaylistFields;
 export type GroupCue = CueBase & GroupFields;
 export type GoToCue = CueBase & GoToFields;
@@ -349,6 +359,7 @@ export type SceneCue = CueBase & SceneFields;
 export type Cue =
   | SoundCue
   | LiveCue
+  | TimecodeCue
   | VolumeCue
   | ExitLoopCue
   | StartStopCue
@@ -619,7 +630,7 @@ export interface ActiveState {
   elapsed: number;
   /** Until a fade-out under way or the cue's own end is over, whichever comes first; null for endless loops. */
   remaining: number | null;
-  /** Position within start–end, 0…1; stands at 1 for a live cue without a duration. */
+  /** Position within start–end, 0…1; stands at 1 for a live or timecode cue without a duration. */
   progress: number;
   level_db: number | null;
   /** Balance as it plays now (−1 … +1), also while a pan cue moves it. */

@@ -308,6 +308,7 @@ pub enum Crossed {
     /// A bus, by its name.
     Bus(String),
     Preview,
+    Timecode,
 }
 
 /// The pilot tone, while it is on and there is another computer for it.

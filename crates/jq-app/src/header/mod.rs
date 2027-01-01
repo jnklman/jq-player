@@ -19,12 +19,14 @@ use std::time::{Duration, Instant};
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, FontWeight, Stateful, Task, Window, div, px, rgb,
+    Anchor, AnyElement, App, Context, Div, Entity, FontWeight, Role, Stateful, Task, Window, div, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
+use jq_core::TimecodeState;
 
 use crate::assets::Icon;
+use crate::cue::cue_label;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::layout::Mode;
@@ -33,7 +35,8 @@ use crate::panels::cues::entries::ctrl;
 use crate::redundancy::RedundancyStatus;
 use crate::stopwatches::watches;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::theme::{StyleExt, color, font, radius, space, text};
+use crate::timecode::address_now;
 use crate::widgets::{
     PopoverExt, Side, Tip, TipExt, Toggle, ToggleLook, button, icon, icon_button, pill_button, switch,
     toggle_group_with,
@@ -359,6 +362,7 @@ impl Header {
                 .enumerate()
                 .map(|(i, watch)| watch_button(i, watch, &self.store)),
         );
+        let row = row.children(state.timecode.as_ref().map(|timecode| timecode_pill(timecode, show)));
         let row = row.children(self.remote_badge(cx));
         row.child(div().flex_1()).child(
             div()
@@ -456,6 +460,35 @@ impl Header {
             .test_support()
             .into_any_element()
     }
+}
+
+/// The timecode that goes out now, in the look of a running stopwatch; the tip says of which cue it is. Nothing to click.
+fn timecode_pill(timecode: &TimecodeState, show: &ShowModel) -> AnyElement {
+    let of = match timecode.cue {
+        Some(id) => show.cue(id).map_or_else(String::new, |cue| t!("timecode.of_cue", cue = cue_label(cue))),
+        None => t!("timecode.of_test"),
+    };
+    let address = address_now(timecode, show);
+    div()
+        .id("timecode")
+        .role(Role::Image)
+        .aria_label(format!("{}: {address}", t!("timecode.title")))
+        .flex()
+        .flex_none()
+        .min_h(space(7.0))
+        .items_center()
+        .gap(space(1.5))
+        .px(space(2.5))
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(rgb(color::INPUT))
+        .text(text::XS)
+        .text_color(rgb(color::FG))
+        .with_tip(Tip::new(of).side(Side::Bottom))
+        .child(icon(Icon::Clock, px(14.0)).text_color(rgb(color::GO)))
+        .child(div().font_family(font::MONO).font_weight(FontWeight::SEMIBOLD).child(address))
+        .test_support()
+        .into_any_element()
 }
 
 /// Switches to `mode`.
@@ -626,6 +659,28 @@ mod render_tests {
     fn header(cx: &mut TestAppContext, view: View) -> (gpui_kit::WindowHandle<Header>, Receiver<Request>) {
         let (store, rx) = crate::testing::store_of(view, cx);
         (cx.add_window(|_, cx| Header::new(store, cx)), rx)
+    }
+
+    /// The timecode that goes out stands beside the stopwatches, of a cue and of the test signal alike.
+    #[gpui_kit::test]
+    fn the_running_timecode_is_shown(cx: &mut TestAppContext) {
+        let (window, _requests) = header(cx, View::default());
+        let store = window.update(cx, |header, _, _| header.store.clone()).unwrap();
+        let shown = |timecode: Option<TimecodeState>, cx: &mut TestAppContext| {
+            store.update(cx, |store, cx| {
+                store.state.timecode = timecode;
+                cx.notify();
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("timecode").map(|pill| pill.label().unwrap_or_default().to_owned())
+            })
+            .unwrap()
+        };
+        assert_eq!(shown(None, cx), None);
+        let test = TimecodeState { cue: None, frame: 90_012.4, per_sec: 25.0, sends: true };
+        let label = shown(Some(test), cx).expect("a readout");
+        assert!(label.contains("01:00:00:12"), "{label}");
     }
 
     /// The web remote's badge shows while a device asks to join or is connected, and opens the settings at the web

@@ -364,6 +364,9 @@ impl Session {
         if self.settings.preview_device.is_none() && preview_channels(&self.settings).contains(&tone) {
             crossed.push(Crossed::Preview);
         }
+        if self.settings.ltc.channel == Some(tone) {
+            crossed.push(Crossed::Timecode);
+        }
         crossed
     }
 

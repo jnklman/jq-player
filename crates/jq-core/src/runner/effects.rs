@@ -253,7 +253,7 @@ impl Runner {
         let (fade, now) = (self.effect_fade(cue, duration), self.clock());
         let (mut chains, mut plays, mut refused) = (Vec::new(), false, Vec::new());
         for a in self.active.iter_mut().chain(&mut self.tails) {
-            if a.is_cut_off() || !hit.hits(a.cue, &a.busses) {
+            if a.is_cut_off() || !a.sounds() || !hit.hits(a.cue, &a.busses) {
                 continue;
             }
             // (The engine does it at once on a paused voice.)

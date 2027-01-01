@@ -29,7 +29,7 @@ export interface CueStatus {
   info?: string;
   /** 0…1 for a progress bar. */
   progress?: number;
-  /** In a loop or vamp, or a live cue that lasts until it is stopped. */
+  /** In a loop or vamp, or a live or timecode cue that lasts until it is stopped. */
   vamp?: boolean;
   /** Cannot play as set (no file, no target). */
   bad?: boolean;
@@ -71,13 +71,13 @@ function fadingOut(cue: Cue): boolean {
   return live.length > 0 && live.every(fadingOut);
 }
 
-/** A live cue that lasts until it is stopped: it has no time left and nothing to go through. */
+/** A live or timecode cue that lasts until it is stopped: it has no time left and nothing to go through. */
 export function isOpenEnded(cue: Cue | undefined, active: ActiveState): boolean {
-  return cue?.type === 'live' && active.remaining === null;
+  return (cue?.type === 'live' || cue?.type === 'timecode') && active.remaining === null;
 }
 
 /** Whether a running cue goes on until it is told otherwise, which tints it: in a loop or vamp, or an open-ended live
- * cue, and not on its way out. */
+ * or timecode cue, and not on its way out. */
 export function goesOn(cue: Cue | undefined, active: ActiveState): boolean {
   return (active.looping || isOpenEnded(cue, active)) && !active.fading_out;
 }
@@ -171,6 +171,11 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
     }
     case 'live':
       return { text: cue.duration === null ? '∞' : fmtTime(cue.duration) };
+    case 'timecode':
+      return {
+        text: cue.duration === null ? '∞' : fmtTime(cue.duration),
+        info: cue.start ?? t('timecode.time_of_day'),
+      };
     case 'wait':
       return { text: fmtSecs(cue.duration) };
     case 'group': {

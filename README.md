@@ -125,6 +125,7 @@ in English and German.
 | **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with a curve each, loop (with a pause or overlap between passes), vamps, marks and triggers, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file and have triggers, like a sound cue. |
 | **Live** | An input of the show, such as a microphone, a line input or another program, until it is stopped or for a set time: level, pan, sends, fades with a curve each and ducking as for a sound. Pausing mutes it. It has no file, so no position, rate or loops. |
+| **Timecode** | Sends timecode without a sound, from a start time or the time of day, for a set time or until it is stopped. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
 | **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. A volume cue can also fade how loud its targets go to single busses, with their own level or instead of it, or the fader of a bus: only as it plays now, what is saved stays. Paused, it holds the fade; stopped, it leaves things where they are. |
@@ -167,6 +168,12 @@ in English and German.
 - **Routing matrix**, kept per computer and show: the left and the right of each bus go to any channels of the audio
   device, each at a level. Each channel has a fader and a meter, and an overall fader is for the whole matrix. A cue that
   reaches no channel the device has plays on silently, with a warning.
+- **Timecode** (LTC) for lighting and video: a sound cue can send it from a start time of its own, following the cue's own time
+  through pauses, jumps and other speeds; on each pass of a loop or vamp it jumps back with the music or runs on. Timecode
+  cues send it without a sound. There is one timecode at a time: that of the cue started last, and when it ends, that of
+  the one before. The frame rate (23.976, 24, 24.975, 25, 29.97 and 30 fps, the last two also drop frame) is the show's, set
+  in the show menu; LTC does not tell it, so set the receiver to the same one. The channel of the audio device, which then has nothing else on
+  it, and the level are set in Settings › Timecode and kept per computer and show; a test signal is there as well.
 - A **preview output** on its own channels or device, past the busses, with a level of its own.
 - Normalisation to a target loudness (EBU R128, true peak) and per-show level limits; the files
   stay unchanged.
@@ -278,7 +285,8 @@ cues.
 | `cue 6 set reverb wet 40 and eq off`, `set reverb none`, `add effects telephone`, `set targets bus-effects "Main"` | Of an effect cue: the state it fades to, an effect it leaves alone (`none`), more effects, and those of a bus as its target |
 | `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
 | `cue 7 set input "Mic 1"`, `set duration 90`, `set duration forever` | What a live cue plays, and for how long: `forever` is until it is stopped |
-| `insert wait after cue 5`, `insert sound`, `insert live`, `insert effects`, `insert library` | New cues |
+| `cue 1 set timecode 02:00:00:00`, `set timecode none`, `set timecode-pass run-on`, `cue 7 set timecode time-of-day` | The timecode a sound cue sends, whether it runs on through loops, and what a timecode cue starts at |
+| `insert wait after cue 5`, `insert sound`, `insert live`, `insert timecode`, `insert effects`, `insert library` | New cues |
 | `cue 1 copy`, `cut`, `replace`, `swap`, `paste`, `paste linked after cue 1` | Clipboard |
 | `cue 1 thru 3 group`, `ungroup`, `link to cue 5`, `unlink`, `restore preset`, `detach preset`, `choose file` | Groups, links, library presets, files |
 | `cue 8 item 3 set volume -3`, `set parts 0 thru 30 + 45 thru 60`, `delete`, `move before item 1`, `choose file`, `cue 8 insert item after item 3` | Playlist items |
@@ -338,6 +346,8 @@ cues.
     band. Of an effect cue they are the state it fades to; naming an effect includes it, `reverb none` leaves it alone
   - live cues: `input "Mic 1"` (`none`: none), `duration 90|forever`, and of the above levels, `bus`, fades and their curves,
     triggers, `others` and `ignore-others`
+  - timecode: `timecode 01:00:00:00` of sound cues (`none`: they send none) and timecode cues (or `time-of-day`),
+    `timecode-pass jump-back|run-on` of sound cues, `duration 90|forever` of timecode cues
   - control cues: `type`, `targets previous|all|bus "Main"|bus-fader "Main"|bus-effects "Main"|cue 5 + 6` (`bus`: the cues on
     it; `bus-fader`: its fader, only for volume cues that `fade-to` or `fade-by`; `bus-effects`: its effects, only for effect
     cues), `action` (volume:
@@ -458,7 +468,8 @@ what is selected (section, part, vamp, mark or trigger), Ctrl+D duplicates the s
 
 | Crate | Contents |
 |---|---|
-| `crates/jq-engine` | Real-time mixer of voices (no cue logic): ramps, loops/vamps, varispeed and pitch shift, busses with faders, meters and the routing matrix, lock-free control. Sample-accurately tested. |
+| `crates/jq-engine` | Real-time mixer of voices (no cue logic): ramps, loops/vamps, varispeed and pitch shift, busses with faders, meters and the routing matrix, LTC, lock-free control. Sample-accurately tested. |
+| `crates/jq-timecode` | Frame rates and addresses of timecode, as plain arithmetic. |
 | `crates/jq-stretch` | Wrapper around Signalsmith Stretch (C++) for time stretch and pitch shift. |
 | `crates/jq-media` | Decoding (symphonia, Opus via libopus), resampling, streaming readers, waveform peaks, loudness. |
 | `crates/jq-show` | Show model, show folders, media handling, editing with undo/redo. |

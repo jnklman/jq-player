@@ -184,6 +184,9 @@ pub(super) fn pair(seed: u64, dice: &mut Dice, way: Way, effects: bool) -> Pair 
         dice.show(cues, 2)
     };
     let mut show = enriched(show, dice);
+    if seed % 3 != 0 {
+        show = super::super::timecode::sprinkled(show, seed);
+    }
     if effects {
         show.busses.push(Bus::new("aux", "aux"));
     }

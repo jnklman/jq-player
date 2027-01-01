@@ -8,11 +8,14 @@ authors.workspace = true
 
 [dependencies]
 fastrand = "2.5.0"
+# The local time, for timecode by the time of day. Already in the tree through `jq-app`.
+jiff = "1"
 jq-engine = { path = "../jq-engine" }
 jq-i18n = { path = "../jq-i18n" }
 jq-library = { path = "../jq-library" }
 jq-media = { path = "../jq-media" }
 jq-show = { path = "../jq-show" }
+jq-timecode = { path = "../jq-timecode" }
 notify = "9.0.0"
 rosc = "0.11.4"
 serde = { version = "1.0.230", features = ["derive"] }

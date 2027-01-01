@@ -19,9 +19,10 @@ use crate::format;
 use crate::i18n::t;
 use crate::model::{Active, FadeOut, Following, Gap, RunState, ShowModel, Tail, Waiting};
 use crate::panels::board::page_name;
-use crate::panels::cues::status::{goes_on, is_dry, is_endless_live};
+use crate::panels::cues::status::{goes_on, is_dry, is_endless};
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
+use crate::timecode::address_now;
 use crate::widgets::{
     Part, Tip, TipExt, clear_outline, clear_outline_content, fill_bar, grouped, icon, number_badge,
     timed_badge,
@@ -319,6 +320,18 @@ impl Rows<'_> {
             .on_click(send(self.store, Action::NextItem(cue)))
     }
 
+    /// The address of a cue that sends timecode, green while it is this one that goes out.
+    fn timecode(&self, active: &Active) -> Option<impl IntoElement> {
+        let (timecode, show) = (active.timecode.as_ref()?, self.show?);
+        let (colour, tip) = if timecode.sends {
+            (color::GO, t!("timecode.sends"))
+        } else {
+            (color::MUTED_FOREGROUND, t!("timecode.waits"))
+        };
+        let look = BadgeLook { text: "TC".into(), time: Some(address_now(timecode, show)), color: colour };
+        Some(look.draw("timecode").with_tip(Tip::new(tip)).test_support())
+    }
+
     /// A playing cue: times and progress, level and pan as they play now, rehearsal jumps and its
     /// buttons.
     pub fn running(&self, active: &Active) -> Stateful<Div> {
@@ -328,8 +341,10 @@ impl Rows<'_> {
         let settings = self.show.map(|show| &show.view.settings);
         let warn = active.fading_out.is_some()
             || format::near_end(active.remaining, settings.map_or(10.0, |settings| settings.end_warning));
-        // Until it is stopped, a live cue has no position to jump from, also while it fades out and has a time left.
-        let jumps_in = !is_endless_live(active)
+        // Until it is stopped, a live cue has no position to jump from, also while it fades out and has a time left; nor is
+        // there anything to go to in a timecode cue.
+        let jumps_in = !is_endless(active)
+            && !active.silent
             && !cue.is_some_and(|cue| matches!(&cue.kind, CueKind::Live(live) if live.length().is_none()));
         let (elapsed, remaining) = format::running(active.elapsed, active.remaining);
         let spans = match (cue, self.show) {
@@ -345,7 +360,8 @@ impl Rows<'_> {
             .gap(space(2.5))
             .child(self.number_cell(id, color::PRIMARY))
             .child(title_cell(&title).font_weight(FontWeight::SEMIBOLD))
-            .children(badges(active, cue).into_iter().enumerate().map(|(i, look)| look.draw(("badge", i))));
+            .children(badges(active, cue).into_iter().enumerate().map(|(i, look)| look.draw(("badge", i))))
+            .children(self.timecode(active));
 
         let time = text::scaled(13.0);
         let times = div()
@@ -482,7 +498,8 @@ impl Rows<'_> {
             .when(!active.paused && goes_on(active), |this| this.bg(rgb(color::ROW_VAMP)))
             .child(head)
             .child(times)
-            .child(meters)
+            // (Nothing is heard of a timecode cue.)
+            .when(!active.silent, |this| this.child(meters))
             .child(actions)
     }
 

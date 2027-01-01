@@ -411,6 +411,10 @@ fn the_state_says_why_there_is_no_tone() {
     let pilot = primary.state().pilot.clone().unwrap();
     assert_eq!((pilot.crossed.len(), pilot.listens), (2, None));
     assert_eq!(pilot.crossed[1], Crossed::Preview);
+    primary.set(|settings| settings.ltc.channel = Some(2));
+    primary.until_state("timecode crosses", |state| {
+        state.pilot.as_ref().unwrap().crossed.last() == Some(&Crossed::Timecode)
+    });
 
     sinks::plug_in("@why", 2, |_, _| {});
     primary.set(|settings| settings.device = Some("@why".into()));

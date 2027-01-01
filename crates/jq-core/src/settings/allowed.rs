@@ -7,8 +7,8 @@ use std::ops::RangeInclusive;
 use jq_show::{SILENCE_DB, Show};
 
 use super::{
-    InputPatch, InputPatches, InputSource, KEEP_ALIVE_RANGE, LocalSettings, OutputLevels, PRELOAD_RANGE,
-    RedundancySettings, RemoteSettings, Route, Routing,
+    InputPatch, InputPatches, InputSource, KEEP_ALIVE_RANGE, LocalSettings, LtcOut, OutputLevels,
+    PRELOAD_RANGE, RedundancySettings, RemoteSettings, Route, Routing,
 };
 use crate::error::{AppError, Error, Setting};
 use crate::keys::check_key;
@@ -47,6 +47,20 @@ impl Refused {
     }
 }
 
+impl Refused {
+    /// Brings the output for LTC to what can be set.
+    pub(super) fn ltc(&mut self, ltc: &mut LtcOut) {
+        self.keep(&mut ltc.channel, |channel| *channel >= 1, AppError::ChannelsFromOne);
+        let range = LtcOut::LEVEL_RANGE;
+        if !range.contains(&ltc.level_db) {
+            let (min, max) = range.into_inner();
+            let default = LtcOut::default().level_db;
+            ltc.level_db = if ltc.level_db.is_nan() { default } else { ltc.level_db.clamp(min, max) };
+            self.note(AppError::RouteLevel { min, max });
+        }
+    }
+}
+
 impl LocalSettings {
     /// Whether they can be set for `show`; the error is the first value that cannot.
     pub fn check(&self, show: &Show) -> Result<(), Error> {
@@ -54,6 +68,7 @@ impl LocalSettings {
         let mut refused = Refused::default();
         mended.mend_general(&mut refused);
         mend_matrix(&mut mended.output_routing, &mut mended.output_levels, &mut refused);
+        refused.ltc(&mut mended.ltc);
         mend_inputs(&mut mended.input_routing, &|id| show.input_name(id).to_owned(), &mut refused);
         refused.0.map_or(Ok(()), Err)
     }

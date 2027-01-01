@@ -2,7 +2,20 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { active, control, goto, group, info, live, playlist, runtime, sound, view, wait } from '../test/fixtures';
+import {
+  active,
+  control,
+  goto,
+  group,
+  info,
+  live,
+  playlist,
+  runtime,
+  sound,
+  timecode,
+  view,
+  wait,
+} from '../test/fixtures';
 import type { Cue, CueInfo, RuntimeState, ShowView } from './api';
 import { cueStatus, isQueued, rowRunning } from './cueStatus';
 import { ui } from './store.svelte';
@@ -174,6 +187,15 @@ describe('a resting cue', () => {
     showing([timed, open]);
     expect(cueStatus(timed)).toEqual({ text: '1:30' });
     expect(cueStatus(open)).toEqual({ text: '∞' });
+  });
+
+  it('shows the length and the start of a timecode cue', () => {
+    const [timed, clock] = [timecode('a', { duration: 90 }), timecode('b', { start: null })];
+    showing([timed, clock]);
+    expect(cueStatus(timed)).toEqual({ text: '1:30', info: '01:00:00:00' });
+    expect(cueStatus(clock)).toEqual({ text: '∞', info: 'Time of day' });
+    ui.runtime = runtime({ active: [active('b', { remaining: null, progress: 1 })] });
+    expect(cueStatus(clock)).toMatchObject({ text: '10.0 s', vamp: true });
   });
 
   it('shows a copy without progress yet at 0 %', () => {

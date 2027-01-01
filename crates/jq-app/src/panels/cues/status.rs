@@ -9,6 +9,7 @@ use crate::format::{db, midi_message, near_end, running, secs, time};
 use crate::i18n::t;
 use crate::model::{Active, FadeOut, Following, Progress, RunState, ShowModel};
 use crate::problems::{problem_text, timing_text};
+use crate::timecode::start_text;
 
 /// The status column of a cue.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,7 +19,7 @@ pub struct Status {
     pub info: Option<String>,
     /// For a progress bar.
     pub progress: Option<Progress>,
-    /// In a loop or vamp, or a live cue that lasts until it is stopped.
+    /// In a loop or vamp, or a live or timecode cue that lasts until it is stopped.
     pub vamp: bool,
     /// Cannot play as set (no file, no target).
     pub bad: bool,
@@ -150,20 +151,21 @@ pub fn is_dry(active: &Active) -> bool {
     !active.paused && active.live.is_some_and(|live| live.dry)
 }
 
-/// Whether a live cue lasts until it is stopped: it has no time left and nothing to go through. Fading out it has.
-pub fn is_endless_live(active: &Active) -> bool {
-    active.live.is_some() && active.remaining.is_none()
+/// Whether a live or a timecode cue lasts until it is stopped: it has no time left and nothing to go through. Fading out
+/// it has.
+pub fn is_endless(active: &Active) -> bool {
+    (active.live.is_some() || active.silent) && active.remaining.is_none()
 }
 
-/// The time so far of a live cue that lasts until it is stopped.
-pub fn running_live(active: &Active) -> Option<String> {
-    is_endless_live(active).then(|| running(active.elapsed, None).0)
+/// The time so far of a live or a timecode cue that lasts until it is stopped.
+pub fn running_endless(active: &Active) -> Option<String> {
+    is_endless(active).then(|| running(active.elapsed, None).0)
 }
 
-/// Whether a running cue goes on until it is told otherwise, which tints it: in a loop or vamp, or an endless live cue,
-/// and not on its way out.
+/// Whether a running cue goes on until it is told otherwise, which tints it: in a loop or vamp, or an endless live or
+/// timecode cue, and not on its way out.
 pub fn goes_on(active: &Active) -> bool {
-    (active.looping || is_endless_live(active)) && active.fading_out.is_none()
+    (active.looping || is_endless(active)) && active.fading_out.is_none()
 }
 
 fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Status> {
@@ -194,7 +196,7 @@ fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Statu
         };
         let fading_out = active.fading_out.is_some();
         return Some(Status {
-            text: match running_live(active) {
+            text: match running_endless(active) {
                 Some(elapsed) => elapsed,
                 None => {
                     let (elapsed, remaining) = running(active.elapsed, active.remaining);
@@ -291,6 +293,10 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
         }
         CueKind::Live(live) => {
             Status::text(live.length().map_or_else(|| "∞".to_owned(), |secs| length(Some(secs), false)))
+        }
+        CueKind::Timecode(timecode) => {
+            let length = timecode.length().map_or_else(|| "∞".to_owned(), |secs| length(Some(secs), false));
+            Status::text(length).info(Some(start_text(timecode.start)))
         }
         CueKind::Wait(wait) => Status::text(secs(wait.duration)),
         CueKind::Group(group) => {

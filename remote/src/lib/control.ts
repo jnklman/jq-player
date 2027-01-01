@@ -58,6 +58,7 @@ export function typeLabel(cue: Cue): string {
 const otherLabels = labels({
   sound: 'type.sound',
   live: 'type.live',
+  timecode: 'type.timecode',
   playlist: 'type.playlist',
   wait: 'type.wait',
   osc: 'type.osc',
@@ -76,6 +77,7 @@ const otherLabels = labels({
 export const typeTitles = labels<Cue['type']>({
   sound: 'type_title.sound',
   live: 'type_title.live',
+  timecode: 'type_title.timecode',
   playlist: 'type_title.playlist',
   group: 'type_title.group',
   wait: 'type_title.wait',
@@ -98,6 +100,7 @@ export const typeTitles = labels<Cue['type']>({
 export const typeColors: Record<Cue['type'], string> = {
   sound: 'text-primary',
   live: 'text-primary',
+  timecode: 'text-go',
   playlist: 'text-primary',
   wait: 'text-fg-2',
   osc: 'text-go',

@@ -8,6 +8,7 @@ use crate::buffer::AudioBuffer;
 use crate::bus::VoiceOut;
 use crate::fx::EffectParams;
 use crate::ramp::Curve;
+use crate::timecode::VoiceTimecode;
 
 /// Upper bound for levels and the live trim (+24 dB), so a bad value cannot
 /// blast the PA.
@@ -208,6 +209,12 @@ pub struct VoiceParams {
     /// It begins in the silence after that pass (see [`LoopRegion::delay`]), so many file frames before the next one; the
     /// loop is the one `start` lies in, wherever in it. 0 = at `start`.
     pub gap: usize,
+    /// How far the time that runs on through loops is ahead of the place in the file from the start on, in file frames: what
+    /// they have repeated so far, with the silence between passes (also what is over of the one it begins in). Only its
+    /// timecode goes by it.
+    pub repeated: i64,
+    /// The timecode it sends while it plays, if it is the one whose turn it is (see [`VoiceTimecode::order`]).
+    pub timecode: Option<VoiceTimecode>,
     /// The duck slots that listen to it, a bit for each, and those that lower
     /// it, from its first frame on (see [`crate::Controller::set_duck_links`]).
     pub feeds: u64,
@@ -250,6 +257,8 @@ impl VoiceParams {
             paused: false,
             pass: 1,
             gap: 0,
+            repeated: 0,
+            timecode: None,
             feeds: 0,
             obeys: 0,
             effects: Vec::new(),

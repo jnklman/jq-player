@@ -4961,12 +4961,14 @@ name = "jq-core"
 version = "0.10.0"
 dependencies = [
  "fastrand",
+ "jiff 1.1.1",
  "jq-engine",
  "jq-i18n",
  "jq-library",
  "jq-media",
  "jq-show",
  "jq-testdir",
+ "jq-timecode",
  "libc",
  "notify",
  "rmp-serde",
@@ -4984,6 +4986,7 @@ version = "0.10.0"
 dependencies = [
  "jq-i18n",
  "jq-stretch",
+ "jq-timecode",
  "libc",
  "rtrb",
 ]
@@ -5054,6 +5057,7 @@ dependencies = [
  "fastrand",
  "jq-i18n",
  "jq-testdir",
+ "jq-timecode",
  "serde",
  "serde_json",
  "uuid",
@@ -5069,6 +5073,14 @@ dependencies = [
 [[package]]
 name = "jq-testdir"
 version = "0.10.0"
+
+[[package]]
+name = "jq-timecode"
+version = "0.10.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "js-sys"

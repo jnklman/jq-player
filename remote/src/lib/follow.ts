@@ -42,7 +42,7 @@ export function effectiveWhen(cue: Cue): FollowWhen {
         return fades && cue.fade_out > 0 ? at : { at: 'end' };
       }
       // Without a duration its end is not known before.
-      if (cue.type === 'live') return cue.duration !== null ? at : { at: 'end' };
+      if (cue.type === 'live' || cue.type === 'timecode') return cue.duration !== null ? at : { at: 'end' };
       if (
         at.at === 'before_end' &&
         !['sound', 'playlist', 'wait', 'volume', 'pan', 'rate', 'effect', 'reset'].includes(cue.type)

@@ -212,6 +212,31 @@ impl InputSource {
     }
 }
 
+/// Where timecode goes out as LTC.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LtcOut {
+    /// The channel of the main output (1-based), which is its own then; `None`: it is not sent.
+    pub channel: Option<usize>,
+    /// Peak, dBFS.
+    pub level_db: f64,
+}
+
+impl LtcOut {
+    /// What a line input still reads, up to full scale.
+    pub const LEVEL_RANGE: std::ops::RangeInclusive<f64> = -40.0..=0.0;
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for LtcOut {
+    fn default() -> Self {
+        Self { channel: None, level_db: -12.0 }
+    }
+}
+
 /// Input id → what it is on this computer; one without an entry is not assigned.
 pub type InputPatches = BTreeMap<String, InputPatch>;
 
@@ -234,6 +259,8 @@ pub struct LocalSettings {
     pub output_routing: Routing,
     /// The levels of the matrix as a whole and of the device's channels.
     pub output_levels: OutputLevels,
+    /// Where timecode goes out as LTC.
+    pub ltc: LtcOut,
     /// Input id → what it is on this computer and its gain.
     pub input_routing: InputPatches,
     /// Display names of the devices and programs of `input_routing` ([`InputSource::name_key`]), as
@@ -516,6 +543,7 @@ impl Default for LocalSettings {
             channels: None,
             output_routing: Routing::new(),
             output_levels: OutputLevels::default(),
+            ltc: LtcOut::default(),
             input_routing: InputPatches::new(),
             input_names: BTreeMap::new(),
             fade_all: 5.0,
@@ -579,6 +607,8 @@ struct ShowSettings {
     output_routing: Routing,
     #[serde(skip_serializing_if = "OutputLevels::is_default")]
     output_levels: OutputLevels,
+    #[serde(skip_serializing_if = "LtcOut::is_default")]
+    ltc: LtcOut,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     input_routing: InputPatches,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -593,6 +623,7 @@ impl ShowSettings {
     fn mend(&mut self) {
         let refused = &mut Refused::default();
         mend_matrix(&mut self.output_routing, &mut self.output_levels, refused);
+        refused.ltc(&mut self.ltc);
         mend_inputs(&mut self.input_routing, &str::to_owned, refused);
     }
 }
@@ -645,10 +676,16 @@ impl SettingsFile {
     fn write(&self, path: &Path) -> Result<(), String> {
         let mut json = serde_json::to_value(self).expect("settings serialize");
         let map = json.as_object_mut().expect("settings are an object");
-        // The first five are only per show, the last is per session.
-        for key in
-            ["output_routing", "output_levels", "input_routing", "input_names", "osc_hosts", "show_mode"]
-        {
+        // The first six are only per show, the last is per session.
+        for key in [
+            "output_routing",
+            "output_levels",
+            "ltc",
+            "input_routing",
+            "input_names",
+            "osc_hosts",
+            "show_mode",
+        ] {
             map.remove(key);
         }
         let text = serde_json::to_vec_pretty(&json).expect("settings serialize");
@@ -662,6 +699,7 @@ impl SettingsFile {
         LocalSettings {
             output_routing: of_show.output_routing,
             output_levels: of_show.output_levels,
+            ltc: of_show.ltc,
             input_routing: of_show.input_routing,
             input_names: of_show.input_names,
             osc_hosts: of_show.osc_hosts,
@@ -678,7 +716,7 @@ impl LocalSettings {
     }
 
     /// Saves to the machine's settings file: the general settings for all
-    /// shows, the matrix, inputs and OSC addresses for `show`. Other shows' entries are
+    /// shows, the matrix, timecode output, inputs and OSC addresses for `show`. Other shows' entries are
     /// read again first, so another instance's changes are kept.
     pub fn save(&self, path: &Path, show: &str) -> Result<(), String> {
         // An unreadable file was reported (and ignored) on loading. Keep a copy
@@ -693,6 +731,7 @@ impl LocalSettings {
         let of_show = ShowSettings {
             output_routing: self.output_routing.clone(),
             output_levels: self.output_levels.clone(),
+            ltc: self.ltc,
             input_routing: self.input_routing.clone(),
             input_names: self.input_names.clone(),
             osc_hosts: self.osc_hosts.clone(),
@@ -737,6 +776,7 @@ impl LocalSettings {
             show_mode: current.show_mode,
             output_routing: current.output_routing.clone(),
             output_levels: current.output_levels.clone(),
+            ltc: current.ltc,
             input_routing: current.input_routing.clone(),
             input_names: current.input_names.clone(),
             osc_hosts: current.osc_hosts.clone(),
@@ -783,10 +823,18 @@ impl LocalSettings {
         u16::try_from(last).unwrap_or(u16::MAX).max(2)
     }
 
-    /// Device channels that are wanted: those needed, and that of the pilot tone.
+    /// Device channels that are wanted: those needed, and those of pilot tone and timecode.
     pub fn wanted_channels(&self) -> u16 {
-        let tone = self.tone_channel().map_or(0, |channel| u16::try_from(channel).unwrap_or(u16::MAX));
-        self.needed_channels().max(tone)
+        let taken = self.taken_channels().into_iter().flatten();
+        taken.fold(self.needed_channels(), |most, channel| {
+            most.max(u16::try_from(channel).unwrap_or(u16::MAX))
+        })
+    }
+
+    /// The channels of the main output (1-based) on which neither a bus nor a preview is heard: those of the pilot tone and
+    /// of the timecode.
+    pub fn taken_channels(&self) -> [Option<usize>; 2] {
+        [self.tone_channel(), self.ltc.channel]
     }
 
     /// Zero-based first channel of the preview pair.

@@ -486,7 +486,7 @@ impl Slots {
             Some(tried) => (&tried.routing, &tried.levels),
             None => (&settings.output_routing, &settings.output_levels),
         };
-        let taken = settings.tone_channel();
+        let taken = settings.taken_channels();
         let points: Vec<Crosspoint> = (self.slots.iter().enumerate())
             .filter_map(|(i, slot)| match &slot.used {
                 Use::Bus(id) | Use::Gone(id) => Some((i, id)),
@@ -495,7 +495,7 @@ impl Slots {
             .flat_map(|(slot, id)| {
                 let routes = routes_of(routing, id).iter();
                 // (What is routed onto the pilot tone's channel would keep a changeover unit from noticing that it is gone.)
-                let free = routes.filter(move |route| Some(route.channel) != taken);
+                let free = routes.filter(move |route| !taken.contains(&Some(route.channel)));
                 free.filter_map(move |route| crosspoint(slot, route, levels))
             })
             .collect();

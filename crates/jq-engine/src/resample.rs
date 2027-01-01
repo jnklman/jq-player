@@ -103,6 +103,8 @@ pub(crate) struct Spot {
     pub(crate) gap: u32,
     /// Seeks made by then.
     pub(crate) seeks: u32,
+    /// How far the time that runs on through loops was ahead of `pos`.
+    pub(crate) repeated: i64,
 }
 
 /// Frames around the read position, the fractional phase between the

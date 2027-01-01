@@ -378,7 +378,8 @@ fn storm(seed: u64) {
     let voices = dice.pick(&[3, 64, 64]);
     let mut rig = Rig::with_voices(Vec::new(), voices);
     let cues = 3 + dice.roll(12);
-    rig.runner.set_show(dice.show(cues, 2));
+    let show = dice.show(cues, 2);
+    rig.runner.set_show(if seed % 2 == 1 { timecode::sprinkled(show, seed) } else { show });
     know_all_lengths(&mut rig);
     let mut before = Vec::new();
     for turn in 0..60 {
@@ -464,6 +465,14 @@ fn running_at(rig: &Rig, place: &dyn Fn(bool, f64, f64) -> f64) -> Vec<(String, 
                 f64::from(a.rate) / 100.0,
             ],
         ));
+        if let Some(now) = a.timecode {
+            // (Where it jumps back it is where the cue is.)
+            let back = |sound: &SoundCue| sound.timecode.is_some_and(|own| own.on_pass == OnPass::JumpBack);
+            let jumps =
+                matches!(show.cue(a.cue).map(|cue| &cue.kind), Some(CueKind::Sound(sound)) if back(sound));
+            let secs = (!jumps && !a.paused).then(|| now.frame / show.timecode_rate.per_second());
+            all.push((format!("timecode {} {}", name(a.cue), now.sends), secs.into_iter().collect()));
+        }
     }
     all.extend(
         state.waiting.iter().map(|w| (format!("waits {} {}", name(w.cue), w.paused), vec![w.remaining])),
@@ -570,6 +579,7 @@ fn on(show: &Show) -> Rig {
     let mut rig = Rig::new(Vec::new());
     rig.runner.set_show(show.clone());
     know_all_lengths(&mut rig);
+    timecode::clock(&mut rig, 43_200.0);
     rig.act(Action::SetPlayhead(show.cues[0].id));
     rig
 }
@@ -602,6 +612,7 @@ fn comes_to_the_same(seed: u64) -> bool {
     let mut dice = Dice::new(seed);
     let cues = 2 + dice.roll(8);
     let show = dice.show(cues, 1 + usize::from(seed % 3 == 0));
+    let show = if seed % 2 == 1 { timecode::sprinkled(show, seed) } else { show };
     let ms = 100 + 10 * dice.roll(300) as u64;
     let same = |show: &Show| {
         let started = started_at(show, ms);

@@ -66,6 +66,7 @@ fn shown(locked: bool) -> Shown {
         previewing: false,
         playhead: None,
         floor_db: -60.0,
+        timecode: None,
     }
 }
 

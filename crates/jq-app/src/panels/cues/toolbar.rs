@@ -126,6 +126,7 @@ pub(crate) fn add_groups() -> Vec<(String, Vec<AddEntry>)> {
         (
             t!("add.external"),
             vec![
+                entry("add.timecode", Icon::Clock, Adds::Cue(Add::Timecode)),
                 entry("add.osc", Icon::Broadcast, Adds::Cue(Add::Osc)),
                 entry("add.midi", Icon::PianoKeysBold, Adds::Cue(Add::Midi)),
             ],
@@ -528,7 +529,7 @@ mod tests {
     fn the_add_menu_has_all_its_entries() {
         let groups = add_groups();
         let counts: Vec<usize> = groups.iter().map(|(_, entries)| entries.len()).collect();
-        assert_eq!(counts, [4, 9, 5, 2, 1]);
+        assert_eq!(counts, [4, 9, 5, 3, 1]);
         let pickers: Vec<&str> = groups
             .iter()
             .flat_map(|(_, entries)| entries)

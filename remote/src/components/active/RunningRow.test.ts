@@ -4,7 +4,7 @@ import { screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 
 import { backend } from '../../test/backend';
-import { active, live, runtime, sound, view } from '../../test/fixtures';
+import { active, live, runtime, sound, timecode, view } from '../../test/fixtures';
 import { renderUi } from '../../test/render';
 import { asControl, loadShow } from '../../test/store';
 import ActiveCues from './ActiveCues.svelte';
@@ -49,6 +49,18 @@ describe('RunningRow', () => {
     await renderUi(RunningRow, { running: { ...fading, fading_out: 'next_item' } });
     expect(screen.getByText(/Next item/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Fade out cue/ })).toBeEnabled();
+  });
+
+  it('shows a timecode cue without a level and nothing to jump in', async () => {
+    await loadShow(view([timecode('tc', { number: '1', duration: 60 })]), runtime());
+    asControl();
+    const { container } = await renderUi(RunningRow, {
+      running: active('tc', { elapsed: 5, remaining: 55, progress: 0.1 }),
+    });
+    expect(container).toHaveTextContent('5.0 s');
+    expect(container).not.toHaveTextContent('dB');
+    expect(screen.queryByRole('group')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop cue 1' })).toBeEnabled();
   });
 
   it('shows a live cue until it is stopped with a full bar in the colour of loops, and that it has no signal', async () => {

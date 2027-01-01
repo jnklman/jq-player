@@ -24,6 +24,7 @@ fn cues() -> Vec<jq_show::Cue> {
                        { "silence": 1.0 }] },
         { "type": "live", "input": "secret", "duration": 60.0, "busses": [{ "bus": "secret", "level_db": -3.0 }],
           "volume_db": -3.0, "fade_in": 1.0, "fade_out": 2.0, "end_fade": true },
+        { "type": "timecode", "start": "02:00:00:00", "duration": 60.0 },
         { "type": "playlist", "items": [{ "file": "secret/a.wav", "normalize_db": 1.0 }, { "file": "secret/b.wav" }] },
         { "type": "group", "cues": [] },
         { "type": "wait", "duration": 2.0 },
@@ -233,6 +234,7 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[sound].end_fade view.show.cues[sound].rate view.show.cues[sound].transpose
         view.show.cues[live].type view.show.cues[live].duration view.show.cues[live].fade_in
         view.show.cues[live].fade_out
+        view.show.cues[timecode].type view.show.cues[timecode].start view.show.cues[timecode].duration
         view.show.cues[playlist].type view.show.cues[playlist].items view.show.cues[playlist].fade_in
         view.show.cues[playlist].loop view.show.cues[playlist].rate view.show.cues[playlist].transpose
         view.show.cues[group].type view.show.cues[group].mode view.show.cues[group].cues

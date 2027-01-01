@@ -1234,6 +1234,27 @@ fn the_first_cut_shows_the_source_file(cx: &mut TestAppContext) {
     assert!(!shown(window, cx));
 }
 
+/// Only of a cue that sends timecode the ruler can have addresses in place of the time.
+#[gpui_kit::test]
+fn the_ruler_can_show_timecode(cx: &mut TestAppContext) {
+    for sends in [false, true] {
+        let mut kind = serde_json::json!({ "type": "sound", "file": "rain.wav" });
+        if sends {
+            kind["timecode"] = serde_json::json!({ "start": "10:00:00:00" });
+        }
+        let (window, _rx, _) = dialog_of(cx, false, kind);
+        let shown = |cx: &mut TestAppContext| {
+            window.read_with(cx, |dialog, cx| dialog.timeline.read(cx).addresses()).unwrap()
+        };
+        assert_eq!(shown(cx), sends.then_some(false));
+        assert_eq!(crate::testing::found(window, "wave-timecode", cx), sends);
+        if sends {
+            click(window, "wave-timecode", cx);
+            assert_eq!(shown(cx), Some(true));
+        }
+    }
+}
+
 /// "Play part" plays the selected part with all its passes.
 #[gpui_kit::test]
 fn a_part_plays_with_its_repeats(cx: &mut TestAppContext) {

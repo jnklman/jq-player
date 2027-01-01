@@ -538,6 +538,10 @@ impl Runner {
                 let started = self.start_live(id, live, go, lead, from);
                 ended = !self.voice_started(&cue, started, end_next, near_end);
             }
+            CueKind::Timecode(timecode) => {
+                let started = self.start_timecode(id, timecode, go, lead, from);
+                ended = !self.voice_started(&cue, started, end_next, near_end);
+            }
             CueKind::Volume(f) if let Some(bus) = f.fades_bus() => {
                 let duration = self.fade_bus(id, bus, f, now, go);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
@@ -647,7 +651,7 @@ impl Runner {
         self.schedule_follow(&cue, follow, ended, now, go)
     }
 
-    /// Sound or live cue `cue` was started: what is to follow its voice, `Ok(false)` if it has none, and what is wrong
+    /// Sound, live or timecode cue `cue` was started: what is to follow its voice, `Ok(false)` if it has none, and what is wrong
     /// with it. Returns whether it plays: a broken cue must not break the chain.
     fn voice_started(
         &mut self,
@@ -980,7 +984,7 @@ impl Runner {
     /// The part of [`Runner::start_sound`] that does not depend on where the sound comes from: `buffer`, of the file
     /// `path`.
     #[allow(clippy::too_many_arguments)]
-    fn start_voice(
+    pub(super) fn start_voice(
         &mut self,
         id: CueId,
         s: &SoundCue,
@@ -1066,6 +1070,11 @@ impl Runner {
             None => self.fit_reverbs(id, &mut p.effects, 0),
         };
         let effects = p.effects.clone();
+        // (One that a fast-forward starts is told it in `place`.)
+        let mut timecode = self.sender_for(id);
+        if let Some(sender) = timecode.as_mut().filter(|_| self.forward.is_none()) {
+            p.timecode = Some(self.first_timecode(sender, start, self.now));
+        }
 
         // A fast-forward's voice starts when its time has got to, from where it plays (see `Event::Started`).
         let mut started = None;
@@ -1117,6 +1126,7 @@ impl Runner {
             triggers_told: None,
             loading,
             frame: play_from,
+            repeated: 0,
             gain: 0.0,
             // A loop over the whole range loops from the first frame; vamps
             // report it once playback reaches them.
@@ -1128,6 +1138,8 @@ impl Runner {
             near_end: None,
             on_exit: Vec::new(),
             live: None,
+            silent: false,
+            timecode,
             item: None,
             continues: false,
             continued: false,

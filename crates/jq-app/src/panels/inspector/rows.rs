@@ -509,6 +509,65 @@ pub fn toggle_row<T: Copy + PartialEq + 'static>(
     FieldRow::new(label).child(div().flex().child(group))
 }
 
+/// The seconds a cue is first given that is to end by itself.
+const DURATION: f64 = 30.0;
+
+/// How long cues last that go on until they are stopped or for a number of seconds, which stands beside the choice; `read`
+/// gives them and `slot` is where a cue keeps them. `key` tells it apart.
+pub fn duration_control(
+    edit: &CueEdit,
+    rows: &Rows,
+    key: &'static str,
+    read: fn(&Cue) -> Option<f64>,
+    slot: fn(&mut Cue) -> Option<&mut Option<f64>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldRow {
+    let label: SharedString = t!("field.duration").into();
+    let ends = edit.value(|cue| read(cue).is_some()).shown();
+    let items = vec![
+        Toggle { value: false, label: t!("live_main.until_stopped").into() },
+        Toggle { value: true, label: t!("live_main.fixed").into() },
+    ];
+    let setter = rows.setter.clone();
+    let choose = move |ends: bool, _: &mut Window, cx: &mut App| {
+        let change = move |cue: &mut Cue| {
+            if let Some(secs) = slot(cue) {
+                // Each cue keeps the time it has.
+                *secs = ends.then(|| secs.unwrap_or(DURATION));
+            }
+        };
+        setter.set(patch(change), false, cx);
+    };
+    let look = ToggleLook { small: true, disabled: rows.locked };
+    let toggles = toggle_group_with(key, items, ends, look, choose, window, cx).aria_label(label.clone());
+    let number = (ends == Some(true)).then(|| {
+        let number = NumberRow {
+            unit: Some("s".into()),
+            step: 1.0,
+            min: Some(0.1),
+            ..NumberRow::new(key, t!("live_main.duration_secs"))
+        };
+        let write = move |cue: &mut Cue, secs: Option<f64>| {
+            if let (Some(slot), Some(secs)) = (slot(cue), secs) {
+                *slot = Some(secs);
+            }
+        };
+        number_control(rows, number, edit.value(read), write, window, cx)
+    });
+    // As tall as the number field even without it, so the row keeps its height when the field comes and goes.
+    FieldRow::new(label).child(
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .min_h(space(8.0))
+            .gap(space(2.0))
+            .child(toggles)
+            .children(number),
+    )
+}
+
 /// A number field's settings in a [`number_row`] or [`number_control`].
 #[derive(Clone)]
 pub struct NumberRow {

@@ -1,7 +1,7 @@
 //! The popover under the show's name: settings of the open show. Its name (renamed with Enter or the check button) and
 //! folder, the show-mode lock; the setup rows (busses, inputs, devices, stopwatches with their counts); exclusive mode
-//! (what a starting cue does to the others); how cue numbers read; the level limits; normalization; tidying the media
-//! folder. Every change is an edit of the show, sent at once; show mode locks all but the lock.
+//! (what a starting cue does to the others); how cue numbers read; the level limits; normalization; the frame rate of
+//! timecode; tidying the media folder. Every change is an edit of the show, sent at once; show mode locks all but the lock.
 //!
 //! The setup rows open their dialogs; "clean up media folder" and new level limits that
 //! would change cues ask first ([`crate::dialogs::question`]).
@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
-use jq_show::{CueId, LevelChanges, LevelLimits, ShowPreset};
+use jq_show::{CueId, FrameRate, LevelChanges, LevelLimits, ShowPreset};
 
 use crate::assets::Icon;
 use crate::cue::cue_label;
@@ -25,9 +25,10 @@ use crate::i18n::t;
 use crate::show_settings::{Change, SettingsFields, SettingsOwner, heading, section};
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, space, text};
+use crate::timecode::rate_text;
 use crate::widgets::{
-    Tip, TipExt, field, ghost, hint, icon, in_step_run, outline, outline_content, popover_panel, primary,
-    scrolling_panel, step_run, switch_field, text_input,
+    Choice, Tip, TipExt, field, ghost, hint, icon, in_step_run, outline, outline_content, popover_panel,
+    primary, scrolling_panel, select, step_run, switch_field, text_input,
 };
 
 pub struct ShowMenu {
@@ -402,6 +403,22 @@ impl Render for ShowMenu {
                 }),
             ));
 
+        let store = self.store.clone();
+        let rate = select(
+            "timecode-rate",
+            FrameRate::ALL.map(|rate| Choice::new(rate, rate_text(rate))).into(),
+            &show.timecode_rate,
+            locked,
+            t!("showmenu.timecode_rate"),
+            move |rate, _, cx| {
+                store.update(cx, |store, cx| store.edit(EditOp::SetTimecodeRate { rate }, |_, _| {}, cx));
+            },
+        );
+        let timecode = section(2.5)
+            .child(heading(t!("timecode.title"), lock("timecode-lock", None), window))
+            .child(field(t!("showmenu.timecode_rate"), rate))
+            .child(hint(t!("showmenu.timecode_hint")).mt(space(-1.0)));
+
         let clean = div().border_t_1().border_color(rgb(color::LINE)).pt(space(2.0)).child(
             div().flex().flex_col().mx(space(-2.0)).child(
                 Self::row("clean-media", Icon::Broom, t!("media.clean_title"), None, locked, locked)
@@ -416,6 +433,7 @@ impl Render for ShowMenu {
             numbers.into_any_element(),
             level_limits.into_any_element(),
             normalization.into_any_element(),
+            timecode.into_any_element(),
             clean.into_any_element(),
         ];
         scrolling_panel("show-panel", t!("header.show"), &self.focus, &self.scroll, content, cx)
@@ -472,6 +490,50 @@ mod tests {
         assert!(matches!(ops[1], EditOp::LockShowMode { locked: true }), "{:?}", ops[1]);
         assert!(matches!(ops[2], EditOp::Normalize { .. }), "{:?}", ops[2]);
         cx.run_until_parked();
+    }
+
+    /// Another frame rate for timecode is an edit of the show; show mode locks it.
+    #[gpui_kit::test]
+    fn the_frame_rate_is_set(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        for show_mode in [false, true] {
+            let mut view = View::default();
+            view.settings.show_mode = show_mode;
+            let (store, requests) = crate::testing::store_of(view, cx);
+            let window = cx.add_window(|window, cx| ShowMenu::new(store, window, cx));
+            gpui_kit::VisualTestContext::from_window(window.into(), cx)
+                .simulate_resize(gpui_kit::size(px(800.0), px(1800.0)));
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("timecode-rate", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let first = window.try_find(("menu-item", 0usize)).is_some();
+                assert_eq!(first, !show_mode, "the choices open");
+                if first {
+                    window.click(("menu-item", 0usize), cx);
+                }
+            })
+            .unwrap();
+            // Taken before anything waits for the answers, which never come.
+            let rates: Vec<_> = requests
+                .try_iter()
+                .filter_map(|request| match request {
+                    Request::Edit(op, _) => match *op {
+                        EditOp::SetTimecodeRate { rate } => Some(rate),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            let first = (!show_mode).then_some(FrameRate::ALL[0]);
+            assert_eq!(rates, first.into_iter().collect::<Vec<_>>());
+            cx.run_until_parked();
+        }
     }
 
     /// The setup rows open their dialogs, also in show mode, where those can only be viewed.

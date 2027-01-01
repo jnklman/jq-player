@@ -120,6 +120,8 @@ const VALUES: &[&str] = &[
     "lofi on",
     "stereo on",
     "input \"Mic 1\"",
+    "timecode 10:00:00:00",
+    "timecode-pass run-on",
     "start-point 1:30",
     "start-fade file",
     "start-fade-time none",
@@ -207,6 +209,8 @@ fn the_tables_are_consistent() {
             let mut kinds = show.all().into_iter().cloned().collect::<Vec<_>>();
             let exits = jq_show::SecondTrigger::ExitLoop { exit: jq_show::ExitLoop::default() };
             kinds[1].second_trigger = exits;
+            let CueKind::Sound(sound) = &mut kinds[1].kind else { unreachable!() };
+            sound.timecode = Some(jq_show::SoundTimecode::default());
             assert!(kinds.iter().any(|cue| is(&cue)), "{} {word}", field.name());
         }
     }
@@ -408,6 +412,7 @@ fn wrong_lines_are_corrected() {
         ("settings output-routing", &["settings output-routing open"]),
         ("settings input-routing", &["settings input-routing open"]),
         ("add live after 5", &["insert live after cue 5"]),
+        ("add timecode", &["insert timecode"]),
         ("cue 1 set input Mic 1", &["cue 1 set input \"Mic 1\""]),
         ("cue 1 input Mic 1", &["cue 1 set input \"Mic 1\""]),
         ("cue 1 set source Mic 1 and volume 3", &["cue 1 set input \"Mic 1 and volume 3\""]),

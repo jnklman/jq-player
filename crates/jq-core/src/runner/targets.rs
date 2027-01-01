@@ -74,6 +74,7 @@ impl Runner {
     /// fade-out under way keeps that (the engine finds the same, see [`jq_engine::Controller::fade_all`]).
     pub(super) fn fade_all_out(&mut self, fade: Duration, curve: Curve, now: Instant) {
         self.cancel_all();
+        self.end_timecode_test();
         let all = self.active.iter_mut().chain(&mut self.tails);
         all.filter(|a| !a.ends_within(fade, now)).for_each(|a| a.fade_to_stop(fade, now));
         self.send(|e| e.fade_all(fade, curve));
@@ -148,6 +149,8 @@ impl Runner {
             self.send(|e| if pause { e.pause(v) } else { e.resume(v) });
         }
         if !pause {
+            self.timecode_goes_on(&voices);
+            self.sync_timecode(self.now);
             self.send_pending_moves(&voices);
         }
         // A paused volume or pan cue holds its move; the cues it moves play on.
@@ -576,7 +579,7 @@ impl Runner {
         let targets: Vec<(VoiceId, VoiceName, f64, f64, f64, f64, bool)> = (self.active.iter_mut())
             .chain(&mut self.tails)
             // "Fade to" would undo a fade to a stop.
-            .filter(|a| hit.hits(a.cue, &a.busses) && (stop || !a.stopping))
+            .filter(|a| hit.hits(a.cue, &a.busses) && (stop || (!a.stopping && a.sounds())))
             // "Fade to" leaves the cue running, so what follows it stays.
             .map(|a| {
                 let current = a.level.unwrap_or_else(|| own_volume(show, a));
@@ -706,7 +709,7 @@ impl Runner {
         let mirror = &mut self.mirror;
         let moves: Vec<(VoiceId, f64)> = (self.active.iter_mut())
             .chain(&mut self.tails)
-            .filter(|a| hit.hits(a.cue, &a.busses))
+            .filter(|a| a.sounds() && hit.hits(a.cue, &a.busses))
             .map(|a| {
                 let to = if relative { a.pan_set.unwrap_or(a.pan) + pan } else { pan };
                 let mut to = to.clamp(-1.0, 1.0);
@@ -799,7 +802,7 @@ impl Runner {
         let (slots, now) = (&self.slots, self.clock());
         let targets: Vec<Back> = (self.active.iter_mut())
             .chain(&mut self.tails)
-            .filter(|a| !a.stopping && hit.hits(a.cue, &a.busses))
+            .filter(|a| !a.stopping && a.sounds() && hit.hits(a.cue, &a.busses))
             .map(|a| {
                 a.level = None;
                 (a.pan_set, a.pan_offset, a.rate_offset) = (None, false, false);
@@ -941,6 +944,7 @@ impl Runner {
                 continue;
             }
             a.exits = exits;
+            a.repeated = a.repeated_at(target);
             // A counted loop left early holds again for the passes it had
             // left (the engine keeps its pass).
             a.cut_short &= !back;

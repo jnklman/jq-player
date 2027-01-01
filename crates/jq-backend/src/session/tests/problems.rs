@@ -1,6 +1,7 @@
 //! What is told to be wrong with a cue, and how long it lasts.
 
 use super::*;
+use jq_show::VolumeAction;
 
 #[test]
 fn triggers_are_checked_against_fixed_and_global_keys() {
@@ -413,4 +414,79 @@ fn triggers_that_start_nothing_or_lead_back_are_reported() {
     show.cues[1] = list.clone();
     let place = MarkPlace { item: Some(1), at: 1.0 };
     assert_eq!(mark_problems(&show, &list), [CueProblem::TriggerEmpty { place }, CueProblem::TriggerCircle]);
+}
+
+/// A cue that sends timecode from `start`, for so long.
+fn timecode(name: &str, start: &str, duration: Option<f64>) -> Cue {
+    let timecode = jq_show::TimecodeCue { start: start.parse().unwrap(), duration };
+    Cue { number: name.into(), ..Cue::new(CueKind::Timecode(timecode)) }
+}
+
+#[test]
+fn timecode_that_goes_nowhere_or_twice_is_a_problem() {
+    let with = |mut sound: SoundCue, start: &str| {
+        let start = start.parse().unwrap();
+        sound.timecode = Some(jq_show::SoundTimecode { start, ..jq_show::SoundTimecode::default() });
+        Cue { number: "s".into(), ..Cue::new(CueKind::Sound(sound)) }
+    };
+    let mut settings = LocalSettings::default();
+    settings.ltc.channel = Some(2);
+    let first = timecode("1", "01:00:00:00", Some(20.0));
+    let of = |settings: &LocalSettings, others: Vec<Cue>, secs: Option<f64>| {
+        let show = Show { cues: [vec![first.clone()], others].concat(), ..Show::default() };
+        timecode_problems(&show, settings, 2, &show.cues[0], |_| secs)
+    };
+    let overlap = |cue: &str| [CueProblem::TimecodeOverlap { cue: number(cue) }];
+    assert_eq!(of(&settings, vec![timecode("2", "01:00:20:00", Some(5.0))], None), []);
+    assert_eq!(of(&settings, vec![timecode("2", "01:00:19:00", Some(5.0))], None), overlap("2"));
+    // Nobody knows how far these go.
+    let open = vec![timecode("2", "01:00:10:00", None), timecode("3", "time_of_day", Some(60.0))];
+    assert_eq!(of(&settings, open, None), []);
+    let sound = || with(SoundCue::new("a.wav"), "00:59:50:00");
+    assert_eq!(of(&settings, vec![sound()], Some(10.0)), []);
+    assert_eq!(of(&settings, vec![sound()], Some(11.0)), overlap("s"));
+    assert_eq!(of(&settings, vec![sound()], None), [], "its length is not known yet");
+    // The same again is meant to be the same.
+    let mut show =
+        Show { cues: vec![first.clone(), timecode("2", "01:00:00:00", Some(1.0))], ..Show::default() };
+    let link = Some(jq_show::LinkId::new());
+    show.cues.iter_mut().for_each(|cue| cue.link = link);
+    assert_eq!(timecode_problems(&show, &settings, 2, &show.cues[0], |_| None), []);
+
+    for (channel, channels, wrong) in [(None, 8, true), (Some(3), 2, true), (Some(3), 3, false)] {
+        settings.ltc.channel = channel;
+        let found = timecode_problems(&show, &settings, channels, &show.cues[0], |_| None);
+        assert_eq!(found, if wrong { vec![CueProblem::TimecodeOutput { channel }] } else { vec![] });
+    }
+    settings.ltc.channel = None;
+    let silent = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
+    assert_eq!(timecode_problems(&show, &settings, 2, &silent, |_| None), []);
+}
+
+/// It makes no sound to change, but can be started, stopped, paused and faded out.
+#[test]
+fn a_timecode_cue_as_target_is_a_problem_of_what_changes_sound() {
+    let cue = timecode("1", "01:00:00:00", Some(10.0));
+    let id = cue.id;
+    let show = Show { cues: vec![cue], ..Show::default() };
+    let of = |kind| Cue::new(CueKind::control(kind, Targets::Cues(vec![id])));
+    let target = [CueProblem::TargetTimecode { cue: number("1") }];
+    for kind in [ControlKind::Pan, ControlKind::Rate, ControlKind::ExitLoop, ControlKind::Position] {
+        assert_eq!(target_problems(&show, &of(kind)), target, "{kind:?}");
+    }
+    assert_eq!(position_problems(&show, &of(ControlKind::Position), |_| None), [], "said once");
+    let mut fade = of(ControlKind::Volume);
+    for (action, found) in [(VolumeAction::FadeOut, &[][..]), (VolumeAction::FadeTo, &target[..])] {
+        let CueKind::Volume(volume) = &mut fade.kind else { unreachable!() };
+        volume.action = action;
+        assert_eq!(target_problems(&show, &fade), found);
+    }
+    for kind in [ControlKind::Pause, ControlKind::StartStop] {
+        assert_eq!(target_problems(&show, &of(kind)), [], "{kind:?}");
+    }
+    let mut start = of(ControlKind::StartStop);
+    let CueKind::StartStop(from) = &mut start.kind else { unreachable!() };
+    from.from = Some(10.0);
+    let after = CueProblem::StartFromAfterEnd { time: 10.0, cue: number("1"), end: 10.0 };
+    assert_eq!(start_from_problems(&show, &start, |_| None), [after]);
 }

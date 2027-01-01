@@ -17,6 +17,7 @@ use crate::meter::ChannelPeak;
 use crate::pool::StretchUnit;
 use crate::resample::kernel_table;
 use crate::stream::NO_POSITION;
+use crate::timecode::{Generator, Pulse};
 use crate::voice::{Context, Made, Out, TRIGGERS_PER_CALLBACK, Triggers, Voice, VoiceId};
 
 /// Blend of a hard stop (stop, STOP ALL, a fade of 0 s), against clicks.
@@ -131,6 +132,7 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         links: filled(Link::default(), BLOCK_FRAMES).into(),
         inputs: Inputs::new(config.sample_rate),
         keys: Keys::new(),
+        timecode: Generator::new(config.sample_rate),
     };
     (controller, mixer)
 }
@@ -177,6 +179,7 @@ pub struct Mixer {
     inputs: Inputs,
     /// What effects hear of the busses.
     keys: Keys,
+    timecode: Generator,
 }
 
 impl Mixer {
@@ -213,8 +216,11 @@ impl Mixer {
             v.begin(frames, &ctx);
         }
         self.inputs.begin(frames);
+        let mut now = self.clock;
         for block in out.chunks_mut(BLOCK_FRAMES * channels) {
             let length = block.len() / channels;
+            // Of the voices that have timecode the one whose turn it is.
+            let mut pulse: Option<Pulse> = None;
             self.inputs.read(length, &self.table);
             self.busses.begin_block();
             self.ducks.begin_block(length);
@@ -236,6 +242,11 @@ impl Mixer {
                 let links = &mut links[from..];
                 let ctx = Context { keys: ctx.keys.from(from), ..ctx };
                 let played = v.render(frames, levels, links, input, &ctx);
+                if let Some(own) = v.pulse(played, now + (from + played) as u64)
+                    && pulse.as_ref().is_none_or(|other| own.order > other.order)
+                {
+                    pulse = Some(Pulse { from, ..own });
+                }
                 if linked {
                     self.ducks.feed(v.links.feeds(), from, &links[..played]);
                 }
@@ -254,6 +265,8 @@ impl Mixer {
             }
             self.ducks.finish_block(length);
             self.busses.finish_block(block, channels, &mut self.keys);
+            self.timecode.play(block, channels, pulse);
+            now += length as u64;
         }
         self.voices.iter_mut().for_each(|v| v.end(frames, &ctx));
         for (channel, peak) in self.channel_peaks.iter_mut().enumerate() {
@@ -408,6 +421,7 @@ impl Mixer {
                 looping: v.is_looping(),
                 pass: v.loop_pass(),
                 gap: v.loop_gap(),
+                repeated: v.repeated(),
                 pan: v.pan(),
                 rate: v.speed().0,
                 pitch: v.speed().1,
@@ -695,6 +709,12 @@ impl Mixer {
             Command::SetMatrix { matrix, frames } => self.busses.set_matrix(matrix, frames),
             Command::ConnectInput { slot, input } => self.inputs.connect(slot, input),
             Command::SetInputGain { slot, gain, frames } => self.inputs.set_gain(slot, gain, frames),
+            Command::SetTimecode { id, timecode } => {
+                if let Some(v) = self.voice(id) {
+                    v.timecode = timecode;
+                }
+            }
+            Command::SetLtc(ltc) => self.timecode.set_out(ltc),
         }
     }
 

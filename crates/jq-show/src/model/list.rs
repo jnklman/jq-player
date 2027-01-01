@@ -95,9 +95,11 @@ impl Show {
         with_inner(self.roots())
     }
 
-    /// The cues that what others do when they start leaves alone ([`Cue::ignore_others`]), with everything in them.
+    /// The cues that what others do when they start leaves alone ([`Cue::ignore_others`]), with everything in them, and
+    /// timecode cues: nobody hears them, and the timecode of a whole show is not to end with its first song.
     pub fn ignoring_others(&self) -> HashSet<CueId> {
-        let ignoring = self.all().into_iter().filter(|cue| cue.ignore_others);
+        let silent = |cue: &Cue| matches!(cue.kind, CueKind::Timecode(_));
+        let ignoring = self.all().into_iter().filter(|cue| cue.ignore_others || silent(cue));
         with_inner(ignoring).into_iter().map(|cue| cue.id).collect()
     }
 

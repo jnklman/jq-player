@@ -16,6 +16,7 @@ mod number;
 pub mod parts;
 pub mod paths;
 mod place;
+mod timecode;
 mod timing;
 
 pub use board::*;
@@ -31,4 +32,7 @@ pub use model::*;
 pub use number::{new_numbers, number_inside};
 pub use parts::{Material, Part, Pass, Remap};
 pub use place::{Apart, MediaPlace, Outside, is_inside};
+pub use timecode::{
+    Address, FrameRate, NotAnAddress, OnPass, SoundTimecode, TimecodeCue, TimecodeSpan, TimecodeStart,
+};
 pub use timing::{TimingIssue, check_timing};

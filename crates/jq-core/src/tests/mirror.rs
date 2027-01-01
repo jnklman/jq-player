@@ -14,6 +14,7 @@ mod rare;
 mod rearranged;
 mod repair;
 mod stretchers;
+mod timecode;
 
 /// How long the way takes, in ms.
 enum Way {

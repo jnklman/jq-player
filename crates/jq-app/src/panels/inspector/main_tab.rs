@@ -1,10 +1,11 @@
 //! The first tab: what the cue type itself does. With several cues: what they share of it (all sound cues, all
 //! playlists, or several cues of one type).
 //!
-//! Sound cues ([`super::sound_main`]), live cues ([`super::live_main`]), playlists ([`super::playlist_main`]), the fades
-//! where these are mixed ([`super::fades`]), a group's fields, control cues ([`super::control_main`]), MIDI, OSC and go-to cues, the effect
-//! of waits and of several cues of one type ([`super::effect`]); then the busses of sound, live and playlist cues
-//! ([`super::busses`]) and, for cues with media, "other cues on start" ([`super::others_group`]).
+//! Sound cues ([`super::sound_main`]), live cues ([`super::live_main`]), timecode cues ([`super::timecode`]), playlists
+//! ([`super::playlist_main`]), the fades where these are mixed ([`super::fades`]), a group's fields, control cues
+//! ([`super::control_main`]), MIDI, OSC and go-to cues, the effect of waits and of several cues of one type
+//! ([`super::effect`]); then the busses of sound, live and playlist cues ([`super::busses`]), for cues with media "other
+//! cues on start" ([`super::others_group`]), and last the timecode of sound cues.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, FontWeight, Window, div};
@@ -24,6 +25,7 @@ use super::playlist_main::playlist_main;
 use super::rows::{FieldGroup, FieldRow, Rows};
 use super::sound_main::sound_main;
 use super::tabs::{has_audio, plays_media};
+use super::timecode::{sound_timecode, timecode_main};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::store::Store;
@@ -57,6 +59,9 @@ pub fn main_tab(
         }
         (CueKind::Live(_), _) if same_type => {
             groups.extend(live_main(edit, rows, store, window, cx));
+        }
+        (CueKind::Timecode(_), _) if same_type => {
+            groups.extend(timecode_main(edit, rows, store, window, cx));
         }
         _ if cues.iter().all(has_audio) => {
             groups.push(FieldGroup::new(t!("playlist.fades")).rows(fade_rows(edit, rows, None, window, cx)));
@@ -102,6 +107,9 @@ pub fn main_tab(
     }
     if cues.iter().all(plays_media) {
         groups.push(others_group(edit, rows, store, window, cx));
+    }
+    if same_type && matches!(first.kind, CueKind::Sound(_)) {
+        groups.push(sound_timecode(edit, rows, store, window, cx));
     }
     groups
 }

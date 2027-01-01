@@ -376,6 +376,9 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Exit, "now") => t!("options.exit_mode.immediate"),
         (F::ExitLevel, "innermost") => t!("options.exit_level.innermost"),
         (F::ExitLevel, "all") => t!("options.exit_level.all"),
+        (F::Timecode, "time-of-day") => t!("timecode.time_of_day"),
+        (F::TimecodePass, "jump-back") => t!("timecode.jump_back"),
+        (F::TimecodePass, "run-on") => t!("timecode.run_on"),
         (F::GroupMode, "all") => t!("options.group_mode.all"),
         (F::GroupMode, "sequence") => t!("options.group_mode.sequence"),
         (F::Type, "start") => t!("control.start_stop"),
@@ -760,6 +763,7 @@ fn slot_text(expects: Expect) -> String {
             Kind::Semitones => format!("<{}>", t!("command.slot.semitones")),
             Kind::Time | Kind::SignedTime | Kind::Times => secs(),
             Kind::Color => "#rrggbb".to_owned(),
+            Kind::Timecode => "<hh:mm:ss:ff>|time-of-day|none".to_owned(),
             Kind::Ranges => format!("{0} thru {0}", secs()),
             Kind::Parts => format!("{0} thru {0} [x<{1}>]|silence {0}", secs(), t!("command.slot.number")),
             Kind::Targets => {
@@ -842,6 +846,8 @@ fn value_expects(field: Field) -> String {
         Kind::Time => t!("command.expect.secs"),
         Kind::SignedTime => t!("command.expect.signed"),
         Kind::Color => t!("command.expect.color"),
+        // Whether it can be the time of day or none depends on the cue.
+        Kind::Timecode => return t!("command.expect.timecode"),
         Kind::Times => t!("command.expect.times"),
         Kind::Ranges => t!("command.expect.ranges"),
         Kind::Parts => t!("command.expect.parts"),

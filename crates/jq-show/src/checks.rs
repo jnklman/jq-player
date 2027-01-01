@@ -112,6 +112,10 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
             }
             Some(l.pan)
         }
+        CueKind::Timecode(t) => {
+            negative(t.duration.unwrap_or(0.0), TimeField::Duration);
+            None
+        }
         CueKind::Playlist(p) => {
             negative(p.fade_in, TimeField::FadeIn);
             negative(p.fade_out, TimeField::FadeOut);

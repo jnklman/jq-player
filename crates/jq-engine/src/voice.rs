@@ -13,6 +13,7 @@ use crate::messages::Event;
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
 use crate::resample::{Band, HALF_MAX, Resampler, Spot};
+use crate::timecode::{Pulse, VoiceTimecode};
 
 mod head;
 mod params;
@@ -78,11 +79,11 @@ impl Feed {
         }
         for _ in 0..self.resampler.wanted() {
             if self.head.prepare(loops) {
-                let spot = self.head.spot();
+                let spot = self.head.spot(loops);
                 let frame = self.head.read(buffer);
                 self.resampler.push(frame, spot);
             } else {
-                self.resampler.push_end(self.head.spot());
+                self.resampler.push_end(self.head.spot(loops));
             }
         }
         (!self.resampler.drained()).then(|| self.resampler.next_in(table, rate, band))
@@ -109,6 +110,11 @@ impl Feed {
     /// In the silence between two passes: file frames left of it there.
     fn loop_gap(&self) -> Option<usize> {
         self.spot().map_or(self.head.gap, |spot| (spot.gap > 0).then_some(spot.gap as usize))
+    }
+
+    /// How far the time that runs on through loops is ahead of the position there.
+    fn repeated(&self, loops: &[LoopRegion]) -> i64 {
+        self.spot().map_or_else(|| self.head.repeated(loops), |spot| spot.repeated)
     }
 
     /// The place of what the resampler delivers next, which the head has passed; `None` where that is the head's own.
@@ -338,6 +344,8 @@ pub(crate) struct Voice {
     started_sent: bool,
     /// See [`VoiceParams::begin_at`].
     begin_at: u64,
+    /// What it sends, see [`VoiceParams::timecode`].
+    pub(crate) timecode: Option<VoiceTimecode>,
 }
 
 /// Exits of the stretched feed waiting to be heard: when, how many in all
@@ -435,6 +443,7 @@ impl Voice {
             wait_frames: p.wait_frames,
             started_sent: false,
             begin_at: p.begin_at.unwrap_or(0),
+            timecode: p.timecode,
             live: p.buffer.live_slot(),
             buffer: p.buffer,
             loops: p.loops,
@@ -737,6 +746,25 @@ impl Voice {
     /// In the silence between two passes: file frames until the next starts.
     pub(crate) fn loop_gap(&self) -> Option<usize> {
         self.heard_now().map_or_else(|| self.feed.loop_gap(), |h| h.gap)
+    }
+
+    /// How far the time that runs on through loops is ahead of the position heard, file frames (see
+    /// [`VoiceParams::repeated`]).
+    pub(crate) fn repeated(&self) -> i64 {
+        self.heard_now().map_or_else(|| self.feed.repeated(&self.loops), |heard| heard.repeated)
+    }
+
+    /// What its timecode is at after a block of which it has played `played` frames, `now` being the frame of the output
+    /// after those; `None` if it has none to send: before its first frame, and once only a tail is left.
+    pub(crate) fn pulse(&self, played: usize, now: u64) -> Option<Pulse> {
+        let timecode = self.timecode.as_ref().filter(|_| self.clock > 0 && !self.source_ended)?;
+        if self.finished && played == 0 {
+            return None;
+        }
+        let gap = self.loop_gap().is_some();
+        timecode.pulse(self.buffer.sample_rate(), played, now, || {
+            (self.position(), self.repeated(), self.read_rate(), gap)
+        })
     }
 
     /// True while playback is inside a loop that will still jump back.
@@ -1232,6 +1260,7 @@ impl Voice {
             gap: feed.loop_gap(),
             section: feed.head.section(),
             seeks: feed.seeks(),
+            repeated: feed.repeated(&self.loops),
         };
         let (behind, step) = if feed.resampled { (feed.resampler.behind(), base) } else { (0.0, 1.0) };
         let first = (feed.resampler.pushed() + unit.fed) as f64 - behind;
@@ -1683,7 +1712,7 @@ impl Voice {
     /// The next frame straight from the head, which the resampler gets as well, for a later switch.
     #[inline]
     fn read_direct(&mut self) -> (f32, f32) {
-        let spot = self.feed.head.spot();
+        let spot = self.feed.head.spot(&self.loops);
         let frame = self.feed.head.read(&self.buffer);
         self.feed.resampler.push(frame, spot);
         frame

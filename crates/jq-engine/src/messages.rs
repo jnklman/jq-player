@@ -8,6 +8,7 @@ use crate::duck::DuckSettings;
 use crate::fx::{Chain, ClosedTap, EffectChange, EffectId, EffectPart, EffectTarget, Effects, Tap};
 use crate::input::InputReader;
 use crate::ramp::{Curve, Ramp};
+use crate::timecode::{Ltc, VoiceTimecode};
 use crate::voice::{LoopExit, LoopPass, LoopRegion, Track, TriggerCursor, Triggers, VoiceId, VoiceParams};
 
 /// Control thread → audio thread.
@@ -228,6 +229,13 @@ pub(crate) enum Command {
         slot: usize,
         input: Option<InputReader>,
     },
+    /// Changes the timecode a voice sends, or takes it away.
+    SetTimecode {
+        id: VoiceId,
+        timecode: Option<VoiceTimecode>,
+    },
+    /// Where timecode goes out as LTC; `None`: nowhere.
+    SetLtc(Option<Ltc>),
     /// Moves the gain of an input slot, which stays with it whatever is connected.
     SetInputGain {
         slot: usize,
@@ -308,6 +316,8 @@ pub enum Event {
         /// In the silence after a pass of a loop with a delay: file frames
         /// left until the next pass starts.
         gap: Option<usize>,
+        /// How far the time that runs on through loops is ahead of `frame` (see [`VoiceParams::repeated`]).
+        repeated: i64,
         /// Balance as it is now (−1 … +1), also while a pan move runs.
         pan: f32,
         /// Rate and pitch as they are now (1 = original).

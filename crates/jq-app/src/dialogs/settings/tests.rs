@@ -732,6 +732,70 @@ fn a_time_switched_off_says_so(cx: &mut TestAppContext) {
     }
 }
 
+/// The frame rate is an edit of the show, made at once; the output is part of the draft, and the test signal follows it
+/// until it is pressed again, something else ends it, or the dialog goes.
+#[gpui_kit::test]
+fn sets_and_tests_the_timecode(cx: &mut TestAppContext) {
+    use jq_core::LtcOut;
+    let (window, rx) = dialog_with(cx, SettingsTab::Timecode);
+    let tests = |rx: &Receiver<Request>| -> Vec<Option<LtcOut>> {
+        let tests = rx.try_iter().filter_map(|request| match request {
+            Request::TestTimecode(out) => Some(out),
+            _ => None,
+        });
+        tests.collect()
+    };
+    let press = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("timecode-test", cx);
+        })
+        .unwrap();
+        tests(&rx)
+    };
+    let set = |channel: Option<usize>, cx: &mut TestAppContext| {
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.draft.ltc.channel = channel;
+                cx.notify();
+            })
+            .unwrap();
+        tests(&rx)
+    };
+    let tell = |cue: Option<Option<jq_show::CueId>>, cx: &mut TestAppContext| {
+        let store = window.update(cx, |dialog, _, _| dialog.store.clone()).unwrap();
+        store.update(cx, |store, cx| {
+            store.state.timecode =
+                cue.map(|cue| jq_core::TimecodeState { cue, frame: 0.0, per_sec: 25.0, sends: true });
+            cx.notify();
+        });
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+    };
+    let out = |channel| LtcOut { channel: Some(channel), ..LtcOut::default() };
+    assert_eq!(press(cx), [], "no output yet");
+    assert_eq!(set(Some(2), cx), [], "nothing is tested");
+    assert_eq!(press(cx), [Some(out(2))]);
+    assert_eq!(set(Some(1), cx), [Some(out(1))], "goes along");
+    assert_eq!(press(cx), [None], "pressed again");
+    assert_eq!(press(cx), [Some(out(1))]);
+    tell(Some(None), cx);
+    tell(Some(Some(jq_show::CueId::new())), cx);
+    assert_eq!(set(Some(2), cx), [], "the cue has ended it");
+    assert_eq!(press(cx), [], "a cue sends");
+    tell(None, cx);
+    assert_eq!(press(cx), [Some(out(2))]);
+    assert_eq!(set(None, cx), [None], "without an output");
+    set(Some(2), cx);
+    assert_eq!(press(cx), [Some(out(2))]);
+    window
+        .update(cx, |dialog, _, _| {
+            assert_eq!(dialog.changes(), [(SettingsTab::Timecode, 1)]);
+        })
+        .unwrap();
+    window.update(cx, |_, window, _| window.remove_window()).unwrap();
+    assert_eq!(tests(&rx), [None], "gone with the dialog");
+}
+
 /// Applying another language leaves the dialog open: its fields' names and placeholders follow, in every tab.
 #[gpui_kit::test]
 fn the_fields_follow_the_language(cx: &mut TestAppContext) {

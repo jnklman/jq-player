@@ -64,6 +64,7 @@ pub fn type_label(cue: &Cue) -> String {
         CueKind::Stopwatch(_) => t!("type.stopwatch"),
         CueKind::Sound(_) => t!("type.sound"),
         CueKind::Live(_) => t!("type.live"),
+        CueKind::Timecode(_) => t!("type.timecode"),
         CueKind::Playlist(_) => t!("type.playlist"),
         CueKind::Wait(_) => t!("type.wait"),
         CueKind::Osc(_) => t!("type.osc"),
@@ -84,6 +85,7 @@ pub fn type_title(kind: &CueKind) -> String {
     match kind {
         CueKind::Sound(_) => t!("type_title.sound"),
         CueKind::Live(_) => t!("type_title.live"),
+        CueKind::Timecode(_) => t!("type_title.timecode"),
         CueKind::Playlist(_) => t!("type_title.playlist"),
         CueKind::Group(_) => t!("type_title.group"),
         CueKind::Wait(_) => t!("type_title.wait"),
@@ -109,7 +111,7 @@ pub fn type_color(kind: &CueKind) -> u32 {
     match kind {
         CueKind::Sound(_) | CueKind::Live(_) | CueKind::Playlist(_) => color::PRIMARY,
         CueKind::Wait(_) | CueKind::GoTo(_) | CueKind::Stopwatch(_) => color::FG_2,
-        CueKind::Osc(_) | CueKind::Midi(_) | CueKind::StartStop(_) => color::GO,
+        CueKind::Osc(_) | CueKind::Midi(_) | CueKind::Timecode(_) | CueKind::StartStop(_) => color::GO,
         CueKind::Group(_) | CueKind::Scene(_) => color::FG,
         CueKind::Pause(_) => color::PAUSE,
         CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Effect(_) | CueKind::Reset(_) => {

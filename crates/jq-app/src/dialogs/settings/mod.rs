@@ -8,7 +8,7 @@
 //! a show opens (audio, MIDI, OSC).
 //!
 //! The tabs: audio device, flow, operation, media files (`tabs.rs`), inputs (`inputs/`), routing (`routing.rs`, its
-//! matrix `matrix.rs`), keys (`keys_tab.rs`), MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries
+//! matrix `matrix.rs`), timecode (`timecode_tab.rs`), keys (`keys_tab.rs`), MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries
 //! (`library_tab.rs`), redundancy (`redundancy_tab.rs`).
 
 mod crosspoints;
@@ -25,6 +25,7 @@ mod routing;
 mod rules;
 mod search;
 mod tabs;
+mod timecode_tab;
 
 use crate::widgets::scroll_scope;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -97,6 +98,7 @@ struct Tried {
     matrix: Option<OutputMatrix>,
     preview_level: Option<f64>,
     inputs: Option<InputPatches>,
+    timecode: Option<timecode_tab::Test>,
 }
 
 pub struct SettingsDialog {
@@ -149,6 +151,7 @@ impl SettingsDialog {
                 this.take_show(window, cx);
                 inputs::follow_show(this, window, cx);
                 redundancy_tab::follow(this, cx);
+                timecode_tab::follow(this, cx);
                 cx.notify();
             }),
             // Whatever changes the draft notifies.
@@ -174,6 +177,9 @@ impl SettingsDialog {
                 }
                 if this.tried.inputs.is_some() {
                     let _ = store.backend().send(Request::HearInputs(None));
+                }
+                if this.tried.timecode.is_some() {
+                    let _ = store.backend().send(Request::TestTimecode(None));
                 }
                 if store.show.as_ref().is_some_and(|show| show.view.midi.learning.is_some()) {
                     store.send(|reply| Request::MidiLearn(None, reply), cx);
@@ -245,6 +251,7 @@ impl SettingsDialog {
             self.tried.inputs.clone_from(&inputs);
             let _ = self.store.read(cx).backend().send(Request::HearInputs(inputs));
         }
+        timecode_tab::hear(self, cx);
     }
 
     fn query(&self, cx: &App) -> String {

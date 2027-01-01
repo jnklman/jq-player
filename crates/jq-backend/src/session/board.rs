@@ -281,7 +281,7 @@ impl Session {
         let buttons = cues
             .into_iter()
             .map(|mut cue| {
-                if cue.is_sounding() && cue.second_trigger == SecondTrigger::Ignore {
+                if cue.has_voice() && cue.second_trigger == SecondTrigger::Ignore {
                     cue.second_trigger = SecondTrigger::Restart;
                 }
                 BoardButton::own(place.cell, cue)

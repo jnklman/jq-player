@@ -27,7 +27,7 @@ use crate::notice::{CueName, Notice};
 use crate::order::Order;
 use crate::osc::{OscOut, same_name};
 use crate::preload::PreloadState;
-use crate::settings::LocalSettings;
+use crate::settings::{LocalSettings, LtcOut};
 use crate::watch::Stamps;
 
 mod action;
@@ -54,6 +54,7 @@ mod state;
 mod stretchers;
 mod taps;
 mod targets;
+mod timecode;
 mod triggers;
 mod undo;
 mod ways;
@@ -81,6 +82,8 @@ pub use state::{
 pub use taps::EffectTap;
 use taps::Taps;
 use targets::JUMP_CROSSFADE;
+pub use timecode::TimecodeState;
+use timecode::{TestVoice, WallClock};
 use triggers::Begin;
 pub(crate) use triggers::VoiceTrigger;
 use undo::{Oops, Undo};
@@ -243,6 +246,14 @@ pub struct Runner {
     following: Following,
     /// When what the engine tells was so.
     clock: EngineClock,
+    /// What the time of day is, for timecode.
+    wall: WallClock,
+    /// The number of the last voice that sends timecode (see [`timecode`]).
+    last_sender: u64,
+    /// The test signal, and the output it tries.
+    timecode_test: Option<(TestVoice, LtcOut)>,
+    /// The output for LTC as the engine was told.
+    ltc_told: Option<LtcOut>,
     /// See [`Runner::set_reverb_cost`].
     reverb_cost: Option<f64>,
     /// See [`Runner::set_stretchers`].
@@ -358,6 +369,10 @@ impl Runner {
             repairs: Repairs::default(),
             following: Following::new(now),
             clock: EngineClock::default(),
+            wall: WallClock::default(),
+            last_sender: 0,
+            timecode_test: None,
+            ltc_told: None,
             reverb_cost: None,
             stretchers: None,
             repeat_done: 0,
@@ -385,6 +400,7 @@ impl Runner {
         runner.sync_busses();
         runner.inputs.follow_show(&runner.show);
         runner.sync_inputs();
+        runner.sync_timecode(now);
         runner.arm();
         runner
     }
@@ -506,7 +522,7 @@ impl Runner {
     }
 
     /// Lets running sound, live and playlist cues follow edits to their volume,
-    /// normalization, pan, speed, busses and effects, so they can be set while listening (ducking as well, see
+    /// normalization, pan, speed, busses, effects and timecode, so they can be set while listening (ducking as well, see
     /// [`Runner::follow_duck_edits`]), and what rings on. Other fields apply on the next GO, also a live cue's input.
     fn apply_live_edits(&mut self) {
         let mut trims = Vec::new();
@@ -580,6 +596,7 @@ impl Runner {
         }
         self.apply_sends();
         self.sync_effects();
+        self.follow_timecode_edits();
     }
 
     /// After the show folder moved; files are armed again from there.
@@ -659,6 +676,7 @@ impl Runner {
         next.importing = std::mem::take(&mut self.importing);
         next.messages = std::mem::take(&mut self.messages);
         next.mirror = std::mem::take(&mut self.mirror);
+        next.wall = std::mem::take(&mut self.wall);
         next.arm();
     }
 
@@ -670,7 +688,7 @@ impl Runner {
         let replan = settings.preload_memory_mb != self.settings.preload_memory_mb;
         let reroute = settings.output_routing != self.settings.output_routing
             || settings.output_levels != self.settings.output_levels
-            || settings.tone_channel() != self.settings.tone_channel();
+            || settings.taken_channels() != self.settings.taken_channels();
         let repatch = settings.input_routing != self.settings.input_routing;
         let preview_moved = settings.preview_level_db != self.settings.preview_level_db;
         self.settings = settings;
@@ -693,9 +711,14 @@ impl Runner {
         self.active.is_empty() && self.timers.is_empty() && self.group_follows.is_empty()
     }
 
-    /// Like [`Runner::is_idle`], and nothing rings on, of a cue or on a bus, and no preview plays either.
+    /// Like [`Runner::is_idle`], and nothing rings on, of a cue or on a bus, and neither a preview nor the test signal
+    /// plays.
     pub fn is_quiet(&self) -> bool {
-        self.is_idle() && self.tails.is_empty() && self.preview.is_none() && !self.slots.sound()
+        self.is_idle()
+            && self.tails.is_empty()
+            && self.preview.is_none()
+            && !self.slots.sound()
+            && self.timecode_test.is_none()
     }
 
     /// Whether the UI's state changes by itself although the show is quiet:
@@ -707,6 +730,7 @@ impl Runner {
             || self.stopwatches.values().any(|w| w.since.is_some())
             || self.cache.is_loading()
             || self.fading.iter().any(|f| f.paused_at.is_none())
+            || self.timecode_test.is_some()
     }
 
     /// Where OSC cues send to; without one they report an error.
@@ -1263,6 +1287,7 @@ impl Runner {
                     looping,
                     pass,
                     gap,
+                    repeated,
                     pan,
                     rate,
                     pitch,
@@ -1286,7 +1311,7 @@ impl Runner {
                                 }
                             }
                             (a.frame, a.looping, a.pass, a.gap) = (frame, looping, pass, gap);
-                            a.frame_at = Some(at);
+                            (a.repeated, a.frame_at) = (repeated, Some(at));
                         }
                         (a.gain, a.pan_now, a.rate_now, a.pitch_now) = (gain, pan, rate, pitch);
                         // (See `trigger_ahead`.)
@@ -1417,6 +1442,7 @@ impl Runner {
             self.tend_busses();
             self.tend_inputs();
             self.send_late_stops(now);
+            self.sync_timecode(now);
             if self.effects_behind || self.effects_settle() {
                 self.sync_effects();
             }
@@ -1619,6 +1645,7 @@ impl Runner {
     /// Ends everything at once, with what it would still start.
     fn stop_all(&mut self) {
         self.cancel_all();
+        self.end_timecode_test();
         // Told to end from now on: a trigger one of them comes to in the short blend of that starts nothing, and a cue may
         // start one of them again at once.
         self.active.iter_mut().chain(&mut self.tails).for_each(Active::cut_off);

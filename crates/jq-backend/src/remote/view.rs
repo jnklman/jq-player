@@ -17,7 +17,7 @@ use jq_core::{
 use jq_show::{
     BoardAction, BoardButton, ButtonContent, ButtonId, Cell, CueId, CueKind, EffectRef, ExitMode, Follow,
     GroupMode, LevelLimits, LoopLevel, MscCommand, PageId, PauseAction, PositionTo, Repeat, StartStopAction,
-    Stopwatch, StopwatchAction, Targets, Vamp, VolumeAction,
+    Stopwatch, StopwatchAction, Targets, TimecodeStart, Vamp, VolumeAction,
 };
 use serde::Serialize;
 
@@ -189,6 +189,12 @@ enum Kind<'a> {
         fade_in: f64,
         /// Of the fade before its end, 0 without one.
         fade_out: f64,
+    },
+    Timecode {
+        /// The address it starts at; nothing: it sends the time of day.
+        start: Option<String>,
+        /// Nothing: until it is stopped.
+        duration: Option<f64>,
     },
     Playlist {
         /// How many.
@@ -443,6 +449,13 @@ impl<'a> Kind<'a> {
             CueKind::Live(live) => {
                 Self::Live { duration: live.length(), fade_in: live.fade_in, fade_out: live.end_fade_secs() }
             }
+            CueKind::Timecode(timecode) => Self::Timecode {
+                start: match timecode.start {
+                    TimecodeStart::At(address) => Some(address.to_string()),
+                    TimecodeStart::TimeOfDay => None,
+                },
+                duration: timecode.length(),
+            },
             CueKind::Playlist(list) => Self::Playlist {
                 items: list.items.len(),
                 fade_in: list.fade_in,

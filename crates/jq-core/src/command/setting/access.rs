@@ -4,20 +4,21 @@
 use std::ops::RangeInclusive;
 
 use jq_show::{
-    AllKeyword, BusSend, Cue, CueId, CueKind, DuckKey, ExitLoop, FadeCurve, FadeCurves, FadeDomain,
+    Address, AllKeyword, BusSend, Cue, CueId, CueKind, DuckKey, ExitLoop, FadeCurve, FadeCurves, FadeDomain,
     FadeShape, Follow, FollowKind, FollowWhen, ItemOverrides, LevelLimits, LiveCue, Material, MidiMessage,
     MidiTrigger, OscArg, OscMessage, OthersAction, Part, PlaylistCue, PlaylistItem, PositionTo,
-    PreviousKeyword, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, StartStopAction,
-    TargetMode, Targets, Vamp, VolumeAction, VolumeCue, tidy_marks,
+    PreviousKeyword, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, SoundTimecode,
+    StartStopAction, TargetMode, Targets, TimecodeCue, TimecodeStart, Vamp, VolumeAction, VolumeCue,
+    tidy_marks,
 };
 use rosc::OscType;
 
 use super::effects::{chain, held, part_of};
 use super::settle::shared;
 use super::{
-    DUCK_MODES, EXITS, FADES, Field, GO_TOS, Given, LEVELS, Leap, Lengths, MODES, MSC, ON_OFF, OTHERS,
-    PAUSES, PLAYLIST_LOOPS, SCOPES, SECOND, SHUFFLES, START_FADES, STARTS, STEPS, SendTo, TYPES, WATCHES,
-    Words,
+    DUCK_MODES, EXITS, FADES, Field, GO_TOS, Given, LEVELS, Leap, Lengths, MODES, MSC, ON_OFF, ON_PASS,
+    OTHERS, PAUSES, PLAYLIST_LOOPS, SCOPES, SECOND, SHUFFLES, START_FADES, STARTS, STEPS, SendTo,
+    TIME_OF_DAY, TYPES, WATCHES, Words,
 };
 use crate::command::MAX_SECS;
 use crate::command::parse::{Token, tokens};
@@ -563,13 +564,17 @@ fn exit_of(cue: &mut Cue) -> Option<&mut ExitLoop> {
     }
 }
 
-/// What another trigger does while the cue runs. A live cue has no loop to leave.
+/// What another trigger does while the cue runs. A live or a timecode cue has no loop to leave.
 fn second_trigger(cue: &mut Cue, to: Option<&Given>) -> Option<Given> {
     let exits = |trigger| matches!(trigger, SecondTrigger::ExitLoop { .. });
     match to {
         None => {}
         // Keeps how it leaves the loop.
-        Some(Given::Word("exit-loop")) if matches!(cue.kind, CueKind::Live(_)) => return None,
+        Some(Given::Word("exit-loop")) if matches!(cue.kind, CueKind::Live(_) | CueKind::Timecode(_)) => {
+            return None;
+        }
+        // Timecode cannot be faded out.
+        Some(Given::Word("fade")) if matches!(cue.kind, CueKind::Timecode(_)) => return None,
         Some(Given::Word("exit-loop")) if exits(cue.second_trigger) => {}
         Some(Given::Word("exit-loop")) => {
             cue.second_trigger = SecondTrigger::ExitLoop { exit: ExitLoop::default() };
@@ -701,9 +706,9 @@ pub(super) fn access(
         F::Follow => !alone,
         F::Repeat => listed,
         F::Hotkey | F::Midi => root,
-        F::ReleaseTrigger => root && cue.is_sounding(),
-        F::SecondTrigger
-        | F::KeepLoaded
+        F::ReleaseTrigger => root && cue.has_voice(),
+        F::SecondTrigger => cue.has_voice(),
+        F::KeepLoaded
         | F::Others
         | F::OthersFade
         | F::OthersReduction
@@ -818,6 +823,7 @@ pub(super) fn access(
                 of_sound(field, sound, show, file_secs, to)
             }
             CueKind::Live(live) => of_live(field, live, show, to),
+            CueKind::Timecode(timecode) => of_timecode(field, timecode, show, to),
             CueKind::Playlist(playlist) => of_playlist(field, playlist, show, to),
             CueKind::Group(group) if is_of_sounds(field) => {
                 let inside = group.cues.iter_mut().filter(|cue| takes_with_group(field, cue));
@@ -991,6 +997,43 @@ fn of_sound(
         Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => fade_curves(&mut sound.curves, field, to),
         Field::PreservePitch => choice(&mut sound.speed.preserve_pitch, ON_OFF, to),
         Field::Normalized => normalized(std::iter::once(&mut sound.normalize_db), to),
+        Field::Timecode => sound_timecode(&mut sound.timecode, show, to),
+        Field::TimecodePass => choice(&mut sound.timecode.as_mut()?.on_pass, ON_PASS, to),
+        _ => None,
+    }
+}
+
+/// Where a sound cue's timecode starts, or that it has none.
+fn sound_timecode(slot: &mut Option<SoundTimecode>, show: &Show, to: Option<&Given>) -> Option<Given> {
+    match to {
+        None => {}
+        Some(Given::Word("none")) => *slot = None,
+        to => slot.get_or_insert_default().start = address(show, to)?,
+    }
+    Some(slot.map_or(Given::Word("none"), |timecode| Given::Text(timecode.start.to_string())))
+}
+
+/// The address typed, as the show's rate counts it.
+fn address(show: &Show, to: Option<&Given>) -> Option<Address> {
+    let Some(Given::Text(text)) = to else { return None };
+    Some(show.timecode_rate.counted(text.parse().ok()?))
+}
+
+/// [`access`] to what only a timecode cue has.
+fn of_timecode(field: Field, timecode: &mut TimecodeCue, show: &Show, to: Option<&Given>) -> Option<Given> {
+    match field {
+        Field::Duration => open_time(&mut timecode.duration, to),
+        Field::Timecode => {
+            match to {
+                None => {}
+                Some(Given::Word(TIME_OF_DAY)) => timecode.start = TimecodeStart::TimeOfDay,
+                to => timecode.start = TimecodeStart::At(address(show, to)?),
+            }
+            Some(match timecode.start {
+                TimecodeStart::At(address) => Given::Text(address.to_string()),
+                TimecodeStart::TimeOfDay => Given::Word(TIME_OF_DAY),
+            })
+        }
         _ => None,
     }
 }
@@ -1019,7 +1062,7 @@ pub(super) fn input(slot: &mut String, show: &Show, to: Option<&Given>) -> Optio
     Some(given)
 }
 
-/// How long a live cue plays: seconds, or `forever`, until it is stopped, from which no step goes.
+/// How long a live or a timecode cue runs: seconds, or `forever`, until it is stopped, from which no step goes.
 fn open_time(slot: &mut Option<f64>, to: Option<&Given>) -> Option<Given> {
     const FOREVER: Given = Given::Word("forever");
     /// As the inspector has it: at no time at all nothing would be heard.

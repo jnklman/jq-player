@@ -46,6 +46,7 @@ use super::selection::Selection;
 use super::{Stretch, Times, computing, fade_segments, outside, ruler_label, ruler_ticks, unreadable};
 use crate::i18n::t;
 use crate::theme::{alpha, color, font, radius, space};
+use crate::timecode::Scale;
 use crate::triggers::TriggerLooks;
 use crate::widgets::{Glider, focus_visible};
 
@@ -130,6 +131,8 @@ pub struct Shown {
     pub playhead: Option<f64>,
     /// The show's minimum level, where fades in dB start.
     pub floor_db: f64,
+    /// The addresses of a cue that sends timecode: the ruler can have them in place of the time.
+    pub timecode: Option<Scale>,
 }
 
 pub struct Timeline {
@@ -147,6 +150,8 @@ pub struct Timeline {
     selection: Selection,
     /// The source file's lane is shown.
     file_lane: bool,
+    /// The ruler has the addresses of the cue's timecode, if it sends some.
+    addresses: bool,
     press: Option<Press>,
     /// How far right of the pressed handle's position the pointer is (px), so it does not jump there.
     grip: f32,
@@ -175,6 +180,7 @@ impl Timeline {
             cursor: None,
             selection: Selection::Cursor,
             file_lane: false,
+            addresses: false,
             press: None,
             grip: 0.0,
             held: None,
@@ -229,6 +235,16 @@ impl Timeline {
             shown.times = times.clone();
             cx.notify();
         }
+    }
+
+    /// Whether the ruler has addresses in place of the time; `None`: the cue sends no timecode.
+    pub fn addresses(&self) -> Option<bool> {
+        self.shown.as_ref()?.timecode.map(|_| self.addresses)
+    }
+
+    pub fn show_addresses(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.addresses = on;
+        cx.notify();
     }
 
     fn overview(&self, cx: &App) -> Option<Load> {
@@ -728,7 +744,15 @@ impl Render for Timeline {
         };
 
         let ruler = {
-            let (step, ticks) = ruler_ticks(pps, left, left + f64::from(width));
+            let right = left + f64::from(width);
+            let labels = match shown.timecode.filter(|_| self.addresses) {
+                // (From where the handle is that is being dragged.)
+                Some(scale) => Scale { from: times.start, ..scale }.ticks(pps, left, right),
+                None => {
+                    let (step, ticks) = ruler_ticks(pps, left, right);
+                    ticks.into_iter().map(|time| (time, ruler_label(time, step))).collect()
+                }
+            };
             div()
                 .absolute()
                 .top(px(ruler_top))
@@ -739,7 +763,7 @@ impl Render for Timeline {
                 .border_color(rgb(color::LINE))
                 .bg(rgb(color::PANEL))
                 .cursor_pointer()
-                .children(ticks.into_iter().map(|time| {
+                .children(labels.into_iter().map(|(time, label)| {
                     div()
                         .absolute()
                         .top_0()
@@ -753,7 +777,7 @@ impl Render for Timeline {
                         .line_height(px(RULER - 1.0))
                         .text_color(rgb(color::MUTED_FOREGROUND))
                         .whitespace_nowrap()
-                        .child(ruler_label(time, step))
+                        .child(label)
                 }))
         };
 

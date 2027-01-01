@@ -65,6 +65,7 @@ mod store;
 #[cfg(test)]
 mod testing;
 mod theme;
+mod timecode;
 mod triggers;
 mod update;
 mod waveform;

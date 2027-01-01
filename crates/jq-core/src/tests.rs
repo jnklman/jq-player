@@ -29,6 +29,7 @@ mod rearranged;
 mod standby;
 mod stopping;
 mod taps;
+mod timecode;
 mod transport;
 mod triggers;
 

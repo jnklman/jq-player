@@ -364,7 +364,13 @@ impl Completion {
                 // Only the words of a list of them depend on the cue, and some others.
                 let depends = matches!(
                     field.kind(),
-                    Kind::Words(_) | Kind::Curve | Kind::Follow | Kind::Count | Kind::Targets | Kind::Sends
+                    Kind::Words(_)
+                        | Kind::Timecode
+                        | Kind::Curve
+                        | Kind::Follow
+                        | Kind::Count
+                        | Kind::Targets
+                        | Kind::Sends
                 ) || matches!(field, Field::Volume | Field::Effect(..)) && word == "none"
                     || field == Field::Duration;
                 if !depends || cues.is_empty() || cues.iter().any(fits) {
@@ -456,7 +462,9 @@ impl Completion {
         let [cue] = self.cues[..] else { return };
         match (field.kind(), show.cue(cue).and_then(|cue| now(field, cue, show))) {
             (Kind::Text, Some(Given::Text(now))) => self.name(&now, Meaning::Current, begun),
-            (Kind::Color, Some(Given::Text(now))) => self.word(&now, Meaning::Current, begun),
+            (Kind::Color | Kind::Timecode, Some(Given::Text(now))) => {
+                self.word(&now, Meaning::Current, begun)
+            }
             (Kind::Number, Some(Given::Text(now))) if now.to_lowercase().starts_with(&begun.text) => {
                 self.add(cue_number(&now), Meaning::Current);
             }

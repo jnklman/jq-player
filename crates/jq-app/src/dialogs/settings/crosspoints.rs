@@ -30,6 +30,8 @@ pub struct Columns {
     preview: Option<usize>,
     /// The channel of the pilot tone.
     tone: Option<usize>,
+    /// The channel timecode goes out on.
+    timecode: Option<usize>,
 }
 
 impl Columns {
@@ -43,11 +45,11 @@ impl Columns {
         used.dedup();
         let whole = limit.map(usize::from).unwrap_or_else(|| {
             let preview = preview.map(|first| first.saturating_add(1));
-            used.last().copied().max(preview).max(draft.tone_channel()).unwrap_or(0)
+            used.last().copied().max(preview).max(draft.tone_channel()).max(draft.ltc.channel).unwrap_or(0)
         });
         let whole = whole.clamp(2, MOST);
         used.retain(|channel| *channel > whole);
-        Self { whole, beyond: used, limit, preview, tone: draft.tone_channel() }
+        Self { whole, beyond: used, limit, preview, tone: draft.tone_channel(), timecode: draft.ltc.channel }
     }
 
     pub fn count(&self) -> usize {
@@ -77,6 +79,11 @@ impl Columns {
     /// The pilot tone is on the channel, and no bus is heard there.
     pub fn has_tone(&self, channel: usize) -> bool {
         self.tone == Some(channel)
+    }
+
+    /// Timecode goes out on the channel, and no bus is heard there.
+    pub fn has_timecode(&self, channel: usize) -> bool {
+        self.timecode == Some(channel)
     }
 
     /// The channels shown that the device lacks.

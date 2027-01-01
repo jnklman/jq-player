@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 jq-i18n = { path = "../jq-i18n" }
+jq-timecode = { path = "../jq-timecode" }
 serde = { version = "1.0.230", features = ["derive"] }
 # Without `float_roundtrip` every tenth number with all its digits is read as its neighbour.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }

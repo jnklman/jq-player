@@ -708,3 +708,29 @@ fn cue_edits_are_checked_and_capped() {
     writer.flush_all();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_timecode_cue_is_added_anywhere_and_the_rate_is_the_shows() {
+    let dir = tempdir("add-timecode");
+    let (writer, _) = Writer::spawn();
+    let mut session = open_session(&dir, &writer);
+    edit(&mut session, EditOp::AddTimecode { index: None, group: None }).unwrap();
+    let cue = session.editor.show().cues[0].clone();
+    assert_eq!(cue.title, t!("session.title.timecode"));
+    assert_eq!(cue.kind, CueKind::Timecode(jq_show::TimecodeCue::default()));
+    // On a button it is started again, as what sounds there is.
+    let op = Box::new(EditOp::AddTimecode { index: None, group: None });
+    edit(&mut session, EditOp::Board(BoardOp::Fill { page: None, cell: jq_show::Cell::new(0, 0), op }))
+        .unwrap();
+    let button = &session.editor.show().soundboard[0].buttons[0];
+    let ButtonContent::Cue(own) = &button.content else { panic!("its own cue") };
+    assert_eq!(own.second_trigger, SecondTrigger::Restart);
+    let rate = jq_show::FrameRate::F30;
+    edit(&mut session, EditOp::SetTimecodeRate { rate }).unwrap();
+    assert_eq!((session.editor.show().timecode_rate, session.runner.show().timecode_rate), (rate, rate));
+    edit(&mut session, EditOp::Undo).unwrap();
+    assert_eq!(session.editor.show().timecode_rate, jq_show::FrameRate::default());
+    drop(session);
+    writer.flush_all();
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -728,6 +728,7 @@ fn any_edit(desk: &mut Desk, dice: &mut fastrand::Rng) -> EditOp {
         13 => EditOp::AddMidi { index, group },
         14 => EditOp::AddWait { index, group },
         15 => EditOp::AddPlaceholder { index, group },
+        16 if dice.bool() => EditOp::AddTimecode { index, group },
         16 => EditOp::AddLive { index, group },
         17 => EditOp::AddGoto { index, group },
         18 | 19 => EditOp::AddGroup { index, group },

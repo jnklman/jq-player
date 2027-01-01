@@ -553,6 +553,28 @@
   are listed under, as two spellings of one device would be two captures. In its tests take `Request::ListInputs` out of
   the queue before `run_until_parked`.
 
+- **Timecode**: `crates/jq-timecode` is the arithmetic (`FrameRate`, `Address`; engine, show and UI count frames only by it).
+  In the show: `SoundCue::timecode` (`SoundTimecode`), `CueKind::Timecode` and `Show::timecode_rate` (`crates/jq-show/src/timecode.rs`);
+  the channel and level are `LocalSettings.ltc`, per computer and show, never in the show file. Items of playlists have none.
+  **Engine** (`crates/jq-engine/src/timecode.rs`): a voice carries a `VoiceTimecode`, and of those that play or are paused the one
+  with the highest `order` sends. Once per block it tells where it is heard (`Voice::pulse`), the `Generator` counts on from
+  there; a small error is evened out by speed, a jump begins a new word. Whatever makes a head jump or a pass begin belongs in
+  `repeated` as well (`VoiceParams::repeated`, `Event::Position`), by which a timecode that runs on counts. LTC replaces what is
+  on its channel (`LocalSettings::taken_channels`: nothing else goes there, and the pilot tone wins over it).
+  `tests/timecode/` reads the signal back with a decoder of its own: a new thing a voice can do is tested with that.
+  **Runner** (`runner/timecode.rs`): `Sender` is what a voice sends, `sync_timecode` tells the engine the difference (call it after
+  whatever may change it), `Runner::sending` goes by the engine's rule. What a load holds has no turn until it plays; that is
+  asked of `held_effects`, not of `loaded`, which may outlast it. The time of day stays what it was at the start of its cue
+  (no jump with summer time) and is brought in line every second, but at the rates that drift from the clock, which count on by themselves. A backup takes
+  the order and the time of day from the reports (`agree_timecode`), without a repair.
+  A timecode cue is a voice that plays silence (`Active::silent`, `Active::sounds`, `ActiveState::silent`): it is stopped, paused and followed as others,
+  but nothing that changes a sound reaches it (volume but for a fade-out, pan, effects, reset, ducks, exclusive cues), and
+  such a target is `CueProblem::TargetTimecode`. Ask `Cue::has_voice` whether it runs as a voice, `is_sounding` whether it is heard.
+  The test signal (`Runner::test_timecode`) is a voice without a cue; it ends as soon as a cue sends, with STOP ALL and with the settings dialog.
+  In the program the rate is an edit of the show, made in the show menu, the output a part of the settings' draft (`dialogs/settings/timecode_tab.rs`);
+  names, the running address and the marks of a ruler are `src/timecode.rs`, the fields `panels/inspector/timecode.rs`.
+  The web remote gets the cue type only, no running address. MTC is not there yet.
+
 - **Redundancy**: two computers run the same show, a primary and a backup. `crates/jq-link` is the connection between them; it
   knows neither show nor runner, its owner defines the messages and what a heartbeat carries. Every call of a `Link`
   returns at once, whatever the network does (threads of its own do the work, what happens is an `Event` of `poll`), and

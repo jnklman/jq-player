@@ -717,6 +717,11 @@ impl Runner {
             (told.stopping, told.ends, told.excluded) = (false, false, false);
             // (It was about to begin.)
             told.begins = None;
+            // (The time of day has gone on.)
+            if let Some(clock) = told.timecode.as_mut().and_then(|timecode| timecode.clock.as_mut()) {
+                clock.time += now.saturating_duration_since(gone.at).as_secs_f64();
+                clock.address = None;
+            }
             let Some(voice) = self.resume_voice(&told, now) else { continue };
             match undo.voices.iter_mut().find(|was| was.voice == gone.voice) {
                 Some(was) => {
