@@ -26,7 +26,7 @@ use crate::{
     Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
     WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
     WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
-    ElementTransform,
+    ElementTransform, ScrollEvent, TouchPhase,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -74,9 +74,11 @@ use uuid::Uuid;
 pub(crate) mod a11y;
 mod native_view;
 mod prompts;
+mod scroll_latch; // jq-player patch
 
 pub use a11y::A11ySubtreeBuilder;
 use native_view::NativeViewState;
+use scroll_latch::ScrollLatch; // jq-player patch
 pub use native_view::{NativeView, NativeViewId};
 
 use self::a11y::A11y;
@@ -848,7 +850,15 @@ impl HitboxId {
     /// `is_hovered` should be used. See the documentation of `Hitbox::is_hovered` for details about
     /// this distinction.
     pub fn should_handle_scroll(self, window: &Window) -> bool {
-        window.mouse_hit_test.ids.contains(&self)
+        // jq-player patch: a scroll gesture stays with what it began on.
+        let takes = match &window.scroll_taking {
+            Some(taking) => taking.contains(&self),
+            None => window.mouse_hit_test.ids.contains(&self),
+        };
+        if takes && window.scroll_asked.get().is_none() {
+            window.scroll_asked.set(Some(self));
+        }
+        takes
     }
 
     pub(crate) fn next(self) -> HitboxId {
@@ -1581,6 +1591,12 @@ pub struct Window {
     /// jq-player patch: the pointer left the window (`MouseExited`) and has not come back: nothing is hovered, though
     /// `mouse_position` is still where it was last seen in the window.
     pointer_outside: bool,
+    /// jq-player patch: the scroll gesture going on.
+    scroll_latch: Option<ScrollLatch>,
+    /// jq-player patch: while a scroll event is dispatched, the hitboxes that may take it.
+    scroll_taking: Option<SmallVec<[HitboxId; 8]>>,
+    /// jq-player patch: the first hitbox that a listener found may take the scroll event: the listener's own.
+    scroll_asked: Cell<Option<HitboxId>>,
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
     capslock: Capslock,
@@ -2796,6 +2812,9 @@ impl Window {
             default_prevented: true,
             mouse_position,
             pointer_outside: false, // jq-player patch
+            scroll_latch: None,     // jq-player patch
+            scroll_taking: None,    // jq-player patch
+            scroll_asked: Cell::new(None), // jq-player patch
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
@@ -7119,6 +7138,35 @@ impl Window {
         }
     }
 
+    /// jq-player patch: takes `event` into the scroll gesture it belongs to, or begins one with it, and notes who may
+    /// take it. `false` if the gesture is over, as the pointer has left what it scrolled: nobody is to hear of it then.
+    fn latch_scroll(&mut self, event: &ScrollEvent) -> bool {
+        let now = Instant::now();
+        let mut latch = self
+            .scroll_latch
+            .take()
+            .filter(|latch| latch.goes_on(event, now))
+            .unwrap_or_else(|| {
+                ScrollLatch::new(event, &self.mouse_hit_test, &self.rendered_frame, now)
+            });
+        let scrolls = latch.follow(event.position, now);
+        if scrolls {
+            self.scroll_taking = Some(latch.taking(&self.mouse_hit_test, &self.rendered_frame));
+        }
+        if scrolls || !matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.scroll_latch = Some(latch);
+        }
+        scrolls
+    }
+
+    /// jq-player patch: the area of hitbox `id` was scrolled by the gesture going on, which is over once the pointer
+    /// leaves it. Only for a listener that lets the event go on to others.
+    pub(crate) fn note_scrolled(&mut self, id: HitboxId) {
+        if let Some(latch) = &mut self.scroll_latch {
+            latch.scrolled(id, &self.rendered_frame);
+        }
+    }
+
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
         self.mouse_hit_test = self.pointer_hit_test(&self.rendered_frame); // jq-player patch
 
@@ -7130,12 +7178,22 @@ impl Window {
             return;
         }
 
+        // jq-player patch: a scroll gesture stays with what it began on.
+        let scroll = event.downcast_ref::<ScrollEvent>();
+        if let Some(scroll) = scroll
+            && !self.latch_scroll(scroll)
+        {
+            self.reset_cursor_style(cx);
+            return;
+        }
+
         let mut mouse_listeners = mem::take(&mut self.rendered_frame.mouse_listeners);
 
         // Capture phase, events bubble from back to front. Handlers for this phase are used for
         // special purposes, such as detecting events outside of a given Bounds.
         for listener in &mut mouse_listeners {
             let listener = listener.as_mut().unwrap();
+            self.scroll_asked.set(None); // jq-player patch
             listener(event, DispatchPhase::Capture, self, cx);
             if !cx.propagate_event {
                 break;
@@ -7146,6 +7204,7 @@ impl Window {
         if cx.propagate_event {
             for listener in mouse_listeners.iter_mut().rev() {
                 let listener = listener.as_mut().unwrap();
+                self.scroll_asked.set(None); // jq-player patch
                 listener(event, DispatchPhase::Bubble, self, cx);
                 if !cx.propagate_event {
                     break;
@@ -7154,6 +7213,19 @@ impl Window {
         }
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
+
+        // jq-player patch: whoever kept a scroll event to itself has scrolled.
+        if let Some(scroll) = scroll {
+            if !cx.propagate_event
+                && let Some(id) = self.scroll_asked.get()
+            {
+                self.note_scrolled(id);
+            }
+            self.scroll_taking = None;
+            if matches!(scroll.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                self.scroll_latch = None;
+            }
+        }
 
         if cx.has_active_drag() {
             if event.is::<MouseMoveEvent>() {

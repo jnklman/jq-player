@@ -457,6 +457,73 @@ mod tests {
         assert_eq!(offsets(window), (px(30.0), px(200.0)), "chained to the outer one");
     }
 
+    /// Two areas beside each other, each with an area in it.
+    struct Beside {
+        left: gpui_kit::Entity<Nested>,
+        right: gpui_kit::Entity<Nested>,
+    }
+
+    impl gpui_kit::Render for Beside {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            div().flex().child(self.left.clone()).child(self.right.clone())
+        }
+    }
+
+    /// A scroll that goes on by itself (a touchpad's, a free-spinning wheel's) stays with the area it began on, and is
+    /// over when the pointer leaves it.
+    #[gpui_kit::test]
+    fn a_scroll_does_not_go_over_to_another_area(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        use gpui_kit::{AppContext, TouchPhase};
+        crate::theme::init_test(cx);
+        let (view, window) = cx.add_window_view(|_, cx| {
+            let mut nested = || cx.new(|_| Nested { outer: ScrollHandle::new(), inner: ScrollHandle::new() });
+            Beside { left: nested(), right: nested() }
+        });
+        // The outer and inner one's positions, left and right.
+        let offsets = |window: &mut gpui_kit::VisualTestContext| {
+            window.run_until_parked();
+            window.update(|window, cx| window.render_frame(cx));
+            window.read_entity(&view, |view, cx| {
+                [&view.left, &view.right].map(|area| {
+                    let area = area.read(cx);
+                    (-f32::from(area.outer.offset().y), -f32::from(area.inner.offset().y))
+                })
+            })
+        };
+        let scroll = |window: &mut gpui_kit::VisualTestContext, x: f32, y: f32, by: f32, touch_phase| {
+            let delta = ScrollDelta::Pixels(point(px(0.0), px(-by)));
+            let position = point(px(x), px(y));
+            window.simulate_event(ScrollEvent { position, delta, touch_phase, ..Default::default() });
+            offsets(window)
+        };
+        offsets(window);
+        let (started, moved, ended) = (TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended);
+
+        // Within the area it goes on, beside it it is over, also back on the area.
+        assert_eq!(scroll(window, 50.0, 60.0, 10.0, started), [(0.0, 10.0), (0.0, 0.0)]);
+        assert_eq!(scroll(window, 90.0, 80.0, 10.0, moved), [(0.0, 20.0), (0.0, 0.0)]);
+        assert_eq!(scroll(window, 250.0, 60.0, 10.0, moved), [(0.0, 20.0), (0.0, 0.0)]);
+        assert_eq!(scroll(window, 50.0, 60.0, 10.0, moved), [(0.0, 20.0), (0.0, 0.0)]);
+        scroll(window, 250.0, 60.0, 0.0, ended);
+        // The next one begins where the pointer is then.
+        assert_eq!(scroll(window, 250.0, 60.0, 10.0, started), [(0.0, 20.0), (0.0, 10.0)]);
+
+        // Out of the inner area, the one around it does not go on with it.
+        assert_eq!(scroll(window, 250.0, 150.0, 10.0, moved), [(0.0, 20.0), (0.0, 10.0)]);
+
+        // Begun on the outer one, it stays there, also over the inner one.
+        assert_eq!(scroll(window, 50.0, 150.0, 10.0, started), [(10.0, 20.0), (0.0, 10.0)]);
+        assert_eq!(scroll(window, 50.0, 60.0, 10.0, moved), [(20.0, 20.0), (0.0, 10.0)]);
+
+        // Without phases (a wheel) a pause begins a new one.
+        scroll(window, 50.0, 60.0, 0.0, ended);
+        assert_eq!(scroll(window, 50.0, 60.0, 10.0, moved), [(20.0, 30.0), (0.0, 10.0)]);
+        assert_eq!(scroll(window, 250.0, 60.0, 10.0, moved), [(20.0, 30.0), (0.0, 10.0)]);
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(scroll(window, 250.0, 60.0, 10.0, moved), [(20.0, 30.0), (0.0, 20.0)]);
+    }
+
     /// Another window that draws many areas does not make a still one forget its own.
     #[gpui_kit::test]
     fn each_window_keeps_its_own_areas(cx: &mut gpui_kit::TestAppContext) {

@@ -16,9 +16,9 @@ use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, FontWeight, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollEvent,
-    SharedString, TestSupportExt, Window, canvas, div, point, px, relative, rgb,
+    App, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, FontWeight, HitboxBehavior,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role,
+    ScrollEvent, SharedString, TestSupportExt, Window, canvas, div, point, px, relative, rgb,
 };
 use jq_backend::displays::{Levels, Spectrum, freq_of};
 use jq_core::MeterOf;
@@ -471,13 +471,15 @@ impl EqPlot {
         let pulling = self.pull.is_some();
         let (heard, choice) = (self.heard.clone(), self.shown.spectrum);
         canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let before = measured.replace(bounds);
                 if narrow(before) != narrow(bounds) {
                     cx.defer(move |cx| resized.update(cx, |_, cx| cx.notify()));
                 }
+                // For the wheel: not where something covers the plot, nor while the area around it is scrolled.
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
             },
-            move |bounds, _, window, _| {
+            move |bounds, hitbox, window, _| {
                 if let Some(heard) = &heard {
                     paint_spectrum(bounds, heard, choice, off, window);
                 }
@@ -499,9 +501,9 @@ impl EqPlot {
                     paint_line(&line(now), 1.5, rgb(color::GO), window);
                 }
                 let turned = entity.clone();
-                window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
+                window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture
-                        && bounds.contains(&e.position)
+                        && hitbox.should_handle_scroll(window)
                         && turned.update(cx, |this, cx| this.wheeled(e, cx))
                     {
                         cx.stop_propagation();

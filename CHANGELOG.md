@@ -280,6 +280,10 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- A scroll that goes on by itself, as after a swipe on a touchpad or with a free-spinning mouse wheel, no longer goes over
+  to another area when the pointer is moved there: it stays with the area it began on and ends when the pointer leaves that.
+- On Windows, a finger laid on the touchpad stops a scroll that glides on, as in other programs. A tap that does so is no
+  click.
 - The progress bar goes to the new place at once and stays there when jumping in a cue that keeps its pitch at another rate.
   Before, it went back to the old place for a moment, and elapsed and remaining time were up to 0.2 s off after the jump.
 - Leaving a vamp or loop, or jumping, in its last moments before the end of the cue no longer clicks: the blend takes its

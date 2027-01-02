@@ -112,6 +112,8 @@ impl WindowsWindowInner {
             WM_PAINT => self.handle_paint_msg(handle),
             WM_CLOSE => self.handle_close_msg(),
             WM_DESTROY => self.handle_destroy_msg(),
+            // jq-player patch: a tap that stops what glides is no click.
+            _ if self.state.direct_manipulation.is_stopping_tap(msg) => Some(0),
             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
             WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(handle), // jq-player patch
             WM_NCMOUSEMOVE => self.handle_nc_mouse_move_msg(handle, lparam),
@@ -162,6 +164,12 @@ impl WindowsWindowInner {
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             // jq-player patch
             WM_POINTERDOWN => self.handle_pointer_down(handle, wparam, lparam),
+            // jq-player patch: a finger laid on the touchpad stops what glides. `DefWindowProc` frees the report.
+            WM_INPUT => {
+                let report = windows::Win32::UI::Input::HRAWINPUT(lparam.0 as *mut _);
+                self.state.direct_manipulation.on_touchpad_report(report);
+                None
+            }
             WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
                 self.handle_pointer_msg(handle, msg, wparam, lparam)
             }

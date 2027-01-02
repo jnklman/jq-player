@@ -150,6 +150,7 @@ features = [
 [target.'cfg(target_os = "windows")'.dependencies.windows]
 version = "0.62"
 features = [
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
@@ -184,6 +185,7 @@ features = [
     "Win32_System_SystemServices",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input",
     "Win32_UI_Input_Ime",
     "Win32_UI_Input_Pointer",
 ]

@@ -31,7 +31,7 @@ index e81be0c..787f6fc 100644
                              #[cfg(debug_assertions)]
                              if pushed_a11y_node {
 diff --git a/src/elements/div.rs b/src/elements/div.rs
-index 7d67693..7f8c3bd 100644
+index 7d67693..ecac714 100644
 --- a/src/elements/div.rs
 +++ b/src/elements/div.rs
 @@ -1305,6 +1305,37 @@ pub trait InteractiveElement: Sized {
@@ -162,6 +162,14 @@ index 7d67693..7f8c3bd 100644
          for listener in self.mouse_exit_listeners.drain(..) {
              let hitbox = hitbox.clone();
              window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
+@@ -3503,6 +3569,7 @@ impl Interactivity {
+                     scroll_offset.y += delta_y;
+                     scroll_offset.x += delta_x;
+                     if *scroll_offset != old_scroll_offset {
++                        window.note_scrolled(hitbox.id); // jq-player patch
+                         cx.notify(current_view);
+                     }
+                 }
 diff --git a/src/elements/text.rs b/src/elements/text.rs
 index 096e304..a42a1d2 100644
 --- a/src/elements/text.rs
@@ -1540,19 +1548,125 @@ index 882e661..8dac673 100644
      #[must_use]
      fn can_push(&mut self, id: NodeId) -> bool {
          debug_assert!(!self.ids_stack.is_empty(), "node pushed before push_root");
+diff --git b/src/window/scroll_latch.rs b/src/window/scroll_latch.rs
+new file mode 100644
+index 0000000..adb0f95
+--- /dev/null
++++ b/src/window/scroll_latch.rs
+@@ -0,0 +1,88 @@
++//! jq-player patch: a scroll gesture stays with what it began on.
++//!
++//! Upstream asks for each event of a gesture anew what lies under the pointer, so a touchpad's gliding on (or a
++//! free-spinning wheel) went over to whatever area the pointer was moved to. Here only what was under the pointer when
++//! the gesture began hears of it, and the gesture is over once the pointer leaves the area that it scrolls.
++
++use std::time::Duration;
++
++use gpui_scheduler::Instant;
++use smallvec::SmallVec;
++
++use super::{Frame, HitTest, HitboxId};
++use crate::{Bounds, Pixels, Point, ScrollEvent, TouchPhase, px};
++
++/// A device that does not tell where a gesture begins (a wheel) begins a new one after this long without an event.
++const PAUSE: Duration = Duration::from_millis(200);
++
++/// The gesture going on. Hitboxes get new ids with each frame, so an area is known by what is seen of it, which stays
++/// as it is while its content scrolls.
++pub(super) struct ScrollLatch {
++    /// What was under the pointer at the beginning.
++    areas: SmallVec<[Bounds<Pixels>; 16]>,
++    /// The area that scrolled last; none before one has.
++    scrolled: Option<Bounds<Pixels>>,
++    /// The device tells the gesture's end.
++    phased: bool,
++    last_event: Instant,
++    /// The pointer has left the area: what still comes of the gesture scrolls nothing.
++    over: bool,
++}
++
++impl ScrollLatch {
++    pub fn new(event: &ScrollEvent, hit_test: &HitTest, frame: &Frame, now: Instant) -> Self {
++        Self {
++            areas: hit_test.ids.iter().filter_map(|id| seen_of(*id, frame)).collect(),
++            scrolled: None,
++            phased: event.touch_phase == TouchPhase::Started,
++            last_event: now,
++            over: false,
++        }
++    }
++
++    /// Whether `event` belongs to this gesture.
++    pub fn goes_on(&self, event: &ScrollEvent, now: Instant) -> bool {
++        match event.touch_phase {
++            TouchPhase::Started => false,
++            TouchPhase::Ended | TouchPhase::Cancelled => true,
++            // A wheel turned while a touchpad's gesture is not over is another one.
++            TouchPhase::Moved if self.phased => event.delta.precise(),
++            TouchPhase::Moved => now.duration_since(self.last_event) < PAUSE,
++        }
++    }
++
++    /// Takes the gesture's next event, at `position`; whether the gesture still scrolls anything.
++    pub fn follow(&mut self, position: Point<Pixels>, now: Instant) -> bool {
++        self.last_event = now;
++        self.over |= self.scrolled.is_some_and(|area| !area.contains(&position));
++        !self.over
++    }
++
++    /// Those of `hit_test` that were under the pointer when the gesture began.
++    pub fn taking(&self, hit_test: &HitTest, frame: &Frame) -> SmallVec<[HitboxId; 8]> {
++        let known = |id: &HitboxId| {
++            seen_of(*id, frame).is_some_and(|seen| self.areas.iter().any(|area| same(area, &seen)))
++        };
++        hit_test.ids.iter().copied().filter(known).collect()
++    }
++
++    /// The area of `id` has scrolled.
++    pub fn scrolled(&mut self, id: HitboxId, frame: &Frame) {
++        self.scrolled = seen_of(id, frame).or(self.scrolled);
++    }
++}
++
++/// What is seen of a hitbox of `frame`.
++fn seen_of(id: HitboxId, frame: &Frame) -> Option<Bounds<Pixels>> {
++    let hitbox = frame.hitboxes.iter().rev().find(|hitbox| hitbox.id == id)?;
++    Some(hitbox.bounds.intersect(&hitbox.content_mask.bounds))
++}
++
++/// The same but for rounding.
++fn same(a: &Bounds<Pixels>, b: &Bounds<Pixels>) -> bool {
++    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
++    near(a.left(), b.left())
++        && near(a.top(), b.top())
++        && near(a.right(), b.right())
++        && near(a.bottom(), b.bottom())
++}
 diff --git a/src/window.rs b/src/window.rs
-index 1e993e6..2c96e9f 100644
+index 1e993e6..be43f9a 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -26,6 +26,7 @@ use crate::{
      Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
      WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
      WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
-+    ElementTransform,
++    ElementTransform, ScrollEvent, TouchPhase,
  };
  
  use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
-@@ -775,6 +776,18 @@ pub enum WindowControlArea {
+@@ -73,9 +74,11 @@ use uuid::Uuid;
+ pub(crate) mod a11y;
+ mod native_view;
+ mod prompts;
++mod scroll_latch; // jq-player patch
+ 
+ pub use a11y::A11ySubtreeBuilder;
+ use native_view::NativeViewState;
++use scroll_latch::ScrollLatch; // jq-player patch
+ pub use native_view::{NativeView, NativeViewId};
+ 
+ use self::a11y::A11y;
+@@ -775,6 +778,18 @@ pub enum WindowControlArea {
      Min,
  }
  
@@ -1571,7 +1685,24 @@ index 1e993e6..2c96e9f 100644
  /// An identifier for a [Hitbox] which also includes [HitboxBehavior].
  #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
  pub struct HitboxId(u64);
-@@ -1060,6 +1073,7 @@ pub(crate) struct Frame {
+@@ -835,7 +850,15 @@ impl HitboxId {
+     /// `is_hovered` should be used. See the documentation of `Hitbox::is_hovered` for details about
+     /// this distinction.
+     pub fn should_handle_scroll(self, window: &Window) -> bool {
+-        window.mouse_hit_test.ids.contains(&self)
++        // jq-player patch: a scroll gesture stays with what it began on.
++        let takes = match &window.scroll_taking {
++            Some(taking) => taking.contains(&self),
++            None => window.mouse_hit_test.ids.contains(&self),
++        };
++        if takes && window.scroll_asked.get().is_none() {
++            window.scroll_asked.set(Some(self));
++        }
++        takes
+     }
+ 
+     pub(crate) fn next(self) -> HitboxId {
+@@ -1060,6 +1083,7 @@ pub(crate) struct Frame {
      pub(crate) scene: Scene,
      pub(crate) hitboxes: Vec<Hitbox>,
      pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
@@ -1579,7 +1710,7 @@ index 1e993e6..2c96e9f 100644
      pub(crate) deferred_draws: Vec<DeferredDraw>,
      pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
      pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
-@@ -1118,6 +1132,7 @@ impl Frame {
+@@ -1118,6 +1142,7 @@ impl Frame {
              scene: Scene::default(),
              hitboxes: Vec::new(),
              window_control_hitboxes: Vec::new(),
@@ -1587,7 +1718,7 @@ index 1e993e6..2c96e9f 100644
              deferred_draws: Vec::new(),
              input_handlers: Vec::new(),
              tooltip_requests: Vec::new(),
-@@ -1150,6 +1165,7 @@ impl Frame {
+@@ -1150,6 +1175,7 @@ impl Frame {
          self.painted_images.clear();
          self.hitboxes.clear();
          self.window_control_hitboxes.clear();
@@ -1595,17 +1726,23 @@ index 1e993e6..2c96e9f 100644
          self.deferred_draws.clear();
          self.tab_stops.clear();
          self.focus = None;
-@@ -1562,6 +1578,9 @@ pub struct Window {
+@@ -1562,6 +1588,15 @@ pub struct Window {
      focus_lost_path: SmallVec<[FocusId; 8]>,
      default_prevented: bool,
      mouse_position: Point<Pixels>,
 +    /// jq-player patch: the pointer left the window (`MouseExited`) and has not come back: nothing is hovered, though
 +    /// `mouse_position` is still where it was last seen in the window.
 +    pointer_outside: bool,
++    /// jq-player patch: the scroll gesture going on.
++    scroll_latch: Option<ScrollLatch>,
++    /// jq-player patch: while a scroll event is dispatched, the hitboxes that may take it.
++    scroll_taking: Option<SmallVec<[HitboxId; 8]>>,
++    /// jq-player patch: the first hitbox that a listener found may take the scroll event: the listener's own.
++    scroll_asked: Cell<Option<HitboxId>>,
      mouse_hit_test: HitTest,
      modifiers: Modifiers,
      capslock: Capslock,
-@@ -2613,6 +2632,16 @@ impl Window {
+@@ -2613,6 +2648,16 @@ impl Window {
                      .unwrap_or(None)
              })
          });
@@ -1622,15 +1759,18 @@ index 1e993e6..2c96e9f 100644
          platform_window.on_hit_test_native_view({
              let mut cx = cx.to_async();
              Box::new(move |position| {
-@@ -2766,6 +2795,7 @@ impl Window {
+@@ -2766,6 +2811,10 @@ impl Window {
              focus_lost_path: SmallVec::new(),
              default_prevented: true,
              mouse_position,
 +            pointer_outside: false, // jq-player patch
++            scroll_latch: None,     // jq-player patch
++            scroll_taking: None,    // jq-player patch
++            scroll_asked: Cell::new(None), // jq-player patch
              mouse_hit_test: HitTest::default(),
              modifiers,
              capslock,
-@@ -3392,8 +3422,9 @@ impl Window {
+@@ -3392,8 +3441,9 @@ impl Window {
      }
  
      pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
@@ -1642,7 +1782,7 @@ index 1e993e6..2c96e9f 100644
      }
  
      /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
-@@ -4523,7 +4554,7 @@ impl Window {
+@@ -4523,7 +4573,7 @@ impl Window {
              tooltip_element = self.prepaint_tooltip(cx);
          }
  
@@ -1651,7 +1791,7 @@ index 1e993e6..2c96e9f 100644
  
          // Now actually paint the elements.
          #[cfg(feature = "profiler")]
-@@ -4797,11 +4828,16 @@ impl Window {
+@@ -4797,11 +4847,16 @@ impl Window {
      }
  
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -1673,7 +1813,7 @@ index 1e993e6..2c96e9f 100644
          self.next_frame.tooltip_requests.extend(
              self.rendered_frame.tooltip_requests
                  [range.start.tooltips_index..range.end.tooltips_index]
-@@ -5036,6 +5072,39 @@ impl Window {
+@@ -5036,6 +5091,39 @@ impl Window {
          result
      }
  
@@ -1713,7 +1853,7 @@ index 1e993e6..2c96e9f 100644
      /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
      /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
      /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
-@@ -5509,6 +5578,34 @@ impl Window {
+@@ -5509,6 +5597,34 @@ impl Window {
          self.insert_quad(quad);
      }
  
@@ -1748,7 +1888,7 @@ index 1e993e6..2c96e9f 100644
      fn insert_quad(&mut self, quad: Quad) {
          let has_background = !quad.background.is_transparent();
          let has_border =
-@@ -5606,9 +5703,24 @@ impl Window {
+@@ -5606,9 +5722,24 @@ impl Window {
          self.invalidator.debug_assert_paint();
  
          let scale_factor = self.scale_factor();
@@ -1774,7 +1914,7 @@ index 1e993e6..2c96e9f 100644
          self.next_frame.scene.insert_primitive(PaintedPath::new(
              path,
              scale_factor,
-@@ -6297,6 +6409,38 @@ impl Window {
+@@ -6297,6 +6428,38 @@ impl Window {
          hitbox
      }
  
@@ -1813,7 +1953,7 @@ index 1e993e6..2c96e9f 100644
      /// Set a hitbox which will act as a control area of the platform window.
      ///
      /// This method should only be called as part of the paint phase of element drawing.
-@@ -6619,6 +6763,21 @@ impl Window {
+@@ -6619,6 +6782,21 @@ impl Window {
          if self.last_input_modality != old_modality {
              self.refresh();
          }
@@ -1835,7 +1975,7 @@ index 1e993e6..2c96e9f 100644
  
          // Handlers may set this to false by calling `stop_propagation`.
          cx.propagate_event = true;
-@@ -6733,6 +6892,8 @@ impl Window {
+@@ -6733,6 +6911,8 @@ impl Window {
                  self.mouse_position = touch_drag.start_position;
                  PlatformInput::TouchDrag(touch_drag)
              }
@@ -1844,7 +1984,7 @@ index 1e993e6..2c96e9f 100644
              PlatformInput::BackGesture(back) => {
                  self.mouse_position = back.start_position;
                  PlatformInput::BackGesture(back)
-@@ -6949,8 +7110,17 @@ impl Window {
+@@ -6949,8 +7129,46 @@ impl Window {
          });
      }
  
@@ -1857,9 +1997,89 @@ index 1e993e6..2c96e9f 100644
 +        }
 +    }
 +
++    /// jq-player patch: takes `event` into the scroll gesture it belongs to, or begins one with it, and notes who may
++    /// take it. `false` if the gesture is over, as the pointer has left what it scrolled: nobody is to hear of it then.
++    fn latch_scroll(&mut self, event: &ScrollEvent) -> bool {
++        let now = Instant::now();
++        let mut latch = self
++            .scroll_latch
++            .take()
++            .filter(|latch| latch.goes_on(event, now))
++            .unwrap_or_else(|| {
++                ScrollLatch::new(event, &self.mouse_hit_test, &self.rendered_frame, now)
++            });
++        let scrolls = latch.follow(event.position, now);
++        if scrolls {
++            self.scroll_taking = Some(latch.taking(&self.mouse_hit_test, &self.rendered_frame));
++        }
++        if scrolls || !matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
++            self.scroll_latch = Some(latch);
++        }
++        scrolls
++    }
++
++    /// jq-player patch: the area of hitbox `id` was scrolled by the gesture going on, which is over once the pointer
++    /// leaves it. Only for a listener that lets the event go on to others.
++    pub(crate) fn note_scrolled(&mut self, id: HitboxId) {
++        if let Some(latch) = &mut self.scroll_latch {
++            latch.scrolled(id, &self.rendered_frame);
++        }
++    }
++
      fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
 -        self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
 +        self.mouse_hit_test = self.pointer_hit_test(&self.rendered_frame); // jq-player patch
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          if self.is_inspector_picking(cx) {
+@@ -6960,12 +7178,22 @@ impl Window {
+             return;
+         }
+ 
++        // jq-player patch: a scroll gesture stays with what it began on.
++        let scroll = event.downcast_ref::<ScrollEvent>();
++        if let Some(scroll) = scroll
++            && !self.latch_scroll(scroll)
++        {
++            self.reset_cursor_style(cx);
++            return;
++        }
++
+         let mut mouse_listeners = mem::take(&mut self.rendered_frame.mouse_listeners);
+ 
+         // Capture phase, events bubble from back to front. Handlers for this phase are used for
+         // special purposes, such as detecting events outside of a given Bounds.
+         for listener in &mut mouse_listeners {
+             let listener = listener.as_mut().unwrap();
++            self.scroll_asked.set(None); // jq-player patch
+             listener(event, DispatchPhase::Capture, self, cx);
+             if !cx.propagate_event {
+                 break;
+@@ -6976,6 +7204,7 @@ impl Window {
+         if cx.propagate_event {
+             for listener in mouse_listeners.iter_mut().rev() {
+                 let listener = listener.as_mut().unwrap();
++                self.scroll_asked.set(None); // jq-player patch
+                 listener(event, DispatchPhase::Bubble, self, cx);
+                 if !cx.propagate_event {
+                     break;
+@@ -6985,6 +7214,19 @@ impl Window {
+ 
+         self.rendered_frame.mouse_listeners = mouse_listeners;
+ 
++        // jq-player patch: whoever kept a scroll event to itself has scrolled.
++        if let Some(scroll) = scroll {
++            if !cx.propagate_event
++                && let Some(id) = self.scroll_asked.get()
++            {
++                self.note_scrolled(id);
++            }
++            self.scroll_taking = None;
++            if matches!(scroll.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
++                self.scroll_latch = None;
++            }
++        }
++
+         if cx.has_active_drag() {
+             if event.is::<MouseMoveEvent>() {
+                 // If this was a mouse move event, redraw the window so that the

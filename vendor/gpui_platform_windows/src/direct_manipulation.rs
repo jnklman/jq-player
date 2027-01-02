@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant}; // jq-player patch
 
 use anyhow::Result;
 use gpui::*;
@@ -8,10 +9,18 @@ use windows::Win32::{
     Foundation::*,
     Graphics::{DirectManipulation::*, Gdi::*},
     System::Com::*,
-    UI::{Input::Pointer::*, WindowsAndMessaging::*},
+    UI::{
+        Input::{HRAWINPUT, Pointer::*},
+        WindowsAndMessaging::*,
+    },
 };
 
+use crate::touchpad::{self, Fingers, StoppingTap}; // jq-player patch
 use crate::*;
+
+/// jq-player patch: how long after a scroll the touchpad's reports are still listened to, so that they are not asked
+/// for anew with each of several.
+const LISTEN_ON: Duration = Duration::from_secs(1);
 
 /// Default viewport size in pixels. The actual content size doesn't matter
 /// because we're using the viewport only for gesture recognition, not for
@@ -27,6 +36,10 @@ pub(crate) struct DirectManipulationHandler {
     scale_factor: Rc<Cell<f32>>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
     touch_point: Rc<Cell<Option<POINT>>>,
+    /// jq-player patch: the fingers on the touchpad, and when it last scrolled while they are listened to.
+    fingers: RefCell<Fingers>,
+    stopping_tap: StoppingTap,
+    scrolled: Cell<Option<Instant>>,
 }
 
 impl DirectManipulationHandler {
@@ -90,6 +103,9 @@ impl DirectManipulationHandler {
                 scale_factor,
                 pending_events,
                 touch_point,
+                fingers: RefCell::default(),
+                stopping_tap: StoppingTap::default(),
+                scrolled: Cell::new(None),
             })
         }
     }
@@ -147,6 +163,53 @@ impl DirectManipulationHandler {
         unsafe {
             self.update_manager.Update(None).log_err();
         }
+        self.listen_to_touchpad();
+    }
+
+    /// jq-player patch: has the touchpad tell of its fingers while it scrolls.
+    fn listen_to_touchpad(&self) {
+        let scrolls = self.touch_point.get().is_none()
+            && unsafe { self.viewport.GetStatus() }.is_ok_and(|status| {
+                status == DIRECTMANIPULATION_RUNNING || status == DIRECTMANIPULATION_INERTIA
+            });
+        if scrolls {
+            if self.scrolled.replace(Some(Instant::now())).is_none() {
+                self.fingers.borrow_mut().forget();
+            }
+            touchpad::listen(self.window, true);
+        } else if self.scrolled.get().is_some_and(|at| at.elapsed() > LISTEN_ON) {
+            self.scrolled.set(None);
+            touchpad::listen(self.window, false);
+        }
+    }
+
+    /// jq-player patch: a report of the touchpad (`WM_INPUT`). A finger that comes down stops a scroll that glides on,
+    /// also one that only rests or taps, of which Direct Manipulation does not hear.
+    pub fn on_touchpad_report(&self, input: HRAWINPUT) {
+        let down = self.fingers.borrow_mut().read(input);
+        if down && self.touch_point.get().is_none() && self.is_gliding() {
+            unsafe { self.viewport.Stop() }.log_err();
+            self.stopping_tap.stopped(Instant::now());
+        }
+    }
+
+    /// jq-player patch: whether a mouse message is the click of a tap that has only stopped a scroll.
+    pub fn is_stopping_tap(&self, msg: u32) -> bool {
+        let (button, down) = match msg {
+            WM_LBUTTONDOWN | WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => (MouseButton::Left, true),
+            WM_RBUTTONDOWN | WM_NCRBUTTONDOWN => (MouseButton::Right, true),
+            WM_MBUTTONDOWN | WM_NCMBUTTONDOWN => (MouseButton::Middle, true),
+            WM_LBUTTONUP | WM_NCLBUTTONUP => (MouseButton::Left, false),
+            WM_RBUTTONUP | WM_NCRBUTTONUP => (MouseButton::Right, false),
+            WM_MBUTTONUP | WM_NCMBUTTONUP => (MouseButton::Middle, false),
+            _ => return false,
+        };
+        if down {
+            let pressed = self.fingers.borrow().pressed();
+            self.stopping_tap.takes_press(button, pressed, Instant::now())
+        } else {
+            self.stopping_tap.takes_release(button)
+        }
     }
 
     pub fn drain_events(&self) -> Vec<PlatformInput> {
@@ -156,6 +219,7 @@ impl DirectManipulationHandler {
 
 impl Drop for DirectManipulationHandler {
     fn drop(&mut self) {
+        touchpad::listen(self.window, false); // jq-player patch
         unsafe {
             self.viewport.Stop().log_err();
             self.viewport.Abandon().log_err();

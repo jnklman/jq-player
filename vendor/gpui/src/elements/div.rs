@@ -3569,6 +3569,7 @@ impl Interactivity {
                     scroll_offset.y += delta_y;
                     scroll_offset.x += delta_x;
                     if *scroll_offset != old_scroll_offset {
+                        window.note_scrolled(hitbox.id); // jq-player patch
                         cx.notify(current_view);
                     }
                 }

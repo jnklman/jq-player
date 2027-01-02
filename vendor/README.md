@@ -89,6 +89,15 @@ A pointer that left the window (`MouseExited`) hovers nothing until it comes bac
 `pointer_hit_test` in `src/window.rs`): upstream kept hit-testing at the last position seen inside the window, so the
 next frame hovered the element there again, and its tooltip stayed open while the pointer was on another window.
 
+A scroll gesture stays with what it began on (`src/window/scroll_latch.rs`, used by `Window::dispatch_mouse_event` and
+`HitboxId::should_handle_scroll`): upstream hit-tests each event anew, so a touchpad's gliding on went over to whatever
+area the pointer was moved to. Only hitboxes that were under the pointer at the gesture's beginning may take its later
+events (recognized by their visible bounds, as ids are new in each frame), and once the pointer leaves the area that
+scrolled last, the rest of the gesture reaches no listener. That area is the first hitbox asked for by the listener that
+stopped the event, or the one GPUI's own scrolling has moved (`Window::note_scrolled` in `src/elements/div.rs`), so a
+listener for scroll events has to ask `should_handle_scroll` of its own hitbox first. A gesture goes from
+`TouchPhase::Started` to `Ended`; without phases (a wheel, Wayland) 200 ms without an event end it.
+
 Two elements with one id are a duplicate accessibility node, which ends a debug build, but only once an accessibility
 client is connected (on Windows a touch or the file picker connects one). A window of the test platform therefore has
 one from the start (`a11y_init` in `src/platform/test/window.rs`), so every test that draws such elements fails, and
@@ -126,6 +135,15 @@ scroll instead (`TouchClaim::PressOrPan`), Direct Manipulation gets it as well a
 Manipulation then lets go of it) or lifts before. One that comes down while the last scrolling runs on only stops that.
 Further fingers do the same by themselves (`Press` in `src/touch.rs`), as `TouchPressEvent`s. Whenever a finger comes
 down, presses of fingers Windows no longer knows are ended (`end_lost_presses`), so nothing stays held.
+
+`src/touchpad.rs`, `src/direct_manipulation.rs` (`listen_to_touchpad`, `on_touchpad_report`), `src/events.rs`
+(`WM_INPUT`) and two features of `windows` in `Cargo.toml`: a finger laid on the touchpad stops a scroll that glides on.
+Direct Manipulation is only handed fingers Windows sends `DM_POINTERHITTEST` for, so one that rests or taps did not
+reach it. The precision touchpad's own reports (raw input) tell of each finger by its contact id; one that was not there
+in the frame before stops the viewport while it is in inertia. They are listened to only while something scrolls and a
+second after, as they come with every touch of the touchpad in any program. The click Windows makes of a tap that
+stopped a scroll is kept from the app (`StoppingTap`): the first press within 500 ms of that finger and its release,
+unless the touchpad reports its own button as pressed down.
 
 `src/window.rs` (`WindowsDragDropHandler`): files dragged over a window from outside may be dropped only where the
 app prevented the default of the drag's move or release (`DispatchEventResult::default_prevented`), as a web page
