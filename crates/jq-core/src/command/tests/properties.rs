@@ -48,7 +48,7 @@ fn properties_are_set_and_read_back() {
     let text = |text: &str| Given::Text(text.into());
     let texts = |texts: &[&str]| Given::Texts(texts.iter().map(|text| (*text).to_owned()).collect());
     let number = Given::Number;
-    let file = |from: f64, to: f64, times: u32| jq_show::Material::File { from, to, times, gain_db: 0.0 };
+    let file = |from: f64, to: f64, times: u32| Part::file(from, to).times(times).material;
     let silence = |silence: f64| jq_show::Material::Silence { silence };
     let cues = |show: &Show, numbers: &[&str]| {
         Given::Cues(numbers.iter().map(|number| numbered(show, number).id).collect())
@@ -58,6 +58,7 @@ fn properties_are_set_and_read_back() {
     let wait = cues(&show, &["wait"]);
     use FadeShape as S;
     use Field as F;
+    use jq_show::Part;
     const FADER: Option<FadeDomain> = Some(FadeDomain::Fader);
     const DB: Option<FadeDomain> = Some(FadeDomain::Decibel);
     const AMPLITUDE: Option<FadeDomain> = Some(FadeDomain::Amplitude);
@@ -177,7 +178,19 @@ fn properties_are_set_and_read_back() {
         ),
         ("sound", "set parts none", F::Parts, word("none")),
         ("sound", "set parts 2 thru 4", F::Parts, Given::Parts(vec![file(2.0, 4.0, 1)])),
+        (
+            "sound",
+            "set parts 2 thru 4 reversed + 5 thru 6 reversed x2",
+            F::Parts,
+            Given::Parts(
+                [Part::file(2.0, 4.0), Part::file(5.0, 6.0).times(2)]
+                    .map(|p| p.reversed(true).material)
+                    .into(),
+            ),
+        ),
         ("sound", "set end-fade on", F::EndFade, word("on")),
+        ("sound", "set reversed on", F::Reversed, word("on")),
+        ("sound", "set reversed toggle", F::Reversed, word("off")),
         ("sound", "set curve db", F::Curve, curve(DB, S::Linear)),
         ("sound", "set curve db", F::FadeOutCurve, curve(DB, S::Linear)),
         ("sound", "set curve db s-curve", F::Curve, curve(DB, S::SCurve)),
@@ -373,7 +386,7 @@ fn parts_are_typed_as_ranges_and_silences() {
         CueKind::Sound(sound) => sound.clone(),
         _ => unreachable!(),
     };
-    let line = "0 thru 16 + 24 thru 40 x2 + silence 1.5 + 50.125 thru 52";
+    let line = "0 thru 16 + 24 thru 40 x2 + silence 1.5 + 50.125 thru 52 reversed";
     done(&mut show, &format!("cue sound set parts {line}")).unwrap();
     let parts = |sound: &SoundCue| sound.parts.iter().map(|s| s.material).collect::<Vec<_>>();
     assert_eq!(sound(&show).cue_length(100.0), 16.0 + 32.0 + 1.5 + 1.875);
@@ -390,7 +403,8 @@ fn parts_are_typed_as_ranges_and_silences() {
     assert_eq!(read, typed, "without the level");
     let edit = with_scene();
     assert_eq!(edit.next(&show, "cue sound set parts "), [line, "none", "silence"], "the parts as they are");
-    assert_eq!(edit.next(&show, "cue sound set parts 1 thru 2 "), ["x", "+", "and"]);
+    assert_eq!(edit.next(&show, "cue sound set parts 1 thru 2 "), ["reversed", "x", "+", "and"]);
+    assert_eq!(edit.next(&show, "cue sound set parts 1 thru 2 reversed "), ["x", "+", "and"]);
     done(&mut show, &format!("cue sound set parts {line}")).unwrap();
     assert_eq!(sound(&show).parts[1], Part::file(24.0, 40.0).times(2), "plain again");
 

@@ -58,6 +58,57 @@ fn parts_play_moved_repeated_and_with_silence() {
     assert_eq!(played_frames(&mut mix, 8), [1, 2, 3, 0, 0, 4, 5, 0]);
 }
 
+/// A reversed piece reads the file from its first frame down, with its loops, seeks and joins in cue frames like any other.
+#[test]
+fn a_piece_plays_backwards() {
+    let source = ramp_buffer(20);
+    let (mut ctl, mut mix) = setup(2);
+    ctl.play(VoiceParams::new(arranged(&source, &[Piece::backwards(19, 20)]))).unwrap();
+    assert_eq!(played_frames(&mut mix, 21), (0..20).rev().chain([0]).collect::<Vec<_>>());
+
+    // A part of it, between others that play forwards.
+    let pieces = [Piece::file(0, 3), Piece::backwards(9, 4), Piece::file(12, 2)];
+    let buffer = arranged(&source, &pieces);
+    ctl.play(VoiceParams::new(buffer.clone())).unwrap();
+    assert_eq!(played_frames(&mut mix, 10), [0, 1, 2, 9, 8, 7, 6, 12, 13, 0]);
+    let mut p = VoiceParams::new(buffer);
+    p.loops = [LoopRegion { start: 2, end: 5, repeats: Some(1), delay: 0 }].into();
+    ctl.play(p).unwrap();
+    assert_eq!(played_frames(&mut mix, 13), [0, 1, 2, 9, 8, 2, 9, 8, 7, 6, 12, 13, 0]);
+
+    // Split, it goes on without a fade; the way back is a jump.
+    let (a, b) = (Piece::backwards(19, 5), Piece::backwards(14, 15).with_fade(2, 2));
+    assert_eq!(join(&a, &b), Join::Same);
+    assert_eq!(join(&a, &b.with_gain(0.5)), Join::Level);
+    assert_eq!(join(&a, &Piece::file(14, 5)), Join::Jump);
+    assert_eq!(join(&Piece::file(0, 10), &Piece::backwards(10, 5)), Join::Jump);
+    ctl.play(VoiceParams::new(arranged(&source, &[a, b]))).unwrap();
+    assert_eq!(played_frames(&mut mix, 20), (0..20).rev().collect::<Vec<_>>());
+}
+
+/// In a crossfade a reversed piece is read on below its end, and from above its start; past the file it is silent.
+#[test]
+fn a_reversed_piece_crossfades_with_what_lies_beside_it() {
+    let source = ramp_buffer(100);
+    let pieces = [Piece::backwards(79, 20), Piece::backwards(39, 20).with_fade(2, 2)];
+    let buffer = arranged(&source, &pieces);
+    let route = buffer.arrangement().unwrap().route().clone();
+    assert_eq!(route.file_ranges(0..40).collect::<Vec<_>>(), [58..80, 20..42]);
+    let (mut ctl, mut mix) = setup(2);
+    ctl.play(VoiceParams::new(buffer)).unwrap();
+    for (n, got) in left_milli(&mut mix, 40).into_iter().enumerate() {
+        let (outgoing, incoming) = (79.0 - n as f32, 59.0 - n as f32);
+        let t = ((n as f32 - 18.0) / 4.0).clamp(0.0, 1.0);
+        let want = outgoing * (1.0 - t) + incoming * t;
+        assert!((got - want).abs() < 1e-3, "at {n}: {got} != {want}");
+    }
+    // At the file's end and start there is nothing to read on.
+    let edges =
+        [Piece::file(50, 10), Piece::backwards(99, 100).with_fade(4, 0), Piece::file(5, 9).with_fade(0, 4)];
+    let route = arranged(&source, &edges).arrangement().unwrap().route().clone();
+    assert_eq!(route.file_ranges(0..119).collect::<Vec<_>>(), [50..60, 0..100, 5..14]);
+}
+
 /// Where the file goes on at another level, the level fades evenly in dB,
 /// before or after the split as it was placed.
 #[test]

@@ -56,6 +56,11 @@ pub struct SoundCue {
     /// none: the whole file. See [`crate::parts`].
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub parts: Vec<Part>,
+    /// It plays backwards as a whole. All other times count in what is heard, the parts are in the order they are heard in,
+    /// and each plays the other way round than it is set ([`SoundCue::heard_parts`]). Changed by
+    /// [`SoundCue::set_reversed`], which takes all of that along.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub reversed: bool,
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub fade_in: f64,
     /// Fade time used when this cue is faded without an explicit time, and
@@ -115,6 +120,7 @@ impl SoundCue {
             vamps: Vec::new(),
             marks: Vec::new(),
             parts: Vec::new(),
+            reversed: false,
             fade_in: 0.0,
             fade_out: 0.0,
             end_fade: false,

@@ -82,12 +82,30 @@ pub(super) struct Lanes<'a> {
     pub(super) content: f64,
     pub(super) left: f64,
     pub(super) width: f32,
+    /// The cue's time runs from right to left.
+    pub(super) backwards: bool,
 }
 
 impl Lanes<'_> {
-    /// View x of a cue time (clamped to the content, as `px`).
-    pub(super) fn x(&self, secs: f64) -> f32 {
+    /// How far a cue time is from the side of the view the time runs from (px, clamped to the content).
+    pub(super) fn along(&self, secs: f64) -> f32 {
         ((secs * self.pps).clamp(0.0, self.content) - self.left) as f32
+    }
+
+    /// View x of a cue time.
+    pub(super) fn x(&self, secs: f64) -> f32 {
+        if self.backwards { self.width - self.along(secs) } else { self.along(secs) }
+    }
+
+    /// The left side (view x) and the width of the stretch between two cue times.
+    pub(super) fn stretch(&self, from: f64, to: f64) -> (f32, f32) {
+        let (from, to) = (self.x(from), self.x(to));
+        (from.min(to), (to - from).abs())
+    }
+
+    /// Whether `edge` of a stretch is at its left.
+    fn is_left(&self, edge: Edge) -> bool {
+        (edge == Edge::Start) != self.backwards
     }
 
     /// View x of a place in the file on the file lane.
@@ -197,7 +215,7 @@ impl Timeline {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let entity = cx.entity();
-        let left = if edge == Edge::Start { -EDGE_REACH } else { -(EDGE + EDGE_REACH) };
+        let left = if lanes.is_left(edge) { -EDGE_REACH } else { -(EDGE + EDGE_REACH) };
         let place = div().absolute().top(px(lane + BLOCK_TOP)).h(px(BLOCK)).left(px(lanes.x(secs)));
         grip(place, id, tip, label, move |e, cx| {
             entity.update(cx, |this, cx| {
@@ -220,11 +238,12 @@ impl Timeline {
     ) -> Vec<gpui_kit::AnyElement> {
         let (times, end, lane) = (lanes.times, lanes.end, self.cue_top());
         let (from, to) = (lanes.x(times.start), lanes.x(end));
+        let (left, width) = lanes.stretch(times.start, end);
         let bar = Block {
             id: "timeline-cue".into(),
             lane,
-            left: from,
-            width: to - from,
+            left,
+            width,
             colour: rgb(color::PRIMARY).into(),
             label: t!("wave.whole_cue"),
             name: t!("wave.whole_cue"),
@@ -232,10 +251,16 @@ impl Timeline {
         };
         let press =
             |this: &mut Self, _: &MouseDownEvent, cx: &mut Context<Self>| this.select(Selection::Cue, cx);
-        // Its label goes behind the square of a fade-in it would lie under.
         let fade_in = (times.start + times.fade_in).min(end);
-        let fade_in_at = lanes.x(fade_in).max(from + FADE_AWAY);
-        let after = fade_in_at - from.max(0.0);
+        let fade_out = (end - times.fade_out).max(times.start);
+        let (fade_in_at, fade_out_at) = if lanes.backwards {
+            (lanes.x(fade_in).min(from - FADE_AWAY), lanes.x(fade_out).max(to + FADE_AWAY))
+        } else {
+            (lanes.x(fade_in).max(from + FADE_AWAY), lanes.x(fade_out).min(to - FADE_AWAY))
+        };
+        // Its label goes behind the square of a fade at its left it would lie under.
+        let square = if lanes.backwards { times.end_fade.then_some(fade_out_at) } else { Some(fade_in_at) };
+        let after = square.map_or(f32::INFINITY, |at| at - left.max(0.0));
         let room = if !lanes.locked && (0.0..CUE_LABEL).contains(&after) { after } else { 0.0 };
         let mut list =
             vec![self.block(bar, press, window, cx).pl(px(room)).test_support().into_any_element()];
@@ -292,11 +317,10 @@ impl Timeline {
             t!("check.field.fade_in"),
         ));
         if times.end_fade {
-            let fade_out = (end - times.fade_out).max(times.start);
             list.push(fade(
                 "timeline-fade-out",
                 fade_out,
-                lanes.x(fade_out).min(to - FADE_AWAY),
+                fade_out_at,
                 Handle::FadeOut,
                 t!("wave.drag_fade_out"),
                 t!("check.field.fade_out"),
@@ -317,12 +341,13 @@ impl Timeline {
         let mut list = Vec::new();
         for (i, part) in parts.iter().enumerate() {
             let Some((from, to)) = bounds(parts, i, lanes.file_duration) else { continue };
+            let (left, width) = lanes.stretch(from, to);
             let block = Block {
                 id: ElementId::NamedInteger("timeline-part".into(), i as u64),
                 lane,
-                left: lanes.x(from),
+                left,
                 // A gap to the next one.
-                width: lanes.x(to) - lanes.x(from) - 1.0,
+                width: width - 1.0,
                 colour: part_edit::colour(part, 0, lanes.file_duration),
                 label: part_edit::title(i, part),
                 name: part_edit::label(i, part),
@@ -389,11 +414,12 @@ impl Timeline {
         let mut list = Vec::new();
         for (i, vamp) in vamps.iter().enumerate() {
             let number = i + 1;
+            let (left, width) = lanes.stretch(vamp.start, vamp.end);
             let block = Block {
                 id: ElementId::NamedInteger("timeline-vamp".into(), i as u64),
                 lane,
-                left: lanes.x(vamp.start),
-                width: lanes.x(vamp.end) - lanes.x(vamp.start),
+                left,
+                width,
                 colour: rgb(color::VAMP).into(),
                 label: t!("sound_main.vamp", number = number),
                 name: t!("sound_main.vamp", number = number),
@@ -456,54 +482,66 @@ impl Timeline {
             let there = |other: &&jq_show::Mark| other.at == at && !other.is_jump();
             let before = marks[..i].iter().filter(there).count();
             let last = marks[i + 1..].iter().find(there).is_none();
-            let left = lanes.x(at) - TRIGGER_IN + before as f32 * TRIGGER_BOX;
+            // From the side the time runs from, as all here; backwards its box ends at its time.
+            let backwards = lanes.backwards;
+            let side = lanes.along(at) - TRIGGER_IN + before as f32 * TRIGGER_BOX;
             // (Not in order while one is dragged.)
             let next = marks
                 .iter()
                 .filter(|other| other.at > at)
-                .map(|other| lanes.x(other.at) - if other.is_jump() { 12.0 } else { TRIGGER_IN })
+                .map(|other| lanes.along(other.at) - if other.is_jump() { 12.0 } else { TRIGGER_IN })
                 .fold(lanes.content as f32 - lanes.left as f32, f32::min);
-            let room = next - left - TRIGGER_BOX - TRIGGER_GAP;
+            let room = next - side - TRIGGER_BOX - TRIGGER_GAP;
             let colour = look.colour;
             let label = look.cue.clone().filter(|_| last && room >= TRIGGER_LABEL).map(|cue| {
                 div()
                     .max_w(px(room))
-                    .pl(px(3.0))
+                    .map(|this| if backwards { this.pr(px(3.0)) } else { this.pl(px(3.0)) })
                     .truncate()
                     .text_size(px(12.0))
                     .line_height(px(24.0))
                     .text_color(rgb(if on { color::FG } else { color::FG_2 }))
                     .child(cue)
             });
-            let element = div()
-                .id(id.clone())
-                .absolute()
-                .top(px(lane + 2.0))
-                .left(px(left))
-                .h(px(24.0))
-                .flex()
-                .map(|this| {
-                    if lanes.locked {
-                        this.cursor_pointer()
-                    } else {
-                        this.cursor(CursorStyle::ResizeLeftRight).touch_drag()
-                    }
-                })
-                .child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            paint_triangle(bounds, TRIGGER_IN, TRIGGER, colour, window);
-                            if !on {
-                                paint_triangle(bounds, TRIGGER_IN + 2.0, 7.0, color::CANVAS, window);
-                            }
-                        },
+            let element =
+                div()
+                    .id(id.clone())
+                    .absolute()
+                    .top(px(lane + 2.0))
+                    .map(|this| {
+                        if backwards { this.right(px(side)).flex_row_reverse() } else { this.left(px(side)) }
+                    })
+                    .h(px(24.0))
+                    .flex()
+                    .map(|this| {
+                        if lanes.locked {
+                            this.cursor_pointer()
+                        } else {
+                            this.cursor(CursorStyle::ResizeLeftRight).touch_drag()
+                        }
+                    })
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                paint_triangle(bounds, TRIGGER_IN, TRIGGER, colour, backwards, window);
+                                if !on {
+                                    paint_triangle(
+                                        bounds,
+                                        TRIGGER_IN + 2.0,
+                                        7.0,
+                                        color::CANVAS,
+                                        backwards,
+                                        window,
+                                    );
+                                }
+                            },
+                        )
+                        .flex_none()
+                        .w(px(TRIGGER_BOX))
+                        .h_full(),
                     )
-                    .flex_none()
-                    .w(px(TRIGGER_BOX))
-                    .h_full(),
-                )
-                .children(label);
+                    .children(label);
             let press = move |this: &mut Self, e: &MouseDownEvent, cx: &mut Context<Self>| {
                 this.grab(Handle::Mark(i), cx);
                 this.keep_grip(at, e.position.x, cx);
@@ -582,11 +620,12 @@ impl Timeline {
         let Selection::Section { from, to } = self.selection else { return Vec::new() };
         let (top, height) = (self.wave_top(), self.wave_height());
         let place = || div().absolute().top(px(top)).h(px(height));
+        let (left, width) = lanes.stretch(from, to);
         let mut list = vec![
             place()
                 .id("timeline-section")
-                .left(px(lanes.x(from)))
-                .w(px(lanes.x(to) - lanes.x(from)))
+                .left(px(left))
+                .w(px(width))
                 .bg(alpha(color::FG, 0.13))
                 .test_support()
                 .into_any_element(),
@@ -747,7 +786,8 @@ impl Timeline {
             let Some(part) = times.parts.get(span.part).filter(|part| part.gain_db() != 0.0) else {
                 continue;
             };
-            if x(span.end()) - x(span.at) < 64.0 {
+            let (left, width) = lanes.stretch(span.at, span.end());
+            if width < 64.0 {
                 continue;
             }
             let db = part.gain_db();
@@ -756,7 +796,7 @@ impl Timeline {
                 div()
                     .absolute()
                     .top(px(if db < -24.0 { y - 18.0 } else { y + 3.0 }))
-                    .left(px(x(span.at) + 10.0))
+                    .left(px(left + 10.0))
                     .font_family(font::MONO)
                     .text_size(px(11.0))
                     .line_height(px(15.0))
@@ -768,7 +808,7 @@ impl Timeline {
             );
         }
         if let Some(part) = self.selected() {
-            list.extend(self.fade_bar(times, part, file, x, lanes.locked, cx));
+            list.extend(self.fade_bar(lanes, part, cx));
             if !lanes.locked
                 && let Some(item) = times.parts.get(part).filter(|part| !part.is_silence())
                 && let Some((from, to)) = bounds(&times.parts, part, file)
@@ -778,14 +818,15 @@ impl Timeline {
                     .iter()
                     .find(|pass| pass.part == part)
                     .map_or(item.gain_db(), |p| p.gain_db);
+                let (left, width) = lanes.stretch(from, to);
                 list.push(
                     div()
                         .id("timeline-level")
                         .absolute()
                         .top(px(self.line_y(level) - LINE_GRIP / 2.0))
                         .h(px(LINE_GRIP))
-                        .left(px(x(from)))
-                        .w(px((x(to) - x(from)).max(4.0)))
+                        .left(px(left))
+                        .w(px(width.max(4.0)))
                         .cursor(CursorStyle::ResizeUpDown)
                         .touch_drag()
                         .role(Role::Button)
@@ -870,22 +911,15 @@ impl Timeline {
     }
 
     /// The fade into part `part` as a window over the waveform with a yellow bar at its top, which is dragged sideways,
-    /// and a handle at each of its ends, which changes its length (unless `locked`); nothing where no fade joins the part.
-    fn fade_bar(
-        &self,
-        times: &Times,
-        part: usize,
-        file_duration: f64,
-        x: impl Fn(f64) -> f32,
-        locked: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<gpui_kit::AnyElement> {
-        let Some(window) = fade_window(times, part, file_duration) else {
+    /// and a handle at each of its ends, which changes its length (unless locked); nothing where no fade joins the part.
+    fn fade_bar(&self, lanes: &Lanes, part: usize, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let locked = lanes.locked;
+        let Some(window) = fade_window(lanes.times, part, lanes.file_duration) else {
             return Vec::new();
         };
         let wave_top = self.wave_top();
-        let (from, to) = (x(window.at - window.before), x(window.at + window.after));
-        let width = (to - from).max(1.0);
+        let (from, width) = lanes.stretch(window.at - window.before, window.at + window.after);
+        let width = width.max(1.0);
         let shade = div()
             .absolute()
             .top(px(wave_top))
@@ -926,17 +960,15 @@ impl Timeline {
         // The handles lie over the bar's ends; where it is too narrow for all three, beside it.
         let middle = from + width / 2.0;
         let handle = |edge: Edge, cx: &mut Context<Self>| {
-            let (id, left, label) = match edge {
-                Edge::Start => (
-                    "timeline-fade-start",
-                    (from + FADE_EDGE_IN).min(middle - 6.0) - FADE_EDGE,
-                    t!("wave.fade_start", number = part + 1),
-                ),
-                Edge::End => (
-                    "timeline-fade-end",
-                    (from + width - FADE_EDGE_IN).max(middle + 6.0),
-                    t!("wave.fade_end", number = part + 1),
-                ),
+            let (id, label) = match edge {
+                Edge::Start => ("timeline-fade-start", t!("wave.fade_start", number = part + 1)),
+                Edge::End => ("timeline-fade-end", t!("wave.fade_end", number = part + 1)),
+            };
+            let at_left = lanes.is_left(edge);
+            let left = if at_left {
+                (from + FADE_EDGE_IN).min(middle - 6.0) - FADE_EDGE
+            } else {
+                (from + width - FADE_EDGE_IN).max(middle + 6.0)
             };
             let line = div().w(px(3.0)).h_full().rounded(px(1.5)).bg(rgb(color::FADE_SOFT));
             div()
@@ -948,9 +980,12 @@ impl Timeline {
                 .w(px(FADE_EDGE))
                 .flex()
                 // Its line at the edge of the fade.
-                .map(|this| match edge {
-                    Edge::Start => this.justify_end().pr(px(FADE_EDGE_IN - 3.0)),
-                    Edge::End => this.pl(px(FADE_EDGE_IN - 3.0)),
+                .map(|this| {
+                    if at_left {
+                        this.justify_end().pr(px(FADE_EDGE_IN - 3.0))
+                    } else {
+                        this.pl(px(FADE_EDGE_IN - 3.0))
+                    }
                 })
                 .role(Role::Button)
                 .aria_label(SharedString::from(label))

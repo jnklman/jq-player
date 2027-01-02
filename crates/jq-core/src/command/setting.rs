@@ -53,6 +53,8 @@ pub enum Field {
     Rate,
     Transpose,
     PreservePitch,
+    /// Whether a sound cue plays backwards as a whole.
+    Reversed,
     Normalized,
     /// The busses it goes to, each at a level; of a volume cue, those it fades the level of its targets to. Where a
     /// line names cues of both kinds, it is for those that sound.
@@ -216,6 +218,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::Rate, "rate", Kind::Percent),
         (F::Transpose, "transpose", Kind::Semitones),
         (F::PreservePitch, "preserve-pitch", Kind::Switch),
+        (F::Reversed, "reversed", Kind::Switch),
         (F::Normalized, "normalized", Kind::Switch),
         (F::Bus, "bus", Kind::Sends),
         (F::Effects, "effects", Kind::Chain),

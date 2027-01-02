@@ -1,5 +1,5 @@
 //! The parts of a sound cue: which ranges of its file play, in which
-//! order, how often and how loud, without touching the file.
+//! order, how often, how loud and which way round, without touching the file.
 //!
 //! The parts laid end to end are the cue's own time line, *cue time*;
 //! every other position of the cue (start, end, vamps, marks, position cues)
@@ -15,6 +15,7 @@
 //! matched to the old one through the file.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -65,7 +66,7 @@ pub enum Material {
     /// So many seconds of silence.
     Silence { silence: f64 },
     /// From `from` to `to` (seconds in the file), `times` times in a row, at
-    /// `gain_db` (−60…+12).
+    /// `gain_db` (−60…+12); `reversed`: backwards, from `to` down to `from`.
     File {
         from: f64,
         to: f64,
@@ -73,6 +74,8 @@ pub enum Material {
         times: u32,
         #[serde(default, skip_serializing_if = "omit_in_file")]
         gain_db: f64,
+        #[serde(default, skip_serializing_if = "omit_in_file")]
+        reversed: bool,
     },
 }
 
@@ -83,7 +86,8 @@ fn one() -> u32 {
 impl Part {
     /// `from`–`to` of the file, once, at full level.
     pub fn file(from: f64, to: f64) -> Self {
-        Self { material: Material::File { from, to, times: 1, gain_db: 0.0 }, fade: None, fade_before: None }
+        let material = Material::File { from, to, times: 1, gain_db: 0.0, reversed: false };
+        Self { material, fade: None, fade_before: None }
     }
 
     /// `secs` of silence.
@@ -105,6 +109,23 @@ impl Part {
             *gain_db = db;
         }
         self
+    }
+
+    /// The same part played backwards, or forwards (a silence has no direction).
+    pub fn reversed(mut self, backwards: bool) -> Self {
+        if let Material::File { reversed, .. } = &mut self.material {
+            *reversed = backwards;
+        }
+        self
+    }
+
+    /// The part as it is heard in a cue that plays as a whole backwards (`in_reversed`), or not: the other way round then.
+    pub fn heard(self, in_reversed: bool) -> Self {
+        self.reversed(self.is_reversed() != in_reversed)
+    }
+
+    pub fn is_reversed(&self) -> bool {
+        matches!(self.material, Material::File { reversed: true, .. })
     }
 
     /// The same part with a fade of `fade` into it, `before` of it before the split.
@@ -180,13 +201,19 @@ pub struct Span {
     /// Where it starts, cue seconds.
     pub at: f64,
     pub len: f64,
-    /// Where it starts in the file; `None` is silence.
+    /// Where its range of the file starts (reversed, it plays from that range's end down to here); `None` is silence.
     pub from: Option<f64>,
+    pub reversed: bool,
 }
 
 impl Span {
     pub fn end(&self) -> f64 {
         self.at + self.len
+    }
+
+    /// The file time it plays `offset` seconds into it; `None` in silence.
+    pub fn file_at(&self, offset: f64) -> Option<f64> {
+        Some(self.from? + if self.reversed { self.len - offset } else { offset })
     }
 }
 
@@ -198,7 +225,7 @@ pub fn spans(parts: &[Part], file_secs: f64) -> Vec<Span> {
         let len = s.pass_len(file_secs);
         let from = s.range(file_secs).map(|(from, _)| from);
         for pass in 0..s.passes() {
-            spans.push(Span { part, pass, at, len, from });
+            spans.push(Span { part, pass, at, len, from, reversed: s.is_reversed() });
             at += len;
         }
     }
@@ -224,8 +251,9 @@ pub struct Pass {
     pub pass: u32,
     /// Cue seconds it starts at.
     pub at: f64,
-    /// File seconds it starts at; `None` is silence.
+    /// File seconds its range starts at (see [`Span::from`]); `None` is silence.
     pub from: Option<f64>,
+    pub reversed: bool,
     /// Seconds it lasts.
     pub len: f64,
     /// Its level, dB (silence 0).
@@ -248,7 +276,7 @@ impl Pass {
 /// How a pass follows the one before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Join {
-    /// The file goes on at the same level (or silence follows silence).
+    /// The file goes on the same way round at the same level (or silence follows silence).
     Same,
     /// The file goes on at another level.
     Level,
@@ -259,6 +287,8 @@ pub enum Join {
 /// How pass `next` follows pass `prev`: what kind of fade joins them.
 pub fn join(prev: &Pass, next: &Pass) -> Join {
     let continuous = match (prev.from, next.from) {
+        (Some(_), Some(_)) if prev.reversed != next.reversed => false,
+        (Some(p), Some(n)) if prev.reversed => (n + next.len - p).abs() < EPS,
         (Some(p), Some(n)) => (p + prev.len - n).abs() < EPS,
         (None, None) => true,
         _ => false,
@@ -275,6 +305,53 @@ pub fn join(prev: &Pass, next: &Pass) -> Join {
 impl SoundCue {
     pub fn has_parts(&self) -> bool {
         !self.parts.is_empty()
+    }
+
+    /// Its parts as they are heard: in a cue played backwards ([`SoundCue::reversed`]) each the other way round than it is
+    /// set, and without parts the whole file as one. Empty where the file plays as it is (or how long it is, is not known).
+    pub fn heard_parts(&self, file_secs: f64) -> Vec<Part> {
+        if self.reversed && !self.has_parts() && file_secs.is_finite() && file_secs > 0.0 {
+            return vec![Part::file(0.0, file_secs).reversed(true)];
+        }
+        self.parts.iter().map(|part| part.heard(self.reversed)).collect()
+    }
+
+    /// Every pass of it as it is heard; empty where the file plays as it is.
+    pub fn spans(&self, file_secs: f64) -> Vec<Span> {
+        spans(&self.heard_parts(file_secs), file_secs)
+    }
+
+    /// [`SoundCue::spans`], or its file as one pass.
+    fn timeline(&self, file_secs: f64) -> Vec<Span> {
+        let spans = self.spans(file_secs);
+        if self.has_parts() || !spans.is_empty() {
+            return spans;
+        }
+        vec![Span { part: 0, pass: 0, at: 0.0, len: file_secs, from: Some(0.0), reversed: false }]
+    }
+
+    /// Plays it backwards as a whole, or forwards again: what was heard last comes first, and a part that is set to play
+    /// backwards itself plays forwards in it. Marks, vamps, start and end go with their material (see
+    /// [`SoundCue::reverse_parts`]), as they count in what is heard; without parts they stay where they are while the
+    /// length of the file is not known.
+    pub fn set_reversed(&mut self, reversed: bool, file_secs: f64) -> Remap {
+        if self.reversed == reversed {
+            return Remap::identity();
+        }
+        if self.has_parts() {
+            let remap = self.reverse_parts(0..self.parts.len(), file_secs);
+            // Only their order has changed, not how each is set.
+            self.parts.iter_mut().for_each(|part| *part = part.reversed(!part.is_reversed()));
+            self.reversed = reversed;
+            return remap;
+        }
+        let old = self.timeline(file_secs);
+        self.reversed = reversed;
+        if !file_secs.is_finite() || file_secs <= 0.0 {
+            return Remap::identity();
+        }
+        let link = Link { pass: 0, offset: 0.0, at: 0.0, len: file_secs, primary: true, turned: true };
+        self.relink(old, Vec::new(), vec![link])
     }
 
     /// Seconds the cue's time line lasts with a file of `file_secs` seconds:
@@ -322,7 +399,7 @@ impl SoundCue {
         let mut parts: Vec<usize> = self
             .resolve(file_secs)
             .into_iter()
-            .filter(|p| p.pass == 0 && self.parts[p.part].fade_before.is_some())
+            .filter(|p| p.pass == 0 && self.parts.get(p.part).is_some_and(|part| part.fade_before.is_some()))
             .filter(|p| {
                 let (from, to) = (p.at - p.before, p.at + p.after);
                 self.vamps.iter().any(|v| from.max(v.start) < to.min(v.end) - EPS)
@@ -336,27 +413,31 @@ impl SoundCue {
     /// Where cue time `t` lies in the parts; `None` without parts or
     /// outside them (the cue's end belongs to its last pass).
     pub(crate) fn locate(&self, t: f64, file_secs: f64) -> Option<Place> {
-        let spans = spans(&self.parts, file_secs);
+        let spans = self.spans(file_secs);
         let (i, offset) = locate(&spans, t, true).or_else(|| locate(&spans, t, false))?;
         let span = spans[i];
-        Some(Place { part: span.part, pass: span.pass, offset, file: span.from.map(|from| from + offset) })
+        Some(Place { part: span.part, pass: span.pass, offset, file: span.file_at(offset) })
     }
 
     /// The file time cue time `t` plays: itself without parts, `None` in
     /// silence or outside the parts.
     pub fn file_time(&self, t: f64, file_secs: f64) -> Option<f64> {
-        if self.has_parts() { self.locate(t, file_secs)?.file } else { Some(t) }
+        if self.heard_parts(file_secs).is_empty() { Some(t) } else { self.locate(t, file_secs)?.file }
     }
 
     /// Every cue time at which file time `t` plays, in order.
     pub fn cue_times(&self, t: f64, file_secs: f64) -> Vec<f64> {
-        if !self.has_parts() {
+        let spans = self.spans(file_secs);
+        if spans.is_empty() && !self.has_parts() {
             return vec![t];
         }
-        let mut times: Vec<f64> = spans(&self.parts, file_secs)
+        let mut times: Vec<f64> = spans
             .into_iter()
             .filter_map(|span| {
                 let from = span.from?;
+                if span.reversed {
+                    return (from + EPS < t && t <= from + span.len + EPS).then_some(span.end() - (t - from));
+                }
                 (from - EPS <= t && t < from + span.len - EPS).then_some(span.at + (t - from))
             })
             .collect();
@@ -368,16 +449,18 @@ impl SoundCue {
     /// parts (the file plays as it is). Passes of no length are left out.
     pub fn resolve(&self, file_secs: f64) -> Vec<Pass> {
         let mut passes: Vec<Pass> = Vec::new();
-        for span in spans(&self.parts, file_secs) {
+        let parts = self.heard_parts(file_secs);
+        for span in spans(&parts, file_secs) {
             if span.len <= EPS {
                 continue;
             }
-            let part = &self.parts[span.part];
+            let part = &parts[span.part];
             let mut pass = Pass {
                 part: span.part,
                 pass: span.pass,
                 at: span.at,
                 from: span.from,
+                reversed: span.reversed,
                 len: span.len,
                 gain_db: if span.from.is_some() { part.gain_db() } else { 0.0 },
                 before: 0.0,
@@ -496,16 +579,18 @@ fn locate(spans: &[Span], t: f64, right: bool) -> Option<(usize, f64)> {
 
 /// Where a pass of an edited cue came from, as an edit that knows it says:
 /// pass `pass` of the cue before the edit, from `offset` seconds into it; a
-/// copy unless `primary`.
+/// copy unless `primary`; `turned`: the other way round.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Origin {
     pass: usize,
     offset: f64,
     primary: bool,
+    turned: bool,
 }
 
 /// A stretch of the material before an edit and where it is after it: `len`
-/// seconds from `offset` into old pass `pass` now play from cue time `at`; a
+/// seconds from `offset` into old pass `pass` now play from cue time `at`,
+/// `turned` the other way round; a
 /// copy unless `primary` (each stretch has at most one original).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Link {
@@ -514,6 +599,22 @@ struct Link {
     at: f64,
     len: f64,
     primary: bool,
+    turned: bool,
+}
+
+impl Link {
+    /// Where the material `offset` seconds into the old pass plays now.
+    fn at(&self, offset: f64) -> f64 {
+        let along = offset - self.offset;
+        self.at + if self.turned { self.len - along } else { along }
+    }
+
+    /// Where a position `offset` seconds into the old pass goes: with its material, but one on an edge of a turned
+    /// stretch stays on that edge, as it is about where the stretch begins or ends.
+    fn position(&self, offset: f64) -> f64 {
+        let along = offset - self.offset;
+        if self.turned && (along < EPS || along > self.len - EPS) { self.at + along } else { self.at(offset) }
+    }
 }
 
 /// One edit: the passes before it and where their material is after it.
@@ -530,15 +631,7 @@ struct Piece {
     old_to: f64,
     new_from: f64,
     new_to: f64,
-}
-
-/// The passes of a cue with `parts`, or its file as one pass without any.
-fn timeline(parts: &[Part], file_secs: f64) -> Vec<Span> {
-    if parts.is_empty() {
-        vec![Span { part: 0, pass: 0, at: 0.0, len: file_secs, from: Some(0.0) }]
-    } else {
-        spans(parts, file_secs)
-    }
+    turned: bool,
 }
 
 /// The links of passes `new` whose origins are known (one per pass, `None`
@@ -548,7 +641,8 @@ fn given_links(new: &[Span], origins: &[Option<Origin>]) -> Vec<Link> {
         .zip(origins)
         .filter_map(|(span, origin)| {
             let o = (*origin)?;
-            Some(Link { pass: o.pass, offset: o.offset, at: span.at, len: span.len, primary: o.primary })
+            let Origin { pass, offset, primary, turned } = o;
+            Some(Link { pass, offset, at: span.at, len: span.len, primary, turned })
         })
         .collect()
 }
@@ -565,28 +659,39 @@ fn file_links(old: &[Span], new: &[Span]) -> Vec<Link> {
     let mut links: Vec<Link> = Vec::new();
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let covering = |spans: &[Span]| -> Vec<(usize, f64, f64)> {
+        // The passes that play it, and how far into each it begins.
+        let covering = |spans: &[Span]| -> Vec<(usize, f64)> {
             (spans.iter().enumerate())
                 .filter_map(|(i, span)| {
                     let (from, to) = range(span)?;
-                    (from <= a + EPS && b <= to + EPS).then_some((i, from, span.at))
+                    let offset = if span.reversed { to - b } else { a - from };
+                    (from <= a + EPS && b <= to + EPS).then_some((i, offset))
                 })
                 .collect()
         };
         let (was, is) = (covering(old), covering(new));
-        for (k, &(pass, of, _)) in was.iter().enumerate() {
-            for (j, &(_, nf, at)) in is.iter().enumerate() {
+        for (k, &(pass, offset)) in was.iter().enumerate() {
+            for (j, &(now, into)) in is.iter().enumerate() {
                 let primary = if k < is.len() { j == k } else { j == 0 };
-                let link = Link { pass, offset: a - of, at: at + (a - nf), len: b - a, primary };
-                // One with the link before it where the material goes on.
+                let (before, after) = (old[pass].reversed, new[now].reversed);
+                let at = new[now].at + into;
+                let link = Link { pass, offset, at, len: b - a, primary, turned: before != after };
+                // One with the link before it in the file where the material goes on (backwards, before that one).
+                let goes_on = |was: f64, len: f64, is: f64, reversed: bool| {
+                    (if reversed { is + link.len - was } else { was + len - is }).abs() < EPS
+                };
                 let joined = links.iter_mut().rev().find(|l| {
                     l.pass == pass
                         && l.primary == primary
-                        && (l.offset + l.len - link.offset).abs() < EPS
-                        && (l.at + l.len - link.at).abs() < EPS
+                        && l.turned == link.turned
+                        && goes_on(l.offset, l.len, link.offset, before)
+                        && goes_on(l.at, l.len, link.at, after)
                 });
                 match joined {
-                    Some(l) => l.len += link.len,
+                    Some(l) => {
+                        (l.offset, l.at) = (l.offset.min(link.offset), l.at.min(link.at));
+                        l.len += link.len;
+                    }
                     None => links.push(link),
                 }
             }
@@ -613,7 +718,7 @@ impl Step {
             let (lo, hi) = (link.offset, link.offset + link.len);
             if lo - EPS <= o && o <= hi + EPS {
                 let side = if right { o < hi - EPS } else { o > lo + EPS };
-                let found = (!link.primary, link.at + (o - link.offset));
+                let found = (!link.primary, link.position(o));
                 if side { inside.push(found) } else { edge.push(found) }
             }
         }
@@ -631,11 +736,13 @@ impl Step {
             let (o1, o2) = (from.max(old.at) - old.at, to.min(old.end()) - old.at);
             let (lo, hi) = (o1.max(link.offset), o2.min(link.offset + link.len));
             if hi > lo + EPS {
+                let (a, b) = (link.at(lo), link.at(hi));
                 pieces.push(Piece {
                     old_from: old.at + lo,
                     old_to: old.at + hi,
-                    new_from: link.at + lo - link.offset,
-                    new_to: link.at + hi - link.offset,
+                    new_from: a.min(b),
+                    new_to: a.max(b),
+                    turned: link.turned,
                 });
             }
         }
@@ -679,6 +786,13 @@ impl Step {
             (end, old_end) = (piece.new_to, piece.old_to);
         }
         (end > first.new_from + EPS).then_some(Vamp { start: first.new_from, end })
+    }
+
+    /// Where old range `from`–`to` is now if all of it lies in one stretch that was turned round.
+    fn turned(&self, from: f64, to: f64) -> Option<(f64, f64)> {
+        let pieces = self.pieces(from, to, false);
+        let piece = pieces.iter().find(|p| p.turned && p.old_from <= from + EPS && to <= p.old_to + EPS)?;
+        Some((piece.new_from, piece.new_to))
     }
 
     /// Where a start at old time `t` is now: with its material, or where the
@@ -734,6 +848,11 @@ impl Remap {
             .fold(vec![t], |times, step| times.into_iter().flat_map(|t| step.images(t, true, true)).collect())
     }
 
+    /// Whether any of the material plays the other way round now.
+    fn is_turned(&self) -> bool {
+        self.steps.iter().any(|step| step.links.iter().any(|link| link.turned))
+    }
+
     fn vamp(&self, v: Vamp) -> Option<Vamp> {
         self.steps.iter().try_fold(v, |v, step| step.vamp(v))
     }
@@ -785,10 +904,25 @@ impl SoundCue {
             }
         }
         self.vamps = self.vamps.iter().filter_map(|&v| remap.vamp(v)).collect();
+        // What plays of a stretch that was turned round: its end is the start now.
+        let turned =
+            remap.steps.iter().try_fold((self.start, self.end.unwrap_or(f64::INFINITY)), |range, step| {
+                step.turned(range.0, range.1.min(step.old.last().map_or(0.0, Span::end)))
+            });
+        if let Some((start, end)) = turned.filter(|_| self.start != 0.0 || self.end.is_some()) {
+            let length = remap.steps.last().into_iter().flat_map(|step| &step.links);
+            let length = length.map(|link| link.at + link.len).fold(0.0, f64::max);
+            (self.start, self.end) = (start, Some(end).filter(|end| *end < length - EPS));
+            return;
+        }
         if self.start != 0.0 {
             self.start = remap.start(self.start).unwrap_or(0.0);
         }
         self.end = self.end.and_then(|end| remap.end(end));
+        if self.end.is_some_and(|end| end <= self.start) && remap.is_turned() {
+            // They no longer enclose anything.
+            (self.start, self.end) = (0.0, None);
+        }
     }
 
     /// The passes of part `index`, as indexes into `spans`.
@@ -834,8 +968,9 @@ impl SoundCue {
             return Remap::identity();
         }
         let (had, start, end) = (self.has_parts(), self.start, self.end);
-        let old = timeline(&self.parts, file_secs);
-        let links = file_links(&old, &timeline(&parts, file_secs));
+        let old = self.timeline(file_secs);
+        let after = SoundCue { parts: parts.clone(), reversed: self.reversed, ..Self::placeholder() };
+        let links = file_links(&old, &after.timeline(file_secs));
         let length = self.cue_length(file_secs);
         let remap = self.relink(old, parts, links);
         if !had {
@@ -856,7 +991,7 @@ impl SoundCue {
             .map(|(index, &part)| {
                 let origins = Self::passes_of(spans, index)
                     .into_iter()
-                    .map(|pass| Some(Origin { pass, offset: 0.0, primary: true }))
+                    .map(|pass| Some(Origin { pass, offset: 0.0, primary: true, turned: false }))
                     .collect();
                 (part, origins)
             })
@@ -873,7 +1008,10 @@ impl SoundCue {
             return Remap::identity();
         }
         let start = self.start.max(0.0);
-        self.set_parts(vec![Part::file(start, end.max(start))], file_secs)
+        let end = end.max(start);
+        // Backwards they count from the file's end.
+        let (from, to) = if self.reversed { (file_secs - end, file_secs - start) } else { (start, end) };
+        self.set_parts(vec![Part::file(from, to)], file_secs)
     }
 
     /// Splits the part (or the pass of a repeated one) at cue time `t` in
@@ -884,14 +1022,14 @@ impl SoundCue {
     pub fn split_part_at(&mut self, t: f64, file_secs: f64) -> Remap {
         let first = self.first_cut(file_secs);
         let Some(t) = first.place(t) else { return first };
-        let old = spans(&self.parts, file_secs);
+        let old = self.spans(file_secs);
         let Some((i, o)) = locate(&old, t, true) else { return first };
         let span = old[i];
         let (k, j) = (span.part, span.pass);
         let part = self.parts[k];
         let n = part.passes();
         let ids = Self::passes_of(&old, k);
-        let origin = |pass: usize, offset: f64| Some(Origin { pass, offset, primary: true });
+        let origin = |pass: usize, offset: f64| Some(Origin { pass, offset, primary: true, turned: false });
         let mut replacement: Vec<(Part, Vec<Option<Origin>>)> = Vec::new();
         let at_join = o <= EPS || o >= span.len - EPS;
         if at_join && j == 0 {
@@ -906,9 +1044,11 @@ impl SoundCue {
         } else {
             let (a, b) = match part.material {
                 Material::Silence { .. } => (Part::silence(o), Part::silence(span.len - o)),
-                Material::File { from, to, gain_db, .. } => {
-                    let cut = span.from.unwrap_or(from) + o;
-                    (Part::file(from, cut).gain(gain_db), Part::file(cut, to).gain(gain_db))
+                Material::File { from, to, gain_db, reversed, .. } => {
+                    let cut = span.file_at(o).unwrap_or(from);
+                    let (low, high) = (Part::file(from, cut), Part::file(cut, to));
+                    let (a, b) = if span.reversed { (high, low) } else { (low, high) };
+                    (a.gain(gain_db).reversed(reversed), b.gain(gain_db).reversed(reversed))
                 }
             };
             let a = if j == 0 { a.fade(part.fade, part.fade_before) } else { a };
@@ -939,7 +1079,7 @@ impl SoundCue {
         if index >= self.parts.len() {
             return Remap::identity();
         }
-        let old = spans(&self.parts, file_secs);
+        let old = self.spans(file_secs);
         let mut new = self.unchanged(&old);
         new.remove(index);
         self.rebuild(file_secs, old, new)
@@ -951,11 +1091,51 @@ impl SoundCue {
         let Some(&part) = self.parts.get(index).filter(|s| !s.is_silence()) else {
             return Remap::identity();
         };
-        let old = spans(&self.parts, file_secs);
+        let old = self.spans(file_secs);
         let mut new = self.unchanged(&old);
         let silence = Part::silence(part.len(file_secs)).fade(part.fade, part.fade_before);
         new[index] = (silence, vec![None]);
         self.rebuild(file_secs, old, new)
+    }
+
+    /// Turns what parts `range` play together round: each plays the other way, the last of them first. All of it
+    /// takes the time it took; marks and vamps in it go with their material, but what stands at the edge of a part
+    /// stays at that edge. What plays between start and end is the same if both lie in there, else they stay where they
+    /// are. Done twice, all is as it was.
+    pub fn reverse_parts(&mut self, range: Range<usize>, file_secs: f64) -> Remap {
+        let range = range.start..range.end.min(self.parts.len());
+        if range.is_empty() {
+            return Remap::identity();
+        }
+        let old = self.spans(file_secs);
+        let mut new = self.unchanged(&old);
+        let (first, inside) = (self.parts[range.start], self.parts[range.clone()].to_vec());
+        let turned = &mut new[range.clone()];
+        turned.reverse();
+        for (i, (part, origins)) in turned.iter_mut().enumerate() {
+            // The fade that joined two parts joins them still, mirrored with them.
+            let (fade, before) = match i.checked_sub(1).map(|before| inside[inside.len() - 1 - before]) {
+                None => (first.fade, first.fade_before),
+                Some(joined) => {
+                    let mirrored = |before: f64| joined.fade.map_or(before, |fade| (fade - before).max(0.0));
+                    (joined.fade, joined.fade_before.map(mirrored))
+                }
+            };
+            *part = part.reversed(!part.is_reversed()).fade(fade, before);
+            origins.iter_mut().flatten().for_each(|origin| origin.turned = true);
+        }
+        let end_of = |index: usize| old.iter().rfind(|span| span.part == index).map(Span::end);
+        let from = old.iter().find(|span| span.part == range.start).map_or(0.0, |span| span.at);
+        let to = range.clone().rev().find_map(end_of).unwrap_or(from);
+        let (start, end, length) = (self.start, self.end, self.cue_length(file_secs));
+        let remap = self.rebuild(file_secs, old, new);
+        (self.start, self.end) = (start, end);
+        let until = end.map_or(length, |end| end.min(length));
+        if (start != 0.0 || end.is_some()) && start >= from - EPS && until <= to + EPS {
+            self.start = (from + to - until).max(0.0);
+            self.end = Some(from + to - start).filter(|end| *end < length - EPS);
+        }
+        remap
     }
 
     /// Moves part `from` to place `to` (counted after taking it out).
@@ -964,7 +1144,7 @@ impl SoundCue {
         if from >= count || to >= count || from == to {
             return Remap::identity();
         }
-        let old = spans(&self.parts, file_secs);
+        let old = self.spans(file_secs);
         let mut new = self.unchanged(&old);
         let moved = new.remove(from);
         new.insert(to, moved);
@@ -976,7 +1156,7 @@ impl SoundCue {
         if index >= self.parts.len() {
             return Remap::identity();
         }
-        let old = spans(&self.parts, file_secs);
+        let old = self.spans(file_secs);
         let mut new = self.unchanged(&old);
         let (part, origins) = new[index].clone();
         let copies = origins.into_iter().map(|o| o.map(|o| Origin { primary: false, ..o })).collect();
@@ -992,13 +1172,13 @@ impl SoundCue {
         let Some(&part) = self.parts.get(index).filter(|s| !s.is_silence() && s.passes() != times) else {
             return Remap::identity();
         };
-        let old = spans(&self.parts, file_secs);
+        let old = self.spans(file_secs);
         let ids = Self::passes_of(&old, index);
         let mut new = self.unchanged(&old);
         let origins = (0..times as usize)
             .map(|j| match ids.get(j) {
-                Some(&pass) => Some(Origin { pass, offset: 0.0, primary: true }),
-                None => ids.last().map(|&pass| Origin { pass, offset: 0.0, primary: false }),
+                Some(&pass) => Some(Origin { pass, offset: 0.0, primary: true, turned: false }),
+                None => ids.last().map(|&pass| Origin { pass, offset: 0.0, primary: false, turned: false }),
             })
             .collect();
         new[index] = (part.times(times), origins);
@@ -1012,20 +1192,24 @@ impl SoundCue {
         if !(from.is_finite() && to.is_finite() && to > from) {
             return Remap::identity();
         }
-        let old = spans(&self.parts, file_secs);
+        let old = self.spans(file_secs);
         let ids = Self::passes_of(&old, index);
         let mut new = self.unchanged(&old);
         let trimmed = match part.material {
             Material::Silence { .. } => Part { material: Material::Silence { silence: to - from }, ..part },
-            Material::File { times, gain_db, .. } => {
-                Part { material: Material::File { from, to, times, gain_db }, ..part }
+            Material::File { times, gain_db, reversed, .. } => {
+                Part { material: Material::File { from, to, times, gain_db, reversed }, ..part }
             }
         };
         let shift = match (trimmed.range(file_secs), part.range(file_secs)) {
+            (Some((_, new_to)), Some((_, old_to))) if part.heard(self.reversed).is_reversed() => {
+                old_to - new_to
+            }
             (Some((new_from, _)), Some((old_from, _))) => new_from - old_from,
             _ => 0.0,
         };
-        let origins = ids.iter().map(|&pass| Some(Origin { pass, offset: shift, primary: true })).collect();
+        let origin = |pass| Some(Origin { pass, offset: shift, primary: true, turned: false });
+        let origins = ids.iter().map(|&pass| origin(pass)).collect();
         new[index] = (trimmed, origins);
         self.rebuild(file_secs, old, new)
     }
@@ -1101,7 +1285,7 @@ impl SoundCue {
         let first = self.first_cut(file_secs);
         let t = if had { t } else { (t - start).clamp(0.0, self.cue_length(file_secs)) };
         let split = first.then(self.split_part_at(t, file_secs));
-        let old = spans(&self.parts, file_secs);
+        let old = self.spans(file_secs);
         let index = old
             .iter()
             .find(|span| span.pass == 0 && span.at >= t - EPS)

@@ -14,6 +14,11 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- Sounds can play backwards: a whole sound cue with "Play backwards" in the inspector's tab "Sound", or a single part of a sound
+  cue or playlist item with "Play backwards" in the waveform dialog. The waveform of a cue played backwards stays as it is, and
+  the playhead runs from right to left. In such a cue, a part that is set to play
+  backwards itself plays forwards. Marks, triggers, vamps, start and end move with their material. As commands:
+  `cue 1 set reversed on`, `cue 1 set parts 0 thru 16 reversed`.
 - Timecode as LTC, for the lighting or video desk: a sound cue sends it from a start time of its own (01:00:00:00 if you
   leave it), and it follows the cue's own time through pauses, jumps and other speeds. In a loop or vamp it jumps back
   with the music or runs on. The cue started last sends; when it ends, the one before it goes on.

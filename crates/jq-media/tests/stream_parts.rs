@@ -24,7 +24,7 @@ fn long_mp3(name: &str, copies: usize) -> PathBuf {
 
 /// `count` parts of 0.2 to 0.8 s from anywhere in `frames`, joined by
 /// 5 ms crossfades before the split (the default); every fifth one plays
-/// twice, every seventh is followed by silence. Always the same.
+/// twice, every third backwards, every seventh is followed by silence. Always the same.
 fn scattered(frames: usize, count: usize) -> Vec<Piece> {
     let mut seed = 0x2545_f491_4f6c_dd1du64;
     let mut next = |n: usize| {
@@ -38,7 +38,8 @@ fn scattered(frames: usize, count: usize) -> Vec<Piece> {
     for i in 0..count {
         let len = RATE as usize / 5 + next(RATE as usize * 3 / 5);
         let from = next(frames - len);
-        let piece = Piece::file(from, len).with_fade(crossfade, 0);
+        let piece = if i % 3 == 2 { Piece::backwards(from + len - 1, len) } else { Piece::file(from, len) };
+        let piece = piece.with_fade(crossfade, 0);
         pieces.push(piece);
         if i % 5 == 4 {
             pieces.push(piece);
@@ -102,6 +103,17 @@ fn run(name: &str, copies: usize, parts: usize, speed: f64) {
         played.cue_secs, played.underruns, played.start
     );
     drop((buffer, source));
+    std::fs::remove_file(path).ok();
+    assert_eq!(played.underruns, 0, "frames played as silence");
+}
+
+/// A whole long file backwards: each chunk is a seek of its own.
+#[test]
+fn a_long_mp3_plays_backwards_without_underruns() {
+    let path = long_mp3("backwards", 240);
+    let source = Arc::new(open_stream(&path, RATE).unwrap());
+    let frames = source.frames();
+    let played = play(&AudioBuffer::arranged(source, &[Piece::backwards(frames - 1, frames)]), 8.0);
     std::fs::remove_file(path).ok();
     assert_eq!(played.underruns, 0, "frames played as silence");
 }

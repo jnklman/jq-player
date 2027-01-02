@@ -39,9 +39,10 @@ pub(super) fn file_ranges(spans: &[Span], from: f64, to: f64) -> Vec<(f64, f64)>
     spans
         .iter()
         .filter_map(|span| {
-            let file = span.from?;
             let (since, until) = (from.max(span.at), to.min(span.end()));
-            (until > since).then_some((file + since - span.at, until - since))
+            // Backwards, the later end comes first in the file.
+            let first = span.file_at(if span.reversed { until } else { since } - span.at)?;
+            (until > since).then_some((first, until - since))
         })
         .take(16)
         .collect()
@@ -74,11 +75,11 @@ pub(in crate::waveform) fn cue_columns(
                 return (0.0, None);
             };
             let colour = colours.get(pass).copied();
-            let Some(from) = span.from else {
+            let until = ((column + 1) as f64 / per_sec).min(span.end());
+            let (Some(a), Some(b)) = (span.file_at(since - span.at), span.file_at(until - span.at)) else {
                 return (0.0, colour);
             };
-            let file_since = from + (since - span.at);
-            let file_until = from + (((column + 1) as f64 / per_sec).min(span.end()) - span.at);
+            let (file_since, file_until) = (a.min(b), a.max(b));
             let detail = level.and_then(|level| tiles.at(level, file_since));
             let peak = level_of(detail.unwrap_or(overview), file_since, file_until.max(file_since));
             let middle = since + (file_until - file_since) / 2.0;
@@ -118,7 +119,8 @@ pub(super) fn file_columns(
         .collect()
 }
 
-/// A pass's ribbon: its place on the file lane, its place in the cue (view x), its colour.
+/// A pass's ribbon: its place on the file lane, its place in the cue (view x), its colour. Of a reversed pass the
+/// place on the file lane runs from right to left, so the ribbon is twisted.
 pub(super) struct Ribbon {
     pub(super) file: (f32, f32),
     pub(super) cue: (f32, f32),
@@ -193,11 +195,12 @@ pub(super) fn paint_ribbons(ribbons: &[Ribbon], lane_top: f32, bounds: Bounds<Pi
     }
 }
 
-/// What a fade takes away is shaded, its curve drawn over it, in the stretch `height` px high from `top` down.
+/// What a fade takes away is shaded, its curve drawn over it, in the stretch `height` px high from `top` down; `place`
+/// gives the view x of a cue time, `pps` px a second.
 pub(super) fn paint_fades(
     fades: &[FadeSegment],
     pps: f64,
-    left: f64,
+    place: impl Fn(f64) -> f32,
     top: f32,
     height: f32,
     bounds: Bounds<Pixels>,
@@ -206,7 +209,7 @@ pub(super) fn paint_fades(
     if height <= 0.0 || pps <= 0.0 {
         return;
     }
-    let x = |secs: f64| bounds.origin.x + px((secs * pps - left) as f32);
+    let x = |secs: f64| bounds.origin.x + px(place(secs));
     let y = |gain: f64| bounds.origin.y + px(top + (1.0 - gain as f32) * height);
     let top = bounds.origin.y + px(top);
     for fade in fades {
@@ -255,12 +258,24 @@ pub fn paint_diamond(bounds: Bounds<Pixels>, side: f32, window: &mut Window) {
 }
 
 /// A trigger's handle: a triangle pointing right, `side` px high, in `colour`, whose left side stands `left` px into its box
-/// and in the middle of its height.
-pub fn paint_triangle(bounds: Bounds<Pixels>, left: f32, side: f32, colour: u32, window: &mut Window) {
-    let (left, middle) = (bounds.origin.x + px(left), bounds.center().y);
+/// and in the middle of its height; `backwards` all of it the other way round, from the right side of its box.
+pub fn paint_triangle(
+    bounds: Bounds<Pixels>,
+    left: f32,
+    side: f32,
+    colour: u32,
+    backwards: bool,
+    window: &mut Window,
+) {
+    let middle = bounds.center().y;
+    let (left, tip) = if backwards {
+        (bounds.right() - px(left), -side * TRIANGLE)
+    } else {
+        (bounds.origin.x + px(left), side * TRIANGLE)
+    };
     let mut path = PathBuilder::fill();
     path.move_to(point(left, middle - px(side / 2.0)));
-    path.line_to(point(left + px(side * TRIANGLE), middle));
+    path.line_to(point(left + px(tip), middle));
     path.line_to(point(left, middle + px(side / 2.0)));
     path.close();
     if let Ok(path) = path.build() {

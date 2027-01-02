@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use jq_engine::stream::CHUNK_FRAMES;
 use jq_engine::{AudioBuffer, Piece, db_to_gain};
 use jq_media::START_FRAMES;
 use jq_show::SoundCue;
@@ -15,7 +16,7 @@ use jq_show::parts::{Join, Pass, join};
 use crate::runner::frames_of;
 
 /// The pieces the parts of `s` make of a file of `file_secs` seconds, at
-/// `rate` frames a second; empty without parts.
+/// `rate` frames a second (without parts, but reversed: the whole file as one); empty where the file plays as it is.
 ///
 /// Cue edges are rounded to frames (each piece ends at its rounded cue
 /// end), so cue time never drifts from the frames however many pieces there
@@ -32,15 +33,20 @@ pub fn pieces(s: &SoundCue, file_secs: f64, rate: f64) -> Vec<Piece> {
     let mut prev: Option<Pass> = None;
     for pass in s.resolve(file_secs) {
         let len = frames(pass.at + pass.len).saturating_sub(at);
-        let from = pass.from.map(|from| match (prev, pieces.last()) {
-            (Some(prev), Some(Piece { from: Some(before), len, .. })) if join(&prev, &pass) != Join::Jump => {
-                before + len
+        let from = pass.from.map(|from| {
+            let goes_on = prev.is_some_and(|prev| join(&prev, &pass) != Join::Jump);
+            let after = |piece: &Piece| piece.file_frame(isize::try_from(piece.len).ok()?);
+            match pieces.last().filter(|_| goes_on).and_then(after) {
+                Some(after) => after,
+                // Its last frame is the one before its range's end.
+                None if pass.reversed => frames(from + pass.len).saturating_sub(1),
+                None => frames(from),
             }
-            _ => frames(from),
         });
         let fade = |secs: f64| frames(secs).min(u32::MAX as usize) as u32;
         pieces.push(Piece {
             from,
+            reversed: pass.reversed,
             len,
             gain: db_to_gain((pass.gain_db - loudest) as f32),
             before: fade(pass.before),
@@ -56,11 +62,11 @@ pub fn pieces(s: &SoundCue, file_secs: f64, rate: f64) -> Vec<Piece> {
 /// What sound cue `s` plays: `file` itself, or with parts `file`
 /// arranged by them (control thread; allocates).
 pub fn cue_buffer(s: &SoundCue, file: Arc<AudioBuffer>) -> Arc<AudioBuffer> {
-    if !s.has_parts() {
-        return file;
-    }
     let rate = f64::from(file.sample_rate());
     let pieces = pieces(s, file.frames() as f64 / rate, rate);
+    if pieces.is_empty() && !s.has_parts() {
+        return file;
+    }
     Arc::new(AudioBuffer::arranged(file, &pieces))
 }
 
@@ -82,10 +88,11 @@ pub fn rearranged(like: &AudioBuffer, file: Arc<AudioBuffer>) -> Arc<AudioBuffer
 /// `start`: `start` itself without parts; with them, the place of every
 /// piece that the first [`START_FRAMES`] cue frames read (a short first
 /// part needs the next one's start too), including where a fade into a
-/// piece reads before it. Never empty, so the file is still asked for when
+/// piece reads before it. A place stands for what follows it, so a piece
+/// read backwards has a second one, a chunk further down. Never empty, so the file is still asked for when
 /// nothing of it plays there.
 pub fn file_places(s: &SoundCue, start: usize, file_frames: Option<usize>, rate: f64) -> Vec<usize> {
-    if !s.has_parts() {
+    if !s.has_parts() && !s.reversed {
         return vec![start];
     }
     let file_secs = file_frames.map_or(f64::INFINITY, |frames| frames as f64 / rate);
@@ -104,9 +111,20 @@ pub fn file_places(s: &SoundCue, start: usize, file_frames: Option<usize>, rate:
             && reads_from < end
             && reads_to > start
         {
-            let place = (from + start.max(reads_from)).saturating_sub(at);
-            if !places.contains(&place) {
-                places.push(place);
+            let cue = start.max(reads_from);
+            let mut add = |place: usize| {
+                if !places.contains(&place) {
+                    places.push(place);
+                }
+            };
+            if piece.reversed {
+                let last = file_frames.map_or(usize::MAX, |frames| frames.saturating_sub(1));
+                let place = (from + at).saturating_sub(cue).min(last);
+                let bottom = (from + 1).saturating_sub(piece.len + after);
+                add(place);
+                add(place.saturating_sub(CHUNK_FRAMES).max(bottom).min(place));
+            } else {
+                add((from + cue).saturating_sub(at));
             }
         }
         at += piece.len;
@@ -138,6 +156,38 @@ mod tests {
         assert_eq!(froms, [Some(0), Some(2), Some(6)]);
         assert_eq!(lens, [2, 1, 2], "each ends at its rounded cue end: 2, 3, 5");
         assert_eq!(jq_engine::join(&pieces[0], &pieces[1]), jq_engine::Join::Same);
+    }
+
+    #[test]
+    fn a_reversed_part_begins_with_the_last_frame_of_its_range() {
+        // 3 frames a second, split at 1.5 s, which is no whole frame.
+        let whole = sound(vec![Part::file(1.0, 2.0).reversed(true)]);
+        assert_eq!(pieces(&whole, 10.0, 3.0), [Piece::backwards(5, 3)]);
+        let split = sound(vec![Part::file(1.5, 2.0).reversed(true), Part::file(1.0, 1.5).reversed(true)]);
+        let pieces = pieces(&split, 10.0, 3.0);
+        assert_eq!(pieces, [Piece::backwards(5, 2), Piece::backwards(3, 1)]);
+        assert_eq!(jq_engine::join(&pieces[0], &pieces[1]), jq_engine::Join::Same);
+    }
+
+    #[test]
+    fn a_reversed_start_reads_the_chunks_below_it() {
+        let rate = 48_000.0;
+        let s = sound(vec![Part::file(0.0, 100.0).reversed(true)]);
+        let last = 4_800_000 - 1;
+        assert_eq!(file_places(&s, 0, Some(last + 1), rate), [last, last - CHUNK_FRAMES]);
+        assert_eq!(file_places(&s, 1000, Some(last + 1), rate), [last - 1000, last - 1000 - CHUNK_FRAMES]);
+        let short = sound(vec![Part::file(10.0, 10.5).reversed(true)]);
+        // As a whole, without parts; while its length is not known, nothing better than the file's start.
+        let whole = SoundCue { reversed: true, ..sound(vec![]) };
+        assert_eq!(file_places(&whole, 0, Some(last + 1), rate), [last, last - CHUNK_FRAMES]);
+        assert_eq!(file_places(&whole, 0, None, rate), [0]);
+        let file =
+            |frames: usize| Arc::new(AudioBuffer::from_interleaved_stereo(48_000, vec![0.0; 2 * frames]));
+        let buffer = cue_buffer(&whole, file(100));
+        let played: Vec<Piece> = buffer.arrangement().unwrap().pieces().map(|(_, piece)| piece).collect();
+        assert_eq!(played, [Piece::backwards(99, 100)]);
+        assert!(cue_buffer(&sound(vec![]), file(100)).arrangement().is_none());
+        assert_eq!(file_places(&short, 0, None, rate), [503_999, 480_000], "not below the part");
     }
 
     #[test]

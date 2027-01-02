@@ -597,7 +597,8 @@ fn read_chunks(data: &StreamData, source: Source, decoder: StreamDecoder) {
 /// that [`AHEAD`] chunks' worth of cue frames read along its route (both
 /// sides of each join's fade included, at most [`ROUTE_CHUNKS`] from at most
 /// [`ROUTE_LEGS`] pieces), and behind
-/// it the chunk before the one its position reads.
+/// it the chunk before the one its position reads (after it, where the
+/// file is read backwards).
 fn wanted_chunks(data: &StreamData) -> Vec<usize> {
     let count = data.chunk_count();
     let last = data.frames().div_ceil(data.chunk_frames());
@@ -628,12 +629,16 @@ fn wanted_chunks(data: &StreamData) -> Vec<usize> {
         add(data.chunk_of(hint) + 1, &mut wanted);
     }
     for (p, route) in &followed {
-        let file = match route {
-            Some(route) => route.file_at(*p),
-            None => Some(*p),
+        let (file, reversed) = match route {
+            Some(route) => match route.reading_at(*p) {
+                Some(reading) => (reading.first(), reading.reversed),
+                None => continue,
+            },
+            None => (*p, false),
         };
-        if let Some(c) = file.map(|f| data.chunk_of(f)).filter(|&c| c > 0) {
-            add(c - 1, &mut wanted);
+        let chunk = data.chunk_of(file);
+        if let Some(behind) = if reversed { chunk.checked_add(1) } else { chunk.checked_sub(1) } {
+            add(behind, &mut wanted);
         }
     }
     wanted
@@ -648,8 +653,10 @@ fn chunks_ahead(data: &StreamData, position: usize, route: Option<&Route>) -> Ve
     };
     let horizon = position..position.saturating_add(AHEAD * data.chunk_frames());
     let mut chunks = Vec::new();
-    for file in route.file_ranges(horizon).take(ROUTE_LEGS) {
-        for c in data.chunk_of(file.start)..=data.chunk_of(file.end - 1) {
+    for reading in route.readings(horizon).take(ROUTE_LEGS) {
+        let (first, last) = (data.chunk_of(reading.frames.start), data.chunk_of(reading.frames.end - 1));
+        for i in 0..=last - first {
+            let c = if reading.reversed { last - i } else { first + i };
             if !chunks.contains(&c) {
                 if chunks.len() == ROUTE_CHUNKS {
                     return chunks;
@@ -715,6 +722,15 @@ mod tests {
         assert_eq!(wanted_chunks(&data), [5, 4]);
         data.report_position(0, 12 * C);
         assert_eq!(wanted_chunks(&data), [30, 31], "in silence: ahead, nothing behind");
+    }
+
+    #[test]
+    fn a_reversed_piece_is_loaded_from_its_end_down() {
+        let pieces = [Piece::backwards(53 * C - 1, 3 * C), Piece::file(20 * C, C)];
+        let data = voice_on(&pieces, 0);
+        assert_eq!(wanted_chunks(&data), [52, 51, 50, 20, 53], "down to its start, then one behind");
+        data.report_position(0, C + 10);
+        assert_eq!(wanted_chunks(&data), [51, 50, 20, 52]);
     }
 
     #[test]

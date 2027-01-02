@@ -38,6 +38,9 @@ fn buffer(dice: &mut Dice, least: usize) -> Arc<AudioBuffer> {
             let pieces: Vec<Piece> = (0..dice.roll(5))
                 .map(|_| {
                     let from = dice.roll(frames as u32 + 1) as usize;
+                    if dice.roll(3) == 0 {
+                        return Piece::backwards(from, dice.roll(from as u32 + 2) as usize);
+                    }
                     Piece::file(from, dice.roll((frames - from) as u32 + 1) as usize)
                 })
                 .collect();

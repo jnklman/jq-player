@@ -290,7 +290,7 @@ impl Runner {
         let (rate, pitch) = s.speed.factors();
         PreviewSound {
             path: self.media.resolve(&s.file),
-            arranged: s.has_parts().then(|| Arc::new(s.clone())),
+            arranged: (s.has_parts() || s.reversed).then(|| Arc::new(s.clone())),
             start: s.start,
             end: s.end,
             gain: db_to_gain(self.level_db(s.volume_db, normalize_of(s)) as f32),

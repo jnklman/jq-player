@@ -49,6 +49,7 @@ fn shown(locked: bool) -> Shown {
         version: 0,
         file_duration: Some(100.0),
         times: Times {
+            reversed: false,
             parts: Vec::new(),
             start: 0.0,
             end: None,
@@ -544,6 +545,7 @@ fn the_level_line_shows_the_level_fades(cx: &mut gpui_kit::TestAppContext) {
                 content: 400.0,
                 left: 0.0,
                 width: 400.0,
+                backwards: false,
             };
             timeline.level_lines(&lanes)
         };

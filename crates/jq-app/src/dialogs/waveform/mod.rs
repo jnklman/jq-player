@@ -513,6 +513,11 @@ impl WaveformDialog {
         self.select(Selection::Cue, cx);
     }
 
+    /// Turns the selected part round.
+    fn reverse_part(&mut self, cx: &mut Context<Self>) {
+        self.on_selected(|sound, part, file| sound.reverse_parts(part..part + 1, file), |part| part, cx);
+    }
+
     /// Replaces the selected section with as much silence.
     fn silence_section(&mut self, cx: &mut Context<Self>) {
         let Selection::Section { from, to } = self.selection(cx) else { return };
@@ -772,6 +777,8 @@ impl WaveformDialog {
         self.trimming = true;
         cx.notify();
         let range = within.map(|(_, range)| range);
+        let heard = within.and_then(|(index, _)| part_edit::heard(&self.draft, index));
+        let side = heard.map_or(edge, |part| part_edit::file_edge(&part, edge));
         let reading =
             cx.background_executor().spawn(async move { audible_range(&cache, &media_dir, &file, range) });
         cx.spawn(async move |this, cx| {
@@ -781,7 +788,7 @@ impl WaveformDialog {
                 match audible {
                     Ok(Some(audible)) => match within {
                         Some((index, (from, to))) => {
-                            let (from, to) = match edge {
+                            let (from, to) = match side {
                                 Edge::Start => (((audible.start * 1000.0).floor() / 1000.0).max(from), to),
                                 Edge::End => (
                                     from,
@@ -800,6 +807,8 @@ impl WaveformDialog {
                         }
                         None => {
                             let duration = this.timeline.read(cx).duration(cx);
+                            let audible =
+                                if this.draft.reversed { audible.reversed(duration) } else { audible };
                             let next = trim_times(&this.draft, edge, audible, duration);
                             this.commit(next, cx);
                         }

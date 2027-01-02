@@ -158,6 +158,28 @@ pub fn silenced(times: &Times, from: f64, to: f64, file_secs: f64) -> (Times, Re
     (next, remap.then(silenced), parts.start)
 }
 
+/// Part `index` as it is heard: in a cue played backwards the other way round than it is set.
+pub fn heard(times: &Times, index: usize) -> Option<Part> {
+    Some(times.parts.get(index)?.heard(times.reversed))
+}
+
+/// The colours of `spans`, the passes of `times`: those of their parts, or of a waveform without any.
+pub fn colours(times: &Times, spans: &[Span], file_secs: f64) -> Vec<Hsla> {
+    let of = |span: &Span| {
+        times.parts.get(span.part).map_or(rgb(color::FG_2).into(), |part| colour(part, span.pass, file_secs))
+    };
+    spans.iter().map(of).collect()
+}
+
+/// The edge of its range of the file that `edge` of `part` (as it is [`heard`]) is: of a reversed part the other one.
+pub fn file_edge(part: &Part, edge: Edge) -> Edge {
+    match edge {
+        Edge::Start if part.is_reversed() => Edge::End,
+        Edge::End if part.is_reversed() => Edge::Start,
+        edge => edge,
+    }
+}
+
 /// The level line's height (0 at the top of the waveform, 1 at its bottom) of `db`.
 pub fn db_share(db: f64) -> f64 {
     ((TOP_DB - db) / (TOP_DB - BOTTOM_DB)).clamp(0.0, 1.0)
@@ -339,7 +361,7 @@ pub fn snap(value: f64, targets: &[f64], near: f64) -> f64 {
         .unwrap_or(value)
 }
 
-/// The edges (`from`, `to`) part `part` gets with `edge` moved by `delta` seconds and snapped to `targets` within
+/// The edges (`from`, `to`) part `part` (as it is [`heard`]) gets with `edge` moved by `delta` seconds and snapped to `targets` within
 /// `near` (none: not snapped); a silence's edges are 0 and its length. Never shorter than [`MIN_PART`], never outside
 /// the file.
 pub fn trimmed(
@@ -350,6 +372,7 @@ pub fn trimmed(
     targets: &[f64],
     near: f64,
 ) -> (f64, f64) {
+    let delta = if part.is_reversed() { -delta } else { delta };
     match part.material {
         Material::Silence { silence } => {
             let length = match edge {
@@ -358,7 +381,7 @@ pub fn trimmed(
             };
             (0.0, round_ms(length.max(MIN_PART)))
         }
-        Material::File { from, to, .. } => match edge {
+        Material::File { from, to, .. } => match file_edge(part, edge) {
             Edge::Start => {
                 let at = snap(from + delta, targets, near);
                 // A part may end before that already: a clamp to less than 0 panics.
@@ -400,16 +423,18 @@ pub fn colour(part: &Part, pass: u32, file_secs: f64) -> Hsla {
     colour
 }
 
-/// What a part's block is labelled: "Part 3", "Part 3 ×2" for a repeated one, "Silence".
+/// What a part's block is labelled: "Part 3", "Part 3 ×2" for a repeated one, "← Part 3" for one set to play backwards, "Silence".
 pub fn title(index: usize, part: &Part) -> String {
     let name = if part.is_silence() { t!("wave.silence") } else { t!("wave.part", number = index + 1) };
+    let name = if part.is_reversed() { format!("← {name}") } else { name };
     if part.passes() > 1 { format!("{name} ×{}", part.passes()) } else { name }
 }
 
-/// The accessible name of part `index`: its number and place in the file (or its silence), and how often.
+/// The accessible name of part `index`: its number and place in the file (or its silence), how often, and if it is
+/// set to play backwards.
 pub fn label(index: usize, part: &Part) -> String {
     let number = index + 1;
-    match part.material {
+    let name = match part.material {
         Material::Silence { silence } => {
             t!("wave.part_silence", number = number, length = fmt_position(silence))
         }
@@ -423,7 +448,8 @@ pub fn label(index: usize, part: &Part) -> String {
         Material::File { from, to, .. } => {
             t!("wave.part_range", number = number, from = fmt_position(from), to = fmt_position(to))
         }
-    }
+    };
+    if part.is_reversed() { t!("wave.part_reversed", part = name) } else { name }
 }
 
 impl Times {
@@ -492,6 +518,17 @@ mod tests {
         assert_eq!(trimmed(&Part::silence(2.0), Edge::Start, 5.0, FILE, &[], 0.0), (0.0, MIN_PART));
         let short = Part::file(0.0, 0.004);
         assert_eq!(trimmed(&short, Edge::Start, 1.0, FILE, &[], 0.0), (0.0, 0.004), "shorter than allowed");
+    }
+
+    /// Dragged to the right, its start takes away from the end of its range.
+    #[test]
+    fn the_edges_of_a_reversed_part_are_those_of_what_is_heard() {
+        let part = Part::file(10.0, 20.0).reversed(true);
+        assert_eq!(trimmed(&part, Edge::Start, 2.0, FILE, &[], 0.0), (10.0, 18.0));
+        assert_eq!(trimmed(&part, Edge::End, 2.0, FILE, &[], 0.0), (8.0, 20.0));
+        assert_eq!(trimmed(&part, Edge::End, 2.0, FILE, &[7.9], 0.2), (7.9, 20.0), "snaps in the file");
+        assert_eq!(trimmed(&part, Edge::End, 20.0, FILE, &[], 0.0), (0.0, 20.0));
+        assert_eq!(title(1, &part.times(2)), format!("← {} ×2", t!("wave.part", number = 2)));
     }
 
     #[test]

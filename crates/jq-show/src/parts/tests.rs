@@ -782,3 +782,199 @@ fn a_part_a_file_asks_to_play_billions_of_times_does_not_take_all_memory() {
     assert_eq!(passes.len(), MAX_PASSES as usize + 1);
     assert!(close(sound.cue_length(FILE), passes.last().unwrap().at + 1.0), "as long as it plays");
 }
+
+fn reversed(from: f64, to: f64) -> Part {
+    Part::file(from, to).reversed(true)
+}
+
+#[test]
+fn a_reversed_part_plays_from_its_end_to_its_start() {
+    let s = cue(vec![Part::file(0.0, 10.0), reversed(20.0, 30.0).times(2)]);
+    assert!(close(s.cue_length(FILE), 30.0));
+    assert_eq!(s.file_time(10.0, FILE), Some(30.0));
+    assert_eq!(s.file_time(12.0, FILE), Some(28.0));
+    assert_eq!(s.file_time(30.0, FILE), Some(20.0));
+    assert_times(&s.cue_times(28.0, FILE), &[12.0, 22.0]);
+    assert_times(&s.cue_times(30.0, FILE), &[10.0, 20.0]);
+    // Each pass jumps back to its end.
+    assert_eq!(fades(&s), [(0.0, 0.0, false), (MIN_FADE, 0.0, false), (MIN_FADE, 0.0, false)]);
+    // Only backwards after backwards does the file go on.
+    let joins = |a: Part, b: Part| cue(vec![a, b]).join_into(1, FILE).map(|(join, _)| join);
+    assert_eq!(joins(reversed(20.0, 30.0), reversed(10.0, 20.0)), Some(Join::Same));
+    assert_eq!(joins(reversed(20.0, 30.0), reversed(10.0, 20.0).gain(-3.0)), Some(Join::Level));
+    assert_eq!(joins(Part::file(20.0, 30.0), reversed(20.0, 30.0)), Some(Join::Jump));
+    assert_eq!(joins(reversed(10.0, 20.0), reversed(20.0, 30.0)), Some(Join::Jump));
+    // A shorter file cuts its beginning.
+    assert_eq!(s.file_time(10.0, 25.0), Some(25.0));
+
+    let json = serde_json::json!({ "from": 20.0, "to": 30.0, "reversed": true });
+    assert_eq!(serde_json::from_value::<Part>(json).unwrap(), reversed(20.0, 30.0));
+}
+
+#[test]
+fn a_split_and_a_trim_of_a_reversed_part_keep_its_material() {
+    let mut s = cue(vec![reversed(20.0, 30.0).gain(-6.0)]);
+    s.marks = Mark::jumps([2.0, 8.0]);
+    s.split_part_at(4.0, FILE);
+    assert_eq!(s.parts, [reversed(26.0, 30.0).gain(-6.0), reversed(20.0, 26.0).gain(-6.0)]);
+    assert_eq!(s.join_into(1, FILE).unwrap().0, Join::Same);
+    assert_times(&s.jump_marks(), &[2.0, 8.0]);
+    // Its beginning is the end of its range.
+    s.trim_part(0, 26.0, 29.0, FILE);
+    assert_times(&s.jump_marks(), &[1.0, 7.0]);
+    s.trim_part(0, 27.0, 29.0, FILE);
+    assert_times(&s.jump_marks(), &[1.0, 6.0]);
+}
+
+#[test]
+fn reversing_takes_marks_vamps_start_and_end_along() {
+    let mut s = SoundCue { start: 10.0, end: Some(40.0), ..SoundCue::new("a.wav") };
+    s.marks = Mark::jumps([12.0, 20.0]);
+    s.vamps = vec![Vamp { start: 15.0, end: 18.0 }];
+    s.first_cut(FILE);
+    let remap = s.reverse_parts(0..1, FILE);
+    assert_eq!((&s.parts[..], s.start, s.end), (&[reversed(10.0, 40.0)][..], 0.0, None));
+    assert_times(&s.jump_marks(), &[20.0, 28.0]);
+    assert_eq!(s.vamps, [Vamp { start: 22.0, end: 25.0 }]);
+    assert_eq!(remap.place(2.0), Some(28.0));
+
+    // Start and end enclose the same; what is at a part's edge stays there.
+    let mut s = cue(vec![Part::file(0.0, 10.0), Part::file(20.0, 30.0)]);
+    (s.start, s.end) = (1.0, Some(7.0));
+    s.marks = Mark::jumps([0.0, 4.0, 10.0]);
+    s.vamps = vec![Vamp { start: 0.0, end: 10.0 }];
+    s.reverse_parts(0..1, FILE);
+    assert_eq!((s.start, s.end), (3.0, Some(9.0)));
+    assert_times(&s.jump_marks(), &[0.0, 6.0, 10.0]);
+    assert_eq!(s.vamps, [Vamp { start: 0.0, end: 10.0 }]);
+    // Where they enclose more than is reversed, they stay.
+    (s.start, s.end) = (4.0, None);
+    s.reverse_parts(0..1, FILE);
+    assert_eq!((s.start, s.end), (4.0, None));
+}
+
+#[test]
+fn several_parts_are_reversed_as_one_and_back() {
+    let mut s = cue(vec![
+        Part::file(0.0, 4.0),
+        Part::file(10.0, 12.0).times(2).fade(Some(0.5), None),
+        Part::silence(1.0).fade(Some(0.4), Some(0.1)),
+        reversed(30.0, 35.0).fade(None, Some(0.002)),
+        Part::file(50.0, 60.0),
+    ]);
+    (s.start, s.end) = (5.0, Some(13.0));
+    s.marks = Mark::jumps([1.0, 4.0, 4.5, 7.0, 9.0, 11.0, 20.0]);
+    s.vamps = vec![Vamp { start: 9.5, end: 11.0 }, Vamp { start: 15.0, end: 17.0 }];
+    let before = s.clone();
+    s.reverse_parts(1..4, FILE);
+    assert_eq!(
+        s.parts,
+        [
+            Part::file(0.0, 4.0),
+            Part::file(30.0, 35.0).fade(Some(0.5), None),
+            Part::silence(1.0).fade(None, Some(0.002)),
+            reversed(10.0, 12.0).times(2).fade(Some(0.4), Some(0.4 - 0.1)),
+            Part::file(50.0, 60.0),
+        ]
+    );
+    assert_eq!((s.start, s.end), (5.0, Some(13.0)), "mirrored in 4 to 14");
+    assert_eq!(s.vamps[0], Vamp { start: 7.0, end: 8.5 });
+    s.reverse_parts(1..4, FILE);
+    assert_eq!(s.parts.len(), before.parts.len());
+    for (now, then) in s.parts.iter().zip(&before.parts) {
+        assert_eq!((now.material, now.fade), (then.material, then.fade));
+        assert!(close(now.fade_before.unwrap_or(-1.0), then.fade_before.unwrap_or(-1.0)));
+    }
+    assert_eq!((s.start, s.end), (before.start, before.end));
+    assert_times(&s.jump_marks(), &before.jump_marks());
+    for (now, then) in s.vamps.iter().zip(&before.vamps) {
+        assert!(close(now.start, then.start) && close(now.end, then.end), "{now:?} {then:?}");
+    }
+    assert_eq!(s.reverse_parts(5..9, FILE), Remap::identity());
+}
+
+#[test]
+fn set_parts_follows_material_that_was_reversed() {
+    let mut s = cue(vec![Part::file(0.0, 10.0), Part::file(20.0, 30.0)]);
+    (s.start, s.end) = (2.0, Some(8.0));
+    s.marks = Mark::jumps([3.0, 14.0]);
+    let mut edited = s.clone();
+    edited.reverse_parts(0..1, FILE);
+    s.set_parts(vec![reversed(0.0, 10.0), Part::file(20.0, 30.0)], FILE);
+    assert_eq!(s, edited);
+    // Matched piece by piece: the file's stretches come in another order than the cue's.
+    let mut s = cue(vec![Part::file(0.0, 30.0)]);
+    s.marks = Mark::jumps([5.0, 15.0]);
+    s.vamps = vec![Vamp { start: 2.0, end: 28.0 }];
+    s.set_parts(vec![reversed(10.0, 30.0), reversed(0.0, 10.0)], FILE);
+    assert_times(&s.jump_marks(), &[15.0, 25.0]);
+    s.set_parts(vec![reversed(0.0, 30.0)], FILE);
+    assert_times(&s.jump_marks(), &[15.0, 25.0]);
+}
+
+/// A cue played backwards as a whole: its parts the last one first, and one set to play backwards itself forwards.
+#[test]
+fn a_reversed_cue_turns_its_parts_round() {
+    let mut s = cue(vec![Part::file(0.0, 10.0), reversed(20.0, 30.0), Part::file(40.0, 44.0)]);
+    (s.start, s.end) = (2.0, Some(23.0));
+    s.marks = Mark::jumps([3.0, 12.0]);
+    s.vamps = vec![Vamp { start: 4.0, end: 6.0 }];
+    let before = s.clone();
+    let heard_before: Vec<Option<f64>> = (1..24).map(|i| s.file_time(f64::from(i) - 0.5, FILE)).collect();
+    s.set_reversed(true, FILE);
+    assert_eq!(
+        s.parts,
+        [Part::file(40.0, 44.0), reversed(20.0, 30.0), Part::file(0.0, 10.0)],
+        "set as before"
+    );
+    let heard = [reversed(40.0, 44.0), Part::file(20.0, 30.0), reversed(0.0, 10.0)];
+    assert_eq!(s.heard_parts(FILE), heard);
+    assert_eq!((s.start, s.end), (1.0, Some(22.0)));
+    assert_times(&s.jump_marks(), &[12.0, 21.0]);
+    assert_eq!(s.vamps, [Vamp { start: 18.0, end: 20.0 }]);
+    for (i, was) in heard_before.iter().enumerate() {
+        assert!(close(s.file_time(23.5 - i as f64, FILE).unwrap(), was.unwrap()), "{i}");
+    }
+    // Edits go by what is heard.
+    let mut split = s.clone();
+    split.split_part_at(1.0, FILE);
+    assert_eq!(split.heard_parts(FILE)[..2], [reversed(43.0, 44.0), reversed(40.0, 43.0)]);
+    assert_eq!(split.join_into(1, FILE).unwrap().0, Join::Same);
+    split.trim_part(0, 43.0, 43.5, FILE);
+    assert_times(&split.jump_marks(), &[11.5, 20.5]);
+    s.reverse_parts(0..1, FILE);
+    assert_eq!(s.heard_parts(FILE)[0], Part::file(40.0, 44.0), "forwards in a reversed cue");
+    s.reverse_parts(0..1, FILE);
+    s.set_reversed(false, FILE);
+    assert_eq!(s, before);
+}
+
+#[test]
+fn a_reversed_cue_without_parts_plays_its_file_from_the_end() {
+    let mut s = SoundCue { start: 5.0, end: Some(30.0), ..SoundCue::new("a.wav") };
+    s.marks = Mark::jumps([10.0]);
+    s.vamps = vec![Vamp { start: 12.0, end: 20.0 }];
+    let before = s.clone();
+    s.set_reversed(true, FILE);
+    assert!(!s.has_parts());
+    assert_eq!((s.start, s.end), (70.0, Some(95.0)));
+    assert_eq!(s.vamps, [Vamp { start: 80.0, end: 88.0 }]);
+    assert_times(&s.jump_marks(), &[90.0]);
+    assert_eq!((s.file_time(0.0, FILE), s.file_time(90.0, FILE)), (Some(100.0), Some(10.0)));
+    assert_eq!(s.cue_times(10.0, FILE), [90.0]);
+    let passes = s.resolve(FILE);
+    assert_eq!((passes.len(), passes[0].from, passes[0].reversed), (1, Some(0.0), true));
+    // The first cut takes what is heard, and is taken back.
+    let mut cut = s.clone();
+    cut.first_cut(FILE);
+    assert_eq!((&cut.parts[..], cut.start, cut.end), (&[Part::file(5.0, 30.0)][..], 0.0, None));
+    assert_times(&cut.jump_marks(), &[20.0]);
+    cut.set_parts(Vec::new(), FILE);
+    assert_eq!(cut, s);
+    s.set_reversed(false, FILE);
+    assert_eq!(s, before);
+    // The file's length is not known: only that it is to play backwards.
+    s.set_reversed(true, f64::INFINITY);
+    assert_eq!((s.start, s.end, s.reversed), (5.0, Some(30.0), true));
+    assert!(s.heard_parts(f64::INFINITY).is_empty());
+}

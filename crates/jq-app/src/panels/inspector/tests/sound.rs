@@ -131,6 +131,60 @@ fn the_waveform_drags_the_end_and_sets_marks(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// A cue played backwards keeps its waveform the way round it is; it begins at the right, and the playhead runs to the
+/// left.
+#[gpui_kit::test]
+fn a_cue_played_backwards_runs_to_the_left_on_its_waveform(cx: &mut TestAppContext) {
+    use crate::waveform::Stretch;
+    use crate::waveform::peaks::{Load, OVERVIEW_BUCKETS, Peaks};
+
+    let cue = cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "reversed": true }));
+    let id = cue.id;
+    let info = CueInfo { file_duration: Some(40.0), file_version: 3, ..CueInfo::default() };
+    let (window, store, rx) = harness(
+        vec![cue],
+        |view| {
+            view.media_dir = "media".into();
+            view.cue_info = HashMap::from([(id, info)]);
+        },
+        cx,
+    );
+    let peaks = Load::Ready(std::sync::Arc::new(Stretch { from: 0.0, to: 40.0, peaks: vec![0.5; 400] }));
+    cx.update(|cx| {
+        Peaks::put(std::path::Path::new("media"), "rain.wav", 3, OVERVIEW_BUCKETS, peaks, cx);
+    });
+    select(&store, &[id], cx);
+    let playhead = |progress: f32, cx: &mut TestAppContext| {
+        store.update(cx, |store, cx| {
+            store.state.active = vec![jq_core::ActiveState { cue: id, progress, ..Default::default() }];
+            cx.notify();
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let area = window.find("waveform").bounds();
+            (window.find("wave-playhead").bounds().center().x - area.left()) / area.size.width
+        })
+        .unwrap()
+    };
+    for progress in [0.0, 0.25, 1.0] {
+        let at = playhead(progress, cx);
+        assert!((at - (1.0 - progress)).abs() < 0.02, "{progress}: {at}");
+    }
+    cx.update_window(window.into(), |_, window, cx| {
+        let area = window.find("waveform").bounds();
+        let start = window.find("wave-start").bounds().center();
+        assert!((start.x - area.right()).abs() < px(3.0), "{start:?}");
+        // Half of it is past the waveform's side.
+        let start = gpui_kit::point(start.x - px(3.0), start.y);
+        window.drag(start, gpui_kit::point(area.left() + area.size.width * 0.75, start.y), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert!((sound.start - 10.0).abs() < 0.2, "{}", sound.start);
+}
+
 /// A cue with parts: its waveform is its cue time (a dragged end lands there), and beside its volume how many parts it
 /// has and their levels.
 #[gpui_kit::test]
@@ -306,6 +360,28 @@ fn a_playlist_item_opens_its_waveform(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert_eq!(opened.get(), Some((id, 0)));
+}
+
+/// The switch turns the cue round with its positions; a part set to play backwards stays set so.
+#[gpui_kit::test]
+fn the_sound_tab_plays_a_cue_backwards(cx: &mut TestAppContext) {
+    let cue = cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "start": 4.0 }));
+    let id = cue.id;
+    let info = CueInfo { file_duration: Some(40.0), ..CueInfo::default() };
+    let (window, store, rx) = harness(vec![cue], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-sound", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        window.click("switch-reversed", cx);
+    })
+    .unwrap();
+    let ops = edits(&rx);
+    let [EditOp::UpdateCue { cue }] = &ops[..] else { panic!("one edit: {ops:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert_eq!((sound.reversed, sound.start, sound.end), (true, 0.0, Some(36.0)));
 }
 
 #[gpui_kit::test]

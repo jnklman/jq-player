@@ -706,6 +706,7 @@ mod tests {
         let mut sound = SoundCue::new("atmo/wind.wav");
         sound.loop_mode = Repeat::Forever;
         sound.end = Some(108.5);
+        sound.reversed = true;
         sound.curves = FadeCurves::both(FadeCurve::DECIBEL_S);
         let mut cue = Cue::new(CueKind::Sound(sound));
         cue.follow = Follow::new(FollowWhen::BeforeEnd { secs: 2.5 });
@@ -765,6 +766,7 @@ mod tests {
                 Part::file(0.0, 16.0),
                 Part::file(24.0, 32.0).times(2).gain(-8.0).fade(Some(1.5), Some(1.0)),
                 Part::silence(1.5).fade(Some(0.25), None),
+                Part::file(40.0, 44.0).reversed(true),
             ],
             timecode: Some(SoundTimecode { start: "10:00:00:12".parse().unwrap(), on_pass: OnPass::RunOn }),
             ..SoundCue::new("x.wav")
@@ -1490,7 +1492,7 @@ midi_trigger: channel kind program
 osc: device messages
 others: curve duck_db effect fade key scope
 pan: curve duration pan relative targets
-parts: fade fade_before from gain_db silence times to
+parts: fade fade_before from gain_db reversed silence times to
 pause: action targets
 playlist: busses effect_presets effects fade_in fade_in_curve fade_out fade_out_curve gap items loop pan preserve_pitch rate shuffle transpose volume_db
 points: after before corner x y
@@ -1502,7 +1504,7 @@ scene: color disarmed flag follow hotkey id ignore_others keep_loaded midi_trigg
 second_trigger: action exit
 sends: bus level_db
 show: busses cues devices exclusive format id inputs level_limits loudness_target media_root name normalize_on_import numbering show_mode_locked soundboard stopwatches timecode_rate version
-sound: busses effect_presets effects end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start timecode vamps volume_db
+sound: busses effect_presets effects end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts reversed start timecode vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
 starts: cue link

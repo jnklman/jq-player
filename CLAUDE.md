@@ -458,6 +458,15 @@
   `crates/jq-core/src/order.rs`, done by `runner/renumber.rs`), by nothing but the step and the two lists: both computers of a pair
   do it alike, untold. Whatever new keeps a step beyond the moment has to be renumbered there, and what goes by "the next one" asks
   `Item::next`, as an item that was taken out has the step after it.
+- **Playing backwards** (`crates/jq-show/src/parts.rs`): a part is set to (`Material::File::reversed`), and so is a sound cue as a
+  whole (`SoundCue::reversed`), which turns each part round once more. All positions, and the order of the parts, count in what is
+  heard, so what changes the cue's switch goes by `SoundCue::set_reversed`, never by writing the field. How a part is heard is
+  `Part::heard`, all of a cue `heard_parts` and `spans`; these, not `has_parts`, say whether its file plays as it is, as a reversed cue
+  without parts is one reversed pass. `Span::from` and `Pass::from` are always the lower edge of the range in the file (ask
+  `Span::file_at` what plays), but `Piece::from` of the engine is the frame it begins with. The stream's reader goes by
+  `Route::readings`, which know the direction.
+  In the UI the waveforms stay the way round they are set: of a reversed cue the time, and the playhead, run from right to left
+  (`Lanes::x`, `Timeline::along`), and a part is named and its button worded by how it is set, not by how it is heard.
 - **Own cues of triggers** (`CueStart::Own`, `crates/jq-show/src/model/own.rs`, shared with the soundboard's buttons): of any type,
   in no list, without number, follow, repeat, keys or link; the triggers in them only link to cues of the list.
   `Cue::settle_own_cues` sees to that wherever cues come in (file, every edit, presets). They are cues beside the

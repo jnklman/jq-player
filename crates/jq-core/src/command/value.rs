@@ -461,7 +461,7 @@ impl Reader<'_> {
         Ok((from.min(to), from.max(to)))
     }
 
-    /// `10 thru 20`, then `x2` if it plays more than once, or `silence 1.5`.
+    /// `10 thru 20`, then `reversed` if it plays backwards and `x2` if more than once, or `silence 1.5`.
     fn one_part(&mut self, field: Field) -> Read<Material> {
         if self.choice(field, "silence") {
             let start = self.at;
@@ -473,8 +473,9 @@ impl Reader<'_> {
             return Ok(Material::Silence { silence: secs });
         }
         let (from, to) = self.range(field)?;
+        let reversed = self.choice(field, "reversed");
         let times = self.times(field)?;
-        Ok(Material::File { from, to, times, gain_db: 0.0 })
+        Ok(Material::File { from, to, times, gain_db: 0.0, reversed })
     }
 
     /// How often a part plays: `x2`, or `x 2`; once if nothing is said.
@@ -583,8 +584,11 @@ pub(super) fn parts_typed(parts: &[Material]) -> String {
     };
     let part = |part: &Material| match *part {
         Material::Silence { silence } => format!("silence {}", secs(silence)),
-        Material::File { from, to, times: 1, .. } => format!("{} thru {}", secs(from), secs(to)),
-        Material::File { from, to, times, .. } => format!("{} thru {} x{times}", secs(from), secs(to)),
+        Material::File { from, to, times, reversed, .. } => {
+            let way = if reversed { " reversed" } else { "" };
+            let times = if times == 1 { String::new() } else { format!(" x{times}") };
+            format!("{} thru {}{way}{times}", secs(from), secs(to))
+        }
     };
     parts.iter().map(part).collect::<Vec<_>>().join(" + ")
 }

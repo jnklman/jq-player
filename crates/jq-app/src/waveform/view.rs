@@ -5,6 +5,9 @@
 //! A cue with parts is drawn in its cue time, as the waveform dialog draws it (each pass in its part's colour, at its
 //! level), without the dialog's lane of the whole file; its positions are cue time too.
 //!
+//! A cue played backwards as a whole stays the way round it is set; its time, and so the playhead, runs from right to
+//! left over it.
+//!
 //! Drawn with a `canvas` (the peaks one column per pixel, the fades as paths) and absolutely placed boxes for the
 //! regions, lines and handles. The handles are pointer only, no tab stops: the fields below set the same values.
 
@@ -20,7 +23,7 @@ use gpui_kit::{
     relative, rgb, size,
 };
 
-use super::parts::{self as part_edit, passes, sound_of};
+use super::parts::{self as part_edit, sound_of};
 use super::peaks::{Load, OVERVIEW_BUCKETS, Peaks, Tiles};
 use super::timeline::{cue_columns, paint_diamond, paint_fade, paint_triangle};
 use super::{
@@ -116,6 +119,8 @@ impl Waveform {
             return 0.0;
         }
         let share = ((x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0) as f64;
+        let backwards = self.shown.as_ref().is_some_and(|shown| shown.times.reversed);
+        let share = if backwards { 1.0 - share } else { share };
         ((share * duration * 100.0).round() / 100.0).min((duration * 1000.0).floor() / 1000.0)
     }
 
@@ -193,21 +198,26 @@ impl Render for Waveform {
         };
         let file_duration = peaks.to;
         let times = self.dragging.as_ref().map_or(&shown.times, |(_, times)| times).clone();
-        // With parts: their arrangement, in cue time.
+        // With parts or backwards: in cue time.
         let duration = part_edit::length(&times, file_duration);
-        let arranged = (!times.parts.is_empty()).then(|| {
-            let spans = passes(&times.parts, file_duration);
-            let colours: Vec<Hsla> = spans
-                .iter()
-                .map(|span| part_edit::colour(&times.parts[span.part], span.pass, file_duration))
-                .collect();
-            (spans, sound_of(&times).resolve(file_duration), colours)
+        let sound = sound_of(&times);
+        let spans = sound.spans(file_duration);
+        let arranged = (!spans.is_empty()).then(|| {
+            let colours = part_edit::colours(&times, &spans, file_duration);
+            (spans, sound.resolve(file_duration), colours)
         });
         let end = times.end_in(duration);
-        let share =
-            move |secs: f64| if duration > 0.0 { (secs / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let backwards = times.reversed;
+        let share = move |secs: f64| {
+            let share = if duration > 0.0 { (secs / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+            if backwards { 1.0 - share } else { share }
+        };
         let at = |secs: f64| relative(share(secs));
-        let span = |from: f64, to: f64| relative((share(to) - share(from)).max(0.0));
+        // The left side and the width of a stretch.
+        let stretch = |from: f64, to: f64| {
+            let (from, to) = (share(from), share(to));
+            (relative(from.min(to)), relative((to - from).abs()))
+        };
         let fades = fade_segments(&Times { start: times.start, ..shown.times.clone() }, end, shown.floor_db);
         let position = shown.progress.map(|progress| times.start + progress * (end - times.start));
         let entity = cx.entity();
@@ -219,12 +229,12 @@ impl Render for Waveform {
                 move |bounds, _, _| bounds_cell.set(bounds),
                 move |bounds, _, window, _| {
                     match &arranged {
-                        Some((spans, resolved, colours)) => {
-                            paint_arranged(&peaks, spans, resolved, colours, duration, bounds, window)
-                        }
+                        Some((spans, resolved, colours)) => paint_arranged(
+                            &peaks, spans, resolved, colours, duration, backwards, bounds, window,
+                        ),
                         None => paint_peaks(&peaks, bounds, window),
                     }
-                    paint_fades(&fades, duration, bounds, window);
+                    paint_fades(&fades, share, bounds, window);
                     if dragging {
                         // The drag follows the pointer anywhere in the window.
                         window.set_window_cursor_style(CursorStyle::ResizeLeftRight);
@@ -255,21 +265,32 @@ impl Render for Waveform {
 
         let full_height = || div().absolute().top_0().bottom_0();
         let vamps = times.vamps.iter().map(|vamp| {
+            let (left, width) = stretch(vamp.start, vamp.end);
             full_height()
-                .left(at(vamp.start))
-                .w(span(vamp.start, vamp.end))
+                .left(left)
+                .w(width)
                 .border_x_1()
                 .border_color(rgb(color::VAMP))
                 .bg(alpha(color::VAMP, 0.2))
         });
         // Outside start–end is dimmed.
-        let before = full_height().left_0().w(at(times.start)).bg(outside());
-        let after = full_height().left(at(end)).right_0().bg(outside());
+        let (first, last) = if backwards { (end, times.start) } else { (times.start, end) };
+        let before = full_height().left_0().w(at(first)).bg(outside());
+        let after = full_height().left(at(last)).right_0().bg(outside());
         let marks = times.marks.iter().map(|mark| {
             let colour = mark.as_trigger().map_or(color::PRIMARY, |own| shown.triggers.get(own).colour);
             full_height().left(at(mark.at)).w(px(1.0)).bg(alpha(colour, 0.8))
         });
-        let playing = position.map(|secs| full_height().left(at(secs)).w(space(0.5)).bg(rgb(color::GO)));
+        let playing = position.map(|secs| {
+            full_height()
+                .id("wave-playhead")
+                .left(at(secs))
+                // Within the waveform also where it begins at the right.
+                .when(backwards, |this| this.ml(-space(0.5)))
+                .w(space(0.5))
+                .bg(rgb(color::GO))
+                .test_support()
+        });
 
         let handles = (!shown.locked).then(|| {
             let handle = |id: ElementId, secs: f64, which: Handle, tip: String, label: String| {
@@ -330,7 +351,7 @@ impl Render for Waveform {
                     handle(id, mark.at, Handle::Mark(i), name.clone(), name)
                         .top_auto()
                         .h(space(3.0))
-                        .ml(px(-1.0))
+                        .ml(if backwards { px(1.0) - space(3.0) } else { px(-1.0) })
                         .child(
                             div()
                                 .size_full()
@@ -344,7 +365,7 @@ impl Render for Waveform {
                                     canvas(
                                         |_, _, _| {},
                                         move |bounds, _, window, _| {
-                                            paint_triangle(bounds, 1.0, 10.0, look.colour, window)
+                                            paint_triangle(bounds, 1.0, 10.0, look.colour, backwards, window)
                                         },
                                     )
                                     .size_full(),
@@ -425,13 +446,15 @@ fn paint_peaks(peaks: &Arc<Stretch>, bounds: Bounds<Pixels>, window: &mut Window
 }
 
 /// The passes of a cue with parts (`spans`, played as `resolved`, in `colours`) over `duration` seconds of cue time,
-/// one column per pixel, mirrored around the middle.
+/// one column per pixel, mirrored around the middle; `backwards` from right to left.
+#[allow(clippy::too_many_arguments)]
 fn paint_arranged(
     peaks: &Stretch,
     spans: &[jq_show::parts::Span],
     resolved: &[jq_show::Pass],
     colours: &[Hsla],
     duration: f64,
+    backwards: bool,
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) {
@@ -442,7 +465,11 @@ fn paint_arranged(
     let height = f32::from(bounds.size.height);
     let middle = bounds.origin.y + bounds.size.height / 2.0;
     let per_sec = width as f64 / duration;
-    let columns = cue_columns(spans, resolved, colours, peaks, &Tiles::default(), None, per_sec, 0, width);
+    let mut columns =
+        cue_columns(spans, resolved, colours, peaks, &Tiles::default(), None, per_sec, 0, width);
+    if backwards {
+        columns.reverse();
+    }
     for (column, (peak, colour)) in columns.into_iter().enumerate() {
         let Some(colour) = colour else { continue };
         let half = (peak * height * 0.48).max(0.5);
@@ -451,12 +478,14 @@ fn paint_arranged(
     }
 }
 
-/// What a fade takes away is shaded, its curve drawn over it.
-fn paint_fades(fades: &[super::FadeSegment], duration: f64, bounds: Bounds<Pixels>, window: &mut Window) {
-    if duration <= 0.0 {
-        return;
-    }
-    let x = |secs: f64| bounds.origin.x + bounds.size.width * (secs / duration) as f32;
+/// What a fade takes away is shaded, its curve drawn over it; `share` is where a cue time is (0…1 of the width).
+fn paint_fades(
+    fades: &[super::FadeSegment],
+    share: impl Fn(f64) -> f32,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let x = |secs: f64| bounds.origin.x + bounds.size.width * share(secs);
     let y = |gain: f64| bounds.origin.y + bounds.size.height * (1.0 - gain) as f32;
     for fade in fades {
         let curve: Vec<_> = (0..=32)

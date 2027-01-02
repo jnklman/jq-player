@@ -529,6 +529,7 @@ impl WaveformDialog {
         };
         let title = if item.is_silence() { t!("wave.silence") } else { t!("wave.part", number = part + 1) };
         let place = t!("wave.part_place", count = count, from = fmt_position(from), to = fmt_position(to));
+        let place = if item.is_reversed() { t!("wave.part_place_reversed", place = place) } else { place };
         Some(Panel {
             title,
             note: place,
@@ -589,22 +590,24 @@ impl WaveformDialog {
                 cx,
             ));
         }
-        actions.extend([
-            self.action(
-                "wf-part-duplicate",
-                Look::Plain,
-                Some(Icon::Copy),
-                t!("wave.duplicate_part"),
-                Tip::new(t!("wave.duplicate_part_tip")).keys(PlayerKey::Duplicate.name()),
-                can,
-                Self::duplicate_part,
-                cx,
-            ),
+        actions.push(self.action(
+            "wf-part-duplicate",
+            Look::Plain,
+            Some(Icon::Copy),
+            t!("wave.duplicate_part"),
+            Tip::new(t!("wave.duplicate_part_tip")).keys(PlayerKey::Duplicate.name()),
+            can,
+            Self::duplicate_part,
+            cx,
+        ));
+        // Their arrows point where the part goes on the timeline: a cue played backwards runs from right to left.
+        let backwards = self.draft.reversed;
+        let mut moves = [
             self.action(
                 "wf-part-earlier",
                 Look::Plain,
                 None,
-                t!("wave.earlier"),
+                if backwards { t!("wave.earlier_right") } else { t!("wave.earlier") },
                 Tip::new(t!("wave.earlier_tip")).keys(PlayerKey::Earlier.name()),
                 can && part > 0,
                 |this, cx| this.move_part(false, cx),
@@ -614,11 +617,27 @@ impl WaveformDialog {
                 "wf-part-later",
                 Look::Plain,
                 None,
-                t!("wave.later"),
+                if backwards { t!("wave.later_left") } else { t!("wave.later") },
                 Tip::new(t!("wave.later_tip")).keys(PlayerKey::Later.name()),
                 can && part + 1 < count,
                 |this, cx| this.move_part(true, cx),
                 cx,
+            ),
+        ];
+        if backwards {
+            moves.reverse();
+        }
+        actions.extend(moves);
+        actions.extend([
+            // As the part is set, whichever way the cue as a whole plays.
+            div().id("wf-part-reverse").flex().flex_none().child(
+                outline("wf-part-reverse-button", can && !item.is_silence())
+                    .labelled(if item.is_reversed() {
+                        t!("wave.play_forwards")
+                    } else {
+                        t!("wave.play_backwards")
+                    })
+                    .on_click(Self::on_press(Self::reverse_part, cx)),
             ),
             self.action(
                 "wf-part-silence",

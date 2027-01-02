@@ -61,6 +61,8 @@ const MIN_LENGTH: f64 = 0.01;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Times {
     pub parts: Vec<Part>,
+    /// The cue plays backwards as a whole, each part the other way round than it is set.
+    pub reversed: bool,
     pub start: f64,
     pub end: Option<f64>,
     pub vamps: Vec<Vamp>,
@@ -75,6 +77,7 @@ impl Times {
     pub fn of(sound: &SoundCue) -> Self {
         Self {
             parts: sound.parts.clone(),
+            reversed: sound.reversed,
             start: sound.start,
             end: sound.end,
             vamps: sound.vamps.clone(),
@@ -89,6 +92,7 @@ impl Times {
     /// Writes them into `sound`.
     pub fn apply_to(&self, sound: &mut SoundCue) {
         sound.parts = self.parts.clone();
+        sound.reversed = self.reversed;
         sound.start = self.start;
         sound.end = self.end;
         sound.vamps = self.vamps.clone();
@@ -217,6 +221,16 @@ pub fn toggle_mark(marks: &[Mark], pos: f64, near: f64) -> Vec<Mark> {
 pub struct Audible {
     pub start: f64,
     pub end: Option<f64>,
+}
+
+impl Audible {
+    /// The same of a file `duration` long played backwards.
+    pub fn reversed(self, duration: f64) -> Self {
+        Self {
+            start: self.end.map_or(0.0, |end| (duration - end).max(0.0)),
+            end: (self.start > 0.0).then_some(duration - self.start),
+        }
+    }
 }
 
 /// Which edge trimming moves.
@@ -395,6 +409,7 @@ mod tests {
 
     fn times() -> Times {
         Times {
+            reversed: false,
             parts: Vec::new(),
             start: 1.0,
             end: Some(9.0),

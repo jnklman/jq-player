@@ -392,6 +392,7 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Type, "stopwatch") => t!("control.stopwatch"),
         (F::Type, "effects") => t!("control.effect"),
         (F::Volume | F::Bus | F::Effect(..), "-inf") | (F::Parts, "silence") => t!("command.choice.silence"),
+        (F::Parts, "reversed") => t!("command.choice.reversed"),
         (F::Parts, "x") => t!("command.choice.times"),
         // Of an item, or of a volume cue.
         (F::Volume, "none") => t!("command.choice.no_level"),
@@ -433,8 +434,9 @@ fn chain_part_text(part: &ChainPart) -> String {
 fn part_text(part: &Material) -> String {
     match *part {
         Material::Silence { silence } => t!("command.part.silence", time = secs_text(silence)),
-        Material::File { from, to, times, .. } => {
+        Material::File { from, to, times, reversed, .. } => {
             let range = format!("{}–{}", secs_text(from), secs_text(to));
+            let range = if reversed { t!("command.part.reversed", range = range) } else { range };
             if times > 1 { format!("{range} \u{d7}{times}") } else { range }
         }
     }

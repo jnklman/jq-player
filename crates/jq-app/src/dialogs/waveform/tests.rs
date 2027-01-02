@@ -519,6 +519,99 @@ fn the_keys_split_copy_move_and_remove_parts(cx: &mut TestAppContext) {
     assert_eq!(sound.parts, draft);
 }
 
+/// A part is turned round, and its button says what it does next, also in a cue played backwards as a whole.
+#[gpui_kit::test]
+fn a_part_is_reversed_and_played_forwards_again(cx: &mut TestAppContext) {
+    let offers = |window: WindowHandle<WaveformDialog>, cx: &mut TestAppContext| {
+        let label = |window: &mut Window| window.find("wf-part-reverse-button").label().map(str::to_owned);
+        cx.update_window(window.into(), |_, window, _| label(window)).unwrap().unwrap()
+    };
+    let (backwards, forwards) = (t!("wave.play_backwards"), t!("wave.play_forwards"));
+    let (window, _rx, _) = dialog_with_parts(cx, false);
+    select(window, Selection::Part(1), cx);
+    assert_eq!(offers(window, cx), backwards);
+    click(window, "wf-part-reverse-button", cx);
+    assert_eq!(draft(window, cx).parts[1], jq_show::Part::file(20.0, 30.0).reversed(true));
+    assert_eq!((selected(window, cx), offers(window, cx)), (Some(1), forwards.clone()));
+    click(window, "wf-part-reverse-button", cx);
+    assert_eq!(draft(window, cx).parts[1], jq_show::Part::file(20.0, 30.0));
+
+    let kind = serde_json::json!({
+        "type": "sound", "file": "rain.wav", "reversed": true,
+        "parts": [{ "from": 0, "to": 10 }, { "from": 20, "to": 30, "reversed": true }],
+    });
+    let (window, rx, _) = dialog_of(cx, false, kind);
+    select(window, Selection::Part(0), cx);
+    assert_eq!(offers(window, cx), backwards);
+    select(window, Selection::Part(1), cx);
+    assert_eq!(offers(window, cx), forwards);
+    click(window, "wf-part-reverse-button", cx);
+    cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+    let sent = updates(&rx);
+    let CueKind::Sound(sound) = &sent[0].kind else { panic!("a sound cue") };
+    assert!(sound.reversed && sound.parts.iter().all(|part| !part.is_reversed()));
+}
+
+/// A cue played backwards stays the way round it is set: its time runs from right to left, for what is drawn and for the
+/// pointer, zoomed in as well.
+#[gpui_kit::test]
+fn a_reversed_cue_runs_from_right_to_left(cx: &mut TestAppContext) {
+    let kind = serde_json::json!({
+        "type": "sound", "file": "rain.wav", "reversed": true, "start": 4.0,
+        "parts": [{ "from": 30, "to": 40 }, { "from": 0, "to": 30 }],
+    });
+    let (window, _rx, _) = dialog_of(cx, false, kind);
+    let near = |a: Pixels, b: Pixels| assert!((a - b).abs() < px(3.0), "{a} {b}");
+    cx.update_window(window.into(), |_, window, cx| {
+        let area = window.find("timeline").bounds();
+        // What is heard first is the end of the file, at the right.
+        let first = window.find(("timeline-part", 0usize)).bounds();
+        near(first.left(), x_of(area, 30.0));
+        near(first.right(), x_of(area, 40.0));
+        let start = window.find("timeline-start").bounds();
+        near(start.center().x, x_of(area, 36.0) - px(3.5));
+        window.drag(start.center(), point(start.center().x - area.size.width * 0.1, start.center().y), cx);
+    })
+    .unwrap();
+    assert!((draft(window, cx).start - 8.0).abs() < 0.1, "{}", draft(window, cx).start);
+    // A section dragged across the waveform at 10 to 20 s of the file.
+    drag_section(window, 10.0, 20.0, 40.0, cx);
+    let (from, to) = section(window, cx);
+    assert!((from - 20.0).abs() < 0.2 && (to - 30.0).abs() < 0.2, "{from} {to}");
+    // A part dragged to the left goes later.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let area = window.find("timeline").bounds();
+        let from = window.find(("timeline-part", 0usize)).bounds().center();
+        window.drag(from, point(x_of(area, 1.0), from.y), cx);
+    })
+    .unwrap();
+    assert_eq!(parts(window, cx), [(0.0, 30.0), (30.0, 40.0)]);
+    // Zoomed in around a place, what is there stays there.
+    window
+        .update(cx, |dialog, _, cx| {
+            dialog.timeline.update(cx, |timeline, cx| timeline.set_zoom(4.0, None, cx));
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let area = window.find("timeline").bounds();
+        let join = window.find(("timeline-part", 0usize)).bounds().left();
+        near(join, area.center().x + area.size.width * 4.0 * (10.0 / 40.0 - 0.5));
+    })
+    .unwrap();
+}
+
+/// A reversed cue is cut where it is heard, without parts as well.
+#[gpui_kit::test]
+fn a_reversed_cue_is_cut_as_it_is_heard(cx: &mut TestAppContext) {
+    let kind = serde_json::json!({ "type": "sound", "file": "rain.wav", "reversed": true });
+    let (window, _rx, _) = dialog_of(cx, false, kind);
+    select(window, Selection::Section { from: 0.0, to: 10.0 }, cx);
+    click(window, "wf-section-part-button", cx);
+    assert_eq!(parts(window, cx), [(30.0, 40.0), (0.0, 30.0)]);
+}
+
 /// A part dragged by its block goes to the join nearest the pointer; an edge dragged trims it.
 #[gpui_kit::test]
 fn parts_move_by_their_block_and_trim_by_their_edges(cx: &mut TestAppContext) {

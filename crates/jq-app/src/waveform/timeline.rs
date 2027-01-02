@@ -23,6 +23,10 @@
 //! changing it (it would flicker otherwise). Its scrollbar is drawn by hand, while zoomed in: a thumb, dragged or
 //! moved with the keys while focused.
 //!
+//! A cue played backwards as a whole stays the way round it is set, and is heard from right to left. Inside the timeline
+//! everything counts along what is heard all the same (the scroll offset from where the cue begins, the pointer as
+//! mirrored by [`Timeline::along`]); only [`Lanes::x`] and what is placed by it turn it round.
+//!
 //! Whatever is dragged along the time line (a handle, a part's edge or block, a section, the cursor) scrolls the view
 //! while the pointer is held near a side of it or past it, and goes along.
 
@@ -40,7 +44,7 @@ use gpui_kit::{
 };
 use jq_show::{SoundCue, round_ms};
 
-use super::parts::{self as part_edit, passes};
+use super::parts as part_edit;
 use super::peaks::{Load, Peaks, Tiles};
 use super::selection::Selection;
 use super::{Stretch, Times, computing, fade_segments, outside, ruler_label, ruler_ticks, unreadable};
@@ -141,7 +145,7 @@ pub struct Timeline {
     buckets: usize,
     tiles: Tiles,
     zoom: f64,
-    /// Content pixels scrolled out to the left.
+    /// Content pixels scrolled out before the view: to the left, in a cue played backwards to the right.
     scroll_left: f32,
     glider: Glider,
     /// Direction of the last scroll (1 = later), so more detail is fetched ahead than behind.
@@ -153,7 +157,7 @@ pub struct Timeline {
     /// The ruler has the addresses of the cue's timecode, if it sends some.
     addresses: bool,
     press: Option<Press>,
-    /// How far right of the pressed handle's position the pointer is (px), so it does not jump there.
+    /// How far past the pressed handle's position the pointer is (px), so it does not jump there.
     grip: f32,
     /// The pointer of the press, once it moved.
     held: Option<Held>,
@@ -281,6 +285,21 @@ impl Timeline {
 
     fn has_parts(&self) -> bool {
         self.shown.as_ref().is_some_and(|shown| !shown.times.parts.is_empty())
+    }
+
+    /// The cue plays backwards as a whole, so its time runs from right to left.
+    fn backwards(&self) -> bool {
+        self.shown.as_ref().is_some_and(|shown| shown.times.reversed)
+    }
+
+    /// Window x `x` along the way the cue's time runs: in a cue played backwards mirrored in the view (and by the same
+    /// again the window x).
+    fn along(&self, x: Pixels) -> Pixels {
+        if !self.backwards() {
+            return x;
+        }
+        let view = self.view.get();
+        view.left() + view.right() - x
     }
 
     /// Where the time ruler starts: below the file lane and the ribbons.
@@ -442,7 +461,7 @@ impl Timeline {
         self.width = width;
     }
 
-    /// Zooms around `anchor` (window x; default: the middle of the view).
+    /// Zooms around `anchor` (window x [`Timeline::along`]; default: the middle of the view).
     pub fn set_zoom(&mut self, next: f64, anchor: Option<Pixels>, cx: &mut Context<Self>) {
         let view = self.view.get();
         let width = self.view_width();
@@ -488,7 +507,7 @@ impl Timeline {
         self.set_scroll(left, cx);
     }
 
-    /// The seconds under window x `x`, to the millisecond.
+    /// The seconds under window x `x` ([`Timeline::along`]), to the millisecond.
     fn time_at(&self, x: Pixels, cx: &App) -> f64 {
         let pps = self.px_per_sec(cx);
         if pps <= 0.0 {
@@ -498,8 +517,10 @@ impl Timeline {
         round_ms(secs.clamp(0.0, self.duration(cx)))
     }
 
-    /// The file's seconds under window x `x` on the file lane (the whole file across the view).
+    /// The file's seconds under window x `x` ([`Timeline::along`]) on the file lane (the whole file across the view,
+    /// always forwards).
     fn file_time_at(&self, x: Pixels, cx: &App) -> f64 {
+        let x = self.along(x);
         let view = self.view.get();
         let width = f32::from(view.size.width);
         if width <= 0.0 {
@@ -619,20 +640,21 @@ impl Render for Timeline {
         let left = first as f64 / f64::from(scale);
         let columns_per_sec = pps * f64::from(scale);
         let times = self.dragged().cloned().unwrap_or_else(|| shown.times.clone());
-        let has_parts = !times.parts.is_empty();
-        let spans = passes(&times.parts, file_duration);
+        let sound = part_edit::sound_of(&times);
+        let spans = sound.spans(file_duration);
+        // Not just the file as it is.
+        let arranged = !spans.is_empty();
         let overview_per_sec = overview.peaks.len() as f64 / file_duration.max(1e-9);
         let level =
             (pps > 0.0 && overview_per_sec < columns_per_sec).then(|| columns_per_sec.log2().ceil() as i32);
         if let Some(level) = level.filter(|_| width > 0.0 && pps > 0.0) {
             let (from, span) = (left / pps, f64::from(width) / pps);
-            let ranges = if has_parts { file_ranges(&spans, from, from + span) } else { vec![(from, span)] };
+            let ranges = if arranged { file_ranges(&spans, from, from + span) } else { vec![(from, span)] };
             self.load_tiles(level, &ranges, file_duration, cx);
         }
         let (ruler_top, wave_top, wave_height) = (self.ruler_top(), self.wave_top(), self.wave_height());
         let wave_bottom = wave_top + wave_height;
-        let sound = part_edit::sound_of(&times);
-        let resolved = if has_parts { sound.resolve(file_duration) } else { Vec::new() };
+        let resolved = sound.resolve(file_duration);
         let lanes = Lanes {
             times: &times,
             spans: &spans,
@@ -644,19 +666,17 @@ impl Render for Timeline {
             content: f64::from(self.content_width()),
             left,
             width,
+            backwards: self.backwards(),
         };
         let end = lanes.end;
         let x = |secs: f64| lanes.x(secs);
         let at = |secs: f64| px(lanes.x(secs));
         let selected = self.selected();
-        let colours: Vec<Hsla> = spans
-            .iter()
-            .map(|span| part_edit::colour(&times.parts[span.part], span.pass, file_duration))
-            .collect();
+        let colours = part_edit::colours(&times, &spans, file_duration);
 
         let picture = {
             let count = (width.max(0.0) * scale).ceil() as usize;
-            let peaks = if has_parts {
+            let mut peaks = if arranged {
                 // What is not selected steps back while a part is.
                 let colours: Vec<Hsla> = spans
                     .iter()
@@ -684,17 +704,20 @@ impl Render for Timeline {
                     .map(|peak| (peak, Some(colour)))
                     .collect()
             };
+            if lanes.backwards {
+                peaks.reverse();
+            }
             let file_lane = self.file_lane.then(|| file_columns(&overview, &times.parts, count));
             let ribbons: Vec<Ribbon> = spans
                 .iter()
                 .zip(&colours)
                 .filter(|_| self.file_lane)
                 .filter_map(|(span, colour)| {
-                    let from = span.from?;
+                    let (from, to) = (span.file_at(0.0)?, span.file_at(span.len)?);
                     let mut colour = *colour;
                     colour.a *= if selected == Some(span.part) { 0.45 } else { 0.22 };
                     Some(Ribbon {
-                        file: (lanes.file_x(from), lanes.file_x(from + span.len)),
+                        file: (lanes.file_x(from), lanes.file_x(to)),
                         cue: (x(span.at), x(span.end())),
                         colour,
                     })
@@ -709,6 +732,11 @@ impl Render for Timeline {
                 _ => self.dragged().map(|_| CursorStyle::ResizeLeftRight),
             };
             let entity = cx.entity();
+            let backwards = lanes.backwards;
+            let place = move |secs: f64| {
+                let along = (secs * pps - left) as f32;
+                if backwards { width - along } else { along }
+            };
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
@@ -718,7 +746,7 @@ impl Render for Timeline {
                     }
                     paint_columns(&peaks, wave_top, wave_height, bounds, window);
                     paint_lines(&lines, bounds, window);
-                    paint_fades(&fades, pps, left, wave_top, wave_height, bounds, window);
+                    paint_fades(&fades, pps, place, wave_top, wave_height, bounds, window);
                     if press {
                         if let Some(cursor) = cursor {
                             window.set_window_cursor_style(cursor);
@@ -768,10 +796,15 @@ impl Render for Timeline {
                         .absolute()
                         .top_0()
                         .h(px(RULER - 1.0))
-                        .left(at(time))
-                        .border_l_1()
+                        // On the side its time goes on to.
+                        .map(|this| {
+                            if lanes.backwards {
+                                this.right(px(lanes.along(time))).border_r_1().pr(space(1.0))
+                            } else {
+                                this.left(at(time)).border_l_1().pl(space(1.0))
+                            }
+                        })
                         .border_color(rgb(color::LINE_STRONG))
-                        .pl(space(1.0))
                         .font_family(font::MONO)
                         .text_size(px(11.0))
                         .line_height(px(RULER - 1.0))
@@ -795,16 +828,18 @@ impl Render for Timeline {
         };
         let vamps = times.vamps.iter().enumerate().map(|(i, vamp)| {
             let on = self.selection == Selection::Vamp(i);
+            let (left, width) = lanes.stretch(vamp.start, vamp.end);
             over_wave()
-                .left(at(vamp.start))
-                .w(px((x(vamp.end) - x(vamp.start)).max(0.0)))
+                .left(px(left))
+                .w(px(width))
                 .border_x_1()
                 .border_color(rgb(color::VAMP))
                 .bg(alpha(color::VAMP, if on { 0.3 } else { 0.14 }))
         });
         // Outside start–end is dimmed.
-        let before = over_wave().left_0().w(px(x(times.start).max(0.0))).bg(outside());
-        let after = over_wave().left(at(end)).right_0().bg(outside());
+        let (from, to) = if lanes.backwards { (end, times.start) } else { (times.start, end) };
+        let before = over_wave().left_0().w(px(x(from).max(0.0))).bg(outside());
+        let after = over_wave().left(at(to)).right_0().bg(outside());
         let edges = [(times.start, color::GO), (end, color::STOP_SOFT)]
             .map(|(secs, colour)| line(secs, wave_top, wave_bottom, 2.0, rgb(colour).into()));
         let marks_top = self.marks_top();
@@ -819,9 +854,9 @@ impl Render for Timeline {
             .map(|top| div().absolute().left_0().right_0().top(px(top)).h(px(1.0)).bg(rgb(color::ROW_LINE)));
 
         let file = self.file_lane.then(|| self.file_marks(&lanes, &sound, &shown));
-        let parts = has_parts.then(|| self.parts_layer(&lanes, cx));
+        let parts = self.has_parts().then(|| self.parts_layer(&lanes, cx));
         let mut blocks = self.cue_lane(&lanes, window, cx);
-        if has_parts {
+        if self.has_parts() {
             blocks.extend(self.parts_lane(&lanes, window, cx));
         }
         if shown.jumps {
@@ -834,12 +869,17 @@ impl Render for Timeline {
         let scrollbar = (self.scroll_range() > 0.0).then(|| {
             let range = self.scroll_range();
             let focused = focus_visible(&self.scrollbar, window, cx);
+            let (mut thumb_left, mut scrolled) = (self.thumb_left(), self.scroll_left);
+            if lanes.backwards {
+                thumb_left = width - self.thumb_width() - thumb_left;
+                scrolled = range - scrolled;
+            }
             let thumb = div()
                 .id("timeline-thumb")
                 .absolute()
                 .top(px(2.0))
                 .bottom(px(2.0))
-                .left(px(1.0 + self.thumb_left()))
+                .left(px(1.0 + thumb_left))
                 .w(px(self.thumb_width()))
                 .rounded_full()
                 .bg(alpha(color::DIM, if focused { 0.9 } else { 0.4 }))
@@ -859,7 +899,7 @@ impl Render for Timeline {
                 .aria_orientation(gpui_kit::Orientation::Horizontal)
                 .aria_min_numeric_value(0.0)
                 .aria_max_numeric_value(f64::from(range.ceil()))
-                .aria_numeric_value(f64::from(self.scroll_left.round()))
+                .aria_numeric_value(f64::from(scrolled.round()))
                 .absolute()
                 .left_0()
                 .right_0()

@@ -1,6 +1,6 @@
 //! An arrangement of a file: its parts played in another order, repeated,
-//! with silence between them and each at a level of its own, without
-//! touching the file. To everything above it (voices, loops, marks, seeks,
+//! with silence between them, each at a level of its own and forwards or
+//! backwards, without touching the file. To everything above it (voices, loops, marks, seeks,
 //! varispeed, the stretcher) it is just another buffer whose frames are
 //! *cue* frames; only [`Arrangement::frame`] maps them to the file.
 //!
@@ -27,8 +27,10 @@ pub(crate) const READY_AHEAD: usize = 4096;
 /// resolved it: frames at the engine's rate and a linear gain.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
-    /// The first frame in the file; `None` is silence.
+    /// The frame of the file it begins with; `None` is silence.
     pub from: Option<usize>,
+    /// It reads the file backwards, from `from` down.
+    pub reversed: bool,
     /// Frames this piece lasts in the cue.
     pub len: usize,
     /// Linear gain of the piece.
@@ -45,12 +47,24 @@ pub struct Piece {
 impl Piece {
     /// `len` frames of the file from `from`, at full level, without a fade.
     pub fn file(from: usize, len: usize) -> Self {
-        Self { from: Some(from), len, gain: 1.0, before: 0, after: 0, power: false }
+        Self { from: Some(from), reversed: false, len, gain: 1.0, before: 0, after: 0, power: false }
     }
 
     /// `len` frames of silence, without a fade.
     pub fn silence(len: usize) -> Self {
-        Self { from: None, len, gain: 1.0, before: 0, after: 0, power: false }
+        Self { from: None, reversed: false, len, gain: 1.0, before: 0, after: 0, power: false }
+    }
+
+    /// `len` frames of the file from `from` down, at full level, without a fade.
+    pub fn backwards(from: usize, len: usize) -> Self {
+        Self { reversed: true, ..Self::file(from, len) }
+    }
+
+    /// The frame of the file it reads `offset` frames from its start (which may lie before or past it); `None` in
+    /// silence and before the file's start.
+    #[inline]
+    pub fn file_frame(&self, offset: isize) -> Option<usize> {
+        self.from?.checked_add_signed(if self.reversed { offset.checked_neg()? } else { offset })
     }
 
     /// The same piece with a fade of `before` + `after` frames into it.
@@ -67,8 +81,8 @@ impl Piece {
 /// How a piece follows the one before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Join {
-    /// The file goes on where the previous piece ended (or silence follows
-    /// silence) at the same level: nothing is heard, so there is no fade.
+    /// The file goes on where the previous piece ended, the same way round (or silence
+    /// follows silence), at the same level: nothing is heard, so there is no fade.
     Same,
     /// The file goes on where the previous piece ended at another level: a
     /// level fade, even in dB.
@@ -82,7 +96,10 @@ pub enum Join {
 /// How `next` follows `prev`.
 pub fn join(prev: &Piece, next: &Piece) -> Join {
     let continuous = match (prev.from, next.from) {
-        (Some(p), Some(n)) => p.checked_add(prev.len) == Some(n),
+        (Some(_), Some(n)) => {
+            prev.reversed == next.reversed
+                && isize::try_from(prev.len).is_ok_and(|len| prev.file_frame(len) == Some(n))
+        }
         (None, None) => true,
         _ => false,
     };
@@ -131,7 +148,7 @@ impl Slot {
 
     /// Where `offset` lies in the file, if it does.
     fn file_frame(&self, source: &AudioBuffer, offset: isize) -> Option<usize> {
-        self.piece.from?.checked_add_signed(offset).filter(|&f| f < source.frames())
+        self.piece.file_frame(offset).filter(|&f| f < source.frames())
     }
 
     /// The first cue frame of the fade into this piece.
@@ -146,15 +163,20 @@ impl Slot {
 /// frames long) or past its end, where the fade reads silence.
 fn route(slots: &[Slot], file: usize) -> Route {
     let legs = slots.iter().enumerate().filter_map(|(i, slot)| {
-        let from = slot.piece.from?;
-        let before = (slot.piece.before as usize).min(from);
-        let end = from.saturating_add(slot.piece.len);
-        let after = slots.get(i + 1).map_or(0, |next| next.piece.after as usize);
-        let after = after.min(file.saturating_sub(end));
+        let (from, len, reversed) = (slot.piece.from?, slot.piece.len, slot.piece.reversed);
+        // Frames of the file there are on the side it comes from and on the one it goes to.
+        let (behind, ahead) = if reversed {
+            (file.saturating_sub(from.saturating_add(1)), from.saturating_add(1).saturating_sub(len))
+        } else {
+            (from, file.saturating_sub(from.saturating_add(len)))
+        };
+        let before = (slot.piece.before as usize).min(behind);
+        let after = slots.get(i + 1).map_or(0, |next| next.piece.after as usize).min(ahead);
         Some(Leg {
             at: slot.at - before,
-            end: slot.at.saturating_add(slot.piece.len).saturating_add(after),
-            file: from - before,
+            end: slot.at.saturating_add(len).saturating_add(after),
+            file: if reversed { from + before } else { from - before },
+            reversed,
         })
     });
     Route::new(legs)
@@ -324,6 +346,12 @@ impl Arrangement {
         };
         let slot = &self.slots[i];
         if !ready(slot, (n - slot.at) as isize) {
+            return false;
+        }
+        // Backwards, a start can lie just behind the beginning of a chunk, as the end of a file does in its last one: the
+        // one before it is needed almost at once.
+        let soon = (n - slot.at).saturating_add(READY_AHEAD).min(slot.piece.len - 1);
+        if slot.piece.reversed && !ready(slot, soon as isize) {
             return false;
         }
         if let Some(j) = self.window(i, n) {

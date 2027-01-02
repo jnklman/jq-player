@@ -108,6 +108,7 @@ const VALUES: &[&str] = &[
     "rate 95",
     "transpose -2",
     "preserve-pitch on",
+    "reversed on",
     "normalized on",
     "bus \"Main\" + \"Foyer\" at -6",
     "effects eq + telephone + \"Cave\"",

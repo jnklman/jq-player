@@ -993,6 +993,12 @@ fn of_sound(
             Some(if marks.is_empty() { Given::Word("none") } else { Given::Times(marks) })
         }
         Field::Parts => parts(sound, file_secs(), to),
+        Field::Reversed => {
+            let mut reversed = sound.reversed;
+            let given = choice(&mut reversed, ON_OFF, to);
+            sound.set_reversed(reversed, file_secs());
+            given
+        }
         Field::EndFade => choice(&mut sound.end_fade, ON_OFF, to),
         Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => fade_curves(&mut sound.curves, field, to),
         Field::PreservePitch => choice(&mut sound.speed.preserve_pitch, ON_OFF, to),
@@ -1102,7 +1108,9 @@ pub(super) fn parts(sound: &mut SoundCue, file_secs: f64, to: Option<&Given>) ->
 /// A part as a command has it: without its level.
 fn plain(part: Material) -> Material {
     match part {
-        Material::File { from, to, times, .. } => Material::File { from, to, times, gain_db: 0.0 },
+        Material::File { from, to, times, reversed, .. } => {
+            Material::File { from, to, times, gain_db: 0.0, reversed }
+        }
         silence => silence,
     }
 }

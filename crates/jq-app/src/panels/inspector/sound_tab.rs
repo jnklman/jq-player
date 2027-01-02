@@ -2,9 +2,13 @@
 //! pitch. One cue gets sliders that
 //! running cues follow while dragged; several cues get number fields.
 
+use std::collections::HashMap;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, TestSupportExt, Window};
-use jq_show::{Cue, CueKind, LevelLimits, PAN_RANGE, RATE_MAX, RATE_MIN, SILENCE_DB, Speed, TRANSPOSE_MAX};
+use jq_show::{
+    Cue, CueId, CueKind, LevelLimits, PAN_RANGE, RATE_MAX, RATE_MIN, SILENCE_DB, Speed, TRANSPOSE_MAX,
+};
 
 use super::edit::{CueEdit, Patch, patch};
 use super::normalization::normalization;
@@ -79,7 +83,7 @@ pub fn sound_tab(
         let group = FieldGroup::new(t!("showmenu.normalization"));
         groups.push(group.row(normalization(cue, info, target, rows, store)));
     }
-    groups.push(speed_group(edit, rows, single.is_some(), window, cx));
+    groups.push(speed_group(edit, rows, store, single.is_some(), window, cx));
     groups
 }
 
@@ -203,7 +207,14 @@ fn parts_summary(sound: &jq_show::SoundCue) -> Option<String> {
 
 /// Rate and transposition (sliders for one cue, numbers for several or where they differ), preserving the pitch,
 /// and the hint while the rate is changed.
-fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, cx: &mut App) -> FieldGroup {
+fn speed_group(
+    edit: &CueEdit,
+    rows: &Rows,
+    store: &Entity<Store>,
+    single: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldGroup {
     let setter = &rows.setter;
     let rate = edit.value(|cue| speed_of(cue).map(|speed| speed.rate));
     let transpose = edit.value(|cue| speed_of(cue).map(|speed| speed.transpose));
@@ -318,7 +329,39 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
     if let Some(rate) = rate.shown().flatten().filter(|rate| *rate != 100.0) {
         group = group.row(FieldRow::bare().child(hint(t!("sound_tab.rate_hint", rate = rate_label(rate)))));
     }
+    if edit.cues().iter().all(|cue| matches!(cue.kind, CueKind::Sound(_))) {
+        group = group.row(reversed_row(edit, rows, store, window, cx));
+    }
     group
+}
+
+/// Whether sound cues play backwards as a whole.
+fn reversed_row(
+    edit: &CueEdit,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldRow {
+    // What goes with its material is placed from the other end of the file.
+    let show = store.read(cx).show.as_ref();
+    let length = |cue: &Cue| Some((cue.id, show?.info(cue.id)?.file_duration?));
+    let lengths: HashMap<CueId, f64> = edit.cues().iter().filter_map(length).collect();
+    switch_row(
+        rows,
+        "reversed",
+        t!("sound_tab.direction"),
+        t!("sound_tab.reversed"),
+        edit.value(|cue| matches!(&cue.kind, CueKind::Sound(sound) if sound.reversed)),
+        rows.setter.write(move |cue, on: &bool| {
+            let file_secs = lengths.get(&cue.id).copied().unwrap_or(f64::INFINITY);
+            if let CueKind::Sound(sound) = &mut cue.kind {
+                sound.set_reversed(*on, file_secs);
+            }
+        }),
+        window,
+        cx,
+    )
 }
 
 /// A level slider ([`SliderField::level`]). Kept with the element tree under `key` and made anew when the limits change; the choice of the number

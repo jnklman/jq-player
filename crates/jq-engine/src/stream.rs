@@ -329,19 +329,45 @@ impl Drop for Retired {
 }
 
 /// A stretch of a [`Route`]: cue frames `at..end` read the file from `file`
-/// on (cue frame `at` is file frame `file`).
+/// on (cue frame `at` is file frame `file`), or down from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Leg {
     pub at: usize,
     pub end: usize,
     pub file: usize,
+    pub reversed: bool,
 }
 
 impl Leg {
     /// The file frames this leg reads of the cue frames `cue`, if any.
-    fn file_range(&self, cue: &Range<usize>) -> Option<Range<usize>> {
+    fn read(&self, cue: &Range<usize>) -> Option<Reading> {
         let (from, to) = (cue.start.max(self.at), cue.end.min(self.end));
-        (from < to).then(|| self.file.saturating_add(from - self.at)..self.file.saturating_add(to - self.at))
+        if from >= to {
+            return None;
+        }
+        let (from, to) = (from - self.at, to - self.at);
+        let frames = if self.reversed {
+            // One past the first it reads, down to the last.
+            let top = self.file.saturating_add(1);
+            top.saturating_sub(to)..top.saturating_sub(from)
+        } else {
+            self.file.saturating_add(from)..self.file.saturating_add(to)
+        };
+        (!frames.is_empty()).then_some(Reading { frames, reversed: self.reversed })
+    }
+}
+
+/// A range of the file that is read, from its start on or from its end down.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reading {
+    pub frames: Range<usize>,
+    pub reversed: bool,
+}
+
+impl Reading {
+    /// The frame it begins with.
+    pub fn first(&self) -> usize {
+        if self.reversed { self.frames.end.saturating_sub(1) } else { self.frames.start }
     }
 }
 
@@ -372,17 +398,22 @@ impl Route {
         &self.legs
     }
 
-    /// The file ranges that the cue frames `cue` read, in cue order (at a
+    /// What the cue frames `cue` read of the file, in cue order (at a
     /// crossfade, both sides).
-    pub fn file_ranges(&self, cue: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
+    pub fn readings(&self, cue: Range<usize>) -> impl Iterator<Item = Reading> + '_ {
         let first = self.legs.partition_point(|l| l.end <= cue.start);
-        self.legs[first..].iter().take_while(move |l| l.at < cue.end).filter_map(move |l| l.file_range(&cue))
+        self.legs[first..].iter().take_while(move |l| l.at < cue.end).filter_map(move |l| l.read(&cue))
     }
 
-    /// The file frame that cue frame `n` reads (the earlier side in a
+    /// The file ranges of [`Route::readings`].
+    pub fn file_ranges(&self, cue: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
+        self.readings(cue).map(|reading| reading.frames)
+    }
+
+    /// The one file frame that cue frame `n` reads (the earlier side in a
     /// crossfade); `None` in silence or past the end.
-    pub fn file_at(&self, n: usize) -> Option<usize> {
-        self.file_ranges(n..n.saturating_add(1)).next().map(|r| r.start)
+    pub fn reading_at(&self, n: usize) -> Option<Reading> {
+        self.readings(n..n.saturating_add(1)).next()
     }
 }
 
@@ -395,9 +426,9 @@ mod tests {
         // cue 90..200 reads file 490..600 (from 10 before its start);
         // silence at cue 200..300; cue 300..400 reads file 1000..1100 again.
         Route::new([
-            Leg { at: 0, end: 110, file: 1000 },
-            Leg { at: 90, end: 200, file: 490 },
-            Leg { at: 300, end: 400, file: 1000 },
+            Leg { at: 0, end: 110, file: 1000, reversed: false },
+            Leg { at: 90, end: 200, file: 490, reversed: false },
+            Leg { at: 300, end: 400, file: 1000, reversed: false },
         ])
     }
 
@@ -418,10 +449,25 @@ mod tests {
         assert_eq!(r.file_ranges(400..500).count(), 0, "past the end");
         assert_eq!(r.file_ranges(0..0).count(), 0);
         assert_eq!(
-            [r.file_at(5), r.file_at(95), r.file_at(150), r.file_at(250)],
+            [5, 95, 150, 250].map(|n| r.reading_at(n).map(|reading| reading.first())),
             [Some(1005), Some(1095), Some(550), None]
         );
-        assert_eq!(Route::new([Leg { at: 5, end: 5, file: 0 }]).legs().len(), 0, "empty legs dropped");
+        let empty = Leg { at: 5, end: 5, file: 0, reversed: false };
+        assert_eq!(Route::new([empty]).legs().len(), 0, "empty legs dropped");
+    }
+
+    #[test]
+    fn a_reversed_leg_reads_down_from_its_first_frame() {
+        // Cue 10..110 reads file 499 down to 400; the last leg runs out of the file.
+        let r = Route::new([
+            Leg { at: 10, end: 110, file: 499, reversed: true },
+            Leg { at: 110, end: 130, file: 9, reversed: true },
+        ]);
+        assert_eq!(r.file_ranges(0..30).collect::<Vec<_>>(), vec![(480..500)]);
+        assert_eq!(r.file_ranges(100..115).collect::<Vec<_>>(), [400..410, 5..10]);
+        assert_eq!(r.file_ranges(115..130).collect::<Vec<_>>(), vec![(0..5)], "up to the file's start");
+        assert_eq!(r.file_ranges(125..130).count(), 0);
+        assert_eq!(r.reading_at(12).map(|reading| (reading.first(), reading.reversed)), Some((497, true)));
     }
 
     #[test]

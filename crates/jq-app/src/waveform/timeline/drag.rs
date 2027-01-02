@@ -27,7 +27,7 @@ const DRAG_SCROLL_ZONE: f32 = 24.0;
 const DRAG_SCROLL_SPEED: f32 = 12.0;
 const DRAG_SCROLL_MAX: f32 = 3000.0;
 
-/// What is pressed and moving.
+/// What is pressed and moving. Every window x in it is [`Timeline::along`].
 #[derive(Clone, Debug)]
 pub(super) enum Press {
     /// The cursor follows the pointer.
@@ -102,7 +102,7 @@ impl Trim {
     }
 }
 
-/// The pressed pointer while it moves: where it is (window), whether Alt is held, and when the view last scrolled by
+/// The pressed pointer while it moves: where it is (window, [`Timeline::along`]), whether Alt is held, and when the view last scrolled by
 /// itself under it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Held {
@@ -117,23 +117,24 @@ impl Timeline {
         if self.duration(cx) <= 0.0 {
             return;
         }
+        let x = self.along(e.position.x);
         let y = f32::from(e.position.y - self.view.get().origin.y);
         let (wave_top, wave_bottom) = (self.wave_top(), self.wave_top() + self.wave_height());
         let in_wave = (wave_top..wave_bottom).contains(&y);
         let in_marks = (self.marks_top()..wave_bottom + self.lanes_below()).contains(&y);
         if y < self.ruler_top() {
             if y < FILE_LANE {
-                let at = self.file_time_at(e.position.x, cx);
-                self.press = Some(Press::Pick { from: Some(e.position.x), at });
+                let at = self.file_time_at(x, cx);
+                self.press = Some(Press::Pick { from: Some(x), at });
             }
         } else if y < self.cue_top() {
-            self.cursor = Some(self.time_at(e.position.x, cx));
+            self.cursor = Some(self.time_at(x, cx));
             self.press = Some(Press::Scrub);
         } else if e.click_count == 2 && (in_wave || in_marks) {
-            self.toggle_mark(e.position.x, cx);
+            self.toggle_mark(x, cx);
         } else if in_wave {
-            let anchor = self.time_at(e.position.x, cx);
-            self.press = Some(Press::Section { anchor, from: Some(e.position.x) });
+            let anchor = self.time_at(x, cx);
+            self.press = Some(Press::Section { anchor, from: Some(x) });
         }
         cx.notify();
     }
@@ -173,7 +174,7 @@ impl Timeline {
     pub(super) fn keep_grip(&mut self, secs: f64, x: Pixels, cx: &App) {
         if self.press.is_some() {
             let at = (secs * self.px_per_sec(cx)) as f32 - self.scroll_left;
-            self.grip = f32::from(x - self.view.get().origin.x) - at;
+            self.grip = f32::from(self.along(x) - self.view.get().origin.x) - at;
         }
     }
 
@@ -226,7 +227,7 @@ impl Timeline {
         let Some(Press::Trim(trim)) = self.press.as_mut() else {
             return;
         };
-        let Some(part) = trim.base.parts.get(trim.part) else {
+        let Some(part) = part_edit::heard(&trim.base, trim.part) else {
             return;
         };
         if trim.pps <= 0.0 {
@@ -239,7 +240,7 @@ impl Timeline {
         } else {
             (snap_targets(&trim.base, trim.part, file), SNAP_PX / trim.pps)
         };
-        let (from, to) = trimmed(part, trim.edge, round_ms(at) - trim.at, file, &targets, near);
+        let (from, to) = trimmed(&part, trim.edge, round_ms(at) - trim.at, file, &targets, near);
         let index = trim.part;
         trim.times = part_edit::edit(&trim.base, |sound| sound.trim_part(index, from, to, file)).0;
         trim.length = part_edit::length(&trim.times, file);
@@ -335,7 +336,7 @@ impl Timeline {
             return;
         };
         let base = shown.times.clone();
-        self.press = Some(Press::Fade { part, from: x, window, times: base.clone(), base });
+        self.press = Some(Press::Fade { part, from: self.along(x), window, times: base.clone(), base });
         cx.notify();
     }
 
@@ -350,7 +351,8 @@ impl Timeline {
             return;
         };
         let base = shown.times.clone();
-        self.press = Some(Press::FadeEdge { part, edge, from: x, window, times: base.clone(), base });
+        self.press =
+            Some(Press::FadeEdge { part, edge, from: self.along(x), window, times: base.clone(), base });
         cx.notify();
     }
 
@@ -366,23 +368,24 @@ impl Timeline {
     pub(super) fn grab_part(&mut self, part: usize, x: Pixels, cx: &mut Context<Self>) {
         self.selection = Selection::Part(part);
         if self.shown.as_ref().is_some_and(|shown| !shown.locked) {
-            self.press = Some(Press::Move { part, from: x, slot: None });
+            self.press = Some(Press::Move { part, from: self.along(x), slot: None });
         }
         cx.notify();
     }
 
     pub(super) fn grab_thumb(&mut self, e: &MouseDownEvent, on_thumb: bool, cx: &mut Context<Self>) {
+        let x = self.along(e.position.x);
         // A press beside the thumb moves its middle there first.
         if !on_thumb {
             let travel = self.view_width() - self.thumb_width();
             if travel > 0.0 {
-                let track = f32::from(e.position.x - self.view.get().origin.x);
+                let track = f32::from(x - self.view.get().origin.x);
                 let middle = (track - self.thumb_width() / 2.0).clamp(0.0, travel);
                 self.set_scroll(middle / travel * self.scroll_range(), cx);
             }
         }
         self.glider.cancel();
-        self.press = Some(Press::Thumb(e.position.x, self.scroll_left));
+        self.press = Some(Press::Thumb(x, self.scroll_left));
         cx.notify();
     }
 
@@ -392,7 +395,7 @@ impl Timeline {
             return;
         }
         let tick = self.held.and_then(|held| held.tick);
-        let position = point(e.position.x - px(self.grip), e.position.y);
+        let position = point(self.along(e.position.x) - px(self.grip), e.position.y);
         self.held = Some(Held { position, alt: e.modifiers.alt, tick });
         self.drag_to(cx);
     }
@@ -583,7 +586,7 @@ impl Timeline {
         };
         if e.modifiers.control || e.modifiers.platform {
             cx.stop_propagation();
-            self.set_zoom(self.zoom * (-f64::from(dy) * 0.002).exp(), Some(e.position.x), cx);
+            self.set_zoom(self.zoom * (-f64::from(dy) * 0.002).exp(), Some(self.along(e.position.x)), cx);
             return;
         }
         let along = if self.zoom > 1.0 && dy.abs() > dx.abs() { dy } else { dx };
@@ -591,6 +594,7 @@ impl Timeline {
             return;
         }
         cx.stop_propagation();
+        let along = if self.backwards() { -along } else { along };
         if notch {
             let from = self.glider.target().unwrap_or(self.scroll_left);
             // One notch is one step, however many lines the platform reports for it.
@@ -610,22 +614,26 @@ impl Timeline {
         cx.stop_propagation();
         if e.delta != 0.0 {
             let factor = (1.0 + f64::from(e.delta)).max(0.1);
-            self.set_zoom(self.zoom * factor, Some(e.position.x), cx);
+            self.set_zoom(self.zoom * factor, Some(self.along(e.position.x)), cx);
         }
     }
 
     pub(super) fn scrollbar_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let width = self.view_width();
         let step = if e.keystroke.modifiers.shift { width } else { 40.0 };
-        let to = match e.keystroke.key.as_str() {
-            "left" => self.scroll_left - step,
-            "right" => self.scroll_left + step,
-            "pageup" => self.scroll_left - width,
-            "pagedown" => self.scroll_left + width,
+        let range = self.scroll_range();
+        // From the left, whichever way the cue's time runs.
+        let turned = |left: f32| if self.backwards() { range - left } else { left };
+        let left = turned(self.scroll_left);
+        let to = turned(match e.keystroke.key.as_str() {
+            "left" => left - step,
+            "right" => left + step,
+            "pageup" => left - width,
+            "pagedown" => left + width,
             "home" => 0.0,
-            "end" => self.scroll_range(),
+            "end" => range,
             _ => return,
-        };
+        });
         window.prevent_default();
         cx.stop_propagation();
         self.glider.cancel();
